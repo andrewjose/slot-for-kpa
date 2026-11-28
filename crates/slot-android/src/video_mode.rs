@@ -88,6 +88,16 @@ impl VideoMode {
         let at = steps.iter().position(|m| *m == self.on(square)).unwrap_or(0);
         steps[at.saturating_sub(1)]
     }
+
+    /// The Screen Size row's Left / Right: like every option row, it wraps
+    /// round (Stretch, Right: Integer). The size hotkeys keep stopping at
+    /// the ends (bigger_on / smaller_on). Andrew, 2026-11-28.
+    pub fn cycle_on(self, square: bool, right: bool) -> VideoMode {
+        let steps = Self::steps(square);
+        let n = steps.len();
+        let at = steps.iter().position(|m| *m == self.on(square)).unwrap_or(0);
+        steps[if right { (at + 1) % n } else { (at + n - 1) % n }]
+    }
 }
 
 /// The official Slot bezel's window is cut for integer scale only, the
@@ -631,5 +641,17 @@ mod watomsk_preview {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_screen_size_row_wraps_round() {
+        use VideoMode::*;
+        assert_eq!(Stretch.cycle_on(false, true), Actual);
+        assert_eq!(Actual.cycle_on(false, false), Stretch);
+        assert_eq!(Actual.cycle_on(false, true), Aspect);
+        assert_eq!(Stretch.cycle_on(true, true), Fit);
+        assert_eq!(Fit.cycle_on(true, false), Stretch);
+        // The hotkeys still stop at the ends.
+        assert_eq!(Stretch.bigger_on(false), Stretch);
     }
 }

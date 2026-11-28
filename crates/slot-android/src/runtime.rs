@@ -5535,7 +5535,7 @@ impl Engine {
         let at=platform as usize;
         let now=self.system_video_modes[at];
         let square=video_mode::square_pixels(platform,panel_size());
-        let mode=if right { now.bigger_on(square) } else { now.smaller_on(square) };
+        let mode=now.cycle_on(square, right);
         if mode==now { return; }
         let paths=PATHS.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let Some((root,_))=paths else { return };
@@ -5729,7 +5729,7 @@ impl Engine {
     fn change_game_screen_or_gameplay(&mut self, key: usize, right: bool) {
         if key == SCREEN_SIZE_KEY {
             let square = self.square_pixels();
-            let mode = if right { self.video_mode.bigger_on(square) } else { self.video_mode.smaller_on(square) };
+            let mode = self.video_mode.cycle_on(square, right);
             if mode != self.video_mode {
                 self.set_video_mode(mode);
                 self.hud.toast(self.video_mode_toast(), self.born.elapsed().as_millis() as u64);
