@@ -339,8 +339,10 @@ impl LcdField {
                 let n = names.len() as i16;
                 (now + if right { 1 } else { n - 1 }) % n
             }
+            // Every option row wraps round, numbers too (Andrew 2026-11-28).
             Kind::Number { min, max, step, .. } => {
-                (if right { now + step } else { now - step }).clamp(min, max)
+                if right { if now >= max { min } else { (now + step).min(max) } }
+                else if now <= min { max } else { (now - step).max(min) }
             }
         };
         self.set(p, next);
@@ -427,12 +429,16 @@ mod tests {
     }
 
     #[test]
-    fn numbers_stop_at_their_ends_and_choices_wrap() {
+    fn numbers_and_choices_wrap_round() {
         let mut p = LcdSettings { transparency: 99, ..Default::default() };
         assert!(LcdField::Transparency.step(&mut p, true));
         assert_eq!(p.transparency, 100);
-        assert!(!LcdField::Transparency.step(&mut p, true), "stays at 1.00");
         assert_eq!(LcdField::Transparency.text(&p), "1.00");
+        assert!(LcdField::Transparency.step(&mut p, true), "1.00, Right: round to the lowest");
+        let lowest = p.transparency;
+        assert!(LcdField::Transparency.step(&mut p, false));
+        assert_eq!(p.transparency, 100, "the lowest, Left: back to 1.00");
+        assert!(lowest < 100);
         p.backing_tint = 4;
         assert!(LcdField::BackingTint.step(&mut p, true));
         assert_eq!(LcdField::BackingTint.text(&p), "OFF");

@@ -41,6 +41,11 @@ pub enum ScreenEffect {
     /// Game Boy Color Dot Matrix: the Dot Matrix with the game's own
     /// colours (Siham 2026-11-10).
     DotMatrixColour,
+    /// zadpos's sharp-shimmerless with scanlines (Andrew 2026-11-28).
+    ShimmerlessCrt,
+    /// fishku's crt-1tap and crt-2tap: scanlines even at any size.
+    Crt1tap,
+    Crt2tap,
 }
 
 impl ScreenEffect {

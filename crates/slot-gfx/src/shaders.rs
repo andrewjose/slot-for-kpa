@@ -230,6 +230,76 @@ vec3 pixel_aa(vec2 uv) {
     vec3 d = aa_tap(at + step1);
     return pow(mix(mix(a, b, t.x), mix(c, d, t.x), t.y), vec3(1.0/2.2));
 }
+/* zadpos's sharp-shimmerless-scanlines (Woohyun-Kang/Sharp-Shimmerless-
+   Shader, public domain): each screen pixel takes the area every game pixel
+   and every scanline gap covers in it, so pixels and scanlines stay even at
+   any size. Scanline thickness 0.3, opacity 0.3, its defaults; its
+   -curvature-scanlines twin is this with slot.'s Curvature (Andrew
+   2026-11-28). Worked in game-texel space (slot. bends uv before). */
+vec3 shimmerless_scanlines(vec2 uv) {
+    vec2 inv = (u_uv.zw*crt_src)/(u_rect.zw*u_fbo);
+    vec2 t = uv*crt_src;
+    vec2 tl = t - 0.5*inv;
+    vec2 br = t + 0.5*inv;
+    vec2 ttl = floor(tl);
+    vec2 tbr = floor(br);
+    vec2 ratio = vec2(1.0, 0.7);
+    vec2 alpha = vec2(1.0, 0.7);
+    vec2 ftl = fract(tl);
+    vec2 fbr = fract(br);
+    vec2 area_tl = mix(ratio - ftl + alpha*(1.0 - ratio), alpha*(1.0 - ratio), step(ratio, ftl));
+    vec2 area_br = mix(fbr, ratio + alpha*(fbr - ratio), step(ratio, fbr));
+    vec2 interp = area_br/(area_tl + area_br);
+    interp = mix(interp, vec2(1.0), step(tbr, ttl));
+    vec2 sf = (fbr + clamp(ratio - ftl, 0.0, 1.0))/inv;
+    sf = mix(sf, ratio/inv, step(ratio, fbr));
+    sf = mix(sf, clamp((ratio - ftl)/inv, 0.0, 1.0), step(tbr, ttl));
+    sf = alpha + (vec2(1.0) - alpha)*sf;
+    return sf.x*sf.y*nearest_bilinear((tbr - vec2(0.5) + interp)/crt_src);
+}
+/* fishku's crt-1tap v1.4 and crt-2tap v1.0 (libretro slang-shaders,
+   public domain): one sharp beam per game line, its coverage of each screen
+   pixel's height worked out exactly, so the scanlines hold still at any
+   size. Their defaults: thickness 0.1 dark .. 0.95 bright, falloff 0.45,
+   horizontal smoothing 0.8, vertical 1.0, beam offset 0.31. */
+vec3 ntap_width(vec3 signal) {
+    vec3 shaped = pow(clamp(signal, 0.0, 1.0), vec3(0.45));
+    return min(mix(vec3(0.1), vec3(0.95), shaped), vec3(1.0));
+}
+vec3 ntap_prefix(float y, vec3 width) {
+    float cell = floor(y);
+    float phase = y - cell;
+    return cell*width + clamp(vec3(phase - 0.5) + 0.5*width, vec3(0.0), width);
+}
+float ntap_x(float src_x) {
+    float xi = floor(src_x);
+    float slope = mix(6.0, 1.0, 0.8);
+    float x = 2.0*(src_x - xi) - 1.0;
+    float offset = 0.5 + 0.5*slope*x*inversesqrt(1.0 + (slope*slope - 1.0)*x*x);
+    return (xi + offset + 0.5)/crt_src.x;
+}
+vec3 crt_ntap(vec2 uv, bool two) {
+    vec2 src = uv*crt_src - vec2(0.5, 0.31);
+    float sx = ntap_x(src.x);
+    float fh = (u_uv.w*crt_src.y)/(u_rect.w*u_fbo.y);
+    if (!two) {
+        vec3 s = nearest_bilinear(vec2(sx, (floor(src.y) + 0.5)/crt_src.y));
+        vec3 w = ntap_width(s);
+        vec3 area = ntap_prefix(src.y + 0.5*fh, w) - ntap_prefix(src.y - 0.5*fh, w);
+        return sqrt(s*s*area/fh);
+    }
+    float row0 = floor(src.y - 0.5);
+    vec3 s0 = nearest_bilinear(vec2(sx, (row0 + 0.5)/crt_src.y));
+    vec3 s1 = nearest_bilinear(vec2(sx, (row0 + 1.5)/crt_src.y));
+    float lb = src.y - 0.5*fh;
+    float ub = src.y + 0.5*fh;
+    vec3 w0 = ntap_width(s0);
+    vec3 w1 = ntap_width(s1);
+    float split = clamp(row0 + 1.0, lb, ub);
+    vec3 a0 = ntap_prefix(split, w0) - ntap_prefix(lb, w0);
+    vec3 a1 = ntap_prefix(ub, w1) - ntap_prefix(split, w1);
+    return sqrt((s0*s0*a0 + s1*s1*a1)/fh);
+}
 /* hunterk's fakelottes: crt-lottes' shadow mask and gamma with a sine
    scanline, in one cheap pass. Its defaults (mask 1, maskDark 0.5,
    maskLight 1.5, CRT gamma 2.5, monitor gamma 2.2, scanline 0.95 + 0.40
@@ -968,7 +1038,7 @@ vec3 xbr_lv2(vec2 uv) {
 void main() {
     crt_src = u_src.y > 300.0 ? vec2(u_src.x, u_src.y*0.5) : u_src;
     vec2 uv = u_uv.xy + v_uv * u_uv.zw;
-    if (u_mode > 13.5 && u_mode < 17.5 && u_curve > 0.0) {
+    if (((u_mode > 13.5 && u_mode < 17.5) || u_mode > 25.5) && u_curve > 0.0) {
         // The picture as a tube face: bent within its own rect, the
         // corners pulled in to black (davej crt-pi's barrel).
         vec2 size = u_pic.zw - u_pic.xy;
@@ -995,6 +1065,12 @@ void main() {
         // Outside the picture (a home console's side bands at Integer or
         // Original Ratio): black, as RetroArch, never the edge texel smeared.
         c = vec3(0.0);
+    } else if (u_mode > 27.5) {
+        c = crt_ntap(uv, true);
+    } else if (u_mode > 26.5) {
+        c = crt_ntap(uv, false);
+    } else if (u_mode > 25.5) {
+        c = shimmerless_scanlines(uv);
     } else if (u_mode > 24.5) {
         c = dot_matrix_colour();
     } else if (u_mode > 23.5) {

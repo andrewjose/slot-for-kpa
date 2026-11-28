@@ -377,6 +377,11 @@ pub enum Shader {
     // Game Boy Color only: Dot Matrix in the game's colours (Siham
     // 2026-11-10).
     DotMatrixColor,
+    // Scanlines that stay even at any size (Andrew 2026-11-28): zadpos's
+    // sharp-shimmerless with scanlines, fishku's crt-1tap and crt-2tap.
+    ShimmerlessCrt,
+    Crt1tap,
+    Crt2tap,
 }
 impl Shader {
     // Exactly ten GBA RetroArch shaders plus Off, preserving the backward
@@ -407,10 +412,11 @@ impl Shader {
     ];
     /// NES / Super Nintendo / Mega Drive: Off, then Siham's CRT list with
     /// zfast-crt first (the default), fakelottes second, crt-aperture third.
-    pub const HOME: [Self; 12] = [
+    pub const HOME: [Self; 15] = [
         Self::Off, Self::ZfastCrt, Self::Fakelottes, Self::CrtAperture,
         Self::CrtGdvTrinitron, Self::CrtGeomDeluxe, Self::CrtPi,
-        Self::CrtEasymode, Self::CrtHyllian, Self::Sabr, Self::SuperEagle, Self::XbrLv2,
+        Self::CrtEasymode, Self::CrtHyllian, Self::ShimmerlessCrt, Self::Crt1tap,
+        Self::Crt2tap, Self::Sabr, Self::SuperEagle, Self::XbrLv2,
     ];
     pub fn effect(self) -> ScreenEffect {
         match self {
@@ -440,6 +446,9 @@ impl Shader {
             Self::SuperEagle => ScreenEffect::SuperEagle,
             Self::XbrLv2 => ScreenEffect::XbrLv2,
             Self::DotMatrixColor => ScreenEffect::DotMatrixColour,
+            Self::ShimmerlessCrt => ScreenEffect::ShimmerlessCrt,
+            Self::Crt1tap => ScreenEffect::Crt1tap,
+            Self::Crt2tap => ScreenEffect::Crt2tap,
         }
     }
     pub fn includes_gba_color(self) -> bool {
@@ -1673,7 +1682,7 @@ mod tests {
     }
     #[test]
     fn new_shaders_lcd_effects_and_dither_blending_roundtrip() {
-        assert_eq!(Shader::HOME.len(), 12);
+        assert_eq!(Shader::HOME.len(), 15);
         assert!(Shader::DMG.contains(&Shader::DotMatrix) && !Shader::GB.contains(&Shader::DotMatrix));
         assert!(Shader::GBC.contains(&Shader::DotMatrixColor) && !Shader::DMG.contains(&Shader::DotMatrixColor)
             && !Shader::GBA.contains(&Shader::DotMatrixColor));

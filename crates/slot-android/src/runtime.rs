@@ -754,7 +754,7 @@ const RECENTS_RACK: usize = Platform::ALL.len();
 const FAVORITES_RACK: usize = RECENTS_RACK + 1;
 
 /// Every Settings value face, by index: setting_face gives these indices.
-const SETTING_VALUE_NAMES: [&str; 150] = ["2×", "3×", "4×", "6×", "ON", "OFF",
+const SETTING_VALUE_NAMES: [&str; 153] = ["2×", "3×", "4×", "6×", "ON", "OFF",
                               "LCD3x", "Grid", "Dot", "Simpletex",
                               "STANDARD", "RESPONSIVE", "1 FRAME", "2 FRAMES",
                               "DISPLAY SYNC", "TURBO A/B", "A/B",
@@ -799,7 +799,9 @@ const SETTING_VALUE_NAMES: [&str; 150] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                // 145: Curvature (OFF is 5).
                                "LIGHT", "MEDIUM", "STRONG",
                                // 148: Screen Size on NES/SNES on narrow screens.
-                               "INTEGER (NO CROP)", "4:3"];
+                               "INTEGER (NO CROP)", "4:3",
+                               // 150: the even-scanline shaders.
+                               "Shimmerless CRT", "crt-1tap", "crt-2tap"];
 /// SETTING_VALUE_NAMES' Integer (No Crop), then 4:3.
 const SCREEN_FIT_VALUE: usize = 148;
 /// Library's rows (MENU_TEXT): ROM, BIOS, save and state folders, Share
@@ -841,6 +843,7 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
          Shader::CrtHyllian => 107, Shader::Sabr => 108,
          Shader::SuperEagle => 109, Shader::XbrLv2 => 110,
          Shader::DotMatrixColor => 113,
+         Shader::ShimmerlessCrt => 150, Shader::Crt1tap => 151, Shader::Crt2tap => 152,
     };
     Some(match key {
         0 => shader(scoped.shader_gba),
@@ -2403,6 +2406,9 @@ impl Engine {
                      crate::settings::Shader::Sabr => Toast::ShaderSabr,
                      crate::settings::Shader::SuperEagle => Toast::ShaderSuperEagle,
                      crate::settings::Shader::XbrLv2 => Toast::ShaderXbrLv2,
+                     crate::settings::Shader::ShimmerlessCrt => Toast::ShaderShimmerlessCrt,
+                     crate::settings::Shader::Crt1tap => Toast::ShaderCrt1tap,
+                     crate::settings::Shader::Crt2tap => Toast::ShaderCrt2tap,
                      crate::settings::Shader::DotMatrixColor => Toast::ShaderDotMatrixColor,
                 }, time);
             }

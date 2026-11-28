@@ -72,7 +72,7 @@ fn game_frag(effect: ScreenEffect, lcd: LcdEffect) -> String {
         &format!("const float u_mode = {:.1};", effect.mode()))
 }
 
-const EFFECTS: usize = ScreenEffect::DotMatrixColour as usize + 1;
+const EFFECTS: usize = ScreenEffect::Crt2tap as usize + 1;
 const LCD_EFFECTS: usize = 3;
 
 fn program_slot(effect: ScreenEffect, lcd: LcdEffect) -> usize {
@@ -542,8 +542,29 @@ mod tests {
             assert!(frag.contains(&format!("const float u_mode = {:.1};", effect.mode())));
             assert!(frag.starts_with("#define LCD_FX 2\n"));
         }
-        assert_eq!(EFFECTS, 26);
-        assert_eq!(program_slot(ScreenEffect::DotMatrixColour, LcdEffect::SunlightShimmer), EFFECTS * LCD_EFFECTS - 1);
+        assert_eq!(EFFECTS, 29);
+        assert_eq!(program_slot(ScreenEffect::Crt2tap, LcdEffect::SunlightShimmer), EFFECTS * LCD_EFFECTS - 1);
+    }
+
+    /// The even-scanline shaders (and every other mode) compile: run with
+    /// `--features test-support` (an EGL context; skipped otherwise).
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn every_effect_compiles() {
+        let surface = crate::TestEgl::new();
+        crate::gl::load(&surface);
+        use ScreenEffect::*;
+        let all = [None, Lcd3x, Grid, Dot, Simpletex, LcdGridV2, LcdGridV2Gba, ZfastLcd, Lcd1x,
+            SimpletexGba, Agb001, Ags001, SharpBilinear, ZfastCrt, CrtPi, CrtGdvMiniUltra,
+            CrtGeomDeluxe, Fakelottes, CrtAperture, DotMatrix, CrtEasymode, CrtHyllian, Sabr,
+            SuperEagle, XbrLv2, DotMatrixColour, ShimmerlessCrt, Crt1tap, Crt2tap];
+        assert_eq!(all.len(), EFFECTS);
+        for (i, effect) in all.into_iter().enumerate() {
+            assert_eq!(effect as usize, i);
+            for lcd in [LcdEffect::Off, LcdEffect::PixelTransparency, LcdEffect::SunlightShimmer] {
+                GameProgram::new(effect, lcd).unwrap_or_else(|e| panic!("{effect:?} {lcd:?}: {e:?}"));
+            }
+        }
     }
 
     #[test]

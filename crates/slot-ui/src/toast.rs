@@ -43,6 +43,9 @@ pub enum Toast {
     ShaderSabr,
     ShaderSuperEagle,
     ShaderXbrLv2,
+    ShaderShimmerlessCrt,
+    ShaderCrt1tap,
+    ShaderCrt2tap,
     ShaderDotMatrixColor,
     ScreenInteger,
     ScreenRatio,
@@ -77,7 +80,7 @@ const MOTION_TEXT: [&str; 10] = [
 ];
 
 impl Toast {
-    const FIXED: [Toast; 46] = [
+    const FIXED: [Toast; 49] = [
         Toast::StateSaved,
         Toast::StateLoaded,
         Toast::NeedsGpsp,
@@ -112,6 +115,9 @@ impl Toast {
         Toast::ShaderSabr,
         Toast::ShaderSuperEagle,
         Toast::ShaderXbrLv2,
+        Toast::ShaderShimmerlessCrt,
+        Toast::ShaderCrt1tap,
+        Toast::ShaderCrt2tap,
         Toast::ShaderDotMatrixColor,
         Toast::ScreenInteger,
         Toast::ScreenRatio,
@@ -182,6 +188,9 @@ impl Toast {
             Toast::ShaderSabr => "Shader: SABR",
             Toast::ShaderSuperEagle => "Shader: Super Eagle",
             Toast::ShaderXbrLv2 => "Shader: xBR-lv2",
+            Toast::ShaderShimmerlessCrt => "Shader: Shimmerless CRT",
+            Toast::ShaderCrt1tap => "Shader: crt-1tap",
+            Toast::ShaderCrt2tap => "Shader: crt-2tap",
             Toast::ShaderDotMatrixColor => "Shader: Dot Matrix Color",
             Toast::ScreenInteger => "Screen: Integer",
             Toast::ScreenRatio => "Screen: Original Ratio",

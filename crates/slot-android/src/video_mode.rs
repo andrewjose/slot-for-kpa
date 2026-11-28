@@ -123,22 +123,12 @@ pub fn bezel_hidden_message(bezel: Bezel, mode: VideoMode) -> Option<&'static st
     })
 }
 
-/// Original Ratio is not a whole multiple of the Game Boy picture: plain
-/// pixels would come out 4 or 5 screen pixels wide, so a sprite or a scroll
-/// moving one pixel per frame would advance unevenly. With no shader picked,
-/// draw it with RetroArch's sharp-bilinear instead, which keeps every pixel
-/// the same size and the motion regular.
-pub fn screen_effect(shader: Shader, platform: Platform, mode: VideoMode) -> ScreenEffect {
-    // A home console's picture is never a whole multiple of the panel in
-    // both directions once its aspect is applied: always sharp-bilinear.
-    if shader == Shader::Off && !platform.handheld() {
-        return ScreenEffect::SharpBilinear;
-    }
-    if shader == Shader::Off && platform != Platform::Gba && mode == VideoMode::Aspect {
-        ScreenEffect::SharpBilinear
-    } else {
-        shader.effect()
-    }
+/// The picture's effect. With no shader picked it was sharp-bilinear
+/// wherever pixels came out uneven (Original Ratio, home consoles); since
+/// 2026-11-28 no shader is Pixel AA (sharp-shimmerless) at every size,
+/// sharper than sharp-bilinear and exactly nearest at Integer (Andrew).
+pub fn screen_effect(shader: Shader, _platform: Platform, _mode: VideoMode) -> ScreenEffect {
+    shader.effect()
 }
 
 pub fn video_mode_for(root: &Path, stem: &str, platform: Platform, panel: (u32, u32)) -> VideoMode {
@@ -569,11 +559,12 @@ mod tests {
     }
 
     #[test]
-    fn original_ratio_without_shader_keeps_pixels_even() {
+    fn no_shader_is_pixel_aa_at_every_size() {
+        // ScreenEffect::None reads the game through Pixel AA (shaders.rs).
         assert_eq!(screen_effect(Shader::Off, Platform::Gb, VideoMode::Aspect),
-            ScreenEffect::SharpBilinear);
-        assert_eq!(screen_effect(Shader::Off, Platform::Gbc, VideoMode::Aspect),
-            ScreenEffect::SharpBilinear);
+            ScreenEffect::None);
+        assert_eq!(screen_effect(Shader::Off, Platform::Md, VideoMode::Aspect),
+            ScreenEffect::None);
         assert_eq!(screen_effect(Shader::Off, Platform::Gb, VideoMode::Actual),
             ScreenEffect::None);
         assert_eq!(screen_effect(Shader::Grid, Platform::Gb, VideoMode::Aspect),
