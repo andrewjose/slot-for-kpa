@@ -511,7 +511,7 @@ internal class SlotStatusIndicators(
  * Line icons on a 24px grid, stroked with the weight of the footer clock and
  * battery. A faint offset shadow keeps the white glyph legible on a pale
  * wallpaper. Neither colour changes when the shelf switches Dark/Light.
- * Only the Wi-Fi glyph has a level: inactive arcs are drawn at 30%.
+ * Only the Wi-Fi glyph has a level: unlit arcs are drawn at 15%, unshadowed.
  */
 internal class StatusGlyph(context: Context, private val glyph: Glyph) : View(context) {
     /** Stroked paths, filled paths, and the minimum level each one needs. */
@@ -548,18 +548,24 @@ internal class StatusGlyph(context: Context, private val glyph: Glyph) : View(co
         } else {
             canvas.save()
             canvas.translate(0f, SHADOW_DY)
-            layer(canvas, Color.BLACK, SHADOW_ALPHA, STROKE + SHADOW_SPREAD)
+            layer(canvas, Color.BLACK, SHADOW_ALPHA, STROKE + SHADOW_SPREAD, shadow = true)
             canvas.restore()
             layer(canvas, Color.WHITE, 1f, STROKE)
         }
         canvas.restore()
     }
 
-    private fun layer(canvas: Canvas, color: Int, opacity: Float, stroke: Float) {
+    private fun layer(canvas: Canvas, color: Int, opacity: Float, stroke: Float,
+                      shadow: Boolean = false) {
         ink.color = color
         ink.strokeWidth = stroke
-        fun alpha(minLevel: Int) =
-            (255 * opacity * if (level >= minLevel) 1f else INACTIVE).roundToInt()
+        // Unlit arcs: faint and shadowless, so the lit ones stand out on a
+        // busy wallpaper (Andrew 2026-11-28: weak Wi-Fi was hard to read).
+        fun alpha(minLevel: Int) = when {
+            level >= minLevel -> (255 * opacity).roundToInt()
+            shadow -> 0
+            else -> (255 * opacity * INACTIVE).roundToInt()
+        }
         ink.style = Paint.Style.STROKE
         for ((path, minLevel) in glyph.strokePaths) {
             ink.alpha = alpha(minLevel)
@@ -580,7 +586,7 @@ internal class StatusGlyph(context: Context, private val glyph: Glyph) : View(co
         private const val SHADOW_DY = 0.9f
         private const val SHADOW_SPREAD = 0.9f
         private const val SHADOW_ALPHA = 0.38f
-        private const val INACTIVE = 0.3f
+        private const val INACTIVE = 0.15f
 
         private fun dot(x: Float, y: Float, r: Float) =
             "M$x ${y - r}a$r $r 0 1 1 0 ${2 * r}a$r $r 0 1 1 0 ${-2 * r}Z"
