@@ -5518,11 +5518,11 @@ impl Engine {
         else { Self::look_rows(self.current_cart_platform()).1.get(row - own - curve).copied() }
     }
     /// The game's shader bends the picture (Curvature): CRT-Pi, GDV
-    /// Trinitron, CRT Geom Deluxe, Fakelottes.
+    /// Trinitron, CRT Geom Deluxe, Fakelottes, and the even-scanline
+    /// shaders (Shimmerless CRT, crt-1tap, crt-2tap; fork.38 drew their
+    /// curve but left the row out).
     fn shader_bends(&self) -> bool {
-        use crate::settings::Shader;
-        matches!(self.game_shader(), Shader::CrtPi | Shader::CrtGdvTrinitron
-            | Shader::CrtGeomDeluxe | Shader::Fakelottes)
+        self.game_shader().bends()
     }
     fn system_rows(platform: Platform)-> &'static [usize] {
         Self::system_rows_on(platform,panel_size())

@@ -451,6 +451,13 @@ impl Shader {
             Self::Crt2tap => ScreenEffect::Crt2tap,
         }
     }
+    /// The shaders the Curvature setting bends: the in-game Screen page
+    /// shows its row for them. Must match the game shader's own test
+    /// (shaders.rs: modes 14-17 and 26-28).
+    pub fn bends(self) -> bool {
+        matches!(self, Self::CrtPi | Self::CrtGdvTrinitron | Self::CrtGeomDeluxe
+            | Self::Fakelottes | Self::ShimmerlessCrt | Self::Crt1tap | Self::Crt2tap)
+    }
     /// The shaders with a SHADER SETTINGS page (A on their row).
     pub fn has_settings(self) -> bool {
         matches!(self, Self::ShimmerlessCrt | Self::Crt1tap | Self::Crt2tap)
@@ -1683,6 +1690,15 @@ mod tests {
             r#"{"shader_gba":"lcd3x","colour_correction_gba":false}"#).unwrap();
         assert!(!Settings::load(&dir).colour_correction_gba);
         fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn the_curvature_row_shows_for_every_shader_the_gpu_bends() {
+        // shaders.rs bends modes 14..=17 and 26..=28 (u_curve).
+        for shader in Shader::HOME {
+            let mode = shader.effect().mode();
+            let gpu = (13.5..17.5).contains(&mode) || mode > 25.5;
+            assert_eq!(shader.bends(), gpu, "{shader:?}");
+        }
     }
     #[test]
     fn new_shaders_lcd_effects_and_dither_blending_roundtrip() {
