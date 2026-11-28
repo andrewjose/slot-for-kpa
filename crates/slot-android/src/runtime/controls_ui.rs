@@ -203,7 +203,8 @@ impl Engine {
                     // A SELECT that made no hotkey is the game's: a tap.
                     if !self.hk_chorded && !self.hk_forwarded {
                         self.buttons |= ButtonMask::SELECT;
-                        self.select_tap_frames = SELECT_TAP_FRAMES;
+                        self.select_tap_frames = super::select_tap_frames_for(
+                            self.select_tap_held.elapsed());
                     } else {
                         self.buttons &= !ButtonMask::SELECT;
                     }
@@ -217,6 +218,7 @@ impl Engine {
         if !matches!(self.overlay, ShelfOverlay::None) { return false; }
         if button != 0 && code == button {
             self.hk_mod_down = true;
+            self.select_tap_held = std::time::Instant::now();
             self.hk_chorded = false;
             self.hk_forwarded = false;
             return true;

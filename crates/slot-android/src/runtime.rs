@@ -201,7 +201,17 @@ const EJECT_HOLD_S: f32 = 0.35; // Original Slot hold after CRT-off.
 const EJECT_SOUND_DELAY_S: f32 = 0.040;
 const EJECT_SOUND_PROGRESS: f32 = 1.0 - EJECT_SOUND_DELAY_S / EJECT_S;
 const SELECT_CHORD_MS: u128 = 600;
-const SELECT_TAP_FRAMES: u8 = 3;
+const SELECT_TAP_FRAMES: u8 = 6;
+/// A SELECT tap reaches the game only when let go (it may yet start a
+/// hotkey), so the game gets it afterwards for as long as it was really
+/// held: never less than SELECT_TAP_FRAMES (100 ms, a normal tap), at most
+/// half a second. Three frames was too short for games that skip input
+/// reads while busy: Link's Awakening DX's map on Gambatte needed SELECT
+/// held (Andrew, RG Rotate, 2026-11-28).
+fn select_tap_frames_for(held: Duration) -> u8 {
+    let frames = (held.as_secs_f32() * 60.0).round() as u32;
+    frames.clamp(u32::from(SELECT_TAP_FRAMES), 30) as u8
+}
 /// slot. original's in-game menu: the paused game under this much black.
 const GAME_MENU_SCRIM: f32 = 0.65;
 /// The game menu waits this long for a second slot. tap (Save States).
@@ -1198,6 +1208,8 @@ struct Engine {
     // reached the game, keys whose release belongs to a hotkey, and the
     // Hotkey Button held while a hotkey is being mapped.
     hk_mod_down: bool,
+    /// When SELECT went down (its tap's length reaches the game).
+    select_tap_held: Instant,
     hk_chorded: bool,
     hk_forwarded: bool,
     hk_releases: std::collections::BTreeMap<i32, crate::controls::Action>,
@@ -1907,6 +1919,7 @@ impl Engine {
             controls_rev: 0,
             layouts_for: None,
             hk_mod_down: false,
+            select_tap_held: Instant::now(),
             hk_chorded: false,
             hk_forwarded: false,
             hk_releases: Default::default(),
@@ -4094,6 +4107,7 @@ impl Engine {
                     if code == 109 {
                         if pressed {
                             self.select_down_at = Some(Instant::now());
+                            self.select_tap_held = Instant::now();
                             self.select_chorded = false;
                             self.select_forwarded = false;
                             self.select_tap_frames = 0;
@@ -4104,7 +4118,8 @@ impl Engine {
                                     self.buttons &= !ButtonMask::SELECT;
                                 } else {
                                     self.buttons |= ButtonMask::SELECT;
-                                    self.select_tap_frames = SELECT_TAP_FRAMES;
+                                    self.select_tap_frames = select_tap_frames_for(
+                                        self.select_tap_held.elapsed());
                                 }
                             } else { self.buttons &= !ButtonMask::SELECT; }
                             self.select_chorded = false;

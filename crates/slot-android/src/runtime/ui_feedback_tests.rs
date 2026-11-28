@@ -1024,3 +1024,13 @@ fn every_parameter_list_and_page_counts_the_rows_it_draws() {
     engine.overlay = ShelfOverlay::PauseBfiSettings { row: 0 };
     assert!(!ids.contains(&engine.menu_cursor().0));
 }
+
+#[test]
+fn a_select_tap_reaches_the_game_as_long_as_it_was_held() {
+    use std::time::Duration;
+    // A quick tap: at least 6 frames (100 ms), not the old 3.
+    assert_eq!(super::select_tap_frames_for(Duration::from_millis(20)), 6);
+    // A longer press keeps its length; half a second at most.
+    assert_eq!(super::select_tap_frames_for(Duration::from_millis(200)), 12);
+    assert_eq!(super::select_tap_frames_for(Duration::from_secs(3)), 30);
+}
