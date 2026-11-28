@@ -44,6 +44,8 @@ internal object ArtGuess {
 
     /** Below this, nothing in common: no label rather than a random one. */
     const val FLOOR = 0.42
+    /** How alike two titles sharing no word must be spelled to match. */
+    const val NEAR_SPELLING = 0.8
 
     private val mark = Regex("\\p{M}+")
     private val separator = Regex("[^a-z0-9]+")
@@ -128,6 +130,8 @@ internal object ArtGuess {
     internal fun titleScore(title: String, known: Known): Double {
         if (title.isEmpty() || known.key.isEmpty()) return 0.0
         if (title == known.key) return 1.0
+        // A header runs words together: "TRIPLETRIAD" is "triple triad".
+        if (title.replace(" ", "") == known.key.replace(" ", "")) return 1.0
         val words = title.split(' ').filter { it.isNotEmpty() }
         val kw = known.words
         val wanted = words.filter { it !in hackWords }
@@ -140,11 +144,16 @@ internal object ArtGuess {
         val common = kw.count { it in words }
         val cover = common.toDouble() / kw.size
         val mine = if (wanted.isEmpty()) 0.0 else wanted.count { it in kw }.toDouble() / wanted.size
+        // Spelling alone names a game only when it is nearly the same (a
+        // typo, a missing letter): with no word in common it once let
+        // "TRIPLETRIAD" wear Trip World's label (Andrew 2026-11-28).
+        val spelled = similarity(title, known.key)
+        val related = prefix || shorter || common > 0 || words.any { it in kw }
         var score = maxOf(
             if (prefix) 0.8 + 0.15 * kw.size / lead.size else 0.0,
             if (shorter) 0.7 + 0.25 * lead.size / kw.size else 0.0,
             0.62 * cover + 0.28 * mine,
-            0.85 * similarity(title, known.key),
+            if (related || spelled >= NEAR_SPELLING) 0.85 * spelled else 0.0,
         )
         // A sequel's number decides the game: "gundam battle assault 2" is
         // never "gundam battle assault" when the 2 has its own name.

@@ -63,6 +63,17 @@ class ArtGuessTest {
         assertTrue(ArtGuess.rank(ArtGuess.Clues("Hues of Mana v1.1.zip"), gb).isEmpty())
     }
 
+    @Test fun aHomebrewKeepsAPlainLabelRatherThanALookalike() {
+        // Andrew's Triple Triad GBC wore Trip World's label: its header
+        // TRIPLETRIAD was spelled close enough with no word in common.
+        val gbc = listOf(k("Trip World (Japan)"), k("Triple Play 2001 (USA, Europe)"))
+        assertNull(best("Triple Triad GBC v0.1.gbc", gbc, titles = listOf("TRIPLETRIAD")))
+        // Words run together in a header still name their game,
+        assertEquals("Trip World (Japan)", best("trip_world.gb", gbc, titles = listOf("TRIPWORLD")))
+        // and a near spelling (a typo) still counts.
+        assertEquals("Trip World (Japan)", best("Trip Wolrd.gb", gbc))
+    }
+
     @Test fun datsAndThumbnailNames() {
         val dat = "clrmamepro (\n\tname \"x\"\n)\n\ngame (\n\tname \"Castlevania - Symphony of the Night (USA)\"\n" +
             "\tserial \"SLUS-00067\"\n\trom ( name \"a.bin\" size 1 crc 1a2b3c4d )\n)\n"
