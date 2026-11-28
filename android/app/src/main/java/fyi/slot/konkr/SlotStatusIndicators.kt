@@ -360,6 +360,9 @@ internal class SlotStatusIndicators(
         } catch (_: RuntimeException) { false }
     }
 
+    /** -127 is Android's "no reading"; 0 or above is not a real signal. */
+    private fun validRssi(rssi: Int) = rssi in -126..-1
+
     /** Reads radio state off the UI thread; refresh() shows the last result. */
     private fun pollRadios(now: Long, wantWifi: Boolean, wantBt: Boolean) {
         if (now - lastRadioPoll < 1000L || !radioBusy.compareAndSet(false, true)) return
@@ -372,16 +375,25 @@ internal class SlotStatusIndicators(
                     if (wifiEnabled) {
                         val network = connections.activeNetwork
                         val caps = network?.let(connections::getNetworkCapabilities)
-                        val info = caps?.transportInfo as? WifiInfo
-                        val rssi = info?.rssi ?: -127
-                        level = if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true
-                            || rssi == -127) 0
-                            else when {
-                                rssi >= -60 -> 4
-                                rssi >= -70 -> 3
-                                rssi >= -80 -> 2
-                                else -> 1
-                            }
+                        val onWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                        // Some handhelds hand back the network without its
+                        // signal (Andrew 2026-11-28: connected, every arc
+                        // dim). Ask the Wi-Fi service then; connected with
+                        // no reading at all shows full rather than "none".
+                        var rssi = (caps?.transportInfo as? WifiInfo)?.rssi ?: INVALID_RSSI
+                        if (onWifi && !validRssi(rssi)) {
+                            @Suppress("DEPRECATION")
+                            rssi = try { wifiManager.connectionInfo?.rssi ?: INVALID_RSSI }
+                                catch (_: RuntimeException) { INVALID_RSSI }
+                        }
+                        level = when {
+                            !onWifi -> 0
+                            !validRssi(rssi) -> 4
+                            rssi >= -60 -> 4
+                            rssi >= -70 -> 3
+                            rssi >= -80 -> 2
+                            else -> 1
+                        }
                     }
                     val btOn = wantBt && try {
                         bluetoothManager.adapter?.isEnabled == true
@@ -485,6 +497,8 @@ internal class SlotStatusIndicators(
     }
 
     private companion object {
+        /** WifiInfo's "no signal reading". */
+        const val INVALID_RSSI = -127
         const val STOPPED_ALPHA = 0.4f
         /** Between the icons and the clock or battery sharing their line. */
         const val SHARED_GAP = 10f
