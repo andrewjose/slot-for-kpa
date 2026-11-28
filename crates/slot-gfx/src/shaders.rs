@@ -978,10 +978,13 @@ void main() {
     }
     vec2 f = fract(uv * u_src);
     vec3 c;
-    // The LCD shaders (LCD3x, Grid, Dot, Simpletex, zfast LCD, LCD1x,
-    // Simpletex on the GBA) read the game through Pixel AA. LCD Grid V2 and
-    // AGB/AGS-001 filter the game themselves; the others as before.
-    if (u_mode > 0.5 && u_mode < 9.5 && !(u_mode > 4.5 && u_mode < 6.5)) {
+    // The plain picture (no shader) and the LCD shaders (LCD3x, Grid, Dot,
+    // Simpletex, zfast LCD, LCD1x, Simpletex on the GBA) read the game
+    // through Pixel AA: sharp and shimmer-free at Original Ratio, Stretch or
+    // Fit, exactly the nearest texel at Integer (Andrew 2026-11-28). LCD
+    // Grid V2 and AGB/AGS-001 filter the game themselves; the CRT shaders
+    // and upscalers read it at their own positions (scanlines, edges).
+    if (u_mode < 9.5 && !(u_mode > 4.5 && u_mode < 6.5)) {
         c = pixel_aa(uv);
     } else {
         c = texture2D(u_game, uv).rgb;

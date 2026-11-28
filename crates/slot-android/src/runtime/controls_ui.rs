@@ -332,6 +332,7 @@ impl Engine {
             && self.controls.port_of(&fp).is_none()
         {
             self.controls.assign(0, &fp);
+            self.controls.auto_port1 = true;
             if let Some(found) = self.pad_devices.iter().find(|d| d.fp == fp).cloned() {
                 self.controls.remember(&found);
             }
@@ -502,6 +503,15 @@ impl Engine {
         let moment = self.controls_moment();
         self.pad_devices = devices;
         self.refresh_sticks();
+        // Port 1 was only lent to a controller while the handheld's own
+        // controls weren't listed: now they are, they take it back.
+        if self.controls.auto_port1 && self.pad_devices.iter().any(|d| d.fp == BUILTIN)
+            && self.controls.on_port(0) != Some(BUILTIN)
+        {
+            self.controls.assign(0, BUILTIN);
+            self.persist_controls();
+            set_message(format!("Controller 1: {}", Self::builtin_name()));
+        }
         for device in gone {
             for sink in self.pad_held.drop_device(device.id) {
                 match sink {

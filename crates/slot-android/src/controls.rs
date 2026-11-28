@@ -147,6 +147,11 @@ pub struct Controls {
     pub hotkeys: Hotkeys,
     /// The handheld's own controls sent L3 or R3 once: they exist.
     pub builtin_sticks: bool,
+    /// Port 1 went to the first controller pressed because Android listed
+    /// no built-in controls yet (the Thor, RG Rotate and Odin 3 start with
+    /// their own pad as an "Xbox controller"). When the built-in controls
+    /// do appear, Port 1 goes back to them. Picking a controller clears it.
+    pub auto_port1: bool,
 }
 
 impl Default for Controls {
@@ -154,7 +159,7 @@ impl Default for Controls {
         Self {
             ports: [BUILTIN.to_owned(), String::new()], pads: BTreeMap::new(),
             systems: BTreeMap::new(), games: BTreeMap::new(), hotkeys: Hotkeys::default(),
-            builtin_sticks: false,
+            builtin_sticks: false, auto_port1: false,
         }
     }
 }
@@ -197,6 +202,7 @@ impl Controls {
     /// with this one; Port 1 is never left empty.
     pub fn assign(&mut self, port: usize, fp: &str) {
         if port >= PORTS { return; }
+        self.auto_port1 = false;
         let old = std::mem::take(&mut self.ports[port]);
         if let Some(other) = self.port_of(fp) {
             self.ports[other] = if other == 0 && old.is_empty() { BUILTIN.to_owned() } else { old };
