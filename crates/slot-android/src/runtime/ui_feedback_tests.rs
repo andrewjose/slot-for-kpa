@@ -1034,3 +1034,26 @@ fn a_select_tap_reaches_the_game_as_long_as_it_was_held() {
     assert_eq!(super::select_tap_frames_for(Duration::from_millis(200)), 12);
     assert_eq!(super::select_tap_frames_for(Duration::from_secs(3)), 30);
 }
+
+#[test]
+fn a_held_select_reaches_the_game_live_once_no_hotkey_came() {
+    use std::time::{Duration, Instant};
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    // Just pressed: still waiting to see if a hotkey follows.
+    engine.select_down_at = Some(Instant::now());
+    engine.select_tap_held = Instant::now();
+    engine.select_goes_live();
+    assert!(engine.buttons & ButtonMask::SELECT == 0);
+    // Held past the window: the game's, for as long as it stays down.
+    engine.select_tap_held = Instant::now() - Duration::from_millis(100);
+    engine.select_goes_live();
+    assert!(engine.buttons & ButtonMask::SELECT != 0);
+    assert!(engine.select_forwarded, "its release is a plain release, not a tap");
+    // A hotkey within the window keeps it from the game.
+    engine.buttons &= !ButtonMask::SELECT;
+    engine.select_forwarded = false;
+    engine.select_chorded = true;
+    engine.select_goes_live();
+    assert!(engine.buttons & ButtonMask::SELECT == 0);
+}

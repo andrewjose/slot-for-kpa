@@ -208,6 +208,11 @@ const SELECT_TAP_FRAMES: u8 = 6;
 /// half a second. Three frames was too short for games that skip input
 /// reads while busy: Link's Awakening DX's map on Gambatte needed SELECT
 /// held (Andrew, RG Rotate, 2026-11-28).
+/// SELECT held this long with no hotkey is the game's: from then on it
+/// reaches the game live, for as long as it stays down (RetroArch's Hotkey
+/// Enable Delay, 5 frames). A hotkey within the window keeps SELECT from the
+/// game entirely; one after it lets SELECT go first (Andrew 2026-11-28).
+const SELECT_LIVE_AFTER: Duration = Duration::from_millis(83);
 fn select_tap_frames_for(held: Duration) -> u8 {
     let frames = (held.as_secs_f32() * 60.0).round() as u32;
     frames.clamp(u32::from(SELECT_TAP_FRAMES), 30) as u8
@@ -2285,6 +2290,23 @@ impl Engine {
                     _=>ShelfOverlay::GameMenu {row:0},
                 };
             }
+        }
+    }
+
+    /// SELECT held past SELECT_LIVE_AFTER with no hotkey: the game's, live
+    /// (both the original gestures and changed hotkeys with SELECT as the
+    /// Hotkey Button). Checked every drawn frame, before the core steps.
+    fn select_goes_live(&mut self) {
+        if self.select_tap_held.elapsed() < SELECT_LIVE_AFTER { return; }
+        if self.select_down_at.is_some() && !self.select_chorded && !self.select_forwarded {
+            self.select_forwarded = true;
+            self.buttons |= ButtonMask::SELECT;
+        }
+        if self.hk_mod_down && self.controls.hotkeys.hotkey_button() == 109
+            && !self.hk_chorded && !self.hk_forwarded
+        {
+            self.hk_forwarded = true;
+            self.buttons |= ButtonMask::SELECT;
         }
     }
 
@@ -7912,6 +7934,8 @@ impl Engine {
         // The slot sliding back down over the game just resumed.
         let mut footer_draws = Vec::new();
         self.draw_game_footer(&mut footer_draws);
+        // Before this frame's input reaches the core.
+        if self.game.is_some() { self.select_goes_live(); }
         if let Some(session) = self.game.as_mut() {
             // Resume only after the remote has also left its pause menu;
             // LinkPlay::frame holds either core while peer_paused is true.
