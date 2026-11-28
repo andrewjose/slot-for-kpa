@@ -54,6 +54,17 @@ pub struct LcdParams {
     pub glare_spread: f32,
     /// PT_FILM_TUNING, 0.5..2.
     pub colour_shift: f32,
+    /// Shimmerless CRT's GRID_RATIO_Y and GRID_OPACITY_Y, 0..1.
+    pub scan_thickness: f32,
+    pub scan_opacity: f32,
+    /// crt-1tap / crt-2tap: MIN_THICK, MAX_THICK, THICK_FALLOFF, H_SMOOTH,
+    /// V_SMOOTH, SUBPX_POS.
+    pub beam_min: f32,
+    pub beam_max: f32,
+    pub beam_falloff: f32,
+    pub h_smooth: f32,
+    pub v_smooth: f32,
+    pub beam_offset: f32,
 }
 
 impl Default for LcdParams {
@@ -83,6 +94,14 @@ impl Default for LcdParams {
             glare: 0.15,
             glare_spread: 0.25,
             colour_shift: 1.0,
+            scan_thickness: 0.30,
+            scan_opacity: 0.30,
+            beam_min: 0.10,
+            beam_max: 0.95,
+            beam_falloff: 0.45,
+            h_smooth: 0.80,
+            v_smooth: 1.0,
+            beam_offset: 0.31,
         }
     }
 }
@@ -101,6 +120,14 @@ impl LcdParams {
             [flag(self.shadows), flag(self.edge_shadow), self.shadow_opacity, self.shadow_blur],
             [self.rainbow, self.band_density, self.film_noise, self.film_scale],
             [self.glare, self.glare_spread, self.colour_shift, 0.0],
+        ]
+    }
+
+    /// `u_scan0` and `u_scan1`: the even-scanline shaders' settings.
+    pub fn scan_uniforms(&self) -> [[f32; 4]; 2] {
+        [
+            [self.scan_thickness, self.scan_opacity, self.beam_min, self.beam_max],
+            [self.beam_falloff, self.h_smooth, self.v_smooth, self.beam_offset],
         ]
     }
 }

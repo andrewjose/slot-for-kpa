@@ -29,6 +29,8 @@ struct GameProgram {
     u_dm_bgc: gl::types::GLint,
     u_dm_lum: gl::types::GLint,
     u_curve: gl::types::GLint,
+    /// The even-scanline shaders' settings (LcdParams::scan_uniforms).
+    u_scan: [gl::types::GLint; 2],
 }
 
 impl GameProgram {
@@ -63,6 +65,7 @@ impl GameProgram {
             u_dm_bgc: at("u_dm_bgc"),
             u_dm_lum: at("u_dm_lum"),
             u_curve: at("u_curve"),
+            u_scan: ["u_scan0", "u_scan1"].map(at),
         })
     }
 }
@@ -466,6 +469,9 @@ impl GamePass {
             gl::Uniform4f(p.u_pic, pic[0], pic[1], pic[2], pic[3]);
             gl::Uniform2f(p.u_light, self.light[0], self.light[1]);
             gl::Uniform1f(p.u_curve, self.curve);
+            for (at, v) in p.u_scan.iter().zip(self.lcd_params.scan_uniforms()) {
+                gl::Uniform4f(*at, v[0], v[1], v[2], v[3]);
+            }
             if self.lcd != LcdEffect::Off {
                 let [x, y] = self.lcd_params.shadow_offset;
                 gl::Uniform2f(p.u_shadow, x, y);

@@ -41,6 +41,16 @@ pub struct LcdSettings {
     pub film_scale: i16,   // hundredths, 10..=300
     pub glare: i16,        // hundredths, 0 = OFF
     pub glare_spread: i16, // hundredths, 5..=100
+    /// Shimmerless CRT (Andrew 2026-11-28).
+    pub scan_thickness: i16, // hundredths
+    pub scan_opacity: i16,   // hundredths
+    /// crt-1tap and crt-2tap.
+    pub beam_min: i16,     // hundredths
+    pub beam_max: i16,     // hundredths
+    pub beam_falloff: i16, // hundredths, 20..=200
+    pub h_smooth: i16,     // hundredths
+    pub v_smooth: i16,     // hundredths, 50..=400
+    pub beam_offset: i16,  // hundredths, -50..=50
 }
 
 impl Default for LcdSettings {
@@ -71,6 +81,14 @@ impl Default for LcdSettings {
             film_scale: 60,
             glare: 15,
             glare_spread: 25,
+            scan_thickness: 30,
+            scan_opacity: 30,
+            beam_min: 10,
+            beam_max: 95,
+            beam_falloff: 45,
+            h_smooth: 80,
+            v_smooth: 100,
+            beam_offset: 31,
         }
     }
 }
@@ -86,15 +104,36 @@ pub enum LcdPage {
     Sunlight,
     /// Sunlight Shimmer's glare, and the backing's texture.
     GlareTexture,
+    /// The even-scanline shaders' settings, offered on the home consoles'
+    /// Shader row (Andrew 2026-11-28).
+    ShimmerlessCrt,
+    Ntap,
 }
 
 impl LcdPage {
-    pub const ALL: [Self; 5] =
+    pub const ALL: [Self; 7] = [
+        Self::Transparency, Self::Color, Self::Shadows, Self::Sunlight, Self::GlareTexture,
+        Self::ShimmerlessCrt, Self::Ntap,
+    ];
+    /// The Game Boys' LCD EFFECT list.
+    pub const LCD: [Self; 5] =
         [Self::Transparency, Self::Color, Self::Shadows, Self::Sunlight, Self::GlareTexture];
+    /// The home consoles' SHADER SETTINGS list.
+    pub const SCAN: [Self; 2] = [Self::ShimmerlessCrt, Self::Ntap];
 
-    /// The page's row in the LCD EFFECT list.
+    /// The page's place in `ALL` (its text and its menu cursor).
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
+
+    /// The list this page belongs to.
+    pub fn list(self) -> &'static [Self] {
+        if Self::SCAN.contains(&self) { &Self::SCAN } else { &Self::LCD }
+    }
+
+    /// The page's row in its list.
+    pub fn row(self) -> usize {
+        self.list().iter().position(|p| *p == self).unwrap_or(0)
     }
 
     pub fn name(self) -> &'static str {
@@ -104,6 +143,8 @@ impl LcdPage {
             Self::Shadows => "Shadows",
             Self::Sunlight => "Sunlight Shimmer",
             Self::GlareTexture => "Glare & Texture",
+            Self::ShimmerlessCrt => "Shimmerless CRT",
+            Self::Ntap => "crt-1tap & crt-2tap",
         }
     }
 
@@ -114,6 +155,8 @@ impl LcdPage {
             Self::Shadows => "SHADOWS",
             Self::Sunlight => "SUNLIGHT SHIMMER",
             Self::GlareTexture => "GLARE & TEXTURE",
+            Self::ShimmerlessCrt => "SHIMMERLESS CRT",
+            Self::Ntap => "CRT-1TAP & CRT-2TAP",
         }
     }
 
@@ -130,6 +173,8 @@ impl LcdPage {
             Self::Shadows => &[Shadows, EdgeShadow, OffsetX, OffsetY, Opacity, Blur],
             Self::Sunlight => &[Rainbow, ColourShift, BandDensity, FilmNoise, FilmScale],
             Self::GlareTexture => &[Glare, GlareSpread, BackgroundTexture],
+            Self::ShimmerlessCrt => &[ScanThickness, ScanOpacity],
+            Self::Ntap => &[BeamMin, BeamMax, BeamFalloff, HSmooth, VSmooth, BeamOffset],
         }
     }
 }
@@ -162,6 +207,14 @@ pub enum LcdField {
     Glare,
     GlareSpread,
     BackgroundTexture,
+    ScanThickness,
+    ScanOpacity,
+    BeamMin,
+    BeamMax,
+    BeamFalloff,
+    HSmooth,
+    VSmooth,
+    BeamOffset,
 }
 
 const ON_OFF: &[&str] = &["OFF", "ON"];
@@ -184,14 +237,15 @@ const fn optional(max: i16, step: i16) -> Kind {
 }
 
 impl LcdField {
-    pub const ALL: [Self; 25] = {
+    pub const ALL: [Self; 33] = {
         use LcdField::*;
         [
             TransparentPixels, Transparency, WhiteThreshold, WhiteBoost, BrightnessMode,
             BackingTint, TintIntensity, BackingBrightness, Polarizer, Saturation,
             PixelBrightness, Shadows, EdgeShadow, OffsetX, OffsetY, Opacity, Blur,
             Rainbow, ColourShift, BandDensity, FilmNoise, FilmScale, Glare, GlareSpread,
-            BackgroundTexture,
+            BackgroundTexture, ScanThickness, ScanOpacity, BeamMin, BeamMax, BeamFalloff,
+            HSmooth, VSmooth, BeamOffset,
         ]
     };
 
@@ -227,6 +281,14 @@ impl LcdField {
             Self::Glare => "Glare",
             Self::GlareSpread => "Glare Spread",
             Self::BackgroundTexture => "Backing Texture",
+            Self::ScanThickness => "Scanline Thickness",
+            Self::ScanOpacity => "Scanline Opacity",
+            Self::BeamMin => "Thickness on Dark",
+            Self::BeamMax => "Thickness on Bright",
+            Self::BeamFalloff => "Thickness Curve",
+            Self::HSmooth => "Horizontal Smoothing",
+            Self::VSmooth => "Vertical Smoothing",
+            Self::BeamOffset => "Scanline Position",
         }
     }
 
@@ -256,6 +318,12 @@ impl LcdField {
             Self::Glare => optional(100, 5),
             Self::GlareSpread => hundredths(5, 100, 5),
             Self::BackgroundTexture => Kind::Choice(&["FAST", "FULL"]),
+            // The shaders' own #pragma parameter ranges and steps.
+            Self::ScanThickness | Self::ScanOpacity => hundredths(0, 100, 1),
+            Self::BeamMin | Self::BeamMax | Self::HSmooth => hundredths(0, 100, 5),
+            Self::BeamFalloff => hundredths(20, 200, 5),
+            Self::VSmooth => hundredths(50, 400, 5),
+            Self::BeamOffset => hundredths(-50, 50, 1),
         }
     }
 
@@ -286,6 +354,14 @@ impl LcdField {
             Self::Glare => p.glare,
             Self::GlareSpread => p.glare_spread,
             Self::BackgroundTexture => i16::from(p.full_texture),
+            Self::ScanThickness => p.scan_thickness,
+            Self::ScanOpacity => p.scan_opacity,
+            Self::BeamMin => p.beam_min,
+            Self::BeamMax => p.beam_max,
+            Self::BeamFalloff => p.beam_falloff,
+            Self::HSmooth => p.h_smooth,
+            Self::VSmooth => p.v_smooth,
+            Self::BeamOffset => p.beam_offset,
         }
     }
 
@@ -317,6 +393,14 @@ impl LcdField {
             Self::Glare => p.glare = v,
             Self::GlareSpread => p.glare_spread = v,
             Self::BackgroundTexture => p.full_texture = v != 0,
+            Self::ScanThickness => p.scan_thickness = v,
+            Self::ScanOpacity => p.scan_opacity = v,
+            Self::BeamMin => p.beam_min = v,
+            Self::BeamMax => p.beam_max = v,
+            Self::BeamFalloff => p.beam_falloff = v,
+            Self::HSmooth => p.h_smooth = v,
+            Self::VSmooth => p.v_smooth = v,
+            Self::BeamOffset => p.beam_offset = v,
         }
     }
 
@@ -373,6 +457,16 @@ impl LcdSettings {
         self
     }
 
+    /// Reset to Defaults on one list: only its pages' values.
+    pub fn reset(&mut self, list: &[LcdPage]) {
+        let defaults = Self::default();
+        for page in list {
+            for field in page.fields() {
+                field.set(self, field.get(&defaults));
+            }
+        }
+    }
+
     /// The parameters in the shader's units.
     pub fn shader(&self) -> LcdParams {
         let h = |v: i16| f32::from(v) / 100.0;
@@ -402,6 +496,14 @@ impl LcdSettings {
             glare: h(self.glare),
             glare_spread: h(self.glare_spread),
             colour_shift: h(self.colour_shift),
+            scan_thickness: h(self.scan_thickness),
+            scan_opacity: h(self.scan_opacity),
+            beam_min: h(self.beam_min),
+            beam_max: h(self.beam_max),
+            beam_falloff: h(self.beam_falloff),
+            h_smooth: h(self.h_smooth),
+            v_smooth: h(self.v_smooth),
+            beam_offset: h(self.beam_offset),
         }
     }
 }
@@ -422,8 +524,13 @@ mod tests {
             assert_eq!(pages, 1, "{field:?}");
         }
         assert!(LcdPage::ALL.iter().all(|p| p.fields().len() <= 6));
-        // The page list plus Reset to Defaults is itself one page.
-        assert!(LcdPage::ALL.len() < 6);
+        // Each page list plus Reset to Defaults is itself one page, and
+        // the two lists together are every page, each once.
+        assert!(LcdPage::LCD.len() < 6 && LcdPage::SCAN.len() < 6);
+        assert_eq!(LcdPage::LCD.len() + LcdPage::SCAN.len(), LcdPage::ALL.len());
+        for page in LcdPage::ALL {
+            assert_eq!(page.list()[page.row()], page);
+        }
         assert!(LcdPage::ALL.iter().enumerate().all(|(i, p)| p.index() == i));
         assert!(LcdField::ALL.iter().enumerate().all(|(i, f)| f.index() == i));
     }

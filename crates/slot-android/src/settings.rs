@@ -451,6 +451,10 @@ impl Shader {
             Self::Crt2tap => ScreenEffect::Crt2tap,
         }
     }
+    /// The shaders with a SHADER SETTINGS page (A on their row).
+    pub fn has_settings(self) -> bool {
+        matches!(self, Self::ShimmerlessCrt | Self::Crt1tap | Self::Crt2tap)
+    }
     pub fn includes_gba_color(self) -> bool {
         // Simpletex on the GBA lost its own GBA Color in 2.2.1: Color
         // Correction is an option there too (Siham 2026-11-10).

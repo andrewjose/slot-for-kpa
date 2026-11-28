@@ -725,15 +725,26 @@ fn lcd_texts() -> impl Iterator<Item = &'static str> {
         .chain(LcdPage::ALL.map(LcdPage::name))
         .chain(LcdPage::ALL.map(LcdPage::title))
         .chain(LcdField::ALL.map(LcdField::label))
+        .chain(["SHADER SETTINGS"])
 }
+/// The home consoles' list heading (the even-scanline shaders' settings).
+const SCAN_HEADING: usize = LCD_TEXT + 2 + 2 * LcdPage::ALL.len() + LcdField::ALL.len();
 fn lcd_page_name(page: LcdPage) -> usize { LCD_TEXT + 2 + page.index() }
 fn lcd_page_title(page: LcdPage) -> usize { LCD_TEXT + 2 + LcdPage::ALL.len() + page.index() }
 fn lcd_field_label(field: LcdField) -> usize {
     LCD_TEXT + 2 + 2 * LcdPage::ALL.len() + field.index()
 }
-/// The page list: one row per page, then Reset to Defaults.
-fn lcd_list() -> Vec<usize> {
-    LcdPage::ALL.into_iter().map(lcd_page_name).chain([LCD_RESET]).collect()
+/// A page list: one row per page, then Reset to Defaults.
+fn lcd_list(pages: &[LcdPage]) -> Vec<usize> {
+    pages.iter().copied().map(lcd_page_name).chain([LCD_RESET]).collect()
+}
+/// The home consoles' Shader row keys, and their systems.
+fn home_shader_platform(key: usize) -> Option<Platform> {
+    Some(match key {
+        47 => Platform::Nes, 48 => Platform::Snes, 49 => Platform::Md,
+        70 => Platform::Psx, 73 => Platform::Tgcd,
+        _ => return None,
+    })
 }
 /// In-game Screen keys that change the picture itself: the paused game's
 /// look is redone after them (each system's shader, palette, LCD Effect).
@@ -4011,7 +4022,8 @@ impl Engine {
                                 19 | 20 => self.overlay = ShelfOverlay::PauseScreenSettings {
                                     row: move_menu_row(row,code,self.pause_screen_page_rows().len()),
                                 },
-                                96 if self.pause_screen_page_key(row).is_some_and(lcd_key) =>
+                                96 if self.pause_screen_page_key(row)
+                                    .is_some_and(|key| self.adjust_key(key, true)) =>
                                     self.open_lcd(LcdFrom::Pause { row }),
                                 21 | 22 if self.pause_screen_page_key(row) == Some(CURVE_KEY) => {
                                     self.change_setting(CURVE_KEY, code == 22);
@@ -4351,7 +4363,8 @@ impl Engine {
                                 },
                                 96 if row+1==Self::system_page_rows(platform).len() =>
                                     self.overlay=Self::layout_entry(platform, false),
-                                96 if Self::system_page_keys(platform).get(row).copied().is_some_and(lcd_key) =>
+                                96 if Self::system_page_keys(platform).get(row).copied()
+                                    .is_some_and(|key| self.adjust_key(key, false)) =>
                                     self.open_lcd(LcdFrom::Systems { platform, row }),
                                 21 | 22 | 96 => if let Some(key)=Self::system_page_keys(platform).get(row).copied()
                                     .filter(|key| *key!=usize::MAX) {
@@ -5100,6 +5113,26 @@ impl Engine {
         if self.game.is_some() { self.redraw_paused_game(); }
     }
 
+    /// The pages A opened: the Game Boys' LCD Effect, or the home
+    /// consoles' Shader Settings (the even-scanline shaders).
+    fn lcd_pages(&self, from: LcdFrom) -> &'static [LcdPage] {
+        let platform = match from {
+            LcdFrom::Systems { platform, .. } => platform,
+            LcdFrom::Pause { .. } => self.current_cart_platform(),
+        };
+        if platform.handheld() { &LcdPage::LCD } else { &LcdPage::SCAN }
+    }
+
+    /// A settings row whose A opens a parameter list: a Game Boy's LCD
+    /// Effect, or a home console's Shader when its shader has settings
+    /// (`in_game`: the paused game's own shader).
+    fn adjust_key(&self, key: usize, in_game: bool) -> bool {
+        if lcd_key(key) { return true; }
+        let Some(platform) = home_shader_platform(key) else { return false };
+        let shader = if in_game { self.game_shader() } else { self.settings.shader_for(platform) };
+        shader.has_settings()
+    }
+
     fn open_lcd(&mut self, from: LcdFrom) {
         self.lcd_preview = false;
         self.overlay = ShelfOverlay::LcdEffect { from, page: None, row: 0 };
@@ -5123,19 +5156,25 @@ impl Engine {
                 self.overlay = ShelfOverlay::None;
             }
             (None, 19 | 20) => {
-                self.overlay = at(None, move_menu_row(row, code, LcdPage::ALL.len() + 1));
+                let rows = self.lcd_pages(from).len() + 1;
+                self.overlay = at(None, move_menu_row(row, code, rows));
             }
-            (None, 96) => match LcdPage::ALL.get(row) {
+            (None, 96) => match self.lcd_pages(from).get(row) {
                 Some(&page) => {
                     self.overlay = at(Some(page), 0);
                     self.refresh_lcd_values();
                 }
                 None => {
-                    self.settings.lcd_params = LcdSettings::default();
+                    let pages = self.lcd_pages(from);
+                    self.settings.lcd_params.reset(pages);
                     self.lcd_dirty_since = None;
                     self.persist_settings();
                     self.push_lcd_params();
-                    set_message("The LCD Effect is back to its defaults.".into());
+                    set_message(if pages == &LcdPage::LCD[..] {
+                        "The LCD Effect is back to its defaults."
+                    } else {
+                        "The shader settings are back to their defaults."
+                    }.into());
                 }
             },
             (None, 97) => {
@@ -5158,7 +5197,7 @@ impl Engine {
             }
             (Some(page), 97) => {
                 self.lcd_preview = false;
-                self.overlay = at(None, page.index());
+                self.overlay = at(None, page.row());
             }
             _ => {}
         }
@@ -5239,10 +5278,15 @@ impl Engine {
             ShelfOverlay::ScreenSystemSettings { platform,row } =>
                 (16u8,row,Self::system_page_rows(platform).len()),
             ShelfOverlay::GameplaySettings { row } => (6u8, row, GAMEPLAY_KEYS.len()),
-            ShelfOverlay::LcdEffect { page: None, row, .. } =>
-                (40u8, row, LcdPage::ALL.len() + 1),
+            // Counted from the lists the pages draw (lcd_list, fields), so the
+            // highlight bar stays on its row. Ids 40, 49 and 50+ are free
+            // (42 is the Black Frames page).
+            ShelfOverlay::LcdEffect { from, page: None, row } => {
+                let pages = self.lcd_pages(from);
+                (if pages == &LcdPage::LCD[..] { 40u8 } else { 49u8 }, row, lcd_list(pages).len())
+            }
             ShelfOverlay::LcdEffect { page: Some(page), row, .. } =>
-                (41u8 + page.index() as u8, row, page.fields().len()),
+                (50u8 + page.index() as u8, row, page.fields().len()),
             ShelfOverlay::CartStudio => (30u8, 0, 0),
             ShelfOverlay::CartLibrary => (31u8, 0, 0),
             _ => (0, 0, 0),
@@ -6607,7 +6651,8 @@ impl Engine {
         // The original Back / Change physical keycap legend; on the in-game
         // Screen page, either side of the seated cart. On an LCD Effect
         // row, A opens its parameters.
-        let lcd_row = keys.get(row).copied().is_some_and(lcd_key);
+        let in_game = matches!(self.overlay, ShelfOverlay::PauseScreenSettings { .. });
+        let lcd_row = keys.get(row).copied().is_some_and(|key| self.adjust_key(key, in_game));
         if self.screen_panel() {
             // B Back | L1 R1 Size; where the screen already has the
             // system's shape there is no size: arrows Change.
@@ -7103,8 +7148,10 @@ impl Engine {
                 let keys=Self::system_page_keys(platform);
                 self.draw_settings_menu(Self::screen_title(platform),&rows,row,&keys,out);
             }
-            ShelfOverlay::LcdEffect { page: None, row, .. } => {
-                self.draw_original_style_menu(LCD_HEADING, &lcd_list(), row, out);
+            ShelfOverlay::LcdEffect { from, page: None, row } => {
+                let pages = self.lcd_pages(from);
+                let heading = if pages == &LcdPage::LCD[..] { LCD_HEADING } else { SCAN_HEADING };
+                self.draw_original_style_menu(heading, &lcd_list(pages), row, out);
             }
             ShelfOverlay::LcdEffect { from, page: Some(page), row } => {
                 self.draw_lcd_page(from, page, row, out);

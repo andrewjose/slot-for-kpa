@@ -696,7 +696,7 @@ fn lcd_effect_menus_edit_the_shared_parameters() {
 
     // Reset to Defaults is the list's last row.
     engine.open_lcd(from);
-    for _ in 0..LcdPage::ALL.len() { key(&mut engine, 20); }
+    for _ in 0..LcdPage::LCD.len() { key(&mut engine, 20); }
     key(&mut engine, 96);
     assert_eq!(engine.settings.lcd_params, LcdSettings::default());
     // START leaves every shelf menu.
@@ -947,4 +947,80 @@ fn port1_lent_to_a_pad_goes_back_to_the_built_in_controls() {
     engine.controls.assign(0, "xbox-fp");
     engine.controllers_changed(vec![xbox, own]);
     assert_eq!(engine.controls.on_port(0), Some("xbox-fp"));
+}
+
+#[test]
+fn shader_settings_open_from_a_home_consoles_shader_row() {
+    use crate::lcd_params::{LcdPage, LcdSettings};
+    use crate::settings::Shader;
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    let key = |engine: &mut Engine, code: i32| {
+        engine.handle(Input::Key(code, true));
+        engine.handle(Input::Key(code, false));
+    };
+    let draws = |engine: &Engine| {
+        let mut out = Vec::new();
+        engine.draw_overlay(&mut out);
+        out.len()
+    };
+    let platform = Platform::Md;
+    let row = Engine::system_page_keys(platform).iter().position(|k| *k == 49).unwrap();
+    engine.overlay = ShelfOverlay::ScreenSystemSettings { platform, row };
+    // A shader without settings: A still changes the shader, as before.
+    engine.settings.shader_md = Shader::ZfastCrt;
+    key(&mut engine, 96);
+    assert_ne!(engine.settings.shader_md, Shader::ZfastCrt);
+    assert_eq!(engine.overlay, ShelfOverlay::ScreenSystemSettings { platform, row });
+    // crt-1tap: A opens SHADER SETTINGS, two pages and Reset.
+    engine.settings.shader_md = Shader::Crt1tap;
+    key(&mut engine, 96);
+    let from = LcdFrom::Systems { platform, row };
+    assert_eq!(engine.overlay, ShelfOverlay::LcdEffect { from, page: None, row: 0 });
+    assert_eq!(engine.settings.shader_md, Shader::Crt1tap, "A opens, it does not switch");
+    assert_eq!(engine.menu_cursor().2, LcdPage::SCAN.len() + 1, "the bar counts the drawn rows");
+    assert!(draws(&engine) > 0);
+    // crt-1tap & crt-2tap, Vertical Smoothing: 1.00 -> 1.05.
+    key(&mut engine, 20);
+    key(&mut engine, 96);
+    assert_eq!(engine.overlay, ShelfOverlay::LcdEffect { from, page: Some(LcdPage::Ntap), row: 0 });
+    for _ in 0..4 { key(&mut engine, 20); }
+    key(&mut engine, 22);
+    assert_eq!(engine.settings.lcd_params.v_smooth, 105);
+    assert!(engine.lcd_dirty_since.is_some(), "saved once the edits settle");
+    // B back onto the page's own row of this list.
+    key(&mut engine, 97);
+    assert_eq!(engine.overlay, ShelfOverlay::LcdEffect { from, page: None, row: 1 });
+    // Reset to Defaults resets these, not the LCD Effect's.
+    engine.settings.lcd_params.transparency = 33;
+    key(&mut engine, 20);
+    key(&mut engine, 96);
+    assert_eq!(engine.settings.lcd_params.v_smooth, LcdSettings::default().v_smooth);
+    assert_eq!(engine.settings.lcd_params.transparency, 33);
+}
+
+#[test]
+fn every_parameter_list_and_page_counts_the_rows_it_draws() {
+    use crate::lcd_params::LcdPage;
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    let mut ids = std::collections::HashSet::new();
+    for platform in [Platform::Gbc, Platform::Md] {
+        let from = LcdFrom::Systems { platform, row: 0 };
+        let pages = engine.lcd_pages(from);
+        engine.overlay = ShelfOverlay::LcdEffect { from, page: None, row: 0 };
+        let (id, _, count) = engine.menu_cursor();
+        assert_eq!(count, pages.len() + 1, "{platform:?}: each page, then Reset");
+        assert!(ids.insert(id));
+        for &page in pages {
+            engine.overlay = ShelfOverlay::LcdEffect { from, page: Some(page), row: 0 };
+            let (id, _, count) = engine.menu_cursor();
+            assert_eq!(count, page.fields().len(), "{page:?}");
+            assert!(count <= engine.lcd_value_faces.len(), "{page:?}: a face per row");
+            assert!(ids.insert(id), "{page:?}: its own cursor id");
+        }
+    }
+    // None of them is another page's id (Black Frames is 42).
+    engine.overlay = ShelfOverlay::PauseBfiSettings { row: 0 };
+    assert!(!ids.contains(&engine.menu_cursor().0));
 }

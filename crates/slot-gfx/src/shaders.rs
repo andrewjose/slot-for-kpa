@@ -65,6 +65,10 @@ uniform vec4 u_pic;
 /* Curvature (CRT-Pi, GDV Trinitron, Geom Deluxe, Fakelottes): 0 flat, 1
    crt-pi's own 0.10 x / 0.15 y barrel. */
 uniform float u_curve;
+// The even-scanline shaders' settings: Shimmerless CRT's thickness and
+// opacity, crt-Ntap's min/max thickness; falloff, smoothing h/v, offset.
+uniform vec4 u_scan0;
+uniform vec4 u_scan1;
 varying vec2 v_uv;
 /* The CRT shaders' rows: a frame of more than 300 lines (PlayStation 480i,
    SNES/Mega Drive interlaced) is two fields, so its scanlines keep the
@@ -233,7 +237,7 @@ vec3 pixel_aa(vec2 uv) {
 /* zadpos's sharp-shimmerless-scanlines (Woohyun-Kang/Sharp-Shimmerless-
    Shader, public domain): each screen pixel takes the area every game pixel
    and every scanline gap covers in it, so pixels and scanlines stay even at
-   any size. Scanline thickness 0.3, opacity 0.3, its defaults; its
+   any size. Thickness and opacity from u_scan0 (0.3, 0.3 its defaults); its
    -curvature-scanlines twin is this with slot.'s Curvature (Andrew
    2026-11-28). Worked in game-texel space (slot. bends uv before). */
 vec3 shimmerless_scanlines(vec2 uv) {
@@ -243,8 +247,8 @@ vec3 shimmerless_scanlines(vec2 uv) {
     vec2 br = t + 0.5*inv;
     vec2 ttl = floor(tl);
     vec2 tbr = floor(br);
-    vec2 ratio = vec2(1.0, 0.7);
-    vec2 alpha = vec2(1.0, 0.7);
+    vec2 ratio = vec2(1.0, 1.0 - u_scan0.x);
+    vec2 alpha = vec2(1.0, 1.0 - u_scan0.y);
     vec2 ftl = fract(tl);
     vec2 fbr = fract(br);
     vec2 area_tl = mix(ratio - ftl + alpha*(1.0 - ratio), alpha*(1.0 - ratio), step(ratio, ftl));
@@ -260,11 +264,12 @@ vec3 shimmerless_scanlines(vec2 uv) {
 /* fishku's crt-1tap v1.4 and crt-2tap v1.0 (libretro slang-shaders,
    public domain): one sharp beam per game line, its coverage of each screen
    pixel's height worked out exactly, so the scanlines hold still at any
-   size. Their defaults: thickness 0.1 dark .. 0.95 bright, falloff 0.45,
-   horizontal smoothing 0.8, vertical 1.0, beam offset 0.31. */
+   size. Settings in u_scan0.zw / u_scan1 (defaults: thickness 0.1 dark ..
+   0.95 bright, falloff 0.45, horizontal smoothing 0.8, vertical 1.0, beam
+   offset 0.31). */
 vec3 ntap_width(vec3 signal) {
-    vec3 shaped = pow(clamp(signal, 0.0, 1.0), vec3(0.45));
-    return min(mix(vec3(0.1), vec3(0.95), shaped), vec3(1.0));
+    vec3 shaped = pow(clamp(signal, 0.0, 1.0), vec3(u_scan1.x));
+    return min(mix(vec3(u_scan0.z), vec3(u_scan0.w), shaped), vec3(1.0));
 }
 vec3 ntap_prefix(float y, vec3 width) {
     float cell = floor(y);
@@ -273,15 +278,15 @@ vec3 ntap_prefix(float y, vec3 width) {
 }
 float ntap_x(float src_x) {
     float xi = floor(src_x);
-    float slope = mix(6.0, 1.0, 0.8);
+    float slope = mix(6.0, 1.0, u_scan1.y);
     float x = 2.0*(src_x - xi) - 1.0;
     float offset = 0.5 + 0.5*slope*x*inversesqrt(1.0 + (slope*slope - 1.0)*x*x);
     return (xi + offset + 0.5)/crt_src.x;
 }
 vec3 crt_ntap(vec2 uv, bool two) {
-    vec2 src = uv*crt_src - vec2(0.5, 0.31);
+    vec2 src = uv*crt_src - vec2(0.5, u_scan1.w);
     float sx = ntap_x(src.x);
-    float fh = (u_uv.w*crt_src.y)/(u_rect.w*u_fbo.y);
+    float fh = (u_uv.w*crt_src.y)/(u_rect.w*u_fbo.y)*u_scan1.z;
     if (!two) {
         vec3 s = nearest_bilinear(vec2(sx, (floor(src.y) + 0.5)/crt_src.y));
         vec3 w = ntap_width(s);
