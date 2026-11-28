@@ -44,6 +44,7 @@ pub struct LcdSettings {
     /// Shimmerless CRT (Andrew 2026-11-28).
     pub scan_thickness: i16, // hundredths
     pub scan_opacity: i16,   // hundredths
+    pub scan_curve: i16,     // hundredths, Shimmerless CRT's own Curvature
     /// crt-1tap and crt-2tap.
     pub beam_min: i16,     // hundredths
     pub beam_max: i16,     // hundredths
@@ -83,6 +84,7 @@ impl Default for LcdSettings {
             glare_spread: 25,
             scan_thickness: 30,
             scan_opacity: 30,
+            scan_curve: 0,
             beam_min: 10,
             beam_max: 95,
             beam_falloff: 45,
@@ -173,7 +175,7 @@ impl LcdPage {
             Self::Shadows => &[Shadows, EdgeShadow, OffsetX, OffsetY, Opacity, Blur],
             Self::Sunlight => &[Rainbow, ColourShift, BandDensity, FilmNoise, FilmScale],
             Self::GlareTexture => &[Glare, GlareSpread, BackgroundTexture],
-            Self::ShimmerlessCrt => &[ScanThickness, ScanOpacity],
+            Self::ShimmerlessCrt => &[ScanThickness, ScanOpacity, ScanCurvature],
             Self::Ntap => &[BeamMin, BeamMax, BeamFalloff, HSmooth, VSmooth, BeamOffset],
         }
     }
@@ -209,6 +211,7 @@ pub enum LcdField {
     BackgroundTexture,
     ScanThickness,
     ScanOpacity,
+    ScanCurvature,
     BeamMin,
     BeamMax,
     BeamFalloff,
@@ -237,14 +240,14 @@ const fn optional(max: i16, step: i16) -> Kind {
 }
 
 impl LcdField {
-    pub const ALL: [Self; 33] = {
+    pub const ALL: [Self; 34] = {
         use LcdField::*;
         [
             TransparentPixels, Transparency, WhiteThreshold, WhiteBoost, BrightnessMode,
             BackingTint, TintIntensity, BackingBrightness, Polarizer, Saturation,
             PixelBrightness, Shadows, EdgeShadow, OffsetX, OffsetY, Opacity, Blur,
             Rainbow, ColourShift, BandDensity, FilmNoise, FilmScale, Glare, GlareSpread,
-            BackgroundTexture, ScanThickness, ScanOpacity, BeamMin, BeamMax, BeamFalloff,
+            BackgroundTexture, ScanThickness, ScanOpacity, ScanCurvature, BeamMin, BeamMax, BeamFalloff,
             HSmooth, VSmooth, BeamOffset,
         ]
     };
@@ -283,6 +286,7 @@ impl LcdField {
             Self::BackgroundTexture => "Backing Texture",
             Self::ScanThickness => "Scanline Thickness",
             Self::ScanOpacity => "Scanline Opacity",
+            Self::ScanCurvature => "Curvature",
             Self::BeamMin => "Thickness on Dark",
             Self::BeamMax => "Thickness on Bright",
             Self::BeamFalloff => "Thickness Curve",
@@ -319,7 +323,7 @@ impl LcdField {
             Self::GlareSpread => hundredths(5, 100, 5),
             Self::BackgroundTexture => Kind::Choice(&["FAST", "FULL"]),
             // The shaders' own #pragma parameter ranges and steps.
-            Self::ScanThickness | Self::ScanOpacity => hundredths(0, 100, 1),
+            Self::ScanThickness | Self::ScanOpacity | Self::ScanCurvature => hundredths(0, 100, 1),
             Self::BeamMin | Self::BeamMax | Self::HSmooth => hundredths(0, 100, 5),
             Self::BeamFalloff => hundredths(20, 200, 5),
             Self::VSmooth => hundredths(50, 400, 5),
@@ -356,6 +360,7 @@ impl LcdField {
             Self::BackgroundTexture => i16::from(p.full_texture),
             Self::ScanThickness => p.scan_thickness,
             Self::ScanOpacity => p.scan_opacity,
+            Self::ScanCurvature => p.scan_curve,
             Self::BeamMin => p.beam_min,
             Self::BeamMax => p.beam_max,
             Self::BeamFalloff => p.beam_falloff,
@@ -395,6 +400,7 @@ impl LcdField {
             Self::BackgroundTexture => p.full_texture = v != 0,
             Self::ScanThickness => p.scan_thickness = v,
             Self::ScanOpacity => p.scan_opacity = v,
+            Self::ScanCurvature => p.scan_curve = v,
             Self::BeamMin => p.beam_min = v,
             Self::BeamMax => p.beam_max = v,
             Self::BeamFalloff => p.beam_falloff = v,
@@ -498,6 +504,7 @@ impl LcdSettings {
             colour_shift: h(self.colour_shift),
             scan_thickness: h(self.scan_thickness),
             scan_opacity: h(self.scan_opacity),
+            scan_curve: h(self.scan_curve),
             beam_min: h(self.beam_min),
             beam_max: h(self.beam_max),
             beam_falloff: h(self.beam_falloff),

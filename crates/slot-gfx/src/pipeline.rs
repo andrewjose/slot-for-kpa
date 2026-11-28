@@ -30,7 +30,7 @@ struct GameProgram {
     u_dm_lum: gl::types::GLint,
     u_curve: gl::types::GLint,
     /// The even-scanline shaders' settings (LcdParams::scan_uniforms).
-    u_scan: [gl::types::GLint; 2],
+    u_scan: [gl::types::GLint; 3],
 }
 
 impl GameProgram {
@@ -65,7 +65,7 @@ impl GameProgram {
             u_dm_bgc: at("u_dm_bgc"),
             u_dm_lum: at("u_dm_lum"),
             u_curve: at("u_curve"),
-            u_scan: ["u_scan0", "u_scan1"].map(at),
+            u_scan: ["u_scan0", "u_scan1", "u_scan2"].map(at),
         })
     }
 }

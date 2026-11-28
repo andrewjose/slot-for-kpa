@@ -453,10 +453,11 @@ impl Shader {
     }
     /// The shaders the Curvature setting bends: the in-game Screen page
     /// shows its row for them. Must match the game shader's own test
-    /// (shaders.rs: modes 14-17 and 26-28).
+    /// (shaders.rs: u_curve on modes 14-17 and 27-28). Shimmerless CRT
+    /// bends by its own Curvature on its Shader Settings page instead.
     pub fn bends(self) -> bool {
         matches!(self, Self::CrtPi | Self::CrtGdvTrinitron | Self::CrtGeomDeluxe
-            | Self::Fakelottes | Self::ShimmerlessCrt | Self::Crt1tap | Self::Crt2tap)
+            | Self::Fakelottes | Self::Crt1tap | Self::Crt2tap)
     }
     /// The shaders with a SHADER SETTINGS page (A on their row).
     pub fn has_settings(self) -> bool {
@@ -1696,7 +1697,7 @@ mod tests {
         // shaders.rs bends modes 14..=17 and 26..=28 (u_curve).
         for shader in Shader::HOME {
             let mode = shader.effect().mode();
-            let gpu = (13.5..17.5).contains(&mode) || mode > 25.5;
+            let gpu = (13.5..17.5).contains(&mode) || mode > 26.5;
             assert_eq!(shader.bends(), gpu, "{shader:?}");
         }
     }

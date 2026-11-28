@@ -93,8 +93,12 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/slot_update_paths" />
         </provider>
+        <!-- Apps takes the orientation of the slot. screen beneath it, from
+             the first frame: upright in Portrait (it was locked to landscape
+             and opened sideways on the RG Rotate, Andrew 2026-11-28),
+             turning with the device on Follow device. -->
         <activity android:name=".AppsActivity"
             android:exported="false"
-            android:screenOrientation="landscape" />
+            android:screenOrientation="behind" />
     </application>
 </manifest>

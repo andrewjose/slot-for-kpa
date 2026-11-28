@@ -57,6 +57,8 @@ pub struct LcdParams {
     /// Shimmerless CRT's GRID_RATIO_Y and GRID_OPACITY_Y, 0..1.
     pub scan_thickness: f32,
     pub scan_opacity: f32,
+    /// Shimmerless CRT's own CURVATURE, 0..1 (its -curvature-scanlines).
+    pub scan_curve: f32,
     /// crt-1tap / crt-2tap: MIN_THICK, MAX_THICK, THICK_FALLOFF, H_SMOOTH,
     /// V_SMOOTH, SUBPX_POS.
     pub beam_min: f32,
@@ -96,6 +98,7 @@ impl Default for LcdParams {
             colour_shift: 1.0,
             scan_thickness: 0.30,
             scan_opacity: 0.30,
+            scan_curve: 0.0,
             beam_min: 0.10,
             beam_max: 0.95,
             beam_falloff: 0.45,
@@ -123,11 +126,12 @@ impl LcdParams {
         ]
     }
 
-    /// `u_scan0` and `u_scan1`: the even-scanline shaders' settings.
-    pub fn scan_uniforms(&self) -> [[f32; 4]; 2] {
+    /// `u_scan0`..`u_scan2`: the even-scanline shaders' settings.
+    pub fn scan_uniforms(&self) -> [[f32; 4]; 3] {
         [
             [self.scan_thickness, self.scan_opacity, self.beam_min, self.beam_max],
             [self.beam_falloff, self.h_smooth, self.v_smooth, self.beam_offset],
+            [self.scan_curve, 0.0, 0.0, 0.0],
         ]
     }
 }

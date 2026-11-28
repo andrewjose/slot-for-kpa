@@ -69,6 +69,8 @@ uniform float u_curve;
 // opacity, crt-Ntap's min/max thickness; falloff, smoothing h/v, offset.
 uniform vec4 u_scan0;
 uniform vec4 u_scan1;
+// u_scan2.x: Shimmerless CRT's own Curvature (0..1).
+uniform vec4 u_scan2;
 varying vec2 v_uv;
 /* The CRT shaders' rows: a frame of more than 300 lines (PlayStation 480i,
    SNES/Mega Drive interlaced) is two fields, so its scanlines keep the
@@ -1043,7 +1045,16 @@ vec3 xbr_lv2(vec2 uv) {
 void main() {
     crt_src = u_src.y > 300.0 ? vec2(u_src.x, u_src.y*0.5) : u_src;
     vec2 uv = u_uv.xy + v_uv * u_uv.zw;
-    if (((u_mode > 13.5 && u_mode < 17.5) || u_mode > 25.5) && u_curve > 0.0) {
+    if (u_mode > 25.5 && u_mode < 26.5 && u_scan2.x > 0.0) {
+        // Shimmerless CRT's own bend (zadpos's -curvature-scanlines): the
+        // picture bulges radially about its centre, in its own Curvature.
+        vec2 size = u_pic.zw - u_pic.xy;
+        float aspect = (u_rect.z * u_fbo.x) / max(u_rect.w * u_fbo.y, 1.0);
+        vec2 r = ((uv - u_pic.xy) / size - 0.5) * vec2(aspect, 1.0);
+        r *= 1.0 + u_scan2.x * (dot(r, r) - 0.25);
+        r.x /= aspect;
+        uv = u_pic.xy + (r + 0.5) * size;
+    } else if (((u_mode > 13.5 && u_mode < 17.5) || u_mode > 26.5) && u_curve > 0.0) {
         // The picture as a tube face: bent within its own rect, the
         // corners pulled in to black (davej crt-pi's barrel).
         vec2 size = u_pic.zw - u_pic.xy;

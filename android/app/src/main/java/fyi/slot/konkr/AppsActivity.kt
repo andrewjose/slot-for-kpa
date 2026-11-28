@@ -44,12 +44,13 @@ class AppsActivity : Activity() {
 
     companion object {
         private const val TAG = "SlotApps"
-        /** Five columns on the KONKR's 3:2 screen, as many per width elsewhere. */
+        /** Five columns on the KONKR's 3:2 screen, as many per width
+         *  elsewhere: by the window as it stands, so a portrait screen gets
+         *  fewer (three) rather than a landscape count. */
         private fun columnsFor(context: Context): Int {
             val bounds = context.getSystemService(android.view.WindowManager::class.java)
-                .maximumWindowMetrics.bounds
-            val ratio = maxOf(bounds.width(), bounds.height()).toFloat() /
-                minOf(bounds.width(), bounds.height()).coerceAtLeast(1)
+                .currentWindowMetrics.bounds
+            val ratio = bounds.width().toFloat() / bounds.height().coerceAtLeast(1)
             return Math.round(5f * ratio / 1.5f).coerceIn(3, 7)
         }
         // A reopened Apps activity in the same slot. process can show the
