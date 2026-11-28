@@ -150,6 +150,9 @@ open class MainActivity : Activity() {
     external fun nativeExitGame()
     external fun nativeSuspend()
     external fun nativeIsPlaying(): Boolean
+    /** A lower-screen panel button (LowerScreenPanel; native TOUCH_ACTIONS). */
+    external fun nativeTouchAction(action: Int, pressed: Boolean)
+    private val lowerScreen by lazy { LowerScreenPanel(this) }
     external fun nativeCarouselQuiet(): Boolean
     external fun nativeWarmRomCandidate(): String?
     external fun nativeCanRefreshLibrary(): Boolean
@@ -928,6 +931,8 @@ open class MainActivity : Activity() {
                 // Ejection cleanup is edge-triggered above, not performed
                 // every idle/loading poll (which suppressed RA in Beta19).
             }
+            // The Thor's lower screen: its touch panel while a game plays.
+            lowerScreen.update(!isDestroyed && resumed && nativeIsPlaying())
             if (!isDestroyed && resumed) uiHandler.postDelayed(this, 100L)
         }
     }
@@ -3963,6 +3968,7 @@ open class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        lowerScreen.hide()
         getSystemService(InputManager::class.java)?.unregisterInputDeviceListener(controllerListener)
         releaseLinkMulticast()
         Choreographer.getInstance().removeFrameCallback(vsyncCallback)
@@ -3992,6 +3998,7 @@ open class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        lowerScreen.hide()
         warmedCandidate.set(null)
         uiHandler.removeCallbacks(pulse)
         stopSensors()

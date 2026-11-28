@@ -112,6 +112,9 @@ enum Input {
     ReloadCartLabel { uri: String },
     /// Settings > Reset to Fresh Install, confirmed: then slot. restarts.
     ResetSettings,
+    /// A button of the Thor's lower-screen panel (LowerScreenPanel.kt), by
+    /// its number in TOUCH_ACTIONS; Fast Forward and Rewind are held.
+    TouchAction { action: u8, pressed: bool },
     /// Cart Studio's pictures for a cart: the real label and the logo.
     StudioArt { uri: String, real: Option<Vec<u8>>, logo: Option<Vec<u8>>, kind: i32, name: String },
     // Android announces network return; only wake the HTTP retry timer.
@@ -1457,6 +1460,14 @@ fn wallpaper_pixels(root: Option<&Path>, selection: &crate::settings::WallpaperP
         (default(), false)
     }
 }
+
+/// The lower-screen panel's buttons, by the number LowerScreenPanel.kt
+/// sends: each does what its hotkey does.
+const TOUCH_ACTIONS: [crate::controls::Action; 11] = {
+    use crate::controls::Action::*;
+    [SaveState, LoadState, FastForward, Rewind, Screenshot, Smaller, Bigger,
+     ShaderPrev, ShaderNext, Screen, GameMenu]
+};
 
 /// The device the fresh-install defaults are chosen for.
 fn this_device(size: (u32, u32)) -> crate::settings::Device {
@@ -3388,6 +3399,15 @@ impl Engine {
             Input::StudioArt { uri, real, logo, kind, name } => self.studio_art(uri, real, logo, kind, name),
             Input::ReloadCartLabel { uri } => self.reload_cart_label(&uri),
             Input::ResetSettings => self.reset_to_fresh_install(),
+            Input::TouchAction { action, pressed } => {
+                // Only while a game runs: the panel shows only then, but a
+                // tap can land as the game ends.
+                if self.game.is_some() {
+                    if let Some(action) = TOUCH_ACTIONS.get(usize::from(action)) {
+                        self.run_hotkey(*action, pressed);
+                    }
+                }
+            }
             Input::ExternalReturn => {
                 if self.external_pending {
                     self.external_pending = false;

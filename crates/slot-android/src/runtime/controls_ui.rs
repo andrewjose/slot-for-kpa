@@ -246,7 +246,7 @@ impl Engine {
         matches!(code, 104..=107) && !(self.controls.hotkeys.disc && matches!(code, 104..=107))
     }
 
-    fn run_hotkey(&mut self, action: Action, pressed: bool) {
+    pub(super) fn run_hotkey(&mut self, action: Action, pressed: bool) {
         let linked = self.game.as_ref().is_some_and(GameSession::linked);
         match action {
             // A Link's frames belong to both players: no time travel.

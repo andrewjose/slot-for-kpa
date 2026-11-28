@@ -189,6 +189,19 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeReloadCartLabel(
     }
 }
 
+/// A button of the Thor's lower-screen panel (see TOUCH_ACTIONS).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeTouchAction(
+    _env: *mut c_void,
+    _activity: *mut c_void,
+    action: jint,
+    pressed: jboolean,
+) {
+    let Ok(action) = u8::try_from(action) else { return };
+    INPUT.lock().unwrap_or_else(|e| e.into_inner())
+        .push_back(Input::TouchAction { action, pressed: pressed != 0 });
+}
+
 /// Settings > Reset to Fresh Install, after Android's confirmation.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeResetSettings(
