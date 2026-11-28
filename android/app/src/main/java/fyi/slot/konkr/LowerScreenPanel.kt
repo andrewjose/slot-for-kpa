@@ -35,6 +35,9 @@ import android.widget.TextView
 class LowerScreenPanel(private val activity: MainActivity) {
     private var shown: Presentation? = null
     private var failed = false
+    /** Fast Forward / Rewind held down now: released if the panel goes
+     *  away mid-press (pause, dismissal), which never sends ACTION_UP. */
+    private val held = mutableSetOf<Int>()
 
     private val thor: Boolean by lazy {
         listOf(Build.MODEL, Build.DEVICE, Build.PRODUCT)
@@ -48,9 +51,15 @@ class LowerScreenPanel(private val activity: MainActivity) {
     }
 
     fun hide() {
+        releaseHeld()
         val panel = shown ?: return
         shown = null
         try { panel.dismiss() } catch (_: Exception) {}
+    }
+
+    private fun releaseHeld() {
+        for (action in held) activity.nativeTouchAction(action, false)
+        held.clear()
     }
 
     private fun lowerDisplay(): Display? {
@@ -65,7 +74,10 @@ class LowerScreenPanel(private val activity: MainActivity) {
             val panel = Panel(activity, display)
             panel.window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            panel.setOnDismissListener { if (shown === panel) shown = null }
+            panel.setOnDismissListener {
+                releaseHeld()
+                if (shown === panel) shown = null
+            }
             panel.show()
             shown = panel
         } catch (e: Exception) {
@@ -127,13 +139,13 @@ class LowerScreenPanel(private val activity: MainActivity) {
                             view.background = down
                             (view as TextView).setTextColor(Color.rgb(14, 14, 18))
                             activity.nativeTouchAction(action, true)
-                            if (!hold) activity.nativeTouchAction(action, false)
+                            if (hold) held.add(action) else activity.nativeTouchAction(action, false)
                             view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
                         }
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                             view.background = idle
                             (view as TextView).setTextColor(Color.rgb(232, 234, 240))
-                            if (hold) activity.nativeTouchAction(action, false)
+                            if (hold && held.remove(action)) activity.nativeTouchAction(action, false)
                         }
                     }
                     true
