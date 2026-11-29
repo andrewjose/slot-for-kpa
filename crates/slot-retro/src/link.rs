@@ -54,9 +54,19 @@ fn lock(queue: &Mutex<VecDeque<Vec<u8>>>) -> MutexGuard<'_, VecDeque<Vec<u8>>> {
     queue.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Packets a queue holds at most: a side that stops draining (a stalled
+/// peer, a paused core) drops the oldest rather than growing without end.
+pub const QUEUE_MAX: usize = 1024;
+
+fn push_capped(queue: &Mutex<VecDeque<Vec<u8>>>, packet: Vec<u8>) {
+    let mut queue = lock(queue);
+    while queue.len() >= QUEUE_MAX { queue.pop_front(); }
+    queue.push_back(packet);
+}
+
 impl Link {
     pub fn push_inbound(&self, packet: Vec<u8>) {
-        lock(&self.0.inbound).push_back(packet);
+        push_capped(&self.0.inbound, packet);
     }
 
     pub fn take_inbound(&self) -> Option<Vec<u8>> {
@@ -64,7 +74,7 @@ impl Link {
     }
 
     pub fn push_outbound(&self, packet: Vec<u8>) {
-        lock(&self.0.outbound).push_back(packet);
+        push_capped(&self.0.outbound, packet);
     }
 
     pub fn take_outbound(&self) -> Option<Vec<u8>> {
@@ -88,6 +98,18 @@ impl Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_queue_nobody_drains_keeps_the_newest_packets() {
+        let link = Link::default();
+        for n in 0..(QUEUE_MAX + 5) as u32 {
+            link.push_outbound(n.to_le_bytes().to_vec());
+            link.push_inbound(n.to_le_bytes().to_vec());
+        }
+        assert_eq!(link.take_outbound(), Some(5u32.to_le_bytes().to_vec()));
+        assert_eq!(link.take_inbound(), Some(5u32.to_le_bytes().to_vec()));
+        assert_eq!(lock(&link.0.outbound).len(), QUEUE_MAX - 1);
+    }
 
     fn poison(link: &Link, queue: fn(&LinkState) -> &Mutex<VecDeque<Vec<u8>>>) {
         let state = link.0.clone();
