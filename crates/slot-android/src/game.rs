@@ -2282,10 +2282,12 @@ impl GameSession {
         if mode != self.pointer_mode {
             self.pointer_mode = mode;
             if let Some(port) = self.pointer_port.take() {
+                log_launch_timing(&format!("lower screen: port {} back to its pad", port + 1));
                 self.core.set_port_device(port, 0);
                 if let Some(copy) = self.runahead_secondary.as_mut() { copy.set_port_device(port, 0); }
             }
             if let Some((port, device)) = crate::pointer_input::find_device(&self.pointer_ports(), mode) {
+                log_launch_timing(&format!("lower screen: port {} -> device {device:#x} (mode {mode})", port + 1));
                 self.core.set_port_device(port, device);
                 if let Some(copy) = self.runahead_secondary.as_mut() { copy.set_port_device(port, device); }
                 self.pointer_port = Some(port);

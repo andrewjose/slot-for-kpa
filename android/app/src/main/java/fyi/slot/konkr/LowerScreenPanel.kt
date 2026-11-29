@@ -120,7 +120,12 @@ class LowerScreenPanel(private val activity: MainActivity) {
         private lateinit var content: FrameLayout
         private lateinit var clock: TextView
         private lateinit var battery: BatteryView
-        private var mode = prefs.getInt(KEY_MODE, MODE_BUTTONS).coerceIn(0, MODES.size - 1)
+        /** Buttons or Rewind, as last picked. Trackball and Light Gun unplug
+         *  the game's pad, so they are never picked for you: tap them in
+         *  the game that needs them. */
+        private var mode = prefs.getInt(KEY_MODE, MODE_BUTTONS).let {
+            if (it == MODE_REWIND) MODE_REWIND else MODE_BUTTONS
+        }
         /** What the game takes (nativePointerAvailable). */
         private var available = 0
 
@@ -145,11 +150,10 @@ class LowerScreenPanel(private val activity: MainActivity) {
             if (now != available) {
                 available = now
                 styleTabs()
-                // A Trackball or Light Gun the game doesn't take: Buttons;
-                // the one picked last time once the game says it takes it.
-                val saved = prefs.getInt(KEY_MODE, MODE_BUTTONS).coerceIn(0, MODES.size - 1)
+                // A Trackball or Light Gun the game doesn't take: Buttons.
+                // Neither comes back by itself (Andrew, 2026-11-29: the
+                // remembered Trackball unplugged the pad in every SNES game).
                 if (!modeAvailable(mode)) select(MODE_BUTTONS, remember = false)
-                else if (mode != saved && modeAvailable(saved)) select(saved, remember = false)
             }
             ticker.postDelayed({ tick() }, 500)
         }
@@ -180,7 +184,7 @@ class LowerScreenPanel(private val activity: MainActivity) {
             })
             content = FrameLayout(context)
             root.addView(content, LinearLayout.LayoutParams(MATCH, 0, 1f))
-            select(if (modeAvailable(mode)) mode else MODE_BUTTONS, remember = false)
+            select(mode, remember = false)
             return root
         }
 
@@ -240,7 +244,7 @@ class LowerScreenPanel(private val activity: MainActivity) {
 
         private fun select(m: Int, remember: Boolean) {
             mode = m
-            if (remember) prefs.edit().putInt(KEY_MODE, m).apply()
+            if (remember && (m == MODE_BUTTONS || m == MODE_REWIND)) prefs.edit().putInt(KEY_MODE, m).apply()
             releaseHeld()
             activity.nativePointerMode(when (m) {
                 MODE_TRACKBALL -> POINTER_MOUSE
