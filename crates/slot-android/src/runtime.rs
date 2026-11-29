@@ -1281,6 +1281,8 @@ struct Engine {
     /// The lower screen's timeline is being dragged: the game holds still
     /// on the scrubbed picture until the finger lifts.
     touch_scrub: bool,
+    /// The touch mouse / gun was unplugged for a menu (plugged back quietly).
+    pointer_paused: bool,
     /// When the lower screen last spoke while holding the game (its finger
     /// re-sends its place every second), and that place: a hold with no word
     /// for TOUCH_SCRUB_TIMEOUT ends, so the game can never stay held.
@@ -1983,7 +1985,7 @@ impl Engine {
             ff_held: false,
             ff_latched: false,
             ff_last_release: None,
-            rewind_held: false, scrub_forward: false, scrub_back: 0, scrub_run: 0, scrub_run_forward: false, touch_scrub: false,
+            rewind_held: false, scrub_forward: false, scrub_back: 0, scrub_run: 0, scrub_run_forward: false, touch_scrub: false, pointer_paused: false,
             touch_scrub_at: Instant::now(), touch_scrub_back: None,
             rewind_accum: 0.0,
             awaiting_game: false,
@@ -8070,9 +8072,25 @@ impl Engine {
         if self.game.is_some() { self.select_goes_live(); }
         self.end_quiet_touch_scrub();
         // The Thor lower screen as a mouse or light gun.
+        // While a menu is over the game the pad is back (the menu, and the
+        // game after it, are driven with it), and plugged again as play
+        // resumes - quietly, unlike a tab change (review 2026-11-29).
+        let running = self.controls_moment().playing;
         if let Some(session) = self.game.as_mut() {
-            let (mode, pointer) = crate::pointer_input::take_frame();
-            session.set_pointer(mode, pointer);
+            let (wanted, pointer) = crate::pointer_input::take_frame();
+            let mode = if running { wanted } else { crate::pointer_input::NONE };
+            if let Some(change) = session.set_pointer(mode, pointer) {
+                if !running {
+                    self.pointer_paused = true;
+                } else if std::mem::take(&mut self.pointer_paused) && change.device.is_some() {
+                    // Back from the menu: no news.
+                } else {
+                    set_message(match &change.device {
+                        Some(name) => format!("Port {}: {name} (lower screen)", change.port + 1),
+                        None => format!("Port {}: pad", change.port + 1),
+                    });
+                }
+            }
         }
         if let Some(session) = self.game.as_mut() {
             // Resume only after the remote has also left its pause menu;

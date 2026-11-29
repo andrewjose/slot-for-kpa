@@ -271,6 +271,14 @@ fn battery_hash(ram: &[u8]) -> u64 {
     hasher.finish()
 }
 
+/// The lower screen plugged a touch mouse / gun into `port` (its name
+/// from the core), or put the port's own device back (None).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PointerChange {
+    pub port: usize,
+    pub device: Option<String>,
+}
+
 pub struct GameSession {
     // Wrapped with the native softcore evaluator for opted-in GBA sessions.
     core: Box<dyn RetroCore>,
@@ -2294,7 +2302,8 @@ impl GameSession {
 
     /// The lower screen's mode and pointer for the next frames: plugs the
     /// core's mouse or gun in (and the usual pad back) as the mode changes.
-    pub fn set_pointer(&mut self, mode: u8, pointer: slot_retro::Pointer) {
+    pub fn set_pointer(&mut self, mode: u8, pointer: slot_retro::Pointer) -> Option<PointerChange> {
+        let mut change = None;
         if mode != self.pointer_mode {
             self.pointer_mode = mode;
             if let Some(port) = self.pointer_port.take() {
@@ -2303,17 +2312,24 @@ impl GameSession {
                 self.core.set_pointer(slot_retro::Pointer::default());
                 self.core.set_port_device(port, 0);
                 if let Some(copy) = self.runahead_secondary.as_mut() { copy.set_port_device(port, 0); }
+                change = Some(PointerChange { port, device: None });
             }
-            if let Some((port, device)) = crate::pointer_input::find_device(&self.pointer_ports(), mode) {
+            let ports = self.pointer_ports();
+            if let Some((port, device)) = crate::pointer_input::find_device(&ports, mode) {
                 log_launch_timing(&format!("lower screen: port {} -> device {device:#x} (mode {mode})", port + 1));
                 self.core.set_port_device(port, device);
                 if let Some(copy) = self.runahead_secondary.as_mut() { copy.set_port_device(port, device); }
                 self.pointer_port = Some(port);
                 self.pointer_device = device;
+                let name = ports.get(port)
+                    .and_then(|types| types.iter().find(|(_, id)| *id == device))
+                    .map(|(name, _)| name.clone())
+                    .unwrap_or_else(|| if mode == crate::pointer_input::GUN { "light gun".into() } else { "mouse".into() });
+                change = Some(PointerChange { port, device: Some(name) });
             }
             self.pointer = slot_retro::Pointer::default();
         }
-        if self.pointer_port.is_none() { return; }
+        if self.pointer_port.is_none() { return change; }
         let (dx, dy) = (self.pointer.dx, self.pointer.dy);
         self.pointer = slot_retro::Pointer {
             dx: dx.saturating_add(pointer.dx), dy: dy.saturating_add(pointer.dy), ..pointer
@@ -2321,6 +2337,7 @@ impl GameSession {
         if let Some(copy) = self.runahead_secondary.as_mut() {
             copy.set_pointer(slot_retro::Pointer { dx: 0, dy: 0, ..pointer });
         }
+        change
     }
 
     /// A pad's sticks (-1..1, up and left negative), for a DualShock.

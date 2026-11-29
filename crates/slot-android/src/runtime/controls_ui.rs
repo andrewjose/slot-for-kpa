@@ -108,7 +108,7 @@ impl Engine {
         short
     }
 
-    fn controls_moment(&self) -> controls::Moment {
+    pub(super) fn controls_moment(&self) -> controls::Moment {
         let playing = self.game.is_some() && matches!(self.overlay, ShelfOverlay::None);
         controls::Moment {
             playing,
