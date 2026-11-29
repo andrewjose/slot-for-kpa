@@ -266,6 +266,9 @@ internal object HomeCartLabels {
 
     private class Http(val code: Int, val body: ByteArray)
 
+    /** Not an HTTP status: the read was stopped before the end. */
+    private const val INTERRUPTED = -1
+
     private fun get(url: String, limit: Int, shouldContinue: () -> Boolean): Http {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 9_000
@@ -277,16 +280,19 @@ internal object HomeCartLabels {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val out = ByteArrayOutputStream()
+            var whole = stream == null
             stream?.use { input ->
                 val buffer = ByteArray(16 * 1024)
                 while (shouldContinue()) {
                     val n = input.read(buffer)
-                    if (n < 0) break
+                    if (n < 0) { whole = true; break }
                     if (out.size() + n > limit) throw IllegalStateException("response too large")
                     out.write(buffer, 0, n)
                 }
             }
-            return Http(code, out.toByteArray())
+            // Stopped part way: never a 200 with half an image or half a
+            // JSON reply (review 2026-11-29).
+            return if (whole) Http(code, out.toByteArray()) else Http(INTERRUPTED, ByteArray(0))
         } finally {
             connection.disconnect()
         }
