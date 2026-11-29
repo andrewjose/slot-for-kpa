@@ -11,11 +11,12 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-pub const THUMB_W: u32 = 96;
-pub const THUMB_H: u32 = 64;
+/// GBA-sized (Andrew, 2026-11-29: 96x64 was too small to be useful).
+pub const THUMB_W: u32 = 240;
+pub const THUMB_H: u32 = 160;
 /// A picture every 10 snapshots: once a second at 60 frames a second.
 pub const THUMB_EVERY: u32 = 10;
-/// Pictures kept at most (about 2.9 MB at 96x64).
+/// Pictures kept at most (about 18 MB at 240x160).
 pub const MAX_THUMBS: usize = 120;
 /// Snapshots still queued for the rewind worker when its depth was read.
 const DEPTH_SLACK: u64 = 4;
@@ -207,6 +208,6 @@ mod tests {
         assert_eq!(pic.len(), (THUMB_W * THUMB_H) as usize);
         // 4:3 in 3:2: black at the left edge, the colour in the middle.
         assert_eq!(pic[0] as u32, 0xff00_0000);
-        assert_eq!(pic[(32 * THUMB_W + 48) as usize] as u32, 0xff30_2010);
+        assert_eq!(pic[(THUMB_H / 2 * THUMB_W + THUMB_W / 2) as usize] as u32, 0xff30_2010);
     }
 }

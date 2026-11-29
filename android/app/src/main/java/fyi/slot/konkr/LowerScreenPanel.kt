@@ -839,8 +839,8 @@ class LowerScreenPanel(private val activity: MainActivity) {
         const val PTR_START = 8
         const val PTR_RELOAD = 16
         /** rewind_strip::THUMB_W / THUMB_H. */
-        const val THUMB_W = 96
-        const val THUMB_H = 64
+        const val THUMB_W = 240
+        const val THUMB_H = 160
 
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
