@@ -96,13 +96,21 @@ internal object LaunchBoxArt {
                     Log.w(TAG, "Art index $name unavailable", error); null
                 }
                 if (bytes != null && bytes.isNotEmpty()) {
-                    try { file.writeBytes(bytes) } catch (_: Exception) {}
+                    // Whole or not at all: a cut-off copy must never pass for a week's list.
+                    try {
+                        val part = File(file.parentFile, "$name.part")
+                        part.writeBytes(bytes)
+                        if (!part.renameTo(file)) { file.writeBytes(bytes); part.delete() }
+                    } catch (_: Exception) {}
                 } else {
                     failedAt[name] = android.os.SystemClock.elapsedRealtime()
                 }
             }
         }
-        if (!file.isFile || file.length() !in 1..MAX_INDEX.toLong()) return null
+        // Out of reach (offline, GitHub down): a retry later, never a miss.
+        if (!file.isFile || file.length() !in 1..MAX_INDEX.toLong()) {
+            throw java.io.IOException("LaunchBox list $name unavailable")
+        }
         return parse(file.readText(Charsets.UTF_8)).also { parsed[name] = it }
     }
 
@@ -135,6 +143,9 @@ internal object LaunchBoxArt {
         return entry to region
     }
 
+    /** The disc's box, or null when LaunchBox has none for it. Throws
+     *  IOException when the list or the image is out of reach, so the disc
+     *  is asked again later instead of being written off. */
     fun box(context: Context, platform: String, filename: String, shouldContinue: () -> Boolean): Box? {
         val entries = index(context, platform, shouldContinue) ?: return null
         val (entry, region) = choose(entries, filename) ?: return null
@@ -142,7 +153,8 @@ internal object LaunchBoxArt {
         val url = IMAGES + file.split('/').joinToString("/") {
             java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20")
         }
-        val bytes = get(url, MAX_IMAGE, shouldContinue) ?: return null
+        val bytes = get(url, MAX_IMAGE, shouldContinue)
+            ?: if (shouldContinue()) throw java.io.IOException("LaunchBox cover unavailable") else return null
         return Box(entry.name, bytes, region == "Japan")
     }
 }

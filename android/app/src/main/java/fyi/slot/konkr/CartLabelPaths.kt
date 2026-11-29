@@ -50,6 +50,9 @@ internal object CartLabelPaths {
         "greatest hits", "platinum", "player's choice", "the best", "psone books", "sega classic", "np",
         "virtual console", "switch online", "genteiban", "limited edition", "reprint", "sgb enhanced",
         "gb compatible", "cgb\\+sgb enhanced", "rumble version", "aftermarket",
+        // Re-releases (Andrew's review 2026-11-29: these aren't hacks).
+        "nintendo switch online", "evercade", "limited run games", "retro-bit", "piko interactive",
+        "collection", "[a-z0-9 ]+ collection", "steam", "gog", "switch", "ps4", "wii u virtual console",
     ).map { Regex(it) }
 
     /** A dump tag that says nothing about which game it is. */

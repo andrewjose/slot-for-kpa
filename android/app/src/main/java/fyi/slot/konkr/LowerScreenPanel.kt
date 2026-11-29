@@ -55,7 +55,8 @@ import android.widget.Toast
  */
 class LowerScreenPanel(private val activity: MainActivity) {
     private var shown: Panel? = null
-    private var failed = false
+    /** When the lower screen last refused the panel: tried again 30 s later. */
+    private var failedAt = 0L
     /** Fast Forward / Rewind held down now: released if the panel goes
      *  away mid-press (pause, dismissal), which never sends ACTION_UP. */
     private val held = mutableSetOf<Int>()
@@ -69,14 +70,17 @@ class LowerScreenPanel(private val activity: MainActivity) {
 
     /** Show the panel while a game plays, hide it otherwise. Main thread. */
     fun update(playing: Boolean) {
-        if (!thor || failed) return
-        if (playing && shown == null) show() else if (!playing) hide()
+        if (!thor) return
+        if (playing && shown == null) {
+            if (failedAt != 0L && android.os.SystemClock.elapsedRealtime() - failedAt < 30_000L) return
+            show()
+        } else if (!playing && shown != null) hide()
     }
 
     fun hide() {
+        val panel = shown ?: return
         releaseHeld()
         activity.nativePointerMode(POINTER_NONE)
-        val panel = shown ?: return
         shown = null
         try { panel.dismiss() } catch (_: Exception) {}
     }
@@ -94,8 +98,10 @@ class LowerScreenPanel(private val activity: MainActivity) {
 
     private fun show() {
         val display = lowerDisplay() ?: return
+        var made: Panel? = null
         try {
             val panel = Panel(activity, display)
+            made = panel
             panel.window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             panel.setOnDismissListener {
@@ -107,9 +113,12 @@ class LowerScreenPanel(private val activity: MainActivity) {
             panel.show()
             shown = panel
         } catch (e: Exception) {
-            // A display that refuses a window (gone, or not ours): stop trying.
+            // A display that refuses a window (gone, or mid-change): stop the
+            // half-made panel's ticker, and try again in a while.
             Log.w("SlotLowerScreen", "Lower screen unavailable", e)
-            failed = true
+            made?.stop()
+            activity.nativePointerMode(POINTER_NONE)
+            failedAt = android.os.SystemClock.elapsedRealtime()
         }
     }
 
@@ -414,6 +423,11 @@ class LowerScreenPanel(private val activity: MainActivity) {
                 canvas.drawText("Drag to move · tap to click", width / 2f, height - dp(14).toFloat(), paint)
             }
 
+            override fun onDetachedFromWindow() {
+                removeCallbacks(roll)
+                super.onDetachedFromWindow()
+            }
+
             @SuppressLint("ClickableViewAccessibility")
             override fun onTouchEvent(event: MotionEvent): Boolean {
                 when (event.actionMasked) {
@@ -536,6 +550,8 @@ class LowerScreenPanel(private val activity: MainActivity) {
             private var lastX = 0f
             private var dragged = false
             private val frame = RectF()
+            /** Pictures still to fetch (a few a poll). */
+            private var morePictures = false
             /** The history's length when Rewind was pressed: the bar keeps
              *  that length while the marker walks back along it. */
             private var heldSpan = 0
@@ -582,13 +598,18 @@ class LowerScreenPanel(private val activity: MainActivity) {
 
             private fun refresh() {
                 val now = activity.nativeRewindStatus() ?: IntArray(0)
-                if (now.contentEquals(status)) return
+                if (now.contentEquals(status) && !morePictures) return
+                morePictures = false
                 status = now
                 heldSpan = if (rewinding) maxOf(heldSpan, depth) else depth
                 val wanted = ids().toSet()
                 pictures.keys.filter { it !in wanted }.forEach { pictures.remove(it)?.recycle() }
-                for (id in wanted) {
+                // A few a poll, newest first: opening the tab never stalls
+                // the UI (and the keys it passes on) fetching them all.
+                var fetched = 0
+                for (id in ids().asReversed()) {
                     if (id in pictures) continue
+                    if (fetched++ >= 6) { morePictures = true; break }
                     val pixels = activity.nativeRewindPicture(id) ?: continue
                     if (pixels.size != THUMB_W * THUMB_H) continue
                     pictures[id] = Bitmap.createBitmap(pixels, THUMB_W, THUMB_H, Bitmap.Config.ARGB_8888)
