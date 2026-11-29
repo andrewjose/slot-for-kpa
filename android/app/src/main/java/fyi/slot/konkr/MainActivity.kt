@@ -163,6 +163,8 @@ open class MainActivity : Activity() {
     external fun nativePointerAim(x: Int, y: Int, offscreen: Boolean)
     external fun nativePointerButtons(buttons: Int)
     external fun nativePointerAvailable(): Int
+    /** Settings > Gameplay > Lower Screen (Thor). */
+    external fun nativeLowerScreenEnabled(): Boolean
     private val lowerScreen by lazy { LowerScreenPanel(this) }
     external fun nativeCarouselQuiet(): Boolean
     external fun nativeWarmRomCandidate(): String?
@@ -943,7 +945,7 @@ open class MainActivity : Activity() {
                 // every idle/loading poll (which suppressed RA in Beta19).
             }
             // The Thor's lower screen: its touch panel while a game plays.
-            lowerScreen.update(!isDestroyed && resumed && nativeIsPlaying())
+            lowerScreen.update(!isDestroyed && resumed && nativeIsPlaying() && nativeLowerScreenEnabled())
             if (!isDestroyed && resumed) uiHandler.postDelayed(this, 100L)
         }
     }

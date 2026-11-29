@@ -75,6 +75,29 @@ internal object CartGuess {
         ArtGuess.translated(filename) ||
             (ArtGuess.regionOf(filename) == null && headerRegion(platform, head) == "JAPAN")
 
+    /**
+     * A hacked or otherwise changed cart: its file name carries a tag no
+     * dump set uses ("[Fair Knight v0.11]", "(QoL v1.2)"); its label is its
+     * game's, so the shelf adds the file name (Andrew, 2026-11-29: Fair
+     * Knight GBC wore plain Ghosts'n Goblins).
+     */
+    fun hackTagged(filename: String): Boolean = '#' in CartLabelPaths.bare(filename)
+
+    /**
+     * A Japanese cart: its file name says Japan, or it names no region and
+     * its header does. Its label is Japanese, so the shelf adds the file's
+     * (English) name, even for a plain Japanese release (Andrew, 2026-11-29).
+     */
+    fun japaneseCart(platform: String, filename: String, head: ByteArray?): Boolean =
+        when (ArtGuess.regionOf(filename)) {
+            null -> headerRegion(platform, head) == "JAPAN"
+            // "(Japan, USA)" carts wear their English label.
+            "JAPAN" -> !MULTI_REGION.containsMatchIn(filename)
+            else -> false
+        }
+
+    private val MULTI_REGION = Regex("""\(Japan,[^)]*\b(USA|Europe|World)\b""", RegexOption.IGNORE_CASE)
+
     fun candidates(
         context: Context, platform: String, filename: String, head: ByteArray?,
         headerTitles: List<String> = emptyList(), region: String? = null,

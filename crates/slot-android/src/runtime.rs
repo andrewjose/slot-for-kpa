@@ -284,6 +284,8 @@ static AUDIO_FIFO_DROPPED_SHORTS: AtomicU64 = AtomicU64::new(0);
 
 static AUDIO: Mutex<VecDeque<i16>> = Mutex::new(VecDeque::new());
 static PLAYING: AtomicBool = AtomicBool::new(false);
+/// Settings > Gameplay > Lower Screen (Thor): the panel shows while playing.
+static LOWER_SCREEN: AtomicBool = AtomicBool::new(true);
 static SAMPLE_RATE: AtomicI32 = AtomicI32::new(0);
 // RETROARCH pacing inputs from Kotlin: the panel refresh rate (mHz) and the
 // AudioTrack queue depth/capacity in frames, sampled by the audio worker.
@@ -573,7 +575,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 153] = [
+const MENU_TEXT: [&str; 154] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -727,6 +729,7 @@ const MENU_TEXT: [&str; 153] = [
     "Redo All Labels",                    // 150
     "Reset to Fresh Install",             // 151, Settings
     "Rewind Style",                       // 152, Gameplay
+    "Lower Screen (Thor)",                // 153, Gameplay
 ];
 /// MENU_TEXT's Sensitivity row (tilt and gyro games).
 const SENSITIVITY_TEXT: usize = 143;
@@ -888,6 +891,7 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         4 => match scoped.ff_speed { 0 => 5, 2 => 0, 3 => 1, 4 => 2, _ => 3 },
         5 => if scoped.ff_sound { 4 } else { 5 },
         97 => if settings.rewind_scrub { 154 } else { 153 },
+        98 => if settings.lower_screen { 4 } else { 5 },
         6 => if !scoped.rewind { 5 } else {
             match scoped.rewind_speed { 1 => 38, 2 => 39, 3 => 40, _ => 41 }
         },
@@ -1104,8 +1108,8 @@ const GAMEPLAY_ROWS: [usize; 5] = [27, 28, 37, 30, 39];
 const GAMEPLAY_KEYS: [usize; 5] = [4, 5, 6, 8, 9];
 /// Settings > Gameplay adds Rewind Style (Classic / Scrub, Andrew
 /// 2026-11-28), a choice for every game, after Rewind.
-const SHELF_GAMEPLAY_ROWS: [usize; 6] = [27, 28, 37, 152, 30, 39];
-const SHELF_GAMEPLAY_KEYS: [usize; 6] = [4, 5, 6, 97, 8, 9];
+const SHELF_GAMEPLAY_ROWS: [usize; 7] = [27, 28, 37, 152, 30, 39, 153];
+const SHELF_GAMEPLAY_KEYS: [usize; 7] = [4, 5, 6, 97, 8, 9, 98];
 
 /// Settings > Status Bar (Siham 2026-11-09).
 const INTERFACE_ROWS: [usize; 6] = [127, 128, 129, 130, 116, 144];
@@ -6574,6 +6578,7 @@ impl Engine {
             return;
         }
         if !self.settings.change(key, right) { return; }
+        LOWER_SCREEN.store(self.settings.lower_screen, Ordering::Release);
         // Clock formatting can change independently of Android's next
         // status event. Force one re-render of the existing clock value.
         if key == 28 { self.last_system_status_rev = 0; }
@@ -7890,6 +7895,7 @@ impl Engine {
                     self.exiting_screen = false;
                     self.gpu.set_screen_power(0.0);
                     PLAYING.store(true, Ordering::Release);
+                    LOWER_SCREEN.store(self.settings.lower_screen, Ordering::Release);
                 }
             }
         }

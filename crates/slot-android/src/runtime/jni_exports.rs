@@ -245,6 +245,12 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeRewindTo(
     INPUT.lock().unwrap_or_else(|e| e.into_inner()).push_back(Input::RewindTo { picture });
 }
 
+/// Settings > Gameplay > Lower Screen (Thor).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeLowerScreenEnabled(
+    _env: *mut c_void, _this: *mut c_void,
+) -> jboolean { LOWER_SCREEN.load(Ordering::Acquire) as jboolean }
+
 /// The lower screen's mode for the game: 0 neither, 1 Trackball (a mouse),
 /// 2 Light Gun.
 #[unsafe(no_mangle)]

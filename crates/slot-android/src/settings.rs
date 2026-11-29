@@ -547,6 +547,10 @@ pub struct Settings {
     /// the release), true Scrub (hold Rewind to go back, Fast Forward with
     /// it to go forward again; play goes on from the release).
     pub rewind_scrub: bool,
+    /// The AYN Thor's lower-screen panel while a game plays (Andrew,
+    /// 2026-11-29: an option to turn it off). On by default.
+    #[serde(default = "lower_screen_default")]
+    pub lower_screen: bool,
     // X/Y Buttons: true = Slot's original Turbo, false = Y=A and X=B.
     // Existing persisted turbo=false now selects the alternative A/B mapping.
     pub turbo: bool, pub eject_save: bool,
@@ -661,7 +665,7 @@ impl Default for Settings {
             bezel_psx: Bezel::None, bezel_tgcd: Bezel::None,
             bfi_systems: 0, bfi_boost: 100, bfi_dark: 0, bfi_frames: 0,
             gb_palettes: false, gb_palette: 1, rewind: true,
-            rewind_speed: 2, rewind_scrub: false,
+            rewind_speed: 2, rewind_scrub: false, lower_screen: true,
             turbo: true, eject_save: true,
             show_fps: false, responsive_loop: false,
             run_ahead_frames: 0,
@@ -1134,6 +1138,7 @@ impl Settings {
             5 => self.ff_sound = !self.ff_sound,
             6 => cycle_rewind_setting(&mut self.rewind, &mut self.rewind_speed, right),
             97 => self.rewind_scrub = !self.rewind_scrub,
+            98 => self.lower_screen = !self.lower_screen,
             7 => self.turbo = !self.turbo,
             8 => self.rumble = !self.rumble,
             9 => self.eject_save = !self.eject_save,
@@ -1852,6 +1857,15 @@ mod tests {
         assert_eq!(restored, s);
     }
     #[test]
+    fn the_thor_lower_screen_is_on_until_turned_off_and_old_files_keep_it_on() {
+        let mut s = Settings::default();
+        assert!(s.lower_screen);
+        assert!(s.change(98, true) && !s.lower_screen);
+        let old: Settings = serde_json::from_str(r#"{"rewind":true}"#).unwrap();
+        assert!(old.lower_screen);
+    }
+
+    #[test]
     fn rewind_style_is_classic_until_scrub_is_picked_and_old_files_stay_classic() {
         let mut s = Settings::default();
         assert!(!s.rewind_scrub);
@@ -2028,3 +2042,4 @@ mod tests {
     }
 }
 
+fn lower_screen_default() -> bool { true }

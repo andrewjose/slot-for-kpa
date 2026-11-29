@@ -264,8 +264,11 @@ internal object DiscLabels {
                 if (target.exists()) { outcome = "EXISTS"; continue }
                 // Another game's cover (a hack keeps its game's product code):
                 // the shelf adds the disc's file name.
+                // A Japanese cover too: the file's English name goes on it
+                // (Andrew, 2026-11-29).
                 CartLabelPaths.markBorrowed(target,
-                    CartLabelPaths.differs(disc.firstName.ifBlank { disc.title }, name))
+                    CartLabelPaths.differs(disc.firstName.ifBlank { disc.title }, name) ||
+                        name.contains("(Japan", ignoreCase = true))
                 writeAtomic(target, png)
                 outcome = "SAVED"
                 onSaved(disc.uri)

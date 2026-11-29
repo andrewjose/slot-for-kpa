@@ -373,12 +373,15 @@ internal object AutoCartLabels {
                     outcome = "EXISTS"
                     continue
                 }
-                // A guess is another game's label, and a translation found by
-                // its game's name wears the Japanese one: the shelf adds the
-                // file name (Andrew, 2026-11-27).
+                // A guess is another game's label, a translation or a hack
+                // found by its game's name wears that game's one, and a
+                // Japanese cart wears a Japanese one: the shelf adds the file
+                // name (Andrew, 2026-11-27 / 2026-11-29).
+                val fileName = rom.filename.ifBlank { rom.title }
                 CartLabelPaths.markBorrowed(target, outcome == "GUESSED" ||
-                    (nameMatched && CartGuess.translationBand(rom.platform,
-                        rom.filename.ifBlank { rom.title }, crc.head)))
+                    (nameMatched && (CartGuess.translationBand(rom.platform, fileName, crc.head) ||
+                        CartGuess.hackTagged(fileName))) ||
+                    CartGuess.japaneseCart(rom.platform, fileName, crc.head))
                 val atomic = AtomicFile(target)
                 val stream = atomic.startWrite()
                 try {
