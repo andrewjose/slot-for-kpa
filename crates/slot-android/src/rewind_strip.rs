@@ -109,7 +109,6 @@ impl Strip {
         }
     }
 
-    /// Snapshots to step back to land on picture `p` (None: gone).
     /// Snapshots back from the newest to picture `p`, for a scrub
     /// (None: gone).
     pub fn back_to(&self, p: u64) -> Option<u32> {

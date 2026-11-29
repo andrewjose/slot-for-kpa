@@ -332,6 +332,8 @@ pub struct GameSession {
     pointer_port: Option<usize>,
     /// The device plugged into pointer_port (for a Run-Ahead copy loaded later).
     pointer_device: u32,
+    /// This scrub already logged a refused snapshot restore.
+    scrub_refused_logged: bool,
     pointer: slot_retro::Pointer,
     /// Rewind Style: Scrub, between the first step back and the release.
     scrubbing: bool,
@@ -1081,7 +1083,7 @@ impl GameSession {
             gambatte_legacy_export, ring,
             rewind: RewindThread::spawn(REWIND_BYTES), rewind_frames: 0,
             strip_session: crate::rewind_strip::next_session(),
-            pointer_mode: crate::pointer_input::NONE, pointer_port: None, pointer_device: 0,
+            pointer_mode: crate::pointer_input::NONE, pointer_port: None, pointer_device: 0, scrub_refused_logged: false,
             pointer: slot_retro::Pointer::default(), scrubbing: false,
             scrub_log: Default::default(), scrub_by_frames: false, scrub_at: None,
             analog_now: [[0; 4]; 2],
@@ -1988,6 +1990,7 @@ impl GameSession {
         self.core.set_frame_skip(false);
         self.scrubbing = true;
         self.scrub_at = None;
+        self.scrub_refused_logged = false;
         // The worker has caught up once this answers: its depth is exact.
         let _ = self.rewind.scrub_to(0);
         self.scrub_log.trim(self.rewind.depth() as usize);
@@ -2083,7 +2086,11 @@ impl GameSession {
             None => {
                 let Some((state, at)) = self.rewind.scrub_to(b as u32) else { return false };
                 if at != b as u32 || self.core.unserialize(&state).is_err() {
-                    log_launch_timing("Rewind scrub: snapshot restore refused; staying put");
+                    // Once a scrub: held at the end of the history it would
+                    // say so every frame.
+                    if !std::mem::replace(&mut self.scrub_refused_logged, true) {
+                        log_launch_timing("Rewind scrub: snapshot restore refused; staying put");
+                    }
                     return false;
                 }
                 self.replay(b, 0, f);

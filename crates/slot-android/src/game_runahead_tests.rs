@@ -151,7 +151,7 @@ fn session(root: &Path, failure: Failure) -> (GameSession, Arc<Mutex<Calls>>) {
         gambatte_legacy_export: false,
         ring: StateRing::new(root, Platform::Gba, Core::Mgba, "test"),
         rewind: RewindThread::spawn(REWIND_BYTES),
-        rewind_frames: 0, strip_session: 0, pointer_mode: 0, pointer_port: None, pointer_device: 0, pointer: slot_retro::Pointer::default(), scrubbing: false,
+        rewind_frames: 0, strip_session: 0, pointer_mode: 0, pointer_port: None, pointer_device: 0, scrub_refused_logged: false, pointer: slot_retro::Pointer::default(), scrubbing: false,
         scrub_log: Default::default(), scrub_by_frames: false, scrub_at: None, analog_now: [[0; 4]; 2],
         frame_count: 0,
         full_pad: false,
