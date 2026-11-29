@@ -1225,6 +1225,8 @@ struct Engine {
     port2_remote_noticed: bool,
     // A key came from the handheld's own controls this session.
     builtin_seen: bool,
+    /// Controllers pressed since slot. started (Port 1 follows the hands).
+    pressed_fps: Vec<String>,
     // Bumped on every Controls change: the game's layouts are resolved
     // again (with the X/Y Buttons setting they were resolved with).
     controls_rev: u64,
@@ -1955,7 +1957,7 @@ impl Engine {
             cheat_sources: Vec::new(),
             cheat_source: 0,
             port2_remote_noticed: false,
-            builtin_seen: false,
+            builtin_seen: false, pressed_fps: Vec::new(),
             controls_rev: 0,
             layouts_for: None,
             hk_mod_down: false,

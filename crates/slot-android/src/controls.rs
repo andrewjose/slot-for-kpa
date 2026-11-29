@@ -213,6 +213,12 @@ impl Controls {
         if self.ports[1] == self.ports[0] { self.ports[1].clear(); }
     }
 
+    /// Nobody on `port` (Port 1 always has someone: the handheld's own).
+    pub fn clear_port(&mut self, port: usize) {
+        if port == 0 || port >= PORTS { return; }
+        self.ports[port].clear();
+    }
+
     /// slot. has met this controller: it never takes a port by itself again.
     fn know(&mut self, fp: &str) {
         if fp != BUILTIN && !fp.is_empty() { self.pads.entry(fp.to_owned()).or_default(); }
@@ -333,6 +339,19 @@ pub struct Moment {
     /// That game takes a second player here: a NES, SNES or Mega Drive game
     /// outside Multiplayer.
     pub second_player: bool,
+}
+
+/// Whether a controller pressing in game, not on Port 1, takes Port 1 from
+/// its controller (`owner_gone`: not connected; `owner_pressed`: pressed
+/// since slot. started), and why. Port 1 follows the hands when its
+/// controller is gone, or for the handheld's own controls in a one-player
+/// game when its controller has never been used (Andrew, 2026-11-29).
+pub fn port1_takeover(moment: Moment, fp: &str, owner_gone: bool, owner_pressed: bool)
+    -> Option<&'static str>
+{
+    if !moment.playing || fp.is_empty() { return None; }
+    if owner_gone { return Some("not connected"); }
+    (fp == BUILTIN && !moment.second_player && !owner_pressed).then_some("never used")
 }
 
 /// Where a key pressed on `port` (None: on no port) goes. `code` is already
@@ -1081,6 +1100,34 @@ impl Controls {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn port_1_follows_the_hands_only_when_its_controller_is_gone_or_unused() {
+        let one = Moment { playing: true, second_player: false };
+        let two = Moment { playing: true, second_player: true };
+        let menu = Moment { playing: false, second_player: false };
+        // Port 1's pad gone (the Thor's own controls back under a new name).
+        assert_eq!(port1_takeover(one, "new-pad", true, true), Some("not connected"));
+        assert_eq!(port1_takeover(two, "new-pad", true, true), Some("not connected"));
+        // The handheld's own controls over a pad nobody has used: one player only.
+        assert_eq!(port1_takeover(one, BUILTIN, false, false), Some("never used"));
+        assert_eq!(port1_takeover(two, BUILTIN, false, false), None);
+        // A pad in use keeps Port 1; other pads never take it from one that's here.
+        assert_eq!(port1_takeover(one, BUILTIN, false, true), None);
+        assert_eq!(port1_takeover(one, "other-pad", false, false), None);
+        // Menus never move anything.
+        assert_eq!(port1_takeover(menu, BUILTIN, true, false), None);
+    }
+
+    #[test]
+    fn clearing_port_2_leaves_port_1_alone() {
+        let mut c = Controls::default();
+        c.assign(1, "pad");
+        c.clear_port(1);
+        c.clear_port(0);
+        assert_eq!(c.on_port(1), None);
+        assert_eq!(c.on_port(0), Some(BUILTIN));
+    }
+
     use super::*;
 
     const PAD: &str = "8bitdo";
