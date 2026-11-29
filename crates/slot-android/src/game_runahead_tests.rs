@@ -672,6 +672,29 @@ fn the_lower_screens_snapshot_scrub_lands_on_each_snapshots_own_moment() {
 }
 
 #[test]
+fn a_classic_rewind_in_the_middle_of_a_scrub_ends_the_scrub_first() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut game, _calls) = session(root.path(), Failure::None);
+    // Snapshots after frames 6, 12 and 18.
+    for _ in 0..20 { assert!(game.advance(0, false, true)); }
+    assert!(game.scrub_begin());
+    assert_eq!(game.scrub_step_to(9), Some(9));
+    assert_eq!(core_frame(&mut game), 11);
+    // A Rewind key (Classic) mid-scrub: the scrub is kept where it was
+    // (snapshot 6, frame 11), then one step back from there.
+    assert!(game.rewind_step());
+    assert!(!game.scrubbing());
+    assert_eq!(core_frame(&mut game), 7, "snapshot 6, shown with one frame run");
+    // Nothing more goes when the scrub's own release comes after.
+    let depth = game.rewind.depth();
+    game.scrub_end();
+    assert_eq!(game.rewind.depth(), depth);
+    // Play and history carry on normally afterwards.
+    for _ in 0..12 { assert!(game.advance(0, false, true)); }
+    assert!(game.rewind_step());
+}
+
+#[test]
 fn a_game_whose_frames_dont_replay_exactly_scrubs_by_snapshots() {
     let root = tempfile::tempdir().unwrap();
     let (mut game, _calls) = session(root.path(), Failure::ReplayDrift);

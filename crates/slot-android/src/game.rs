@@ -1944,6 +1944,9 @@ impl GameSession {
 
     fn rewind_steps(&mut self, steps: u32) -> bool {
         if self.runahead_rollback_failed || self.in_multiplayer() { return false; }
+        // A scrub in progress (the lower screen's, or the keys') ends where
+        // it is first: the history and the scrub log stay in step.
+        self.scrub_end();
         self.runahead_video.clear();
         self.preempt.clear();
         // Rewind is a real state restoration: finish any older disk snapshot

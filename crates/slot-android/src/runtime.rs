@@ -2648,6 +2648,15 @@ impl Engine {
         if pressed && !self.live_game_options().rewind { return; }
         crate::rewind_strip::lock().rewinding = pressed;
         if pressed {
+            // A lower-screen scrub in progress ends where it is: the keys
+            // take over from there.
+            if self.touch_scrub {
+                self.touch_scrub = false;
+                self.touch_scrub_back = None;
+                if let Some(session) = self.game.as_mut() { session.scrub_end(); }
+            }
+            self.scrub_back = 0;
+            self.scrub_run = 0;
             self.rewind_held = true;
             self.rewind_accum = 0.0;
             self.ff_held = false;
@@ -3537,6 +3546,8 @@ impl Engine {
             Input::ScrubTouch { back } => {
                 // Only a press waits on the Rewind option: a release always lands.
                 if back.is_some() && !self.live_game_options().rewind { return; }
+                // The Rewind key is driving: a touch on the bar waits for it.
+                if back.is_some() && self.rewind_held { return; }
                 let at = self.born.elapsed().as_millis() as u64;
                 if let Some(session) = self.game.as_mut() {
                     self.touch_scrub_at = Instant::now();
@@ -3565,6 +3576,12 @@ impl Engine {
             Input::RewindTo { picture } => {
                 if !self.live_game_options().rewind { return; }
                 let at = self.born.elapsed().as_millis() as u64;
+                // Any scrub (keys or touch) ends where it is; a held Rewind
+                // key scrubs on from the picture.
+                self.scrub_back = 0;
+                self.scrub_run = 0;
+                self.touch_scrub = false;
+                self.touch_scrub_back = None;
                 if let Some(session) = self.game.as_mut() {
                     if session.rewind_to_picture(picture) {
                         self.game_accum = 0.0;
