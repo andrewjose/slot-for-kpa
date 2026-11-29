@@ -1454,6 +1454,9 @@ struct Engine {
     mode_last_tap: Option<Instant>,
     polaroids: Option<Polaroids>,
     photo_textures: Vec<slot_gfx::TexId>,
+    /// The Save States legend and its confirm legend, made once and
+    /// redrawn on each opening (they used to leak a texture each time).
+    polaroid_legend: Vec<slot_gfx::TexId>,
     polaroid_title_texture: Option<slot_gfx::TexId>,
     hud: Hud,
     clock_text: String,
@@ -2116,7 +2119,7 @@ impl Engine {
             eject_sound_armed: false,
             mode_last_tap: None,
             polaroids: None,
-            photo_textures: Vec::new(),
+            photo_textures: Vec::new(), polaroid_legend: Vec::new(),
             polaroid_title_texture: None,
             hud,
             clock_text: String::new(),
@@ -7659,16 +7662,20 @@ impl Engine {
         }
         polaroids.set_faces(faces);
         let hints=[("B","Back"),("Y","Delete"),("A","Load"),("X","Undo")];
-        let hint_faces=hints.map(|(key,label)| {
-            let face=hint_face(key,label);
-            self.gpu.create_face(&face)
-        });
-        polaroids.set_hint_faces(hint_faces.to_vec());
-        let confirm_faces=slot_ui::CONFIRM_LEGEND.map(|(key,label)| {
-            let face=hint_face(key,label);
-            self.gpu.create_face(&face)
-        });
-        polaroids.set_confirm_faces(confirm_faces.to_vec());
+        let legend: Vec<_> = hints.iter().chain(slot_ui::CONFIRM_LEGEND.iter())
+            .enumerate().map(|(index, (key, label))| {
+                let face=hint_face(key,label);
+                if let Some(tex)=self.polaroid_legend.get(index).copied() {
+                    self.gpu.update_face(tex, &face);
+                    tex
+                } else {
+                    let tex=self.gpu.create_face(&face);
+                    self.polaroid_legend.push(tex);
+                    tex
+                }
+            }).collect();
+        polaroids.set_hint_faces(legend[..hints.len()].to_vec());
+        polaroids.set_confirm_faces(legend[hints.len()..].to_vec());
         if game.undo_available() {polaroids.set_undo(Some("undo"));}
         self.polaroids=Some(polaroids);
         self.update_polaroid_title();
