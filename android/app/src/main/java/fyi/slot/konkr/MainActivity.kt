@@ -1795,7 +1795,10 @@ open class MainActivity : Activity() {
                     else -> File(dir, "$digest.$ext")
                 }
                 // Always open via Android SAF; no assumptions about physical filesystem paths.
-                if (!disc && (!target.isFile || target.length() < 0x150)) {
+                // A cached cartridge is reused only while the ROM document
+                // still has the size and date it was copied at.
+                val romStamp = if (disc) null else RomWarmCache.sourceStamp(this, uri)
+                if (!disc && !RomWarmCache.isFresh(target, romStamp)) {
                     val temp = File(dir, "$digest.tmp")
                     try {
                         contentResolver.openInputStream(uri)?.use { input ->
@@ -1818,7 +1821,9 @@ open class MainActivity : Activity() {
                             }
                         } ?: error("Cannot read this ROM")
                         check(temp.renameTo(target)) { "Cannot cache ROM" }
+                        RomWarmCache.markFresh(target, romStamp)
                     } finally { temp.delete() }
+                    RomWarmCache.trim(dir, target)
                 }
                 step = "saves"
                 val romReadyAt = SystemClock.elapsedRealtime()

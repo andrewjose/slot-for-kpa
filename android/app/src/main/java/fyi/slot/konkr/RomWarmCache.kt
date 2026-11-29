@@ -2,6 +2,7 @@ package fyi.slot.konkr
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.util.Log
 import java.io.File
 import java.security.MessageDigest
@@ -39,7 +40,8 @@ internal object RomWarmCache {
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         val dir = File(context.cacheDir, "rom-cache").apply { mkdirs() }
         val target = File(dir, "$digest.$ext")
-        if (target.isFile && target.length() >= 0x150L) return
+        val fingerprint = sourceStamp(context, uri)
+        if (isFresh(target, fingerprint)) return
 
         val temporary = File(dir, "$digest.warm.tmp")
         try {
@@ -68,8 +70,9 @@ internal object RomWarmCache {
             if (count < 0x150 || !shouldContinue()) return
             // Do not replace a file materialized concurrently by the real
             // launcher; all writes are atomic from the perspective of readers.
-            if (!target.exists()) {
+            if (!isFresh(target, fingerprint)) {
                 if (!temporary.renameTo(target)) return
+                markFresh(target, fingerprint)
                 Log.i(TAG, "Warmed selected ROM ($count bytes)")
             }
             // Cache-only files. No saves, screenshots, labels or states touched.
@@ -81,15 +84,52 @@ internal object RomWarmCache {
         }
     }
 
-    private fun trim(dir: File, selected: File) {
+    /** Keep the cache within its budget, newest first; [selected] stays. */
+    fun trim(dir: File, selected: File) {
         val files = dir.listFiles()?.filter {
             it.isFile && CACHE_NAME.matches(it.name)
         }?.sortedByDescending { it.lastModified() } ?: return
         var kept = 0L
         for (file in files) {
             if (file == selected) { kept += file.length(); continue }
-            if (kept + file.length() > MAX_TOTAL) file.delete()
-            else kept += file.length()
+            if (kept + file.length() > MAX_TOTAL) {
+                file.delete()
+                stampFile(file).delete()
+            } else kept += file.length()
         }
     }
+
+    /**
+     * The ROM document's size and modified time, as the provider reports
+     * them; null when it reports neither (review 2026-11-29: a ROM replaced
+     * under the same name used to keep playing the old cached copy).
+     */
+    fun sourceStamp(context: Context, uri: Uri): String? = try {
+        context.contentResolver.query(uri, arrayOf(
+            DocumentsContract.Document.COLUMN_SIZE,
+            DocumentsContract.Document.COLUMN_LAST_MODIFIED
+        ), null, null, null)?.use { c ->
+            if (!c.moveToFirst()) null
+            else stamp(if (c.isNull(0)) -1L else c.getLong(0), if (c.isNull(1)) 0L else c.getLong(1))
+        }
+    } catch (_: Exception) { null }
+
+    internal fun stamp(size: Long, modified: Long): String? =
+        if (size > 0 && modified > 0) "$size:$modified" else null
+
+    /** A cached copy is reused only when the source still has the size and
+     * modified time it was copied at (as RaSmartCache.canReuse). */
+    internal fun canReuse(saved: String?, current: String?): Boolean =
+        current != null && saved == current
+
+    fun isFresh(target: File, current: String?): Boolean =
+        target.isFile && target.length() >= 0x150L &&
+            canReuse(try { stampFile(target).readText() } catch (_: Exception) { null }, current)
+
+    fun markFresh(target: File, current: String?) {
+        val file = stampFile(target)
+        try { if (current != null) file.writeText(current) else file.delete() } catch (_: Exception) { file.delete() }
+    }
+
+    private fun stampFile(target: File) = File(target.path + ".src")
 }
