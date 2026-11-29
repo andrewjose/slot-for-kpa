@@ -42,7 +42,7 @@
         android:theme="@style/Theme.SlotKonkr">
         <activity
             android:name=".MainActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|fontScale|touchscreen"
             android:exported="true"
             android:launchMode="singleTask"
             android:screenOrientation="landscape">
@@ -57,7 +57,7 @@
         </activity>
         <activity
             android:name=".PortraitActivity"
-            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|fontScale|touchscreen"
             android:enabled="false"
             android:exported="true"
             android:launchMode="singleTask"
