@@ -404,6 +404,9 @@ impl Compositor {
     }
 
     pub fn set_bezel(&mut self, w: u32, h: u32, rgba: &[u8]) {
+        // An empty or short picture: chunks_exact(0) panics, and a short
+        // buffer would upload past its end (review 2026-11-29).
+        if w == 0 || h == 0 || rgba.len() < w as usize * h as usize * 4 { return; }
         self.bezel_pixels = Some((w, h, rgba.to_vec()));
         let stride = w as usize * 4;
         let mut bottom_up = Vec::with_capacity(rgba.len());
