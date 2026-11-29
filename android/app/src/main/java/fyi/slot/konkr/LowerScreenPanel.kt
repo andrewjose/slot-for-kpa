@@ -107,17 +107,20 @@ class LowerScreenPanel(private val activity: MainActivity) {
             panel.setOnDismissListener {
                 releaseHeld()
                 panel.stop()
+                activity.nativeLowerScreenShown(false)
                 activity.nativePointerMode(POINTER_NONE)
                 if (shown === panel) shown = null
             }
             panel.show()
             shown = panel
+            activity.nativeLowerScreenShown(true)
         } catch (e: Exception) {
             // A display that refuses a window (gone, or mid-change): stop the
             // half-made panel's ticker, and try again in a while.
             Log.w("SlotLowerScreen", "Lower screen unavailable", e)
             made?.stop()
             activity.nativePointerMode(POINTER_NONE)
+            activity.nativeLowerScreenShown(false)
             failedAt = android.os.SystemClock.elapsedRealtime()
         }
     }

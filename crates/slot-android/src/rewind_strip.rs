@@ -41,6 +41,9 @@ pub static STRIP: Mutex<Strip> = Mutex::new(Strip {
     thumbs: VecDeque::new(),
 });
 
+/// A lower-screen panel is up to show the pictures (set from Android).
+pub static WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 static SESSIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// A number for each game played, so a strip never mixes two.
@@ -68,6 +71,13 @@ impl Strip {
         if self.session != session { return; }
         self.pos += 1;
         self.since += 1;
+        // Pictures only while a lower screen shows them (the Thor's panel):
+        // other handhelds don't pay for them (review 2026-11-29).
+        if !WANTED.load(std::sync::atomic::Ordering::Relaxed) {
+            if !self.thumbs.is_empty() { self.thumbs.clear(); }
+            self.trim(depth);
+            return;
+        }
         if self.since >= THUMB_EVERY || self.thumbs.is_empty() {
             self.since = 0;
             self.thumbs.push_back((self.pos, picture().into()));
@@ -170,6 +180,7 @@ mod tests {
     use super::*;
 
     fn strip() -> Strip {
+        WANTED.store(true, std::sync::atomic::Ordering::Relaxed);
         let mut s = Strip::default();
         s.start(7, 100);
         s

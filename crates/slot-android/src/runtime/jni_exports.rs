@@ -245,6 +245,15 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeRewindTo(
     INPUT.lock().unwrap_or_else(|e| e.into_inner()).push_back(Input::RewindTo { picture });
 }
 
+/// The Thor's lower-screen panel came up / went away: the rewind strip
+/// keeps pictures only while one is up.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeLowerScreenShown(
+    _env: *mut c_void, _this: *mut c_void, shown: jboolean,
+) {
+    crate::rewind_strip::WANTED.store(shown != 0, Ordering::Relaxed);
+}
+
 /// Settings > Gameplay > Lower Screen (Thor).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeLowerScreenEnabled(

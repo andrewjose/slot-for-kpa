@@ -297,8 +297,9 @@ impl Engine {
         if self.controls.port_of(fp) == Some(0) { return; }
         let owner = self.controls.on_port(0).unwrap_or("").to_owned();
         let owner_gone = owner.is_empty() || !self.pad_connected(&owner);
-        let owner_pressed = self.pressed_fps.iter().any(|p| *p == owner);
-        let Some(why) = controls::port1_takeover(self.controls_moment(), fp, owner_gone, owner_pressed)
+        let owner_idle = self.pressed_fps.iter().find(|(p, _)| *p == owner)
+            .is_none_or(|(_, at)| at.elapsed() >= controls::PORT1_IDLE);
+        let Some(why) = controls::port1_takeover(self.controls_moment(), fp, owner_gone, owner_idle)
             else { return };
         crate::game::log_launch_timing(&format!("Controller 1 reassigned: {owner:?} ({why}) -> {fp:?}"));
         self.controls.assign(0, fp);
@@ -374,7 +375,10 @@ impl Engine {
             set_message(format!("Controller 2: {}", self.pad_name(Some(fp.as_str()))));
         }
         self.reclaim_port1(&fp);
-        if !self.pressed_fps.contains(&fp) { self.pressed_fps.push(fp.clone()); }
+        match self.pressed_fps.iter_mut().find(|(p, _)| *p == fp) {
+            Some(entry) => entry.1 = std::time::Instant::now(),
+            None => self.pressed_fps.push((fp.clone(), std::time::Instant::now())),
+        }
         let port = self.controls.port_of(&fp);
         // A DualShock game reads the left stick itself (pad_analog): its
         // D-pad copy would press the D-pad too. Menus still use it.

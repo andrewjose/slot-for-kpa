@@ -341,17 +341,24 @@ pub struct Moment {
     pub second_player: bool,
 }
 
+/// How long Port 1's controller must have been still before another one
+/// pressing in a one-player game takes Port 1.
+pub const PORT1_IDLE: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Whether a controller pressing in game, not on Port 1, takes Port 1 from
-/// its controller (`owner_gone`: not connected; `owner_pressed`: pressed
-/// since slot. started), and why. Port 1 follows the hands when its
-/// controller is gone, or for the handheld's own controls in a one-player
-/// game when its controller has never been used (Andrew, 2026-11-29).
-pub fn port1_takeover(moment: Moment, fp: &str, owner_gone: bool, owner_pressed: bool)
+/// its controller (`owner_gone`: not connected; `owner_idle`: not pressed
+/// for PORT1_IDLE), and why. Port 1 follows the hands when its controller is
+/// gone, or in a one-player game when its controller has been still: the
+/// Thor's own pad can flip between being listed as built-in and as an Xbox
+/// pad, and whichever name it presses under must play (Andrew, 2026-11-29:
+/// controls dead in game until a restart). Two-player games only move it
+/// when Port 1's controller is gone.
+pub fn port1_takeover(moment: Moment, fp: &str, owner_gone: bool, owner_idle: bool)
     -> Option<&'static str>
 {
     if !moment.playing || fp.is_empty() { return None; }
     if owner_gone { return Some("not connected"); }
-    (fp == BUILTIN && !moment.second_player && !owner_pressed).then_some("never used")
+    (!moment.second_player && owner_idle).then_some("idle")
 }
 
 /// Where a key pressed on `port` (None: on no port) goes. `code` is already
@@ -1108,14 +1115,16 @@ mod tests {
         // Port 1's pad gone (the Thor's own controls back under a new name).
         assert_eq!(port1_takeover(one, "new-pad", true, true), Some("not connected"));
         assert_eq!(port1_takeover(two, "new-pad", true, true), Some("not connected"));
-        // The handheld's own controls over a pad nobody has used: one player only.
-        assert_eq!(port1_takeover(one, BUILTIN, false, false), Some("never used"));
-        assert_eq!(port1_takeover(two, BUILTIN, false, false), None);
-        // A pad in use keeps Port 1; other pads never take it from one that's here.
-        assert_eq!(port1_takeover(one, BUILTIN, false, true), None);
+        // One player: whoever presses while Port 1's controller is still
+        // (the Thor's pad back under its other name included).
+        assert_eq!(port1_takeover(one, BUILTIN, false, true), Some("idle"));
+        assert_eq!(port1_takeover(one, "xbox-pad", false, true), Some("idle"));
+        assert_eq!(port1_takeover(two, BUILTIN, false, true), None);
+        // A pad in use keeps Port 1.
+        assert_eq!(port1_takeover(one, BUILTIN, false, false), None);
         assert_eq!(port1_takeover(one, "other-pad", false, false), None);
         // Menus never move anything.
-        assert_eq!(port1_takeover(menu, BUILTIN, true, false), None);
+        assert_eq!(port1_takeover(menu, BUILTIN, true, true), None);
     }
 
     #[test]

@@ -1226,7 +1226,8 @@ struct Engine {
     // A key came from the handheld's own controls this session.
     builtin_seen: bool,
     /// Controllers pressed since slot. started (Port 1 follows the hands).
-    pressed_fps: Vec<String>,
+    /// Controllers pressed since slot. started, and when last.
+    pressed_fps: Vec<(String, Instant)>,
     // Bumped on every Controls change: the game's layouts are resolved
     // again (with the X/Y Buttons setting they were resolved with).
     controls_rev: u64,
@@ -2293,6 +2294,7 @@ impl Engine {
         self.touch_scrub = false;
         self.touch_scrub_back = None;
         if let Some(session) = self.game.as_mut() { session.scrub_end(); }
+        crate::rewind_strip::lock().rewinding = false;
     }
 
 
@@ -2642,7 +2644,8 @@ impl Engine {
 
     /// Rewind's key (L2 by default) held or released.
     fn rewind_key(&mut self, pressed: bool) {
-        if !self.live_game_options().rewind { return; }
+        // Only a press waits on the Rewind option: a release always lands.
+        if pressed && !self.live_game_options().rewind { return; }
         crate::rewind_strip::lock().rewinding = pressed;
         if pressed {
             self.rewind_held = true;
@@ -3532,7 +3535,8 @@ impl Engine {
                 }
             }
             Input::ScrubTouch { back } => {
-                if !self.live_game_options().rewind { return; }
+                // Only a press waits on the Rewind option: a release always lands.
+                if back.is_some() && !self.live_game_options().rewind { return; }
                 let at = self.born.elapsed().as_millis() as u64;
                 if let Some(session) = self.game.as_mut() {
                     self.touch_scrub_at = Instant::now();
@@ -3540,9 +3544,11 @@ impl Engine {
                         // The heartbeat of a still finger: nothing to redo.
                         Some(back) if self.touch_scrub && self.touch_scrub_back == Some(back) => return,
                         Some(back) => {
-                            self.touch_scrub = true;
-                            self.touch_scrub_back = Some(back);
+                            // Held still only when the scrub took (never in a
+                            // Link game, where it would hold the other console).
                             if session.scrub_to(back).is_some() {
+                                self.touch_scrub = true;
+                                self.touch_scrub_back = Some(back);
                                 self.hud.show(HudKind::Rewind, session.rewind_fill(), false, at);
                             }
                         }

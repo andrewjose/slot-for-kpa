@@ -165,6 +165,8 @@ open class MainActivity : Activity() {
     external fun nativePointerAvailable(): Int
     /** Settings > Gameplay > Lower Screen (Thor). */
     external fun nativeLowerScreenEnabled(): Boolean
+    /** The lower-screen panel is up (the rewind strip keeps pictures). */
+    external fun nativeLowerScreenShown(shown: Boolean)
     private val lowerScreen by lazy { LowerScreenPanel(this) }
     external fun nativeCarouselQuiet(): Boolean
     external fun nativeWarmRomCandidate(): String?
