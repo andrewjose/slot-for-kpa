@@ -1303,16 +1303,20 @@ impl RetroCore for LibretroCore {
             self.host.frame = (w, h);
             self.host.video = vec![0; (w * h * 4) as usize];
         }
+        // Port 1's device: a plain pad, unless slot. asked for another
+        // (a PlayStation DualShock) by the slot_port1_device option.
+        let port1 = self.host.options.get("slot_port1_device")
+            .and_then(|v| v.to_str().ok()?.parse::<c_uint>().ok())
+            .unwrap_or(DEVICE_JOYPAD);
+        // The core may ask for options or send descriptors from in here,
+        // so the host is bound (review 2026-11-29).
+        let native = self.host.native;
+        let _a = Active::bind(&mut self.host);
         unsafe {
-            // Port 1's device: a plain pad, unless slot. asked for another
-            // (a PlayStation DualShock) by the slot_port1_device option.
-            let port1 = self.host.options.get("slot_port1_device")
-                .and_then(|v| v.to_str().ok()?.parse::<c_uint>().ok())
-                .unwrap_or(DEVICE_JOYPAD);
             (self.api.set_controller_port_device)(0, port1);
             self.port_devices[0] = Some(port1);
             // Home console Multiplayer plays the second player on port 2.
-            if self.host.native {
+            if native {
                 (self.api.set_controller_port_device)(1, DEVICE_JOYPAD);
                 self.port_devices[1] = Some(DEVICE_JOYPAD);
             }
