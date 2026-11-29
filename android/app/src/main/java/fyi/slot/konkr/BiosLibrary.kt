@@ -3,6 +3,7 @@ package fyi.slot.konkr
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.util.Log
 import java.io.File
 
 /**
@@ -34,6 +35,8 @@ internal object BiosLibrary {
     fun importFrom(context: Context, folder: Uri): List<String> {
         val resolver = context.contentResolver
         val found = linkedMapOf<String, ByteArray>()
+        // Every known BIOS name the folder lists, read or not.
+        val listed = mutableSetOf<String>()
         val columns = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -53,6 +56,7 @@ internal object BiosLibrary {
                     DocumentsContract.Document.MIME_TYPE_DIR) continue
                 val name = cursor.getString(nameCol)?.lowercase() ?: continue
                 val sizes = lengths[name] ?: continue
+                listed += name
                 val expected = sizes.max()
                 if (cursor.isNull(sizeCol).not() &&
                     cursor.getLong(sizeCol) > expected.toLong()) {
@@ -61,7 +65,7 @@ internal object BiosLibrary {
                 val uri = DocumentsContract.buildDocumentUriUsingTree(
                     folder, cursor.getString(idCol)
                 )
-                val bytes = resolver.openInputStream(uri)?.use { stream ->
+                val bytes = try { resolver.openInputStream(uri)?.use { stream ->
                     // Android 12 compatibility: bounded read, no Java 9
                     // InputStream.readNBytes API dependency.
                     val data = ByteArray(expected + 1)
@@ -73,6 +77,9 @@ internal object BiosLibrary {
                         count += n
                     }
                     data.copyOf(count)
+                } } catch (error: Exception) {
+                    Log.w("SlotBios", "Couldn't read $name; keeping the one installed", error)
+                    null
                 } ?: continue
                 if (bytes.size !in sizes) continue
                 // Original Slot also recognizes the standard GBA BIOS prefix.
@@ -102,8 +109,9 @@ internal object BiosLibrary {
                 check(temp.renameTo(target)) { "Could not install $name" }
             }
             // Switching folders should not silently retain a BIOS that no
-            // longer exists in the newly selected folder.
-            for (name in lengths.keys - found.keys) {
+            // longer exists in the newly selected folder; one it still
+            // lists but couldn't be read stays (review 2026-11-29).
+            for (name in removable(lengths.keys, listed)) {
                 File(dest, name).delete()
             }
         } finally {
@@ -113,6 +121,10 @@ internal object BiosLibrary {
         seedBundled(context)
         return found.keys.toList()
     }
+
+    /** The installed BIOS names a folder import may delete: only those the
+     *  folder no longer lists at all. */
+    internal fun removable(known: Set<String>, listed: Set<String>): Set<String> = known - listed
 
     /**
      * Personal builds only: BIOS files packed into the APK under assets/bios/
