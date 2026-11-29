@@ -15,6 +15,12 @@ on:
     branches: ['build/test-apk', 'build/test-apk-v2.2.2']
   workflow_dispatch:
 
+# One build per branch at a time: a second push waits rather than racing
+# the first one's release (never cancelled: each run is a release number).
+concurrency:
+  group: test-apk-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   # contents: write publishes each APK as a prerelease (below).
   contents: write
@@ -84,6 +90,12 @@ jobs:
         run: python3 tools/fork-dev/regex-icu-check.py android/app/src/main/java
       - name: Kotlin compile and JVM tests (fail fast, before the cores)
         run: gradle --no-daemon -p android :app:testDebugUnitTest
+      - name: Rust unit tests (libretro host, achievements, saves)
+        # Host-only crates. slot-android's runtime tests and slot-gfx need
+        # EGL, which the runner lacks; slot-ui (toast test), slot-store's
+        # platform integration test and slot-gfx no_shake have known
+        # failures and are left out until fixed.
+        run: cargo test --locked -p slot-retro -p slot-achievements -p slot-store --lib
       - name: Export Slot keycap graphics for Android Apps
         run: |
           cargo run --locked -p slot-ui --example export_apps_legend -- android/app/src/main/assets/apps_controls
