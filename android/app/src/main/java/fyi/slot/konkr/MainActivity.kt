@@ -3328,7 +3328,27 @@ open class MainActivity : Activity() {
         }
         startActivity(Intent.makeRestartActivityTask(launch))
         finishAffinity()
+        finishSaveExports()
         Runtime.getRuntime().exit(0)
+    }
+
+    /**
+     * gameLoader also runs the save exports to RetroArch's folders: let a
+     * queued or running one finish (up to 3 s) rather than interrupting it
+     * half written (review 2026-11-29).
+     */
+    private fun finishSaveExports() {
+        gameLoader.shutdown()
+        val done = try {
+            gameLoader.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        if (!done) {
+            Log.w(TAG, "Save export still running after 3 s; stopping it")
+            gameLoader.shutdownNow()
+        }
     }
 
     /** Library > Redo All Labels: keep the labels he picked, or not. */
@@ -4010,9 +4030,11 @@ open class MainActivity : Activity() {
         scanner.shutdownNow()
         raLoginWorker.shutdownNow()
         raSmartWorker.shutdownNow()
-        gameLoader.shutdownNow()
+        finishSaveExports()
         romWarmWorker.shutdownNow()
         autoLabelsWorker.shutdownNow()
+        screenshotWorker.shutdownNow()
+        studioArtWorker.shutdownNow()
         uiHandler.removeCallbacks(pulse)
         synchronized(raSmartForeground) { raSmartForeground.notifyAll() }
         if (::raAchievementOverlay.isInitialized) raAchievementOverlay.destroy()
