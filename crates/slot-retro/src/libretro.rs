@@ -714,6 +714,8 @@ pub struct LibretroCore {
     secondary: bool,
     /// A disc being changed: frames left with the tray open.
     disc_tray: Option<u16>,
+    /// Inside run_speculative_frame (Run-Ahead's predicted frames).
+    speculating: bool,
     _lib: Library,
 }
 
@@ -974,6 +976,7 @@ impl LibretroCore {
             loaded: false,
             secondary: false,
             disc_tray: None,
+            speculating: false,
             _lib: lib,
         })
     }
@@ -1133,6 +1136,16 @@ fn cover(src: *const u8, len: usize, at: usize, ram: &mut [u8], coverage: &mut [
 }
 
 impl LibretroCore {
+    /// A state saved with the tray open (mid disc change) closes it again
+    /// after a restore, unless slot. itself is about to close it.
+    fn close_restored_tray(&mut self) {
+        if self.disc_tray.is_some() { return; }
+        let Some(disk) = self.host.disk else { return };
+        let (Some(get), Some(set)) = (disk.get_eject_state, disk.set_eject_state) else { return };
+        let _a = Active::bind(&mut self.host);
+        unsafe { if get() { set(false); } }
+    }
+
     fn copy_home_achievement_map(&self, map: &HomeMap, ram: &mut [u8], coverage: &mut [u8]) -> usize {
         let limit = map.save_at + map.save_max;
         if ram.len() < limit || coverage.len() < limit { return 0; }
@@ -1354,8 +1367,9 @@ impl RetroCore for LibretroCore {
             unsafe { (self.api.run)() };
         }
         // A disc change: the tray stays open half a second, as a player's
-        // hand would, then closes on the new disc.
-        if let Some(left) = self.disc_tray {
+        // hand would, then closes on the new disc. Counted on frames the
+        // player sees only: Run-Ahead's predicted frames are rolled back.
+        if let Some(left) = self.disc_tray.filter(|_| !self.speculating) {
             if left == 0 {
                 self.disc_tray = None;
                 if let Some(eject) = self.host.disk.and_then(|d| d.set_eject_state) {
@@ -1390,7 +1404,9 @@ impl RetroCore for LibretroCore {
 
     fn run_speculative_frame(&mut self, input: ButtonMask) {
         self.host.suppress_speculative_rumble = true;
+        self.speculating = true;
         self.run_frame(input);
+        self.speculating = false;
         self.host.suppress_speculative_rumble = false;
     }
 
@@ -1495,6 +1511,7 @@ impl RetroCore for LibretroCore {
             unsafe { (self.api.unserialize)(data.as_ptr() as *const c_void, data.len()) }
         };
         if ok {
+            self.close_restored_tray();
             Ok(())
         } else {
             Err(CoreError::State("unserialize refused".into()))
