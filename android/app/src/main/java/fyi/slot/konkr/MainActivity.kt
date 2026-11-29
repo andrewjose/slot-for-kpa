@@ -3617,6 +3617,7 @@ open class MainActivity : Activity() {
             return
         }
         CartLabelReset.pickedMarker(file).delete()
+        CartLabelPaths.markBorrowed(file, false)
         nativeReloadCartLabel(selected)
         SlotToast.makeText(this, "Custom label removed.", Toast.LENGTH_SHORT).show()
     }
@@ -3661,8 +3662,10 @@ open class MainActivity : Activity() {
                     atomic.failWrite(output)
                     throw error
                 }
-                // His own pick: Redo All Labels can keep it.
+                // His own pick: Redo All Labels can keep it; and not another
+                // game's label any more, so the shelf drops the file name.
                 CartLabelReset.pickedMarker(target).writeBytes(ByteArray(0))
+                CartLabelPaths.markBorrowed(target, false)
                 nativeReloadCartLabel(romUri)
                 runOnUiThread { SlotToast.makeText(this, "Label updated.", Toast.LENGTH_SHORT).show() }
             } catch (error: Exception) {
