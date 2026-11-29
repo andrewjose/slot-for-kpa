@@ -53,12 +53,14 @@ internal object SlotUpdatePolicy {
     /**
      * andrewjose's fork updates from its own releases only (tags
      * v2.2.2-fork.N). Upstream renamed its tags from konkr-vX.Y.Z to vX.Y.Z
-     * and its APKs from slot-for-konkr-* to slot-for-android-*; both stay
-     * accepted, and the fork's releases use the new APK name.
+     * and its APKs from slot-for-konkr-* to slot-for-android-*; both APK
+     * names stay accepted, and the fork's releases use the new one. Only
+     * fork tags (v<x.y.z>-fork.N) are offered: an upstream tag pushed to
+     * the fork (v2.2.3, konkr-v1.3.5) is never an update (review 2026-11-29).
      */
     private const val OWNER = "andrewjose"
     private val REPOS = listOf("slot-for-kpa")
-    private val TAG = Regex("""^(?:konkr-)?v(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)$""")
+    private val TAG = Regex("""^v(\d+\.\d+\.\d+-fork\.\d+)$""")
 
     fun releasePage(url: String): Boolean =
         REPOS.any { url.startsWith("https://github.com/$OWNER/$it/releases/") }

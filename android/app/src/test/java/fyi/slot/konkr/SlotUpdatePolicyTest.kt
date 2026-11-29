@@ -62,10 +62,15 @@ class SlotUpdatePolicyTest {
         assertEquals(2, SlotUpdatePolicy.apkRank("slot-for-android-2.2.2-fork.24-arm64.apk", "2.2.2-fork.24"))
     }
 
-    @Test fun oldAndNewTagsNameTheirVersion() {
-        assertEquals("1.3.5", SlotUpdatePolicy.tagVersion("konkr-v1.3.5"))
-        assertEquals("1.3.6", SlotUpdatePolicy.tagVersion("v1.3.6"))
-        assertEquals("1.3.6-beta2", SlotUpdatePolicy.tagVersion("v1.3.6-beta2"))
+    @Test fun onlyForkTagsNameAVersion() {
+        assertEquals("2.2.3-fork.1", SlotUpdatePolicy.tagVersion("v2.2.3-fork.1"))
+        // Upstream's tags, old and new, are never offered by the fork.
+        assertNull(SlotUpdatePolicy.tagVersion("v2.2.3"))
+        assertNull(SlotUpdatePolicy.tagVersion("konkr-v1.3.5"))
+        assertNull(SlotUpdatePolicy.tagVersion("v1.3.6"))
+        assertNull(SlotUpdatePolicy.tagVersion("v1.3.6-beta2"))
+        assertNull(SlotUpdatePolicy.tagVersion("konkr-v2.2.2-fork.3"))
+        assertNull(SlotUpdatePolicy.tagVersion("v2.2.2-fork."))
         assertNull(SlotUpdatePolicy.tagVersion("1.3.6"))
         assertNull(SlotUpdatePolicy.tagVersion("konkr-1.3.6"))
         assertNull(SlotUpdatePolicy.tagVersion("other-v1.3.6"))
