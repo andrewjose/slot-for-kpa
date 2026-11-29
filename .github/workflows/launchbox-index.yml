@@ -2,12 +2,15 @@
 # 2026-11-29): libretro-thumbnails has no box for several Japan-only PSP
 # games. Builds small per-system lists (tools/launchbox-index/build.py) and
 # publishes them as assets of the "art-index" prerelease, which slot.
-# downloads (its updater only looks at v2.2.2-fork.N tags). Run by hand;
-# the schedule only fires from the repository's default branch.
+# downloads (its updater only looks at v2.2.2-fork.N tags). Runs when this
+# workflow or the builder changes, by hand, and weekly from the default branch.
 name: LaunchBox art index
 
 on:
   workflow_dispatch:
+  push:
+    branches: [wip/next-release, build/test-apk-v2.2.2]
+    paths: [tools/launchbox-index/**, .github/workflows/launchbox-index.yml]
   schedule:
     - cron: '41 4 * * 0'
 
