@@ -540,9 +540,13 @@ class LowerScreenPanel(private val activity: MainActivity) {
              *  that length while the marker walks back along it. */
             private var heldSpan = 0
 
+            private var polls = 0
             private val poll = object : Runnable {
                 override fun run() {
                     refresh()
+                    // A still finger on the timeline says so every second:
+                    // the game ends a hold it hears nothing about for 15 s.
+                    if (scrubbing && sentBack >= 0 && ++polls % 10 == 0) activity.nativeRewindScrub(sentBack)
                     postDelayed(this, 100)
                 }
             }

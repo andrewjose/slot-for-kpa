@@ -218,6 +218,9 @@ const SELECT_TAP_FRAMES: u8 = 6;
 /// Enable Delay, 5 frames). A hotkey within the window keeps SELECT from the
 /// game entirely; one after it lets SELECT go first (Andrew 2026-11-28).
 const SELECT_LIVE_AFTER: Duration = Duration::from_millis(83);
+/// The lower screen's held scrub ends after this long without a word from
+/// it (it re-sends every second while the finger is down).
+const TOUCH_SCRUB_TIMEOUT: Duration = Duration::from_secs(15);
 fn select_tap_frames_for(held: Duration) -> u8 {
     let frames = (held.as_secs_f32() * 60.0).round() as u32;
     frames.clamp(u32::from(SELECT_TAP_FRAMES), 30) as u8
@@ -1275,6 +1278,11 @@ struct Engine {
     /// The lower screen's timeline is being dragged: the game holds still
     /// on the scrubbed picture until the finger lifts.
     touch_scrub: bool,
+    /// When the lower screen last spoke while holding the game (its finger
+    /// re-sends its place every second), and that place: a hold with no word
+    /// for TOUCH_SCRUB_TIMEOUT ends, so the game can never stay held.
+    touch_scrub_at: Instant,
+    touch_scrub_back: Option<u32>,
     rewind_accum: f32,
     awaiting_game: bool,
     requested_uri: Option<String>,
@@ -1973,6 +1981,7 @@ impl Engine {
             ff_latched: false,
             ff_last_release: None,
             rewind_held: false, scrub_forward: false, scrub_back: 0, scrub_run: 0, scrub_run_forward: false, touch_scrub: false,
+            touch_scrub_at: Instant::now(), touch_scrub_back: None,
             rewind_accum: 0.0,
             awaiting_game: false,
             requested_uri: None,
@@ -2280,6 +2289,7 @@ impl Engine {
         self.scrub_back = 0;
         self.scrub_run = 0;
         self.touch_scrub = false;
+        self.touch_scrub_back = None;
         if let Some(session) = self.game.as_mut() { session.scrub_end(); }
     }
 
@@ -2325,6 +2335,17 @@ impl Engine {
                 };
             }
         }
+    }
+
+    /// The lower screen went quiet mid-hold (a lost finger, a panel gone
+    /// without a word): play on rather than stay held.
+    fn end_quiet_touch_scrub(&mut self) {
+        if !self.touch_scrub || self.touch_scrub_at.elapsed() <= TOUCH_SCRUB_TIMEOUT { return; }
+        crate::game::log_launch_timing("Lower screen scrub: no word for 15 s; playing on");
+        self.touch_scrub = false;
+        self.touch_scrub_back = None;
+        self.game_accum = 0.0;
+        if let Some(session) = self.game.as_mut() { session.scrub_end(); }
     }
 
     /// SELECT held past SELECT_LIVE_AFTER with no hotkey: the game's, live
@@ -3512,15 +3533,20 @@ impl Engine {
                 if !self.live_game_options().rewind { return; }
                 let at = self.born.elapsed().as_millis() as u64;
                 if let Some(session) = self.game.as_mut() {
+                    self.touch_scrub_at = Instant::now();
                     match back {
+                        // The heartbeat of a still finger: nothing to redo.
+                        Some(back) if self.touch_scrub && self.touch_scrub_back == Some(back) => return,
                         Some(back) => {
                             self.touch_scrub = true;
+                            self.touch_scrub_back = Some(back);
                             if session.scrub_to(back).is_some() {
                                 self.hud.show(HudKind::Rewind, session.rewind_fill(), false, at);
                             }
                         }
                         None => {
                             self.touch_scrub = false;
+                            self.touch_scrub_back = None;
                             session.scrub_end();
                             self.game_accum = 0.0;
                         }
@@ -8017,6 +8043,7 @@ impl Engine {
         self.draw_game_footer(&mut footer_draws);
         // Before this frame's input reaches the core.
         if self.game.is_some() { self.select_goes_live(); }
+        self.end_quiet_touch_scrub();
         // The Thor lower screen as a mouse or light gun.
         if let Some(session) = self.game.as_mut() {
             let (mode, pointer) = crate::pointer_input::take_frame();

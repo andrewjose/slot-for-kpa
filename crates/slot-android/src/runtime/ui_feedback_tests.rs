@@ -1057,3 +1057,20 @@ fn a_held_select_reaches_the_game_live_once_no_hotkey_came() {
     engine.select_goes_live();
     assert!(engine.buttons & ButtonMask::SELECT == 0);
 }
+
+#[test]
+fn a_lower_screen_scrub_hold_ends_by_itself_when_the_panel_goes_quiet() {
+    use std::time::{Duration, Instant};
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.touch_scrub = true;
+    engine.touch_scrub_back = Some(3);
+    // Heard from a moment ago: still held.
+    engine.touch_scrub_at = Instant::now();
+    engine.end_quiet_touch_scrub();
+    assert!(engine.touch_scrub);
+    // Nothing for 16 s: play goes on.
+    engine.touch_scrub_at = Instant::now() - Duration::from_secs(16);
+    engine.end_quiet_touch_scrub();
+    assert!(!engine.touch_scrub && engine.touch_scrub_back.is_none());
+}
