@@ -73,7 +73,19 @@ struct Host {
     audio_status: Option<AudioBufferStatusFn>,
     options: std::collections::HashMap<String, std::ffi::CString>,
     options_dirty: bool,
+    /// Values replaced since the core last asked GET_VARIABLE_UPDATE: a
+    /// core may still hold the pointer GET_VARIABLE gave it until then.
+    retired_options: Vec<std::ffi::CString>,
     declared: std::collections::HashMap<String, Vec<String>>,
+}
+
+impl Host {
+    fn put_option(&mut self, key: &str, value: std::ffi::CString) {
+        if let Some(old) = self.options.insert(key.to_string(), value) {
+            self.retired_options.push(old);
+        }
+        self.options_dirty = true;
+    }
 }
 
 thread_local! {
@@ -217,6 +229,8 @@ unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
             with_host(|h| {
                 *(data as *mut bool) = h.options_dirty;
                 h.options_dirty = false;
+                // The core re-reads its options now: old values may go.
+                h.retired_options.clear();
                 true
             })
             .unwrap_or(false)
@@ -825,8 +839,7 @@ impl LibretroCore {
         let Ok(value) = CString::new(value) else {
             return;
         };
-        self.host.options.insert(key.to_string(), value);
-        self.host.options_dirty = true;
+        self.host.put_option(key, value);
     }
 
     pub fn options(&self) -> Vec<(String, String)> {
@@ -939,6 +952,7 @@ impl LibretroCore {
                 .filter_map(|(k, v)| Some((k.clone(), CString::new(v.as_str()).ok()?)))
                 .collect(),
             options_dirty: false,
+            retired_options: Vec::new(),
             declared: std::collections::HashMap::new(),
         });
         unsafe {
@@ -1724,6 +1738,7 @@ mod tests {
             audio_status: None,
             options,
             options_dirty,
+            retired_options: Vec::new(),
             declared: HashMap::new(),
         })
     }
@@ -2011,6 +2026,30 @@ mod tests {
         assert!(ok);
         let value = unsafe { CStr::from_ptr(var.value) };
         assert_eq!(value.to_str().unwrap(), "rfu");
+    }
+
+    #[test]
+    fn a_replaced_option_stays_readable_until_the_next_update() {
+        let mut options = HashMap::new();
+        options.insert("gpsp_serial".to_string(), CString::new("rfu").unwrap());
+        let mut host = host_with(options, false);
+        let key = CString::new("gpsp_serial").unwrap();
+        let mut var = Variable { key: key.as_ptr(), value: ptr::null() };
+        {
+            let _active = Active::bind(&mut host);
+            assert!(unsafe { environment(GET_VARIABLE, &mut var as *mut Variable as *mut c_void) });
+        }
+        let held = var.value;
+        host.put_option("gpsp_serial", CString::new("disabled").unwrap());
+        // The pointer the core holds still reads the old value.
+        assert_eq!(unsafe { CStr::from_ptr(held) }.to_str().unwrap(), "rfu");
+        assert_eq!(host.retired_options.len(), 1);
+        let _active = Active::bind(&mut host);
+        let mut dirty = false;
+        assert!(unsafe { environment(GET_VARIABLE_UPDATE, &mut dirty as *mut bool as *mut c_void) });
+        assert!(dirty);
+        drop(_active);
+        assert!(host.retired_options.is_empty());
     }
 
     #[test]
