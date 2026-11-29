@@ -21,6 +21,11 @@ struct Calls {
     // Port 2 as each real / predicted frame saw it.
     port2_real: Vec<u16>,
     port2_predicted: Vec<u16>,
+    /// A multi-disc game: how many discs, which is in, and which was in
+    /// at each state restore.
+    discs: u32,
+    disc: u32,
+    disc_at_restore: Vec<u32>,
 }
 struct CoreFixture {
     frame: u32,
@@ -80,7 +85,18 @@ impl RetroCore for CoreFixture {
             return Err(CoreError::State("rollback".into()));
         }
         self.frame = u32::from_le_bytes(bytes.try_into().unwrap());
+        let mut calls = self.calls.lock().unwrap();
+        let disc = calls.disc;
+        calls.disc_at_restore.push(disc);
         Ok(())
+    }
+    fn disc_count(&self) -> u32 { self.calls.lock().unwrap().discs }
+    fn disc_index(&self) -> u32 { self.calls.lock().unwrap().disc }
+    fn set_disc(&mut self, index: u32) -> bool {
+        let mut calls = self.calls.lock().unwrap();
+        if index >= calls.discs { return false; }
+        calls.disc = index;
+        true
     }
     fn capture_speculative_audio(&mut self) -> Result<(), CoreError> {
         if self.failure == Failure::AudioCapture {
@@ -708,4 +724,33 @@ fn a_game_whose_frames_dont_replay_exactly_scrubs_by_snapshots() {
     game.scrub_end();
     // And it stays that way for this game.
     assert!(game.scrub_begin() && !game.scrub_by_frames());
+}
+
+#[test]
+fn a_save_state_loads_on_the_disc_it_was_taken_on() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut game, calls) = session(root.path(), Failure::None);
+    calls.lock().unwrap().discs = 2;
+    core_frame(&mut game);
+    let on_disc_1 = game.save_manual().unwrap();
+    assert_eq!(game.next_disc(), Some((2, 2)));
+    core_frame(&mut game);
+    calls.lock().unwrap().disc_at_restore.clear();
+    game.load_manual(&on_disc_1).unwrap();
+    assert_eq!(calls.lock().unwrap().disc_at_restore, vec![0], "disc 1 goes in before the restore");
+    // Undoing the load puts disc 2 back with the state that was playing.
+    game.undo_manual().unwrap();
+    assert_eq!(calls.lock().unwrap().disc_at_restore, vec![0, 1]);
+}
+
+#[test]
+fn an_older_state_without_a_disc_note_loads_on_the_disc_in_the_drive() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut game, calls) = session(root.path(), Failure::None);
+    core_frame(&mut game);
+    let old = game.save_manual().unwrap();   // one disc: no note
+    calls.lock().unwrap().discs = 2;
+    calls.lock().unwrap().disc = 1;
+    game.load_manual(&old).unwrap();
+    assert_eq!(calls.lock().unwrap().disc_at_restore.last(), Some(&1));
 }

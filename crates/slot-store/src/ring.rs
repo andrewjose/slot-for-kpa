@@ -8,6 +8,8 @@ pub const RING_MAX: usize = 10;
 
 const STATE_EXT: &str = "state";
 const THUMB_EXT: &str = "png";
+/// The disc a multi-disc game's state was taken on, beside it.
+const DISC_EXT: &str = "disc";
 const RESUME: &str = "resume";
 const REFUSED: &str = "resume-refused";
 
@@ -78,7 +80,18 @@ impl StateRing {
     pub fn remove(&self, stamp: &str) -> std::io::Result<()> {
         std::fs::remove_file(self.stamped(stamp, STATE_EXT)?)?;
         let _ = std::fs::remove_file(self.path(stamp, THUMB_EXT));
+        let _ = std::fs::remove_file(self.path(stamp, DISC_EXT));
         Ok(())
+    }
+
+    /// Note the disc (from 0) a state was taken on. Older states have
+    /// none and load on whatever disc is in the drive.
+    pub fn write_disc(&self, stamp: &str, disc: u32) -> std::io::Result<()> {
+        atomic_write(&self.stamped(stamp, DISC_EXT)?, disc.to_string().as_bytes())
+    }
+
+    pub fn read_disc(&self, stamp: &str) -> Option<u32> {
+        std::fs::read_to_string(self.stamped(stamp, DISC_EXT).ok()?).ok()?.trim().parse().ok()
     }
 
     pub fn write_resume(&self, state: &[u8]) -> std::io::Result<()> {
@@ -121,6 +134,7 @@ impl StateRing {
         for old in self.list()?.into_iter().skip(RING_MAX) {
             std::fs::remove_file(&old.state)?;
             let _ = std::fs::remove_file(&old.thumb);
+            let _ = std::fs::remove_file(old.state.with_extension(DISC_EXT));
         }
         Ok(())
     }

@@ -247,7 +247,7 @@ fn export_path_matches_snapshot(path: &Path, expected: &str) -> bool {
 
 enum PendingUndo {
     Saved { stamp: String, evicted: Option<(String, Vec<u8>, Vec<u8>)> },
-    Loaded { prior: Vec<u8> },
+    Loaded { prior: Vec<u8>, prior_disc: Option<u32> },
 }
 
 
@@ -2261,16 +2261,30 @@ impl GameSession {
         let count = self.core.disc_count();
         if count < 2 { return None; }
         let next = (self.core.disc_index() + 1) % count;
-        if !self.core.set_disc(next) { return None; }
+        if !self.change_disc(next) { return None; }
+        Some((next + 1, count))
+    }
+
+    /// Put disc `disc` (from 0) in the drive, in Run-Ahead's copy too, and
+    /// remember it for the next launch.
+    fn change_disc(&mut self, disc: u32) -> bool {
+        if !self.core.set_disc(disc) { return false; }
         if let Some(copy) = self.runahead_secondary.as_mut() {
-            copy.set_disc(next);
+            copy.set_disc(disc);
         }
         if let Some(file) = &self.disc_memory {
-            if let Err(error) = slot_store::atomic_write(file, next.to_string().as_bytes()) {
-                eprintln!("slot-konkr: disc {next} not remembered: {error}");
+            if let Err(error) = slot_store::atomic_write(file, disc.to_string().as_bytes()) {
+                eprintln!("slot-konkr: disc {disc} not remembered: {error}");
             }
         }
-        Some((next + 1, count))
+        true
+    }
+
+    /// The disc a state needs, when it isn't the one in the drive already.
+    fn put_disc(&mut self, disc: u32) {
+        if self.core.disc_count() >= 2 && self.core.disc_index() != disc && !self.change_disc(disc) {
+            eprintln!("slot-konkr: couldn't change to disc {} for this state", disc + 1);
+        }
     }
 
     /// Boktai's sun, live: mGBA reads it the next time the game samples
@@ -2642,6 +2656,11 @@ impl GameSession {
                     .map(|(state, thumb)|(item.stamp.clone(),state,thumb)))
         } else {None};
         self.ring.push(&state, &preview, &stamp).map_err(|e|e.to_string())?;
+        if self.core.disc_count() >= 2 {
+            if let Err(error) = self.ring.write_disc(&stamp, self.core.disc_index()) {
+                eprintln!("slot-konkr: disc of Polaroid {stamp} not noted: {error}");
+            }
+        }
         self.pending_undo = Some((Instant::now(), PendingUndo::Saved {
             stamp: stamp.clone(), evicted
         }));
@@ -2675,9 +2694,15 @@ impl GameSession {
         // this explicit time-travel restore (the game state may move back).
         self.flush_periodic_battery();
         self.preempt.clear();
-        self.core.unserialize(&bytes).map_err(|e|e.to_string())?;
+        // A state taken on another disc of the game loads on that disc.
+        let prior_disc = (self.core.disc_count() >= 2).then(|| self.core.disc_index());
+        if let Some(disc) = self.ring.read_disc(stamp) { self.put_disc(disc); }
+        if let Err(error) = self.core.unserialize(&bytes) {
+            if let Some(disc) = prior_disc { self.put_disc(disc); }
+            return Err(error.to_string());
+        }
         self.scrub_log.close();
-        self.pending_undo=Some((Instant::now(), PendingUndo::Loaded {prior}));
+        self.pending_undo=Some((Instant::now(), PendingUndo::Loaded {prior, prior_disc}));
         Ok(())
     }
 
@@ -2707,8 +2732,10 @@ impl GameSession {
         self.preempt.clear();
         self.scrub_log.close();
         match pending {
-            PendingUndo::Loaded {prior} =>
-                self.core.unserialize(&prior).map(|()| None).map_err(|e|e.to_string()),
+            PendingUndo::Loaded {prior, prior_disc} => {
+                if let Some(disc) = prior_disc { self.put_disc(disc); }
+                self.core.unserialize(&prior).map(|()| None).map_err(|e|e.to_string())
+            }
             PendingUndo::Saved {stamp,evicted} => {
                 self.ring.remove(&stamp).map_err(|e|e.to_string())?;
                 if let Some((name,state,thumb))=evicted {
