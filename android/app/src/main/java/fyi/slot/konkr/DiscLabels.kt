@@ -31,7 +31,8 @@ import java.net.URL
 internal object DiscLabels {
     private const val TAG = "SlotDiscLabels"
     private const val LIBRARY = "rom-library-cache-v1.json"
-    private const val STATE = "disc-labels-v1.json"
+    // v2 (2026-11-29): discs libretro had no box for are asked again (LaunchBox).
+    private const val STATE = "disc-labels-v2.json"
     /** The covers as downloaded, for Cart Studio's Real Label. */
     private const val COVERS = "disc-covers"
     private const val MAX_LIBRARY_BYTES = RomLibrary.CACHE_MAX_BYTES.toLong()
@@ -255,10 +256,26 @@ internal object DiscLabels {
                     outcome = "NETWORK_ERROR"
                     continue
                 }
-                val name = choose(context, disc, boxes, shouldContinue) ?: continue
-                val png = cover(disc.platform, name, shouldContinue) ?: continue
+                val fileName = disc.firstName.ifBlank { disc.title }
+                var name = choose(context, disc, boxes, shouldContinue)
+                var png = name?.let { cover(disc.platform, it, shouldContinue) }
+                var japanese = name?.contains("(Japan", ignoreCase = true) == true
+                if (png == null) {
+                    // libretro has no box close enough: LaunchBox's
+                    // (Andrew, 2026-11-29).
+                    if (!shouldContinue()) { outcome = "INTERRUPTED"; break }
+                    LaunchBoxArt.box(context, disc.platform, fileName, shouldContinue)?.let { box ->
+                        if (isImage(box.bytes)) {
+                            png = shrink(box.bytes)
+                            name = box.name
+                            japanese = box.japanese
+                        }
+                    }
+                }
+                val label = png ?: continue
+                val shown = name ?: continue
                 if (!shouldContinue()) { outcome = "INTERRUPTED"; break }
-                writeAtomic(coverFile(context, disc.uri), png)
+                writeAtomic(coverFile(context, disc.uri), label)
                 val target = CartLabelPaths.file(context.filesDir, disc.uri)
                 // Never over a label Cart Studio saved meanwhile.
                 if (target.exists()) { outcome = "EXISTS"; continue }
@@ -267,9 +284,8 @@ internal object DiscLabels {
                 // A Japanese cover too: the file's English name goes on it
                 // (Andrew, 2026-11-29).
                 CartLabelPaths.markBorrowed(target,
-                    CartLabelPaths.differs(disc.firstName.ifBlank { disc.title }, name) ||
-                        name.contains("(Japan", ignoreCase = true))
-                writeAtomic(target, png)
+                    CartLabelPaths.differs(fileName, shown) || japanese)
+                writeAtomic(target, label)
                 outcome = "SAVED"
                 onSaved(disc.uri)
             } catch (error: Exception) {
