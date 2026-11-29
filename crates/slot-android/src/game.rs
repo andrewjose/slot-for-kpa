@@ -323,6 +323,8 @@ pub struct GameSession {
     pointer_mode: u8,
     pointer_port: Option<usize>,
     pointer: slot_retro::Pointer,
+    /// Rewind Style: Scrub, between the first step back and the release.
+    scrubbing: bool,
     frame_count: u32,
     // Presentation-only pixels from speculative frames; save/RA keep the real state.
     runahead_video: Vec<u8>,
@@ -1062,7 +1064,7 @@ impl GameSession {
             rewind: RewindThread::spawn(REWIND_BYTES), rewind_frames: 0,
             strip_session: crate::rewind_strip::next_session(),
             pointer_mode: crate::pointer_input::NONE, pointer_port: None,
-            pointer: slot_retro::Pointer::default(),
+            pointer: slot_retro::Pointer::default(), scrubbing: false,
             frame_count: 0, palette_live, core_kind: which,
             full_pad: matches!(platform, Platform::Snes | Platform::Md | Platform::Psx),
             second_player: !platform.handheld(), port2: 0, layouts: [None, None],
@@ -1909,6 +1911,7 @@ impl GameSession {
 
     /// The lower screen's rewind strip: back to the picture numbered `p`.
     pub fn rewind_to_picture(&mut self, p: i32) -> bool {
+        self.scrub_end();
         let steps = {
             let strip = crate::rewind_strip::lock();
             strip.full_pos(p).and_then(|full| strip.steps_to(full))
@@ -1927,7 +1930,40 @@ impl GameSession {
         let steps = steps.min(self.rewind.depth().max(1));
         let Some(previous) = self.rewind.pop_steps(steps) else { return false; };
         crate::rewind_strip::lock().popped(self.strip_session, steps, self.rewind.depth());
-        if let Err(error) = self.core.unserialize(&previous) {
+        self.show_rewound(&previous)
+    }
+
+    /// Rewind Style: Scrub. Show the game `back` snapshots before the
+    /// newest, keeping the history so the scrub can go forward again.
+    /// Answers how far back it got (None: nothing to scrub to).
+    pub fn scrub_to(&mut self, back: u32) -> Option<u32> {
+        if self.runahead_rollback_failed || self.in_multiplayer() { return None; }
+        if !self.scrubbing {
+            self.runahead_video.clear();
+            self.preempt.clear();
+            self.flush_periodic_battery();
+            self.scrubbing = true;
+        }
+        let (state, at) = self.rewind.scrub_to(back)?;
+        crate::rewind_strip::lock().scrubbed(self.strip_session, Some(at));
+        self.show_rewound(&state).then_some(at)
+    }
+
+    pub fn scrubbing(&self) -> bool { self.scrubbing }
+
+    /// Scrubbing ended: play on from where it stopped.
+    pub fn scrub_end(&mut self) {
+        if !self.scrubbing { return; }
+        self.scrubbing = false;
+        let back = self.rewind.scrub_commit();
+        let mut strip = crate::rewind_strip::lock();
+        strip.scrubbed(self.strip_session, None);
+        strip.popped(self.strip_session, back, self.rewind.depth());
+    }
+
+    /// A rewound state on screen: restored, and one frame run to draw it.
+    fn show_rewound(&mut self, previous: &[u8]) -> bool {
+        if let Err(error) = self.core.unserialize(previous) {
             // A failed state restore must never silently eject the cartridge.
             // Leave the game alive and surface a diagnostic for real-device QA.
             log_launch_timing(&format!(

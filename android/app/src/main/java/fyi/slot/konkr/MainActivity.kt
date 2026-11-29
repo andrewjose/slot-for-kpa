@@ -156,6 +156,7 @@ open class MainActivity : Activity() {
     external fun nativeRewindStatus(): IntArray?
     external fun nativeRewindPicture(picture: Int): IntArray?
     external fun nativeRewindTo(picture: Int)
+    external fun nativeRewindScrub(back: Int)
     /** The lower screen as a mouse or light gun (pointer_input.rs). */
     external fun nativePointerMode(mode: Int)
     external fun nativePointerMotion(dx: Int, dy: Int)

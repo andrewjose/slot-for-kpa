@@ -227,6 +227,16 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeRewindPicture(
     result.into_raw()
 }
 
+/// The lower screen's timeline dragged: `back` snapshots behind the newest
+/// (-1: the finger lifted).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeRewindScrub(
+    _env: *mut c_void, _activity: *mut c_void, back: jint,
+) {
+    let back = u32::try_from(back).ok();
+    INPUT.lock().unwrap_or_else(|e| e.into_inner()).push_back(Input::ScrubTouch { back });
+}
+
 /// A rewind picture tapped: go back to it.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeRewindTo(

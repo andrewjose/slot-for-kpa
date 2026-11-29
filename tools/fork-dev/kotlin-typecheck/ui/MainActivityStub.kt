@@ -4,6 +4,7 @@ open class MainActivity : android.content.Context() {
     fun nativeRewindStatus(): IntArray? = null
     fun nativeRewindPicture(picture: Int): IntArray? = null
     fun nativeRewindTo(picture: Int) {}
+    fun nativeRewindScrub(back: Int) {}
     fun nativePointerMode(mode: Int) {}
     fun nativePointerMotion(dx: Int, dy: Int) {}
     fun nativePointerAim(x: Int, y: Int, offscreen: Boolean) {}

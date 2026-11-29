@@ -550,6 +550,7 @@ class LowerScreenPanel(private val activity: MainActivity) {
 
             override fun onDetachedFromWindow() {
                 removeCallbacks(poll)
+                if (scrubbing) { activity.nativeRewindScrub(-1); scrubbing = false }
                 pictures.values.forEach { it.recycle() }
                 pictures.clear()
                 super.onDetachedFromWindow()
@@ -559,6 +560,13 @@ class LowerScreenPanel(private val activity: MainActivity) {
             private val depth get() = status.getOrElse(1) { 0 }
             private val msPerStep get() = status.getOrElse(2) { 100 }
             private val rewinding get() = status.getOrElse(3) { 0 } != 0
+            /** Scrubbing: snapshots back from the newest (-1: not). */
+            private val scrubBack get() = status.getOrElse(3) { 0 }.let { if (it >= 2) it - 2 else -1 }
+            /** Where play would go on from: the scrub, else the newest. */
+            private val landingPos get() = pos - maxOf(scrubBack, 0)
+            /** The finger is on the timeline (dragging scrubs the game). */
+            private var scrubbing = false
+            private var sentBack = -1
             private fun ids(): List<Int> {
                 val n = status.getOrElse(4) { 0 }
                 return (0 until n).mapNotNull { status.getOrNull(5 + it) }
@@ -601,7 +609,11 @@ class LowerScreenPanel(private val activity: MainActivity) {
                     pad, pad + dp(10), paint)
                 paint.color = DIM
                 paint.textAlign = Paint.Align.RIGHT
-                canvas.drawText(if (rewinding) "Rewinding…" else "Tap a picture to go back",
+                canvas.drawText(when {
+                    scrubBack >= 0 -> "Scrubbing · −" + clockText(scrubBack * msPerStep / 1000f)
+                    rewinding -> "Rewinding…"
+                    else -> "Drag the bar to scrub · tap a picture"
+                },
                     width - pad, pad + dp(10), paint)
 
                 // The landing spot: the newest picture at or before where
@@ -612,13 +624,14 @@ class LowerScreenPanel(private val activity: MainActivity) {
                 val previewH = barY - top - dp(10)
                 val previewW = previewH * THUMB_W / THUMB_H
                 frame.set((width - previewW) / 2, top, (width + previewW) / 2, top + previewH)
-                val landing = ids.lastOrNull()
+                val landing = ids.lastOrNull { it - landingPos <= 0 } ?: ids.firstOrNull()
                 val bitmap = landing?.let { pictures[it] }
                 if (bitmap != null) {
                     canvas.drawBitmap(bitmap, null, frame, null)
                     paint.textAlign = Paint.Align.LEFT
                     paint.color = Color.argb(170, 0, 0, 0)
-                    val tag = if (secondsBack(landing) < 1.5f) "Now" else "−" + clockText(secondsBack(landing))
+                    val back = (pos - landing + 1).coerceAtLeast(0) * msPerStep / 1000f
+                    val tag = if (back < 1.5f) "Now" else "−" + clockText(back)
                     val tw = paint.measureText(tag)
                     canvas.drawRoundRect(RectF(frame.left + dp(6), frame.top + dp(6),
                         frame.left + dp(18) + tw, frame.top + dp(30)), dp(6).toFloat(), dp(6).toFloat(), paint)
@@ -640,7 +653,7 @@ class LowerScreenPanel(private val activity: MainActivity) {
                 paint.color = DIM
                 for (id in ids) canvas.drawRect(at(id) - 1, bar.top, at(id) + 1, bar.bottom, paint)
                 // Rewound part of the bar, then the marker where it lands.
-                val marker = at(pos)
+                val marker = at(landingPos)
                 if (rewinding && marker < bar.right) {
                     paint.color = Color.argb(90, 127, 184, 255)
                     canvas.drawRect(marker, bar.top, bar.right, bar.bottom, paint)
@@ -675,16 +688,48 @@ class LowerScreenPanel(private val activity: MainActivity) {
             @SuppressLint("ClickableViewAccessibility")
             override fun onTouchEvent(event: MotionEvent): Boolean {
                 when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> { downX = event.x; lastX = event.x; dragged = false }
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.x; lastX = event.x; dragged = false
+                        // Above the strip: the timeline. Dragging scrubs.
+                        scrubbing = event.y < stripTop() && depth > 1
+                        sentBack = -1
+                        if (scrubbing) scrub(event.x)
+                    }
                     MotionEvent.ACTION_MOVE -> {
+                        if (scrubbing) { scrub(event.x); return true }
                         if (kotlin.math.abs(event.x - downX) > dp(10)) dragged = true
                         if (dragged) { scroll += event.x - lastX; invalidate() }
                         lastX = event.x
                     }
-                    MotionEvent.ACTION_UP -> if (!dragged) tap(event.x, event.y)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (scrubbing) {
+                            // Play on from the scrubbed picture.
+                            activity.nativeRewindScrub(-1)
+                            scrubbing = false
+                        } else if (event.actionMasked == MotionEvent.ACTION_UP && !dragged) {
+                            tap(event.x, event.y)
+                        }
+                    }
                 }
                 return true
             }
+
+            private fun stripTop(): Float {
+                val stripH = (height * 0.30f).coerceAtMost(dp(96).toFloat())
+                return height - stripH - dp(10)
+            }
+
+            /** The finger at `x` on the timeline: left is the oldest. The
+             *  history doesn't shrink while scrubbing, so `depth` holds. */
+            private fun scrub(x: Float) {
+                val pad = dp(10).toFloat()
+                val f = ((x - pad) / (width - 2 * pad)).coerceIn(0f, 1f)
+                val back = Math.round((1 - f) * (depth - 1))
+                if (back == sentBack) return
+                sentBack = back
+                activity.nativeRewindScrub(back)
+            }
+
 
             private fun tap(x: Float, y: Float) {
                 val ids = ids()

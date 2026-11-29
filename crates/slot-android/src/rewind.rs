@@ -8,6 +8,10 @@ pub struct Rewind {
     deltas: VecDeque<Vec<u8>>,
     bytes: usize,
     scratch: Vec<u8>,
+    /// Scrubbing (Rewind Style: Scrub): the state `back` snapshots before
+    /// the newest, rebuilt without dropping any history, so the cursor can
+    /// go forward again. Committed (newer history dropped) on release.
+    scrub: Option<(usize, Vec<u8>)>,
 }
 
 impl Rewind {
@@ -18,10 +22,54 @@ impl Rewind {
             deltas: VecDeque::new(),
             bytes: 0,
             scratch: Vec::new(),
+            scrub: None,
         }
     }
 
+    /// XOR delta `index` (oldest first) into `state`: delta i links state i
+    /// and i + 1, so the same step goes back or forward.
+    fn apply_delta(&mut self, index: usize, state: &mut [u8]) -> bool {
+        let Some(entry) = self.deltas.get(index) else { return false };
+        self.scratch.resize(state.len(), 0);
+        if lz4_flex::decompress_into(entry, &mut self.scratch).is_err() { return false; }
+        for (s, d) in state.iter_mut().zip(&self.scratch) { *s ^= d; }
+        true
+    }
+
+    /// Scrub to `back` snapshots before the newest (clamped to the history);
+    /// answers the state there and how far back that is.
+    pub fn scrub_to(&mut self, back: usize) -> Option<(Vec<u8>, usize)> {
+        let cur = self.cur.as_ref()?;
+        let (mut at, mut state) = self.scrub.take().unwrap_or_else(|| (0, cur.clone()));
+        let target = back.min(self.deltas.len());
+        let n = self.deltas.len();
+        while at < target {
+            // Back: the delta between this state and the one before it.
+            if !self.apply_delta(n - 1 - at, &mut state) { break; }
+            at += 1;
+        }
+        while at > target {
+            at -= 1;
+            if !self.apply_delta(n - 1 - at, &mut state) { break; }
+        }
+        let out = state.clone();
+        self.scrub = Some((at, state));
+        Some((out, at))
+    }
+
+    /// Scrubbing ended where it is: that state becomes the newest; the
+    /// history after it is gone. Answers how far back it was.
+    pub fn scrub_commit(&mut self) -> usize {
+        let Some((back, state)) = self.scrub.take() else { return 0 };
+        for _ in 0..back {
+            if let Some(entry) = self.deltas.pop_back() { self.bytes -= entry.len(); }
+        }
+        self.cur = Some(state);
+        back
+    }
+
     pub fn push(&mut self, state: &[u8]) {
+        self.scrub_commit();
         let Some(prev) = self.cur.replace(state.to_vec()) else {
             return;
         };
@@ -45,6 +93,7 @@ impl Rewind {
     }
 
     pub fn pop(&mut self) -> Option<Vec<u8>> {
+        self.scrub_commit();
         let cur = self.cur.take()?;
         let Some(entry) = self.deltas.pop_back() else {
             return Some(cur);
@@ -95,6 +144,10 @@ enum Msg {
     Push(Vec<u8>),
     /// Step back this many snapshots; answers the last one.
     Pop(u32, std::sync::mpsc::SyncSender<Option<Vec<u8>>>),
+    /// Scrub to this many snapshots back: the state and where it landed.
+    Scrub(u32, std::sync::mpsc::SyncSender<Option<(Vec<u8>, usize)>>),
+    /// Scrubbing ended: how far back it was.
+    Commit(std::sync::mpsc::SyncSender<usize>),
 }
 
 impl RewindThread {
@@ -129,6 +182,14 @@ impl RewindThread {
                             publish(&rewind);
                             let _ = reply.send(out);
                         }
+                        Msg::Scrub(back, reply) => {
+                            let _ = reply.send(rewind.scrub_to(back as usize));
+                        }
+                        Msg::Commit(reply) => {
+                            let back = rewind.scrub_commit();
+                            publish(&rewind);
+                            let _ = reply.send(back);
+                        }
                     }
                 }
             })
@@ -159,6 +220,21 @@ impl RewindThread {
             return None;
         }
         rx.recv().ok().flatten()
+    }
+
+    /// Scrub to `back` snapshots before the newest (nothing is dropped
+    /// until scrub_commit): the state there and how far back it landed.
+    pub fn scrub_to(&self, back: u32) -> Option<(Vec<u8>, u32)> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(0);
+        self.tx.send(Msg::Scrub(back, tx)).ok()?;
+        rx.recv().ok().flatten().map(|(state, at)| (state, at as u32))
+    }
+
+    /// Keep the scrubbed state, drop the history after it; how far back.
+    pub fn scrub_commit(&self) -> u32 {
+        let (tx, rx) = std::sync::mpsc::sync_channel(0);
+        if self.tx.send(Msg::Commit(tx)).is_err() { return 0; }
+        rx.recv().unwrap_or(0) as u32
     }
 
     /// Snapshots held once the queued work is done.
@@ -210,6 +286,25 @@ mod tests {
         assert_eq!(rewind.pop(),Some(state(301)));
         assert_eq!(rewind.pop(),Some(state(300)));
         assert_eq!(rewind.pop(),None);
+    }
+
+    #[test]
+    fn scrubbing_goes_back_and_forward_and_keeps_where_it_stops() {
+        let mut rewind=Rewind::new(REWIND_BYTES);
+        for i in 0..10 {rewind.push(&state(i));}
+        assert_eq!(rewind.scrub_to(4), Some((state(5), 4)));
+        assert_eq!(rewind.scrub_to(1), Some((state(8), 1)), "forward again");
+        assert_eq!(rewind.scrub_to(99), Some((state(0), 9)), "the oldest is as far as it goes");
+        assert_eq!(rewind.scrub_to(0), Some((state(9), 0)));
+        assert_eq!(rewind.depth(), 10, "nothing dropped while scrubbing");
+        rewind.scrub_to(3);
+        assert_eq!(rewind.scrub_commit(), 3);
+        assert_eq!(rewind.depth(), 7);
+        // Play carries on from snapshot 6.
+        rewind.push(&state(50));
+        assert_eq!(rewind.pop(), Some(state(50)));
+        assert_eq!(rewind.pop(), Some(state(6)));
+        assert_eq!(rewind.pop(), Some(state(5)));
     }
 
     #[test]

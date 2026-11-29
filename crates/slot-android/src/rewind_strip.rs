@@ -30,11 +30,13 @@ pub struct Strip {
     /// Milliseconds of play per snapshot.
     pub ms_per_step: u32,
     pub rewinding: bool,
+    /// Scrubbing, this many snapshots back from `pos`.
+    scrub: Option<u32>,
     thumbs: VecDeque<(u64, Arc<[i32]>)>,
 }
 
 pub static STRIP: Mutex<Strip> = Mutex::new(Strip {
-    session: 0, pos: 0, depth: 0, since: 0, ms_per_step: 0, rewinding: false,
+    session: 0, pos: 0, depth: 0, since: 0, ms_per_step: 0, rewinding: false, scrub: None,
     thumbs: VecDeque::new(),
 });
 
@@ -82,6 +84,11 @@ impl Strip {
         self.trim(depth);
     }
 
+    /// Scrubbing to `back` snapshots behind the newest (None: not now).
+    pub fn scrubbed(&mut self, session: u64, back: Option<u32>) {
+        if self.session == session { self.scrub = back; }
+    }
+
     /// Pictures older than the oldest snapshot still held go.
     fn trim(&mut self, depth: u32) {
         self.depth = depth;
@@ -92,18 +99,30 @@ impl Strip {
     }
 
     /// Snapshots to step back to land on picture `p` (None: gone).
+    /// Snapshots back from the newest to picture `p`, for a scrub
+    /// (None: gone).
+    pub fn back_to(&self, p: u64) -> Option<u32> {
+        self.thumbs.iter().any(|&(q, _)| q == p)
+            .then(|| self.pos.saturating_sub(p).min(u64::from(u32::MAX)) as u32)
+    }
+
     pub fn steps_to(&self, p: u64) -> Option<u32> {
         self.thumbs.iter().any(|&(q, _)| q == p)
             .then(|| (self.pos + 1).saturating_sub(p).min(u64::from(u32::MAX)) as u32)
             .filter(|&steps| steps > 0)
     }
 
-    /// For the lower screen: [pos, depth, ms per step, rewinding, count,
-    /// then each picture's snapshot number, oldest first]. Numbers wrap at
-    /// 32 bits; only differences matter.
+    /// For the lower screen: [pos, depth, ms per step, rewinding (0 no, 1
+    /// Rewind held, 2 + n scrubbing n snapshots back), count, then each
+    /// picture's snapshot number, oldest first]. Numbers wrap at 32 bits;
+    /// only differences matter.
     pub fn status(&self) -> Vec<i32> {
+        let rewinding = match self.scrub {
+            Some(back) => 2 + back.min(i32::MAX as u32 - 2) as i32,
+            None => i32::from(self.rewinding),
+        };
         let mut out = vec![self.pos as i32, self.depth as i32, self.ms_per_step as i32,
-            i32::from(self.rewinding), self.thumbs.len() as i32];
+            rewinding, self.thumbs.len() as i32];
         out.extend(self.thumbs.iter().map(|&(p, _)| p as i32));
         out
     }
