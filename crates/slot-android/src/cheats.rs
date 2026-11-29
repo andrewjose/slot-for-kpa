@@ -206,7 +206,11 @@ fn parse_cht(text: &str) -> Vec<(Cheat, bool)> {
         .map(|(desc, code, on)| (Cheat { desc, code }, on)).collect()
 }
 
-fn quoted(text: &str) -> String { text.replace('"', "'") }
+/// One line, no quotes: a newline in a description or code would start a
+/// new key in the file.
+fn quoted(text: &str) -> String {
+    text.chars().map(|c| if c == '"' { '\'' } else if c.is_control() { ' ' } else { c }).collect()
+}
 
 /// Keep the cheats turned on; none removes the file.
 pub fn write_saved(path: &Path, cheats: &[Cheat]) -> std::io::Result<()> {
@@ -222,14 +226,24 @@ pub fn write_saved(path: &Path, cheats: &[Cheat]) -> std::io::Result<()> {
         text.push_str(&format!("\ncheat{i}_desc = \"{}\"\ncheat{i}_code = \"{}\"\ncheat{i}_enable = true\n",
             quoted(&cheat.desc), quoted(&cheat.code)));
     }
-    let partial = path.with_extension("cht.partial");
-    std::fs::write(&partial, text)?;
-    std::fs::rename(&partial, path)
+    slot_store::atomic_write(path, text.as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_newline_in_a_cheat_stays_on_its_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("game.cht");
+        let cheat = Cheat { desc: "Max \"HP\"\ncheat9_code = \"evil\"".into(), code: "8000\r\n1234".into() };
+        write_saved(&path, &[cheat]).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().filter(|l| l.starts_with("cheat0_")).count(), 3);
+        assert!(!text.lines().any(|l| l.starts_with("cheat9")));
+        assert!(text.contains("cheat0_code = \"8000  1234\""));
+    }
 
     #[test]
     fn every_pack_opens() {
