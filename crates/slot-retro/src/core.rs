@@ -115,6 +115,14 @@ pub trait RetroCore: Send {
     /// left negative), for cores that read RETRO_DEVICE_ANALOG (a
     /// PlayStation DualShock). Kept until changed.
     fn set_analog(&mut self, _port: usize, _axes: [i16; 4]) {}
+    /// A mouse or light gun driven from a touch screen, for cores that read
+    /// RETRO_DEVICE_MOUSE / LIGHTGUN / POINTER. Kept until changed.
+    fn set_pointer(&mut self, _pointer: Pointer) {}
+    /// The devices a port can be, as the core named them (its
+    /// SET_CONTROLLER_INFO): description and device id.
+    fn controller_types(&self, _port: usize) -> Vec<(String, u32)> { Vec::new() }
+    /// Plug `device` into `port`; 0 puts back the port's usual device.
+    fn set_port_device(&mut self, _port: usize, _device: u32) {}
     /// Reject incomplete native GB/GBC lockstep frames before advancing netplay.
     fn link_step_fault(&self) -> bool { false }
     fn set_option(&mut self, _key: &str, _value: &str) {}
@@ -196,6 +204,33 @@ pub trait RetroCore: Send {
     }
     fn pump_link(&mut self) {}
     fn stop_link(&mut self) {}
+}
+
+/// A touch-screen mouse or light gun, as the core will read it.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Pointer {
+    /// Motion since the last frame (mouse; a light gun's old relative axes).
+    pub dx: i16,
+    pub dy: i16,
+    /// Aim on the picture, -32767..32767 from the left / top edge.
+    pub x: i16,
+    pub y: i16,
+    /// Aimed off the picture (a reload, for most guns).
+    pub offscreen: bool,
+    /// Pointer::TRIGGER and the rest.
+    pub buttons: u8,
+}
+
+impl Pointer {
+    /// A mouse's left button; a gun's trigger; a touch on the picture.
+    pub const TRIGGER: u8 = 1;
+    /// A mouse's right button; a gun's first extra button.
+    pub const AUX_A: u8 = 2;
+    /// A mouse's middle button; a gun's second extra button.
+    pub const AUX_B: u8 = 4;
+    pub const START: u8 = 8;
+    pub const RELOAD: u8 = 16;
+    pub const SELECT: u8 = 32;
 }
 
 #[cfg(test)]

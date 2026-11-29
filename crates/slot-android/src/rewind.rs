@@ -72,7 +72,7 @@ impl Rewind {
         self.bytes
     }
 
-    #[cfg(test)]
+    /// Snapshots held: how many steps back a rewind can go.
     pub fn depth(&self) -> usize {
         self.deltas.len() + usize::from(self.cur.is_some())
     }
@@ -88,11 +88,13 @@ impl Rewind {
 pub struct RewindThread {
     tx: std::sync::mpsc::SyncSender<Msg>,
     fill: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    depth: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 enum Msg {
     Push(Vec<u8>),
-    Pop(std::sync::mpsc::SyncSender<Option<Vec<u8>>>),
+    /// Step back this many snapshots; answers the last one.
+    Pop(u32, std::sync::mpsc::SyncSender<Option<Vec<u8>>>),
 }
 
 impl RewindThread {
@@ -100,6 +102,12 @@ impl RewindThread {
         let (tx, rx) = std::sync::mpsc::sync_channel::<Msg>(4);
         let fill = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0));
         let published = fill.clone();
+        let depth = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let held = depth.clone();
+        let publish = move |rewind: &Rewind| {
+            published.store(rewind.fill(), std::sync::atomic::Ordering::Relaxed);
+            held.store(rewind.depth() as u32, std::sync::atomic::Ordering::Relaxed);
+        };
         std::thread::Builder::new()
             .name("slot-rewind".into())
             .spawn(move || {
@@ -108,36 +116,54 @@ impl RewindThread {
                     match msg {
                         Msg::Push(state) => {
                             rewind.push(&state);
-                            published.store(rewind.fill(), std::sync::atomic::Ordering::Relaxed);
+                            publish(&rewind);
                         }
-                        Msg::Pop(reply) => {
-                            let out = rewind.pop();
-                            published.store(rewind.fill(), std::sync::atomic::Ordering::Relaxed);
+                        Msg::Pop(steps, reply) => {
+                            let mut out = None;
+                            for _ in 0..steps.max(1) {
+                                match rewind.pop() {
+                                    Some(state) => out = Some(state),
+                                    None => break,
+                                }
+                            }
+                            publish(&rewind);
                             let _ = reply.send(out);
                         }
                     }
                 }
             })
             .expect("rewind thread");
-        RewindThread { tx, fill }
+        RewindThread { tx, fill, depth }
     }
 
-    pub fn push(&self, state: Vec<u8>) {
+    pub fn push(&self, state: Vec<u8>) -> bool {
         // Compression lives on a worker but the old bounded send could block
         // the GL/libretro thread once four snapshots were queued. A rewind
         // snapshot is optional history, never save data: skip an overloaded
         // capture rather than freeze gameplay/audio waiting for compression.
         // Pop remains ordered/synchronous so the player only sees completed
         // and fully restored historical states.
-        let _ = self.tx.try_send(Msg::Push(state));
+        // Answers whether it was queued (the rewind strip counts them).
+        self.tx.try_send(Msg::Push(state)).is_ok()
     }
 
     pub fn pop(&self) -> Option<Vec<u8>> {
+        self.pop_steps(1)
+    }
+
+    /// Several snapshots back at once (the lower screen's rewind strip):
+    /// only the last one is restored.
+    pub fn pop_steps(&self, steps: u32) -> Option<Vec<u8>> {
         let (tx, rx) = std::sync::mpsc::sync_channel(0);
-        if self.tx.send(Msg::Pop(tx)).is_err() {
+        if self.tx.send(Msg::Pop(steps, tx)).is_err() {
             return None;
         }
         rx.recv().ok().flatten()
+    }
+
+    /// Snapshots held once the queued work is done.
+    pub fn depth(&self) -> u32 {
+        self.depth.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn fill(&self) -> u8 {

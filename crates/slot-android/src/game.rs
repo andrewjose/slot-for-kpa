@@ -316,6 +316,13 @@ pub struct GameSession {
     ring: StateRing,
     rewind: RewindThread,
     rewind_frames: u8,
+    /// This game's number in the lower screen's rewind strip.
+    strip_session: u64,
+    /// The lower screen as a mouse or light gun: the mode now (pointer_input),
+    /// the port it took, and the pointer for the next frame.
+    pointer_mode: u8,
+    pointer_port: Option<usize>,
+    pointer: slot_retro::Pointer,
     frame_count: u32,
     // Presentation-only pixels from speculative frames; save/RA keep the real state.
     runahead_video: Vec<u8>,
@@ -1053,6 +1060,9 @@ impl GameSession {
             save, rtc, manual_export_prefix, state, retroarch_export,
             gambatte_legacy_export, ring,
             rewind: RewindThread::spawn(REWIND_BYTES), rewind_frames: 0,
+            strip_session: crate::rewind_strip::next_session(),
+            pointer_mode: crate::pointer_input::NONE, pointer_port: None,
+            pointer: slot_retro::Pointer::default(),
             frame_count: 0, palette_live, core_kind: which,
             full_pad: matches!(platform, Platform::Snes | Platform::Md | Platform::Psx),
             second_player: !platform.handheld(), port2: 0, layouts: [None, None],
@@ -1089,6 +1099,9 @@ impl GameSession {
                 session.apply_cheats();
             }
         }
+        session.publish_pointer_devices();
+        crate::rewind_strip::lock().start(session.strip_session,
+            (f64::from(REWIND_CAPTURE_FRAMES) * 1000.0 / f64::from(fps)).round() as u32);
         Ok(session)
     }
 
@@ -1181,6 +1194,12 @@ impl GameSession {
         let mapped = self.pad(0, pressed, turbo, self.frame_count);
         let port2 = self.port2_at(turbo, self.frame_count);
         self.core.set_port2(port2);
+        if self.pointer_port.is_some() {
+            self.core.set_pointer(self.pointer);
+            // Motion counts once, in this frame.
+            self.pointer.dx = 0;
+            self.pointer.dy = 0;
+        }
         let core_started = Instant::now();
         let advanced = if let Some(link) = self.link.as_mut() {
             matches!(link.frame(self.core.as_mut(), mapped), LinkFrame::Advanced)
@@ -1198,7 +1217,11 @@ impl GameSession {
                 // Original XOR/LZ4 history; never export it to RetroArch.
                 let capture_started = Instant::now();
                 if let Ok(snapshot) = self.core.serialize() {
-                    self.rewind.push(snapshot);
+                    if self.rewind.push(snapshot) {
+                        let (frame, size, aspect) = (self.frame(), self.frame_size(), self.display_aspect());
+                        crate::rewind_strip::lock().pushed(self.strip_session, self.rewind.depth(),
+                            || crate::rewind_strip::picture(frame, size, aspect));
+                    }
                 }
                 self.last_step_timings.rewind_work_us =
                     capture_started.elapsed().as_micros() as u64;
@@ -1881,13 +1904,29 @@ impl GameSession {
     }
 
     pub fn rewind_step(&mut self) -> bool {
+        self.rewind_steps(1)
+    }
+
+    /// The lower screen's rewind strip: back to the picture numbered `p`.
+    pub fn rewind_to_picture(&mut self, p: i32) -> bool {
+        let steps = {
+            let strip = crate::rewind_strip::lock();
+            strip.full_pos(p).and_then(|full| strip.steps_to(full))
+        };
+        steps.is_some_and(|steps| self.rewind_steps(steps))
+    }
+
+    fn rewind_steps(&mut self, steps: u32) -> bool {
         if self.runahead_rollback_failed || self.in_multiplayer() { return false; }
         self.runahead_video.clear();
         self.preempt.clear();
         // Rewind is a real state restoration: finish any older disk snapshot
         // once before moving the core backward in time.
         self.flush_periodic_battery();
-        let Some(previous) = self.rewind.pop() else { return false; };
+        // Never count more steps than the history holds.
+        let steps = steps.min(self.rewind.depth().max(1));
+        let Some(previous) = self.rewind.pop_steps(steps) else { return false; };
+        crate::rewind_strip::lock().popped(self.strip_session, steps, self.rewind.depth());
         if let Err(error) = self.core.unserialize(&previous) {
             // A failed state restore must never silently eject the cartridge.
             // Leave the game alive and surface a diagnostic for real-device QA.
@@ -2040,6 +2079,52 @@ impl GameSession {
         self.sun_luminance = luminance;
         self.give_sun(luminance.unwrap_or_else(||
             crate::emulation::lux_luminance(slot_retro::sensors::illuminance())));
+    }
+
+    fn pointer_ports(&self) -> Vec<Vec<(String, u32)>> {
+        (0..2).map(|port| self.core.controller_types(port)).collect()
+    }
+
+    /// Tell the lower screen whether this game takes a mouse or a light gun.
+    pub fn publish_pointer_devices(&self) {
+        let ports = self.pointer_ports();
+        crate::pointer_input::set_available(self.strip_session,
+            crate::pointer_input::find_device(&ports, crate::pointer_input::MOUSE).is_some(),
+            crate::pointer_input::find_device(&ports, crate::pointer_input::GUN).is_some(),
+            self.display_aspect_or_frame());
+    }
+
+    fn display_aspect_or_frame(&self) -> f32 {
+        let aspect = self.display_aspect();
+        if aspect > 0.0 { return aspect; }
+        let (w, h) = self.frame_size();
+        if h == 0 { 0.0 } else { w as f32 / h as f32 }
+    }
+
+    /// The lower screen's mode and pointer for the next frames: plugs the
+    /// core's mouse or gun in (and the usual pad back) as the mode changes.
+    pub fn set_pointer(&mut self, mode: u8, pointer: slot_retro::Pointer) {
+        if mode != self.pointer_mode {
+            self.pointer_mode = mode;
+            if let Some(port) = self.pointer_port.take() {
+                self.core.set_port_device(port, 0);
+                if let Some(copy) = self.runahead_secondary.as_mut() { copy.set_port_device(port, 0); }
+            }
+            if let Some((port, device)) = crate::pointer_input::find_device(&self.pointer_ports(), mode) {
+                self.core.set_port_device(port, device);
+                if let Some(copy) = self.runahead_secondary.as_mut() { copy.set_port_device(port, device); }
+                self.pointer_port = Some(port);
+            }
+            self.pointer = slot_retro::Pointer::default();
+        }
+        if self.pointer_port.is_none() { return; }
+        let (dx, dy) = (self.pointer.dx, self.pointer.dy);
+        self.pointer = slot_retro::Pointer {
+            dx: dx.saturating_add(pointer.dx), dy: dy.saturating_add(pointer.dy), ..pointer
+        };
+        if let Some(copy) = self.runahead_secondary.as_mut() {
+            copy.set_pointer(slot_retro::Pointer { dx: 0, dy: 0, ..pointer });
+        }
     }
 
     /// A pad's sticks (-1..1, up and left negative), for a DualShock.
@@ -2422,6 +2507,8 @@ impl GameSession {
 
 impl Drop for GameSession {
     fn drop(&mut self) {
+        crate::rewind_strip::lock().end(self.strip_session);
+        crate::pointer_input::clear_available(self.strip_session);
         // Ejection, Android lifecycle teardown and failed launches must tell
         // the remote console the link ended, not leave an orphaned TCP session.
         self.end_multiplayer();

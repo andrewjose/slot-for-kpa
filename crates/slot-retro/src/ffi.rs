@@ -18,6 +18,8 @@ pub const GET_LOG_INTERFACE: c_uint = 27;
 pub const GET_SAVE_DIRECTORY: c_uint = 31;
 pub const SET_SYSTEM_AV_INFO: c_uint = 32;
 pub const SET_GEOMETRY: c_uint = 37;
+/// The devices each port can be (RETRO_ENVIRONMENT_SET_CONTROLLER_INFO).
+pub const SET_CONTROLLER_INFO: c_uint = 35;
 // Libretro memory descriptors are borrowed pointers owned by the native core.
 pub const SET_MEMORY_MAPS: c_uint = 36 | 0x10000;
 
@@ -91,6 +93,22 @@ pub const PIXEL_FORMAT_XRGB8888: c_uint = 1;
 pub const PIXEL_FORMAT_RGB565: c_uint = 2;
 pub const DEVICE_JOYPAD: c_uint = 1;
 pub const DEVICE_ANALOG: c_uint = 5;
+pub const DEVICE_MOUSE: c_uint = 2;
+pub const DEVICE_LIGHTGUN: c_uint = 4;
+pub const DEVICE_POINTER: c_uint = 6;
+
+#[repr(C)]
+pub struct ControllerDescription {
+    pub desc: *const c_char,
+    pub id: c_uint,
+}
+
+/// One port's devices; the core's list ends with a { null, 0 } entry.
+#[repr(C)]
+pub struct ControllerInfo {
+    pub types: *const ControllerDescription,
+    pub num_types: c_uint,
+}
 /// A device id's base type (a subclass keeps it in its low byte).
 pub const DEVICE_MASK: c_uint = 0xff;
 pub const MEMORY_SAVE_RAM: c_uint = 0;

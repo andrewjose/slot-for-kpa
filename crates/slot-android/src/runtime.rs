@@ -115,6 +115,8 @@ enum Input {
     /// A button of the Thor's lower-screen panel (LowerScreenPanel.kt), by
     /// its number in TOUCH_ACTIONS; Fast Forward and Rewind are held.
     TouchAction { action: u8, pressed: bool },
+    /// The lower screen's rewind strip: back to this picture.
+    RewindTo { picture: i32 },
     /// Cart Studio's pictures for a cart: the real label and the logo.
     StudioArt { uri: String, real: Option<Vec<u8>>, logo: Option<Vec<u8>>, kind: i32, name: String },
     // Android announces network return; only wake the HTTP retry timer.
@@ -2586,6 +2588,7 @@ impl Engine {
     /// Rewind's key (L2 by default) held or released.
     fn rewind_key(&mut self, pressed: bool) {
         if !self.live_game_options().rewind { return; }
+        crate::rewind_strip::lock().rewinding = pressed;
         if pressed {
             self.rewind_held = true;
             self.rewind_accum = 0.0;
@@ -3457,6 +3460,17 @@ impl Engine {
                 if self.game.is_some() {
                     if let Some(action) = TOUCH_ACTIONS.get(usize::from(action)) {
                         self.run_hotkey(*action, pressed);
+                    }
+                }
+            }
+            Input::RewindTo { picture } => {
+                if !self.live_game_options().rewind { return; }
+                let at = self.born.elapsed().as_millis() as u64;
+                if let Some(session) = self.game.as_mut() {
+                    if session.rewind_to_picture(picture) {
+                        self.game_accum = 0.0;
+                        AUDIO.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                        self.hud.show(HudKind::Rewind, session.rewind_fill(), false, at);
                     }
                 }
             }
@@ -7936,6 +7950,11 @@ impl Engine {
         self.draw_game_footer(&mut footer_draws);
         // Before this frame's input reaches the core.
         if self.game.is_some() { self.select_goes_live(); }
+        // The Thor lower screen as a mouse or light gun.
+        if let Some(session) = self.game.as_mut() {
+            let (mode, pointer) = crate::pointer_input::take_frame();
+            session.set_pointer(mode, pointer);
+        }
         if let Some(session) = self.game.as_mut() {
             // Resume only after the remote has also left its pause menu;
             // LinkPlay::frame holds either core while peer_paused is true.

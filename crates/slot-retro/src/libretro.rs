@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use libloading::Library;
 
-use crate::core::{AvInfo, ButtonMask, CoreError, RetroCore, GBA_H, GBA_W};
+use crate::core::{AvInfo, ButtonMask, CoreError, Pointer, RetroCore, GBA_H, GBA_W};
 use crate::ffi::*;
 use crate::link::Link;
 use crate::rumble::Rumble;
@@ -51,6 +51,10 @@ struct Host {
     analog: [[i16; 4]; 2],
     /// A second local player's buttons (NES, SNES, Mega Drive) for solo frames.
     port2: u16,
+    /// The touch-screen mouse / light gun (the Thor's lower screen).
+    pointer: Pointer,
+    /// Each port's devices, as the core named them.
+    controllers: Vec<Vec<(String, c_uint)>>,
     // Borrowed memory descriptors, valid only while game/core are loaded.
     memory: Vec<MemoryDescriptor>,
     system_dir: CString,
@@ -301,6 +305,21 @@ unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
             }
             let cb = std::ptr::read(data as *const DiskControlExtCallback);
             with_host(|h| { h.disk = Some(cb.base); h.disk_initial = cb.set_initial_image; }).is_some()
+        }
+        SET_CONTROLLER_INFO => {
+            if data.is_null() { return false; }
+            let mut ports = Vec::new();
+            let mut info = data as *const ControllerInfo;
+            // A core lists a few ports; stop at its end marker or at 8.
+            while ports.len() < 8 && !(*info).types.is_null() {
+                let count = ((*info).num_types as usize).min(64);
+                let types = std::slice::from_raw_parts((*info).types, count);
+                ports.push(types.iter().filter(|t| !t.desc.is_null()).map(|t| (
+                    std::ffi::CStr::from_ptr(t.desc).to_string_lossy().into_owned(), t.id,
+                )).collect());
+                info = info.add(1);
+            }
+            with_host(|h| h.controllers = ports).is_some()
         }
         SET_NETPACKET_INTERFACE => {
             if data.is_null() {
@@ -588,6 +607,9 @@ unsafe extern "C" fn input_state(port: c_uint, device: c_uint, index: c_uint, id
             }
         }).flatten().unwrap_or(0);
     }
+    if matches!(device, DEVICE_MOUSE | DEVICE_LIGHTGUN | DEVICE_POINTER) {
+        return with_host(|h| pointer_state(&h.pointer, device, index, id)).unwrap_or(0);
+    }
     if device != DEVICE_JOYPAD {
         return 0;
     }
@@ -602,6 +624,50 @@ unsafe extern "C" fn input_state(port: c_uint, device: c_uint, index: c_uint, id
         }
     })
     .unwrap_or(0)
+}
+
+/// What a core reads from the touch-screen mouse / light gun.
+fn pointer_state(p: &Pointer, device: c_uint, index: c_uint, id: c_uint) -> i16 {
+    let held = |bit: u8| i16::from(p.buttons & bit != 0);
+    match device {
+        // RETRO_DEVICE_ID_MOUSE_X / Y, LEFT, RIGHT, MIDDLE.
+        DEVICE_MOUSE => match id {
+            0 => p.dx,
+            1 => p.dy,
+            2 => held(Pointer::TRIGGER),
+            3 => held(Pointer::AUX_A),
+            6 => held(Pointer::AUX_B),
+            _ => 0,
+        },
+        // RETRO_DEVICE_ID_LIGHTGUN_*: the screen axes and IS_OFFSCREEN,
+        // TRIGGER, AUX_A / B, START, SELECT, RELOAD; the old X / Y motion.
+        DEVICE_LIGHTGUN => match id {
+            13 => p.x,
+            14 => p.y,
+            15 => i16::from(p.offscreen),
+            2 => held(Pointer::TRIGGER),
+            3 => held(Pointer::AUX_A),
+            4 => held(Pointer::AUX_B),
+            6 => held(Pointer::START),
+            7 => held(Pointer::SELECT),
+            16 => held(Pointer::RELOAD),
+            0 => p.dx,
+            1 => p.dy,
+            _ => 0,
+        },
+        // RETRO_DEVICE_ID_POINTER_X / Y, PRESSED, COUNT: one finger.
+        DEVICE_POINTER if index == 0 => {
+            let pressed = p.buttons & Pointer::TRIGGER != 0 && !p.offscreen;
+            match id {
+                0 => p.x,
+                1 => p.y,
+                2 => i16::from(pressed),
+                3 => i16::from(pressed),
+                _ => 0,
+            }
+        }
+        _ => 0,
+    }
 }
 
 // Frontend-private per-core audio sidecar ABI. Ordinary .state files remain
@@ -849,6 +915,8 @@ impl LibretroCore {
             inputs: [0; 2],
             analog: [[0; 4]; 2],
             port2: 0,
+            pointer: Pointer::default(),
+            controllers: Vec::new(),
             memory: Vec::new(),
             system_dir: cdir(system_dir)?,
             save_dir: cdir(save_dir)?,
@@ -1243,6 +1311,26 @@ impl RetroCore for LibretroCore {
         if let Some(pad) = self.host.analog.get_mut(port) { *pad = axes; }
     }
 
+    fn set_pointer(&mut self, pointer: Pointer) {
+        self.host.pointer = pointer;
+    }
+
+    fn controller_types(&self, port: usize) -> Vec<(String, u32)> {
+        self.host.controllers.get(port).cloned().unwrap_or_default()
+    }
+
+    fn set_port_device(&mut self, port: usize, device: u32) {
+        if !self.loaded || port > 1 { return; }
+        let device = match device {
+            0 if port == 0 => self.host.options.get("slot_port1_device")
+                .and_then(|v| v.to_str().ok()?.parse::<c_uint>().ok())
+                .unwrap_or(DEVICE_JOYPAD),
+            0 => DEVICE_JOYPAD,
+            device => device,
+        };
+        unsafe { (self.api.set_controller_port_device)(port as c_uint, device) };
+    }
+
     fn link_step_fault(&self) -> bool {
         self.mgba_gb_link_fault.is_some_and(|probe| unsafe { probe() != 0 })
     }
@@ -1582,6 +1670,8 @@ mod tests {
             inputs: [0; 2],
             analog: [[0; 4]; 2],
             port2: 0,
+            pointer: Pointer::default(),
+            controllers: Vec::new(),
             memory: Vec::new(),
             system_dir: CString::new(".").unwrap(),
             save_dir: CString::new(".").unwrap(),
@@ -2705,6 +2795,26 @@ mod tests {
         // A subclassed joypad (a DualShock's id) still answers buttons.
         let joypad_subclass = (1 + 1) << 8 | DEVICE_JOYPAD;
         assert_eq!(unsafe { input_state(0, joypad_subclass, 0, 8) }, 1);
+    }
+
+    #[test]
+    fn a_touch_gun_and_mouse_answer_through_every_pointer_device() {
+        let mut host = host_with(HashMap::new(), false);
+        host.pointer = Pointer { dx: 5, dy: -3, x: 1000, y: -2000, offscreen: false,
+            buttons: Pointer::TRIGGER | Pointer::START };
+        let _active = Active::bind(&mut host);
+        // A Super Scope (a light gun subclass) on port 2.
+        let gun = (1 << 8) | DEVICE_LIGHTGUN;
+        let read = |device, index, id| unsafe { input_state(1, device, index, id) };
+        assert_eq!((read(gun, 0, 13), read(gun, 0, 14)), (1000, -2000));
+        assert_eq!((read(gun, 0, 2), read(gun, 0, 6), read(gun, 0, 16)), (1, 1, 0));
+        assert_eq!(read(gun, 0, 15), 0, "on the picture");
+        // A mouse: motion and the left button.
+        assert_eq!((read(DEVICE_MOUSE, 0, 0), read(DEVICE_MOUSE, 0, 1)), (5, -3));
+        assert_eq!((read(DEVICE_MOUSE, 0, 2), read(DEVICE_MOUSE, 0, 3)), (1, 0));
+        // A touch-screen Zapper: one finger down.
+        assert_eq!((read(DEVICE_POINTER, 0, 0), read(DEVICE_POINTER, 0, 2)), (1000, 1));
+        assert_eq!(read(DEVICE_POINTER, 1, 2), 0, "no second finger");
     }
 
     #[test]

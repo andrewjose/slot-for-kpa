@@ -202,6 +202,80 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeTouchAction(
         .push_back(Input::TouchAction { action, pressed: pressed != 0 });
 }
 
+/// The lower screen's rewind strip: [pos, depth, ms per step, rewinding,
+/// count, each picture's number].
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeRewindStatus(
+    env: JNIEnv<'_>, _this: JObject<'_>,
+) -> jni::sys::jintArray {
+    let values = crate::rewind_strip::lock().status();
+    let Ok(result) = env.new_int_array(values.len() as i32) else { return std::ptr::null_mut() };
+    let _ = env.set_int_array_region(&result, 0, &values);
+    result.into_raw()
+}
+
+/// One rewind picture, THUMB_W x THUMB_H ARGB (null: gone).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeRewindPicture(
+    env: JNIEnv<'_>, _this: JObject<'_>, picture: jint,
+) -> jni::sys::jintArray {
+    let Some(pixels) = crate::rewind_strip::lock().picture(picture) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(result) = env.new_int_array(pixels.len() as i32) else { return std::ptr::null_mut() };
+    let _ = env.set_int_array_region(&result, 0, &pixels);
+    result.into_raw()
+}
+
+/// A rewind picture tapped: go back to it.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeRewindTo(
+    _env: *mut c_void, _activity: *mut c_void, picture: jint,
+) {
+    INPUT.lock().unwrap_or_else(|e| e.into_inner()).push_back(Input::RewindTo { picture });
+}
+
+/// The lower screen's mode for the game: 0 neither, 1 Trackball (a mouse),
+/// 2 Light Gun.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePointerMode(
+    _env: *mut c_void, _activity: *mut c_void, mode: jint,
+) {
+    crate::pointer_input::set_mode(u8::try_from(mode).unwrap_or(0));
+}
+
+/// Trackball motion, in mouse units.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePointerMotion(
+    _env: *mut c_void, _activity: *mut c_void, dx: jint, dy: jint,
+) {
+    crate::pointer_input::add_motion(dx, dy);
+}
+
+/// The light gun's aim (-32767..32767) and the buttons held (Pointer bits).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePointerAim(
+    _env: *mut c_void, _activity: *mut c_void, x: jint, y: jint, offscreen: jboolean,
+) {
+    crate::pointer_input::aim(x, y, offscreen != 0);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePointerButtons(
+    _env: *mut c_void, _activity: *mut c_void, buttons: jint,
+) {
+    crate::pointer_input::set_buttons(buttons.clamp(0, 255) as u8);
+}
+
+/// Bit 0: the game takes a mouse; bit 1: a light gun; picture aspect x 1000
+/// from bit 8.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePointerAvailable(
+    _env: *mut c_void, _activity: *mut c_void,
+) -> jint {
+    crate::pointer_input::available()
+}
+
 /// Settings > Reset to Fresh Install, after Android's confirmation.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeResetSettings(

@@ -110,6 +110,15 @@ impl RetroCore for Tracked {
     fn set_analog(&mut self, port: usize, axes: [i16; 4]) {
         self.core.set_analog(port, axes);
     }
+    fn set_pointer(&mut self, pointer: slot_retro::Pointer) {
+        self.core.set_pointer(pointer);
+    }
+    fn controller_types(&self, port: usize) -> Vec<(String, u32)> {
+        self.core.controller_types(port)
+    }
+    fn set_port_device(&mut self, port: usize, device: u32) {
+        self.core.set_port_device(port, device);
+    }
     fn run_frame_linked(&mut self, p1: ButtonMask, p2: ButtonMask) {
         self.core.run_frame_linked(p1, p2);
         self.timeline += 1;

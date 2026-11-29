@@ -52,6 +52,10 @@ mod thumb;
 mod retroarch_state;
 // Reuse the upstream 20 MiB XOR/LZ4 rewind ring without forking its algorithm.
 mod rewind;
+// The Thor lower screen's rewind pictures.
+mod rewind_strip;
+// The Thor lower screen as a mouse or light gun.
+mod pointer_input;
 mod core_selection;
 // GB/GBC chip swap between mGBA and Gambatte: palettes and battery carry.
 #[cfg(any(test, target_os = "android"))]
