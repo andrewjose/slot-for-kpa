@@ -2274,6 +2274,13 @@ impl Engine {
         self.hud.release_rewind();
         AUDIO_SPEED_PERMILLE.store(1000, Ordering::Release);
         RUMBLE_STRENGTH.store(0, Ordering::Release);
+        // A scrub (keys or the lower screen) never outlives the controls
+        // that drove it: play goes on from where it stopped.
+        self.scrub_forward = false;
+        self.scrub_back = 0;
+        self.scrub_run = 0;
+        self.touch_scrub = false;
+        if let Some(session) = self.game.as_mut() { session.scrub_end(); }
     }
 
 
