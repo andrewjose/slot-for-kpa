@@ -356,6 +356,47 @@ const GB_PALETTE_TWB64_GAME_COM: u8 = 48;
 pub const SPEEDS: [u8; 5] = [0, 2, 3, 4, 6];
 const NAME: &str = "slot-konkr-settings.json";
 
+/// A settings or controls file that couldn't be read whole, for the first
+/// message after start (review 2026-11-29: it used to fall back to the
+/// defaults silently, and the next save wrote over the player's file).
+static LOAD_WARNING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn take_load_warning() -> Option<String> {
+    LOAD_WARNING.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// Keep a copy of a file slot. couldn't read (`<name>.bad`, the newest
+/// one) and say so once.
+pub(crate) fn keep_unreadable(path: &Path, what: &str, detail: &str) {
+    let bad = path.with_extension("json.bad");
+    let kept = fs::copy(path, &bad).is_ok();
+    eprintln!("slot: {what} at {} couldn't be read ({detail}); {}",
+        path.display(), if kept { format!("kept a copy as {}", bad.display()) } else { "no copy kept".into() });
+    let mut warning = LOAD_WARNING.lock().unwrap_or_else(|e| e.into_inner());
+    if warning.is_none() {
+        *warning = Some(format!("{what} couldn't be read in full: kept a copy, {detail}"));
+    }
+}
+
+/// A JSON object read field by field onto `base`: a field that doesn't
+/// fit (an unknown shader or bezel from a newer version, a hand edit)
+/// keeps base's value; every other field keeps the file's. None when the
+/// file isn't a JSON object at all. Also answers the fields left out.
+pub(crate) fn lenient_from_slice<T>(bytes: &[u8], base: &T) -> Option<(T, Vec<String>)>
+where T: serde::de::DeserializeOwned + Serialize {
+    let serde_json::Value::Object(file) = serde_json::from_slice::<serde_json::Value>(bytes).ok()? else {
+        return None;
+    };
+    let mut merged = serde_json::to_value(base).ok()?;
+    let mut dropped = Vec::new();
+    for (key, value) in file {
+        let mut candidate = merged.clone();
+        if let serde_json::Value::Object(map) = &mut candidate { map.insert(key.clone(), value); }
+        if serde_json::from_value::<T>(candidate.clone()).is_ok() { merged = candidate; } else { dropped.push(key); }
+    }
+    Some((serde_json::from_value(merged).ok()?, dropped))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Shader {
@@ -768,7 +809,14 @@ impl Settings {
                 let old_json=serde_json::from_slice::<serde_json::Value>(&b).ok();
                 let had_wallpaper_choice=old_json.as_ref()
                     .is_some_and(|v|v.get("wallpaper").is_some());
-                serde_json::from_slice::<Self>(&b).ok().map(|mut s| {
+                serde_json::from_slice::<Self>(&b).ok().or_else(|| {
+                    // Some field doesn't fit: keep the rest, and a copy.
+                    let base = Self::first_install_defaults_for_device(device);
+                    let (s, dropped) = lenient_from_slice::<Self>(&b, &base)?;
+                    keep_unreadable(&dir.join(NAME), "Settings",
+                        &format!("reset {}", if dropped.is_empty() { "nothing".into() } else { dropped.join(", ") }));
+                    Some(s)
+                }).map(|mut s| {
                     // Critical: prior U1/RC1 stored a shared GB/GBC shader and
                     // shared color correction. Copy those values *once* into
                     // independent fields, never reset the user's preferences.
@@ -851,6 +899,9 @@ impl Settings {
                 }
                 s
             }).unwrap_or_else(|| {
+                if dir.join(NAME).is_file() {
+                    keep_unreadable(&dir.join(NAME), "Settings", "using the defaults");
+                }
                 let mut fresh = Self::first_install_defaults_for_device(device);
                 // The personal build's own wallpaper, seeded on a fresh
                 // install (MainActivity), is the one shown.
@@ -1237,6 +1288,31 @@ pub fn frame_debt_mgba_cable(prev: f64, elapsed: f64, period: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unknown_shader_resets_only_that_field_and_keeps_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut value = serde_json::to_value(
+            Settings::first_install_defaults_for_device(Device::KONKR)).unwrap();
+        value["rumble"] = serde_json::json!(false);
+        value["shader_gba"] = serde_json::json!("ShaderFromTheFuture");
+        std::fs::write(dir.path().join(NAME), serde_json::to_vec(&value).unwrap()).unwrap();
+        let _ = take_load_warning();
+        let loaded = Settings::load_for_device(dir.path(), Device::KONKR);
+        assert!(!loaded.rumble, "the readable field keeps the player's value");
+        assert_eq!(loaded.shader_gba,
+            Settings::first_install_defaults_for_device(Device::KONKR).shader_gba);
+        assert!(dir.path().join(NAME).with_extension("json.bad").is_file());
+        assert!(take_load_warning().unwrap().contains("shader_gba"));
+    }
+
+    #[test]
+    fn a_file_that_isnt_json_is_kept_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(NAME), b"{ not json").unwrap();
+        let _ = Settings::load_for_device(dir.path(), Device::KONKR);
+        assert_eq!(std::fs::read(dir.path().join(NAME).with_extension("json.bad")).unwrap(), b"{ not json");
+    }
 
     #[test]
     fn clock_formats_midnight_noon_and_day_boundaries() {

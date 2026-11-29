@@ -1570,6 +1570,7 @@ impl Engine {
         let mut controls = PATHS.lock().unwrap_or_else(|e| e.into_inner())
             .as_ref().map(|(root, _)| crate::controls::Controls::load(root))
             .unwrap_or_default();
+        if let Some(warning) = crate::settings::take_load_warning() { set_message(warning); }
         // Until Android lists the controllers: L3/R3 only if seen before.
         controls.hotkeys.sticks = controls.builtin_sticks;
         // Upstream Slot delegates colour correction to libretro core options.

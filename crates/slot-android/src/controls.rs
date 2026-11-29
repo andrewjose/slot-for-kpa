@@ -1071,10 +1071,23 @@ mod file {
         /// A missing or unreadable file is the defaults: controls must never
         /// keep a player out of slot.
         pub fn load(dir: &Path) -> Self {
-            std::fs::read(dir.join(FILE)).ok()
-                .and_then(|bytes| serde_json::from_slice::<Controls>(&bytes).ok())
-                .map(Controls::sanitized)
-                .unwrap_or_default()
+            let Ok(bytes) = std::fs::read(dir.join(FILE)) else { return Controls::default() };
+            if let Ok(controls) = serde_json::from_slice::<Controls>(&bytes) {
+                return controls.sanitized();
+            }
+            // Some field doesn't fit: keep the rest, and a copy (review
+            // 2026-11-29: a save used to write over the player's file).
+            match crate::settings::lenient_from_slice::<Controls>(&bytes, &Controls::default()) {
+                Some((controls, dropped)) => {
+                    crate::settings::keep_unreadable(&dir.join(FILE), "Controls",
+                        &format!("reset {}", dropped.join(", ")));
+                    controls.sanitized()
+                }
+                None => {
+                    crate::settings::keep_unreadable(&dir.join(FILE), "Controls", "using the defaults");
+                    Controls::default()
+                }
+            }
         }
 
         pub fn save(&self, dir: &Path) -> std::io::Result<()> {
