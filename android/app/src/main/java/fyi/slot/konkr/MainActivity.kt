@@ -3320,50 +3320,54 @@ open class MainActivity : Activity() {
     }
 
     private fun importVisualFile(kind: Int, uri: Uri) {
-        try {
-            val maxBytes = if (kind == THEME_REQUEST) 64 * 1024 else 6 * 1024 * 1024
-            val bytes = contentResolver.openInputStream(uri)?.use { stream ->
-                val output = ByteArrayOutputStream()
-                val chunk = ByteArray(8192)
-                while (true) {
-                    val count = stream.read(chunk)
-                    if (count < 0) break
-                    if (output.size() + count > maxBytes) {
-                        throw IllegalArgumentException("Selected file is too large")
-                    }
-                    output.write(chunk, 0, count)
-                }
-                output.toByteArray()
-            } ?: throw IllegalArgumentException("Selected file could not be opened")
-            if (kind == WALLPAPER_REQUEST) {
-                val png = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
-                require(bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(png)) {
-                    "Wallpaper must be a PNG up to 4096 × 4096."
-                }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                require(bounds.outWidth in 1..4096 && bounds.outHeight in 1..4096) {
-                    "Wallpaper must be a PNG up to 4096 × 4096."
-                }
-            }
-            val target = visualFile(kind)
-            target.parentFile?.mkdirs()
-            val atomic = AtomicFile(target)
-            val output = atomic.startWrite()
+        // Read on studioArtWorker, never the UI thread (a cloud file can
+        // take seconds); the toast is posted back (review 2026-11-29).
+        try { studioArtWorker.execute {
             try {
-                output.write(bytes)
-                atomic.finishWrite(output)
+                val maxBytes = if (kind == THEME_REQUEST) 64 * 1024 else 6 * 1024 * 1024
+                val bytes = contentResolver.openInputStream(uri)?.use { stream ->
+                    val output = ByteArrayOutputStream()
+                    val chunk = ByteArray(8192)
+                    while (true) {
+                        val count = stream.read(chunk)
+                        if (count < 0) break
+                        if (output.size() + count > maxBytes) {
+                            throw IllegalArgumentException("Selected file is too large")
+                        }
+                        output.write(chunk, 0, count)
+                    }
+                    output.toByteArray()
+                } ?: throw IllegalArgumentException("Selected file could not be opened")
+                if (kind == WALLPAPER_REQUEST) {
+                    val png = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
+                    require(bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(png)) {
+                        "Wallpaper must be a PNG up to 4096 × 4096."
+                    }
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    require(bounds.outWidth in 1..4096 && bounds.outHeight in 1..4096) {
+                        "Wallpaper must be a PNG up to 4096 × 4096."
+                    }
+                }
+                val target = visualFile(kind)
+                target.parentFile?.mkdirs()
+                val atomic = AtomicFile(target)
+                val output = atomic.startWrite()
+                try {
+                    output.write(bytes)
+                    atomic.finishWrite(output)
+                } catch (error: Exception) {
+                    atomic.failWrite(output)
+                    throw error
+                }
+                nativeReloadVisualAssets()
+                runOnUiThread { SlotToast.makeText(this, "Wallpaper updated.", Toast.LENGTH_SHORT).show() }
             } catch (error: Exception) {
-                atomic.failWrite(output)
-                throw error
+                Log.e(TAG, "Cannot import Slot visual file", error)
+                runOnUiThread { SlotToast.makeText(this, error.message?.takeIf { it.startsWith("Wallpaper must") }
+                    ?: "Couldn't import this file.", Toast.LENGTH_LONG).show() }
             }
-            nativeReloadVisualAssets()
-            SlotToast.makeText(this, "Wallpaper updated.", Toast.LENGTH_SHORT).show()
-        } catch (error: Exception) {
-            Log.e(TAG, "Cannot import Slot visual file", error)
-            SlotToast.makeText(this, error.message?.takeIf { it.startsWith("Wallpaper must") }
-                ?: "Couldn't import this file.", Toast.LENGTH_LONG).show()
-        }
+        } } catch (_: java.util.concurrent.RejectedExecutionException) { /* closing */ }
     }
 
     /** Settings > Reset to Fresh Install: ask, then the native side resets and asks for a restart (52). */
@@ -3618,51 +3622,55 @@ open class MainActivity : Activity() {
     }
 
     private fun importCartLabel(source: Uri, romUri: String) {
-        try {
-            // Only standalone PNG artwork: not a ROM/BIOS folder or a
-            // serialized game state. Decode bounds before storing it.
-            val bytes = contentResolver.openInputStream(source)?.use { stream ->
-                val output = ByteArrayOutputStream()
-                val chunk = ByteArray(8192)
-                while (true) {
-                    val count = stream.read(chunk)
-                    if (count < 0) break
-                    if (output.size() + count > 2 * 1024 * 1024) {
-                        throw IllegalArgumentException("Cartridge label exceeds 2 MiB")
-                    }
-                    output.write(chunk, 0, count)
-                }
-                output.toByteArray()
-            } ?: throw IllegalArgumentException("Cannot open label image")
-            val signature = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
-            require(bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(signature)) {
-                "Labels must be a PNG up to 2048 × 2048."
-            }
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            require(bounds.outWidth in 1..2048 && bounds.outHeight in 1..2048) {
-                "Labels must be a PNG up to 2048 × 2048."
-            }
-            val target = cartLabelFile(romUri)
-            target.parentFile?.mkdirs()
-            val atomic = AtomicFile(target)
-            val output = atomic.startWrite()
+        // Read on studioArtWorker, never the UI thread (a cloud file can
+        // take seconds); the toast is posted back (review 2026-11-29).
+        try { studioArtWorker.execute {
             try {
-                output.write(bytes)
-                atomic.finishWrite(output)
+                // Only standalone PNG artwork: not a ROM/BIOS folder or a
+                // serialized game state. Decode bounds before storing it.
+                val bytes = contentResolver.openInputStream(source)?.use { stream ->
+                    val output = ByteArrayOutputStream()
+                    val chunk = ByteArray(8192)
+                    while (true) {
+                        val count = stream.read(chunk)
+                        if (count < 0) break
+                        if (output.size() + count > 2 * 1024 * 1024) {
+                            throw IllegalArgumentException("Cartridge label exceeds 2 MiB")
+                        }
+                        output.write(chunk, 0, count)
+                    }
+                    output.toByteArray()
+                } ?: throw IllegalArgumentException("Cannot open label image")
+                val signature = byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10)
+                require(bytes.size >= 8 && bytes.copyOfRange(0, 8).contentEquals(signature)) {
+                    "Labels must be a PNG up to 2048 × 2048."
+                }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                require(bounds.outWidth in 1..2048 && bounds.outHeight in 1..2048) {
+                    "Labels must be a PNG up to 2048 × 2048."
+                }
+                val target = cartLabelFile(romUri)
+                target.parentFile?.mkdirs()
+                val atomic = AtomicFile(target)
+                val output = atomic.startWrite()
+                try {
+                    output.write(bytes)
+                    atomic.finishWrite(output)
+                } catch (error: Exception) {
+                    atomic.failWrite(output)
+                    throw error
+                }
+                // His own pick: Redo All Labels can keep it.
+                CartLabelReset.pickedMarker(target).writeBytes(ByteArray(0))
+                nativeReloadCartLabel(romUri)
+                runOnUiThread { SlotToast.makeText(this, "Label updated.", Toast.LENGTH_SHORT).show() }
             } catch (error: Exception) {
-                atomic.failWrite(output)
-                throw error
+                Log.e(TAG, "Could not import cartridge label", error)
+                runOnUiThread { SlotToast.makeText(this, error.message?.takeIf { it.startsWith("Labels must") }
+                    ?: "Couldn't import this label.", Toast.LENGTH_LONG).show() }
             }
-            // His own pick: Redo All Labels can keep it.
-            CartLabelReset.pickedMarker(target).writeBytes(ByteArray(0))
-            nativeReloadCartLabel(romUri)
-            SlotToast.makeText(this, "Label updated.", Toast.LENGTH_SHORT).show()
-        } catch (error: Exception) {
-            Log.e(TAG, "Could not import cartridge label", error)
-            SlotToast.makeText(this, error.message?.takeIf { it.startsWith("Labels must") }
-                ?: "Couldn't import this label.", Toast.LENGTH_LONG).show()
-        }
+        } } catch (_: java.util.concurrent.RejectedExecutionException) { /* closing */ }
     }
 
     @Deprecated("Android 12 SAF activity result")
