@@ -2633,12 +2633,9 @@ impl GameSession {
         let preview = thumb::png_fit(self.core.video_xrgb8888(), self.core.video_size(),
             self.core.display_aspect()).unwrap_or_default();
         let entries = self.ring.list().map_err(|e|e.to_string())?;
-        let mut seconds = slot_store::parse_stamp(&stamp_now()).ok_or("Invalid system clock")?;
-        let mut stamp = format_stamp(seconds);
-        while entries.iter().any(|e|e.stamp==stamp) {
-            seconds+=1;
-            stamp=format_stamp(seconds);
-        }
+        let now = slot_store::parse_stamp(&stamp_now()).ok_or("Invalid system clock")?;
+        let stamp = format_stamp(next_save_seconds(now,
+            entries.iter().filter_map(|e| slot_store::parse_stamp(&e.stamp))));
         let evicted = if entries.len()>=RING_MAX {
             entries.last().and_then(|item|
                 self.ring.read(&item.stamp).ok()
@@ -3031,5 +3028,25 @@ mod xy_mapping_tests {
         assert!(motion_cart(&kirby, Core::Mgba, Platform::Gbc));
         assert!(!motion_cart(&kirby, Core::Gambatte, Platform::Gbc));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// A new save's stamp: now, or just after the newest save when the clock
+/// is behind it, so a full ring never evicts the save just made (review
+/// 2026-11-29).
+pub(crate) fn next_save_seconds(now: i64, existing: impl Iterator<Item = i64>) -> i64 {
+    existing.map(|s| s + 1).fold(now, i64::max)
+}
+
+#[cfg(test)]
+mod save_stamp_tests {
+    use super::next_save_seconds;
+
+    #[test]
+    fn a_clock_behind_the_newest_save_stamps_just_after_it() {
+        assert_eq!(next_save_seconds(100, [50, 500, 499].into_iter()), 501);
+        assert_eq!(next_save_seconds(1000, [50, 500].into_iter()), 1000);
+        assert_eq!(next_save_seconds(500, [500].into_iter()), 501);
+        assert_eq!(next_save_seconds(7, std::iter::empty()), 7);
     }
 }
