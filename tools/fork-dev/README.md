@@ -65,6 +65,11 @@ these stubs and the project files they use, e.g.:
 ```
 kotlinc kotlin-typecheck/*.kt <konkr>/{ArtGuess,ArtCatalogs,CartGuess,DiscLabels,DiscId,DiscGroups,DiscSource,RomLibrary,Systems,RomSource,CartLabelPaths,AutoLabelRetryPolicy,OfficialArtMatcher,SlotArtSet,AutoCartLabelDiagnostics}.kt -d /tmp/out
 ```
+View code (LowerScreenPanel.kt) has its own stubs, used alone:
+```
+kotlinc kotlin-typecheck/ui/*.kt <konkr>/LowerScreenPanel.kt -d /tmp/out
+```
+(`ui/MainActivityStub.kt` lists the native calls the panel uses; add new ones there.)
 Only errors in the project files count; "unresolved" errors about Android APIs
 mean a stub is missing. `JUnitStub.kt` + `Run*Test.kt` run the JVM unit tests
 (ArtGuessTest, DiscGroupsTest) without Gradle.

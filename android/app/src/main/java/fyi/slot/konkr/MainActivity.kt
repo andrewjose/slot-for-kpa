@@ -152,6 +152,16 @@ open class MainActivity : Activity() {
     external fun nativeIsPlaying(): Boolean
     /** A lower-screen panel button (LowerScreenPanel; native TOUCH_ACTIONS). */
     external fun nativeTouchAction(action: Int, pressed: Boolean)
+    /** The lower screen's rewind strip (rewind_strip.rs). */
+    external fun nativeRewindStatus(): IntArray?
+    external fun nativeRewindPicture(picture: Int): IntArray?
+    external fun nativeRewindTo(picture: Int)
+    /** The lower screen as a mouse or light gun (pointer_input.rs). */
+    external fun nativePointerMode(mode: Int)
+    external fun nativePointerMotion(dx: Int, dy: Int)
+    external fun nativePointerAim(x: Int, y: Int, offscreen: Boolean)
+    external fun nativePointerButtons(buttons: Int)
+    external fun nativePointerAvailable(): Int
     private val lowerScreen by lazy { LowerScreenPanel(this) }
     external fun nativeCarouselQuiet(): Boolean
     external fun nativeWarmRomCandidate(): String?
