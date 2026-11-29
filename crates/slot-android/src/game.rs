@@ -1386,7 +1386,7 @@ impl GameSession {
     /// A home console game whose port 2 is the other console's right now.
     pub fn port2_is_remote(&self) -> bool { self.second_player && self.in_multiplayer() }
 
-    fn in_multiplayer(&self) -> bool {
+    pub(crate) fn in_multiplayer(&self) -> bool {
         self.link_touched || self.linked_boot.is_some() || self.game_link.is_some()
             || self.home_netplay.is_some()
     }

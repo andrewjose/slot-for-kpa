@@ -108,6 +108,11 @@ enum Input {
     GameError { uri: String, message: String },
     Exit,
     Suspend,
+    /// Android's audio went elsewhere (a call, another app, headphones
+    /// pulled): pause into the game menu; `resumable` when it's only for a
+    /// moment, so AudioBack plays on again.
+    AudioAway { resumable: bool },
+    AudioBack,
     ReloadVisuals,
     ReloadCartLabel { uri: String },
     /// Settings > Reset to Fresh Install, confirmed: then slot. restarts.
@@ -1289,6 +1294,8 @@ struct Engine {
     touch_scrub: bool,
     /// The touch mouse / gun was unplugged for a menu (plugged back quietly).
     pointer_paused: bool,
+    /// The game menu was opened by a passing audio-focus loss.
+    audio_paused: bool,
     /// When the lower screen last spoke while holding the game (its finger
     /// re-sends its place every second), and that place: a hold with no word
     /// for TOUCH_SCRUB_TIMEOUT ends, so the game can never stay held.
@@ -1992,7 +1999,7 @@ impl Engine {
             ff_held: false,
             ff_latched: false,
             ff_last_release: None,
-            rewind_held: false, scrub_forward: false, scrub_back: 0, scrub_run: 0, scrub_run_forward: false, touch_scrub: false, pointer_paused: false,
+            rewind_held: false, scrub_forward: false, scrub_back: 0, scrub_run: 0, scrub_run_forward: false, touch_scrub: false, pointer_paused: false, audio_paused: false,
             touch_scrub_at: Instant::now(), touch_scrub_back: None,
             rewind_accum: 0.0,
             awaiting_game: false,
@@ -3649,6 +3656,28 @@ impl Engine {
                 }
                 self.buttons = 0;
                 AUDIO.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            }
+            Input::AudioAway { resumable } => {
+                let playing = matches!(self.overlay, ShelfOverlay::None)
+                    && self.game.as_ref().is_some_and(|s| !s.in_multiplayer() && !s.requires_relaunch());
+                if playing {
+                    self.buttons = 0;
+                    self.game_accum = 0.0;
+                    AUDIO.lock().unwrap_or_else(|e| e.into_inner()).clear();
+                    self.reset_time_controls();
+                    RUMBLE_STRENGTH.store(0, Ordering::Release);
+                    self.overlay = ShelfOverlay::GameMenu { row: 0 };
+                    self.audio_paused = resumable;
+                } else if !resumable {
+                    self.audio_paused = false;
+                }
+            }
+            Input::AudioBack => {
+                if std::mem::take(&mut self.audio_paused)
+                    && matches!(self.overlay, ShelfOverlay::GameMenu { .. }) {
+                    self.overlay = ShelfOverlay::None;
+                    self.game_accum = 0.0;
+                }
             }
             Input::Suspend => {
                 self.cancel_link_discovery();

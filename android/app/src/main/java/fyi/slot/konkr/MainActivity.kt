@@ -149,6 +149,10 @@ open class MainActivity : Activity() {
     external fun nativeGameError(uri: String, message: String)
     external fun nativeExitGame()
     external fun nativeSuspend()
+    /** Audio focus for the game: 0 lost / headphones pulled, 1 lost for a
+     *  moment, 2 back (native pauses into the game menu, and plays on
+     *  after a passing loss). */
+    external fun nativeAudioFocus(change: Int)
     external fun nativeIsPlaying(): Boolean
     /** A lower-screen panel button (LowerScreenPanel; native TOUCH_ACTIONS). */
     external fun nativeTouchAction(action: Int, pressed: Boolean)
@@ -266,6 +270,57 @@ open class MainActivity : Activity() {
     private val autoLabelUpdates = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private val activeTargets = ConcurrentHashMap<String, RetroArchStorage.Target>()
     private val uiHandler = Handler(Looper.getMainLooper())
+
+    // Audio focus while a game is in (review 2026-11-29): a call, another
+    // app's audio or pulled headphones pause the game instead of playing
+    // over them.
+    private val audioManager by lazy { getSystemService(android.media.AudioManager::class.java) }
+    private val audioFocusRequest by lazy {
+        android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_GAME)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build())
+            .setOnAudioFocusChangeListener({ change -> onAudioFocusChange(change) }, uiHandler)
+            .build()
+    }
+    @Volatile private var holdsAudioFocus = false
+    /** Asked for once for this game (or since the last return to slot.). */
+    private var audioFocusTaken = false
+    private var noisyRegistered = false
+    private val noisyReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) nativeAudioFocus(0)
+        }
+    }
+
+    private fun onAudioFocusChange(change: Int) {
+        when (change) {
+            android.media.AudioManager.AUDIOFOCUS_LOSS -> {
+                holdsAudioFocus = false
+                nativeAudioFocus(0)
+            }
+            android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> nativeAudioFocus(1)
+            android.media.AudioManager.AUDIOFOCUS_GAIN -> nativeAudioFocus(2)
+            // LOSS_TRANSIENT_CAN_DUCK: Android lowers the game; play on.
+        }
+    }
+
+    private fun takeAudioFocus() {
+        audioFocusTaken = true
+        if (holdsAudioFocus) return
+        holdsAudioFocus = try {
+            audioManager?.requestAudioFocus(audioFocusRequest) ==
+                android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } catch (error: Exception) { Log.w(TAG, "Audio focus not taken", error); false }
+    }
+
+    private fun releaseAudioFocus() {
+        audioFocusTaken = false
+        if (!holdsAudioFocus) return
+        holdsAudioFocus = false
+        try { audioManager?.abandonAudioFocusRequest(audioFocusRequest) } catch (_: Exception) {}
+    }
     private val slotUpdater: SlotUpdater by lazy {
         SlotUpdater(this) { status, version ->
             if (!isDestroyed) {
@@ -735,6 +790,12 @@ open class MainActivity : Activity() {
                 startAutoCartLabels()
             }
             autoLabelsWasPlaying = labelsPlaying
+            // A game in: hold the audio focus, unless another app took it
+            // for good (then not until the next game or the next return).
+            // Back on the shelf: give it back.
+            if (labelsPlaying) {
+                if (!audioFocusTaken) takeAudioFocus()
+            } else releaseAudioFocus()
             if (::autoLabelIndicator.isInitialized) {
                 if (nativeIsPlaying()) {
                     autoLabelIndicator.hide()
@@ -4047,6 +4108,11 @@ open class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        releaseAudioFocus()
+        if (noisyRegistered) {
+            try { unregisterReceiver(noisyReceiver) } catch (_: Exception) {}
+            noisyRegistered = false
+        }
         lowerScreen.hide()
         warmedCandidate.set(null)
         uiHandler.removeCallbacks(pulse)
@@ -4117,6 +4183,11 @@ open class MainActivity : Activity() {
         slotUpdater.onForeground()
         lastStatusPoll = -15000L
         cartSounds.resume()
+        if (!noisyRegistered) {
+            registerReceiver(noisyReceiver,
+                IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+            noisyRegistered = true
+        }
         view.onResume()
         updateDisplaySyncMode()
         immersive()

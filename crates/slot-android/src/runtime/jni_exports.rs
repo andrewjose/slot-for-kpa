@@ -897,6 +897,20 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeExitGame(
     _env: *mut c_void, _this: *mut c_void,
 ) { push(Input::Exit); }
 
+/// Audio focus (MainActivity): 0 lost for good / headphones pulled, 1 lost
+/// for a moment, 2 back.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeAudioFocus(
+    _env: *mut c_void, _this: *mut c_void, change: i32,
+) {
+    let input = match change {
+        0 => Input::AudioAway { resumable: false },
+        1 => Input::AudioAway { resumable: true },
+        _ => Input::AudioBack,
+    };
+    INPUT.lock().unwrap_or_else(|e| e.into_inner()).push_back(input);
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSuspend(
     _env: *mut c_void, _this: *mut c_void,
