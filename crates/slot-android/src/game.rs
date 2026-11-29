@@ -322,6 +322,8 @@ pub struct GameSession {
     /// the port it took, and the pointer for the next frame.
     pointer_mode: u8,
     pointer_port: Option<usize>,
+    /// The device plugged into pointer_port (for a Run-Ahead copy loaded later).
+    pointer_device: u32,
     pointer: slot_retro::Pointer,
     /// Rewind Style: Scrub, between the first step back and the release.
     scrubbing: bool,
@@ -1071,7 +1073,7 @@ impl GameSession {
             gambatte_legacy_export, ring,
             rewind: RewindThread::spawn(REWIND_BYTES), rewind_frames: 0,
             strip_session: crate::rewind_strip::next_session(),
-            pointer_mode: crate::pointer_input::NONE, pointer_port: None,
+            pointer_mode: crate::pointer_input::NONE, pointer_port: None, pointer_device: 0,
             pointer: slot_retro::Pointer::default(), scrubbing: false,
             scrub_log: Default::default(), scrub_by_frames: false, scrub_at: None,
             analog_now: [[0; 4]; 2],
@@ -1763,6 +1765,12 @@ impl GameSession {
                 Ok(copy) => {
                     log_launch_timing(&format!(
                         "Run-Ahead second instance ready in {}ms", started.elapsed().as_millis()));
+                    let mut copy = copy;
+                    // The lower screen's mouse / gun, plugged in the copy too.
+                    if let Some(port) = self.pointer_port {
+                        copy.set_port_device(port, self.pointer_device);
+                        copy.set_pointer(slot_retro::Pointer { dx: 0, dy: 0, ..self.pointer });
+                    }
                     self.runahead_secondary = Some(copy);
                     if !self.cheats.is_empty() { self.apply_cheats(); }
                     if self.solar.is_some() {
@@ -2301,6 +2309,7 @@ impl GameSession {
                 self.core.set_port_device(port, device);
                 if let Some(copy) = self.runahead_secondary.as_mut() { copy.set_port_device(port, device); }
                 self.pointer_port = Some(port);
+                self.pointer_device = device;
             }
             self.pointer = slot_retro::Pointer::default();
         }
