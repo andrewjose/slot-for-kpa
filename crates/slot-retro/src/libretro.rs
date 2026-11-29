@@ -1252,6 +1252,8 @@ impl RetroCore for LibretroCore {
     fn set_cheats(&mut self, codes: &[String]) {
         if !self.loaded { return; }
         let (Some(reset), Some(set)) = (self.api.cheat_reset, self.api.cheat_set) else { return };
+        // A core may log or ask for options while applying a cheat.
+        let _a = Active::bind(&mut self.host);
         unsafe { reset() };
         for (index, code) in codes.iter().enumerate() {
             let Ok(code) = CString::new(code.as_str()) else { continue };
@@ -1569,6 +1571,8 @@ impl RetroCore for LibretroCore {
     }
 
     fn save_ram(&self) -> Option<Vec<u8>> {
+        // Before load / after unload the core's memory isn't there.
+        if !self.loaded { return None; }
         let data = unsafe { (self.api.get_memory_data)(MEMORY_SAVE_RAM) };
         let len = unsafe { (self.api.get_memory_size)(MEMORY_SAVE_RAM) };
         if data.is_null() || len == 0 {
@@ -1609,6 +1613,7 @@ impl RetroCore for LibretroCore {
     }
 
     fn load_save_ram(&mut self, data: &[u8]) -> Result<(), CoreError> {
+        if !self.loaded { return Err(CoreError::State("no game loaded".into())); }
         let dst = unsafe { (self.api.get_memory_data)(MEMORY_SAVE_RAM) };
         let len = unsafe { (self.api.get_memory_size)(MEMORY_SAVE_RAM) };
         if dst.is_null() || len == 0 {
@@ -1620,6 +1625,7 @@ impl RetroCore for LibretroCore {
     }
 
     fn save_rtc(&self) -> Option<Vec<u8>> {
+        if !self.loaded { return None; }
         let data = unsafe { (self.api.get_memory_data)(MEMORY_RTC) };
         let len = unsafe { (self.api.get_memory_size)(MEMORY_RTC) };
         if data.is_null() || len == 0 || len > 4096 { return None; }
@@ -1627,6 +1633,7 @@ impl RetroCore for LibretroCore {
     }
 
     fn load_rtc(&mut self, data: &[u8]) -> Result<(), CoreError> {
+        if !self.loaded { return Err(CoreError::State("no game loaded".into())); }
         let dst = unsafe { (self.api.get_memory_data)(MEMORY_RTC) };
         let len = unsafe { (self.api.get_memory_size)(MEMORY_RTC) };
         if dst.is_null() || len == 0 {
