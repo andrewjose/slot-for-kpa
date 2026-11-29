@@ -17,6 +17,11 @@ on:
 permissions:
   contents: write
 
+# Two pushes at once would race on the same release assets.
+concurrency:
+  group: launchbox-index
+  cancel-in-progress: false
+
 jobs:
   index:
     runs-on: ubuntu-latest

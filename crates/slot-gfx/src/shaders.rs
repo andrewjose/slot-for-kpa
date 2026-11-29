@@ -255,7 +255,8 @@ vec3 shimmerless_scanlines(vec2 uv) {
     vec2 fbr = fract(br);
     vec2 area_tl = mix(ratio - ftl + alpha*(1.0 - ratio), alpha*(1.0 - ratio), step(ratio, ftl));
     vec2 area_br = mix(fbr, ratio + alpha*(fbr - ratio), step(ratio, fbr));
-    vec2 interp = area_br/(area_tl + area_br);
+    // Opacity 1.00 makes both areas 0 on a scanline's last row: no 0/0.
+    vec2 interp = area_br/max(area_tl + area_br, vec2(1e-6));
     interp = mix(interp, vec2(1.0), step(tbr, ttl));
     vec2 sf = (fbr + clamp(ratio - ftl, 0.0, 1.0))/inv;
     sf = mix(sf, ratio/inv, step(ratio, fbr));
@@ -293,7 +294,7 @@ vec3 crt_ntap(vec2 uv, bool two) {
         vec3 s = nearest_bilinear(vec2(sx, (floor(src.y) + 0.5)/crt_src.y));
         vec3 w = ntap_width(s);
         vec3 area = ntap_prefix(src.y + 0.5*fh, w) - ntap_prefix(src.y - 0.5*fh, w);
-        return sqrt(s*s*area/fh);
+        return sqrt(max(s*s*area/fh, vec3(0.0)));
     }
     float row0 = floor(src.y - 0.5);
     vec3 s0 = nearest_bilinear(vec2(sx, (row0 + 0.5)/crt_src.y));
@@ -305,7 +306,8 @@ vec3 crt_ntap(vec2 uv, bool two) {
     float split = clamp(row0 + 1.0, lb, ub);
     vec3 a0 = ntap_prefix(split, w0) - ntap_prefix(lb, w0);
     vec3 a1 = ntap_prefix(ub, w1) - ntap_prefix(split, w1);
-    return sqrt((s0*s0*a0 + s1*s1*a1)/fh);
+    // Rounding can make a sliver of area negative: no NaN (review 2026-11-29).
+    return sqrt(max((s0*s0*a0 + s1*s1*a1)/fh, vec3(0.0)));
 }
 /* hunterk's fakelottes: crt-lottes' shadow mask and gamma with a sine
    scanline, in one cheap pass. Its defaults (mask 1, maskDark 0.5,

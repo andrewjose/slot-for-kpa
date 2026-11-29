@@ -1223,6 +1223,11 @@ impl GameSession {
             true
         };
         self.last_step_timings.core_us = core_started.elapsed().as_micros() as u64;
+        // The motion was this frame's: speculative and preemptive re-runs
+        // after it must not move the mouse again (review 2026-11-29).
+        if let Some(given) = pointer_given.filter(|p| p.dx != 0 || p.dy != 0) {
+            self.core.set_pointer(slot_retro::Pointer { dx: 0, dy: 0, ..given });
+        }
         if !advanced { return false; }
         self.frame_count = self.frame_count.wrapping_add(1);
         if record_rewind && !self.in_multiplayer() {
@@ -2283,6 +2288,8 @@ impl GameSession {
             self.pointer_mode = mode;
             if let Some(port) = self.pointer_port.take() {
                 log_launch_timing(&format!("lower screen: port {} back to its pad", port + 1));
+                // Nothing held or aimed is left for a core that reads it anyway.
+                self.core.set_pointer(slot_retro::Pointer::default());
                 self.core.set_port_device(port, 0);
                 if let Some(copy) = self.runahead_secondary.as_mut() { copy.set_port_device(port, 0); }
             }

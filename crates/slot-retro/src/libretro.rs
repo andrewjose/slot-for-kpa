@@ -1328,6 +1328,8 @@ impl RetroCore for LibretroCore {
             0 => DEVICE_JOYPAD,
             device => device,
         };
+        // The core may ask for options or send descriptors from in here.
+        let _a = Active::bind(&mut self.host);
         unsafe { (self.api.set_controller_port_device)(port as c_uint, device) };
     }
 
