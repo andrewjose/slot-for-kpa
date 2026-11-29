@@ -325,6 +325,14 @@ pub struct GameSession {
     pointer: slot_retro::Pointer,
     /// Rewind Style: Scrub, between the first step back and the release.
     scrubbing: bool,
+    /// Each frame's input since each rewind snapshot, for frame-exact
+    /// scrubbing; this scrub goes by frames (else by snapshots), and the
+    /// frame it shows (snapshot back, frames after it).
+    scrub_log: crate::scrub_log::ScrubLog,
+    scrub_by_frames: bool,
+    scrub_at: Option<(usize, usize)>,
+    /// The sticks as last given to the core (for the log).
+    analog_now: [[i16; 4]; 2],
     frame_count: u32,
     // Presentation-only pixels from speculative frames; save/RA keep the real state.
     runahead_video: Vec<u8>,
@@ -1065,6 +1073,8 @@ impl GameSession {
             strip_session: crate::rewind_strip::next_session(),
             pointer_mode: crate::pointer_input::NONE, pointer_port: None,
             pointer: slot_retro::Pointer::default(), scrubbing: false,
+            scrub_log: Default::default(), scrub_by_frames: false, scrub_at: None,
+            analog_now: [[0; 4]; 2],
             frame_count: 0, palette_live, core_kind: which,
             full_pad: matches!(platform, Platform::Snes | Platform::Md | Platform::Psx),
             second_player: !platform.handheld(), port2: 0, layouts: [None, None],
@@ -1125,6 +1135,8 @@ impl GameSession {
     /// Hand the cheats to the core (and Run-Ahead's copy): none while
     /// another console plays along, or the two would drift apart.
     fn apply_cheats(&mut self) {
+        // Frames from before the cheats changed won't replay the same.
+        self.scrub_log.close();
         let codes: Vec<String> = if self.cheat_file.is_none() || self.in_multiplayer() {
             Vec::new()
         } else {
@@ -1196,6 +1208,7 @@ impl GameSession {
         let mapped = self.pad(0, pressed, turbo, self.frame_count);
         let port2 = self.port2_at(turbo, self.frame_count);
         self.core.set_port2(port2);
+        let pointer_given = self.pointer_port.is_some().then_some(self.pointer);
         if self.pointer_port.is_some() {
             self.core.set_pointer(self.pointer);
             // Motion counts once, in this frame.
@@ -1213,6 +1226,9 @@ impl GameSession {
         if !advanced { return false; }
         self.frame_count = self.frame_count.wrapping_add(1);
         if record_rewind && !self.in_multiplayer() {
+            self.scrub_log.frame(crate::scrub_log::FrameInput {
+                p1: mapped.0, p2: port2.0, analog: self.analog_now, pointer: pointer_given,
+            });
             self.rewind_frames += 1;
             if self.rewind_frames >= REWIND_CAPTURE_FRAMES {
                 self.rewind_frames = 0;
@@ -1220,6 +1236,8 @@ impl GameSession {
                 let capture_started = Instant::now();
                 if let Ok(snapshot) = self.core.serialize() {
                     if self.rewind.push(snapshot) {
+                        self.scrub_log.snapshot();
+                        self.scrub_log.trim(self.rewind.depth() as usize + 4);
                         let (frame, size, aspect) = (self.frame(), self.frame_size(), self.display_aspect());
                         crate::rewind_strip::lock().pushed(self.strip_session, self.rewind.depth(),
                             || crate::rewind_strip::picture(frame, size, aspect));
@@ -1228,7 +1246,7 @@ impl GameSession {
                 self.last_step_timings.rewind_work_us =
                     capture_started.elapsed().as_micros() as u64;
             }
-        } else { self.rewind_frames = 0; }
+        } else { self.rewind_frames = 0; self.scrub_log.close(); }
         if self.last_sram.elapsed() >= SRAM_PERIOD && !self.netplay_guest() {
             let battery_started = Instant::now();
             self.save_sram();
@@ -1285,7 +1303,7 @@ impl GameSession {
         self.link_touched = true;
         self.runahead_video.clear();
         self.preempt.clear();
-        self.rewind_frames = 0;
+        self.rewind_frames = 0; self.scrub_log.close();
         self.pending_undo = None;
         Ok(())
     }
@@ -1303,7 +1321,7 @@ impl GameSession {
         if !self.cheats.is_empty() { self.apply_cheats(); }
         self.runahead_video.clear();
         self.preempt.clear();
-        self.rewind_frames = 0;
+        self.rewind_frames = 0; self.scrub_log.close();
         self.pending_undo = None;
         Ok(())
     }
@@ -1332,7 +1350,7 @@ impl GameSession {
         if !self.cheats.is_empty() { self.apply_cheats(); }
         self.runahead_video.clear();
         self.preempt.clear();
-        self.rewind_frames = 0;
+        self.rewind_frames = 0; self.scrub_log.close();
         self.pending_undo = None;
         Ok(())
     }
@@ -1399,7 +1417,7 @@ impl GameSession {
         // Clear presentation/input time travel from any pre-recovery state.
         self.runahead_video.clear();
         self.preempt.clear();
-        self.rewind_frames = 0;
+        self.rewind_frames = 0; self.scrub_log.close();
         self.pending_undo = None;
         Ok(())
     }
@@ -1525,7 +1543,7 @@ impl GameSession {
         }
         self.runahead_video.clear();
         self.preempt.clear();
-        self.rewind_frames = 0;
+        self.rewind_frames = 0; self.scrub_log.close();
         self.pending_undo = None;
         Ok(())
     }
@@ -1620,7 +1638,7 @@ impl GameSession {
         if !self.cheats.is_empty() { self.apply_cheats(); }
         self.runahead_video.clear();
         self.preempt.clear();
-        self.rewind_frames = 0;
+        self.rewind_frames = 0; self.scrub_log.close();
     }
 
     pub fn mgba_flash_runahead_blocked(&self) -> bool { self.mgba_flash_runahead_guard }
@@ -1929,24 +1947,127 @@ impl GameSession {
         // Never count more steps than the history holds.
         let steps = steps.min(self.rewind.depth().max(1));
         let Some(previous) = self.rewind.pop_steps(steps) else { return false; };
+        self.scrub_log.popped(steps as usize);
         crate::rewind_strip::lock().popped(self.strip_session, steps, self.rewind.depth());
         self.show_rewound(&previous)
     }
 
-    /// Rewind Style: Scrub. Show the game `back` snapshots before the
-    /// newest, keeping the history so the scrub can go forward again.
-    /// Answers how far back it got (None: nothing to scrub to).
-    pub fn scrub_to(&mut self, back: u32) -> Option<u32> {
-        if self.runahead_rollback_failed || self.in_multiplayer() { return None; }
-        if !self.scrubbing {
-            self.runahead_video.clear();
-            self.preempt.clear();
-            self.flush_periodic_battery();
-            self.scrubbing = true;
+    /// Rewind Style: Scrub begins: the game holds still. A scrub goes frame
+    /// by frame when replaying the logged input rebuilds the history
+    /// exactly (checked once per game); else snapshot by snapshot.
+    pub fn scrub_begin(&mut self) -> bool {
+        if self.runahead_rollback_failed || self.in_multiplayer() { return false; }
+        if self.scrubbing { return true; }
+        self.runahead_video.clear();
+        self.preempt.clear();
+        self.flush_periodic_battery();
+        self.core.set_frame_skip(false);
+        self.scrubbing = true;
+        self.scrub_at = None;
+        // The worker has caught up once this answers: its depth is exact.
+        let _ = self.rewind.scrub_to(0);
+        self.scrub_log.trim(self.rewind.depth() as usize);
+        if self.scrub_log.verified.is_none() { self.verify_scrub_log(); }
+        self.scrub_by_frames = self.scrub_log.verified == Some(true);
+        true
+    }
+
+    /// Does replaying a snapshot's frames give the next snapshot back? Tried
+    /// on the newest snapshot whose frames all ran in one go; until there is
+    /// one, the scrub goes by snapshots and the check waits for next time.
+    fn verify_scrub_log(&mut self) {
+        let Some(b) = (1..self.rewind.depth() as usize).find(|&b| self.scrub_log.complete(b)) else {
+            return;
+        };
+        let (Some((after, at_after)), Some((before, at_before))) =
+            (self.rewind.scrub_to(b as u32 - 1), self.rewind.scrub_to(b as u32)) else { return };
+        if (at_after, at_before) != (b as u32 - 1, b as u32) { return; }
+        // The game as it is, to put back whatever the check finds.
+        let Ok(live) = self.core.serialize() else { return };
+        let len = self.scrub_log.len(b);
+        let ok = self.core.unserialize(&before).is_ok()
+            && { self.replay(b, 0, len); self.core.serialize().is_ok_and(|now| now == after) };
+        self.scrub_log.verified = Some(ok);
+        log_launch_timing(&format!("Rewind scrub: frame replay {} ({len} frames after snapshot {b})",
+            if ok { "matches, scrubbing by frames" } else { "differs, scrubbing by snapshots" }));
+        if self.core.unserialize(&live).is_err() {
+            log_launch_timing("Rewind scrub: could not put the game back after the check");
         }
+        let _ = self.rewind.scrub_to(0);
+    }
+
+    /// Run frames from+1..=to after snapshot b with their logged input (the
+    /// core already at frame `from`). Speculative frames: no awards, no
+    /// rumble, no audio, no history.
+    fn replay(&mut self, b: usize, from: usize, to: usize) {
+        let inputs = self.scrub_log.inputs(b, to).get(from..).unwrap_or(&[]).to_vec();
+        for input in &inputs {
+            self.core.set_port2(ButtonMask(input.p2));
+            for (port, axes) in input.analog.iter().enumerate() { self.core.set_analog(port, *axes); }
+            if let Some(pointer) = input.pointer { self.core.set_pointer(pointer); }
+            self.core.run_speculative_frame(ButtonMask(input.p1));
+            let _ = self.core.take_audio();
+        }
+        // The sticks as the player holds them now.
+        for (port, axes) in self.analog_now.iter().enumerate() { self.core.set_analog(port, *axes); }
+    }
+
+    /// Whether this scrub goes frame by frame (else snapshot by snapshot).
+    pub fn scrub_by_frames(&self) -> bool { self.scrubbing && self.scrub_by_frames }
+
+    /// Rewind Style: Scrub with the keys: go to `back` behind the live game,
+    /// in frames when scrub_by_frames, else in snapshots. Answers where it
+    /// got to, in the same unit (None: can't scrub).
+    pub fn scrub_step_to(&mut self, back: u32) -> Option<u32> {
+        if !self.scrub_begin() { return None; }
+        if !self.scrub_by_frames { return self.scrub_snapshot(back); }
+        let back = back.min(self.scrub_log.reach());
+        let (b, f) = self.scrub_log.locate(back)?;
+        self.show_frame(b, f).then_some(back)
+    }
+
+    /// The lower screen's timeline: `back` snapshots behind the newest, in
+    /// either style. Answers the snapshot it got to.
+    pub fn scrub_to(&mut self, back: u32) -> Option<u32> {
+        if !self.scrub_begin() { return None; }
+        if !self.scrub_by_frames { return self.scrub_snapshot(back); }
+        // The moment that snapshot was taken (its picture on the strip).
+        let frames = self.scrub_log.frames_back_to_snapshot(back as usize);
+        let (b, f) = self.scrub_log.locate(frames)?;
+        self.show_frame(b, f).then_some(back.min(b as u32))
+    }
+
+    fn scrub_snapshot(&mut self, back: u32) -> Option<u32> {
         let (state, at) = self.rewind.scrub_to(back)?;
         crate::rewind_strip::lock().scrubbed(self.strip_session, Some(at));
+        self.scrub_at = Some((at as usize, 0));
         self.show_rewound(&state).then_some(at)
+    }
+
+    /// Frame f after snapshot b on screen, exactly as it was played. One
+    /// frame forward from the frame shown now just runs it; anything else
+    /// restores the snapshot and replays up to it.
+    fn show_frame(&mut self, b: usize, f: usize) -> bool {
+        let next_of_now = match self.scrub_at {
+            Some((cb, cf)) if cb == b && cf + 1 == f => Some(cf),
+            // The last frame after snapshot b + 1 is snapshot b itself.
+            Some((cb, cf)) if cb == b + 1 && cf == self.scrub_log.len(cb) && f == 1 => Some(0),
+            _ => None,
+        };
+        match next_of_now {
+            Some(from) => self.replay(b, from, f),
+            None => {
+                let Some((state, at)) = self.rewind.scrub_to(b as u32) else { return false };
+                if at != b as u32 || self.core.unserialize(&state).is_err() {
+                    log_launch_timing("Rewind scrub: snapshot restore refused; staying put");
+                    return false;
+                }
+                self.replay(b, 0, f);
+            }
+        }
+        self.scrub_at = Some((b, f));
+        crate::rewind_strip::lock().scrubbed(self.strip_session, Some(b as u32));
+        true
     }
 
     pub fn scrubbing(&self) -> bool { self.scrubbing }
@@ -1955,7 +2076,25 @@ impl GameSession {
     pub fn scrub_end(&mut self) {
         if !self.scrubbing { return; }
         self.scrubbing = false;
-        let back = self.rewind.scrub_commit();
+        let back = match (self.scrub_by_frames, self.scrub_at.take()) {
+            (true, Some((b, f))) => {
+                // Snapshot b becomes the newest; the game is f frames on.
+                let _ = self.rewind.scrub_to(b as u32);
+                let back = self.rewind.scrub_commit();
+                self.scrub_log.kept_frame(b, f);
+                self.rewind_frames = u8::try_from(f).unwrap_or(u8::MAX);
+                back
+            }
+            // Never moved: nothing to keep but where the game already is.
+            (true, None) => { self.rewind.scrub_commit(); 0 }
+            (false, Some(_)) => {
+                let back = self.rewind.scrub_commit();
+                self.scrub_log.kept_snapshot(back as usize);
+                back
+            }
+            (false, None) => { self.rewind.scrub_commit(); 0 }
+        };
+        self.scrub_by_frames = false;
         let mut strip = crate::rewind_strip::lock();
         strip.scrubbed(self.strip_session, None);
         strip.popped(self.strip_session, back, self.rewind.depth());
@@ -1976,7 +2115,7 @@ impl GameSession {
         self.core.set_port2(ButtonMask::default());
         self.core.run_frame(ButtonMask(0));
         let _ = self.core.take_audio();
-        self.rewind_frames = 0;
+        self.rewind_frames = 0; self.scrub_log.close();
         true
     }
 
@@ -2166,6 +2305,7 @@ impl GameSession {
     /// A pad's sticks (-1..1, up and left negative), for a DualShock.
     pub fn set_analog(&mut self, port: usize, sticks: [f32; 4]) {
         let axes = sticks.map(|v| (v.clamp(-1.0, 1.0) * 32767.0) as i16);
+        if let Some(now) = self.analog_now.get_mut(port) { *now = axes; }
         self.core.set_analog(port, axes);
         if let Some(copy) = self.runahead_secondary.as_mut() { copy.set_analog(port, axes); }
     }
@@ -2494,6 +2634,7 @@ impl GameSession {
         self.flush_periodic_battery();
         self.preempt.clear();
         self.core.unserialize(&bytes).map_err(|e|e.to_string())?;
+        self.scrub_log.close();
         self.pending_undo=Some((Instant::now(), PendingUndo::Loaded {prior}));
         Ok(())
     }
@@ -2522,6 +2663,7 @@ impl GameSession {
         self.flush_periodic_battery();
         let (_, pending)=self.pending_undo.take().unwrap();
         self.preempt.clear();
+        self.scrub_log.close();
         match pending {
             PendingUndo::Loaded {prior} =>
                 self.core.unserialize(&prior).map(|()| None).map_err(|e|e.to_string()),

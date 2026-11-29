@@ -1265,6 +1265,9 @@ struct Engine {
     /// forward; and how far back the scrub is now.
     scrub_forward: bool,
     scrub_back: u32,
+    /// Steps scrubbed in one direction (faster after a second), and which.
+    scrub_run: u32,
+    scrub_run_forward: bool,
     /// The lower screen's timeline is being dragged: the game holds still
     /// on the scrubbed picture until the finger lifts.
     touch_scrub: bool,
@@ -1965,7 +1968,7 @@ impl Engine {
             ff_held: false,
             ff_latched: false,
             ff_last_release: None,
-            rewind_held: false, scrub_forward: false, scrub_back: 0, touch_scrub: false,
+            rewind_held: false, scrub_forward: false, scrub_back: 0, scrub_run: 0, scrub_run_forward: false, touch_scrub: false,
             rewind_accum: 0.0,
             awaiting_game: false,
             requested_uri: None,
@@ -2623,6 +2626,7 @@ impl Engine {
             // Scrub: play on from where the scrub stopped.
             self.scrub_forward = false;
             self.scrub_back = 0;
+            self.scrub_run = 0;
             if let Some(session) = self.game.as_mut() { session.scrub_end(); }
             self.hud.release_rewind();
             AUDIO.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -8035,16 +8039,29 @@ impl Engine {
                 // captures per second. Each restored state
                 // refreshes just one video frame, with no forward PCM or
                 // speculative Run-Ahead; keep bounded work per callback.
-                let rewind_period = crate::settings::rewind_step_seconds(live.rewind_speed);
+                let mut rewind_period = crate::settings::rewind_step_seconds(live.rewind_speed);
+                // Scrub frame by frame: the game moves at up to its own
+                // speed, backwards or forwards (a sixth of a snapshot step).
+                let by_frames = self.settings.rewind_scrub && session.scrub_begin()
+                    && session.scrub_by_frames();
+                if by_frames { rewind_period = (rewind_period / 6.0).max(1.0 / 60.0); }
+                // Held a second in one direction: two frames a step.
+                let frames_a_step = if by_frames && self.scrub_run >= 60 { 2 } else { 1 };
                 self.rewind_accum = (self.rewind_accum + dt).min(0.30);
                 while self.rewind_accum >= rewind_period && stepped < 3 {
                     self.rewind_accum -= rewind_period;
                     let rewind_started = Instant::now();
                     let rewound = if self.settings.rewind_scrub {
-                        // Back one snapshot, or forward one with Fast Forward.
-                        let target = if self.scrub_forward { self.scrub_back.saturating_sub(1) }
-                            else { self.scrub_back + 1 };
-                        let moved = session.scrub_to(target);
+                        // Back one frame (or snapshot), or forward one with
+                        // Fast Forward.
+                        let target = if self.scrub_forward { self.scrub_back.saturating_sub(frames_a_step) }
+                            else { self.scrub_back + frames_a_step };
+                        if self.scrub_forward != self.scrub_run_forward {
+                            self.scrub_run_forward = self.scrub_forward;
+                            self.scrub_run = 0;
+                        }
+                        self.scrub_run = self.scrub_run.saturating_add(1);
+                        let moved = session.scrub_step_to(target);
                         let was = self.scrub_back;
                         if let Some(at) = moved { self.scrub_back = at; }
                         moved.is_some_and(|at| at != was)
