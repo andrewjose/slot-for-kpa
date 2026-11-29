@@ -54,7 +54,7 @@ def sidecar(zp):
     """Where a round keeps the zip's old directory: outside the connected
     folders (/tmp), where files can be deleted again."""
     key = hashlib.sha1(os.path.abspath(zp).encode()).hexdigest()[:12]
-    return os.path.join(os.environ.get("TMPDIR", "/tmp"), "zipupdate-%s.dir" % key)
+    return os.path.join("/tmp" if os.path.isdir("/tmp") else os.environ.get("TMPDIR", "."), "zipupdate-%s.dir" % key)
 
 
 def restore_if_broken(zp):
