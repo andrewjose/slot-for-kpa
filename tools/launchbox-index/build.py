@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Small per-system box-art lists from the LaunchBox Games Database.
+
+    python3 build.py Metadata.xml OUTDIR
+
+LaunchBox publishes its whole database as one XML file (Metadata.zip, about
+190 MB, updated daily). slot. can't pull that onto a handheld, so this keeps
+only what the disc labels need, for the systems libretro-thumbnails leaves
+gaps in (Andrew, 2026-11-29: four of his PSP translations had no box):
+
+    OUTDIR/launchbox-<system>.tsv
+    name <TAB> alternate|names <TAB> Region=FileName;Region=FileName ...
+
+Front boxes only ("Box - Front", else "Box - Front - Reconstructed"), one
+per region. The images are https://images.launchbox-app.com/<FileName>.
+"""
+import collections
+import os
+import sys
+import xml.etree.ElementTree as ET
+
+SYSTEMS = {
+    "Sony PSP": "PSP",
+    "Sony Playstation": "PSX",
+    "NEC TurboGrafx-CD": "TGCD",
+}
+FRONT = ("Box - Front", "Box - Front - Reconstructed")
+
+
+def text(el, tag):
+    child = el.find(tag)
+    return (child.text or "").strip() if child is not None and child.text else ""
+
+
+def clean(s):
+    return s.replace("\t", " ").replace("\n", " ").replace("|", "/").replace(";", ",").strip()
+
+
+def main(xml_path, out_dir):
+    games = {}                                  # id -> (system, name)
+    alts = collections.defaultdict(list)        # id -> [names]
+    images = collections.defaultdict(dict)      # id -> {region: (rank, file)}
+    seen = collections.Counter()
+    for _, el in ET.iterparse(xml_path, events=("end",)):
+        tag = el.tag
+        if tag == "Game":
+            seen[tag] += 1
+            system = SYSTEMS.get(text(el, "Platform"))
+            if system:
+                games[text(el, "DatabaseID")] = (system, text(el, "Name"))
+            el.clear()
+        elif tag == "GameAlternateName":
+            seen[tag] += 1
+            name = text(el, "AlternateName")
+            if name:
+                alts[text(el, "DatabaseID")].append(name)
+            el.clear()
+        elif tag == "GameImage":
+            seen[tag] += 1
+            kind = text(el, "Type")
+            if kind in FRONT:
+                rank = FRONT.index(kind)
+                region = text(el, "Region") or "Any"
+                gid = text(el, "DatabaseID")
+                have = images[gid].get(region)
+                if have is None or rank < have[0]:
+                    images[gid][region] = (rank, text(el, "FileName"))
+            el.clear()
+    print("read:", dict(seen), "kept games:", len(games))
+    if not games or not seen["GameImage"]:
+        sys.exit("unexpected Metadata.xml layout (no games or images): nothing written")
+    os.makedirs(out_dir, exist_ok=True)
+    counts = collections.Counter()
+    rows = collections.defaultdict(list)
+    for gid, (system, name) in games.items():
+        boxes = images.get(gid)
+        if not boxes or not name:
+            continue
+        names = sorted({clean(a) for a in alts.get(gid, []) if clean(a) and clean(a) != clean(name)})
+        regions = ";".join("%s=%s" % (clean(r), f) for r, (_, f) in sorted(boxes.items()) if f)
+        rows[system].append("%s\t%s\t%s" % (clean(name), "|".join(names), regions))
+        counts[system] += 1
+    for system, lines in rows.items():
+        path = os.path.join(out_dir, "launchbox-%s.tsv" % system.lower())
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(sorted(lines)) + "\n")
+        print(path, counts[system], "games", os.path.getsize(path), "bytes")
+    for system, lines in rows.items():
+        sample = [l for l in lines if "Gundam" in l][:3]
+        for l in sample:
+            print("sample", system, l[:200])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], sys.argv[2])

@@ -1,0 +1,48 @@
+# Box-art lists for disc labels from the LaunchBox Games Database (Andrew,
+# 2026-11-29): libretro-thumbnails has no box for several Japan-only PSP
+# games. Builds small per-system lists (tools/launchbox-index/build.py) and
+# publishes them as assets of the "art-index" prerelease, which slot.
+# downloads (its updater only looks at v2.2.2-fork.N tags). Run by hand;
+# the schedule only fires from the repository's default branch.
+name: LaunchBox art index
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 4 * * 0'
+
+permissions:
+  contents: write
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Metadata.zip
+        run: |
+          for i in 1 2 3; do
+            curl -fsSL -o Metadata.zip https://gamesdb.launchbox-app.com/Metadata.zip && break
+            sleep 20
+          done
+          unzip -o -q Metadata.zip Metadata.xml
+          ls -la Metadata.zip Metadata.xml
+      - name: Build the lists
+        run: python3 tools/launchbox-index/build.py Metadata.xml out
+      - name: Check the image address
+        run: |
+          file=$(head -1 out/launchbox-psp.tsv | cut -f3 | cut -d';' -f1 | cut -d= -f2-)
+          echo "first image: $file"
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://images.launchbox-app.com/$file")
+          echo "HTTP $code"
+          test "$code" = 200
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view art-index >/dev/null 2>&1 || \
+            gh release create art-index --prerelease --target "$GITHUB_SHA" \
+              --title "Art index (LaunchBox box-art lists)" \
+              --notes "Data for slot.'s disc labels. Not an app release."
+          gh release upload art-index out/*.tsv --clobber
