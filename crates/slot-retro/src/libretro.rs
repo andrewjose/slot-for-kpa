@@ -700,6 +700,9 @@ pub struct LibretroCore {
     mgba_active_battery: Option<ActiveBatteryFn>,
     mgba_set_sun: Option<SetSunFn>,
     mgba_gb_link_fault: Option<MgbaGbLinkFaultFn>,
+    /// The device slot. gave each port at load (None: never set, the core's
+    /// own default), put back when a touch mouse / gun is unplugged.
+    port_devices: [Option<c_uint>; 2],
     // mGBA's retro_serialize_size() serializes the whole core internally;
     // skip this duplicate work on stable-sized speculative snapshots.
     mgba_runahead_size_age: u16,
@@ -959,6 +962,7 @@ impl LibretroCore {
             mgba_active_battery,
             mgba_set_sun,
             mgba_gb_link_fault,
+            port_devices: [None, None],
             mgba_runahead_size_age: 0,
             host,
             rom: Vec::new(),
@@ -1293,8 +1297,12 @@ impl RetroCore for LibretroCore {
                 .and_then(|v| v.to_str().ok()?.parse::<c_uint>().ok())
                 .unwrap_or(DEVICE_JOYPAD);
             (self.api.set_controller_port_device)(0, port1);
+            self.port_devices[0] = Some(port1);
             // Home console Multiplayer plays the second player on port 2.
-            if self.host.native { (self.api.set_controller_port_device)(1, DEVICE_JOYPAD); }
+            if self.host.native {
+                (self.api.set_controller_port_device)(1, DEVICE_JOYPAD);
+                self.port_devices[1] = Some(DEVICE_JOYPAD);
+            }
         }
         Ok(())
     }
@@ -1321,11 +1329,10 @@ impl RetroCore for LibretroCore {
 
     fn set_port_device(&mut self, port: usize, device: u32) {
         if !self.loaded || port > 1 { return; }
+        // 0: what the port had before (as set at load), or the libretro
+        // default (a joypad) when slot. never set one there.
         let device = match device {
-            0 if port == 0 => self.host.options.get("slot_port1_device")
-                .and_then(|v| v.to_str().ok()?.parse::<c_uint>().ok())
-                .unwrap_or(DEVICE_JOYPAD),
-            0 => DEVICE_JOYPAD,
+            0 => self.port_devices[port].unwrap_or(DEVICE_JOYPAD),
             device => device,
         };
         // The core may ask for options or send descriptors from in here.
