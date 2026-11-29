@@ -279,6 +279,12 @@ fn queue_ra_notice(queue: &mut VecDeque<String>, payload: String) {
 }
 
 static PATHS: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
+
+/// The storage folder, cloned out so PATHS isn't held through file writes
+/// (an atomic write + fsync on the GL thread; review 2026-11-29).
+fn storage_root() -> Option<PathBuf> {
+    PATHS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(root, _)| root.clone())
+}
 // F9: loss diagnostics only; never used to pace or drop native PCM.
 // Cumulative atomics, sampled as deltas by the Android audio worker
 // every ~5 seconds.
@@ -5167,7 +5173,7 @@ impl Engine {
         let name = self.shelves[self.active].carts
             .get(self.shelves[self.active].index)
             .map_or("", |cart| cart.stem.as_str());
-        if let Some((root, _)) = PATHS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(root) = storage_root().as_deref() {
             if let Err(err) = video_mode::write_video_mode(root, name, mode) {
                 set_error_message("Couldn't save the screen size.", &err);
             }
@@ -6010,7 +6016,7 @@ impl Engine {
                 self.persist_settings();
             }
         }
-        if let Some((root,_))=PATHS.lock().unwrap_or_else(|e|e.into_inner()).as_ref() {
+        if let Some(root) = storage_root().as_deref() {
             if let Err(error)=profile.save(root,&uri,core) {
                 set_error_message("Couldn't save this game's settings.", &error);
                 return;
@@ -6076,7 +6082,7 @@ impl Engine {
             .unwrap_or_else(|| EmulationProfile::from_settings(&self.settings));
         profile.show_fps = profile.show_fps_override.unwrap_or(self.settings.show_fps);
         if !profile.change(key, right) { return; }
-        if let Some((root, _)) = PATHS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(root) = storage_root().as_deref() {
             if let Err(error) = profile.save(root, &uri, core) {
                 set_error_message("Couldn't save this game's settings.", &error);
                 return;
@@ -6169,7 +6175,7 @@ impl Engine {
         self.save_game_motion(profile, &uri, core);
     }
     fn save_game_motion(&mut self, profile: EmulationProfile, uri: &str, core: Core) {
-        if let Some((root, _)) = PATHS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(root) = storage_root().as_deref() {
             if let Err(error) = profile.save(root, uri, core) {
                 set_error_message("Couldn't save this game's settings.", &error);
                 return;
@@ -6179,7 +6185,7 @@ impl Engine {
         apply_motion(self.game.as_ref(), profile.motion());
     }
     fn save_game_sun(&mut self, profile: EmulationProfile, uri: &str, core: Core) {
-        if let Some((root, _)) = PATHS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(root) = storage_root().as_deref() {
             if let Err(error) = profile.save(root, uri, core) {
                 set_error_message("Couldn't save this game's settings.", &error);
                 return;
@@ -6197,7 +6203,7 @@ impl Engine {
         }
         let Some(uri) = self.selected_rom_uri() else { return; };
         let core = self.selected_emulation_core();
-        if let Some((root, _)) = PATHS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(root) = storage_root().as_deref() {
             if let Err(error) = EmulationProfile::clear(root, &uri, core) {
                 set_error_message("Couldn't reset this game's settings.", &error);
                 return;
@@ -6238,7 +6244,7 @@ impl Engine {
         }
     }
     fn persist_settings(&self) {
-        if let Some((root, _)) = PATHS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(root) = storage_root().as_deref() {
             if let Err(error) = self.settings.save(root) {
                 set_error_message("Couldn't save settings.", &error);
             }

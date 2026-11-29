@@ -68,7 +68,7 @@ impl Engine {
 
     pub(super) fn persist_controls(&mut self) {
         self.controls_rev = self.controls_rev.wrapping_add(1);
-        if let Some((root, _)) = PATHS.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if let Some(root) = storage_root().as_deref() {
             if let Err(error) = self.controls.save(root) {
                 set_error_message("Couldn't save controls.", &error);
             }
