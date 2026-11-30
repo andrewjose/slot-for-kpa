@@ -21,7 +21,7 @@ fi
 # Game Link network fixes: a server that missed its client retries on wall
 # time, sockets cannot freeze the emulation thread, and SB receives the right
 # bits when a game reads it mid-transfer. Apply strictly, never half-patched.
-for patch in netlink-fixes.patch netlink-framing.patch; do
+for patch in netlink-fixes.patch netlink-framing.patch audio-pops.patch; do
   patch_file="$ROOT/cores/gambatte/$patch"
   if git -C "$SRC" apply --reverse --check "$patch_file" >/dev/null 2>&1; then
     echo "Already applied: $patch"
@@ -60,6 +60,6 @@ cp "$CORE" "$DEST/libgambatte_libretro.so"
 mkdir -p "$ROOT/android/app/src/main/assets/licenses"
 cp "$SRC/COPYING" "$ROOT/android/app/src/main/assets/licenses/gambatte-COPYING.txt"
 cat > "$ROOT/android/app/src/main/assets/core-build-gambatte.json" <<JSON
-{"core":"gambatte","revision":"$PIN","patches":["netlink-fixes.patch","netlink-framing.patch"]}
+{"core":"gambatte","revision":"$PIN","patches":["netlink-fixes.patch","netlink-framing.patch","audio-pops.patch"]}
 JSON
 echo "Gambatte arm64 core: $DEST/libgambatte_libretro.so"

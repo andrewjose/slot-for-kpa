@@ -1,0 +1,356 @@
+diff --git a/libgambatte/libretro/blipper.c b/libgambatte/libretro/blipper.c
+index 3f5eb67..4810d08 100644
+--- a/libgambatte/libretro/blipper.c
++++ b/libgambatte/libretro/blipper.c
+@@ -243,3 +243,45 @@ void blipper_read(blipper_t *blip, blipper_sample_t *output, unsigned samples,
+ 
+    blip->integrator = sum;
+ }
++
++void blipper_snapshot_save(const blipper_t *blip, blipper_snapshot_t *snap)
++{
++   unsigned count = blip->output_buffer_samples; /* already includes taps */
++   snap->valid = 0;
++   if (snap->capacity < count)
++   {
++      blipper_long_sample_t *grown = (blipper_long_sample_t*)
++            realloc(snap->buffer, count * sizeof(*grown));
++      if (!grown)
++         return;
++      snap->buffer = grown;
++      snap->capacity = count;
++   }
++   memcpy(snap->buffer, blip->output_buffer, count * sizeof(*snap->buffer));
++   snap->output_avail = blip->output_avail;
++   snap->phase = blip->phase;
++   snap->integrator = blip->integrator;
++   snap->last_sample = blip->last_sample;
++   snap->valid = 1;
++}
++
++int blipper_snapshot_restore(blipper_t *blip, const blipper_snapshot_t *snap)
++{
++   unsigned count = blip->output_buffer_samples; /* already includes taps */
++   if (!snap->valid || snap->capacity < count)
++      return 0;
++   memcpy(blip->output_buffer, snap->buffer, count * sizeof(*snap->buffer));
++   blip->output_avail = snap->output_avail;
++   blip->phase = snap->phase;
++   blip->integrator = snap->integrator;
++   blip->last_sample = snap->last_sample;
++   return 1;
++}
++
++void blipper_snapshot_free(blipper_snapshot_t *snap)
++{
++   free(snap->buffer);
++   snap->buffer = NULL;
++   snap->capacity = 0;
++   snap->valid = 0;
++}
+diff --git a/libgambatte/libretro/blipper.h b/libgambatte/libretro/blipper.h
+index 0d2b7ac..ce808ed 100644
+--- a/libgambatte/libretro/blipper.h
++++ b/libgambatte/libretro/blipper.h
+@@ -94,6 +94,22 @@ const blipper_sample_t *blipper_create_filter_bank(unsigned decimation,
+ /* Frees the blipper. blip can be NULL (no-op). */
+ void blipper_free(blipper_t *blip);
+ 
++/* slot.: the resampler's whole running state, so a frontend that loads
++ * the state it just saved (Run-Ahead) can put the audio back exactly. */
++typedef struct blipper_snapshot
++{
++   blipper_long_sample_t *buffer;
++   unsigned capacity;
++   unsigned output_avail;
++   unsigned phase;
++   blipper_long_sample_t integrator;
++   blipper_sample_t last_sample;
++   int valid;
++} blipper_snapshot_t;
++void blipper_snapshot_save(const blipper_t *blip, blipper_snapshot_t *snap);
++int blipper_snapshot_restore(blipper_t *blip, const blipper_snapshot_t *snap);
++void blipper_snapshot_free(blipper_snapshot_t *snap);
++
+ /* Data pushing interfaces. One of these should be used exclusively. */
+ 
+ /* Push a single delta, which occurs clock_step input samples after the
+diff --git a/libgambatte/libretro/libretro.cpp b/libgambatte/libretro/libretro.cpp
+index 15b042c..926862f 100644
+--- a/libgambatte/libretro/libretro.cpp
++++ b/libgambatte/libretro/libretro.cpp
+@@ -4,6 +4,8 @@
+ #include <libretro_core_options.h>
+ #include "gambatte_log.h"
+ #include "blipper.h"
++
++namespace gambatte { extern bool centered_output; }
+ #include "cc_resampler.h"
+ #include "gambatte.h"
+ #include "gbcpalettes.h"
+@@ -164,6 +166,25 @@ static size_t audio_out_buffer_size  = 0;
+ static size_t audio_out_buffer_pos   = 0;
+ static size_t audio_batch_frames_max = (1 << 16);
+ 
++/* slot.: Run-Ahead saves a state, runs ahead and loads that same state
++ * back every frame. The resampler isn't in the state, so keep a copy of
++ * it with the last state saved and put it back when exactly those bytes
++ * are loaded: the audio then continues as if the run-ahead never
++ * happened (2026-11-29). */
++static std::vector<unsigned char> last_saved_state;
++static blipper_snapshot_t saved_resampler_l = { NULL, 0, 0, 0, 0, 0, 0 };
++static blipper_snapshot_t saved_resampler_r = { NULL, 0, 0, 0, 0, 0, 0 };
++static uint64_t saved_samples_count = 0;
++static uint64_t saved_frames_count  = 0;
++
++static void forget_saved_audio(void)
++{
++   last_saved_state.clear();
++   saved_resampler_l.valid = 0;
++   saved_resampler_r.valid = 0;
++}
++
++
+ static void audio_out_buffer_init(void)
+ {
+    float sample_rate       = use_cc_resampler ?
+@@ -1754,6 +1775,10 @@ void retro_init(void)
+ 
+ void retro_deinit(void)
+ {
++   forget_saved_audio();
++   blipper_snapshot_free(&saved_resampler_l);
++   blipper_snapshot_free(&saved_resampler_r);
++   std::vector<unsigned char>().swap(last_saved_state);
+ #ifdef _3DS
+    linearFree(video_buf);
+ #else
+@@ -1902,6 +1927,17 @@ bool retro_serialize(void *data, size_t size)
+       return false;
+ 
+    gb.saveState(data);
++   if (!use_cc_resampler && resampler_l && resampler_r)
++   {
++      const unsigned char *bytes = (const unsigned char *)data;
++      last_saved_state.assign(bytes, bytes + size);
++      blipper_snapshot_save(resampler_l, &saved_resampler_l);
++      blipper_snapshot_save(resampler_r, &saved_resampler_r);
++      saved_samples_count = libretro_samples_count;
++      saved_frames_count  = libretro_frames_count;
++   }
++   else
++      forget_saved_audio();
+    return true;
+ }
+ 
+@@ -1925,18 +1961,24 @@ bool retro_unserialize(const void *data, size_t size)
+     * ghost-frame bleed across the load boundary -- both visible
+     * during runahead/rewind/netplay rollbacks. Reset all of
+     * them here so the state load is deterministic. */
+-   if (resampler_l)
+-      blipper_reset(resampler_l);
+-   if (resampler_r)
+-      blipper_reset(resampler_r);
+-   if (use_cc_resampler)
+-      CC_init();
+-   audio_out_buffer_pos = 0;
++   if (!use_cc_resampler && resampler_l && resampler_r &&
++       last_saved_state.size() == size &&
++       !memcmp(&last_saved_state[0], data, size) &&
++       blipper_snapshot_restore(resampler_l, &saved_resampler_l) &&
++       blipper_snapshot_restore(resampler_r, &saved_resampler_r))
++   {
++      libretro_samples_count = saved_samples_count;
++      libretro_frames_count  = saved_frames_count;
++      audio_out_buffer_pos   = 0;
++   }
+ 
+-   /* Frame-pacing counters track audio-vs-video sample totals
+-    * over the lifetime of the running session; the loaded state
+-    * carries no such ratio so reset them too. */
+-   frame_pacing_reset();
++   /* slot.: otherwise keep the resampler and the frame-pacing counters running
++    * across a load. Each channel's last level (prevOut_) is not in the
++    * state either, so the resampler's running level already matches
++    * the channels and the next deltas continue the waveform. Resetting
++    * it here restarted the output from zero after every Run-Ahead load
++    * (a dropout each frame, a 60 Hz buzz) and made about 1.6% extra
++    * samples per frame (2026-11-29). */
+ 
+    /* Zero out frame-blend history so ghost trails from the
+     * pre-load timeline don't bleed into the loaded state. */
+@@ -2354,6 +2396,15 @@ static void check_variables(bool startup)
+       darkFilterLevel = static_cast<unsigned>(atoi(var.value));
+    gb.setDarkFilterLevel(darkFilterLevel);
+ 
++   /* slot.: centre each channel on zero so a quiet channel switching
++    * off doesn't pop (see gambatte::centered_output). */
++   gambatte::centered_output = true;
++   var.key                   = "gambatte_audio_pop_fix";
++   var.value                 = NULL;
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) &&
++       var.value && !strcmp(var.value, "disabled"))
++      gambatte::centered_output = false;
++
+    bool old_use_cc_resampler = use_cc_resampler;
+    use_cc_resampler          = false;
+    var.key                   = "gambatte_audio_resampler";
+@@ -2859,6 +2910,7 @@ bool retro_load_game_special(unsigned, const struct retro_game_info*, size_t) {
+ 
+ void retro_unload_game()
+ {
++   forget_saved_audio();
+    rom_loaded = false;
+    /* Clear per-game state so a subsequent retro_load_game with
+     * a different ROM doesn't see leftovers (palette autodetect
+diff --git a/libgambatte/libretro/libretro_core_options.h b/libgambatte/libretro/libretro_core_options.h
+index 84213f7..0d24a6b 100644
+--- a/libgambatte/libretro/libretro_core_options.h
++++ b/libgambatte/libretro/libretro_core_options.h
+@@ -620,6 +620,20 @@ struct retro_core_option_v2_definition option_defs_us[] = {
+       },
+       "disabled"
+    },
++   {
++      "gambatte_audio_pop_fix",
++      "Audio Pop Fix",
++      NULL,
++      "Centre each sound channel on zero, so a quiet channel switching off doesn't click (like SameBoy's 'remove DC offset'). Disabled keeps the hardware-exact DC offset and its pops.",
++      NULL,
++      NULL,
++      {
++         { "enabled",  NULL },
++         { "disabled", NULL },
++         { NULL, NULL },
++      },
++      "enabled"
++   },
+    {
+       "gambatte_audio_resampler",
+       "Audio Resampler",
+diff --git a/libgambatte/src/sound.cpp b/libgambatte/src/sound.cpp
+index ecd6832..2a00839 100644
+--- a/libgambatte/src/sound.cpp
++++ b/libgambatte/src/sound.cpp
+@@ -42,6 +42,8 @@ S) start step on sound power on.
+ 
+ namespace gambatte
+ {
++   bool centered_output = false;
++
+ 
+    PSG::PSG()
+       :  buffer_(0)
+diff --git a/libgambatte/src/sound/channel1.cpp b/libgambatte/src/sound/channel1.cpp
+index f0970b2..2d03ef4 100644
+--- a/libgambatte/src/sound/channel1.cpp
++++ b/libgambatte/src/sound/channel1.cpp
+@@ -216,11 +216,13 @@ void Channel1::loadState(SaveState const &state) {
+ 
+ void Channel1::update(uint_least32_t *buf, unsigned long const soBaseVol, unsigned long cycles) {
+ 	unsigned long const outBase = envelopeUnit_.dacIsOn() ? soBaseVol & soMask_ : 0;
+-	unsigned long const outLow = outBase * (0 - 15ul);
+ 	unsigned long const endCycles = cycleCounter_ + cycles;
+ 
+ 	for (;;) {
+-		unsigned long const outHigh = master_
++		unsigned long const vol = master_ ? envelopeUnit_.getVolume() : 0;
++		unsigned long const outLow = centered_output ? 0 - outBase * vol : outBase * (0 - 15ul);
++		unsigned long const outHigh = centered_output ? outBase * vol
++		                            : master_
+ 		                            ? outBase * (envelopeUnit_.getVolume() * 2 - 15ul)
+ 		                            : outLow;
+ 		unsigned long const nextMajorEvent = std::min(nextEventUnit_->counter(), endCycles);
+diff --git a/libgambatte/src/sound/channel2.cpp b/libgambatte/src/sound/channel2.cpp
+index f894e89..43196bf 100644
+--- a/libgambatte/src/sound/channel2.cpp
++++ b/libgambatte/src/sound/channel2.cpp
+@@ -115,11 +115,13 @@ void Channel2::loadState(SaveState const &state) {
+ 
+ void Channel2::update(uint_least32_t *buf, unsigned long const soBaseVol, unsigned long cycles) {
+ 	unsigned long const outBase = envelopeUnit_.dacIsOn() ? soBaseVol & soMask_ : 0;
+-	unsigned long const outLow = outBase * (0 - 15ul);
+ 	unsigned long const endCycles = cycleCounter_ + cycles;
+ 
+ 	for (;;) {
+-		unsigned long const outHigh = master_
++		unsigned long const vol = master_ ? envelopeUnit_.getVolume() : 0;
++		unsigned long const outLow = centered_output ? 0 - outBase * vol : outBase * (0 - 15ul);
++		unsigned long const outHigh = centered_output ? outBase * vol
++		                            : master_
+ 		                            ? outBase * (envelopeUnit_.getVolume() * 2 - 15ul)
+ 		                            : outLow;
+ 		unsigned long const nextMajorEvent = std::min(nextEventUnit->counter(), endCycles);
+diff --git a/libgambatte/src/sound/channel3.cpp b/libgambatte/src/sound/channel3.cpp
+index 4797482..ab64d8d 100644
+--- a/libgambatte/src/sound/channel3.cpp
++++ b/libgambatte/src/sound/channel3.cpp
+@@ -151,9 +151,10 @@ void Channel3::update(uint_least32_t *buf, unsigned long const soBaseVol, unsign
+ 		for (;;) {
+ 			unsigned long const nextMajorEvent =
+ 				std::min(lengthCounter_.counter(), endCycles);
++			unsigned long const mid = centered_output ? 15ul >> rshift_ : 15ul;
+ 			unsigned long out = master_
+-				? ((sampleBuf_ >> (~wavePos_ << 2 & 4) & 0xF) >> rshift_) * 2 - 15ul
+-				: 0 - 15ul;
++				? ((sampleBuf_ >> (~wavePos_ << 2 & 4) & 0xF) >> rshift_) * 2 - mid
++				: (centered_output ? 0 : 0 - 15ul);
+ 			out *= outBase;
+ 
+ 			while (waveCounter_ <= nextMajorEvent) {
+@@ -167,7 +168,7 @@ void Channel3::update(uint_least32_t *buf, unsigned long const soBaseVol, unsign
+ 				++wavePos_;
+ 				wavePos_ &= 0x1F;
+ 				sampleBuf_ = waveRam_[wavePos_ >> 1];
+-				out = ((sampleBuf_ >> (~wavePos_ << 2 & 4) & 0xF) >> rshift_) * 2 - 15ul;
++				out = ((sampleBuf_ >> (~wavePos_ << 2 & 4) & 0xF) >> rshift_) * 2 - mid;
+ 				out *= outBase;
+ 			}
+ 
+@@ -184,7 +185,7 @@ void Channel3::update(uint_least32_t *buf, unsigned long const soBaseVol, unsign
+ 				break;
+ 		}
+ 	} else {
+-		unsigned long const out = outBase * (0 - 15ul);
++		unsigned long const out = centered_output ? 0 : outBase * (0 - 15ul);
+ 		*buf += out - prevOut_;
+ 		prevOut_ = out;
+ 		cycleCounter_ += cycles;
+diff --git a/libgambatte/src/sound/channel4.cpp b/libgambatte/src/sound/channel4.cpp
+index 0fb15ac..1a14654 100644
+--- a/libgambatte/src/sound/channel4.cpp
++++ b/libgambatte/src/sound/channel4.cpp
+@@ -218,11 +218,13 @@ void Channel4::loadState(SaveState const &state) {
+ 
+ void Channel4::update(uint_least32_t *buf, unsigned long const soBaseVol, unsigned long cycles) {
+ 	unsigned long const outBase = envelopeUnit_.dacIsOn() ? soBaseVol & soMask_ : 0;
+-	unsigned long const outLow = outBase * (0 - 15ul);
+ 	unsigned long const endCycles = cycleCounter_ + cycles;
+ 
+ 	for (;;) {
+-		unsigned long const outHigh = outBase * (envelopeUnit_.getVolume() * 2 - 15ul);
++		unsigned long const vol = master_ ? envelopeUnit_.getVolume() : 0;
++		unsigned long const outLow = centered_output ? 0 - outBase * vol : outBase * (0 - 15ul);
++		unsigned long const outHigh = centered_output ? outBase * vol
++		                            : outBase * (envelopeUnit_.getVolume() * 2 - 15ul);
+ 		unsigned long const nextMajorEvent = std::min(nextEventUnit_->counter(), endCycles);
+ 		unsigned long out = lfsr_.isHighState() ? outHigh : outLow;
+ 
+diff --git a/libgambatte/src/sound/sound_unit.h b/libgambatte/src/sound/sound_unit.h
+index 96c6c82..2e8ae87 100644
+--- a/libgambatte/src/sound/sound_unit.h
++++ b/libgambatte/src/sound/sound_unit.h
+@@ -21,6 +21,13 @@
+ 
+ namespace gambatte {
+ 
++/* slot.: when true, every channel is centred on zero (silence = 0 whether
++ * its DAC is on or off), like SameBoy's "remove DC offset". Real hardware's
++ * DACs sit at full negative level when quiet, so switching a quiet channel
++ * off jumps the output: an audible pop (LADX's pause menu, 2026-11-29). */
++extern bool centered_output;
++
++
+ class SoundUnit {
+ public:
+ 	enum { counter_max = 0x80000000u, counter_disabled = 0xFFFFFFFFu };
