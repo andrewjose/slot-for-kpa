@@ -4,8 +4,8 @@
 # Every push builds the debug APK "fyi.slot.konkr.diag" (installs next to the
 # official slot.), signed with the fixed throwaway test key in
 # .github/test-signing (password "android") so each build installs over the
-# last, and publishes it as release v2.2.2-fork.<run>, which the in-app
-# updater offers. ScreenScraper secrets are upstream's own, so this build
+# last, and publishes it as release v<versionName> (3.0.0 on; 2.2.2-fork.N
+# before), which the in-app updater offers. ScreenScraper secrets are upstream's own, so this build
 # fetches no NES/SNES/Mega Drive labels. Commits that don't change the app
 # use [skip ci].
 name: Test APK
@@ -32,7 +32,7 @@ jobs:
     env:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
       ANDROID_HOME: /usr/local/lib/android/sdk
-      # Fork release number: versionName 2.2.2-fork.N, versionCode 357000 + N.
+      # versionCode 3000000 + run number (versionName comes from build.gradle.kts).
       SLOT_FORK_RUN: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
@@ -82,7 +82,10 @@ jobs:
           code="$(sed -nE 's/^ *versionCode = ([0-9]+)$/\1/p' "$gradle" | head -n 1)"
           name="$(sed -nE 's/^ *versionName = "([^"$]+)"$/\1/p' "$gradle" | head -n 1)"
           test -n "$code" && test -n "$name"
-          code=$((code * 1000 + SLOT_FORK_RUN)); name="$name-fork.$SLOT_FORK_RUN"
+          code=$((code + SLOT_FORK_RUN))
+          # One release per version: bump versionName before building again.
+          if git rev-parse -q --verify "refs/tags/v$name" >/dev/null; then
+            echo "Tag v$name already exists: bump versionName in $gradle" >&2; exit 1; fi
           echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
           echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
           echo "slot. $name ($code)"
@@ -158,8 +161,10 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
       # The fork's release: what the in-app updater offers (SlotUpdater
-      # reads andrewjose/slot-for-kpa, tag vX.Y.Z-fork.N, APK
-      # slot-for-android-<version>-arm64.apk, SHA256SUMS.txt). The APK holds
+      # reads andrewjose/slot-for-kpa, tag vX.Y.Z, APK
+      # slot-aj-<version>-arm64.apk, SHA256SUMS.txt). The same APK also goes
+      # up as slot-for-android-<version>-arm64.apk, the only name builds
+      # before 3.0.0 recognise, so they can still update. The APK holds
       # no BIOS: personal builds add theirs outside CI and are never published.
       # A commit that doesn't change the app says [skip ci] and makes none.
       - name: Publish the fork release
@@ -171,19 +176,22 @@ jobs:
           BADGING="$("$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$APK" | head -1)"
           NAME="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<<"$BADGING")"
           CODE="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<<"$BADGING")"
-          [[ "$NAME" == *-fork."$SLOT_FORK_RUN" ]] || { echo "Unexpected versionName $NAME" >&2; exit 1; }
+          [[ "$NAME" == "$VERSION_NAME" && "$CODE" == "$VERSION_CODE" ]] || { echo "Unexpected version $NAME ($CODE)" >&2; exit 1; }
           if unzip -Z -1 "$APK" | grep -qE '^assets/(bios|personal)/'; then echo "BIOS or personal files in the APK: refusing to publish" >&2; exit 1; fi
           TAG="v${NAME}"
-          FILE="slot-for-android-${NAME}-arm64.apk"
+          FILE="slot-aj-${NAME}-arm64.apk"
+          LEGACY="slot-for-android-${NAME}-arm64.apk"
           cp "$APK" "$FILE"
-          sha256sum "$FILE" > SHA256SUMS.txt
-          PREV="$(git tag --list 'v*-fork.*' --sort=-version:refname | head -1)"
+          cp "$APK" "$LEGACY"
+          sha256sum "$FILE" "$LEGACY" > SHA256SUMS.txt
+          PREV="$(git tag --list 'v*-fork.*' 'v[3-9].*' --sort=-creatordate | head -1)"
           {
-            echo "slot. for KONKR, andrewjose's fork: ${NAME} (code ${CODE}), CI run ${SLOT_FORK_RUN}."
+            echo "slot AJ ${NAME} (code ${CODE}), CI run ${SLOT_FORK_RUN}: andrewjose's fork of slot. 2.2.2."
+            echo "slot-aj-${NAME}-arm64.apk and slot-for-android-${NAME}-arm64.apk are the same file."
             echo
             if [ -n "$PREV" ]; then echo "Changes since ${PREV}:"; git log --no-merges --pretty='- %s' "${PREV}..${GITHUB_SHA}";
             else echo "First fork release."; fi
           } > notes.md
-          gh release create "$TAG" "$FILE" SHA256SUMS.txt --target "$GITHUB_SHA" --latest \
-            --title "slot. ${NAME}" --notes-file notes.md
+          gh release create "$TAG" "$FILE" "$LEGACY" SHA256SUMS.txt --target "$GITHUB_SHA" --latest \
+            --title "slot AJ ${NAME}" --notes-file notes.md
           echo "Published $TAG: $FILE"

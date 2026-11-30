@@ -16,14 +16,15 @@ android {
         // Dedicated KONKR ARM64 build; retain the stable package and signing
         // identity so adb install -r preserves existing data and SAF grants.
         // 1.2.3: Frame Pacing NATIVE / RESPONSIVE.
-        versionCode = 357
-        versionName = "2.2.2"
-        // andrewjose's fork releases (CI sets SLOT_FORK_RUN to the run
-        // number): 2.2.2-fork.N with code 357000 + N, so every run is newer
-        // than the last for the in-app updater, which reads this fork.
+        // slot AJ, andrewjose's hard fork of slot. 2.2.2 (2026-11-30): its own
+        // semantic versions from 3.0.0. Bump versionName for every release;
+        // CI refuses a tag that already exists. versionCode is 3000000 + the
+        // CI run number (SLOT_FORK_RUN), above every 2.2.2-fork.N build
+        // (357000 + N), so updates over the air keep working.
+        versionCode = 3000000
+        versionName = "3.0.0"
         System.getenv("SLOT_FORK_RUN")?.toIntOrNull()?.let { run ->
-            versionCode = 357_000 + run
-            versionName = "${versionName}-fork.$run"
+            versionCode = 3000000 + run
         }
         ndk { abiFilters += listOf("arm64-v8a") }
         // slot.'s ScreenScraper developer credentials for the NES, Super

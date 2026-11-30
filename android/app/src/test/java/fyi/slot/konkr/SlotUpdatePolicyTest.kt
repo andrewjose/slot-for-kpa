@@ -76,6 +76,23 @@ class SlotUpdatePolicyTest {
         assertNull(SlotUpdatePolicy.tagVersion("other-v1.3.6"))
     }
 
+    @Test fun slotAjVersionsFollowTheForkBuilds() {
+        assertEquals("3.0.0", SlotUpdatePolicy.tagVersion("v3.0.0"))
+        assertEquals("3.1.12", SlotUpdatePolicy.tagVersion("v3.1.12"))
+        assertEquals("10.0.0", SlotUpdatePolicy.tagVersion("v10.0.0"))
+        assertNull(SlotUpdatePolicy.tagVersion("v3.0.0-beta1"))
+        assertNull(SlotUpdatePolicy.tagVersion("v03.0.0"))
+        assertNull(SlotUpdatePolicy.tagVersion("v2.9.9"))
+        // A 2.2.2-fork.N install is offered 3.0.0, and 3.x moves on normally.
+        assertTrue(SlotUpdatePolicy.eligible("2.2.2-fork.44", "3.0.0", prerelease = false))
+        assertTrue(SlotUpdatePolicy.eligible("3.0.0", "3.0.1", prerelease = false))
+        assertFalse(SlotUpdatePolicy.eligible("3.0.0", "2.2.2-fork.99", prerelease = false))
+        assertFalse(SlotUpdatePolicy.eligible("3.0.1", "3.0.0", prerelease = false))
+        assertEquals(3, SlotUpdatePolicy.apkRank("slot-aj-3.0.0-arm64.apk", "3.0.0"))
+        assertEquals(2, SlotUpdatePolicy.apkRank("slot-for-android-3.0.0-arm64.apk", "3.0.0"))
+        assertEquals(0, SlotUpdatePolicy.apkRank("slot-aj-3.0.1-arm64.apk", "3.0.0"))
+    }
+
     @Test fun newApkNameIsPreferredOverTheOldOne() {
         assertEquals(2, SlotUpdatePolicy.apkRank("slot-for-android-1.3.6-arm64.apk", "1.3.6"))
         assertEquals(1, SlotUpdatePolicy.apkRank("slot-for-konkr-1.3.6-arm64.apk", "1.3.6"))

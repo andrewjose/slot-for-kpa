@@ -51,16 +51,17 @@ internal object SlotUpdatePolicy {
     }
 
     /**
-     * andrewjose's fork updates from its own releases only (tags
-     * v2.2.2-fork.N). Upstream renamed its tags from konkr-vX.Y.Z to vX.Y.Z
+     * andrewjose's fork updates from its own releases only: slot AJ tags
+     * v3.0.0 and later, and the older v2.2.2-fork.N. Upstream renamed its tags from konkr-vX.Y.Z to vX.Y.Z
      * and its APKs from slot-for-konkr-* to slot-for-android-*; both APK
      * names stay accepted, and the fork's releases use the new one. Only
-     * fork tags (v<x.y.z>-fork.N) are offered: an upstream tag pushed to
-     * the fork (v2.2.3, konkr-v1.3.5) is never an update (review 2026-11-29).
+     * fork tags are offered: an upstream tag pushed to the fork (v2.2.3,
+     * konkr-v1.3.5) is never an update (review 2026-11-29), and upstream's
+     * versions stay below 3.
      */
     private const val OWNER = "andrewjose"
     private val REPOS = listOf("slot-for-kpa")
-    private val TAG = Regex("""^v(\d+\.\d+\.\d+-fork\.\d+)$""")
+    private val TAG = Regex("""^v((?:[3-9]|[1-9]\d+)\.\d+\.\d+|\d+\.\d+\.\d+-fork\.\d+)$""")
 
     fun releasePage(url: String): Boolean =
         REPOS.any { url.startsWith("https://github.com/$OWNER/$it/releases/") }
@@ -71,8 +72,9 @@ internal object SlotUpdatePolicy {
     /** The version a release tag names, or null for any other tag. */
     fun tagVersion(tag: String): String? = TAG.matchEntire(tag)?.groupValues?.get(1)
 
-    /** 2 for the current APK name, 1 for the old one, 0 for anything else. */
+    /** 3 for slot AJ's APK name, 2 and 1 for upstream's two, 0 otherwise. */
     fun apkRank(name: String, version: String): Int = when (name) {
+        "slot-aj-$version-arm64.apk" -> 3
         "slot-for-android-$version-arm64.apk" -> 2
         "slot-for-konkr-$version-arm64.apk" -> 1
         else -> 0
