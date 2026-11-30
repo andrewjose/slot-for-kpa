@@ -679,6 +679,52 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSetShareSaves(
     crate::gb_core_switch::set_sharing(enabled != 0);
 }
 
+/// Share Core Saves for a cart two cores run (not GBA, which the app
+/// shares itself): before `core` starts it, "" when nothing needs asking,
+/// else the other core's name, whose save moved on as well as this one's.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeShareConflict<'a>(
+    mut env: JNIEnv<'a>, _this: JObject<'a>, saves: JString<'a>, stem: JString<'a>,
+    core: JString<'a>, ext: JString<'a>, rom: JString<'a>,
+) -> jni::sys::jstring {
+    let answer = share_args(&mut env, &saves, &stem, &core, &ext, &rom)
+        .and_then(|(saves, stem, core, platform, rom)| {
+            match crate::gb_core_switch::share_check(&saves, &stem, core, platform, Some(&rom)) {
+                Ok(crate::gb_core_switch::Share::Conflict) =>
+                    crate::gb_core_switch::other_core_text(core, platform),
+                Ok(_) => None,
+                Err(error) => { eprintln!("slot-konkr: shared save check failed: {error}"); None }
+            }
+        }).unwrap_or("");
+    env.new_string(answer).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
+/// The player's answer to nativeShareConflict: keep the other core's save
+/// (true) or this one's. Whichever is replaced is backed up first.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeShareResolve<'a>(
+    mut env: JNIEnv<'a>, _this: JObject<'a>, saves: JString<'a>, stem: JString<'a>,
+    core: JString<'a>, ext: JString<'a>, rom: JString<'a>, keep_other: jboolean,
+) -> jboolean {
+    let Some((saves, stem, core, platform, rom)) = share_args(&mut env, &saves, &stem, &core, &ext, &rom)
+        else { return 0 };
+    match crate::gb_core_switch::share_resolve(&saves, &stem, core, platform, Some(&rom), keep_other != 0) {
+        Ok(()) => 1,
+        Err(error) => { eprintln!("slot-konkr: shared save choice failed: {error}"); 0 }
+    }
+}
+
+fn share_args(env: &mut JNIEnv<'_>, saves: &JString<'_>, stem: &JString<'_>, core: &JString<'_>,
+              ext: &JString<'_>, rom: &JString<'_>)
+    -> Option<(std::path::PathBuf, String, slot_store::Core, slot_store::Platform, std::path::PathBuf)>
+{
+    let mut text = |s: &JString<'_>| env.get_string(s).ok().map(|v| v.to_string_lossy().into_owned());
+    let (saves, stem, core, ext, rom) = (text(saves)?, text(stem)?, text(core)?, text(ext)?, text(rom)?);
+    let core = slot_store::Core::ALL.into_iter().find(|c| c.text() == core)?;
+    let platform = crate::gb_core_switch::platform_for_extension(&ext)?;
+    Some((saves.into(), stem, core, platform, rom.into()))
+}
+
 /// The display size, before the first surface: the canvas follows its shape.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSetPanelSize(

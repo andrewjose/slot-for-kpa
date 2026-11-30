@@ -3701,7 +3701,9 @@ impl Engine {
                     if session.save(true) && !session.is_link_sandbox() {
                         if let Some(uri) = self.requested_uri.as_deref() {
                             let core = session.core_kind().as_str();
-                            let event = serde_json::json!({"uri": uri, "core": core}).to_string();
+                            let mirrored = session.mirror_shared_battery().unwrap_or("");
+                            let event = serde_json::json!({"uri": uri, "core": core,
+                                "mirrored_core": mirrored}).to_string();
                             SAVE_SYNC.lock().unwrap_or_else(|e| e.into_inner()).push_back(event);
                         }
                     }
@@ -3771,7 +3773,9 @@ impl Engine {
                     if eject_saved && !session.is_link_sandbox() {
                         if let Some(uri) = self.requested_uri.as_deref() {
                             let core = session.core_kind().as_str();
-                            let event = serde_json::json!({"uri": uri, "core": core}).to_string();
+                            let mirrored = session.mirror_shared_battery().unwrap_or("");
+                            let event = serde_json::json!({"uri": uri, "core": core,
+                                "mirrored_core": mirrored}).to_string();
                             SAVE_SYNC.lock().unwrap_or_else(|e| e.into_inner()).push_back(event);
                         }
                     }

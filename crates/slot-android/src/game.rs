@@ -305,6 +305,8 @@ pub struct GameSession {
     gpsp_serial: &'static str,
     rom_path: PathBuf,
     rom_stem: String,
+    /// The cart's system, for Share Core Saves after it saves.
+    share_platform: Platform,
     /// Where a multi-disc game remembers the disc in the drive.
     disc_memory: Option<PathBuf>,
     save: PathBuf,
@@ -1078,7 +1080,7 @@ impl GameSession {
             stale_state: linked_boot.is_none().then_some(stale_state), opening_battery,
             core, link: None, game_link: None, link_touched: false, home_netplay: None,
             link_peer_bios: peer_bios_option.is_some(), linked_boot, gpsp_serial,
-            rom_path: rom.to_path_buf(), rom_stem: rom_stem.to_owned(), disc_memory,
+            rom_path: rom.to_path_buf(), rom_stem: rom_stem.to_owned(), share_platform: platform, disc_memory,
             save, rtc, manual_export_prefix, state, retroarch_export,
             gambatte_legacy_export, ring,
             rewind: RewindThread::spawn(REWIND_BYTES), rewind_frames: 0,
@@ -1416,6 +1418,26 @@ impl GameSession {
     pub fn loaded_serial(&self) -> &'static str { self.gpsp_serial }
     pub fn rom_path(&self) -> &Path { &self.rom_path }
     pub fn rom_stem(&self) -> &str { &self.rom_stem }
+
+    /// Share Core Saves: after a save, copy this battery into the other
+    /// core's save when that one hasn't moved on (gb_core_switch). Returns
+    /// that core's name when its save was rewritten, so the app updates its
+    /// folder copy too. GBA is shared by the app itself.
+    pub fn mirror_shared_battery(&self) -> Option<&'static str> {
+        if self.linked_boot.is_some() || self.link_touched || !crate::gb_core_switch::sharing() {
+            return None;
+        }
+        let root = self.save.parent()?.parent()?;
+        match crate::gb_core_switch::share_mirror(root, &self.rom_stem, self.core_kind,
+                                                  self.share_platform, Some(&self.rom_path)) {
+            Ok(true) => crate::gb_core_switch::other_core_text(self.core_kind, self.share_platform),
+            Ok(false) => None,
+            Err(error) => {
+                log_launch_timing(&format!("Shared save copy to the other core skipped: {error}"));
+                None
+            }
+        }
+    }
     pub fn is_link_sandbox(&self) -> bool { self.linked_boot.is_some() || self.link_touched }
 
     /// After an attempted Link boot fails, the newly loaded solo core may

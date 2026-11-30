@@ -216,6 +216,10 @@ open class MainActivity : Activity() {
     external fun nativeCoreForUri(uri: String): String
     external fun nativePollSaveFlush(): String?
     external fun nativeSetShareSaves(enabled: Boolean)
+    /** Share Core Saves (not GBA): "" or the other core whose save moved on too. */
+    external fun nativeShareConflict(saves: String, stem: String, core: String, ext: String, rom: String): String
+    external fun nativeShareResolve(saves: String, stem: String, core: String, ext: String, rom: String,
+                                    keepOther: Boolean): Boolean
     external fun nativeSetNextResumeMode(mode: Int)
     // The renderer requests LAN only when Host/Join is selected. It never
     // touches WifiManager, Android UI or permissions from the GL thread.
@@ -1034,14 +1038,16 @@ open class MainActivity : Activity() {
                         } else if (deleted.isNotEmpty()) {
                             RetroArchStorage.deleteManualState(this@MainActivity, target, deleted)
                         } else {
-                            RetroArchStorage.exportAfterSave(this@MainActivity, target)
+                            RetroArchStorage.exportAfterSave(this@MainActivity, target,
+                                payload.optString("mirrored_core", ""))
                         }
                         if (failures.isNotEmpty()) {
                             runOnUiThread {
                                 if (!isDestroyed) {
                                     Log.w(TAG, "Save export warnings: " + failures.joinToString(" | "))
                                     val onlyMirrors = failures.all {
-                                        it.startsWith("Shared GBA save sync deferred")
+                                        it.startsWith("Shared GBA save sync deferred") ||
+                                            it.startsWith("Shared save sync deferred")
                                     }
                                     val notice = if (onlyMirrors)
                                         "Game saved. The copy for the other core will be made later."
@@ -1749,6 +1755,38 @@ open class MainActivity : Activity() {
             else SharedGbaChoice.CANCEL
     }
 
+    /** Share Core Saves, two cores whose saves both moved on (GB/GBC, NES,
+     *  SNES, Mega Drive). True: keep the other core's; false: this one's;
+     *  null: cancelled, the game doesn't start and nothing changes. */
+    private fun askCoreSaveConflict(core: String, other: String): Boolean? {
+        val ready = CountDownLatch(1)
+        val selected = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
+        runOnUiThread {
+            if (isDestroyed || isFinishing) { ready.countDown(); return@runOnUiThread }
+            try {
+                val dialog = SlotModalDialog(this, "SAVE CONFLICT",
+                    "$core and $other both have newer saves for this game. Choose which one to keep. " +
+                        "The other is backed up.",
+                    onDismiss = { ready.countDown() })
+                // Default to the safe action: accidental A never changes SRAM.
+                dialog.addButton("CANCEL") { dialog.dismiss() }
+                dialog.addButton("KEEP ${core.uppercase(java.util.Locale.ROOT)} SAVE") {
+                    selected.set(false)
+                    dialog.dismiss()
+                }
+                dialog.addButton("KEEP ${other.uppercase(java.util.Locale.ROOT)} SAVE") {
+                    selected.set(true)
+                    dialog.dismiss()
+                }
+                dialog.show()
+            } catch (error: Exception) {
+                Log.e(TAG, "Cannot open shared-save choice", error)
+                ready.countDown()
+            }
+        }
+        return if (ready.await(120L, TimeUnit.SECONDS)) selected.get() else null
+    }
+
     /** Issue #116. Null: cancelled (B), the game doesn't start. */
     private fun askFolderSave(): RetroArchStorage.FolderSaveChoice? {
         val ready = CountDownLatch(1)
@@ -1969,6 +2007,24 @@ open class MainActivity : Activity() {
                             "Couldn't read your save folder, so this game uses slot.'s own save. " +
                                 "Choose the folder again in START > Library.",
                             Toast.LENGTH_LONG).show()
+                    }
+                }
+                if (!folderFailed && ext != "gba" && prefs.getBoolean(SHARE_GBA_SAVES, false)) {
+                    // Two cores' saves that both moved on: the player chooses
+                    // before either is touched (gb_core_switch decides by
+                    // content; a plain newer save is carried at load).
+                    val savesDir = File(filesDir, "Saves").absolutePath
+                    val other = nativeShareConflict(savesDir, shared.stem, core, ext, target.absolutePath)
+                    if (other.isNotEmpty()) {
+                        val keepOther = askCoreSaveConflict(core, other)
+                        if (keepOther == null) {
+                            nativeGameError(rawUri, "Shared save selection cancelled")
+                            return@execute
+                        }
+                        if (!nativeShareResolve(savesDir, shared.stem, core, ext, target.absolutePath, keepOther)) {
+                            nativeGameError(rawUri, "Couldn't copy the chosen save; both are unchanged")
+                            return@execute
+                        }
                     }
                 }
                 step = "core"
@@ -2884,7 +2940,7 @@ open class MainActivity : Activity() {
         }
         nativeSetShareSaves(enabled)
         SlotToast.makeText(this,
-            if (enabled) "mGBA, gpSP and Gambatte now share the same saves."
+            if (enabled) "Games that two cores run now share their saves."
             else "Each core now keeps its own saves.",
             Toast.LENGTH_LONG).show()
     }

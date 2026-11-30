@@ -69,10 +69,18 @@ fn other_core(which: Core, platform: Platform) -> Option<Core> {
     Some(if which == first { Core::alternate_for(platform) } else { first })
 }
 
-/// Before `which` boots a GB/GBC cart, copy the other core's battery over
-/// when it is newer and different. Only the SRAM bytes both cores share are
-/// replaced: mGBA's trailing RTC block survives a Gambatte save. The file
-/// being replaced is kept as `<stem>.srm.before-<other>`.
+/// Before `which` boots a cart that two cores run (GB/GBC, NES, SNES, Mega
+/// Drive), bring the other core's battery over when it holds the newer
+/// progress. Only the SRAM bytes both cores share are replaced: mGBA's
+/// trailing RTC block survives a Gambatte save. The file being replaced is
+/// kept as `<stem>.srm.before-<other>`.
+///
+/// "Newer" is decided by content, like GBA's Share Saves: Saves/Shared/
+/// <system>/<stem>.srm holds the bytes both cores last agreed on, so a save
+/// copied in from a PC (fresh date, old progress) can't win by its date.
+/// When both cores changed since then, nothing is carried here: the app
+/// asks first (share_check / share_resolve). Without that record yet (games
+/// shared before 3.0.2), the newer file date decides once, as before.
 ///
 /// Returns true when a battery came across: the caller must not resume an
 /// older save state of `which`, or the progress would roll back.
@@ -87,47 +95,224 @@ pub fn carry_battery(saves: &Path, stem: &str, which: Core, platform: Platform)
 pub fn carry_battery_for(saves: &Path, stem: &str, which: Core, platform: Platform,
                          rom: Option<&Path>) -> std::io::Result<bool>
 {
-    let Some(other) = other_core(which, platform) else { return Ok(false) };
-    if platform == Platform::Md {
-        let header = match rom {
-            Some(rom) => read_head(rom, 0x200)?,
-            None => return Ok(false),
+    let header = md_header_for(platform, rom)?;
+    let Some(pair) = Pair::new(saves, stem, which, platform, header.as_deref()) else {
+        return Ok(false);
+    };
+    match pair.check()? {
+        Share::Carry => pair.carry(),
+        Share::Same => { pair.agree()?; Ok(false) }
+        Share::Keep | Share::Conflict | Share::Nothing => Ok(false),
+    }
+}
+
+/// What starting `which` would do with the other core's battery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Share {
+    /// Not a shared cart, or the other core has no save.
+    Nothing,
+    /// Both saves hold the same progress.
+    Same,
+    /// Only the other core moved on: its battery comes across.
+    Carry,
+    /// Only this core moved on: it keeps its own.
+    Keep,
+    /// Both moved on differently since they last agreed: ask the player.
+    Conflict,
+}
+
+/// share_check for the app, before it starts a game.
+pub fn share_check(saves: &Path, stem: &str, which: Core, platform: Platform,
+                   rom: Option<&Path>) -> std::io::Result<Share>
+{
+    let header = md_header_for(platform, rom)?;
+    match Pair::new(saves, stem, which, platform, header.as_deref()) {
+        Some(pair) => pair.check(),
+        None => Ok(Share::Nothing),
+    }
+}
+
+/// The player's answer to a Conflict: keep this core's progress (it is
+/// copied into the other core's save) or the other core's (copied into
+/// this one). Whichever is replaced is kept as `.before-<core>` first.
+pub fn share_resolve(saves: &Path, stem: &str, which: Core, platform: Platform,
+                     rom: Option<&Path>, keep_other: bool) -> std::io::Result<()>
+{
+    let header = md_header_for(platform, rom)?;
+    let Some(pair) = Pair::new(saves, stem, which, platform, header.as_deref()) else {
+        return Ok(());
+    };
+    if keep_other { pair.carry().map(|_| ()) } else { pair.mirror(true).map(|_| ()) }
+}
+
+/// After `which` saved: copy its battery into the other core's save too, so
+/// both stay in step (and the app can update the other core's folder).
+/// Never over a save the other core changed since they last agreed: that
+/// one is left alone and asked about at its next start. Returns true when
+/// the other core's private save was rewritten.
+pub fn share_mirror(saves: &Path, stem: &str, which: Core, platform: Platform,
+                    rom: Option<&Path>) -> std::io::Result<bool>
+{
+    let header = md_header_for(platform, rom)?;
+    match Pair::new(saves, stem, which, platform, header.as_deref()) {
+        Some(pair) => pair.mirror(false),
+        None => Ok(false),
+    }
+}
+
+/// The other core's name for a shared cart, as its save folder is named.
+pub fn other_core_text(which: Core, platform: Platform) -> Option<&'static str> {
+    other_core(which, platform).map(Core::text)
+}
+
+/// The two-core system a ROM extension belongs to (not GBA: the app
+/// shares mGBA/gpSP saves itself).
+pub fn platform_for_extension(ext: &str) -> Option<Platform> {
+    let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+    if ext == "gbc" { return Some(Platform::Gbc); }
+    [Platform::Gb, Platform::Nes, Platform::Snes, Platform::Md].into_iter()
+        .find(|p| p.extensions().iter().any(|e| e.trim_start_matches('.').eq_ignore_ascii_case(&ext)))
+}
+
+fn md_header_for(platform: Platform, rom: Option<&Path>) -> std::io::Result<Option<Vec<u8>>> {
+    if platform != Platform::Md { return Ok(None); }
+    match rom {
+        Some(rom) => read_head(rom, 0x200).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// One cart's saves on its two cores, and what they last agreed on.
+struct Pair {
+    platform: Platform,
+    which: Core,
+    other: Core,
+    own_path: PathBuf,
+    their_path: PathBuf,
+    agreed_path: PathBuf,
+}
+
+impl Pair {
+    fn new(saves: &Path, stem: &str, which: Core, platform: Platform,
+           md_header: Option<&[u8]>) -> Option<Pair> {
+        let other = other_core(which, platform)?;
+        if platform == Platform::Md && !md_header.is_some_and(md_shares_sram) { return None; }
+        Some(Pair {
+            platform, which, other,
+            own_path: saves.join(which.text()).join(format!("{stem}.srm")),
+            their_path: saves.join(other.text()).join(format!("{stem}.srm")),
+            // GB and GBC carts share one record: either name can reach a cart.
+            agreed_path: saves.join("Shared")
+                .join(if platform == Platform::Gbc { Platform::Gb.dir_name() } else { platform.dir_name() })
+                .join(format!("{stem}.srm")),
+        })
+    }
+
+    fn check(&self) -> std::io::Result<Share> {
+        let Some(theirs) = read_nonempty(&self.their_path)? else { return Ok(Share::Nothing) };
+        let Some(own) = read_nonempty(&self.own_path)? else { return Ok(Share::Carry) };
+        if same_battery(self.platform, &own, &theirs) { return Ok(Share::Same); }
+        Ok(match read_nonempty(&self.agreed_path)? {
+            Some(agreed) => {
+                let own_moved = !same_battery(self.platform, &own, &agreed);
+                let they_moved = !same_battery(self.platform, &theirs, &agreed);
+                match (own_moved, they_moved) {
+                    (false, true) => Share::Carry,
+                    (true, false) | (false, false) => Share::Keep,
+                    (true, true) => Share::Conflict,
+                }
+            }
+            // Shared before 3.0.2: the newer file date decides, once.
+            None => if std::fs::metadata(&self.their_path)?.modified()?
+                > std::fs::metadata(&self.own_path)?.modified()? { Share::Carry } else { Share::Keep },
+        })
+    }
+
+    /// The other core's battery into this core's save.
+    fn carry(&self) -> std::io::Result<bool> {
+        let Some(theirs) = read_nonempty(&self.their_path)? else { return Ok(false) };
+        let own = read_nonempty(&self.own_path)?;
+        let carried = convert(self.platform, &theirs, own.as_deref(), self.which);
+        if own.as_deref() == Some(&carried[..]) { self.agree()?; return Ok(false); }
+        if let Some(own) = &own { atomic_write(&backup_path(&self.own_path, self.other), own)?; }
+        std::fs::create_dir_all(self.own_path.parent().unwrap_or(Path::new(".")))?;
+        atomic_write(&self.own_path, &carried)?;
+        self.record(&carried)?;
+        Ok(true)
+    }
+
+    /// This core's battery into the other core's save. `force`: the player
+    /// chose this one over a save the other core changed.
+    fn mirror(&self, force: bool) -> std::io::Result<bool> {
+        let Some(own) = read_nonempty(&self.own_path)? else { return Ok(false) };
+        let Some(theirs) = read_nonempty(&self.their_path)? else {
+            // The other core never ran this cart: it takes the battery when
+            // it first starts it (carry), shaped by its own core then.
+            self.record(&own)?;
+            return Ok(false);
         };
-        if !md_shares_sram(&header) { return Ok(false); }
-    }
-    let own_path = saves.join(which.text()).join(format!("{stem}.srm"));
-    let their_path = saves.join(other.text()).join(format!("{stem}.srm"));
-    let theirs = match std::fs::read(&their_path) {
-        Ok(bytes) if !bytes.is_empty() => bytes,
-        Ok(_) => return Ok(false),
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(e),
-    };
-    let own = match std::fs::read(&own_path) {
-        Ok(bytes) => Some(bytes),
-        Err(e) if e.kind() == ErrorKind::NotFound => None,
-        Err(e) => return Err(e),
-    };
-    let mut carried = theirs.clone();
-    if let Some(own) = &own {
-        let newer = std::fs::metadata(&their_path)?.modified()?
-            > std::fs::metadata(&own_path)?.modified()?;
-        if !newer { return Ok(false); }
-        if platform == Platform::Md {
-            carried = carry_md(&theirs, Some(own.len()), which);
-            if &carried == own { return Ok(false); }
-        } else {
-            let common = own.len().min(theirs.len());
-            if own[..common] == theirs[..common] { return Ok(false); }
-            carried.extend_from_slice(&own[common..]);
+        if same_battery(self.platform, &own, &theirs) { self.record(&own)?; return Ok(false); }
+        if !force {
+            let untouched = match read_nonempty(&self.agreed_path)? {
+                Some(agreed) => same_battery(self.platform, &theirs, &agreed),
+                // Shared before 3.0.2: an older file than the one just saved.
+                None => std::fs::metadata(&self.their_path)?.modified()?
+                    <= std::fs::metadata(&self.own_path)?.modified()?,
+            };
+            if !untouched { return Ok(false); }
         }
-        atomic_write(&backup_path(&own_path, other), own)?;
-    } else if platform == Platform::Md {
-        carried = carry_md(&theirs, None, which);
+        let mirrored = convert(self.platform, &own, Some(&theirs), self.other);
+        atomic_write(&backup_path(&self.their_path, self.which), &theirs)?;
+        atomic_write(&self.their_path, &mirrored)?;
+        self.record(&own)?;
+        Ok(true)
     }
-    std::fs::create_dir_all(own_path.parent().unwrap_or(saves))?;
-    atomic_write(&own_path, &carried)?;
-    Ok(true)
+
+    /// Both saves already hold the same progress: remember it.
+    fn agree(&self) -> std::io::Result<()> {
+        match read_nonempty(&self.own_path)? {
+            Some(own) => self.record(&own),
+            None => Ok(()),
+        }
+    }
+
+    fn record(&self, battery: &[u8]) -> std::io::Result<()> {
+        if read_nonempty(&self.agreed_path)?.as_deref() == Some(battery) { return Ok(()); }
+        std::fs::create_dir_all(self.agreed_path.parent().unwrap_or(Path::new(".")))?;
+        atomic_write(&self.agreed_path, battery)
+    }
+}
+
+fn read_nonempty(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) if !bytes.is_empty() => Ok(Some(bytes)),
+        Ok(_) => Ok(None),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether two cores' files hold the same progress: the bytes both have
+/// (mGBA's RTC tail aside); a Mega Drive save as far as it isn't 0xFF fill.
+fn same_battery(platform: Platform, a: &[u8], b: &[u8]) -> bool {
+    if platform == Platform::Md {
+        let trim = |x: &[u8]| x.len() - x.iter().rev().take_while(|b| **b == 0xFF).count();
+        return a[..trim(a)] == b[..trim(b)];
+    }
+    let common = a.len().min(b.len());
+    a[..common] == b[..common]
+}
+
+/// `from`'s battery shaped as `into`'s file for `into_core`.
+fn convert(platform: Platform, from: &[u8], into: Option<&[u8]>, into_core: Core) -> Vec<u8> {
+    if platform == Platform::Md { return carry_md(from, into.map(<[u8]>::len), into_core); }
+    // Into an existing file: at that file's size, so mGBA's RTC tail
+    // neither lands in Gambatte's save nor is lost from mGBA's.
+    let Some(into) = into else { return from.to_vec() };
+    let common = from.len().min(into.len());
+    let mut out = from[..common].to_vec();
+    out.extend_from_slice(&into[common..]);
+    out
 }
 
 /// Mega Drive battery SRAM sits at the same offsets in both cores' files:
@@ -240,13 +425,90 @@ mod tests {
     fn same_battery_or_older_one_changes_nothing() {
         let d = tempfile::tempdir().unwrap();
         put(d.path(), Core::Mgba, &[1, 2, 3, 4, 0xEE], 10);
-        put(d.path(), Core::Gambatte, &[1, 2, 3, 4], 60);
+        put(d.path(), Core::Gambatte, &[7, 7, 7, 7], 60);
+        // Never agreed yet (shared before 3.0.2): the older date keeps its own.
+        assert_eq!(share_check(d.path(), "Pokemon Crystal", Core::Mgba, Platform::Gbc, None).unwrap(),
+            Share::Keep);
         assert!(!carry_battery(d.path(), "Pokemon Crystal", Core::Mgba, Platform::Gbc).unwrap());
         put(d.path(), Core::Gambatte, &[1, 2, 3, 4], 5);
         assert!(!carry_battery(d.path(), "Pokemon Crystal", Core::Mgba, Platform::Gbc).unwrap());
-        put(d.path(), Core::Gambatte, &[7, 7, 7, 7], 60);
-        assert!(!carry_battery(d.path(), "Pokemon Crystal", Core::Mgba, Platform::Gbc).unwrap());
         assert_eq!(get(d.path(), Core::Mgba), [1, 2, 3, 4, 0xEE]);
+        assert_eq!(std::fs::read(d.path().join("Shared/GB/Pokemon Crystal.srm")).unwrap(),
+            [1, 2, 3, 4, 0xEE], "the same progress is remembered as agreed");
+    }
+
+    #[test]
+    fn content_decides_once_both_agreed_not_the_file_date() {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), Core::Mgba, &[1, 2, 3, 4, 0xEE], 100);
+        put(d.path(), Core::Gambatte, &[1, 2, 3, 4], 100);
+        assert!(!carry_battery(d.path(), "Pokemon Crystal", Core::Mgba, Platform::Gbc).unwrap());
+        // Gambatte moved on, but its file is OLDER (copied in from a PC).
+        put(d.path(), Core::Gambatte, &[5, 5, 5, 5], 500);
+        assert_eq!(share_check(d.path(), "Pokemon Crystal", Core::Mgba, Platform::Gbc, None).unwrap(),
+            Share::Carry);
+        assert!(carry_battery(d.path(), "Pokemon Crystal", Core::Mgba, Platform::Gbc).unwrap());
+        assert_eq!(get(d.path(), Core::Mgba), [5, 5, 5, 5, 0xEE]);
+        // mGBA's own newer-dated file that didn't move on never wins back.
+        put(d.path(), Core::Mgba, &[5, 5, 5, 5, 0xEE], 1);
+        assert_eq!(share_check(d.path(), "Pokemon Crystal", Core::Gambatte, Platform::Gbc, None).unwrap(),
+            Share::Same);
+    }
+
+    #[test]
+    fn both_cores_moved_on_is_a_conflict_until_the_player_chooses() {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), Core::Mgba, &[1, 1, 1, 1, 0xEE], 100);
+        put(d.path(), Core::Gambatte, &[1, 1, 1, 1], 100);
+        carry_battery(d.path(), "Pokemon Crystal", Core::Gambatte, Platform::Gbc).unwrap();
+        put(d.path(), Core::Mgba, &[2, 2, 2, 2, 0xEE], 10);
+        put(d.path(), Core::Gambatte, &[3, 3, 3, 3], 5);
+        assert_eq!(share_check(d.path(), "Pokemon Crystal", Core::Gambatte, Platform::Gbc, None).unwrap(),
+            Share::Conflict);
+        assert!(!carry_battery(d.path(), "Pokemon Crystal", Core::Gambatte, Platform::Gbc).unwrap(),
+            "nothing is carried over a conflict");
+        assert_eq!(get(d.path(), Core::Gambatte), [3, 3, 3, 3]);
+        // Keep this core's (Gambatte's): it goes into mGBA's save, RTC tail kept.
+        share_resolve(d.path(), "Pokemon Crystal", Core::Gambatte, Platform::Gbc, None, false).unwrap();
+        assert_eq!(get(d.path(), Core::Mgba), [3, 3, 3, 3, 0xEE]);
+        assert_eq!(std::fs::read(d.path().join("mGBA/Pokemon Crystal.srm.before-gambatte")).unwrap(),
+            [2, 2, 2, 2, 0xEE]);
+        assert_eq!(share_check(d.path(), "Pokemon Crystal", Core::Gambatte, Platform::Gbc, None).unwrap(),
+            Share::Same);
+        // Or keep the other core's.
+        put(d.path(), Core::Mgba, &[4, 4, 4, 4, 0xEE], 3);
+        put(d.path(), Core::Gambatte, &[6, 6, 6, 6], 2);
+        share_resolve(d.path(), "Pokemon Crystal", Core::Gambatte, Platform::Gbc, None, true).unwrap();
+        assert_eq!(get(d.path(), Core::Gambatte), [4, 4, 4, 4], "mGBA's RTC tail stays out of Gambatte's");
+    }
+
+    #[test]
+    fn mirror_after_a_save_updates_the_other_core_unless_it_moved_on() {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), Core::Mgba, &[1, 1, 1, 1, 0xEE], 100);
+        put(d.path(), Core::Gambatte, &[1, 1, 1, 1], 100);
+        carry_battery(d.path(), "Pokemon Crystal", Core::Gambatte, Platform::Gbc).unwrap();
+        put(d.path(), Core::Gambatte, &[8, 8, 8, 8], 1);
+        assert!(share_mirror(d.path(), "Pokemon Crystal", Core::Gambatte, Platform::Gbc, None).unwrap());
+        assert_eq!(get(d.path(), Core::Mgba), [8, 8, 8, 8, 0xEE]);
+        // mGBA's save changed outside slot.: left alone, asked about later.
+        put(d.path(), Core::Mgba, &[2, 2, 2, 2, 0xEE], 1);
+        put(d.path(), Core::Gambatte, &[9, 9, 9, 9], 1);
+        assert!(!share_mirror(d.path(), "Pokemon Crystal", Core::Gambatte, Platform::Gbc, None).unwrap());
+        assert_eq!(get(d.path(), Core::Mgba), [2, 2, 2, 2, 0xEE]);
+        assert_eq!(share_check(d.path(), "Pokemon Crystal", Core::Gambatte, Platform::Gbc, None).unwrap(),
+            Share::Conflict);
+        // Shared before 3.0.2 (no record): an older file of the other core follows.
+        let f = tempfile::tempdir().unwrap();
+        put(f.path(), Core::Mgba, &[1, 1, 1, 1, 0xEE], 100);
+        put(f.path(), Core::Gambatte, &[2, 2, 2, 2], 1);
+        assert!(share_mirror(f.path(), "Pokemon Crystal", Core::Gambatte, Platform::Gbc, None).unwrap());
+        assert_eq!(get(f.path(), Core::Mgba), [2, 2, 2, 2, 0xEE]);
+        // A core that never ran the cart isn't given a file it would shape differently.
+        let e = tempfile::tempdir().unwrap();
+        put(e.path(), Core::Gambatte, &[3; 4], 1);
+        assert!(!share_mirror(e.path(), "Pokemon Crystal", Core::Gambatte, Platform::Gbc, None).unwrap());
+        assert!(!e.path().join("mGBA/Pokemon Crystal.srm").exists());
     }
 
     fn md_header(product: &str, ra: &[u8; 3]) -> Vec<u8> {
@@ -307,6 +569,15 @@ mod tests {
             Platform::Md, Some(&rom)).unwrap());
         assert!(!carry_battery(d.path(), "Phantasy Star IV", Core::GenesisPlusGx, Platform::Md).unwrap(),
             "without its ROM a Mega Drive cart never shares");
+    }
+
+    #[test]
+    fn extensions_name_their_two_core_systems() {
+        assert_eq!(platform_for_extension("gbc"), Some(Platform::Gbc));
+        assert_eq!(platform_for_extension(".GB"), Some(Platform::Gb));
+        assert_eq!(platform_for_extension("sfc"), Some(Platform::Snes));
+        assert_eq!(platform_for_extension("gba"), None);
+        assert_eq!(other_core_text(Core::Gambatte, Platform::Gbc), Some("mGBA"));
     }
 
     #[test]

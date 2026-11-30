@@ -396,8 +396,16 @@ internal object RetroArchStorage {
     }
 
     /** Returns human-readable export errors; no silent data loss. */
-    fun exportAfterSave(context: Context, target: Target): List<String> {
+    fun exportAfterSave(context: Context, target: Target, mirroredCore: String = ""): List<String> {
         val failures = mutableListOf<String>()
+        if (mirroredCore.isNotEmpty() && mirroredCore in CORES) {
+            try {
+                exportMirroredSave(context, target, mirroredCore)?.let { failures.add(it) }
+            } catch (e: Exception) {
+                Log.e(TAG, "Shared save copy for $mirroredCore deferred", e)
+                failures.add("Shared save sync deferred: " + (e.message ?: "check existing saves"))
+            }
+        }
         if (target.isGba && target.shareGbaSaves) {
             try {
                 exportSharedGba(context, target)
@@ -510,6 +518,29 @@ internal object RetroArchStorage {
      *  verified. If existing mGBA/gpSP saves disagree without a reliable
      *  common ancestor, NEVER choose a winner behind the user's back.
      */
+    /** Share Core Saves (not GBA): the native side just copied this game's
+     *  battery into [other]'s private save. Its folder copy follows, unless
+     *  that file changed outside slot. since (it isn't the copy the native
+     *  side replaced, kept as .before-<core>): then it is left alone. */
+    private fun exportMirroredSave(context: Context, target: Target, other: String): String? {
+        val tree = target.savesTree ?: return null
+        val name = target.stem + ".srm"
+        val private = File(context.filesDir, "Saves/$other/$name")
+        val data = private.takeIf { it.isFile }?.readBytes() ?: return null
+        if (data.isEmpty() || data.size > MAX_SAVE) return null
+        val replaced = File(context.filesDir, "Saves/$other/$name.before-${coreLower(target.core)}")
+            .takeIf { it.isFile }?.readBytes()
+        val inFolder = readNamed(context, tree, other, name, MAX_SAVE)
+        if (inFolder != null && !inFolder.contentEquals(data) &&
+            (replaced == null || !inFolder.contentEquals(replaced))) {
+            return "Shared save sync deferred: $other's save in your folder changed outside slot."
+        }
+        if (inFolder == null || !inFolder.contentEquals(data)) {
+            writeSaf(context, tree, other, name, data, isState = false)
+        }
+        return null
+    }
+
     private fun sharedFiles(context: Context, target: Target): Pair<File, File> {
         val root = File(context.filesDir, "Saves/SharedGBA").apply { mkdirs() }
         val snapshot = File(root, target.romIdentity + ".srm")

@@ -155,7 +155,7 @@ fn session(root: &Path, failure: Failure) -> (GameSession, Arc<Mutex<Calls>>) {
         linked_boot: None,
         gpsp_serial: "auto",
         rom_path: root.join("test.gba"),
-        rom_stem: "test".into(),
+        rom_stem: "test".into(), share_platform: slot_store::Platform::Gba,
         disc_memory: None,
         save: root.join("test.srm"),
         rtc: root.join("test.rtc"),
