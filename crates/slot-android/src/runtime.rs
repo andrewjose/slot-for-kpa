@@ -1239,6 +1239,9 @@ struct Engine {
     /// Controllers pressed since slot. started (Port 1 follows the hands).
     /// Controllers pressed since slot. started, and when last.
     pressed_fps: Vec<(String, Instant)>,
+    /// When slot. started: a Port 1 controller not pressed since counts as
+    /// idle only after PORT1_IDLE from here.
+    controls_started: Instant,
     // Bumped on every Controls change: the game's layouts are resolved
     // again (with the X/Y Buttons setting they were resolved with).
     controls_rev: u64,
@@ -1977,7 +1980,7 @@ impl Engine {
             cheat_sources: Vec::new(),
             cheat_source: 0,
             port2_remote_noticed: false,
-            builtin_seen: false, pressed_fps: Vec::new(),
+            builtin_seen: false, pressed_fps: Vec::new(), controls_started: Instant::now(),
             controls_rev: 0,
             layouts_for: None,
             hk_mod_down: false,

@@ -293,13 +293,18 @@ impl Engine {
     /// new name after sleep), or - the handheld's own controls only, in a
     /// one-player game - when Port 1's controller hasn't pressed a thing
     /// since slot. started. A connected controller in use keeps Port 1.
-    pub(super) fn reclaim_port1(&mut self, fp: &str) {
+    pub(super) fn reclaim_port1(&mut self, fp: &str, stick: bool) {
         if self.controls.port_of(fp) == Some(0) { return; }
         let owner = self.controls.on_port(0).unwrap_or("").to_owned();
         let owner_gone = owner.is_empty() || !self.pad_connected(&owner);
-        let owner_idle = self.pressed_fps.iter().find(|(p, _)| *p == owner)
-            .is_none_or(|(_, at)| at.elapsed() >= controls::PORT1_IDLE);
-        let Some(why) = controls::port1_takeover(self.controls_moment(), fp, owner_gone, owner_idle)
+        // Still for PORT1_IDLE: since its last press, or, never pressed
+        // yet, since slot. started (review 2026-11-30: a pad not pressed
+        // yet this run used to count as idle at once).
+        let owner_idle = match self.pressed_fps.iter().find(|(p, _)| *p == owner) {
+            Some((_, at)) => at.elapsed() >= controls::PORT1_IDLE,
+            None => self.controls_started.elapsed() >= controls::PORT1_IDLE,
+        };
+        let Some(why) = controls::port1_takeover(self.controls_moment(), fp, stick, owner_gone, owner_idle)
             else { return };
         crate::game::log_launch_timing(&format!("Controller 1 reassigned: {owner:?} ({why}) -> {fp:?}"));
         self.controls.assign(0, fp);
@@ -374,7 +379,7 @@ impl Engine {
             self.persist_controls();
             set_message(format!("Controller 2: {}", self.pad_name(Some(fp.as_str()))));
         }
-        self.reclaim_port1(&fp);
+        self.reclaim_port1(&fp, stick);
         match self.pressed_fps.iter_mut().find(|(p, _)| *p == fp) {
             Some(entry) => entry.1 = std::time::Instant::now(),
             None => self.pressed_fps.push((fp.clone(), std::time::Instant::now())),
