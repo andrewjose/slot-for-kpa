@@ -352,11 +352,13 @@ pub const PORT1_IDLE: std::time::Duration = std::time::Duration::from_secs(10);
 /// Thor's own pad can flip between being listed as built-in and as an Xbox
 /// pad, and whichever name it presses under must play (Andrew, 2026-11-29:
 /// controls dead in game until a restart). Two-player games only move it
-/// when Port 1's controller is gone.
-pub fn port1_takeover(moment: Moment, fp: &str, owner_gone: bool, owner_idle: bool)
+/// when Port 1's controller is gone. Only a button takes it (`stick`: a
+/// stick's D-pad copy, which a drifting or bumped stick sends unasked;
+/// review 2026-11-30).
+pub fn port1_takeover(moment: Moment, fp: &str, stick: bool, owner_gone: bool, owner_idle: bool)
     -> Option<&'static str>
 {
-    if !moment.playing || fp.is_empty() { return None; }
+    if !moment.playing || fp.is_empty() || stick { return None; }
     if owner_gone { return Some("not connected"); }
     (!moment.second_player && owner_idle).then_some("idle")
 }
@@ -1126,18 +1128,21 @@ mod tests {
         let two = Moment { playing: true, second_player: true };
         let menu = Moment { playing: false, second_player: false };
         // Port 1's pad gone (the Thor's own controls back under a new name).
-        assert_eq!(port1_takeover(one, "new-pad", true, true), Some("not connected"));
-        assert_eq!(port1_takeover(two, "new-pad", true, true), Some("not connected"));
+        assert_eq!(port1_takeover(one, "new-pad", false, true, true), Some("not connected"));
+        assert_eq!(port1_takeover(two, "new-pad", false, true, true), Some("not connected"));
         // One player: whoever presses while Port 1's controller is still
         // (the Thor's pad back under its other name included).
-        assert_eq!(port1_takeover(one, BUILTIN, false, true), Some("idle"));
-        assert_eq!(port1_takeover(one, "xbox-pad", false, true), Some("idle"));
-        assert_eq!(port1_takeover(two, BUILTIN, false, true), None);
+        assert_eq!(port1_takeover(one, BUILTIN, false, false, true), Some("idle"));
+        assert_eq!(port1_takeover(one, "xbox-pad", false, false, true), Some("idle"));
+        assert_eq!(port1_takeover(two, BUILTIN, false, false, true), None);
         // A pad in use keeps Port 1.
-        assert_eq!(port1_takeover(one, BUILTIN, false, false), None);
-        assert_eq!(port1_takeover(one, "other-pad", false, false), None);
+        assert_eq!(port1_takeover(one, BUILTIN, false, false, false), None);
+        assert_eq!(port1_takeover(one, "other-pad", false, false, false), None);
         // Menus never move anything.
-        assert_eq!(port1_takeover(menu, BUILTIN, true, true), None);
+        assert_eq!(port1_takeover(menu, BUILTIN, false, true, true), None);
+        // A stick (drift, a bump) never takes it, even from a pad that's gone.
+        assert_eq!(port1_takeover(one, "xbox-pad", true, false, true), None);
+        assert_eq!(port1_takeover(one, "new-pad", true, true, true), None);
     }
 
     #[test]
