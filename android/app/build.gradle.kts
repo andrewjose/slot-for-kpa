@@ -22,7 +22,7 @@ android {
         // CI run number (SLOT_FORK_RUN), above every 2.2.2-fork.N build
         // (357000 + N), so updates over the air keep working.
         versionCode = 3000000
-        versionName = "3.0.2"
+        versionName = "3.0.3"
         System.getenv("SLOT_FORK_RUN")?.toIntOrNull()?.let { run ->
             versionCode = 3000000 + run
         }
