@@ -1,5 +1,7 @@
 # slot. for KONKR (andrewjose/slot-for-kpa) — HANDOFF / status
 
+## NOW (2026-12-05 20:57, Andrew): Claude (cloud chat) implements the hard items itself: (1) controller layout calibration, (2) multiple ROM folders, (3) N64 shelf via Joey64, (4) PS2 shelf via ARMSX2 (added 21:11). PokéDaisy DEFERRED. ALL FOUR DONE on wip (bba4f68); waiting on Andrew's OK to build 3.0.3. Code on wip/next-release, tests, then ask Andrew before building 3.0.3. OpenCode takes the small items/release chores later. Progress lines below under "Progress 2026-12-05".
+
 ## LOCAL SETUP (OpenCode in WSL, from 2026-12-03)
 Andrew moved slot AJ to OpenCode in WSL Ubuntu (like LADX D9). Everything needed is on the PC or GitHub:
 - Code: github.com/andrewjose/slot-for-kpa, branch `wip/next-release` (all pushed; HEAD 77b6476 at hand-off). Clone in WSL: `~/slot-for-kpa`.
@@ -162,3 +164,6 @@ _Last updated 2026-11-27._
 - Features go on `pr/*` branches. Only plumbing goes on the build branch.
 - Builds are named `slot v<ver> (<code>) test run N - <features>`. The previous run moves to `archived\`.
 - The personal APK and the BIOS are never published.
+- Progress 2026-12-05: (1) Face Buttons calibration DONE 05:04 UTC, commit pushed to wip (controls.rs Pad.face_asked/a_bottom/set_face/menu_code, Listen::Face, PortRow::Face; controls_ui.rs pad_key auto-prompt + menu_code, start_face_setup). 496 tests pass. Next: (2) multiple ROM folders.
+- Progress 2026-12-05: (2) multiple ROM folders DONE (RomFolders.MORE/REQUEST_MORE/parseMore/encodeMore, merge marks duplicate titles '(folder)'; MainActivity chooseRomFolder Add Another / Remove a Folder, onActivityResult REQUEST_MORE, scanRoots labels; RomFoldersTest +2). Kotlin checked locally with a shim; full compile in CI. Next: (3) N64 shelf.
+- Progress 2026-12-05: (3) N64 shelf via Joey64 DONE and (4) PS2 shelf via ARMSX2 DONE (Andrew 21:11 'Let's do armsx2 launcher as well'), commit bba4f68 pushed to wip. Platform::N64/Ps2, Core::Joey64/Armsx2 (external); handoff string '<dir_name>\n<uri>'; Kotlin Joey64Handoff/Armsx2Handoff (com.armsx2 -> .nightly -> come.nanodata.armsx2, activity com.armsx2.BootSplashActivity); PS2 = iso/chd/cso/zso/gz inside a PS2 folder or ONE SYSTEM PS2 root. 496 Rust tests pass; Systems.kt checked with kotlinc. NEXT: ask Andrew before building 3.0.3 (Share Core Saves, calibration, ROM folders, N64, PS2).
