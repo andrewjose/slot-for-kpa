@@ -19,13 +19,19 @@ pub enum Platform {
     /// PSP: a launcher shelf. slot. shows the games and hands each one to
     /// the PPSSPP app (Andrew, 2026-11-23: slot. as a launcher); no core.
     Psp,
+    /// Nintendo 64: a launcher shelf like the PSP's, its games handed to the
+    /// Joey64 app (Andrew, 2026-11-30).
+    N64,
+    /// PlayStation 2: a launcher shelf, its games handed to the ARMSX2 app
+    /// (Andrew, 2026-12-05). Discs, read where they are.
+    Ps2,
 }
 
 impl Platform {
-    pub const ALL: [Platform; 9] = [
+    pub const ALL: [Platform; 11] = [
         Platform::Gba, Platform::Gb, Platform::Gbc,
         Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd,
-        Platform::Psp,
+        Platform::Psp, Platform::N64, Platform::Ps2,
     ];
 
     pub fn name(self) -> &'static str {
@@ -39,6 +45,8 @@ impl Platform {
             Platform::Psx => "PlayStation",
             Platform::Tgcd => "TurboGrafx-CD",
             Platform::Psp => "PSP",
+            Platform::N64 => "Nintendo 64",
+            Platform::Ps2 => "PlayStation 2",
         }
     }
 
@@ -53,6 +61,8 @@ impl Platform {
             Platform::Psx => "PSX",
             Platform::Tgcd => "TGCD",
             Platform::Psp => "PSP",
+            Platform::N64 => "N64",
+            Platform::Ps2 => "PS2",
         }
     }
 
@@ -75,6 +85,10 @@ impl Platform {
             Platform::Tgcd => &["chd", "cue"],
             // In a PSP folder (Android): an ISO, CSO or CHD is a UMD there.
             Platform::Psp => &["iso", "cso", "chd", "pbp"],
+            // Big-endian, byte-swapped and little-endian dumps (Joey64 reads all three).
+            Platform::N64 => &["z64", "n64", "v64"],
+            // In a PS2 folder (Android): its discs are PS2 games there.
+            Platform::Ps2 => &["iso", "chd", "cso", "zso", "gz"],
         }
     }
 
@@ -87,13 +101,13 @@ impl Platform {
     /// A disc system: the game stays in the library (hundreds of MB),
     /// the core reads it by path.
     pub fn disc(self) -> bool {
-        matches!(self, Platform::Psx | Platform::Tgcd | Platform::Psp)
+        matches!(self, Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::Ps2)
     }
 
-    /// A launcher shelf: its games run in another app (PSP in PPSSPP),
-    /// not in slot.
+    /// A launcher shelf: its games run in another app (PSP in PPSSPP, N64
+    /// in Joey64), not in slot.
     pub fn external(self) -> bool {
-        self == Platform::Psp
+        matches!(self, Platform::Psp | Platform::N64 | Platform::Ps2)
     }
 
     /// The usual picture: for the home consoles, what the core shows most
@@ -108,6 +122,8 @@ impl Platform {
             Platform::Psx => (320, 240),
             Platform::Tgcd => (256, 224),
             Platform::Psp => (480, 272),
+            Platform::N64 => (320, 240),
+            Platform::Ps2 => (640, 448),
         }
     }
 

@@ -40,6 +40,12 @@ impl HomeMould {
             Platform::Psx | Platform::Tgcd => Some(HomeMould::JewelCase),
             // PSP games come in a tall UMD case, the cover shown whole.
             Platform::Psp => Some(HomeMould::Umd),
+            // No N64 cartridge mould yet: the Super Nintendo's (the closest
+            // wide cart) until one is drawn.
+            Platform::N64 => Some(HomeMould::Snes),
+            // PS2 games come in a tall DVD case: the UMD case (also tall, the
+            // cover shown whole) until a DVD case is drawn.
+            Platform::Ps2 => Some(HomeMould::Umd),
             Platform::Gba | Platform::Gb | Platform::Gbc => None,
         }
     }
@@ -146,7 +152,8 @@ pub fn home_shell(platform: Platform, stem: &str, region: &str, maker: &str) -> 
         Platform::Snes => HomeSystem::Snes,
         Platform::Md => HomeSystem::Md,
         // One plain shell for every disc: no regional or publisher shells.
-        Platform::Gba | Platform::Gb | Platform::Gbc | Platform::Psx | Platform::Tgcd | Platform::Psp => return None,
+        Platform::Gba | Platform::Gb | Platform::Gbc | Platform::Psx | Platform::Tgcd | Platform::Psp
+        | Platform::N64 | Platform::Ps2 => return None,
     };
     let (mould, colour, glitter) = home_pick(system, stem, region, maker);
     let finish = if glitter { ShellFinish::Glitter } else { ShellFinish::Solid };

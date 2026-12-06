@@ -141,7 +141,8 @@ enum Input {
 
 static INPUT: Mutex<VecDeque<Input>> = Mutex::new(VecDeque::new());
 static REQUEST: Mutex<Option<String>> = Mutex::new(None);
-/// A game for another app (a PSP game for PPSSPP): Android starts it.
+/// A game for another app, as "<system dir name>\n<document URI>" (a PSP
+/// game for PPSSPP, an N64 game for Joey64, a PS2 game for ARMSX2): Android starts it.
 pub(crate) static HANDOFF: Mutex<Option<String>> = Mutex::new(None);
 // The core the requested cart boots on, as its platform resolves it: Android
 // names the save folder from it before the ROM is opened.
@@ -4752,8 +4753,10 @@ impl Engine {
                             .get(self.shelves[self.active].index)
                             .is_some_and(|cart| cart.platform.external()) => {
                             let cart = &self.shelves[self.active].carts[self.shelves[self.active].index];
+                            // "<system>\n<uri>": Android picks the app (PSP -> PPSSPP, N64 -> Joey64, PS2 -> ARMSX2).
                             let uri = cart.rom.to_string_lossy().into_owned();
-                            *HANDOFF.lock().unwrap_or_else(|e| e.into_inner()) = Some(uri);
+                            let handoff = format!("{}\n{uri}", cart.platform.dir_name());
+                            *HANDOFF.lock().unwrap_or_else(|e| e.into_inner()) = Some(handoff);
                             return;
                         }
                         96 if !self.inserted && !self.shelves[self.active].carts.is_empty() => {
@@ -5657,7 +5660,7 @@ impl Engine {
             (Platform::Psx | Platform::Tgcd,false)=>&[120,124],
             (Platform::Psx | Platform::Tgcd,true)=>&[120,124,90],
             // PSP games play in PPSSPP: nothing of slot.'s to set.
-            (Platform::Psp,_)=>&[],
+            (Platform::Psp | Platform::N64 | Platform::Ps2,_)=>&[],
         }
     }
     fn screen_keys(platform: Platform)-> &'static [usize] {
@@ -5682,7 +5685,7 @@ impl Engine {
             (Platform::Psx,true)=>&[SCREEN_SIZE_KEY,70,72],
             (Platform::Tgcd,false)=>&[SCREEN_SIZE_KEY,73],
             (Platform::Tgcd,true)=>&[SCREEN_SIZE_KEY,73,75],
-            (Platform::Psp,_)=>&[],
+            (Platform::Psp | Platform::N64 | Platform::Ps2,_)=>&[],
         }
     }
     // Settings > Systems opens with the system's default core, then its
@@ -5762,7 +5765,7 @@ impl Engine {
             (Platform::Psx | Platform::Tgcd,true,_)=>&[124],
             (Platform::Psx | Platform::Tgcd,false,false)=>&[120,124],
             (Platform::Psx | Platform::Tgcd,false,true)=>&[120,124,90],
-            (Platform::Psp,_,_)=>&[],
+            (Platform::Psp | Platform::N64 | Platform::Ps2,_,_)=>&[],
         }
     }
     fn system_keys(platform: Platform)-> &'static [usize] {
@@ -5796,7 +5799,7 @@ impl Engine {
             (Platform::Tgcd,true,_)=>&[73],
             (Platform::Tgcd,false,false)=>&[SCREEN_SIZE_KEY,73],
             (Platform::Tgcd,false,true)=>&[SCREEN_SIZE_KEY,73,75],
-            (Platform::Psp,_,_)=>&[],
+            (Platform::Psp | Platform::N64 | Platform::Ps2,_,_)=>&[],
         }
     }
     fn core_key_platform(key:usize)->Option<Platform> {

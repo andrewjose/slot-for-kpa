@@ -61,7 +61,7 @@ mod tests {
             store(&dir,&focus).unwrap();
             assert_eq!(load(&dir),Some(focus));
         }
-        std::fs::write(dir.join(FILE), br#"{"rack":11,"uri":"content://roms/bad"}"#).unwrap();
+        std::fs::write(dir.join(FILE), format!(r#"{{"rack":{},"uri":"content://roms/bad"}}"#, slot_store::Platform::ALL.len() + 2)).unwrap();
         assert_eq!(load(&dir), None, "out-of-range rack must not restore");
         std::fs::remove_dir_all(dir).unwrap();
     }

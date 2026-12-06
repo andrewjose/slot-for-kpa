@@ -23,14 +23,18 @@ pub enum Core {
     MednafenPceFast,
     /// Not a libretro core: the PPSSPP app, which a PSP game is handed to.
     Ppsspp,
+    /// Not a libretro core: the Joey64 app, which an N64 game is handed to.
+    Joey64,
+    /// Not a libretro core: the ARMSX2 app, which a PS2 game is handed to.
+    Armsx2,
 }
 
 impl Core {
-    pub const ALL: [Core; 12] = [
+    pub const ALL: [Core; 14] = [
         Core::Mgba, Core::Gpsp, Core::Gambatte,
         Core::Fceumm, Core::Nestopia, Core::Snes9x, Core::Bsnes,
         Core::GenesisPlusGx, Core::Picodrive, Core::PcsxRearmed, Core::MednafenPceFast,
-        Core::Ppsspp,
+        Core::Ppsspp, Core::Joey64, Core::Armsx2,
     ];
 
     /// The libretro cores slot. ships (lib{as_str}_libretro.so).
@@ -42,7 +46,7 @@ impl Core {
 
     /// Another app, not a core slot. runs.
     pub fn external(self) -> bool {
-        self == Core::Ppsspp
+        matches!(self, Core::Ppsspp | Core::Joey64 | Core::Armsx2)
     }
 
     /// libretro's own core name: lib{as_str}_libretro.so, and the key
@@ -61,6 +65,8 @@ impl Core {
             Core::PcsxRearmed => "pcsx_rearmed",
             Core::MednafenPceFast => "mednafen_pce_fast",
             Core::Ppsspp => "ppsspp",
+            Core::Joey64 => "joey64",
+            Core::Armsx2 => "armsx2",
         }
     }
 
@@ -91,6 +97,8 @@ impl Core {
             Core::PcsxRearmed => "PCSX-ReARMed",
             Core::MednafenPceFast => "Beetle PCE Fast",
             Core::Ppsspp => "PPSSPP",
+            Core::Joey64 => "Joey64",
+            Core::Armsx2 => "ARMSX2",
         }
     }
 
@@ -113,6 +121,8 @@ impl Core {
             Platform::Psx => Core::PcsxRearmed,
             Platform::Tgcd => Core::MednafenPceFast,
             Platform::Psp => Core::Ppsspp,
+            Platform::N64 => Core::Joey64,
+            Platform::Ps2 => Core::Armsx2,
         }
     }
 
@@ -129,6 +139,8 @@ impl Core {
             Platform::Psx => Core::PcsxRearmed,
             Platform::Tgcd => Core::MednafenPceFast,
             Platform::Psp => Core::Ppsspp,
+            Platform::N64 => Core::Joey64,
+            Platform::Ps2 => Core::Armsx2,
         }
     }
 
@@ -136,7 +148,7 @@ impl Core {
     pub fn socket(self) -> usize {
         match self {
             Core::Mgba | Core::Fceumm | Core::Snes9x | Core::GenesisPlusGx | Core::PcsxRearmed
-            | Core::MednafenPceFast | Core::Ppsspp => 0,
+            | Core::MednafenPceFast | Core::Ppsspp | Core::Joey64 | Core::Armsx2 => 0,
             Core::Gpsp | Core::Gambatte | Core::Nestopia | Core::Bsnes | Core::Picodrive => 1,
         }
     }
@@ -184,6 +196,8 @@ pub fn default_key(platform: Platform) -> &'static str {
         Platform::Psx => "psx",
         Platform::Tgcd => "tgcd",
         Platform::Psp => "psp",
+        Platform::N64 => "n64",
+        Platform::Ps2 => "ps2",
     }
 }
 

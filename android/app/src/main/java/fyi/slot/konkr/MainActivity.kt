@@ -822,8 +822,22 @@ open class MainActivity : Activity() {
                 stopAudio()
             }
             drainPendingSaveFlush()
-            nativePollHandoff()?.let { uri ->
-                if (!PspHandoff.launch(this@MainActivity, Uri.parse(uri))) {
+            nativePollHandoff()?.let { handoff ->
+                // "<system>\n<uri>": PSP games go to PPSSPP, N64 games to Joey64,
+                // PS2 games to ARMSX2.
+                val system = handoff.substringBefore('\n', Systems.PSP)
+                val uri = Uri.parse(handoff.substringAfter('\n'))
+                if (system == Systems.N64) {
+                    if (!Joey64Handoff.launch(this@MainActivity, uri)) {
+                        SlotToast.makeText(this@MainActivity,
+                            "Install Joey64 to play N64 games.", Toast.LENGTH_LONG).show()
+                    }
+                } else if (system == Systems.PS2) {
+                    if (!Armsx2Handoff.launch(this@MainActivity, uri)) {
+                        SlotToast.makeText(this@MainActivity,
+                            "Install ARMSX2 to play PS2 games.", Toast.LENGTH_LONG).show()
+                    }
+                } else if (!PspHandoff.launch(this@MainActivity, uri)) {
                     SlotToast.makeText(this@MainActivity,
                         "Install PPSSPP to play PSP games.", Toast.LENGTH_LONG).show()
                 }
@@ -4185,7 +4199,8 @@ open class MainActivity : Activity() {
                     report(offset + done, if (total == 0) 0 else offset + total)
                 } }, { platform, colorOnly -> RomFolders.shelve(root, platform, colorOnly, own) },
                 tgcdTree = root.system == RomFolders.System.TGCD, keepPrevious = false,
-                pspTree = root.system == RomFolders.System.PSP)
+                pspTree = root.system == RomFolders.System.PSP,
+                ps2Tree = root.system == RomFolders.System.PS2)
             truncated = truncated || part.truncated
             parts.add(part.json)
             before += part.count

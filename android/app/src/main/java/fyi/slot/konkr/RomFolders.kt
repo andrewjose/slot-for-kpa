@@ -30,7 +30,9 @@ internal object RomFolders {
         MD(Systems.MD, "Mega Drive", "MD"),
         PSX(Systems.PSX, "PlayStation", "PSX"),
         TGCD(Systems.TGCD, "TurboGrafx-CD", "TGCD"),
-        PSP(Systems.PSP, "PSP", "PSP");
+        PSP(Systems.PSP, "PSP", "PSP"),
+        N64(Systems.N64, "Nintendo 64", "N64"),
+        PS2(Systems.PS2, "PlayStation 2", "PS2");
 
         companion object {
             fun of(platform: String): System? = entries.firstOrNull { it.platform == platform }

@@ -126,9 +126,11 @@ pub fn shell_for(cart: &Cart) -> Shell {
     match cart.platform {
         Platform::Gba => gba_shell_for(&cart.code),
         Platform::Gb | Platform::Gbc => gb_shell_for(&cart.rom),
-        Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx | Platform::Tgcd | Platform::Psp =>
-            crate::home::home_mould_of(cart)
+        Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx | Platform::Tgcd | Platform::Psp
+        | Platform::Ps2 => crate::home::home_mould_of(cart)
             .map_or(DEFAULT_SHELL, |m| shell(m.art().colour, Finish::Solid)),
+        // N64 carts were grey.
+        Platform::N64 => shell(N64_GREY, Finish::Solid),
     }
 }
 
@@ -350,6 +352,14 @@ const PSX_SWATCHES: &[Swatch] = &[
     swatch("Jewel case black", [18, 18, 19], Finish::Solid),
 ];
 
+/// The N64's standard grey cart.
+const N64_GREY: [u8; 3] = [0x7a, 0x7c, 0x80];
+const N64_SWATCHES: &[Swatch] = &[
+    swatch("Grey", N64_GREY, Finish::Solid),
+    swatch("Gold", [0xc8, 0xa2, 0x3c], Finish::Solid),
+    swatch("Black", [0x22, 0x22, 0x24], Finish::Solid),
+];
+
 /// Colours no real cart came in, for fun, on every system.
 pub const FUN_SWATCHES: &[Swatch] = &[
     swatch("Cherry", [0xe0, 0x28, 0x3a], Finish::Solid),
@@ -372,6 +382,7 @@ pub fn system_swatches(platform: Platform) -> &'static [Swatch] {
         Platform::Nes => NES_SWATCHES,
         Platform::Snes => SNES_SWATCHES,
         Platform::Md => MD_SWATCHES,
-        Platform::Psx | Platform::Tgcd | Platform::Psp => PSX_SWATCHES,
+        Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::Ps2 => PSX_SWATCHES,
+        Platform::N64 => N64_SWATCHES,
     }
 }

@@ -28,6 +28,11 @@
         <package android:name="org.ppsspp.ppsspplegacy" />
         <package android:name="org.ppsspp.ppssppgold" />
         <package android:name="org.ppsspp.ppsspp" />
+        <!-- The N64 shelf hands its games to Joey64 (Joey64Handoff). -->
+        <package android:name="com.joeysretro.joey64" />
+        <package android:name="com.armsx2" />
+        <package android:name="com.armsx2.nightly" />
+        <package android:name="come.nanodata.armsx2" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

@@ -20,11 +20,17 @@ internal object Systems {
     const val TGCD = "TGCD"
     /** A launcher shelf: its games are handed to the PPSSPP app (PspHandoff). */
     const val PSP = "PSP"
+    /** A launcher shelf: its games are handed to the Joey64 app (Joey64Handoff). */
+    const val N64 = "N64"
+    /** A launcher shelf: its games are handed to the ARMSX2 app (Armsx2Handoff). */
+    const val PS2 = "PS2"
 
     private val NES_EXT = setOf("nes", "fc", "unf", "unif")
     private val SNES_EXT = setOf("sfc", "smc")
     // .bin is shared with other systems: only a SEGA header makes it a Mega Drive cart.
     private val MD_EXT = setOf("md", "gen", "smd", "bin")
+    /** Nintendo 64 dumps in all three byte orders (Joey64 reads each). */
+    val N64_EXT = setOf("z64", "n64", "v64")
     /** PlayStation discs: CHD, PBP, ISO, a cue sheet (its .bin tracks are
      *  found beside it at launch, DiscSource) or a playlist of them. */
     val DISC_EXT = setOf("chd", "pbp", "iso", "cue", "m3u")
@@ -36,6 +42,17 @@ internal object Systems {
 
     /** A folder whose ISOs, CHDs and PBPs are PSP games. */
     fun isPspFolder(name: String) = lower(name) in PSP_FOLDERS
+
+    /** PS2 discs, in a PS2 folder only (an ISO or CHD elsewhere is a
+     *  PlayStation's, a CSO a PSP's). ZSO and GZ are ARMSX2's compressed
+     *  ISOs; outside a PS2 folder the scan skips them (PS2_ONLY_EXT). */
+    val PS2_EXT = setOf("iso", "chd", "cso", "zso", "gz")
+    val PS2_ONLY_EXT = setOf("zso", "gz")
+    private val PS2_FOLDERS = setOf("ps2", "playstation 2", "playstation2", "sony ps2",
+        "playstation_2", "sony playstation 2")
+
+    /** A folder whose discs are PS2 games. */
+    fun isPs2Folder(name: String) = lower(name) in PS2_FOLDERS
 
     /** TurboGrafx-CD discs: a CHD or a cue sheet, in a TurboGrafx-CD folder
      *  (neither says which system it is for; elsewhere it is a PlayStation's).
@@ -50,14 +67,17 @@ internal object Systems {
 
     /** The shelf for a file found in a folder (`tgcdFolder`: in a
      *  TurboGrafx-CD folder, at any depth). */
-    fun platformFor(ext: String, tgcdFolder: Boolean, pspFolder: Boolean = false): String? = when {
+    fun platformFor(ext: String, tgcdFolder: Boolean, pspFolder: Boolean = false,
+                    ps2Folder: Boolean = false): String? = when {
+        ps2Folder && lower(ext) in PS2_EXT -> PS2
         pspFolder && lower(ext) in PSP_EXT -> PSP
         tgcdFolder && lower(ext) in TGCD_EXT -> TGCD
         else -> platformFor(ext)
     }
 
     /** Every cartridge (and disc) extension, without the .zip container. */
-    val ROM_EXTENSIONS: Set<String> = setOf("gba", "gb", "gbc") + NES_EXT + SNES_EXT + MD_EXT + DISC_EXT + "cso"
+    val ROM_EXTENSIONS: Set<String> = setOf("gba", "gb", "gbc") + NES_EXT + SNES_EXT + MD_EXT + DISC_EXT + "cso" +
+        N64_EXT + PS2_ONLY_EXT
 
     /** The cartridge home consoles: shells, labels and headers. */
     val HOME_PLATFORMS = setOf(NES, SNES, MD)
@@ -75,6 +95,9 @@ internal object Systems {
         in DISC_EXT -> PSX
         // Only the PSP compresses its UMDs this way.
         "cso" -> PSP
+        in N64_EXT -> N64
+        // Only found in a PS2 folder (the scan skips them elsewhere).
+        in PS2_ONLY_EXT -> PS2
         else -> null
     }
 
@@ -82,7 +105,7 @@ internal object Systems {
     fun isHome(ext: String) = platformFor(ext) in HOME_PLATFORMS || isDisc(ext)
 
     /** A disc image: read where it is, never copied into the cache. */
-    fun isDisc(ext: String) = lower(ext) in DISC_EXT || lower(ext) == "cso"
+    fun isDisc(ext: String) = lower(ext) in DISC_EXT || lower(ext) == "cso" || lower(ext) in PS2_ONLY_EXT
 
     /** libretro key -> RetroArch core name, also its saves/states folder. */
     private val FOLDERS = linkedMapOf(

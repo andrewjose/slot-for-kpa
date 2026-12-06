@@ -172,6 +172,8 @@ fn outlines(platform: Platform) -> Vec<(&'static str, Outline)> {
             ("Mega Drive EA", Outline::MegaDriveEa)][..],
         Platform::Psx | Platform::Tgcd => &[("Jewel case", Outline::JewelCase), ("UMD case", Outline::Umd)][..],
         Platform::Psp => &[("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase)][..],
+        Platform::N64 => &[("Cartridge", Outline::Snes)][..],
+        Platform::Ps2 => &[("DVD case", Outline::Umd), ("Jewel case", Outline::JewelCase)][..],
         Platform::Gba => &[][..],
     });
     out
@@ -259,6 +261,8 @@ pub(super) fn platform_key(platform: Platform) -> &'static str {
         Platform::Psx => "PSX",
         Platform::Tgcd => "TGCD",
         Platform::Psp => "PSP",
+        Platform::N64 => "N64",
+        Platform::Ps2 => "PS2",
     }
 }
 
@@ -274,6 +278,8 @@ pub(super) fn search_platforms(platform: Platform) -> &'static [&'static str] {
         Platform::Psx => &["PSX"],
         Platform::Tgcd => &["TGCD"],
         Platform::Psp => &["PSP"],
+        Platform::N64 => &["N64", "Nintendo 64"],
+        Platform::Ps2 => &["PS2", "PlayStation 2"],
     }
 }
 

@@ -62,9 +62,11 @@ internal object RomLibrary {
     internal fun sameIndex(before: String, after: String): Boolean =
         equivalentEntries(indexEntries(before), indexEntries(after))
     /** `tgcd`: inside a TurboGrafx-CD folder (Systems.isTgcdFolder);
-     *  `psp`: inside a PSP folder (Systems.isPspFolder). */
+     *  `psp`: inside a PSP folder (Systems.isPspFolder);
+     *  `ps2`: inside a PS2 folder (Systems.isPs2Folder). */
     private data class Directory(val id: String, val depth: Int, val folder: String,
-                                 val tgcd: Boolean = false, val psp: Boolean = false)
+                                 val tgcd: Boolean = false, val psp: Boolean = false,
+                                 val ps2: Boolean = false)
     /** A cart file listed in the first pass, read in the second. */
     private data class Candidate(val id: String, val name: String, val extension: String,
                                  val size: Long, val modified: Long, val dir: Directory)
@@ -89,7 +91,7 @@ internal object RomLibrary {
              progress: ((done: Int, total: Int) -> Unit)? = null,
              shelve: ((platform: String, colorOnly: Boolean) -> String?)? = null,
              tgcdTree: Boolean = false, keepPrevious: Boolean = true,
-             pspTree: Boolean = false): ScanResult {
+             pspTree: Boolean = false, ps2Tree: Boolean = false): ScanResult {
         val previous = LinkedHashMap<String, JSONObject>()
         val cachedJson = oldGamesJson ?: try {
             val cache = java.io.File(context.filesDir, "rom-library-cache-v1.json")
@@ -121,7 +123,7 @@ internal object RomLibrary {
         val seen = HashSet<String>()
         // Search the user-selected SAF tree, including custom layouts, but
         // skip folders that ES-DE names after systems slot. does not run.
-        pending.add(Directory(rootId, 0, "", tgcdTree, pspTree))
+        pending.add(Directory(rootId, 0, "", tgcdTree, pspTree, ps2Tree))
         android.util.Log.i("SlotKonkr", "ROM scan scope: selected tree without other systems' folders")
         val games = JSONArray()
         var directories = 0
@@ -163,13 +165,16 @@ internal object RomLibrary {
                         if (dir.depth < MAX_DEPTH && !ignoredDirectory(name)) {
                             pending.add(Directory(id, dir.depth + 1, name,
                                 dir.tgcd || Systems.isTgcdFolder(name),
-                                dir.psp || Systems.isPspFolder(name)))
+                                dir.psp || Systems.isPspFolder(name),
+                                dir.ps2 || Systems.isPs2Folder(name)))
                         }
                         continue
                     }
 
                     val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
                     if (!isSupportedRomExtension(extension)) continue
+                    // A .gz or .zso is a PS2 disc only in a PS2 folder.
+                    if (extension in Systems.PS2_ONLY_EXT && !dir.ps2) continue
                     if (found.size >= MAX_CANDIDATES) {
                         truncated = true
                         break
@@ -251,7 +256,7 @@ internal object RomLibrary {
                 // index from before the TurboGrafx-CD shelf filed every CHD
                 // as a PlayStation's.
                 platform = if (Systems.isDisc(embeddedExtension))
-                    Systems.platformFor(embeddedExtension, dir.tgcd, dir.psp)!!
+                    Systems.platformFor(embeddedExtension, dir.tgcd, dir.psp, dir.ps2)!!
                 else old.optString("platform")
                 gbTitle = old.optString("gb_title")
                 gbCode = old.optString("gb_code")
@@ -296,7 +301,7 @@ internal object RomLibrary {
                 val gbColor = !gba && !home && (embeddedExtension == "gbc" || colorOnly ||
                     container == "gbc" || container == "game boy color")
                 platform = when {
-                    home -> Systems.platformFor(embeddedExtension, dir.tgcd, dir.psp)!!
+                    home -> Systems.platformFor(embeddedExtension, dir.tgcd, dir.psp, dir.ps2)!!
                     gba -> "GBA"
                     gbColor -> "GBC"
                     else -> "GB"
@@ -393,10 +398,10 @@ internal object RomLibrary {
         "gamegear", "gc", "gmaster", "gx4000", "intellivision", "j2me", "kodi", "laserdisc",
         "lcdgames", "lowresnx", "lutro", "macintosh", "mame", "mame-advmame", "mastersystem",
         "megacd", "megacdjp", "megaduck", "mess", "model2", "model3", "moto", "msx", "msx1",
-        "msx2", "msxturbor", "mugen", "multivision", "n3ds", "n64", "n64dd", "naomi",
+        "msx2", "msxturbor", "mugen", "multivision", "n3ds", "n64dd", "naomi",
         "naomi2", "naomigd", "nds", "neogeo", "neogeocd", "neogeocdjp", "ngage", "ngp",
         "ngpc", "odyssey2", "openbor", "oric", "palm", "pc", "pc88", "pc98", "pcarcade",
-        "pcengine", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps2", "ps3",
+        "pcengine", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps3",
         "ps4", "psvita", "pv1000", "quake", "samcoupe", "saturn", "saturnjp",
         "scummvm", "scv", "sega32x", "sega32xjp", "sega32xna", "segacd", "sg-1000",
         "solarus", "spectravideo", "steam", "stv", "supergrafx", "supervision", "supracan",

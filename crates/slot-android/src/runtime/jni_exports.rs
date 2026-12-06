@@ -903,7 +903,7 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePollLaunchUri(
     }
 }
 
-/// A game to hand to another app (a PSP game's document URI), once.
+/// A game to hand to another app ("<system>\n<document URI>"), once.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePollHandoff(
     env: JNIEnv<'_>, _this: JObject<'_>,

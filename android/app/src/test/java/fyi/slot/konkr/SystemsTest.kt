@@ -61,6 +61,25 @@ class SystemsTest {
         assertEquals("org.ppsspp.ppsspp", PspHandoff.PACKAGES.last())
     }
 
+    @Test fun n64DumpsInEveryByteOrderGoToTheN64Shelf() {
+        for (ext in listOf("z64", "n64", "V64")) assertEquals("N64", Systems.platformFor(ext))
+        assertTrue("z64" in Systems.ROM_EXTENSIONS)
+        assertFalse("n64" in RomLibrary.OTHER_SYSTEM_DIRECTORIES)
+        assertEquals("com.joeysretro.joey64", Joey64Handoff.PACKAGE)
+    }
+
+    @Test fun discsInAPs2FolderArePs2Games() {
+        for (ext in listOf("iso", "chd", "cso", "zso", "gz"))
+            assertEquals(ext, "PS2", Systems.platformFor(ext, tgcdFolder = false, ps2Folder = true))
+        assertEquals("PSX", Systems.platformFor("iso", tgcdFolder = false))
+        assertEquals("PSP", Systems.platformFor("cso", tgcdFolder = false))
+        assertTrue(Systems.isPs2Folder("PS2") && Systems.isPs2Folder("PlayStation 2"))
+        assertFalse(Systems.isPs2Folder("psx"))
+        assertTrue(Systems.isDisc("zso") && "gz" in Systems.ROM_EXTENSIONS)
+        assertFalse("ps2" in RomLibrary.OTHER_SYSTEM_DIRECTORIES)
+        assertEquals("com.armsx2", Armsx2Handoff.PACKAGES.first())
+    }
+
     @Test fun aChdInATurboGrafxCdFolderIsATurboGrafxCdGame() {
         assertEquals("TGCD", Systems.platformFor("chd", tgcdFolder = true))
         assertEquals("PSX", Systems.platformFor("chd", tgcdFolder = false))
