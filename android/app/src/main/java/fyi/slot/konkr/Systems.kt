@@ -96,8 +96,6 @@ internal object Systems {
         // Only the PSP compresses its UMDs this way.
         "cso" -> PSP
         in N64_EXT -> N64
-        // Only found in a PS2 folder (the scan skips them elsewhere).
-        in PS2_ONLY_EXT -> PS2
         else -> null
     }
 
