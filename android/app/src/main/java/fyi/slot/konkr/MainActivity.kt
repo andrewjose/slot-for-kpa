@@ -2967,7 +2967,8 @@ open class MainActivity : Activity() {
         val own = RomFolders.System.entries.mapNotNull { system ->
             prefs.getString(RomFolders.key(system), null)?.let { system to it }
         }.toMap()
-        return RomFolders.roots(prefs.getString(ROM_ROOT, null), own)
+        return RomFolders.roots(prefs.getString(ROM_ROOT, null), own,
+            RomFolders.parseMore(prefs.getString(RomFolders.MORE, null)))
     }
 
     /** Told once a run: the ROM folder was chosen before slot. kept saves
@@ -3053,22 +3054,65 @@ open class MainActivity : Activity() {
     private fun chooseRomFolder() {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val all = prefs.getString(ROM_ROOT, null)
+        val more = RomFolders.parseMore(prefs.getString(RomFolders.MORE, null))
         val own = RomFolders.System.entries.filter { prefs.getString(RomFolders.key(it), null) != null }
-        if (all == null && own.isEmpty()) {
+        if (all == null && more.isEmpty() && own.isEmpty()) {
             openRomFolderPicker()
             return
         }
-        val summary = "All systems: " + (romFolderName(all) ?: "not set") +
+        val folders = (listOfNotNull(all) + more).map { romFolderName(it) ?: "unavailable" }
+        val summary = "All systems: " + folders.joinToString(", ").ifEmpty { "not set" } +
             "\nOwn folder: " + own.joinToString(", ") { it.short }.ifEmpty { "none" }
         val dialog = SlotModalDialog(this, "ROM FOLDER", summary)
-        dialog.addButton("ALL SYSTEMS") {
+        dialog.addButton(if (more.isEmpty()) "ALL SYSTEMS" else "CHANGE FIRST FOLDER") {
             dialog.dismiss()
             openRomFolderPicker()
+        }
+        if (all != null) {
+            dialog.addButton("ADD ANOTHER FOLDER") {
+                dialog.dismiss()
+                openRomFolderPicker(more = true)
+            }
+        }
+        if (more.isNotEmpty()) {
+            dialog.addButton("REMOVE A FOLDER") {
+                dialog.dismiss()
+                chooseRomFolderToRemove()
+            }
         }
         dialog.addButton("ONE SYSTEM") {
             dialog.dismiss()
             chooseRomSystem()
         }
+        dialog.show()
+    }
+
+    /** Library > Choose ROM Folder > Remove a Folder: one of the All Systems
+     *  folders leaves the library (its games leave the shelves; saves and
+     *  states are not touched). Removing the first one makes the next first. */
+    private fun chooseRomFolderToRemove() {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val all = prefs.getString(ROM_ROOT, null)
+        val more = RomFolders.parseMore(prefs.getString(RomFolders.MORE, null))
+        val folders = listOfNotNull(all) + more
+        val dialog = SlotModalDialog(this, "REMOVE A FOLDER",
+            "Its games leave the shelves. Saves and states stay where they are.")
+        for (folder in folders) {
+            dialog.addButton((romFolderName(folder) ?: "Unavailable folder").uppercase(java.util.Locale.ROOT)) {
+                dialog.dismiss()
+                val left = folders.filter { it != folder }
+                val saved = prefs.edit().apply {
+                    if (left.isEmpty()) remove(ROM_ROOT) else putString(ROM_ROOT, left.first())
+                    putString(RomFolders.MORE, RomFolders.encodeMore(left.drop(1)))
+                }.commit()
+                SlotToast.makeText(this,
+                    if (saved) "${romFolderName(folder) ?: "That folder"} was removed from the library."
+                    else "Couldn't save this setting.",
+                    Toast.LENGTH_LONG).show()
+                if (saved) rescanRomFolders()
+            }
+        }
+        dialog.addButton("CANCEL") { dialog.dismiss() }
         dialog.show()
     }
 
@@ -3287,7 +3331,7 @@ open class MainActivity : Activity() {
     }
 
     /** The All Systems ROM folder, or `system`'s own. */
-    private fun openRomFolderPicker(system: RomFolders.System? = null) {
+    private fun openRomFolderPicker(system: RomFolders.System? = null, more: Boolean = false) {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             // Writing too: saves and states go with the ROMs by default.
             addFlags(
@@ -3298,7 +3342,8 @@ open class MainActivity : Activity() {
         }
         try {
             @Suppress("DEPRECATION")
-            startActivityForResult(intent, system?.let(RomFolders::requestCode) ?: FOLDER_REQUEST)
+            startActivityForResult(intent, system?.let(RomFolders::requestCode)
+                ?: if (more) RomFolders.REQUEST_MORE else FOLDER_REQUEST)
         } catch (error: ActivityNotFoundException) {
             nativeSetShelfStatus(shelfPickerError)
             Log.w(TAG, "Android folder picker unavailable", error)
@@ -3759,13 +3804,14 @@ open class MainActivity : Activity() {
         }
         val folderRequest = SaveFolders.request(requestCode)
         val romSystem = RomFolders.request(requestCode)
-        if ((requestCode !in setOf(FOLDER_REQUEST, BIOS_REQUEST) && folderRequest == null &&
-                romSystem == null) || resultCode != RESULT_OK) return
+        if ((requestCode !in setOf(FOLDER_REQUEST, BIOS_REQUEST, RomFolders.REQUEST_MORE) &&
+                folderRequest == null && romSystem == null) || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         try {
             // A ROM folder is written too (saves With the ROMs), when the
             // picker granted it; else read-only, as before.
-            val romFolder = requestCode == FOLDER_REQUEST || romSystem != null
+            val romFolder = requestCode == FOLDER_REQUEST || requestCode == RomFolders.REQUEST_MORE ||
+                romSystem != null
             val writable = folderRequest != null || romFolder
             val flags = if (writable) {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
@@ -3792,6 +3838,21 @@ open class MainActivity : Activity() {
                         .putString(ROM_ROOT, uri.toString()).apply()
                     rescanRomFolders()
                 }
+                RomFolders.REQUEST_MORE -> {
+                    val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                    val folder = uri.toString()
+                    val more = RomFolders.parseMore(prefs.getString(RomFolders.MORE, null))
+                    if (folder == prefs.getString(ROM_ROOT, null) || folder in more) {
+                        SlotToast.makeText(this, "That folder is already in the library.",
+                            Toast.LENGTH_LONG).show()
+                    } else {
+                        prefs.edit().putString(RomFolders.MORE, RomFolders.encodeMore(more + folder)).apply()
+                        SlotToast.makeText(this,
+                            "${romFolderName(folder) ?: "The folder"}'s games join the shelves.",
+                            Toast.LENGTH_LONG).show()
+                        rescanRomFolders()
+                    }
+                }
                 BIOS_REQUEST -> importBiosFolder(uri, persistSelection = true)
                 else -> folderRequest?.let { request ->
                     val key = SaveFolders.key(SaveFolders.base(request.states), request.console)
@@ -3809,7 +3870,7 @@ open class MainActivity : Activity() {
                 }
             }
         } catch (error: SecurityException) {
-            if (requestCode == FOLDER_REQUEST || romSystem != null) {
+            if (requestCode == FOLDER_REQUEST || requestCode == RomFolders.REQUEST_MORE || romSystem != null) {
                 nativeSetShelfStatus(shelfPermissionError)
             } else {
                 SlotToast.makeText(this, "Couldn't access this folder. Select it again.", Toast.LENGTH_LONG).show()
@@ -4132,7 +4193,13 @@ open class MainActivity : Activity() {
         // A partial read never removes a cart: the last index's carts that
         // no folder reached stay, after the ones found (upstream #122).
         if (truncated && previous != null) parts.add(previous)
-        val merged = JSONArray(RomFolders.merge(parts))
+        // Several All Systems folders: a game in two of them is marked with
+        // its folder's name.
+        val allSystems = roots.count { it.system == null }
+        val labels = roots.map { root ->
+            if (root.system == null && allSystems > 1) romFolderName(root.uri) else null
+        }
+        val merged = JSONArray(RomFolders.merge(parts, labels))
         // The library's bound (RomLibrary.indexEntries) holds across folders:
         // over it, the first MAX_ROMS stay rather than an empty shelf.
         if (merged.length() <= RomLibrary.MAX_ROMS)

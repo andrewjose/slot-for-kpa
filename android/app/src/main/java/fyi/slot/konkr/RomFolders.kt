@@ -7,11 +7,18 @@ import org.json.JSONArray
  * and optionally a folder of one system's own. A system's own folder
  * replaces the All Systems folder for that system's games: the All Systems
  * scan drops them, and the system's folder gives only them. The library is
- * every folder's games together.
+ * every folder's games together. Several All Systems folders can be chosen
+ * (Add Another Folder): their shelves merge, and a game found in two of
+ * them shows twice, each marked with its folder.
  */
 internal object RomFolders {
     /** The All Systems folder: slot.'s original ROM folder setting. */
     const val ALL = "rom_root_uri"
+    /** More All Systems folders (Library > Choose ROM Folder > Add Another
+     *  Folder), as a JSON array of tree URIs, scanned after the first. */
+    const val MORE = "rom_root_uri_more"
+    /** The folder picker's request code for Add Another Folder. */
+    const val REQUEST_MORE = 4739
     private const val REQUEST_BASE = 4740
 
     enum class System(val platform: String, val label: String, val short: String) {
@@ -43,10 +50,21 @@ internal object RomFolders {
     /** One folder to scan: All Systems (`system` null), or a system's own. */
     data class Root(val uri: String, val system: System?)
 
-    /** Every folder to scan: each system's own, then All Systems. */
-    fun roots(all: String?, own: Map<System, String>): List<Root> =
+    /** Every folder to scan: each system's own, then All Systems, then the
+     *  more All Systems folders in the order they were added. */
+    fun roots(all: String?, own: Map<System, String>, more: List<String> = emptyList()): List<Root> =
         System.entries.mapNotNull { system -> own[system]?.let { Root(it, system) } } +
-            listOfNotNull(all?.let { Root(it, null) })
+            (listOfNotNull(all) + more).distinct().map { Root(it, null) }
+
+    /** MORE's folders; a damaged setting is no folders. */
+    fun parseMore(json: String?): List<String> = try {
+        val array = JSONArray(json ?: "[]")
+        (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotEmpty) }
+    } catch (error: org.json.JSONException) {
+        emptyList()
+    }
+
+    fun encodeMore(folders: List<String>): String = JSONArray(folders.distinct()).toString()
 
     /** What identifies a library and its cache. The All Systems folder
      *  alone keeps slot.'s original key, so existing caches stay valid. */
@@ -78,17 +96,43 @@ internal object RomFolders {
      *  two chosen folders (a system's folder within the All Systems one)
      *  has a different URI in each tree: the first folder's entry stays,
      *  and roots() lists the system folders first. */
-    fun merge(parts: List<String>): String {
+    fun merge(parts: List<String>, labels: List<String?> = emptyList()): String {
         val out = JSONArray()
+        val from = ArrayList<Int>()
         val seen = HashSet<String>()
-        for (part in parts) {
+        for ((index, part) in parts.withIndex()) {
             val games = JSONArray(part)
             for (i in 0 until games.length()) {
                 val game = games.optJSONObject(i) ?: continue
-                if (seen.add(document(game.optString("uri")))) out.put(game)
+                if (seen.add(document(game.optString("uri")))) {
+                    out.put(game)
+                    from.add(index)
+                }
             }
         }
+        markDuplicates(out, from, labels)
         return out.toString()
+    }
+
+    /** The same game in two ROM folders shows twice (Andrew, 2026-12-01),
+     *  each title marked with the folder it comes from: "Title (folder)".
+     *  Only folders with a label mark (the All Systems folders, when there
+     *  are several); the same title within one folder stays as it was. */
+    private fun markDuplicates(games: JSONArray, from: List<Int>, labels: List<String?>) {
+        if (labels.count { it != null } < 2) return
+        fun key(game: org.json.JSONObject) =
+            game.optString("platform") + "\u0000" + game.optString("title").trim().lowercase()
+        val folders = HashMap<String, MutableSet<Int>>()
+        for (i in 0 until games.length()) {
+            val game = games.optJSONObject(i) ?: continue
+            folders.getOrPut(key(game)) { HashSet() }.add(from[i])
+        }
+        for (i in 0 until games.length()) {
+            val game = games.optJSONObject(i) ?: continue
+            val label = labels.getOrNull(from[i]) ?: continue
+            if ((folders[key(game)]?.size ?: 0) < 2) continue
+            game.put("title", "${game.optString("title")} ($label)")
+        }
     }
 
     /** A SAF document URI without the tree it was found through. */

@@ -29,6 +29,31 @@ class RomFoldersTest {
         assertEquals("rom_root_uri_GBC", RomFolders.key(System.GBC))
     }
 
+    @Test fun moreAllSystemsFoldersScanAfterTheFirstAndChangeTheKey() {
+        val roots = RomFolders.roots(all, emptyMap(), listOf(card, all))
+        assertEquals(listOf(Root(all, null), Root(card, null)), roots)
+        assertEquals("folders:ALL=$all|ALL=$card", RomFolders.layoutKey(roots))
+        assertEquals(listOf(card), RomFolders.parseMore(RomFolders.encodeMore(listOf(card, card))))
+        assertEquals(emptyList<String>(), RomFolders.parseMore("not json"))
+        assertEquals(emptyList<String>(), RomFolders.parseMore(null))
+        assertNull(RomFolders.request(RomFolders.REQUEST_MORE))
+    }
+
+    @Test fun theSameGameInTwoFoldersShowsTwiceMarkedWithItsFolder() {
+        fun game(title: String, platform: String, uri: String) =
+            JSONObject().put("title", title).put("platform", platform).put("uri", uri)
+        val first = JSONArray().put(game("Mario", "snes", "$all/document/primary%3AROMs%2Fa.sfc"))
+            .put(game("Zelda", "snes", "$all/document/primary%3AROMs%2Fz.sfc")).toString()
+        val second = JSONArray().put(game("Mario", "snes", "$card/document/1234-5678%3AGBA%2Fa.sfc"))
+            .put(game("Mario", "nes", "$card/document/1234-5678%3AGBA%2Fm.nes")).toString()
+        val merged = JSONArray(RomFolders.merge(listOf(first, second), listOf("ROMs", "SD card")))
+        val titles = (0 until merged.length()).map { merged.getJSONObject(it).getString("title") }
+        assertEquals(listOf("Mario (ROMs)", "Zelda", "Mario (SD card)", "Mario"), titles)
+        // One labelled folder (or none): titles stay as they were.
+        val plain = JSONArray(RomFolders.merge(listOf(first, second)))
+        assertEquals("Mario", plain.getJSONObject(0).getString("title"))
+    }
+
     @Test fun eachSystemHasItsOwnPickerRequest() {
         for (system in System.entries) {
             assertEquals(system, RomFolders.request(RomFolders.requestCode(system)))
