@@ -395,7 +395,22 @@ impl Engine {
             self.pad_held.press(device, held, Sink::Nowhere);
             return;
         };
-        let sink = controls::sink(port, slot, self.controls_moment());
+        let moment = self.controls_moment();
+        // The first face-button press of a controller never set up opens
+        // Face Buttons on its port's page (once: cancel keeps the layout).
+        if !stick && !moment.playing && matches!(code, 96 | 97 | 99 | 100) {
+            if let Some(port) = port {
+                if !self.controls.pad(&fp).face_asked {
+                    self.pad_held.press(device, held, Sink::Nowhere);
+                    self.start_face_setup(port, true);
+                    return;
+                }
+            }
+        }
+        // Menus read the printed letters (Xbox-labelled pads swap A/B, X/Y);
+        // games read positions.
+        let slot = if moment.playing { slot } else { self.controls.pad(&fp).menu_code(slot) };
+        let sink = controls::sink(port, slot, moment);
         self.pad_held.press(device, held, sink);
         match sink {
             Sink::Slot(slot) => self.handle(Input::Key(slot, true)),
@@ -443,6 +458,42 @@ impl Engine {
                     self.controls.remember(&found);
                 }
                 self.persist_controls();
+            }
+            Listen::Face { port, right, auto, .. } => {
+                if self.controls.on_port(port) != Some(fp) {
+                    self.controls_listen = Some(listen);
+                    return;
+                }
+                if right == 0 {
+                    if !matches!(code, 96 | 97) {
+                        set_message("Press the right one of the four face buttons.".into());
+                        self.controls_listen = Some(listen);
+                        return;
+                    }
+                    self.controls_listen = Some(Listen::Face {
+                        port, right: code, auto,
+                        until: self.controls_now() + controls::FACE_LISTEN_MS,
+                    });
+                    return;
+                }
+                match self.controls.pad_mut(fp).set_face(right, code) {
+                    Ok(()) => {
+                        self.persist_controls();
+                        let pad = self.controls.pad(fp);
+                        set_message(if pad.a_bottom {
+                            "Set up: menus confirm with A (bottom); games read A on the right.".into()
+                        } else {
+                            "Set up: A is on the right, in menus and games.".into()
+                        });
+                    }
+                    Err(why) => {
+                        set_message(why.into());
+                        self.controls_listen = Some(Listen::Face {
+                            port, right, auto,
+                            until: self.controls_now() + controls::FACE_LISTEN_MS,
+                        });
+                    }
+                }
             }
             Listen::Key { port, button, .. } => {
                 if self.controls.on_port(port) != Some(fp) {
@@ -575,6 +626,25 @@ impl Engine {
         }
     }
 
+    /// Face Buttons on `port`'s page: listen for its right face button, then
+    /// the one printed A. `auto` (a controller never set up pressed a face
+    /// button in a menu): it is marked asked first, so a cancel or timeout
+    /// keeps the layout it has and the prompt never comes back on its own.
+    pub(super) fn start_face_setup(&mut self, port: usize, auto: bool) {
+        if auto {
+            if let Some(fp) = self.controls.on_port(port).map(str::to_owned) {
+                self.controls.pad_mut(&fp).face_asked = true;
+                self.persist_controls();
+            }
+            let row = controls::port_rows(true).iter().position(|r| *r == PortRow::Face).unwrap_or(0);
+            self.overlay = ShelfOverlay::ControlsPort { port, row };
+            set_message(format!("New controller on Port {}: let's set up its face buttons.", port + 1));
+        }
+        self.controls_listen = Some(Listen::Face {
+            port, right: 0, auto, until: self.controls_now() + controls::FACE_LISTEN_MS,
+        });
+    }
+
     /// Keys of Settings > Controls and its Port pages.
     pub(super) fn controls_menu_key(&mut self, code: i32) {
         // A Map or Detect takes the next button itself (pad_key).
@@ -616,6 +686,10 @@ impl Engine {
                             port, until: now + controls::LISTEN_MS,
                         });
                     }
+                    (96, PortRow::Face) => match fp.as_deref() {
+                        Some(fp) if self.pad_connected(fp) => self.start_face_setup(port, false),
+                        _ => set_message("Turn on the controller first.".into()),
+                    },
                     (96, PortRow::Button(button)) => match fp.as_deref() {
                         Some(fp) if self.pad_connected(fp) => {
                             self.controls_listen = Some(Listen::Key {
@@ -773,6 +847,15 @@ impl Engine {
                             format!("Press any button... {}", l.seconds_left(now)),
                         _ => self.pad_name(fp),
                     }, true),
+                    PortRow::Face => line("Face Buttons", match listen {
+                        Some(l @ Listen::Face { right: 0, .. }) =>
+                            format!("Press the RIGHT face button... {}", l.seconds_left(now)),
+                        Some(l @ Listen::Face { .. }) =>
+                            format!("Now press the one printed A... {}", l.seconds_left(now)),
+                        _ if !pad.face_asked => "Set Up".into(),
+                        _ if pad.a_bottom => "A at the bottom".into(),
+                        _ => "A on the right".into(),
+                    }, false),
                     PortRow::Button(button) => line(controls::BUTTONS[button].0, match listen {
                         Some(l @ Listen::Key { button: b, .. }) if b == button =>
                             format!("Press a button... {}", l.seconds_left(now)),
@@ -787,6 +870,7 @@ impl Engine {
                     (Some(_), _) => vec![("SLOT", "Cancel")],
                     (None, Some(PortRow::Controller)) => vec![("SWAP", "Change"), ("A", "Detect"), ("B", "Back")],
                     (None, Some(PortRow::Button(_))) => vec![("A", "Map"), ("Y", "Clear"), ("B", "Back")],
+                    (None, Some(PortRow::Face)) => vec![("A", "Set Up"), ("B", "Back")],
                     (None, Some(PortRow::Stick)) => vec![("SWAP", "Change"), ("B", "Back")],
                     _ => vec![("A", "Select"), ("B", "Back")],
                 };

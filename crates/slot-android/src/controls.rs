@@ -22,6 +22,8 @@ pub const MODE: i32 = 110;
 pub const PORTS: usize = 2;
 /// How long a Map or Detect waits for a button.
 pub const LISTEN_MS: u64 = 5_000;
+/// Face Buttons gives time to read its prompt.
+pub const FACE_LISTEN_MS: u64 = 10_000;
 pub const FILE: &str = "slot-konkr-controls.json";
 
 /// slot.'s own buttons, in the Port page's order, with the Android key code
@@ -50,6 +52,13 @@ pub struct Pad {
     pub binds: BTreeMap<String, i32>,
     /// The left stick drives the D-pad (true by default).
     pub stick_off: bool,
+    /// Its face buttons were set up (Face Buttons, or the prompt the first
+    /// time it pressed one in a menu): never asked again.
+    pub face_asked: bool,
+    /// The button printed "A" is the bottom one (Xbox / Odin 3 labels). Games
+    /// still read the buttons by position (A on the right); menus swap A/B
+    /// and X/Y back so the printed A confirms (Andrew, 2026-12-01).
+    pub a_bottom: bool,
 }
 
 impl Pad {
@@ -115,11 +124,46 @@ impl Pad {
         changed
     }
 
-    pub fn is_default(&self) -> bool { self.binds.is_empty() && !self.stick_off }
+    pub fn is_default(&self) -> bool {
+        self.binds.is_empty() && !self.stick_off && !self.face_asked && !self.a_bottom
+    }
 
     pub fn reset(&mut self) {
         self.binds.clear();
         self.stick_off = false;
+        self.face_asked = false;
+        self.a_bottom = false;
+    }
+
+    /// Face Buttons set-up: `right` is the key code of the controller's right
+    /// face button, `printed_a` of the button printed "A". Games read A on the
+    /// right and B at the bottom whatever a controller sends (an Xbox-style
+    /// pad sends Android's "A" for its bottom button, as the Thor, RG Rotate
+    /// and Odin 3 do), so A/B and X/Y are swapped when the right button sends
+    /// "B". Err with the reason when a press wasn't A or B.
+    pub fn set_face(&mut self, right: i32, printed_a: i32) -> Result<(), &'static str> {
+        const A: i32 = 96;
+        const B: i32 = 97;
+        if !matches!(right, A | B) || !matches!(printed_a, A | B) {
+            return Err("Press the buttons printed A or B.");
+        }
+        let swapped = right == B;
+        // BUTTONS' A, B, X, Y (indices 4..=7); map() swaps a key away from
+        // the button that had it, so no key is ever on two buttons.
+        let (a, b, x, y) = if swapped { (B, A, 100, 99) } else { (A, B, 99, 100) };
+        for (button, code) in [(4, a), (5, b), (6, x), (7, y)] {
+            self.map(button, code);
+        }
+        self.face_asked = true;
+        self.a_bottom = printed_a != right;
+        Ok(())
+    }
+
+    /// The key slot.'s menus read for `slot`: the printed A confirms and the
+    /// printed Y clears on every controller (games keep the position).
+    pub fn menu_code(&self, slot: i32) -> i32 {
+        if !self.a_bottom { return slot; }
+        match slot { 96 => 97, 97 => 96, 99 => 100, 100 => 99, other => other }
     }
 }
 
@@ -413,6 +457,9 @@ impl Held {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Listen {
     Key { port: usize, button: usize, until: u64 },
+    /// Face Buttons: first the right face button (`right` 0), then the one
+    /// printed A. `auto`: the first-time prompt (a cancel keeps the layout).
+    Face { port: usize, right: i32, auto: bool, until: u64 },
     Controller { port: usize, until: u64 },
     /// A console button of a system's or a game's Port page.
     Console { port: usize, button: usize, until: u64 },
@@ -424,13 +471,14 @@ impl Listen {
     pub fn until(self) -> u64 {
         match self {
             Listen::Key { until, .. } | Listen::Controller { until, .. }
-            | Listen::Console { until, .. } | Listen::Hotkey { until, .. } => until,
+            | Listen::Console { until, .. } | Listen::Hotkey { until, .. }
+            | Listen::Face { until, .. } => until,
         }
     }
     pub fn port(self) -> usize {
         match self {
             Listen::Key { port, .. } | Listen::Controller { port, .. }
-            | Listen::Console { port, .. } => port,
+            | Listen::Console { port, .. } | Listen::Face { port, .. } => port,
             Listen::Hotkey { .. } => 0,
         }
     }
@@ -442,12 +490,13 @@ impl Listen {
 
 /// A row of a Port page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PortRow { Controller, Button(usize), Stick, Reset }
+pub enum PortRow { Controller, Face, Button(usize), Stick, Reset }
 
 /// A port with no controller only offers its Controller row.
 pub fn port_rows(has_controller: bool) -> Vec<PortRow> {
     let mut rows = vec![PortRow::Controller];
     if has_controller {
+        rows.push(PortRow::Face);
         rows.extend((0..BUTTONS.len()).map(PortRow::Button));
         rows.push(PortRow::Stick);
         rows.push(PortRow::Reset);
@@ -1379,14 +1428,52 @@ mod tests {
     }
 
     #[test]
+    fn face_buttons_map_games_by_position_and_menus_by_label() {
+        // KONKR-style: the right button sends Android's A, printed A.
+        let mut konkr = Pad::default();
+        konkr.set_face(96, 96).unwrap();
+        assert!(konkr.binds.is_empty() && konkr.face_asked && !konkr.a_bottom);
+        assert_eq!(konkr.button_for(96), Some(4));
+        assert_eq!(konkr.menu_code(96), 96);
+        // Thor / RG Rotate: Nintendo labels, but an Xbox-style pad (the bottom
+        // button sends A). Printed A (right) sends B.
+        let mut thor = Pad::default();
+        thor.set_face(97, 97).unwrap();
+        assert_eq!(thor.button_for(97), Some(4), "the right button is the game's A");
+        assert_eq!(thor.button_for(96), Some(5), "the bottom button is the game's B");
+        assert_eq!(thor.button_for(100), Some(6), "top is X");
+        assert_eq!(thor.button_for(99), Some(7), "left is Y");
+        assert!(!thor.a_bottom);
+        assert_eq!(thor.menu_code(96), 96, "printed A (right) confirms");
+        // Odin 3: Xbox labels and codes: printed A is the bottom button (96).
+        let mut odin = Pad::default();
+        odin.set_face(97, 96).unwrap();
+        assert_eq!(odin.button_for(97), Some(4), "games: A on the right as on a SNES");
+        assert!(odin.a_bottom);
+        // Pressing printed A (bottom) gives the game's B, menus read it as A.
+        assert_eq!(odin.menu_code(BUTTONS[odin.button_for(96).unwrap()].1), 96);
+        assert_eq!(odin.menu_code(99), 100);
+        // Set up again the other way round: back to the defaults.
+        thor.set_face(96, 96).unwrap();
+        assert!(thor.binds.is_empty());
+        assert!(odin.clone().set_face(99, 96).is_err());
+        let mut fresh = Pad::default();
+        assert!(fresh.set_face(96, 100).is_err());
+        assert!(!fresh.face_asked, "a refused set-up changes nothing");
+        let mut reset = odin.clone();
+        reset.reset();
+        assert!(reset.is_default());
+    }
+
+    #[test]
     fn port_pages_scroll_with_the_selection() {
         assert_eq!(port_rows(false), vec![PortRow::Controller]);
         let rows = port_rows(true).len();
-        assert_eq!(rows, 19);
+        assert_eq!(rows, 20);
         assert_eq!(scroll_offset(0, rows), 0);
         assert_eq!(scroll_offset(2, rows), 0);
         assert_eq!(scroll_offset(3, rows), 1);
-        assert_eq!(scroll_offset(18, rows), rows - VISIBLE_ROWS);
+        assert_eq!(scroll_offset(19, rows), rows - VISIBLE_ROWS);
         assert_eq!(scroll_offset(3, 4), 0, "a short page never scrolls");
     }
 
