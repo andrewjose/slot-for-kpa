@@ -816,7 +816,10 @@ fn one_core_systems_open_the_select_menu_too() {
 #[test]
 fn orientation_is_an_interface_setting() {
     use crate::settings::Orientation;
-    assert_eq!(MENU_TEXT[*INTERFACE_ROWS.last().unwrap()], "Orientation");
+    assert!(INTERFACE_ROWS.iter().any(|&row| MENU_TEXT[row] == "Orientation"));
+    assert_eq!(MENU_TEXT[*INTERFACE_ROWS.last().unwrap()], "Screen Timeout");
+    assert_eq!(SETTING_VALUE_NAMES[TIMEOUT_VALUE], "1 MIN");
+    assert_eq!(SETTING_VALUE_NAMES[TIMEOUT_VALUE + 4], "30 MIN");
     assert_eq!(SETTING_VALUE_NAMES[ORIENTATION_VALUE], "LANDSCAPE");
     assert_eq!(SETTING_VALUE_NAMES[ORIENTATION_VALUE + 2], "FOLLOW DEVICE");
     let mut s = crate::settings::Settings::default();

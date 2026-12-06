@@ -260,6 +260,13 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeLowerScreenEnabled
     _env: *mut c_void, _this: *mut c_void,
 ) -> jboolean { LOWER_SCREEN.load(Ordering::Acquire) as jboolean }
 
+/// Interface > Screen Timeout: minutes of no input before the screen sleeps
+/// (0 Off).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeScreenTimeoutMinutes(
+    _env: *mut c_void, _this: *mut c_void,
+) -> jint { SCREEN_TIMEOUT.load(Ordering::Acquire) as jint }
+
 /// The lower screen's mode for the game: 0 neither, 1 Trackball (a mouse),
 /// 2 Light Gun.
 #[unsafe(no_mangle)]

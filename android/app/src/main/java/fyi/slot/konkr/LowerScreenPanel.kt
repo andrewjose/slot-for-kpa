@@ -63,6 +63,18 @@ class LowerScreenPanel(private val activity: MainActivity) {
 
     private val prefs by lazy { activity.getSharedPreferences("lower_screen", Context.MODE_PRIVATE) }
 
+    /** Screen Timeout: the panel holds the Thor's screens awake only while the
+     *  main window does (MainActivity.holdScreenAwake). */
+    fun keepAwake(on: Boolean) {
+        val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        keepAwake = on
+        shown?.window?.let { if (on) it.addFlags(flag) else it.clearFlags(flag) }
+    }
+    private var keepAwake = true
+
+    /** Whether this is a Thor: other devices never poll the panel (review 2026-11-30). */
+    val onThor: Boolean get() = thor
+
     private val thor: Boolean by lazy {
         listOf(Build.MODEL, Build.DEVICE, Build.PRODUCT)
             .any { it.orEmpty().contains("thor", ignoreCase = true) }
@@ -102,8 +114,8 @@ class LowerScreenPanel(private val activity: MainActivity) {
         try {
             val panel = Panel(activity, display)
             made = panel
-            panel.window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            panel.window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+            if (keepAwake) panel.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             panel.setOnDismissListener {
                 releaseHeld()
                 panel.stop()
@@ -140,6 +152,12 @@ class LowerScreenPanel(private val activity: MainActivity) {
         }
         /** What the game takes (nativePointerAvailable). */
         private var available = 0
+
+        // Touching the lower screen counts as input for Screen Timeout.
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN && activity.noteInput()) return true
+            return super.dispatchTouchEvent(ev)
+        }
 
         override fun onCreate(savedInstanceState: Bundle?) {
             super.onCreate(savedInstanceState)

@@ -1026,7 +1026,10 @@ open class MainActivity : Activity() {
                 // every idle/loading poll (which suppressed RA in Beta19).
             }
             // The Thor's lower screen: its touch panel while a game plays.
-            lowerScreen.update(!isDestroyed && resumed && nativeIsPlaying() && nativeLowerScreenEnabled())
+            checkScreenTimeout()
+            // Thor first: other devices skip the native polls (review 2026-11-30).
+            lowerScreen.update(lowerScreen.onThor && !isDestroyed && resumed &&
+                nativeIsPlaying() && nativeLowerScreenEnabled())
             if (!isDestroyed && resumed) uiHandler.postDelayed(this, 100L)
         }
     }
@@ -4302,8 +4305,91 @@ open class MainActivity : Activity() {
         setIntent(intent)
     }
 
+    // Screen Timeout (Andrew, 2026-12-01): Settings > Interface. With a
+    // time set, no button or touch for that long pauses the game, dims the
+    // screen to nothing and lets Android sleep it (the window stops holding
+    // it awake). Any button or touch wakes it, and is not passed on. Off
+    // leaves everything to Android as before.
+    external fun nativeScreenTimeoutMinutes(): Int
+    private var lastInputAt = SystemClock.elapsedRealtime()
+    private var screenAsleep = false
+    private var screenHeldAwake = false
+
+    /** Something was pressed or touched: restart the idle clock. Returns
+     *  true when it only woke the screen (the press is then dropped). */
+    internal fun noteInput(): Boolean {
+        lastInputAt = SystemClock.elapsedRealtime()
+        if (!screenAsleep) return false
+        wakeScreen()
+        return true
+    }
+
+    private fun wakeScreen() {
+        screenAsleep = false
+        val params = window.attributes
+        params.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        window.attributes = params
+        holdScreenAwake(true)
+    }
+
+    private fun holdScreenAwake(on: Boolean) {
+        if (on == screenHeldAwake) return
+        screenHeldAwake = on
+        if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // With the timeout Off the Thor's panel holds its screens on while a
+        // game plays, as it always did.
+        lowerScreen.keepAwake(on || nativeScreenTimeoutMinutes() <= 0)
+    }
+
+    /** The 100 ms pulse: sleep the screen once nothing has been touched for
+     *  the chosen time. A game pauses into its menu first (the same pause an
+     *  audio-focus loss gives). */
+    private fun checkScreenTimeout() {
+        val minutes = nativeScreenTimeoutMinutes()
+        if (minutes <= 0) {
+            if (screenAsleep) wakeScreen()
+            holdScreenAwake(false)
+            return
+        }
+        if (screenAsleep) return
+        // Held on while counting, so Android's own (shorter) timeout can't
+        // beat this one.
+        holdScreenAwake(true)
+        if (SystemClock.elapsedRealtime() - lastInputAt < minutes * 60_000L) return
+        if (nativeIsPlaying()) nativeAudioFocus(0)
+        screenAsleep = true
+        val params = window.attributes
+        params.screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF
+        window.attributes = params
+        holdScreenAwake(false)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && noteInput()) return true
+        if (event.action == KeyEvent.ACTION_UP && screenAsleep) return true
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && noteInput()) return true
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        // A stick drifting at rest is not input: only a firm push or the pad.
+        val firm = listOf(MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z,
+            MotionEvent.AXIS_RZ, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y)
+            .any { Math.abs(event.getAxisValue(it)) > 0.6f }
+        if (firm && noteInput()) return true
+        return super.dispatchGenericMotionEvent(event)
+    }
+
     override fun onResume() {
         super.onResume()
+        // Back from a sleep or another app: the idle clock starts afresh.
+        lastInputAt = SystemClock.elapsedRealtime()
+        if (screenAsleep) wakeScreen()
         if (returnFromSlotChild) {
             // Clear the preserved native menu ONLY after Apps/Studio has
             // finished and the shelf itself is about to be visible again.

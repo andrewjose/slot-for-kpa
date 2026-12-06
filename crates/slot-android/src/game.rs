@@ -343,6 +343,9 @@ pub struct GameSession {
     /// scrubbing; this scrub goes by frames (else by snapshots), and the
     /// frame it shows (snapshot back, frames after it).
     scrub_log: crate::scrub_log::ScrubLog,
+    /// Rewind Style: Scrub is chosen, so each frame's input is logged (Classic
+    /// never reads the log: review 2026-11-30).
+    scrub_recording: bool,
     scrub_by_frames: bool,
     scrub_at: Option<(usize, usize)>,
     /// The sticks as last given to the core (for the log).
@@ -1089,7 +1092,7 @@ impl GameSession {
             strip_session: crate::rewind_strip::next_session(),
             pointer_mode: crate::pointer_input::NONE, pointer_port: None, pointer_device: 0, scrub_refused_logged: false,
             pointer: slot_retro::Pointer::default(), scrubbing: false,
-            scrub_log: Default::default(), scrub_by_frames: false, scrub_at: None,
+            scrub_log: Default::default(), scrub_recording: false, scrub_by_frames: false, scrub_at: None,
             analog_now: [[0; 4]; 2],
             frame_count: 0, palette_live, core_kind: which,
             full_pad: matches!(platform, Platform::Snes | Platform::Md | Platform::Psx),
@@ -1247,9 +1250,11 @@ impl GameSession {
         if !advanced { return false; }
         self.frame_count = self.frame_count.wrapping_add(1);
         if record_rewind && !self.in_multiplayer() {
-            self.scrub_log.frame(crate::scrub_log::FrameInput {
-                p1: mapped.0, p2: port2.0, analog: self.analog_now, pointer: pointer_given,
-            });
+            if self.scrub_recording {
+                self.scrub_log.frame(crate::scrub_log::FrameInput {
+                    p1: mapped.0, p2: port2.0, analog: self.analog_now, pointer: pointer_given,
+                });
+            }
             self.rewind_frames += 1;
             if self.rewind_frames >= REWIND_CAPTURE_FRAMES {
                 self.rewind_frames = 0;
@@ -1257,8 +1262,10 @@ impl GameSession {
                 let capture_started = Instant::now();
                 if let Ok(snapshot) = self.core.serialize() {
                     if self.rewind.push(snapshot) {
-                        self.scrub_log.snapshot();
-                        self.scrub_log.trim(self.rewind.depth() as usize + 4);
+                        if self.scrub_recording {
+                            self.scrub_log.snapshot();
+                            self.scrub_log.trim(self.rewind.depth() as usize + 4);
+                        }
                         let (frame, size, aspect) = (self.frame(), self.frame_size(), self.display_aspect());
                         crate::rewind_strip::lock().pushed(self.strip_session, self.rewind.depth(),
                             || crate::rewind_strip::picture(frame, size, aspect));
@@ -1870,6 +1877,14 @@ impl GameSession {
     /// frames are kept and replayed when the buttons change. 0 turns it off.
     /// The Run-Ahead guards apply: Pokémon FLASH1M, SMA4, Link, and cores
     /// whose audio cannot be rolled back.
+    /// Log each frame's input for frame-exact scrubbing: only while Rewind
+    /// Style is Scrub. Switching it off drops the log.
+    pub fn set_scrub_recording(&mut self, on: bool) {
+        if self.scrub_recording == on { return; }
+        self.scrub_recording = on;
+        self.scrub_log = Default::default();
+    }
+
     pub fn set_preemptive_frames(&mut self, frames: u8) {
         let allowed = !self.runahead_rollback_failed && !self.runahead_unavailable
             && !self.mgba_flash_runahead_guard && !self.sma4_runahead_guard

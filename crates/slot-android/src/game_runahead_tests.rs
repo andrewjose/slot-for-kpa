@@ -168,7 +168,7 @@ fn session(root: &Path, failure: Failure) -> (GameSession, Arc<Mutex<Calls>>) {
         ring: StateRing::new(root, Platform::Gba, Core::Mgba, "test"),
         rewind: RewindThread::spawn(REWIND_BYTES),
         rewind_frames: 0, strip_session: 0, pointer_mode: 0, pointer_port: None, pointer_device: 0, scrub_refused_logged: false, pointer: slot_retro::Pointer::default(), scrubbing: false,
-        scrub_log: Default::default(), scrub_by_frames: false, scrub_at: None, analog_now: [[0; 4]; 2],
+        scrub_log: Default::default(), scrub_recording: true, scrub_by_frames: false, scrub_at: None, analog_now: [[0; 4]; 2],
         frame_count: 0,
         full_pad: false,
         second_player: false,
@@ -685,6 +685,20 @@ fn the_lower_screens_snapshot_scrub_lands_on_each_snapshots_own_moment() {
     game.scrub_end();
     assert!(game.advance(0, false, true));
     assert_eq!(core_frame(&mut game), 13);
+}
+
+#[test]
+fn the_scrub_log_records_only_while_rewind_style_is_scrub() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut game, _calls) = session(root.path(), Failure::None);
+    game.set_scrub_recording(false);
+    for _ in 0..20 { assert!(game.advance(0, false, true)); }
+    assert_eq!(game.scrub_log.reach(), 0, "Classic keeps no input log");
+    game.set_scrub_recording(true);
+    for _ in 0..20 { assert!(game.advance(0, false, true)); }
+    assert!(game.scrub_log.reach() > 0, "Scrub logs the frames that follow");
+    game.set_scrub_recording(false);
+    assert_eq!(game.scrub_log.reach(), 0, "switching back drops the log");
 }
 
 #[test]

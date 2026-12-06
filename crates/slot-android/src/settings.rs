@@ -592,6 +592,11 @@ pub struct Settings {
     /// 2026-11-29: an option to turn it off). On by default.
     #[serde(default = "lower_screen_default")]
     pub lower_screen: bool,
+    /// Screen Timeout (Andrew, 2026-12-01): minutes with no button or touch
+    /// before slot. pauses the game and lets the screen sleep; 0 is Off
+    /// (Android's own timeout, as before).
+    #[serde(default)]
+    pub screen_timeout: u8,
     // X/Y Buttons: true = Slot's original Turbo, false = Y=A and X=B.
     // Existing persisted turbo=false now selects the alternative A/B mapping.
     pub turbo: bool, pub eject_save: bool,
@@ -706,7 +711,7 @@ impl Default for Settings {
             bezel_psx: Bezel::None, bezel_tgcd: Bezel::None,
             bfi_systems: 0, bfi_boost: 100, bfi_dark: 0, bfi_frames: 0,
             gb_palettes: false, gb_palette: 1, rewind: true,
-            rewind_speed: 2, rewind_scrub: false, lower_screen: true,
+            rewind_speed: 2, rewind_scrub: false, lower_screen: true, screen_timeout: 0,
             turbo: true, eject_save: true,
             show_fps: false, responsive_loop: false,
             run_ahead_frames: 0,
@@ -1190,6 +1195,7 @@ impl Settings {
             6 => cycle_rewind_setting(&mut self.rewind, &mut self.rewind_speed, right),
             97 => self.rewind_scrub = !self.rewind_scrub,
             98 => self.lower_screen = !self.lower_screen,
+            99 => self.screen_timeout = step_screen_timeout(self.screen_timeout, right),
             7 => self.turbo = !self.turbo,
             8 => self.rumble = !self.rumble,
             9 => self.eject_save = !self.eject_save,
@@ -1933,6 +1939,23 @@ mod tests {
         assert_eq!(restored, s);
     }
     #[test]
+    fn screen_timeout_steps_through_off_and_minutes_and_old_files_keep_it_off() {
+        let mut s = Settings::default();
+        assert_eq!(s.screen_timeout, 0);
+        let mut seen = vec![];
+        for _ in 0..SCREEN_TIMEOUTS.len() {
+            assert!(s.change(99, true));
+            seen.push(s.screen_timeout);
+        }
+        assert_eq!(seen, vec![1, 2, 5, 10, 30, 0], "wraps back to Off");
+        assert!(s.change(99, false) && s.screen_timeout == 30, "left from Off is 30 minutes");
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.screen_timeout, 0);
+        let stray = Settings { screen_timeout: 7, ..Settings::default() };
+        assert!(step_screen_timeout(stray.screen_timeout, true) == 1, "an odd value restarts at 1");
+    }
+
+    #[test]
     fn the_thor_lower_screen_is_on_until_turned_off_and_old_files_keep_it_on() {
         let mut s = Settings::default();
         assert!(s.lower_screen);
@@ -2119,3 +2142,12 @@ mod tests {
 }
 
 fn lower_screen_default() -> bool { true }
+
+/// Screen Timeout's choices: Off, then minutes.
+pub const SCREEN_TIMEOUTS: [u8; 6] = [0, 1, 2, 5, 10, 30];
+
+fn step_screen_timeout(now: u8, right: bool) -> u8 {
+    let at = SCREEN_TIMEOUTS.iter().position(|&m| m == now).unwrap_or(0);
+    let n = SCREEN_TIMEOUTS.len();
+    SCREEN_TIMEOUTS[if right { (at + 1) % n } else { (at + n - 1) % n }]
+}

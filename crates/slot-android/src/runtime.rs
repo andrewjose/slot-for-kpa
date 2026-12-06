@@ -301,6 +301,8 @@ static AUDIO: Mutex<VecDeque<i16>> = Mutex::new(VecDeque::new());
 static PLAYING: AtomicBool = AtomicBool::new(false);
 /// Settings > Gameplay > Lower Screen (Thor): the panel shows while playing.
 static LOWER_SCREEN: AtomicBool = AtomicBool::new(true);
+/// Interface > Screen Timeout, in minutes (0 Off): the app's idle timer reads it.
+static SCREEN_TIMEOUT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 static SAMPLE_RATE: AtomicI32 = AtomicI32::new(0);
 // RETROARCH pacing inputs from Kotlin: the panel refresh rate (mHz) and the
 // AudioTrack queue depth/capacity in frames, sampled by the audio worker.
@@ -590,7 +592,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 154] = [
+const MENU_TEXT: [&str; 155] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -745,6 +747,7 @@ const MENU_TEXT: [&str; 154] = [
     "Reset to Fresh Install",             // 151, Settings
     "Rewind Style",                       // 152, Gameplay
     "Lower Screen (Thor)",                // 153, Gameplay
+    "Screen Timeout",                     // 154, Interface
 ];
 /// MENU_TEXT's Sensitivity row (tilt and gyro games).
 const SENSITIVITY_TEXT: usize = 143;
@@ -804,7 +807,7 @@ const RECENTS_RACK: usize = Platform::ALL.len();
 const FAVORITES_RACK: usize = RECENTS_RACK + 1;
 
 /// Every Settings value face, by index: setting_face gives these indices.
-const SETTING_VALUE_NAMES: [&str; 155] = ["2×", "3×", "4×", "6×", "ON", "OFF",
+const SETTING_VALUE_NAMES: [&str; 160] = ["2×", "3×", "4×", "6×", "ON", "OFF",
                               "LCD3x", "Grid", "Dot", "Simpletex",
                               "STANDARD", "RESPONSIVE", "1 FRAME", "2 FRAMES",
                               "DISPLAY SYNC", "TURBO A/B", "A/B",
@@ -853,7 +856,9 @@ const SETTING_VALUE_NAMES: [&str; 155] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                // 150: the even-scanline shaders.
                                "Shimmerless CRT", "crt-1tap", "crt-2tap",
                                // 153: Gameplay > Rewind Style.
-                               "CLASSIC", "SCRUB"];
+                               "CLASSIC", "SCRUB",
+                               // 155: Interface > Screen Timeout (OFF is 5).
+                               "1 MIN", "2 MIN", "5 MIN", "10 MIN", "30 MIN"];
 /// SETTING_VALUE_NAMES' Integer (No Crop), then 4:3.
 const SCREEN_FIT_VALUE: usize = 148;
 /// Library's rows (MENU_TEXT): ROM, BIOS, save and state folders, Share
@@ -907,6 +912,10 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         5 => if scoped.ff_sound { 4 } else { 5 },
         97 => if settings.rewind_scrub { 154 } else { 153 },
         98 => if settings.lower_screen { 4 } else { 5 },
+        99 => match crate::settings::SCREEN_TIMEOUTS.iter().position(|&m| m == settings.screen_timeout) {
+            Some(at) if at > 0 => TIMEOUT_VALUE + at - 1,
+            _ => 5,
+        },
         6 => if !scoped.rewind { 5 } else {
             match scoped.rewind_speed { 1 => 38, 2 => 39, 3 => 40, _ => 41 }
         },
@@ -1127,8 +1136,10 @@ const SHELF_GAMEPLAY_ROWS: [usize; 7] = [27, 28, 37, 152, 30, 39, 153];
 const SHELF_GAMEPLAY_KEYS: [usize; 7] = [4, 5, 6, 97, 8, 9, 98];
 
 /// Settings > Status Bar (Siham 2026-11-09).
-const INTERFACE_ROWS: [usize; 6] = [127, 128, 129, 130, 116, 144];
-const INTERFACE_KEYS: [usize; 6] = [32, 33, 13, 15, 28, 91];
+const INTERFACE_ROWS: [usize; 7] = [127, 128, 129, 130, 116, 144, 154];
+const INTERFACE_KEYS: [usize; 7] = [32, 33, 13, 15, 28, 91, 99];
+/// SETTING_VALUE_NAMES' first Screen Timeout minutes value (1 MIN).
+const TIMEOUT_VALUE: usize = 155;
 
 #[derive(Clone, Copy)]
 struct LiveGameOptions {
@@ -6688,6 +6699,7 @@ impl Engine {
         }
         if !self.settings.change(key, right) { return; }
         LOWER_SCREEN.store(self.settings.lower_screen, Ordering::Release);
+        SCREEN_TIMEOUT.store(self.settings.screen_timeout, Ordering::Release);
         // Clock formatting can change independently of Android's next
         // status event. Force one re-render of the existing clock value.
         if key == 28 { self.last_system_status_rev = 0; }
@@ -8009,6 +8021,7 @@ impl Engine {
                     self.gpu.set_screen_power(0.0);
                     PLAYING.store(true, Ordering::Release);
                     LOWER_SCREEN.store(self.settings.lower_screen, Ordering::Release);
+        SCREEN_TIMEOUT.store(self.settings.screen_timeout, Ordering::Release);
                 }
             }
         }
@@ -8273,6 +8286,7 @@ impl Engine {
                 preemptive = ra_sync && !fast;
                 session.set_preemptive_frames(
                     if preemptive { profile.run_ahead_frames } else { 0 });
+                session.set_scrub_recording(self.settings.rewind_scrub);
                 // A11: this is the *same* double-GBA lockstep on both ends,
                 // even for equal ROMs. One late packet must not make gameplay
                 // and audio permanently lose an emulated frame. Restrict

@@ -57,6 +57,8 @@ const PART: f32 = 130.0;
 const CLEAR_GAP: f32 = 6.0;
 
 const SLOTS: i32 = 3;
+/// Fewest games for the shelf to wrap round (Andrew, 2026-11-30).
+pub const WRAP_MIN: usize = 4;
 
 const REPEAT_DELAY_MS: Millis = 400;
 const REPEAT_MS: [Millis; 4] = [110, 85, 65, 50];
@@ -233,6 +235,10 @@ impl Shelf {
         if n < 2 {
             return;
         }
+        if !self.wraps() {
+            self.jump_flat(dir);
+            return;
+        }
         let wrap = |i: i32| i.rem_euclid(n as i32) as usize;
         let here = slot_store::initial(&self.carts[self.index].stem);
         if self
@@ -270,6 +276,36 @@ impl Shelf {
         self.ride += delta as f32;
         let to = self.scroll_target();
         self.scroll = to - (to - self.scroll).clamp(-1.0, 1.0);
+    }
+
+    /// Letter jump on a shelf that doesn't wrap: to the next/previous letter
+    /// if there is one, else stay.
+    fn jump_flat(&mut self, dir: i32) {
+        let here = slot_store::initial(&self.carts[self.index].stem);
+        let target = if dir > 0 {
+            (self.index + 1..self.carts.len())
+                .find(|&i| slot_store::initial(&self.carts[i].stem) != here)
+        } else {
+            let start = self.start_of_letter_flat(self.index);
+            if start < self.index {
+                Some(start)
+            } else {
+                start.checked_sub(1).map(|b| self.start_of_letter_flat(b))
+            }
+        };
+        if let Some(to) = target {
+            self.ride += (to as i32 - self.index as i32) as f32;
+            self.index = to;
+        }
+    }
+
+    fn start_of_letter_flat(&self, from: usize) -> usize {
+        let letter = slot_store::initial(&self.carts[from].stem);
+        let mut at = from;
+        while at > 0 && slot_store::initial(&self.carts[at - 1].stem) == letter {
+            at -= 1;
+        }
+        at
     }
 
     pub fn hold_left(&mut self, now: Millis) {
@@ -361,14 +397,30 @@ impl Shelf {
         if n < 2 {
             return;
         }
+        if !self.wraps() {
+            // Few games: the shelf has ends (Andrew, 2026-11-30).
+            let to = (self.index as i32 + by).clamp(0, n as i32 - 1) as usize;
+            self.ride += (to as i32 - self.index as i32) as f32;
+            self.index = to;
+            return;
+        }
         self.index = (self.index as i32 + by).rem_euclid(n as i32) as usize;
         self.ride += by as f32;
+    }
+
+    /// The shelf wraps round only with at least WRAP_MIN games; with fewer,
+    /// the same few carts would repeat on both sides.
+    pub fn wraps(&self) -> bool {
+        self.carts.len() >= WRAP_MIN
     }
 
     pub fn scroll_target(&self) -> f32 {
         let n = self.carts.len();
         if n == 0 {
             return 0.0;
+        }
+        if !self.wraps() {
+            return self.index as f32;
         }
         let from = self.ride;
         let n = n as f32;
@@ -380,8 +432,9 @@ impl Shelf {
         if n == 0 {
             return None;
         }
-        if n == 1 {
-            return (off == 0).then_some(self.index);
+        if !self.wraps() {
+            let at = self.index as i32 + off;
+            return (0..n).contains(&at).then_some(at as usize);
         }
         Some((self.index as i32 + off).rem_euclid(n) as usize)
     }
@@ -588,7 +641,7 @@ mod konkr_navigation_tests {
     #[test]
     fn held_letter_switch_cancels_old_horizontal_hold() {
         let mut shelf = Shelf::new(vec![
-            cart("Apple"), cart("Banana"), cart("Cherry"),
+            cart("Apple"), cart("Banana"), cart("Cherry"), cart("Date"),
         ]);
         shelf.hold_right(0);
         assert_eq!(shelf.carts[shelf.index].stem, "Banana");
@@ -596,7 +649,38 @@ mod konkr_navigation_tests {
         assert_eq!(shelf.carts[shelf.index].stem, "Cherry");
         assert!(!shelf.tick(449));
         assert!(shelf.tick(450));
-        assert_eq!(shelf.carts[shelf.index].stem, "Apple");
+        assert_eq!(shelf.carts[shelf.index].stem, "Date");
+    }
+
+    #[test]
+    fn a_shelf_of_fewer_than_four_games_stops_at_its_ends() {
+        let mut shelf = Shelf::new(vec![cart("Apple"), cart("Banana"), cart("Cherry")]);
+        assert!(!shelf.wraps());
+        shelf.left();
+        assert_eq!(shelf.carts[shelf.index].stem, "Apple", "no wrap to the last game");
+        assert_eq!(shelf.cart_at_offset(-1), None, "nothing drawn left of the first");
+        assert_eq!(shelf.cart_at_offset(1), Some(1));
+        shelf.right();
+        shelf.right();
+        shelf.right();
+        assert_eq!(shelf.carts[shelf.index].stem, "Cherry");
+        assert_eq!(shelf.cart_at_offset(1), None);
+        shelf.jump_next_letter();
+        assert_eq!(shelf.carts[shelf.index].stem, "Cherry", "letter jump stops too");
+        shelf.jump_prev_letter();
+        assert_eq!(shelf.carts[shelf.index].stem, "Banana");
+        assert_eq!(shelf.scroll_target(), 1.0);
+    }
+
+    #[test]
+    fn four_games_wrap_round() {
+        let mut shelf = Shelf::new(vec![
+            cart("Apple"), cart("Banana"), cart("Cherry"), cart("Date"),
+        ]);
+        assert!(shelf.wraps());
+        shelf.left();
+        assert_eq!(shelf.carts[shelf.index].stem, "Date");
+        assert_eq!(shelf.cart_at_offset(1), Some(0));
     }
 }
 

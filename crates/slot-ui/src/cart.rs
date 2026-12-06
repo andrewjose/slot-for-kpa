@@ -276,7 +276,7 @@ fn label_art(cart: &Cart, w: u32, h: u32) -> Option<Vec<u8>> {
     let path = cart.label.as_deref()?;
     let mut art = plain_label_art(cart, w, h)?;
     if borrowed_label(path) {
-        title_band(&mut art, w, h, &cart.stem);
+        title_band(&mut art, w, h, &band_text(&cart.stem));
     }
     Some(art)
 }
@@ -300,7 +300,78 @@ pub fn label_file_art(cart: &Cart) -> Option<Vec<u8>> {
 /// Cart Studio: the name band on a label at the cart's well size.
 pub fn label_name_band(cart: &Cart, rgba: &mut [u8]) {
     let (w, h) = label_size(cart);
-    title_band(rgba, px(w), px(h), &cart.stem);
+    title_band(rgba, px(w), px(h), &band_text(&cart.stem));
+}
+
+/// The words of a name band: the file name without its plain dump tags
+/// (region, Rev, a lone version, Disc N, "!"). A hack's name is long and the
+/// band keeps two lines, so "Ghosts'n Goblins (USA) [Fair Knight NES v0.5.3]"
+/// and "... v0.5.3 Classic]" were cut at the same place and looked alike
+/// (Andrew, 2026-11-30). Tags that say which hack or variant it is stay.
+pub fn band_text(stem: &str) -> String {
+    let mut out = String::with_capacity(stem.len());
+    let mut tag = String::new();
+    let mut depth = 0u32;
+    let mut open = '(';
+    for ch in stem.chars() {
+        match ch {
+            '(' | '[' => {
+                if depth == 0 {
+                    tag.clear();
+                    open = ch;
+                } else {
+                    tag.push(ch);
+                }
+                depth += 1;
+            }
+            ')' | ']' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    if !plain_dump_tag(&tag) {
+                        let close = if open == '(' { ')' } else { ']' };
+                        out.push(open);
+                        out.push_str(tag.trim());
+                        out.push(close);
+                    }
+                } else {
+                    tag.push(ch);
+                }
+            }
+            _ if depth > 0 => tag.push(ch),
+            _ => out.push(ch),
+        }
+    }
+    let words: Vec<&str> = out.split_whitespace().collect();
+    if words.is_empty() { stem.to_string() } else { words.join(" ") }
+}
+
+/// A tag every dump set uses, which says nothing about a hack or variant.
+fn plain_dump_tag(tag: &str) -> bool {
+    const REGIONS: [&str; 33] = [
+        "usa", "japan", "europe", "world", "asia", "korea", "australia", "brazil", "canada",
+        "china", "france", "germany", "italy", "spain", "netherlands", "sweden", "taiwan",
+        "hong kong", "uk", "russia", "scandinavia", "latin america", "en", "ja", "fr", "de",
+        "es", "it", "nl", "pt", "sv", "u", "j",
+    ];
+    let t = tag.trim().to_lowercase();
+    if t.is_empty() || t == "!" {
+        return true;
+    }
+    if t.split(',').all(|part| REGIONS.contains(&part.trim())) {
+        return true;
+    }
+    let rest = |prefix: &str| t.strip_prefix(prefix).map(|r| r.trim().to_string());
+    if let Some(r) = rest("rev") {
+        return !r.is_empty() && r.chars().all(|c| c.is_ascii_alphanumeric() || c == '.');
+    }
+    if let Some(r) = rest("disc") {
+        return !r.is_empty() && r.chars().all(|c| c.is_ascii_digit() || c == ' ' || "of".contains(c));
+    }
+    // "v1.2" alone: a dump's version, not a hack's name.
+    t.strip_prefix('v').is_some_and(|r| {
+        r.chars().next().is_some_and(|c| c.is_ascii_digit())
+            && r.chars().all(|c| c.is_ascii_digit() || c == '.')
+    })
 }
 
 /// A label file Android chose for another game than the cart's own.
