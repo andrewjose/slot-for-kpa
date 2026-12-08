@@ -8,7 +8,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import java.io.File

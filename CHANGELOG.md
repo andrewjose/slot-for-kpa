@@ -2,6 +2,12 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.9 — slot AJ (fork)
+
+- Debug Log: slot. writes its diagnostics to `Android/data/fyi.slot.konkr/files/logs/slot-log.txt` (about 1 MB at most, one older file kept) and copies it to `logs/` in the chosen save folder whenever slot. goes to the background; Settings > Interface has Debug Log (on by default), Save Log (to the save folder, or the share menu) and Clear Log. No adb needed. See docs/debug-log.md.
+- Errors say why: "Couldn't start Geolith." and the like now show the cause on a second line (missing BIOS file, core refused the game, ...), and a game that fails to start names the failing step.
+- Fixed: N64 games (`.z64/.n64/.v64`) were filed on the Game Boy shelf by the library scan since 3.0.7, so the N64 shelf stayed empty and an N64 folder of its own lost all its games. Old library indexes are corrected on the next scan.
+
 ## v3.0.8 — slot AJ (fork)
 
 - Saturn and Dreamcast launcher shelves: games open in YabaSanshiro 2 (Pro or free) and Flycast; own jewel-case moulds (tall Saturn, squarish Dreamcast), folder rules for `.chd/.cue/.iso/.bin/.mds/.ccd` (saturn, saturnjp, segasaturn) and `.chd/.gdi/.cdi/.cue/.iso/.bin` (dreamcast, segadreamcast, dc), cue/GDI tracks are not separate games, libretro and LaunchBox cover art. See docs/saturn-dreamcast-launchers.md.

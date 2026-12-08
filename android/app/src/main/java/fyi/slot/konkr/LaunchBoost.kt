@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.PerformanceHintManager
 import android.os.Process
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 
 /**
  * Copied from slot. upstream (LaunchBoost.kt), logging through android.util.Log.

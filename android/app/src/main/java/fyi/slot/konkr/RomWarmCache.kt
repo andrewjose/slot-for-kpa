@@ -3,7 +3,7 @@ package fyi.slot.konkr
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 import java.io.File
 import java.security.MessageDigest
 

@@ -1,0 +1,48 @@
+# Debug Log (slot AJ 3.0.9)
+
+## 1. Plain language
+
+slot. now keeps a diary of what it does: which game it started, with which emulator, which BIOS files it found, and the real reason when something fails. Before, that reason went to a developer tool (adb), so "Couldn't start Geolith." was all you saw.
+
+- Where it is: `Android/data/fyi.slot.konkr/files/logs/slot-log.txt` on the device (plus `slot-log.1.txt`, the older half). Every time you leave slot. (Home button, sleep), a copy also goes into a `logs` folder inside your chosen save folder, so it shows up on your PC with your saves (Syncthing or USB).
+- Settings > Interface: **Debug Log** ON/OFF (on by default, it stays under about 1 MB), **Save Log** (copies it to the save folder now, or opens Android's share menu when there is no save folder), **Clear Log**.
+- Error messages now have a second line saying why: for example "Couldn't start Geolith." then "Neo Geo MVS needs sp-u2.sp1 inside neogeo.zip (not found); add it or pick another Region or System". If the reason is too long, the message says it is in the Debug Log.
+- It never writes your account names or full folder addresses, only file names.
+
+## 2. Engineer level
+
+The app is a Kotlin Android shell around a Rust library (JNI). Diagnostics used to go to logcat only: Rust through `game::log_launch_timing` (tag `SlotKONKR`) and Kotlin through `android.util.Log`. On-screen errors (`runtime::set_error_message(message, detail)`) showed `message` and logged `detail`.
+
+Design:
+
+- **One writer, in Rust** (`crates/slot-android/src/debug_log.rs`). Callers format a line and `try_send` it on a bounded channel (2048 lines) to a dedicated thread; a full channel drops the line. The render/emulation thread never waits on disk I/O or a lock (the sender is behind `try_lock`). The writer buffers (16 KiB `BufWriter`) and flushes on an ERROR line, every 2 s when idle, and on `flush()` (Android `onPause`).
+- **Ring**: `slot-log.txt` up to 512 KiB, then renamed to `slot-log.1.txt` (replacing the older one) and a new file starts. Size survives restarts (the writer reads the current length on open).
+- **Format**: `YYYY-MM-DD HH:MM:SS.mmm LEVEL tag message`, local time via `localtime_r`, one line per entry (newlines become ` | `), messages capped at 4 KiB.
+- **Kotlin** logs through `SlotLog` (`android/app/.../SlotLog.kt`), which has `android.util.Log`'s `d/i/w/e` signatures; the files that matter import it as `Log`, so call sites did not change. Each call still goes to logcat and, once the native library is loaded, to the file (`nativeLog`).
+- **Where** (the trade-off): Rust cannot write through Android's Storage Access Framework (SAF, the permission model for user-picked folders), and writing every line through SAF would be slow. So the live file is in the app's external files folder (`getExternalFilesDir`, no permission, visible over USB/MTP; some Android 11+ file managers hide `Android/data`), falling back to the private files folder. Visibility on the PC comes from a **mirror**: on every pause, and on Save Log, Kotlin copies both files into `logs/` of the chosen save folder through SAF. Save Log falls back to the share sheet (`FileProvider`, authority `<package>.updates`, paths in `res/xml/slot_update_paths.xml`).
+- **Session header** (`nativeLogStart`): version name, manufacturer + model, API level, and the BIOS folder's file names and sizes.
+- **What gets logged now**: every `log_launch_timing` line; every `set_error_message` cause (ERROR); a `Launch:` line per game (system, `stem.ext`, core); for Neo Geo and FDS the BIOS files seen and the Neo Geo System/Region and what the BIOS ZIP holds; bundled-BIOS seeding (what the APK carries, why a file is skipped) and BIOS folder imports; each library scan (roots by short name, games per shelf); menu key presses (device, Android code, slot. code, whether Face Buttons swapped it, or "no controller, as is").
+- **Privacy**: `debug_log::redact` cuts any `content://` URI to its last path part; tags and messages from Kotlin pass through the same function.
+- **Errors on screen**: `error_text` puts the cause on a second line when it is at most 140 characters, else "Details in the Debug Log". `GameSession::open` now names the failing step: core file missing vs ROM cache missing, "<core> core didn't open", and "<core> couldn't load the game (core refused <file>)" with a per-system hint (`load_error`).
+- **Setting**: `Settings.debug_log` (serde default `true`, so older settings load with it on); MENU_TEXT rows 161-163; value key 110 (ON/OFF faces).
+
+## 3. Deep technical
+
+Files: `crates/slot-android/src/debug_log.rs` (module, tests), `game.rs` (`log_launch_timing` tee, `load_error`, step messages, Neo Geo/FDS BIOS lines, `host_core_launch_tests`), `runtime.rs` (`set_error_message`, `error_text`, `ERROR_DETAIL_MAX = 140`, MENU_TEXT 161 "Debug Log" / 162 "Save Log" / 163 "Clear Log", `DEBUG_LOG_KEY = 110`, `SAVE_LOG_ACTION = 53`, `general_rows`, `cycle_general_row`, launch line in `prepare_game_core`), `runtime/jni_exports.rs` (`SlotLog.nativeLog(int,String,String)`, `nativeLogStart(String dir, String version, String model, int api)`, `nativeLogFlush()`, `nativeLogEnabled(): boolean`; raw `nativeKey` logs "no controller"), `runtime/controls_ui.rs` (`pad_key` logs menu keys), `settings.rs` (`debug_log`).
+
+Kotlin: `SlotLog.kt`; `MainActivity.kt` (`SlotLog.start` after `nativeConfigure`; UI action 53 `saveDebugLog`; `onPause` mirror on `screenshotWorker`; scan line in `scanLibrary`); `BiosLibrary.kt` (seed/import lines); `RomFolders.countsByPlatform`; `res/xml/slot_update_paths.xml` (`external-files-path logs/`, `files-path logs/`).
+
+Writer protocol: `Msg::{Line{text,flush}, Dir(PathBuf), Flush, Clear}`. Lines before `Dir` are held (512 max) and written first once the folder is known. `Clear` deletes both files; the next line reopens. JNI `nativeLog` returns at once when the setting is off.
+
+Levels: Rust `Debug/Info/Warn/Error`; Android priorities map `<=3 DEBUG, 4 INFO, 5 WARN, >=6 ERROR`.
+
+### Host launch check (Neo Geo / FDS)
+
+`game::host_core_launch_tests` open real host-built cores through `GameSession::open` exactly as the runtime does (BIOS folder, `CoreLinks/geolith-system` links, `RomNames` alias, init options). They are skipped unless `SLOT_HOST_CORES` names a folder holding `libgeolith_libretro.so` (Geolith f91bfde, `make -C libretro`), `libfceumm_libretro.so` (FCEUmm ac0d00a, `make -f Makefile.libretro`), `neogeo.zip`, `disksys.rom`, `game.neo`, `game.fds`. Run with `--test-threads=1` (one libretro core may be open per process). Result on 2026-12-08: both start (Geolith picks `uni` with a ZIP naming uni-bios_4_0.rom, sfix.sfix, sm1.sm1, 000-lo.lo; FCEUmm loads a real .fds with an 8 KiB disksys.rom). So the Rust launch path itself is sound when the BIOS is in `files/BIOS/`.
+
+### Known limits
+
+- Kotlin is not compiled in the cloud workspace; CI compiles it.
+- The pause mirror copies up to about 1 MiB through SAF each time slot. leaves the foreground (on a background executor).
+- A process killed between flushes loses at most the last 2 s of lines (errors are flushed at once).
+- Not verified on a device: file manager visibility of `Android/data`, the SAF mirror, the share sheet.

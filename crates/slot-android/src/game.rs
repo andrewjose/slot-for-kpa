@@ -33,6 +33,7 @@ pub(crate) fn log_launch_timing(message: &str) {
     }
     #[cfg(not(target_os = "android"))]
     eprintln!("SlotKONKR: {message}");
+    crate::debug_log::log(crate::debug_log::Level::Info, "SlotKONKR", message);
 }
 
 // A Link core must NEVER become a standalone emulator after End Link,
@@ -636,6 +637,23 @@ fn geolith_system_dir(storage: &Path, bios: &Path, region: crate::settings::NeoG
     Ok((dir, files))
 }
 
+/// The cause shown when a core refuses a game: which step failed, by name
+/// (never the private path), and what it usually means for that system.
+pub(crate) fn load_error(which: Core, platform: Platform, error: &dyn std::fmt::Display) -> String {
+    let error = error.to_string();
+    // "load: core refused /data/.../RomNames/mslug.neo": keep the file name.
+    let error = match error.rsplit_once('/') {
+        Some((head, name)) if head.contains("core refused") => format!("core refused {name}"),
+        _ => error,
+    };
+    let hint = match platform {
+        Platform::NeoGeo => "; check that neogeo.zip holds this System's BIOS files and the .neo is good",
+        Platform::Fds => "; check disksys.rom and the disk image",
+        _ => "",
+    };
+    format!("{} couldn't load the game ({error}){hint}", which.text())
+}
+
 /// Geolith's colours (geolith_palette, its declared default). Geolith only
 /// builds its colour tables when this option is answered: unanswered, every
 /// colour stays 0 and the picture is black (upstream Slot's GEOLITH_PALETTE).
@@ -767,8 +785,12 @@ impl GameSession {
                 Some(path.to_str().ok_or("Remote BIOS path is not UTF-8")?.to_owned())
             }
         };
-        if !rom.exists() || !core_file.exists() {
-            return Err(format!("ROM cache or {} core missing", which.text()));
+        if !core_file.exists() {
+            return Err(format!("{} core file missing ({})", which.text(),
+                core_file.file_name().and_then(|n| n.to_str()).unwrap_or("?")));
+        }
+        if !rom.exists() {
+            return Err("ROM cache file missing; launch the game again".into());
         }
         let root = storage.join("Saves");
         std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
@@ -869,7 +891,9 @@ impl GameSession {
         let mut geolith_type = "mvs";
         if platform == Platform::NeoGeo {
             let (dir, files) = geolith_system_dir(storage, &bios, neogeo_bios.region)
-                .map_err(|e| format!("Cannot prepare the Neo Geo BIOS: {e}"))?;
+                .map_err(|e| format!("Cannot prepare the Neo Geo BIOS links: {e}"))?;
+            log_launch_timing(&format!("Neo Geo BIOS: {files:?}, System {:?}, Region {:?}",
+                neogeo_bios.system, neogeo_bios.region));
             geolith_type = neogeo_system(neogeo_bios.system, files).map_err(str::to_string)?;
             check_mvs_region_bios(geolith_type, neogeo_bios.region, files)?;
             system_dir = dir;
@@ -889,8 +913,13 @@ impl GameSession {
             Core::Geolith => geolith_init.clone(),
             _ => Vec::new(),
         };
+        if platform == Platform::NeoGeo || platform == Platform::Fds {
+            let system = if platform == Platform::NeoGeo { format!(" ({geolith_type})") } else { String::new() };
+            log_launch_timing(&format!("{} launch: {}{system}; BIOS folder: {}",
+                platform.name(), which.text(), crate::debug_log::bios_listing(&bios)));
+        }
         let mut core = LibretroCore::open_with_options(core_file, &system_dir, &core_root, &init_options)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{} core didn't open: {e}", which.text()))?;
         // Home consoles hand over frames of varying size (SNES hi-res, MD
         // H32/H40): keep each as it is instead of the GBA canvas.
         core.set_native_video(!platform.handheld());
@@ -1074,7 +1103,7 @@ impl GameSession {
         if let Some(index) = crate::runahead_secondary::remembered_disc(rom, disc_memory.as_deref()) {
             core.set_initial_disc(index, rom);
         }
-        core.load(named_rom.as_deref().unwrap_or(rom)).map_err(|e| e.to_string())?;
+        core.load(named_rom.as_deref().unwrap_or(rom)).map_err(|e| load_error(which, platform, &e))?;
         let load_ms = opening_at.elapsed().as_millis();
         let restore_started = Instant::now();
         // With Share Saves, a GB/GBC cart switched between mGBA and Gambatte
@@ -3469,5 +3498,63 @@ mod save_stamp_tests {
         assert_eq!(next_save_seconds(1000, [50, 500].into_iter()), 1000);
         assert_eq!(next_save_seconds(500, [500].into_iter()), 501);
         assert_eq!(next_save_seconds(7, std::iter::empty()), 7);
+    }
+}
+
+/// Opens a real libretro core built for the host with the files a device
+/// would have, through the same GameSession::open the runtime calls.
+/// Skipped unless SLOT_HOST_CORES names a folder with
+/// libgeolith_libretro.so / libfceumm_libretro.so, neogeo.zip, disksys.rom,
+/// game.neo and game.fds (tools: see docs/debug-log.md, "Host launch check").
+#[cfg(test)]
+mod host_core_launch_tests {
+    use super::*;
+    fn fixture() -> Option<PathBuf> {
+        std::env::var_os("SLOT_HOST_CORES").map(PathBuf::from).filter(|p| p.is_dir())
+    }
+    fn launch(core: Core, platform: Platform, rom: &str, bios: &[&str], stem: &str)
+        -> Result<(), String>
+    {
+        let Some(src) = fixture() else { return Ok(()) };
+        let dir = std::env::temp_dir().join(format!("slot-host-launch-{}-{}",
+            core.as_str(), std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let storage = dir.join("files");
+        std::fs::create_dir_all(storage.join("BIOS")).unwrap();
+        for name in bios {
+            std::fs::copy(src.join(name), storage.join("BIOS").join(name)).unwrap();
+        }
+        let ext = Path::new(rom).extension().unwrap().to_str().unwrap();
+        let cache = dir.join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let local = cache.join(format!("0123abcd.{ext}"));
+        std::fs::copy(src.join(rom), &local).unwrap();
+        let core_file = src.join(format!("lib{}_libretro.so", core.as_str()));
+        let result = GameSession::open(&local, &core_file, &storage, core, platform,
+            false, stem, None, false, None).map(|_| ());
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+    }
+    #[test]
+    fn a_refused_game_names_the_core_and_file_not_the_private_path() {
+        let err = slot_retro::CoreError::Load(
+            "core refused /data/user/0/fyi.slot.konkr/files/RomNames/mslug.neo".into());
+        let text = load_error(Core::Geolith, Platform::NeoGeo, &err);
+        assert!(text.starts_with("Geolith couldn't load the game (core refused mslug.neo)"), "{text}");
+        assert!(text.contains("neogeo.zip") && !text.contains("/data/"), "{text}");
+        let text = load_error(Core::Fceumm, Platform::Fds, &"io: denied");
+        assert!(text.contains("FCEUmm") && text.contains("disksys.rom"), "{text}");
+    }
+    #[test]
+    fn geolith_starts_a_neo_cart_with_a_merged_neogeo_zip() {
+        set_neogeo_bios(NeoGeoBios { system: crate::settings::NeoGeoSystem::Auto,
+            region: crate::settings::NeoGeoRegion::Auto });
+        launch(Core::Geolith, Platform::NeoGeo, "game.neo", &["neogeo.zip"], "vlinero")
+            .expect("Geolith launch");
+    }
+    #[test]
+    fn fceumm_starts_a_disk_with_disksys_rom() {
+        launch(Core::Fceumm, Platform::Fds, "game.fds", &["disksys.rom"], "Akumajou Dracula")
+            .expect("FCEUmm FDS launch");
     }
 }

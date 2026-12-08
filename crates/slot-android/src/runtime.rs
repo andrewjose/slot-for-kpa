@@ -464,10 +464,32 @@ fn game_error_text(message: &str) -> &'static str {
     }
 }
 
-/// Short user-facing sentence on screen; the technical cause goes to logcat.
+/// Short user-facing sentence on screen, with the technical cause on a
+/// second line when it is short; the whole cause always goes to logcat and
+/// the Debug Log (debug_log.rs), flushed at once.
 fn set_error_message(message: &str, detail: &dyn std::fmt::Display) {
+    let detail = crate::debug_log::redact(&detail.to_string());
     crate::game::log_launch_timing(&format!("{message} ({detail})"));
-    set_message(message.into());
+    crate::debug_log::log(crate::debug_log::Level::Error, "SlotKONKR",
+        &format!("{message} ({detail})"));
+    set_message(error_text(message, &detail));
+}
+
+/// Longest cause shown under an error's sentence (three toast lines).
+const ERROR_DETAIL_MAX: usize = 140;
+
+/// The on-screen text for an error: the sentence, then the cause when it
+/// fits, else where to find it.
+fn error_text(message: &str, detail: &str) -> String {
+    let detail = detail.trim();
+    if detail.is_empty() { return message.into(); }
+    if detail.chars().count() <= ERROR_DETAIL_MAX {
+        format!("{message}\n{detail}")
+    } else if crate::debug_log::enabled() {
+        format!("{message}\nDetails in the Debug Log (Settings > Interface > Save Log).")
+    } else {
+        message.into()
+    }
 }
 
 
@@ -601,7 +623,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 161] = [
+const MENU_TEXT: [&str; 164] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -763,7 +785,19 @@ const MENU_TEXT: [&str; 161] = [
     "Region",                             // 158, Settings > Systems > Neo Geo (key 107)
     "Next Disk Side",                     // 159, FDS games' Settings (fds_disk.rs)
     "Switch Disk",                        // 160, multi-disk FDS games' Settings
+    "Debug Log",                          // 161, Interface (key 110), debug_log.rs
+    "Save Log",                           // 162, Interface: copy / share slot-log.txt
+    "Clear Log",                          // 163, Interface
 ];
+/// MENU_TEXT's Debug Log rows (Settings > Interface).
+const DEBUG_LOG_TEXT: usize = 161;
+const SAVE_LOG_TEXT: usize = 162;
+const CLEAR_LOG_TEXT: usize = 163;
+/// The Debug Log row's setting key (ON / OFF faces).
+const DEBUG_LOG_KEY: usize = 110;
+/// UI_ACTION for Settings > Interface > Save Log (MainActivity: copy the log
+/// to the chosen save folder's logs/, or share it).
+const SAVE_LOG_ACTION: i32 = 53;
 /// MENU_TEXT's FDS Change Disk rows (the in-game Settings page).
 const NEXT_DISK_SIDE_TEXT: usize = 159;
 const SWITCH_DISK_TEXT: usize = 160;
@@ -1041,6 +1075,7 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
             crate::settings::NeoGeoRegion::Usa => NEOGEO_REGION_VALUE + 5,
             crate::settings::NeoGeoRegion::Europe => NEOGEO_REGION_VALUE + 6,
         },
+        DEBUG_LOG_KEY => if settings.debug_log {4} else {5},
         108 => BAND_VALUE + crate::settings::BandColour::ALL.iter()
             .position(|c| *c == settings.band_colour).unwrap_or(0),
         SCREEN_SIZE_KEY => match video {
@@ -1665,6 +1700,7 @@ impl Engine {
         gpu.enable_context_recovery();
         gpu.set_colour_correction(false);
         FF_AUDIO_ENABLED.store(settings.ff_sound, Ordering::Release);
+        crate::debug_log::set_enabled(settings.debug_log);
         let visuals_root = PATHS.lock().unwrap_or_else(|e| e.into_inner())
             .as_ref().map(|(root, _)| root.clone());
         if let Some(root) = visuals_root.as_deref() {
@@ -5152,6 +5188,9 @@ impl Engine {
                 card1: effective_settings.psx_card1.option(),
                 card2: effective_settings.psx_card2.option(),
             });
+            let ext = Path::new(local).extension().and_then(|e| e.to_str()).unwrap_or("");
+            crate::game::log_launch_timing(&format!("Launch: {} game \"{rom_stem}.{ext}\" on {}",
+                platform.name(), core.text()));
             let started = Instant::now();
             let resume_preference = NEXT_RESUME_MODE.swap(-1, Ordering::AcqRel);
             let wants_state = match resume_preference {
@@ -6422,6 +6461,7 @@ impl Engine {
         }
     }
     fn persist_settings(&self) {
+        crate::debug_log::set_enabled(self.settings.debug_log);
         if let Some(root) = storage_root().as_deref() {
             if let Err(error) = self.settings.save(root) {
                 set_error_message("Couldn't save settings.", &error);
@@ -6597,7 +6637,7 @@ impl Engine {
     fn general_rows(&self) -> Vec<usize> {
         let mut rows=vec![83]; // Wallpaper
         if self.settings.wallpaper == crate::settings::WallpaperPick::Shelf {rows.push(133);}
-        rows.extend_from_slice(&[84,85,156,86,87,43,45]);
+        rows.extend_from_slice(&[84,85,156,86,87,43,45,DEBUG_LOG_TEXT,SAVE_LOG_TEXT,CLEAR_LOG_TEXT]);
         rows
     }
     /// A row shown but idle: Wallpaper Tint over no personal image, Delete
@@ -6632,6 +6672,19 @@ impl Engine {
             84 if self.show_general_tint() => self.cycle_wallpaper_tint(right),
             85 => self.cycle_appearance(),
             156 => self.cycle_band_colour(right),
+            DEBUG_LOG_TEXT => {
+                self.settings.debug_log = !self.settings.debug_log;
+                crate::debug_log::set_enabled(self.settings.debug_log);
+                self.persist_settings();
+            }
+            SAVE_LOG_TEXT if confirm => {
+                crate::debug_log::flush();
+                UI_ACTION.lock().unwrap_or_else(|e|e.into_inner()).push_back(SAVE_LOG_ACTION);
+            }
+            CLEAR_LOG_TEXT if confirm => {
+                crate::debug_log::clear();
+                set_message("Debug Log cleared.".into());
+            }
             86 => {
                 self.settings.show_recents=!self.settings.show_recents;
                 self.rebuild_recents();
@@ -7483,8 +7536,9 @@ impl Engine {
             }
             ShelfOverlay::GeneralSettings { row } => {
                 let rows=self.general_rows();
-                let keys:Vec<usize>=rows.iter().map(|id|match id {
-                    83=>16,84=>17,85=>18,156=>108,86=>19,87=>20,133=>SHELF_PICK_KEY,_=>usize::MAX
+                let keys:Vec<usize>=rows.iter().map(|id|match *id {
+                    83=>16,84=>17,85=>18,156=>108,86=>19,87=>20,133=>SHELF_PICK_KEY,
+                    DEBUG_LOG_TEXT=>DEBUG_LOG_KEY,_=>usize::MAX
                 }).collect();
                 self.draw_settings_menu(82,&rows,row,&keys,out);
             }
@@ -9673,5 +9727,41 @@ mod settings_value_tests {
             .chain(Bezel::NES).chain(Bezel::SNES).chain(Bezel::MD) {
             assert!(bezel_value(bezel) < SETTING_VALUE_NAMES.len(), "{bezel:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod error_text_tests {
+    use super::*;
+    #[test]
+    fn a_short_cause_shows_under_the_sentence() {
+        assert_eq!(error_text("Couldn't start Geolith.",
+            "Famicom Disk System needs disksys.rom in the BIOS folder (not found)"),
+            "Couldn't start Geolith.\nFamicom Disk System needs disksys.rom in the BIOS folder (not found)");
+        assert_eq!(error_text("Couldn't save.", "  "), "Couldn't save.");
+    }
+    #[test]
+    fn a_long_cause_points_to_the_debug_log() {
+        crate::debug_log::set_enabled(true);
+        let text = error_text("Couldn't start Geolith.", &"x".repeat(ERROR_DETAIL_MAX + 1));
+        assert!(text.starts_with("Couldn't start Geolith.\n") && text.contains("Debug Log"), "{text}");
+    }
+    #[test]
+    fn the_debug_log_row_is_in_interface_with_save_and_clear() {
+        assert_eq!(MENU_TEXT[DEBUG_LOG_TEXT], "Debug Log");
+        assert_eq!(MENU_TEXT[SAVE_LOG_TEXT], "Save Log");
+        assert_eq!(MENU_TEXT[CLEAR_LOG_TEXT], "Clear Log");
+        let mut s = Settings::default();
+        assert!(s.debug_log, "on by default");
+        let face = |s: &Settings| setting_face(DEBUG_LOG_KEY, s, s,
+            &EmulationProfile::from_settings(s), Platform::Gba, VideoMode::Aspect,
+            &Platform::ALL.map(Core::default_for));
+        assert_eq!(face(&s), Some(4));
+        s.debug_log = false;
+        assert_eq!(face(&s), Some(5));
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        v.as_object_mut().unwrap().remove("debug_log");
+        let old: Settings = serde_json::from_value(v).unwrap();
+        assert!(old.debug_log, "settings saved before 3.0.9 load with the log on");
     }
 }

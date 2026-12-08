@@ -1,6 +1,7 @@
 //! Android host for the unmodified Slot cartridge graphics and shelf behavior.
 //!
 //! Stage M1: display-only preview carts, not executable games.
+mod debug_log;
 mod disc_serial;
 mod library;
 mod save_names;

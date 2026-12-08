@@ -416,7 +416,16 @@ impl Engine {
         }
         // Menus read the printed letters (Xbox-labelled pads swap A/B, X/Y);
         // games read positions.
-        let slot = if moment.playing { slot } else { self.controls.pad(&fp).menu_code(slot) };
+        let slot = if moment.playing { slot } else {
+            let menu = self.controls.pad(&fp).menu_code(slot);
+            if !stick {
+                crate::debug_log::log(crate::debug_log::Level::Debug, "keys", &format!(
+                    "menu key: device {device} ({}) code {code} -> slot {slot} -> menu {menu}{}",
+                    if fp == BUILTIN { "builtin" } else { "external" },
+                    if menu != slot { " (Face Buttons: A bottom)" } else { "" }));
+            }
+            menu
+        };
         let sink = controls::sink(port, slot, moment);
         self.pad_held.press(device, held, sink);
         match sink {

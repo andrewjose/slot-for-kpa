@@ -715,6 +715,9 @@ pub struct Settings {
     pub neogeo_system: NeoGeoSystem,
     #[serde(default)]
     pub neogeo_region: NeoGeoRegion,
+    /// Settings > Interface > Debug Log (key 110): slot-log.txt, on by default.
+    #[serde(default = "debug_log_default")]
+    pub debug_log: bool,
     /// Slot v1.7 GENERAL: Recents is off by default; persist its list regardless.
     pub show_recents: bool,
     pub show_titles: bool,
@@ -796,7 +799,7 @@ impl Default for Settings {
             clock_on_top: false, icons_on_bottom: false, apps_running_only: false,
             cart_studio_size: 0,
             status_opt_in_v2: true, wallpaper: WallpaperPick::Default,
-            wallpaper_tint: WallpaperTint::Off, appearance: Appearance::Dark, band_colour: BandColour::Default, neogeo_system: NeoGeoSystem::Auto, neogeo_region: NeoGeoRegion::Auto,
+            wallpaper_tint: WallpaperTint::Off, appearance: Appearance::Dark, band_colour: BandColour::Default, neogeo_system: NeoGeoSystem::Auto, neogeo_region: NeoGeoRegion::Auto, debug_log: true,
             show_recents: false, show_titles: false, home_bezel_three_two: false,
             gb_palette_twb64: false, gb_overlays_watomsk: false,
             simpletex_gba_colour: false,
@@ -2258,6 +2261,7 @@ mod tests {
     }
 }
 
+fn debug_log_default() -> bool { true }
 fn lower_screen_default() -> bool { true }
 
 /// Screen Timeout's choices: Off, then minutes.

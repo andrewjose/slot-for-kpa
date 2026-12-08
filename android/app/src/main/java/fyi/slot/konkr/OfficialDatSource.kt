@@ -2,7 +2,7 @@ package fyi.slot.konkr
 
 import android.content.Context
 import android.util.AtomicFile
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection

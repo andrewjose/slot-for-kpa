@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 
 /**
  * The PSP shelf is a launcher: slot. shows the games and hands each one to

@@ -8,7 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.util.AtomicFile
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt

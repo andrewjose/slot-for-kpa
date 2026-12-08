@@ -129,4 +129,20 @@ class RomFoldersTest {
         assertEquals("SD card", RomFolders.shortName("1234-5678:"))
         assertEquals("Internal storage", RomFolders.shortName("primary:"))
     }
+
+    @Test fun theDebugLogCountsGamesPerShelf() {
+        val json = """[{"platform":"N64"},{"platform":"GBA"},{"platform":"N64"},{}]"""
+        assertEquals("? 1, GBA 1, N64 2", RomFolders.countsByPlatform(json))
+        assertEquals("no games", RomFolders.countsByPlatform("[]"))
+        assertEquals("unreadable", RomFolders.countsByPlatform("{"))
+    }
+
+    @Test fun anN64FolderOfItsOwnKeepsItsN64Games() {
+        // The scan names an N64 cart's shelf by extension (Systems.cartShelf),
+        // so the N64 folder's shelve() keeps it; "GB" (3.0.8) was dropped.
+        val root = RomFolders.Root("content://tree/n64", RomFolders.System.N64)
+        val own = setOf(RomFolders.System.N64)
+        assertEquals("N64", RomFolders.shelve(root, Systems.cartShelf("z64"), false, own))
+        assertEquals(null, RomFolders.shelve(root, "GB", false, own))
+    }
 }

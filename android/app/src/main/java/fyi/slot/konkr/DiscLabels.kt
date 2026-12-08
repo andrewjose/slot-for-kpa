@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.AtomicFile
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File

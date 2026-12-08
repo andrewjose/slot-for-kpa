@@ -7,7 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 
 /**
  * The Saturn shelf is a launcher, like the PSP's, N64's and PS2's: slot. shows

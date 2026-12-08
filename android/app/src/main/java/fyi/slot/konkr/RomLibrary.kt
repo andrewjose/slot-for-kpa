@@ -276,7 +276,8 @@ internal object RomLibrary {
                 platform = if (Systems.isDisc(embeddedExtension))
                     Systems.platformFor(embeddedExtension, dir.tgcd, dir.psp, dir.ps2,
                         dir.saturn, dir.dreamcast)!!
-                else old.optString("platform")
+                // An index from 3.0.7/3.0.8 filed N64 carts as "GB".
+                else Systems.ownShelf(embeddedExtension) ?: old.optString("platform")
                 gbTitle = old.optString("gb_title")
                 gbCode = old.optString("gb_code")
                 gbJapan = old.optBoolean("gb_japan")
@@ -327,13 +328,9 @@ internal object RomLibrary {
                         dir.saturn, dir.dreamcast)!!
                     gba -> "GBA"
                     gbColor -> "GBC"
-                    // A .gb is a Game Boy's; a .neo is a Neo Geo cart; every other
-                    // extension (.z64 and so on) is shelved as before.
-                    else -> when (embeddedExtension.lowercase(Locale.ROOT)) {
-                        in Systems.NEOGEO_EXT -> Systems.NEOGEO
-                        in Systems.FDS_EXT -> Systems.FDS
-                        else -> "GB"
-                    }
+                    // A .gb is a Game Boy's; .z64/.n64/.v64, .neo and .fds/.qd
+                    // name their own shelf (Systems.cartShelf).
+                    else -> Systems.cartShelf(embeddedExtension)
                 }
             }
             if (shelve != null) platform = shelve(platform, colorOnly) ?: continue
