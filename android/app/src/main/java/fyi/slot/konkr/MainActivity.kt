@@ -828,10 +828,21 @@ open class MainActivity : Activity() {
             drainPendingSaveFlush()
             nativePollHandoff()?.let { handoff ->
                 // "<system>\n<uri>": PSP games go to PPSSPP, N64 games to Joey64,
-                // PS2 games to ARMSX2.
+                // PS2 games to ARMSX2, Saturn games to YabaSanshiro 2, Dreamcast
+                // games to Flycast.
                 val system = handoff.substringBefore('\n', Systems.PSP)
                 val uri = Uri.parse(handoff.substringAfter('\n'))
-                if (system == Systems.N64) {
+                if (system == Systems.SATURN) {
+                    if (!YabaSanshiroHandoff.launch(this@MainActivity, uri)) {
+                        SlotToast.makeText(this@MainActivity,
+                            "Install YabaSanshiro 2 to play Saturn games.", Toast.LENGTH_LONG).show()
+                    }
+                } else if (system == Systems.DREAMCAST) {
+                    if (!FlycastHandoff.launch(this@MainActivity, uri)) {
+                        SlotToast.makeText(this@MainActivity,
+                            "Install Flycast to play Dreamcast games.", Toast.LENGTH_LONG).show()
+                    }
+                } else if (system == Systems.N64) {
                     if (!Joey64Handoff.launch(this@MainActivity, uri)) {
                         SlotToast.makeText(this@MainActivity,
                             "Install Joey64 to play N64 games.", Toast.LENGTH_LONG).show()
@@ -4216,7 +4227,9 @@ open class MainActivity : Activity() {
                 } }, { platform, colorOnly -> RomFolders.shelve(root, platform, colorOnly, own) },
                 tgcdTree = root.system == RomFolders.System.TGCD, keepPrevious = false,
                 pspTree = root.system == RomFolders.System.PSP,
-                ps2Tree = root.system == RomFolders.System.PS2)
+                ps2Tree = root.system == RomFolders.System.PS2,
+                saturnTree = root.system == RomFolders.System.SATURN,
+                dreamcastTree = root.system == RomFolders.System.DREAMCAST)
             truncated = truncated || part.truncated
             parts.add(part.json)
             before += part.count

@@ -63,10 +63,12 @@ internal object RomLibrary {
         equivalentEntries(indexEntries(before), indexEntries(after))
     /** `tgcd`: inside a TurboGrafx-CD folder (Systems.isTgcdFolder);
      *  `psp`: inside a PSP folder (Systems.isPspFolder);
-     *  `ps2`: inside a PS2 folder (Systems.isPs2Folder). */
+     *  `ps2`: inside a PS2 folder (Systems.isPs2Folder);
+     *  `saturn`, `dreamcast`: inside a Saturn / Dreamcast folder. */
     private data class Directory(val id: String, val depth: Int, val folder: String,
                                  val tgcd: Boolean = false, val psp: Boolean = false,
-                                 val ps2: Boolean = false)
+                                 val ps2: Boolean = false, val saturn: Boolean = false,
+                                 val dreamcast: Boolean = false)
     /** A cart file listed in the first pass, read in the second. */
     private data class Candidate(val id: String, val name: String, val extension: String,
                                  val size: Long, val modified: Long, val dir: Directory)
@@ -91,7 +93,8 @@ internal object RomLibrary {
              progress: ((done: Int, total: Int) -> Unit)? = null,
              shelve: ((platform: String, colorOnly: Boolean) -> String?)? = null,
              tgcdTree: Boolean = false, keepPrevious: Boolean = true,
-             pspTree: Boolean = false, ps2Tree: Boolean = false): ScanResult {
+             pspTree: Boolean = false, ps2Tree: Boolean = false,
+             saturnTree: Boolean = false, dreamcastTree: Boolean = false): ScanResult {
         val previous = LinkedHashMap<String, JSONObject>()
         val cachedJson = oldGamesJson ?: try {
             val cache = java.io.File(context.filesDir, "rom-library-cache-v1.json")
@@ -123,7 +126,7 @@ internal object RomLibrary {
         val seen = HashSet<String>()
         // Search the user-selected SAF tree, including custom layouts, but
         // skip folders that ES-DE names after systems slot. does not run.
-        pending.add(Directory(rootId, 0, "", tgcdTree, pspTree, ps2Tree))
+        pending.add(Directory(rootId, 0, "", tgcdTree, pspTree, ps2Tree, saturnTree, dreamcastTree))
         android.util.Log.i("SlotKonkr", "ROM scan scope: selected tree without other systems' folders")
         val games = JSONArray()
         var directories = 0
@@ -166,7 +169,9 @@ internal object RomLibrary {
                             pending.add(Directory(id, dir.depth + 1, name,
                                 dir.tgcd || Systems.isTgcdFolder(name),
                                 dir.psp || Systems.isPspFolder(name),
-                                dir.ps2 || Systems.isPs2Folder(name)))
+                                dir.ps2 || Systems.isPs2Folder(name),
+                                dir.saturn || Systems.isSaturnFolder(name),
+                                dir.dreamcast || Systems.isDreamcastFolder(name)))
                         }
                         continue
                     }
@@ -175,6 +180,12 @@ internal object RomLibrary {
                     if (!isSupportedRomExtension(extension)) continue
                     // A .gz or .zso is a PS2 disc only in a PS2 folder.
                     if (extension in Systems.PS2_ONLY_EXT && !dir.ps2) continue
+                    // MDS/CCD are Saturn images, GDI/CDI Dreamcast ones: only in their folder.
+                    if (extension in Systems.SATURN_ONLY_EXT && !dir.saturn) continue
+                    if (extension in Systems.DREAMCAST_ONLY_EXT && !dir.dreamcast) continue
+                    // An .m3u in a Saturn/Dreamcast folder is nobody's game (the
+                    // hand-off can't resolve its relative paths): its discs show alone.
+                    if ((dir.saturn || dir.dreamcast) && extension == "m3u") continue
                     if (found.size >= MAX_CANDIDATES) {
                         truncated = true
                         break
@@ -188,6 +199,13 @@ internal object RomLibrary {
             }
             progress?.invoke(found.size, 0)
         }
+        // A .bin beside a cue sheet or GDI in a Saturn/Dreamcast folder is one of
+        // its tracks, not a game (outside those folders a .bin is only ever a
+        // Mega Drive cart, by its SEGA header).
+        val sheetFolders = found.filter { (it.dir.saturn || it.dir.dreamcast) &&
+            it.extension in Systems.TRACK_SHEET_EXT }.map { it.dir.id }.toHashSet()
+        found.removeAll { (it.dir.saturn || it.dir.dreamcast) &&
+            Systems.isNotAGameInDiscFolder(it.extension, it.dir.id in sheetFolders) }
         val sets = discSets(context, treeUri, found)
         for ((index, candidate) in found.withIndex()) {
             progress?.invoke(index, found.size)
@@ -256,7 +274,8 @@ internal object RomLibrary {
                 // index from before the TurboGrafx-CD shelf filed every CHD
                 // as a PlayStation's.
                 platform = if (Systems.isDisc(embeddedExtension))
-                    Systems.platformFor(embeddedExtension, dir.tgcd, dir.psp, dir.ps2)!!
+                    Systems.platformFor(embeddedExtension, dir.tgcd, dir.psp, dir.ps2,
+                        dir.saturn, dir.dreamcast)!!
                 else old.optString("platform")
                 gbTitle = old.optString("gb_title")
                 gbCode = old.optString("gb_code")
@@ -269,9 +288,12 @@ internal object RomLibrary {
                 headersRead++
                 val header = zipHeader?.bytes
                     ?: cartridgeHeader(context, fileUri, Systems.headerBytes(embeddedExtension))
-                // A .bin is a Mega Drive cart only with a SEGA header.
-                if (!Systems.acceptsHeader(embeddedExtension, header)) continue
-                if (home) homeHeader = Systems.homeHeader(embeddedExtension, header, name)
+                // A .bin is a Mega Drive cart only with a SEGA header; in a
+                // Saturn or Dreamcast folder it is a disc image, whatever its header.
+                val discBin = embeddedExtension == "bin" && (dir.saturn || dir.dreamcast)
+                if (!discBin && !Systems.acceptsHeader(embeddedExtension, header)) continue
+                if (discBin) homeHeader = Systems.HomeHeader("", Systems.regionFromName(name), false)
+                else if (home) homeHeader = Systems.homeHeader(embeddedExtension, header, name)
                 else if (!gba) homeHeader = Systems.HomeHeader("", "", Systems.gbBattery(header))
                 else homeHeader = Systems.HomeHeader("", "", try {
                     resolver.openInputStream(fileUri)?.use { input ->
@@ -301,7 +323,8 @@ internal object RomLibrary {
                 val gbColor = !gba && !home && (embeddedExtension == "gbc" || colorOnly ||
                     container == "gbc" || container == "game boy color")
                 platform = when {
-                    home -> Systems.platformFor(embeddedExtension, dir.tgcd, dir.psp, dir.ps2)!!
+                    home -> Systems.platformFor(embeddedExtension, dir.tgcd, dir.psp, dir.ps2,
+                        dir.saturn, dir.dreamcast)!!
                     gba -> "GBA"
                     gbColor -> "GBC"
                     // A .gb is a Game Boy's; a .neo is a Neo Geo cart; every other
@@ -396,7 +419,7 @@ internal object RomLibrary {
         "atarijaguarcd", "atarilynx", "atarist", "atarixe", "atomiswave", "bbcmicro", "c64",
         "cdimono1", "cdtv", "chailove", "channelf", "coco", "colecovision", "consolearcade",
         "cps", "cps1", "cps2", "cps3", "crvision", "daphne", "desktop", "doom", "dos",
-        "dragon32", "dreamcast", "easyrpg", "electron", "emulators", "epic", "fba", "fbneo",
+        "dragon32", "easyrpg", "electron", "emulators", "epic", "fba", "fbneo",
         "fds", "flash", "fm7", "fmtowns", "fpinball", "gamate", "gameandwatch", "gamecom",
         "gamegear", "gc", "gmaster", "gx4000", "intellivision", "j2me", "kodi", "laserdisc",
         "lcdgames", "lowresnx", "lutro", "macintosh", "mame", "mame-advmame", "mastersystem",
@@ -405,7 +428,7 @@ internal object RomLibrary {
         "naomi2", "naomigd", "nds", "neogeocd", "neogeocdjp", "ngage", "ngp",
         "ngpc", "odyssey2", "openbor", "oric", "palm", "pc", "pc88", "pc98", "pcarcade",
         "pcengine", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps3",
-        "ps4", "psvita", "pv1000", "quake", "samcoupe", "saturn", "saturnjp",
+        "ps4", "psvita", "pv1000", "quake", "samcoupe",
         "scummvm", "scv", "sega32x", "sega32xjp", "sega32xna", "segacd", "sg-1000",
         "solarus", "spectravideo", "steam", "stv", "supergrafx", "supervision", "supracan",
         "switch", "symbian", "tanodragon", "tg16", "ti99", "tic80", "to8", "trs-80",

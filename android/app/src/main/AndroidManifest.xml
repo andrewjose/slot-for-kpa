@@ -33,6 +33,12 @@
         <package android:name="com.armsx2" />
         <package android:name="com.armsx2.nightly" />
         <package android:name="come.nanodata.armsx2" />
+        <!-- The Saturn shelf hands its games to YabaSanshiro 2 (YabaSanshiroHandoff),
+             the Dreamcast shelf to the standalone Flycast (FlycastHandoff). -->
+        <package android:name="org.devmiyax.yabasanshioro2.pro" />
+        <package android:name="org.devmiyax.yabasanshioro2" />
+        <package android:name="com.flycast.emulator" />
+        <package android:name="com.flycast.emulator.debug" />
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />

@@ -24,6 +24,10 @@ internal object Systems {
     const val N64 = "N64"
     /** A launcher shelf: its games are handed to the ARMSX2 app (Armsx2Handoff). */
     const val PS2 = "PS2"
+    /** A launcher shelf: its games are handed to the YabaSanshiro 2 app (YabaSanshiroHandoff). */
+    const val SATURN = "SATURN"
+    /** A launcher shelf: its games are handed to the Flycast app (FlycastHandoff). */
+    const val DREAMCAST = "DREAMCAST"
     /** Neo Geo: a built-in libretro core (Geolith) plays its .neo files. Equal
      *  to slot_store::Platform::NeoGeo.dir_name(). */
     const val NEOGEO = "NEOGEO"
@@ -59,6 +63,42 @@ internal object Systems {
     /** A folder whose discs are PS2 games. */
     fun isPs2Folder(name: String) = lower(name) in PS2_FOLDERS
 
+    /** Sega Saturn discs, in a Saturn folder only (a CHD, cue sheet or ISO
+     *  elsewhere is a PlayStation's). A cue sheet is the game and its .bin
+     *  tracks are not (TRACK_SHEET_EXT); a lone .bin counts only here. MDS and
+     *  CCD are Saturn-only images: the scan skips them outside a Saturn folder
+     *  and platformFor(ext) stays null for them. */
+    val SATURN_EXT = setOf("chd", "cue", "iso", "bin", "mds", "ccd")
+    val SATURN_ONLY_EXT = setOf("mds", "ccd")
+    /** ES-DE's folder names (saturn, saturnjp), segasaturn, and the usual others. */
+    private val SATURN_FOLDERS = setOf("saturn", "saturnjp", "segasaturn", "sega saturn",
+        "sega-saturn", "sega_saturn", "sega - saturn", "sega_-_saturn")
+
+    /** A folder whose discs are Saturn games. */
+    fun isSaturnFolder(name: String) = lower(name) in SATURN_FOLDERS
+
+    /** Dreamcast discs, in a Dreamcast folder only. A GDI is the game and its
+     *  .bin/.raw tracks are not; a CDI is one file. GDI and CDI are
+     *  Dreamcast-only: the scan skips them outside a Dreamcast folder. */
+    val DREAMCAST_EXT = setOf("chd", "gdi", "cdi", "cue", "iso", "bin")
+    val DREAMCAST_ONLY_EXT = setOf("gdi", "cdi")
+    /** ES-DE's folder names (dreamcast), segadreamcast, dc, and the usual others. */
+    private val DREAMCAST_FOLDERS = setOf("dreamcast", "segadreamcast", "dc", "sega dreamcast",
+        "sega-dreamcast", "sega_dreamcast", "sega - dreamcast", "sega_-_dreamcast")
+
+    /** A folder whose discs are Dreamcast games. */
+    fun isDreamcastFolder(name: String) = lower(name) in DREAMCAST_FOLDERS
+
+    /** A sheet that owns its tracks: in a Saturn or Dreamcast folder holding
+     *  one, every .bin is one of its tracks, never a game of its own. */
+    val TRACK_SHEET_EXT = setOf("cue", "gdi")
+
+    /** True for a file a Saturn or Dreamcast folder never lists as a game:
+     *  a .bin beside a cue sheet or GDI (its track), and an .m3u (a playlist
+     *  the hand-off can't resolve; its discs show on their own). */
+    fun isNotAGameInDiscFolder(ext: String, folderHasSheet: Boolean): Boolean =
+        (lower(ext) == "bin" && folderHasSheet) || lower(ext) == "m3u"
+
     /** TurboGrafx-CD discs: a CHD or a cue sheet, in a TurboGrafx-CD folder
      *  (neither says which system it is for; elsewhere it is a PlayStation's).
      *  No ISO: Beetle PCE Fast doesn't read one. */
@@ -73,7 +113,10 @@ internal object Systems {
     /** The shelf for a file found in a folder (`tgcdFolder`: in a
      *  TurboGrafx-CD folder, at any depth). */
     fun platformFor(ext: String, tgcdFolder: Boolean, pspFolder: Boolean = false,
-                    ps2Folder: Boolean = false): String? = when {
+                    ps2Folder: Boolean = false, saturnFolder: Boolean = false,
+                    dreamcastFolder: Boolean = false): String? = when {
+        dreamcastFolder && lower(ext) in DREAMCAST_EXT -> DREAMCAST
+        saturnFolder && lower(ext) in SATURN_EXT -> SATURN
         ps2Folder && lower(ext) in PS2_EXT -> PS2
         pspFolder && lower(ext) in PSP_EXT -> PSP
         tgcdFolder && lower(ext) in TGCD_EXT -> TGCD
@@ -82,7 +125,7 @@ internal object Systems {
 
     /** Every cartridge (and disc) extension, without the .zip container. */
     val ROM_EXTENSIONS: Set<String> = setOf("gba", "gb", "gbc") + NES_EXT + SNES_EXT + MD_EXT + DISC_EXT + "cso" +
-        N64_EXT + PS2_ONLY_EXT + NEOGEO_EXT
+        N64_EXT + PS2_ONLY_EXT + NEOGEO_EXT + SATURN_ONLY_EXT + DREAMCAST_ONLY_EXT
 
     /** The cartridge home consoles: shells, labels and headers. */
     val HOME_PLATFORMS = setOf(NES, SNES, MD)
@@ -109,7 +152,8 @@ internal object Systems {
     fun isHome(ext: String) = platformFor(ext) in HOME_PLATFORMS || isDisc(ext)
 
     /** A disc image: read where it is, never copied into the cache. */
-    fun isDisc(ext: String) = lower(ext) in DISC_EXT || lower(ext) == "cso" || lower(ext) in PS2_ONLY_EXT
+    fun isDisc(ext: String) = lower(ext) in DISC_EXT || lower(ext) == "cso" || lower(ext) in PS2_ONLY_EXT ||
+        lower(ext) in SATURN_ONLY_EXT || lower(ext) in DREAMCAST_ONLY_EXT
 
     /** libretro key -> RetroArch core name, also its saves/states folder. */
     private val FOLDERS = linkedMapOf(

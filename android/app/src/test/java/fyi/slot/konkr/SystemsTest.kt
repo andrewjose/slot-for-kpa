@@ -80,6 +80,97 @@ class SystemsTest {
         assertEquals("com.armsx2", Armsx2Handoff.PACKAGES.first())
     }
 
+    @Test fun discsInASaturnFolderAreSaturnGamesAndNothingElseIs() {
+        // Equal to slot_store::Platform::Saturn.dir_name().
+        assertEquals("SATURN", Systems.SATURN)
+        for (ext in listOf("chd", "cue", "iso", "bin", "mds", "ccd", "CUE"))
+            assertEquals(ext, "SATURN", Systems.platformFor(ext, tgcdFolder = false, saturnFolder = true))
+        // Outside a Saturn folder the same files keep their old shelf.
+        assertEquals("PSX", Systems.platformFor("chd", tgcdFolder = false))
+        assertEquals("PSX", Systems.platformFor("cue", tgcdFolder = false))
+        assertEquals("MD", Systems.platformFor("bin", tgcdFolder = false))
+        // MDS/CCD are folder-only: no shelf without the folder, and the scan skips them.
+        assertEquals(null, Systems.platformFor("mds"))
+        assertEquals(null, Systems.platformFor("ccd"))
+        assertTrue("mds" in Systems.ROM_EXTENSIONS && "ccd" in Systems.ROM_EXTENSIONS)
+        assertTrue(Systems.isDisc("mds") && Systems.isHome("ccd"))
+        // The folder names: ES-DE's saturn and saturnjp, and the others.
+        for (name in listOf("saturn", "saturnjp", "SegaSaturn", "Sega Saturn", "sega_saturn"))
+            assertTrue(name, Systems.isSaturnFolder(name))
+        assertFalse(Systems.isSaturnFolder("psx") || Systems.isSaturnFolder("dreamcast"))
+        // The All Systems scan no longer skips them.
+        assertFalse("saturn" in RomLibrary.OTHER_SYSTEM_DIRECTORIES)
+        assertFalse("saturnjp" in RomLibrary.OTHER_SYSTEM_DIRECTORIES)
+        // A .bin beside a cue sheet is its track, never a game; so is any .m3u.
+        assertTrue(Systems.isNotAGameInDiscFolder("bin", folderHasSheet = true))
+        assertFalse("a lone .bin is a game here", Systems.isNotAGameInDiscFolder("bin", folderHasSheet = false))
+        assertFalse(Systems.isNotAGameInDiscFolder("cue", folderHasSheet = true))
+        assertTrue(Systems.isNotAGameInDiscFolder("m3u", folderHasSheet = false))
+        assertEquals(setOf("cue", "gdi"), Systems.TRACK_SHEET_EXT)
+    }
+
+    @Test fun discsInADreamcastFolderAreDreamcastGames() {
+        assertEquals("DREAMCAST", Systems.DREAMCAST)
+        for (ext in listOf("chd", "gdi", "cdi", "cue", "iso", "bin", "GDI"))
+            assertEquals(ext, "DREAMCAST", Systems.platformFor(ext, tgcdFolder = false, dreamcastFolder = true))
+        assertEquals(null, Systems.platformFor("gdi"))
+        assertEquals(null, Systems.platformFor("cdi"))
+        assertTrue("gdi" in Systems.ROM_EXTENSIONS && "cdi" in Systems.ROM_EXTENSIONS)
+        assertTrue(Systems.isDisc("gdi") && Systems.isHome("cdi"))
+        for (name in listOf("dreamcast", "segadreamcast", "dc", "DC", "Sega Dreamcast"))
+            assertTrue(name, Systems.isDreamcastFolder(name))
+        assertFalse(Systems.isDreamcastFolder("saturn") || Systems.isDreamcastFolder("ps2"))
+        assertFalse("dreamcast" in RomLibrary.OTHER_SYSTEM_DIRECTORIES)
+        // MDS/CCD are not Dreamcast's, GDI/CDI are not Saturn's.
+        assertEquals("PSX", Systems.platformFor("iso", tgcdFolder = false, saturnFolder = false,
+            dreamcastFolder = false))
+        assertFalse("mds" in Systems.DREAMCAST_EXT || "gdi" in Systems.SATURN_EXT)
+        // A .gdi beside .bin/.raw tracks: only the sheet is a game.
+        assertTrue(Systems.isNotAGameInDiscFolder("bin", folderHasSheet = true))
+    }
+
+    @Test fun launcherShelvesNeverShareAFolderRuleWithAnother() {
+        // Each launcher folder family is disjoint from the others and from the libretro ones.
+        val ps2 = listOf("ps2", "playstation 2")
+        val saturn = listOf("saturn", "saturnjp", "segasaturn")
+        val dreamcast = listOf("dreamcast", "segadreamcast", "dc")
+        for (n in saturn) assertFalse(n, Systems.isPs2Folder(n) || Systems.isDreamcastFolder(n) ||
+            Systems.isTgcdFolder(n) || Systems.isPspFolder(n))
+        for (n in dreamcast) assertFalse(n, Systems.isPs2Folder(n) || Systems.isSaturnFolder(n) ||
+            Systems.isTgcdFolder(n) || Systems.isPspFolder(n))
+        for (n in ps2) assertFalse(n, Systems.isSaturnFolder(n) || Systems.isDreamcastFolder(n))
+        // And a PS2 folder's CHD stays the PS2's, a Saturn folder's the Saturn's.
+        assertEquals("PS2", Systems.platformFor("chd", tgcdFolder = false, ps2Folder = true))
+        assertEquals("SATURN", Systems.platformFor("chd", tgcdFolder = false, saturnFolder = true))
+        assertEquals("DREAMCAST", Systems.platformFor("chd", tgcdFolder = false, dreamcastFolder = true))
+        assertEquals("N64 dumps ignore every folder", "N64",
+            Systems.platformFor("z64", tgcdFolder = false, saturnFolder = true, dreamcastFolder = true))
+    }
+
+    @Test fun theSaturnAndDreamcastHandoffsNameTheirApps() {
+        assertEquals(listOf("org.devmiyax.yabasanshioro2.pro", "org.devmiyax.yabasanshioro2"),
+            YabaSanshiroHandoff.PACKAGES)
+        assertEquals("org.uoyabause.android.Yabause", YabaSanshiroHandoff.ACTIVITY)
+        assertEquals("org.uoyabause.android.FileNameEx", YabaSanshiroHandoff.EXTRA_PATH)
+        assertEquals("org.uoyabause.android.FileNameUri", YabaSanshiroHandoff.EXTRA_URI)
+        assertEquals("com.flycast.emulator", FlycastHandoff.PACKAGES.first())
+        assertEquals("com.flycast.emulator.MainActivity", FlycastHandoff.ACTIVITY)
+        // Document ids resolve to storage paths; anything odd to null.
+        assertEquals("/storage/emulated/0/ROMs/saturn/NiGHTS.cue",
+            YabaSanshiroHandoff.pathOfDocumentId("primary:ROMs/saturn/NiGHTS.cue"))
+        assertEquals("/storage/1A2B-3C4D/Games/x.chd",
+            YabaSanshiroHandoff.pathOfDocumentId("1A2B-3C4D:Games/x.chd"))
+        assertEquals(null, YabaSanshiroHandoff.pathOfDocumentId("primary:"))
+        assertEquals(null, YabaSanshiroHandoff.pathOfDocumentId("no-volume"))
+        assertEquals(null, YabaSanshiroHandoff.pathOfDocumentId("primary:a/../b"))
+        // A path up to Android 11 when there is one; the URI from Android 12 on.
+        val uri = "content://com.android.externalstorage.documents/tree/primary%3AROMs/document/primary%3AROMs%2Fx.cue"
+        assertEquals("org.uoyabause.android.FileNameEx" to "/p",
+            YabaSanshiroHandoff.gameExtra(30, uri, "/p"))
+        assertEquals("org.uoyabause.android.FileNameUri" to uri, YabaSanshiroHandoff.gameExtra(31, uri, "/p"))
+        assertEquals("org.uoyabause.android.FileNameUri" to uri, YabaSanshiroHandoff.gameExtra(29, uri, null))
+    }
+
     @Test fun aChdInATurboGrafxCdFolderIsATurboGrafxCdGame() {
         assertEquals("TGCD", Systems.platformFor("chd", tgcdFolder = true))
         assertEquals("PSX", Systems.platformFor("chd", tgcdFolder = false))
