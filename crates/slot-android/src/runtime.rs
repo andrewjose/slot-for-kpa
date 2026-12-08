@@ -6035,15 +6035,21 @@ impl Engine {
         self.frame_delay.observe_frame(cost, period);
     }
 
+    /// This game's own profile, else a new one from Settings. Geolith costs
+    /// about ten times FinalBurn Neo, and run-ahead replays frames: a Neo Geo
+    /// game's new profile starts with it off, so editing any other in-game
+    /// option (which saves the profile) doesn't turn it back on.
+    fn game_profile_base(&self) -> EmulationProfile {
+        self.game_emulation.unwrap_or_else(|| {
+            let mut profile = EmulationProfile::from_settings(&self.settings);
+            if self.game.as_ref().is_some_and(|g| g.core_kind() == Core::Geolith) {
+                profile.run_ahead_frames = 0;
+            }
+            profile
+        })
+    }
     fn current_emulation(&self) -> EmulationProfile {
-        let mut profile = self.game_emulation
-            .unwrap_or_else(|| EmulationProfile::from_settings(&self.settings));
-        // Geolith costs about ten times FinalBurn Neo, and run-ahead replays
-        // frames: Neo Geo starts with it off unless this game turned it on.
-        if self.game_emulation.is_none()
-            && self.game.as_ref().is_some_and(|g| g.core_kind() == Core::Geolith) {
-            profile.run_ahead_frames = 0;
-        }
+        let mut profile = self.game_profile_base();
         // Legacy per-cart profiles inherit global Show Stats. Newly
         // customized profiles can override it explicitly per cartridge.
         profile.show_fps = profile.show_fps_override.unwrap_or(self.settings.show_fps);
@@ -6128,8 +6134,7 @@ impl Engine {
             return;
         }
         // This method is only called from the paused game, not the carousel.
-        let mut profile=self.game_emulation
-            .unwrap_or_else(|| EmulationProfile::from_settings(&self.settings));
+        let mut profile=self.game_profile_base();
         // The per-game profile keeps only Palette ON/OFF; which palette is
         // the shared choice, exactly as the in-game SELECT shortcut keeps it.
         let palette = (key==3).then(|| {
@@ -6206,8 +6211,7 @@ impl Engine {
         // Edit the persisted intent, not the safety-clamped effective profile.
         // A core that temporarily disables speculative frames must not erase
         // saved Run-Ahead preference when we change Show Stats / pacing.
-        let mut profile = self.game_emulation
-            .unwrap_or_else(|| EmulationProfile::from_settings(&self.settings));
+        let mut profile = self.game_profile_base();
         profile.show_fps = profile.show_fps_override.unwrap_or(self.settings.show_fps);
         if !profile.change(key, right) { return; }
         if let Some(root) = storage_root().as_deref() {
@@ -6236,8 +6240,7 @@ impl Engine {
         }
         let Some(uri) = self.selected_rom_uri() else { return; };
         let core = self.selected_emulation_core();
-        let mut profile = self.game_emulation
-            .unwrap_or_else(|| EmulationProfile::from_settings(&self.settings));
+        let mut profile = self.game_profile_base();
         profile.change_sun(light_sensor(), self.sun_top(), right);
         self.save_game_sun(profile, &uri, core);
     }
@@ -6250,8 +6253,7 @@ impl Engine {
         }
         let Some(uri) = self.selected_rom_uri() else { return; };
         let core = self.selected_emulation_core();
-        let mut profile = self.game_emulation
-            .unwrap_or_else(|| EmulationProfile::from_settings(&self.settings));
+        let mut profile = self.game_profile_base();
         let time = self.born.elapsed().as_millis() as u64;
         profile.change_sun(light_sensor(), self.sun_top(), brighter);
         // The same banner as State Saved or a shader change.
@@ -6285,8 +6287,7 @@ impl Engine {
     fn change_game_motion(&mut self, up: bool) {
         let Some(uri) = self.selected_rom_uri() else { return; };
         let core = self.selected_emulation_core();
-        let mut profile = self.game_emulation
-            .unwrap_or_else(|| EmulationProfile::from_settings(&self.settings));
+        let mut profile = self.game_profile_base();
         profile.change_motion(up);
         self.save_game_motion(profile, &uri, core);
     }
@@ -6295,8 +6296,7 @@ impl Engine {
     fn nudge_motion(&mut self, up: bool) {
         let Some(uri) = self.selected_rom_uri() else { return; };
         let core = self.selected_emulation_core();
-        let mut profile = self.game_emulation
-            .unwrap_or_else(|| EmulationProfile::from_settings(&self.settings));
+        let mut profile = self.game_profile_base();
         let time = self.born.elapsed().as_millis() as u64;
         profile.change_motion(up);
         self.hud.toast(Toast::Motion(profile.motion()), time);
