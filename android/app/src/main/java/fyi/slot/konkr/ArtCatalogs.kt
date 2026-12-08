@@ -49,6 +49,7 @@ internal object ArtCatalogs {
         Systems.N64 to "Nintendo_-_Nintendo_64",
         Systems.PS2 to "Sony_-_PlayStation_2",
         Systems.NEOGEO to "SNK_-_Neo_Geo",
+        Systems.FDS to "Nintendo_-_Family_Computer_Disk_System",
     )
 
     private val parsed = HashMap<String, List<ArtGuess.Known>>()

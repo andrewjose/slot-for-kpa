@@ -28,14 +28,17 @@ pub enum Platform {
     /// Neo Geo (AES/MVS carts, `.neo`): run in slot. by the Geolith libretro
     /// core; BIOS (neogeo.zip) supplied by the user.
     NeoGeo,
+    /// Famicom Disk System (`.fds`, `.qd`): run in slot. by the NES cores
+    /// (FCEUmm, Nestopia); the BIOS (disksys.rom) is supplied by the user.
+    Fds,
 }
 
 impl Platform {
-    pub const ALL: [Platform; 12] = [
+    pub const ALL: [Platform; 13] = [
         Platform::Gba, Platform::Gb, Platform::Gbc,
         Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd,
         Platform::Psp, Platform::N64, Platform::Ps2,
-        Platform::NeoGeo,
+        Platform::NeoGeo, Platform::Fds,
     ];
 
     pub fn name(self) -> &'static str {
@@ -52,6 +55,7 @@ impl Platform {
             Platform::N64 => "Nintendo 64",
             Platform::Ps2 => "PlayStation 2",
             Platform::NeoGeo => "Neo Geo",
+            Platform::Fds => "Famicom Disk System",
         }
     }
 
@@ -69,6 +73,7 @@ impl Platform {
             Platform::N64 => "N64",
             Platform::Ps2 => "PS2",
             Platform::NeoGeo => "NEOGEO",
+            Platform::Fds => "FDS",
         }
     }
 
@@ -97,6 +102,8 @@ impl Platform {
             Platform::Ps2 => &["iso", "chd", "cso", "zso", "gz"],
             // Geolith reads the .neo container only (Andrew: no zip sets).
             Platform::NeoGeo => &["neo"],
+            // Disk images: .fds (with or without the fwNES header) and .qd (Quick Disk).
+            Platform::Fds => &["fds", "qd"],
         }
     }
 
@@ -133,6 +140,7 @@ impl Platform {
             Platform::N64 => (320, 240),
             Platform::Ps2 => (640, 448),
             Platform::NeoGeo => (320, 224),
+            Platform::Fds => (256, 240),
         }
     }
 

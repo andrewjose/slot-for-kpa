@@ -33,7 +33,8 @@ internal object RomFolders {
         PSP(Systems.PSP, "PSP", "PSP"),
         N64(Systems.N64, "Nintendo 64", "N64"),
         PS2(Systems.PS2, "PlayStation 2", "PS2"),
-        NEOGEO(Systems.NEOGEO, "Neo Geo", "NEOGEO");
+        NEOGEO(Systems.NEOGEO, "Neo Geo", "NEOGEO"),
+        FDS(Systems.FDS, "Famicom Disk System", "FDS");
 
         companion object {
             fun of(platform: String): System? = entries.firstOrNull { it.platform == platform }

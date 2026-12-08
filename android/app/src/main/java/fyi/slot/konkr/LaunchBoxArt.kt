@@ -42,6 +42,7 @@ internal object LaunchBoxArt {
         Systems.NEOGEO -> "launchbox-neogeo.tsv"
         Systems.N64 -> "launchbox-n64.tsv"
         Systems.PS2 -> "launchbox-ps2.tsv"
+        Systems.FDS -> "launchbox-fds.tsv"
         else -> null
     }
 

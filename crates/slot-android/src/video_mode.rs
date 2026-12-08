@@ -187,7 +187,7 @@ fn narrow(panel: (u32, u32)) -> bool {
 /// is overscale (the next whole multiple up, a few pixels cut at the
 /// edges), then Original Ratio and Stretch (Siham, 2026-11-03).
 pub fn square_pixels(platform: Platform, panel: (u32, u32)) -> bool {
-    matches!(platform, Platform::Nes | Platform::Snes) && narrow(panel)
+    matches!(platform, Platform::Nes | Platform::Snes | Platform::Fds) && narrow(panel)
 }
 
 /// A frame's shape in its console's own pixels: SNES hi-res and interlaced
@@ -318,7 +318,8 @@ pub fn watomsk_fit(bezel: Bezel, platform: Platform, mode: VideoMode, panel: (u3
                 band(picture_rect(platform, mode, panel))
             }
         }
-        Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx | Platform::Tgcd | Platform::NeoGeo => {
+        Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx | Platform::Tgcd | Platform::NeoGeo
+        | Platform::Fds => {
             if a > 4.0 / 3.0 * 1.01 {
                 side(fit_rect(slot_gfx::Fit::Aspect(4.0 / 3.0), home.1, panel, false))
             } else if a < 4.0 / 3.0 * 0.99 && watomsk::has_band(design) {
@@ -340,7 +341,7 @@ pub fn bezel_offered(platform: Platform, panel: (u32, u32)) -> bool {
         Platform::Gba | Platform::Md => !screen_fits(platform, panel),
         // Beside the 4:3 picture on wider screens, a band under it on
         // narrower ones (every home console has a band logo).
-        Platform::Nes | Platform::Snes | Platform::Psx | Platform::Tgcd | Platform::NeoGeo =>
+        Platform::Nes | Platform::Snes | Platform::Psx | Platform::Tgcd | Platform::NeoGeo | Platform::Fds =>
             !(4.0 / 3.0 * 0.99..=4.0 / 3.0 * 1.01).contains(&a),
         Platform::Psp | Platform::N64 | Platform::Ps2 => false,
     }

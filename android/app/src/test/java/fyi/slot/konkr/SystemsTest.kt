@@ -97,6 +97,23 @@ class SystemsTest {
         assertEquals("mednafen_pce_fast", Systems.keyForFolder("Beetle PCE Fast"))
     }
 
+    @Test fun anFdsFileIsADiskPlayedByTheNesCores() {
+        // Equal to slot_store::Platform::Fds.dir_name().
+        assertEquals("FDS", Systems.FDS)
+        assertEquals("FDS", Systems.platformFor("fds"))
+        assertEquals("FDS", Systems.platformFor("QD"))
+        assertEquals("NES", Systems.platformFor("nes"))
+        assertTrue("fds" in Systems.ROM_EXTENSIONS && "qd" in Systems.ROM_EXTENSIONS)
+        assertTrue(RomLibrary.isSupportedRomExtension("fds"))
+        assertFalse(Systems.isDisc("fds") || Systems.isHome("fds"))
+        // FCEUmm first (the NES default), Nestopia as the alternate.
+        assertEquals("FCEUmm", Systems.coreFolder("", "fds"))
+        assertEquals("Nestopia", Systems.coreFolder("nestopia", "fds"))
+        assertEquals(setOf("FCEUmm", "Nestopia"), Systems.coreFoldersFor("FDS"))
+        // ES-DE's fds folder is searched now that slot. plays it.
+        assertFalse("fds" in RomLibrary.OTHER_SYSTEM_DIRECTORIES)
+    }
+
     @Test fun aNeoFileIsANeoGeoCartPlayedByGeolith() {
         // Equal to slot_store::Platform::NeoGeo.dir_name().
         assertEquals("NEOGEO", Systems.NEOGEO)

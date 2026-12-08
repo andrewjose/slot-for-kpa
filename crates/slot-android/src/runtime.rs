@@ -5729,8 +5729,8 @@ impl Engine {
             (Platform::Gb,true)=>&[89,36,90],
             // NES sizes with L1/R1 in game: no Screen Size row (Siham
             // 2026-11-06); SNES and Mega Drive games use L/R themselves.
-            (Platform::Nes,false)=>&[124],
-            (Platform::Nes,true)=>&[124,90],
+            (Platform::Nes | Platform::Fds,false)=>&[124],
+            (Platform::Nes | Platform::Fds,true)=>&[124,90],
             (Platform::Snes|Platform::Md,false)=>&[120,124],
             (Platform::Snes|Platform::Md,true)=>&[120,124,90],
             (Platform::Psx | Platform::Tgcd,false)=>&[120,124],
@@ -5755,10 +5755,10 @@ impl Engine {
             (Platform::Gbc,true)=>&[21,23,26],
             (Platform::Gb,false)=>&[1,3],
             (Platform::Gb,true)=>&[1,3,27],
-            (Platform::Nes,false)=>&[47],
+            (Platform::Nes | Platform::Fds,false)=>&[47],
             (Platform::Snes,false)=>&[SCREEN_SIZE_KEY,48],
             (Platform::Md,false)=>&[SCREEN_SIZE_KEY,49],
-            (Platform::Nes,true)=>&[47,44],
+            (Platform::Nes | Platform::Fds,true)=>&[47,44],
             (Platform::Snes,true)=>&[SCREEN_SIZE_KEY,48,45],
             (Platform::Md,true)=>&[SCREEN_SIZE_KEY,49,46],
             (Platform::Psx,false)=>&[SCREEN_SIZE_KEY,70],
@@ -5847,6 +5847,12 @@ impl Engine {
             (Platform::Psx | Platform::Tgcd,true,_)=>&[124],
             (Platform::Psx | Platform::Tgcd,false,false)=>&[120,124],
             (Platform::Psx | Platform::Tgcd,false,true)=>&[120,124,90],
+            // The Disk System shares the NES's Shader, Bezel and Frame
+            // Blending settings; its page has no Default Core row (the NES
+            // page's is the NES's).
+            (Platform::Fds,true,_)=>&[124],
+            (Platform::Fds,false,false)=>&[120,124],
+            (Platform::Fds,false,true)=>&[120,124,90],
             (Platform::NeoGeo,true,_)=>&[124,157,158],
             (Platform::NeoGeo,false,false)=>&[120,124,157,158],
             (Platform::NeoGeo,false,true)=>&[120,124,90,157,158],
@@ -5884,6 +5890,9 @@ impl Engine {
             (Platform::Tgcd,true,_)=>&[73],
             (Platform::Tgcd,false,false)=>&[SCREEN_SIZE_KEY,73],
             (Platform::Tgcd,false,true)=>&[SCREEN_SIZE_KEY,73,75],
+            (Platform::Fds,true,_)=>&[47],
+            (Platform::Fds,false,false)=>&[SCREEN_SIZE_KEY,47],
+            (Platform::Fds,false,true)=>&[SCREEN_SIZE_KEY,47,44],
             (Platform::NeoGeo,true,_)=>&[103,106,107],
             (Platform::NeoGeo,false,false)=>&[SCREEN_SIZE_KEY,103,106,107],
             (Platform::NeoGeo,false,true)=>&[SCREEN_SIZE_KEY,103,105,106,107],
@@ -5941,6 +5950,8 @@ impl Engine {
     /// row in the Systems list (MENU_TEXT 121..=123 are NES, Super
     /// Nintendo, Mega Drive; 120 is "Screen Size").
     fn screen_title(platform:Platform)->usize {
+        // The Disk System has no page of its own: the NES's.
+        let platform=if platform==Platform::Fds {Platform::Nes} else {platform};
         SYSTEM_TITLES[SYSTEM_ORDER.iter().position(|p| *p==platform).unwrap_or(0)]
     }
     fn screen_submenu_platform(row:usize)->Platform {
@@ -7657,7 +7668,8 @@ impl Engine {
             (&self.chip_textures, self.chip_blank)
         } else {
             let blank = match platform {
-                Platform::Nes => self.home_chip_blanks[0],
+                // The Disk System's cores are the NES's: the same chips.
+                Platform::Nes | Platform::Fds => self.home_chip_blanks[0],
                 Platform::Snes => self.home_chip_blanks[1],
                 // Neo Geo's own mould carries its own chip.
                 Platform::NeoGeo => self.home_chip_blanks[3],
@@ -9470,7 +9482,7 @@ mod settings_value_tests {
         // Reported on 2.0.0: NES showed "Screen Size", SNES "NES" and Mega
         // Drive "Super Nintendo".
         // The PSP shelf (PPSSPP) has no Systems page.
-        for platform in Platform::ALL.into_iter().filter(|p| !p.external()) {
+        for platform in Platform::ALL.into_iter().filter(|p| !p.external() && *p != Platform::Fds) {
             assert_eq!(MENU_TEXT[Engine::screen_title(platform)], platform.name(),
                 "Settings > Systems > {platform:?} heading");
         }

@@ -243,3 +243,10 @@ Rust `save_names.rs` + `nativeSaveStem` JNI + `RetroArchStorage.target(saveStem=
 ## PS2 serial lookup (after 3.0.7, 2026-12-08)
 `disc_serial.rs`: DVD CHDs (2048-byte units, `chdman createdvd`) read through `Layout::Dvd` (CD CHDs unchanged); BOOT2 tests added. Kotlin: `ArtCatalogs.dats` has `Systems.PS2 -> redump/Sony - PlayStation 2.dat` (URL checked, 4.2 MB, under MAX_BYTES 6 MB: if the DAT grows past that, raise it); `DiscLabels.choose` runs the serial branch for PSX and PS2; miss list now `disc-labels-v3.json`. Kotlin not compiled here; unverified on device. Docs: docs/disc-serial-lookup.md. PS2 well ratio 268/377 = 0.711 matches libretro (no art change).
 Review (2026-12-08): CD path confirmed unchanged (CD CHDs report unit 2448); `from_header` now rejects unit-2048 hunks that are not whole units and hunks over 16 MiB; `root_file` LBA steps use checked_add. Kotlin: v3 miss list seeded from v2 minus PS2 discs (no retry burst for other systems); Redo All Labels now deletes disc-labels-v2/v3 (it only deleted v1, so disc misses survived a redo). Serial matching: exact per-piece equality; 69 PS2 codes exist only with `-`/glued suffixes and fall back to the name guess (docs corrected). Real PS2 DVD CHD (Way of the Samurai) still gives SLUS-20407.
+
+---------------------------------------------------------------------------
+## Famicom Disk System shelf (branch feature/fds, off 811f1ac, not pushed)
+
+- Done: Platform::Fds on the NES cores (FCEUmm primary, Nestopia alternate), disk-card mould (tools/home-art/fds.py, well from the 512x520 sample), disksys.rom pre-launch check (`check_fds_bios`), Kotlin systems/folders/art/BIOS, tests, docs/fds-shelf.md.
+- Not done / not verified: device run; Kotlin uncompiled; FDS behaviour in the cores; side flip (other branch feature/fds-disk); `launchbox-fds.tsv` publish (CLAUDE-ONLY: run the LaunchBox art-index workflow after merge).
+- Tests: slot-store/slot-ui/slot-android as above; `each_platform_takes_only_its_own_extensions` fails on the base too.
