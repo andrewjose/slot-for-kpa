@@ -262,3 +262,8 @@ feature/saturn-dreamcast now also carries everything on feature/neogeo-geolith (
 
 ## 3.0.9 plan (Andrew, 2026-12-08)
 Custom hex Band Colour (free hex entry next to the 9 presets, Interface > Band Colour, key 108; tint_band in slot_ui), GameCube + Wii (Dolphin launcher; samples /home/claude/samples), arcade.
+Also (2026-12-08): debug log + Neo Geo ROM short-name to title map (agents in progress), plus **version rollback**:
+1. CI step: for each release also publish a rollback APK of the previous release(s) with a freshly stamped higher `versionCode` (same signing key, `versionName` "X.Y.Z (rollback)"), via manifest rewrite + `add_bios`-style re-sign (v2sign/zipalign tooling). Android blocks lower-versionCode installs (INSTALL_FAILED_VERSION_DOWNGRADE), so a plain old APK cannot be offered.
+2. In-app "Previous versions" screen listing GitHub releases/rollback APKs, reusing the existing update installer (read the OTA path first).
+3. Before switching: back up settings; older builds must ignore newer keys (keys are additive).
+Order: hotfix first, then rollback CI, then the screen.
