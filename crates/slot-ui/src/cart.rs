@@ -211,6 +211,9 @@ const UMD_GROW: f32 = 1.2 * 276.0 / 540.0;
 /// A jewel case's height (276 at 1.2x) over the Neo Geo cart's (396).
 const NEOGEO_GROW: f32 = 1.2 * 276.0 / 396.0;
 
+/// A jewel case's height (276 at 1.2x) over the DVD case's (420).
+const DVD_GROW: f32 = 1.2 * 276.0 / 420.0;
+
 /// How much larger a cart is drawn once seated: SNES and Mega Drive carts,
 /// EA's included, fill their slot's recess, which is drawn to fit them.
 fn seat_grow(body: Body) -> f32 {
@@ -220,6 +223,8 @@ fn seat_grow(body: Body) -> f32 {
         Body::Home(HomeMould::Umd) => UMD_GROW,
         // The Neo Geo cart, drawn tall for its portrait cover, stands as tall too.
         Body::Home(HomeMould::NeoGeo) => NEOGEO_GROW,
+        // And the DVD case.
+        Body::Home(HomeMould::Dvd) => DVD_GROW,
         Body::Home(m) if m.system() != home::HomeSystem::Nes => 1.2,
         _ => 1.0,
     }

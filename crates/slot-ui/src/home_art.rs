@@ -36,6 +36,8 @@ pub enum HomeMould {
     Umd,
     /// A Neo Geo (AES style) cartridge, drawn by tools/home-art/neogeo.py.
     NeoGeo,
+    /// A PlayStation 2 DVD keep case, drawn by tools/home-art/dvdcase.py.
+    Dvd,
 }
 
 /// A mould's art and where things sit on it, in its logical pixels.
@@ -82,7 +84,7 @@ macro_rules! art {
 }
 
 // Printed by nes-megadrive/export_app.py.
-static ARTS: [MouldArt; 12] = [
+static ARTS: [MouldArt; 13] = [
     art!("nes", 352, (126, 0, 145, 239),
         [(40.6, 234.6, 101.0, 46.5), (170.4, 234.6, 101.0, 46.5)],
         (166.3, 103.6, 121.6, 39.5), [126, 126, 128], None),
@@ -126,11 +128,17 @@ static ARTS: [MouldArt; 12] = [
     art!("neogeo", 396, (24, 18, 264, 334),
         [(36.0, 156.0, 110.0, 56.0), (166.0, 156.0, 110.0, 56.0)],
         (91.0, 60.0, 130.0, 30.0), [34, 34, 38], None),
+    // Drawn by tools/home-art/dvdcase.py: the cover whole in the tall insert
+    // well (a PS2 cover is ~0.71 wide); opened, the disc on its tray with the
+    // core's name on a sticker.
+    art!("dvd", 420, (22, 22, 268, 377),
+        [(81.0, 250.0, 150.0, 34.0), (81.0, 250.0, 150.0, 34.0)],
+        (91.0, 60.0, 130.0, 30.0), [24, 24, 26], None),
 ];
 
 
 impl HomeMould {
-    pub const ALL: [HomeMould; 12] = [
+    pub const ALL: [HomeMould; 13] = [
         HomeMould::Nes,
         HomeMould::Famicom,
         HomeMould::FamicomNamco,
@@ -143,6 +151,7 @@ impl HomeMould {
         HomeMould::JewelCase,
         HomeMould::Umd,
         HomeMould::NeoGeo,
+        HomeMould::Dvd,
     ];
 
     pub fn index(self) -> usize {
@@ -164,7 +173,7 @@ impl HomeMould {
             }
             HomeMould::Snes | HomeMould::SnesUs => HomeSystem::Snes,
             HomeMould::MegaDrive | HomeMould::MegaDriveJp | HomeMould::MegaDriveEa => HomeSystem::Md,
-            HomeMould::JewelCase | HomeMould::Umd => HomeSystem::Disc,
+            HomeMould::JewelCase | HomeMould::Umd | HomeMould::Dvd => HomeSystem::Disc,
             HomeMould::NeoGeo => HomeSystem::NeoGeo,
         }
     }
@@ -195,6 +204,7 @@ impl HomeMould {
             HomeMould::JewelCase => "jewelcase",
             HomeMould::Umd => "umd",
             HomeMould::NeoGeo => "neogeo",
+            HomeMould::Dvd => "dvd",
         }
     }
 

@@ -28,6 +28,7 @@ impl HomeMould {
             HomeMould::JewelCase => Platform::Psx,
             HomeMould::Umd => Platform::Psp,
             HomeMould::NeoGeo => Platform::NeoGeo,
+            HomeMould::Dvd => Platform::Ps2,
         }
     }
 
@@ -44,9 +45,8 @@ impl HomeMould {
             // No N64 cartridge mould yet: the Super Nintendo's (the closest
             // wide cart) until one is drawn.
             Platform::N64 => Some(HomeMould::Snes),
-            // PS2 games come in a tall DVD case: the UMD case (also tall, the
-            // cover shown whole) until a DVD case is drawn.
-            Platform::Ps2 => Some(HomeMould::Umd),
+            // PS2 games come in a tall DVD case, the cover shown whole.
+            Platform::Ps2 => Some(HomeMould::Dvd),
             // A Neo Geo (AES style) cartridge, drawn by tools/home-art/neogeo.py.
             Platform::NeoGeo => Some(HomeMould::NeoGeo),
             Platform::Gba | Platform::Gb | Platform::Gbc => None,
@@ -67,6 +67,7 @@ impl HomeMould {
             HomeMould::JewelCase => Outline::JewelCase,
             HomeMould::Umd => Outline::Umd,
             HomeMould::NeoGeo => Outline::NeoGeo,
+            HomeMould::Dvd => Outline::Dvd,
         }
     }
 
@@ -253,6 +254,15 @@ mod tests {
         assert!((lw as f32 / lh as f32 - 0.79).abs() < 0.02);
         assert_eq!(slot_store::Outline::parse("neogeo"), Some(slot_store::Outline::NeoGeo));
         assert_eq!(HomeMould::NeoGeo.outline().platform(), Some(Platform::NeoGeo));
+    }
+
+    #[test]
+    fn ps2_games_come_in_a_dvd_case_with_a_portrait_well() {
+        assert_eq!(HomeMould::default_for(Platform::Ps2), Some(HomeMould::Dvd));
+        // The libretro PS2 boxart is portrait (~0.71): the well shows it whole.
+        let (_, _, lw, lh) = HomeMould::Dvd.art().label;
+        assert!((lw as f32 / lh as f32 - 0.71).abs() < 0.02);
+        assert_eq!(slot_store::Outline::parse("dvd"), Some(slot_store::Outline::Dvd));
     }
 
     #[test]
