@@ -68,6 +68,22 @@ class SystemsTest {
         assertEquals("com.joeysretro.joey64", Joey64Handoff.PACKAGE)
     }
 
+    @Test fun aScannedCartWithoutAHomeHeaderGoesToItsOwnShelf() {
+        // 3.0.7/3.0.8 regression: RomLibrary filed .z64 as "GB", so the N64
+        // shelf stayed empty and an N64 folder of its own lost every game.
+        for (ext in listOf("z64", "N64", "v64")) assertEquals(ext, "N64", Systems.cartShelf(ext))
+        assertEquals("NEOGEO", Systems.cartShelf("neo"))
+        assertEquals("FDS", Systems.cartShelf("fds"))
+        assertEquals("FDS", Systems.cartShelf("qd"))
+        assertEquals("GB", Systems.cartShelf("gb"))
+        // A saved index keeps a Game Boy cart's own platform (GB or GBC),
+        // but not "GB" for an N64 dump.
+        assertEquals("N64", Systems.ownShelf("z64"))
+        assertEquals(null, Systems.ownShelf("gb"))
+        assertEquals(null, Systems.ownShelf("gba"))
+        assertEquals(null, Systems.ownShelf("sfc"))
+    }
+
     @Test fun discsInAPs2FolderArePs2Games() {
         for (ext in listOf("iso", "chd", "cso", "zso", "gz"))
             assertEquals(ext, "PS2", Systems.platformFor(ext, tgcdFolder = false, ps2Folder = true))

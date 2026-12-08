@@ -155,6 +155,21 @@ internal object Systems {
         else -> null
     }
 
+    /** Cartridge systems whose extension alone names the shelf, outside the
+     *  Game Boy family and the home consoles' header reads. */
+    private val OWN_SHELF = setOf(N64, NEOGEO, FDS)
+
+    /** The shelf of a cartridge that is not a home console's or a GBA's and
+     *  has no colour Game Boy header: an N64, Neo Geo or Disk System file
+     *  by its extension, else the Game Boy's. 3.0.7/3.0.8 filed .z64 / .n64
+     *  / .v64 here as "GB": the N64 shelf stayed empty and an N64 folder of
+     *  its own dropped all of them. */
+    fun cartShelf(ext: String): String = ownShelf(ext) ?: GB
+
+    /** N64, NEOGEO or FDS for those systems' extensions, else null. A saved
+     *  index's entry for such a file takes this over its stored platform. */
+    fun ownShelf(ext: String): String? = platformFor(ext)?.takeIf { it in OWN_SHELF }
+
     /** A home console game: a cart of HOME_PLATFORMS, or a disc. */
     fun isHome(ext: String) = platformFor(ext) in HOME_PLATFORMS || isDisc(ext)
 
