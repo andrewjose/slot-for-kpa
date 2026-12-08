@@ -8,6 +8,10 @@ This changelog covers the public releases of slot. for Android, an Android port 
 - Labels: Library > Redo All Labels now also retries discs that found no cover (their miss list was kept before); the PS2 change re-asks only PS2 discs that missed, not every disc.
 - Famicom Disk System: own shelf (`.fds`, `.qd`; ES-DE `fds` folder), played by FCEUmm or Nestopia; needs `disksys.rom` in the BIOS folder (checked before launch); disk-card cart with a cover-sized window. No side-flip control yet (Nestopia auto-inserts); see docs/fds-shelf.md. Unverified on device.
 
+FDS Change Disk:
+- Famicom Disk System games (FCEUmm or Nestopia): the game's Settings has Next Disk Side, and Switch Disk for two-disk games. slot. presses the core's disk buttons (L/R) for you over about a second while the game runs; L1/R1 stay slot.'s shortcuts. Run-Ahead and Preemptive Frames pause for that second. See docs/fds-change-disk.md. Unverified on a real core and on device.
+- Nestopia FDS disk saves are now `Saves/Nestopia/<game>.sav` (written when the game closes), not named after the cache hash.
+
 ## v3.0.7 — slot AJ (fork)
 
 - Interface: Band Colour recolours the console bar (9 colours plus default).
