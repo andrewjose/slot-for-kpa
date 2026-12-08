@@ -64,3 +64,6 @@ Limits, plainly:
 - Saves are named by the ROM's file stem, as for every core, so two `.neo`
   files with the same stem in different ROM folders share one `.nv`/`.mcr`
   (the same as RetroArch). Rename one of them to separate the saves.
+
+## 3.0.7 summary
+System (Auto/AES/MVS/Universe) and Region (Auto/Japan/USA/Europe) rows (keys 106/107; menu rows 157/158; value names 172–178). Auto prefers Universe (`uni-bios_4_0.rom` inside neogeo.zip), then MVS, then AES; `aes.zip` alone launches. The system folder `CoreLinks/geolith-system` links neogeo.zip, aes.zip and irrmaze.zip. `.nv`/`.mcr` sync with the chosen save folder (Kotlin, unverified on device). Run-ahead is off by default including per-game profiles; the pause menu has no Cheats row. Opus review fixes are in commits 52bb891..9a4d782.
