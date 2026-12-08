@@ -1935,8 +1935,8 @@ open class MainActivity : Activity() {
                                         val n = raw.read(buffer)
                                         if (n < 0) break
                                         copied += n
-                                        require(copied <= RomSource.MAX_ROM_BYTES) {
-                                            "ROM exceeds 64 MiB"
+                                        require(copied <= RomSource.maxRomBytes(ext)) {
+                                            "ROM exceeds ${RomSource.maxRomBytes(ext) shr 20} MiB"
                                         }
                                         output.write(buffer, 0, n)
                                     }

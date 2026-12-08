@@ -304,9 +304,10 @@ internal object RomLibrary {
                     home -> Systems.platformFor(embeddedExtension, dir.tgcd, dir.psp, dir.ps2)!!
                     gba -> "GBA"
                     gbColor -> "GBC"
-                    // A .gb is a Game Boy's; any other extension that is not a home
-                    // console's (a .neo) names its own shelf.
-                    else -> Systems.platformFor(embeddedExtension) ?: "GB"
+                    // A .gb is a Game Boy's; a .neo is a Neo Geo cart; every other
+                    // extension (.z64 and so on) is shelved as before.
+                    else -> if (embeddedExtension.lowercase(Locale.ROOT) in Systems.NEOGEO_EXT)
+                        Systems.NEOGEO else "GB"
                 }
             }
             if (shelve != null) platform = shelve(platform, colorOnly) ?: continue

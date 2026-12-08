@@ -18,6 +18,8 @@ internal object RomWarmCache {
     private const val TAG = "SlotRomWarm"
     private const val MAX_ROM = 64L * 1024 * 1024
     private const val MAX_TOTAL = 256L * 1024 * 1024
+    /** A .neo warmed: up to half the budget. */
+    private const val MAX_NEOGEO = MAX_TOTAL / 2
     // Home-console ROMs share the same 256 MiB eviction budget as GB/GBA.
     private val CACHE_NAME = Regex("[a-f0-9]{64}\\.(${Systems.ROM_EXTENSIONS.joinToString("|")})")
 
@@ -35,6 +37,7 @@ internal object RomWarmCache {
         } else name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
         // A disc is played where it is (DiscSource): nothing to warm.
         if (Systems.isDisc(ext)) return
+        val limit = if (Systems.platformFor(ext) == Systems.NEOGEO) MAX_NEOGEO else MAX_ROM
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(rawUri.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
@@ -59,7 +62,7 @@ internal object RomWarmCache {
                             val n = raw.read(buffer)
                             if (n < 0) break
                             count += n
-                            require(count <= MAX_ROM) { "ROM exceeds cache size limit" }
+                            require(count <= limit) { "ROM exceeds cache size limit" }
                             output.write(buffer, 0, n)
                             // Yield gently to core, audio, UI and cartridge artwork.
                             if ((count and 0x7ffffL) == 0L) Thread.sleep(1L)

@@ -18,6 +18,14 @@ import java.util.zip.ZipInputStream
 internal object RomSource {
     const val MAX_ROM_BYTES: Long = 64L * 1024 * 1024
     const val MIN_ROM_BYTES = 0x150
+
+    /** The biggest .neo file slot. copies (the biggest commercial ones are
+     *  about 100 MB). */
+    const val MAX_NEOGEO_BYTES: Long = 256L * 1024 * 1024
+
+    /** The most a cartridge of this extension may hold. */
+    fun maxRomBytes(ext: String): Long =
+        if (Systems.platformFor(ext) == Systems.NEOGEO) MAX_NEOGEO_BYTES else MAX_ROM_BYTES
     private const val MAX_ENTRIES = 256
     private val supported = Systems.ROM_EXTENSIONS
     /** What a ZIP may hold: a cartridge, never a disc image (those are
@@ -59,7 +67,7 @@ internal object RomSource {
         val ext = extension(filename)
         require(ext in supported + "zip") { "Unsupported cartridge type" }
         if (ext != "zip") {
-            return source.use { operation(Limited(it), ext) }
+            return source.use { operation(Limited(it, maxRomBytes(ext)), ext) }
         }
         return ZipInputStream(BufferedInputStream(source)).use { zip ->
             var visited = 0
@@ -68,12 +76,12 @@ internal object RomSource {
                 if (entry.isDirectory) continue
                 val romExt = extension(entry.name.substringAfterLast('/'))
                 if (romExt !in zippable) continue
-                require(entry.size == -1L || entry.size in MIN_ROM_BYTES.toLong()..MAX_ROM_BYTES) {
+                require(entry.size == -1L || entry.size in MIN_ROM_BYTES.toLong()..maxRomBytes(romExt)) {
                     "ZIP ROM exceeds safe size limits"
                 }
                 // Preserve a deterministic first-ROM choice across scan,
                 // warming, artwork/RA fingerprints and emulator launch.
-                return@use operation(Limited(zip), romExt)
+                return@use operation(Limited(zip, maxRomBytes(romExt)), romExt)
             }
             throw IllegalArgumentException("ZIP does not contain a cartridge ROM")
         }
@@ -94,13 +102,13 @@ internal object RomSource {
             Header(ext, head.copyOf(filled))
         }
 
-    private class Limited(source: InputStream): FilterInputStream(source) {
+    private class Limited(source: InputStream, private val limit: Long): FilterInputStream(source) {
         private var received = 0L
         override fun read(): Int {
             val byte = super.read()
             if (byte >= 0) {
                 received++
-                require(received <= MAX_ROM_BYTES) { "ROM exceeds 64 MiB uncompressed" }
+                require(received <= limit) { "ROM exceeds ${limit shr 20} MiB uncompressed" }
             }
             return byte
         }
@@ -108,7 +116,7 @@ internal object RomSource {
             val n = `in`.read(b, off, len)
             if (n > 0) {
                 received += n
-                require(received <= MAX_ROM_BYTES) { "ROM exceeds 64 MiB uncompressed" }
+                require(received <= limit) { "ROM exceeds ${limit shr 20} MiB uncompressed" }
             }
             return n
         }

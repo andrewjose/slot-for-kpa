@@ -182,4 +182,57 @@ class RomSourceTest {
         }
     }
 
+    /** [size] zero bytes, produced on the fly. */
+    private fun zeros(size: Long) = object : java.io.InputStream() {
+        private var left = size
+        override fun read(): Int = if (left-- > 0) 0 else -1
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (left <= 0) return -1
+            val n = minOf(len.toLong(), left).toInt()
+            java.util.Arrays.fill(b, off, off + n, 0)
+            left -= n
+            return n
+        }
+    }
+
+    private fun drain(size: Long, name: String): Long = RomSource.useRom(zeros(size), name) { raw, _ ->
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val n = raw.read(buffer)
+            if (n < 0) break
+            total += n
+        }
+        total
+    }
+
+    @Test fun neoGeoCartCapIsLargerThanTheOthers() {
+        assertEquals(RomSource.MAX_NEOGEO_BYTES, RomSource.maxRomBytes("neo"))
+        assertEquals(RomSource.MAX_NEOGEO_BYTES, RomSource.maxRomBytes("NEO"))
+        for (ext in listOf("gba", "gb", "gbc", "nes", "sfc", "md", "z64"))
+            assertEquals(RomSource.MAX_ROM_BYTES, RomSource.maxRomBytes(ext))
+    }
+
+    @Test fun neoCartOver64MiBIsAcceptedUpToTheNeoGeoCap() {
+        // The biggest of Andrew's .neo files: 94,375,936 bytes.
+        assertEquals(94_375_936L, drain(94_375_936L, "mslug.neo"))
+        assertEquals(RomSource.MAX_NEOGEO_BYTES, drain(RomSource.MAX_NEOGEO_BYTES, "mslug.neo"))
+        try {
+            drain(RomSource.MAX_NEOGEO_BYTES + 1, "mslug.neo")
+            throw AssertionError(".neo past the Neo Geo cap was accepted")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().contains("256 MiB"))
+        }
+    }
+
+    @Test fun gbaOver64MiBIsStillRefused() {
+        assertEquals(RomSource.MAX_ROM_BYTES, drain(RomSource.MAX_ROM_BYTES, "big.gba"))
+        try {
+            drain(RomSource.MAX_ROM_BYTES + 1, "big.gba")
+            throw AssertionError(".gba over 64 MiB was accepted")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message.orEmpty().contains("64 MiB"))
+        }
+    }
+
 }
