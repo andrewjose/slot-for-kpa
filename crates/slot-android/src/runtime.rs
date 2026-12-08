@@ -3837,14 +3837,18 @@ impl Engine {
                     // A durable checkpoint was verified BEFORE taking/drop-
                     // ping the session. Never report a false success from a
                     // battery error masked by an unrelated RTC/state write.
-                    if eject_saved && !session.is_link_sandbox() {
-                        if let Some(uri) = self.requested_uri.as_deref() {
+                    let event = (eject_saved && !session.is_link_sandbox())
+                        .then(|| self.requested_uri.as_deref()).flatten().map(|uri| {
                             let core = session.core_kind().as_str();
                             let mirrored = session.mirror_shared_battery().unwrap_or("");
-                            let event = serde_json::json!({"uri": uri, "core": core,
-                                "mirrored_core": mirrored}).to_string();
-                            SAVE_SYNC.lock().unwrap_or_else(|e| e.into_inner()).push_back(event);
-                        }
+                            serde_json::json!({"uri": uri, "core": core,
+                                "mirrored_core": mirrored}).to_string()
+                        });
+                    // Unload the core before Android may export: Geolith
+                    // writes its .nv/.mcr only in retro_unload_game.
+                    drop(session);
+                    if let Some(event) = event {
+                        SAVE_SYNC.lock().unwrap_or_else(|e| e.into_inner()).push_back(event);
                     }
                 }
                 PLAYING.store(false, Ordering::Release);
