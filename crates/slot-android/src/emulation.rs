@@ -183,7 +183,7 @@ impl EmulationProfile {
             (Platform::Gbc,2)=>23,
             (Platform::Gb,2)=>24,
             (_,25..=27|44..=46|72|75|105)=>Settings::bezel_key(platform),
-            (_,47..=49|70|73)=>Settings::home_shader_key(platform).unwrap_or(key),
+            (_,47..=49|70|73|103)=>Settings::home_shader_key(platform).unwrap_or(key),
             _=>key,
         };
         if !view.change(actual_key,right) { return false; }
@@ -192,7 +192,7 @@ impl EmulationProfile {
                 self.screen_shader=Some(view.shader_gba),
             // The paused game's rows send each system's own key (21 GBC
             // shader, 22/23/24 corrections); 1 and 2 are the old shared ones.
-            1|21|47..=49|70|73 if platform!=Platform::Gba =>
+            1|21|47..=49|70|73|103 if platform!=Platform::Gba =>
                 self.screen_shader=Some(view.shader_for(platform)),
             2|22|23|24 => self.colour_correction_override=Some(view.colour_for(platform)),
             25..=27|44..=46|72|75|105 => self.screen_bezel=Some(view.bezel_for(platform)),
@@ -621,6 +621,22 @@ mod tests {
             p.apply_visual_and_gameplay(&mut scoped,platform);
             assert_ne!(scoped.shader_for(platform),global.shader_for(platform),"{platform:?}");
             assert_ne!(scoped.colour_for(platform),global.colour_for(platform),"{platform:?}");
+        }
+    }
+
+    #[test]
+    fn a_home_consoles_shader_is_saved_for_the_paused_game() {
+        // Every home system's Shader row, Neo Geo's (103) included: the
+        // paused game's choice must be kept as that game's own.
+        let global=Settings::default();
+        for platform in [Platform::Nes,Platform::Snes,Platform::Md,Platform::Psx,Platform::Tgcd,Platform::NeoGeo,Platform::Fds] {
+            let key=Settings::home_shader_key(platform).unwrap();
+            let mut p=EmulationProfile::from_settings(&global);
+            assert!(p.change_visual_and_gameplay(&global,platform,key,true),"{platform:?}");
+            assert!(p.screen_shader.is_some(),"{platform:?} shader not saved for the game");
+            let mut scoped=global.clone();
+            p.apply_visual_and_gameplay(&mut scoped,platform);
+            assert_ne!(scoped.shader_for(platform),global.shader_for(platform),"{platform:?}");
         }
     }
 
