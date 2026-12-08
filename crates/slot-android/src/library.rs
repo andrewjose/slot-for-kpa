@@ -70,7 +70,8 @@ pub fn next_populated(current: usize, direction: i32, count: &[usize]) -> usize 
 /// A cart's automatic shell, as the shelf gives it when Cart Studio names none.
 fn auto_shell(entry: &RomEntry, platform: Platform) -> Option<ShellChoice> {
     match platform {
-        Platform::Gba | Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2 => None,
+        Platform::Gba | Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2
+        | Platform::NeoGeo => None,
         // The region's mould, a publisher's, and the game's colour.
         Platform::Nes | Platform::Snes | Platform::Md => slot_ui::home_shell(
             platform, entry.title.trim(), &entry.home_region, &entry.home_maker),
@@ -252,6 +253,7 @@ mod tests {
             entry("PSP", "psp"),
             entry("N64", "z64"),
             entry("PS2", "iso"),
+            entry("NEOGEO", "neo"),
         ]);
         assert_eq!(grouped.len(), slot_store::Platform::ALL.len());
         assert!(grouped.iter().all(|shelf| shelf.len() == 1));

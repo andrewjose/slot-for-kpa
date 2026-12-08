@@ -281,7 +281,8 @@ impl Bezel {
             Platform::Md => &Self::MD,
             Platform::Psx => &Self::PSX,
             Platform::Tgcd => &Self::TGCD,
-            Platform::Psp | Platform::N64 | Platform::Ps2 => &Self::PSP,
+            // Neo Geo: no bezel design yet (like the PSP's: none of slot.'s).
+            Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::NeoGeo => &Self::PSP,
         }
     }
     pub fn step_in(self,list:&[Bezel],right:bool)->Self {
@@ -555,6 +556,8 @@ pub struct Settings {
     pub shader_psx: Shader,
     /// TurboGrafx-CD: off by default, as the PlayStation.
     pub shader_tgcd: Shader,
+    /// Neo Geo: off by default, as the PlayStation and TurboGrafx-CD.
+    pub shader_neogeo: Shader,
     // Retain legacy field for old RC1 Settings.json and old desktop Link code;
     // the three platform fields below are authoritative after migration.
     pub colour_correction_gba: bool,
@@ -679,6 +682,8 @@ pub struct Settings {
     pub blending_psx: Blending,
     #[serde(default)]
     pub blending_tgcd: Blending,
+    #[serde(default)]
+    pub blending_neogeo: Blending,
     /// LCD Effect of each Game Boy (Systems > [system] > LCD Effect).
     #[serde(default)]
     pub lcd_effect_gba: LcdEffect,
@@ -704,6 +709,7 @@ impl Default for Settings {
             shader_gbc: Shader::Off,
             shader_nes: Shader::ZfastCrt, shader_snes: Shader::ZfastCrt,
             shader_md: Shader::ZfastCrt, shader_psx: Shader::Off, shader_tgcd: Shader::Off,
+            shader_neogeo: Shader::Off,
             colour_correction_gba: false, colour_correction_gb: false,
             colour_correction_gbc: false,
             bezel_gba: Bezel::None, bezel_gbc: Bezel::Default, bezel_gb: Bezel::Default,
@@ -732,6 +738,7 @@ impl Default for Settings {
             blending_nes: Blending::Off, blending_snes: Blending::Off, blending_md: Blending::Off,
             blending_psx: Blending::Off,
             blending_tgcd: Blending::Off,
+            blending_neogeo: Blending::Off,
             lcd_effect_gba: LcdEffect::Off, lcd_effect_gbc: LcdEffect::Off, lcd_effect_gb: LcdEffect::Off,
             dither_blend_md: false,
             lcd_params: crate::lcd_params::LcdSettings::default() }
@@ -859,6 +866,7 @@ impl Settings {
                 }
                 if !Shader::HOME.contains(&s.shader_psx) { s.shader_psx = Shader::Off; }
                 if !Shader::HOME.contains(&s.shader_tgcd) { s.shader_tgcd = Shader::Off; }
+                if !Shader::HOME.contains(&s.shader_neogeo) { s.shader_neogeo = Shader::Off; }
                 if s.gb_palette as usize >= GbPalette::COUNT { s.gb_palette = 1; }
                 s.lcd_params = s.lcd_params.sanitize();
                 if !REWIND_SPEEDS.contains(&s.rewind_speed) { s.rewind_speed = 2; }
@@ -981,6 +989,7 @@ impl Settings {
             slot_store::Platform::Md=>self.shader_md,
             slot_store::Platform::Psx=>self.shader_psx,
             slot_store::Platform::Tgcd=>self.shader_tgcd,
+            slot_store::Platform::NeoGeo=>self.shader_neogeo,
             // PSP games play in PPSSPP, with its own shaders.
             slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2=>Shader::Off,
         }
@@ -995,6 +1004,7 @@ impl Settings {
             slot_store::Platform::Md=>self.shader_md=shader,
             slot_store::Platform::Psx=>self.shader_psx=shader,
             slot_store::Platform::Tgcd=>self.shader_tgcd=shader,
+            slot_store::Platform::NeoGeo=>self.shader_neogeo=shader,
             slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2=>{}
         }
     }
@@ -1007,6 +1017,7 @@ impl Settings {
             slot_store::Platform::Md=>Some(49),
             slot_store::Platform::Psx=>Some(70),
             slot_store::Platform::Tgcd=>Some(73),
+            slot_store::Platform::NeoGeo=>Some(103),
             _=>None,
         }
     }
@@ -1024,7 +1035,7 @@ impl Settings {
         // PSP (in PPSSPP) has no Frame Blending row: it shares TG-CD's
         // key, never shown for it.
         match platform { Gba => 60, Gbc => 61, Gb => 62, Nes => 63, Snes => 64, Md => 65, Psx => 71,
-            Tgcd | Psp | N64 | Ps2 => 74 }
+            Tgcd | Psp | N64 | Ps2 => 74, NeoGeo => 104 }
     }
 
     pub(crate) fn blending_mut(&mut self, platform: slot_store::Platform) -> &mut Blending {
@@ -1033,6 +1044,7 @@ impl Settings {
             Gba => &mut self.blending_gba, Gbc => &mut self.blending_gbc, Gb => &mut self.blending_gb,
             Nes => &mut self.blending_nes, Snes => &mut self.blending_snes, Md => &mut self.blending_md,
             Psx => &mut self.blending_psx, Tgcd | Psp | N64 | Ps2 => &mut self.blending_tgcd,
+            NeoGeo => &mut self.blending_neogeo,
         }
     }
 
@@ -1064,7 +1076,8 @@ impl Settings {
         match platform {
             Gba => self.blending_gba, Gbc => self.blending_gbc, Gb => self.blending_gb,
             Nes => self.blending_nes, Snes => self.blending_snes, Md => self.blending_md,
-            Psx => self.blending_psx, Tgcd => self.blending_tgcd, Psp | N64 | Ps2 => Blending::Off,
+            Psx => self.blending_psx, Tgcd => self.blending_tgcd, NeoGeo => self.blending_neogeo,
+            Psp | N64 | Ps2 => Blending::Off,
         }
     }
 
@@ -1092,7 +1105,8 @@ impl Settings {
             slot_store::Platform::Md=>self.bezel_md,
             slot_store::Platform::Psx=>self.bezel_psx,
             slot_store::Platform::Tgcd=>self.bezel_tgcd,
-            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2=>Bezel::None,
+            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2
+            | slot_store::Platform::NeoGeo=>Bezel::None,
         }
     }
     pub fn set_bezel_for(&mut self,platform:slot_store::Platform,value:Bezel) {
@@ -1105,7 +1119,8 @@ impl Settings {
             slot_store::Platform::Md=>self.bezel_md=value,
             slot_store::Platform::Psx=>self.bezel_psx=value,
             slot_store::Platform::Tgcd=>self.bezel_tgcd=value,
-            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2=>{}
+            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2
+            | slot_store::Platform::NeoGeo=>{}
         }
     }
     /// Whether Black Frame Insertion is on for this system.
@@ -1133,7 +1148,8 @@ impl Settings {
             slot_store::Platform::Gb=>27, slot_store::Platform::Nes=>44,
             slot_store::Platform::Snes=>45, slot_store::Platform::Md=>46,
             slot_store::Platform::Psx=>72,
-            slot_store::Platform::Tgcd | slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2=>75,
+            slot_store::Platform::Tgcd | slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2
+            | slot_store::Platform::NeoGeo=>75,
         }
     }
     fn step_bezel(&mut self,platform:slot_store::Platform,right:bool) {
@@ -1185,6 +1201,8 @@ impl Settings {
             71 => self.blending_psx = self.blending_psx.step(right),
             73 => self.shader_tgcd=self.shader_tgcd.step(&Shader::HOME,right),
             74 => self.blending_tgcd = self.blending_tgcd.step(right),
+            103 => self.shader_neogeo=self.shader_neogeo.step(&Shader::HOME,right),
+            104 => self.blending_neogeo = self.blending_neogeo.step(right),
             3 => step_palette(&mut self.gb_palettes, &mut self.gb_palette, right),
             4 => {
                 let at = SPEEDS.iter().position(|x| *x == self.ff_speed).unwrap_or(0);

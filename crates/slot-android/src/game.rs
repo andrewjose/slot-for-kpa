@@ -489,6 +489,15 @@ pub fn psx_pad_options(pad: PsxPad) -> [(&'static str, &'static str); 5] {
     ]
 }
 
+/// Geolith's geolith_system_type: the MVS, from neogeo.zip (upstream Slot's
+/// `neogeo_system` returns "mvs" without an aes.zip).
+pub(crate) const GEOLITH_SYSTEM_TYPE: &str = "mvs";
+
+/// Geolith's colours (geolith_palette, its declared default). Geolith only
+/// builds its colour tables when this option is answered: unanswered, every
+/// colour stays 0 and the picture is black (upstream Slot's GEOLITH_PALETTE).
+pub(crate) const GEOLITH_PALETTE: &str = "resnet";
+
 fn pad_buttons(full_pad: bool, buttons: ButtonMask, turbo: bool, frame: u32) -> ButtonMask {
     if full_pad { buttons } else { xy_buttons(buttons, turbo, frame) }
 }
@@ -710,8 +719,17 @@ impl GameSession {
         std::fs::create_dir_all(&bios).map_err(|e| e.to_string())?;
         // Gambatte decides on the boot ROM in retro_init, before the
         // options below are set.
+        // Geolith reads its system type in retro_init, before the options
+        // below are set (upstream Slot passes them here too).
+        if platform == Platform::NeoGeo && !bios.join("neogeo.zip").is_file() {
+            return Err("Neo Geo needs neogeo.zip in the BIOS folder".into());
+        }
         let init_options = match which {
             Core::Gambatte => vec![("gambatte_gb_bootloader".to_string(), "enabled".to_string())],
+            Core::Geolith => vec![
+                ("geolith_system_type".to_string(), GEOLITH_SYSTEM_TYPE.to_string()),
+                ("geolith_palette".to_string(), GEOLITH_PALETTE.to_string()),
+            ],
             _ => Vec::new(),
         };
         let mut core = LibretroCore::open_with_options(core_file, &bios, &core_root, &init_options)
@@ -827,6 +845,12 @@ impl GameSession {
             // System Card 3 (syscard3.pce) from the BIOS folder: the core's
             // default, and what most CD games need.
             Core::MednafenPceFast => {}
+            // Geolith reads neogeo.zip (MVS) from the BIOS folder. Andrew has
+            // only neogeo.zip, so the MVS (RESUME.md, plan 2.6).
+            Core::Geolith => {
+                core.set_option("geolith_system_type", GEOLITH_SYSTEM_TYPE);
+                core.set_option("geolith_palette", GEOLITH_PALETTE);
+            }
             // Never loaded: PSP games are handed to the PPSSPP app.
             Core::Ppsspp => return Err("PSP games play in PPSSPP".into()),
             Core::Joey64 => return Err("N64 games play in Joey64".into()),
@@ -839,7 +863,8 @@ impl GameSession {
             Platform::Gb => Some(4), Platform::Gba => Some(5), Platform::Gbc => Some(6),
             Platform::Nes => Some(7), Platform::Snes => Some(3), Platform::Md => Some(1),
             // rcheevos hashes a disc by reading its tracks: not wired up.
-            Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2 => None,
+            Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2
+            | Platform::NeoGeo => None,
         };
         // Where a multi-disc game remembers the disc in the drive.
         let disc_memory = (platform.disc() && linked_boot.is_none())
@@ -1095,7 +1120,7 @@ impl GameSession {
             scrub_log: Default::default(), scrub_recording: false, scrub_by_frames: false, scrub_at: None,
             analog_now: [[0; 4]; 2],
             frame_count: 0, palette_live, core_kind: which,
-            full_pad: matches!(platform, Platform::Snes | Platform::Md | Platform::Psx),
+            full_pad: matches!(platform, Platform::Snes | Platform::Md | Platform::Psx | Platform::NeoGeo),
             second_player: !platform.handheld(), port2: 0, layouts: [None, None],
             blending: None, slot_blending: crate::frame_blend::Mode::Off,
             runahead_video: Vec::new(), runahead_size: (0, 0), runahead_state: Vec::new(),

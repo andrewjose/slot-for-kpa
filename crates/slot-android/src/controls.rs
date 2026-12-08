@@ -584,8 +584,15 @@ const PSX: [ConsoleButton; 14] = [DPAD[0], DPAD[1], DPAD[2], DPAD[3],
 const TGCD: [ConsoleButton; 8] = [DPAD[0], DPAD[1], DPAD[2], DPAD[3],
     cb("I", bit::A), cb("II", bit::B), cb("SELECT", bit::SELECT), cb("RUN", bit::START)];
 
+/// FinalBurn Neo and Geolith read the Neo Geo pad as RetroArch does: A
+/// from B, B from A, C from Y, D from X, Coin from SELECT (upstream
+/// Slot's NEOGEO table; only Geolith runs here).
+const NEOGEO: [ConsoleButton; 10] = [DPAD[0], DPAD[1], DPAD[2], DPAD[3],
+    cb("A", bit::B), cb("B", bit::A), cb("C", bit::Y), cb("D", bit::X),
+    cb("Coin", bit::SELECT), cb("START", bit::START)];
+
 /// Systems, by the names slot. files their controls under.
-pub const SYSTEMS: [&str; 8] = ["gba", "gbc", "gb", "nes", "snes", "md", "psx", "tgcd"];
+pub const SYSTEMS: [&str; 9] = ["gba", "gbc", "gb", "nes", "snes", "md", "psx", "tgcd", "neogeo"];
 
 pub fn console_buttons(system: &str) -> &'static [ConsoleButton] {
     match system {
@@ -594,12 +601,13 @@ pub fn console_buttons(system: &str) -> &'static [ConsoleButton] {
         "md" => &MD,
         "psx" => &PSX,
         "tgcd" => &TGCD,
+        "neogeo" => &NEOGEO,
         _ => &TWO_BUTTONS,
     }
 }
 
 /// Only the home consoles take a second player.
-pub fn takes_port2(system: &str) -> bool { matches!(system, "nes" | "snes" | "md" | "psx" | "tgcd") }
+pub fn takes_port2(system: &str) -> bool { matches!(system, "nes" | "snes" | "md" | "psx" | "tgcd" | "neogeo") }
 
 /// What X and Y do on a console without them (Game Boys, NES).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -651,7 +659,7 @@ impl ShoulderRole {
 
 /// X / Y and L1 / R1 rows: on which systems they are spare.
 pub fn spare_xy(system: &str) -> bool { matches!(system, "gba" | "gb" | "gbc" | "nes" | "tgcd") }
-pub fn spare_shoulders(system: &str) -> bool { matches!(system, "gb" | "gbc" | "nes" | "tgcd") }
+pub fn spare_shoulders(system: &str) -> bool { matches!(system, "gb" | "gbc" | "nes" | "tgcd" | "neogeo") }
 
 /// One port's choices at one level. Only what was changed there is kept.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1520,6 +1528,8 @@ mod tests {
     /// game.rs's pad_buttons before Controls, for the comparison above.
     fn old_pad(system: &str, slot: u16, turbo: bool, frame: u32) -> u16 {
         if matches!(system, "snes" | "md" | "psx") { return slot; }
+        // The Neo Geo pad takes X / Y as C / D, but L1 / R1 stay slot.'s.
+        if system == "neogeo" { return slot & !(bit::L | bit::R); }
         let mut mapped = slot & !(bit::X | bit::Y);
         if turbo {
             if (frame / 3) % 2 == 0 {
