@@ -214,6 +214,8 @@ open class MainActivity : Activity() {
     external fun nativeSensorsWanted(): Int
     external fun nativeSensorEvent(sensor: Int, x: Float, y: Float, z: Float, timestampNs: Long)
     external fun nativeCoreForUri(uri: String): String
+    /** The name a ROM's saves go by: its file stem, plus a short hash when another ROM has the same stem. */
+    external fun nativeSaveStem(storage: String, uri: String, stem: String): String
     external fun nativePollSaveFlush(): String?
     external fun nativeSetShareSaves(enabled: Boolean)
     /** Share Core Saves (not GBA): "" or the other core whose save moved on too. */
@@ -1978,7 +1980,8 @@ open class MainActivity : Activity() {
                         discSet != null -> discSet.title.takeIf { it.isNotBlank() }?.let { "$it.m3u" }
                         else -> null
                     },
-                    shareGbaSaves = storage.shareGbaSaves)
+                    shareGbaSaves = storage.shareGbaSaves,
+                    saveStem = { stem -> nativeSaveStem(filesDir.absolutePath, rawUri, stem) })
                 if (discSet != null) DiscGroups.adoptDiscSave(shared.saveLocal, discSet.discs.map { it.second })
                 // A save folder that can't be read no longer stops the game
                 // (backport of upstream 39db0c3): it starts with slot.'s own

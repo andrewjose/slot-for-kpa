@@ -63,7 +63,8 @@ internal object RetroArchStorage {
 
     fun target(context: Context, rawUri: String, core: String, savesTree: Uri?, statesTree: Uri?,
                scannedFileName: String? = null,
-               shareGbaSaves: Boolean = false): Target {
+               shareGbaSaves: Boolean = false,
+               saveStem: ((String) -> String)? = null): Target {
         require(core in CORES)
         // ROM discovery (or restored shelf cache) already queried the SAF
         // display name. Reuse only that exact URI's name; older caches and
@@ -71,8 +72,12 @@ internal object RetroArchStorage {
         val name = scannedFileName?.takeIf { candidate ->
             candidate.substringAfterLast('.', "").lowercase(Locale.ROOT) in Systems.ROM_EXTENSIONS
         } ?: queryRomName(context, Uri.parse(rawUri))
+        // Two ROMs with one file stem: the later one gets a short hash
+        // (save_names.rs), the same name the native side uses.
         val stem = name.substringBeforeLast('.', name)
-            .trim().take(200)
+            .trim().take(200).let { base ->
+                if (base.isEmpty() || saveStem == null) base else saveStem(base)
+            }
         require(stem.isNotEmpty() && stem !in setOf(".", "..") &&
             stem.none { it == '/' || it == '\\' || it.code < 32 })
         val digest = MessageDigest.getInstance("SHA-256")

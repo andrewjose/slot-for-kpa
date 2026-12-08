@@ -34,7 +34,7 @@ Build and packaging
 Runtime contract (from the plan, implemented by other packages)
 - Platform `NEOGEO`, extension `.neo` only, picture 320x224, core `geolith`, save folder `Geolith`.
 - Core options set by the host: `geolith_system_type` from the System row (3.0.6), `geolith_palette=resnet` (without a palette answer every colour stays 0).
-- System folder handed to Geolith (3.0.6): `CoreLinks/geolith-system/`, symlinks to the BIOS folder's `neogeo.zip`, `aes.zip` (or `neogeo.zip` again when it holds `000-lo.lo` plus `neo-epo.bin`, or `neo-po.bin` for Region Japan) and `irrmaze.zip` (The Irritating Maze's trackball BIOS). Universe is only picked when `neogeo.zip` names `uni-bios_4_0.rom`, the one file Geolith loads. MVS also needs the region's BIOS file in `neogeo.zip` (`sp-u2.sp1` USA/Auto, `japan-j3.bin`, `sp-s2.sp1` Europe); that is not checked up front, so a missing one shows as a core load failure.
+- System folder handed to Geolith (3.0.6): `CoreLinks/geolith-system/`, symlinks to the BIOS folder's `neogeo.zip`, `aes.zip` (or `neogeo.zip` again when it holds `000-lo.lo` plus `neo-epo.bin`, or `neo-po.bin` for Region Japan) and `irrmaze.zip` (The Irritating Maze's trackball BIOS). Universe is only picked when `neogeo.zip` names `uni-bios_4_0.rom`, the one file Geolith loads. MVS also needs the region's BIOS file in `neogeo.zip` (`sp-u2.sp1` USA/Auto, `japan-j3.bin`, `sp-s2.sp1` Europe); this is checked before launch (`check_mvs_region_bios` in `game.rs`, Geolith `geo.c` `geo_bios_load`): a missing file stops the launch with a message naming the file and `neogeo.zip` (Auto/USA need `sp-u2.sp1`; Asia's `sp-45.sp1` is not offered). AES and Universe read other files and are not checked. Geolith also needs `000-lo.lo`, `sfix.sfix` and `sm1.sm1` in the zip for MVS/Universe; those are not pre-checked.
 - BIOS in the system dir (`BIOS` folder): `neogeo.zip` (MVS, Universe BIOS), `aes.zip` (AES); lower-case names, ZIP only, up to 16 MiB. Andrew has `neogeo.zip` only. BIOS files are never committed; the personal-APK flow can bundle them.
 - Known risks: CPU cost (about 10x FinalBurn Neo); Saves: Geolith exposes no libretro save RAM for a cart (`retro_get_memory_size(SAVE_RAM)` is 0), so slot.'s `.srm` flow writes nothing. Geolith itself writes `<game>.nv` (MVS NVRAM) and `<game>.mcr` (memory card) into the save directory, `Saves/Geolith/`, when the game unloads (`retro_unload_game`); the app names the cart after the game (`RomNames`, as for bsnes) so the files are named after it. From 3.0.6 they are synced to the chosen save folder like `.rtc` (see "Saves in the chosen save folder"), and a killed process loses the session's progress (unverified on device); thumbnail names for `.neo` files named by MAME short name are unverified.
 
@@ -61,9 +61,36 @@ Limits, plainly:
   session's NVRAM/card. On Save & Eject the core is unloaded before the export
   is queued, so the folder gets this session's files. There is no libretro call to force a flush; Save &
   Eject (a clean unload) is safe.
-- Saves are named by the ROM's file stem, as for every core, so two `.neo`
-  files with the same stem in different ROM folders share one `.nv`/`.mcr`
-  (the same as RetroArch). Rename one of them to separate the saves.
+- Saves are named by the ROM's file stem, as for every core. Same-stem
+  collisions (two `.neo` files with one stem in different ROM folders, or one
+  stem across regions/extensions): from this change (`save_names.rs`) the
+  first game launched with a stem keeps the plain name, so existing saves are
+  not renamed; a later game with the same stem (compared without case) is
+  saved as `<stem> [xxxxxxxx]` (8 hex of its URI's SHA-256): `.srm`, `.rtc`,
+  `.nv`, `.mcr` and states alike. The choice is remembered in
+  `Saves/SaveNames.tsv` (`uri<TAB>stem<TAB>save stem`), so it does not depend
+  on library order or later additions. Kotlin (`RetroArchStorage.target`,
+  via `nativeSaveStem`) and the runtime both ask `save_names::resolve`.
+  Limits: games that already shared one save before this change still share
+  it for whichever launches first (the other starts fresh under its suffixed
+  name; copy the plain files to the suffixed name to split them by hand);
+  a renamed or removed ROM keeps its claim on the old stem; the suffix shows
+  in the save folder and in the Link room-share text; no on-screen warning
+  names the colliding file; the Kotlin side is uncompiled and untested on a
+  device. Only ROM-stem-named files change: per-URI state ids already differ.
 
 ## 3.0.7 summary
 System (Auto/AES/MVS/Universe) and Region (Auto/Japan/USA/Europe) rows (keys 106/107; menu rows 157/158; value names 172–178). Auto prefers Universe (`uni-bios_4_0.rom` inside neogeo.zip), then MVS, then AES; `aes.zip` alone launches. The system folder `CoreLinks/geolith-system` links neogeo.zip, aes.zip and irrmaze.zip. `.nv`/`.mcr` sync with the chosen save folder (Kotlin, unverified on device). Run-ahead is off by default including per-game profiles; the pause menu has no Cheats row. Opus review fixes are in commits 52bb891..9a4d782.
+
+## Face-button layout (diamond preset)
+
+Plain: the four Neo Geo buttons sit on the pad like the AES controller's diamond: A at the bottom, B on the right, C on the left, D on top. START is Start; SELECT is Coin (on an AES BIOS it is the pad's Select button). Face Buttons calibration (Nintendo or Xbox style pad) keeps this the same on every handheld. No new setting.
+
+Engineer: slot.'s Face Buttons step normalises each pad to positions: slot. `A` is the right button, `B` bottom, `X` top, `Y` left, whatever key codes the pad sends. The Neo Geo table (`NEOGEO` in `crates/slot-android/src/controls.rs`) takes those positions as-is, so the preset is the default table, not a special case. Nothing else changed.
+
+Deep:
+- Geolith (`libretro/libretro.c`, `bindmap_js`): `JOYPAD_B`=0x10 (A), `JOYPAD_A`=0x20 (B), `JOYPAD_Y`=0x40 (C), `JOYPAD_X`=0x80 (D); `L`=C+D, `R`=A+B, `L2`=B+C, `R2`=A+B+C (macro buttons); `L3` Test, `R3` Service.
+- slot. `NEOGEO`: A from `bit::B` (bottom), B from `bit::A` (right), C from `bit::Y` (left), D from `bit::X` (top), Coin from `bit::SELECT`, START from `bit::START`. Same as RetroArch's mapping of the libretro descriptors. L1/R1 are not passed to the core (`spare_shoulders`).
+- Select/Coin: `geo_input_poll_stat_a` reads SELECT as coin for ports 0/1 only when `systype == SYSTEM_MVS`; `geo_input_poll_stat_b` reads SELECT as P1/P2 Select only when not MVS (on the Universe BIOS in arcade mode it also inserts a coin). Start is read on every system type.
+- Test: `neogeo_diamond_is_a_bottom_b_right_c_left_d_top_on_every_pad` in `controls.rs` runs Nintendo-layout and Xbox-layout pads (both printed-A choices) through `set_face` and checks physical position -> Neo Geo name. `untouched_systems_play_exactly_as_before` still pins every system's default.
+- Unverified: the diamond feel on real hardware; whether a given game wants the staggered AES layout (real AES A/B sit lower than C/D) is a matter of taste.

@@ -1435,6 +1435,36 @@ mod tests {
         assert!(!controls.remember(&device), "unchanged");
     }
 
+    /// The Neo Geo name of the button a physical key plays on a calibrated pad.
+    fn neogeo_name(pad: &Pad, key: i32) -> &'static str {
+        let slot = [bit::UP, bit::DOWN, bit::LEFT, bit::RIGHT, bit::A, bit::B, bit::X, bit::Y,
+            bit::L, bit::R, 0, 0, 0, 0, bit::SELECT, bit::START][pad.button_for(key).unwrap()];
+        let layout = Controls::default().resolve("neogeo", None, 0, XyRole::TurboAB);
+        let core = layout.apply(slot, 0);
+        console_buttons("neogeo").iter().find(|b| b.core == core).unwrap().name
+    }
+
+    #[test]
+    fn neogeo_diamond_is_a_bottom_b_right_c_left_d_top_on_every_pad() {
+        // Nintendo-layout pad (KONKR): right sends A (96), bottom B (97), top X (99), left Y (100).
+        let mut nintendo = Pad::default();
+        nintendo.set_face(96, 96).unwrap();
+        assert_eq!([neogeo_name(&nintendo, 97), neogeo_name(&nintendo, 96),
+            neogeo_name(&nintendo, 100), neogeo_name(&nintendo, 99)], ["A", "B", "C", "D"]);
+        // Xbox-style pad (Thor, RG Rotate, Odin 3): bottom sends A (96), right B (97),
+        // left X (99), top Y (100). Same positions after Face Buttons.
+        for printed_a in [97, 96] {
+            let mut xbox = Pad::default();
+            xbox.set_face(97, printed_a).unwrap();
+            assert_eq!([neogeo_name(&xbox, 96), neogeo_name(&xbox, 97),
+                neogeo_name(&xbox, 99), neogeo_name(&xbox, 100)], ["A", "B", "C", "D"]);
+        }
+        // Start is Start, Select is Coin (Geolith: coin on MVS / Universe, P1 Select on AES).
+        let pad = Pad::default();
+        assert_eq!(neogeo_name(&pad, 108), "START");
+        assert_eq!(neogeo_name(&pad, 109), "Coin");
+    }
+
     #[test]
     fn face_buttons_map_games_by_position_and_menus_by_label() {
         // KONKR-style: the right button sends Android's A, printed A.

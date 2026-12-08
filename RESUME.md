@@ -236,3 +236,6 @@ Reviewer checklist (separate Opus reviewer):
 
 ## 3.0.6 (2026-12-07)
 Band Colour (key 108), Neo Geo System/Region (106/107), .nv/.mcr save sync, run-ahead off + no Cheats row for Neo Geo, Neo Geo swatches/chip blank, N64 mould, LaunchBox N64/PS2 mapping. Unverified on device: Kotlin save sync, tinted bands (GL), N64 well proportions. Deferred: PSX/TG-CD cheat packs, PS2 serial lookup, Neo Geo face-button preset, Thor lower-screen Coin/Service, same-stem save collisions, flush on pause. Needs: launchbox-index workflow run; N64 thumbnail sample.
+
+## Same-stem save names (after 3.0.7)
+Rust `save_names.rs` + `nativeSaveStem` JNI + `RetroArchStorage.target(saveStem=)`: first game launched with a stem keeps the plain save name, later same-stem (case-insensitive) games get `<stem> [8hex of URI sha256]`, remembered in `Saves/SaveNames.tsv`. Unverified: Kotlin (uncompiled), on-device. Limits in docs/neogeo-geolith.md ("Saves in the chosen save folder"). Not done: warning toast naming the colliding file.

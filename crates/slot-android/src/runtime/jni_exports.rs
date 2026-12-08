@@ -676,6 +676,25 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeCoreForUri(
     env.new_string(name).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 
+/// The name this ROM's saves go by: its file stem, or the stem plus a short
+/// hash when another ROM already has that stem (see save_names.rs).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveStem(
+    mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, uri: JString<'_>,
+    stem: JString<'_>,
+) -> jni::sys::jstring {
+    let get = |env: &mut JNIEnv<'_>, s: &JString<'_>| env.get_string(s).ok()
+        .map(|s| s.to_string_lossy().into_owned());
+    let (storage, uri, stem) = (get(&mut env, &storage), get(&mut env, &uri), get(&mut env, &stem));
+    let Some(stem) = stem else { return std::ptr::null_mut() };
+    let name = match (storage, uri) {
+        (Some(storage), Some(uri)) =>
+            crate::save_names::resolve(std::path::Path::new(&storage), &uri, &stem),
+        _ => stem,
+    };
+    env.new_string(name).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
 /// Readable from the GL renderer without consulting Android preferences.
 /// Android persists the opt-in first and then updates this display flag.
 #[unsafe(no_mangle)]

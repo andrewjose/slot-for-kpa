@@ -5118,9 +5118,13 @@ impl Engine {
             // Perform this mutable operation BEFORE borrowing rom_stem.
             // GBA, GB and GBC use the verified per-console memory maps.
             self.ensure_ra_service();
-            let rom_stem = self.shelves[self.active].carts
+            let cart_stem = self.shelves[self.active].carts
                 .get(self.shelves[self.active].index)
                 .map_or("", |cart| cart.stem.as_str());
+            // A later ROM with the same file stem gets its own save name.
+            let rom_stem = crate::save_names::resolve(
+                &storage, self.requested_uri.as_deref().unwrap_or_default(), cart_stem);
+            let rom_stem = rom_stem.as_str();
             let effective_settings = self.game_settings();
             crate::game::set_neogeo_bios(crate::game::NeoGeoBios {
                 system: self.settings.neogeo_system,
