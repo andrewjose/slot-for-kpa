@@ -172,7 +172,7 @@ fn outlines(platform: Platform) -> Vec<(&'static str, Outline)> {
             ("Mega Drive EA", Outline::MegaDriveEa)][..],
         Platform::Psx | Platform::Tgcd => &[("Jewel case", Outline::JewelCase), ("UMD case", Outline::Umd)][..],
         Platform::Psp => &[("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase)][..],
-        Platform::N64 => &[("Cartridge", Outline::Snes)][..],
+        Platform::N64 => &[("Cartridge", Outline::N64)][..],
         Platform::NeoGeo => &[("Cartridge", Outline::NeoGeo)][..],
         Platform::Ps2 => &[("DVD case", Outline::Dvd), ("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase)][..],
         Platform::Gba => &[][..],

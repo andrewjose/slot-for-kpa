@@ -18,6 +18,7 @@ pub enum HomeSystem {
     Md,
     Disc,
     NeoGeo,
+    N64,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
@@ -38,6 +39,8 @@ pub enum HomeMould {
     NeoGeo,
     /// A PlayStation 2 DVD keep case, drawn by tools/home-art/dvdcase.py.
     Dvd,
+    /// A Nintendo 64 cartridge, drawn by tools/home-art/n64.py.
+    N64,
 }
 
 /// A mould's art and where things sit on it, in its logical pixels.
@@ -84,7 +87,7 @@ macro_rules! art {
 }
 
 // Printed by nes-megadrive/export_app.py.
-static ARTS: [MouldArt; 13] = [
+static ARTS: [MouldArt; 14] = [
     art!("nes", 352, (126, 0, 145, 239),
         [(40.6, 234.6, 101.0, 46.5), (170.4, 234.6, 101.0, 46.5)],
         (166.3, 103.6, 121.6, 39.5), [126, 126, 128], None),
@@ -134,11 +137,16 @@ static ARTS: [MouldArt; 13] = [
     art!("dvd", 420, (22, 22, 268, 377),
         [(81.0, 250.0, 150.0, 34.0), (81.0, 250.0, 150.0, 34.0)],
         (91.0, 60.0, 130.0, 30.0), [24, 24, 26], None),
+    // Drawn by tools/home-art/n64.py. The well is landscape 4:3: a GUESS at
+    // the libretro N64 boxart's shape (no sample yet); see N64_WELL in n64.py.
+    art!("n64", 288, (36, 34, 240, 180),
+        [(36.0, 108.0, 110.0, 56.0), (166.0, 108.0, 110.0, 56.0)],
+        (91.0, 52.0, 130.0, 30.0), [0x7a, 0x7c, 0x80], None),
 ];
 
 
 impl HomeMould {
-    pub const ALL: [HomeMould; 13] = [
+    pub const ALL: [HomeMould; 14] = [
         HomeMould::Nes,
         HomeMould::Famicom,
         HomeMould::FamicomNamco,
@@ -152,6 +160,7 @@ impl HomeMould {
         HomeMould::Umd,
         HomeMould::NeoGeo,
         HomeMould::Dvd,
+        HomeMould::N64,
     ];
 
     pub fn index(self) -> usize {
@@ -175,6 +184,7 @@ impl HomeMould {
             HomeMould::MegaDrive | HomeMould::MegaDriveJp | HomeMould::MegaDriveEa => HomeSystem::Md,
             HomeMould::JewelCase | HomeMould::Umd | HomeMould::Dvd => HomeSystem::Disc,
             HomeMould::NeoGeo => HomeSystem::NeoGeo,
+            HomeMould::N64 => HomeSystem::N64,
         }
     }
 
@@ -186,6 +196,7 @@ impl HomeMould {
             HomeSystem::Md => HomeMould::MegaDrive,
             HomeSystem::Disc => HomeMould::JewelCase,
             HomeSystem::NeoGeo => HomeMould::NeoGeo,
+            HomeSystem::N64 => HomeMould::N64,
         }
     }
 
@@ -205,6 +216,7 @@ impl HomeMould {
             HomeMould::Umd => "umd",
             HomeMould::NeoGeo => "neogeo",
             HomeMould::Dvd => "dvd",
+            HomeMould::N64 => "n64",
         }
     }
 
@@ -377,5 +389,6 @@ pub fn home_pick(system: HomeSystem, stem: &str, region: &str, maker: &str) -> (
         }
         HomeSystem::Disc => (HomeMould::JewelCase, HomeMould::JewelCase.art().colour, false),
         HomeSystem::NeoGeo => (HomeMould::NeoGeo, HomeMould::NeoGeo.art().colour, false),
+        HomeSystem::N64 => (HomeMould::N64, HomeMould::N64.art().colour, false),
     }
 }

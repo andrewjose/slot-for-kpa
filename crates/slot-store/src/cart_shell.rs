@@ -29,10 +29,12 @@ pub enum Outline {
     NeoGeo,
     /// A PlayStation 2 DVD case.
     Dvd,
+    /// A Nintendo 64 cartridge.
+    N64,
 }
 
 impl Outline {
-    pub const NAMES: [(Outline, &'static str); 16] = [
+    pub const NAMES: [(Outline, &'static str); 17] = [
         (Outline::Auto, "auto"),
         (Outline::Notched, "notched"),
         (Outline::Rounded, "rounded"),
@@ -49,6 +51,7 @@ impl Outline {
         (Outline::Umd, "umd"),
         (Outline::NeoGeo, "neogeo"),
         (Outline::Dvd, "dvd"),
+        (Outline::N64, "n64"),
     ];
 
     pub fn name(self) -> &'static str {
@@ -75,6 +78,7 @@ impl Outline {
             Outline::Umd => Some(Platform::Psp),
             Outline::NeoGeo => Some(Platform::NeoGeo),
             Outline::Dvd => Some(Platform::Ps2),
+            Outline::N64 => Some(Platform::N64),
         }
     }
 }

@@ -29,6 +29,7 @@ impl HomeMould {
             HomeMould::Umd => Platform::Psp,
             HomeMould::NeoGeo => Platform::NeoGeo,
             HomeMould::Dvd => Platform::Ps2,
+            HomeMould::N64 => Platform::N64,
         }
     }
 
@@ -42,9 +43,8 @@ impl HomeMould {
             Platform::Psx | Platform::Tgcd => Some(HomeMould::JewelCase),
             // PSP games come in a tall UMD case, the cover shown whole.
             Platform::Psp => Some(HomeMould::Umd),
-            // No N64 cartridge mould yet: the Super Nintendo's (the closest
-            // wide cart) until one is drawn.
-            Platform::N64 => Some(HomeMould::Snes),
+            // A Nintendo 64 cartridge, drawn by tools/home-art/n64.py.
+            Platform::N64 => Some(HomeMould::N64),
             // PS2 games come in a tall DVD case, the cover shown whole.
             Platform::Ps2 => Some(HomeMould::Dvd),
             // A Neo Geo (AES style) cartridge, drawn by tools/home-art/neogeo.py.
@@ -68,6 +68,7 @@ impl HomeMould {
             HomeMould::Umd => Outline::Umd,
             HomeMould::NeoGeo => Outline::NeoGeo,
             HomeMould::Dvd => Outline::Dvd,
+            HomeMould::N64 => Outline::N64,
         }
     }
 
@@ -254,6 +255,15 @@ mod tests {
         assert!((lw as f32 / lh as f32 - 0.79).abs() < 0.02);
         assert_eq!(slot_store::Outline::parse("neogeo"), Some(slot_store::Outline::NeoGeo));
         assert_eq!(HomeMould::NeoGeo.outline().platform(), Some(Platform::NeoGeo));
+    }
+
+    #[test]
+    fn n64_games_wear_their_own_cartridge_with_a_landscape_well() {
+        assert_eq!(HomeMould::default_for(Platform::N64), Some(HomeMould::N64));
+        let (_, _, lw, lh) = HomeMould::N64.art().label;
+        assert!(lw > lh, "the well is landscape (a guess until a thumbnail is seen)");
+        assert_eq!(slot_store::Outline::parse("n64"), Some(slot_store::Outline::N64));
+        assert_eq!(HomeMould::N64.outline().platform(), Some(Platform::N64));
     }
 
     #[test]
