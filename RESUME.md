@@ -274,3 +274,7 @@ Diagnosis of "Couldn't start Geolith" / FDS on the 3.0.8 personal build: the Rus
 
 ## Neo Geo game titles (branch feature/neogeo-titles, 2026-12-08, for 3.0.9)
 Shelf shows real titles for `.neo` files: `crates/slot-android/src/neogeo_titles.{rs,tsv}` (table first, then header NAME via Kotlin `Systems.neoName` -> `home_title`, then stem), `Cart::display()` in slot-store used for label/sort/letters. Saves keep `stem`. Docs in docs/neogeo-geolith.md. Not verified: Kotlin compile, device. Merge note: CHANGELOG heading `## v3.0.9 — slot AJ (fork)` is shared with other branches.
+
+## 3.0.10 plan (from the 3.0.9 device log, 2026-12-08)
+- Geolith/FDS "Couldn't start" cause: the installed build was the public 3.0.9 (log: "Bundled BIOS in the APK: none"; BIOS folder lacked neogeo.zip/disksys.rom). Fix for Andrew: install the personal APK over it. TODO: error text "this build has no bundled BIOS, install the personal APK"; check the update check does not replace a personal build with a public one.
+- Controls: Port 1 cycle (controls_ui.rs, `controls.cycle`) must skip remembered-but-disconnected controllers (Andrew landed on "Xbox controller off" -> "Turn on the controller first."); Port 1 defaults to Built-in controls and stays there. Fresh install: first face-button press in a menu from a never-set-up pad starts the Face Buttons prompt (controls_ui.rs ~410); consider asking once at first launch instead of mid-press, and keep the choice when a pad turns off/on.
