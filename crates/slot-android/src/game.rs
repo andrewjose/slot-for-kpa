@@ -510,7 +510,8 @@ pub fn set_neogeo_bios(bios: NeoGeoBios) {
 pub(crate) struct NeoGeoFiles {
     pub neogeo_zip: bool,
     pub aes_zip: bool,
-    /// neogeo.zip lists a uni-bios file (a ZIP keeps its names in plain text).
+    /// neogeo.zip lists uni-bios_4_0.rom, the one Universe BIOS file
+    /// Geolith loads (a ZIP keeps its names in plain text).
     pub neogeo_has_uni: bool,
     /// neogeo.zip holds the AES's own BIOS for the chosen region.
     pub neogeo_has_aes: bool,
@@ -544,6 +545,10 @@ pub(crate) fn geolith_region(region: crate::settings::NeoGeoRegion) -> Option<&'
     match region { Auto => None, Japan => Some("jp"), Usa => Some("us"), Europe => Some("eu") }
 }
 
+/// The only Universe BIOS file Geolith reads from neogeo.zip (geo.c
+/// geo_bios_load): an older uni-bios_3_x alone does not boot.
+const UNI_BIOS: &[u8] = b"uni-bios_4_0.rom";
+
 /// Whether a BIOS archive names a file (a ZIP keeps its names in plain text).
 fn zip_names(zip: &[u8], name: &[u8]) -> bool {
     zip.windows(name.len()).any(|w| w.eq_ignore_ascii_case(name))
@@ -567,12 +572,17 @@ fn geolith_system_dir(storage: &Path, bios: &Path, japan: bool) -> std::io::Resu
     let files = NeoGeoFiles {
         neogeo_zip: neogeo_bytes.is_some(),
         aes_zip: own_aes.is_file(),
-        neogeo_has_uni: neogeo_bytes.as_deref().is_some_and(|z| zip_names(z, b"uni-bios")),
+        neogeo_has_uni: neogeo_bytes.as_deref().is_some_and(|z| zip_names(z, UNI_BIOS)),
         neogeo_has_aes: neogeo_bytes.as_deref().is_some_and(|z| holds_aes_bios(z, japan)),
     };
     let aes_from = if files.aes_zip { Some(own_aes) }
         else if files.neogeo_has_aes { Some(neogeo.clone()) } else { None };
-    for (name, target) in [("neogeo.zip", files.neogeo_zip.then(|| neogeo.clone())), ("aes.zip", aes_from)] {
+    // Geolith also reads irrmaze.zip (The Irritating Maze's trackball BIOS)
+    // from the system folder: link it too when the BIOS folder has it.
+    let irrmaze = bios.join("irrmaze.zip");
+    let irrmaze = irrmaze.is_file().then_some(irrmaze);
+    for (name, target) in [("neogeo.zip", files.neogeo_zip.then(|| neogeo.clone())),
+            ("aes.zip", aes_from), ("irrmaze.zip", irrmaze)] {
         let link = dir.join(name);
         let _ = std::fs::remove_file(&link);
         if let Some(target) = target {
@@ -945,8 +955,8 @@ impl GameSession {
             // System Card 3 (syscard3.pce) from the BIOS folder: the core's
             // default, and what most CD games need.
             Core::MednafenPceFast => {}
-            // Geolith reads neogeo.zip (MVS) from the BIOS folder. Andrew has
-            // only neogeo.zip, so the MVS (RESUME.md, plan 2.6).
+            // The System and Region chosen in Settings > Systems > Neo Geo
+            // (geolith_init above), answered again after load.
             Core::Geolith => {
                 for (key, value) in &geolith_init { core.set_option(key, value); }
             }
@@ -2968,7 +2978,8 @@ mod pokemon_flash_guard_tests {
         let zip = b"PK..000-lo.lo..neo-epo.bin..uni-bios_4_0.rom";
         assert!(holds_aes_bios(zip, false));
         assert!(!holds_aes_bios(zip, true), "Japan wants neo-po.bin");
-        assert!(zip_names(zip, b"uni-bios"));
+        assert!(zip_names(zip, UNI_BIOS));
+        assert!(!zip_names(b"PK..uni-bios_3_3.rom", UNI_BIOS), "Geolith loads only 4.0");
         assert!(!holds_aes_bios(b"PK..neo-epo.bin", false), "needs 000-lo.lo too");
     }
     #[test]
