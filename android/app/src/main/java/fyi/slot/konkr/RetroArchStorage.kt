@@ -40,6 +40,9 @@ internal object RetroArchStorage {
         val core: String,
         val saveLocal: File,
         val rtcLocal: File,
+        /** Files a core keeps beside the SRAM: Geolith's MVS NVRAM and
+         *  memory card (Game.nv, Game.mcr). */
+        val extraLocals: List<File>,
         val stateDefaultLocal: File,
         val manualExportPrefix: File,
         val stateImportLocal: File,
@@ -50,6 +53,13 @@ internal object RetroArchStorage {
         val romIdentity: String,
         val shareGbaSaves: Boolean = false
     )
+
+    /** The extensions of the files a core writes beside its SRAM. */
+    internal fun extraSaveNames(core: String): List<String> =
+        if (core == "Geolith") listOf("nv", "mcr") else emptyList()
+
+    /** The biggest NVRAM or memory card taken from a folder. */
+    private const val MAX_EXTRA_SAVE = 1024 * 1024
 
     fun target(context: Context, rawUri: String, core: String, savesTree: Uri?, statesTree: Uri?,
                scannedFileName: String? = null,
@@ -75,6 +85,7 @@ internal object RetroArchStorage {
         return Target(rawUri, stem, core,
             File(coreFolder, "$stem.srm"),
             File(coreFolder, "$stem.rtc"),
+            extraSaveNames(core).map { File(coreFolder, "$stem.$it") },
             File(defaultStates, "$stem.state.auto"),
             File(File(prefix, "ManualExports").apply { mkdirs() }, "$digest.$coreLower"),
             File(prefix, "$digest.$coreLower.retroarch-import.state.auto"),
@@ -327,6 +338,19 @@ internal object RetroArchStorage {
                     stage(target.rtcLocal, bytes)
                 }
         }
+        // Geolith's NVRAM and memory card come from the folder only when
+        // this device has none yet (the private copy is the live one).
+        target.savesTree?.let { root ->
+            for (file in target.extraLocals) {
+                if (file.isFile) continue
+                try {
+                    readNamed(context, root, target.core, file.name, MAX_EXTRA_SAVE)
+                        ?.takeIf { it.isNotEmpty() }?.let { stage(file, it) }
+                } catch (error: Exception) {
+                    Log.w(TAG, "${file.name} not brought in from the folder", error)
+                }
+            }
+        }
         // RetroArch's manual slots, whatever happens to its auto-state.
         val manualAt = SystemClock.elapsedRealtime()
         try {
@@ -434,6 +458,20 @@ internal object RetroArchStorage {
             } catch (e: Exception) {
                 Log.e(TAG, "RetroArch RTC export failed for ${target.core}/${target.stem}", e)
                 failures.add("RTC sync failed (${target.core}): " + (e.message ?: "access denied"))
+            }
+        }
+        if (target.savesTree != null) {
+            for (file in target.extraLocals.filter { it.isFile }) {
+                try {
+                    val data = file.readBytes()
+                    if (data.isNotEmpty() && data.size <= MAX_EXTRA_SAVE) {
+                        writeSaf(context, target.savesTree, target.core, file.name, data,
+                            isState = false)
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "${file.name} export failed for ${target.core}/${target.stem}", e)
+                    failures.add("Save sync failed (${target.core}): " + (e.message ?: "access denied"))
+                }
             }
         }
         // A core switch that chose shared SRAM intentionally did NOT
@@ -1353,7 +1391,8 @@ internal object RetroArchStorage {
      *  the Polaroids, each with the picture RetroArch shows for it. */
     internal fun transferKind(name: String, states: Boolean): Boolean =
         if (states) Regex(".+\\.state(\\.auto|[1-9])?(\\.png)?").matches(name)
-        else name.endsWith(".srm") || name.endsWith(".rtc")
+        else name.endsWith(".srm") || name.endsWith(".rtc") ||
+            name.endsWith(".nv") || name.endsWith(".mcr")
 
     /** `accept(core folder, file name)` leaves a file out of the transfer
      *  (a folder of one system's own takes only that system's files). */

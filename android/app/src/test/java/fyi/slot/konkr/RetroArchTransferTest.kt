@@ -1,5 +1,6 @@
 package fyi.slot.konkr
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,6 +13,14 @@ class RetroArchTransferTest {
         assertTrue(RetroArchStorage.transferKind("Pokemon - Crystal Version (USA).rtc", false))
         assertFalse(RetroArchStorage.transferKind("Game.srm.before-slot", false))
         assertFalse(RetroArchStorage.transferKind("Game.state.auto", false))
+    }
+
+    @Test fun neoGeoNvramAndMemoryCardAreSavesToo() {
+        assertTrue(RetroArchStorage.transferKind("Metal Slug.nv", false))
+        assertTrue(RetroArchStorage.transferKind("Metal Slug.mcr", false))
+        assertFalse(RetroArchStorage.transferKind("Metal Slug.nv", true))
+        assertEquals(listOf("nv", "mcr"), RetroArchStorage.extraSaveNames("Geolith"))
+        assertEquals(emptyList<String>(), RetroArchStorage.extraSaveNames("mGBA"))
     }
 
     @Test fun statesAreTheAutoStateAndEveryPolaroidSlot() {

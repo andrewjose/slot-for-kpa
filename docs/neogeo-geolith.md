@@ -44,3 +44,21 @@ Neo Geo carts have their own mould instead of the SNES placeholder. It is origin
 ## Bezel (added after 3.0.5)
 
 Watomsk's Neo Geo overlay (NEOGEO.zip in github.com/Watomsk/Overlays, black variant only like the other systems) is exported by `tools/watomsk-overlays/export.py` (4:3 window, 16:9 and 3:2 side frames) and `bands.py` (the vertical NEO-GEO logo turned into a band for narrower screens) into `assets/watomsk/neogeo-*.png`. `Design::NeoGeo` / `Bezel::NeoGeo` ("NEO GEO"), setting key 105 (`bezel_neogeo`), on by default on a fresh install like PSX/TG-CD, offered under the same rule as the other 4:3 home consoles (`video_mode::bezel_offered`).
+
+## Saves in the chosen save folder
+
+Geolith keeps no libretro save RAM; it writes the MVS NVRAM (`<game>.nv`: high
+scores, DIP/operator settings) and the memory card (`<game>.mcr`) itself into
+`Saves/Geolith/` when the game unloads. As of 3.0.6 `RetroArchStorage` treats
+them like `.rtc`: at launch they are brought in from the chosen save folder
+when this device has no copy yet (the private copy is the live one), and when
+the game closes they are written back to the folder (and show in a folder
+transfer, `transferKind`).
+
+Limits, plainly:
+- Geolith only writes at unload, so a process killed mid-session loses that
+  session's NVRAM/card. There is no libretro call to force a flush; Save &
+  Eject (a clean unload) is safe.
+- Saves are named by the ROM's file stem, as for every core, so two `.neo`
+  files with the same stem in different ROM folders share one `.nv`/`.mcr`
+  (the same as RetroArch). Rename one of them to separate the saves.
