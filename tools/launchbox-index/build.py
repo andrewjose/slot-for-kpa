@@ -29,6 +29,8 @@ SYSTEMS = {
     "SNK Neo Geo MVS": "NEOGEO",
     "Nintendo 64": "N64",
     "Sony Playstation 2": "PS2",
+    "Sega Saturn": "SATURN",
+    "Sega Dreamcast": "DREAMCAST",
 }
 FRONT = ("Box - Front", "Box - Front - Reconstructed")
 
