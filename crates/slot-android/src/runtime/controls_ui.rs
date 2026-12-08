@@ -38,15 +38,26 @@ pub(crate) struct MenuKeys {
 
 pub(crate) static MENU_KEYS: Mutex<Option<MenuKeys>> = Mutex::new(None);
 
+/// The handheld's identities and the ones the player set apart, as JSON
+/// {"own": [...], "notOwn": [...]}, for MainActivity's controller push
+/// (nativeOwnControllers). None until the engine has loaded its controls.
+pub(crate) static OWN_CONTROLLERS: Mutex<Option<String>> = Mutex::new(None);
+
+pub(super) fn publish_own_controllers(controls: &crate::controls::Controls) {
+    let json = serde_json::json!({ "own": controls.own, "notOwn": controls.not_own }).to_string();
+    *OWN_CONTROLLERS.lock().unwrap_or_else(|e| e.into_inner()) = Some(json);
+}
+
 /// The slot. button (its Android code) a controller key is in the menus, or
 /// -1 when Settings > Controls gives that key no button. Unchanged before
 /// the engine has published its controls.
 pub(crate) fn menu_key(device: i32, code: i32) -> i32 {
     let keys = MENU_KEYS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(keys) = keys.as_ref() else { return code };
-    let fp = keys.devices.iter().find(|(id, _)| *id == device)
-        .map_or(BUILTIN, |(_, fp)| fp.as_str());
-    keys.controls.slot_code(fp, code, false).unwrap_or(-1)
+    // Its keys: per Controller style for the handheld's own controls.
+    let key = keys.devices.iter().find(|(id, _)| *id == device)
+        .map_or(BUILTIN, |(_, key)| key.as_str());
+    keys.controls.slot_code(key, code, false).unwrap_or(-1)
 }
 
 impl Engine {
@@ -57,13 +68,15 @@ impl Engine {
         let mut keys = MENU_KEYS.lock().unwrap_or_else(|e| e.into_inner());
         let same = keys.as_ref().is_some_and(|k| k.rev == self.controls_rev
             && k.devices.len() == self.pad_devices.len()
-            && k.devices.iter().zip(&self.pad_devices).all(|((id, fp), d)| *id == d.id && *fp == d.fp));
+            && k.devices.iter().zip(&self.pad_devices).all(|((id, key), d)| *id == d.id && *key == d.pad_key()));
         if same { return; }
         *keys = Some(MenuKeys {
             rev: self.controls_rev,
-            devices: self.pad_devices.iter().map(|d| (d.id, d.fp.clone())).collect(),
+            devices: self.pad_devices.iter().map(|d| (d.id, d.pad_key())).collect(),
             controls: self.controls.clone(),
         });
+        drop(keys);
+        publish_own_controllers(&self.controls);
     }
 
     pub(super) fn persist_controls(&mut self) {
@@ -78,6 +91,29 @@ impl Engine {
     fn device_fp(&self, device: i32) -> String {
         self.pad_devices.iter().find(|d| d.id == device)
             .map_or_else(|| BUILTIN.to_owned(), |d| d.fp.clone())
+    }
+
+    /// Where a device's keys and face layout are kept: per Controller style
+    /// (variant) for the handheld's own controls, else its fingerprint.
+    fn device_key(&self, device: i32) -> String {
+        self.pad_devices.iter().find(|d| d.id == device)
+            .map_or_else(|| BUILTIN.to_owned(), controls::Device::pad_key)
+    }
+
+    /// The handheld's own controls as listed now: the one pressed last, else
+    /// the first with a known variant, else the first.
+    fn builtin_device(&self) -> Option<&Device> {
+        let own = || self.pad_devices.iter().filter(|d| d.fp == BUILTIN);
+        self.builtin_pressed.and_then(|id| own().find(|d| d.id == id))
+            .or_else(|| own().find(|d| !d.variant.is_empty()))
+            .or_else(|| own().next())
+    }
+
+    /// The keys a port's page shows and changes for `fp`: the handheld's
+    /// current Controller style for "builtin".
+    fn port_key(&self, fp: &str) -> String {
+        if fp != BUILTIN { return fp.to_owned(); }
+        self.builtin_device().map_or_else(|| BUILTIN.to_owned(), Device::pad_key)
     }
 
     fn connected_fps(&self) -> Vec<String> {
@@ -342,8 +378,8 @@ impl Engine {
         }
         if !pressed {
             if matches!(self.controls_listen, Some(Listen::Hotkey { .. })) && !stick {
-                let fp = self.device_fp(device);
-                if self.controls.slot_code(&fp, code, false) == Some(self.controls.hotkeys.hotkey_button()) {
+                let key = self.device_key(device);
+                if self.controls.slot_code(&key, code, false) == Some(self.controls.hotkeys.hotkey_button()) {
                     self.hk_listen_mod = false;
                 }
             }
@@ -356,6 +392,11 @@ impl Engine {
         }
         if self.pad_held.holds(device, held) { return; }
         let fp = self.device_fp(device);
+        // Keys and face layout: per Controller style for the handheld's own.
+        let key = self.device_key(device);
+        if fp == BUILTIN && self.pad_devices.iter().any(|d| d.id == device) {
+            self.builtin_pressed = Some(device);
+        }
         if fp == BUILTIN && !stick && matches!(code, 106 | 107) && !self.controls.builtin_sticks {
             self.controls.builtin_sticks = true;
             self.refresh_sticks();
@@ -363,7 +404,7 @@ impl Engine {
         }
         if self.controls_listen.is_some() {
             self.pad_held.press(device, held, Sink::Nowhere);
-            if !stick { self.listened(&fp, code); }
+            if !stick { self.listened(&fp, &key, code); }
             return;
         }
         // A handheld whose own controls Android doesn't report as built-in
@@ -398,16 +439,19 @@ impl Engine {
             self.pad_held.press(device, held, Sink::Nowhere);
             return;
         }
-        let Some(slot) = self.controls.slot_code(&fp, code, stick) else {
+        let Some(slot) = self.controls.slot_code(&key, code, stick) else {
             self.pad_held.press(device, held, Sink::Nowhere);
             return;
         };
         let moment = self.controls_moment();
         // The first face-button press of a controller never set up opens
         // Face Buttons on its port's page (once: cancel keeps the layout).
-        if !stick && !moment.playing && matches!(code, 96 | 97 | 99 | 100) {
+        // Never for the handheld's own controls: Android's codes are
+        // trusted (its A confirms) in every Controller style; Face Buttons
+        // stays there as a per-style override.
+        if !stick && !moment.playing && fp != BUILTIN && matches!(code, 96 | 97 | 99 | 100) {
             if let Some(port) = port {
-                if !self.controls.pad(&fp).face_asked {
+                if !self.controls.pad(&key).face_asked {
                     self.pad_held.press(device, held, Sink::Nowhere);
                     self.start_face_setup(port, true);
                     return;
@@ -417,7 +461,7 @@ impl Engine {
         // Menus read the printed letters (Xbox-labelled pads swap A/B, X/Y);
         // games read positions.
         let slot = if moment.playing { slot } else {
-            let menu = self.controls.pad(&fp).menu_code(slot);
+            let menu = self.controls.pad(&key).menu_code(slot);
             if !stick {
                 crate::debug_log::log(crate::debug_log::Level::Debug, "keys", &format!(
                     "menu key: device {device} ({}) code {code} -> slot {slot} -> menu {menu}{}",
@@ -462,7 +506,8 @@ impl Engine {
     }
 
     /// The button pressed while a Map or Detect waited for one.
-    fn listened(&mut self, fp: &str, code: i32) {
+    /// `key`: where the pressing device's keys are kept (Device::pad_key).
+    fn listened(&mut self, fp: &str, key: &str, code: i32) {
         let Some(listen) = self.controls_listen.take() else { return };
         // The slot. button only cancels (but Hotkey Button + slot. is a hotkey).
         let hotkey_with_mod = matches!(listen, Listen::Hotkey { .. }) && self.hk_listen_mod;
@@ -492,10 +537,10 @@ impl Engine {
                     });
                     return;
                 }
-                match self.controls.pad_mut(fp).set_face(right, code) {
+                match self.controls.pad_mut(key).set_face(right, code) {
                     Ok(()) => {
                         self.persist_controls();
-                        let pad = self.controls.pad(fp);
+                        let pad = self.controls.pad(key);
                         set_message(if pad.a_bottom {
                             "Set up: menus confirm with A (bottom); games read A on the right.".into()
                         } else {
@@ -517,7 +562,7 @@ impl Engine {
                     self.controls_listen = Some(listen);
                     return;
                 }
-                let pad = self.controls.pad_mut(fp);
+                let pad = self.controls.pad_mut(key);
                 let holder = pad.button_for(code);
                 if pad.map(button, code) {
                     self.persist_controls();
@@ -535,7 +580,7 @@ impl Engine {
                 // The key as slot. reads it (Settings > Controls), then its
                 // joypad bit: L2, R2, L3 and R3 are slot.'s, not the game's
                 // (a PlayStation game plays L2 and R2).
-                let slot = self.controls.slot_code(fp, code, false)
+                let slot = self.controls.slot_code(key, code, false)
                     .map_or(0, |slot| super::game_controls(slot, platform == Platform::Psx));
                 if slot == 0 {
                     set_message("This button can't play in games.".into());
@@ -547,7 +592,7 @@ impl Engine {
             }
             Listen::Hotkey { action, .. } => {
                 // Hotkeys are Port 1's.
-                let Some(slot) = self.controls.slot_code(fp, code, false)
+                let Some(slot) = self.controls.slot_code(key, code, false)
                     .filter(|_| self.controls.on_port(0) == Some(fp)) else {
                     self.controls_listen = Some(listen);
                     return;
@@ -604,6 +649,15 @@ impl Engine {
     pub(super) fn controllers_changed(&mut self, devices: Vec<Device>) {
         let gone: Vec<Device> = self.pad_devices.iter()
             .filter(|old| !devices.iter().any(|d| d.id == old.id)).cloned().collect();
+        // Every identity of the handheld's own controls is "builtin" (a
+        // Controller style switch re-lists the same device id under another
+        // descriptor), and saved controls from before move over to it.
+        let (devices, adopted) = self.controls.adopt_devices(&self.pad_devices, devices);
+        if adopted {
+            crate::game::log_launch_timing(&format!("Controls: handheld identities {:?}; ports {:?}",
+                self.controls.own, self.controls.ports));
+            self.persist_controls();
+        }
         let mut remembered = false;
         for device in &devices { remembered |= self.controls.remember(device); }
         if remembered { self.persist_controls(); }
@@ -618,12 +672,6 @@ impl Engine {
             self.controls.assign(0, BUILTIN);
             self.persist_controls();
             set_message(format!("Controller 1: {}", Self::builtin_name()));
-        }
-        let connected = self.connected_fps();
-        let parked = !moment.playing && self.controls.park_port1(&connected);
-        if parked {
-            crate::game::log_launch_timing("Controller 1 back on the built-in controls (its controller is not connected)");
-            self.persist_controls();
         }
         for device in gone {
             for sink in self.pad_held.drop_device(device.id) {
@@ -646,6 +694,34 @@ impl Engine {
             self.overlay = ShelfOverlay::GameMenu { row: 0 };
             set_message(format!("Controller {} disconnected.", port + 1));
         }
+    }
+
+    /// Handheld's Own on a port's page. A controller of its own (an identity
+    /// of the handheld no rule caught, e.g. a vendor controller mode seen
+    /// for the first time) becomes one of the handheld's; on the handheld's
+    /// own controls, the Controller style in use now stops being one.
+    /// MainActivity reads the lists back (nativeOwnControllers) on its next
+    /// controller push.
+    fn toggle_own(&mut self, fp: &str) {
+        let (target, yes) = if fp == BUILTIN {
+            match self.builtin_device().map(|d| d.variant.clone()).filter(|v| !v.is_empty()) {
+                Some(variant) => (variant, false),
+                None => {
+                    set_message("Android lists these as the handheld's own.".into());
+                    return;
+                }
+            }
+        } else {
+            (fp.to_owned(), true)
+        };
+        let devices = std::mem::take(&mut self.pad_devices);
+        self.pad_devices = self.controls.set_own(&target, yes, devices);
+        publish_own_controllers(&self.controls);
+        crate::game::log_launch_timing(&format!("Controls: Handheld's Own {} for {target}", if yes { "on" } else { "off" }));
+        self.persist_controls();
+        self.refresh_sticks();
+        set_message(if yes { "This controller is now the handheld's own.".into() }
+            else { "This controller is now one of its own.".into() });
     }
 
     /// Face Buttons on `port`'s page: listen for its right face button, then
@@ -721,7 +797,8 @@ impl Engine {
                         _ => set_message("Turn on the controller first.".into()),
                     },
                     (100, PortRow::Button(button)) => if let Some(fp) = fp.as_deref() {
-                        if self.controls.pad_mut(fp).clear(button) {
+                        let key = self.port_key(fp);
+                        if self.controls.pad_mut(&key).clear(button) {
                             self.persist_controls();
                         } else {
                             set_message(format!("Menus need {}. Map it to another key.",
@@ -729,12 +806,19 @@ impl Engine {
                         }
                     },
                     (21 | 22 | 96, PortRow::Stick) => if let Some(fp) = fp.as_deref() {
-                        let pad = self.controls.pad_mut(fp);
+                        let key = self.port_key(fp);
+                        let pad = self.controls.pad_mut(&key);
                         pad.stick_off = !pad.stick_off;
                         self.persist_controls();
                     },
+                    (21 | 22 | 96, PortRow::Own) => if let Some(fp) = fp.as_deref() {
+                        self.toggle_own(fp);
+                        let rows = controls::port_rows(self.controls.on_port(port).is_some());
+                        self.overlay = ShelfOverlay::ControlsPort { port, row: row.min(rows.len() - 1) };
+                    },
                     (96, PortRow::Reset) => if let Some(fp) = fp.as_deref() {
-                        self.controls.pad_mut(fp).reset();
+                        let key = self.port_key(fp);
+                        self.controls.pad_mut(&key).reset();
                         self.persist_controls();
                         set_message(format!("Port {} reset to default.", port + 1));
                     },
@@ -861,7 +945,7 @@ impl Engine {
             ], row, vec![("A", "Select"), ("B", "Back")])),
             ShelfOverlay::ControlsPort { port, row } => {
                 let fp = self.controls.on_port(port);
-                let pad = fp.map(|fp| self.controls.pad(fp)).unwrap_or_default();
+                let pad = fp.map(|fp| self.controls.pad(&self.port_key(fp))).unwrap_or_default();
                 let listen = self.controls_listen;
                 let lines: Vec<ControlsLine> = controls::port_rows(fp.is_some()).into_iter().map(|item| match item {
                     PortRow::Controller => line("Controller", match listen {
@@ -885,6 +969,8 @@ impl Engine {
                     }, false),
                     PortRow::Stick => line("Left Stick",
                         if pad.stick_off { "Off".into() } else { "D-Pad".into() }, true),
+                    PortRow::Own => line("Handheld's Own",
+                        if fp == Some(BUILTIN) { "Yes".into() } else { "No".into() }, true),
                     PortRow::Reset => line("Reset to Default", String::new(), false),
                 }).collect();
                 let item = controls::port_rows(fp.is_some()).get(row).copied();
@@ -893,7 +979,7 @@ impl Engine {
                     (None, Some(PortRow::Controller)) => vec![("SWAP", "Change"), ("A", "Detect"), ("B", "Back")],
                     (None, Some(PortRow::Button(_))) => vec![("A", "Map"), ("Y", "Clear"), ("B", "Back")],
                     (None, Some(PortRow::Face)) => vec![("A", "Set Up"), ("B", "Back")],
-                    (None, Some(PortRow::Stick)) => vec![("SWAP", "Change"), ("B", "Back")],
+                    (None, Some(PortRow::Stick | PortRow::Own)) => vec![("SWAP", "Change"), ("B", "Back")],
                     _ => vec![("A", "Select"), ("B", "Back")],
                 };
                 Some((format!("PORT {}", port + 1), lines, row, hints))

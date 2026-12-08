@@ -165,6 +165,10 @@ internal object BiosLibrary {
      *  folder no longer lists at all. */
     internal fun removable(known: Set<String>, listed: Set<String>): Set<String> = known - listed
 
+    /** Whether this APK carries any bundled BIOS (assets/bios/, personal builds). */
+    fun hasBundled(context: Context): Boolean =
+        try { context.assets.list("bios")?.isNotEmpty() == true } catch (e: Exception) { false }
+
     /**
      * Personal builds only: BIOS files packed into the APK under assets/bios/
      * (never in the public builds or the repository) are copied into the

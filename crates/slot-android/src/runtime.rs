@@ -1339,6 +1339,9 @@ struct Engine {
     port2_remote_noticed: bool,
     // A key came from the handheld's own controls this session.
     builtin_seen: bool,
+    /// The handheld's own device (Android id) pressed last: its Controller
+    /// style is the one Settings > Controls shows and changes.
+    builtin_pressed: Option<i32>,
     /// Controllers pressed since slot. started (Port 1 follows the hands).
     /// Controllers pressed since slot. started, and when last.
     pressed_fps: Vec<(String, Instant)>,
@@ -2092,7 +2095,7 @@ impl Engine {
             cheat_sources: Vec::new(),
             cheat_source: 0,
             port2_remote_noticed: false,
-            builtin_seen: false, pressed_fps: Vec::new(), controls_started: Instant::now(),
+            builtin_seen: false, builtin_pressed: None, pressed_fps: Vec::new(), controls_started: Instant::now(),
             controls_rev: 0,
             layouts_for: None,
             hk_mod_down: false,
