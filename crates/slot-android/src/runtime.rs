@@ -592,7 +592,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 156] = [
+const MENU_TEXT: [&str; 157] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -749,6 +749,7 @@ const MENU_TEXT: [&str; 156] = [
     "Lower Screen (Thor)",                // 153, Gameplay
     "Screen Timeout",                     // 154, Interface
     "Neo Geo",                            // 155, Settings > Systems
+    "Band Colour",                        // 156, Interface (key 108)
 ];
 /// MENU_TEXT's Sensitivity row (tilt and gyro games).
 const SENSITIVITY_TEXT: usize = 143;
@@ -809,7 +810,7 @@ const RECENTS_RACK: usize = Platform::ALL.len();
 const FAVORITES_RACK: usize = RECENTS_RACK + 1;
 
 /// Every Settings value face, by index: setting_face gives these indices.
-const SETTING_VALUE_NAMES: [&str; 162] = ["2×", "3×", "4×", "6×", "ON", "OFF",
+const SETTING_VALUE_NAMES: [&str; 172] = ["2×", "3×", "4×", "6×", "ON", "OFF",
                               "LCD3x", "Grid", "Dot", "Simpletex",
                               "STANDARD", "RESPONSIVE", "1 FRAME", "2 FRAMES",
                               "DISPLAY SYNC", "TURBO A/B", "A/B",
@@ -864,7 +865,15 @@ const SETTING_VALUE_NAMES: [&str; 162] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                // 160: Geolith, the Neo Geo's core.
                                "Geolith",
                                // 161: the Neo Geo bezel.
-                               "NEO GEO"];
+                               "NEO GEO",
+                               // 162: Interface > Band Colour (Default is 19).
+                               "DEFAULT", "BLUE", "TEAL", "GREEN", "GOLD",
+                               "ORANGE", "RED", "PINK", "PURPLE", "BLACK"];
+/// SETTING_VALUE_NAMES' first Band Colour value (Default).
+const BAND_VALUE: usize = 162;
+/// The first start pictures are the console bars: 2 official themes x
+/// back/front, then 3 themes x 7 families x back/front.
+const BAND_PICTURES: usize = 4 + 3 * 7 * 2;
 /// SETTING_VALUE_NAMES' Integer (No Crop), then 4:3.
 const SCREEN_FIT_VALUE: usize = 148;
 /// Library's rows (MENU_TEXT): ROM, BIOS, save and state folders, Share
@@ -1001,6 +1010,8 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         83 => if settings.bfi_frames == 0 { 66 } else { 54 + usize::from(settings.bfi_frames.min(3)) },
         75 => bezel_value(scoped.bezel_tgcd),
         105 => bezel_value(scoped.bezel_neogeo),
+        108 => BAND_VALUE + crate::settings::BandColour::ALL.iter()
+            .position(|c| *c == settings.band_colour).unwrap_or(0),
         SCREEN_SIZE_KEY => match video {
             VideoMode::Actual => SCREEN_SIZE_VALUE, VideoMode::Aspect => SCREEN_SIZE_VALUE + 1,
             VideoMode::Stretch => SCREEN_SIZE_VALUE + 2,
@@ -1642,8 +1653,16 @@ impl Engine {
             crate::game::log_launch_timing("start pictures made on the GL thread (a worker failed)");
             StartJob::all().iter().map(StartJob::make).collect()
         }).into_iter();
+        let band_rgb = settings.band_colour.rgb();
+        let mut made = 0usize;
         let mut upload = |gpu: &mut Compositor| match pixels.next().expect("every start picture decoded") {
-            StartPicture::Texture(rgba, w, h) => gpu.create_texture(w, h, &rgba),
+            StartPicture::Texture(mut rgba, w, h) => {
+                if made < BAND_PICTURES {
+                    if let Some(rgb) = band_rgb { slot_ui::tint_band(&mut rgba, rgb); }
+                }
+                made += 1;
+                gpu.create_texture(w, h, &rgba)
+            }
             StartPicture::Face(face) => gpu.create_face(&face),
         };
         // Both official themes are cached once. Toggling doesn't allocate
@@ -6498,7 +6517,7 @@ impl Engine {
     fn general_rows(&self) -> Vec<usize> {
         let mut rows=vec![83]; // Wallpaper
         if self.settings.wallpaper == crate::settings::WallpaperPick::Shelf {rows.push(133);}
-        rows.extend_from_slice(&[84,85,86,87,43,45]);
+        rows.extend_from_slice(&[84,85,156,86,87,43,45]);
         rows
     }
     /// A row shown but idle: Wallpaper Tint over no personal image, Delete
@@ -6532,6 +6551,7 @@ impl Engine {
             133 => self.cycle_wallpaper_shelf(right),
             84 if self.show_general_tint() => self.cycle_wallpaper_tint(right),
             85 => self.cycle_appearance(),
+            156 => self.cycle_band_colour(right),
             86 => {
                 self.settings.show_recents=!self.settings.show_recents;
                 self.rebuild_recents();
@@ -6692,6 +6712,31 @@ impl Engine {
     fn cycle_wallpaper_tint(&mut self, right: bool) {
         self.settings.wallpaper_tint=self.settings.wallpaper_tint.step(right);
         self.persist_settings();
+    }
+
+    fn cycle_band_colour(&mut self, right: bool) {
+        self.settings.band_colour=self.settings.band_colour.step(right);
+        self.apply_band_colour();
+        self.persist_settings();
+    }
+
+    /// Remakes every console bar from its bitmap (the start pictures are
+    /// kept on disk) in the chosen colour, into the textures already drawn.
+    fn apply_band_colour(&mut self) {
+        let scale = slot_ui::density::scale();
+        let cache = PATHS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            .map(|(root, _)| crate::cart_disk_cache::DiskCache::at(root.join("Cache").join("start-pictures")));
+        let mut ids = vec![self.slot_dark_faces.0, self.slot_dark_faces.1,
+            self.slot_light_faces.0, self.slot_light_faces.1];
+        for theme in &self.home_slot_themes { for (back, front) in theme { ids.extend([*back, *front]); } }
+        let rgb = self.settings.band_colour.rgb();
+        for (job, id) in StartJob::all().iter().take(BAND_PICTURES).zip(ids) {
+            let StartPicture::Texture(mut rgba, w, h) =
+                slot_ui::density::with_scale(scale, || job.make_cached(cache.as_ref(), scale))
+                else { continue };
+            if let Some(rgb) = rgb { slot_ui::tint_band(&mut rgba, rgb); }
+            self.gpu.update_texture(id, w, h, &rgba);
+        }
     }
 
     fn cycle_appearance(&mut self) {
@@ -7359,7 +7404,7 @@ impl Engine {
             ShelfOverlay::GeneralSettings { row } => {
                 let rows=self.general_rows();
                 let keys:Vec<usize>=rows.iter().map(|id|match id {
-                    83=>16,84=>17,85=>18,86=>19,87=>20,133=>SHELF_PICK_KEY,_=>usize::MAX
+                    83=>16,84=>17,85=>18,156=>108,86=>19,87=>20,133=>SHELF_PICK_KEY,_=>usize::MAX
                 }).collect();
                 self.draw_settings_menu(82,&rows,row,&keys,out);
             }
@@ -9473,9 +9518,26 @@ mod settings_value_tests {
             // Screen Size and Default Core keep their own files, and General
             // (16-20) changes through cycle_general_row, not Settings::change.
             let own_file = key == SCREEN_SIZE_KEY || Engine::core_key_platform(key).is_some()
-                || (16..=20).contains(&key);
+                || (16..=20).contains(&key) || key == 108;
             assert!(own_file || seen.len() > 1, "{menu}: key {key} never changes its value");
         }
+    }
+
+    #[test]
+    fn the_first_start_pictures_are_the_console_bars() {
+        let jobs = StartJob::all();
+        assert!(jobs[..BAND_PICTURES].iter().all(|j| matches!(j, StartJob::Band(_))));
+        assert!(!matches!(jobs[BAND_PICTURES], StartJob::Band(_)));
+    }
+
+    #[test]
+    fn band_colour_row_is_in_interface_and_names_every_colour() {
+        for (i, c) in crate::settings::BandColour::ALL.iter().enumerate() {
+            let mut s = Settings::default();
+            s.band_colour = *c;
+            assert_eq!(face(&s, 108, Platform::Gba, VideoMode::Aspect), Some(BAND_VALUE + i));
+        }
+        assert_eq!(SETTING_VALUE_NAMES[BAND_VALUE + 9], "BLACK");
     }
 
     #[test]

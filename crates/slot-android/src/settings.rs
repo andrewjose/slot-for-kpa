@@ -82,6 +82,32 @@ impl Appearance {
     }
 }
 
+/// Settings > Interface > Band Colour: the console bar along the bottom
+/// (the slot the cartridge goes into, with the clock and battery) in a
+/// colour of the person's choice. Default leaves the official bitmaps alone.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BandColour { #[default] Default, Blue, Teal, Green, Gold, Orange, Red, Pink, Purple, Black }
+impl BandColour {
+    pub const ALL: [Self; 10]=[Self::Default, Self::Blue, Self::Teal, Self::Green, Self::Gold,
+        Self::Orange, Self::Red, Self::Pink, Self::Purple, Self::Black];
+    pub fn step(self, right: bool) -> Self {
+        let at=Self::ALL.iter().position(|v|*v==self).unwrap_or(0);
+        let n=Self::ALL.len();
+        Self::ALL[if right {(at+1)%n}else{(at+n-1)%n}]
+    }
+    /// The colour the bar's grey takes; None keeps the bitmaps as drawn.
+    pub fn rgb(self)->Option<[u8;3]> {
+        match self {
+            Self::Default=>None, Self::Blue=>Some([0x2a,0x5d,0xd8]), Self::Teal=>Some([0x12,0x9a,0x96]),
+            Self::Green=>Some([0x2f,0x9e,0x44]), Self::Gold=>Some([0xc9,0x9a,0x1c]),
+            Self::Orange=>Some([0xe0,0x6a,0x17]), Self::Red=>Some([0xc8,0x2b,0x2b]),
+            Self::Pink=>Some([0xe0,0x5a,0xa0]), Self::Purple=>Some([0x7a,0x3f,0xc9]),
+            Self::Black=>Some([0x22,0x22,0x22]),
+        }
+    }
+}
+
 /// Original PR #2 by Its-TroyM: persisted optional 12/24-hour shelf clock.
 /// Frame Blending: each picture mixed with the one before, as the slow
 /// LCDs of the Game Boys showed sprites a game flickers every other frame.
@@ -652,6 +678,9 @@ pub struct Settings {
     pub wallpaper: WallpaperPick,
     pub wallpaper_tint: WallpaperTint,
     pub appearance: Appearance,
+    /// Settings > Interface > Band Colour (key 108).
+    #[serde(default)]
+    pub band_colour: BandColour,
     /// Slot v1.7 GENERAL: Recents is off by default; persist its list regardless.
     pub show_recents: bool,
     pub show_titles: bool,
@@ -733,7 +762,7 @@ impl Default for Settings {
             clock_on_top: false, icons_on_bottom: false, apps_running_only: false,
             cart_studio_size: 0,
             status_opt_in_v2: true, wallpaper: WallpaperPick::Default,
-            wallpaper_tint: WallpaperTint::Off, appearance: Appearance::Dark,
+            wallpaper_tint: WallpaperTint::Off, appearance: Appearance::Dark, band_colour: BandColour::Default,
             show_recents: false, show_titles: false, home_bezel_three_two: false,
             gb_palette_twb64: false, gb_overlays_watomsk: false,
             simpletex_gba_colour: false,
@@ -1503,6 +1532,19 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn band_colour_steps_round_and_old_settings_load_with_the_default() {
+        let mut c=BandColour::Default;
+        for _ in 0..BandColour::ALL.len() { c=c.step(true); }
+        assert_eq!(c,BandColour::Default);
+        assert_eq!(BandColour::Default.step(false),BandColour::Black);
+        assert!(BandColour::Default.rgb().is_none());
+        assert!(BandColour::ALL[1..].iter().all(|c|c.rgb().is_some()));
+        let mut v=serde_json::to_value(Settings::default()).unwrap();
+        v.as_object_mut().unwrap().remove("band_colour");
+        let s:Settings=serde_json::from_value(v).unwrap();
+        assert_eq!(s.band_colour,BandColour::Default);
+    }
     #[test]
     fn official_wallpaper_tint_alpha_and_theme_toggle_are_exact() {
         assert_eq!(WallpaperTint::ALL.map(WallpaperTint::alpha),
