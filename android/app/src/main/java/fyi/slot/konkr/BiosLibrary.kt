@@ -32,6 +32,42 @@ internal object BiosLibrary {
         listOf("syscard3.pce", "syscard2.pce", "syscard1.pce", "gexpress.pce")
             .associateWith { setOf(SYSTEM_CARD, SYSTEM_CARD + 512) }
 
+    /** A Neo Geo BIOS set is a few MB (neogeo.zip with every Universe BIOS). */
+    private const val NEOGEO_BIOS_MAX = 16 * 1024 * 1024
+
+    /** BIOS that are ZIP archives of no fixed size, and the largest accepted.
+     *  Geolith reads neogeo.zip (MVS, Universe) and aes.zip (AES) by name from
+     *  the system folder; the player brings them from a MAME set. Same names,
+     *  limit and ZIP check as slot. upstream's BiosLibrary. */
+    private val archives: Map<String, Int> =
+        mapOf("neogeo.zip" to NEOGEO_BIOS_MAX, "aes.zip" to NEOGEO_BIOS_MAX)
+
+    /** Every BIOS name slot. knows. */
+    private val known: Set<String> = lengths.keys + archives.keys
+
+    /** A ZIP archive: "PK" 03 04 (local file header) and at least an end record's size. */
+    internal fun isZip(bytes: ByteArray): Boolean = bytes.size > 22 &&
+        bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() &&
+        bytes[2] == 3.toByte() && bytes[3] == 4.toByte()
+
+    /** The most bytes a known BIOS may have (its read limit), or null for an unknown name. */
+    private fun limit(name: String): Int? = lengths[name]?.max() ?: archives[name]
+
+    /** Whether these bytes are a good copy of the named BIOS. */
+    internal fun valid(name: String, bytes: ByteArray): Boolean {
+        lengths[name]?.let { return bytes.size in it }
+        val max = archives[name] ?: return false
+        return bytes.size <= max && isZip(bytes)
+    }
+
+    /** Whether an installed file of this length can be a good copy (the
+     *  bundled seed leaves it alone then). */
+    private fun lengthFits(name: String, length: Long): Boolean {
+        lengths[name]?.let { return length in it.map(Int::toLong) }
+        val max = archives[name] ?: return false
+        return length in 23L..max.toLong()
+    }
+
     fun importFrom(context: Context, folder: Uri): List<String> {
         val resolver = context.contentResolver
         val found = linkedMapOf<String, ByteArray>()
@@ -55,9 +91,8 @@ internal object BiosLibrary {
                 if (cursor.getString(mimeCol) ==
                     DocumentsContract.Document.MIME_TYPE_DIR) continue
                 val name = cursor.getString(nameCol)?.lowercase() ?: continue
-                val sizes = lengths[name] ?: continue
+                val expected = limit(name) ?: continue
                 listed += name
-                val expected = sizes.max()
                 if (cursor.isNull(sizeCol).not() &&
                     cursor.getLong(sizeCol) > expected.toLong()) {
                     continue
@@ -81,7 +116,7 @@ internal object BiosLibrary {
                     Log.w("SlotBios", "Couldn't read $name; keeping the one installed", error)
                     null
                 } ?: continue
-                if (bytes.size !in sizes) continue
+                if (!valid(name, bytes)) continue
                 // Original Slot also recognizes the standard GBA BIOS prefix.
                 if (name == "gba_bios.bin" && bytes[0] != 0x18.toByte()) continue
                 found[name] = bytes
@@ -90,7 +125,8 @@ internal object BiosLibrary {
 
         require(found.isNotEmpty()) {
             "No known BIOS found (gba_bios.bin, gb_bios.bin, gbc_bios.bin, " +
-                "a PlayStation scph*.bin or a TurboGrafx-CD syscard3.pce)"
+                "a PlayStation scph*.bin, a TurboGrafx-CD syscard3.pce or a Neo Geo " +
+                "neogeo.zip / aes.zip)"
         }
         val dest = File(context.filesDir, "BIOS").apply { mkdirs() }
         check(dest.isDirectory) { "BIOS destination unavailable" }
@@ -111,7 +147,7 @@ internal object BiosLibrary {
             // Switching folders should not silently retain a BIOS that no
             // longer exists in the newly selected folder; one it still
             // lists but couldn't be read stays (review 2026-11-29).
-            for (name in removable(lengths.keys, listed)) {
+            for (name in removable(known, listed)) {
                 File(dest, name).delete()
             }
         } finally {
@@ -141,13 +177,13 @@ internal object BiosLibrary {
         val added = mutableListOf<String>()
         for (asset in names) {
             val name = asset.lowercase()
-            val sizes = lengths[name] ?: continue
+            if (name !in known) continue
             val target = File(dest, name)
-            if (target.isFile && target.length().toInt() in sizes) continue
+            if (target.isFile && lengthFits(name, target.length())) continue
             val bytes = try {
                 assets.open("bios/$asset").use { it.readBytes() }
             } catch (e: Exception) { continue }
-            if (bytes.size !in sizes) continue
+            if (!valid(name, bytes)) continue
             if (name == "gba_bios.bin" && bytes[0] != 0x18.toByte()) continue
             val temp = File(dest, ".$name.tmp")
             try {

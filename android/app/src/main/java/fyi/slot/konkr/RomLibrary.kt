@@ -304,7 +304,9 @@ internal object RomLibrary {
                     home -> Systems.platformFor(embeddedExtension, dir.tgcd, dir.psp, dir.ps2)!!
                     gba -> "GBA"
                     gbColor -> "GBC"
-                    else -> "GB"
+                    // A .gb is a Game Boy's; any other extension that is not a home
+                    // console's (a .neo) names its own shelf.
+                    else -> Systems.platformFor(embeddedExtension) ?: "GB"
                 }
             }
             if (shelve != null) platform = shelve(platform, colorOnly) ?: continue
@@ -399,7 +401,7 @@ internal object RomLibrary {
         "lcdgames", "lowresnx", "lutro", "macintosh", "mame", "mame-advmame", "mastersystem",
         "megacd", "megacdjp", "megaduck", "mess", "model2", "model3", "moto", "msx", "msx1",
         "msx2", "msxturbor", "mugen", "multivision", "n3ds", "n64dd", "naomi",
-        "naomi2", "naomigd", "nds", "neogeo", "neogeocd", "neogeocdjp", "ngage", "ngp",
+        "naomi2", "naomigd", "nds", "neogeocd", "neogeocdjp", "ngage", "ngp",
         "ngpc", "odyssey2", "openbor", "oric", "palm", "pc", "pc88", "pc98", "pcarcade",
         "pcengine", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps3",
         "ps4", "psvita", "pv1000", "quake", "samcoupe", "saturn", "saturnjp",

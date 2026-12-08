@@ -32,7 +32,8 @@ internal object SaveFolders {
         SNES(Systems.SNES, "Super Nintendo", "SNES"),
         MD(Systems.MD, "Mega Drive", "MD"),
         PSX(Systems.PSX, "PlayStation", "PSX"),
-        TGCD(Systems.TGCD, "TurboGrafx-CD", "TGCD");
+        TGCD(Systems.TGCD, "TurboGrafx-CD", "TGCD"),
+        NEOGEO(Systems.NEOGEO, "Neo Geo", "NEOGEO");
 
         /** Preference name suffix: gba, gbc and gb as in the first builds. */
         val suffix: String get() = platform.lowercase(Locale.ROOT)

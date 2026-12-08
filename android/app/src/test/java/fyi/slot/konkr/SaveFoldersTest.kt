@@ -103,6 +103,25 @@ class SaveFoldersTest {
         assertEquals(SaveFolders.Console.PSX, SaveFolders.Console.forExtension("pbp"))
     }
 
+    @Test fun neoGeoHasItsOwnSaveFolderByCoreAndExtension() {
+        assertEquals("NEOGEO", SaveFolders.Console.NEOGEO.platform)
+        assertEquals(setOf("Geolith"), SaveFolders.Console.NEOGEO.cores)
+        assertEquals("neogeo", SaveFolders.Console.NEOGEO.suffix)
+        assertEquals("saves_root_uri_neogeo", SaveFolders.key(SaveFolders.SAVE_ROOT, SaveFolders.Console.NEOGEO))
+        assertEquals(SaveFolders.Console.NEOGEO, SaveFolders.Console.forExtension("neo"))
+        val prefs = mapOf(SaveFolders.SAVE_ROOT to "content://all",
+            SaveFolders.key(SaveFolders.SAVE_ROOT, SaveFolders.Console.NEOGEO) to "content://neogeo")
+        assertEquals("content://neogeo", SaveFolders.resolve(prefs::get, SaveFolders.SAVE_ROOT, "neo", "Geolith"))
+        assertEquals("content://neogeo", SaveFolders.resolve(prefs::get, SaveFolders.SAVE_ROOT, "neo"))
+        assertEquals("content://all", SaveFolders.resolve(prefs::get, SaveFolders.SAVE_ROOT, "gba", "mGBA"))
+        // Geolith's folder belongs to Neo Geo alone.
+        assertEquals(setOf(SaveFolders.Console.NEOGEO), SaveFolders.consolesOf("Geolith", "mslug", emptyMap()))
+        // A request code for the new console round-trips and the last one stays below the Add Another request.
+        val last = SaveFolders.requestCode(true, SaveFolders.Console.entries.last())
+        assertEquals(SaveFolders.Request(true, SaveFolders.Console.NEOGEO), SaveFolders.request(last))
+        assertTrue(last < RomFolders.REQUEST_MORE)
+    }
+
     private val library = SaveFolders.libraryConsoles(listOf(
         SaveFolders.Game("Pokemon Emerald.gba", "", "GBA"),
         SaveFolders.Game("Link's Awakening DX.gbc", "", "GBC"),

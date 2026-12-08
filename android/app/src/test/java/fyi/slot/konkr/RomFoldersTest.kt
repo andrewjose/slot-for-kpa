@@ -62,6 +62,20 @@ class RomFoldersTest {
         assertNull(RomFolders.request(RomFolders.requestCode(System.entries.last()) + 1))
         assertEquals(System.MD, System.of(Systems.MD))
         assertEquals(System.PSX, System.of(Systems.PSX))
+        assertEquals(System.NEOGEO, System.of(Systems.NEOGEO))
+        assertEquals("NEOGEO", System.NEOGEO.platform)
+        assertEquals(System.NEOGEO, System.entries.last())
+    }
+
+    @Test fun aNeoGeoFolderGivesOnlyNeoGeoCarts() {
+        val own = setOf(System.NEOGEO)
+        val allRoot = Root(all, null)
+        val neoRoot = Root(card, System.NEOGEO)
+        assertNull("Neo Geo comes from its own folder", RomFolders.shelve(allRoot, "NEOGEO", false, own))
+        assertEquals("NEOGEO", RomFolders.shelve(allRoot, "NEOGEO", false, emptySet()))
+        assertEquals("NEOGEO", RomFolders.shelve(neoRoot, "NEOGEO", false, own))
+        assertNull(RomFolders.shelve(neoRoot, "SNES", false, own))
+        assertEquals("SNES", RomFolders.shelve(allRoot, "SNES", false, own))
     }
 
     @Test fun aSystemsOwnFolderReplacesAllSystemsForItsGames() {

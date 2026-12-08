@@ -23,6 +23,10 @@ SYSTEMS = {
     "Sony PSP": "PSP",
     "Sony Playstation": "PSX",
     "NEC TurboGrafx-CD": "TGCD",
+    # LaunchBox keeps the AES (home) and MVS (arcade) carts apart; one list for
+    # Geolith's .neo files, which are neither.
+    "SNK Neo Geo AES": "NEOGEO",
+    "SNK Neo Geo MVS": "NEOGEO",
 }
 FRONT = ("Box - Front", "Box - Front - Reconstructed")
 

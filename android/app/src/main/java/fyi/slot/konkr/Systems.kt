@@ -24,6 +24,9 @@ internal object Systems {
     const val N64 = "N64"
     /** A launcher shelf: its games are handed to the ARMSX2 app (Armsx2Handoff). */
     const val PS2 = "PS2"
+    /** Neo Geo: a built-in libretro core (Geolith) plays its .neo files. Equal
+     *  to slot_store::Platform::NeoGeo.dir_name(). */
+    const val NEOGEO = "NEOGEO"
 
     private val NES_EXT = setOf("nes", "fc", "unf", "unif")
     private val SNES_EXT = setOf("sfc", "smc")
@@ -31,6 +34,8 @@ internal object Systems {
     private val MD_EXT = setOf("md", "gen", "smd", "bin")
     /** Nintendo 64 dumps in all three byte orders (Joey64 reads each). */
     val N64_EXT = setOf("z64", "n64", "v64")
+    /** Neo Geo carts: Geolith's .neo files only (no .zip sets, no FinalBurn Neo). */
+    val NEOGEO_EXT = setOf("neo")
     /** PlayStation discs: CHD, PBP, ISO, a cue sheet (its .bin tracks are
      *  found beside it at launch, DiscSource) or a playlist of them. */
     val DISC_EXT = setOf("chd", "pbp", "iso", "cue", "m3u")
@@ -77,7 +82,7 @@ internal object Systems {
 
     /** Every cartridge (and disc) extension, without the .zip container. */
     val ROM_EXTENSIONS: Set<String> = setOf("gba", "gb", "gbc") + NES_EXT + SNES_EXT + MD_EXT + DISC_EXT + "cso" +
-        N64_EXT + PS2_ONLY_EXT
+        N64_EXT + PS2_ONLY_EXT + NEOGEO_EXT
 
     /** The cartridge home consoles: shells, labels and headers. */
     val HOME_PLATFORMS = setOf(NES, SNES, MD)
@@ -118,6 +123,7 @@ internal object Systems {
         "picodrive" to "PicoDrive",
         "pcsx_rearmed" to "PCSX-ReARMed",
         "mednafen_pce_fast" to "Beetle PCE Fast",
+        "geolith" to "Geolith",
     )
 
     val CORE_FOLDERS: Set<String> = FOLDERS.values.toSet()
@@ -135,6 +141,7 @@ internal object Systems {
         MD -> listOf("genesis_plus_gx", "picodrive")
         PSX -> listOf("pcsx_rearmed")
         TGCD -> listOf("mednafen_pce_fast")
+        NEOGEO -> listOf("geolith")
         else -> emptyList()
     }
 

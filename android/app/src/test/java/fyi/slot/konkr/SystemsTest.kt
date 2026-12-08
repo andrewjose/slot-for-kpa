@@ -97,6 +97,33 @@ class SystemsTest {
         assertEquals("mednafen_pce_fast", Systems.keyForFolder("Beetle PCE Fast"))
     }
 
+    @Test fun aNeoFileIsANeoGeoCartPlayedByGeolith() {
+        // Equal to slot_store::Platform::NeoGeo.dir_name().
+        assertEquals("NEOGEO", Systems.NEOGEO)
+        assertEquals("NEOGEO", Systems.platformFor("neo"))
+        assertEquals("NEOGEO", Systems.platformFor("NEO"))
+        // No folder rule: a .neo is a Neo Geo cart wherever it lies.
+        assertEquals("NEOGEO", Systems.platformFor("neo", tgcdFolder = true, pspFolder = true, ps2Folder = true))
+        assertTrue("neo" in Systems.ROM_EXTENSIONS)
+        // .zip is the cartridge container, never a Neo Geo extension (no FinalBurn Neo sets).
+        assertFalse("zip" in Systems.ROM_EXTENSIONS)
+        assertEquals(null, Systems.platformFor("zip"))
+        assertFalse(Systems.isDisc("neo") || Systems.isHome("neo"))
+        assertFalse(Systems.NEOGEO in Systems.HOME_PLATFORMS)
+        assertEquals("Geolith", Systems.coreFolder("", "neo"))
+        assertEquals("Geolith", Systems.coreFolder("geolith", "neo"))
+        // Another system's core key never names Neo Geo's folder.
+        assertEquals("Geolith", Systems.coreFolder("snes9x", "neo"))
+        assertEquals("Geolith", Systems.folderForKey("geolith"))
+        assertEquals("geolith", Systems.keyForFolder("Geolith"))
+        assertEquals(setOf("Geolith"), Systems.coreFoldersFor("NEOGEO"))
+        assertTrue("Geolith" in Systems.CORE_FOLDERS)
+        // ES-DE's neogeo folder is searched now that slot. plays it; Neo Geo CD still is not.
+        assertFalse("neogeo" in RomLibrary.OTHER_SYSTEM_DIRECTORIES)
+        assertTrue("neogeocd" in RomLibrary.OTHER_SYSTEM_DIRECTORIES)
+        assertTrue(RomLibrary.isSupportedRomExtension("neo"))
+    }
+
     @Test fun binNeedsASegaHeader() {
         val sega = ByteArray(0x200).also { "SEGA GENESIS    ".toByteArray().copyInto(it, 0x100) }
         assertTrue(Systems.acceptsHeader("bin", sega))
