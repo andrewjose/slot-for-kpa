@@ -8,10 +8,9 @@ opened, the board with the edge connector along the bottom, the title chip
 above and the two big-chip footprints the cores' names sit on.
 Logical 312 x 288; PNGs at 3x.
 
-THE LABEL WELL SHAPE IS A GUESS: the libretro Named_Boxarts of "Nintendo -
-Nintendo 64" could not be fetched when this was drawn (no sample). The well is
-landscape, 4:3 (1.33 wide over tall), the shape of an N64 box front; change
-WELL below once a real thumbnail's ratio is known, then rerun and update
+THE LABEL WELL follows a real libretro Named_Boxart of "Nintendo - Nintendo 64"
+(512 x 374 = 1.369, The World Is Not Enough, supplied 2026-12-08): 246 x 180 is
+1.367, so a cover shows whole. Change WELL here, rerun, and update
 HomeMould::N64's `art!` label in crates/slot-ui/src/home_art.rs to match.
 The neutral front is grey (128 = the shell colour exactly) for the Overlay
 blend the other moulds use. Run from the repository root:
@@ -21,7 +20,7 @@ from PIL import Image, ImageDraw, ImageFilter
 import os
 
 W, H, K = 312, 288, 3
-WELL = (36, 34, 240, 180)          # x, y, w, h: the label well. GUESS: landscape 4:3 (see above)
+WELL = (33, 34, 246, 180)          # x, y, w, h: the label well, 1.367 = a real libretro N64 box front (512x374, 007 TWINE)
 CHIP = (101, 112, 110, 56)         # one big-chip footprint size (w, h at 2 places below)
 FOOT_L = (36.0, 108.0, 110.0, 56.0)
 FOOT_R = (166.0, 108.0, 110.0, 56.0)

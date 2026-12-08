@@ -6,7 +6,7 @@ This changelog covers the public releases of slot. for Android, an Android port 
 
 - Interface: Band Colour recolours the console bar (9 colours plus default).
 - Neo Geo: System (Auto/AES/MVS/Universe) and Region rows, aes.zip alone launches; .nv/.mcr saves sync with the chosen save folder; run-ahead off by default; no Cheats row; own shell swatches and chip blank; own bezel.
-- N64: own cartridge mould (landscape well is a guess until a real thumbnail is measured).
+- N64: own cartridge mould.
 - Art: LaunchBox box-art fallback for N64 and PS2 (index files still to be published).
 - Review fixes: Universe BIOS needs uni-bios_4_0.rom; irrmaze.zip linked; per-game profiles keep Neo Geo run-ahead off; eject unloads the core before exporting .nv/.mcr.
 

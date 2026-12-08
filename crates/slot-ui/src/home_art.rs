@@ -137,9 +137,9 @@ static ARTS: [MouldArt; 14] = [
     art!("dvd", 420, (22, 22, 268, 377),
         [(81.0, 250.0, 150.0, 34.0), (81.0, 250.0, 150.0, 34.0)],
         (91.0, 60.0, 130.0, 30.0), [24, 24, 26], None),
-    // Drawn by tools/home-art/n64.py. The well is landscape 4:3: a GUESS at
-    // the libretro N64 boxart's shape (no sample yet); see N64_WELL in n64.py.
-    art!("n64", 288, (36, 34, 240, 180),
+    // Drawn by tools/home-art/n64.py. The well is landscape, 1.367: the libretro
+    // N64 boxart shape (512x374 sample); see WELL in n64.py.
+    art!("n64", 288, (33, 34, 246, 180),
         [(36.0, 108.0, 110.0, 56.0), (166.0, 108.0, 110.0, 56.0)],
         (91.0, 52.0, 130.0, 30.0), [0x7a, 0x7c, 0x80], None),
 ];
