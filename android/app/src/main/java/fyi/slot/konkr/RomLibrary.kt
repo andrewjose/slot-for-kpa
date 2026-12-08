@@ -231,7 +231,9 @@ internal object RomLibrary {
                 // Older ones also lack whether a GB/GBA cart has a
                 // battery (2026-11): read once more to learn it.
                 (old.has("home_battery") && (old.optString("platform") == "GBA" ||
-                    old.has("gb_cgb_flag") || old.has("home_maker")))
+                    old.has("gb_cgb_flag") || old.has("home_maker"))) &&
+                // A .neo's header NAME (3.0.9) is read once for older indexes.
+                (extension != "neo" || old.has("home_title"))
             // ZIP archives remain a single shelf cartridge identified
             // by the ZIP's SAF URI and filename. Resolve the embedded
             // ROM header/extension only on cache misses.
@@ -294,7 +296,9 @@ internal object RomLibrary {
                 if (!discBin && !Systems.acceptsHeader(embeddedExtension, header)) continue
                 if (discBin) homeHeader = Systems.HomeHeader("", Systems.regionFromName(name), false)
                 else if (home) homeHeader = Systems.homeHeader(embeddedExtension, header, name)
-                else if (!gba) homeHeader = Systems.HomeHeader("", "", Systems.gbBattery(header))
+                else if (!gba) homeHeader = Systems.HomeHeader(
+                    if (embeddedExtension.lowercase(Locale.ROOT) in Systems.NEOGEO_EXT) Systems.neoName(header) else "",
+                    "", Systems.gbBattery(header))
                 else homeHeader = Systems.HomeHeader("", "", try {
                     resolver.openInputStream(fileUri)?.use { input ->
                         RomSource.useRom(input, name) { rom, _ -> Systems.gbaBattery(rom) }
@@ -358,6 +362,8 @@ internal object RomLibrary {
                 // GB/GBC/GBA: the board shows a battery only for a
                 // cart that keeps its save on one.
                 game.put("home_battery", homeHeader.battery)
+                // A .neo's header NAME: the shelf's title when no table has the set.
+                if (platform == Systems.NEOGEO) game.put("home_title", homeHeader.title)
             }
             sets.discs[id]?.let { discs ->
                 game.put("discs", JSONArray(discs.map { it.first }))

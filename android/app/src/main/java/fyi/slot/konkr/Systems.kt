@@ -233,6 +233,19 @@ internal object Systems {
         return text.contains("SEGA")
     }
 
+    /** The NAME field of a .neo header (Geolith's container: "NEO" 0x01, NAME
+     *  is 33 bytes at 44), or "" when it is not one, the field is empty or
+     *  not printable ASCII. Mirrors neogeo_titles::header_name in Rust, which
+     *  turns it (or a set table's title) into the shelf name. */
+    fun neoName(header: ByteArray): String {
+        if (header.size < 77 || header[0] != 'N'.code.toByte() || header[1] != 'E'.code.toByte() ||
+            header[2] != 'O'.code.toByte() || header[3] != 1.toByte()) return ""
+        var end = 44
+        while (end < 77 && header[end] != 0.toByte()) end++
+        val text = String(header, 44, end - 44, Charsets.ISO_8859_1)
+        return if (text.all { it.code in 0x20..0x7e }) text.trim() else ""
+    }
+
     /** What the shelf draws from a home console header: the internal
      *  title, the region (J, U, E or empty when unknown) and whether the
      *  cart keeps a battery-backed save. A Mega Drive cart also gives its
