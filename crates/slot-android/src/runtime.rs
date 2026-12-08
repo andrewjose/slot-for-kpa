@@ -1497,7 +1497,7 @@ struct Engine {
     pak_chip_textures: [slot_gfx::TexId; Core::ALL.len()],
     pak_chip_blank: slot_gfx::TexId,
     /// The NES, Super Nintendo and Mega Drive chips with no core name.
-    home_chip_blanks: [slot_gfx::TexId; 3],
+    home_chip_blanks: [slot_gfx::TexId; 4],
     chip_shadow: slot_gfx::TexId,
     core_legend_faces: [(slot_gfx::TexId, u32); 3],
     a_down_at: Option<Instant>,
@@ -1935,7 +1935,7 @@ impl Engine {
         // GB/GBC boards hop their own big pak chip between two footprints.
         let pak_chip_textures = Core::ALL.map(|core| gpu.create_face(&pak_chip_face(Some(core))));
         let pak_chip_blank = gpu.create_face(&pak_chip_face(None));
-        let home_chip_blanks = [Platform::Nes, Platform::Snes, Platform::Md]
+        let home_chip_blanks = [Platform::Nes, Platform::Snes, Platform::Md, Platform::NeoGeo]
             .map(|p| gpu.create_face(&slot_ui::home_chip_face(p, None)));
         let shadow = chip_shadow_face();
         let chip_shadow = gpu.create_face(&shadow);
@@ -7649,8 +7649,9 @@ impl Engine {
         } else {
             let blank = match platform {
                 Platform::Nes => self.home_chip_blanks[0],
-                // Neo Geo: the SNES mould as its placeholder shell.
-                Platform::Snes | Platform::NeoGeo => self.home_chip_blanks[1],
+                Platform::Snes => self.home_chip_blanks[1],
+                // Neo Geo's own mould carries its own chip.
+                Platform::NeoGeo => self.home_chip_blanks[3],
                 // PlayStation games borrow the Mega Drive shell.
                 Platform::Md | Platform::Psx | Platform::Tgcd => self.home_chip_blanks[2],
                 _ => self.pak_chip_blank,

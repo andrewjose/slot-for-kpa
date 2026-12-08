@@ -344,6 +344,16 @@ const SNES_SWATCHES: &[Swatch] = &[
     swatch("Killer black", [17, 16, 17], Finish::Solid),
 ];
 
+/// Neo Geo: the AES cart's black, the MVS cart's grey with its gold label
+/// plate, and the cart colours SNK printed for special editions.
+const NEOGEO_SWATCHES: &[Swatch] = &[
+    swatch("AES black", [34, 34, 38], Finish::Solid),
+    swatch("MVS grey", [0x8a, 0x8b, 0x8f], Finish::Solid),
+    swatch("Gold label", [0xc4, 0x9a, 0x2c], Finish::Solid),
+    swatch("Arcade red", [0xb3, 0x24, 0x2b], Finish::Solid),
+    swatch("Clear", [0xcf, 0xd3, 0xd6], Finish::Solid),
+];
+
 const MD_SWATCHES: &[Swatch] = &[
     swatch("Mega Drive black", [18, 18, 19], Finish::Solid),
 ];
@@ -382,7 +392,7 @@ pub fn system_swatches(platform: Platform) -> &'static [Swatch] {
         Platform::Nes => NES_SWATCHES,
         Platform::Snes => SNES_SWATCHES,
         Platform::Md => MD_SWATCHES,
-        Platform::NeoGeo => SNES_SWATCHES,
+        Platform::NeoGeo => NEOGEO_SWATCHES,
         Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::Ps2 => PSX_SWATCHES,
         Platform::N64 => N64_SWATCHES,
     }
