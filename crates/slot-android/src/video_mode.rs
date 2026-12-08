@@ -318,7 +318,7 @@ pub fn watomsk_fit(bezel: Bezel, platform: Platform, mode: VideoMode, panel: (u3
                 band(picture_rect(platform, mode, panel))
             }
         }
-        Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx | Platform::Tgcd => {
+        Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx | Platform::Tgcd | Platform::NeoGeo => {
             if a > 4.0 / 3.0 * 1.01 {
                 side(fit_rect(slot_gfx::Fit::Aspect(4.0 / 3.0), home.1, panel, false))
             } else if a < 4.0 / 3.0 * 0.99 && watomsk::has_band(design) {
@@ -327,8 +327,7 @@ pub fn watomsk_fit(bezel: Bezel, platform: Platform, mode: VideoMode, panel: (u3
                 None
             }
         }
-        // No Neo Geo frame is drawn yet: none, as the PSP's.
-        Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::NeoGeo => None,
+        Platform::Psp | Platform::N64 | Platform::Ps2 => None,
     }
 }
 
@@ -341,9 +340,9 @@ pub fn bezel_offered(platform: Platform, panel: (u32, u32)) -> bool {
         Platform::Gba | Platform::Md => !screen_fits(platform, panel),
         // Beside the 4:3 picture on wider screens, a band under it on
         // narrower ones (every home console has a band logo).
-        Platform::Nes | Platform::Snes | Platform::Psx | Platform::Tgcd =>
+        Platform::Nes | Platform::Snes | Platform::Psx | Platform::Tgcd | Platform::NeoGeo =>
             !(4.0 / 3.0 * 0.99..=4.0 / 3.0 * 1.01).contains(&a),
-        Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::NeoGeo => false,
+        Platform::Psp | Platform::N64 | Platform::Ps2 => false,
     }
 }
 
@@ -483,7 +482,7 @@ mod tests {
         // Integer (No Crop): 2x of 256x224 in square pixels, at the top.
         assert_eq!(watomsk_fit(Bezel::Snes, Platform::Snes, Fit, (720, 720), snes),
             Some(Band([104.0, 0.0, 512.0, 448.0])));
-        for (bezel, platform) in [(Bezel::Psx, Platform::Psx), (Bezel::Turbografx, Platform::Tgcd)] {
+        for (bezel, platform) in [(Bezel::Psx, Platform::Psx), (Bezel::Turbografx, Platform::Tgcd), (Bezel::NeoGeo, Platform::NeoGeo)] {
             assert!(bezel_offered(platform, (720, 720)), "{platform:?}");
             assert!(matches!(watomsk_fit(bezel, platform, Aspect, (720, 720), (4.0 / 3.0, (320, 240))),
                 Some(Band(_))), "{platform:?}");

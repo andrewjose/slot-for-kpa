@@ -809,7 +809,7 @@ const RECENTS_RACK: usize = Platform::ALL.len();
 const FAVORITES_RACK: usize = RECENTS_RACK + 1;
 
 /// Every Settings value face, by index: setting_face gives these indices.
-const SETTING_VALUE_NAMES: [&str; 161] = ["2×", "3×", "4×", "6×", "ON", "OFF",
+const SETTING_VALUE_NAMES: [&str; 162] = ["2×", "3×", "4×", "6×", "ON", "OFF",
                               "LCD3x", "Grid", "Dot", "Simpletex",
                               "STANDARD", "RESPONSIVE", "1 FRAME", "2 FRAMES",
                               "DISPLAY SYNC", "TURBO A/B", "A/B",
@@ -862,7 +862,9 @@ const SETTING_VALUE_NAMES: [&str; 161] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                // 155: Interface > Screen Timeout (OFF is 5).
                                "1 MIN", "2 MIN", "5 MIN", "10 MIN", "30 MIN",
                                // 160: Geolith, the Neo Geo's core.
-                               "Geolith"];
+                               "Geolith",
+                               // 161: the Neo Geo bezel.
+                               "NEO GEO"];
 /// SETTING_VALUE_NAMES' Integer (No Crop), then 4:3.
 const SCREEN_FIT_VALUE: usize = 148;
 /// Library's rows (MENU_TEXT): ROM, BIOS, save and state folders, Share
@@ -998,6 +1000,7 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         82 => 130 + usize::from(settings.bfi_dark.min(50) / 10),
         83 => if settings.bfi_frames == 0 { 66 } else { 54 + usize::from(settings.bfi_frames.min(3)) },
         75 => bezel_value(scoped.bezel_tgcd),
+        105 => bezel_value(scoped.bezel_neogeo),
         SCREEN_SIZE_KEY => match video {
             VideoMode::Actual => SCREEN_SIZE_VALUE, VideoMode::Aspect => SCREEN_SIZE_VALUE + 1,
             VideoMode::Stretch => SCREEN_SIZE_VALUE + 2,
@@ -1127,7 +1130,7 @@ fn bezel_value(bezel: crate::settings::Bezel) -> usize {
         Nes => 81, NesGrayLogo => 82,
         Snes => 83, SnesAlt => 84, SnesGrayLogo => 85, SnesGrayLogoAlt => 86,
         GenesisClassic => 87, Genesis => 88, MegaDrive => 89,
-        Psx => 116, Turbografx => 117, PcEngine => 118,
+        Psx => 116, Turbografx => 117, PcEngine => 118, NeoGeo => 161,
     }
 }
 
@@ -5682,9 +5685,10 @@ impl Engine {
             (Platform::Psx | Platform::Tgcd,false)=>&[120,124],
             (Platform::Psx | Platform::Tgcd,true)=>&[120,124,90],
             // PSP games play in PPSSPP: nothing of slot.'s to set.
-            // Neo Geo: a Shader row like the TurboGrafx-CD's; no bezel design
-            // yet (bezel_offered is false), so its Bezel row never shows.
-            (Platform::NeoGeo,_)=>&[120,124],
+            // Neo Geo: a Shader row like the TurboGrafx-CD's, and Watomsk's
+            // bezel where the screen leaves room (bezel_offered).
+            (Platform::NeoGeo,false)=>&[120,124],
+            (Platform::NeoGeo,true)=>&[120,124,90],
             (Platform::Psp | Platform::N64 | Platform::Ps2,_)=>&[],
         }
     }
@@ -5710,7 +5714,8 @@ impl Engine {
             (Platform::Psx,true)=>&[SCREEN_SIZE_KEY,70,72],
             (Platform::Tgcd,false)=>&[SCREEN_SIZE_KEY,73],
             (Platform::Tgcd,true)=>&[SCREEN_SIZE_KEY,73,75],
-            (Platform::NeoGeo,_)=>&[SCREEN_SIZE_KEY,103],
+            (Platform::NeoGeo,false)=>&[SCREEN_SIZE_KEY,103],
+            (Platform::NeoGeo,true)=>&[SCREEN_SIZE_KEY,103,105],
             (Platform::Psp | Platform::N64 | Platform::Ps2,_)=>&[],
         }
     }
@@ -5792,7 +5797,8 @@ impl Engine {
             (Platform::Psx | Platform::Tgcd,false,false)=>&[120,124],
             (Platform::Psx | Platform::Tgcd,false,true)=>&[120,124,90],
             (Platform::NeoGeo,true,_)=>&[124],
-            (Platform::NeoGeo,false,_)=>&[120,124],
+            (Platform::NeoGeo,false,false)=>&[120,124],
+            (Platform::NeoGeo,false,true)=>&[120,124,90],
             (Platform::Psp | Platform::N64 | Platform::Ps2,_,_)=>&[],
         }
     }
@@ -5828,7 +5834,8 @@ impl Engine {
             (Platform::Tgcd,false,false)=>&[SCREEN_SIZE_KEY,73],
             (Platform::Tgcd,false,true)=>&[SCREEN_SIZE_KEY,73,75],
             (Platform::NeoGeo,true,_)=>&[103],
-            (Platform::NeoGeo,false,_)=>&[SCREEN_SIZE_KEY,103],
+            (Platform::NeoGeo,false,false)=>&[SCREEN_SIZE_KEY,103],
+            (Platform::NeoGeo,false,true)=>&[SCREEN_SIZE_KEY,103,105],
             (Platform::Psp | Platform::N64 | Platform::Ps2,_,_)=>&[],
         }
     }
@@ -6067,7 +6074,7 @@ impl Engine {
         let relaunch=self.game.as_ref().is_some_and(GameSession::requires_relaunch);
         // Shader and color-correction are display-only and safe while linked;
         // never change input, save states, emulation speed or rewind in Link.
-        if relaunch || (linked && !matches!(key,0|1|2|21|22|23|24|25|26|27|44|45|46|47|48|49|60..=69|72|75)) {
+        if relaunch || (linked && !matches!(key,0|1|2|21|22|23|24|25|26|27|44|45|46|47|48|49|60..=69|72|75|105)) {
             set_message("Not available during Multiplayer.".into());
             return;
         }
@@ -9392,7 +9399,7 @@ mod settings_value_tests {
             (Platform::Md, &[43, 49, 46]),
             (Platform::Psx, &[70, 72]),
             (Platform::Tgcd, &[73, 75]),
-            (Platform::NeoGeo, &[103]),
+            (Platform::NeoGeo, &[103, 105]),
         ];
         for (platform, keys) in own {
             for panel in PANELS {

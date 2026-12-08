@@ -3,7 +3,7 @@
 Usage: python3 bands.py <assets/watomsk dir>
 
 His GBA and Genesis art has a logo for the band under the picture
-(export.py). PlayStation, TurboGrafx-16, PC Engine, NES and SNES only have
+(export.py). PlayStation, TurboGrafx-16, PC Engine, NES, SNES and Neo Geo only have
 side frames, so their band logo is cut from the shipped 16:9 frame's right
 panel: the vertical logo, without the console stripes above it, turned to
 read left to right, its edges faded into black (Andrew, 2026-11-26).
@@ -29,6 +29,7 @@ ROWS = {
     "snes-alt": (328, 760),
     "snes-graylogo": (328, 760),
     "snes-graylogo-alt": (328, 760),
+    "neogeo": (240, 560),
 }
 PAD = 36
 FADE = 24

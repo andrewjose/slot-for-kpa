@@ -17,6 +17,8 @@ pub enum Design {
     // His PSX and Turbografx16 packs: one PlayStation design, the
     // TurboGrafx-16 and the PC Engine (used for TurboGrafx-CD).
     Psx, Turbografx, PcEngine,
+    // His Neo Geo pack (the black one): side frame and a band logo.
+    NeoGeo,
 }
 
 /// The screen shape a side frame was drawn for.
@@ -63,6 +65,9 @@ files!(
         "gbp-16x9",
         "gbp-3x2",
         "gbp-4x3",
+        "neogeo-16x9",
+        "neogeo-3x2",
+        "neogeo-band",
         "genesis-16x9",
         "genesis-3x2",
         "genesis-band",
@@ -110,7 +115,7 @@ fn key(design: Design) -> &'static str {
         Snes => "snes", SnesAlt => "snes-alt", SnesGrayLogo => "snes-graylogo",
         SnesGrayLogoAlt => "snes-graylogo-alt",
         GenesisClassic => "genesis-classic", Genesis => "genesis", MegaDrive => "megadrive",
-        Psx => "psx", Turbografx => "turbografx", PcEngine => "pcengine",
+        Psx => "psx", Turbografx => "turbografx", PcEngine => "pcengine", NeoGeo => "neogeo",
     }
 }
 
@@ -210,13 +215,13 @@ pub fn has_band(design: Design) -> bool {
 mod tests {
     use super::*;
 
-    const ALL: [Design; 19] = [
+    const ALL: [Design; 20] = [
         Design::Gb, Design::Pocket, Design::Color,
         Design::GbaClassic, Design::Gba, Design::GbaSp, Design::GbaAlt,
         Design::Nes, Design::NesGrayLogo,
         Design::Snes, Design::SnesAlt, Design::SnesGrayLogo, Design::SnesGrayLogoAlt,
         Design::GenesisClassic, Design::Genesis, Design::MegaDrive,
-        Design::Psx, Design::Turbografx, Design::PcEngine,
+        Design::Psx, Design::Turbografx, Design::PcEngine, Design::NeoGeo,
     ];
 
     #[test]

@@ -252,6 +252,8 @@ pub enum Bezel {
     #[serde(alias="mega_drive_grey")] MegaDrive,
     // His PlayStation and TurboGrafx-16 / PC Engine overlays.
     Psx, Turbografx, PcEngine,
+    // His Neo Geo overlay.
+    NeoGeo,
 }
 impl Bezel {
     /// GB and GBC also keep the slot. bezel; every system's own Watomsk
@@ -268,6 +270,7 @@ impl Bezel {
     pub const PSX: [Bezel; 2] = [Bezel::None, Bezel::Psx];
     /// TurboGrafx-CD: the TurboGrafx-16 frame first, then the PC Engine.
     pub const TGCD: [Bezel; 3] = [Bezel::None, Bezel::Turbografx, Bezel::PcEngine];
+    pub const NEOGEO: [Bezel; 2] = [Bezel::None, Bezel::NeoGeo];
     /// PSP games play in PPSSPP: no bezel of slot.'s.
     pub const PSP: [Bezel; 1] = [Bezel::None];
     pub fn list(platform: slot_store::Platform) -> &'static [Bezel] {
@@ -281,8 +284,8 @@ impl Bezel {
             Platform::Md => &Self::MD,
             Platform::Psx => &Self::PSX,
             Platform::Tgcd => &Self::TGCD,
-            // Neo Geo: no bezel design yet (like the PSP's: none of slot.'s).
-            Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::NeoGeo => &Self::PSP,
+            Platform::NeoGeo => &Self::NEOGEO,
+            Platform::Psp | Platform::N64 | Platform::Ps2 => &Self::PSP,
         }
     }
     pub fn step_in(self,list:&[Bezel],right:bool)->Self {
@@ -304,7 +307,7 @@ impl Bezel {
             Bezel::GenesisClassic => D::GenesisClassic, Bezel::Genesis => D::Genesis,
             Bezel::MegaDrive => D::MegaDrive,
             Bezel::Psx => D::Psx, Bezel::Turbografx => D::Turbografx,
-            Bezel::PcEngine => D::PcEngine,
+            Bezel::PcEngine => D::PcEngine, Bezel::NeoGeo => D::NeoGeo,
         })
     }
 }
@@ -572,7 +575,7 @@ pub struct Settings {
     pub bezel_md: Bezel,
     /// PlayStation and TurboGrafx-CD overlays: off for existing installs,
     /// on for a fresh one (first_install_defaults) except on 3:2 screens.
-    pub bezel_psx: Bezel, pub bezel_tgcd: Bezel,
+    pub bezel_psx: Bezel, pub bezel_tgcd: Bezel, pub bezel_neogeo: Bezel,
     /// Black Frame Insertion, on for the systems whose bit is set (by
     /// Platform index); off everywhere by default.
     pub bfi_systems: u16,
@@ -714,7 +717,7 @@ impl Default for Settings {
             colour_correction_gbc: false,
             bezel_gba: Bezel::None, bezel_gbc: Bezel::Default, bezel_gb: Bezel::Default,
             bezel_nes: Bezel::Nes, bezel_snes: Bezel::Snes, bezel_md: Bezel::GenesisClassic,
-            bezel_psx: Bezel::None, bezel_tgcd: Bezel::None,
+            bezel_psx: Bezel::None, bezel_tgcd: Bezel::None, bezel_neogeo: Bezel::None,
             bfi_systems: 0, bfi_boost: 100, bfi_dark: 0, bfi_frames: 0,
             gb_palettes: false, gb_palette: 1, rewind: true,
             rewind_speed: 2, rewind_scrub: false, lower_screen: true, screen_timeout: 0,
@@ -776,6 +779,7 @@ impl Settings {
             bezel_gba: Bezel::GbaClassic,
             bezel_psx: Bezel::Psx,
             bezel_tgcd: Bezel::Turbografx,
+            bezel_neogeo: Bezel::NeoGeo,
             gb_palettes: true,
             gb_palette: GB_PALETTE_TWB64_GAME_COM,
             ff_speed: 3,
@@ -811,6 +815,7 @@ impl Settings {
         self.bezel_md = Bezel::None;
         self.bezel_psx = Bezel::None;
         self.bezel_tgcd = Bezel::None;
+        self.bezel_neogeo = Bezel::None;
     }
     /// Existing Settings.json always wins, including an explicit NATIVE choice.
     /// Only a missing or unreadable first-install configuration gets a
@@ -1105,8 +1110,8 @@ impl Settings {
             slot_store::Platform::Md=>self.bezel_md,
             slot_store::Platform::Psx=>self.bezel_psx,
             slot_store::Platform::Tgcd=>self.bezel_tgcd,
-            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2
-            | slot_store::Platform::NeoGeo=>Bezel::None,
+            slot_store::Platform::NeoGeo=>self.bezel_neogeo,
+            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2=>Bezel::None,
         }
     }
     pub fn set_bezel_for(&mut self,platform:slot_store::Platform,value:Bezel) {
@@ -1119,8 +1124,8 @@ impl Settings {
             slot_store::Platform::Md=>self.bezel_md=value,
             slot_store::Platform::Psx=>self.bezel_psx=value,
             slot_store::Platform::Tgcd=>self.bezel_tgcd=value,
-            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2
-            | slot_store::Platform::NeoGeo=>{}
+            slot_store::Platform::NeoGeo=>self.bezel_neogeo=value,
+            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2=>{}
         }
     }
     /// Whether Black Frame Insertion is on for this system.
@@ -1148,8 +1153,8 @@ impl Settings {
             slot_store::Platform::Gb=>27, slot_store::Platform::Nes=>44,
             slot_store::Platform::Snes=>45, slot_store::Platform::Md=>46,
             slot_store::Platform::Psx=>72,
-            slot_store::Platform::Tgcd | slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2
-            | slot_store::Platform::NeoGeo=>75,
+            slot_store::Platform::NeoGeo=>105,
+            slot_store::Platform::Tgcd | slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2=>75,
         }
     }
     fn step_bezel(&mut self,platform:slot_store::Platform,right:bool) {
@@ -1194,6 +1199,7 @@ impl Settings {
             82 => self.bfi_dark = step_in(&BFI_DARKS, self.bfi_dark, right),
             83 => self.bfi_frames = step_in(&[0, 1, 2, 3], self.bfi_frames, right),
             75 => self.step_bezel(slot_store::Platform::Tgcd,right),
+            105 => self.step_bezel(slot_store::Platform::NeoGeo,right),
             47 => self.shader_nes=self.shader_nes.step(&Shader::HOME,right),
             48 => self.shader_snes=self.shader_snes.step(&Shader::HOME,right),
             49 => self.shader_md=self.shader_md.step(&Shader::HOME,right),

@@ -40,3 +40,7 @@ Runtime contract (from the plan, implemented by other packages)
 ## Cart art (added after 3.0.4)
 
 Neo Geo carts have their own mould instead of the SNES placeholder. It is original art drawn by `tools/home-art/neogeo.py` (`assets/home/neogeo_*`): a tall cart whose label well is portrait (264 x 334, 0.79), the shape of the libretro `SNK_-_Neo_Geo/Named_Boxarts` images (AES box fronts), so a cover shows whole instead of being cropped. Opened, it shows a board with the edge connector, the title chip and two big-chip footprints. It is registered as `HomeMould::NeoGeo` / `Outline::NeoGeo` ("neogeo") with its own `HomeSystem::NeoGeo`, sits in the wide shelf slot and is scaled like the UMD case so it stands as tall as a jewel case. The 0.79 ratio was read off one libretro thumbnail (2020 Super Baseball); check a few more if covers look cropped.
+
+## Bezel (added after 3.0.5)
+
+Watomsk's Neo Geo overlay (NEOGEO.zip in github.com/Watomsk/Overlays, black variant only like the other systems) is exported by `tools/watomsk-overlays/export.py` (4:3 window, 16:9 and 3:2 side frames) and `bands.py` (the vertical NEO-GEO logo turned into a band for narrower screens) into `assets/watomsk/neogeo-*.png`. `Design::NeoGeo` / `Bezel::NeoGeo` ("NEO GEO"), setting key 105 (`bezel_neogeo`), on by default on a fresh install like PSX/TG-CD, offered under the same rule as the other 4:3 home consoles (`video_mode::bezel_offered`).

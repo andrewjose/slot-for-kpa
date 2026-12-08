@@ -3,7 +3,7 @@
 Usage: python3 export.py <Watomsk 1080p dir> <assets/watomsk dir>
 
 <1080p dir> holds his console folders (GameBoy, GameBoyAdvance, NES, SNES,
-Genesis, PSX, Turbografx16) from WatomsksOverlays-1080p; a missing folder
+Genesis, PSX, Turbografx16, NEOGEO) from WatomsksOverlays-1080p; a missing folder
 is skipped, so one system can be exported on its own. PSX and
 Turbografx16 come from his PSX-1080p and Turbografx16-1080p zips (the
 TurboGrafx window, drawn for the PC Engine's own shape, is cut at 4:3 like
@@ -43,9 +43,10 @@ VARIANTS = {
                 ("Megadrive", "megadrive")],
     "PSX": [("PSX", "psx")],
     "Turbografx16": [("Turbografx", "turbografx"), ("PCEngine", "pcengine")],
+    "NEOGEO": [("NeoGeo", "neogeo")],
 }
 SHAPE = {"GameBoy": 10 / 9, "GameBoyAdvance": 1.5, "NES": 4 / 3, "SNES": 4 / 3, "Genesis": 4 / 3,
-         "PSX": 4 / 3, "Turbografx16": 4 / 3}
+         "PSX": 4 / 3, "Turbografx16": 4 / 3, "NEOGEO": 4 / 3}
 
 
 def side(src, W, H, aspect, logo=None):
