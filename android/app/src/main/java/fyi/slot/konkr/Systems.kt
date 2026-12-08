@@ -27,6 +27,10 @@ internal object Systems {
     /** Neo Geo: a built-in libretro core (Geolith) plays its .neo files. Equal
      *  to slot_store::Platform::NeoGeo.dir_name(). */
     const val NEOGEO = "NEOGEO"
+    /** Famicom Disk System: the NES cores (FCEUmm, Nestopia) play its disks
+     *  with disksys.rom from the BIOS folder. Equal to
+     *  slot_store::Platform::Fds.dir_name(). */
+    const val FDS = "FDS"
 
     private val NES_EXT = setOf("nes", "fc", "unf", "unif")
     private val SNES_EXT = setOf("sfc", "smc")
@@ -36,6 +40,8 @@ internal object Systems {
     val N64_EXT = setOf("z64", "n64", "v64")
     /** Neo Geo carts: Geolith's .neo files only (no .zip sets, no FinalBurn Neo). */
     val NEOGEO_EXT = setOf("neo")
+    /** Disk System images: .fds (with or without the fwNES header) and .qd (Quick Disk). */
+    val FDS_EXT = setOf("fds", "qd")
     /** PlayStation discs: CHD, PBP, ISO, a cue sheet (its .bin tracks are
      *  found beside it at launch, DiscSource) or a playlist of them. */
     val DISC_EXT = setOf("chd", "pbp", "iso", "cue", "m3u")
@@ -82,7 +88,7 @@ internal object Systems {
 
     /** Every cartridge (and disc) extension, without the .zip container. */
     val ROM_EXTENSIONS: Set<String> = setOf("gba", "gb", "gbc") + NES_EXT + SNES_EXT + MD_EXT + DISC_EXT + "cso" +
-        N64_EXT + PS2_ONLY_EXT + NEOGEO_EXT
+        N64_EXT + PS2_ONLY_EXT + NEOGEO_EXT + FDS_EXT
 
     /** The cartridge home consoles: shells, labels and headers. */
     val HOME_PLATFORMS = setOf(NES, SNES, MD)
@@ -102,6 +108,7 @@ internal object Systems {
         "cso" -> PSP
         in N64_EXT -> N64
         in NEOGEO_EXT -> NEOGEO
+        in FDS_EXT -> FDS
         else -> null
     }
 
@@ -143,6 +150,8 @@ internal object Systems {
         PSX -> listOf("pcsx_rearmed")
         TGCD -> listOf("mednafen_pce_fast")
         NEOGEO -> listOf("geolith")
+        // The same two cores as the NES, FCEUmm first.
+        FDS -> listOf("fceumm", "nestopia")
         else -> emptyList()
     }
 

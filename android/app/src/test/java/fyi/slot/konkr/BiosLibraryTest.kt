@@ -38,5 +38,8 @@ class BiosLibraryTest {
         assertTrue(BiosLibrary.valid("scph5501.bin", ByteArray(524_288)))
         assertFalse(BiosLibrary.valid("scph5501.bin", zipLike(1_700_000)))
         assertTrue(BiosLibrary.valid("syscard3.pce", ByteArray(262_144 + 512)))
+        // Famicom Disk System: 8 KiB, nothing else.
+        assertTrue(BiosLibrary.valid("disksys.rom", ByteArray(8_192)))
+        assertFalse(BiosLibrary.valid("disksys.rom", ByteArray(8_193)))
     }
 }
