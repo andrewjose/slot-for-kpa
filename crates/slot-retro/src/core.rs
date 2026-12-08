@@ -180,6 +180,12 @@ pub trait RetroCore: Send {
         Ok(self.save_ram())
     }
     fn load_save_ram(&mut self, data: &[u8]) -> Result<(), CoreError>;
+    /// Battery files the core itself writes in its save directory when the
+    /// game unloads and never exposes as libretro save RAM, as (extension,
+    /// bytes): Geolith's `.nv` (MVS NVRAM) and `.mcr` (memory card). A copy
+    /// of what an unload would write now, so the host can write it earlier.
+    /// Same thread rule as `save_ram`; empty when none.
+    fn extra_saves(&mut self) -> Vec<(&'static str, Vec<u8>)> { Vec::new() }
     /// Optional libretro RETRO_MEMORY_RTC (Game Boy / Color battery clock).
     fn save_rtc(&self) -> Option<Vec<u8>> { None }
     fn load_rtc(&mut self, _data: &[u8]) -> Result<(), CoreError> {

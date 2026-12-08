@@ -122,6 +122,9 @@ impl RetroCore for CoreFixture {
     fn save_rtc(&self) -> Option<Vec<u8>> {
         Some((self.frame * 2).to_le_bytes().to_vec())
     }
+    fn extra_saves(&mut self) -> Vec<(&'static str, Vec<u8>)> {
+        vec![("nv", vec![self.frame as u8; 4]), ("mcr", vec![0x77; 2])]
+    }
     fn load_save_ram(&mut self, _: &[u8]) -> Result<(), CoreError> {
         Ok(())
     }
@@ -539,6 +542,23 @@ fn pokemon_flash_guard_saves_a_new_game_but_protects_a_complete_save() {
     // and the cart still ejects (issue #103).
     assert!(game.save_for_eject(false).is_ok());
     assert_eq!(std::fs::read(&game.save).unwrap(), complete);
+}
+
+#[test]
+fn core_extra_saves_are_written_beside_the_battery_at_eject_and_periodically() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut game, _) = session(root.path(), Failure::None);
+    assert!(game.advance(ButtonMask::X, true, false));
+    let frame = game.core.save_ram_verified().unwrap().unwrap()[0];
+    // Periodic snapshot carries them (the writer thread persists it).
+    let snapshot = game.periodic_battery_snapshot().unwrap();
+    assert_eq!(snapshot.extra, vec![
+        (root.path().join("test.nv"), vec![frame; 4]),
+        (root.path().join("test.mcr"), vec![0x77; 2])]);
+    // The mandatory checkpoint writes them directly.
+    assert_eq!(game.save_for_eject(false), Ok(true));
+    assert_eq!(std::fs::read(root.path().join("test.nv")).unwrap(), vec![frame; 4]);
+    assert_eq!(std::fs::read(root.path().join("test.mcr")).unwrap(), vec![0x77; 2]);
 }
 
 #[test]

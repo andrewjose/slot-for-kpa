@@ -709,6 +709,7 @@ pub struct LibretroCore {
     gpsp_last_backend: i32,
     gpsp_backend_check_frames: u16,
     is_mgba: bool,
+    is_geolith: bool,
     mgba_audio_exports: Option<(AudioSidecarSizeFn, AudioSidecarFn)>,
     mgba_audio: Option<AudioSidecar>,
     mgba_active_battery: Option<ActiveBatteryFn>,
@@ -870,6 +871,7 @@ impl LibretroCore {
         let name = dylib.file_name().and_then(|name| name.to_str());
         let is_gpsp = name == Some("libgpsp_libretro.so");
         let is_mgba = name == Some("libmgba_libretro.so");
+        let is_geolith = name == Some("libgeolith_libretro.so");
         // mGBA sizes its audio ring after a ROM is loaded. Resolve its
         // private exports now, but allocate only after core.load_game().
         let mgba_audio_exports = if is_mgba {
@@ -973,6 +975,7 @@ impl LibretroCore {
             gpsp_last_backend: -1,
             gpsp_backend_check_frames: 0,
             is_mgba,
+            is_geolith,
             mgba_audio_exports,
             mgba_audio: None,
             mgba_active_battery,
@@ -1638,6 +1641,23 @@ impl RetroCore for LibretroCore {
         Ok(())
     }
 
+    fn extra_saves(&mut self) -> Vec<(&'static str, Vec<u8>)> {
+        if !self.is_geolith || !self.loaded || self.secondary { return Vec::new(); }
+        // The NVRAM pointer comes from the memory map Geolith publishes
+        // (a SAVE_RAM descriptor of 64 KiB at 0xd00000); the memory card
+        // only exists inside the serialized state.
+        let nvram = self.host.memory.iter().find(|d| {
+            d.flags & MEMDESC_SAVE_RAM != 0 && d.start == GEOLITH_NVRAM_START
+                && d.len == GEOLITH_NVRAM_LEN && !d.ptr.is_null()
+        }).map(|d| unsafe {
+            std::slice::from_raw_parts((d.ptr as *const u8).add(d.offset), d.len)
+        }.to_vec());
+        let Some(nvram) = nvram else { return Vec::new() };
+        let mut state = Vec::new();
+        if self.serialize_into(&mut state).is_err() { return Vec::new(); }
+        geolith_battery_files(&nvram, &state)
+    }
+
     fn save_rtc(&self) -> Option<Vec<u8>> {
         if !self.loaded { return None; }
         let data = unsafe { (self.api.get_memory_data)(MEMORY_RTC) };
@@ -1699,6 +1719,76 @@ impl RetroCore for LibretroCore {
     fn stop_link(&mut self) {
         let _a = Active::bind(&mut self.host);
         unsafe { halt_link() };
+    }
+}
+
+const MEMDESC_SAVE_RAM: u64 = 1 << 3;
+const GEOLITH_NVRAM_START: usize = 0xd0_0000;
+const GEOLITH_NVRAM_LEN: usize = 64 * 1024;
+const GEOLITH_MEMCARD_LEN: usize = 2 * 1024;
+/// Geolith state (geo.c geo_state_save_raw, format 'GEO\x03'): version u32,
+/// region u8, system u8, three u32 cycle counters, irq2_ctrl u8, four u32
+/// irq2 values, then the 64 KiB NVRAM and the 2 KiB memory card.
+const GEOLITH_STATE_MAGIC: [u8; 4] = [b'G', b'E', b'O', 3];
+const GEOLITH_STATE_SYSTEM_AT: usize = 5;
+const GEOLITH_STATE_NVRAM_AT: usize = 35;
+
+/// The `.nv` / `.mcr` bytes Geolith's retro_unload_game would write, from
+/// the mapped NVRAM and a serialized state. The state's own NVRAM copy must
+/// equal the mapped one: that proves the offsets still match the core
+/// build, else (a different state format) nothing is returned and the
+/// files stay as the core's unload writes them. AES keeps no NVRAM file
+/// (geo_savedata_save returns 2 for it), the memory card is kept for all.
+fn geolith_battery_files(nvram: &[u8], state: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
+    let card_at = GEOLITH_STATE_NVRAM_AT + GEOLITH_NVRAM_LEN;
+    if nvram.len() != GEOLITH_NVRAM_LEN || state.len() < card_at + GEOLITH_MEMCARD_LEN
+        || state[..4] != GEOLITH_STATE_MAGIC
+        || state[GEOLITH_STATE_NVRAM_AT..card_at] != *nvram {
+        return Vec::new();
+    }
+    let aes = state[GEOLITH_STATE_SYSTEM_AT] == 0;
+    let mut files = Vec::new();
+    if !aes { files.push(("nv", nvram.to_vec())); }
+    files.push(("mcr", state[card_at..card_at + GEOLITH_MEMCARD_LEN].to_vec()));
+    files
+}
+
+#[cfg(test)]
+mod geolith_save_tests {
+    use super::*;
+    fn state(system: u8, nvram: &[u8], card: u8) -> Vec<u8> {
+        let mut s = vec![0u8; GEOLITH_STATE_NVRAM_AT];
+        s[..4].copy_from_slice(&GEOLITH_STATE_MAGIC);
+        s[GEOLITH_STATE_SYSTEM_AT] = system;
+        s.extend_from_slice(nvram);
+        s.extend(std::iter::repeat(card).take(GEOLITH_MEMCARD_LEN));
+        s.extend_from_slice(&[9; 100]);
+        s
+    }
+    #[test]
+    fn mvs_gives_nvram_and_memory_card() {
+        let nv = vec![0x5a; GEOLITH_NVRAM_LEN];
+        let files = geolith_battery_files(&nv, &state(1, &nv, 0xc3));
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0], ("nv", nv.clone()));
+        assert_eq!(files[1], ("mcr", vec![0xc3; GEOLITH_MEMCARD_LEN]));
+    }
+    #[test]
+    fn aes_has_no_nvram_file_but_a_card() {
+        let nv = vec![1; GEOLITH_NVRAM_LEN];
+        let files = geolith_battery_files(&nv, &state(0, &nv, 7));
+        assert_eq!(files.iter().map(|f| f.0).collect::<Vec<_>>(), ["mcr"]);
+    }
+    #[test]
+    fn a_state_that_does_not_match_writes_nothing() {
+        let nv = vec![1; GEOLITH_NVRAM_LEN];
+        let other = vec![2; GEOLITH_NVRAM_LEN];
+        assert!(geolith_battery_files(&nv, &state(1, &other, 0)).is_empty(), "offsets off");
+        let mut wrong_version = state(1, &nv, 0);
+        wrong_version[3] = 4;
+        assert!(geolith_battery_files(&nv, &wrong_version).is_empty());
+        assert!(geolith_battery_files(&nv, &state(1, &nv, 0)[..1000]).is_empty());
+        assert!(geolith_battery_files(&nv[..10], &state(1, &nv, 0)).is_empty());
     }
 }
 

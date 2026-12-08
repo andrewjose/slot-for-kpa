@@ -203,6 +203,9 @@ impl RetroCore for Tracked {
     fn save_rtc(&self) -> Option<Vec<u8>> {
         self.core.save_rtc()
     }
+    fn extra_saves(&mut self) -> Vec<(&'static str, Vec<u8>)> {
+        self.core.extra_saves()
+    }
     fn load_rtc(&mut self, data: &[u8]) -> Result<(), CoreError> {
         self.core.load_rtc(data)
     }

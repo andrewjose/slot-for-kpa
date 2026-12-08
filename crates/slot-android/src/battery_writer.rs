@@ -14,6 +14,8 @@ pub struct BatterySnapshot {
     pub rtc_path: PathBuf,
     pub ram: Option<Vec<u8>>,
     pub rtc: Option<Vec<u8>>,
+    /// Files the core keeps beside the battery (Geolith's .nv / .mcr).
+    pub extra: Vec<(PathBuf, Vec<u8>)>,
 }
 
 fn persist(snapshot: BatterySnapshot) -> Result<(), String> {
@@ -26,6 +28,11 @@ fn persist(snapshot: BatterySnapshot) -> Result<(), String> {
     if let Some(ref bytes) = snapshot.rtc {
         if let Err(error) = atomic_write(&snapshot.rtc_path, bytes) {
             errors.push(format!("RTC save: {error}"));
+        }
+    }
+    for (path, bytes) in &snapshot.extra {
+        if let Err(error) = atomic_write(path, bytes) {
+            errors.push(format!("Core save {}: {error}", path.display()));
         }
     }
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
@@ -131,6 +138,7 @@ mod tests {
             rtc_path: root.join("game.rtc"),
             ram: Some(vec![value; 8192]),
             rtc: Some(vec![value; 32]),
+            extra: vec![(root.join("game.nv"), vec![value; 64])],
         }
     }
 
@@ -144,6 +152,7 @@ mod tests {
         assert!(!writer.busy());
         assert_eq!(fs::read(root.join("game.srm")).unwrap(), vec![7; 8192]);
         assert_eq!(fs::read(root.join("game.rtc")).unwrap(), vec![7; 32]);
+        assert_eq!(fs::read(root.join("game.nv")).unwrap(), vec![7; 64]);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -515,6 +515,8 @@ pub(crate) struct NeoGeoFiles {
     pub neogeo_has_uni: bool,
     /// neogeo.zip holds the AES's own BIOS for the chosen region.
     pub neogeo_has_aes: bool,
+    /// neogeo.zip names the MVS region BIOS file Geolith will ask for.
+    pub neogeo_has_region_bios: bool,
 }
 
 /// Geolith's geolith_system_type for the chosen System and the files there
@@ -537,6 +539,26 @@ pub(crate) fn neogeo_system(
         Universe if files.neogeo_zip && files.neogeo_has_uni => Ok("uni"),
         Universe => Err("Neo Geo Universe BIOS needs a neogeo.zip that holds uni-bios"),
     }
+}
+
+/// The MVS BIOS file Geolith extracts from neogeo.zip for a region (geo.c
+/// geo_bios_load, SYSTEM_MVS). Auto leaves Geolith's default region, USA.
+/// Asia (sp-45.sp1) is not offered in the Region row.
+pub(crate) fn mvs_region_bios(region: crate::settings::NeoGeoRegion) -> &'static str {
+    use crate::settings::NeoGeoRegion::*;
+    match region { Auto | Usa => "sp-u2.sp1", Japan => "japan-j3.bin", Europe => "sp-s2.sp1" }
+}
+
+/// Before launch: an MVS boot (`system` is what neogeo_system chose) needs
+/// the region's BIOS file inside neogeo.zip, else Geolith fails to load with
+/// no reason shown. AES and Universe read other files, so they pass.
+pub(crate) fn check_mvs_region_bios(
+    system: &str, region: crate::settings::NeoGeoRegion, files: NeoGeoFiles,
+) -> Result<(), String> {
+    if system != "mvs" || files.neogeo_has_region_bios { return Ok(()); }
+    let name = mvs_region_bios(region);
+    Err(format!("Neo Geo MVS needs {name} inside neogeo.zip (not found); \
+        add it or pick another Region or System"))
 }
 
 /// Geolith's geolith_region; Auto leaves the core's own.
@@ -563,7 +585,10 @@ pub(crate) fn holds_aes_bios(zip: &[u8], japan: bool) -> bool {
 /// The system folder handed to Geolith: links to the BIOS folder's
 /// neogeo.zip and aes.zip (aes.zip being neogeo.zip itself when only that
 /// one is there and it holds the AES BIOS), and what the folder holds.
-fn geolith_system_dir(storage: &Path, bios: &Path, japan: bool) -> std::io::Result<(PathBuf, NeoGeoFiles)> {
+fn geolith_system_dir(storage: &Path, bios: &Path, region: crate::settings::NeoGeoRegion)
+    -> std::io::Result<(PathBuf, NeoGeoFiles)>
+{
+    let japan = region == crate::settings::NeoGeoRegion::Japan;
     let dir = storage.join("CoreLinks").join("geolith-system");
     std::fs::create_dir_all(&dir)?;
     let neogeo = bios.join("neogeo.zip");
@@ -574,6 +599,8 @@ fn geolith_system_dir(storage: &Path, bios: &Path, japan: bool) -> std::io::Resu
         aes_zip: own_aes.is_file(),
         neogeo_has_uni: neogeo_bytes.as_deref().is_some_and(|z| zip_names(z, UNI_BIOS)),
         neogeo_has_aes: neogeo_bytes.as_deref().is_some_and(|z| holds_aes_bios(z, japan)),
+        neogeo_has_region_bios: neogeo_bytes.as_deref()
+            .is_some_and(|z| zip_names(z, mvs_region_bios(region).as_bytes())),
     };
     let aes_from = if files.aes_zip { Some(own_aes) }
         else if files.neogeo_has_aes { Some(neogeo.clone()) } else { None };
@@ -824,10 +851,10 @@ impl GameSession {
         let mut system_dir = bios.clone();
         let mut geolith_type = "mvs";
         if platform == Platform::NeoGeo {
-            let japan = neogeo_bios.region == crate::settings::NeoGeoRegion::Japan;
-            let (dir, files) = geolith_system_dir(storage, &bios, japan)
+            let (dir, files) = geolith_system_dir(storage, &bios, neogeo_bios.region)
                 .map_err(|e| format!("Cannot prepare the Neo Geo BIOS: {e}"))?;
             geolith_type = neogeo_system(neogeo_bios.system, files).map_err(str::to_string)?;
+            check_mvs_region_bios(geolith_type, neogeo_bios.region, files)?;
             system_dir = dir;
         }
         let mut geolith_init = vec![
@@ -2596,7 +2623,7 @@ impl GameSession {
 
     /// Build immutable real-core data on GL, but never do the 30-second
     /// fsync/rename on a frame callback. No speculative data crosses to disk.
-    fn periodic_battery_snapshot(&self) -> Result<BatterySnapshot, String> {
+    fn periodic_battery_snapshot(&mut self) -> Result<BatterySnapshot, String> {
         if self.runahead_rollback_failed {
             return Err("Unsafe Run-Ahead timeline; periodic save blocked".into());
         }
@@ -2605,10 +2632,19 @@ impl GameSession {
         if ram.as_ref().is_some_and(|bytes| self.pokemon_flash_would_regress(bytes)) {
             return Err("Pokémon Flash save incomplete; prior checkpoint protected".into());
         }
+        let extra = self.core_extra_saves();
         Ok(BatterySnapshot {
             save: self.save.clone(), rtc_path: self.rtc.clone(),
-            ram, rtc: self.core.save_rtc(),
+            ram, rtc: self.core.save_rtc(), extra,
         })
+    }
+
+    /// The files a core writes beside the battery only when it unloads
+    /// (Geolith's .nv and .mcr), as paths next to the .srm in the core's save
+    /// folder: written now, they are current if the process is killed.
+    fn core_extra_saves(&mut self) -> Vec<(PathBuf, Vec<u8>)> {
+        self.core.extra_saves().into_iter()
+            .map(|(ext, bytes)| (self.save.with_extension(ext), bytes)).collect()
     }
 
     /// Order all earlier optional writes before any newer mandatory write.
@@ -2645,7 +2681,8 @@ impl GameSession {
                     return false;
                 }
             };
-            let has_data = snapshot.ram.is_some() || snapshot.rtc.is_some();
+            let has_data = snapshot.ram.is_some() || snapshot.rtc.is_some()
+                || !snapshot.extra.is_empty();
             if !has_data {
                 self.last_sram = Instant::now();
                 return false;
@@ -2736,6 +2773,18 @@ impl GameSession {
                 Ok(()) => wrote = true,
                 Err(err) => {
                     let reason = format!("RTC save: {err}");
+                    if let Some(previous) = error.as_mut() {
+                        previous.push_str("; ");
+                        previous.push_str(&reason);
+                    } else { error = Some(reason); }
+                }
+            }
+        }
+        for (path, bytes) in self.core_extra_saves() {
+            match atomic_write(&path, &bytes) {
+                Ok(()) => wrote = true,
+                Err(err) => {
+                    let reason = format!("Core save: {err}");
                     if let Some(previous) = error.as_mut() {
                         previous.push_str("; ");
                         previous.push_str(&reason);
@@ -2949,7 +2998,7 @@ mod pokemon_flash_guard_tests {
     fn neo_geo_system_follows_the_choice_and_the_files() {
         use crate::settings::NeoGeoSystem::*;
         let f = |neogeo_zip, aes_zip, neogeo_has_uni, neogeo_has_aes| NeoGeoFiles {
-            neogeo_zip, aes_zip, neogeo_has_uni, neogeo_has_aes };
+            neogeo_zip, aes_zip, neogeo_has_uni, neogeo_has_aes, neogeo_has_region_bios: false };
         let none = NeoGeoFiles::default();
         let mvs = f(true, false, false, false);
         let uni = f(true, false, true, true);
@@ -2966,6 +3015,34 @@ mod pokemon_flash_guard_tests {
         assert_eq!(neogeo_system(Universe, uni), Ok("uni"));
         assert!(neogeo_system(Universe, mvs).is_err());
         assert!(neogeo_system(Universe, none).is_err());
+    }
+    #[test]
+    fn mvs_needs_its_region_bios_file_in_neogeo_zip() {
+        use crate::settings::NeoGeoRegion::*;
+        assert_eq!([Auto, Usa, Japan, Europe].map(mvs_region_bios),
+            ["sp-u2.sp1", "sp-u2.sp1", "japan-j3.bin", "sp-s2.sp1"]);
+        let missing = NeoGeoFiles { neogeo_zip: true, ..NeoGeoFiles::default() };
+        let present = NeoGeoFiles { neogeo_has_region_bios: true, ..missing };
+        let err = check_mvs_region_bios("mvs", Japan, missing).unwrap_err();
+        assert!(err.contains("japan-j3.bin") && err.contains("neogeo.zip"), "{err}");
+        assert!(check_mvs_region_bios("mvs", Auto, missing).unwrap_err().contains("sp-u2.sp1"));
+        assert!(check_mvs_region_bios("mvs", Europe, missing).unwrap_err().contains("sp-s2.sp1"));
+        assert_eq!(check_mvs_region_bios("mvs", Japan, present), Ok(()));
+        // AES and Universe do not read the region file.
+        assert_eq!(check_mvs_region_bios("aes", Japan, missing), Ok(()));
+        assert_eq!(check_mvs_region_bios("uni", Europe, missing), Ok(()));
+    }
+    #[test]
+    fn the_region_bios_is_found_in_a_real_system_dir() {
+        use crate::settings::NeoGeoRegion::*;
+        let dir = std::env::temp_dir().join(format!("slot-neogeo-region-{}", std::process::id()));
+        let (storage, bios) = (dir.join("s"), dir.join("b"));
+        std::fs::create_dir_all(&bios).unwrap();
+        std::fs::write(bios.join("neogeo.zip"), b"PK..000-lo.lo..sp-u2.sp1..japan-j3.bin").unwrap();
+        let has = |r| geolith_system_dir(&storage, &bios, r).unwrap().1.neogeo_has_region_bios;
+        assert!(has(Auto) && has(Usa) && has(Japan));
+        assert!(!has(Europe), "sp-s2.sp1 is not in this zip");
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn neo_geo_region_leaves_auto_to_the_core() {
