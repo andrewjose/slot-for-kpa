@@ -2,6 +2,10 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.11 — slot AJ (fork)
+
+- Neo Geo: the paused game's Shader row now saves your pick for that game (it was missing from the list of rows that do, so the choice was not kept). Unverified on device.
+
 ## v3.0.10 — slot AJ (fork)
 
 - Controls: every identity of the handheld's own pad is now the built-in controls. Vendor controller modes (the Thor's Controller style, and similar modes on the Odin 3, Retroid Pocket Classic, RG Rotate and KONKR) re-list the same pad under a new descriptor, e.g. as an "Xbox controller"; slot. recognises it by its Android device id, which stays the same across the switch, and remembers every descriptor it has seen (kept across restarts). Port 1 no longer gets stuck on an "Xbox controller (off)" with "Turn on the controller first.", and a two-player game keeps Player 1 when the mode is switched mid-session. No per-model rules: a real Bluetooth Xbox pad stays a controller of its own. See docs/controls-port1.md.
