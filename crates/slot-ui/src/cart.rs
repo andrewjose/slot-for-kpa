@@ -87,7 +87,7 @@ pub enum Body {
 pub fn gb_shell_of(cart: &Cart) -> Option<GbShell> {
     match cart.platform {
         Platform::Gba | Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx
-        | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2 => None,
+        | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::NeoGeo => None,
         Platform::Gb | Platform::Gbc => Some(match cart.shell.map(|c| c.outline) {
             Some(Outline::Notched) => GbShell::Notched,
             Some(Outline::Rounded) => GbShell::Rounded,
@@ -115,7 +115,7 @@ pub fn platform_body(platform: Platform) -> Body {
         Platform::Gba => Body::Gba,
         Platform::Gb | Platform::Gbc => Body::Gb(GbShell::Notched),
         Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx | Platform::Tgcd | Platform::Psp
-        | Platform::N64 | Platform::Ps2 => {
+        | Platform::N64 | Platform::Ps2 | Platform::NeoGeo => {
             Body::Home(HomeMould::default_for(platform).unwrap_or(HomeMould::Nes))
         }
     }

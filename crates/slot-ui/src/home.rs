@@ -46,6 +46,8 @@ impl HomeMould {
             // PS2 games come in a tall DVD case: the UMD case (also tall, the
             // cover shown whole) until a DVD case is drawn.
             Platform::Ps2 => Some(HomeMould::Umd),
+            // PLACEHOLDER: SNES cart until a Neo Geo AES mould is drawn (as N64, HANDOFF.md).
+            Platform::NeoGeo => Some(HomeMould::Snes),
             Platform::Gba | Platform::Gb | Platform::Gbc => None,
         }
     }
@@ -153,7 +155,7 @@ pub fn home_shell(platform: Platform, stem: &str, region: &str, maker: &str) -> 
         Platform::Md => HomeSystem::Md,
         // One plain shell for every disc: no regional or publisher shells.
         Platform::Gba | Platform::Gb | Platform::Gbc | Platform::Psx | Platform::Tgcd | Platform::Psp
-        | Platform::N64 | Platform::Ps2 => return None,
+        | Platform::N64 | Platform::Ps2 | Platform::NeoGeo => return None,
     };
     let (mould, colour, glitter) = home_pick(system, stem, region, maker);
     let finish = if glitter { ShellFinish::Glitter } else { ShellFinish::Solid };
