@@ -25,6 +25,9 @@ mod runahead_secondary;
 // Preemptive Frames: roll back and replay only when the buttons change.
 #[cfg(any(test, target_os = "android"))]
 mod preemptive;
+// Famicom Disk System: Change Disk as timed virtual L / R presses.
+#[cfg(any(test, target_os = "android"))]
+mod fds_disk;
 mod pokemon_flash;
 // F11: compile and EXECUTE F7's pure-Rust durability and ordering tests on
 // the Linux CI host. Android production shares this exact implementation.
