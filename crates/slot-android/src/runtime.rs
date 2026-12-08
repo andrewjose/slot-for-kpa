@@ -592,7 +592,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 157] = [
+const MENU_TEXT: [&str; 159] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -750,6 +750,8 @@ const MENU_TEXT: [&str; 157] = [
     "Screen Timeout",                     // 154, Interface
     "Neo Geo",                            // 155, Settings > Systems
     "Band Colour",                        // 156, Interface (key 108)
+    "System",                             // 157, Settings > Systems > Neo Geo (key 106)
+    "Region",                             // 158, Settings > Systems > Neo Geo (key 107)
 ];
 /// MENU_TEXT's Sensitivity row (tilt and gyro games).
 const SENSITIVITY_TEXT: usize = 143;
@@ -810,7 +812,7 @@ const RECENTS_RACK: usize = Platform::ALL.len();
 const FAVORITES_RACK: usize = RECENTS_RACK + 1;
 
 /// Every Settings value face, by index: setting_face gives these indices.
-const SETTING_VALUE_NAMES: [&str; 172] = ["2×", "3×", "4×", "6×", "ON", "OFF",
+const SETTING_VALUE_NAMES: [&str; 179] = ["2×", "3×", "4×", "6×", "ON", "OFF",
                               "LCD3x", "Grid", "Dot", "Simpletex",
                               "STANDARD", "RESPONSIVE", "1 FRAME", "2 FRAMES",
                               "DISPLAY SYNC", "TURBO A/B", "A/B",
@@ -868,7 +870,13 @@ const SETTING_VALUE_NAMES: [&str; 172] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                "NEO GEO",
                                // 162: Interface > Band Colour (Default is 19).
                                "DEFAULT", "BLUE", "TEAL", "GREEN", "GOLD",
-                               "ORANGE", "RED", "PINK", "PURPLE", "BLACK"];
+                               "ORANGE", "RED", "PINK", "PURPLE", "BLACK",
+                               // 172: Neo Geo System (AUTO, AES, MVS, UNIVERSE),
+                               // then Region (AUTO is 172, JAPAN, USA, EUROPE).
+                               "AUTO", "AES", "MVS", "UNIVERSE", "JAPAN", "USA", "EUROPE"];
+/// SETTING_VALUE_NAMES' Neo Geo System values; Region's are NEOGEO_REGION_VALUE.
+const NEOGEO_SYSTEM_VALUE: usize = 172;
+const NEOGEO_REGION_VALUE: usize = 172;
 /// SETTING_VALUE_NAMES' first Band Colour value (Default).
 const BAND_VALUE: usize = 162;
 /// The first start pictures are the console bars: 2 official themes x
@@ -1010,6 +1018,14 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         83 => if settings.bfi_frames == 0 { 66 } else { 54 + usize::from(settings.bfi_frames.min(3)) },
         75 => bezel_value(scoped.bezel_tgcd),
         105 => bezel_value(scoped.bezel_neogeo),
+        106 => NEOGEO_SYSTEM_VALUE + crate::settings::NeoGeoSystem::ALL.iter()
+            .position(|c| *c == settings.neogeo_system).unwrap_or(0),
+        107 => match settings.neogeo_region {
+            crate::settings::NeoGeoRegion::Auto => NEOGEO_REGION_VALUE,
+            crate::settings::NeoGeoRegion::Japan => NEOGEO_REGION_VALUE + 4,
+            crate::settings::NeoGeoRegion::Usa => NEOGEO_REGION_VALUE + 5,
+            crate::settings::NeoGeoRegion::Europe => NEOGEO_REGION_VALUE + 6,
+        },
         108 => BAND_VALUE + crate::settings::BandColour::ALL.iter()
             .position(|c| *c == settings.band_colour).unwrap_or(0),
         SCREEN_SIZE_KEY => match video {
@@ -5098,6 +5114,10 @@ impl Engine {
                 .get(self.shelves[self.active].index)
                 .map_or("", |cart| cart.stem.as_str());
             let effective_settings = self.game_settings();
+            crate::game::set_neogeo_bios(crate::game::NeoGeoBios {
+                system: self.settings.neogeo_system,
+                region: self.settings.neogeo_region,
+            });
             crate::game::set_psx_pad(crate::game::PsxPad {
                 dualshock: effective_settings.psx_dualshock,
                 vibration: effective_settings.psx_vibration,
@@ -5815,9 +5835,9 @@ impl Engine {
             (Platform::Psx | Platform::Tgcd,true,_)=>&[124],
             (Platform::Psx | Platform::Tgcd,false,false)=>&[120,124],
             (Platform::Psx | Platform::Tgcd,false,true)=>&[120,124,90],
-            (Platform::NeoGeo,true,_)=>&[124],
-            (Platform::NeoGeo,false,false)=>&[120,124],
-            (Platform::NeoGeo,false,true)=>&[120,124,90],
+            (Platform::NeoGeo,true,_)=>&[124,157,158],
+            (Platform::NeoGeo,false,false)=>&[120,124,157,158],
+            (Platform::NeoGeo,false,true)=>&[120,124,90,157,158],
             (Platform::Psp | Platform::N64 | Platform::Ps2,_,_)=>&[],
         }
     }
@@ -5852,9 +5872,9 @@ impl Engine {
             (Platform::Tgcd,true,_)=>&[73],
             (Platform::Tgcd,false,false)=>&[SCREEN_SIZE_KEY,73],
             (Platform::Tgcd,false,true)=>&[SCREEN_SIZE_KEY,73,75],
-            (Platform::NeoGeo,true,_)=>&[103],
-            (Platform::NeoGeo,false,false)=>&[SCREEN_SIZE_KEY,103],
-            (Platform::NeoGeo,false,true)=>&[SCREEN_SIZE_KEY,103,105],
+            (Platform::NeoGeo,true,_)=>&[103,106,107],
+            (Platform::NeoGeo,false,false)=>&[SCREEN_SIZE_KEY,103,106,107],
+            (Platform::NeoGeo,false,true)=>&[SCREEN_SIZE_KEY,103,105,106,107],
             (Platform::Psp | Platform::N64 | Platform::Ps2,_,_)=>&[],
         }
     }

@@ -82,6 +82,34 @@ impl Appearance {
     }
 }
 
+/// Settings > Systems > Neo Geo > System (key 106): which Neo Geo Geolith
+/// runs. Auto takes the Universe BIOS when neogeo.zip has one, else the MVS,
+/// else the AES (aes.zip alone).
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NeoGeoSystem { #[default] Auto, Aes, Mvs, Universe }
+impl NeoGeoSystem {
+    pub const ALL: [Self; 4]=[Self::Auto, Self::Aes, Self::Mvs, Self::Universe];
+    pub fn step(self, right: bool) -> Self {
+        let at=Self::ALL.iter().position(|v|*v==self).unwrap_or(0);
+        let n=Self::ALL.len();
+        Self::ALL[if right {(at+1)%n}else{(at+n-1)%n}]
+    }
+}
+
+/// Settings > Systems > Neo Geo > Region (key 107). Auto leaves Geolith's own.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NeoGeoRegion { #[default] Auto, Japan, Usa, Europe }
+impl NeoGeoRegion {
+    pub const ALL: [Self; 4]=[Self::Auto, Self::Japan, Self::Usa, Self::Europe];
+    pub fn step(self, right: bool) -> Self {
+        let at=Self::ALL.iter().position(|v|*v==self).unwrap_or(0);
+        let n=Self::ALL.len();
+        Self::ALL[if right {(at+1)%n}else{(at+n-1)%n}]
+    }
+}
+
 /// Settings > Interface > Band Colour: the console bar along the bottom
 /// (the slot the cartridge goes into, with the clock and battery) in a
 /// colour of the person's choice. Default leaves the official bitmaps alone.
@@ -681,6 +709,11 @@ pub struct Settings {
     /// Settings > Interface > Band Colour (key 108).
     #[serde(default)]
     pub band_colour: BandColour,
+    /// Settings > Systems > Neo Geo: System (106) and Region (107).
+    #[serde(default)]
+    pub neogeo_system: NeoGeoSystem,
+    #[serde(default)]
+    pub neogeo_region: NeoGeoRegion,
     /// Slot v1.7 GENERAL: Recents is off by default; persist its list regardless.
     pub show_recents: bool,
     pub show_titles: bool,
@@ -762,7 +795,7 @@ impl Default for Settings {
             clock_on_top: false, icons_on_bottom: false, apps_running_only: false,
             cart_studio_size: 0,
             status_opt_in_v2: true, wallpaper: WallpaperPick::Default,
-            wallpaper_tint: WallpaperTint::Off, appearance: Appearance::Dark, band_colour: BandColour::Default,
+            wallpaper_tint: WallpaperTint::Off, appearance: Appearance::Dark, band_colour: BandColour::Default, neogeo_system: NeoGeoSystem::Auto, neogeo_region: NeoGeoRegion::Auto,
             show_recents: false, show_titles: false, home_bezel_three_two: false,
             gb_palette_twb64: false, gb_overlays_watomsk: false,
             simpletex_gba_colour: false,
@@ -1229,6 +1262,8 @@ impl Settings {
             83 => self.bfi_frames = step_in(&[0, 1, 2, 3], self.bfi_frames, right),
             75 => self.step_bezel(slot_store::Platform::Tgcd,right),
             105 => self.step_bezel(slot_store::Platform::NeoGeo,right),
+            106 => self.neogeo_system=self.neogeo_system.step(right),
+            107 => self.neogeo_region=self.neogeo_region.step(right),
             47 => self.shader_nes=self.shader_nes.step(&Shader::HOME,right),
             48 => self.shader_snes=self.shader_snes.step(&Shader::HOME,right),
             49 => self.shader_md=self.shader_md.step(&Shader::HOME,right),
@@ -1532,6 +1567,21 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    #[test]
+    fn neo_geo_system_and_region_step_and_old_files_load_with_auto() {
+        let mut s=Settings::default();
+        assert_eq!((s.neogeo_system,s.neogeo_region),(NeoGeoSystem::Auto,NeoGeoRegion::Auto));
+        for _ in 0..4 { s.change(106,true); s.change(107,false); }
+        assert_eq!((s.neogeo_system,s.neogeo_region),(NeoGeoSystem::Auto,NeoGeoRegion::Auto));
+        s.change(106,true); s.change(107,false);
+        assert_eq!((s.neogeo_system,s.neogeo_region),(NeoGeoSystem::Aes,NeoGeoRegion::Europe));
+        let mut v=serde_json::to_value(&s).unwrap();
+        assert_eq!(v["neogeo_system"],"aes");
+        v.as_object_mut().unwrap().remove("neogeo_system");
+        v.as_object_mut().unwrap().remove("neogeo_region");
+        let old:Settings=serde_json::from_value(v).unwrap();
+        assert_eq!((old.neogeo_system,old.neogeo_region),(NeoGeoSystem::Auto,NeoGeoRegion::Auto));
+    }
     #[test]
     fn band_colour_steps_round_and_old_settings_load_with_the_default() {
         let mut c=BandColour::Default;

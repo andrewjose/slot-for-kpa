@@ -489,9 +489,98 @@ pub fn psx_pad_options(pad: PsxPad) -> [(&'static str, &'static str); 5] {
     ]
 }
 
-/// Geolith's geolith_system_type: the MVS, from neogeo.zip (upstream Slot's
-/// `neogeo_system` returns "mvs" without an aes.zip).
-pub(crate) const GEOLITH_SYSTEM_TYPE: &str = "mvs";
+/// Settings > Systems > Neo Geo, read when a game boots (the runtime sets it
+/// just before, as for the PlayStation pad).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NeoGeoBios {
+    pub system: crate::settings::NeoGeoSystem,
+    pub region: crate::settings::NeoGeoRegion,
+}
+
+pub static NEOGEO_BIOS: std::sync::Mutex<NeoGeoBios> = std::sync::Mutex::new(NeoGeoBios {
+    system: crate::settings::NeoGeoSystem::Auto, region: crate::settings::NeoGeoRegion::Auto,
+});
+
+pub fn set_neogeo_bios(bios: NeoGeoBios) {
+    *NEOGEO_BIOS.lock().unwrap_or_else(|e| e.into_inner()) = bios;
+}
+
+/// What the BIOS folder holds for Neo Geo.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NeoGeoFiles {
+    pub neogeo_zip: bool,
+    pub aes_zip: bool,
+    /// neogeo.zip lists a uni-bios file (a ZIP keeps its names in plain text).
+    pub neogeo_has_uni: bool,
+    /// neogeo.zip holds the AES's own BIOS for the chosen region.
+    pub neogeo_has_aes: bool,
+}
+
+/// Geolith's geolith_system_type for the chosen System and the files there
+/// are, or what to tell the player is missing. Auto: Universe BIOS when
+/// neogeo.zip has one, else the MVS, else the AES (aes.zip alone).
+pub(crate) fn neogeo_system(
+    choice: crate::settings::NeoGeoSystem, files: NeoGeoFiles,
+) -> Result<&'static str, &'static str> {
+    use crate::settings::NeoGeoSystem::*;
+    let aes = files.aes_zip || (files.neogeo_zip && files.neogeo_has_aes);
+    match choice {
+        Auto if files.neogeo_zip && files.neogeo_has_uni => Ok("uni"),
+        Auto if files.neogeo_zip => Ok("mvs"),
+        Auto if aes => Ok("aes"),
+        Auto => Err("Neo Geo needs neogeo.zip (or aes.zip) in the BIOS folder"),
+        Aes if aes => Ok("aes"),
+        Aes => Err("Neo Geo AES needs aes.zip in the BIOS folder"),
+        Mvs if files.neogeo_zip => Ok("mvs"),
+        Mvs => Err("Neo Geo MVS needs neogeo.zip in the BIOS folder"),
+        Universe if files.neogeo_zip && files.neogeo_has_uni => Ok("uni"),
+        Universe => Err("Neo Geo Universe BIOS needs a neogeo.zip that holds uni-bios"),
+    }
+}
+
+/// Geolith's geolith_region; Auto leaves the core's own.
+pub(crate) fn geolith_region(region: crate::settings::NeoGeoRegion) -> Option<&'static str> {
+    use crate::settings::NeoGeoRegion::*;
+    match region { Auto => None, Japan => Some("jp"), Usa => Some("us"), Europe => Some("eu") }
+}
+
+/// Whether a BIOS archive names a file (a ZIP keeps its names in plain text).
+fn zip_names(zip: &[u8], name: &[u8]) -> bool {
+    zip.windows(name.len()).any(|w| w.eq_ignore_ascii_case(name))
+}
+
+/// Whether neogeo.zip holds the AES's own BIOS for a region (neo-po.bin in
+/// Japan, neo-epo.bin elsewhere) and the 000-lo.lo every BIOS needs.
+pub(crate) fn holds_aes_bios(zip: &[u8], japan: bool) -> bool {
+    zip_names(zip, b"000-lo.lo") && zip_names(zip, if japan { b"neo-po.bin" } else { b"neo-epo.bin" })
+}
+
+/// The system folder handed to Geolith: links to the BIOS folder's
+/// neogeo.zip and aes.zip (aes.zip being neogeo.zip itself when only that
+/// one is there and it holds the AES BIOS), and what the folder holds.
+fn geolith_system_dir(storage: &Path, bios: &Path, japan: bool) -> std::io::Result<(PathBuf, NeoGeoFiles)> {
+    let dir = storage.join("CoreLinks").join("geolith-system");
+    std::fs::create_dir_all(&dir)?;
+    let neogeo = bios.join("neogeo.zip");
+    let own_aes = bios.join("aes.zip");
+    let neogeo_bytes = std::fs::read(&neogeo).ok();
+    let files = NeoGeoFiles {
+        neogeo_zip: neogeo_bytes.is_some(),
+        aes_zip: own_aes.is_file(),
+        neogeo_has_uni: neogeo_bytes.as_deref().is_some_and(|z| zip_names(z, b"uni-bios")),
+        neogeo_has_aes: neogeo_bytes.as_deref().is_some_and(|z| holds_aes_bios(z, japan)),
+    };
+    let aes_from = if files.aes_zip { Some(own_aes) }
+        else if files.neogeo_has_aes { Some(neogeo.clone()) } else { None };
+    for (name, target) in [("neogeo.zip", files.neogeo_zip.then(|| neogeo.clone())), ("aes.zip", aes_from)] {
+        let link = dir.join(name);
+        let _ = std::fs::remove_file(&link);
+        if let Some(target) = target {
+            std::os::unix::fs::symlink(std::fs::canonicalize(&target)?, &link)?;
+        }
+    }
+    Ok((dir, files))
+}
 
 /// Geolith's colours (geolith_palette, its declared default). Geolith only
 /// builds its colour tables when this option is answered: unanswered, every
@@ -721,18 +810,29 @@ impl GameSession {
         // options below are set.
         // Geolith reads its system type in retro_init, before the options
         // below are set (upstream Slot passes them here too).
-        if platform == Platform::NeoGeo && !bios.join("neogeo.zip").is_file() {
-            return Err("Neo Geo needs neogeo.zip in the BIOS folder".into());
+        let neogeo_bios = *NEOGEO_BIOS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut system_dir = bios.clone();
+        let mut geolith_type = "mvs";
+        if platform == Platform::NeoGeo {
+            let japan = neogeo_bios.region == crate::settings::NeoGeoRegion::Japan;
+            let (dir, files) = geolith_system_dir(storage, &bios, japan)
+                .map_err(|e| format!("Cannot prepare the Neo Geo BIOS: {e}"))?;
+            geolith_type = neogeo_system(neogeo_bios.system, files).map_err(str::to_string)?;
+            system_dir = dir;
+        }
+        let mut geolith_init = vec![
+            ("geolith_system_type".to_string(), geolith_type.to_string()),
+            ("geolith_palette".to_string(), GEOLITH_PALETTE.to_string()),
+        ];
+        if let Some(region) = geolith_region(neogeo_bios.region) {
+            geolith_init.push(("geolith_region".to_string(), region.to_string()));
         }
         let init_options = match which {
             Core::Gambatte => vec![("gambatte_gb_bootloader".to_string(), "enabled".to_string())],
-            Core::Geolith => vec![
-                ("geolith_system_type".to_string(), GEOLITH_SYSTEM_TYPE.to_string()),
-                ("geolith_palette".to_string(), GEOLITH_PALETTE.to_string()),
-            ],
+            Core::Geolith => geolith_init.clone(),
             _ => Vec::new(),
         };
-        let mut core = LibretroCore::open_with_options(core_file, &bios, &core_root, &init_options)
+        let mut core = LibretroCore::open_with_options(core_file, &system_dir, &core_root, &init_options)
             .map_err(|e| e.to_string())?;
         // Home consoles hand over frames of varying size (SNES hi-res, MD
         // H32/H40): keep each as it is instead of the GBA canvas.
@@ -848,8 +948,7 @@ impl GameSession {
             // Geolith reads neogeo.zip (MVS) from the BIOS folder. Andrew has
             // only neogeo.zip, so the MVS (RESUME.md, plan 2.6).
             Core::Geolith => {
-                core.set_option("geolith_system_type", GEOLITH_SYSTEM_TYPE);
-                core.set_option("geolith_palette", GEOLITH_PALETTE);
+                for (key, value) in &geolith_init { core.set_option(key, value); }
             }
             // Never loaded: PSP games are handed to the PPSSPP app.
             Core::Ppsspp => return Err("PSP games play in PPSSPP".into()),
@@ -872,7 +971,7 @@ impl GameSession {
         // Second-instance Run-Ahead boots its copy from these, solo only.
         let runahead_secondary_spec = linked_boot.is_none().then(|| crate::runahead_secondary::Spec {
             core_file: core_file.to_path_buf(),
-            system_dir: bios.clone(),
+            system_dir: system_dir.clone(),
             scratch_dir: storage.join("RunAheadInstance"),
             rom: rom.to_path_buf(),
             options: core.options(),
@@ -2832,10 +2931,45 @@ impl Drop for GameSession {
 mod pokemon_flash_guard_tests {
     use super::*;
     #[test]
-    fn geolith_runs_the_mvs_with_its_palette_answered() {
+    fn geolith_has_its_palette_answered() {
         // Unanswered, Geolith's picture is black (upstream Slot's note).
-        assert_eq!(GEOLITH_SYSTEM_TYPE, "mvs");
         assert_eq!(GEOLITH_PALETTE, "resnet");
+    }
+    #[test]
+    fn neo_geo_system_follows_the_choice_and_the_files() {
+        use crate::settings::NeoGeoSystem::*;
+        let f = |neogeo_zip, aes_zip, neogeo_has_uni, neogeo_has_aes| NeoGeoFiles {
+            neogeo_zip, aes_zip, neogeo_has_uni, neogeo_has_aes };
+        let none = NeoGeoFiles::default();
+        let mvs = f(true, false, false, false);
+        let uni = f(true, false, true, true);
+        let aes_only = f(false, true, false, false);
+        assert_eq!(neogeo_system(Auto, uni), Ok("uni"));
+        assert_eq!(neogeo_system(Auto, mvs), Ok("mvs"));
+        assert_eq!(neogeo_system(Auto, aes_only), Ok("aes"));
+        assert!(neogeo_system(Auto, none).is_err());
+        assert_eq!(neogeo_system(Aes, uni), Ok("aes"), "neogeo.zip's own AES BIOS");
+        assert_eq!(neogeo_system(Aes, aes_only), Ok("aes"));
+        assert!(neogeo_system(Aes, mvs).is_err());
+        assert_eq!(neogeo_system(Mvs, uni), Ok("mvs"));
+        assert!(neogeo_system(Mvs, aes_only).is_err(), "no neogeo.zip");
+        assert_eq!(neogeo_system(Universe, uni), Ok("uni"));
+        assert!(neogeo_system(Universe, mvs).is_err());
+        assert!(neogeo_system(Universe, none).is_err());
+    }
+    #[test]
+    fn neo_geo_region_leaves_auto_to_the_core() {
+        use crate::settings::NeoGeoRegion::*;
+        assert_eq!([Auto, Japan, Usa, Europe].map(geolith_region),
+            [None, Some("jp"), Some("us"), Some("eu")]);
+    }
+    #[test]
+    fn a_zip_names_its_bios_files_in_plain_text() {
+        let zip = b"PK..000-lo.lo..neo-epo.bin..uni-bios_4_0.rom";
+        assert!(holds_aes_bios(zip, false));
+        assert!(!holds_aes_bios(zip, true), "Japan wants neo-po.bin");
+        assert!(zip_names(zip, b"uni-bios"));
+        assert!(!holds_aes_bios(b"PK..neo-epo.bin", false), "needs 000-lo.lo too");
     }
     #[test]
     fn game_boy_audio_keeps_its_131072hz_rate() {
