@@ -393,6 +393,9 @@ pub struct GameSession {
     /// Each port's Controls (system, then game): which slot. button plays
     /// which console button. None: the X/Y Buttons setting alone, as before.
     layouts: [Option<crate::controls::Resolved>; 2],
+    /// A Famicom Disk System game on FCEUmm or Nestopia: its Change Disk
+    /// presses (fds_disk.rs). None for every other game.
+    fds: Option<crate::fds_disk::Drive>,
     /// Frame Blending as last given to the core (None: not yet), and the
     /// mixing slot. does itself for cores without an option for it.
     blending: Option<crate::settings::Blending>,
@@ -889,6 +892,13 @@ impl GameSession {
             }).unwrap_or(false);
         let palette_live = dmg_only && gb_palette.is_some();
         let solar = solar_cart(rom, which, platform);
+        // An FDS image on either NES core: its disk is changed with L / R.
+        let fds = match which {
+            Core::Fceumm => Some(crate::fds_disk::FdsCore::Fceumm),
+            Core::Nestopia => Some(crate::fds_disk::FdsCore::Nestopia),
+            _ => None,
+        }.and_then(|kind| crate::fds_disk::file_sides(rom)
+            .map(|sides| crate::fds_disk::Drive::new(kind, sides)));
         let motion = motion_cart(rom, which, platform);
         slot_retro::sensors::set_light_wanted(false);
         slot_retro::sensors::set_tilt_inverted(platform != Platform::Gba);
@@ -965,6 +975,13 @@ impl GameSession {
             }
             // The home console cores run on their own defaults, exactly as
             // RetroArch starts them: region, palette and pads automatic.
+            // Nestopia's FDS defaults, pinned: the first disk goes in at
+            // power-on and reset, and the disk's writes are kept as
+            // Saves/Nestopia/<game>.sav (a UPS patch), as in RetroArch.
+            Core::Nestopia if fds.is_some() => {
+                core.set_option("nestopia_fds_auto_insert", "enabled");
+                core.set_option("nestopia_fds_savefile_format", "sav_ups");
+            }
             Core::Fceumm | Core::Nestopia | Core::Snes9x | Core::Bsnes => {}
             Core::GenesisPlusGx => {
                 // Sega CD and the lock-on adapters are not carts slot. shows.
@@ -1029,7 +1046,9 @@ impl GameSession {
         // Saves/bsnes/<game>.srm like every other core's. Geolith does the
         // same with its MVS NVRAM and memory card (Saves/Geolith/<game>.nv,
         // .mcr; it has no libretro save RAM): upstream Slot aliases it too.
-        let named_rom = if matches!(which, Core::Bsnes | Core::Geolith) && linked_boot.is_none() {
+        // Nestopia writes an FDS game's disk the same way (<game>.sav).
+        let named_rom = if (matches!(which, Core::Bsnes | Core::Geolith)
+            || (which == Core::Nestopia && fds.is_some())) && linked_boot.is_none() {
             Some(named_rom_alias(storage, rom, rom_stem)?)
         } else { None };
         // A multi-disc game starts on the disc it was last played on, so its
@@ -1262,7 +1281,7 @@ impl GameSession {
             analog_now: [[0; 4]; 2],
             frame_count: 0, palette_live, core_kind: which,
             full_pad: matches!(platform, Platform::Snes | Platform::Md | Platform::Psx | Platform::NeoGeo),
-            second_player: !platform.handheld(), port2: 0, layouts: [None, None],
+            second_player: !platform.handheld(), port2: 0, layouts: [None, None], fds,
             blending: None, slot_blending: crate::frame_blend::Mode::Off,
             runahead_video: Vec::new(), runahead_size: (0, 0), runahead_state: Vec::new(),
             // bsnes shows the frame before an unserialize on the first run
@@ -1354,10 +1373,35 @@ impl GameSession {
 
     /// slot.'s buttons on `port` as the core reads them on `frame`.
     fn pad(&self, port: usize, buttons: ButtonMask, turbo: bool, frame: u32) -> ButtonMask {
-        match &self.layouts[port] {
+        let pad = match &self.layouts[port] {
             Some(layout) => ButtonMask(layout.apply(buttons.0, frame)),
             None => pad_buttons(self.full_pad, buttons, turbo, frame),
+        };
+        // An FDS disk change's L / R, after Controls took L1 / R1 away.
+        let disk = if port == 0 { self.fds.as_ref().map_or(0, |d| d.bits(frame)) } else { 0 };
+        ButtonMask(pad.0 | disk)
+    }
+
+    /// An FDS game on FCEUmm or Nestopia: its Change Disk rows.
+    pub fn fds_drive(&self) -> Option<&crate::fds_disk::Drive> { self.fds.as_ref() }
+
+    /// Start an FDS disk change on the next real frame. False when this
+    /// isn't an FDS game, the action doesn't apply, or one is running.
+    pub fn change_disk(&mut self, action: crate::fds_disk::DiskAction) -> bool {
+        if self.in_multiplayer() { return false; }
+        let frame = self.frame_count;
+        let started = self.fds.as_mut().is_some_and(|d| d.start(action, frame));
+        if started {
+            // Run-Ahead and Preemptive Frames sit the change out.
+            self.runahead_video.clear();
+            self.preempt.clear();
         }
+        started
+    }
+
+    /// A disk change is pressing its buttons: no speculative frames.
+    fn disk_busy(&self) -> bool {
+        self.fds.as_ref().is_some_and(|d| d.busy(self.frame_count))
     }
 
     /// Port 2 as the core gets it on `frame`: turbo and X/Y like port 1.
@@ -1415,6 +1459,7 @@ impl GameSession {
         }
         if !advanced { return false; }
         self.frame_count = self.frame_count.wrapping_add(1);
+        if let Some(drive) = self.fds.as_mut() { drive.finish(self.frame_count); }
         if record_rewind && !self.in_multiplayer() {
             if self.scrub_recording {
                 self.scrub_log.frame(crate::scrub_log::FrameInput {
@@ -1544,6 +1589,7 @@ impl GameSession {
         if !self.cheats.is_empty() { self.apply_cheats(); }
         self.runahead_video.clear();
         self.preempt.clear();
+        if let Some(drive) = self.fds.as_mut() { drive.cancel(); }
         self.rewind_frames = 0; self.scrub_log.close();
         self.pending_undo = None;
         Ok(())
@@ -1891,7 +1937,7 @@ impl GameSession {
         self.runahead_video.clear();
         if frames == 0 || frames > 2 || self.runahead_rollback_failed || self.mgba_flash_runahead_guard ||
             self.sma4_runahead_guard ||
-            self.runahead_unavailable || self.in_multiplayer() { return; }
+            self.runahead_unavailable || self.in_multiplayer() || self.disk_busy() { return; }
         if self.prepare_runahead_second_instance(buttons, turbo, frames) { return; }
         if !self.core.speculative_audio_supported() {
             self.runahead_probe.failures += 1;
@@ -2065,6 +2111,9 @@ impl GameSession {
     fn preempt_before_frame(&mut self, buttons: u16, turbo: bool) -> bool {
         let n = self.preempt.frames();
         if n == 0 || self.in_multiplayer() { return true; }
+        // An FDS disk change: no window (a replay would lose the cores'
+        // press edges); it starts again empty after the change.
+        if self.disk_busy() { self.preempt.clear(); return true; }
         let input = (self.both_ports(buttons), turbo);
         if self.preempt.needs_rollback(input) {
             let started = Instant::now();
@@ -2172,6 +2221,7 @@ impl GameSession {
         self.scrub_end();
         self.runahead_video.clear();
         self.preempt.clear();
+        if let Some(drive) = self.fds.as_mut() { drive.cancel(); }
         // Rewind is a real state restoration: finish any older disk snapshot
         // once before moving the core backward in time.
         self.flush_periodic_battery();
@@ -2191,6 +2241,7 @@ impl GameSession {
         if self.scrubbing { return true; }
         self.runahead_video.clear();
         self.preempt.clear();
+        if let Some(drive) = self.fds.as_mut() { drive.cancel(); }
         self.flush_periodic_battery();
         self.core.set_frame_skip(false);
         self.scrubbing = true;
@@ -2921,6 +2972,7 @@ impl GameSession {
         // this explicit time-travel restore (the game state may move back).
         self.flush_periodic_battery();
         self.preempt.clear();
+        if let Some(drive) = self.fds.as_mut() { drive.cancel(); }
         // A state taken on another disc of the game loads on that disc.
         let prior_disc = (self.core.disc_count() >= 2).then(|| self.core.disc_index());
         if let Some(disc) = self.ring.read_disc(stamp) { self.put_disc(disc); }
@@ -2957,6 +3009,7 @@ impl GameSession {
         self.flush_periodic_battery();
         let (_, pending)=self.pending_undo.take().unwrap();
         self.preempt.clear();
+        if let Some(drive) = self.fds.as_mut() { drive.cancel(); }
         self.scrub_log.close();
         match pending {
             PendingUndo::Loaded {prior, prior_disc} => {

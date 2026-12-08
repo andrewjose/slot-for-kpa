@@ -16,6 +16,8 @@ enum Failure {
 #[derive(Default)]
 struct Calls {
     real: usize,
+    /// Port 1 as each real frame saw it.
+    real_input: Vec<u16>,
     predicted: Vec<u16>,
     battery: usize,
     // Port 2 as each real / predicted frame saw it.
@@ -50,9 +52,10 @@ impl RetroCore for CoreFixture {
     fn load(&mut self, _: &Path) -> Result<(), CoreError> {
         Ok(())
     }
-    fn run_frame(&mut self, _: ButtonMask) {
+    fn run_frame(&mut self, input: ButtonMask) {
         let mut calls = self.calls.lock().unwrap();
         calls.real += 1;
+        calls.real_input.push(input.0);
         calls.port2_real.push(self.port2);
         drop(calls);
         self.step();
@@ -177,6 +180,7 @@ fn session(root: &Path, failure: Failure) -> (GameSession, Arc<Mutex<Calls>>) {
         second_player: false,
         port2: 0,
         layouts: [None, None],
+        fds: None,
         blending: None,
         slot_blending: crate::frame_blend::Mode::Off,
         runahead_video: vec![],
@@ -788,3 +792,88 @@ fn an_older_state_without_a_disc_note_loads_on_the_disc_in_the_drive() {
     game.load_manual(&old).unwrap();
     assert_eq!(calls.lock().unwrap().disc_at_restore.last(), Some(&1));
 }
+
+/// FCEUmm's Next Disk Side on frames from `start`: R, L, R, each held
+/// fds_disk::HOLD frames, then fds_disk::GAP released.
+fn fds_expected(len: usize) -> Vec<u16> {
+    use crate::fds_disk::{GAP, HOLD, L, R};
+    let step = (HOLD + GAP) as usize;
+    (0..len).map(|t| if t < 3 * step && t % step < HOLD as usize {
+        [R, L, R][t / step] } else { 0 }).collect()
+}
+
+#[test]
+fn an_fds_disk_change_reaches_the_real_frames_with_run_ahead_held_off() {
+    use crate::fds_disk::{DiskAction, Drive, FdsCore, GAP, HOLD};
+    let root = tempfile::tempdir().unwrap();
+    let (mut game, calls) = session(root.path(), Failure::None);
+    assert!(!game.change_disk(DiskAction::NextSide), "not an FDS game");
+    game.fds = Some(Drive::new(FdsCore::Fceumm, 2));
+    for _ in 0..5 {
+        assert!(game.advance(0, false, false));
+        game.prepare_runahead(0, false, 2);
+    }
+    assert_eq!(calls.lock().unwrap().predicted.len(), 10);
+    assert!(game.change_disk(DiskAction::NextSide));
+    assert!(!game.change_disk(DiskAction::NextSide), "one change at a time");
+    assert!(!game.change_disk(DiskAction::SwitchDisk), "a one-disk game");
+    let len = (3 * (HOLD + GAP)) as usize;
+    for t in 0..len {
+        assert!(game.advance(0, false, false));
+        game.prepare_runahead(0, false, 2);
+        // Until the last frame of the change has run, the real frame shows.
+        assert_eq!(game.runahead_video.is_empty(), t + 1 < len, "frame +{t}");
+    }
+    let calls = calls.lock().unwrap();
+    assert_eq!(&calls.real_input[5..], &fds_expected(len)[..]);
+    // Run-Ahead came back only after the change: no speculative frame
+    // ever saw a press, and the buttons are the player's again.
+    assert_eq!(&calls.predicted[10..], &[0, 0]);
+    assert!(game.fds.as_ref().is_some_and(|d| !d.busy(game.frame_count)));
+}
+
+#[test]
+fn preemptive_frames_sit_out_an_fds_disk_change() {
+    use crate::fds_disk::{DiskAction, Drive, FdsCore, GAP, HOLD};
+    let root = tempfile::tempdir().unwrap();
+    let (mut game, calls) = session(root.path(), Failure::None);
+    game.fds = Some(Drive::new(FdsCore::Nestopia, 4));
+    game.set_preemptive_frames(2);
+    for _ in 0..5 { assert!(game.advance(0, false, false)); }
+    assert!(game.change_disk(DiskAction::SwitchDisk));
+    // The player presses A mid-change: no window is replayed.
+    for t in 0..(HOLD + GAP) {
+        let a = if t >= 3 { ButtonMask::A } else { 0 };
+        assert!(game.advance(a, false, false));
+    }
+    {
+        let calls = calls.lock().unwrap();
+        assert!(calls.predicted.is_empty(), "no replay during the change");
+        // Nestopia's Switch Disk: R alone, with the player's A on top.
+        assert_eq!(calls.real_input[5], crate::fds_disk::R);
+        assert_eq!(calls.real_input[5 + 3], crate::fds_disk::R | ButtonMask::A);
+        assert_eq!(calls.real_input[5 + HOLD as usize], ButtonMask::A);
+    }
+    // Afterwards the window refills, then replays on the next change.
+    for _ in 0..3 { assert!(game.advance(ButtonMask::A, false, false)); }
+    assert!(calls.lock().unwrap().predicted.is_empty());
+    assert!(game.advance(0, false, false));
+    assert_eq!(calls.lock().unwrap().predicted, vec![0, 0]);
+}
+
+#[test]
+fn a_state_load_or_rewind_cancels_an_fds_disk_change() {
+    use crate::fds_disk::{DiskAction, Drive, FdsCore};
+    let root = tempfile::tempdir().unwrap();
+    let (mut game, calls) = session(root.path(), Failure::None);
+    game.fds = Some(Drive::new(FdsCore::Fceumm, 2));
+    for _ in 0..3 { assert!(game.advance(0, false, false)); }
+    assert!(game.change_disk(DiskAction::NextSide));
+    assert!(game.advance(0, false, false));
+    assert_eq!(calls.lock().unwrap().real_input.last(), Some(&crate::fds_disk::R));
+    game.fds.as_mut().unwrap().cancel();
+    assert!(game.advance(0, false, false));
+    assert_eq!(calls.lock().unwrap().real_input.last(), Some(&0));
+    assert!(game.change_disk(DiskAction::NextSide), "a new change can start");
+}
+
