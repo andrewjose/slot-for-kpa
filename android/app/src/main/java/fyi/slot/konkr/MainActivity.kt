@@ -1167,6 +1167,10 @@ open class MainActivity : Activity() {
                 uiVsyncCallbacks.set(0L); uiVsyncOver25ms.set(0L); uiVsyncOver40ms.set(0L)
             }
             override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+                // This GL thread asks for more CPU while a cart goes in
+                // (Android 13+, LaunchBoost); a new one starts over.
+                LaunchBoost.reset()
+                LaunchBoost.join(this@MainActivity)
                 // The GL thread runs the core: give it Android's render-thread
                 // priority so background work never delays a frame.
                 try {
@@ -1214,6 +1218,7 @@ open class MainActivity : Activity() {
                     nativeDrawFrame(if (raSwapLoopApplied) System.nanoTime()
                         else if (displaySyncApplied) latestVsyncFrameNs else 0L)
                     a12NativeUs = (SystemClock.elapsedRealtimeNanos() - beginNativeNs) / 1000L
+                    if (nativeIsPlaying()) LaunchBoost.frame(a12NativeUs * 1000L)
                     // Notify the existing AudioTrack worker that libretro
                     // may have produced samples. Never block GL on audio.
                     if (audioRunning.get() && nativeIsPlaying() &&
@@ -1872,7 +1877,10 @@ open class MainActivity : Activity() {
             return
         }
         val queuedAt = SystemClock.elapsedRealtime()
+        LaunchBoost.loadUp()
         gameLoader.execute {
+            LaunchBoost.join(this@MainActivity)
+            LaunchBoost.loadUp()
             val launchStart = SystemClock.elapsedRealtime()
             val queueWait = launchStart - queuedAt
             if (queueWait > 20) {
