@@ -521,7 +521,9 @@ pub(crate) struct NeoGeoFiles {
 
 /// Geolith's geolith_system_type for the chosen System and the files there
 /// are, or what to tell the player is missing. Auto: Universe BIOS when
-/// neogeo.zip has one, else the MVS, else the AES (aes.zip alone).
+/// neogeo.zip has one, else the MVS, else the AES (aes.zip alone). An MVS
+/// whose region BIOS file is missing gives way to an AES that can boot;
+/// with no AES either, check_mvs_region_bios names the missing file.
 pub(crate) fn neogeo_system(
     choice: crate::settings::NeoGeoSystem, files: NeoGeoFiles,
 ) -> Result<&'static str, &'static str> {
@@ -529,8 +531,9 @@ pub(crate) fn neogeo_system(
     let aes = files.aes_zip || (files.neogeo_zip && files.neogeo_has_aes);
     match choice {
         Auto if files.neogeo_zip && files.neogeo_has_uni => Ok("uni"),
-        Auto if files.neogeo_zip => Ok("mvs"),
+        Auto if files.neogeo_zip && files.neogeo_has_region_bios => Ok("mvs"),
         Auto if aes => Ok("aes"),
+        Auto if files.neogeo_zip => Ok("mvs"),
         Auto => Err("Neo Geo needs neogeo.zip (or aes.zip) in the BIOS folder"),
         Aes if aes => Ok("aes"),
         Aes => Err("Neo Geo AES needs aes.zip in the BIOS folder"),
@@ -3020,6 +3023,17 @@ mod pokemon_flash_guard_tests {
         assert_eq!(neogeo_system(Universe, uni), Ok("uni"));
         assert!(neogeo_system(Universe, mvs).is_err());
         assert!(neogeo_system(Universe, none).is_err());
+    }
+    #[test]
+    fn auto_prefers_a_bootable_aes_to_an_mvs_without_its_region_bios() {
+        use crate::settings::NeoGeoSystem::*;
+        let with_aes = NeoGeoFiles { neogeo_zip: true, neogeo_has_aes: true,
+            ..NeoGeoFiles::default() };
+        assert_eq!(neogeo_system(Auto, with_aes), Ok("aes"));
+        let full = NeoGeoFiles { neogeo_has_region_bios: true, ..with_aes };
+        assert_eq!(neogeo_system(Auto, full), Ok("mvs"));
+        // MVS chosen by hand stays MVS (the pre-check then names the file).
+        assert_eq!(neogeo_system(Mvs, with_aes), Ok("mvs"));
     }
     #[test]
     fn mvs_needs_its_region_bios_file_in_neogeo_zip() {

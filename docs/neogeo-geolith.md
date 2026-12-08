@@ -6,7 +6,7 @@ Status: in progress on branch `feature/neogeo-geolith`. Items marked (unverified
 
 slot. plays Neo Geo games with one emulator, Geolith. You put `.neo` game files in a Neo Geo folder and they show up on their own shelf, like the other systems. Each system keeps its own saves and its own ROM folder.
 
-Neo Geo games need a BIOS file, which is not included and never will be. You supply `neogeo.zip` (arcade-style, MVS) or `aes.zip` (home console style, AES). Put it in the BIOS folder the app already uses. Settings → Systems → Neo Geo has System (Auto / AES / MVS / Universe) and Region (Auto / Japan / USA / Europe) rows. Auto prefers the Universe BIOS, then MVS, then AES; `aes.zip` alone also launches.
+Neo Geo games need a BIOS file, which is not included and never will be. You supply `neogeo.zip` (arcade-style, MVS) or `aes.zip` (home console style, AES). Put it in the BIOS folder the app already uses. Settings → Systems → Neo Geo has System (Auto / AES / MVS / Universe) and Region (Auto / Japan / USA / Europe) rows. Auto prefers the Universe BIOS, then MVS (when `neogeo.zip` has the region's MVS BIOS file), then AES; `aes.zip` alone also launches.
 
 The game cartridge on the shelf has its own mould and shell swatches (see Cart art). Only `.neo` files are supported, not `.zip` sets.
 
