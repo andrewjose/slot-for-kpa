@@ -2978,6 +2978,11 @@ impl GameSession {
 
 impl Drop for GameSession {
     fn drop(&mut self) {
+        // Finish any periodic battery write BEFORE the core field drops: a
+        // core that writes its own files at unload (Geolith's .nv/.mcr) must
+        // not have them replaced afterwards by an older snapshot still in
+        // flight (exit paths that skip save_for_eject's flush).
+        drop(self.battery_writer.take());
         crate::rewind_strip::lock().end(self.strip_session);
         crate::pointer_input::clear_available(self.strip_session);
         // Ejection, Android lifecycle teardown and failed launches must tell
