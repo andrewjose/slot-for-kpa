@@ -3,14 +3,14 @@ use slot_store::Platform;
 #[test]
 fn every_platform_has_a_directory() {
     let names: Vec<&str> = Platform::ALL.iter().map(|p| p.dir_name()).collect();
-    assert_eq!(names, vec!["GBA", "GB", "GBC", "NES", "SNES", "MD", "PSX", "TGCD", "PSP", "N64", "PS2", "NEOGEO"]);
+    assert_eq!(names, vec!["GBA", "GB", "GBC", "NES", "SNES", "MD", "PSX", "TGCD", "PSP", "N64", "PS2", "NEOGEO", "FDS"]);
 }
 
 #[test]
 fn every_platform_is_a_shelf_of_its_own() {
     assert_eq!(Platform::ALL, [Platform::Gba, Platform::Gb, Platform::Gbc,
         Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd,
-        Platform::Psp, Platform::N64, Platform::Ps2, Platform::NeoGeo]);
+        Platform::Psp, Platform::N64, Platform::Ps2, Platform::NeoGeo, Platform::Fds]);
     for (i, p) in Platform::ALL.iter().enumerate() {
         assert!(
             !Platform::ALL[..i].contains(p),
@@ -69,4 +69,25 @@ fn neo_geo_is_a_cart_run_by_geolith() {
     assert!(Platform::NeoGeo.accepts(std::path::Path::new("mslug.neo")));
     assert!(!Platform::NeoGeo.accepts(std::path::Path::new("mslug.zip")));
     assert!(!Platform::NeoGeo.disc() && !Platform::NeoGeo.external() && !Platform::NeoGeo.handheld());
+}
+
+#[test]
+fn fds_is_a_disk_shelf_run_by_the_nes_cores() {
+    use slot_store::{default_key, Core};
+    assert_eq!(Platform::parse("fds"), Some(Platform::Fds));
+    assert_eq!(Platform::parse("FDS"), Some(Platform::Fds));
+    assert_eq!(Platform::Fds.dir_name(), "FDS");
+    assert_eq!(Platform::Fds.name(), "Famicom Disk System");
+    assert_eq!(Platform::Fds.picture(), (256, 240));
+    assert!(Platform::Fds.accepts(std::path::Path::new("Zelda no Densetsu - The Hyrule Fantasy.fds")));
+    assert!(Platform::Fds.accepts(std::path::Path::new("Game.QD")));
+    assert!(!Platform::Fds.accepts(std::path::Path::new("Zelda.nes")));
+    assert!(!Platform::Nes.accepts(std::path::Path::new("Game.fds")));
+    assert!(!Platform::Fds.disc() && !Platform::Fds.external() && !Platform::Fds.handheld());
+    // The same two cores as the NES, FCEUmm first (the NES default; it also reads .qd).
+    assert_eq!(Core::default_for(Platform::Fds), Core::Fceumm);
+    assert_eq!(Core::alternate_for(Platform::Fds), Core::Nestopia);
+    assert!(Core::Fceumm.runs(Platform::Fds) && Core::Nestopia.runs(Platform::Fds));
+    assert!(!Core::single(Platform::Fds));
+    assert_eq!(default_key(Platform::Fds), "fds");
 }

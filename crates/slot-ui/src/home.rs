@@ -30,6 +30,7 @@ impl HomeMould {
             HomeMould::NeoGeo => Platform::NeoGeo,
             HomeMould::Dvd => Platform::Ps2,
             HomeMould::N64 => Platform::N64,
+            HomeMould::Fds => Platform::Fds,
         }
     }
 
@@ -49,6 +50,8 @@ impl HomeMould {
             Platform::Ps2 => Some(HomeMould::Dvd),
             // A Neo Geo (AES style) cartridge, drawn by tools/home-art/neogeo.py.
             Platform::NeoGeo => Some(HomeMould::NeoGeo),
+            // A Famicom Disk System disk card, drawn by tools/home-art/fds.py.
+            Platform::Fds => Some(HomeMould::Fds),
             Platform::Gba | Platform::Gb | Platform::Gbc => None,
         }
     }
@@ -69,6 +72,7 @@ impl HomeMould {
             HomeMould::NeoGeo => Outline::NeoGeo,
             HomeMould::Dvd => Outline::Dvd,
             HomeMould::N64 => Outline::N64,
+            HomeMould::Fds => Outline::Fds,
         }
     }
 
@@ -159,7 +163,7 @@ pub fn home_shell(platform: Platform, stem: &str, region: &str, maker: &str) -> 
         Platform::Md => HomeSystem::Md,
         // One plain shell for every disc: no regional or publisher shells.
         Platform::Gba | Platform::Gb | Platform::Gbc | Platform::Psx | Platform::Tgcd | Platform::Psp
-        | Platform::N64 | Platform::Ps2 | Platform::NeoGeo => return None,
+        | Platform::N64 | Platform::Ps2 | Platform::NeoGeo | Platform::Fds => return None,
     };
     let (mould, colour, glitter) = home_pick(system, stem, region, maker);
     let finish = if glitter { ShellFinish::Glitter } else { ShellFinish::Solid };
@@ -264,6 +268,18 @@ mod tests {
         assert!(lw > lh, "the well is landscape (a guess until a thumbnail is seen)");
         assert_eq!(slot_store::Outline::parse("n64"), Some(slot_store::Outline::N64));
         assert_eq!(HomeMould::N64.outline().platform(), Some(Platform::N64));
+    }
+
+    #[test]
+    fn fds_games_wear_their_own_disk_card_with_a_near_square_well() {
+        assert_eq!(HomeMould::default_for(Platform::Fds), Some(HomeMould::Fds));
+        // A real FDS front cover is 512x520 (0.985): the well shows it whole.
+        let (_, _, lw, lh) = HomeMould::Fds.art().label;
+        assert!((lw as f32 / lh as f32 - 512.0 / 520.0).abs() < 0.01);
+        assert_eq!(slot_store::Outline::parse("fds"), Some(slot_store::Outline::Fds));
+        assert_eq!(HomeMould::Fds.outline().platform(), Some(Platform::Fds));
+        assert_eq!(HomeMould::Fds.platform(), Platform::Fds);
+        assert_eq!(HomeMould::of_name("fds"), Some(HomeMould::Fds));
     }
 
     #[test]
