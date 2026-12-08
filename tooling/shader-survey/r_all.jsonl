@@ -1,0 +1,563 @@
+{"preset": "anti-aliasing/aa-shader-4.0-level2.glslp", "ok": true, "gl_error": 0, "ms": [269.2, 47.7, 46.6], "sizes": [[512, 448], [1024, 896], [1440, 1080]], "mean": 68.16409143518518, "black": false}
+{"preset": "anti-aliasing/aa-shader-4.0.glslp", "ok": true, "gl_error": 0, "ms": [264.1, 60.7, 62.1], "sizes": [[1440, 1080], [1440, 1080]], "mean": 71.45824052640603, "black": false}
+{"preset": "anti-aliasing/advanced-aa.glslp", "ok": true, "gl_error": 0, "ms": [129.4, 12.0, 9.8], "sizes": [[512, 448], [1440, 1080]], "mean": 71.03724387002744, "black": false}
+{"preset": "anti-aliasing/fxaa+linear.glslp", "ok": true, "gl_error": 0, "ms": [127.8, 13.7, 8.0], "sizes": [[256, 224], [1440, 1080]], "mean": 67.6133359053498, "black": false}
+{"preset": "anti-aliasing/fxaa.glslp", "ok": true, "gl_error": 0, "ms": [46.4, 45.7, 48.6], "sizes": [[256, 224]], "mean": 70.0231123542524, "black": false}
+{"preset": "anti-aliasing/reverse-aa.glslp", "ok": true, "gl_error": 0, "ms": [60.3, 10.1, 10.1], "sizes": [[512, 448]], "mean": 71.20207004458162, "black": false}
+{"preset": "bilinear.glslp", "ok": true, "gl_error": 0, "ms": [5.9, 5.1, 5.0], "sizes": [[1440, 1080]], "mean": 71.16764574759945, "black": false}
+{"preset": "blurs/dual_filter_2_pass.glslp", "ok": true, "gl_error": 0, "ms": [239.8, 28.7, 28.2], "sizes": [[256, 224], [128, 112], [256, 224], [1440, 1080]], "mean": 0.0, "black": true}
+{"preset": "blurs/dual_filter_4_pass.glslp", "ok": false, "gl_error": 1282, "ms": [36.2, 26.0, 25.4], "sizes": [[256, 224], [128, 112], [64, 56], [128, 112], [256, 224], [1440, 1080]], "mean": 0.0, "black": true}
+{"preset": "blurs/dual_filter_6_pass.glslp", "ok": false, "gl_error": 1282, "ms": [33.6, 26.4, 26.5], "sizes": [[256, 224], [128, 112], [64, 56], [32, 28], [64, 56], [128, 112], [256, 224], [1440, 1080]], "mean": 0.0, "black": true}
+{"preset": "blurs/gauss_4tap.glslp", "ok": false, "gl_error": 1282, "ms": [129.2, 9.7, 8.6], "sizes": [[256, 224], [256, 224]], "mean": 71.18964420438958, "black": false}
+{"preset": "blurs/gizmo-composite-blur.glslp", "ok": true, "gl_error": 0, "ms": [192.7, 23.0, 22.8], "sizes": [[1440, 1080]], "mean": 71.18203703703703, "black": false}
+{"preset": "blurs/kawase_blur_5pass.glslp", "ok": true, "gl_error": 0, "ms": [303.3, 25.6, 25.1], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 105.24387345679013, "black": false}
+{"preset": "blurs/kawase_blur_9pass.glslp", "ok": true, "gl_error": 0, "ms": [228.6, 31.0, 30.5], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 124.34180684156378, "black": false}
+{"preset": "blurs/kawase_glow.glslp", "ok": true, "gl_error": 0, "ms": [82.0, 26.9, 27.2], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 94.28862268518519, "black": false}
+{"preset": "borders/bigblur.glslp", "ok": true, "gl_error": 0, "ms": [462.0, 19.5, 17.3], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 82.4996493484225, "black": false}
+{"preset": "borders/blur_fill.glslp", "ok": true, "gl_error": 0, "ms": [656.5, 31.4, 30.9], "sizes": [[256, 224], [256, 224], [256, 224], [282, 246], [141, 123], [70, 62], [35, 31], [70, 62], [140, 124], [280, 248], [1440, 1080]], "mean": 0.0, "black": true}
+{"preset": "borders/blur_fill_stronger_blur.glslp", "ok": false, "gl_error": 1282, "ms": [38.8, 26.1, 27.2], "sizes": [[256, 224], [256, 224], [256, 224], [179, 157], [90, 78], [45, 39], [22, 20], [44, 40], [88, 80], [176, 160], [1440, 1080]], "mean": 0.0, "black": true}
+{"preset": "borders/blur_fill_weaker_blur.glslp", "ok": false, "gl_error": 1282, "ms": [422.8, 45.1, 38.9], "sizes": [[256, 224], [256, 224], [256, 224], [512, 448], [256, 224], [128, 112], [64, 56], [128, 112], [256, 224], [512, 448], [1440, 1080]], "mean": 0.0, "black": true}
+{"preset": "borders/color-grid.glslp", "ok": false, "gl_error": 1282, "ms": [115.6, 14.6, 9.4], "sizes": [[1440, 1080]], "mean": 61.918002400548694, "black": false}
+{"preset": "borders/gameboy-player/gameboy-player-crt-easymode.glslp", "ok": true, "gl_error": 0, "ms": [240.6, 33.0, 25.2], "sizes": [[608, 448], [1440, 1080]], "mean": 96.81075188614541, "black": false}
+{"preset": "borders/gameboy-player/gameboy-player-crt-geom-1x.glslp", "ok": true, "gl_error": 0, "ms": [620.6, 150.6, 159.8], "sizes": [[640, 480], [1440, 1080]], "mean": 66.9691767403978, "black": false}
+{"preset": "borders/gameboy-player/gameboy-player-crt-royale.glslp", "ok": true, "gl_error": 0, "ms": [1099.3, 257.0, 222.1], "sizes": [[608, 448], [608, 448], [608, 1080], [320, 240], [320, 240], [320, 240], [64, 68], [90, 68], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 77.00063957475994, "black": false}
+{"preset": "borders/gameboy-player/gameboy-player-gba-color+crt-easymode.glslp", "ok": true, "gl_error": 0, "ms": [88.1, 26.5, 26.0], "sizes": [[256, 224], [608, 448], [1440, 1080]], "mean": 94.60284529320988, "black": false}
+{"preset": "borders/gameboy-player/gameboy-player-gba-color.glslp", "ok": true, "gl_error": 0, "ms": [8.4, 6.3, 6.3], "sizes": [[256, 224], [608, 448]], "mean": 61.75579989711934, "black": false}
+{"preset": "borders/gameboy-player/gameboy-player-tvout+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [409.4, 27.1, 19.9], "sizes": [[608, 448], [1440, 448], [1440, 448], [1440, 448], [1440, 1080]], "mean": 20.0857010888203, "black": false}
+{"preset": "borders/gameboy-player/gameboy-player-tvout-gba-color+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [45.2, 36.6, 21.0], "sizes": [[256, 224], [608, 448], [1440, 448], [1440, 448], [1440, 448], [1440, 1080]], "mean": 19.331043810013718, "black": false}
+{"preset": "borders/gameboy-player/gameboy-player-tvout-gba-color.glslp", "ok": true, "gl_error": 0, "ms": [22.9, 17.1, 16.7], "sizes": [[256, 224], [608, 448], [1440, 448], [1440, 448], [1440, 1080]], "mean": 38.64805469821673, "black": false}
+{"preset": "borders/gameboy-player/gameboy-player-tvout.glslp", "ok": true, "gl_error": 0, "ms": [19.8, 15.7, 15.5], "sizes": [[608, 448], [1440, 448], [1440, 448], [1440, 1080]], "mean": 39.566866855281205, "black": false}
+{"preset": "borders/gameboy-player/gameboy-player.glslp", "ok": true, "gl_error": 0, "ms": [6.8, 5.2, 5.1], "sizes": [[608, 448]], "mean": 62.14456147119341, "black": false}
+{"preset": "borders/imgborder/imgborder-1080p.glslp", "ok": true, "gl_error": 0, "ms": [60.5, 11.0, 5.4], "sizes": [[1440, 1080]], "mean": 76.86825703017833, "black": false}
+{"preset": "borders/imgborder/imgborder-1440p.glslp", "ok": true, "gl_error": 0, "ms": [59.9, 8.0, 6.3], "sizes": [[1440, 1080]], "mean": 83.13261959876543, "black": false}
+{"preset": "borders/imgborder/imgborder-2160p.glslp", "ok": true, "gl_error": 0, "ms": [55.4, 6.1, 5.7], "sizes": [[1440, 1080]], "mean": 92.47019290123457, "black": false}
+{"preset": "borders/imgborder/imgborder-2560x1600.glslp", "ok": true, "gl_error": 0, "ms": [6.7, 6.2, 5.6], "sizes": [[1440, 1080]], "mean": 83.13261959876543, "black": false}
+{"preset": "borders/mudlord.glslp", "ok": true, "gl_error": 0, "ms": [135.9, 13.4, 11.8], "sizes": [[1440, 1080]], "mean": 89.97722436556927, "black": false}
+{"preset": "borders/sgb/sgb-crt-easymode.glslp", "ok": true, "gl_error": 0, "ms": [227.3, 24.4, 24.2], "sizes": [[256, 224], [1440, 1080]], "mean": 86.13719928840878, "black": false}
+{"preset": "borders/sgb/sgb-crt-geom-1x.glslp", "ok": true, "gl_error": 0, "ms": [212.8, 156.3, 160.9], "sizes": [[256, 224], [1440, 1080]], "mean": 69.74560206618656, "black": false}
+{"preset": "borders/sgb/sgb-crt-royale.glslp", "ok": true, "gl_error": 0, "ms": [342.9, 210.0, 225.0], "sizes": [[256, 224], [256, 224], [256, 1080], [320, 240], [320, 240], [320, 240], [64, 68], [90, 68], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 74.35132951817559, "black": false}
+{"preset": "borders/sgb/sgb-gbc-color-tvout+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [264.2, 14.5, 13.0], "sizes": [[256, 224], [256, 224], [1440, 224], [1440, 224], [1440, 448], [1440, 1080]], "mean": 20.93917866941015, "black": false}
+{"preset": "borders/sgb/sgb-gbc-color.glslp", "ok": true, "gl_error": 0, "ms": [14.1, 6.5, 6.3], "sizes": [[256, 224], [256, 224]], "mean": 69.03368998628258, "black": false}
+{"preset": "borders/sgb/sgb-tvout+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [26.0, 18.8, 17.3], "sizes": [[256, 224], [1440, 224], [1440, 224], [1440, 448], [1440, 1080]], "mean": 20.106067815500687, "black": false}
+{"preset": "borders/sgb/sgb.glslp", "ok": true, "gl_error": 0, "ms": [6.6, 5.4, 6.1], "sizes": [[256, 224]], "mean": 68.88514274691359, "black": false}
+{"preset": "borders/sgba/sgba-gba-color.glslp", "ok": true, "gl_error": 0, "ms": [85.4, 11.9, 7.1], "sizes": [[256, 224], [320, 240]], "mean": 43.92534164951989, "black": false}
+{"preset": "borders/sgba/sgba-tvout+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [25.7, 18.1, 14.2], "sizes": [[320, 240], [1440, 240], [1440, 240], [1440, 480], [1440, 1080]], "mean": 17.213519590192043, "black": false}
+{"preset": "borders/sgba/sgba-tvout-gba-color+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [22.3, 13.6, 13.7], "sizes": [[256, 224], [320, 240], [1440, 240], [1440, 240], [1440, 480], [1440, 1080]], "mean": 16.77268711419753, "black": false}
+{"preset": "borders/sgba/sgba.glslp", "ok": true, "gl_error": 0, "ms": [18.5, 5.8, 5.4], "sizes": [[320, 240]], "mean": 44.022832861796985, "black": false}
+{"preset": "borders/shiny-iterations.glslp", "ok": true, "gl_error": 0, "ms": [627.4, 137.7, 137.3], "sizes": [[1440, 1080]], "mean": 77.29588070130316, "black": false}
+{"preset": "borders/snow.glslp", "ok": true, "gl_error": 0, "ms": [145.3, 45.0, 44.8], "sizes": [[1440, 1080]], "mean": 70.67509795096022, "black": false}
+{"preset": "borders/voronoi.glslp", "ok": true, "gl_error": 0, "ms": [252.4, 93.6, 93.3], "sizes": [[1440, 1080]], "mean": 73.75879951131687, "black": false}
+{"preset": "borders/water.glslp", "ok": true, "gl_error": 0, "ms": [98.3, 10.9, 9.0], "sizes": [[1440, 1080]], "mean": 77.03850587277091, "black": false}
+{"preset": "cel/MMJ_Cel_Shader.glslp", "ok": true, "gl_error": 0, "ms": [107.5, 19.1, 18.5], "sizes": [[1440, 1080]], "mean": 80.24489797668038, "black": false}
+{"preset": "cel/advcartoon.glslp", "ok": false, "error": "VS 0:64(18): error: initializer of global variable `OGL2Param' must be a constant expression\n"}
+{"preset": "cel/presets/MMJ_Cel_Shader_strong.glslp", "ok": true, "gl_error": 0, "ms": [428.1, 40.9, 40.4], "sizes": [[256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 59.46851594650206, "black": false}
+{"preset": "crt/CRT-beam.glslp", "ok": true, "gl_error": 0, "ms": [349.3, 21.9, 21.3], "sizes": [[1440, 1080]], "mean": 46.98003215020576, "black": false}
+{"preset": "crt/GritsScanlines.glslp", "ok": true, "gl_error": 0, "ms": [66.6, 9.3, 8.7], "sizes": [[256, 896], [1440, 1080]], "mean": 55.225350437242795, "black": false}
+{"preset": "crt/crt-1tap.glslp", "ok": true, "gl_error": 0, "ms": [69.1, 14.4, 12.5], "sizes": [[1440, 1080]], "mean": 0.0, "black": true}
+{"preset": "crt/crt-2tap.glslp", "ok": false, "gl_error": 1282, "ms": [92.1, 16.2, 15.7], "sizes": [[1440, 1080]], "mean": 0.0, "black": true}
+{"preset": "crt/crt-Cyclon.glslp", "ok": false, "gl_error": 1282, "ms": [310.9, 29.6, 29.6], "sizes": [[1440, 1080]], "mean": 58.76925090020576, "black": false}
+{"preset": "crt/crt-aperture.glslp", "ok": true, "gl_error": 0, "ms": [633.9, 233.5, 238.5], "sizes": [[1440, 1080]], "mean": 66.24271369170096, "black": false}
+{"preset": "crt/crt-blurPi-soft.glslp", "ok": true, "gl_error": 0, "ms": [132.2, 10.7, 8.0], "sizes": [[256, 224], [1440, 1080]], "mean": 68.9586314729081, "black": false}
+{"preset": "crt/crt-blurPi.glslp", "ok": true, "gl_error": 0, "ms": [49.5, 6.9, 5.1], "sizes": [[256, 224], [1440, 1080]], "mean": 68.81860553840878, "black": false}
+{"preset": "crt/crt-caligari.glslp", "ok": true, "gl_error": 0, "ms": [177.7, 63.4, 63.4], "sizes": [[1440, 1080]], "mean": 67.70927512002743, "black": false}
+{"preset": "crt/crt-cgwg-fast.glslp", "ok": true, "gl_error": 0, "ms": [134.4, 28.4, 23.5], "sizes": [[1440, 1080]], "mean": 56.99386917009602, "black": false}
+{"preset": "crt/crt-consumer-1w-ntsc.glslp", "ok": true, "gl_error": 0, "ms": [223.3, 24.0, 23.2], "sizes": [[256, 224], [256, 224], [1440, 1080]], "mean": 60.14667588305898, "black": false}
+{"preset": "crt/crt-consumer-arcade.glslp", "ok": true, "gl_error": 0, "ms": [144.0, 21.0, 18.3], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 71.07077846364884, "black": false}
+{"preset": "crt/crt-consumer-classic.glslp", "ok": true, "gl_error": 0, "ms": [538.5, 47.2, 47.6], "sizes": [[1440, 1080]], "mean": 54.80239411865569, "black": false}
+{"preset": "crt/crt-consumer.glslp", "ok": true, "gl_error": 0, "ms": [676.6, 46.5, 39.8], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 69.869122085048, "black": false}
+{"preset": "crt/crt-easymode-halation.glslp", "ok": true, "gl_error": 0, "ms": [388.3, 56.6, 55.0], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 62.92008616255144, "black": false}
+{"preset": "crt/crt-easymode.glslp", "ok": true, "gl_error": 0, "ms": [24.8, 25.0, 23.6], "sizes": [[1440, 1080]], "mean": 67.86920331790124, "black": false}
+{"preset": "crt/crt-gdv-mini.glslp", "ok": true, "gl_error": 0, "ms": [256.2, 21.2, 22.0], "sizes": [[1440, 1080]], "mean": 61.13349194101509, "black": false}
+{"preset": "crt/crt-geom-mini.glslp", "ok": true, "gl_error": 0, "ms": [72.1, 16.8, 11.1], "sizes": [[256, 224], [1440, 1080]], "mean": 55.345023791152265, "black": false}
+{"preset": "crt/crt-geom.glslp", "ok": true, "gl_error": 0, "ms": [142.0, 134.9, 134.8], "sizes": [[1440, 1080]], "mean": 56.65669002914952, "black": false}
+{"preset": "crt/crt-guest-dr-venom-fast.glslp", "ok": true, "gl_error": 0, "ms": [541.8, 27.0, 26.2], "sizes": [[256, 224], [256, 224], [256, 224], [1440, 224], [1440, 1080]], "mean": 62.325300497256514, "black": false}
+{"preset": "crt/crt-guest-dr-venom.glslp", "ok": true, "gl_error": 0, "ms": [1404.6, 95.2, 102.6], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 73.57008187585734, "black": false}
+{"preset": "crt/crt-guest-sm.glslp", "ok": true, "gl_error": 0, "ms": [211.4, 23.8, 23.6], "sizes": [[256, 224], [1440, 1080]], "mean": 56.3996324159808, "black": false}
+{"preset": "crt/crt-hyllian-3d.glslp", "ok": true, "gl_error": 0, "ms": [385.6, 123.6, 118.7], "sizes": [[1440, 1080]], "mean": 89.61977280521262, "black": false}
+{"preset": "crt/crt-hyllian-fast.glslp", "ok": true, "gl_error": 0, "ms": [57.3, 10.7, 6.5], "sizes": [[1440, 1080]], "mean": 53.14824138374485, "black": false}
+{"preset": "crt/crt-hyllian-multipass.glslp", "ok": true, "gl_error": 0, "ms": [191.2, 23.7, 23.5], "sizes": [[1440, 224], [1440, 1080]], "mean": 64.04690693587105, "black": false}
+{"preset": "crt/crt-interlaced-halation.glslp", "ok": true, "gl_error": 0, "ms": [803.0, 37.5, 36.3], "sizes": [[256, 224], [256, 224], [768, 672], [1440, 1080]], "mean": 70.73205139746227, "black": false}
+{"preset": "crt/crt-lottes-fast.glslp", "ok": true, "gl_error": 0, "ms": [309.2, 42.7, 42.1], "sizes": [[1440, 1080]], "mean": 62.008873242455415, "black": false}
+{"preset": "crt/crt-lottes-mini.glslp", "ok": true, "gl_error": 0, "ms": [169.4, 19.5, 19.4], "sizes": [[256, 224], [1440, 1080]], "mean": 61.40961098251029, "black": false}
+{"preset": "crt/crt-lottes-multipass.glslp", "ok": true, "gl_error": 0, "ms": [877.2, 80.3, 80.0], "sizes": [[256, 224], [1440, 1080]], "mean": 71.52603845164609, "black": false}
+{"preset": "crt/crt-lottes.glslp", "ok": true, "gl_error": 0, "ms": [968.3, 187.8, 197.5], "sizes": [[1440, 1080]], "mean": 67.22347479423868, "black": false}
+{"preset": "crt/crt-mattias.glslp", "ok": true, "gl_error": 0, "ms": [3073.2, 1033.7, 1029.8], "sizes": [[1440, 1080]], "mean": 61.44758487654321, "black": false}
+{"preset": "crt/crt-nes-mini.glslp", "ok": true, "gl_error": 0, "ms": [52.2, 7.1, 6.2], "sizes": [[1440, 1080]], "mean": 67.93688443072702, "black": false}
+{"preset": "crt/crt-nobody.glslp", "ok": true, "gl_error": 0, "ms": [162.6, 51.6, 50.7], "sizes": [[1440, 1080]], "mean": 72.63786951303155, "black": false}
+{"preset": "crt/crt-pi-vertical.glslp", "ok": true, "gl_error": 0, "ms": [231.2, 32.9, 38.1], "sizes": [[1440, 1080]], "mean": 50.62026148834019, "black": false}
+{"preset": "crt/crt-pi.glslp", "ok": true, "gl_error": 0, "ms": [13.9, 10.3, 10.2], "sizes": [[1440, 1080]], "mean": 50.03747599451303, "black": false}
+{"preset": "crt/crt-potato-BVM.glslp", "ok": true, "gl_error": 0, "ms": [70.5, 14.4, 9.3], "sizes": [[1440, 1080]], "mean": 35.86466778120713, "black": false}
+{"preset": "crt/crt-potato-cool.glslp", "ok": true, "gl_error": 0, "ms": [55.8, 5.1, 5.1], "sizes": [[1440, 1080]], "mean": 55.262458847736625, "black": false}
+{"preset": "crt/crt-potato-warm.glslp", "ok": true, "gl_error": 0, "ms": [11.7, 6.0, 6.0], "sizes": [[1440, 1080]], "mean": 55.547325102880656, "black": false}
+{"preset": "crt/crt-royale-fake-bloom-intel.glslp", "ok": true, "gl_error": 0, "ms": [910.8, 104.2, 103.5], "sizes": [[256, 224], [256, 1080], [400, 300], [400, 300], [400, 300], [1440, 1080], [1440, 1080]], "mean": 75.35800604423868, "black": false}
+{"preset": "crt/crt-royale-fake-bloom.glslp", "ok": true, "gl_error": 0, "ms": [1778.4, 101.3, 95.8], "sizes": [[256, 224], [256, 1080], [400, 300], [400, 300], [400, 300], [64, 68], [90, 68], [1440, 1080], [1440, 1080]], "mean": 43.72681048525377, "black": false}
+{"preset": "crt/crt-royale-ntsc-256px-composite.glslp", "ok": true, "gl_error": 0, "ms": [339.3, 212.7, 218.0], "sizes": [[1024, 224], [512, 224], [512, 224], [512, 1080], [320, 240], [320, 240], [320, 240], [64, 68], [90, 68], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 65.88977709190672, "black": false}
+{"preset": "crt/crt-royale-ntsc-256px-svideo.glslp", "ok": true, "gl_error": 0, "ms": [328.1, 220.1, 220.7], "sizes": [[1536, 224], [768, 224], [768, 224], [768, 1080], [320, 240], [320, 240], [320, 240], [64, 68], [90, 68], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 66.6161278292181, "black": false}
+{"preset": "crt/crt-royale-ntsc-320px-composite.glslp", "ok": true, "gl_error": 0, "ms": [346.5, 220.6, 223.4], "sizes": [[1280, 224], [640, 224], [640, 224], [640, 1080], [320, 240], [320, 240], [320, 240], [64, 68], [90, 68], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 65.97971622085048, "black": false}
+{"preset": "crt/crt-royale-ntsc-320px-svideo.glslp", "ok": true, "gl_error": 0, "ms": [304.1, 229.4, 235.3], "sizes": [[1920, 224], [960, 224], [960, 224], [960, 1080], [320, 240], [320, 240], [320, 240], [64, 68], [90, 68], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 66.73169860253772, "black": false}
+{"preset": "crt/crt-royale.glslp", "ok": true, "gl_error": 0, "ms": [198.0, 183.6, 187.3], "sizes": [[256, 224], [256, 1080], [320, 240], [320, 240], [320, 240], [64, 68], [90, 68], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 68.36932055898491, "black": false}
+{"preset": "crt/crt-sines.glslp", "ok": true, "gl_error": 0, "ms": [136.2, 16.2, 15.9], "sizes": [[256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 60.47115890775034, "black": false}
+{"preset": "crt/crt-torridgristle.glslp", "ok": true, "gl_error": 0, "ms": [419.3, 59.0, 83.0], "sizes": [[256, 224], [768, 672], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 65.89864754801097, "black": false}
+{"preset": "crt/crt-yo6-KV-M1420B-fast.glslp", "ok": true, "gl_error": 0, "ms": [128.2, 27.4, 20.1], "sizes": [[439, 233], [1684, 1329], [1440, 1080]], "mean": 45.73955868484225, "black": false}
+{"preset": "crt/crt-yo6-KV-M1420B-sharp.glslp", "ok": true, "gl_error": 0, "ms": [623.3, 56.4, 55.6], "sizes": [[439, 233], [1684, 1329], [1440, 1080]], "mean": 45.75152284807956, "black": false}
+{"preset": "crt/crt-yo6-KV-M1420B.glslp", "ok": true, "gl_error": 0, "ms": [58.9, 53.0, 52.6], "sizes": [[439, 233], [1684, 1329], [1440, 1080]], "mean": 45.722387474279834, "black": false}
+{"preset": "crt/crtglow_gauss.glslp", "ok": true, "gl_error": 0, "ms": [428.0, 58.7, 51.2], "sizes": [[256, 224], [1440, 224], [1440, 1080], [1440, 1080], [360, 270], [360, 270], [1440, 1080]], "mean": 83.50401298868313, "black": false}
+{"preset": "crt/crtglow_gauss_ntsc_3phase.glslp", "ok": true, "gl_error": 0, "ms": [210.2, 60.7, 62.8], "sizes": [[1024, 224], [512, 224], [1440, 224], [1440, 1080], [1440, 1080], [360, 270], [360, 270], [1440, 1080]], "mean": 80.75888224451303, "black": false}
+{"preset": "crt/crtglow_lanczos.glslp", "ok": true, "gl_error": 0, "ms": [279.0, 50.1, 50.1], "sizes": [[256, 224], [1440, 224], [1440, 1080], [1440, 1080], [360, 270], [360, 270], [1440, 1080]], "mean": 85.08366919581619, "black": false}
+{"preset": "crt/crtsim.glslp", "ok": true, "gl_error": 0, "ms": [402.1, 24.3, 18.3], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 75.61466499485597, "black": false}
+{"preset": "crt/fake-CRT-Geom-potato.glslp", "ok": true, "gl_error": 0, "ms": [76.0, 18.1, 13.1], "sizes": [[256, 224], [1440, 1080]], "mean": 58.768042052469134, "black": false}
+{"preset": "crt/fake-CRT-Geom.glslp", "ok": true, "gl_error": 0, "ms": [149.7, 20.2, 19.2], "sizes": [[256, 224], [1440, 1080]], "mean": 51.79007866083676, "black": false}
+{"preset": "crt/fakelottes-geom-mini.glslp", "ok": true, "gl_error": 0, "ms": [104.8, 11.0, 10.8], "sizes": [[1440, 1080]], "mean": 54.61240012002744, "black": false}
+{"preset": "crt/fakelottes-geom.glslp", "ok": true, "gl_error": 0, "ms": [133.2, 13.0, 12.8], "sizes": [[1440, 1080]], "mean": 52.68197788065844, "black": false}
+{"preset": "crt/fakelottes.glslp", "ok": true, "gl_error": 0, "ms": [113.1, 11.5, 11.5], "sizes": [[1440, 1080]], "mean": 52.72265625, "black": false}
+{"preset": "crt/gizmo-crt.glslp", "ok": true, "gl_error": 0, "ms": [228.6, 16.5, 16.1], "sizes": [[1440, 1080]], "mean": 69.30291195130316, "black": false}
+{"preset": "crt/gizmo-slotmask-crt.glslp", "ok": true, "gl_error": 0, "ms": [271.8, 30.2, 30.4], "sizes": [[1440, 1080]], "mean": 52.170110168038406, "black": false}
+{"preset": "crt/gtuv50.glslp", "ok": true, "gl_error": 0, "ms": [336.4, 59.1, 53.7], "sizes": [[256, 224], [1440, 224], [1440, 1080]], "mean": 65.90099729938271, "black": false}
+{"preset": "crt/metacrt.glslp", "ok": true, "gl_error": 0, "ms": [419.5, 87.9, 88.0], "sizes": [[1440, 1080]], "mean": 81.59280114026063, "black": false}
+{"preset": "crt/phosphorlut.glslp", "ok": true, "gl_error": 0, "ms": [375.2, 86.1, 77.5], "sizes": [[512, 448], [512, 448], [512, 448], [2048, 896], [1440, 1080]], "mean": 45.689869255829905, "black": false}
+{"preset": "crt/smuberstep-glow.glslp", "ok": true, "gl_error": 0, "ms": [312.8, 70.6, 70.2], "sizes": [[1440, 1080]], "mean": 71.42144675925925, "black": false}
+{"preset": "crt/tvout-tweaks-linearized-multipass.glslp", "ok": true, "gl_error": 0, "ms": [189.8, 22.6, 17.5], "sizes": [[256, 224], [1440, 224]], "mean": 73.41395061728394, "black": false}
+{"preset": "crt/yee64.glslp", "ok": true, "gl_error": 0, "ms": [79.1, 16.4, 10.8], "sizes": [[1440, 1080]], "mean": 63.53758487654321, "black": false}
+{"preset": "crt/yeetron.glslp", "ok": true, "gl_error": 0, "ms": [47.1, 5.2, 5.0], "sizes": [[1440, 1080]], "mean": 63.465858624828535, "black": false}
+{"preset": "crt/zfast-composite.glslp", "ok": true, "gl_error": 0, "ms": [120.3, 22.2, 16.4], "sizes": [[256, 224], [1440, 1080]], "mean": 66.43879586762688, "black": false}
+{"preset": "crt/zfast-crt.glslp", "ok": true, "gl_error": 0, "ms": [10.7, 6.1, 6.1], "sizes": [[1440, 1080]], "mean": 62.19676976165981, "black": false}
+{"preset": "crt/zfast_crt_geo.glslp", "ok": true, "gl_error": 0, "ms": [51.6, 11.9, 7.8], "sizes": [[1440, 1080]], "mean": 66.45302147633745, "black": false}
+{"preset": "crt/zfast_crt_geo_svideo.glslp", "ok": true, "gl_error": 0, "ms": [62.4, 15.2, 10.1], "sizes": [[1440, 1080]], "mean": 66.63235082304527, "black": false}
+{"preset": "crt/zfast_crt_nogeo.glslp", "ok": true, "gl_error": 0, "ms": [61.8, 7.7, 12.7], "sizes": [[1440, 1080]], "mean": 65.97584233539095, "black": false}
+{"preset": "crt/zfast_crt_nogeo_svideo.glslp", "ok": true, "gl_error": 0, "ms": [58.3, 9.8, 9.0], "sizes": [[1440, 1080]], "mean": 70.250202760631, "black": false}
+{"preset": "cubic/bicubic.glslp", "ok": true, "gl_error": 0, "ms": [346.3, 21.1, 19.3], "sizes": [[1440, 1080]], "mean": 71.26041023662552, "black": false}
+{"preset": "cubic/catmull-rom-fast.glslp", "ok": true, "gl_error": 0, "ms": [105.6, 10.6, 9.3], "sizes": [[1440, 224], [1440, 1080]], "mean": 71.24537272805213, "black": false}
+{"preset": "cubic/catmull-rom.glslp", "ok": true, "gl_error": 0, "ms": [187.8, 22.6, 22.5], "sizes": [[1440, 1080]], "mean": 71.3721324159808, "black": false}
+{"preset": "cubic/cubic-gamma-correct.glslp", "ok": true, "gl_error": 0, "ms": [213.2, 27.6, 29.7], "sizes": [[256, 224], [1440, 1080]], "mean": 77.89622320816187, "black": false}
+{"preset": "cubic/cubic.glslp", "ok": true, "gl_error": 0, "ms": [126.8, 15.0, 11.6], "sizes": [[1440, 1080]], "mean": 71.38032986111111, "black": false}
+{"preset": "cubic/spline16-fast.glslp", "ok": true, "gl_error": 0, "ms": [225.8, 10.9, 9.6], "sizes": [[1440, 224], [1440, 1080]], "mean": 71.2696579218107, "black": false}
+{"preset": "cut/cut1.glslp", "ok": true, "gl_error": 0, "ms": [225.0, 15.6, 15.5], "sizes": [[1440, 1080]], "mean": 71.06105516975309, "black": false}
+{"preset": "cut/cut2.glslp", "ok": true, "gl_error": 0, "ms": [263.7, 20.5, 19.1], "sizes": [[256, 224], [1440, 1080]], "mean": 70.86499807098765, "black": false}
+{"preset": "cut/cut3.glslp", "ok": true, "gl_error": 0, "ms": [602.6, 17.9, 21.3], "sizes": [[256, 224], [256, 224], [1440, 1080]], "mean": 71.08233710562415, "black": false}
+{"preset": "ddt/ddt.glslp", "ok": true, "gl_error": 0, "ms": [55.5, 7.6, 6.2], "sizes": [[1440, 1080]], "mean": 71.08349987139918, "black": false}
+{"preset": "deblur/sedi.glslp", "ok": true, "gl_error": 0, "ms": [308.3, 54.0, 54.8], "sizes": [[1440, 1080]], "mean": 71.08923525377229, "black": false}
+{"preset": "denoisers/fast-bilateral-super-xbr-4p.glslp", "ok": true, "gl_error": 0, "ms": [607.5, 44.0, 42.9], "sizes": [[256, 224], [256, 224], [512, 448], [512, 448], [1024, 896], [1440, 1080]], "mean": 71.41613404492455, "black": false}
+{"preset": "denoisers/fast-bilateral-super-xbr-6p.glslp", "ok": true, "gl_error": 0, "ms": [183.6, 55.7, 55.3], "sizes": [[256, 224], [256, 224], [512, 448], [512, 448], [512, 448], [1024, 896], [1024, 896], [1440, 1080]], "mean": 71.26210412379973, "black": false}
+{"preset": "denoisers/fast-bilateral-super-xbr-natural-vision.glslp", "ok": false, "error": "FS 0:116(7): error: syntax error, unexpected NEW_IDENTIFIER\n"}
+{"preset": "denoisers/fast-bilateral-super-xbr.glslp", "ok": true, "gl_error": 0, "ms": [38.3, 33.1, 33.1], "sizes": [[256, 224], [256, 224], [512, 448], [512, 448], [1440, 1080]], "mean": 71.34767768347051, "black": false}
+{"preset": "denoisers/fast-bilateral.glslp", "ok": true, "gl_error": 0, "ms": [210.7, 36.8, 41.0], "sizes": [[1440, 1080]], "mean": 70.98331640089164, "black": false}
+{"preset": "denoisers/median_3x3.glslp", "ok": true, "gl_error": 0, "ms": [101.1, 13.1, 12.2], "sizes": [[256, 224]], "mean": 69.8003504372428, "black": false}
+{"preset": "denoisers/median_5x5.glslp", "ok": true, "gl_error": 0, "ms": [184.6, 32.0, 31.1], "sizes": [[256, 224]], "mean": 69.03848915466392, "black": false}
+{"preset": "denoisers/slow-bilateral.glslp", "ok": true, "gl_error": 0, "ms": [712.9, 519.6, 529.7], "sizes": [[256, 224]], "mean": 71.13606610082304, "black": false}
+{"preset": "dithering/bayer_4x4.glslp", "ok": true, "gl_error": 0, "ms": [116.0, 10.8, 9.6], "sizes": [[1440, 1080]], "mean": 71.37719050068587, "black": false}
+{"preset": "dithering/cbod_v1.glslp", "ok": true, "gl_error": 0, "ms": [79.1, 5.5, 7.2], "sizes": [[256, 224], [256, 224]], "mean": 71.05763181584362, "black": false}
+{"preset": "dithering/gdapt.glslp", "ok": true, "gl_error": 0, "ms": [160.4, 9.1, 8.8], "sizes": [[256, 224], [256, 224]], "mean": 70.98336076817559, "black": false}
+{"preset": "dithering/gendither.glslp", "ok": true, "gl_error": 0, "ms": [102.6, 14.8, 14.5], "sizes": [[1440, 1080]], "mean": 61.61905907064472, "black": false}
+{"preset": "dithering/mdapt.glslp", "ok": true, "gl_error": 0, "ms": [670.1, 27.4, 27.2], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224]], "mean": 70.98336076817559, "black": false}
+{"preset": "dithering/sgenpt-mix.glslp", "ok": true, "gl_error": 0, "ms": [228.2, 41.1, 41.0], "sizes": [[256, 224]], "mean": 70.98276663237311, "black": false}
+{"preset": "eagle/super-eagle.glslp", "ok": true, "gl_error": 0, "ms": [82.4, 7.6, 7.4], "sizes": [[512, 448], [1440, 1080]], "mean": 70.99293745713305, "black": false}
+{"preset": "film/technicolor.glslp", "ok": true, "gl_error": 0, "ms": [169.8, 12.4, 12.7], "sizes": [[256, 224], [1440, 1080]], "mean": 35.017757415980796, "black": false}
+{"preset": "fsr/fsr-easu.glslp", "ok": true, "gl_error": 0, "ms": [161.8, 26.9, 27.1], "sizes": [[1440, 1080]], "mean": 71.19623499657064, "black": false}
+{"preset": "fsr/fsr.glslp", "ok": true, "gl_error": 0, "ms": [105.4, 41.6, 41.7], "sizes": [[1440, 1080], [1440, 1080]], "mean": 71.22075531550068, "black": false}
+{"preset": "gpu/3dfx_4x1.glslp", "ok": true, "gl_error": 0, "ms": [191.3, 11.3, 13.4], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 85.45186406893004, "black": false}
+{"preset": "handheld/PT_SkyWalker541.glslp", "ok": true, "gl_error": 0, "ms": [352.5, 13.2, 12.9], "sizes": [[1440, 1080]], "mean": 74.67149434156379, "black": false}
+{"preset": "handheld/agb001-gba-color-motionblur.glslp", "ok": true, "gl_error": 0, "ms": [205.9, 30.3, 29.4], "sizes": [[256, 224], [1024, 896], [1440, 1080]], "mean": 21.562991898148148, "black": false}
+{"preset": "handheld/agb001.glslp", "ok": true, "gl_error": 0, "ms": [13.0, 10.5, 10.3], "sizes": [[1024, 896], [1440, 1080]], "mean": 35.29499507030178, "black": false}
+{"preset": "handheld/ags001-gba-color-motionblur.glslp", "ok": true, "gl_error": 0, "ms": [135.2, 35.0, 26.3], "sizes": [[256, 224], [1024, 896], [1024, 896], [1440, 1080]], "mean": 69.2667146776406, "black": false}
+{"preset": "handheld/ags001.glslp", "ok": true, "gl_error": 0, "ms": [26.4, 15.0, 14.9], "sizes": [[1024, 896], [1440, 1080]], "mean": 70.42886038237312, "black": false}
+{"preset": "handheld/authentic_gbc.glslp", "ok": true, "gl_error": 0, "ms": [463.5, 58.4, 58.2], "sizes": [[256, 224], [1440, 1080]], "mean": 43.400083590534976, "black": false}
+{"preset": "handheld/authentic_gbc_fast.glslp", "ok": true, "gl_error": 0, "ms": [268.8, 18.2, 17.9], "sizes": [[256, 224], [1440, 1080]], "mean": 43.550588563100135, "black": false}
+{"preset": "handheld/authentic_gbc_single_pass.glslp", "ok": true, "gl_error": 0, "ms": [496.8, 99.7, 98.4], "sizes": [[1440, 1080]], "mean": 43.400083590534976, "black": false}
+{"preset": "handheld/bevel.glslp", "ok": true, "gl_error": 0, "ms": [88.1, 16.9, 16.9], "sizes": [[1440, 1080]], "mean": 85.89987397119341, "black": false}
+{"preset": "handheld/console-border/dmg-2x.glslp", "ok": true, "gl_error": 0, "ms": [474.2, 69.4, 71.8], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 35.79317451131687, "black": false}
+{"preset": "handheld/console-border/dmg-3x.glslp", "ok": true, "gl_error": 0, "ms": [74.0, 60.0, 59.5], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 75.45049961419753, "black": false}
+{"preset": "handheld/console-border/dmg-4x.glslp", "ok": true, "gl_error": 0, "ms": [72.2, 62.4, 57.7], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 104.36037830075446, "black": false}
+{"preset": "handheld/console-border/dmg-5x.glslp", "ok": true, "gl_error": 0, "ms": [71.5, 63.4, 59.3], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 102.7132767489712, "black": false}
+{"preset": "handheld/console-border/dmg-6x.glslp", "ok": true, "gl_error": 0, "ms": [69.3, 62.8, 61.6], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 88.8908230452675, "black": false}
+{"preset": "handheld/console-border/gb-dmg-alt-2x.glslp", "ok": true, "gl_error": 0, "ms": [408.0, 63.0, 60.8], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 63.80805769890261, "black": false}
+{"preset": "handheld/console-border/gb-dmg-alt-3x.glslp", "ok": true, "gl_error": 0, "ms": [71.9, 60.3, 60.0], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 77.17917738340192, "black": false}
+{"preset": "handheld/console-border/gb-dmg-alt-4x.glslp", "ok": true, "gl_error": 0, "ms": [81.4, 62.9, 62.6], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 107.42962105624143, "black": false}
+{"preset": "handheld/console-border/gb-dmg-alt-5x.glslp", "ok": true, "gl_error": 0, "ms": [78.1, 71.6, 73.2], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 107.50923161008231, "black": false}
+{"preset": "handheld/console-border/gb-dmg-alt-6x.glslp", "ok": true, "gl_error": 0, "ms": [81.6, 70.8, 66.3], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 95.79924618484225, "black": false}
+{"preset": "handheld/console-border/gb-dmg-alt-7x.glslp", "ok": true, "gl_error": 0, "ms": [74.4, 74.6, 76.0], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 99.06423782578875, "black": false}
+{"preset": "handheld/console-border/gb-light-alt-2x.glslp", "ok": true, "gl_error": 0, "ms": [70.6, 61.4, 64.0], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 42.020545696159125, "black": false}
+{"preset": "handheld/console-border/gb-light-alt-3x.glslp", "ok": true, "gl_error": 0, "ms": [75.7, 63.8, 64.1], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 23.8272254372428, "black": false}
+{"preset": "handheld/console-border/gb-light-alt-4x.glslp", "ok": true, "gl_error": 0, "ms": [82.7, 60.5, 59.9], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 39.85309027777778, "black": false}
+{"preset": "handheld/console-border/gb-light-alt-5x.glslp", "ok": true, "gl_error": 0, "ms": [91.9, 70.1, 76.2], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 58.49027842078189, "black": false}
+{"preset": "handheld/console-border/gb-light-alt-6x.glslp", "ok": true, "gl_error": 0, "ms": [80.9, 78.2, 70.4], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 78.48098508230453, "black": false}
+{"preset": "handheld/console-border/gb-light-alt-7x.glslp", "ok": true, "gl_error": 0, "ms": [73.7, 69.9, 68.4], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 97.59955118312757, "black": false}
+{"preset": "handheld/console-border/gb-pocket-2x.glslp", "ok": true, "gl_error": 0, "ms": [70.5, 60.3, 59.7], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 12.132978609396433, "black": false}
+{"preset": "handheld/console-border/gb-pocket-3x.glslp", "ok": true, "gl_error": 0, "ms": [121.2, 57.8, 64.0], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 26.748725780178326, "black": false}
+{"preset": "handheld/console-border/gb-pocket-4x.glslp", "ok": true, "gl_error": 0, "ms": [70.3, 66.4, 61.9], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 45.04324052640604, "black": false}
+{"preset": "handheld/console-border/gb-pocket-5x.glslp", "ok": true, "gl_error": 0, "ms": [64.5, 56.9, 56.1], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 66.60367519718793, "black": false}
+{"preset": "handheld/console-border/gb-pocket-6x.glslp", "ok": true, "gl_error": 0, "ms": [63.9, 56.8, 54.3], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 90.16516225137174, "black": false}
+{"preset": "handheld/console-border/gb-pocket-alt-2x.glslp", "ok": true, "gl_error": 0, "ms": [78.5, 58.2, 58.6], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 49.73857124485597, "black": false}
+{"preset": "handheld/console-border/gb-pocket-alt-3x.glslp", "ok": true, "gl_error": 0, "ms": [70.8, 55.2, 52.6], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 27.084268475651577, "black": false}
+{"preset": "handheld/console-border/gb-pocket-alt-4x.glslp", "ok": true, "gl_error": 0, "ms": [69.4, 66.4, 58.5], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 45.6436443329904, "black": false}
+{"preset": "handheld/console-border/gb-pocket-alt-5x.glslp", "ok": true, "gl_error": 0, "ms": [76.0, 63.9, 63.7], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 67.5363730281207, "black": false}
+{"preset": "handheld/console-border/gb-pocket-alt-6x.glslp", "ok": true, "gl_error": 0, "ms": [81.2, 74.8, 63.7], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 91.50858196159122, "black": false}
+{"preset": "handheld/console-border/gb-pocket-alt-7x.glslp", "ok": true, "gl_error": 0, "ms": [79.2, 64.3, 66.1], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 115.33171746399177, "black": false}
+{"preset": "handheld/console-border/gba-2x.glslp", "ok": true, "gl_error": 0, "ms": [309.2, 17.9, 16.5], "sizes": [[256, 224], [256, 224], [512, 448], [1440, 1080]], "mean": 15.108756858710562, "black": false}
+{"preset": "handheld/console-border/gba-3x.glslp", "ok": true, "gl_error": 0, "ms": [76.2, 34.1, 27.9], "sizes": [[256, 224], [256, 224], [768, 672], [1440, 1080]], "mean": 28.919522462277094, "black": false}
+{"preset": "handheld/console-border/gba-4x.glslp", "ok": true, "gl_error": 0, "ms": [31.6, 24.6, 24.7], "sizes": [[256, 224], [256, 224], [1024, 896], [1440, 1080]], "mean": 30.667942386831275, "black": false}
+{"preset": "handheld/console-border/gba-5x.glslp", "ok": true, "gl_error": 0, "ms": [37.9, 31.1, 30.5], "sizes": [[256, 224], [256, 224], [1280, 1120], [1440, 1080]], "mean": 19.75413173010974, "black": false}
+{"preset": "handheld/console-border/gba-6x.glslp", "ok": true, "gl_error": 0, "ms": [43.6, 38.3, 37.9], "sizes": [[256, 224], [256, 224], [1536, 1344], [1440, 1080]], "mean": 17.730415380658435, "black": false}
+{"preset": "handheld/console-border/gba-lcd-grid-v2-2x.glslp", "ok": true, "gl_error": 0, "ms": [97.3, 23.6, 20.4], "sizes": [[256, 224], [512, 448], [512, 448], [1440, 1080]], "mean": 18.309269975994514, "black": false}
+{"preset": "handheld/console-border/gba-lcd-grid-v2-3x.glslp", "ok": true, "gl_error": 0, "ms": [107.0, 36.3, 28.4], "sizes": [[256, 224], [768, 672], [768, 672], [1440, 1080]], "mean": 36.28142189643347, "black": false}
+{"preset": "handheld/console-border/gba-lcd-grid-v2-4x.glslp", "ok": true, "gl_error": 0, "ms": [46.5, 38.8, 37.8], "sizes": [[256, 224], [1024, 896], [1024, 896], [1440, 1080]], "mean": 44.45827417695473, "black": false}
+{"preset": "handheld/console-border/gba-lcd-grid-v2-5x.glslp", "ok": true, "gl_error": 0, "ms": [64.5, 55.9, 55.8], "sizes": [[256, 224], [1280, 1120], [1280, 1120], [1440, 1080]], "mean": 50.01191700960219, "black": false}
+{"preset": "handheld/console-border/gba-lcd-grid-v2-6x.glslp", "ok": true, "gl_error": 0, "ms": [82.2, 74.4, 72.3], "sizes": [[256, 224], [1536, 1344], [1536, 1344], [1440, 1080]], "mean": 51.51338348765432, "black": false}
+{"preset": "handheld/console-border/gba-retro-v2-2x.glslp", "ok": true, "gl_error": 0, "ms": [104.0, 18.9, 16.5], "sizes": [[256, 224], [256, 224], [512, 448], [1440, 1080]], "mean": 19.06824502743484, "black": false}
+{"preset": "handheld/console-border/gba-retro-v2-3x.glslp", "ok": true, "gl_error": 0, "ms": [38.7, 22.3, 21.4], "sizes": [[256, 224], [256, 224], [768, 672], [1440, 1080]], "mean": 39.45642146776406, "black": false}
+{"preset": "handheld/console-border/gba-retro-v2-4x.glslp", "ok": true, "gl_error": 0, "ms": [31.4, 23.3, 22.6], "sizes": [[256, 224], [256, 224], [1024, 896], [1440, 1080]], "mean": 50.17862268518518, "black": false}
+{"preset": "handheld/console-border/gba-retro-v2-5x.glslp", "ok": true, "gl_error": 0, "ms": [32.8, 29.5, 29.9], "sizes": [[256, 224], [256, 224], [1280, 1120], [1440, 1080]], "mean": 60.68423182441701, "black": false}
+{"preset": "handheld/console-border/gba-retro-v2-6x.glslp", "ok": true, "gl_error": 0, "ms": [45.1, 38.7, 38.9], "sizes": [[256, 224], [256, 224], [1536, 1344], [1440, 1080]], "mean": 69.40580118312756, "black": false}
+{"preset": "handheld/console-border/gbc-2x.glslp", "ok": true, "gl_error": 0, "ms": [20.5, 12.1, 11.6], "sizes": [[512, 448], [1440, 1080]], "mean": 15.301595293209877, "black": false}
+{"preset": "handheld/console-border/gbc-3x.glslp", "ok": true, "gl_error": 0, "ms": [38.7, 17.2, 24.5], "sizes": [[768, 672], [1440, 1080]], "mean": 31.380955718449933, "black": false}
+{"preset": "handheld/console-border/gbc-4x.glslp", "ok": true, "gl_error": 0, "ms": [26.0, 21.7, 21.6], "sizes": [[1024, 896], [1440, 1080]], "mean": 42.811370241769545, "black": false}
+{"preset": "handheld/console-border/gbc-5x.glslp", "ok": true, "gl_error": 0, "ms": [32.9, 30.0, 25.8], "sizes": [[1280, 1120], [1440, 1080]], "mean": 52.9438346622085, "black": false}
+{"preset": "handheld/console-border/gbc-6x.glslp", "ok": true, "gl_error": 0, "ms": [43.6, 38.2, 36.1], "sizes": [[1536, 1344], [1440, 1080]], "mean": 48.31126628943758, "black": false}
+{"preset": "handheld/console-border/gbc-lcd-grid-v2-2x.glslp", "ok": true, "gl_error": 0, "ms": [33.4, 18.5, 18.2], "sizes": [[256, 224], [512, 448], [512, 448], [1440, 1080]], "mean": 16.65465192043896, "black": false}
+{"preset": "handheld/console-border/gbc-lcd-grid-v2-3x.glslp", "ok": true, "gl_error": 0, "ms": [75.3, 27.3, 26.3], "sizes": [[256, 224], [768, 672], [768, 672], [1440, 1080]], "mean": 34.48952996399177, "black": false}
+{"preset": "handheld/console-border/gbc-lcd-grid-v2-4x.glslp", "ok": true, "gl_error": 0, "ms": [45.4, 39.7, 36.9], "sizes": [[256, 224], [1024, 896], [1024, 896], [1440, 1080]], "mean": 48.16086312585734, "black": false}
+{"preset": "handheld/console-border/gbc-lcd-grid-v2-5x.glslp", "ok": true, "gl_error": 0, "ms": [62.1, 50.5, 50.5], "sizes": [[256, 224], [1280, 1120], [1280, 1120], [1440, 1080]], "mean": 61.46331125685871, "black": false}
+{"preset": "handheld/console-border/gbc-lcd-grid-v2-6x.glslp", "ok": true, "gl_error": 0, "ms": [81.7, 72.7, 73.2], "sizes": [[256, 224], [1536, 1344], [1536, 1344], [1440, 1080]], "mean": 60.79113297325103, "black": false}
+{"preset": "handheld/console-border/gbc-lcd-grid-v2-7x.glslp", "ok": true, "gl_error": 0, "ms": [106.4, 96.6, 95.6], "sizes": [[256, 224], [1792, 1568], [1792, 1568], [1440, 1080]], "mean": 70.82337105624143, "black": false}
+{"preset": "handheld/console-border/gbc-retro-v2-2x.glslp", "ok": true, "gl_error": 0, "ms": [21.7, 15.3, 14.5], "sizes": [[256, 224], [256, 224], [512, 448], [1440, 1080]], "mean": 15.677991255144033, "black": false}
+{"preset": "handheld/console-border/gbc-retro-v2-3x.glslp", "ok": true, "gl_error": 0, "ms": [26.6, 17.8, 18.1], "sizes": [[256, 224], [256, 224], [768, 672], [1440, 1080]], "mean": 33.73043295610425, "black": false}
+{"preset": "handheld/console-border/gbc-retro-v2-4x.glslp", "ok": true, "gl_error": 0, "ms": [33.4, 29.0, 26.8], "sizes": [[256, 224], [256, 224], [1024, 896], [1440, 1080]], "mean": 47.86384645061728, "black": false}
+{"preset": "handheld/console-border/gbc-retro-v2-5x.glslp", "ok": true, "gl_error": 0, "ms": [44.7, 37.4, 32.3], "sizes": [[256, 224], [256, 224], [1280, 1120], [1440, 1080]], "mean": 62.87401298868313, "black": false}
+{"preset": "handheld/console-border/gbc-retro-v2-6x.glslp", "ok": true, "gl_error": 0, "ms": [50.1, 43.7, 46.8], "sizes": [[256, 224], [256, 224], [1536, 1344], [1440, 1080]], "mean": 65.1298778292181, "black": false}
+{"preset": "handheld/console-border/gbc-retro-v2-7x.glslp", "ok": true, "gl_error": 0, "ms": [64.7, 51.3, 47.8], "sizes": [[256, 224], [256, 224], [1792, 1568], [1440, 1080]], "mean": 77.58528699417009, "black": false}
+{"preset": "handheld/console-border/gg-2x.glslp", "ok": true, "gl_error": 0, "ms": [37.7, 29.9, 25.6], "sizes": [[1229, 896], [1440, 1080]], "mean": 25.201827846364882, "black": false}
+{"preset": "handheld/console-border/gg-3x.glslp", "ok": true, "gl_error": 0, "ms": [33.3, 19.3, 18.8], "sizes": [[922, 672], [1440, 1080]], "mean": 48.283628257887514, "black": false}
+{"preset": "handheld/console-border/gg-4x.glslp", "ok": true, "gl_error": 0, "ms": [35.3, 28.9, 26.6], "sizes": [[1229, 896], [1440, 1080]], "mean": 59.92370756172839, "black": false}
+{"preset": "handheld/console-border/gg-5x.glslp", "ok": true, "gl_error": 0, "ms": [35.2, 32.5, 36.6], "sizes": [[1536, 1120], [1440, 1080]], "mean": 76.79016546639232, "black": false}
+{"preset": "handheld/console-border/gg-6x.glslp", "ok": true, "gl_error": 0, "ms": [52.2, 42.8, 42.1], "sizes": [[1843, 1344], [1440, 1080]], "mean": 62.36542545438957, "black": false}
+{"preset": "handheld/console-border/ngpc-2x.glslp", "ok": true, "gl_error": 0, "ms": [94.7, 27.4, 27.6], "sizes": [[1024, 896], [1440, 1080]], "mean": 11.562687757201646, "black": false}
+{"preset": "handheld/console-border/ngpc-3x.glslp", "ok": true, "gl_error": 0, "ms": [31.9, 27.1, 26.9], "sizes": [[1024, 896], [1440, 1080]], "mean": 25.92643882887517, "black": false}
+{"preset": "handheld/console-border/ngpc-4x.glslp", "ok": true, "gl_error": 0, "ms": [33.5, 22.1, 21.4], "sizes": [[1024, 896], [1440, 1080]], "mean": 40.57162637174211, "black": false}
+{"preset": "handheld/console-border/ngpc-5x.glslp", "ok": true, "gl_error": 0, "ms": [89.9, 38.5, 37.6], "sizes": [[1536, 1344], [1440, 1080]], "mean": 36.41794474451303, "black": false}
+{"preset": "handheld/console-border/ngpc-6x.glslp", "ok": true, "gl_error": 0, "ms": [37.5, 36.6, 36.2], "sizes": [[1536, 1344], [1440, 1080]], "mean": 36.54952203360768, "black": false}
+{"preset": "handheld/console-border/psp-2x.glslp", "ok": true, "gl_error": 0, "ms": [74.4, 14.3, 12.8], "sizes": [[1024, 896], [1440, 1080]], "mean": 32.29971493484225, "black": false}
+{"preset": "handheld/console-border/psp-3x.glslp", "ok": true, "gl_error": 0, "ms": [29.1, 21.0, 20.8], "sizes": [[1024, 896], [1440, 1080]], "mean": 33.19186342592592, "black": false}
+{"preset": "handheld/console-border/psp-4x.glslp", "ok": true, "gl_error": 0, "ms": [23.9, 26.5, 20.6], "sizes": [[1024, 896], [1440, 1080]], "mean": 24.610812328532237, "black": false}
+{"preset": "handheld/console-border/psp-5x.glslp", "ok": true, "gl_error": 0, "ms": [82.8, 30.0, 30.1], "sizes": [[1280, 1120], [1440, 1080]], "mean": 37.488967764060355, "black": false}
+{"preset": "handheld/console-border/psp-6x.glslp", "ok": true, "gl_error": 0, "ms": [43.2, 35.4, 35.7], "sizes": [[1536, 1344], [1440, 1080]], "mean": 45.09901063100137, "black": false}
+{"preset": "handheld/dot.glslp", "ok": true, "gl_error": 0, "ms": [90.6, 15.8, 12.8], "sizes": [[1440, 1080]], "mean": 60.229633273319614, "black": false}
+{"preset": "handheld/ds-hybrid-sabr.glslp", "ok": true, "gl_error": 0, "ms": [183.6, 14.9, 9.7], "sizes": [[512, 448], [1440, 1080]], "mean": 57.509676783264744, "black": false}
+{"preset": "handheld/ds-hybrid-scalefx.glslp", "ok": true, "gl_error": 0, "ms": [125.7, 25.2, 17.8], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [768, 672], [1440, 1080]], "mean": 57.286991383744855, "black": false}
+{"preset": "handheld/gameboy-light.glslp", "ok": true, "gl_error": 0, "ms": [355.4, 56.9, 66.7], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 120.28368848593965, "black": false}
+{"preset": "handheld/gameboy-pocket.glslp", "ok": true, "gl_error": 0, "ms": [75.2, 55.0, 48.6], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 144.47001328875172, "black": false}
+{"preset": "handheld/gameboy.glslp", "ok": true, "gl_error": 0, "ms": [50.7, 45.8, 48.2], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 105.0919339420439, "black": false}
+{"preset": "handheld/gb-dot-matrix-DMG.glslp", "ok": true, "gl_error": 0, "ms": [249.9, 34.4, 33.0], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080]], "mean": 114.08805684156378, "black": false}
+{"preset": "handheld/gb-dot-matrix-inverted.glslp", "ok": true, "gl_error": 0, "ms": [35.8, 33.4, 31.3], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080]], "mean": 179.84978395061728, "black": false}
+{"preset": "handheld/gb-dot-matrix-light.glslp", "ok": true, "gl_error": 0, "ms": [33.2, 29.9, 28.7], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080]], "mean": 73.75340835048011, "black": false}
+{"preset": "handheld/gb-dot-matrix-pocket.glslp", "ok": true, "gl_error": 0, "ms": [35.0, 31.1, 30.2], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080]], "mean": 97.03136981310014, "black": false}
+{"preset": "handheld/gb-dot-matrix-white.glslp", "ok": true, "gl_error": 0, "ms": [37.8, 34.4, 30.4], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080]], "mean": 198.63594007201647, "black": false}
+{"preset": "handheld/gb-palette-dmg.glslp", "ok": true, "gl_error": 0, "ms": [35.3, 5.4, 4.4], "sizes": [[256, 224]], "mean": 77.71198345336077, "black": false}
+{"preset": "handheld/gb-palette-light.glslp", "ok": true, "gl_error": 0, "ms": [5.8, 8.1, 7.9], "sizes": [[256, 224]], "mean": 98.65116362311386, "black": false}
+{"preset": "handheld/gb-palette-pocket.glslp", "ok": true, "gl_error": 0, "ms": [6.4, 4.3, 4.3], "sizes": [[256, 224]], "mean": 100.35170481824417, "black": false}
+{"preset": "handheld/gba-color.glslp", "ok": true, "gl_error": 0, "ms": [33.3, 24.4, 24.3], "sizes": [[256, 224]], "mean": 67.07028185013718, "black": false}
+{"preset": "handheld/gba-dot-matrix-white-720p.glslp", "ok": true, "gl_error": 0, "ms": [186.7, 54.7, 51.8], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080]], "mean": 165.90543145576132, "black": false}
+{"preset": "handheld/gba-dot-matrix-white.glslp", "ok": true, "gl_error": 0, "ms": [37.5, 27.8, 27.7], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080]], "mean": 164.3571542781207, "black": false}
+{"preset": "handheld/gbc-color.glslp", "ok": true, "gl_error": 0, "ms": [16.9, 15.8, 20.9], "sizes": [[256, 224]], "mean": 80.90450360082305, "black": false}
+{"preset": "handheld/gbc-dot-matrix-white.glslp", "ok": true, "gl_error": 0, "ms": [29.9, 26.5, 28.2], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080]], "mean": 125.0237712191358, "black": false}
+{"preset": "handheld/gbc-gambatte-color.glslp", "ok": true, "gl_error": 0, "ms": [30.8, 3.6, 3.7], "sizes": [[256, 224]], "mean": 70.96806455761318, "black": false}
+{"preset": "handheld/lcd-grid-v2-gba-color-motionblur.glslp", "ok": true, "gl_error": 0, "ms": [59.2, 51.5, 45.5], "sizes": [[256, 224], [1440, 1080], [1440, 1080]], "mean": 43.93500750171468, "black": false}
+{"preset": "handheld/lcd-grid-v2-gba-color.glslp", "ok": true, "gl_error": 0, "ms": [47.1, 44.5, 44.7], "sizes": [[1440, 1080], [1440, 1080]], "mean": 43.93500750171468, "black": false}
+{"preset": "handheld/lcd-grid-v2-gbc-color-motionblur.glslp", "ok": true, "gl_error": 0, "ms": [47.6, 45.1, 45.6], "sizes": [[256, 224], [1440, 1080], [1440, 1080]], "mean": 67.11842828360768, "black": false}
+{"preset": "handheld/lcd-grid-v2-gbc-color.glslp", "ok": true, "gl_error": 0, "ms": [61.9, 58.8, 52.9], "sizes": [[1440, 1080], [1440, 1080]], "mean": 67.11842828360768, "black": false}
+{"preset": "handheld/lcd-grid-v2-motionblur.glslp", "ok": true, "gl_error": 0, "ms": [31.3, 27.8, 27.5], "sizes": [[256, 224], [1440, 1080]], "mean": 47.52752036179698, "black": false}
+{"preset": "handheld/lcd-grid-v2-nds-color-motionblur.glslp", "ok": true, "gl_error": 0, "ms": [92.9, 46.2, 47.1], "sizes": [[256, 224], [1440, 1080], [1440, 1080]], "mean": 49.28130551268861, "black": false}
+{"preset": "handheld/lcd-grid-v2-nds-color.glslp", "ok": true, "gl_error": 0, "ms": [48.0, 45.7, 45.1], "sizes": [[1440, 1080], [1440, 1080]], "mean": 49.28130551268861, "black": false}
+{"preset": "handheld/lcd-grid-v2-palm-color-motionblur.glslp", "ok": true, "gl_error": 0, "ms": [93.8, 47.5, 46.8], "sizes": [[256, 224], [1440, 1080], [1440, 1080]], "mean": 53.275272633744855, "black": false}
+{"preset": "handheld/lcd-grid-v2-palm-color.glslp", "ok": true, "gl_error": 0, "ms": [47.0, 47.6, 53.5], "sizes": [[1440, 1080], [1440, 1080]], "mean": 53.275272633744855, "black": false}
+{"preset": "handheld/lcd-grid-v2-psp-color-motionblur.glslp", "ok": true, "gl_error": 0, "ms": [124.2, 50.3, 51.2], "sizes": [[256, 224], [1440, 1080], [1440, 1080]], "mean": 50.177317815500686, "black": false}
+{"preset": "handheld/lcd-grid-v2-psp-color.glslp", "ok": true, "gl_error": 0, "ms": [48.2, 49.2, 50.7], "sizes": [[1440, 1080], [1440, 1080]], "mean": 50.177317815500686, "black": false}
+{"preset": "handheld/lcd-grid-v2-vba-color-motionblur.glslp", "ok": true, "gl_error": 0, "ms": [102.4, 46.5, 46.7], "sizes": [[256, 224], [1440, 1080], [1440, 1080]], "mean": 33.157840577846365, "black": false}
+{"preset": "handheld/lcd-grid-v2-vba-color.glslp", "ok": true, "gl_error": 0, "ms": [54.1, 50.8, 51.2], "sizes": [[1440, 1080], [1440, 1080]], "mean": 33.157840577846365, "black": false}
+{"preset": "handheld/lcd-grid-v2.glslp", "ok": true, "gl_error": 0, "ms": [39.3, 37.0, 37.2], "sizes": [[1440, 1080]], "mean": 47.52752036179698, "black": false}
+{"preset": "handheld/lcd-grid.glslp", "ok": true, "gl_error": 0, "ms": [23.6, 23.4, 22.4], "sizes": [[1440, 1080]], "mean": 47.360605281207135, "black": false}
+{"preset": "handheld/lcd-shader-gba-color.glslp", "ok": true, "gl_error": 0, "ms": [312.3, 58.0, 82.2], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 29.09414437585734, "black": false}
+{"preset": "handheld/lcd-shader-gbc-color.glslp", "ok": true, "gl_error": 0, "ms": [71.5, 57.0, 54.7], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 39.667344821673524, "black": false}
+{"preset": "handheld/lcd-shader-nds-color.glslp", "ok": true, "gl_error": 0, "ms": [70.9, 69.7, 56.2], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 30.940203189300412, "black": false}
+{"preset": "handheld/lcd-shader-palm-color.glslp", "ok": true, "gl_error": 0, "ms": [57.9, 48.5, 52.4], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 33.495558984910836, "black": false}
+{"preset": "handheld/lcd-shader-psp-color.glslp", "ok": true, "gl_error": 0, "ms": [60.1, 53.4, 51.6], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 31.370719735939645, "black": false}
+{"preset": "handheld/lcd-shader-vba-color.glslp", "ok": true, "gl_error": 0, "ms": [75.6, 54.3, 51.0], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 23.50556712962963, "black": false}
+{"preset": "handheld/lcd-shader.glslp", "ok": true, "gl_error": 0, "ms": [38.8, 27.0, 26.3], "sizes": [[1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 29.108831232853223, "black": false}
+{"preset": "handheld/lcd1x.glslp", "ok": true, "gl_error": 0, "ms": [38.2, 7.0, 5.0], "sizes": [[1440, 1080]], "mean": 53.603970550411525, "black": false}
+{"preset": "handheld/lcd1x_nds.glslp", "ok": true, "gl_error": 0, "ms": [67.9, 10.0, 9.8], "sizes": [[1440, 1080]], "mean": 52.397192858367625, "black": false}
+{"preset": "handheld/lcd1x_psp.glslp", "ok": true, "gl_error": 0, "ms": [79.0, 24.1, 16.3], "sizes": [[1440, 1080]], "mean": 54.73759730795611, "black": false}
+{"preset": "handheld/lcd3x.glslp", "ok": true, "gl_error": 0, "ms": [75.3, 12.8, 5.8], "sizes": [[1440, 1080]], "mean": 53.440839334705075, "black": false}
+{"preset": "handheld/nds-color.glslp", "ok": true, "gl_error": 0, "ms": [51.1, 18.9, 16.7], "sizes": [[256, 224]], "mean": 69.38820280349795, "black": false}
+{"preset": "handheld/nds.glslp", "ok": true, "gl_error": 0, "ms": [132.6, 34.1, 34.1], "sizes": [[256, 224], [1440, 1080], [1440, 1080]], "mean": 41.955130529835394, "black": false}
+{"preset": "handheld/palm-color.glslp", "ok": true, "gl_error": 0, "ms": [50.8, 16.0, 16.1], "sizes": [[256, 224]], "mean": 74.05337577160493, "black": false}
+{"preset": "handheld/pixel_transparency.glslp", "ok": true, "gl_error": 0, "ms": [200.4, 18.0, 17.8], "sizes": [[1440, 1080]], "mean": 56.743446502057616, "black": false}
+{"preset": "handheld/psp-color.glslp", "ok": true, "gl_error": 0, "ms": [49.8, 16.0, 15.8], "sizes": [[256, 224]], "mean": 72.48462641460905, "black": false}
+{"preset": "handheld/retro-v2.glslp", "ok": true, "gl_error": 0, "ms": [24.8, 19.1, 19.0], "sizes": [[1440, 1080]], "mean": 66.71222886659808, "black": false}
+{"preset": "handheld/sameboy-dmg-response-time.glslp", "ok": true, "gl_error": 0, "ms": [134.3, 9.9, 6.9], "sizes": [[256, 224], [256, 224]], "mean": 58.51298889746228, "black": false}
+{"preset": "handheld/sameboy-gbl-response-time.glslp", "ok": true, "gl_error": 0, "ms": [8.8, 7.3, 9.5], "sizes": [[256, 224], [256, 224]], "mean": 128.96834983710562, "black": false}
+{"preset": "handheld/sameboy-gbp-response-time.glslp", "ok": true, "gl_error": 0, "ms": [8.7, 6.9, 7.0], "sizes": [[256, 224], [256, 224]], "mean": 122.49943951474623, "black": false}
+{"preset": "handheld/sameboy-lcd-gbc-color-motionblur.glslp", "ok": true, "gl_error": 0, "ms": [128.7, 24.4, 24.1], "sizes": [[256, 224], [1440, 1080], [1440, 1080]], "mean": 34.681419753086416, "black": false}
+{"preset": "handheld/sameboy-lcd.glslp", "ok": true, "gl_error": 0, "ms": [9.2, 7.7, 7.8], "sizes": [[1440, 1080]], "mean": 22.645730238340192, "black": false}
+{"preset": "handheld/simpletex_lcd+gba-color-4k.glslp", "ok": true, "gl_error": 0, "ms": [79.0, 20.6, 14.8], "sizes": [[1440, 1080]], "mean": 71.6272427983539, "black": false}
+{"preset": "handheld/simpletex_lcd+gba-color.glslp", "ok": true, "gl_error": 0, "ms": [74.9, 15.2, 15.0], "sizes": [[1440, 1080]], "mean": 71.62571823559671, "black": false}
+{"preset": "handheld/simpletex_lcd+gbc-color-4k.glslp", "ok": true, "gl_error": 0, "ms": [79.9, 17.0, 15.4], "sizes": [[1440, 1080]], "mean": 76.72526963305899, "black": false}
+{"preset": "handheld/simpletex_lcd+gbc-color.glslp", "ok": true, "gl_error": 0, "ms": [76.1, 20.8, 14.4], "sizes": [[1440, 1080]], "mean": 76.72386231138546, "black": false}
+{"preset": "handheld/simpletex_lcd-4k.glslp", "ok": true, "gl_error": 0, "ms": [65.6, 12.9, 11.8], "sizes": [[1440, 1080]], "mean": 73.35782000171467, "black": false}
+{"preset": "handheld/simpletex_lcd.glslp", "ok": true, "gl_error": 0, "ms": [68.0, 19.1, 11.4], "sizes": [[1440, 1080]], "mean": 73.35583290466393, "black": false}
+{"preset": "handheld/simpletex_lcd_720p+gba-color.glslp", "ok": true, "gl_error": 0, "ms": [84.1, 15.6, 15.5], "sizes": [[1440, 1080]], "mean": 63.87528463648834, "black": false}
+{"preset": "handheld/simpletex_lcd_720p+gbc-color.glslp", "ok": true, "gl_error": 0, "ms": [85.6, 16.1, 15.9], "sizes": [[1440, 1080]], "mean": 69.28086312585734, "black": false}
+{"preset": "handheld/simpletex_lcd_720p.glslp", "ok": true, "gl_error": 0, "ms": [70.3, 12.5, 12.2], "sizes": [[1440, 1080]], "mean": 65.45655799897119, "black": false}
+{"preset": "handheld/vba-color.glslp", "ok": true, "gl_error": 0, "ms": [63.8, 15.7, 15.5], "sizes": [[256, 224]], "mean": 61.35475115740741, "black": false}
+{"preset": "handheld/zfast-lcd.glslp", "ok": true, "gl_error": 0, "ms": [97.9, 9.7, 7.5], "sizes": [[1440, 1080]], "mean": 54.37414437585734, "black": false}
+{"preset": "hqx/hq2x-halphon.glslp", "ok": true, "gl_error": 0, "ms": [103.0, 12.3, 7.8], "sizes": [[512, 448], [1440, 1080]], "mean": 71.02723701131687, "black": false}
+{"preset": "hqx/hq2x.glslp", "ok": true, "gl_error": 0, "ms": [173.5, 11.0, 11.7], "sizes": [[256, 224], [512, 448]], "mean": 71.21878257887518, "black": false}
+{"preset": "hqx/hq3x.glslp", "ok": true, "gl_error": 0, "ms": [48.8, 11.4, 8.7], "sizes": [[256, 224], [768, 672]], "mean": 71.12895083161865, "black": false}
+{"preset": "hqx/hq4x.glslp", "ok": true, "gl_error": 0, "ms": [14.2, 8.7, 8.6], "sizes": [[256, 224], [1024, 896]], "mean": 71.16150227194787, "black": false}
+{"preset": "hqx/single-pass/hq2x.glslp", "ok": true, "gl_error": 0, "ms": [91.0, 18.0, 16.8], "sizes": [[512, 448]], "mean": 71.21878257887518, "black": false}
+{"preset": "hqx/single-pass/hq3x.glslp", "ok": true, "gl_error": 0, "ms": [84.5, 16.2, 16.3], "sizes": [[768, 672]], "mean": 71.12895083161865, "black": false}
+{"preset": "hqx/single-pass/hq4x.glslp", "ok": true, "gl_error": 0, "ms": [87.2, 14.5, 13.7], "sizes": [[1024, 896]], "mean": 71.16150227194787, "black": false}
+{"preset": "interpolation/aann.glslp", "ok": true, "gl_error": 0, "ms": [175.2, 34.3, 34.5], "sizes": [[1440, 1080]], "mean": 70.49309477880658, "black": false}
+{"preset": "interpolation/bandlimit-pixel.glslp", "ok": true, "gl_error": 0, "ms": [273.9, 17.6, 16.6], "sizes": [[256, 224], [1440, 1080]], "mean": 73.84774948559671, "black": false}
+{"preset": "interpolation/bilinear-adjustable.glslp", "ok": true, "gl_error": 0, "ms": [130.5, 7.2, 11.1], "sizes": [[1440, 1080]], "mean": 71.17622578017833, "black": false}
+{"preset": "interpolation/half_res.glslp", "ok": true, "gl_error": 0, "ms": [6.8, 4.3, 2.8], "sizes": [[128, 112]], "mean": 70.98336076817559, "black": false}
+{"preset": "interpolation/horizontal-linear.glslp", "ok": true, "gl_error": 0, "ms": [45.6, 10.3, 6.5], "sizes": [[1440, 1080]], "mean": 71.1756498628258, "black": false}
+{"preset": "interpolation/pixel_art_AA.glslp", "ok": true, "gl_error": 0, "ms": [93.8, 16.6, 10.9], "sizes": [[256, 224]], "mean": 70.33500150034294, "black": false}
+{"preset": "interpolation/pixellate.glslp", "ok": true, "gl_error": 0, "ms": [86.4, 15.9, 15.4], "sizes": [[1440, 1080]], "mean": 72.82126929012345, "black": false}
+{"preset": "interpolation/prescale_2x_axis.glslp", "ok": true, "gl_error": 0, "ms": [3.8, 2.9, 2.9], "sizes": [[512, 224]], "mean": 70.98336076817559, "black": false}
+{"preset": "interpolation/quilez.glslp", "ok": true, "gl_error": 0, "ms": [27.1, 6.4, 5.8], "sizes": [[1440, 1080]], "mean": 71.18592421124829, "black": false}
+{"preset": "interpolation/sharp-bilinear-2x-prescale.glslp", "ok": true, "gl_error": 0, "ms": [7.2, 5.7, 5.6], "sizes": [[512, 448], [1440, 1080]], "mean": 71.18706275720164, "black": false}
+{"preset": "interpolation/sharp-bilinear-scanlines.glslp", "ok": true, "gl_error": 0, "ms": [68.0, 11.0, 6.7], "sizes": [[1440, 1080]], "mean": 40.74764831961591, "black": false}
+{"preset": "interpolation/sharp-bilinear-simple.glslp", "ok": true, "gl_error": 0, "ms": [50.2, 9.6, 6.9], "sizes": [[1440, 1080]], "mean": 71.19650162894376, "black": false}
+{"preset": "interpolation/sharp-bilinear.glslp", "ok": true, "gl_error": 0, "ms": [60.1, 11.4, 7.3], "sizes": [[1440, 1080]], "mean": 71.19322423696845, "black": false}
+{"preset": "interpolation/smootheststep.glslp", "ok": true, "gl_error": 0, "ms": [35.8, 5.5, 5.4], "sizes": [[1440, 1080]], "mean": 71.18275634430726, "black": false}
+{"preset": "interpolation/smuberstep.glslp", "ok": true, "gl_error": 0, "ms": [65.7, 13.4, 12.1], "sizes": [[1440, 1080]], "mean": 71.18779020919067, "black": false}
+{"preset": "interpolation/uniform-nearest.glslp", "ok": true, "gl_error": 0, "ms": [62.6, 11.9, 11.6], "sizes": [[1440, 1080]], "mean": 71.22015346364883, "black": false}
+{"preset": "interpolation/vertical-linear.glslp", "ok": true, "gl_error": 0, "ms": [40.7, 10.2, 6.8], "sizes": [[1440, 1080]], "mean": 71.17879286694101, "black": false}
+{"preset": "interpolation/wide_pixels_AA.glslp", "ok": true, "gl_error": 0, "ms": [44.8, 8.9, 4.8], "sizes": [[256, 224]], "mean": 70.99219564471879, "black": false}
+{"preset": "misc/anti-flicker.glslp", "ok": true, "gl_error": 0, "ms": [43.2, 8.4, 5.9], "sizes": [[1440, 1080]], "mean": 70.98336076817559, "black": false}
+{"preset": "misc/bob-and-ghost-deinterlacing.glslp", "ok": true, "gl_error": 0, "ms": [111.9, 19.4, 19.2], "sizes": [[1440, 1080]], "mean": 70.98336076817559, "black": false}
+{"preset": "misc/bob-deinterlacing.glslp", "ok": true, "gl_error": 0, "ms": [41.5, 7.6, 4.1], "sizes": [[1440, 1080]], "mean": 71.23008144718793, "black": false}
+{"preset": "misc/chromaticity.glslp", "ok": true, "gl_error": 0, "ms": [234.2, 42.0, 41.7], "sizes": [[1440, 1080]], "mean": 71.14985275205761, "black": false}
+{"preset": "misc/cmyk-halftone-dot.glslp", "ok": true, "gl_error": 0, "ms": [52.7, 7.3, 10.5], "sizes": [[1440, 1080]], "mean": 73.68003686556928, "black": false}
+{"preset": "misc/cocktail-cab-portrait.glslp", "ok": true, "gl_error": 0, "ms": [81.5, 8.6, 5.5], "sizes": [[1440, 1080]], "mean": 69.53023191015089, "black": false}
+{"preset": "misc/cocktail-cabinet.glslp", "ok": true, "gl_error": 0, "ms": [45.5, 8.0, 5.5], "sizes": [[1440, 1080]], "mean": 39.642932527434844, "black": false}
+{"preset": "misc/color-mangler.glslp", "ok": true, "gl_error": 0, "ms": [25.6, 20.9, 20.7], "sizes": [[1440, 1080]], "mean": 70.98336076817559, "black": false}
+{"preset": "misc/color_spaces.glslp", "ok": true, "gl_error": 0, "ms": [146.5, 23.0, 23.0], "sizes": [[1440, 1080]], "mean": 71.19002314814814, "black": false}
+{"preset": "misc/colorimetry.glslp", "ok": true, "gl_error": 0, "ms": [57.8, 8.6, 4.8], "sizes": [[1440, 1080]], "mean": 71.61648083847737, "black": false}
+{"preset": "misc/convergence.glslp", "ok": true, "gl_error": 0, "ms": [9.8, 8.5, 8.3], "sizes": [[1440, 1080]], "mean": 71.17010909636488, "black": false}
+{"preset": "misc/deband.glslp", "ok": true, "gl_error": 0, "ms": [102.6, 26.3, 26.4], "sizes": [[1440, 1080]], "mean": 70.97821694958847, "black": false}
+{"preset": "misc/deposterize.glslp", "ok": true, "gl_error": 0, "ms": [82.3, 6.2, 10.6], "sizes": [[256, 224], [1440, 1080]], "mean": 71.20748992626886, "black": false}
+{"preset": "misc/edge-detect.glslp", "ok": true, "gl_error": 0, "ms": [54.7, 11.1, 6.7], "sizes": [[1440, 1080]], "mean": 35.32274241255144, "black": false}
+{"preset": "misc/flicker.glslp", "ok": true, "gl_error": 0, "ms": [33.7, 5.4, 5.1], "sizes": [[1440, 1080]], "mean": 0.0, "black": true}
+{"preset": "misc/flip-horizontal.glslp", "ok": true, "gl_error": 0, "ms": [41.8, 3.5, 5.5], "sizes": [[1440, 1080]], "mean": 71.00052297668039, "black": false}
+{"preset": "misc/grade-no-LUT.glslp", "ok": true, "gl_error": 0, "ms": [619.8, 61.8, 63.0], "sizes": [[1440, 1080]], "mean": 0.0, "black": true}
+{"preset": "misc/grade.glslp", "ok": true, "gl_error": 0, "ms": [706.5, 80.8, 75.1], "sizes": [[1440, 1080]], "mean": 3.0, "black": true}
+{"preset": "misc/image-adjustment.glslp", "ok": true, "gl_error": 0, "ms": [79.9, 11.4, 11.4], "sizes": [[1440, 1080]], "mean": 70.98336076817559, "black": false}
+{"preset": "misc/interlacing.glslp", "ok": true, "gl_error": 0, "ms": [36.3, 4.4, 6.0], "sizes": [[1440, 1080]], "mean": 35.27741812414266, "black": false}
+{"preset": "misc/natural-vision.glslp", "ok": false, "error": "FS 0:116(7): error: syntax error, unexpected NEW_IDENTIFIER\n"}
+{"preset": "misc/ntsc-colors.glslp", "ok": true, "gl_error": 0, "ms": [55.7, 15.0, 10.8], "sizes": [[1440, 1080]], "mean": 71.18881537208505, "black": false}
+{"preset": "misc/simple_color_controls.glslp", "ok": true, "gl_error": 0, "ms": [124.1, 11.1, 11.0], "sizes": [[256, 224]], "mean": 64.9405236196845, "black": false}
+{"preset": "motionblur/braid-rewind.glslp", "ok": true, "gl_error": 0, "ms": [50.7, 6.5, 2.8], "sizes": [[1440, 1080]], "mean": 70.98336076817559, "black": false}
+{"preset": "motionblur/mix_frames.glslp", "ok": true, "gl_error": 0, "ms": [35.0, 6.9, 7.7], "sizes": [[1440, 1080]], "mean": 71.20751628943759, "black": false}
+{"preset": "motionblur/mix_frames_smart.glslp", "ok": true, "gl_error": 0, "ms": [62.6, 10.7, 9.9], "sizes": [[1440, 1080]], "mean": 71.20751628943759, "black": false}
+{"preset": "motionblur/motionblur-simple.glslp", "ok": true, "gl_error": 0, "ms": [16.2, 15.5, 10.4], "sizes": [[1440, 1080]], "mean": 35.98774091220851, "black": false}
+{"preset": "motionblur/response-time.glslp", "ok": true, "gl_error": 0, "ms": [20.4, 26.2, 13.1], "sizes": [[1440, 1080]], "mean": 70.98336076817559, "black": false}
+{"preset": "nearest.glslp", "ok": true, "gl_error": 0, "ms": [3.8, 2.8, 2.8], "sizes": [[1440, 1080]], "mean": 70.98336076817559, "black": false}
+{"preset": "nedi/fast-bilateral-nedi.glslp", "ok": true, "gl_error": 0, "ms": [1008.9, 51.4, 50.2], "sizes": [[256, 224], [512, 224], [512, 448], [512, 448], [1440, 1080]], "mean": 70.96522912379973, "black": false}
+{"preset": "nedi/nedi.glslp", "ok": true, "gl_error": 0, "ms": [52.9, 57.1, 58.8], "sizes": [[512, 224], [512, 448], [512, 448], [1440, 1080]], "mean": 70.96532043038408, "black": false}
+{"preset": "nes_raw_palette/gtu-famicom.glslp", "ok": true, "gl_error": 0, "ms": [433.7, 85.5, 104.2], "sizes": [[2048, 224], [2048, 224], [2048, 224], [1440, 224], [1440, 1080]], "mean": 0.0, "black": true}
+{"preset": "nes_raw_palette/ntsc-nes.glslp", "ok": false, "gl_error": 1282, "ms": [279.7, 78.3, 71.3], "sizes": [[256, 224], [1024, 224], [512, 224]], "mean": 66.43761081104252, "black": false}
+{"preset": "nnedi3/nnedi3-nns16-2x-luma.glslp", "ok": true, "gl_error": 0, "ms": [2063.2, 56.5, 51.8], "sizes": [[256, 224], [256, 448], [512, 448], [512, 448], [512, 448], [512, 448], [1440, 1080]], "mean": 72.29672603737997, "black": false}
+{"preset": "nnedi3/nnedi3-nns16-2x-rgb.glslp", "ok": true, "gl_error": 0, "ms": [2399.4, 92.6, 86.6], "sizes": [[256, 448], [512, 448], [512, 448], [1440, 1080]], "mean": 71.78738618827161, "black": false}
+{"preset": "nnedi3/nnedi3-nns16-4x-luma.glslp", "ok": true, "gl_error": 0, "ms": [198.9, 155.8, 149.4], "sizes": [[256, 224], [256, 448], [512, 448], [512, 448], [512, 896], [1024, 896], [1024, 896], [1024, 896], [1024, 896], [1440, 1080]], "mean": 72.60241876714677, "black": false}
+{"preset": "nnedi3/nnedi3-nns32-2x-rgb-nns32-4x-luma.glslp", "ok": true, "gl_error": 0, "ms": [6567.8, 242.6, 247.7], "sizes": [[256, 224], [256, 448], [512, 448], [512, 448], [512, 896], [1024, 896], [1024, 896], [1024, 896], [1024, 896], [1440, 1080]], "mean": 72.32884602194787, "black": false}
+{"preset": "nnedi3/nnedi3-nns32-4x-rgb.glslp", "ok": true, "gl_error": 0, "ms": [5065.4, 510.4, 523.4], "sizes": [[256, 448], [512, 448], [512, 448], [512, 896], [1024, 896], [1024, 896], [1440, 1080]], "mean": 71.8419637345679, "black": false}
+{"preset": "nnedi3/nnedi3-nns64-2x-nns32-4x-nns16-8x-rgb.glslp", "ok": true, "gl_error": 0, "ms": [18774.9, 1529.1, 1439.1], "sizes": [[256, 448], [512, 448], [512, 448], [512, 896], [1024, 896], [1024, 896], [1024, 1792], [2048, 1792], [2048, 1792], [1440, 1080]], "mean": 72.05305555555556, "black": false}
+{"preset": "nnedi3/nnedi3-nns64-2x-nns32-4x-rgb.glslp", "ok": true, "gl_error": 0, "ms": [703.9, 646.1, 591.7], "sizes": [[256, 448], [512, 448], [512, 448], [512, 896], [1024, 896], [1024, 896], [1440, 1080]], "mean": 72.05170374657064, "black": false}
+{"preset": "ntsc/artifact-colors.glslp", "ok": true, "gl_error": 0, "ms": [377.7, 162.6, 161.6], "sizes": [[640, 224], [640, 224], [640, 224], [640, 224]], "mean": 83.7919935270919, "black": false}
+{"preset": "ntsc/blargg.glslp", "ok": true, "gl_error": 0, "ms": [432.4, 284.9, 265.2], "sizes": [[640, 224], [640, 224], [1440, 1080]], "mean": 71.60640046296297, "black": false}
+{"preset": "ntsc/ntsc-256px-gauss-scanline.glslp", "ok": true, "gl_error": 0, "ms": [169.1, 38.6, 38.0], "sizes": [[1024, 224], [512, 224], [512, 1080], [1440, 1080]], "mean": 68.6295271776406, "black": false}
+{"preset": "ntsc/ntsc-256px-svideo-gauss-scanline.glslp", "ok": true, "gl_error": 0, "ms": [77.5, 49.7, 46.0], "sizes": [[1024, 224], [512, 224], [512, 1080], [1440, 1080]], "mean": 68.63797925240056, "black": false}
+{"preset": "ntsc/ntsc-256px-svideo.glslp", "ok": true, "gl_error": 0, "ms": [140.0, 72.3, 75.8], "sizes": [[1024, 224], [512, 224]], "mean": 66.79208547668038, "black": false}
+{"preset": "ntsc/ntsc-256px.glslp", "ok": true, "gl_error": 0, "ms": [80.0, 74.7, 72.9], "sizes": [[1024, 224], [512, 224]], "mean": 66.71046574931412, "black": false}
+{"preset": "ntsc/ntsc-320px-gauss-scanline.glslp", "ok": true, "gl_error": 0, "ms": [94.5, 49.1, 50.0], "sizes": [[1280, 224], [640, 224], [640, 1080], [1440, 1080]], "mean": 68.73042866941014, "black": false}
+{"preset": "ntsc/ntsc-320px-svideo-gauss-scanline.glslp", "ok": true, "gl_error": 0, "ms": [52.2, 47.4, 47.5], "sizes": [[1280, 224], [640, 224], [640, 1080], [1440, 1080]], "mean": 68.7683144718793, "black": false}
+{"preset": "ntsc/ntsc-320px-svideo.glslp", "ok": true, "gl_error": 0, "ms": [163.0, 94.1, 94.3], "sizes": [[1280, 224], [640, 224]], "mean": 66.90136981310013, "black": false}
+{"preset": "ntsc/ntsc-320px.glslp", "ok": true, "gl_error": 0, "ms": [95.6, 94.4, 94.2], "sizes": [[1280, 224], [640, 224]], "mean": 66.8107602451989, "black": false}
+{"preset": "ntsc/ntsc-adaptive.glslp", "ok": true, "gl_error": 0, "ms": [307.5, 95.3, 94.9], "sizes": [[1024, 224], [512, 224]], "mean": 71.10270511831276, "black": false}
+{"preset": "ntsc/ntsc-blastem.glslp", "ok": false, "error": "FS 0:149(23): error: initializer of global variable `comb_strength' must be a constant expression\n0:151(26): error: initializer of global variable `gamma_correction' must be a constant expression\n"}
+{"preset": "ntsc/ntsc-cgwg-tm.glslp", "ok": true, "gl_error": 0, "ms": [202.1, 15.5, 11.6], "sizes": [[256, 224], [640, 224], [640, 224]], "mean": 71.42479531035666, "black": false}
+{"preset": "ntsc/ntsc-mini.glslp", "ok": true, "gl_error": 0, "ms": [356.0, 20.8, 20.2], "sizes": [[512, 224], [512, 224], [512, 224]], "mean": 71.05094735939643, "black": false}
+{"preset": "ntsc/ntsc-ompuco.glslp", "ok": true, "gl_error": 0, "ms": [229.7, 39.7, 39.9], "sizes": [[1440, 1080]], "mean": 71.26574095507544, "black": false}
+{"preset": "ntsc/ntsc-simple.glslp", "ok": true, "gl_error": 0, "ms": [171.4, 17.7, 13.6], "sizes": [[1024, 224], [1024, 224], [512, 224], [1440, 1080]], "mean": 70.30963756001371, "black": false}
+{"preset": "ntsc/ntsc-svideo.glslp", "ok": true, "gl_error": 0, "ms": [56.4, 37.9, 37.9], "sizes": [[1024, 224], [512, 224], [512, 1080], [1440, 1080]], "mean": 68.63797925240056, "black": false}
+{"preset": "ntsc/ntsc-xot.glslp", "ok": true, "gl_error": 0, "ms": [651.3, 356.0, 303.6], "sizes": [[640, 224], [640, 224]], "mean": 71.01001586076818, "black": false}
+{"preset": "ntsc/ntsc.glslp", "ok": true, "gl_error": 0, "ms": [55.9, 41.3, 44.7], "sizes": [[1024, 224], [512, 224], [512, 1080], [1440, 1080]], "mean": 68.6295271776406, "black": false}
+{"preset": "ntsc/tiny_ntsc.glslp", "ok": true, "gl_error": 0, "ms": [143.7, 92.5, 92.6], "sizes": [[1024, 224], [512, 1080]], "mean": 71.34938443072703, "black": false}
+{"preset": "omniscale/omniscale-legacy.glslp", "ok": true, "gl_error": 0, "ms": [309.8, 24.7, 24.2], "sizes": [[1280, 1120]], "mean": 70.98835648148147, "black": false}
+{"preset": "omniscale/omniscale.glslp", "ok": true, "gl_error": 0, "ms": [354.0, 18.5, 12.7], "sizes": [[2560, 2240]], "mean": 70.91750900205761, "black": false}
+{"preset": "pal/Amiga_a520.glslp", "ok": true, "gl_error": 0, "ms": [147.0, 22.8, 22.8], "sizes": [[256, 224], [256, 224], [1440, 1080]], "mean": 72.87822337962963, "black": false}
+{"preset": "pal/pal-r57shell-moire-only.glslp", "ok": true, "gl_error": 0, "ms": [47.5, 7.1, 11.5], "sizes": [[1440, 1080]], "mean": 69.61889274691357, "black": false}
+{"preset": "pixel-art-scaling/edge1pixel.glslp", "ok": true, "gl_error": 0, "ms": [53.5, 6.4, 6.3], "sizes": [[1440, 1080]], "mean": 71.08910751028806, "black": false}
+{"preset": "pixel-art-scaling/edgeNpixels.glslp", "ok": true, "gl_error": 0, "ms": [48.1, 10.2, 6.6], "sizes": [[1440, 1080]], "mean": 70.9920565414952, "black": false}
+{"preset": "pixel-art-scaling/pixel_aa.glslp", "ok": true, "gl_error": 0, "ms": [333.0, 31.6, 30.0], "sizes": [[256, 224], [1440, 1080]], "mean": 75.01368441358025, "black": false}
+{"preset": "pixel-art-scaling/pixel_aa_fast.glslp", "ok": true, "gl_error": 0, "ms": [89.2, 10.2, 9.6], "sizes": [[256, 224], [1440, 1080]], "mean": 74.45080825617283, "black": false}
+{"preset": "pixel-art-scaling/pixel_aa_single_pass.glslp", "ok": true, "gl_error": 0, "ms": [553.1, 66.4, 66.4], "sizes": [[1440, 1080]], "mean": 72.67555384087791, "black": false}
+{"preset": "pixel-art-scaling/pixel_aa_xform.glslp", "ok": true, "gl_error": 0, "ms": [389.3, 45.4, 43.2], "sizes": [[256, 224], [1440, 1080]], "mean": 64.35828853737998, "black": false}
+{"preset": "presets/C64_res_enchance.glslp", "ok": true, "gl_error": 0, "ms": [185.0, 19.3, 19.6], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 78.32288601680384, "black": false}
+{"preset": "presets/c64-monitor-fast.glslp", "ok": true, "gl_error": 0, "ms": [276.5, 62.2, 60.6], "sizes": [[640, 224], [640, 224], [640, 224], [640, 224], [1440, 1080]], "mean": 60.63501393175583, "black": false}
+{"preset": "presets/c64-monitor.glslp", "ok": true, "gl_error": 0, "ms": [977.8, 205.4, 205.4], "sizes": [[640, 224], [640, 224], [640, 224], [640, 224], [1440, 1080]], "mean": 65.74496720679012, "black": false}
+{"preset": "presets/crt-Geom-glow.glslp", "ok": true, "gl_error": 0, "ms": [169.4, 153.7, 153.7], "sizes": [[256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 68.81937607167353, "black": false}
+{"preset": "presets/crt-consumer-light.glslp", "ok": true, "gl_error": 0, "ms": [24.7, 18.7, 18.8], "sizes": [[256, 224], [256, 224], [1440, 1080]], "mean": 78.07201924725652, "black": false}
+{"preset": "presets/crt-faker/crt-faker-2.glslp", "ok": false, "error": "invalid literal for int() with base 10: '2.0'"}
+{"preset": "presets/crt-faker/crt-faker-glow-2.glslp", "ok": false, "error": "invalid literal for int() with base 10: '2.0'"}
+{"preset": "presets/crt-faker/crt-faker-glow.glslp", "ok": true, "gl_error": 0, "ms": [218.1, 85.3, 63.3], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [1024, 224], [512, 224], [512, 1080], [512, 1080], [1440, 1080]], "mean": 83.84063271604938, "black": false}
+{"preset": "presets/crt-faker/crt-faker.glslp", "ok": false, "error": "invalid literal for int() with base 10: '2.0'"}
+{"preset": "presets/crt-guest-dr-venom-kurozumi.glslp", "ok": true, "gl_error": 0, "ms": [1495.5, 96.6, 97.7], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 58.53713627400548, "black": false}
+{"preset": "presets/crt-guest-dr-venom-ntsc-composite-stock.glslp", "ok": true, "gl_error": 0, "ms": [208.6, 111.0, 114.4], "sizes": [[256, 240], [1024, 240], [512, 240], [512, 240], [512, 240], [512, 240], [512, 240], [512, 240], [512, 240], [512, 240], [512, 240], [512, 240], [1440, 1080]], "mean": 72.08888374485596, "black": false}
+{"preset": "presets/crt-guest-dr-venom-ntsc-composite.glslp", "ok": true, "gl_error": 0, "ms": [127.1, 112.4, 103.6], "sizes": [[1024, 224], [512, 224], [512, 224], [512, 224], [512, 224], [512, 224], [512, 224], [512, 224], [512, 224], [512, 224], [512, 224], [1440, 1080]], "mean": 67.70103716563786, "black": false}
+{"preset": "presets/crt-guest-dr-venom-stock.glslp", "ok": true, "gl_error": 0, "ms": [130.3, 94.2, 92.3], "sizes": [[256, 240], [256, 240], [256, 240], [256, 240], [256, 240], [256, 240], [256, 240], [256, 240], [256, 240], [256, 240], [256, 240], [1440, 1080]], "mean": 77.8792103909465, "black": false}
+{"preset": "presets/crt-royale-kurozumi.glslp", "ok": false, "error": "FS 0:110(20): error: initializer of global variable `LUT_selector' must be a constant expression\n"}
+{"preset": "presets/crt-royale-xm29plus.glslp", "ok": true, "gl_error": 0, "ms": [423.0, 200.3, 198.6], "sizes": [[256, 224], [256, 224], [256, 1080], [320, 240], [320, 240], [320, 240], [64, 68], [90, 68], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080], [1440, 1080]], "mean": 101.85938014403293, "black": false}
+{"preset": "presets/crtsim-grungy.glslp", "ok": true, "gl_error": 0, "ms": [113.6, 23.1, 16.5], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 77.77895061728395, "black": false}
+{"preset": "presets/fakelottes-ntsc-composite.glslp", "ok": true, "gl_error": 0, "ms": [22.6, 13.1, 13.1], "sizes": [[256, 224], [1440, 1080]], "mean": 52.66126757544582, "black": false}
+{"preset": "presets/fakelottes-ntsc-svideo.glslp", "ok": true, "gl_error": 0, "ms": [24.2, 13.4, 14.0], "sizes": [[256, 224], [1440, 1080]], "mean": 52.878984482167354, "black": false}
+{"preset": "presets/gizmo-crt/gizmo-crt-curvator.glslp", "ok": true, "gl_error": 0, "ms": [27.6, 15.7, 16.5], "sizes": [[1440, 1080]], "mean": 68.82315757887517, "black": false}
+{"preset": "presets/gizmo-crt/gizmo-crt-megadrive-curvator.glslp", "ok": true, "gl_error": 0, "ms": [35.3, 27.9, 27.3], "sizes": [[1440, 1080]], "mean": 67.30170524691358, "black": false}
+{"preset": "presets/gizmo-crt/gizmo-crt-megadrive.glslp", "ok": true, "gl_error": 0, "ms": [28.3, 27.6, 37.8], "sizes": [[1440, 1080]], "mean": 67.77744984567902, "black": false}
+{"preset": "presets/gizmo-crt/gizmo-crt-n64-curvator.glslp", "ok": true, "gl_error": 0, "ms": [44.5, 41.7, 39.6], "sizes": [[1440, 1080]], "mean": 67.92169110082304, "black": false}
+{"preset": "presets/gizmo-crt/gizmo-crt-n64.glslp", "ok": true, "gl_error": 0, "ms": [35.9, 35.7, 35.7], "sizes": [[1440, 1080]], "mean": 68.43198281035666, "black": false}
+{"preset": "presets/gizmo-crt/gizmo-crt-psx-curvator.glslp", "ok": true, "gl_error": 0, "ms": [29.0, 27.8, 27.6], "sizes": [[1440, 1080]], "mean": 67.30170524691358, "black": false}
+{"preset": "presets/gizmo-crt/gizmo-crt-psx.glslp", "ok": true, "gl_error": 0, "ms": [39.1, 28.3, 31.5], "sizes": [[1440, 1080]], "mean": 67.77744984567902, "black": false}
+{"preset": "presets/gizmo-crt/gizmo-crt-snes-4k.glslp", "ok": true, "gl_error": 0, "ms": [15.8, 14.9, 14.9], "sizes": [[1440, 1080]], "mean": 63.074073002400546, "black": false}
+{"preset": "presets/gizmo-crt/gizmo-crt-snes-curvator-4k.glslp", "ok": true, "gl_error": 0, "ms": [15.8, 14.8, 14.7], "sizes": [[1440, 1080]], "mean": 62.654846107681756, "black": false}
+{"preset": "presets/gizmo-crt/gizmo-crt-snes-dark-curvator.glslp", "ok": true, "gl_error": 0, "ms": [16.5, 15.9, 16.8], "sizes": [[1440, 1080]], "mean": 67.68762602880659, "black": false}
+{"preset": "presets/gizmo-crt/gizmo-crt-snes-dark.glslp", "ok": true, "gl_error": 0, "ms": [17.9, 16.3, 16.3], "sizes": [[1440, 1080]], "mean": 68.14289523319616, "black": false}
+{"preset": "presets/nes-color-decoder+colorimetry+pixellate.glslp", "ok": true, "gl_error": 0, "ms": [22.6, 16.4, 16.5], "sizes": [[256, 224], [256, 224], [1440, 1080]], "mean": 69.46508551954733, "black": false}
+{"preset": "presets/nes-color-decoder+pixellate.glslp", "ok": true, "gl_error": 0, "ms": [17.6, 16.0, 15.7], "sizes": [[256, 224], [1440, 1080]], "mean": 66.9455448388203, "black": false}
+{"preset": "presets/pixel_transparency/pixel_transparency-authentic_gbc_fast.glslp", "ok": true, "gl_error": 0, "ms": [212.8, 36.5, 36.1], "sizes": [[256, 224], [1440, 1080], [1440, 1080]], "mean": 42.130888846021946, "black": false}
+{"preset": "presets/pixel_transparency/pixel_transparency-lcd-grid-v2.glslp", "ok": true, "gl_error": 0, "ms": [48.6, 48.1, 45.3], "sizes": [[1440, 1080], [1440, 1080]], "mean": 45.19020233196159, "black": false}
+{"preset": "presets/pixel_transparency/pixel_transparency-lcd1x.glslp", "ok": true, "gl_error": 0, "ms": [25.8, 23.5, 33.7], "sizes": [[1440, 1080], [1440, 1080]], "mean": 47.87429119513032, "black": false}
+{"preset": "presets/pixel_transparency/pixel_transparency-lcd3x.glslp", "ok": true, "gl_error": 0, "ms": [37.4, 36.1, 36.2], "sizes": [[1440, 1080], [1440, 1080]], "mean": 48.26339270404664, "black": false}
+{"preset": "presets/pixel_transparency/pixel_transparency-simpletex_lcd.glslp", "ok": true, "gl_error": 0, "ms": [39.1, 35.8, 36.4], "sizes": [[1440, 1080], [1440, 1080]], "mean": 78.75557270233196, "black": false}
+{"preset": "presets/pixel_transparency/pixel_transparency-zfast_lcd.glslp", "ok": true, "gl_error": 0, "ms": [38.6, 32.7, 31.1], "sizes": [[1440, 1080], [1440, 1080]], "mean": 47.99231460048011, "black": false}
+{"preset": "presets/retro-v2+gba-color.glslp", "ok": true, "gl_error": 0, "ms": [26.4, 23.5, 21.0], "sizes": [[256, 224], [1440, 1080]], "mean": 63.47169967421125, "black": false}
+{"preset": "presets/retro-v2+gbc-color.glslp", "ok": true, "gl_error": 0, "ms": [23.3, 25.0, 21.1], "sizes": [[256, 224], [1440, 1080]], "mean": 77.04142639746227, "black": false}
+{"preset": "presets/retro-v2+image-adjustment.glslp", "ok": true, "gl_error": 0, "ms": [21.1, 19.8, 19.7], "sizes": [[256, 224], [1440, 1080]], "mean": 66.71222886659808, "black": false}
+{"preset": "presets/retro-v2+nds-color.glslp", "ok": true, "gl_error": 0, "ms": [22.5, 21.0, 21.7], "sizes": [[256, 224], [1440, 1080]], "mean": 66.08844071502058, "black": false}
+{"preset": "presets/retro-v2+psp-color.glslp", "ok": true, "gl_error": 0, "ms": [21.5, 19.8, 19.8], "sizes": [[256, 224], [1440, 1080]], "mean": 67.98271776406035, "black": false}
+{"preset": "presets/retro-v2+vba-color.glslp", "ok": true, "gl_error": 0, "ms": [22.0, 20.6, 20.0], "sizes": [[256, 224], [1440, 1080]], "mean": 57.22824417009602, "black": false}
+{"preset": "presets/scalefx-aa-fast.glslp", "ok": true, "gl_error": 0, "ms": [356.2, 78.0, 72.3], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [768, 672], [768, 672], [1536, 1344], [1440, 1080]], "mean": 70.44299554183813, "black": false}
+{"preset": "presets/scalefx-aa.glslp", "ok": true, "gl_error": 0, "ms": [345.5, 111.8, 111.9], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [768, 672], [768, 672], [1536, 1344], [1536, 1344], [1440, 1080]], "mean": 70.595392446845, "black": false}
+{"preset": "presets/tvout+interlacing/gtuv50-240p+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [72.1, 22.9, 14.8], "sizes": [[256, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 35.26915787894376, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+cbod+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [24.0, 11.0, 10.4], "sizes": [[256, 224], [256, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 35.484048353909465, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+gdapt+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [18.2, 10.7, 10.5], "sizes": [[256, 224], [256, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 35.55496935013718, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [12.0, 9.6, 9.8], "sizes": [[1440, 224], [1440, 224], [1440, 1080]], "mean": 35.551543852880656, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+mdapt+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [19.1, 13.2, 13.0], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 35.55496935013718, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+nes-color-decoder+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [13.0, 10.0, 10.1], "sizes": [[256, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 32.931879715363515, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+ntsc-256px-composite+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [35.5, 21.0, 19.0], "sizes": [[1024, 224], [512, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 35.56187307098765, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+ntsc-256px-svideo+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [68.2, 22.6, 21.9], "sizes": [[1536, 224], [768, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 35.54364304698217, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+ntsc-2phase-composite+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [70.6, 18.2, 18.1], "sizes": [[1024, 224], [512, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 35.59841585219479, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+ntsc-2phase-svideo+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [26.4, 22.3, 24.1], "sizes": [[1536, 224], [768, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 35.58384087791495, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+ntsc-320px-composite+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [29.2, 21.8, 21.0], "sizes": [[1280, 224], [640, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 35.59480452674897, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+ntsc-320px-svideo+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [30.3, 26.1, 26.1], "sizes": [[1920, 224], [960, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 35.566427040466394, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+ntsc-3phase-composite+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [22.3, 17.6, 17.3], "sizes": [[1024, 224], [512, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 35.56187307098765, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+ntsc-3phase-svideo+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [34.5, 20.7, 20.5], "sizes": [[1536, 224], [768, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 35.54364304698217, "black": false}
+{"preset": "presets/tvout+interlacing/tvout+ntsc-nes+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [23.8, 18.1, 18.3], "sizes": [[256, 224], [1024, 224], [512, 224], [1440, 224], [1440, 224], [1440, 1080]], "mean": 32.946921296296296, "black": false}
+{"preset": "presets/tvout+interlacing/tvout-jinc-sharpen+interlacing.glslp", "ok": true, "gl_error": 0, "ms": [135.3, 16.0, 12.8], "sizes": [[512, 224], [512, 224], [1440, 224], [1440, 1080]], "mean": 35.367850651577506, "black": false}
+{"preset": "presets/tvout/gtuv50-240p.glslp", "ok": true, "gl_error": 0, "ms": [31.9, 25.6, 20.7], "sizes": [[256, 224], [1440, 224], [1440, 1080]], "mean": 70.96697873799725, "black": false}
+{"preset": "presets/tvout/tvout+cbod.glslp", "ok": true, "gl_error": 0, "ms": [19.5, 16.1, 15.9], "sizes": [[256, 224], [256, 224], [1440, 224], [1440, 1080]], "mean": 71.39654642489712, "black": false}
+{"preset": "presets/tvout/tvout+gdapt.glslp", "ok": true, "gl_error": 0, "ms": [32.4, 16.6, 17.6], "sizes": [[256, 224], [256, 224], [1440, 224], [1440, 1080]], "mean": 71.5399577760631, "black": false}
+{"preset": "presets/tvout/tvout+mdapt.glslp", "ok": true, "gl_error": 0, "ms": [36.1, 19.3, 19.3], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [1440, 224], [1440, 1080]], "mean": 71.5399577760631, "black": false}
+{"preset": "presets/tvout/tvout+nes-color-decoder.glslp", "ok": true, "gl_error": 0, "ms": [19.6, 16.2, 16.0], "sizes": [[256, 224], [1440, 224], [1440, 1080]], "mean": 66.38498092421125, "black": false}
+{"preset": "presets/tvout/tvout+ntsc-256px-composite.glslp", "ok": true, "gl_error": 0, "ms": [30.1, 22.3, 22.8], "sizes": [[1024, 224], [512, 224], [1440, 224], [1440, 1080]], "mean": 71.5549447016461, "black": false}
+{"preset": "presets/tvout/tvout+ntsc-256px-svideo.glslp", "ok": true, "gl_error": 0, "ms": [29.4, 25.0, 24.8], "sizes": [[1536, 224], [768, 224], [1440, 224], [1440, 1080]], "mean": 71.51752550582991, "black": false}
+{"preset": "presets/tvout/tvout+ntsc-2phase-composite.glslp", "ok": true, "gl_error": 0, "ms": [29.8, 23.7, 24.9], "sizes": [[1024, 224], [512, 224], [1440, 224], [1440, 1080]], "mean": 71.62766760973938, "black": false}
+{"preset": "presets/tvout/tvout+ntsc-2phase-svideo.glslp", "ok": true, "gl_error": 0, "ms": [34.5, 30.4, 30.2], "sizes": [[1536, 224], [768, 224], [1440, 224], [1440, 1080]], "mean": 71.59825360082304, "black": false}
+{"preset": "presets/tvout/tvout+ntsc-320px-composite.glslp", "ok": true, "gl_error": 0, "ms": [32.1, 25.7, 25.7], "sizes": [[1280, 224], [640, 224], [1440, 224], [1440, 1080]], "mean": 71.6184462877229, "black": false}
+{"preset": "presets/tvout/tvout+ntsc-320px-svideo.glslp", "ok": true, "gl_error": 0, "ms": [34.6, 30.9, 32.0], "sizes": [[1920, 224], [960, 224], [1440, 224], [1440, 1080]], "mean": 71.56331983024691, "black": false}
+{"preset": "presets/tvout/tvout+ntsc-3phase-composite.glslp", "ok": true, "gl_error": 0, "ms": [26.0, 21.9, 21.8], "sizes": [[1024, 224], [512, 224], [1440, 224], [1440, 1080]], "mean": 71.5549447016461, "black": false}
+{"preset": "presets/tvout/tvout+ntsc-3phase-svideo.glslp", "ok": true, "gl_error": 0, "ms": [29.2, 25.9, 25.5], "sizes": [[1536, 224], [768, 224], [1440, 224], [1440, 1080]], "mean": 71.51752550582991, "black": false}
+{"preset": "presets/tvout/tvout+ntsc-nes.glslp", "ok": true, "gl_error": 0, "ms": [27.7, 22.8, 23.7], "sizes": [[256, 224], [1024, 224], [512, 224], [1440, 224], [1440, 1080]], "mean": 66.41558813443072, "black": false}
+{"preset": "presets/tvout/tvout-jinc-sharpen.glslp", "ok": true, "gl_error": 0, "ms": [32.7, 29.2, 29.2], "sizes": [[512, 224], [512, 224], [1440, 224]], "mean": 71.49478673696845, "black": false}
+{"preset": "presets/tvout/tvout-pixelsharp.glslp", "ok": true, "gl_error": 0, "ms": [38.4, 23.0, 22.6], "sizes": [[1440, 224], [1440, 896], [1440, 1080]], "mean": 71.74627743484226, "black": false}
+{"preset": "presets/tvout/tvout.glslp", "ok": true, "gl_error": 0, "ms": [21.6, 15.3, 15.5], "sizes": [[1440, 224], [1440, 1080]], "mean": 71.53310742455419, "black": false}
+{"preset": "presets/vector-glow.glslp", "ok": true, "gl_error": 0, "ms": [76.7, 68.9, 67.5], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 93.49068887174211, "black": false}
+{"preset": "presets/xsoft+scalefx-hybrid+level2aa.glslp", "ok": true, "gl_error": 0, "ms": [412.8, 85.9, 83.0], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [768, 672], [1536, 1344], [1536, 1344], [1536, 1344]], "mean": 70.92716135116598, "black": false}
+{"preset": "presets/xsoft+scalefx-level2aa+sharpsmoother.glslp", "ok": true, "gl_error": 0, "ms": [393.1, 79.2, 79.9], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [768, 672], [768, 672], [1536, 1344], [1536, 1344], [1536, 1344]], "mean": 71.15686385459533, "black": false}
+{"preset": "presets/xsoft+scalefx-level2aa.glslp", "ok": true, "gl_error": 0, "ms": [71.8, 66.4, 65.8], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [768, 672], [1536, 1344], [1536, 1344], [1536, 1344]], "mean": 70.95025934499314, "black": false}
+{"preset": "reshade/blendoverlay.glslp", "ok": true, "gl_error": 0, "ms": [29.7, 5.3, 5.2], "sizes": [[1440, 1080]], "mean": 73.96679976851851, "black": false}
+{"preset": "reshade/bsnes-gamma-ramp.glslp", "ok": true, "gl_error": 0, "ms": [10.1, 9.1, 9.1], "sizes": [[256, 224]], "mean": 105.36896926440329, "black": false}
+{"preset": "reshade/gba.glslp", "ok": true, "gl_error": 0, "ms": [10.2, 9.1, 9.2], "sizes": [[256, 224]], "mean": 144.05418767146776, "black": false}
+{"preset": "reshade/halftone-print.glslp", "ok": true, "gl_error": 0, "ms": [54.3, 13.4, 8.3], "sizes": [[256, 224], [1440, 1080]], "mean": 134.5455868484225, "black": false}
+{"preset": "reshade/lut.glslp", "ok": true, "gl_error": 0, "ms": [10.9, 9.7, 9.3], "sizes": [[1440, 1080]], "mean": 107.33603266460905, "black": false}
+{"preset": "reshade/nds.glslp", "ok": true, "gl_error": 0, "ms": [10.8, 9.6, 9.4], "sizes": [[256, 224]], "mean": 149.41497170781892, "black": false}
+{"preset": "reshade/spfft.glslp", "ok": true, "gl_error": 0, "ms": [16.5, 10.0, 9.8], "sizes": [[256, 224]], "mean": 107.36268111282578, "black": false}
+{"preset": "reshade/vba.glslp", "ok": true, "gl_error": 0, "ms": [11.0, 9.8, 9.6], "sizes": [[256, 224]], "mean": 126.44186621227709, "black": false}
+{"preset": "sabr/sabr-hybrid-deposterize.glslp", "ok": true, "gl_error": 0, "ms": [210.6, 22.8, 22.8], "sizes": [[1440, 1080]], "mean": 70.73873242455419, "black": false}
+{"preset": "sabr/sabr.glslp", "ok": true, "gl_error": 0, "ms": [28.5, 21.4, 21.0], "sizes": [[1440, 1080]], "mean": 70.89093814300412, "black": false}
+{"preset": "scalefx/scalefx-hybrid.glslp", "ok": true, "gl_error": 0, "ms": [43.2, 19.4, 18.3], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [768, 672]], "mean": 70.8309420010288, "black": false}
+{"preset": "scalefx/scalefx.glslp", "ok": true, "gl_error": 0, "ms": [17.7, 11.5, 11.2], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [768, 672]], "mean": 70.87443158436214, "black": false}
+{"preset": "scalehq/2xScaleHQ.glslp", "ok": true, "gl_error": 0, "ms": [69.5, 9.9, 9.1], "sizes": [[512, 448]], "mean": 70.91075617283951, "black": false}
+{"preset": "scalehq/4xScaleHQ.glslp", "ok": true, "gl_error": 0, "ms": [86.2, 12.1, 12.0], "sizes": [[1024, 896]], "mean": 70.86179526748971, "black": false}
+{"preset": "scalenx/epx.glslp", "ok": true, "gl_error": 0, "ms": [44.0, 6.6, 11.1], "sizes": [[512, 448]], "mean": 70.89962705761317, "black": false}
+{"preset": "scalenx/mmpx.glslp", "ok": true, "gl_error": 0, "ms": [206.7, 13.8, 11.9], "sizes": [[512, 448]], "mean": 71.04885931069958, "black": false}
+{"preset": "scalenx/scale2x.glslp", "ok": true, "gl_error": 0, "ms": [77.2, 9.1, 7.8], "sizes": [[512, 448], [1440, 1080]], "mean": 71.10204496742112, "black": false}
+{"preset": "scalenx/scale2xSFX.glslp", "ok": true, "gl_error": 0, "ms": [121.5, 11.8, 8.1], "sizes": [[512, 448], [1440, 1080]], "mean": 71.10259409293553, "black": false}
+{"preset": "scalenx/scale2xplus.glslp", "ok": true, "gl_error": 0, "ms": [48.8, 8.0, 7.2], "sizes": [[512, 448], [1440, 1080]], "mean": 71.10137109910836, "black": false}
+{"preset": "scalenx/scale3x.glslp", "ok": true, "gl_error": 0, "ms": [67.3, 8.8, 10.5], "sizes": [[768, 672], [1440, 1080]], "mean": 71.06294538751715, "black": false}
+{"preset": "scanlines/broadcast.glslp", "ok": true, "gl_error": 0, "ms": [63.1, 11.0, 7.9], "sizes": [[1440, 1080]], "mean": 61.427396690672154, "black": false}
+{"preset": "scanlines/gdv-mini-scanlines.glslp", "ok": true, "gl_error": 0, "ms": [57.9, 8.0, 7.6], "sizes": [[1440, 1080]], "mean": 52.496644804526746, "black": false}
+{"preset": "scanlines/ossc.glslp", "ok": true, "gl_error": 0, "ms": [93.9, 5.2, 9.4], "sizes": [[1440, 1080]], "mean": 41.00551718964335, "black": false}
+{"preset": "scanlines/res-independent-scanlines.glslp", "ok": true, "gl_error": 0, "ms": [83.1, 7.5, 5.6], "sizes": [[1440, 1080]], "mean": 54.11209383573388, "black": false}
+{"preset": "scanlines/scanline-fract.glslp", "ok": true, "gl_error": 0, "ms": [60.9, 9.1, 4.9], "sizes": [[1440, 1080]], "mean": 60.253526448902605, "black": false}
+{"preset": "scanlines/scanline.glslp", "ok": true, "gl_error": 0, "ms": [44.2, 8.9, 5.4], "sizes": [[1440, 1080]], "mean": 49.51112975823045, "black": false}
+{"preset": "scanlines/scanlines-sine-abs.glslp", "ok": true, "gl_error": 0, "ms": [47.1, 4.6, 4.0], "sizes": [[1440, 1080]], "mean": 53.46216328017832, "black": false}
+{"preset": "sharpen/adaptive-sharpen.glslp", "ok": true, "gl_error": 0, "ms": [41.5, 40.2, 40.6], "sizes": [[1440, 1080]], "mean": 71.04784979423869, "black": false}
+{"preset": "sharpen/super-xbr-super-res.glslp", "ok": true, "gl_error": 0, "ms": [1432.2, 59.1, 58.9], "sizes": [[256, 224], [512, 448], [512, 448], [256, 224], [256, 224], [512, 448], [512, 448], [512, 448], [1440, 1080]], "mean": 71.05343257030178, "black": false}
+{"preset": "stereoscopic-3d/anaglyph-to-side-by-side.glslp", "ok": true, "gl_error": 0, "ms": [65.2, 7.7, 6.5], "sizes": [[1440, 1080]], "mean": 11.822548225308642, "black": false}
+{"preset": "stereoscopic-3d/sbs-flat-mobile-16x9.glslp", "ok": true, "gl_error": 0, "ms": [61.0, 3.8, 3.7], "sizes": [[1440, 1080]], "mean": 33.29299982853224, "black": false}
+{"preset": "stereoscopic-3d/sbs-warp-mobile-16x9.glslp", "ok": true, "gl_error": 0, "ms": [8.1, 6.5, 7.4], "sizes": [[1440, 1080]], "mean": 33.00805041152263, "black": false}
+{"preset": "stereoscopic-3d/shutter-to-side-by-side.glslp", "ok": true, "gl_error": 0, "ms": [67.5, 6.5, 5.3], "sizes": [[1440, 1080]], "mean": 35.4755742026749, "black": false}
+{"preset": "stereoscopic-3d/side-by-side.glslp", "ok": true, "gl_error": 0, "ms": [8.1, 5.4, 3.8], "sizes": [[1440, 1080]], "mean": 58.654703360768174, "black": false}
+{"preset": "vhs/ntsc-vcr.glslp", "ok": true, "gl_error": 0, "ms": [141.4, 30.3, 29.4], "sizes": [[1024, 224], [512, 224], [512, 1080], [512, 1080], [512, 1080], [1440, 1080]], "mean": 73.86078832304527, "black": false}
+{"preset": "vhs/vhs.glslp", "ok": true, "gl_error": 0, "ms": [246.6, 9.3, 8.2], "sizes": [[256, 224], [256, 224]], "mean": 73.88115119170097, "black": false}
+{"preset": "windowed/jinc2-params.glslp", "ok": true, "gl_error": 0, "ms": [523.4, 40.2, 40.7], "sizes": [[1440, 1080]], "mean": 71.50712169924554, "black": false}
+{"preset": "windowed/jinc2-sharp.glslp", "ok": true, "gl_error": 0, "ms": [149.3, 26.5, 26.4], "sizes": [[1440, 1080]], "mean": 71.59313978909465, "black": false}
+{"preset": "windowed/jinc2-sharper.glslp", "ok": true, "gl_error": 0, "ms": [27.2, 26.4, 26.6], "sizes": [[1440, 1080]], "mean": 71.58331297153634, "black": false}
+{"preset": "windowed/jinc2.glslp", "ok": true, "gl_error": 0, "ms": [32.3, 26.9, 26.6], "sizes": [[1440, 1080]], "mean": 71.44161951303155, "black": false}
+{"preset": "windowed/kaizer.glslp", "ok": true, "gl_error": 0, "ms": [138.3, 50.9, 49.3], "sizes": [[1440, 1080]], "mean": 0.0, "black": true}
+{"preset": "windowed/lanczos2-fast.glslp", "ok": true, "gl_error": 0, "ms": [221.0, 12.8, 14.8], "sizes": [[1440, 224], [1440, 1080]], "mean": 71.32974751371742, "black": false}
+{"preset": "windowed/lanczos2-sharp.glslp", "ok": true, "gl_error": 0, "ms": [193.0, 26.7, 26.4], "sizes": [[1440, 1080]], "mean": 71.49443244170097, "black": false}
+{"preset": "windowed/lanczos2.glslp", "ok": true, "gl_error": 0, "ms": [71.6, 18.5, 12.5], "sizes": [[1440, 1080]], "mean": 72.15357488854595, "black": false}
+{"preset": "windowed/lanczos3-fast.glslp", "ok": true, "gl_error": 0, "ms": [234.7, 15.1, 12.7], "sizes": [[1440, 224], [1440, 1080]], "mean": 71.35575060013717, "black": false}
+{"preset": "windowed/lanczos3.glslp", "ok": true, "gl_error": 0, "ms": [79.8, 13.1, 12.5], "sizes": [[1440, 1080]], "mean": 71.27819208676269, "black": false}
+{"preset": "windowed/lanczos4.glslp", "ok": true, "gl_error": 0, "ms": [120.9, 19.7, 19.2], "sizes": [[1440, 1080]], "mean": 71.36656400034293, "black": false}
+{"preset": "xbr/2xBR-lv1-multipass.glslp", "ok": true, "gl_error": 0, "ms": [126.5, 8.1, 7.1], "sizes": [[256, 224], [1440, 1080]], "mean": 70.98038151577504, "black": false}
+{"preset": "xbr/super-2xbr-3d-2p.glslp", "ok": true, "gl_error": 0, "ms": [852.2, 46.8, 48.9], "sizes": [[256, 224], [256, 224], [1440, 1080]], "mean": 71.51211848422497, "black": false}
+{"preset": "xbr/super-2xbr-3d-3p-smoother.glslp", "ok": true, "gl_error": 0, "ms": [202.1, 56.2, 54.3], "sizes": [[256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 72.13216285150892, "black": false}
+{"preset": "xbr/super-8xbr-3d-6p.glslp", "ok": true, "gl_error": 0, "ms": [708.2, 47.9, 47.1], "sizes": [[256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [256, 224], [1440, 1080]], "mean": 71.2624789951989, "black": false}
+{"preset": "xbr/super-xbr-2p.glslp", "ok": true, "gl_error": 0, "ms": [291.5, 46.7, 47.0], "sizes": [[256, 224], [512, 448], [1440, 1080]], "mean": 71.39765860768176, "black": false}
+{"preset": "xbr/super-xbr-3p-smoother.glslp", "ok": true, "gl_error": 0, "ms": [157.4, 49.7, 49.3], "sizes": [[256, 224], [512, 448], [512, 448], [1440, 1080]], "mean": 71.30406850137175, "black": false}
+{"preset": "xbr/super-xbr-6p-adaptive.glslp", "ok": true, "gl_error": 0, "ms": [201.5, 93.7, 82.6], "sizes": [[256, 224], [512, 448], [512, 448], [512, 448], [1024, 896], [1024, 896], [1440, 1080]], "mean": 71.10812821502057, "black": false}
+{"preset": "xbr/super-xbr-6p-small-details.glslp", "ok": true, "gl_error": 0, "ms": [101.2, 79.7, 78.1], "sizes": [[256, 224], [512, 448], [512, 448], [512, 448], [1024, 896], [1024, 896], [1440, 1080]], "mean": 71.40691915294924, "black": false}
+{"preset": "xbr/super-xbr-6p.glslp", "ok": true, "gl_error": 0, "ms": [90.9, 78.6, 78.2], "sizes": [[256, 224], [512, 448], [512, 448], [512, 448], [1024, 896], [1024, 896], [1440, 1080]], "mean": 71.25076110253772, "black": false}
+{"preset": "xbr/super-xbr-deposterize.glslp", "ok": true, "gl_error": 0, "ms": [60.5, 51.8, 60.6], "sizes": [[256, 224], [256, 224], [256, 224], [512, 448], [512, 448], [1440, 1080]], "mean": 69.0611484053498, "black": false}
+{"preset": "xbr/xbr-hybrid.glslp", "ok": true, "gl_error": 0, "ms": [194.2, 28.2, 28.8], "sizes": [[512, 448], [1024, 896], [1440, 1080]], "mean": 68.62971257716049, "black": false}
+{"preset": "xbr/xbr-lv2-noblend.glslp", "ok": true, "gl_error": 0, "ms": [105.2, 16.5, 15.8], "sizes": [[1440, 1080]], "mean": 70.70873928326475, "black": false}
+{"preset": "xbr/xbr-lv3-multipass.glslp", "ok": true, "gl_error": 0, "ms": [224.7, 15.4, 14.8], "sizes": [[256, 224], [1440, 1080]], "mean": 71.02331811556927, "black": false}
+{"preset": "xbr/xbr-lv3.glslp", "ok": true, "gl_error": 0, "ms": [166.2, 24.9, 24.2], "sizes": [[1440, 1080]], "mean": 70.98217378257887, "black": false}
+{"preset": "xbr/xbr-mlv4-multipass.glslp", "ok": true, "gl_error": 0, "ms": [467.0, 27.9, 26.6], "sizes": [[256, 224], [256, 224], [512, 448], [1440, 1080]], "mean": 71.27490805041153, "black": false}
+{"preset": "xbrz/4xbrz-linear.glslp", "ok": true, "gl_error": 0, "ms": [224.5, 22.9, 14.9], "sizes": [[1024, 896], [1440, 1080]], "mean": 71.13975008573388, "black": false}
+{"preset": "xbrz/5xbrz-linear.glslp", "ok": true, "gl_error": 0, "ms": [256.2, 19.7, 18.7], "sizes": [[1280, 1120], [1440, 1080]], "mean": 71.14570666152264, "black": false}
+{"preset": "xbrz/6xbrz-linear.glslp", "ok": true, "gl_error": 0, "ms": [286.9, 30.2, 28.1], "sizes": [[1536, 1344], [1440, 1080]], "mean": 71.14802962105624, "black": false}
+{"preset": "xbrz/xbrz-crisp.glslp", "ok": true, "gl_error": 0, "ms": [2578.5, 13.5, 6.9], "sizes": [[256, 224], [256, 224], [1440, 1080]], "mean": 71.16086934156378, "black": false}
+{"preset": "xbrz/xbrz-freescale-multipass.glslp", "ok": true, "gl_error": 0, "ms": [1057.7, 8.6, 12.2], "sizes": [[256, 224], [256, 224], [1440, 1080]], "mean": 71.1607182355967, "black": false}
+{"preset": "xbrz/xbrz-freescale.glslp", "ok": true, "gl_error": 0, "ms": [244.6, 10.1, 10.6], "sizes": [[1440, 1080]], "mean": 71.1596497770919, "black": false}
+{"preset": "xsal/2xsal-level2-crt.glslp", "ok": true, "gl_error": 0, "ms": [297.4, 27.0, 24.7], "sizes": [[512, 448], [1440, 1080]], "mean": 63.63094200102881, "black": false}
+{"preset": "xsal/2xsal.glslp", "ok": true, "gl_error": 0, "ms": [50.6, 6.3, 6.2], "sizes": [[512, 448], [1440, 1080]], "mean": 71.12044945987654, "black": false}
+{"preset": "xsal/4xsal-level2-crt.glslp", "ok": true, "gl_error": 0, "ms": [76.2, 34.4, 35.3], "sizes": [[1024, 896], [1024, 896], [1440, 1080]], "mean": 63.57175175754458, "black": false}
+{"preset": "xsal/4xsal-level2-hq.glslp", "ok": true, "gl_error": 0, "ms": [104.7, 23.5, 21.0], "sizes": [[1024, 896], [1024, 896], [1440, 1080]], "mean": 70.86017532578875, "black": false}
+{"preset": "xsal/4xsal-level2.glslp", "ok": true, "gl_error": 0, "ms": [21.3, 19.4, 21.1], "sizes": [[1024, 896], [1024, 896], [1440, 1080]], "mean": 70.91776105967078, "black": false}
+{"preset": "xsal/xbr-lv3-aa-fast.glslp", "ok": true, "gl_error": 0, "ms": [139.5, 43.9, 43.3], "sizes": [[1280, 1120], [1440, 1080]], "mean": 71.18956232853223, "black": false}
+{"preset": "xsal/xbr-lv3-aa-soft-fast.glslp", "ok": true, "gl_error": 0, "ms": [41.6, 36.8, 35.7], "sizes": [[1024, 896], [1440, 1080]], "mean": 71.08207968964335, "black": false}
+{"preset": "xsoft/4xsoft.glslp", "ok": true, "gl_error": 0, "ms": [54.8, 13.4, 13.2], "sizes": [[512, 448], [1024, 896], [1440, 1080]], "mean": 71.07715213477367, "black": false}
+{"preset": "xsoft/4xsoftSdB.glslp", "ok": true, "gl_error": 0, "ms": [106.2, 19.6, 15.6], "sizes": [[512, 448], [1024, 896], [1440, 1080]], "mean": 71.06489497599452, "black": false}
