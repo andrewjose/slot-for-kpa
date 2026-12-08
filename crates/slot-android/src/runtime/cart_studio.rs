@@ -173,8 +173,7 @@ fn outlines(platform: Platform) -> Vec<(&'static str, Outline)> {
         Platform::Psx | Platform::Tgcd => &[("Jewel case", Outline::JewelCase), ("UMD case", Outline::Umd)][..],
         Platform::Psp => &[("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase)][..],
         Platform::N64 => &[("Cartridge", Outline::Snes)][..],
-        // PLACEHOLDER: the SNES cart until a Neo Geo AES mould is drawn (as N64).
-        Platform::NeoGeo => &[("Cartridge", Outline::Snes)][..],
+        Platform::NeoGeo => &[("Cartridge", Outline::NeoGeo)][..],
         Platform::Ps2 => &[("DVD case", Outline::Umd), ("Jewel case", Outline::JewelCase)][..],
         Platform::Gba => &[][..],
     });

@@ -25,10 +25,12 @@ pub enum Outline {
     JewelCase,
     /// A PSP UMD keep case.
     Umd,
+    /// A Neo Geo (AES style) cartridge.
+    NeoGeo,
 }
 
 impl Outline {
-    pub const NAMES: [(Outline, &'static str); 14] = [
+    pub const NAMES: [(Outline, &'static str); 15] = [
         (Outline::Auto, "auto"),
         (Outline::Notched, "notched"),
         (Outline::Rounded, "rounded"),
@@ -43,6 +45,7 @@ impl Outline {
         (Outline::MegaDriveEa, "megadrive-ea"),
         (Outline::JewelCase, "jewelcase"),
         (Outline::Umd, "umd"),
+        (Outline::NeoGeo, "neogeo"),
     ];
 
     pub fn name(self) -> &'static str {
@@ -67,6 +70,7 @@ impl Outline {
             // TurboGrafx-CD discs come in the same case.
             Outline::JewelCase => Some(Platform::Psx),
             Outline::Umd => Some(Platform::Psp),
+            Outline::NeoGeo => Some(Platform::NeoGeo),
         }
     }
 }

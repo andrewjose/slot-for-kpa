@@ -27,6 +27,7 @@ impl HomeMould {
             HomeMould::MegaDrive | HomeMould::MegaDriveJp | HomeMould::MegaDriveEa => Platform::Md,
             HomeMould::JewelCase => Platform::Psx,
             HomeMould::Umd => Platform::Psp,
+            HomeMould::NeoGeo => Platform::NeoGeo,
         }
     }
 
@@ -46,8 +47,8 @@ impl HomeMould {
             // PS2 games come in a tall DVD case: the UMD case (also tall, the
             // cover shown whole) until a DVD case is drawn.
             Platform::Ps2 => Some(HomeMould::Umd),
-            // PLACEHOLDER: SNES cart until a Neo Geo AES mould is drawn (as N64, HANDOFF.md).
-            Platform::NeoGeo => Some(HomeMould::Snes),
+            // A Neo Geo (AES style) cartridge, drawn by tools/home-art/neogeo.py.
+            Platform::NeoGeo => Some(HomeMould::NeoGeo),
             Platform::Gba | Platform::Gb | Platform::Gbc => None,
         }
     }
@@ -65,6 +66,7 @@ impl HomeMould {
             HomeMould::MegaDriveEa => Outline::MegaDriveEa,
             HomeMould::JewelCase => Outline::JewelCase,
             HomeMould::Umd => Outline::Umd,
+            HomeMould::NeoGeo => Outline::NeoGeo,
         }
     }
 
@@ -241,6 +243,16 @@ mod tests {
         let (_, _, lw, lh) = HomeMould::Umd.art().label;
         assert!((lw as f32 / lh as f32 - 0.565).abs() < 0.02);
         assert_eq!(slot_store::Outline::parse("umd"), Some(slot_store::Outline::Umd));
+    }
+
+    #[test]
+    fn neo_geo_carts_wear_their_own_mould_with_a_portrait_well() {
+        assert_eq!(HomeMould::default_for(Platform::NeoGeo), Some(HomeMould::NeoGeo));
+        // The libretro boxart is portrait (~0.79): the well shows it whole.
+        let (_, _, lw, lh) = HomeMould::NeoGeo.art().label;
+        assert!((lw as f32 / lh as f32 - 0.79).abs() < 0.02);
+        assert_eq!(slot_store::Outline::parse("neogeo"), Some(slot_store::Outline::NeoGeo));
+        assert_eq!(HomeMould::NeoGeo.outline().platform(), Some(Platform::NeoGeo));
     }
 
     #[test]

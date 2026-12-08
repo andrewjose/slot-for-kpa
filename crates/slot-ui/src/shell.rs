@@ -382,7 +382,6 @@ pub fn system_swatches(platform: Platform) -> &'static [Swatch] {
         Platform::Nes => NES_SWATCHES,
         Platform::Snes => SNES_SWATCHES,
         Platform::Md => MD_SWATCHES,
-        // PLACEHOLDER: the SNES mould's colours (as the home.rs default).
         Platform::NeoGeo => SNES_SWATCHES,
         Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::Ps2 => PSX_SWATCHES,
         Platform::N64 => N64_SWATCHES,

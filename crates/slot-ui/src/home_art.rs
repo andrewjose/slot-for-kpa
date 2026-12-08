@@ -17,6 +17,7 @@ pub enum HomeSystem {
     Snes,
     Md,
     Disc,
+    NeoGeo,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
@@ -33,6 +34,8 @@ pub enum HomeMould {
     JewelCase,
     /// A PSP game's tall UMD keep case.
     Umd,
+    /// A Neo Geo (AES style) cartridge, drawn by tools/home-art/neogeo.py.
+    NeoGeo,
 }
 
 /// A mould's art and where things sit on it, in its logical pixels.
@@ -79,7 +82,7 @@ macro_rules! art {
 }
 
 // Printed by nes-megadrive/export_app.py.
-static ARTS: [MouldArt; 11] = [
+static ARTS: [MouldArt; 12] = [
     art!("nes", 352, (126, 0, 145, 239),
         [(40.6, 234.6, 101.0, 46.5), (170.4, 234.6, 101.0, 46.5)],
         (166.3, 103.6, 121.6, 39.5), [126, 126, 128], None),
@@ -118,11 +121,16 @@ static ARTS: [MouldArt; 11] = [
     art!("umd", 540, (22, 22, 280, 496),
         [(81.0, 236.0, 150.0, 34.0), (81.0, 236.0, 150.0, 34.0)],
         (91.0, 60.0, 130.0, 30.0), [24, 24, 26], None),
+    // Drawn by tools/home-art/neogeo.py: a tall cart, the portrait label well
+    // (0.79, the libretro boxart's shape) showing the cover whole; opened, the board with its edge connector.
+    art!("neogeo", 396, (24, 18, 264, 334),
+        [(36.0, 156.0, 110.0, 56.0), (166.0, 156.0, 110.0, 56.0)],
+        (91.0, 60.0, 130.0, 30.0), [34, 34, 38], None),
 ];
 
 
 impl HomeMould {
-    pub const ALL: [HomeMould; 11] = [
+    pub const ALL: [HomeMould; 12] = [
         HomeMould::Nes,
         HomeMould::Famicom,
         HomeMould::FamicomNamco,
@@ -134,6 +142,7 @@ impl HomeMould {
         HomeMould::MegaDriveEa,
         HomeMould::JewelCase,
         HomeMould::Umd,
+        HomeMould::NeoGeo,
     ];
 
     pub fn index(self) -> usize {
@@ -156,6 +165,7 @@ impl HomeMould {
             HomeMould::Snes | HomeMould::SnesUs => HomeSystem::Snes,
             HomeMould::MegaDrive | HomeMould::MegaDriveJp | HomeMould::MegaDriveEa => HomeSystem::Md,
             HomeMould::JewelCase | HomeMould::Umd => HomeSystem::Disc,
+            HomeMould::NeoGeo => HomeSystem::NeoGeo,
         }
     }
 
@@ -166,6 +176,7 @@ impl HomeMould {
             HomeSystem::Snes => HomeMould::Snes,
             HomeSystem::Md => HomeMould::MegaDrive,
             HomeSystem::Disc => HomeMould::JewelCase,
+            HomeSystem::NeoGeo => HomeMould::NeoGeo,
         }
     }
 
@@ -183,6 +194,7 @@ impl HomeMould {
             HomeMould::MegaDriveEa => "megadrive-ea",
             HomeMould::JewelCase => "jewelcase",
             HomeMould::Umd => "umd",
+            HomeMould::NeoGeo => "neogeo",
         }
     }
 
@@ -354,5 +366,6 @@ pub fn home_pick(system: HomeSystem, stem: &str, region: &str, maker: &str) -> (
             (mould, mould.art().colour, false)
         }
         HomeSystem::Disc => (HomeMould::JewelCase, HomeMould::JewelCase.art().colour, false),
+        HomeSystem::NeoGeo => (HomeMould::NeoGeo, HomeMould::NeoGeo.art().colour, false),
     }
 }
