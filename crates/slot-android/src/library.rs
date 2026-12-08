@@ -74,7 +74,7 @@ fn auto_shell(entry: &RomEntry, platform: Platform) -> Option<ShellChoice> {
         | Platform::Saturn | Platform::Dreamcast
         | Platform::NeoGeo => None,
         // The region's mould, a publisher's, and the game's colour.
-        Platform::Nes | Platform::Snes | Platform::Md => slot_ui::home_shell(
+        Platform::Nes | Platform::Snes | Platform::Md | Platform::Fds => slot_ui::home_shell(
             platform, entry.title.trim(), &entry.home_region, &entry.home_maker),
         Platform::Gb | Platform::Gbc => {
             // Cart Studio and the shelf must resolve the same automatic
@@ -125,7 +125,7 @@ pub fn chosen_shell(platform: Platform, auto: Option<ShellChoice>, chosen: Optio
             // A Studio colour on a home cart keeps the automatic mould
             // unless it names one of that system's own.
             if let Some(auto) = auto.filter(|_| {
-                matches!(platform, Platform::Nes | Platform::Snes | Platform::Md)
+                matches!(platform, Platform::Nes | Platform::Snes | Platform::Md | Platform::Fds)
                     && chosen.outline.platform() != Some(platform)
             }) {
                 chosen.outline = auto.outline;
@@ -255,6 +255,7 @@ mod tests {
             entry("N64", "z64"),
             entry("PS2", "iso"),
             entry("NEOGEO", "neo"),
+            entry("FDS", "fds"),
             entry("SATURN", "cue"),
             entry("DREAMCAST", "gdi"),
         ]);

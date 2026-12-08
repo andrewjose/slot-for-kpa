@@ -174,6 +174,7 @@ fn outlines(platform: Platform) -> Vec<(&'static str, Outline)> {
         Platform::Psp => &[("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase)][..],
         Platform::N64 => &[("Cartridge", Outline::N64)][..],
         Platform::NeoGeo => &[("Cartridge", Outline::NeoGeo)][..],
+        Platform::Fds => &[("Disk card", Outline::Fds)][..],
         Platform::Saturn => &[("Saturn case", Outline::Saturn), ("Jewel case", Outline::JewelCase)][..],
         Platform::Dreamcast => &[("Dreamcast case", Outline::Dreamcast), ("Jewel case", Outline::JewelCase)][..],
         Platform::Ps2 => &[("DVD case", Outline::Dvd), ("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase)][..],
@@ -269,6 +270,7 @@ pub(super) fn platform_key(platform: Platform) -> &'static str {
         Platform::Saturn => "SATURN",
         Platform::Dreamcast => "DREAMCAST",
         Platform::NeoGeo => "NEOGEO",
+        Platform::Fds => "FDS",
     }
 }
 
@@ -289,6 +291,7 @@ pub(super) fn search_platforms(platform: Platform) -> &'static [&'static str] {
         Platform::Saturn => &["SATURN", "Sega Saturn"],
         Platform::Dreamcast => &["DREAMCAST", "Sega Dreamcast"],
         Platform::NeoGeo => &["NEOGEO"],
+        Platform::Fds => &["FDS", "Famicom Disk System"],
     }
 }
 

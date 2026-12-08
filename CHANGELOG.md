@@ -6,6 +6,12 @@ This changelog covers the public releases of slot. for Android, an Android port 
 
 - Saturn and Dreamcast launcher shelves: games open in YabaSanshiro 2 (Pro or free) and Flycast; own jewel-case moulds (tall Saturn, squarish Dreamcast), folder rules for `.chd/.cue/.iso/.bin/.mds/.ccd` (saturn, saturnjp, segasaturn) and `.chd/.gdi/.cdi/.cue/.iso/.bin` (dreamcast, segadreamcast, dc), cue/GDI tracks are not separate games, libretro and LaunchBox cover art. See docs/saturn-dreamcast-launchers.md.
 - Art: PS2 discs get their game's cover by product code (SYSTEM.CNF BOOT2 read from the .iso or the CD/DVD CHD, looked up in Redump's PS2 DAT), so renamed, translated and hacked discs get the right box art like PlayStation ones; see docs/disc-serial-lookup.md. Unverified on device.
+- Labels: Library > Redo All Labels now also retries discs that found no cover (their miss list was kept before); the PS2 change re-asks only PS2 discs that missed, not every disc.
+- Famicom Disk System: own shelf (`.fds`, `.qd`; ES-DE `fds` folder), played by FCEUmm or Nestopia; needs `disksys.rom` in the BIOS folder (checked before launch); disk-card cart with a cover-sized window. No side-flip control yet (Nestopia auto-inserts); see docs/fds-shelf.md. Unverified on device.
+
+FDS Change Disk:
+- Famicom Disk System games (FCEUmm or Nestopia): the game's Settings has Next Disk Side, and Switch Disk for two-disk games. slot. presses the core's disk buttons (L/R) for you over about a second while the game runs; L1/R1 stay slot.'s shortcuts. Run-Ahead and Preemptive Frames pause for that second. See docs/fds-change-disk.md. Unverified on a real core and on device.
+- Nestopia FDS disk saves are now `Saves/Nestopia/<game>.sav` (written when the game closes), not named after the cache hash.
 
 ## v3.0.7 — slot AJ (fork)
 

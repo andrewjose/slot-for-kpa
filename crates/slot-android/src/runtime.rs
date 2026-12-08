@@ -601,7 +601,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 159] = [
+const MENU_TEXT: [&str; 161] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -761,7 +761,12 @@ const MENU_TEXT: [&str; 159] = [
     "Band Colour",                        // 156, Interface (key 108)
     "System",                             // 157, Settings > Systems > Neo Geo (key 106)
     "Region",                             // 158, Settings > Systems > Neo Geo (key 107)
+    "Next Disk Side",                     // 159, FDS games' Settings (fds_disk.rs)
+    "Switch Disk",                        // 160, multi-disk FDS games' Settings
 ];
+/// MENU_TEXT's FDS Change Disk rows (the in-game Settings page).
+const NEXT_DISK_SIDE_TEXT: usize = 159;
+const SWITCH_DISK_TEXT: usize = 160;
 /// MENU_TEXT's Sensitivity row (tilt and gyro games).
 const SENSITIVITY_TEXT: usize = 143;
 
@@ -4282,8 +4287,12 @@ impl Engine {
                                         3 if !linked => Self::layout_entry(self.current_cart_platform(), true),
                                         4 if !linked => {self.reset_game_emulation();
                                             ShelfOverlay::PauseSettings { row }},
-                                        5 | 6 if !linked => match self.pause_settings_rows().get(row) {
+                                        5.. if !linked => match self.pause_settings_rows().get(row) {
                                             Some(137) => {self.change_disc();
+                                                if matches!(self.overlay, ShelfOverlay::None) { ShelfOverlay::None }
+                                                else { ShelfOverlay::PauseSettings { row } }},
+                                            Some(&text @ (NEXT_DISK_SIDE_TEXT | SWITCH_DISK_TEXT)) => {
+                                                self.change_disk(text == SWITCH_DISK_TEXT);
                                                 if matches!(self.overlay, ShelfOverlay::None) { ShelfOverlay::None }
                                                 else { ShelfOverlay::PauseSettings { row } }},
                                             Some(138) => ShelfOverlay::PauseBfiSettings { row: 0 },
@@ -5736,8 +5745,8 @@ impl Engine {
             (Platform::Gb,true)=>&[89,36,90],
             // NES sizes with L1/R1 in game: no Screen Size row (Siham
             // 2026-11-06); SNES and Mega Drive games use L/R themselves.
-            (Platform::Nes,false)=>&[124],
-            (Platform::Nes,true)=>&[124,90],
+            (Platform::Nes | Platform::Fds,false)=>&[124],
+            (Platform::Nes | Platform::Fds,true)=>&[124,90],
             (Platform::Snes|Platform::Md,false)=>&[120,124],
             (Platform::Snes|Platform::Md,true)=>&[120,124,90],
             (Platform::Psx | Platform::Tgcd,false)=>&[120,124],
@@ -5762,10 +5771,10 @@ impl Engine {
             (Platform::Gbc,true)=>&[21,23,26],
             (Platform::Gb,false)=>&[1,3],
             (Platform::Gb,true)=>&[1,3,27],
-            (Platform::Nes,false)=>&[47],
+            (Platform::Nes | Platform::Fds,false)=>&[47],
             (Platform::Snes,false)=>&[SCREEN_SIZE_KEY,48],
             (Platform::Md,false)=>&[SCREEN_SIZE_KEY,49],
-            (Platform::Nes,true)=>&[47,44],
+            (Platform::Nes | Platform::Fds,true)=>&[47,44],
             (Platform::Snes,true)=>&[SCREEN_SIZE_KEY,48,45],
             (Platform::Md,true)=>&[SCREEN_SIZE_KEY,49,46],
             (Platform::Psx,false)=>&[SCREEN_SIZE_KEY,70],
@@ -5854,6 +5863,12 @@ impl Engine {
             (Platform::Psx | Platform::Tgcd,true,_)=>&[124],
             (Platform::Psx | Platform::Tgcd,false,false)=>&[120,124],
             (Platform::Psx | Platform::Tgcd,false,true)=>&[120,124,90],
+            // The Disk System shares the NES's Shader, Bezel and Frame
+            // Blending settings; its page has no Default Core row (the NES
+            // page's is the NES's).
+            (Platform::Fds,true,_)=>&[124],
+            (Platform::Fds,false,false)=>&[120,124],
+            (Platform::Fds,false,true)=>&[120,124,90],
             (Platform::NeoGeo,true,_)=>&[124,157,158],
             (Platform::NeoGeo,false,false)=>&[120,124,157,158],
             (Platform::NeoGeo,false,true)=>&[120,124,90,157,158],
@@ -5891,6 +5906,9 @@ impl Engine {
             (Platform::Tgcd,true,_)=>&[73],
             (Platform::Tgcd,false,false)=>&[SCREEN_SIZE_KEY,73],
             (Platform::Tgcd,false,true)=>&[SCREEN_SIZE_KEY,73,75],
+            (Platform::Fds,true,_)=>&[47],
+            (Platform::Fds,false,false)=>&[SCREEN_SIZE_KEY,47],
+            (Platform::Fds,false,true)=>&[SCREEN_SIZE_KEY,47,44],
             (Platform::NeoGeo,true,_)=>&[103,106,107],
             (Platform::NeoGeo,false,false)=>&[SCREEN_SIZE_KEY,103,106,107],
             (Platform::NeoGeo,false,true)=>&[SCREEN_SIZE_KEY,103,105,106,107],
@@ -5948,6 +5966,8 @@ impl Engine {
     /// row in the Systems list (MENU_TEXT 121..=123 are NES, Super
     /// Nintendo, Mega Drive; 120 is "Screen Size").
     fn screen_title(platform:Platform)->usize {
+        // The Disk System has no page of its own: the NES's.
+        let platform=if platform==Platform::Fds {Platform::Nes} else {platform};
         SYSTEM_TITLES[SYSTEM_ORDER.iter().position(|p| *p==platform).unwrap_or(0)]
     }
     fn screen_submenu_platform(row:usize)->Platform {
@@ -5987,20 +6007,22 @@ impl Engine {
             &[51,52,55]
         }
     }
-    fn pause_settings_rows(&self) -> &'static [usize] {
+    fn pause_settings_rows(&self) -> Vec<usize> {
         if self.game.as_ref().is_some_and(GameSession::linked) {
             // Display-only settings cannot alter GBA Link/RFU state.
-            &[32]
+            vec![32]
         } else {
-            // A multi-disc game: Change Disc puts the next one in. A panel
+            // A multi-disc game: Change Disc puts the next one in. An FDS
+            // game: Next Disk Side, and Switch Disk with two disks. A panel
             // fast enough for Black Frame Insertion: its page.
-            let disc = self.game.as_ref().is_some_and(|game| game.disc_count() > 1);
-            match (disc, self.bfi_offered()) {
-                (false, false) => &[32,33,49,125,57],
-                (true, false) => &[32,33,49,125,57,137],
-                (false, true) => &[32,33,49,125,57,138],
-                (true, true) => &[32,33,49,125,57,137,138],
+            let mut rows = vec![32,33,49,125,57];
+            if self.game.as_ref().is_some_and(|game| game.disc_count() > 1) { rows.push(137); }
+            if let Some(drive) = self.game.as_ref().and_then(GameSession::fds_drive) {
+                rows.push(NEXT_DISK_SIDE_TEXT);
+                if drive.multi_disk() { rows.push(SWITCH_DISK_TEXT); }
             }
+            if self.bfi_offered() { rows.push(138); }
+            rows
         }
     }
 
@@ -6012,6 +6034,19 @@ impl Engine {
         let fastest = f64::from(MAX_REFRESH_MILLIHZ.load(Ordering::Acquire)
             .max(DISPLAY_REFRESH_MILLIHZ.load(Ordering::Acquire))) / 1000.0;
         bfi_refreshes(fastest, game.fps).is_some()
+    }
+
+    /// FDS Next Disk Side / Switch Disk: the game resumes while slot.
+    /// presses the core's disk buttons for it (up to about 1.7 seconds).
+    fn change_disk(&mut self, switch: bool) {
+        use crate::fds_disk::DiskAction;
+        let action = if switch { DiskAction::SwitchDisk } else { DiskAction::NextSide };
+        if self.game.as_mut().is_some_and(|game| game.change_disk(action)) {
+            set_message(action.message().into());
+            self.overlay = ShelfOverlay::None;
+        } else {
+            set_message("Couldn't change the disk.".into());
+        }
     }
 
     /// Change Disc: the next disc goes in and the game resumes on it.
@@ -7587,7 +7622,7 @@ impl Engine {
                 self.draw_original_style_menu(19, &indices, row, out);
             }
             ShelfOverlay::PauseSettings { row } => {
-                self.draw_original_style_menu(26, self.pause_settings_rows(), row, out);
+                self.draw_original_style_menu(26, &self.pause_settings_rows(), row, out);
             }
             ShelfOverlay::PauseScreenSettings { row } => {
                 let items=self.pause_screen_page_rows();
@@ -7664,7 +7699,8 @@ impl Engine {
             (&self.chip_textures, self.chip_blank)
         } else {
             let blank = match platform {
-                Platform::Nes => self.home_chip_blanks[0],
+                // The Disk System's cores are the NES's: the same chips.
+                Platform::Nes | Platform::Fds => self.home_chip_blanks[0],
                 Platform::Snes => self.home_chip_blanks[1],
                 // Neo Geo's own mould carries its own chip.
                 Platform::NeoGeo => self.home_chip_blanks[3],
@@ -9477,7 +9513,7 @@ mod settings_value_tests {
         // Reported on 2.0.0: NES showed "Screen Size", SNES "NES" and Mega
         // Drive "Super Nintendo".
         // The PSP shelf (PPSSPP) has no Systems page.
-        for platform in Platform::ALL.into_iter().filter(|p| !p.external()) {
+        for platform in Platform::ALL.into_iter().filter(|p| !p.external() && *p != Platform::Fds) {
             assert_eq!(MENU_TEXT[Engine::screen_title(platform)], platform.name(),
                 "Settings > Systems > {platform:?} heading");
         }

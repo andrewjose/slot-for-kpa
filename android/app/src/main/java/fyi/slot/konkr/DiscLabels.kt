@@ -33,8 +33,10 @@ internal object DiscLabels {
     private const val LIBRARY = "rom-library-cache-v1.json"
     // v2 (2026-11-29): discs libretro had no box for are asked again (LaunchBox).
     // v3 (2026-12-08): PS2 discs are looked up by product code (Redump PS2 DAT),
-    // so misses recorded before retry.
-    private const val STATE = "disc-labels-v3.json"
+    // so their misses recorded before retry; v2's other misses carry over
+    // (state()), so the bump does not re-ask every other disc.
+    internal const val STATE = "disc-labels-v3.json"
+    internal const val OLD_STATE = "disc-labels-v2.json"
     /** The covers as downloaded, for Cart Studio's Real Label. */
     private const val COVERS = "disc-covers"
     private const val MAX_LIBRARY_BYTES = RomLibrary.CACHE_MAX_BYTES.toLong()
@@ -74,10 +76,23 @@ internal object DiscLabels {
         }
     }
 
-    private fun state(context: Context): JSONObject = try {
-        File(context.filesDir, STATE).takeIf { it.isFile && it.length() < 4 * 1024 * 1024 }
-            ?.readText(Charsets.UTF_8)?.let(::JSONObject) ?: JSONObject()
-    } catch (_: Exception) { JSONObject() }
+    private fun readState(file: File): JSONObject? = try {
+        file.takeIf { it.isFile && it.length() < 4 * 1024 * 1024 }
+            ?.readText(Charsets.UTF_8)?.let(::JSONObject)
+    } catch (_: Exception) { null }
+
+    /** The miss list; before the first v3 write, v2's misses minus PS2 discs. */
+    private fun state(context: Context, all: List<Disc>): JSONObject {
+        val current = File(context.filesDir, STATE)
+        if (current.exists()) return readState(current) ?: JSONObject()
+        val old = readState(File(context.filesDir, OLD_STATE)) ?: return JSONObject()
+        val kept = JSONObject()
+        for (disc in all) {
+            if (disc.platform == Systems.PS2) continue
+            old.optJSONObject(disc.uri)?.let { kept.put(disc.uri, it) }
+        }
+        return kept
+    }
 
     private fun writeAtomic(file: File, bytes: ByteArray) {
         file.parentFile?.mkdirs()
@@ -257,7 +272,7 @@ internal object DiscLabels {
         if (!shouldContinue()) return false
         val all = discs(context)
         if (all.isEmpty()) return false
-        val state = state(context)
+        val state = state(context, all)
         val missing = all.filter {
             !CartLabelPaths.file(context.filesDir, it.uri).exists() && !known(state, it) && retry.pending(it.uri)
         }

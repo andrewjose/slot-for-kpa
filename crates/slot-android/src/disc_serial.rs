@@ -17,6 +17,9 @@ const FRAME: usize = 2448;
 /// Mode 2 Form 1 user data: after 12 sync, 4 header and 8 subheader bytes.
 const DATA: usize = 24;
 const USER: usize = 2048;
+/// Largest CHD hunk accepted: 16 times chdman's own 1 MiB limit, so only a
+/// corrupt header (hunk_bytes is a u32: up to 4 GiB) is refused.
+const MAX_HUNK: usize = 16 * 1024 * 1024;
 
 /// Reads 2048-byte user data of CD sector `lba`.
 trait Sectors {
@@ -35,13 +38,17 @@ enum Layout {
 impl Layout {
     /// From the header's unit and hunk sizes; None when neither fits.
     /// A 2048-byte unit is a DVD; anything else keeps the CD rule (the
-    /// hunk is a whole number of 2448-byte frames).
+    /// hunk is a whole number of 2448-byte frames). CD CHDs report 2448
+    /// (v5 header; v3/v4 guessed from their CD metadata by the `chd` crate),
+    /// so they never take the DVD branch. A hunk over MAX_HUNK is a corrupt
+    /// header: refused before a buffer that size is allocated.
     fn from_header(unit_bytes: u32, hunk_bytes: usize) -> Option<(Self, u32)> {
-        if hunk_bytes == 0 {
+        if hunk_bytes == 0 || hunk_bytes > MAX_HUNK {
             return None;
         }
-        if unit_bytes as usize == USER && hunk_bytes.is_multiple_of(USER) {
-            return Some((Layout::Dvd, (hunk_bytes / USER) as u32));
+        if unit_bytes as usize == USER {
+            // A DVD whose hunk is not whole units is corrupt, not a CD.
+            return hunk_bytes.is_multiple_of(USER).then(|| (Layout::Dvd, (hunk_bytes / USER) as u32));
         }
         if hunk_bytes.is_multiple_of(FRAME) {
             return Some((Layout::Cd, (hunk_bytes / FRAME) as u32));
@@ -140,14 +147,14 @@ fn root_file(disc: &mut impl Sectors, name: &str, limit: usize) -> Option<Vec<u8
                     let data = disc.sector(s)?;
                     let take = (bytes - out.len()).min(USER);
                     out.extend_from_slice(&data[..take]);
-                    s += 1;
+                    s = s.checked_add(1)?;
                 }
                 return Some(out);
             }
             at += len;
         }
         left = left.saturating_sub(USER);
-        lba += 1;
+        lba = lba.checked_add(1)?;
     }
     None
 }
@@ -349,6 +356,18 @@ mod tests {
         assert_eq!(Layout::from_header(1, 4 * 2448), Some((Layout::Cd, 4)));
         assert_eq!(Layout::from_header(2048, 0), None);
         assert_eq!(Layout::from_header(512, 4096), None);
+        // CD CHDs report 2448-byte units, so a hunk that is a multiple of both
+        // (2448 * 128 = 313344 = 153 * 2048) stays CD, as before.
+        assert_eq!(Layout::from_header(2448, 128 * 2448), Some((Layout::Cd, 128)));
+        assert_eq!(Layout::from_header(2448, 19584), Some((Layout::Cd, 8)));
+        // A 2048-byte unit with a hunk that is not whole units is corrupt, even
+        // when the hunk happens to be whole CD frames.
+        assert_eq!(Layout::from_header(2048, 2448), None);
+        // Corrupt headers with huge hunks are refused before any allocation.
+        assert_eq!(Layout::from_header(2448, 2448 * 8 * 1024), None);
+        assert_eq!(Layout::from_header(2048, 2048 * 8192), Some((Layout::Dvd, 8192)));
+        assert_eq!(Layout::from_header(2048, 2048 * 8193), None);
+        assert_eq!(Layout::from_header(2448, u32::MAX as usize), None);
     }
 
     #[test]

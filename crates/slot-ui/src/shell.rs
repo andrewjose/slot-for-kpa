@@ -127,7 +127,7 @@ pub fn shell_for(cart: &Cart) -> Shell {
         Platform::Gba => gba_shell_for(&cart.code),
         Platform::Gb | Platform::Gbc => gb_shell_for(&cart.rom),
         Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx | Platform::Tgcd | Platform::Psp
-        | Platform::Ps2 | Platform::NeoGeo | Platform::Saturn | Platform::Dreamcast => crate::home::home_mould_of(cart)
+        | Platform::Ps2 | Platform::NeoGeo | Platform::Fds | Platform::Saturn | Platform::Dreamcast => crate::home::home_mould_of(cart)
             .map_or(DEFAULT_SHELL, |m| shell(m.art().colour, Finish::Solid)),
         // N64 carts were grey.
         Platform::N64 => shell(N64_GREY, Finish::Solid),
@@ -370,6 +370,15 @@ const N64_SWATCHES: &[Swatch] = &[
     swatch("Black", [0x22, 0x22, 0x24], Finish::Solid),
 ];
 
+/// Disk cards: the grey shell most were sold in, the yellow and the blue
+/// of the Disk Writer kiosk disks.
+const FDS_GREY: [u8; 3] = [150, 148, 140];
+const FDS_SWATCHES: &[Swatch] = &[
+    swatch("Disk grey", FDS_GREY, Finish::Solid),
+    swatch("Disk yellow", [0xd8, 0xb8, 0x40], Finish::Solid),
+    swatch("Disk blue", [0x3a, 0x62, 0xa8], Finish::Solid),
+];
+
 /// Sega Saturn: the black jewel case, and a clear one.
 const SATURN_SWATCHES: &[Swatch] = &[
     swatch("Jewel case black", [34, 34, 38], Finish::Solid),
@@ -407,6 +416,7 @@ pub fn system_swatches(platform: Platform) -> &'static [Swatch] {
         Platform::NeoGeo => NEOGEO_SWATCHES,
         Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::Ps2 => PSX_SWATCHES,
         Platform::N64 => N64_SWATCHES,
+        Platform::Fds => FDS_SWATCHES,
         Platform::Saturn => SATURN_SWATCHES,
         Platform::Dreamcast => DREAMCAST_SWATCHES,
     }

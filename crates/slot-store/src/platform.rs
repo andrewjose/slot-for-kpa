@@ -28,6 +28,9 @@ pub enum Platform {
     /// Neo Geo (AES/MVS carts, `.neo`): run in slot. by the Geolith libretro
     /// core; BIOS (neogeo.zip) supplied by the user.
     NeoGeo,
+    /// Famicom Disk System (`.fds`, `.qd`): run in slot. by the NES cores
+    /// (FCEUmm, Nestopia); the BIOS (disksys.rom) is supplied by the user.
+    Fds,
     /// Sega Saturn: a launcher shelf, its games handed to the YabaSanshiro 2
     /// app (Andrew, 2026-12-08). Discs, read where they are.
     Saturn,
@@ -37,11 +40,11 @@ pub enum Platform {
 }
 
 impl Platform {
-    pub const ALL: [Platform; 14] = [
+    pub const ALL: [Platform; 15] = [
         Platform::Gba, Platform::Gb, Platform::Gbc,
         Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd,
         Platform::Psp, Platform::N64, Platform::Ps2,
-        Platform::NeoGeo, Platform::Saturn, Platform::Dreamcast,
+        Platform::NeoGeo, Platform::Fds, Platform::Saturn, Platform::Dreamcast,
     ];
 
     pub fn name(self) -> &'static str {
@@ -58,6 +61,7 @@ impl Platform {
             Platform::N64 => "Nintendo 64",
             Platform::Ps2 => "PlayStation 2",
             Platform::NeoGeo => "Neo Geo",
+            Platform::Fds => "Famicom Disk System",
             Platform::Saturn => "Sega Saturn",
             Platform::Dreamcast => "Sega Dreamcast",
         }
@@ -77,6 +81,7 @@ impl Platform {
             Platform::N64 => "N64",
             Platform::Ps2 => "PS2",
             Platform::NeoGeo => "NEOGEO",
+            Platform::Fds => "FDS",
             Platform::Saturn => "SATURN",
             Platform::Dreamcast => "DREAMCAST",
         }
@@ -107,6 +112,8 @@ impl Platform {
             Platform::Ps2 => &["iso", "chd", "cso", "zso", "gz"],
             // Geolith reads the .neo container only (Andrew: no zip sets).
             Platform::NeoGeo => &["neo"],
+            // Disk images: .fds (with or without the fwNES header) and .qd (Quick Disk).
+            Platform::Fds => &["fds", "qd"],
             // In a Saturn folder (Android): a cue sheet (its .bin tracks are
             // not games), CHD, ISO, or an MDS/CCD image.
             Platform::Saturn => &["chd", "cue", "iso", "bin", "mds", "ccd"],
@@ -150,6 +157,7 @@ impl Platform {
             Platform::N64 => (320, 240),
             Platform::Ps2 => (640, 448),
             Platform::NeoGeo => (320, 224),
+            Platform::Fds => (256, 240),
             Platform::Saturn => (320, 224),
             Platform::Dreamcast => (640, 480),
         }

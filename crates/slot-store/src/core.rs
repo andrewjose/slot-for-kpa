@@ -130,7 +130,7 @@ impl Core {
     pub fn primary_for(platform: Platform) -> Core {
         match platform {
             Platform::Gba | Platform::Gb | Platform::Gbc => Core::Mgba,
-            Platform::Nes => Core::Fceumm,
+            Platform::Nes | Platform::Fds => Core::Fceumm,
             Platform::Snes => Core::Snes9x,
             Platform::Md => Core::GenesisPlusGx,
             Platform::Psx => Core::PcsxRearmed,
@@ -151,7 +151,7 @@ impl Core {
         match platform {
             Platform::Gba => Core::Gpsp,
             Platform::Gb | Platform::Gbc => Core::Gambatte,
-            Platform::Nes => Core::Nestopia,
+            Platform::Nes | Platform::Fds => Core::Nestopia,
             Platform::Snes => Core::Bsnes,
             Platform::Md => Core::Picodrive,
             Platform::Psx => Core::PcsxRearmed,
@@ -221,6 +221,7 @@ pub fn default_key(platform: Platform) -> &'static str {
         Platform::N64 => "n64",
         Platform::Ps2 => "ps2",
         Platform::NeoGeo => "neogeo",
+        Platform::Fds => "fds",
         Platform::Saturn => "saturn",
         Platform::Dreamcast => "dreamcast",
     }

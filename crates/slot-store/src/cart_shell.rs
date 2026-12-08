@@ -31,6 +31,8 @@ pub enum Outline {
     Dvd,
     /// A Nintendo 64 cartridge.
     N64,
+    /// A Famicom Disk System disk card.
+    Fds,
     /// A Sega Saturn jewel case (tall: the cover with its spine strip).
     Saturn,
     /// A Sega Dreamcast jewel case (square-ish cover).
@@ -38,7 +40,7 @@ pub enum Outline {
 }
 
 impl Outline {
-    pub const NAMES: [(Outline, &'static str); 19] = [
+    pub const NAMES: [(Outline, &'static str); 20] = [
         (Outline::Auto, "auto"),
         (Outline::Notched, "notched"),
         (Outline::Rounded, "rounded"),
@@ -56,6 +58,7 @@ impl Outline {
         (Outline::NeoGeo, "neogeo"),
         (Outline::Dvd, "dvd"),
         (Outline::N64, "n64"),
+        (Outline::Fds, "fds"),
         (Outline::Saturn, "saturn"),
         (Outline::Dreamcast, "dreamcast"),
     ];
@@ -85,6 +88,7 @@ impl Outline {
             Outline::NeoGeo => Some(Platform::NeoGeo),
             Outline::Dvd => Some(Platform::Ps2),
             Outline::N64 => Some(Platform::N64),
+            Outline::Fds => Some(Platform::Fds),
             Outline::Saturn => Some(Platform::Saturn),
             Outline::Dreamcast => Some(Platform::Dreamcast),
         }

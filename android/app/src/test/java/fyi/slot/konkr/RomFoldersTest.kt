@@ -64,9 +64,11 @@ class RomFoldersTest {
         assertEquals(System.PSX, System.of(Systems.PSX))
         assertEquals(System.NEOGEO, System.of(Systems.NEOGEO))
         assertEquals("NEOGEO", System.NEOGEO.platform)
+        assertEquals(System.FDS, System.of(Systems.FDS))
+        assertEquals("FDS", System.FDS.platform)
         assertEquals(System.SATURN, System.of(Systems.SATURN))
         assertEquals(System.DREAMCAST, System.of(Systems.DREAMCAST))
-        assertEquals(listOf(System.NEOGEO, System.SATURN, System.DREAMCAST), System.entries.takeLast(3))
+        assertEquals(listOf(System.NEOGEO, System.FDS, System.SATURN, System.DREAMCAST), System.entries.takeLast(4))
     }
 
     @Test fun aNeoGeoFolderGivesOnlyNeoGeoCarts() {

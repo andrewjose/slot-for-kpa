@@ -329,8 +329,11 @@ internal object RomLibrary {
                     gbColor -> "GBC"
                     // A .gb is a Game Boy's; a .neo is a Neo Geo cart; every other
                     // extension (.z64 and so on) is shelved as before.
-                    else -> if (embeddedExtension.lowercase(Locale.ROOT) in Systems.NEOGEO_EXT)
-                        Systems.NEOGEO else "GB"
+                    else -> when (embeddedExtension.lowercase(Locale.ROOT)) {
+                        in Systems.NEOGEO_EXT -> Systems.NEOGEO
+                        in Systems.FDS_EXT -> Systems.FDS
+                        else -> "GB"
+                    }
                 }
             }
             if (shelve != null) platform = shelve(platform, colorOnly) ?: continue
@@ -420,7 +423,7 @@ internal object RomLibrary {
         "cdimono1", "cdtv", "chailove", "channelf", "coco", "colecovision", "consolearcade",
         "cps", "cps1", "cps2", "cps3", "crvision", "daphne", "desktop", "doom", "dos",
         "dragon32", "easyrpg", "electron", "emulators", "epic", "fba", "fbneo",
-        "fds", "flash", "fm7", "fmtowns", "fpinball", "gamate", "gameandwatch", "gamecom",
+        "flash", "fm7", "fmtowns", "fpinball", "gamate", "gameandwatch", "gamecom",
         "gamegear", "gc", "gmaster", "gx4000", "intellivision", "j2me", "kodi", "laserdisc",
         "lcdgames", "lowresnx", "lutro", "macintosh", "mame", "mame-advmame", "mastersystem",
         "megacd", "megacdjp", "megaduck", "mess", "model2", "model3", "moto", "msx", "msx1",

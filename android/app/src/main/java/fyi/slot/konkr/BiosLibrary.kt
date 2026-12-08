@@ -19,7 +19,9 @@ internal object BiosLibrary {
     private val lengths: Map<String, Set<Int>> = mapOf(
         "gba_bios.bin" to setOf(16_384),
         "gbc_bios.bin" to setOf(2_304),
-        "gb_bios.bin" to setOf(256)
+        "gb_bios.bin" to setOf(256),
+        // Famicom Disk System BIOS (FCEUmm and Nestopia read it by name).
+        "disksys.rom" to setOf(8_192)
     ) +
         // PlayStation (PCSX ReARMed finds these by name; optional, it has
         // its own BIOS otherwise).
@@ -125,7 +127,7 @@ internal object BiosLibrary {
 
         require(found.isNotEmpty()) {
             "No known BIOS found (gba_bios.bin, gb_bios.bin, gbc_bios.bin, " +
-                "a PlayStation scph*.bin, a TurboGrafx-CD syscard3.pce or a Neo Geo " +
+                "a PlayStation scph*.bin, a TurboGrafx-CD syscard3.pce, a Famicom Disk System disksys.rom or a Neo Geo " +
                 "neogeo.zip / aes.zip)"
         }
         val dest = File(context.filesDir, "BIOS").apply { mkdirs() }

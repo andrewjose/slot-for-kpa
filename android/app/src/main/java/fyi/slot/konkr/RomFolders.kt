@@ -34,6 +34,7 @@ internal object RomFolders {
         N64(Systems.N64, "Nintendo 64", "N64"),
         PS2(Systems.PS2, "PlayStation 2", "PS2"),
         NEOGEO(Systems.NEOGEO, "Neo Geo", "NEOGEO"),
+        FDS(Systems.FDS, "Famicom Disk System", "FDS"),
         SATURN(Systems.SATURN, "Sega Saturn", "SATURN"),
         DREAMCAST(Systems.DREAMCAST, "Sega Dreamcast", "DREAMCAST");
 

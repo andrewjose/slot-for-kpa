@@ -16,7 +16,10 @@ import java.io.File
 internal object CartLabelReset {
     const val PICKED = "picked"
     private const val LIBRARY = "rom-library-cache-v1.json"
-    private val TRIED = listOf("home-labels-v1.json", "disc-labels-v1.json")
+    // Every disc miss list, old ones too: DiscLabels seeds a missing current
+    // list from the previous one, so both must go.
+    private val TRIED = listOf("home-labels-v1.json", "disc-labels-v1.json",
+        DiscLabels.OLD_STATE, DiscLabels.STATE)
     private val CACHES = listOf(HomeCartLabels.REAL_DIR, "disc-covers")
 
     /** The marker that keeps a label through a redo. */
