@@ -1143,7 +1143,7 @@ open class MainActivity : Activity() {
             "retroid_pocket_classic=$retroidPocketClassic")
         nativeConfigure(filesDir.absolutePath, applicationInfo.nativeLibraryDir, retroidPocketClassic)
         // Debug Log (Settings > Interface): its folder and the session header.
-        SlotLog.start(this)
+        Log.start(this)
         nativeSetDevice(SlotDevice.displayName(Build.MANUFACTURER, Build.MODEL), Build.MODEL)
         // The slot. canvas takes the display's shape (3:2 on the KONKR, 16:9,
         // 4:3...) before the renderer builds its first face.
@@ -3417,16 +3417,16 @@ open class MainActivity : Activity() {
         val folder = getSharedPreferences(PREFS, MODE_PRIVATE).getString(SAVE_ROOT, null)
             ?.takeIf { it.startsWith("content://") }
         screenshotWorker.execute {
-            SlotLog.flush()
+            Log.flush()
             try { Thread.sleep(200) } catch (_: InterruptedException) {}
-            val copied = folder != null && SlotLog.copyTo(this, Uri.parse(folder))
+            val copied = folder != null && Log.copyTo(this, Uri.parse(folder))
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 when {
                     copied -> SlotToast.makeText(this,
                         "Log saved to ${romFolderName(folder!!) ?: "your save folder"}/logs.",
                         Toast.LENGTH_LONG).show()
-                    !SlotLog.share(this) -> SlotToast.makeText(this,
+                    !Log.share(this) -> SlotToast.makeText(this,
                         "No Debug Log yet. Turn it on in Settings > Interface.",
                         Toast.LENGTH_LONG).show()
                 }
@@ -4319,7 +4319,7 @@ open class MainActivity : Activity() {
         resumed = false
         // Debug Log: write it out, and mirror it to the save folder's logs/.
         val logFolder = getSharedPreferences(PREFS, MODE_PRIVATE).getString(SAVE_ROOT, null)
-        screenshotWorker.execute { SlotLog.mirror(applicationContext, logFolder) }
+        screenshotWorker.execute { Log.mirror(applicationContext, logFolder) }
         releaseAudioFocus()
         if (noisyRegistered) {
             try { unregisterReceiver(noisyReceiver) } catch (_: Exception) {}
