@@ -887,8 +887,10 @@ impl GameSession {
         // bsnes keeps its battery itself, named after the ROM file and
         // written to the save directory when the game unloads, as in
         // RetroArch. Hand it the cart under its own name, so the file is
-        // Saves/bsnes/<game>.srm like every other core's.
-        let named_rom = if which == Core::Bsnes && linked_boot.is_none() {
+        // Saves/bsnes/<game>.srm like every other core's. Geolith does the
+        // same with its MVS NVRAM and memory card (Saves/Geolith/<game>.nv,
+        // .mcr; it has no libretro save RAM): upstream Slot aliases it too.
+        let named_rom = if matches!(which, Core::Bsnes | Core::Geolith) && linked_boot.is_none() {
             Some(named_rom_alias(storage, rom, rom_stem)?)
         } else { None };
         // A multi-disc game starts on the disc it was last played on, so its
