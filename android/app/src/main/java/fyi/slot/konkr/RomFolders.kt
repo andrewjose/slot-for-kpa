@@ -141,6 +141,17 @@ internal object RomFolders {
         }
     }
 
+    /** A library's games per shelf, for the Debug Log: "GBA 120, N64 30". */
+    fun countsByPlatform(json: String): String {
+        val counts = sortedMapOf<String, Int>()
+        val games = try { JSONArray(json) } catch (_: org.json.JSONException) { return "unreadable" }
+        for (i in 0 until games.length()) {
+            val platform = games.optJSONObject(i)?.optString("platform").orEmpty().ifEmpty { "?" }
+            counts[platform] = (counts[platform] ?: 0) + 1
+        }
+        return if (counts.isEmpty()) "no games" else counts.entries.joinToString { "${it.key} ${it.value}" }
+    }
+
     /** A SAF document URI without the tree it was found through. */
     internal fun document(uri: String): String {
         val authority = uri.substringAfter("content://").substringBefore('/')

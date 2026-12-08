@@ -3,7 +3,7 @@ package fyi.slot.konkr
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 import java.io.File
 
 /**
@@ -150,11 +150,12 @@ internal object BiosLibrary {
             // longer exists in the newly selected folder; one it still
             // lists but couldn't be read stays (review 2026-11-29).
             for (name in removable(known, listed)) {
-                File(dest, name).delete()
+                if (File(dest, name).delete()) Log.i("SlotBios", "$name removed: the BIOS folder no longer has it")
             }
         } finally {
             pending.values.forEach { it.delete() }
         }
+        Log.i("SlotBios", "BIOS folder import: " + found.keys.joinToString())
         // A personal build's bundled BIOS fills in whatever the folder lacks.
         seedBundled(context)
         return found.keys.toList()
@@ -172,25 +173,30 @@ internal object BiosLibrary {
      */
     fun seedBundled(context: Context): List<String> {
         val assets = context.assets
-        val names = try { assets.list("bios")?.toList().orEmpty() } catch (e: Exception) { emptyList() }
+        val names = try { assets.list("bios")?.toList().orEmpty() } catch (e: Exception) {
+            Log.w("SlotBios", "Bundled BIOS list unreadable", e)
+            emptyList()
+        }
+        Log.i("SlotBios", "Bundled BIOS in the APK: " + names.ifEmpty { listOf("none") }.joinToString())
         if (names.isEmpty()) return emptyList()
         val dest = File(context.filesDir, "BIOS").apply { mkdirs() }
         if (!dest.isDirectory) return emptyList()
         val added = mutableListOf<String>()
         for (asset in names) {
             val name = asset.lowercase()
-            if (name !in known) continue
+            if (name !in known) { Log.w("SlotBios", "Bundled $asset: not a BIOS name slot. knows"); continue }
             val target = File(dest, name)
             if (target.isFile && lengthFits(name, target.length())) continue
             val bytes = try {
                 assets.open("bios/$asset").use { it.readBytes() }
-            } catch (e: Exception) { continue }
-            if (!valid(name, bytes)) continue
+            } catch (e: Exception) { Log.w("SlotBios", "Bundled $asset unreadable", e); continue }
+            if (!valid(name, bytes)) { Log.w("SlotBios", "Bundled $asset refused: ${bytes.size} bytes"); continue }
             if (name == "gba_bios.bin" && bytes[0] != 0x18.toByte()) continue
             val temp = File(dest, ".$name.tmp")
             try {
                 temp.outputStream().use { it.write(bytes) }
                 if (temp.renameTo(target)) added += name
+                else Log.w("SlotBios", "Bundled $name couldn't be installed")
             } finally {
                 temp.delete()
             }

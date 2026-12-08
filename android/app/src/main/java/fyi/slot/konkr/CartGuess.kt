@@ -1,7 +1,7 @@
 package fyi.slot.konkr
 
 import android.content.Context
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 
 /**
  * A cart no checksum recognises (a hack, a translation, a renamed dump):

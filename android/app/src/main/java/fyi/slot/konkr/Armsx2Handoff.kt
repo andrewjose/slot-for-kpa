@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 
 /**
  * The PS2 shelf is a launcher, like the PSP's and N64's: slot. shows the

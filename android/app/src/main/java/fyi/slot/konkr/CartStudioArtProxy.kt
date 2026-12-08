@@ -4,7 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.AtomicFile
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream

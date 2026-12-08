@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 
 /**
  * The Dreamcast shelf is a launcher, like the PSP's, N64's and PS2's: slot.

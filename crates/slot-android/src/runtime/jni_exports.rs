@@ -412,6 +412,12 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeKey(
     key: i32,
     pressed: u8,
 ) {
+    if pressed != 0 {
+        // Keys from no controller (or the slot. key) reach the menus as they
+        // are, without a controller's Face Buttons swap.
+        crate::debug_log::log(crate::debug_log::Level::Debug, "keys",
+            &format!("menu key: no controller, code {key} as is"));
+    }
     INPUT
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
@@ -1225,4 +1231,56 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeControllers(
         let devices = crate::controls::devices(&value.to_string_lossy());
         INPUT.lock().unwrap_or_else(|e| e.into_inner()).push_back(Input::Controllers(devices));
     }
+}
+
+// ---- Debug Log (debug_log.rs): Kotlin's lines and the log's folder. ----
+
+fn jni_text(env: &mut JNIEnv<'_>, value: &JString<'_>, max: usize) -> String {
+    env.get_string(value).map(|s| s.to_string_lossy().chars().take(max).collect::<String>())
+        .unwrap_or_default()
+}
+
+/// A Kotlin line (android.util.Log priority, tag, message) into the Debug Log.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_SlotLog_nativeLog(
+    mut env: JNIEnv<'_>, _class: JObject<'_>, priority: i32, tag: JString<'_>, message: JString<'_>,
+) {
+    if !crate::debug_log::enabled() { return; }
+    let tag = jni_text(&mut env, &tag, 48);
+    let message = jni_text(&mut env, &message, 8192);
+    crate::debug_log::log(crate::debug_log::Level::from_android(priority), &tag, &message);
+}
+
+/// Where the log lives, and the session header: slot.'s version, the
+/// device, its Android API level, the BIOS the cores will find.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_SlotLog_nativeLogStart(
+    mut env: JNIEnv<'_>, _class: JObject<'_>, dir: JString<'_>, version: JString<'_>,
+    model: JString<'_>, api: i32,
+) {
+    let dir = jni_text(&mut env, &dir, 4096);
+    let version = jni_text(&mut env, &version, 64);
+    let model = jni_text(&mut env, &model, 96);
+    if dir.is_empty() { return; }
+    crate::debug_log::set_dir(Path::new(&dir));
+    let bios = storage_root().map(|root| root.join("BIOS")).unwrap_or_default();
+    for line in crate::debug_log::session_header(&version, &model, api, &bios) {
+        crate::debug_log::log(crate::debug_log::Level::Info, "slot", &line);
+    }
+}
+
+/// Write out buffered lines (Android pause, before Save Log copies the file).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_SlotLog_nativeLogFlush(
+    _env: JNIEnv<'_>, _class: JObject<'_>,
+) {
+    crate::debug_log::flush();
+}
+
+/// Whether Settings > Interface > Debug Log is on.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_SlotLog_nativeLogEnabled(
+    _env: JNIEnv<'_>, _class: JObject<'_>,
+) -> u8 {
+    crate::debug_log::enabled() as u8
 }

@@ -58,7 +58,7 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.view.Choreographer
 import android.os.Bundle
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 import android.hardware.input.InputManager
 import android.view.InputDevice
 import android.view.InputEvent
@@ -913,6 +913,7 @@ open class MainActivity : Activity() {
                 50 -> askRedoAllLabels()
                 51 -> askResetSettings()
                 52 -> restartSlot()
+                53 -> saveDebugLog()
                 41, 42, 43 -> {
                     applyOrientation(SlotOrientation.fromAction(action))
                     // Next launch starts this way up from its first frame.
@@ -1141,6 +1142,8 @@ open class MainActivity : Activity() {
         Log.i(TAG, "Device: model=${Build.MODEL} manufacturer=${Build.MANUFACTURER} " +
             "retroid_pocket_classic=$retroidPocketClassic")
         nativeConfigure(filesDir.absolutePath, applicationInfo.nativeLibraryDir, retroidPocketClassic)
+        // Debug Log (Settings > Interface): its folder and the session header.
+        SlotLog.start(this)
         nativeSetDevice(SlotDevice.displayName(Build.MANUFACTURER, Build.MODEL), Build.MODEL)
         // The slot. canvas takes the display's shape (3:2 on the KONKR, 16:9,
         // 4:3...) before the renderer builds its first face.
@@ -3407,6 +3410,30 @@ open class MainActivity : Activity() {
 
     /** The Screenshot hotkey (Siham 2026-11-09): the PNG Rust read from the
      * screen, filed where Android keeps its own, Pictures/Screenshots. */
+    /** Settings > Interface > Save Log: the Debug Log into logs/ of the
+     *  chosen save folder (seen on the PC like the saves), else Android's
+     *  share sheet. */
+    private fun saveDebugLog() {
+        val folder = getSharedPreferences(PREFS, MODE_PRIVATE).getString(SAVE_ROOT, null)
+            ?.takeIf { it.startsWith("content://") }
+        screenshotWorker.execute {
+            SlotLog.flush()
+            try { Thread.sleep(200) } catch (_: InterruptedException) {}
+            val copied = folder != null && SlotLog.copyTo(this, Uri.parse(folder))
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                when {
+                    copied -> SlotToast.makeText(this,
+                        "Log saved to ${romFolderName(folder!!) ?: "your save folder"}/logs.",
+                        Toast.LENGTH_LONG).show()
+                    !SlotLog.share(this) -> SlotToast.makeText(this,
+                        "No Debug Log yet. Turn it on in Settings > Interface.",
+                        Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     private fun saveScreenshot() {
         val png = nativeTakeScreenshot() ?: return
         screenshotWorker.execute {
@@ -4152,6 +4179,10 @@ open class MainActivity : Activity() {
             try {
                 val previous = cachedLibraryGames(key)
                 val result = scanRoots(roots, previous, progress)
+                Log.i(TAG, "Library scan: " + roots.joinToString { root ->
+                    "${root.system?.short ?: "All Systems"}=${romFolderName(root.uri) ?: "?"}"
+                } + " -> ${result.count} games" + (if (result.truncated) " (incomplete)" else "") +
+                    ": " + RomFolders.countsByPlatform(result.json))
                 if (scanSerial.get() != serial) return@execute
                 // A bounded/incomplete SAF scan is not evidence that a ROM
                 // was removed: every earlier cart was kept. What it found is
@@ -4286,6 +4317,9 @@ open class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        // Debug Log: write it out, and mirror it to the save folder's logs/.
+        val logFolder = getSharedPreferences(PREFS, MODE_PRIVATE).getString(SAVE_ROOT, null)
+        screenshotWorker.execute { SlotLog.mirror(applicationContext, logFolder) }
         releaseAudioFocus()
         if (noisyRegistered) {
             try { unregisterReceiver(noisyReceiver) } catch (_: Exception) {}

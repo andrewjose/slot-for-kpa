@@ -2,7 +2,7 @@ package fyi.slot.konkr
 
 import android.content.Context
 import android.net.Uri
-import android.util.Log
+import fyi.slot.konkr.SlotLog as Log
 
 /** A disc's product code (SLUS-00594...), read natively from the CHD or PBP
  *  itself (crates/slot-android/src/disc_serial.rs). Null when the image has
