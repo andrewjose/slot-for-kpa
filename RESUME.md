@@ -204,6 +204,8 @@ Reviewer checklist (separate Opus reviewer):
 ## PROGRESS LOG
 - 2026-12-07 plan written (Opus-less planner pass by Sonnet 5.5); scratch compile enumeration done; web check: `libretro-thumbnails/SNK_-_Neo_Geo` exists with `Named_Boxarts`.
 
+- 2026-12-07 B-store done: `Platform::NeoGeo` (ALL len 12, last), `Core::Geolith` (ALL 15, LIBRETRO 12, last), default_key "neogeo"; tests in slot-store tests/platform.rs and tests/core.rs. Committed first so package C compiles.
+
 ## KNOWN ISSUES / DEAD ENDS
 - GitHub API is blocked from the cloud shell (`curl https://api.github.com/repos/libretro-thumbnails/...` returns "access not enabled"); Neo Geo thumbnail file names unverified.
 - Upstream's Neo Geo cart shell cannot be dropped in: needs `silhouette`/`opacity` in the fork's `MouldArt`.
