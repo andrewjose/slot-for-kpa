@@ -34,6 +34,7 @@ Build and packaging
 Runtime contract (from the plan, implemented by other packages)
 - Platform `NEOGEO`, extension `.neo` only, picture 320x224, core `geolith`, save folder `Geolith`.
 - Core options set by the host: `geolith_system_type` from the System row (3.0.6), `geolith_palette=resnet` (without a palette answer every colour stays 0).
+- System folder handed to Geolith (3.0.6): `CoreLinks/geolith-system/`, symlinks to the BIOS folder's `neogeo.zip`, `aes.zip` (or `neogeo.zip` again when it holds `000-lo.lo` plus `neo-epo.bin`, or `neo-po.bin` for Region Japan) and `irrmaze.zip` (The Irritating Maze's trackball BIOS). Universe is only picked when `neogeo.zip` names `uni-bios_4_0.rom`, the one file Geolith loads. MVS also needs the region's BIOS file in `neogeo.zip` (`sp-u2.sp1` USA/Auto, `japan-j3.bin`, `sp-s2.sp1` Europe); that is not checked up front, so a missing one shows as a core load failure.
 - BIOS in the system dir (`BIOS` folder): `neogeo.zip` (MVS, Universe BIOS), `aes.zip` (AES); lower-case names, ZIP only, up to 16 MiB. Andrew has `neogeo.zip` only. BIOS files are never committed; the personal-APK flow can bundle them.
 - Known risks: CPU cost (about 10x FinalBurn Neo); Saves: Geolith exposes no libretro save RAM for a cart (`retro_get_memory_size(SAVE_RAM)` is 0), so slot.'s `.srm` flow writes nothing. Geolith itself writes `<game>.nv` (MVS NVRAM) and `<game>.mcr` (memory card) into the save directory, `Saves/Geolith/`, when the game unloads (`retro_unload_game`); the app names the cart after the game (`RomNames`, as for bsnes) so the files are named after it. From 3.0.6 they are synced to the chosen save folder like `.rtc` (see "Saves in the chosen save folder"), and a killed process loses the session's progress (unverified on device); thumbnail names for `.neo` files named by MAME short name are unverified.
 
@@ -57,7 +58,8 @@ transfer, `transferKind`).
 
 Limits, plainly:
 - Geolith only writes at unload, so a process killed mid-session loses that
-  session's NVRAM/card. There is no libretro call to force a flush; Save &
+  session's NVRAM/card. On Save & Eject the core is unloaded before the export
+  is queued, so the folder gets this session's files. There is no libretro call to force a flush; Save &
   Eject (a clean unload) is safe.
 - Saves are named by the ROM's file stem, as for every core, so two `.neo`
   files with the same stem in different ROM folders share one `.nv`/`.mcr`
