@@ -262,3 +262,6 @@ feature/saturn-dreamcast now also carries everything on feature/neogeo-geolith (
 
 ## 3.0.9 plan (Andrew, 2026-12-08)
 Custom hex Band Colour (free hex entry next to the 9 presets, Interface > Band Colour, key 108; tint_band in slot_ui), GameCube + Wii (Dolphin launcher; samples /home/claude/samples), arcade.
+
+## Neo Geo game titles (branch feature/neogeo-titles, 2026-12-08, for 3.0.9)
+Shelf shows real titles for `.neo` files: `crates/slot-android/src/neogeo_titles.{rs,tsv}` (table first, then header NAME via Kotlin `Systems.neoName` -> `home_title`, then stem), `Cart::display()` in slot-store used for label/sort/letters. Saves keep `stem`. Docs in docs/neogeo-geolith.md. Not verified: Kotlin compile, device. Merge note: CHANGELOG heading `## v3.0.9 — slot AJ (fork)` is shared with other branches.

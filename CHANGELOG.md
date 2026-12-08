@@ -2,6 +2,10 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.9 — slot AJ (fork)
+
+- Neo Geo: the shelf, Recents and Favorites show the game's title ("Garou: Mark of the Wolves") instead of its MAME set name (`garou.neo`). Official titles come from a built-in table of 279 set names (clones wear their parent's; `neogeo_titles.tsv`), else the `.neo` header's NAME field, else the file name. Saves, states and the registry stay on the file stem. See docs/neogeo-geolith.md. Unverified on device.
+
 ## v3.0.8 — slot AJ (fork)
 
 - Saturn and Dreamcast launcher shelves: games open in YabaSanshiro 2 (Pro or free) and Flycast; own jewel-case moulds (tall Saturn, squarish Dreamcast), folder rules for `.chd/.cue/.iso/.bin/.mds/.ccd` (saturn, saturnjp, segasaturn) and `.chd/.gdi/.cdi/.cue/.iso/.bin` (dreamcast, segadreamcast, dc), cue/GDI tracks are not separate games, libretro and LaunchBox cover art. See docs/saturn-dreamcast-launchers.md.

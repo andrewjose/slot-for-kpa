@@ -119,3 +119,16 @@ Deep:
 - Select/Coin: `geo_input_poll_stat_a` reads SELECT as coin for ports 0/1 only when `systype == SYSTEM_MVS`; `geo_input_poll_stat_b` reads SELECT as P1/P2 Select only when not MVS (on the Universe BIOS in arcade mode it also inserts a coin). Start is read on every system type.
 - Test: `neogeo_diamond_is_a_bottom_b_right_c_left_d_top_on_every_pad` in `controls.rs` runs Nintendo-layout and Xbox-layout pads (both printed-A choices) through `set_face` and checks physical position -> Neo Geo name. `untouched_systems_play_exactly_as_before` still pins every system's default.
 - Unverified: the diamond feel on real hardware; whether a given game wants the staggered AES layout (real AES A/B sit lower than C/D) is a matter of taste.
+
+## Game titles on the shelf (3.0.9)
+
+Plain: a Neo Geo file is named after its arcade set, like `garou.neo` or `kof98.neo`. The shelf now shows the real game name instead ("Garou: Mark of the Wolves", "The King of Fighters '98: The Slugfest"). Your saves are not touched: they keep the old file-name-based names.
+
+Engineer: the file name is the set's short code in the MAME/FinalBurn Neo databases, so slot. needs a lookup table, like mapping a package id to a display name. `neogeo_titles.tsv` holds 279 set names and their English titles; variants (region, revision, "h" and "a" suffixes) share their parent's title, prototypes and bootlegs say so. A file not in the table can name itself: the `.neo` container has a NAME field, which the library scan (Kotlin) reads once and stores as `home_title`. Last resort is the file name. `Cart::display()` (slot-store) is the one place that picks between `title` (real name, Neo Geo only) and `stem` (file name); the shelf label, name band, sort order, letter jumps, Recents and Favorites use it, while saves, states, video mode and label files stay keyed by `stem`. Order is table first because the header's NAME is only 33 bytes and tools truncate or decorate it; the header serves homebrew and renamed files.
+
+Deep:
+- `.neo` header (Geolith `geo_neo.c`): bytes 0-3 `NEO\x01`; u32le sizes P/S/M1/V1/V2/C at 4..24; year @28, genre @32, screenshot @36, NGH @40; NAME 33 bytes @44; MANUFACTURER 17 bytes @77; ROM data at 4096. The reader accepts only printable ASCII up to the first NUL, trimmed; anything else counts as no name.
+- Rust: `crates/slot-android/src/neogeo_titles.rs` (`table_title`, `header_name`, `display_title`); table generated from Geolith's `rename-neo.sh` list (278 sets) plus `vlinero`, titles hand-curated. A stem also matches when it ends with a known set in brackets ("Stakes Winner 2 (stakwin2)").
+- Kotlin: `Systems.neoName`, `RomLibrary` writes `home_title` for NEOGEO and re-reads `.neo` entries of older indexes once. Box art already matched by FinalBurn Neo's dat title (`NeoGeoSets`, `DiscLabels`), unchanged.
+- Tests: table is lowercase/unique/non-empty and has well-known titles; clones; header parsing; `library.rs` shelf test (order, stems kept, Recents). `vlinero` is mapped to "V-Liner" (MAME clone of `vliner`; the exact set subtitle was not checked).
+- Not verified: Kotlin compile, a real device, real `.neo` headers from the wild.
