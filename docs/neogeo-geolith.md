@@ -6,9 +6,9 @@ Status: in progress on branch `feature/neogeo-geolith`. Items marked (unverified
 
 slot. plays Neo Geo games with one emulator, Geolith. You put `.neo` game files in a Neo Geo folder and they show up on their own shelf, like the other systems. Each system keeps its own saves and its own ROM folder.
 
-Neo Geo games need a BIOS file, which is not included and never will be. You supply `neogeo.zip` (arcade-style, MVS) or `aes.zip` (home console style, AES). Put it in the BIOS folder the app already uses. This build runs in MVS mode, so `neogeo.zip` is the one that matters.
+Neo Geo games need a BIOS file, which is not included and never will be. You supply `neogeo.zip` (arcade-style, MVS) or `aes.zip` (home console style, AES). Put it in the BIOS folder the app already uses. Settings → Systems → Neo Geo has System (Auto / AES / MVS / Universe) and Region (Auto / Japan / USA / Europe) rows. Auto prefers the Universe BIOS, then MVS, then AES; `aes.zip` alone also launches.
 
-For now the game cartridge on the shelf is a placeholder (the Super Nintendo shell) until a real Neo Geo one is drawn. Only `.neo` files are supported, not `.zip` sets.
+The game cartridge on the shelf has its own mould and shell swatches (see Cart art). Only `.neo` files are supported, not `.zip` sets.
 
 ## 2. Engineer level
 
@@ -33,9 +33,9 @@ Build and packaging
 
 Runtime contract (from the plan, implemented by other packages)
 - Platform `NEOGEO`, extension `.neo` only, picture 320x224, core `geolith`, save folder `Geolith`.
-- Core options set by the host: `geolith_system_type=mvs`, `geolith_palette=resnet` (without a palette answer every colour stays 0).
+- Core options set by the host: `geolith_system_type` from the System row (3.0.6), `geolith_palette=resnet` (without a palette answer every colour stays 0).
 - BIOS in the system dir (`BIOS` folder): `neogeo.zip` (MVS, Universe BIOS), `aes.zip` (AES); lower-case names, ZIP only, up to 16 MiB. Andrew has `neogeo.zip` only. BIOS files are never committed; the personal-APK flow can bundle them.
-- Known risks: CPU cost (about 10x FinalBurn Neo); Saves: Geolith exposes no libretro save RAM for a cart (`retro_get_memory_size(SAVE_RAM)` is 0), so slot.'s `.srm` flow writes nothing. Geolith itself writes `<game>.nv` (MVS NVRAM) and `<game>.mcr` (memory card) into the save directory, `Saves/Geolith/`, when the game unloads (`retro_unload_game`); the app names the cart after the game (`RomNames`, as for bsnes) so the files are named after it. They stay in the app's private folder and are not synced to a chosen save folder (that sync handles `.srm` and `.rtc` only), and a killed process loses the session's progress (unverified on device); the cart shell is a placeholder; thumbnail names for `.neo` files named by MAME short name are unverified.
+- Known risks: CPU cost (about 10x FinalBurn Neo); Saves: Geolith exposes no libretro save RAM for a cart (`retro_get_memory_size(SAVE_RAM)` is 0), so slot.'s `.srm` flow writes nothing. Geolith itself writes `<game>.nv` (MVS NVRAM) and `<game>.mcr` (memory card) into the save directory, `Saves/Geolith/`, when the game unloads (`retro_unload_game`); the app names the cart after the game (`RomNames`, as for bsnes) so the files are named after it. From 3.0.6 they are synced to the chosen save folder like `.rtc` (see "Saves in the chosen save folder"), and a killed process loses the session's progress (unverified on device); thumbnail names for `.neo` files named by MAME short name are unverified.
 
 ## Cart art (added after 3.0.4)
 

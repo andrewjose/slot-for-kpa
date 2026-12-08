@@ -233,3 +233,6 @@ Reviewer checklist (separate Opus reviewer):
 - Project tracker update (`E:\Projects\_PROJECT-TRACKER.md` row + dated change-log line; online sheet; Claude project doc `claude/slot-for-kpa-fork.md`): FOR CLAUDE / ANDREW: add "Neo Geo (Geolith), planned 2026-12-07, branch feature/neogeo-geolith, placeholder SNES shell, MVS via neogeo.zip".
 - Memory candidates for the main session (learned from the task brief): Andrew has neogeo.zip (batocera, 1.7 MB) and no aes.zip; Neo Geo = Geolith only, `.neo` only.
 - Personal APK: `make-personal-apk.sh` with a bios folder containing `neogeo.zip` (only Andrew's PC has it).
+
+## 3.0.6 (2026-12-07)
+Band Colour (key 108), Neo Geo System/Region (106/107), .nv/.mcr save sync, run-ahead off + no Cheats row for Neo Geo, Neo Geo swatches/chip blank, N64 mould, LaunchBox N64/PS2 mapping. Unverified on device: Kotlin save sync, tinted bands (GL), N64 well proportions. Deferred: PSX/TG-CD cheat packs, PS2 serial lookup, Neo Geo face-button preset, Thor lower-screen Coin/Service, same-stem save collisions, flush on pause. Needs: launchbox-index workflow run; N64 thumbnail sample.

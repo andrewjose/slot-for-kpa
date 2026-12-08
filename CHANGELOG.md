@@ -2,6 +2,13 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.6 — slot AJ (fork)
+
+- Interface: Band Colour recolours the console bar (9 colours plus default).
+- Neo Geo: System (Auto/AES/MVS/Universe) and Region rows, aes.zip alone launches; .nv/.mcr saves sync with the chosen save folder; run-ahead off by default; no Cheats row; own shell swatches and chip blank; own bezel.
+- N64: own cartridge mould (landscape well is a guess until a real thumbnail is measured).
+- Art: LaunchBox box-art fallback for N64 and PS2 (index files still to be published).
+
 ## v2.2.2 — 10 November 2026
 
 - In game, Frame Blending, LCD Effect and Dither Blending are the game's own (per-game profile); Settings → Systems keeps the system's default.
