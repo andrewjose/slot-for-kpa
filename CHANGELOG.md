@@ -4,6 +4,7 @@ This changelog covers the public releases of slot. for Android, an Android port 
 
 ## v3.0.8 — slot AJ (fork)
 
+- Saturn and Dreamcast launcher shelves: games open in YabaSanshiro 2 (Pro or free) and Flycast; own jewel-case moulds (tall Saturn, squarish Dreamcast), folder rules for `.chd/.cue/.iso/.bin/.mds/.ccd` (saturn, saturnjp, segasaturn) and `.chd/.gdi/.cdi/.cue/.iso/.bin` (dreamcast, segadreamcast, dc), cue/GDI tracks are not separate games, libretro and LaunchBox cover art. See docs/saturn-dreamcast-launchers.md.
 - Art: PS2 discs get their game's cover by product code (SYSTEM.CNF BOOT2 read from the .iso or the CD/DVD CHD, looked up in Redump's PS2 DAT), so renamed, translated and hacked discs get the right box art like PlayStation ones; see docs/disc-serial-lookup.md. Unverified on device.
 
 ## v3.0.7 — slot AJ (fork)
