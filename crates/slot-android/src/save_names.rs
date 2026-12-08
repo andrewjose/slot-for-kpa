@@ -1,15 +1,24 @@
 //! Save names for ROMs that share a file stem.
 //!
-//! Saves, states, .nv/.mcr and .rtc are named by the ROM's file stem for every
-//! core (like RetroArch), so `Game.neo` in two ROM folders, or the same stem
-//! in two regions/extensions, used to share one save. The first game to
-//! launch with a stem keeps the plain name (existing saves are untouched);
-//! a later game with the same stem gets ` [xxxxxxxx]` (8 hex of its URI's
-//! SHA-256) appended. The decision is written to `Saves/SaveNames.tsv`
-//! (`uri<TAB>stem<TAB>save stem`), so it is stable across launches and
-//! independent of library order. Kotlin (`RetroArchStorage.target`) and the
-//! runtime both ask through [`resolve`], which gives the same answer.
-use std::io::Write;
+//! Saves, states, .nv/.mcr and .rtc are named by the ROM's file stem inside
+//! a core's folder (like RetroArch), so `Game.neo` in two ROM folders, or
+//! `Game.gb` and `Game.gba` (both in Saves/mGBA), used to share one save.
+//! The first game to launch with a stem keeps the plain name (existing saves
+//! are untouched); a later game with the same stem gets ` [xxxxxxxx]` (8 hex
+//! of its URI's SHA-256) appended. Only games whose saves can meet collide:
+//! the stems are compared within a save family (the cores that share save
+//! folders or carry saves between them, [`family`]), so `Tetris.gb` and
+//! `Tetris.nes` both keep their names and their existing saves.
+//!
+//! The decision is written to `Saves/SaveNames.tsv`
+//! (`family<TAB>uri<TAB>stem<TAB>save stem`, rewritten atomically), so it is
+//! stable across launches and independent of library order. Kotlin
+//! (`RetroArchStorage.target`) and the runtime both ask through [`resolve`],
+//! which gives the same answer.
+//!
+//! Known limit: the registry cannot tell which of two same-stem ROMs made
+//! the saves that already exist under the plain name. Whichever launches
+//! first after the update keeps them.
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -17,8 +26,36 @@ const FILE: &str = "Saves/SaveNames.tsv";
 /// The longest save stem the runtime accepts is 200 characters.
 const MAX_STEM: usize = 200;
 const SUFFIX_CHARS: usize = 11; // " [" + 8 hex + "]"
+/// Rows from the first format (no family column) collide with every family.
+const ANY_FAMILY: &str = "";
 
 static LOCK: Mutex<()> = Mutex::new(());
+
+/// One remembered decision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub family: String,
+    pub uri: String,
+    pub stem: String,
+    pub assigned: String,
+}
+
+/// The save family of a core, by its libretro key (`mgba`) or its RetroArch
+/// folder name (`mGBA`): cores that write into one folder (GB, GBC and GBA
+/// all use mGBA's) or move saves between each other (Share Saves) share one.
+pub fn family(core: &str) -> String {
+    let core = core.to_ascii_lowercase();
+    match core.as_str() {
+        "mgba" | "gpsp" | "gambatte" => "handheld",
+        "fceumm" | "nestopia" => "nes",
+        "snes9x" | "bsnes" => "snes",
+        "genesis_plus_gx" | "genesis plus gx" | "picodrive" => "md",
+        "pcsx_rearmed" | "pcsx-rearmed" => "psx",
+        "mednafen_pce_fast" | "beetle pce fast" => "pce",
+        "geolith" => "neogeo",
+        other => return other.to_owned(),
+    }.to_owned()
+}
 
 /// " [8 hex]" from the ROM's URI.
 pub fn suffix(uri: &str) -> String {
@@ -27,49 +64,82 @@ pub fn suffix(uri: &str) -> String {
     format!(" [{hex}]")
 }
 
-/// Pure decision. `rows` are (uri, stem, assigned). Returns the save stem and,
-/// when it is new, the row to remember.
-pub fn decide(rows: &[(String, String, String)], uri: &str, stem: &str)
-    -> (String, Option<(String, String, String)>)
-{
-    if let Some(row) = rows.iter().find(|r| r.0 == uri && r.1 == stem) {
-        return (row.2.clone(), None);
+/// Pure decision. Returns the save stem and, when it is new, the row to
+/// remember.
+pub fn decide(rows: &[Row], family: &str, uri: &str, stem: &str) -> (String, Option<Row>) {
+    // One URI is one system: its own earlier answer stands.
+    if let Some(row) = rows.iter().find(|r| r.uri == uri && r.stem == stem) {
+        return (row.assigned.clone(), None);
     }
     // Compared without case: the save folder may be case-insensitive.
-    let taken = rows.iter().any(|r| r.0 != uri && r.2.to_lowercase() == stem.to_lowercase());
+    let lower = stem.to_lowercase();
+    let taken = rows.iter().any(|r| r.uri != uri
+        && (r.family == family || r.family == ANY_FAMILY)
+        && r.assigned.to_lowercase() == lower);
     let assigned = if taken {
         let keep: String = stem.chars().take(MAX_STEM - SUFFIX_CHARS).collect();
         format!("{keep}{}", suffix(uri))
     } else { stem.to_owned() };
-    (assigned.clone(), Some((uri.to_owned(), stem.to_owned(), assigned)))
+    (assigned.clone(), Some(Row {
+        family: family.to_owned(), uri: uri.to_owned(), stem: stem.to_owned(), assigned,
+    }))
 }
 
-fn parse(text: &str) -> Vec<(String, String, String)> {
+/// Rows of either format; a line with any other number of fields (a torn
+/// write from an older build) is skipped.
+fn parse(text: &str) -> Vec<Row> {
     text.lines().filter_map(|line| {
-        let mut parts = line.split('\t');
-        Some((parts.next()?.to_owned(), parts.next()?.to_owned(), parts.next()?.to_owned()))
-    }).filter(|r| !r.0.is_empty() && !r.1.is_empty() && !r.2.is_empty()).collect()
+        let parts: Vec<&str> = line.split('\t').collect();
+        let (family, uri, stem, assigned) = match parts.as_slice() {
+            [f, u, s, a] => (*f, *u, *s, *a),
+            [u, s, a] => (ANY_FAMILY, *u, *s, *a),
+            _ => return None,
+        };
+        (!uri.is_empty() && !stem.is_empty() && !assigned.is_empty()).then(|| Row {
+            family: family.to_owned(), uri: uri.to_owned(),
+            stem: stem.to_owned(), assigned: assigned.to_owned(),
+        })
+    }).collect()
 }
 
-/// The save stem for `uri` (whose file stem is `stem`). `storage` is the
-/// app's files folder. Never fails: on an I/O error it answers `stem`
-/// (the old behaviour) without remembering anything.
-pub fn resolve(storage: &Path, uri: &str, stem: &str) -> String {
+fn render(rows: &[Row]) -> String {
+    rows.iter().map(|r| format!("{}\t{}\t{}\t{}\n", r.family, r.uri, r.stem, r.assigned))
+        .collect()
+}
+
+fn clean(value: &str) -> bool {
+    !value.is_empty() && !value.contains(['\t', '\n', '\r'])
+}
+
+/// The save stem for `uri` (whose file stem is `stem`) run by `core` (its
+/// libretro key or RetroArch folder name). `storage` is the app's files
+/// folder. Never fails: on an I/O error it answers `stem` (the old
+/// behaviour) without remembering anything.
+pub fn resolve(storage: &Path, core: &str, uri: &str, stem: &str) -> String {
     // Odd names are rejected later by the launch checks; leave them as they are.
-    if uri.is_empty() || stem.is_empty() || uri.contains(['\t', '\n', '\r'])
-        || stem.contains(['\t', '\n', '\r']) { return stem.to_owned(); }
+    if !clean(uri) || !clean(stem) || core.contains(['\t', '\n', '\r']) {
+        return stem.to_owned();
+    }
+    let family = family(core);
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = storage.join(FILE);
-    let rows = std::fs::read_to_string(&path).map(|t| parse(&t)).unwrap_or_default();
-    let (assigned, new) = decide(&rows, uri, stem);
-    if let Some((u, s, a)) = new {
-        let appended = (|| -> std::io::Result<()> {
-            if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
-            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
-            file.write_all(format!("{u}\t{s}\t{a}\n").as_bytes())?;
-            file.sync_all()
-        })();
-        if let Err(error) = appended {
+    let mut rows = match std::fs::read_to_string(&path) {
+        Ok(text) => parse(&text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        // Unreadable: deciding without the rows could hand away a claimed name.
+        Err(error) => {
+            eprintln!("slot-konkr: save names unreadable: {error}");
+            return stem.to_owned();
+        }
+    };
+    let (assigned, new) = decide(&rows, &family, uri, stem);
+    if let Some(row) = new {
+        rows.push(row);
+        // Rewritten whole through a temporary file: a crash leaves the old
+        // file or the new one, never a torn line.
+        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| slot_store::atomic_write(&path, render(&rows).as_bytes()));
+        if let Err(error) = written {
             eprintln!("slot-konkr: save name not remembered: {error}");
             return stem.to_owned();
         }
@@ -84,8 +154,8 @@ mod tests {
     #[test]
     fn first_game_keeps_the_plain_name_second_gets_suffix() {
         let dir = tempfile::tempdir().unwrap();
-        let a = resolve(dir.path(), "content://a/Game.neo", "Game");
-        let b = resolve(dir.path(), "content://b/Game.neo", "Game");
+        let a = resolve(dir.path(), "geolith", "content://a/Game.neo", "Game");
+        let b = resolve(dir.path(), "geolith", "content://b/Game.neo", "Game");
         assert_eq!(a, "Game");
         assert_ne!(b, "Game");
         assert!(b.starts_with("Game [") && b.ends_with(']'), "{b}");
@@ -95,34 +165,35 @@ mod tests {
     #[test]
     fn stable_across_launches_and_order() {
         let dir = tempfile::tempdir().unwrap();
-        let a = resolve(dir.path(), "content://a/Game.neo", "Game");
-        let b = resolve(dir.path(), "content://b/Game.neo", "Game");
+        let a = resolve(dir.path(), "geolith", "content://a/Game.neo", "Game");
+        let b = resolve(dir.path(), "geolith", "content://b/Game.neo", "Game");
         // Asking again, in the other order, changes nothing.
-        assert_eq!(resolve(dir.path(), "content://b/Game.neo", "Game"), b);
-        assert_eq!(resolve(dir.path(), "content://a/Game.neo", "Game"), a);
+        assert_eq!(resolve(dir.path(), "geolith", "content://b/Game.neo", "Game"), b);
+        assert_eq!(resolve(dir.path(), "geolith", "content://a/Game.neo", "Game"), a);
         assert_eq!(b, format!("Game{}", suffix("content://b/Game.neo")));
     }
 
     #[test]
     fn unique_stems_are_untouched() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(resolve(dir.path(), "content://a/One", "One"), "One");
-        assert_eq!(resolve(dir.path(), "content://a/Two", "Two"), "Two");
-        assert_eq!(resolve(dir.path(), "content://a/One", "One"), "One");
+        assert_eq!(resolve(dir.path(), "geolith", "content://a/One", "One"), "One");
+        assert_eq!(resolve(dir.path(), "geolith", "content://a/Two", "Two"), "Two");
+        assert_eq!(resolve(dir.path(), "geolith", "content://a/One", "One"), "One");
     }
 
     #[test]
     fn case_only_difference_collides() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(resolve(dir.path(), "content://a/x", "Game"), "Game");
-        assert_ne!(resolve(dir.path(), "content://b/x", "GAME"), "GAME");
+        assert_eq!(resolve(dir.path(), "geolith", "content://a/x", "Game"), "Game");
+        assert_ne!(resolve(dir.path(), "geolith", "content://b/x", "GAME"), "GAME");
     }
 
     #[test]
     fn long_stems_stay_within_the_limit() {
         let stem = "x".repeat(200);
-        let rows = vec![("u1".to_owned(), stem.clone(), stem.clone())];
-        let (assigned, _) = decide(&rows, "u2", &stem);
+        let rows = vec![Row { family: "nes".into(), uri: "u1".into(),
+            stem: stem.clone(), assigned: stem.clone() }];
+        let (assigned, _) = decide(&rows, "nes", "u2", &stem);
         assert_eq!(assigned.chars().count(), 200);
     }
 
@@ -132,14 +203,50 @@ mod tests {
         let file = dir.path().join("blocker");
         std::fs::write(&file, b"x").unwrap();
         // Saves/ would have to live under a regular file.
-        assert_eq!(resolve(&file, "content://a", "Game"), "Game");
+        assert_eq!(resolve(&file, "geolith", "content://a", "Game"), "Game");
     }
 
     #[test]
     fn same_uri_with_a_new_stem_is_a_new_claim() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(resolve(dir.path(), "content://a", "Old"), "Old");
-        assert_eq!(resolve(dir.path(), "content://a", "New"), "New");
-        assert_eq!(resolve(dir.path(), "content://a", "Old"), "Old");
+        assert_eq!(resolve(dir.path(), "geolith", "content://a", "Old"), "Old");
+        assert_eq!(resolve(dir.path(), "geolith", "content://a", "New"), "New");
+        assert_eq!(resolve(dir.path(), "geolith", "content://a", "Old"), "Old");
+    }
+
+    #[test]
+    fn other_systems_keep_their_names() {
+        // Saves/FCEUmm/Tetris.srm and Saves/mGBA/Tetris.srm never meet.
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(resolve(dir.path(), "gambatte", "content://a/Tetris.gb", "Tetris"), "Tetris");
+        assert_eq!(resolve(dir.path(), "FCEUmm", "content://a/Tetris.nes", "Tetris"), "Tetris");
+        // GB and GBA share mGBA's folder: they do meet.
+        assert_ne!(resolve(dir.path(), "mGBA", "content://a/Tetris.gba", "Tetris"), "Tetris");
+    }
+
+    #[test]
+    fn kotlin_folder_names_and_native_keys_agree() {
+        for (key, folder) in [("mgba", "mGBA"), ("gpsp", "gpSP"), ("gambatte", "Gambatte"),
+            ("fceumm", "FCEUmm"), ("nestopia", "Nestopia"), ("snes9x", "Snes9x"),
+            ("bsnes", "bsnes"), ("genesis_plus_gx", "Genesis Plus GX"),
+            ("picodrive", "PicoDrive"), ("pcsx_rearmed", "PCSX-ReARMed"),
+            ("mednafen_pce_fast", "Beetle PCE Fast"), ("geolith", "Geolith")] {
+            assert_eq!(family(key), family(folder), "{key}");
+        }
+        assert_eq!(family("gambatte"), family("gpSP"));
+        assert_ne!(family("snes9x"), family("fceumm"));
+    }
+
+    #[test]
+    fn first_format_rows_still_count_and_torn_lines_are_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Saves")).unwrap();
+        std::fs::write(dir.path().join(FILE),
+            "content://a\tGame\tGame\ncontent://c\tTorn").unwrap();
+        assert_eq!(resolve(dir.path(), "geolith", "content://a", "Game"), "Game");
+        assert_ne!(resolve(dir.path(), "fceumm", "content://b", "Game"), "Game");
+        let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert!(text.ends_with('\n') && !text.contains("Torn"), "{text}");
+        assert_eq!(parse(&text).len(), 2);
     }
 }

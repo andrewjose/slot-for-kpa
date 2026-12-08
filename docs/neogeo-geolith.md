@@ -80,14 +80,20 @@ Limits, plainly:
   (after the core unload, which rewrites both files itself); the pause menu
   itself does not trigger an export. Unverified on a device.
 - Saves are named by the ROM's file stem, as for every core. Same-stem
-  collisions (two `.neo` files with one stem in different ROM folders, or one
-  stem across regions/extensions): from this change (`save_names.rs`) the
-  first game launched with a stem keeps the plain name, so existing saves are
-  not renamed; a later game with the same stem (compared without case) is
-  saved as `<stem> [xxxxxxxx]` (8 hex of its URI's SHA-256): `.srm`, `.rtc`,
-  `.nv`, `.mcr` and states alike. The choice is remembered in
-  `Saves/SaveNames.tsv` (`uri<TAB>stem<TAB>save stem`), so it does not depend
-  on library order or later additions. Kotlin (`RetroArchStorage.target`,
+  collisions (two `.neo` files with one stem in different ROM folders, or
+  `Game.gb` and `Game.gba`, which both save into `Saves/mGBA`): from this
+  change (`save_names.rs`) the first game launched with a stem keeps the
+  plain name, so existing saves are not renamed; a later game with the same
+  stem (compared without case) in the same save family is saved as
+  `<stem> [xxxxxxxx]` (8 hex of its URI's SHA-256): `.srm`, `.rtc`, `.nv`,
+  `.mcr` and states alike. Save families are the cores that share folders or
+  carry saves between them (mGBA/gpSP/Gambatte, FCEUmm/Nestopia,
+  Snes9x/bsnes, Genesis Plus GX/PicoDrive, PCSX ReARMed, Beetle PCE Fast,
+  Geolith), so `Tetris.gb` and `Tetris.nes` both keep their names. The choice
+  is remembered in `Saves/SaveNames.tsv`
+  (`family<TAB>uri<TAB>stem<TAB>save stem`, rewritten atomically; first-format
+  rows without the family column count against every family), so it does not
+  depend on library order or later additions. Kotlin (`RetroArchStorage.target`,
   via `nativeSaveStem`) and the runtime both ask `save_names::resolve`.
   Limits: games that already shared one save before this change still share
   it for whichever launches first (the other starts fresh under its suffixed

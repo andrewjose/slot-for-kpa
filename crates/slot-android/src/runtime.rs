@@ -5123,7 +5123,7 @@ impl Engine {
                 .map_or("", |cart| cart.stem.as_str());
             // A later ROM with the same file stem gets its own save name.
             let rom_stem = crate::save_names::resolve(
-                &storage, self.requested_uri.as_deref().unwrap_or_default(), cart_stem);
+                &storage, core.as_str(), self.requested_uri.as_deref().unwrap_or_default(), cart_stem);
             let rom_stem = rom_stem.as_str();
             let effective_settings = self.game_settings();
             crate::game::set_neogeo_bios(crate::game::NeoGeoBios {
