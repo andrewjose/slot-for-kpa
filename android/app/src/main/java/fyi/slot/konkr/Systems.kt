@@ -101,6 +101,7 @@ internal object Systems {
         // Only the PSP compresses its UMDs this way.
         "cso" -> PSP
         in N64_EXT -> N64
+        in NEOGEO_EXT -> NEOGEO
         else -> null
     }
 
