@@ -28,14 +28,20 @@ pub enum Platform {
     /// Neo Geo (AES/MVS carts, `.neo`): run in slot. by the Geolith libretro
     /// core; BIOS (neogeo.zip) supplied by the user.
     NeoGeo,
+    /// Sega Saturn: a launcher shelf, its games handed to the YabaSanshiro 2
+    /// app (Andrew, 2026-12-08). Discs, read where they are.
+    Saturn,
+    /// Sega Dreamcast: a launcher shelf, its games handed to the standalone
+    /// Flycast app (Andrew, 2026-12-08; not libretro's flycast core).
+    Dreamcast,
 }
 
 impl Platform {
-    pub const ALL: [Platform; 12] = [
+    pub const ALL: [Platform; 14] = [
         Platform::Gba, Platform::Gb, Platform::Gbc,
         Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd,
         Platform::Psp, Platform::N64, Platform::Ps2,
-        Platform::NeoGeo,
+        Platform::NeoGeo, Platform::Saturn, Platform::Dreamcast,
     ];
 
     pub fn name(self) -> &'static str {
@@ -52,6 +58,8 @@ impl Platform {
             Platform::N64 => "Nintendo 64",
             Platform::Ps2 => "PlayStation 2",
             Platform::NeoGeo => "Neo Geo",
+            Platform::Saturn => "Sega Saturn",
+            Platform::Dreamcast => "Sega Dreamcast",
         }
     }
 
@@ -69,6 +77,8 @@ impl Platform {
             Platform::N64 => "N64",
             Platform::Ps2 => "PS2",
             Platform::NeoGeo => "NEOGEO",
+            Platform::Saturn => "SATURN",
+            Platform::Dreamcast => "DREAMCAST",
         }
     }
 
@@ -97,6 +107,12 @@ impl Platform {
             Platform::Ps2 => &["iso", "chd", "cso", "zso", "gz"],
             // Geolith reads the .neo container only (Andrew: no zip sets).
             Platform::NeoGeo => &["neo"],
+            // In a Saturn folder (Android): a cue sheet (its .bin tracks are
+            // not games), CHD, ISO, or an MDS/CCD image.
+            Platform::Saturn => &["chd", "cue", "iso", "bin", "mds", "ccd"],
+            // In a Dreamcast folder (Android): a GDI (its .bin/.raw tracks are
+            // not games), CDI, CHD, cue sheet or ISO.
+            Platform::Dreamcast => &["chd", "gdi", "cdi", "cue", "iso", "bin"],
         }
     }
 
@@ -109,13 +125,14 @@ impl Platform {
     /// A disc system: the game stays in the library (hundreds of MB),
     /// the core reads it by path.
     pub fn disc(self) -> bool {
-        matches!(self, Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::Ps2)
+        matches!(self, Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::Ps2
+            | Platform::Saturn | Platform::Dreamcast)
     }
 
     /// A launcher shelf: its games run in another app (PSP in PPSSPP, N64
-    /// in Joey64), not in slot.
+    /// in Joey64, Saturn in YabaSanshiro, Dreamcast in Flycast), not in slot.
     pub fn external(self) -> bool {
-        matches!(self, Platform::Psp | Platform::N64 | Platform::Ps2)
+        matches!(self, Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast)
     }
 
     /// The usual picture: for the home consoles, what the core shows most
@@ -133,6 +150,8 @@ impl Platform {
             Platform::N64 => (320, 240),
             Platform::Ps2 => (640, 448),
             Platform::NeoGeo => (320, 224),
+            Platform::Saturn => (320, 224),
+            Platform::Dreamcast => (640, 480),
         }
     }
 

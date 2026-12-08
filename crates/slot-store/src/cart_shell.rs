@@ -31,10 +31,14 @@ pub enum Outline {
     Dvd,
     /// A Nintendo 64 cartridge.
     N64,
+    /// A Sega Saturn jewel case (tall: the cover with its spine strip).
+    Saturn,
+    /// A Sega Dreamcast jewel case (square-ish cover).
+    Dreamcast,
 }
 
 impl Outline {
-    pub const NAMES: [(Outline, &'static str); 17] = [
+    pub const NAMES: [(Outline, &'static str); 19] = [
         (Outline::Auto, "auto"),
         (Outline::Notched, "notched"),
         (Outline::Rounded, "rounded"),
@@ -52,6 +56,8 @@ impl Outline {
         (Outline::NeoGeo, "neogeo"),
         (Outline::Dvd, "dvd"),
         (Outline::N64, "n64"),
+        (Outline::Saturn, "saturn"),
+        (Outline::Dreamcast, "dreamcast"),
     ];
 
     pub fn name(self) -> &'static str {
@@ -79,6 +85,8 @@ impl Outline {
             Outline::NeoGeo => Some(Platform::NeoGeo),
             Outline::Dvd => Some(Platform::Ps2),
             Outline::N64 => Some(Platform::N64),
+            Outline::Saturn => Some(Platform::Saturn),
+            Outline::Dreamcast => Some(Platform::Dreamcast),
         }
     }
 }

@@ -127,6 +127,8 @@ impl Engine {
             Platform::Psp => "psp",
             Platform::N64 => "n64",
             Platform::Ps2 => "ps2",
+            Platform::Saturn => "saturn",
+            Platform::Dreamcast => "dreamcast",
         }
     }
 

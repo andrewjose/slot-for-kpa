@@ -3,14 +3,14 @@ use slot_store::Platform;
 #[test]
 fn every_platform_has_a_directory() {
     let names: Vec<&str> = Platform::ALL.iter().map(|p| p.dir_name()).collect();
-    assert_eq!(names, vec!["GBA", "GB", "GBC", "NES", "SNES", "MD", "PSX", "TGCD", "PSP", "N64", "PS2", "NEOGEO"]);
+    assert_eq!(names, vec!["GBA", "GB", "GBC", "NES", "SNES", "MD", "PSX", "TGCD", "PSP", "N64", "PS2", "NEOGEO", "SATURN", "DREAMCAST"]);
 }
 
 #[test]
 fn every_platform_is_a_shelf_of_its_own() {
     assert_eq!(Platform::ALL, [Platform::Gba, Platform::Gb, Platform::Gbc,
         Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd,
-        Platform::Psp, Platform::N64, Platform::Ps2, Platform::NeoGeo]);
+        Platform::Psp, Platform::N64, Platform::Ps2, Platform::NeoGeo, Platform::Saturn, Platform::Dreamcast]);
     for (i, p) in Platform::ALL.iter().enumerate() {
         assert!(
             !Platform::ALL[..i].contains(p),
@@ -69,4 +69,39 @@ fn neo_geo_is_a_cart_run_by_geolith() {
     assert!(Platform::NeoGeo.accepts(std::path::Path::new("mslug.neo")));
     assert!(!Platform::NeoGeo.accepts(std::path::Path::new("mslug.zip")));
     assert!(!Platform::NeoGeo.disc() && !Platform::NeoGeo.external() && !Platform::NeoGeo.handheld());
+}
+
+#[test]
+fn saturn_and_dreamcast_are_disc_launcher_shelves() {
+    use std::path::Path;
+    assert_eq!(Platform::parse("saturn"), Some(Platform::Saturn));
+    assert_eq!(Platform::parse("DREAMCAST"), Some(Platform::Dreamcast));
+    assert_eq!((Platform::Saturn.dir_name(), Platform::Dreamcast.dir_name()), ("SATURN", "DREAMCAST"));
+    assert_eq!((Platform::Saturn.name(), Platform::Dreamcast.name()), ("Sega Saturn", "Sega Dreamcast"));
+    for p in [Platform::Saturn, Platform::Dreamcast] {
+        assert!(p.external() && p.disc() && !p.handheld());
+    }
+    // Saturn: cue sheet, CHD, ISO, bin, MDS/CCD; not a GDI or a CDI.
+    for f in ["a.chd", "a.cue", "a.ISO", "a.bin", "a.mds", "a.ccd"] {
+        assert!(Platform::Saturn.accepts(Path::new(f)), "{f}");
+    }
+    assert!(!Platform::Saturn.accepts(Path::new("a.gdi")) && !Platform::Saturn.accepts(Path::new("a.cdi")));
+    // Dreamcast: GDI, CDI, CHD, cue, ISO, bin; not MDS/CCD.
+    for f in ["a.chd", "a.gdi", "a.CDI", "a.cue", "a.iso", "a.bin"] {
+        assert!(Platform::Dreamcast.accepts(Path::new(f)), "{f}");
+    }
+    assert!(!Platform::Dreamcast.accepts(Path::new("a.mds")) && !Platform::Dreamcast.accepts(Path::new("a.ccd")));
+    // Neither takes cartridges or the other launchers' dumps.
+    assert!(!Platform::Saturn.accepts(Path::new("a.z64")) && !Platform::Dreamcast.accepts(Path::new("a.zso")));
+    // And no other shelf takes a GDI, CDI, MDS or CCD.
+    for p in Platform::ALL {
+        if p != Platform::Dreamcast {
+            assert!(!p.accepts(Path::new("a.gdi")) && !p.accepts(Path::new("a.cdi")), "{p:?}");
+        }
+        if p != Platform::Saturn {
+            assert!(!p.accepts(Path::new("a.mds")) && !p.accepts(Path::new("a.ccd")), "{p:?}");
+        }
+    }
+    assert_eq!(Platform::Saturn.picture(), (320, 224));
+    assert_eq!(Platform::Dreamcast.picture(), (640, 480));
 }

@@ -303,6 +303,26 @@ fn neo_geo_has_one_core() {
     assert!(!Core::Geolith.netplay() && !Core::Geolith.external());
     assert_eq!(Core::Geolith.socket(), 0);
     assert!(Core::LIBRETRO.contains(&Core::Geolith));
-    assert_eq!(Core::ALL.last(), Some(&Core::Geolith));
+    assert_eq!(Core::Geolith.index(), 14, "appended after the launchers; later cores go after it");
     assert_eq!(default_key(Platform::NeoGeo), "neogeo");
+}
+
+#[test]
+fn saturn_and_dreamcast_are_launcher_shelves_with_their_own_app() {
+    use slot_store::{default_key, Core, Platform};
+    assert_eq!(Core::default_for(Platform::Saturn), Core::YabaSanshiro);
+    assert_eq!(Core::default_for(Platform::Dreamcast), Core::Flycast);
+    assert!(Core::single(Platform::Saturn) && Core::single(Platform::Dreamcast));
+    assert!(Core::YabaSanshiro.external() && Core::Flycast.external());
+    assert!(Core::YabaSanshiro.runs(Platform::Saturn) && !Core::YabaSanshiro.runs(Platform::Dreamcast));
+    assert!(Core::Flycast.runs(Platform::Dreamcast) && !Core::Flycast.runs(Platform::Saturn));
+    assert_eq!((Core::YabaSanshiro.as_str(), Core::YabaSanshiro.text()), ("yabasanshiro", "YabaSanshiro"));
+    assert_eq!((Core::Flycast.as_str(), Core::Flycast.text()), ("flycast", "Flycast"));
+    assert_eq!(Core::parse("yabasanshiro"), Some(Core::YabaSanshiro));
+    assert_eq!(Core::parse("Flycast"), Some(Core::Flycast));
+    // Not libretro cores: nothing is loaded as lib*_libretro.so.
+    assert!(!Core::LIBRETRO.contains(&Core::YabaSanshiro) && !Core::LIBRETRO.contains(&Core::Flycast));
+    assert!(!Core::YabaSanshiro.netplay() && !Core::Flycast.netplay());
+    assert_eq!((Core::YabaSanshiro.socket(), Core::Flycast.socket()), (0, 0));
+    assert_eq!((default_key(Platform::Saturn), default_key(Platform::Dreamcast)), ("saturn", "dreamcast"));
 }

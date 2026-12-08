@@ -19,6 +19,8 @@ pub enum HomeSystem {
     Disc,
     NeoGeo,
     N64,
+    Saturn,
+    Dreamcast,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
@@ -41,6 +43,10 @@ pub enum HomeMould {
     Dvd,
     /// A Nintendo 64 cartridge, drawn by tools/home-art/n64.py.
     N64,
+    /// A Sega Saturn tall jewel case, drawn by tools/home-art/saturn.py.
+    Saturn,
+    /// A Sega Dreamcast squarish jewel case, drawn by tools/home-art/dreamcast.py.
+    Dreamcast,
 }
 
 /// A mould's art and where things sit on it, in its logical pixels.
@@ -87,7 +93,7 @@ macro_rules! art {
 }
 
 // Printed by nes-megadrive/export_app.py.
-static ARTS: [MouldArt; 14] = [
+static ARTS: [MouldArt; 16] = [
     art!("nes", 352, (126, 0, 145, 239),
         [(40.6, 234.6, 101.0, 46.5), (170.4, 234.6, 101.0, 46.5)],
         (166.3, 103.6, 121.6, 39.5), [126, 126, 128], None),
@@ -142,11 +148,22 @@ static ARTS: [MouldArt; 14] = [
     art!("n64", 288, (33, 34, 246, 180),
         [(36.0, 108.0, 110.0, 56.0), (166.0, 108.0, 110.0, 56.0)],
         (91.0, 52.0, 130.0, 30.0), [0x7a, 0x7c, 0x80], None),
+    // Drawn by tools/home-art/saturn.py: a TALL case; the well (240 x 405 =
+    // 0.5926) is the shape of a libretro Saturn boxart (512 x 864, spine
+    // strip included), shown whole.
+    art!("saturn", 468, (36, 24, 240, 405),
+        [(81.0, 286.0, 150.0, 34.0), (81.0, 286.0, 150.0, 34.0)],
+        (91.0, 60.0, 130.0, 30.0), [34, 34, 38], None),
+    // Drawn by tools/home-art/dreamcast.py: a squarish case; the well (250 x
+    // 248 = 1.008) is the shape of a libretro Dreamcast boxart (~516 x 512).
+    art!("dreamcast", 300, (36, 24, 250, 248),
+        [(81.0, 190.0, 150.0, 34.0), (81.0, 190.0, 150.0, 34.0)],
+        (91.0, 28.0, 130.0, 30.0), [0xd8, 0xdb, 0xde], None),
 ];
 
 
 impl HomeMould {
-    pub const ALL: [HomeMould; 14] = [
+    pub const ALL: [HomeMould; 16] = [
         HomeMould::Nes,
         HomeMould::Famicom,
         HomeMould::FamicomNamco,
@@ -161,6 +178,8 @@ impl HomeMould {
         HomeMould::NeoGeo,
         HomeMould::Dvd,
         HomeMould::N64,
+        HomeMould::Saturn,
+        HomeMould::Dreamcast,
     ];
 
     pub fn index(self) -> usize {
@@ -185,6 +204,8 @@ impl HomeMould {
             HomeMould::JewelCase | HomeMould::Umd | HomeMould::Dvd => HomeSystem::Disc,
             HomeMould::NeoGeo => HomeSystem::NeoGeo,
             HomeMould::N64 => HomeSystem::N64,
+            HomeMould::Saturn => HomeSystem::Saturn,
+            HomeMould::Dreamcast => HomeSystem::Dreamcast,
         }
     }
 
@@ -197,6 +218,8 @@ impl HomeMould {
             HomeSystem::Disc => HomeMould::JewelCase,
             HomeSystem::NeoGeo => HomeMould::NeoGeo,
             HomeSystem::N64 => HomeMould::N64,
+            HomeSystem::Saturn => HomeMould::Saturn,
+            HomeSystem::Dreamcast => HomeMould::Dreamcast,
         }
     }
 
@@ -217,6 +240,8 @@ impl HomeMould {
             HomeMould::NeoGeo => "neogeo",
             HomeMould::Dvd => "dvd",
             HomeMould::N64 => "n64",
+            HomeMould::Saturn => "saturn",
+            HomeMould::Dreamcast => "dreamcast",
         }
     }
 
@@ -390,5 +415,7 @@ pub fn home_pick(system: HomeSystem, stem: &str, region: &str, maker: &str) -> (
         HomeSystem::Disc => (HomeMould::JewelCase, HomeMould::JewelCase.art().colour, false),
         HomeSystem::NeoGeo => (HomeMould::NeoGeo, HomeMould::NeoGeo.art().colour, false),
         HomeSystem::N64 => (HomeMould::N64, HomeMould::N64.art().colour, false),
+        HomeSystem::Saturn => (HomeMould::Saturn, HomeMould::Saturn.art().colour, false),
+        HomeSystem::Dreamcast => (HomeMould::Dreamcast, HomeMould::Dreamcast.art().colour, false),
     }
 }

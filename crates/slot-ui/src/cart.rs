@@ -87,7 +87,8 @@ pub enum Body {
 pub fn gb_shell_of(cart: &Cart) -> Option<GbShell> {
     match cart.platform {
         Platform::Gba | Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx
-        | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::NeoGeo => None,
+        | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::NeoGeo
+        | Platform::Saturn | Platform::Dreamcast => None,
         Platform::Gb | Platform::Gbc => Some(match cart.shell.map(|c| c.outline) {
             Some(Outline::Notched) => GbShell::Notched,
             Some(Outline::Rounded) => GbShell::Rounded,
@@ -115,7 +116,7 @@ pub fn platform_body(platform: Platform) -> Body {
         Platform::Gba => Body::Gba,
         Platform::Gb | Platform::Gbc => Body::Gb(GbShell::Notched),
         Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx | Platform::Tgcd | Platform::Psp
-        | Platform::N64 | Platform::Ps2 | Platform::NeoGeo => {
+        | Platform::N64 | Platform::Ps2 | Platform::NeoGeo | Platform::Saturn | Platform::Dreamcast => {
             Body::Home(HomeMould::default_for(platform).unwrap_or(HomeMould::Nes))
         }
     }
@@ -214,6 +215,11 @@ const NEOGEO_GROW: f32 = 1.2 * 276.0 / 396.0;
 /// A jewel case's height (276 at 1.2x) over the DVD case's (420).
 const DVD_GROW: f32 = 1.2 * 276.0 / 420.0;
 
+/// A jewel case's height (276 at 1.2x) over the Saturn case's (468) and the
+/// Dreamcast case's (300).
+const SATURN_GROW: f32 = 1.2 * 276.0 / 468.0;
+const DREAMCAST_GROW: f32 = 1.2 * 276.0 / 300.0;
+
 /// How much larger a cart is drawn once seated: SNES and Mega Drive carts,
 /// EA's included, fill their slot's recess, which is drawn to fit them.
 fn seat_grow(body: Body) -> f32 {
@@ -225,6 +231,8 @@ fn seat_grow(body: Body) -> f32 {
         Body::Home(HomeMould::NeoGeo) => NEOGEO_GROW,
         // And the DVD case.
         Body::Home(HomeMould::Dvd) => DVD_GROW,
+        Body::Home(HomeMould::Saturn) => SATURN_GROW,
+        Body::Home(HomeMould::Dreamcast) => DREAMCAST_GROW,
         Body::Home(m) if m.system() != home::HomeSystem::Nes => 1.2,
         _ => 1.0,
     }

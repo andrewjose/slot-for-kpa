@@ -142,8 +142,15 @@ enum Input {
 static INPUT: Mutex<VecDeque<Input>> = Mutex::new(VecDeque::new());
 static REQUEST: Mutex<Option<String>> = Mutex::new(None);
 /// A game for another app, as "<system dir name>\n<document URI>" (a PSP
-/// game for PPSSPP, an N64 game for Joey64, a PS2 game for ARMSX2): Android starts it.
+/// game for PPSSPP, an N64 game for Joey64, a PS2 game for ARMSX2, a Saturn game for YabaSanshiro 2, a Dreamcast game for Flycast): Android starts it.
 pub(crate) static HANDOFF: Mutex<Option<String>> = Mutex::new(None);
+
+/// The hand-off text for a launcher shelf's game: the shelf's directory name
+/// (Kotlin's Systems.PSP / N64 / PS2 / SATURN / DREAMCAST), a newline, then
+/// the document URI. MainActivity splits it and picks the app.
+pub(crate) fn handoff_text(platform: Platform, uri: &str) -> String {
+    format!("{}\n{uri}", platform.dir_name())
+}
 // The core the requested cart boots on, as its platform resolves it: Android
 // names the save folder from it before the ROM is opened.
 static LAUNCH_CORE: Mutex<Option<(String, Core)>> = Mutex::new(None);
@@ -4820,9 +4827,9 @@ impl Engine {
                             .get(self.shelves[self.active].index)
                             .is_some_and(|cart| cart.platform.external()) => {
                             let cart = &self.shelves[self.active].carts[self.shelves[self.active].index];
-                            // "<system>\n<uri>": Android picks the app (PSP -> PPSSPP, N64 -> Joey64, PS2 -> ARMSX2).
+                            // "<system>\n<uri>": Android picks the app (PSP -> PPSSPP, N64 -> Joey64, PS2 -> ARMSX2, SATURN -> YabaSanshiro 2, DREAMCAST -> Flycast).
                             let uri = cart.rom.to_string_lossy().into_owned();
-                            let handoff = format!("{}\n{uri}", cart.platform.dir_name());
+                            let handoff = handoff_text(cart.platform, &uri);
                             *HANDOFF.lock().unwrap_or_else(|e| e.into_inner()) = Some(handoff);
                             return;
                         }
@@ -5740,7 +5747,7 @@ impl Engine {
             // bezel where the screen leaves room (bezel_offered).
             (Platform::NeoGeo,false)=>&[120,124],
             (Platform::NeoGeo,true)=>&[120,124,90],
-            (Platform::Psp | Platform::N64 | Platform::Ps2,_)=>&[],
+            (Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast,_)=>&[],
         }
     }
     fn screen_keys(platform: Platform)-> &'static [usize] {
@@ -5767,7 +5774,7 @@ impl Engine {
             (Platform::Tgcd,true)=>&[SCREEN_SIZE_KEY,73,75],
             (Platform::NeoGeo,false)=>&[SCREEN_SIZE_KEY,103],
             (Platform::NeoGeo,true)=>&[SCREEN_SIZE_KEY,103,105],
-            (Platform::Psp | Platform::N64 | Platform::Ps2,_)=>&[],
+            (Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast,_)=>&[],
         }
     }
     // Settings > Systems opens with the system's default core, then its
@@ -5850,7 +5857,7 @@ impl Engine {
             (Platform::NeoGeo,true,_)=>&[124,157,158],
             (Platform::NeoGeo,false,false)=>&[120,124,157,158],
             (Platform::NeoGeo,false,true)=>&[120,124,90,157,158],
-            (Platform::Psp | Platform::N64 | Platform::Ps2,_,_)=>&[],
+            (Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast,_,_)=>&[],
         }
     }
     fn system_keys(platform: Platform)-> &'static [usize] {
@@ -5887,7 +5894,7 @@ impl Engine {
             (Platform::NeoGeo,true,_)=>&[103,106,107],
             (Platform::NeoGeo,false,false)=>&[SCREEN_SIZE_KEY,103,106,107],
             (Platform::NeoGeo,false,true)=>&[SCREEN_SIZE_KEY,103,105,106,107],
-            (Platform::Psp | Platform::N64 | Platform::Ps2,_,_)=>&[],
+            (Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast,_,_)=>&[],
         }
     }
     fn core_key_platform(key:usize)->Option<Platform> {
@@ -9592,6 +9599,32 @@ mod settings_value_tests {
             assert_eq!(face(&s, 108, Platform::Gba, VideoMode::Aspect), Some(BAND_VALUE + i));
         }
         assert_eq!(SETTING_VALUE_NAMES[BAND_VALUE + 9], "BLACK");
+    }
+
+    #[test]
+    fn a_launcher_shelf_hands_over_its_system_and_the_document_uri() {
+        let uri = "content://com.android.externalstorage.documents/tree/primary%3AROMs/document/primary%3AROMs%2Fsaturn%2FNiGHTS.cue";
+        assert_eq!(handoff_text(Platform::Saturn, uri), format!("SATURN\n{uri}"));
+        assert_eq!(handoff_text(Platform::Dreamcast, uri), format!("DREAMCAST\n{uri}"));
+        assert_eq!(handoff_text(Platform::Ps2, "u"), "PS2\nu");
+        assert_eq!(handoff_text(Platform::N64, "u"), "N64\nu");
+        assert_eq!(handoff_text(Platform::Psp, "u"), "PSP\nu");
+        // Android splits at the first newline: a URI never contains one, and
+        // the system name is the Kotlin Systems constant.
+        for platform in Platform::ALL.into_iter().filter(|p| p.external()) {
+            let text = handoff_text(platform, uri);
+            let (system, rest) = text.split_once('\n').unwrap();
+            assert_eq!((system, rest), (platform.dir_name(), uri));
+        }
+        // The external shelves, exactly: nothing else is handed to another app.
+        let external: Vec<_> = Platform::ALL.into_iter().filter(|p| p.external())
+            .map(|p| p.dir_name()).collect();
+        assert_eq!(external, ["PSP", "N64", "PS2", "SATURN", "DREAMCAST"]);
+        // Their cores are the launcher "cores", and none has a Systems page.
+        for platform in Platform::ALL.into_iter().filter(|p| p.external()) {
+            assert!(Core::default_for(platform).external(), "{platform:?}");
+            assert!(Engine::system_rows(platform).is_empty(), "{platform:?}");
+        }
     }
 
     #[test]

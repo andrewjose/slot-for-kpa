@@ -71,6 +71,7 @@ pub fn next_populated(current: usize, direction: i32, count: &[usize]) -> usize 
 fn auto_shell(entry: &RomEntry, platform: Platform) -> Option<ShellChoice> {
     match platform {
         Platform::Gba | Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2
+        | Platform::Saturn | Platform::Dreamcast
         | Platform::NeoGeo => None,
         // The region's mould, a publisher's, and the game's colour.
         Platform::Nes | Platform::Snes | Platform::Md => slot_ui::home_shell(
@@ -254,6 +255,8 @@ mod tests {
             entry("N64", "z64"),
             entry("PS2", "iso"),
             entry("NEOGEO", "neo"),
+            entry("SATURN", "cue"),
+            entry("DREAMCAST", "gdi"),
         ]);
         assert_eq!(grouped.len(), slot_store::Platform::ALL.len());
         assert!(grouped.iter().all(|shelf| shelf.len() == 1));

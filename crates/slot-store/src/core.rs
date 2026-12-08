@@ -29,15 +29,20 @@ pub enum Core {
     Armsx2,
     /// Geolith, the Neo Geo's (neogeo.zip / aes.zip BIOS needed).
     Geolith,
+    /// Not a libretro core: the YabaSanshiro 2 app, which a Saturn game is handed to.
+    YabaSanshiro,
+    /// Not a libretro core: the standalone Flycast app, which a Dreamcast game
+    /// is handed to (this is not libretro's flycast core).
+    Flycast,
 }
 
 impl Core {
-    pub const ALL: [Core; 15] = [
+    pub const ALL: [Core; 17] = [
         Core::Mgba, Core::Gpsp, Core::Gambatte,
         Core::Fceumm, Core::Nestopia, Core::Snes9x, Core::Bsnes,
         Core::GenesisPlusGx, Core::Picodrive, Core::PcsxRearmed, Core::MednafenPceFast,
         Core::Ppsspp, Core::Joey64, Core::Armsx2,
-        Core::Geolith,
+        Core::Geolith, Core::YabaSanshiro, Core::Flycast,
     ];
 
     /// The libretro cores slot. ships (lib{as_str}_libretro.so).
@@ -50,7 +55,7 @@ impl Core {
 
     /// Another app, not a core slot. runs.
     pub fn external(self) -> bool {
-        matches!(self, Core::Ppsspp | Core::Joey64 | Core::Armsx2)
+        matches!(self, Core::Ppsspp | Core::Joey64 | Core::Armsx2 | Core::YabaSanshiro | Core::Flycast)
     }
 
     /// libretro's own core name: lib{as_str}_libretro.so, and the key
@@ -72,6 +77,8 @@ impl Core {
             Core::Joey64 => "joey64",
             Core::Armsx2 => "armsx2",
             Core::Geolith => "geolith",
+            Core::YabaSanshiro => "yabasanshiro",
+            Core::Flycast => "flycast",
         }
     }
 
@@ -105,6 +112,8 @@ impl Core {
             Core::Joey64 => "Joey64",
             Core::Armsx2 => "ARMSX2",
             Core::Geolith => "Geolith",
+            Core::YabaSanshiro => "YabaSanshiro",
+            Core::Flycast => "Flycast",
         }
     }
 
@@ -130,6 +139,8 @@ impl Core {
             Platform::N64 => Core::Joey64,
             Platform::Ps2 => Core::Armsx2,
             Platform::NeoGeo => Core::Geolith,
+            Platform::Saturn => Core::YabaSanshiro,
+            Platform::Dreamcast => Core::Flycast,
         }
     }
 
@@ -149,6 +160,8 @@ impl Core {
             Platform::N64 => Core::Joey64,
             Platform::Ps2 => Core::Armsx2,
             Platform::NeoGeo => Core::Geolith,
+            Platform::Saturn => Core::YabaSanshiro,
+            Platform::Dreamcast => Core::Flycast,
         }
     }
 
@@ -156,7 +169,8 @@ impl Core {
     pub fn socket(self) -> usize {
         match self {
             Core::Mgba | Core::Fceumm | Core::Snes9x | Core::GenesisPlusGx | Core::PcsxRearmed
-            | Core::MednafenPceFast | Core::Ppsspp | Core::Joey64 | Core::Armsx2 | Core::Geolith => 0,
+            | Core::MednafenPceFast | Core::Ppsspp | Core::Joey64 | Core::Armsx2 | Core::Geolith
+            | Core::YabaSanshiro | Core::Flycast => 0,
             Core::Gpsp | Core::Gambatte | Core::Nestopia | Core::Bsnes | Core::Picodrive => 1,
         }
     }
@@ -207,6 +221,8 @@ pub fn default_key(platform: Platform) -> &'static str {
         Platform::N64 => "n64",
         Platform::Ps2 => "ps2",
         Platform::NeoGeo => "neogeo",
+        Platform::Saturn => "saturn",
+        Platform::Dreamcast => "dreamcast",
     }
 }
 

@@ -30,6 +30,8 @@ impl HomeMould {
             HomeMould::NeoGeo => Platform::NeoGeo,
             HomeMould::Dvd => Platform::Ps2,
             HomeMould::N64 => Platform::N64,
+            HomeMould::Saturn => Platform::Saturn,
+            HomeMould::Dreamcast => Platform::Dreamcast,
         }
     }
 
@@ -49,6 +51,9 @@ impl HomeMould {
             Platform::Ps2 => Some(HomeMould::Dvd),
             // A Neo Geo (AES style) cartridge, drawn by tools/home-art/neogeo.py.
             Platform::NeoGeo => Some(HomeMould::NeoGeo),
+            // Saturn and Dreamcast games come in jewel cases, the cover shown whole.
+            Platform::Saturn => Some(HomeMould::Saturn),
+            Platform::Dreamcast => Some(HomeMould::Dreamcast),
             Platform::Gba | Platform::Gb | Platform::Gbc => None,
         }
     }
@@ -69,6 +74,8 @@ impl HomeMould {
             HomeMould::NeoGeo => Outline::NeoGeo,
             HomeMould::Dvd => Outline::Dvd,
             HomeMould::N64 => Outline::N64,
+            HomeMould::Saturn => Outline::Saturn,
+            HomeMould::Dreamcast => Outline::Dreamcast,
         }
     }
 
@@ -159,7 +166,7 @@ pub fn home_shell(platform: Platform, stem: &str, region: &str, maker: &str) -> 
         Platform::Md => HomeSystem::Md,
         // One plain shell for every disc: no regional or publisher shells.
         Platform::Gba | Platform::Gb | Platform::Gbc | Platform::Psx | Platform::Tgcd | Platform::Psp
-        | Platform::N64 | Platform::Ps2 | Platform::NeoGeo => return None,
+        | Platform::N64 | Platform::Ps2 | Platform::NeoGeo | Platform::Saturn | Platform::Dreamcast => return None,
     };
     let (mould, colour, glitter) = home_pick(system, stem, region, maker);
     let finish = if glitter { ShellFinish::Glitter } else { ShellFinish::Solid };
@@ -264,6 +271,30 @@ mod tests {
         assert!(lw > lh, "the well is landscape (a guess until a thumbnail is seen)");
         assert_eq!(slot_store::Outline::parse("n64"), Some(slot_store::Outline::N64));
         assert_eq!(HomeMould::N64.outline().platform(), Some(Platform::N64));
+    }
+
+    #[test]
+    fn saturn_games_come_in_a_tall_case_whose_well_fits_the_libretro_box() {
+        assert_eq!(HomeMould::default_for(Platform::Saturn), Some(HomeMould::Saturn));
+        // The libretro Saturn Named_Boxart is 512 x 864 = 0.5926 (spine strip included).
+        let (_, _, lw, lh) = HomeMould::Saturn.art().label;
+        assert!((lw as f32 / lh as f32 - 0.5926).abs() < 0.005, "{lw}x{lh}");
+        assert_eq!(slot_store::Outline::parse("saturn"), Some(slot_store::Outline::Saturn));
+        assert_eq!(HomeMould::Saturn.outline().platform(), Some(Platform::Saturn));
+        assert_eq!(HomeMould::of_name("saturn"), Some(HomeMould::Saturn));
+        assert_eq!(HomeMould::Saturn.system(), HomeSystem::Saturn);
+    }
+
+    #[test]
+    fn dreamcast_games_come_in_a_squarish_case_whose_well_fits_the_libretro_box() {
+        assert_eq!(HomeMould::default_for(Platform::Dreamcast), Some(HomeMould::Dreamcast));
+        // The libretro Dreamcast Named_Boxart is ~516 x 512 = 1.008.
+        let (_, _, lw, lh) = HomeMould::Dreamcast.art().label;
+        assert!((lw as f32 / lh as f32 - 1.008).abs() < 0.01, "{lw}x{lh}");
+        assert_eq!(slot_store::Outline::parse("dreamcast"), Some(slot_store::Outline::Dreamcast));
+        assert_eq!(HomeMould::Dreamcast.outline().platform(), Some(Platform::Dreamcast));
+        assert_eq!(HomeMould::of_name("dreamcast"), Some(HomeMould::Dreamcast));
+        assert_eq!(HomeMould::Dreamcast.system(), HomeSystem::Dreamcast);
     }
 
     #[test]
