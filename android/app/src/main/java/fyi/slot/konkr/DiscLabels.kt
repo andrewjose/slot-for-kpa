@@ -121,6 +121,23 @@ internal object DiscLabels {
                 titles += official
             }
         }
+        if (disc.platform == Systems.NEOGEO) {
+            // A Neo Geo file is named after its MAME set ("mslug.neo"), libretro's
+            // box art after the dat's whole title ("Samurai Shodown _ Samurai
+            // Spirits (NGM-045)"): NeoGeoSets says which, and a clone with no box
+            // of its own wears its parent's.
+            val set = NeoGeoSets.setOf(context, name)
+            val own = NeoGeoSets.fullTitleOfSet(context, set)
+            val parent = NeoGeoSets.parentOf(context, set)?.let { NeoGeoSets.fullTitleOfSet(context, it) }.orEmpty()
+            val dat = listOf(own, parent).filter { it.isNotEmpty() }
+            val have = boxes.map { it.name }.toHashSet()
+            val exact = dat.map(ArtGuess::thumbnailName).firstOrNull { it in have }
+            if (exact != null) {
+                Log.i(TAG, "BY_SET $set ${name.take(70)} -> $exact")
+                return exact
+            }
+            titles += dat.flatMap { listOf(it, NeoGeoSets.shelfTitle(it)) }
+        }
         val best = ArtGuess.rank(ArtGuess.Clues(name, titles), boxes, 1).firstOrNull() ?: return null
         Log.i(TAG, "GUESS ${name.take(70)} -> ${best.known.name} %.2f".format(best.score))
         return best.known.name
