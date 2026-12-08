@@ -592,7 +592,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 155] = [
+const MENU_TEXT: [&str; 156] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -748,6 +748,7 @@ const MENU_TEXT: [&str; 155] = [
     "Rewind Style",                       // 152, Gameplay
     "Lower Screen (Thor)",                // 153, Gameplay
     "Screen Timeout",                     // 154, Interface
+    "Neo Geo",                            // 155, Settings > Systems
 ];
 /// MENU_TEXT's Sensitivity row (tilt and gyro games).
 const SENSITIVITY_TEXT: usize = 143;
@@ -784,30 +785,31 @@ fn lcd_list(pages: &[LcdPage]) -> Vec<usize> {
 fn home_shader_platform(key: usize) -> Option<Platform> {
     Some(match key {
         47 => Platform::Nes, 48 => Platform::Snes, 49 => Platform::Md,
-        70 => Platform::Psx, 73 => Platform::Tgcd,
+        70 => Platform::Psx, 73 => Platform::Tgcd, 103 => Platform::NeoGeo,
         _ => return None,
     })
 }
 /// In-game Screen keys that change the picture itself: the paused game's
 /// look is redone after them (each system's shader, palette, LCD Effect).
 fn game_look_key(key: usize) -> bool {
-    matches!(key, 0 | 1 | 3 | 21 | 47 | 48 | 49 | 66..=68 | 70 | 73)
+    matches!(key, 0 | 1 | 3 | 21 | 47 | 48 | 49 | 66..=68 | 70 | 73 | 103)
 }
 /// Settings keys of the Game Boys' LCD Effect rows.
 fn lcd_key(key: usize) -> bool { (66..=68).contains(&key) }
 
 /// Settings > Systems, top to bottom.
-const SYSTEM_ORDER: [Platform; 8] = [
+const SYSTEM_ORDER: [Platform; 9] = [
     Platform::Gba, Platform::Gbc, Platform::Gb,
     Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd,
+    Platform::NeoGeo,
 ];
-const SYSTEM_TITLES: [usize; 8] = [91, 92, 93, 121, 122, 123, 135, 136];
+const SYSTEM_TITLES: [usize; 9] = [91, 92, 93, 121, 122, 123, 135, 136, 155];
 // Special racks follow the supported platforms, not hard-coded GB-era indices.
 const RECENTS_RACK: usize = Platform::ALL.len();
 const FAVORITES_RACK: usize = RECENTS_RACK + 1;
 
 /// Every Settings value face, by index: setting_face gives these indices.
-const SETTING_VALUE_NAMES: [&str; 160] = ["2×", "3×", "4×", "6×", "ON", "OFF",
+const SETTING_VALUE_NAMES: [&str; 161] = ["2×", "3×", "4×", "6×", "ON", "OFF",
                               "LCD3x", "Grid", "Dot", "Simpletex",
                               "STANDARD", "RESPONSIVE", "1 FRAME", "2 FRAMES",
                               "DISPLAY SYNC", "TURBO A/B", "A/B",
@@ -858,7 +860,9 @@ const SETTING_VALUE_NAMES: [&str; 160] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                // 153: Gameplay > Rewind Style.
                                "CLASSIC", "SCRUB",
                                // 155: Interface > Screen Timeout (OFF is 5).
-                               "1 MIN", "2 MIN", "5 MIN", "10 MIN", "30 MIN"];
+                               "1 MIN", "2 MIN", "5 MIN", "10 MIN", "30 MIN",
+                               // 160: Geolith, the Neo Geo's core.
+                               "Geolith"];
 /// SETTING_VALUE_NAMES' Integer (No Crop), then 4:3.
 const SCREEN_FIT_VALUE: usize = 148;
 /// Library's rows (MENU_TEXT): ROM, BIOS, save and state folders, Share
@@ -962,6 +966,12 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         49 => shader(scoped.shader_md),
         70 => shader(scoped.shader_psx),
         73 => shader(scoped.shader_tgcd),
+        103 => shader(scoped.shader_neogeo),
+        104 => match scoped.blending_for(Platform::NeoGeo) {
+            crate::settings::Blending::Off => 5,
+            crate::settings::Blending::Mix => 96,
+            crate::settings::Blending::Ghosting => 97,
+        },
         74 => match scoped.blending_for(Platform::Tgcd) {
             crate::settings::Blending::Off => 5,
             crate::settings::Blending::Mix => 96,
@@ -1076,6 +1086,7 @@ fn core_value(core: Core) -> usize {
         Core::Mgba => 50, Core::Gpsp => 51, Core::Gambatte => 52,
         Core::PcsxRearmed => 114,
         Core::MednafenPceFast => 115,
+        Core::Geolith => 160,
         other => 70 + other.index() - Core::Fceumm.index(),
     }
 }
@@ -5671,6 +5682,9 @@ impl Engine {
             (Platform::Psx | Platform::Tgcd,false)=>&[120,124],
             (Platform::Psx | Platform::Tgcd,true)=>&[120,124,90],
             // PSP games play in PPSSPP: nothing of slot.'s to set.
+            // Neo Geo: a Shader row like the TurboGrafx-CD's; no bezel design
+            // yet (bezel_offered is false), so its Bezel row never shows.
+            (Platform::NeoGeo,_)=>&[120,124],
             (Platform::Psp | Platform::N64 | Platform::Ps2,_)=>&[],
         }
     }
@@ -5696,6 +5710,7 @@ impl Engine {
             (Platform::Psx,true)=>&[SCREEN_SIZE_KEY,70,72],
             (Platform::Tgcd,false)=>&[SCREEN_SIZE_KEY,73],
             (Platform::Tgcd,true)=>&[SCREEN_SIZE_KEY,73,75],
+            (Platform::NeoGeo,_)=>&[SCREEN_SIZE_KEY,103],
             (Platform::Psp | Platform::N64 | Platform::Ps2,_)=>&[],
         }
     }
@@ -5776,6 +5791,8 @@ impl Engine {
             (Platform::Psx | Platform::Tgcd,true,_)=>&[124],
             (Platform::Psx | Platform::Tgcd,false,false)=>&[120,124],
             (Platform::Psx | Platform::Tgcd,false,true)=>&[120,124,90],
+            (Platform::NeoGeo,true,_)=>&[124],
+            (Platform::NeoGeo,false,_)=>&[120,124],
             (Platform::Psp | Platform::N64 | Platform::Ps2,_,_)=>&[],
         }
     }
@@ -5810,6 +5827,8 @@ impl Engine {
             (Platform::Tgcd,true,_)=>&[73],
             (Platform::Tgcd,false,false)=>&[SCREEN_SIZE_KEY,73],
             (Platform::Tgcd,false,true)=>&[SCREEN_SIZE_KEY,73,75],
+            (Platform::NeoGeo,true,_)=>&[103],
+            (Platform::NeoGeo,false,_)=>&[SCREEN_SIZE_KEY,103],
             (Platform::Psp | Platform::N64 | Platform::Ps2,_,_)=>&[],
         }
     }
@@ -7549,7 +7568,8 @@ impl Engine {
         } else {
             let blank = match platform {
                 Platform::Nes => self.home_chip_blanks[0],
-                Platform::Snes => self.home_chip_blanks[1],
+                // Neo Geo: the SNES mould as its placeholder shell.
+                Platform::Snes | Platform::NeoGeo => self.home_chip_blanks[1],
                 // PlayStation games borrow the Mega Drive shell.
                 Platform::Md | Platform::Psx | Platform::Tgcd => self.home_chip_blanks[2],
                 _ => self.pak_chip_blank,
@@ -9363,7 +9383,7 @@ mod settings_value_tests {
     #[test]
     fn each_system_page_changes_only_its_own_system() {
         // Default core, shader, colour/palette and overlay keys of each page.
-        let own: [(Platform, &[usize]); 8] = [
+        let own: [(Platform, &[usize]); 9] = [
             (Platform::Gba, &[29, 0, 22, 25]),
             (Platform::Gbc, &[30, 21, 23, 26]),
             (Platform::Gb, &[31, 1, 3, 27]),
@@ -9372,6 +9392,7 @@ mod settings_value_tests {
             (Platform::Md, &[43, 49, 46]),
             (Platform::Psx, &[70, 72]),
             (Platform::Tgcd, &[73, 75]),
+            (Platform::NeoGeo, &[103]),
         ];
         for (platform, keys) in own {
             for panel in PANELS {

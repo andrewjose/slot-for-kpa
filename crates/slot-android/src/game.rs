@@ -2830,6 +2830,12 @@ impl Drop for GameSession {
 mod pokemon_flash_guard_tests {
     use super::*;
     #[test]
+    fn geolith_runs_the_mvs_with_its_palette_answered() {
+        // Unanswered, Geolith's picture is black (upstream Slot's note).
+        assert_eq!(GEOLITH_SYSTEM_TYPE, "mvs");
+        assert_eq!(GEOLITH_PALETTE, "resnet");
+    }
+    #[test]
     fn game_boy_audio_keeps_its_131072hz_rate() {
         assert_eq!(core_sample_rate(131_072), 131_072, "mGBA GB/GBC");
         assert_eq!(core_sample_rate(65_536), 65_536, "mGBA GBA, gpSP");

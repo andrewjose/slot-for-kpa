@@ -732,6 +732,25 @@ fn turbografx_cd_pages_keep_l2_and_r2_for_slot() {
 }
 
 #[test]
+fn neo_geo_pages_follow_the_turbografx_cd_pattern() {
+    // One core, no bezel design: Screen Size, Shader, Frame Blending, Controls.
+    assert_eq!(Engine::system_page_rows(Platform::NeoGeo), vec![120, 124, 126, 125]);
+    assert_eq!(Engine::system_page_keys(Platform::NeoGeo), vec![SCREEN_SIZE_KEY, 103, 104, usize::MAX]);
+    assert_eq!(Engine::screen_keys(Platform::NeoGeo), &[SCREEN_SIZE_KEY, 103]);
+    assert_eq!(MENU_TEXT[SYSTEM_TITLES[SYSTEM_ORDER.len() - 1]], "Neo Geo");
+    assert_eq!(SETTING_VALUE_NAMES[core_value(Core::Geolith)], "Geolith");
+    assert!(Core::single(Platform::NeoGeo) && !Platform::NeoGeo.disc());
+    assert_eq!(Engine::system_key(Platform::NeoGeo), "neogeo");
+    assert!(game_look_key(103));
+    let mut settings = crate::settings::Settings::default();
+    assert!(settings.change(103, true));
+    assert_eq!(settings.shader_neogeo, crate::settings::Shader::ZfastCrt);
+    assert_eq!(settings.shader_tgcd, crate::settings::Shader::Off, "its own shader");
+    assert!(settings.change(104, true));
+    assert_ne!(settings.blending_for(Platform::NeoGeo), settings.blending_for(Platform::Tgcd));
+}
+
+#[test]
 fn game_errors_name_the_step_that_failed() {
     assert!(game_error_text("rom: ROM exceeds 64 MiB").contains("game file"));
     assert!(game_error_text("saves: Permission denied").contains("save folder"));
