@@ -1726,10 +1726,14 @@ const MEMDESC_SAVE_RAM: u64 = 1 << 3;
 const GEOLITH_NVRAM_START: usize = 0xd0_0000;
 const GEOLITH_NVRAM_LEN: usize = 64 * 1024;
 const GEOLITH_MEMCARD_LEN: usize = 2 * 1024;
-/// Geolith state (geo.c geo_state_save_raw, format 'GEO\x03'): version u32,
-/// region u8, system u8, three u32 cycle counters, irq2_ctrl u8, four u32
-/// irq2 values, then the 64 KiB NVRAM and the 2 KiB memory card.
-const GEOLITH_STATE_MAGIC: [u8; 4] = [b'G', b'E', b'O', 3];
+/// Geolith state (geo.c geo_state_save_raw): version u32 big-endian
+/// ('GEO' + format), region u8, system u8, three u32 cycle counters,
+/// irq2_ctrl u8, four u32 irq2 values, then the 64 KiB NVRAM and the 2 KiB
+/// memory card. The pinned core (f91bfde) writes format 2, newer upstream
+/// format 3 (only the Z80 section after the card changed): both share
+/// this header.
+const GEOLITH_STATE_MAGIC: [u8; 3] = [b'G', b'E', b'O'];
+const GEOLITH_STATE_FORMATS: [u8; 2] = [2, 3];
 const GEOLITH_STATE_SYSTEM_AT: usize = 5;
 const GEOLITH_STATE_NVRAM_AT: usize = 35;
 
@@ -1742,7 +1746,7 @@ const GEOLITH_STATE_NVRAM_AT: usize = 35;
 fn geolith_battery_files(nvram: &[u8], state: &[u8]) -> Vec<(&'static str, Vec<u8>)> {
     let card_at = GEOLITH_STATE_NVRAM_AT + GEOLITH_NVRAM_LEN;
     if nvram.len() != GEOLITH_NVRAM_LEN || state.len() < card_at + GEOLITH_MEMCARD_LEN
-        || state[..4] != GEOLITH_STATE_MAGIC
+        || state[..3] != GEOLITH_STATE_MAGIC || !GEOLITH_STATE_FORMATS.contains(&state[3])
         || state[GEOLITH_STATE_NVRAM_AT..card_at] != *nvram {
         return Vec::new();
     }
@@ -1758,7 +1762,8 @@ mod geolith_save_tests {
     use super::*;
     fn state(system: u8, nvram: &[u8], card: u8) -> Vec<u8> {
         let mut s = vec![0u8; GEOLITH_STATE_NVRAM_AT];
-        s[..4].copy_from_slice(&GEOLITH_STATE_MAGIC);
+        s[..3].copy_from_slice(&GEOLITH_STATE_MAGIC);
+        s[3] = 2; // the pinned core's format
         s[GEOLITH_STATE_SYSTEM_AT] = system;
         s.extend_from_slice(nvram);
         s.extend(std::iter::repeat(card).take(GEOLITH_MEMCARD_LEN));
@@ -1772,6 +1777,22 @@ mod geolith_save_tests {
         assert_eq!(files.len(), 2);
         assert_eq!(files[0], ("nv", nv.clone()));
         assert_eq!(files[1], ("mcr", vec![0xc3; GEOLITH_MEMCARD_LEN]));
+    }
+    #[test]
+    fn both_state_formats_with_this_header_are_read() {
+        let nv = vec![3; GEOLITH_NVRAM_LEN];
+        for format in [2, 3] {
+            let mut st = state(1, &nv, 4);
+            st[3] = format;
+            assert_eq!(geolith_battery_files(&nv, &st).len(), 2, "GEO{format}");
+        }
+    }
+    #[test]
+    fn short_or_empty_states_write_nothing() {
+        let nv = vec![0; GEOLITH_NVRAM_LEN];
+        for len in [0, 3, 4, GEOLITH_STATE_NVRAM_AT, GEOLITH_STATE_NVRAM_AT + GEOLITH_NVRAM_LEN] {
+            assert!(geolith_battery_files(&nv, &state(1, &nv, 0)[..len]).is_empty(), "{len}");
+        }
     }
     #[test]
     fn aes_has_no_nvram_file_but_a_card() {

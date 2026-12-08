@@ -66,14 +66,15 @@ Limits, plainly:
   publishes `RETRO_ENVIRONMENT_SET_MEMORY_MAPS` with a SAVE_RAM descriptor
   pointing at the live 64 KiB NVRAM (0xd00000), and `retro_serialize` embeds
   NVRAM (state offset 35) followed by the 2 KiB memory card (offset 65571)
-  (`geo_state_save_raw`, format 'GEO\x03').
+  (`geo_state_save_raw`; the pinned f91bfde writes format 'GEO\x02', newer
+  upstream 'GEO\x03' with the same header).
 - So the app now copies those bytes itself (`RetroCore::extra_saves`,
   `geolith_battery_files` in `slot-retro`): every 30 s with the periodic
   battery checkpoint, and at each mandatory checkpoint (Save & Eject, suspend),
   it writes `<game>.nv` / `<game>.mcr` into the private `Saves/Geolith` folder
   next to where the core reads them at launch, so a killed process loses at most
   about 30 s. The memory card comes from the state, so the state's NVRAM copy
-  must equal the mapped NVRAM and the header must be 'GEO\x03', else nothing is
+  must equal the mapped NVRAM and the header must be 'GEO\x02' or 'GEO\x03', else nothing is
   written (a different core build). AES keeps no `.nv` (as `geo_savedata_save`).
   The cartridge SRAM (`.srm`, only a few games) is not mirrored.
 - The export to the chosen save folder still happens only when the game closes
