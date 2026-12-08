@@ -3,7 +3,7 @@
 //! label can be found whatever its file is called. A translation or a hack
 //! usually keeps the original game's code, so it gets the original's cover.
 //!
-//! CHD (MAME's compressed disc image) through the `chd` crate, and PBP
+//! CHD (MAME's compressed disc image, CD or DVD) through the `chd` crate, and PBP
 //! (PSP eboot) from its PARAM.SFO. Bounded: a few sectors are read, never
 //! the whole image.
 // Only the Android JNI entry calls in; host builds run the tests alone.
@@ -12,7 +12,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
-/// Raw CD frame in a CHD: 2352 bytes of sector and 96 of subcode.
+/// Raw CD frame in a CD CHD: 2352 bytes of sector and 96 of subcode.
 const FRAME: usize = 2448;
 /// Mode 2 Form 1 user data: after 12 sync, 4 header and 8 subheader bytes.
 const DATA: usize = 24;
@@ -23,9 +23,62 @@ trait Sectors {
     fn sector(&mut self, lba: u32) -> Option<Vec<u8>>;
 }
 
+/// How a CHD stores its sectors: CD frames (2448 bytes, raw sector plus
+/// subcode, from `chdman createcd`) or DVD units (2048 bytes of user data
+/// each, from `chdman createdvd`, as PS2 discs are).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    Cd,
+    Dvd,
+}
+
+impl Layout {
+    /// From the header's unit and hunk sizes; None when neither fits.
+    /// A 2048-byte unit is a DVD; anything else keeps the CD rule (the
+    /// hunk is a whole number of 2448-byte frames).
+    fn from_header(unit_bytes: u32, hunk_bytes: usize) -> Option<(Self, u32)> {
+        if hunk_bytes == 0 {
+            return None;
+        }
+        if unit_bytes as usize == USER && hunk_bytes.is_multiple_of(USER) {
+            return Some((Layout::Dvd, (hunk_bytes / USER) as u32));
+        }
+        if hunk_bytes.is_multiple_of(FRAME) {
+            return Some((Layout::Cd, (hunk_bytes / FRAME) as u32));
+        }
+        None
+    }
+
+    fn unit(self) -> usize {
+        match self {
+            Layout::Cd => FRAME,
+            Layout::Dvd => USER,
+        }
+    }
+
+    /// Hunk index and byte offset in the hunk of sector `lba`.
+    fn locate(self, per_hunk: u32, lba: u32) -> (u32, usize) {
+        (lba / per_hunk, (lba % per_hunk) as usize * self.unit())
+    }
+
+    /// The 2048 user-data bytes of the unit at the start of `unit`.
+    fn user_data(self, unit: &[u8]) -> Option<Vec<u8>> {
+        match self {
+            Layout::Dvd => Some(unit.get(..USER)?.to_vec()),
+            Layout::Cd => {
+                let frame = unit.get(..2352)?;
+                // Mode 2 (PlayStation) data at 24; a Mode 1 sector's at 16.
+                let start = if frame[15] == 1 { 16 } else { DATA };
+                Some(frame[start..start + USER].to_vec())
+            }
+        }
+    }
+}
+
 struct Chd {
     chd: chd::Chd<File>,
-    hunk_frames: u32,
+    layout: Layout,
+    per_hunk: u32,
     cached: Option<(u32, Vec<u8>)>,
     cmp: Vec<u8>,
 }
@@ -33,17 +86,15 @@ struct Chd {
 impl Chd {
     fn open(file: File) -> Option<Self> {
         let chd = chd::Chd::open(file, None).ok()?;
-        let hunk = chd.header().hunk_size() as usize;
-        if hunk == 0 || !hunk.is_multiple_of(FRAME) {
-            return None;
-        }
-        Some(Self { hunk_frames: (hunk / FRAME) as u32, chd, cached: None, cmp: Vec::new() })
+        let header = chd.header();
+        let (layout, per_hunk) = Layout::from_header(header.unit_bytes(), header.hunk_size() as usize)?;
+        Some(Self { layout, per_hunk, chd, cached: None, cmp: Vec::new() })
     }
 }
 
 impl Sectors for Chd {
     fn sector(&mut self, lba: u32) -> Option<Vec<u8>> {
-        let index = lba / self.hunk_frames;
+        let (index, at) = self.layout.locate(self.per_hunk, lba);
         if self.cached.as_ref().map(|(i, _)| *i) != Some(index) {
             let mut out = self.chd.get_hunksized_buffer();
             let mut hunk = self.chd.hunk(index).ok()?;
@@ -51,11 +102,7 @@ impl Sectors for Chd {
             self.cached = Some((index, out));
         }
         let (_, hunk) = self.cached.as_ref()?;
-        let at = (lba % self.hunk_frames) as usize * FRAME;
-        let frame = hunk.get(at..at + 2352)?;
-        // Mode 2 (PlayStation) data at 24; a Mode 1 sector's at 16.
-        let start = if frame[15] == 1 { 16 } else { DATA };
-        Some(frame[start..start + USER].to_vec())
+        self.layout.user_data(hunk.get(at..)?)
     }
 }
 
@@ -272,6 +319,58 @@ mod tests {
         assert_eq!(serial_from_system_cnf("BOOT=cdrom:\\SCES_021.05;1").as_deref(), Some("SCES-02105"));
         assert_eq!(serial_from_system_cnf("BOOT = cdrom:PSX.EXE;1"), None);
         assert_eq!(serial_from_name("SLUS00594").as_deref(), Some("SLUS-00594"));
+    }
+
+    #[test]
+    fn ps2_boot2_lines() {
+        let cases = [
+            ("BOOT2 = cdrom0:\\SLUS_200.01;1\r\nVER = 1.00\r\nVMODE = NTSC\r\n", "SLUS-20001"),
+            ("BOOT2 = cdrom0:\\SLES_523.37;1\nVER = 1.00\nVMODE = PAL\n", "SLES-52337"),
+            ("BOOT2 = cdrom0:\\SLPM_657.38;1\r\nVER = 1.01\r\nVMODE = NTSC", "SLPM-65738"),
+            ("BOOT2 = cdrom:\\SLUS_209.17;1\r\nVER = 1.00\r\n", "SLUS-20917"),
+            ("BOOT2=cdrom0:\\SCPS_150.12;1", "SCPS-15012"),
+        ];
+        for (text, want) in cases {
+            assert_eq!(serial_from_system_cnf(text).as_deref(), Some(want), "{text}");
+        }
+        assert_eq!(serial_from_system_cnf("BOOT2 = cdrom0:\\PSX.EXE;1\r\nVER = 1.00\r\n"), None);
+        assert_eq!(serial_from_system_cnf("VER = 1.00\r\nVMODE = NTSC\r\n"), None);
+    }
+
+    #[test]
+    fn chd_layouts_from_the_header() {
+        // chdman createcd: 2448-byte units, 8 frames per hunk.
+        assert_eq!(Layout::from_header(2448, 8 * 2448), Some((Layout::Cd, 8)));
+        // chdman createdvd: 2048-byte units, hunks of 2 KiB multiples (default 16 units).
+        assert_eq!(Layout::from_header(2048, 16 * 2048), Some((Layout::Dvd, 16)));
+        // A DVD hunk that is also a multiple of 2448 is still a DVD.
+        assert_eq!(Layout::from_header(2048, 153 * 2048), Some((Layout::Dvd, 153)));
+        // Old rule kept: any other unit size with a whole number of frames is CD.
+        assert_eq!(Layout::from_header(1, 4 * 2448), Some((Layout::Cd, 4)));
+        assert_eq!(Layout::from_header(2048, 0), None);
+        assert_eq!(Layout::from_header(512, 4096), None);
+    }
+
+    #[test]
+    fn chd_sector_arithmetic() {
+        assert_eq!(Layout::Dvd.locate(16, 0), (0, 0));
+        assert_eq!(Layout::Dvd.locate(16, 16), (1, 0));
+        assert_eq!(Layout::Dvd.locate(16, 35), (2, 3 * 2048));
+        assert_eq!(Layout::Cd.locate(8, 17), (2, 2448));
+        let mut dvd = vec![0u8; 2048 * 2];
+        dvd[..2048].fill(7);
+        dvd[2048..].fill(9);
+        assert_eq!(Layout::Dvd.user_data(&dvd), Some(vec![7u8; 2048]));
+        assert_eq!(Layout::Dvd.user_data(&dvd[2048..]), Some(vec![9u8; 2048]));
+        assert_eq!(Layout::Dvd.user_data(&dvd[1..2048]), None);
+        // CD: Mode 2 data at 24, Mode 1 at 16, subcode ignored.
+        let mut frame = vec![0u8; FRAME];
+        frame[15] = 2;
+        frame[24..24 + USER].fill(5);
+        assert_eq!(Layout::Cd.user_data(&frame), Some(vec![5u8; USER]));
+        frame[15] = 1;
+        frame[16..16 + USER].fill(6);
+        assert_eq!(Layout::Cd.user_data(&frame), Some(vec![6u8; USER]));
     }
 
     /// SLOT_TEST_CHD=<file.chd> cargo test -p slot-android disc_serial -- --ignored

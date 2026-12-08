@@ -15,7 +15,8 @@ import java.net.URL
  * parsed once per app run:
  * - each cart system's No-Intro DAT (libretro-database), with CRCs, so a
  *   guessed game's label is asked for by that game's own CRC;
- * - the PlayStation's Redump DAT, for a disc's product code -> its name;
+ * - the PlayStation and PlayStation 2 Redump DATs, for a disc's product code
+ *   -> its name;
  * - the box art libretro-thumbnails holds for each disc system (its file
  *   list, from GitHub's API), which is what a disc's label is cut from.
  * A stale copy is used offline; nothing is fetched during gameplay (the
@@ -37,6 +38,7 @@ internal object ArtCatalogs {
         Systems.SNES to "no-intro/Nintendo - Super Nintendo Entertainment System.dat",
         Systems.MD to "no-intro/Sega - Mega Drive - Genesis.dat",
         Systems.PSX to "redump/Sony - PlayStation.dat",
+        Systems.PS2 to "redump/Sony - PlayStation 2.dat",
     )
 
     /** libretro-thumbnails repository of each disc system. */

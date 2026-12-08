@@ -239,3 +239,6 @@ Band Colour (key 108), Neo Geo System/Region (106/107), .nv/.mcr save sync, run-
 
 ## Same-stem save names (after 3.0.7)
 Rust `save_names.rs` + `nativeSaveStem` JNI + `RetroArchStorage.target(saveStem=)`: first game launched with a stem keeps the plain save name, later same-stem (case-insensitive) games in the same save family (cores sharing a save folder) get `<stem> [8hex of URI sha256]`, remembered in `Saves/SaveNames.tsv` (family, uri, stem, save stem; atomic rewrite). `nativeSaveStem(storage, core, uri, stem): String?`. Unverified: Kotlin (uncompiled), on-device. Limits in docs/neogeo-geolith.md ("Saves in the chosen save folder"). Not done: warning toast naming the colliding file.
+
+## PS2 serial lookup (after 3.0.7, 2026-12-08)
+`disc_serial.rs`: DVD CHDs (2048-byte units, `chdman createdvd`) read through `Layout::Dvd` (CD CHDs unchanged); BOOT2 tests added. Kotlin: `ArtCatalogs.dats` has `Systems.PS2 -> redump/Sony - PlayStation 2.dat` (URL checked, 4.2 MB, under MAX_BYTES 6 MB: if the DAT grows past that, raise it); `DiscLabels.choose` runs the serial branch for PSX and PS2; miss list now `disc-labels-v3.json`. Kotlin not compiled here; unverified on device. Docs: docs/disc-serial-lookup.md. PS2 well ratio 268/377 = 0.711 matches libretro (no art change).

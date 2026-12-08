@@ -13,12 +13,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Labels for PlayStation and TurboGrafx-CD discs: the game's front cover from
+ * Labels for PlayStation, PlayStation 2 and other discs: the game's front cover from
  * libretro-thumbnails, which the shelf fits into the cart's label like any
  * other picture.
  *
- * Which cover: a PlayStation disc's product code (read from the CHD or PBP
- * itself, DiscId) names the game in Redump's list, so a renamed, translated
+ * Which cover: a PlayStation or PS2 disc's product code (read from the CHD, ISO
+ * or PBP itself, DiscId) names the game in Redump's list, so a renamed, translated
  * or hacked disc still gets its game's cover. Otherwise, and for every
  * TurboGrafx-CD disc (they carry no code), the closest box art name to the
  * filename (ArtGuess). A wrong guess is replaced in Cart Studio (slot. label,
@@ -32,7 +32,9 @@ internal object DiscLabels {
     private const val TAG = "SlotDiscLabels"
     private const val LIBRARY = "rom-library-cache-v1.json"
     // v2 (2026-11-29): discs libretro had no box for are asked again (LaunchBox).
-    private const val STATE = "disc-labels-v2.json"
+    // v3 (2026-12-08): PS2 discs are looked up by product code (Redump PS2 DAT),
+    // so misses recorded before retry.
+    private const val STATE = "disc-labels-v3.json"
     /** The covers as downloaded, for Cart Studio's Real Label. */
     private const val COVERS = "disc-covers"
     private const val MAX_LIBRARY_BYTES = RomLibrary.CACHE_MAX_BYTES.toLong()
@@ -104,7 +106,7 @@ internal object DiscLabels {
                         shouldContinue: () -> Boolean): String? {
         val name = disc.firstName.ifBlank { disc.title }
         val titles = ArrayList<String>()
-        if (disc.platform == Systems.PSX) {
+        if (disc.platform == Systems.PSX || disc.platform == Systems.PS2) {
             val ext = name.substringAfterLast('.', "").lowercase()
             val serial = DiscId.serial(context, disc.firstUri, ext)
             if (serial != null) {

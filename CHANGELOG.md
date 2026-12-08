@@ -2,6 +2,10 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.8 — slot AJ (fork)
+
+- Art: PS2 discs get their game's cover by product code (SYSTEM.CNF BOOT2 read from the .iso or the CD/DVD CHD, looked up in Redump's PS2 DAT), so renamed, translated and hacked discs get the right box art like PlayStation ones; see docs/disc-serial-lookup.md. Unverified on device.
+
 ## v3.0.7 — slot AJ (fork)
 
 - Interface: Band Colour recolours the console bar (9 colours plus default).
