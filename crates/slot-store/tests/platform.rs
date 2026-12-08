@@ -3,14 +3,14 @@ use slot_store::Platform;
 #[test]
 fn every_platform_has_a_directory() {
     let names: Vec<&str> = Platform::ALL.iter().map(|p| p.dir_name()).collect();
-    assert_eq!(names, vec!["GBA", "GB", "GBC", "NES", "SNES", "MD", "PSX", "TGCD", "PSP", "N64", "PS2"]);
+    assert_eq!(names, vec!["GBA", "GB", "GBC", "NES", "SNES", "MD", "PSX", "TGCD", "PSP", "N64", "PS2", "NEOGEO"]);
 }
 
 #[test]
 fn every_platform_is_a_shelf_of_its_own() {
     assert_eq!(Platform::ALL, [Platform::Gba, Platform::Gb, Platform::Gbc,
         Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd,
-        Platform::Psp, Platform::N64, Platform::Ps2]);
+        Platform::Psp, Platform::N64, Platform::Ps2, Platform::NeoGeo]);
     for (i, p) in Platform::ALL.iter().enumerate() {
         assert!(
             !Platform::ALL[..i].contains(p),
@@ -57,4 +57,16 @@ fn only_the_game_boys_draw_into_the_canvas() {
     for p in Platform::ALL {
         assert_eq!(Platform::parse(p.dir_name()), Some(p));
     }
+}
+
+#[test]
+fn neo_geo_is_a_cart_run_by_geolith() {
+    assert_eq!(Platform::parse("neogeo"), Some(Platform::NeoGeo));
+    assert_eq!(Platform::parse("NEOGEO"), Some(Platform::NeoGeo));
+    assert_eq!(Platform::NeoGeo.dir_name(), "NEOGEO");
+    assert_eq!(Platform::NeoGeo.name(), "Neo Geo");
+    assert_eq!(Platform::NeoGeo.picture(), (320, 224));
+    assert!(Platform::NeoGeo.accepts(std::path::Path::new("mslug.neo")));
+    assert!(!Platform::NeoGeo.accepts(std::path::Path::new("mslug.zip")));
+    assert!(!Platform::NeoGeo.disc() && !Platform::NeoGeo.external() && !Platform::NeoGeo.handheld());
 }

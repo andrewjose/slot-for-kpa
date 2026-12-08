@@ -27,21 +27,25 @@ pub enum Core {
     Joey64,
     /// Not a libretro core: the ARMSX2 app, which a PS2 game is handed to.
     Armsx2,
+    /// Geolith, the Neo Geo's (neogeo.zip / aes.zip BIOS needed).
+    Geolith,
 }
 
 impl Core {
-    pub const ALL: [Core; 14] = [
+    pub const ALL: [Core; 15] = [
         Core::Mgba, Core::Gpsp, Core::Gambatte,
         Core::Fceumm, Core::Nestopia, Core::Snes9x, Core::Bsnes,
         Core::GenesisPlusGx, Core::Picodrive, Core::PcsxRearmed, Core::MednafenPceFast,
         Core::Ppsspp, Core::Joey64, Core::Armsx2,
+        Core::Geolith,
     ];
 
     /// The libretro cores slot. ships (lib{as_str}_libretro.so).
-    pub const LIBRETRO: [Core; 11] = [
+    pub const LIBRETRO: [Core; 12] = [
         Core::Mgba, Core::Gpsp, Core::Gambatte,
         Core::Fceumm, Core::Nestopia, Core::Snes9x, Core::Bsnes,
         Core::GenesisPlusGx, Core::Picodrive, Core::PcsxRearmed, Core::MednafenPceFast,
+        Core::Geolith,
     ];
 
     /// Another app, not a core slot. runs.
@@ -67,6 +71,7 @@ impl Core {
             Core::Ppsspp => "ppsspp",
             Core::Joey64 => "joey64",
             Core::Armsx2 => "armsx2",
+            Core::Geolith => "geolith",
         }
     }
 
@@ -99,6 +104,7 @@ impl Core {
             Core::Ppsspp => "PPSSPP",
             Core::Joey64 => "Joey64",
             Core::Armsx2 => "ARMSX2",
+            Core::Geolith => "Geolith",
         }
     }
 
@@ -123,6 +129,7 @@ impl Core {
             Platform::Psp => Core::Ppsspp,
             Platform::N64 => Core::Joey64,
             Platform::Ps2 => Core::Armsx2,
+            Platform::NeoGeo => Core::Geolith,
         }
     }
 
@@ -141,6 +148,7 @@ impl Core {
             Platform::Psp => Core::Ppsspp,
             Platform::N64 => Core::Joey64,
             Platform::Ps2 => Core::Armsx2,
+            Platform::NeoGeo => Core::Geolith,
         }
     }
 
@@ -148,7 +156,7 @@ impl Core {
     pub fn socket(self) -> usize {
         match self {
             Core::Mgba | Core::Fceumm | Core::Snes9x | Core::GenesisPlusGx | Core::PcsxRearmed
-            | Core::MednafenPceFast | Core::Ppsspp | Core::Joey64 | Core::Armsx2 => 0,
+            | Core::MednafenPceFast | Core::Ppsspp | Core::Joey64 | Core::Armsx2 | Core::Geolith => 0,
             Core::Gpsp | Core::Gambatte | Core::Nestopia | Core::Bsnes | Core::Picodrive => 1,
         }
     }
@@ -198,6 +206,7 @@ pub fn default_key(platform: Platform) -> &'static str {
         Platform::Psp => "psp",
         Platform::N64 => "n64",
         Platform::Ps2 => "ps2",
+        Platform::NeoGeo => "neogeo",
     }
 }
 

@@ -25,13 +25,17 @@ pub enum Platform {
     /// PlayStation 2: a launcher shelf, its games handed to the ARMSX2 app
     /// (Andrew, 2026-12-05). Discs, read where they are.
     Ps2,
+    /// Neo Geo (AES/MVS carts, `.neo`): run in slot. by the Geolith libretro
+    /// core; BIOS (neogeo.zip) supplied by the user.
+    NeoGeo,
 }
 
 impl Platform {
-    pub const ALL: [Platform; 11] = [
+    pub const ALL: [Platform; 12] = [
         Platform::Gba, Platform::Gb, Platform::Gbc,
         Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd,
         Platform::Psp, Platform::N64, Platform::Ps2,
+        Platform::NeoGeo,
     ];
 
     pub fn name(self) -> &'static str {
@@ -47,6 +51,7 @@ impl Platform {
             Platform::Psp => "PSP",
             Platform::N64 => "Nintendo 64",
             Platform::Ps2 => "PlayStation 2",
+            Platform::NeoGeo => "Neo Geo",
         }
     }
 
@@ -63,6 +68,7 @@ impl Platform {
             Platform::Psp => "PSP",
             Platform::N64 => "N64",
             Platform::Ps2 => "PS2",
+            Platform::NeoGeo => "NEOGEO",
         }
     }
 
@@ -89,6 +95,8 @@ impl Platform {
             Platform::N64 => &["z64", "n64", "v64"],
             // In a PS2 folder (Android): its discs are PS2 games there.
             Platform::Ps2 => &["iso", "chd", "cso", "zso", "gz"],
+            // Geolith reads the .neo container only (Andrew: no zip sets).
+            Platform::NeoGeo => &["neo"],
         }
     }
 
@@ -124,6 +132,7 @@ impl Platform {
             Platform::Psp => (480, 272),
             Platform::N64 => (320, 240),
             Platform::Ps2 => (640, 448),
+            Platform::NeoGeo => (320, 224),
         }
     }
 

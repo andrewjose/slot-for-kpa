@@ -290,3 +290,19 @@ fn the_playstation_has_one_core() {
         assert!(!Core::single(platform));
     }
 }
+
+#[test]
+fn neo_geo_has_one_core() {
+    use slot_store::{default_key, Core, Platform};
+    assert!(Core::single(Platform::NeoGeo));
+    assert_eq!(Core::default_for(Platform::NeoGeo), Core::Geolith);
+    assert!(Core::Geolith.runs(Platform::NeoGeo) && !Core::Geolith.runs(Platform::Md));
+    assert_eq!(Core::Geolith.text(), "Geolith", "RetroArch's save folder");
+    assert_eq!(Core::Geolith.as_str(), "geolith");
+    assert_eq!(Core::parse("geolith"), Some(Core::Geolith));
+    assert!(!Core::Geolith.netplay() && !Core::Geolith.external());
+    assert_eq!(Core::Geolith.socket(), 0);
+    assert!(Core::LIBRETRO.contains(&Core::Geolith));
+    assert_eq!(Core::ALL.last(), Some(&Core::Geolith));
+    assert_eq!(default_key(Platform::NeoGeo), "neogeo");
+}
