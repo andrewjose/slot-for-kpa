@@ -124,6 +124,8 @@ impl Engine {
             Platform::Psx => "psx",
             Platform::Tgcd => "tgcd",
             Platform::NeoGeo => "neogeo",
+            // The Disk System is a NES with a drive: the NES controls.
+            Platform::Fds => "nes",
             Platform::Psp => "psp",
             Platform::N64 => "n64",
             Platform::Ps2 => "ps2",

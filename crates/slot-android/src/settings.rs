@@ -333,7 +333,8 @@ impl Bezel {
             Platform::Gb => &Self::GB,
             Platform::Gbc => &Self::GBC,
             Platform::Gba => &Self::GBA,
-            Platform::Nes => &Self::NES,
+            // The Disk System is a NES: the same Bezel choices.
+            Platform::Nes | Platform::Fds => &Self::NES,
             Platform::Snes => &Self::SNES,
             Platform::Md => &Self::MD,
             Platform::Psx => &Self::PSX,
@@ -1051,7 +1052,7 @@ impl Settings {
             slot_store::Platform::Gba=>self.shader_gba,
             slot_store::Platform::Gbc=>self.shader_gbc,
             slot_store::Platform::Gb=>self.shader_gb,
-            slot_store::Platform::Nes=>self.shader_nes,
+            slot_store::Platform::Nes | slot_store::Platform::Fds=>self.shader_nes,
             slot_store::Platform::Snes=>self.shader_snes,
             slot_store::Platform::Md=>self.shader_md,
             slot_store::Platform::Psx=>self.shader_psx,
@@ -1066,7 +1067,7 @@ impl Settings {
             slot_store::Platform::Gba=>self.shader_gba=shader,
             slot_store::Platform::Gbc=>self.shader_gbc=shader,
             slot_store::Platform::Gb=>self.shader_gb=shader,
-            slot_store::Platform::Nes=>self.shader_nes=shader,
+            slot_store::Platform::Nes | slot_store::Platform::Fds=>self.shader_nes=shader,
             slot_store::Platform::Snes=>self.shader_snes=shader,
             slot_store::Platform::Md=>self.shader_md=shader,
             slot_store::Platform::Psx=>self.shader_psx=shader,
@@ -1079,7 +1080,7 @@ impl Settings {
     /// 70 PlayStation).
     pub fn home_shader_key(platform:slot_store::Platform)->Option<usize> {
         match platform {
-            slot_store::Platform::Nes=>Some(47),
+            slot_store::Platform::Nes | slot_store::Platform::Fds=>Some(47),
             slot_store::Platform::Snes=>Some(48),
             slot_store::Platform::Md=>Some(49),
             slot_store::Platform::Psx=>Some(70),
@@ -1101,7 +1102,7 @@ impl Settings {
         use slot_store::Platform::*;
         // PSP (in PPSSPP) has no Frame Blending row: it shares TG-CD's
         // key, never shown for it.
-        match platform { Gba => 60, Gbc => 61, Gb => 62, Nes => 63, Snes => 64, Md => 65, Psx => 71,
+        match platform { Gba => 60, Gbc => 61, Gb => 62, Nes | Fds => 63, Snes => 64, Md => 65, Psx => 71,
             Tgcd | Psp | N64 | Ps2 => 74, NeoGeo => 104 }
     }
 
@@ -1109,7 +1110,7 @@ impl Settings {
         use slot_store::Platform::*;
         match platform {
             Gba => &mut self.blending_gba, Gbc => &mut self.blending_gbc, Gb => &mut self.blending_gb,
-            Nes => &mut self.blending_nes, Snes => &mut self.blending_snes, Md => &mut self.blending_md,
+            Nes | Fds => &mut self.blending_nes, Snes => &mut self.blending_snes, Md => &mut self.blending_md,
             Psx => &mut self.blending_psx, Tgcd | Psp | N64 | Ps2 => &mut self.blending_tgcd,
             NeoGeo => &mut self.blending_neogeo,
         }
@@ -1142,7 +1143,7 @@ impl Settings {
         use slot_store::Platform::*;
         match platform {
             Gba => self.blending_gba, Gbc => self.blending_gbc, Gb => self.blending_gb,
-            Nes => self.blending_nes, Snes => self.blending_snes, Md => self.blending_md,
+            Nes | Fds => self.blending_nes, Snes => self.blending_snes, Md => self.blending_md,
             Psx => self.blending_psx, Tgcd => self.blending_tgcd, NeoGeo => self.blending_neogeo,
             Psp | N64 | Ps2 => Blending::Off,
         }
@@ -1167,7 +1168,7 @@ impl Settings {
             },
             slot_store::Platform::Gbc=>self.bezel_gbc,
             slot_store::Platform::Gb=>self.bezel_gb,
-            slot_store::Platform::Nes=>self.bezel_nes,
+            slot_store::Platform::Nes | slot_store::Platform::Fds=>self.bezel_nes,
             slot_store::Platform::Snes=>self.bezel_snes,
             slot_store::Platform::Md=>self.bezel_md,
             slot_store::Platform::Psx=>self.bezel_psx,
@@ -1181,7 +1182,7 @@ impl Settings {
             slot_store::Platform::Gba=>self.bezel_gba=value,
             slot_store::Platform::Gbc=>self.bezel_gbc=value,
             slot_store::Platform::Gb=>self.bezel_gb=value,
-            slot_store::Platform::Nes=>self.bezel_nes=value,
+            slot_store::Platform::Nes | slot_store::Platform::Fds=>self.bezel_nes=value,
             slot_store::Platform::Snes=>self.bezel_snes=value,
             slot_store::Platform::Md=>self.bezel_md=value,
             slot_store::Platform::Psx=>self.bezel_psx=value,
@@ -1212,7 +1213,7 @@ impl Settings {
     pub fn bezel_key(platform:slot_store::Platform)->usize {
         match platform {
             slot_store::Platform::Gba=>25, slot_store::Platform::Gbc=>26,
-            slot_store::Platform::Gb=>27, slot_store::Platform::Nes=>44,
+            slot_store::Platform::Gb=>27, slot_store::Platform::Nes | slot_store::Platform::Fds=>44,
             slot_store::Platform::Snes=>45, slot_store::Platform::Md=>46,
             slot_store::Platform::Psx=>72,
             slot_store::Platform::NeoGeo=>105,

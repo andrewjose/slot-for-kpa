@@ -564,6 +564,17 @@ pub(crate) fn check_mvs_region_bios(
         add it or pick another Region or System"))
 }
 
+/// The Disk System's BIOS: FCEUmm and Nestopia both read `disksys.rom` from
+/// the system folder (the BIOS folder) and cannot start a disk without it.
+pub(crate) const FDS_BIOS: &str = "disksys.rom";
+
+/// Before launch: a disk game needs disksys.rom in the BIOS folder, else the
+/// core fails to load with no reason shown.
+pub(crate) fn check_fds_bios(bios: &Path) -> Result<(), String> {
+    if bios.join(FDS_BIOS).is_file() { return Ok(()); }
+    Err(format!("Famicom Disk System needs {FDS_BIOS} in the BIOS folder (not found)"))
+}
+
 /// Geolith's geolith_region; Auto leaves the core's own.
 pub(crate) fn geolith_region(region: crate::settings::NeoGeoRegion) -> Option<&'static str> {
     use crate::settings::NeoGeoRegion::*;
@@ -860,6 +871,9 @@ impl GameSession {
             check_mvs_region_bios(geolith_type, neogeo_bios.region, files)?;
             system_dir = dir;
         }
+        if platform == Platform::Fds {
+            check_fds_bios(&bios)?;
+        }
         let mut geolith_init = vec![
             ("geolith_system_type".to_string(), geolith_type.to_string()),
             ("geolith_palette".to_string(), GEOLITH_PALETTE.to_string()),
@@ -1002,8 +1016,9 @@ impl GameSession {
             Platform::Gb => Some(4), Platform::Gba => Some(5), Platform::Gbc => Some(6),
             Platform::Nes => Some(7), Platform::Snes => Some(3), Platform::Md => Some(1),
             // rcheevos hashes a disc by reading its tracks: not wired up.
+            // (The Disk System's hashing is not wired up either.)
             Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2
-            | Platform::NeoGeo => None,
+            | Platform::NeoGeo | Platform::Fds => None,
         };
         // Where a multi-disc game remembers the disc in the drive.
         let disc_memory = (platform.disc() && linked_boot.is_none())
@@ -3061,6 +3076,16 @@ mod pokemon_flash_guard_tests {
         let has = |r| geolith_system_dir(&storage, &bios, r).unwrap().1.neogeo_has_region_bios;
         assert!(has(Auto) && has(Usa) && has(Japan));
         assert!(!has(Europe), "sp-s2.sp1 is not in this zip");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn a_disk_game_needs_disksys_rom_in_the_bios_folder() {
+        let dir = std::env::temp_dir().join(format!("slot-fds-bios-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let err = check_fds_bios(&dir).unwrap_err();
+        assert!(err.contains("disksys.rom") && err.contains("BIOS folder"), "{err}");
+        std::fs::write(dir.join("disksys.rom"), [0u8; 8192]).unwrap();
+        assert_eq!(check_fds_bios(&dir), Ok(()));
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]

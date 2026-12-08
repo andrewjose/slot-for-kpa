@@ -34,7 +34,7 @@ fn pack(platform: Platform) -> Option<&'static [u8]> {
         Platform::Snes => include_bytes!("../cheats/snes.cht.z"),
         Platform::Md => include_bytes!("../cheats/md.cht.z"),
         Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2
-        | Platform::NeoGeo => return None,
+        | Platform::NeoGeo | Platform::Fds => return None,
     })
 }
 
