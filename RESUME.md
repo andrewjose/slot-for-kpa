@@ -205,12 +205,14 @@ Reviewer checklist (separate Opus reviewer):
 - 2026-12-07 plan written (Opus-less planner pass by Sonnet 5.5); scratch compile enumeration done; web check: `libretro-thumbnails/SNK_-_Neo_Geo` exists with `Named_Boxarts`.
 
 - 2026-12-07 B-store done: `Platform::NeoGeo` (ALL len 12, last), `Core::Geolith` (ALL 15, LIBRETRO 12, last), default_key "neogeo"; tests in slot-store tests/platform.rs and tests/core.rs. Committed first so package C compiles.
+- 2026-12-07 A done: build script row `geolith` + EXTRA_CFLAGS plumbing (fork lacked it; ported from upstream), header lists geolith; geolith added to build loop, both verification loops (test-apk.yml, konkr-production.yml) and the pin JSON (konkr-production.yml only; test-apk.yml has none); docs/neogeo-geolith.md + README line and credit. `bash -n` and YAML parse OK. Gradle has no core list (jniLibs default dir, runtime loads `lib{as_str}_libretro.so`). Licence: build script copies LICENSE to assets/licenses/geolith-LICENSE.txt like pcsx_rearmed; no committed per-core licence files, nothing added. Native Linux build of the pinned source OK (make, ~20 s), -O3 accepted. Not done by A (not in the commit): CHANGELOG/RELEASE-NOTES, tools/fork-dev docs and HANDOFF, personal-apk header comment (lead/doc pass).
 
 ## KNOWN ISSUES / DEAD ENDS
 - GitHub API is blocked from the cloud shell (`curl https://api.github.com/repos/libretro-thumbnails/...` returns "access not enabled"); Neo Geo thumbnail file names unverified.
 - Upstream's Neo Geo cart shell cannot be dropped in: needs `silhouette`/`opacity` in the fork's `MouldArt`.
 - Upstream's `.zip` + FinalBurn Neo logic (`NeoGeoSet`, `neoGeoChip`, `neogeo-subset.patch`, `pair_neo_geo_twins`, `core_picker`, `core_selection`) is out of scope.
 - `cargo +stable` runtime-tests invocation (EGL) not yet tried.
+- A: the NDK build of geolith is untested (no NDK here). Geolith's jni/Android.mk passes none of the desktop Makefile's HAVE_CHDR/HAVE_ZLIB flags and sets no -O level; CD images are not expected to work (out of scope). CI is the first real NDK build.
 
 ## CLAUDE-ONLY ITEMS
 - Run the "LaunchBox art index" workflow to publish `launchbox-neogeo.tsv` to the `art-index` release after merge.

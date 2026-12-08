@@ -1,0 +1,38 @@
+# Neo Geo (Geolith)
+
+Status: in progress on branch `feature/neogeo-geolith`. Items marked (unverified) have not been run on a device or built with the Android NDK yet. Sources: `RESUME.md`, `scripts/build-home-core-android.sh`, the CI workflows and a native Linux compile of the pinned source.
+
+## 1. Plain language
+
+slot. plays Neo Geo games with one emulator, Geolith. You put `.neo` game files in a Neo Geo folder and they show up on their own shelf, like the other systems. Each system keeps its own saves and its own ROM folder.
+
+Neo Geo games need a BIOS file, which is not included and never will be. You supply `neogeo.zip` (arcade-style, MVS) or `aes.zip` (home console style, AES). Put it in the BIOS folder the app already uses. This build runs in MVS mode, so `neogeo.zip` is the one that matters.
+
+For now the game cartridge on the shelf is a placeholder (the Super Nintendo shell) until a real Neo Geo one is drawn. Only `.neo` files are supported, not `.zip` sets.
+
+## 2. Engineer level
+
+- An emulator here is a library, a "libretro core": a shared object with a fixed C API (`retro_run`, `retro_serialize`, `retro_load_game`, ...). The app (Rust) loads it and calls it once per frame. Geolith is one such library. Every other system in the app uses the same mechanism.
+- The library is not vendored. `scripts/build-home-core-android.sh geolith` fetches one pinned upstream commit, runs the core's own `jni/Android.mk` through the NDK and copies the result into `jniLibs/arm64-v8a/libgeolith_libretro.so`. CI then checks that file is in the APK and that the build record (`assets/core-build-geolith.json`) names the pinned commit. Pinning makes builds reproducible.
+- The app finds the library by name: `lib<core>_libretro.so`, where `<core>` is the core's short name (`geolith`). Adding a core therefore means one build row, one CI list entry and one enum value, not a registry of paths. No Gradle list needs editing (see section 3).
+- Two things Geolith needs from the host: the BIOS files in the "system directory" (the app passes its `BIOS` folder), and answers to its core options. Geolith's colour palette option must be set or the picture is black; the app sets it before the game loads.
+- Trade-off: Geolith emulates the CPUs in lockstep (cycle-exact style). It costs roughly ten times the CPU of FinalBurn Neo (an alternative core). We chose accuracy and a single core, so older phones may struggle (unverified on device).
+- Compiled with `-O3` through ndk-build's `APP_CFLAGS`, because the Android recipe sets no optimisation level of its own.
+
+## 3. Deep technical
+
+Build and packaging
+- Core repo: `libretro/geolith-libretro`, pin `f91bfdee1e821c4078cea68187f72d7ee0f59d1b` ("z80: Update to latest jgz80 and code fixes"). Same pin as upstream slot (Baggio94/slot-for-android).
+- Row in `scripts/build-home-core-android.sh`: `JNI=libretro/jni`, `LICENCE=LICENSE`, `EXTRA_CFLAGS='-O3'`. The script gained the `EXTRA_CFLAGS` default and the `${EXTRA_CFLAGS:+APP_CFLAGS="$EXTRA_CFLAGS"}` argument on the `ndk-build` call, copied from upstream's script. Other rows are unaffected (empty value adds no argument).
+- Module name in `libretro/jni/Android.mk` is `retro`; the script copies `libretro.so` to `libgeolith_libretro.so`. The script's checks (`retro_run`, `retro_serialize`, `retro_unserialize`, `retro_get_system_av_info` exported; no `libc++_shared.so`) apply unchanged.
+- `Android.mk` links only `-lz`; it defines `-DANDROID -D__LIBRETRO__ -DZ7_ST`. It does not pass the `-DHAVE_ZLIB -DHAVE_CHDR ...` flags the desktop Makefile uses, so CD (Neo Geo CD) support in this build is not expected (unverified; only `.neo` is in scope).
+- Workflows: `geolith` added to the core build loop and `geolith_libretro` to both APK verification loops in `test-apk.yml` and `konkr-production.yml`; `"geolith": "f91bfdee..."` added to the pinned-revision check in `konkr-production.yml` (the only workflow that has one). No tag, version or publish step was touched.
+- Gradle: `android/app/build.gradle.kts` has no core list. It sets `packaging { jniLibs { useLegacyPackaging = true } }` and the default `src/main/jniLibs` is used, so the new `.so` is packaged like the others. Runtime loads `lib{core.as_str()}_libretro.so` (`crates/slot-android/src/runtime.rs`), so `Core::Geolith.as_str()` must be `"geolith"`.
+- Licence: BSD-3-Clause, Copyright (c) 2022-2024 Rupert Carmichael. The build script copies `LICENSE` to `assets/licenses/geolith-LICENSE.txt`, the same mechanism as pcsx_rearmed (`COPYING`). The fork keeps no per-core licence file under `licenses/` for these cores, so none is added.
+- Native smoke test (Linux, gcc, 2026-12-07): the pinned source builds with its own `libretro/Makefile` (`make`, about 20 s, default `-O2 -flto`); the result exports the four symbols above; `-O3` is accepted by gcc on `src/geo_m68k.c`. This is not the NDK build.
+
+Runtime contract (from the plan, implemented by other packages)
+- Platform `NEOGEO`, extension `.neo` only, picture 320x224, core `geolith`, save folder `Geolith`.
+- Core options set by the host: `geolith_system_type=mvs`, `geolith_palette=resnet` (without a palette answer every colour stays 0).
+- BIOS in the system dir (`BIOS` folder): `neogeo.zip` (MVS, Universe BIOS), `aes.zip` (AES); lower-case names, ZIP only, up to 16 MiB. Andrew has `neogeo.zip` only. BIOS files are never committed; the personal-APK flow can bundle them.
+- Known risks: CPU cost (about 10x FinalBurn Neo); how Geolith's `.nv` and memory-card (`.mcr`) files are persisted in this app is an open question (RESUME.md Q4); the cart shell is a placeholder; thumbnail names for `.neo` files named by MAME short name are unverified.

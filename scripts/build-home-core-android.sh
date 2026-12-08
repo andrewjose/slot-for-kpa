@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Reproducible arm64 builds of the NES, SNES, Mega Drive and PlayStation
-# libretro cores, each from a pinned upstream commit with the core's own
+# Reproducible arm64 builds of the NES, SNES, Mega Drive, PlayStation,
+# TurboGrafx-CD and Neo Geo libretro cores, each from a pinned upstream commit with the core's own
 # Android recipe (jni/Android.mk). No BIOS or ROMs.
 # Usage: build-home-core-android.sh CORE
-#   fceumm nestopia snes9x bsnes genesis_plus_gx picodrive pcsx_rearmed mednafen_pce_fast
+#   fceumm nestopia snes9x bsnes genesis_plus_gx picodrive pcsx_rearmed mednafen_pce_fast geolith
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NDK="${ANDROID_NDK_HOME:-${ANDROID_SDK_ROOT:?Set ANDROID_NDK_HOME or ANDROID_SDK_ROOT}/ndk/27.2.12479018}"
@@ -11,6 +11,8 @@ NDK="${ANDROID_NDK_HOME:-${ANDROID_SDK_ROOT:?Set ANDROID_NDK_HOME or ANDROID_SDK
 LLVM="$(echo "$NDK"/toolchains/llvm/prebuilt/*/bin)"
 CORE="${1:?core name}"
 SUBMODULES=0
+# Extra compiler flags for ndk-build (APP_CFLAGS), empty for most cores.
+EXTRA_CFLAGS=""
 # name | upstream repository | pinned commit | jni folder | licence file
 case "$CORE" in
   fceumm)          REPO=libretro-fceumm;  PIN=ac0d00a7fc01166f84c7bac01d1084ebfd2b865e; JNI=jni;                         LICENCE=Copying ;;
@@ -23,6 +25,10 @@ case "$CORE" in
   pcsx_rearmed)    REPO=pcsx_rearmed;     PIN=7b0e8f8fadfbce3d170d195b9d9eecaabfa08c8e; JNI=jni;                         LICENCE=COPYING ;;
   # Beetle PCE Fast (TurboGrafx-CD), with its own CHD reader.
   mednafen_pce_fast) REPO=beetle-pce-fast-libretro; PIN=2de1ce1c3f237b161c126c54ba407990bb86d1e9; JNI=jni; LICENCE=COPYING ;;
+  # Neo Geo (Geolith, BSD-3). Geolith runs its CPUs in lockstep, ten times
+  # FinalBurn Neo's work: -O3 as its own Makefile builds it everywhere but Android.
+  geolith)         REPO=geolith-libretro;      PIN=f91bfdee1e821c4078cea68187f72d7ee0f59d1b; JNI=libretro/jni; LICENCE=LICENSE
+                   EXTRA_CFLAGS='-O3' ;;
   *) echo "Unknown home console core: $CORE" >&2; exit 1 ;;
 esac
 OUT="$ROOT/.build/$CORE"
@@ -60,7 +66,8 @@ done
   APP_ABI=arm64-v8a APP_PLATFORM=android-31 APP_STL=c++_static \
   APP_SUPPORT_FLEXIBLE_PAGE_SIZES=true \
   NDK_PROJECT_PATH="$SRC/$JNI/.." \
-  NDK_OUT="$OUT/obj" NDK_LIBS_OUT="$OUT/libs"
+  NDK_OUT="$OUT/obj" NDK_LIBS_OUT="$OUT/libs" \
+  ${EXTRA_CFLAGS:+APP_CFLAGS="$EXTRA_CFLAGS"}
 LIB="$OUT/libs/arm64-v8a/libretro.so"
 [ -s "$LIB" ] || { echo "Missing $CORE libretro library" >&2; exit 1; }
 SYMBOLS="$("$LLVM/llvm-nm" -D --defined-only "$LIB")"
