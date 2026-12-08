@@ -221,6 +221,22 @@ class SystemsTest {
         assertFalse("fds" in RomLibrary.OTHER_SYSTEM_DIRECTORIES)
     }
 
+    @Test fun aNeoFileHeaderNamesItsGame() {
+        fun neo(name: String): ByteArray {
+            val header = ByteArray(0x150)
+            "NEO".forEachIndexed { i, c -> header[i] = c.code.toByte() }
+            header[3] = 1
+            name.forEachIndexed { i, c -> header[44 + i] = c.code.toByte() }
+            return header
+        }
+        assertEquals("Garou - Mark of the Wolves", Systems.neoName(neo("Garou - Mark of the Wolves")))
+        assertEquals("Padded", Systems.neoName(neo("  Padded  ")))
+        assertEquals("", Systems.neoName(neo("")))
+        assertEquals("", Systems.neoName(ByteArray(0x150)))
+        assertEquals("", Systems.neoName(neo("Bad\u00ffname")))
+        assertEquals("", Systems.neoName(ByteArray(8)))
+    }
+
     @Test fun aNeoFileIsANeoGeoCartPlayedByGeolith() {
         // Equal to slot_store::Platform::NeoGeo.dir_name().
         assertEquals("NEOGEO", Systems.NEOGEO)

@@ -110,7 +110,7 @@ impl CartLibrary {
 fn letter_target(carts: &[Cart], index: usize, dir: i32) -> usize {
     let n = carts.len();
     if n < 2 || index >= n { return index; }
-    let initial = |i: usize| slot_store::initial(&carts[i].stem);
+    let initial = |i: usize| slot_store::initial(carts[i].display());
     let here = initial(index);
     if (0..n).all(|i| initial(i) == here) { return index; }
     let wrap = |i: i32| i.rem_euclid(n as i32) as usize;
@@ -291,7 +291,7 @@ impl Engine {
                 let carts = &self.shelves[library.system].carts;
                 if carts.is_empty() { return; }
                 library.cursor = letter_target(carts, library.cursor, if code == 105 { 1 } else { -1 });
-                let letter = slot_store::initial(&carts[library.cursor].stem);
+                let letter = slot_store::initial(carts[library.cursor].display());
                 self.show_library_letter(letter);
             }
             100 => {

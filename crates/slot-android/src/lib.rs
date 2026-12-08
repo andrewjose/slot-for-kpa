@@ -4,6 +4,7 @@
 mod debug_log;
 mod disc_serial;
 mod library;
+mod neogeo_titles;
 mod save_names;
 mod cart_disk_cache;
 mod settings;

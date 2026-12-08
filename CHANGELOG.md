@@ -7,6 +7,7 @@ This changelog covers the public releases of slot. for Android, an Android port 
 - Debug Log: slot. writes its diagnostics to `Android/data/fyi.slot.konkr/files/logs/slot-log.txt` (about 1 MB at most, one older file kept) and copies it to `logs/` in the chosen save folder whenever slot. goes to the background; Settings > Interface has Debug Log (on by default), Save Log (to the save folder, or the share menu) and Clear Log. No adb needed. See docs/debug-log.md.
 - Errors say why: "Couldn't start Geolith." and the like now show the cause on a second line (missing BIOS file, core refused the game, ...), and a game that fails to start names the failing step.
 - Fixed: N64 games (`.z64/.n64/.v64`) were filed on the Game Boy shelf by the library scan since 3.0.7, so the N64 shelf stayed empty and an N64 folder of its own lost all its games. Old library indexes are corrected on the next scan.
+- Neo Geo: the shelf, Recents and Favorites show the game's title ("Garou: Mark of the Wolves") instead of its MAME set name (`garou.neo`). Official titles come from a built-in table of 279 set names (clones wear their parent's; `neogeo_titles.tsv`), else the `.neo` header's NAME field, else the file name. Saves, states and the registry stay on the file stem. See docs/neogeo-geolith.md. Unverified on device.
 
 ## v3.0.8 — slot AJ (fork)
 

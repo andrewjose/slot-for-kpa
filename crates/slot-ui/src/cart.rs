@@ -294,7 +294,7 @@ fn label_art(cart: &Cart, w: u32, h: u32) -> Option<Vec<u8>> {
     let path = cart.label.as_deref()?;
     let mut art = plain_label_art(cart, w, h)?;
     if borrowed_label(path) {
-        title_band(&mut art, w, h, &band_text(&cart.stem));
+        title_band(&mut art, w, h, &band_text(cart.display()));
     }
     Some(art)
 }
@@ -318,7 +318,7 @@ pub fn label_file_art(cart: &Cart) -> Option<Vec<u8>> {
 /// Cart Studio: the name band on a label at the cart's well size.
 pub fn label_name_band(cart: &Cart, rgba: &mut [u8]) {
     let (w, h) = label_size(cart);
-    title_band(rgba, px(w), px(h), &band_text(&cart.stem));
+    title_band(rgba, px(w), px(h), &band_text(cart.display()));
 }
 
 /// The words of a name band: the file name without its plain dump tags
@@ -627,7 +627,7 @@ pub fn label_colour(title: &str) -> [u8; 3] {
 }
 
 pub fn label_text(cart: &Cart) -> String {
-    clean_label(&cart.stem)
+    clean_label(cart.display())
 }
 
 pub fn clean_label(stem: &str) -> String {

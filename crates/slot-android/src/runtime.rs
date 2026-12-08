@@ -6734,7 +6734,7 @@ impl Engine {
     fn show_selected_letter(&mut self) {
         let Some(cart)=self.shelves.get(self.active)
             .and_then(|shelf|shelf.carts.get(shelf.index)) else {return};
-        let letter=slot_store::initial(&cart.stem);
+        let letter=slot_store::initial(cart.display());
         let face=slot_ui::word_ink(&letter.to_string(),[255,255,255]);
         let tex=match self.letter_texture {
             Some(tex)=>{self.gpu.update_face(tex, &face);tex},

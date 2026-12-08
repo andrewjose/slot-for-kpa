@@ -163,7 +163,13 @@ pub fn carts_by_platform(entries: &[RomEntry]) -> [Vec<Cart>; Platform::ALL.len(
         groups[group].push(Cart {
             platform,
             stem: entry.title.trim().to_owned(),
-            title: entry.title.trim().to_owned(),
+            // A Neo Geo file is named after its MAME set; the shelf shows the
+            // game (Cart::display). Everything keyed by the file (saves,
+            // states, labels) keeps `stem`.
+            title: match platform {
+                Platform::NeoGeo => crate::neogeo_titles::display_title(&entry.title, &entry.home_title),
+                _ => entry.title.trim().to_owned(),
+            },
             code: entry.code.clone(),
             // Kept as opaque URI for the planned Android ContentResolver bridge.
             // Never pass this through std::fs::File or libc open().
@@ -176,7 +182,7 @@ pub fn carts_by_platform(entries: &[RomEntry]) -> [Vec<Cart>; Platform::ALL.len(
     for shelf in &mut groups {
         // Unicode casefold keys are allocated once per cart instead of on
         // every comparator call (thousands of extra allocations at startup).
-        shelf.sort_by_cached_key(|cart| sort_key(&cart.stem));
+        shelf.sort_by_cached_key(|cart| sort_key(cart.display()));
     }
     groups
 }
@@ -278,6 +284,52 @@ mod tests {
         assert!(favorites.iter().any(|c| c.platform == Platform::Md));
         assert!(grouped.iter().all(|shelf| shelf.len() == 1),
             "special-rack materialization must not overwrite a system shelf");
+    }
+
+    #[test]
+    fn neo_geo_carts_show_the_game_title_but_keep_the_file_stem() {
+        let neo = |stem: &str, header: &str| RomEntry {
+            platform: "NEOGEO".into(), title: stem.into(),
+            uri: format!("content://roms/{stem}"), code: String::new(),
+            color_only: false, shell_override: None,
+            gb_title: String::new(), gb_code: String::new(),
+            gb_japan: false, gb_cgb_flag: None,
+            home_title: header.into(), home_region: String::new(), home_battery: false, home_maker: String::new(),
+        };
+        let grouped = carts_by_platform(&[
+            neo("mslug", ""), neo("garou", "Garou - Mark of the"), neo("kof98", ""),
+            neo("homebrew", "My Homebrew"), neo("plain", ""),
+        ]);
+        let shelf = &grouped[Platform::NeoGeo as usize];
+        let shown: Vec<&str> = shelf.iter().map(|c| c.display()).collect();
+        // Sorted by what they show; known sets by table, then header, then stem.
+        assert_eq!(shown, ["Garou: Mark of the Wolves", "Metal Slug: Super Vehicle-001",
+            "My Homebrew", "plain", "The King of Fighters '98: The Slugfest"]);
+        let stems: Vec<&str> = shelf.iter().map(|c| c.stem.as_str()).collect();
+        assert_eq!(stems, ["garou", "mslug", "homebrew", "plain", "kof98"]);
+        // Recents and Favorites pick the same carts, so they show the same names.
+        let sources: Vec<&[Cart]> = grouped.iter().map(|g| g.as_slice()).collect();
+        let recent = crate::recents::carts(&["content://roms/mslug".into()], &sources);
+        assert_eq!(recent[0].display(), "Metal Slug: Super Vehicle-001");
+        assert_eq!(recent[0].stem, "mslug");
+        assert_eq!(slot_ui::label_text(&recent[0]), "Metal Slug: Super Vehicle-001");
+    }
+
+    #[test]
+    fn other_platforms_keep_showing_their_file_stem() {
+        let mut cart = grouped_one("GBA", "Advance Wars");
+        cart.title = "SOMETHING ELSE".into();
+        assert_eq!(cart.display(), "Advance Wars");
+    }
+
+    fn grouped_one(platform: &str, title: &str) -> Cart {
+        let entry = RomEntry {
+            platform: platform.into(), title: title.into(), uri: "content://roms/x".into(),
+            code: String::new(), color_only: false, shell_override: None,
+            gb_title: String::new(), gb_code: String::new(), gb_japan: false, gb_cgb_flag: None,
+            home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(),
+        };
+        carts_by_platform(&[entry]).into_iter().flatten().next().unwrap()
     }
 
     #[test]
