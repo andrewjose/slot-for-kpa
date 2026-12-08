@@ -870,7 +870,8 @@ const SETTING_VALUE_NAMES: [&str; 179] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                "Geolith",
                                // 161: the Neo Geo bezel.
                                "NEO GEO",
-                               // 162: Interface > Band Colour (Default is 19).
+                               // 162: Interface > Band Colour (its own DEFAULT,
+                               // not 19's mixed-case "Default").
                                "DEFAULT", "BLUE", "TEAL", "GREEN", "GOLD",
                                "ORANGE", "RED", "PINK", "PURPLE", "BLACK",
                                // 172: Neo Geo System (AUTO, AES, MVS, UNIVERSE),
@@ -9099,9 +9100,12 @@ const RELAUNCH_PAUSE_ROWS: &[PauseRow] = &[
     PauseRow::SaveEject, PauseRow::Multiplayer,
 ];
 fn pause_rows(linked: bool, requires_relaunch: bool) -> &'static [PauseRow] {
+    pause_rows_for(linked, requires_relaunch, NO_CHEATS.load(Ordering::Acquire))
+}
+fn pause_rows_for(linked: bool, requires_relaunch: bool, no_cheats: bool) -> &'static [PauseRow] {
     if requires_relaunch { RELAUNCH_PAUSE_ROWS }
     else if linked { LINK_PAUSE_ROWS }
-    else if NO_CHEATS.load(Ordering::Acquire) { SOLO_NO_CHEATS_ROWS }
+    else if no_cheats { SOLO_NO_CHEATS_ROWS }
     else { SOLO_PAUSE_ROWS }
 }
 fn pause_row_text(row: PauseRow, requires_relaunch: bool) -> usize {
@@ -9560,10 +9564,9 @@ mod settings_value_tests {
 
     #[test]
     fn a_neo_geo_game_menu_has_no_cheats_row() {
-        NO_CHEATS.store(true, Ordering::Release);
-        assert!(!pause_rows(false, false).contains(&PauseRow::Cheats));
-        NO_CHEATS.store(false, Ordering::Release);
-        assert!(pause_rows(false, false).contains(&PauseRow::Cheats));
+        // Not through NO_CHEATS: other tests read pause_rows in parallel.
+        assert!(!pause_rows_for(false, false, true).contains(&PauseRow::Cheats));
+        assert!(pause_rows_for(false, false, false).contains(&PauseRow::Cheats));
     }
 
     #[test]
