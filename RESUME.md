@@ -259,3 +259,6 @@ Done on top of feature/neogeo-geolith: `Platform::Saturn`/`Dreamcast`, `Core::Ya
 ## Merge: neogeo-geolith into saturn-dreamcast (2026-12-08)
 feature/saturn-dreamcast now also carries everything on feature/neogeo-geolith (PS2 serial review fixes, FDS shelf, FDS Change Disk). Stable enum order: `Platform` ... NeoGeo, Fds, Saturn, Dreamcast (Platform::ALL is 15, SHELF_KEYS 17); `Core` ... Geolith, YabaSanshiro, Flycast; `Outline`/`HomeMould` ... N64, Fds, Saturn, Dreamcast; Kotlin `RomFolders.System` ... NEOGEO, FDS, SATURN, DREAMCAST. MENU_TEXT unchanged (161; Saturn/Dreamcast added none).
 
+
+## 3.0.9 plan (Andrew, 2026-12-08)
+Custom hex Band Colour (free hex entry next to the 9 presets, Interface > Band Colour, key 108; tint_band in slot_ui), GameCube + Wii (Dolphin launcher; samples /home/claude/samples), arcade.
