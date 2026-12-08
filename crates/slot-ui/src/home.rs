@@ -261,7 +261,8 @@ mod tests {
     fn n64_games_wear_their_own_cartridge_with_a_landscape_well() {
         assert_eq!(HomeMould::default_for(Platform::N64), Some(HomeMould::N64));
         let (_, _, lw, lh) = HomeMould::N64.art().label;
-        assert!(lw > lh, "the well is landscape (a guess until a thumbnail is seen)");
+        // The libretro N64 boxart is landscape (512x374, ~1.369): the well shows it whole.
+        assert!((lw as f32 / lh as f32 - 1.369).abs() < 0.02, "{lw}x{lh}");
         assert_eq!(slot_store::Outline::parse("n64"), Some(slot_store::Outline::N64));
         assert_eq!(HomeMould::N64.outline().platform(), Some(Platform::N64));
     }

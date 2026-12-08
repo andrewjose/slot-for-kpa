@@ -5,6 +5,7 @@ This changelog covers the public releases of slot. for Android, an Android port 
 ## v3.0.8 — slot AJ (fork)
 
 - Art: PS2 discs get their game's cover by product code (SYSTEM.CNF BOOT2 read from the .iso or the CD/DVD CHD, looked up in Redump's PS2 DAT), so renamed, translated and hacked discs get the right box art like PlayStation ones; see docs/disc-serial-lookup.md. Unverified on device.
+- Labels: Library > Redo All Labels now also retries discs that found no cover (their miss list was kept before); the PS2 change re-asks only PS2 discs that missed, not every disc.
 
 ## v3.0.7 — slot AJ (fork)
 

@@ -19,6 +19,8 @@ class CartLabelResetTest {
         CartLabelReset.pickedMarker(mine).writeText("")
         File(root, "home-real-labels").mkdirs(); File(root, "home-real-labels/done.json").writeText("{}")
         File(root, "home-labels-v1.json").writeText("{}")
+        File(root, "disc-labels-v2.json").writeText("{}")
+        File(root, "disc-labels-v3.json").writeText("{}")
         File(root, "Cache/cartridge-faces-qa102").mkdirs()
         File(root, "rom-library-cache-v1.json").writeText(
             """{"games":[{"uri":"content://roms/auto.gba"},{"uri":"content://roms/mine.gba"}]}""")
@@ -38,6 +40,9 @@ class CartLabelResetTest {
         // Nothing is left marked as already tried.
         assertFalse(File(root, "home-real-labels").exists())
         assertFalse(File(root, "home-labels-v1.json").exists())
+        // Disc misses too, the previous list included (v3 is seeded from v2).
+        assertFalse(File(root, "disc-labels-v2.json").exists())
+        assertFalse(File(root, "disc-labels-v3.json").exists())
         assertFalse(File(root, "Cache/cartridge-faces-qa102").exists())
         root.deleteRecursively()
     }
