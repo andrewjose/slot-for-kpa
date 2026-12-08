@@ -35,8 +35,8 @@ pub fn carts(ids: &[String], sources: &[&[Cart]]) -> Vec<Cart> {
             .find(|cart|cart.rom.to_string_lossy()==uri.as_str()))
         .cloned().collect();
     rows.sort_by(|a,b| {
-        (slot_store::sort_key(&a.stem),a.platform as u8)
-            .cmp(&(slot_store::sort_key(&b.stem),b.platform as u8))
+        (slot_store::sort_key(a.display()),a.platform as u8)
+            .cmp(&(slot_store::sort_key(b.display()),b.platform as u8))
     });
     rows
 }

@@ -218,11 +218,11 @@ impl Shelf {
 
     fn start_of_letter(&self, from: usize) -> usize {
         let n = self.carts.len();
-        let letter = slot_store::initial(&self.carts[from].stem);
+        let letter = slot_store::initial(self.carts[from].display());
         let mut at = from;
         for _ in 0..n {
             let before = (at as i32 - 1).rem_euclid(n as i32) as usize;
-            if slot_store::initial(&self.carts[before].stem) != letter {
+            if slot_store::initial(self.carts[before].display()) != letter {
                 break;
             }
             at = before;
@@ -240,11 +240,11 @@ impl Shelf {
             return;
         }
         let wrap = |i: i32| i.rem_euclid(n as i32) as usize;
-        let here = slot_store::initial(&self.carts[self.index].stem);
+        let here = slot_store::initial(self.carts[self.index].display());
         if self
             .carts
             .iter()
-            .all(|c| slot_store::initial(&c.stem) == here)
+            .all(|c| slot_store::initial(c.display()) == here)
         {
             return;
         }
@@ -253,7 +253,7 @@ impl Shelf {
                 let mut at = self.index;
                 for _ in 0..n {
                     at = wrap(at as i32 + 1);
-                    if slot_store::initial(&self.carts[at].stem) != here {
+                    if slot_store::initial(self.carts[at].display()) != here {
                         break;
                     }
                 }
@@ -281,10 +281,10 @@ impl Shelf {
     /// Letter jump on a shelf that doesn't wrap: to the next/previous letter
     /// if there is one, else stay.
     fn jump_flat(&mut self, dir: i32) {
-        let here = slot_store::initial(&self.carts[self.index].stem);
+        let here = slot_store::initial(self.carts[self.index].display());
         let target = if dir > 0 {
             (self.index + 1..self.carts.len())
-                .find(|&i| slot_store::initial(&self.carts[i].stem) != here)
+                .find(|&i| slot_store::initial(self.carts[i].display()) != here)
         } else {
             let start = self.start_of_letter_flat(self.index);
             if start < self.index {
@@ -300,9 +300,9 @@ impl Shelf {
     }
 
     fn start_of_letter_flat(&self, from: usize) -> usize {
-        let letter = slot_store::initial(&self.carts[from].stem);
+        let letter = slot_store::initial(self.carts[from].display());
         let mut at = from;
-        while at > 0 && slot_store::initial(&self.carts[at - 1].stem) == letter {
+        while at > 0 && slot_store::initial(self.carts[at - 1].display()) == letter {
             at -= 1;
         }
         at

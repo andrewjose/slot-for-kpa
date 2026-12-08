@@ -18,6 +18,19 @@ pub struct Cart {
     pub battery: bool,
 }
 
+impl Cart {
+    /// The name the shelf shows and sorts by. Saves, states and every other
+    /// key stay on `stem`. A Neo Geo cart's file is named after its MAME set
+    /// ("garou"), so the scanner puts the game's real title in `title`; every
+    /// other platform shows its file stem.
+    pub fn display(&self) -> &str {
+        match self.platform {
+            Platform::NeoGeo if !self.title.trim().is_empty() => self.title.trim(),
+            _ => &self.stem,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum StoreError {
     Io(std::io::Error),
@@ -76,6 +89,8 @@ pub fn scan(root: &Path) -> Result<Vec<Cart>, StoreError> {
                     header_title(&rom).unwrap_or_default(),
                     header_code(&rom).unwrap_or_default(),
                 ),
+                // A Neo Geo cart's title is filled in by the app (neogeo_titles).
+                Platform::NeoGeo => (String::new(), String::new()),
                 _ => (crate::gb::title(&rom).unwrap_or_default(), String::new()),
             };
             carts.push(Cart {
@@ -91,7 +106,7 @@ pub fn scan(root: &Path) -> Result<Vec<Cart>, StoreError> {
         }
     }
     carts.sort_by(|a, b| {
-        (a.platform as u8, sort_key(&a.stem)).cmp(&(b.platform as u8, sort_key(&b.stem)))
+        (a.platform as u8, sort_key(a.display())).cmp(&(b.platform as u8, sort_key(b.display())))
     });
     Ok(carts)
 }
