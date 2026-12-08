@@ -27,6 +27,8 @@ SYSTEMS = {
     # Geolith's .neo files, which are neither.
     "SNK Neo Geo AES": "NEOGEO",
     "SNK Neo Geo MVS": "NEOGEO",
+    "Nintendo 64": "N64",
+    "Sony Playstation 2": "PS2",
 }
 FRONT = ("Box - Front", "Box - Front - Reconstructed")
 

@@ -40,6 +40,8 @@ internal object LaunchBoxArt {
         Systems.PSX -> "launchbox-psx.tsv"
         Systems.TGCD -> "launchbox-tgcd.tsv"
         Systems.NEOGEO -> "launchbox-neogeo.tsv"
+        Systems.N64 -> "launchbox-n64.tsv"
+        Systems.PS2 -> "launchbox-ps2.tsv"
         else -> null
     }
 
