@@ -733,10 +733,11 @@ fn turbografx_cd_pages_keep_l2_and_r2_for_slot() {
 
 #[test]
 fn neo_geo_pages_follow_the_turbografx_cd_pattern() {
-    // One core, no bezel design: Screen Size, Shader, Frame Blending, Controls.
-    assert_eq!(Engine::system_page_rows(Platform::NeoGeo), vec![120, 124, 126, 125]);
-    assert_eq!(Engine::system_page_keys(Platform::NeoGeo), vec![SCREEN_SIZE_KEY, 103, 104, usize::MAX]);
-    assert_eq!(Engine::screen_keys(Platform::NeoGeo), &[SCREEN_SIZE_KEY, 103]);
+    // One core: Screen Size, Shader, Bezel (where the screen leaves room),
+    // the BIOS System and Region, Frame Blending, Controls.
+    assert_eq!(Engine::system_page_rows(Platform::NeoGeo), vec![120, 124, 90, 157, 158, 126, 125]);
+    assert_eq!(Engine::system_page_keys(Platform::NeoGeo), vec![SCREEN_SIZE_KEY, 103, 105, 106, 107, 104, usize::MAX]);
+    assert_eq!(Engine::screen_keys(Platform::NeoGeo), &[SCREEN_SIZE_KEY, 103, 105]);
     assert_eq!(MENU_TEXT[SYSTEM_TITLES[SYSTEM_ORDER.len() - 1]], "Neo Geo");
     assert_eq!(SETTING_VALUE_NAMES[core_value(Core::Geolith)], "Geolith");
     assert!(Core::single(Platform::NeoGeo) && !Platform::NeoGeo.disc());

@@ -153,6 +153,8 @@ static LABEL_PICK_REQUEST: Mutex<Option<String>> = Mutex::new(None);
 pub(crate) static WALLPAPER_TARGET: Mutex<Option<String>> = Mutex::new(None);
 static UI_ACTION: Mutex<VecDeque<i32>> = Mutex::new(VecDeque::new());
 static SAVE_SYNC: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+/// Geolith ignores retro_cheat_set, so a Neo Geo game's menu has no Cheats row.
+static NO_CHEATS: AtomicBool = AtomicBool::new(false);
 static SHARE_SAVES_ENABLED: AtomicBool = AtomicBool::new(false);
 /// The display's landscape size in pixels, set by Android before the first
 /// surface. 0 keeps the KONKR's 960x640.
@@ -5096,6 +5098,7 @@ impl Engine {
             let platform = self.shelves[self.active].carts
                 .get(self.shelves[self.active].index)
                 .map_or(Platform::Gba, |cart|cart.platform);
+            NO_CHEATS.store(platform == Platform::NeoGeo, Ordering::Release);
             let mut core = core_selection::selected_for(&storage, uri, platform);
             if core == Core::Gambatte && crate::game::gambatte_cannot_run(Path::new(local)) {
                 crate::game::log_launch_timing("MBC7 tilt cartridge: mGBA instead of Gambatte");
@@ -6034,6 +6037,12 @@ impl Engine {
     fn current_emulation(&self) -> EmulationProfile {
         let mut profile = self.game_emulation
             .unwrap_or_else(|| EmulationProfile::from_settings(&self.settings));
+        // Geolith costs about ten times FinalBurn Neo, and run-ahead replays
+        // frames: Neo Geo starts with it off unless this game turned it on.
+        if self.game_emulation.is_none()
+            && self.game.as_ref().is_some_and(|g| g.core_kind() == Core::Geolith) {
+            profile.run_ahead_frames = 0;
+        }
         // Legacy per-cart profiles inherit global Show Stats. Newly
         // customized profiles can override it explicitly per cartridge.
         profile.show_fps = profile.show_fps_override.unwrap_or(self.settings.show_fps);
@@ -9075,6 +9084,10 @@ const SOLO_PAUSE_ROWS: &[PauseRow] = &[
     PauseRow::Resume, PauseRow::States, PauseRow::Multiplayer, PauseRow::Cheats,
     PauseRow::Settings, PauseRow::SaveEject,
 ];
+const SOLO_NO_CHEATS_ROWS: &[PauseRow] = &[
+    PauseRow::Resume, PauseRow::States, PauseRow::Multiplayer,
+    PauseRow::Settings, PauseRow::SaveEject,
+];
 const LINK_PAUSE_ROWS: &[PauseRow] = &[
     PauseRow::Resume, PauseRow::Multiplayer, PauseRow::Settings,
     PauseRow::SaveEject,
@@ -9087,6 +9100,7 @@ const RELAUNCH_PAUSE_ROWS: &[PauseRow] = &[
 fn pause_rows(linked: bool, requires_relaunch: bool) -> &'static [PauseRow] {
     if requires_relaunch { RELAUNCH_PAUSE_ROWS }
     else if linked { LINK_PAUSE_ROWS }
+    else if NO_CHEATS.load(Ordering::Acquire) { SOLO_NO_CHEATS_ROWS }
     else { SOLO_PAUSE_ROWS }
 }
 fn pause_row_text(row: PauseRow, requires_relaunch: bool) -> usize {
@@ -9464,7 +9478,7 @@ mod settings_value_tests {
             (Platform::Md, &[43, 49, 46]),
             (Platform::Psx, &[70, 72]),
             (Platform::Tgcd, &[73, 75]),
-            (Platform::NeoGeo, &[103, 105]),
+            (Platform::NeoGeo, &[103, 105, 106, 107]),
         ];
         for (platform, keys) in own {
             for panel in PANELS {
@@ -9541,6 +9555,14 @@ mod settings_value_tests {
                 || (16..=20).contains(&key) || key == 108;
             assert!(own_file || seen.len() > 1, "{menu}: key {key} never changes its value");
         }
+    }
+
+    #[test]
+    fn a_neo_geo_game_menu_has_no_cheats_row() {
+        NO_CHEATS.store(true, Ordering::Release);
+        assert!(!pause_rows(false, false).contains(&PauseRow::Cheats));
+        NO_CHEATS.store(false, Ordering::Release);
+        assert!(pause_rows(false, false).contains(&PauseRow::Cheats));
     }
 
     #[test]
