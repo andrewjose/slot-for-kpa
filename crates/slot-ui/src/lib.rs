@@ -57,7 +57,7 @@ pub use cart::{
     LABEL_H, LABEL_W, LABEL_X, LABEL_Y,
 };
 pub use home::{
-    disc_art_shell, disc_shell, home_mould_of, home_shell, is_box_art_platform, is_disc_platform, label_is_disc, stale_media_label, refresh_disc_shell, title_key,
+    cart_opens, disc_art_shell, disc_shell, home_mould_of, home_shell, is_box_art_platform, is_disc_platform, label_is_disc, stale_media_label, refresh_disc_shell, title_key,
     HomeMould, HOME_CART_W,
 };
 pub use clock::{clock_label, date_time_text, hhmm, set_clock_hint_face, ClockPicker, Field};

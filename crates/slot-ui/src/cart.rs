@@ -88,7 +88,7 @@ pub fn gb_shell_of(cart: &Cart) -> Option<GbShell> {
     match cart.platform {
         Platform::Gba | Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx
         | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::NeoGeo | Platform::Fds
-        | Platform::Saturn | Platform::Dreamcast => None,
+        | Platform::Saturn | Platform::Dreamcast | Platform::Ngp | Platform::Ws => None,
         Platform::Gb | Platform::Gbc => Some(match cart.shell.map(|c| c.outline) {
             Some(Outline::Notched) => GbShell::Notched,
             Some(Outline::Rounded) => GbShell::Rounded,
@@ -116,7 +116,8 @@ pub fn platform_body(platform: Platform) -> Body {
         Platform::Gba => Body::Gba,
         Platform::Gb | Platform::Gbc => Body::Gb(GbShell::Notched),
         Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx | Platform::Tgcd | Platform::Psp
-        | Platform::N64 | Platform::Ps2 | Platform::NeoGeo | Platform::Fds | Platform::Saturn | Platform::Dreamcast => {
+        | Platform::N64 | Platform::Ps2 | Platform::NeoGeo | Platform::Fds | Platform::Saturn | Platform::Dreamcast
+        | Platform::Ngp | Platform::Ws => {
             Body::Home(HomeMould::default_for(platform).unwrap_or(HomeMould::Nes))
         }
     }
@@ -311,9 +312,25 @@ fn plain_label_art(cart: &Cart, w: u32, h: u32) -> Option<Vec<u8>> {
             mask_disc_face(&mut rgba, w, h);
             rgba
         }),
-        Body::Home(_) => art::fit_label(path, w, h),
+        Body::Home(m) => {
+            let (src, sw, sh) = art::decode(path)?;
+            label_fits(m, sw, sh).then(|| art::fit_label_rgba(&src, sw, sh, w, h)).flatten()
+        }
         _ => art::cover(path, w, h),
     }
+}
+
+/// Whether a label picture has its well's shape near enough: a Neo Geo
+/// Pocket or WonderSwan cart (whose wells are wide strips) keeps its title
+/// by hand rather than wear a box or portrait scan. Every older mould fits
+/// any picture, as before.
+fn label_fits(m: HomeMould, sw: u32, sh: u32) -> bool {
+    if m.index() < HomeMould::NeoGeoPocket.index() || sw == 0 || sh == 0 {
+        return true;
+    }
+    let (_, _, lw, lh) = m.art().label;
+    let ratio = (sw as f32 / sh as f32) / (lw as f32 / lh as f32);
+    (1.0 / 1.6..=1.6).contains(&ratio)
 }
 
 /// Cart Studio: the cart's label file at its well's texels, without the
@@ -446,7 +463,7 @@ pub fn label_art_from_rgba(cart: &Cart, src: &[u8], sw: u32, sh: u32) -> Option<
             mask_disc_face(&mut rgba, w, h);
             rgba
         }),
-        Body::Home(_) => art::fit_label_rgba(src, sw, sh, w, h),
+        Body::Home(m) => label_fits(m, sw, sh).then(|| art::fit_label_rgba(src, sw, sh, w, h)).flatten(),
         _ => art::cover_rgba(src, sw, sh, w, h),
     }
 }
@@ -809,7 +826,7 @@ fn shell_face(s: &Spec, shell: &Shell) -> CartFace {
     }
     if let Mould::Home(m) = s.mould {
         if let Some(decal) = home::dense_decal(m) {
-            blend_over(&mut rgba, &decal);
+            blend_over(&mut rgba, &tinted_decal(m, &decal, shell.colour));
         }
     }
     if shell.finish.has_flecks() {
@@ -835,6 +852,39 @@ fn shell_face(s: &Spec, shell: &Shell) -> CartFace {
         w: s.w,
         h: s.h,
     }
+}
+
+/// The parts of a mould's decal that are its plastic take the cart's colour
+/// as the shell does: the WonderSwan's guide tabs beside its contacts (ported
+/// from upstream slot.'s 3.0 art; boards, contacts and printing keep their
+/// own colours). Other moulds' decals are drawn as they are.
+fn tinted_decal(m: HomeMould, decal: &[u8], colour: [u8; 3]) -> std::borrow::Cow<'_, [u8]> {
+    if !matches!(m, HomeMould::WonderSwan | HomeMould::WonderSwanColor) {
+        return std::borrow::Cow::Borrowed(decal);
+    }
+    // The tabs were photographed on a white WonderSwan: their white is the
+    // body's own plastic, so it lands on the shell's mid grey and never shows
+    // as a light residue on dark colours.
+    let (grey, at, gain) = (232i32, 134i32, 3i32);
+    let mut out = decal.to_vec();
+    let width = px(m.size().0);
+    let k = density::scale();
+    for (n, p) in out.chunks_exact_mut(4).enumerate() {
+        if p[3] == 0 {
+            continue;
+        }
+        let x = (n as u32 % width) as f32 / k;
+        // Plastic: the tabs at either side (x < 21.5 or > 290.5 logical px).
+        if !(x < 21.5 || x > 290.5) {
+            continue;
+        }
+        let l = (i32::from(p[0]) + i32::from(p[1]) + i32::from(p[2])) / 3;
+        let base = (at + (l - grey) * gain / 5).clamp(0, 255) as u8;
+        for c in 0..3 {
+            p[c] = overlay(base, colour[c]);
+        }
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 fn fleck(x: u32, y: u32) -> bool {

@@ -35,6 +35,8 @@ impl HomeMould {
             HomeMould::BoxFds => Platform::Fds,
             HomeMould::Saturn => Platform::Saturn,
             HomeMould::Dreamcast => Platform::Dreamcast,
+            HomeMould::NeoGeoPocket => Platform::Ngp,
+            HomeMould::WonderSwan | HomeMould::WonderSwanColor => Platform::Ws,
             HomeMould::TgCd => Platform::Tgcd,
             // Any disc system's; the PlayStation's stands for them (see is_disc_platform).
             HomeMould::Disc => Platform::Psx,
@@ -64,6 +66,9 @@ impl HomeMould {
             // Saturn and Dreamcast games come in jewel cases, the cover shown whole.
             Platform::Saturn => Some(HomeMould::Saturn),
             Platform::Dreamcast => Some(HomeMould::Dreamcast),
+            // The Neo Geo Pocket and WonderSwan carts: upstream slot.'s 3.0 art.
+            Platform::Ngp => Some(HomeMould::NeoGeoPocket),
+            Platform::Ws => Some(HomeMould::WonderSwan),
             Platform::Gba | Platform::Gb | Platform::Gbc => None,
         }
     }
@@ -91,6 +96,9 @@ impl HomeMould {
             HomeMould::Dreamcast => Outline::Dreamcast,
             HomeMould::TgCd => Outline::TgCd,
             HomeMould::Disc => Outline::Disc,
+            HomeMould::NeoGeoPocket => Outline::NeoGeoPocket,
+            HomeMould::WonderSwan => Outline::WonderSwan,
+            HomeMould::WonderSwanColor => Outline::WonderSwanColor,
         }
     }
 
@@ -124,6 +132,12 @@ pub fn home_mould_of(cart: &Cart) -> Option<HomeMould> {
             })
             .unwrap_or(default),
     )
+}
+
+/// Whether a cart opens onto its board: not a one-core cart (the WonderSwan's
+/// board has no sockets to show: Beetle WonderSwan is its only core).
+pub fn cart_opens(cart: &Cart) -> bool {
+    !home_mould_of(cart).is_some_and(|m| m.art().single_core)
 }
 
 /// 3.0.13: the systems whose shelf item is always the game's BOX ART in a
@@ -270,6 +284,8 @@ pub fn home_shell(platform: Platform, stem: &str, region: &str, maker: &str) -> 
         Platform::Nes => HomeSystem::Nes,
         Platform::Snes => HomeSystem::Snes,
         Platform::Md => HomeSystem::Md,
+        Platform::Ngp => HomeSystem::NeoGeoPocket,
+        Platform::Ws => HomeSystem::WonderSwan,
         // One plain shell for every disc: no regional or publisher shells.
         Platform::Gba | Platform::Gb | Platform::Gbc | Platform::Psx | Platform::Tgcd | Platform::Psp
         | Platform::N64 | Platform::Ps2 | Platform::NeoGeo | Platform::Fds | Platform::Saturn | Platform::Dreamcast => return None,
@@ -618,6 +634,41 @@ mod tests {
         let mut nes = disc_cart(Platform::Nes, None);
         nes.shell = disc_shell(Platform::Psx);
         assert_eq!(home_mould_of(&nes), Some(HomeMould::Nes));
+    }
+
+    #[test]
+    fn neo_geo_pocket_and_wonderswan_carts() {
+        assert_eq!(HomeMould::default_for(Platform::Ngp), Some(HomeMould::NeoGeoPocket));
+        assert_eq!(HomeMould::default_for(Platform::Ws), Some(HomeMould::WonderSwan));
+        assert_eq!(HomeMould::NeoGeoPocket.platform(), Platform::Ngp);
+        assert_eq!((HomeMould::WonderSwan.platform(), HomeMould::WonderSwanColor.platform()), (Platform::Ws, Platform::Ws));
+        assert_eq!(HomeMould::of_name("wonderswan-color"), Some(HomeMould::WonderSwanColor));
+        assert_eq!(HomeMould::of_outline(Outline::WonderSwanColor), Some(HomeMould::WonderSwanColor));
+        let ngp = home_shell(Platform::Ngp, "Metal Slug 1st Mission (World)", "", "").unwrap();
+        assert_eq!((ngp.outline, ngp.finish), (Outline::NeoGeoPocket, ShellFinish::Solid));
+        let ws = home_shell(Platform::Ws, "Gunpey (Japan)", "", "").unwrap();
+        assert_eq!(ws.outline, Outline::WonderSwan);
+        // The WonderSwan's board has one core: its cart never opens; the Pocket's does.
+        let cart = |platform, shell: ShellChoice| Cart {
+            platform,
+            stem: "Test".into(),
+            rom: "content://x/y".into(),
+            label: None,
+            title: "Test".into(),
+            code: String::new(),
+            shell: Some(shell),
+            battery: false,
+        };
+        assert!(!cart_opens(&cart(Platform::Ws, ws)));
+        assert!(!cart_opens(&cart(Platform::Ws, ShellChoice { outline: Outline::WonderSwanColor, ..ws })));
+        assert!(cart_opens(&cart(Platform::Ngp, ngp)));
+        // A WonderSwan Color cart picked in Cart Studio keeps its own mould.
+        let color = ShellChoice { outline: Outline::WonderSwanColor, colour: [145, 148, 148], finish: ShellFinish::Clear };
+        assert_eq!(home_mould_of(&cart(Platform::Ws, color)), Some(HomeMould::WonderSwanColor));
+        // Not on a NES cart.
+        assert_eq!(home_mould_of(&cart(Platform::Nes, color)), Some(HomeMould::Nes));
+        assert!(HomeMould::WonderSwanColor.art().opacity.is_some() && HomeMould::WonderSwan.art().single_core);
+        assert!(!HomeMould::NeoGeoPocket.art().single_core);
     }
 
     #[test]

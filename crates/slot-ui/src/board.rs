@@ -176,8 +176,9 @@ fn home_board_face(cart: &Cart) -> CartFace {
     let mut face = CartFace { rgba: home::board_rgba(m, cart.battery), w, h };
     let art = m.art();
     let cores = [Core::primary_for(cart.platform), Core::alternate_for(cart.platform)];
-    // A single-core system prints its one core once.
-    let sockets = if Core::single(cart.platform) { 1 } else { 2 };
+    // A single-core system prints its one core once; a one-core cart (the
+    // WonderSwan) has no sockets at all.
+    let sockets = if art.single_core { 0 } else if Core::single(cart.platform) { 1 } else { 2 };
     for (core, (x, y, fw, fh)) in cores.into_iter().zip(art.footprints).take(sockets) {
         over(&mut face, &home_footprint_face(core, fw as u32, fh as u32), x as u32, y as u32);
     }
@@ -193,6 +194,9 @@ fn home_board_face(cart: &Cart) -> CartFace {
 pub(crate) fn home_shelf_board(cart: &Cart) -> CartFace {
     let mut face = home_board_face(cart);
     if let Body::Home(m) = body_of(cart) {
+        if m.art().single_core {
+            return face;
+        }
         let (x, y, w, h) = m.art().footprints[0];
         over(&mut face, &home_chip_body(m, w as u32, h as u32), x as u32, y as u32);
     }
@@ -214,7 +218,7 @@ fn home_chip_body(m: HomeMould, w: u32, h: u32) -> CartFace {
 
 /// The system a home console core runs, None for the handheld cores.
 fn home_platform(core: Core) -> Option<Platform> {
-    [Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd, Platform::NeoGeo].into_iter().find(|p| core.runs(*p))
+    [Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd, Platform::NeoGeo, Platform::Ngp, Platform::Ws].into_iter().find(|p| core.runs(*p))
 }
 
 /// The big chip a home console core's name is printed on, at the size of

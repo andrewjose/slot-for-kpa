@@ -24,6 +24,8 @@ pub enum HomeSystem {
     BoxFds,
     Saturn,
     Dreamcast,
+    NeoGeoPocket,
+    WonderSwan,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash, Debug)]
@@ -61,6 +63,12 @@ pub enum HomeMould {
     /// A bare optical disc showing its printed face, drawn by tools/home-art/disc.py:
     /// what a disc system's game wears when it has disc art.
     Disc,
+    /// The Neo Geo Pocket (Color) cart, from upstream slot.'s 3.0 art.
+    NeoGeoPocket,
+    /// The WonderSwan cart: black, its contacts left open (the decal draws them).
+    WonderSwan,
+    /// The WonderSwan Color cart: clear plastic.
+    WonderSwanColor,
 }
 
 /// A mould's art and where things sit on it, in its logical pixels.
@@ -86,6 +94,8 @@ pub(crate) struct MouldArt {
     /// How opaque a clear shell is, texel by texel (its red channel), where
     /// it is not the same 80% everywhere: else None.
     pub opacity: Option<&'static [u8]>,
+    /// One core only: the board has no empty footprints and never opens (the WonderSwan).
+    pub single_core: bool,
 }
 
 pub const HOME_CART_W: u32 = 312;
@@ -110,6 +120,14 @@ macro_rules! art {
             chip_svg: include_str!(concat!("../../../assets/home/", $name, "_chip.svg")),
             silhouette: None,
             opacity: None,
+            single_core: false,
+        }
+    };
+    ($name:literal, $h:expr, $label:expr, $fp:expr, $title:expr, $colour:expr, $decal:expr,
+     $silhouette:expr, $opacity:expr, $single:expr) => {
+        MouldArt {
+            single_core: $single,
+            ..art!($name, $h, $label, $fp, $title, $colour, $decal, $silhouette, $opacity)
         }
     };
     ($name:literal, $h:expr, $label:expr, $fp:expr, $title:expr, $colour:expr, $decal:expr,
@@ -123,7 +141,7 @@ macro_rules! art {
 }
 
 // Printed by nes-megadrive/export_app.py.
-static ARTS: [MouldArt; 21] = [
+static ARTS: [MouldArt; 24] = [
     art!("nes", 352, (126, 0, 145, 239),
         [(40.6, 234.6, 101.0, 46.5), (170.4, 234.6, 101.0, 46.5)],
         (166.3, 103.6, 121.6, 39.5), [126, 126, 128], None),
@@ -224,6 +242,27 @@ static ARTS: [MouldArt; 21] = [
     art!("disc", 312, (6, 6, 300, 300),
         [(81.0, 206.0, 150.0, 34.0), (81.0, 206.0, 150.0, 34.0)],
         (91.0, 76.0, 130.0, 30.0), [196, 200, 208], None),
+    // The Neo Geo Pocket and WonderSwan carts, from upstream slot.'s 3.0 art
+    // package (ported with WS/NGP, 3.0.15). The WonderSwan's board has one core
+    // (Beetle WonderSwan), so its cart never opens.
+    art!("ngp", 280, (31, 66, 252, 138),
+        [(46.0, 132.0, 98.0, 64.0), (168.0, 132.0, 98.0, 64.0)],
+        (150.0, 58.0, 100.0, 38.0), [18, 18, 18],
+        None,
+        None,
+        None),
+    art!("ws", 188, (10, 26, 293, 108),
+        [(30.0, 30.0, 110.0, 54.0), (30.0, 30.0, 110.0, 54.0)],
+        (30.0, 30.0, 110.0, 54.0), [30, 30, 30],
+        Some(include_bytes!("../../../assets/home/ws_decal.png")),
+        Some(include_bytes!("../../../assets/home/ws_silhouette.png")),
+        None, true),
+    art!("wsc", 188, (10, 26, 293, 108),
+        [(30.0, 30.0, 110.0, 54.0), (30.0, 30.0, 110.0, 54.0)],
+        (30.0, 30.0, 110.0, 54.0), [145, 148, 148],
+        Some(include_bytes!("../../../assets/home/wsc_decal.png")),
+        Some(include_bytes!("../../../assets/home/wsc_silhouette.png")),
+        Some(include_bytes!("../../../assets/home/wsc_opacity.png")), true),
 ];
 
 /// A disc's hub hole as a fraction of the printed face's radius: 19.25 of 150 logical px.
@@ -231,7 +270,7 @@ pub const DISC_HUB_HOLE: f32 = 19.25 / 150.0;
 
 
 impl HomeMould {
-    pub const ALL: [HomeMould; 21] = [
+    pub const ALL: [HomeMould; 24] = [
         HomeMould::Nes,
         HomeMould::Famicom,
         HomeMould::FamicomNamco,
@@ -253,6 +292,9 @@ impl HomeMould {
         HomeMould::Dreamcast,
         HomeMould::TgCd,
         HomeMould::Disc,
+        HomeMould::NeoGeoPocket,
+        HomeMould::WonderSwan,
+        HomeMould::WonderSwanColor,
     ];
 
     pub fn index(self) -> usize {
@@ -284,6 +326,8 @@ impl HomeMould {
             HomeMould::BoxFds => HomeSystem::BoxFds,
             HomeMould::Saturn => HomeSystem::Saturn,
             HomeMould::Dreamcast => HomeSystem::Dreamcast,
+            HomeMould::NeoGeoPocket => HomeSystem::NeoGeoPocket,
+            HomeMould::WonderSwan | HomeMould::WonderSwanColor => HomeSystem::WonderSwan,
         }
     }
 
@@ -301,6 +345,8 @@ impl HomeMould {
             HomeSystem::Fds | HomeSystem::BoxFds => HomeMould::BoxFds,
             HomeSystem::Saturn => HomeMould::Saturn,
             HomeSystem::Dreamcast => HomeMould::Dreamcast,
+            HomeSystem::NeoGeoPocket => HomeMould::NeoGeoPocket,
+            HomeSystem::WonderSwan => HomeMould::WonderSwan,
         }
     }
 
@@ -328,6 +374,9 @@ impl HomeMould {
             HomeMould::Dreamcast => "dreamcast",
             HomeMould::TgCd => "tgcd",
             HomeMould::Disc => "disc",
+            HomeMould::NeoGeoPocket => "ngp",
+            HomeMould::WonderSwan => "wonderswan",
+            HomeMould::WonderSwanColor => "wonderswan-color",
         }
     }
 
@@ -506,5 +555,8 @@ pub fn home_pick(system: HomeSystem, stem: &str, region: &str, maker: &str) -> (
         HomeSystem::BoxFds => (HomeMould::BoxFds, HomeMould::BoxFds.art().colour, false),
         HomeSystem::Saturn => (HomeMould::Saturn, HomeMould::Saturn.art().colour, false),
         HomeSystem::Dreamcast => (HomeMould::Dreamcast, HomeMould::Dreamcast.art().colour, false),
+        HomeSystem::NeoGeoPocket => (HomeMould::NeoGeoPocket, HomeMould::NeoGeoPocket.art().colour, false),
+        // The WonderSwan Color's clear cart is picked from the file (Android), not here.
+        HomeSystem::WonderSwan => (HomeMould::WonderSwan, HomeMould::WonderSwan.art().colour, false),
     }
 }
