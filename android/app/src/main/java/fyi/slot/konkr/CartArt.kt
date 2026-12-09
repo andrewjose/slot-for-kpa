@@ -18,7 +18,7 @@ import java.io.File
  * opaque outline. They are estimates from the real carts' proportions, not
  * measured on LaunchBox's files (the database could not be fetched when they
  * were written): tune them here once a published index is on a device.
- * "Disc" art is a round scan: it is only trimmed to its outline.
+ * A scan with no window (no WINDOWS entry) is only trimmed to its outline.
  */
 internal object CartArt {
     /** Systems drawn as cartridges: cart art first, the box otherwise. Only
@@ -28,29 +28,23 @@ internal object CartArt {
     /** 3.0.13 (Andrew, after playtesting 3.0.12): the shelf item is the
      *  game's BOX ART in a box-shaped case, never a cart, disk or disc scan
      *  (the drawn cartridge, disk and disc did not look right on device). PlayStation
-     *  joined in 3.0.14: its shelf item is the box in the jewel case, not a disc. */
-    val BOX_ART_SYSTEMS = setOf(Systems.N64, Systems.FDS, Systems.PS2, Systems.PSX)
-
-    /** Systems whose games the shelf can draw as a round disc (slot-ui's
-     *  `HomeMould::Disc`, chosen per game from the `.kind` sidecar): their
-     *  disc face is looked up first, the case and box art staying the
-     *  fallback for a game that has none. PSP and TurboGrafx-CD discs are
-     *  not here: the Rust side can draw a disc for them (Cart Studio, Shape
-     *  = Disc) but their art is not looked up yet. */
-    val DISC_SYSTEMS = setOf(Systems.SATURN, Systems.DREAMCAST)
-
-    /** On since the shelf has a disc-shaped item. Set false to go back to
-     *  boxes in cases everywhere (existing `.kind` = `disc` labels would then
-     *  still draw as discs until they are redone). */
-    const val DISC_ON_SHELF = true
+     *  joined in 3.0.14 (the box in the jewel case, not a disc); Saturn and
+     *  Dreamcast in 3.0.15 (the box in their own cases): no disc art is
+     *  fetched or shown for any of them. A shape picked in Cart Studio (even
+     *  Disc) still wins, on the Rust side. */
+    val BOX_ART_SYSTEMS = setOf(
+        Systems.N64, Systems.FDS, Systems.PS2, Systems.PSX, Systems.SATURN, Systems.DREAMCAST,
+    )
 
     const val KIND_CART = "cart"
     const val KIND_DISC = "disc"
 
-    fun wantsMedia(platform: String) = platform !in BOX_ART_SYSTEMS && platform in CART_SHELVES || (DISC_ON_SHELF && platform in DISC_SYSTEMS)
+    /** Only the cart shelves look up cart art; every disc system shows its box. */
+    fun wantsMedia(platform: String) = platform !in BOX_ART_SYSTEMS && platform in CART_SHELVES
 
-    /** What kind of media art a platform's lookup returns, for the sidecar. */
-    fun kindOf(platform: String) = if (platform in DISC_SYSTEMS) KIND_DISC else KIND_CART
+    /** What kind of media art a platform's lookup returns, for the sidecar
+     *  (only cart art is looked up now). */
+    fun kindOf(platform: String) = KIND_CART
 
     /** A rectangle of pixels, right and bottom exclusive. */
     data class Rect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
@@ -91,7 +85,7 @@ internal object CartArt {
         val whole = Rect(0, 0, w, h)
         if (!isCutOut(w, h, alpha)) return whole
         val outline = outline(w, h, alpha) ?: return null
-        val window = if (platform in DISC_SYSTEMS) null else WINDOWS[platform]
+        val window = WINDOWS[platform]
         if (window == null) return outline.takeIf { it.width >= MIN_SIDE && it.height >= MIN_SIDE }
         val left = outline.left + (window[0] * outline.width).toInt()
         val top = outline.top + (window[1] * outline.height).toInt()

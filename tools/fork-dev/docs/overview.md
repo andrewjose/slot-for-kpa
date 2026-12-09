@@ -28,7 +28,7 @@ the page stays open and says so. B leaves without changing anything.
 For Nintendo 64, Neo Geo and Famicom Disk System games, slot. now looks first
 for a photo of the real cartridge's label and puts it on the cart. If there is
 none, it uses the box cover like before. For PlayStation, PS2, Saturn and
-Dreamcast it looks for the printed disc picture first. Games that already have
+Dreamcast it looked for the printed disc picture first (3.0.15: no more, they show their box art in the case like PS2 and PlayStation; an old disc picture is replaced once by the box art). Games that already have
 a label keep it. Library, Redo All Labels asks again for every game.
 
 **Round discs on the shelf.**

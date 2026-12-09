@@ -24,8 +24,8 @@ class DiscLabelsStateTest {
         assertTrue(state.has("n64"))
         assertFalse(state.has(DiscLabels.CART_ART_KEY))
         assertTrue(DiscLabels.recheckCartMisses(state, all, true))
-        // The disc systems with a disc item on the shelf are asked again too.
-        assertFalse(state.has("saturn"))
+        // 3.0.15: Saturn shows box art too, so its misses are not this recheck's.
+        assertTrue(state.has("saturn"))
         assertTrue(state.has("tgcd"))
         assertFalse(state.has("neo"))
         // 3.0.13: N64, Disk System and PS2 are box art only; their misses are
@@ -38,5 +38,33 @@ class DiscLabelsStateTest {
         state.put("neo", JSONObject().put("size", 1))
         assertFalse(DiscLabels.recheckCartMisses(state, all, true))
         assertTrue(state.has("neo"))
+    }
+
+    @Test fun theBoxArtPassRunsAgainForAStateThatDidV2AndDropsSaturnAndDreamcastDiscScans() {
+        val dir = java.nio.file.Files.createTempDirectory("boxart").toFile()
+        try {
+            val saturn = disc("content://saturn", "SATURN")
+            val dreamcast = disc("content://dc", "DREAMCAST")
+            val psp = disc("content://psp", "PSP")
+            val all = listOf(saturn, dreamcast, psp)
+            val saturnLabel = CartLabelPaths.file(dir, saturn.uri).apply { parentFile?.mkdirs(); writeBytes(byteArrayOf(1)) }
+            CartArt.markKind(saturnLabel, CartArt.KIND_DISC)
+            val dcLabel = CartLabelPaths.file(dir, dreamcast.uri).apply { writeBytes(byteArrayOf(1)) }
+            CartArt.markKind(dcLabel, CartArt.KIND_DISC)
+            val pspLabel = CartLabelPaths.file(dir, psp.uri).apply { writeBytes(byteArrayOf(1)) }
+            CartArt.markKind(pspLabel, CartArt.KIND_DISC)
+            // A state that already ran the 3.0.14 pass (v2) runs this one again.
+            val state = JSONObject().put("_box_art_v2", true)
+                .put(saturn.uri, JSONObject().put("size", 1)).put(psp.uri, JSONObject().put("size", 1))
+            assertTrue(DiscLabels.dropStaleScans(dir, state, all))
+            assertFalse(saturnLabel.exists()); assertNull(CartArt.kindOf(saturnLabel))
+            assertFalse(dcLabel.exists()); assertNull(CartArt.kindOf(dcLabel))
+            assertFalse(state.has(saturn.uri))
+            // PSP is not a box-art system: its label, sidecar and miss stay.
+            assertTrue(pspLabel.exists()); assertEquals("disc", CartArt.kindOf(pspLabel))
+            assertTrue(state.has(psp.uri))
+            // Once only.
+            assertFalse(DiscLabels.dropStaleScans(dir, state, all))
+        } finally { dir.deleteRecursively() }
     }
 }

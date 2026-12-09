@@ -135,15 +135,22 @@ pub fn home_mould_of(cart: &Cart) -> Option<HomeMould> {
 }
 
 /// 3.0.13: the systems whose shelf item is always the game's BOX ART in a
-/// box-shaped case (FDS and N64 in a plain box, PS2 in its DVD case, PlayStation in its jewel case; PlayStation since 3.0.14): never a cartridge, disk or disc scan, and never the automatic
-/// bare disc. (A shape picked in Cart Studio still wins.)
+/// box-shaped case (FDS and N64 in a plain box, PS2 in its DVD case, PlayStation
+/// in its jewel case since 3.0.14, Saturn and Dreamcast in their cases since
+/// 3.0.15): never a cartridge, disk or disc scan, and never the automatic bare
+/// disc. (A shape picked in Cart Studio still wins.)
 pub fn is_box_art_platform(platform: Platform) -> bool {
-    matches!(platform, Platform::Fds | Platform::N64 | Platform::Ps2 | Platform::Psx)
+    matches!(
+        platform,
+        Platform::Fds | Platform::N64 | Platform::Ps2 | Platform::Psx | Platform::Saturn | Platform::Dreamcast
+    )
 }
 
 /// The shell a disc system's game wears automatically when it has disc art:
 /// the bare disc in its plain silver. None for a system that has no discs, or
-/// that shows box art only (PS2 since 3.0.13).
+/// that shows box art only (PS2 since 3.0.13, PlayStation 3.0.14, Saturn and
+/// Dreamcast 3.0.15): so today only PSP and TurboGrafx-CD, whose disc art the
+/// app does not fetch, could take it.
 pub fn disc_shell(platform: Platform) -> Option<ShellChoice> {
     (is_disc_platform(platform) && !is_box_art_platform(platform)).then(|| ShellChoice {
         outline: Outline::Disc,
@@ -525,7 +532,7 @@ mod tests {
         let disc = label_in("disc", Some("disc"));
         let cart_art = label_in("cart", Some("cart"));
         let box_art = label_in("box", None);
-        for platform in [Platform::Saturn, Platform::Dreamcast, Platform::Psp, Platform::Tgcd] {
+        for platform in [Platform::Psp, Platform::Tgcd] {
             let mut cart = disc_cart(platform, Some(disc.clone()));
             assert!(refresh_disc_shell(&mut cart), "{platform:?}");
             assert_eq!(home_mould_of(&cart), Some(HomeMould::Disc), "{platform:?}");
@@ -550,7 +557,18 @@ mod tests {
         let mut psx = disc_cart(Platform::Psx, Some(disc.clone()));
         assert!(!refresh_disc_shell(&mut psx));
         assert_eq!(home_mould_of(&psx), Some(HomeMould::JewelCase));
-        assert!(!stale_media_label(Platform::Saturn, Some(&disc)));
+        // Saturn and Dreamcast show box art only since 3.0.15: likewise.
+        for (platform, case) in [(Platform::Saturn, HomeMould::Saturn), (Platform::Dreamcast, HomeMould::Dreamcast)] {
+            assert!(stale_media_label(platform, Some(&disc)), "{platform:?}");
+            assert!(stale_media_label(platform, Some(&cart_art)), "{platform:?}");
+            assert!(!stale_media_label(platform, Some(&box_art)), "{platform:?}");
+            let mut cart = disc_cart(platform, Some(disc.clone()));
+            assert!(!refresh_disc_shell(&mut cart), "{platform:?}");
+            assert_eq!(cart.shell, None);
+            assert_eq!(home_mould_of(&cart), Some(case), "{platform:?}");
+            assert_eq!(body_of(&cart), Body::Home(case));
+        }
+        assert!(!stale_media_label(Platform::Psp, Some(&disc)));
         // A sidecar without its label file is stale: still a case.
         let mut gone = disc_cart(Platform::Ps2, Some(disc.with_file_name("missing.png")));
         assert!(!refresh_disc_shell(&mut gone));
@@ -586,7 +604,7 @@ mod tests {
         assert_eq!(HomeMould::of_name("boxfds"), Some(HomeMould::BoxFds));
         assert_eq!(HomeMould::BoxFds.outline().platform(), Some(Platform::Fds));
         // A disc sidecar never turns them into a disc.
-        for p in [Platform::Fds, Platform::N64] {
+        for p in [Platform::Fds, Platform::N64, Platform::Saturn, Platform::Dreamcast] {
             assert_eq!(disc_shell(p), None);
             let mut cart = disc_cart(p, None);
             assert!(!refresh_disc_shell(&mut cart));
@@ -596,12 +614,12 @@ mod tests {
     #[test]
     fn a_shelf_mixes_discs_and_cases_and_follows_the_label_when_it_changes() {
         let disc = label_in("mix-disc", Some("disc"));
-        let mut with = disc_cart(Platform::Saturn, Some(disc.clone()));
-        let mut without = disc_cart(Platform::Saturn, None);
+        let mut with = disc_cart(Platform::Psp, Some(disc.clone()));
+        let mut without = disc_cart(Platform::Psp, None);
         refresh_disc_shell(&mut with);
         refresh_disc_shell(&mut without);
         assert_eq!(body_of(&with), Body::Home(HomeMould::Disc));
-        assert_eq!(body_of(&without), Body::Home(HomeMould::Saturn));
+        assert_eq!(body_of(&without), Body::Home(HomeMould::default_for(Platform::Psp).unwrap()));
         assert_ne!(crate::cart::shelf_box_for(&with), crate::cart::shelf_box_for(&without));
         // The disc stands as tall as a jewel case (276 at 1.2x).
         let (dw, dh) = crate::cart::shelf_box(Body::Home(HomeMould::Disc));
@@ -609,7 +627,7 @@ mod tests {
         // The label turns out to be a box (Cart Studio replaced it): the case returns.
         std::fs::write(disc.with_extension("kind"), "cart").unwrap();
         assert!(refresh_disc_shell(&mut with));
-        assert_eq!(body_of(&with), Body::Home(HomeMould::Saturn));
+        assert_eq!(body_of(&with), Body::Home(HomeMould::default_for(Platform::Psp).unwrap()));
     }
 
     #[test]
@@ -620,10 +638,21 @@ mod tests {
         cart.shell = Some(case);
         assert!(!refresh_disc_shell(&mut cart));
         assert_eq!(home_mould_of(&cart), Some(HomeMould::Dvd));
-        // And the disc can be picked on a game that has only a box.
-        let mut box_game = disc_cart(Platform::Saturn, None);
-        box_game.shell = disc_shell(Platform::Saturn);
-        assert_eq!(home_mould_of(&box_game), Some(HomeMould::Disc));
+        // And the disc can be picked on a game that has only a box, Saturn and
+        // Dreamcast (box art in the case by default since 3.0.15) included:
+        // the pick survives the label refresh and stale-scan checks.
+        let picked = ShellChoice { outline: Outline::Disc, colour: HomeMould::Disc.art().colour, finish: ShellFinish::Solid };
+        for platform in [Platform::Saturn, Platform::Dreamcast] {
+            let mut box_game = disc_cart(platform, None);
+            box_game.shell = Some(picked);
+            assert!(!refresh_disc_shell(&mut box_game), "{platform:?}");
+            assert_eq!(box_game.shell, Some(picked));
+            assert_eq!(home_mould_of(&box_game), Some(HomeMould::Disc), "{platform:?}");
+            let mut with_scan = disc_cart(platform, Some(disc.clone()));
+            with_scan.shell = Some(picked);
+            assert!(!refresh_disc_shell(&mut with_scan), "{platform:?}");
+            assert_eq!(home_mould_of(&with_scan), Some(HomeMould::Disc), "{platform:?}");
+        }
         // Not on a cartridge system's cart, whatever its shell says.
         let mut nes = disc_cart(Platform::Nes, None);
         nes.shell = disc_shell(Platform::Psx);

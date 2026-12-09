@@ -13,8 +13,9 @@ class CartArtTest {
         assertEquals(setOf("NEOGEO"), CartArt.CART_SHELVES)
         assertTrue(CartArt.wantsMedia("NEOGEO"))
         assertEquals("cart", CartArt.kindOf("NEOGEO"))
-        // 3.0.13: N64, Disk System and PS2 are box art only; PlayStation joined in 3.0.14.
-        assertEquals(setOf("N64", "FDS", "PS2", "PSX"), CartArt.BOX_ART_SYSTEMS)
+        // 3.0.13: N64, Disk System and PS2 are box art only; PlayStation joined in 3.0.14,
+        // Saturn and Dreamcast in 3.0.15.
+        assertEquals(setOf("N64", "FDS", "PS2", "PSX", "SATURN", "DREAMCAST"), CartArt.BOX_ART_SYSTEMS)
         for (system in CartArt.BOX_ART_SYSTEMS) assertFalse(system, CartArt.wantsMedia(system))
     }
 
@@ -31,20 +32,18 @@ class CartArtTest {
             assertTrue(CartArt.isStaleScan("PS2", label))
             // PlayStation shows box art only since 3.0.14: a disc scan of it is stale.
             assertTrue(CartArt.isStaleScan("PSX", label))
-            assertFalse(CartArt.isStaleScan("SATURN", label))
+            // Saturn and Dreamcast show box art only since 3.0.15: a disc scan of them is stale.
+            assertTrue(CartArt.isStaleScan("SATURN", label))
+            assertTrue(CartArt.isStaleScan("DREAMCAST", label))
+            assertFalse(CartArt.isStaleScan("PSP", label))
         } finally { dir.deleteRecursively() }
     }
 
-    @Test fun discArtIsLookedUpForTheTwoSystemsThatHaveADiscItemOnTheShelf() {
-        // The shelf draws a round disc (slot-ui HomeMould::Disc) for these.
-        assertTrue(CartArt.DISC_ON_SHELF)
-        assertEquals(setOf("SATURN", "DREAMCAST"), CartArt.DISC_SYSTEMS)
-        for (system in listOf("SATURN", "DREAMCAST")) {
-            assertTrue(system, CartArt.wantsMedia(system))
-            assertEquals(system, "disc", CartArt.kindOf(system))
+    @Test fun noDiscSystemAsksForDiscArtAnyMore() {
+        // 3.0.15: Saturn and Dreamcast show box art in their cases like PS2 and PlayStation.
+        for (system in listOf("SATURN", "DREAMCAST", "PSX", "PS2", "PSP", "TGCD")) {
+            assertFalse(system, CartArt.wantsMedia(system))
         }
-        // PlayStation (3.0.14), PSP and TurboGrafx-CD keep their cases and box art.
-        for (system in listOf("PSX", "PSP", "TGCD")) assertFalse(system, CartArt.wantsMedia(system))
     }
 
     @Test fun aCartRenderIsCutDownToItsLabelWindow() {

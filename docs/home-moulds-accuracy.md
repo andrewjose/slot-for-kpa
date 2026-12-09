@@ -28,7 +28,9 @@ Measured from the reference photos (pixel profiles), logical px, canvas 312 wide
 ## Bare disc (disc systems with disc art)
 
 ### 1. Plain language
-A PlayStation, PS2, Saturn or Dreamcast game that has a printed disc picture now shows on the shelf as a round silver disc with that picture on it, a hole in the middle and a clear ring around the hole, like a real disc. Games without a disc picture keep their case and box cover, so a shelf can hold both.
+**Update, 3.0.15:** PlayStation (3.0.14), PS2 (3.0.13), Saturn and Dreamcast (3.0.15) now show their box art in their case; the automatic disc below is no longer used for any system (no disc art is fetched, and an old disc scan is replaced by the box art once). The disc is still a Shape choice in Cart Studio, and it is the mould a PSP or TurboGrafx-CD game would get from a disc label. What follows is how the disc mould works.
+
+A game that has a printed disc picture and is not one of those systems shows on the shelf as a round silver disc with that picture on it, a hole in the middle and a clear ring around the hole, like a real disc. Games without a disc picture keep their case and box cover, so a shelf can hold both.
 
 ### 2. Engineer level
 - The disc is one more mould, `HomeMould::Disc`: 312 x 312, a silver rim, a hub hole (transparent, 12.5% of the radius) and a clear stacking ring (half opaque, to 28%). Its well is the printed face (300 x 300). The scan is cut to the circle and the hub hole by `disc_face_mask` before it is drawn, so a scan trimmed to any square-ish size fits; it never adds coverage, so applying it twice is harmless.

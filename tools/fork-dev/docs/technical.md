@@ -125,8 +125,12 @@ write-ups live in `docs/band-colour-and-n64-cart.md`, `docs/art-sources.md`,
   shelves are built and in `reload_cart_label`, which also refreshes the
   shelf's cached body (`Shelf::shells`) so side carts do not draw the old
   mould's shadow. A shape saved in Cart Studio wins; "Disc" is a Shape choice
-  on the six disc platforms (PSX, TGCD, PSP, PS2, Saturn, Dreamcast), but only
-  PSX, PS2, Saturn and Dreamcast look up disc art.
+  on the six disc platforms (PSX, TGCD, PSP, PS2, Saturn, Dreamcast), but since
+  3.0.15 no system looks up disc art: `is_box_art_platform` covers FDS, N64, PS2,
+  PSX, Saturn and Dreamcast (so `disc_shell` is None for them and a `.kind` =
+  disc label is stale, `stale_media_label`); `CartArt.BOX_ART_SYSTEMS` matches,
+  `DISC_SYSTEMS`/`DISC_ON_SHELF` are removed and the disc-label state key is
+  `_box_art_v3`. Only a Cart Studio Disc shape draws the disc for them.
 - Cart face disk cache: `crates/slot-android/src/cart_disk_cache.rs` key
   `KONKR-cart-r102-v8-hd4:{cart:?}` plus theme and ROM/label length and
   mtime. It was `hd3`; the redraw changed sizes without changing the `Cart`

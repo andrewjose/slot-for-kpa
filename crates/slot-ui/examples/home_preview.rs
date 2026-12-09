@@ -62,10 +62,11 @@ fn main() {
         let finish = shell.map_or(ShellFinish::Solid, |s| s.finish);
         println!("{i:02}\t{stem}\t{:?}\t{:?}\tbattery={battery}", slot_ui::body_of(&cart), finish);
     }
-    // Disc art: HOME_PREVIEW_DISC=<png> (a disc scan on a transparent ground) makes the
-    // PS2, Saturn, PlayStation and Dreamcast games below wear the disc (their label gets a
-    // `.kind` = disc sidecar, as Android writes it); the last one has no disc art and keeps
-    // its case and box (HOME_PREVIEW_COVER). Prints the shelf box of each for the contact sheet.
+    // Disc art: HOME_PREVIEW_DISC=<png> (a disc scan on a transparent ground) gives each game
+    // below a label with a `.kind` = disc sidecar, as Android once wrote it. Only a PSP game
+    // wears the disc for it; the box-art systems (PS2, PlayStation, Saturn, Dreamcast) ignore
+    // the stale scan and keep their case; the last one has no disc art (HOME_PREVIEW_COVER).
+    // Prints the shelf box of each for the contact sheet.
     if let Some(disc) = std::env::var_os("HOME_PREVIEW_DISC").map(PathBuf::from) {
         let labels = dir.join("disc-labels");
         std::fs::create_dir_all(&labels).unwrap();
@@ -74,7 +75,7 @@ fn main() {
             ("Panzer Dragoon Saga (USA)", Platform::Saturn, true),
             ("Crash Bandicoot (USA)", Platform::Psx, true),
             ("Shenmue (USA)", Platform::Dreamcast, true),
-            ("Okami (USA)", Platform::Ps2, false),
+            ("Ridge Racer (USA)", Platform::Psp, true),
             ("Sonic Adventure (USA)", Platform::Dreamcast, false),
         ];
         for (i, (stem, platform, has_disc)) in games.iter().enumerate() {

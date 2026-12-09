@@ -85,8 +85,9 @@ internal object DiscLabels {
     internal const val CART_ART_KEY = "_cart_art_v2"
 
     /** 2026-12-08: N64, Neo Geo and Disk System discs, and PlayStation, PS2,
-     *  Saturn and Dreamcast ones (their disc art), that found no box are
-     *  asked again, now that LaunchBox's cart or disc art may have one. Only
+     *  Saturn and Dreamcast ones, that found no box are
+     *  asked again, now that LaunchBox's cart or disc art may have one (3.0.15:
+     *  only the Neo Geo still looks media art up; the rest show box art). Only
      *  once a LaunchBox list that carries media art (column 4) has actually
      *  been seen (`mediaSeen`): against an old 3-column list the recheck
      *  would be used up and find nothing. True when the state changed (to be
@@ -98,26 +99,30 @@ internal object DiscLabels {
         return true
     }
 
-    /** Marks a state that has dropped stale cart and disc scans of box-art systems (v1: 3.0.13; v2: 3.0.14 adds PlayStation). */
-    internal const val BOX_ART_KEY = "_box_art_v2"
+    /** Marks a state that has dropped stale cart and disc scans of box-art
+     *  systems (v1: 3.0.13; v2: 3.0.14 adds PlayStation; v3: 3.0.15 adds Saturn
+     *  and Dreamcast). The marker lives in the state file, so a bump runs the
+     *  pass once more for everyone who already ran the older one. */
+    internal const val BOX_ART_KEY = "_box_art_v3"
 
-    /** 3.0.13: N64, Disk System and PS2 games show box art only. A label that
+    /** 3.0.13: N64, Disk System and PS2 games show box art only (PlayStation
+     *  3.0.14, Saturn and Dreamcast 3.0.15). A label that
      *  3.0.12 saved from a cart or disc scan (its `.kind` sidecar says so) is
      *  deleted with its sidecars and cached cover, and the game's recorded
      *  miss is forgotten, so the box art is fetched once without Redo All
      *  Labels (the shelf ignores such a scan meanwhile). Labels without that
      *  sidecar (boxes, Cart Studio's) stay. True when the state changed. */
-    internal fun dropStaleScans(context: Context, state: JSONObject, all: List<Disc>): Boolean {
+    internal fun dropStaleScans(filesDir: File, state: JSONObject, all: List<Disc>): Boolean {
         if (state.optBoolean(BOX_ART_KEY)) return false
         for (disc in all) {
             if (disc.platform !in CartArt.BOX_ART_SYSTEMS) continue
             state.remove(disc.uri)
-            val label = CartLabelPaths.file(context.filesDir, disc.uri)
+            val label = CartLabelPaths.file(filesDir, disc.uri)
             if (!CartArt.isStaleScan(disc.platform, label)) continue
             label.delete()
             CartArt.markKind(label, null)
             CartLabelPaths.markBorrowed(label, false)
-            coverFile(context, disc.uri).delete()
+            coverFile(filesDir, disc.uri).delete()
         }
         state.put(BOX_ART_KEY, true)
         return true
@@ -163,8 +168,8 @@ internal object DiscLabels {
         return old.optLong("size") == disc.size && old.optLong("modified") == disc.modified
     }
 
-    private fun coverFile(context: Context, uri: String): File =
-        File(File(context.filesDir, COVERS), CartLabelPaths.file(context.filesDir, uri).name)
+    private fun coverFile(filesDir: File, uri: String): File =
+        File(File(filesDir, COVERS), CartLabelPaths.file(filesDir, uri).name)
 
     /** Which box art: by product code first, then the closest name. */
     internal fun choose(context: Context, disc: Disc, boxes: List<ArtGuess.Known>,
@@ -311,7 +316,7 @@ internal object DiscLabels {
 
     /** Cart Studio's Real Label for a disc: its downloaded cover. */
     fun studioArt(context: Context, uri: String): Pair<ByteArray?, ByteArray?> {
-        val file = coverFile(context, uri)
+        val file = coverFile(context.filesDir, uri)
         val cover = if (file.isFile && file.length() in 8L..MAX_IMAGE.toLong())
             runCatching { file.readBytes() }.getOrNull() else null
         return cover to null
@@ -323,7 +328,7 @@ internal object DiscLabels {
         val all = discs(context)
         if (all.isEmpty()) return false
         val state = state(context, all)
-        var dirty = dropStaleScans(context, state, all)
+        var dirty = dropStaleScans(context.filesDir, state, all)
         dirty = dropOldNeoGeoLabels(context.filesDir, state, all) || dirty
         if (!state.optBoolean(CART_ART_KEY)) {
             // Load the media platforms' lists (the old 3-column ones are
@@ -410,7 +415,7 @@ internal object DiscLabels {
                 val label = png ?: continue
                 val shown = name ?: continue
                 if (!shouldContinue()) { outcome = "INTERRUPTED"; break }
-                writeAtomic(coverFile(context, disc.uri), label)
+                writeAtomic(coverFile(context.filesDir, disc.uri), label)
                 val target = CartLabelPaths.file(context.filesDir, disc.uri)
                 // Never over a label Cart Studio saved meanwhile.
                 if (target.exists()) { outcome = "EXISTS"; continue }

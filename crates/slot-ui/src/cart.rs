@@ -1024,7 +1024,13 @@ mod disc_tests {
             label: None,
             title: "Game".into(),
             code: String::new(),
-            shell: home::disc_shell(Platform::Saturn),
+            // A shape Cart Studio picked (Shape = Disc): Saturn shows box art
+            // in its case unless the player chooses the disc.
+            shell: Some(ShellChoice {
+                outline: slot_store::Outline::Disc,
+                colour: HomeMould::Disc.art().colour,
+                finish: ShellFinish::Solid,
+            }),
             battery: false,
         }
     }

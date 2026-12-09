@@ -90,7 +90,10 @@ verify against its systemesListe), a name-based lookup, and the existing
 developer credentials (`SCREENSCRAPER_DEV_ID`, `SCREENSCRAPER_DEV_PASSWORD`,
 `SCREENSCRAPER_SOFTNAME` build secrets, absent in a fork's build).
 
-Disc art for case systems: `CartArt.DISC_ON_SHELF = true` makes PSX / PS2 /
+Disc art (3.0.15: no longer looked up; `DISC_ON_SHELF` and `DISC_SYSTEMS` are
+gone, `wantsMedia` is true only for the `CART_SHELVES`, and Saturn / Dreamcast
+joined `BOX_ART_SYSTEMS`, so they show box art in their case; `_box_art_v3`
+replaces their old disc labels once). Until 3.0.14 `CartArt.DISC_ON_SHELF = true` made PSX / PS2 /
 Saturn / Dreamcast look up "Disc" art first (`.kind` = `disc`). The shelf item is
 `HomeMould::Disc` (312 x 312, `tools/home-art/disc.py`); the disc scan is cut to
 the circle with the hub hole punched out in Rust (`cart::disc_face_mask`,
