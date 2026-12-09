@@ -3635,8 +3635,8 @@ open class MainActivity : Activity() {
     private fun confirmPublicUpdate() {
         val dialog = SlotModalDialog(this, "PERSONAL BUILD",
             "This build carries your own BIOS files and wallpaper. The update is the public " +
-                "build, which has neither. Files already copied into slot. stay, but they " +
-                "cannot be added again from the APK.")
+                "build, which has neither. Your BIOS files and wallpaper may be lost; keep your " +
+                "personal APK to reinstall.")
         dialog.addButton("CANCEL") { dialog.dismiss() }
         dialog.addButton("INSTALL THE PUBLIC BUILD") {
             dialog.dismiss()
