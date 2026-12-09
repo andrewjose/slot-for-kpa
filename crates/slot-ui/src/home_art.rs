@@ -263,8 +263,8 @@ impl HomeMould {
             HomeSystem::Snes => HomeMould::Snes,
             HomeSystem::Md => HomeMould::MegaDrive,
             HomeSystem::Disc => HomeMould::JewelCase,
-            // 3.0.13: box art in a box-shaped case (the drawn cartridges and disk did not look right).
-            HomeSystem::NeoGeo => HomeMould::Dvd,
+            HomeSystem::NeoGeo => HomeMould::NeoGeo,
+            // 3.0.13: FDS and N64 show box art in a plain box (the drawn cartridge and disk did not look right).
             HomeSystem::N64 | HomeSystem::Fds | HomeSystem::Box => HomeMould::Box,
             HomeSystem::Saturn => HomeMould::Saturn,
             HomeSystem::Dreamcast => HomeMould::Dreamcast,

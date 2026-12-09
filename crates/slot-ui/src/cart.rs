@@ -302,6 +302,10 @@ fn label_art(cart: &Cart, w: u32, h: u32) -> Option<Vec<u8>> {
 /// The cart's label file at its well's size in texels, without the name band.
 fn plain_label_art(cart: &Cart, w: u32, h: u32) -> Option<Vec<u8>> {
     let path = cart.label.as_deref()?;
+    // A cart or disc scan 3.0.12 saved for a box-art system is not drawn.
+    if home::stale_media_label(cart.platform, Some(path)) {
+        return None;
+    }
     match body_of(cart) {
         Body::Home(HomeMould::Disc) => art::fit_label(path, w, h).map(|mut rgba| {
             mask_disc_face(&mut rgba, w, h);
@@ -957,13 +961,13 @@ mod disc_tests {
 
     fn disc_cart() -> Cart {
         Cart {
-            platform: Platform::Ps2,
+            platform: Platform::Saturn,
             stem: "Game (USA)".into(),
             rom: "game.chd".into(),
             label: None,
             title: "Game".into(),
             code: String::new(),
-            shell: home::disc_shell(Platform::Ps2),
+            shell: home::disc_shell(Platform::Saturn),
             battery: false,
         }
     }
@@ -1025,7 +1029,7 @@ mod disc_tests {
         // The DVD case's whole well is opaque: no circle, no hole.
         assert!(out.chunks_exact(4).all(|p| p[3] == 255));
         assert_eq!(out.len(), (px(lw) * px(lh) * 4) as usize);
-        assert_eq!(body_of(&cart), Body::Home(HomeMould::Dvd));
+        assert_eq!(body_of(&cart), Body::Home(HomeMould::Saturn));
     }
 
     #[test]

@@ -51,14 +51,14 @@ impl HomeMould {
             Platform::Tgcd => Some(HomeMould::TgCd),
             // PSP games come in a tall UMD case, the cover shown whole.
             Platform::Psp => Some(HomeMould::Umd),
-            // 3.0.13: the N64, FDS and Neo Geo show their BOX ART in a box (the drawn
+            // 3.0.13: the N64 and FDS show their BOX ART in a box (the drawn
             // cartridges and disk did not look right on device; the old moulds stay
             // selectable in code but are no one's default). N64 and FDS: the plain box.
             Platform::N64 => Some(HomeMould::Box),
             // PS2 games come in a tall DVD case, the cover shown whole.
             Platform::Ps2 => Some(HomeMould::Dvd),
-            // Neo Geo AES boxes are tall: the tall DVD-style case shows them whole.
-            Platform::NeoGeo => Some(HomeMould::Dvd),
+            // A Neo Geo (AES style) cartridge, drawn by tools/home-art/neogeo.py.
+            Platform::NeoGeo => Some(HomeMould::NeoGeo),
             Platform::Fds => Some(HomeMould::Box),
             // Saturn and Dreamcast games come in jewel cases, the cover shown whole.
             Platform::Saturn => Some(HomeMould::Saturn),
@@ -124,10 +124,18 @@ pub fn home_mould_of(cart: &Cart) -> Option<HomeMould> {
     )
 }
 
+/// 3.0.13: the systems whose shelf item is always the game's BOX ART in a
+/// box-shaped case (FDS and N64 in the plain box, PS2 in its DVD case): never a cartridge, disk or disc scan, and never the automatic
+/// bare disc. (A shape picked in Cart Studio still wins.)
+pub fn is_box_art_platform(platform: Platform) -> bool {
+    matches!(platform, Platform::Fds | Platform::N64 | Platform::Ps2)
+}
+
 /// The shell a disc system's game wears automatically when it has disc art:
-/// the bare disc in its plain silver. None for a system that has no discs.
+/// the bare disc in its plain silver. None for a system that has no discs, or
+/// that shows box art only (PS2 since 3.0.13).
 pub fn disc_shell(platform: Platform) -> Option<ShellChoice> {
-    is_disc_platform(platform).then(|| ShellChoice {
+    (is_disc_platform(platform) && !is_box_art_platform(platform)).then(|| ShellChoice {
         outline: Outline::Disc,
         colour: HomeMould::Disc.art().colour,
         finish: ShellFinish::Solid,
@@ -141,6 +149,15 @@ pub fn disc_shell(platform: Platform) -> Option<ShellChoice> {
 pub fn label_is_disc(label: Option<&std::path::Path>) -> bool {
     let Some(label) = label.filter(|l| l.is_file()) else { return false };
     std::fs::read_to_string(label.with_extension("kind")).is_ok_and(|kind| kind.trim() == "disc")
+}
+
+/// A label that 3.0.12 saved from a cart or disc scan (its `.kind` sidecar says
+/// `cart` or `disc`) for a box-art system: it is stale now and is not drawn
+/// (the app fetches the box art again and replaces it, dropping the sidecar).
+pub fn stale_media_label(platform: Platform, label: Option<&std::path::Path>) -> bool {
+    let Some(label) = label.filter(|l| l.is_file()) else { return false };
+    is_box_art_platform(platform)
+        && std::fs::read_to_string(label.with_extension("kind")).is_ok_and(|k| matches!(k.trim(), "cart" | "disc"))
 }
 
 /// The automatic shell of a disc system's game given its label: the bare
@@ -329,9 +346,8 @@ mod tests {
     }
 
     #[test]
-    fn neo_geo_cartridge_mould_is_still_there_but_no_default() {
-        // 3.0.13: Neo Geo games show their box art in the tall box (DVD-style) case.
-        assert_eq!(HomeMould::default_for(Platform::NeoGeo), Some(HomeMould::Dvd));
+    fn neo_geo_carts_wear_their_own_mould_with_a_small_landscape_label() {
+        assert_eq!(HomeMould::default_for(Platform::NeoGeo), Some(HomeMould::NeoGeo));
         // A real AES label is a small landscape strip (~1.9:1), not the whole face.
         let (_, _, lw, lh) = HomeMould::NeoGeo.art().label;
         assert!((lw as f32 / lh as f32 - 1.9).abs() < 0.05, "{lw}x{lh}");
@@ -472,7 +488,7 @@ mod tests {
         let disc = label_in("disc", Some("disc"));
         let cart_art = label_in("cart", Some("cart"));
         let box_art = label_in("box", None);
-        for platform in [Platform::Psx, Platform::Ps2, Platform::Saturn, Platform::Dreamcast, Platform::Psp, Platform::Tgcd] {
+        for platform in [Platform::Psx, Platform::Saturn, Platform::Dreamcast, Platform::Psp, Platform::Tgcd] {
             let mut cart = disc_cart(platform, Some(disc.clone()));
             assert!(refresh_disc_shell(&mut cart), "{platform:?}");
             assert_eq!(home_mould_of(&cart), Some(HomeMould::Disc), "{platform:?}");
@@ -484,6 +500,15 @@ mod tests {
                 assert_eq!(home_mould_of(&cart), HomeMould::default_for(platform), "{platform:?}");
             }
         }
+        // PS2 shows box art only (3.0.13): a stale disc sidecar never makes it a disc,
+        // and the stale scan is not drawn.
+        let mut ps2 = disc_cart(Platform::Ps2, Some(disc.clone()));
+        assert!(!refresh_disc_shell(&mut ps2));
+        assert_eq!(home_mould_of(&ps2), Some(HomeMould::Dvd));
+        assert!(stale_media_label(Platform::Ps2, Some(&disc)));
+        assert!(stale_media_label(Platform::N64, Some(&cart_art)));
+        assert!(!stale_media_label(Platform::N64, Some(&box_art)));
+        assert!(!stale_media_label(Platform::Psx, Some(&disc)));
         // A sidecar without its label file is stale: still a case.
         let mut gone = disc_cart(Platform::Ps2, Some(disc.with_file_name("missing.png")));
         assert!(!refresh_disc_shell(&mut gone));
@@ -497,17 +522,17 @@ mod tests {
 
     #[test]
     fn box_art_systems_wear_a_box_shaped_case() {
-        // FDS, Neo Geo, N64 and PS2 show box art whole: no cartridge, disk or round disc.
+        // FDS, N64 and PS2 show box art whole: no cartridge, disk or round disc.
         assert_eq!(HomeMould::default_for(Platform::Fds), Some(HomeMould::Box));
         assert_eq!(HomeMould::default_for(Platform::N64), Some(HomeMould::Box));
-        assert_eq!(HomeMould::default_for(Platform::NeoGeo), Some(HomeMould::Dvd));
+        assert_eq!(HomeMould::default_for(Platform::NeoGeo), Some(HomeMould::NeoGeo));
         assert_eq!(HomeMould::default_for(Platform::Ps2), Some(HomeMould::Dvd));
         let (_, _, lw, lh) = HomeMould::Box.art().label;
         assert!((lw as f32 / lh as f32 - 1.21).abs() < 0.02, "{lw}x{lh}");
         assert_eq!(slot_store::Outline::parse("box"), Some(slot_store::Outline::Box));
         assert_eq!(HomeMould::of_name("box"), Some(HomeMould::Box));
         // A disc sidecar never turns them into a disc.
-        for p in [Platform::Fds, Platform::N64, Platform::NeoGeo] {
+        for p in [Platform::Fds, Platform::N64] {
             assert_eq!(disc_shell(p), None);
             let mut cart = disc_cart(p, None);
             assert!(!refresh_disc_shell(&mut cart));
@@ -517,12 +542,12 @@ mod tests {
     #[test]
     fn a_shelf_mixes_discs_and_cases_and_follows_the_label_when_it_changes() {
         let disc = label_in("mix-disc", Some("disc"));
-        let mut with = disc_cart(Platform::Ps2, Some(disc.clone()));
-        let mut without = disc_cart(Platform::Ps2, None);
+        let mut with = disc_cart(Platform::Saturn, Some(disc.clone()));
+        let mut without = disc_cart(Platform::Saturn, None);
         refresh_disc_shell(&mut with);
         refresh_disc_shell(&mut without);
         assert_eq!(body_of(&with), Body::Home(HomeMould::Disc));
-        assert_eq!(body_of(&without), Body::Home(HomeMould::Dvd));
+        assert_eq!(body_of(&without), Body::Home(HomeMould::Saturn));
         assert_ne!(crate::cart::shelf_box_for(&with), crate::cart::shelf_box_for(&without));
         // The disc stands as tall as a jewel case (276 at 1.2x).
         let (dw, dh) = crate::cart::shelf_box(Body::Home(HomeMould::Disc));
@@ -530,7 +555,7 @@ mod tests {
         // The label turns out to be a box (Cart Studio replaced it): the case returns.
         std::fs::write(disc.with_extension("kind"), "cart").unwrap();
         assert!(refresh_disc_shell(&mut with));
-        assert_eq!(body_of(&with), Body::Home(HomeMould::Dvd));
+        assert_eq!(body_of(&with), Body::Home(HomeMould::Saturn));
     }
 
     #[test]

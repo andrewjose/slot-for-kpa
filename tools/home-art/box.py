@@ -5,8 +5,8 @@ assets/home/box_{neutral,board,board_battery}.png, _shell.svg, _chip.svg.
 Original art: a cardboard box front 312 x 262 logical (1.19), rounded corners,
 a thin darker rim, and the game's box art filling the whole front: the well is
 the box minus a 12 px border (288 x 238 = 1.21), so a libretro Named_Boxarts
-cover is shown whole (cover-fitted; a landscape N64 box loses a sliver, a
-squarish FDS one a little off top and bottom). No cartridge, disk or disc shell.
+cover is shown whole (fitted whole into the well; a landscape N64 box leaves a sliver of margin, a
+squarish FDS one a little at the sides). No cartridge, disk or disc shell.
 Opened, the box shows a dark inner tray with the core's name on a sticker and
 the title printed above it. PNGs at 3x; the neutral front is grey (128) for the
 Overlay blend the other moulds use. Run from the repository root:
