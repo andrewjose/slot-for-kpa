@@ -115,25 +115,49 @@ impl NeoGeoRegion {
 /// colour of the person's choice. Default leaves the official bitmaps alone.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BandColour { #[default] Default, Blue, Teal, Green, Gold, Orange, Red, Pink, Purple, Black }
+pub enum BandColour { #[default] Default, Blue, Teal, Green, Gold, Orange, Red, Pink, Purple, Black,
+    /// The person's own hex colour (`Settings::band_hex`).
+    Custom }
 impl BandColour {
-    pub const ALL: [Self; 10]=[Self::Default, Self::Blue, Self::Teal, Self::Green, Self::Gold,
-        Self::Orange, Self::Red, Self::Pink, Self::Purple, Self::Black];
+    pub const ALL: [Self; 11]=[Self::Default, Self::Blue, Self::Teal, Self::Green, Self::Gold,
+        Self::Orange, Self::Red, Self::Pink, Self::Purple, Self::Black, Self::Custom];
     pub fn step(self, right: bool) -> Self {
         let at=Self::ALL.iter().position(|v|*v==self).unwrap_or(0);
         let n=Self::ALL.len();
         Self::ALL[if right {(at+1)%n}else{(at+n-1)%n}]
     }
     /// The colour the bar's grey takes; None keeps the bitmaps as drawn.
+    /// Custom has no colour of its own: use `Settings::band_rgb`.
     pub fn rgb(self)->Option<[u8;3]> {
         match self {
-            Self::Default=>None, Self::Blue=>Some([0x2a,0x5d,0xd8]), Self::Teal=>Some([0x12,0x9a,0x96]),
+            Self::Default|Self::Custom=>None, Self::Blue=>Some([0x2a,0x5d,0xd8]), Self::Teal=>Some([0x12,0x9a,0x96]),
             Self::Green=>Some([0x2f,0x9e,0x44]), Self::Gold=>Some([0xc9,0x9a,0x1c]),
             Self::Orange=>Some([0xe0,0x6a,0x17]), Self::Red=>Some([0xc8,0x2b,0x2b]),
             Self::Pink=>Some([0xe0,0x5a,0xa0]), Self::Purple=>Some([0x7a,0x3f,0xc9]),
             Self::Black=>Some([0x22,0x22,0x22]),
         }
     }
+}
+
+/// Reads a hex colour typed by the person: `#RRGGBB`, `RRGGBB`, or the
+/// 3-digit shorthand `#RGB` / `RGB` (each digit doubled), any case, with
+/// spaces around it ignored. Err is a short message for the entry page.
+pub fn parse_hex_colour(text: &str)->Result<[u8;3],&'static str> {
+    let t=text.trim();
+    let t=t.strip_prefix('#').unwrap_or(t);
+    if t.is_empty() { return Err("Type a colour like #1A2B3C."); }
+    if !t.chars().all(|c|c.is_ascii_hexdigit()) { return Err("Only 0-9 and A-F are allowed."); }
+    let d:Vec<u8>=t.chars().map(|c|c.to_digit(16).unwrap_or(0) as u8).collect();
+    match d.len() {
+        3=>Ok([d[0]*17,d[1]*17,d[2]*17]),
+        6=>Ok([d[0]*16+d[1],d[2]*16+d[3],d[4]*16+d[5]]),
+        _=>Err("Use 3 or 6 digits, like #1A2B3C."),
+    }
+}
+
+/// `#RRGGBB`, upper case.
+pub fn format_hex_colour(rgb:[u8;3])->String {
+    format!("#{:02X}{:02X}{:02X}",rgb[0],rgb[1],rgb[2])
 }
 
 /// Original PR #2 by Its-TroyM: persisted optional 12/24-hour shelf clock.
@@ -217,6 +241,11 @@ impl PsxCard {
 fn psx_card2_default() -> PsxCard { PsxCard::Off }
 
 impl Settings {
+    /// The colour the console bars take; None keeps the bitmaps as drawn
+    /// (Default, or Custom before a colour was entered).
+    pub fn band_rgb(&self)->Option<[u8;3]> {
+        match self.band_colour { BandColour::Custom=>self.band_hex, c=>c.rgb() }
+    }
     /// The shader's curvature for a Curvature level (crt-pi's own barrel
     /// is Medium).
     pub fn curve(&self) -> f32 {
@@ -710,6 +739,10 @@ pub struct Settings {
     /// Settings > Interface > Band Colour (key 108).
     #[serde(default)]
     pub band_colour: BandColour,
+    /// The colour behind Band Colour > Custom. Left out of the file while
+    /// unset, so a settings file without a custom colour is unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band_hex: Option<[u8;3]>,
     /// Settings > Systems > Neo Geo: System (106) and Region (107).
     #[serde(default)]
     pub neogeo_system: NeoGeoSystem,
@@ -799,7 +832,7 @@ impl Default for Settings {
             clock_on_top: false, icons_on_bottom: false, apps_running_only: false,
             cart_studio_size: 0,
             status_opt_in_v2: true, wallpaper: WallpaperPick::Default,
-            wallpaper_tint: WallpaperTint::Off, appearance: Appearance::Dark, band_colour: BandColour::Default, neogeo_system: NeoGeoSystem::Auto, neogeo_region: NeoGeoRegion::Auto, debug_log: true,
+            wallpaper_tint: WallpaperTint::Off, appearance: Appearance::Dark, band_colour: BandColour::Default, band_hex: None, neogeo_system: NeoGeoSystem::Auto, neogeo_region: NeoGeoRegion::Auto, debug_log: true,
             show_recents: false, show_titles: false, home_bezel_three_two: false,
             gb_palette_twb64: false, gb_overlays_watomsk: false,
             simpletex_gba_colour: false,
@@ -1591,13 +1624,57 @@ mod tests {
         let mut c=BandColour::Default;
         for _ in 0..BandColour::ALL.len() { c=c.step(true); }
         assert_eq!(c,BandColour::Default);
-        assert_eq!(BandColour::Default.step(false),BandColour::Black);
+        assert_eq!(BandColour::Default.step(false),BandColour::Custom);
+        assert_eq!(BandColour::Black.step(true),BandColour::Custom);
         assert!(BandColour::Default.rgb().is_none());
-        assert!(BandColour::ALL[1..].iter().all(|c|c.rgb().is_some()));
+        assert!(BandColour::ALL[1..10].iter().all(|c|c.rgb().is_some()));
+        assert!(BandColour::Custom.rgb().is_none());
         let mut v=serde_json::to_value(Settings::default()).unwrap();
         v.as_object_mut().unwrap().remove("band_colour");
         let s:Settings=serde_json::from_value(v).unwrap();
         assert_eq!(s.band_colour,BandColour::Default);
+    }
+    #[test]
+    fn hex_colours_parse_in_every_accepted_spelling() {
+        assert_eq!(parse_hex_colour("#1A2B3C"),Ok([0x1a,0x2b,0x3c]));
+        assert_eq!(parse_hex_colour("1a2b3c"),Ok([0x1a,0x2b,0x3c]));
+        assert_eq!(parse_hex_colour("  #FfA500 "),Ok([0xff,0xa5,0x00]));
+        assert_eq!(parse_hex_colour("#fa0"),Ok([0xff,0xaa,0x00]));
+        assert_eq!(parse_hex_colour("FFF"),Ok([255,255,255]));
+        assert_eq!(parse_hex_colour("#000"),Ok([0,0,0]));
+        assert_eq!(format_hex_colour([0x0a,0xbc,0xde]),"#0ABCDE");
+        assert_eq!(parse_hex_colour(&format_hex_colour([1,2,3])),Ok([1,2,3]));
+    }
+    #[test]
+    fn bad_hex_colours_are_refused_with_a_message() {
+        for bad in ["","#","  ","#12","#1234","#12345","#1234567","#GGGGGG","12 456","##123","#12345é","0x1a2b3c"] {
+            let e=parse_hex_colour(bad);
+            assert!(e.is_err(),"{bad:?} should be refused");
+            assert!(!e.unwrap_err().is_empty());
+        }
+        assert!(parse_hex_colour("#12G").unwrap_err().contains("0-9"));
+        assert!(parse_hex_colour("#1234").unwrap_err().contains("3 or 6"));
+    }
+    #[test]
+    fn custom_band_colour_round_trips_and_default_files_are_unchanged() {
+        let plain=serde_json::to_value(Settings::default()).unwrap();
+        assert!(plain.get("band_hex").is_none(),"an unset custom colour is not written");
+        assert_eq!(Settings::default().band_rgb(),None);
+        let mut s=Settings::default();
+        s.band_colour=BandColour::Custom;
+        assert_eq!(s.band_rgb(),None,"Custom with no colour entered leaves the bars alone");
+        s.band_hex=Some([0x12,0x34,0x56]);
+        assert_eq!(s.band_rgb(),Some([0x12,0x34,0x56]));
+        let back:Settings=serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!((back.band_colour,back.band_hex),(BandColour::Custom,Some([0x12,0x34,0x56])));
+        // A named colour wins over a remembered custom one.
+        s.band_colour=BandColour::Red;
+        assert_eq!(s.band_rgb(),BandColour::Red.rgb());
+        // An old file has neither field and loads unchanged.
+        let mut v=plain;
+        v.as_object_mut().unwrap().remove("band_colour");
+        let old:Settings=serde_json::from_value(v).unwrap();
+        assert_eq!((old.band_colour,old.band_hex),(BandColour::Default,None));
     }
     #[test]
     fn official_wallpaper_tint_alpha_and_theme_toggle_are_exact() {

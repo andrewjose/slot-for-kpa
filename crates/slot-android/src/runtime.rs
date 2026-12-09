@@ -609,6 +609,8 @@ enum ShelfOverlay {
     /// X on a cart: its label and shell (runtime/cart_studio.rs).
     CartStudio,
     CartLibrary,
+    /// Interface > Band Colour > Custom: the hex colour keypad.
+    HexEntry,
     /// A on an LCD Effect row: its parameter pages (`page` None), or one
     /// page's rows.
     LcdEffect { from: LcdFrom, page: Option<LcdPage>, row: usize },
@@ -860,7 +862,7 @@ const RECENTS_RACK: usize = Platform::ALL.len();
 const FAVORITES_RACK: usize = RECENTS_RACK + 1;
 
 /// Every Settings value face, by index: setting_face gives these indices.
-const SETTING_VALUE_NAMES: [&str; 179] = ["2×", "3×", "4×", "6×", "ON", "OFF",
+const SETTING_VALUE_NAMES: [&str; 180] = ["2×", "3×", "4×", "6×", "ON", "OFF",
                               "LCD3x", "Grid", "Dot", "Simpletex",
                               "STANDARD", "RESPONSIVE", "1 FRAME", "2 FRAMES",
                               "DISPLAY SYNC", "TURBO A/B", "A/B",
@@ -922,12 +924,16 @@ const SETTING_VALUE_NAMES: [&str; 179] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                "ORANGE", "RED", "PINK", "PURPLE", "BLACK",
                                // 172: Neo Geo System (AUTO, AES, MVS, UNIVERSE),
                                // then Region (AUTO is 172, JAPAN, USA, EUROPE).
-                               "AUTO", "AES", "MVS", "UNIVERSE", "JAPAN", "USA", "EUROPE"];
+                               "AUTO", "AES", "MVS", "UNIVERSE", "JAPAN", "USA", "EUROPE",
+                               // 179: Band Colour > Custom, until a hex is chosen.
+                               "CUSTOM"];
 /// SETTING_VALUE_NAMES' Neo Geo System values; Region's are NEOGEO_REGION_VALUE.
 const NEOGEO_SYSTEM_VALUE: usize = 172;
 const NEOGEO_REGION_VALUE: usize = 172;
 /// SETTING_VALUE_NAMES' first Band Colour value (Default).
 const BAND_VALUE: usize = 162;
+/// SETTING_VALUE_NAMES' Band Colour > Custom (after the Neo Geo values).
+const BAND_CUSTOM_VALUE: usize = 179;
 /// The first start pictures are the console bars: 2 official themes x
 /// back/front, then 3 themes x 7 families x back/front.
 const BAND_PICTURES: usize = 4 + 3 * 7 * 2;
@@ -1076,8 +1082,9 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
             crate::settings::NeoGeoRegion::Europe => NEOGEO_REGION_VALUE + 6,
         },
         DEBUG_LOG_KEY => if settings.debug_log {4} else {5},
-        108 => BAND_VALUE + crate::settings::BandColour::ALL.iter()
-            .position(|c| *c == settings.band_colour).unwrap_or(0),
+        108 => if settings.band_colour == crate::settings::BandColour::Custom { BAND_CUSTOM_VALUE }
+            else { BAND_VALUE + crate::settings::BandColour::ALL.iter()
+                .position(|c| *c == settings.band_colour).unwrap_or(0) },
         SCREEN_SIZE_KEY => match video {
             VideoMode::Actual => SCREEN_SIZE_VALUE, VideoMode::Aspect => SCREEN_SIZE_VALUE + 1,
             VideoMode::Stretch => SCREEN_SIZE_VALUE + 2,
@@ -1453,6 +1460,10 @@ struct Engine {
     shelf_wallpaper_ready: Vec<bool>,
     shelf_wallpaper_rx: Option<std::sync::mpsc::Receiver<(usize, Vec<u8>)>>,
     wallpaper_name_face: Option<(slot_gfx::TexId, u32, u32)>,
+    /// Band Colour's value while Custom: the chosen #RRGGBB.
+    band_hex_face: Option<(slot_gfx::TexId, u32, u32)>,
+    /// The Custom colour page, while it is open.
+    hex_entry: Option<hex_entry::HexEntry>,
     /// Interface > Shelf: the shelf (SHELF_KEYS) whose wallpaper Import and
     /// Delete act on while the Shelf wallpaper is picked, and its names.
     wallpaper_shelf: usize,
@@ -1723,7 +1734,7 @@ impl Engine {
             crate::game::log_launch_timing("start pictures made on the GL thread (a worker failed)");
             StartJob::all().iter().map(StartJob::make).collect()
         }).into_iter();
-        let band_rgb = settings.band_colour.rgb();
+        let band_rgb = settings.band_rgb();
         let mut made = 0usize;
         let mut upload = |gpu: &mut Compositor| match pixels.next().expect("every start picture decoded") {
             StartPicture::Texture(mut rgba, w, h) => {
@@ -1937,6 +1948,10 @@ impl Engine {
             }
             _ => None,
         };
+        let band_hex_face = settings.band_hex.map(|rgb| {
+            let face = quick_value_face(&crate::settings::format_hex_colour(rgb), true);
+            (gpu.create_face(&face), face.w, face.h)
+        });
         let shelf_name_faces = crate::wallpaper::SHELF_KEYS.iter().map(|key| {
             let face = quick_value_face(key, true);
             (gpu.create_face(&face), face.w, face.h)
@@ -2158,6 +2173,8 @@ impl Engine {
             shelf_wallpaper_ready: Vec::new(),
             shelf_wallpaper_rx: None,
             wallpaper_name_face,
+            band_hex_face,
+            hex_entry: None,
             wallpaper_shelf: 0,
             shelf_name_faces,
             slot_faces,
@@ -4631,6 +4648,7 @@ impl Engine {
                                 self.controls_menu_key(code),
                             ShelfOverlay::CartStudio => self.cart_studio_key(code),
                             ShelfOverlay::CartLibrary => self.cart_library_key(code),
+                            ShelfOverlay::HexEntry => self.hex_entry_key(code),
                             ShelfOverlay::Settings { row } => match code {
                                 19 | 20 => self.overlay = ShelfOverlay::Settings {
                                     row: move_menu_row(row, code, SETTINGS_ROWS.len()),
@@ -5641,6 +5659,7 @@ impl Engine {
                 (50u8 + page.index() as u8, row, page.fields().len()),
             ShelfOverlay::CartStudio => (30u8, 0, 0),
             ShelfOverlay::CartLibrary => (31u8, 0, 0),
+            ShelfOverlay::HexEntry => (32u8, 0, 0),
             _ => (0, 0, 0),
         }
     }
@@ -6674,7 +6693,10 @@ impl Engine {
             133 => self.cycle_wallpaper_shelf(right),
             84 if self.show_general_tint() => self.cycle_wallpaper_tint(right),
             85 => self.cycle_appearance(),
-            156 => self.cycle_band_colour(right),
+            // A on Custom edits its hex; anything else steps the colours.
+            156 if confirm && self.settings.band_colour == crate::settings::BandColour::Custom =>
+                self.open_hex_entry(row),
+            156 => self.cycle_band_colour(right, row),
             DEBUG_LOG_TEXT => {
                 self.settings.debug_log = !self.settings.debug_log;
                 crate::debug_log::set_enabled(self.settings.debug_log);
@@ -6850,8 +6872,14 @@ impl Engine {
         self.persist_settings();
     }
 
-    fn cycle_band_colour(&mut self, right: bool) {
+    fn cycle_band_colour(&mut self, right: bool, row: usize) {
         self.settings.band_colour=self.settings.band_colour.step(right);
+        // Custom with no colour chosen yet asks for one.
+        if self.settings.band_colour == crate::settings::BandColour::Custom
+            && self.settings.band_hex.is_none() {
+            self.open_hex_entry(row);
+            return;
+        }
         self.apply_band_colour();
         self.persist_settings();
     }
@@ -6865,7 +6893,7 @@ impl Engine {
         let mut ids = vec![self.slot_dark_faces.0, self.slot_dark_faces.1,
             self.slot_light_faces.0, self.slot_light_faces.1];
         for theme in &self.home_slot_themes { for (back, front) in theme { ids.extend([*back, *front]); } }
-        let rgb = self.settings.band_colour.rgb();
+        let rgb = self.settings.band_rgb();
         for (job, id) in StartJob::all().iter().take(BAND_PICTURES).zip(ids) {
             let StartPicture::Texture(mut rgba, w, h) =
                 slot_ui::density::with_scale(scale, || job.make_cached(cache.as_ref(), scale))
@@ -7009,6 +7037,9 @@ impl Engine {
                 } else if key == 16 && matches!(self.settings.wallpaper,
                     crate::settings::WallpaperPick::File(_)) {
                     self.wallpaper_name_face.unwrap_or(self.setting_values[26])
+                } else if key == 108 && self.settings.band_colour == crate::settings::BandColour::Custom
+                    && self.band_hex_face.is_some() {
+                    self.band_hex_face.unwrap_or(self.setting_values[BAND_CUSTOM_VALUE])
                 } else if let Some(face) = (key == 3).then(|| self.palette_value()).flatten() {
                     face
                 } else if let Some(face) = self.setting_value(key)
@@ -7693,6 +7724,7 @@ impl Engine {
             ShelfOverlay::Multiplayer => self.draw_multiplayer(out),
             ShelfOverlay::CartStudio => self.draw_cart_studio(out),
             ShelfOverlay::CartLibrary => self.draw_cart_library(out),
+            ShelfOverlay::HexEntry => self.draw_hex_entry(out),
             ShelfOverlay::ControlsSettings { .. } | ShelfOverlay::ControlsPort { .. }
             | ShelfOverlay::LayoutPorts { .. } | ShelfOverlay::LayoutPort { .. }
             | ShelfOverlay::Hotkeys { .. } | ShelfOverlay::Cheats { .. } =>
@@ -8109,6 +8141,7 @@ impl Engine {
         }
         self.prepare_controls();
         self.prepare_cart_studio();
+        self.prepare_hex_entry();
         self.prepare_cart_library();
         // Update full-screen menus and spring-smooth the selection bar.
         // Keep animation entirely in rendering: never delay controller input.
@@ -9553,6 +9586,7 @@ mod jni_exports;
 mod controls_ui;
 mod cheats_ui;
 mod cart_studio;
+mod hex_entry;
 mod cart_library;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use jni_exports::exercise_session_graphics_recovery;
@@ -9689,9 +9723,14 @@ mod settings_value_tests {
         for (i, c) in crate::settings::BandColour::ALL.iter().enumerate() {
             let mut s = Settings::default();
             s.band_colour = *c;
-            assert_eq!(face(&s, 108, Platform::Gba, VideoMode::Aspect), Some(BAND_VALUE + i));
+            let want = if *c == crate::settings::BandColour::Custom { BAND_CUSTOM_VALUE } else { BAND_VALUE + i };
+            assert_eq!(face(&s, 108, Platform::Gba, VideoMode::Aspect), Some(want));
         }
         assert_eq!(SETTING_VALUE_NAMES[BAND_VALUE + 9], "BLACK");
+        assert_eq!(SETTING_VALUE_NAMES[BAND_CUSTOM_VALUE], "CUSTOM");
+        // The Neo Geo values keep their places.
+        assert_eq!(SETTING_VALUE_NAMES[NEOGEO_SYSTEM_VALUE], "AUTO");
+        assert_eq!(SETTING_VALUE_NAMES[NEOGEO_REGION_VALUE + 6], "EUROPE");
     }
 
     #[test]

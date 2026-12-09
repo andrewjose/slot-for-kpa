@@ -2,6 +2,10 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.12 — slot AJ (fork)
+
+- Interface > Band Colour has a new last choice, Custom: a keypad (0-9, A-F, DEL, OK) takes a hex colour, `#RRGGBB`, with or without the # or as a 3-digit shorthand, in any case. A bad entry stays on the page with a message. The row shows the chosen hex and the console bars take it; it is remembered. Settings files without it load as before and Default is unchanged. Unverified on device. See docs/band-colour-and-n64-cart.md.
+
 ## v3.0.11 — slot AJ (fork)
 
 - Neo Geo: the paused game's Shader row now saves your pick for that game (it was missing from the list of rows that do, so the choice was not kept). Unverified on device.

@@ -42,4 +42,23 @@ mod tests {
         assert!(l(0) < l(4) && l(4) < l(8));
         assert!(px[8] > 200 && px[9] > 150, "a light bar eases toward white: {px:?}");
     }
+    #[test]
+    fn any_custom_colour_tints_and_the_extremes_stay_sane() {
+        // A mid grey takes a hex colour typed by the person, whatever it is.
+        for rgb in [[0x12u8, 0x34, 0x56], [0xff, 0xa5, 0x00], [0, 0, 0], [255, 255, 255]] {
+            let mut px = vec![0x80, 0x80, 0x80, 200];
+            tint_band(&mut px, rgb);
+            assert_eq!(px[3], 200);
+            for (got, want) in px[..3].iter().zip(rgb) {
+                assert!((*got as i32 - want as i32).abs() <= 3, "{rgb:?} -> {px:?}");
+            }
+        }
+        // Black custom keeps a bar black; white keeps a dark bar dim, not clipped.
+        let mut dark = vec![0x24, 0x24, 0x24, 255];
+        tint_band(&mut dark, [255, 255, 255]);
+        assert!(dark[0] < 140 && dark[0] > 40, "{dark:?}");
+        let mut black = vec![0x80, 0x80, 0x80, 255];
+        tint_band(&mut black, [0, 0, 0]);
+        assert!(black[..3].iter().all(|v| *v <= 2), "{black:?}");
+    }
 }
