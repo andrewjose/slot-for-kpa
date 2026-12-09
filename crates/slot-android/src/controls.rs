@@ -1116,10 +1116,12 @@ pub use file::devices;
 /// Controls files of 3.0.3 to 3.0.13 kept a Face Buttons choice per pad
 /// (`a_bottom`) and, from 3.0.10, the handheld's keys per controller mode
 /// (`pads["builtin#<variant>"]`). Both are gone (the menus now follow the one
-/// Swap Menu A/B switch). Read once: any pad with `a_bottom` set turns the
-/// switch on, so menus still confirm with the same button; the first
-/// non-default per-mode key set becomes the plain `builtin` entry (when it has
-/// none of its own) and every `builtin#...` entry is dropped. Key maps are
+/// Swap Menu A/B switch). Read once: the handheld's own `a_bottom` (never an
+/// external pad's) turns the switch on, so menus still confirm with the same
+/// button; the first non-default per-mode key set becomes the plain `builtin`
+/// entry (when it has none of its own) and every `builtin#<d>` entry is
+/// collapsed, or renamed to `<d>` when that pad has no entry yet (a Thor or
+/// Odin pad that Android lists as external keeps its keys). Key maps are
 /// kept as they are (Face Buttons stored positions as binds), and the other
 /// obsolete fields (`face_asked`, `own`, `not_own`...) are ignored by serde.
 /// Bytes that are not a JSON object come back unchanged.
@@ -1129,21 +1131,48 @@ pub(crate) fn migrate_legacy(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     let Some(top) = root.as_object_mut() else { return bytes.into() };
     let mut changed = false;
     let mut swap = false;
+    let port1 = top.get("ports").and_then(Value::as_array)
+        .and_then(|p| p.first()).and_then(Value::as_str).unwrap_or(BUILTIN).to_owned();
     if let Some(pads) = top.get_mut("pads").and_then(Value::as_object_mut) {
-        swap = pads.values().any(|pad| pad.get("a_bottom").and_then(Value::as_bool) == Some(true));
         let variants: Vec<String> = pads.keys().filter(|k| k.starts_with("builtin#")).cloned().collect();
         let non_default = |pad: &Value| {
             pad.get("binds").and_then(Value::as_object).is_some_and(|b| !b.is_empty())
                 || pad.get("stick_off").and_then(Value::as_bool) == Some(true)
         };
+        let a_bottom = |pad: Option<&Value>| {
+            pad.and_then(|p| p.get("a_bottom")).and_then(Value::as_bool) == Some(true)
+        };
+        let chosen = variants.iter().find(|k| non_default(&pads[k.as_str()])).cloned();
+        // The old Face Buttons answer counts only when it came from the
+        // handheld's own entry: `builtin`, else the mode that becomes it, else
+        // any mode, else Port 1's pad. An external pad that answered "A =
+        // bottom" never turns the handheld's menus around.
+        swap = if pads.contains_key(BUILTIN) {
+            a_bottom(pads.get(BUILTIN))
+        } else if let Some(k) = &chosen {
+            a_bottom(pads.get(k.as_str()))
+        } else if variants.iter().any(|k| a_bottom(pads.get(k.as_str()))) {
+            true
+        } else {
+            a_bottom(pads.get(port1.as_str()))
+        };
         if !pads.contains_key(BUILTIN) {
-            if let Some(first) = variants.iter().find(|k| non_default(&pads[k.as_str()])) {
+            if let Some(first) = &chosen {
                 let pad = pads[first.as_str()].clone();
                 pads.insert(BUILTIN.to_owned(), pad);
                 changed = true;
             }
         }
-        for key in &variants { pads.remove(key); changed = true; }
+        // A Thor or Odin pad that Android lists as external now arrives under
+        // its own descriptor: its mode's keys follow it there.
+        for key in &variants {
+            let pad = pads.remove(key).unwrap_or(Value::Null);
+            let descriptor = &key["builtin#".len()..];
+            if !descriptor.is_empty() && !pads.contains_key(descriptor) && !pad.is_null() {
+                pads.insert(descriptor.to_owned(), pad);
+            }
+            changed = true;
+        }
     }
     if swap {
         top.insert("menu_swap_ab".to_owned(), Value::Bool(true));
@@ -1456,8 +1485,20 @@ mod tests {
         assert_eq!(c.pad(BUILTIN).binds.get("A"), Some(&97), "the first non-default mode becomes builtin");
         assert!(c.pad(BUILTIN).binds.get("B").is_none());
         assert!(c.pads.keys().all(|k| !k.starts_with("builtin#")), "{:?}", c.pads.keys());
+        // builtin#<d> follows an external pad listed under <d>; an existing <d> wins.
+        assert_eq!(c.pad("b").binds.get("A"), Some(&97), "the mode's keys follow the descriptor");
+        assert_eq!(c.pad("c").binds.get("B"), Some(&99));
         assert_eq!(c.pad("pad2").binds.get("X"), Some(&96));
         assert_eq!(c.on_port(1), Some("pad2"));
+        // Only an external pad has a_bottom: the handheld's menus stay as they were.
+        let ext = r#"{"ports":["builtin","xbox"],"pads":{
+            "builtin":{"binds":{},"stick_off":true,"a_bottom":false},
+            "xbox":{"binds":{},"stick_off":false,"a_bottom":true}}}"#;
+        let c: Controls = serde_json::from_slice(&migrate_legacy(ext.as_bytes())).unwrap();
+        assert!(!c.menu_swap_ab, "an external pad's Face Buttons never swap the handheld's menus");
+        let ext_only = r#"{"ports":["builtin",""],"pads":{"xbox":{"a_bottom":true}}}"#;
+        let c: Controls = serde_json::from_slice(&migrate_legacy(ext_only.as_bytes())).unwrap();
+        assert!(!c.menu_swap_ab);
         // A plain builtin entry wins over a mode's.
         let both = r#"{"pads":{"builtin":{"binds":{"Y":96}},"builtin#a":{"binds":{"A":97}}}}"#;
         let c: Controls = serde_json::from_slice(&migrate_legacy(both.as_bytes())).unwrap();
