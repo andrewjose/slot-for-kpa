@@ -273,13 +273,6 @@ impl Controls {
         Some(BUTTONS[button].1)
     }
 
-    /// What a controller key is in slot.'s menus: `slot_code` read through
-    /// the pad's Face Buttons layout (the printed letters). Stick codes
-    /// (19-22) pass through `menu_code` unchanged.
-    pub fn menu_slot(&self, key: &str, code: i32) -> Option<i32> {
-        self.slot_code(key, code, false).map(|s| self.pad(key).menu_code(s))
-    }
-
     /// Put `fp` on `port`. A controller already on the other port swaps
     /// with this one; Port 1 is never left empty.
     pub fn assign(&mut self, port: usize, fp: &str) {
