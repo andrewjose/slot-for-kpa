@@ -57,18 +57,29 @@ class Index(unittest.TestCase):
             {"tag_name": "v3.0.5", "published_at": "2026-12-02", "assets": []}])
         self.assertEqual([v for v, _ in got], ["3.0.6", "3.0.4", "2.2.2-fork.9"])
 
-    def test_codes_rise_with_age_and_stay_below_next_release(self):
+    def test_latest_has_top_code_and_older_is_lower(self):
         base, codes = b.assign_codes(3061000, 0, 5)
-        self.assertEqual(codes, [3061001, 3061002, 3061003, 3061004, 3061005, 3061006])
+        self.assertEqual(codes, [3061006, 3061005, 3061004, 3061003, 3061002, 3061001])
         base, codes = b.assign_codes(3061000, 3061006, 5)
-        self.assertEqual(codes[0], 3061007)
+        self.assertEqual(codes[0], 3061012)
+        self.assertEqual(codes[-1], 3061007)
+        self.assertTrue(all(codes[i] > codes[i + 1] for i in range(5)))
         with self.assertRaises(SystemExit):
-            b.assign_codes(3061000, 3061998, 5)
+            b.assign_codes(3061000, 3061995, 5)
 
     def test_old_scheme_latest(self):
         base, codes = b.assign_codes(3000060, 0, 5)
-        self.assertEqual(codes[0], 3000061)
-        self.assertTrue(codes[-1] < 3000000 + 1000 * 61)
+        self.assertEqual(codes[0], 3000066)
+        self.assertEqual(min(codes), 3000061)
+        self.assertTrue(codes[0] < 3000000 + 1000 * 61)
+
+    def test_only_stamp_aware_releases(self):
+        self.assertTrue(b.stampable("3.0.12"))
+        self.assertTrue(b.stampable("3.1.0"))
+        self.assertTrue(b.stampable("4.0.0"))
+        self.assertFalse(b.stampable("3.0.11"))
+        self.assertFalse(b.stampable("3.0.7"))
+        self.assertFalse(b.stampable("2.2.2-fork.9"))
 
     def test_names_and_notes(self):
         self.assertEqual(b.stamped_name("3.0.5", "3.0.7", False), "3.0.5 (rollback from 3.0.7)")

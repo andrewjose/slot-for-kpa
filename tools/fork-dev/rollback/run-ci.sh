@@ -6,7 +6,7 @@ set -euo pipefail
 BT="$ANDROID_SDK_ROOT/build-tools/35.0.0"
 if [ ! -x "$BT/apksigner" ]; then
   MANAGER="$(find "$ANDROID_SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager | sort -V | tail -1)"
-  yes | "$MANAGER" --sdk_root="$ANDROID_SDK_ROOT" --install "build-tools;35.0.0" >/dev/null
+  { yes || true; } | "$MANAGER" --sdk_root="$ANDROID_SDK_ROOT" --install "build-tools;35.0.0" >/dev/null
 fi
 args=(--count "${COUNT:-5}" --build-tools "$BT")
 [ "${FORCE:-false}" = "true" ] && args+=(--force)

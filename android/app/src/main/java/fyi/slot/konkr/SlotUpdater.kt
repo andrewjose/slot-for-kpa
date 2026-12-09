@@ -212,9 +212,22 @@ internal class SlotUpdater(private val context: Context, private val notify: (In
      */
     private fun resolveForStamped(release: Release): Release? {
         if (!PreviousVersions.isStamped(version())) return release
-        val stamp = PreviousVersions.stampOf(indexEntries(false) ?: return null,
-            release.version, installedCode()) ?: return null
-        return Release(release.version, release.page, stamp.url, stamp.sha256)
+        val code = installedCode()
+        var entries = indexEntries(false)?.takeIf { it.isNotEmpty() }
+            ?: indexEntries(true)?.takeIf { it.isNotEmpty() }
+            ?: throw IOException("Rollback index unavailable")
+        var choice = PreviousVersions.updateChoice(entries, release.version, code)
+        if (choice is PreviousVersions.UpdateChoice.None) {
+            // The cached index may predate a re-stamp of this release: look once more.
+            entries = indexEntries(true)?.takeIf { it.isNotEmpty() } ?: entries
+            choice = PreviousVersions.updateChoice(entries, release.version, code)
+        }
+        return when (choice) {
+            is PreviousVersions.UpdateChoice.Stamp ->
+                Release(release.version, release.page, choice.entry.url, choice.entry.sha256)
+            PreviousVersions.UpdateChoice.Raw -> release
+            PreviousVersions.UpdateChoice.None -> null
+        }
     }
 
     /** Cached rollbacks index (7 days), fetched when stale or `refresh`. Worker thread only. */

@@ -82,10 +82,36 @@ internal object PreviousVersions {
 
     /** What to list for an app with this versionCode: only APKs Android will
      *  accept (a higher code): the re-stamped latest release first, then the
-     *  previous ones newest version first (their codes rise with age). */
+     *  previous ones newest version first (their codes fall with age, so only
+     *  entries newer than the installed rollback remain after one). */
     fun offered(entries: List<Entry>, installedCode: Long): List<Entry> =
         entries.filter { it.versionCode > installedCode }.sortedWith(
-            compareByDescending<Entry> { it.latest }.thenBy { it.versionCode })
+            compareByDescending<Entry> { it.latest }.thenByDescending { it.versionCode })
+
+    /** Why releases before this one are never offered: older apps cannot read
+     *  a stamped versionName, so a rollback to them could never update again. */
+    const val FIRST_ROLLBACK_VERSION = "3.0.12"
+
+    /** The update a rolled-back (stamped) app is offered for the release the
+     *  checker found. */
+    internal sealed class UpdateChoice {
+        /** Install this re-stamp of the release (the original has a lower code). */
+        data class Stamp(val entry: Entry) : UpdateChoice()
+        /** The index predates the release: its own APK has a code above every stamp. */
+        object Raw : UpdateChoice()
+        /** The index covers the release and nothing installable is left. */
+        object None : UpdateChoice()
+    }
+
+    fun updateChoice(entries: List<Entry>, version: String, installedCode: Long): UpdateChoice {
+        stampOf(entries, version, installedCode)?.let { return UpdateChoice.Stamp(it) }
+        val indexNewest = entries.map { it.versionName }.reduceOrNull { a, b ->
+            if (SlotUpdatePolicy.newer(b, a)) b else a }
+        // The release is newer than anything the index knows: a normal release
+        // code is at least the next multiple of 1000, above every stamp (999 cap).
+        if (indexNewest != null && SlotUpdatePolicy.newer(version, indexNewest)) return UpdateChoice.Raw
+        return UpdateChoice.None
+    }
 
     /** Whether a cached index is due for a refresh (manual refresh ignores this). */
     fun stale(now: Long, fetchedAt: Long): Boolean =

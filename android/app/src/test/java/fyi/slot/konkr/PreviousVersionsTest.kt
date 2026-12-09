@@ -54,23 +54,23 @@ class PreviousVersionsTest {
     }
 
     @Test fun onlyCodesAndroidWillAcceptAreOffered() {
+        // Latest has the top code; older releases get lower ones.
         val all = PreviousVersions.parseIndex(index(
-            entry("3.0.11", 3061001, true), entry("3.0.10", 3061002),
-            entry("3.0.9", 3061003), entry("3.0.8", 3061004)))
-        assertEquals(listOf("3.0.11", "3.0.10", "3.0.9", "3.0.8"),
+            entry("3.0.14", 3061004, true), entry("3.0.13", 3061003),
+            entry("3.0.12", 3061002), entry("3.0.11", 3061001)))
+        assertEquals(listOf("3.0.14", "3.0.13", "3.0.12", "3.0.11"),
             PreviousVersions.offered(all, 3061000).map { it.versionName })
-        // Running the 3.0.10 re-stamp: only deeper ones (higher codes) remain.
-        assertEquals(listOf("3.0.9", "3.0.8"),
+        // Running the 3.0.12 rollback: only newer ones (higher codes) remain, so a user can step forward.
+        assertEquals(listOf("3.0.14", "3.0.13"),
             PreviousVersions.offered(all, 3061002).map { it.versionName })
         assertTrue(PreviousVersions.offered(all, 3061004).isEmpty())
-        // Same code is not an upgrade either.
         assertFalse(PreviousVersions.offered(all, 3061003).any { it.versionCode == 3061003L })
     }
 
     @Test fun theLatestIsListedFirstThenOlderVersions() {
         val all = PreviousVersions.parseIndex(index(
-            entry("3.0.9", 3061003), entry("3.0.11", 3061001, true), entry("3.0.10", 3061002)))
-        assertEquals(listOf("3.0.11", "3.0.10", "3.0.9"),
+            entry("3.0.11", 3061001), entry("3.0.13", 3061003, true), entry("3.0.12", 3061002)))
+        assertEquals(listOf("3.0.13", "3.0.12", "3.0.11"),
             PreviousVersions.offered(all, 1).map { it.versionName })
     }
 
@@ -98,12 +98,23 @@ class PreviousVersionsTest {
 
     @Test fun overAStampedBuildTheUpdateIsItsRestamp() {
         val all = PreviousVersions.parseIndex(index(
-            entry("3.0.11", 3061001, true), entry("3.0.10", 3061002)))
-        assertEquals(3061001L, PreviousVersions.stampOf(all, "3.0.11", 3061000)?.versionCode)
-        // Already on a higher stamp (3.0.10 re-stamp = 3061002): nothing installable for 3.0.11.
-        assertNull(PreviousVersions.stampOf(all, "3.0.11", 3061002))
-        assertNull(PreviousVersions.stampOf(all, "3.0.10", 3061000))   // not the latest: no stamp for updates
-        assertNull(PreviousVersions.stampOf(all, "3.0.12", 3061000))
+            entry("3.0.13", 3061003, true), entry("3.0.12", 3061002)))
+        assertEquals(3061003L, PreviousVersions.stampOf(all, "3.0.13", 3061002)?.versionCode)
+        // Already on the latest stamp: nothing installable for 3.0.13.
+        assertNull(PreviousVersions.stampOf(all, "3.0.13", 3061003))
+        assertNull(PreviousVersions.stampOf(all, "3.0.12", 3061000))   // not the latest: no stamp for updates
+        assertNull(PreviousVersions.stampOf(all, "3.0.14", 3061000))
+    }
+
+    @Test fun updateChoiceUsesStampThenRawThenNothing() {
+        val all = PreviousVersions.parseIndex(index(
+            entry("3.0.13", 3061003, true), entry("3.0.12", 3061002)))
+        val stamp = PreviousVersions.updateChoice(all, "3.0.13", 3061002)
+        assertTrue(stamp is PreviousVersions.UpdateChoice.Stamp)
+        // The release is newer than the cached index: its own APK (code above every stamp).
+        assertSame(PreviousVersions.UpdateChoice.Raw, PreviousVersions.updateChoice(all, "3.0.14", 3061002))
+        // The index covers it and the installed stamp is already the latest: up to date.
+        assertSame(PreviousVersions.UpdateChoice.None, PreviousVersions.updateChoice(all, "3.0.13", 3061003))
     }
 
     @Test fun personalBuildsAreRecognisedByTheirAssets() {

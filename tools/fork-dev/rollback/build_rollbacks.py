@@ -13,13 +13,20 @@ fork's test keystore). What it does:
  3. Uploads the APKs and an index (rollbacks.json) to the stable release
     "rollbacks" and removes assets the new index no longer lists.
 
+Only releases from MIN_STAMPABLE (3.0.12) on are offered: older apps cannot
+parse the "(rollback from ...)" versionName (their update check would never
+offer anything again) and have no Previous Versions screen.
+
 versionCode scheme (docs/previous-versions.md): real releases use
 3000000 + 1000 x CI run; rollback APKs use the 999 codes above the latest
 release's code, handed out above everything an earlier index used:
     base = max(latest code, highest code in the old index) + 1
-    latest re-stamp = base, previous release k (1 = newest) = base + k
-so a rollback always out-ranks the build it replaces, going further back goes
-up, and the next real release (>= the next multiple of 1000) out-ranks all.
+    latest re-stamp = base + count (the TOP code of the batch),
+    previous release k (1 = newest) = base + count - k
+so a user who rolled back can always step forward again (the latest and every
+newer entry out-rank the installed one), and the next real release (>= the
+next multiple of 1000) out-ranks all. Going further back than the installed
+rollback needs a fresh batch (Force run).
 
 --dry-run does steps 1 and the code/index maths only (no downloads, no upload).
 """
@@ -46,6 +53,20 @@ PACKAGE = "fyi.slot.konkr.diag"
 # Same rule as SlotUpdatePolicy.TAG in the app.
 TAG_RE = re.compile(r"^v((?:[3-9]|[1-9]\d+)\.\d+\.\d+|\d+\.\d+\.\d+-fork\.\d+)$")
 SCHEMA = 1
+# Oldest release whose app understands stamped versionNames and has the
+# Previous Versions screen (3.0.12). Older ones are never offered.
+MIN_STAMPABLE = (3, 0, 12)
+
+
+def version_tuple(version):
+    """(major, minor, patch) of a plain X.Y.Z version, None for fork tags."""
+    m = re.match(r"^(\d+)\.(\d+)\.(\d+)$", version)
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def stampable(version):
+    t = version_tuple(version)
+    return t is not None and t >= MIN_STAMPABLE
 
 
 def sh(*cmd, check=True, capture=True, **kw):
@@ -78,15 +99,17 @@ def select_releases(releases):
 
 
 def assign_codes(latest_code, old_max, count):
-    """(base, [codes]) : codes[0] is the latest's re-stamp, codes[k] previous k.
+    """(base, [codes]) : codes[0] is the latest's re-stamp (the top code),
+    codes[k] previous release k (older = lower).
 
     Raises when the 999 codes above the latest release are used up."""
     base = max(latest_code, old_max) + 1
     cap = (latest_code // 1000 + 1) * 1000 - 1
-    codes = [base + k for k in range(count + 1)]
-    if codes[-1] > cap:
+    top = base + count
+    codes = [top] + [top - k for k in range(1, count + 1)]
+    if top > cap:
         raise SystemExit("versionCode room above %d is used up (%d needed, cap %d): "
-                         "publish a normal release first" % (latest_code, codes[-1], cap))
+                         "publish a normal release first" % (latest_code, top, cap))
     return base, codes
 
 
@@ -159,11 +182,13 @@ def main():
     if not releases:
         raise SystemExit("no fork releases found")
     latest_version, latest = releases[0]
-    previous = releases[1:1 + a.count]
+    older = [t for t in releases[1:] if stampable(t[0])]
+    previous = older[:a.count]
     if a.extra_tag and all(r["tag_name"] != a.extra_tag for _, r in previous):
-        extra = [t for t in releases[1:] if t[1]["tag_name"] == a.extra_tag]
+        extra = [t for t in older if t[1]["tag_name"] == a.extra_tag]
         if not extra:
-            raise SystemExit("tag %s is not a previous fork release" % a.extra_tag)
+            raise SystemExit("tag %s is not a previous release from %s on"
+                             % (a.extra_tag, ".".join(map(str, MIN_STAMPABLE))))
         previous = previous + extra
 
     index, existing_assets = old_index()

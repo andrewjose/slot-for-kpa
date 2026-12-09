@@ -11,7 +11,9 @@ the exact flows for someone who has to debug or extend it.
   short list from the fork's releases page and shows the versions you can go
   back to, with the date and one line about what that release changed. The
   newest entry is the current release again, so you can step forward after
-  going back.
+  going back. Only releases from 3.0.12 on are listed: older versions have no
+  Previous Versions screen and cannot take updates after a rollback, so going
+  back to them would strand the app.
 - Pick one. slot. tells you what is about to happen and asks. Choose "Back up
   settings, then install". slot. first copies your settings and controls
   (nothing of your games or saves is touched), downloads the older version,
@@ -55,26 +57,35 @@ the exact flows for someone who has to debug or extend it.
   `aapt`, and publishes the APKs plus `rollbacks.json` on the release
   `rollbacks`. That release is a prerelease with a non-version tag, so the
   in-app updater ignores it.
+- **Which releases.** Only 3.0.12 and later (`MIN_STAMPABLE` in
+  `build_rollbacks.py`). Older apps cannot parse the `(rollback from ...)`
+  versionName (their update check would never offer anything again) and have no
+  Previous Versions screen, so a rollback to them could not be undone except by
+  a manual sideload or an uninstall.
 - **Version codes.** A real release is `3000000 + 1000 x CI run`. The 999 codes
   above it are reserved for rollbacks: for each batch,
   `base = max(latest release code, highest code of the previous index) + 1`;
-  the re-stamped latest gets `base`, previous release k (1 = newest) gets
-  `base + k`. Older means higher, so going back always goes up in code. The
-  next real release is at least 1000 above and outranks every rollback, so a
+  with N previous releases the re-stamped latest gets the TOP code
+  `base + N`, previous release k (1 = newest) gets `base + N - k`. Newer means
+  higher, so after rolling back to an entry the latest and every newer entry
+  still out-rank the installed code: "undo my rollback" always works. The next
+  real release is at least 1000 above and outranks every rollback, so a
   rolled-back app can still take normal updates. (Builds before this scheme
   used `3000000 + run`; the new scheme is strictly above all of them.)
 - **One-way ratchet.** Because Android never lets the code go down, after a
-  rollback only entries with a higher code are installable. The app hides the
-  rest. After rolling back to an entry, the latest's own re-stamp (the lowest
-  code of its batch) is no longer installable; to step forward use the next
-  real release, or run Rollback APKs with Force to mint a fresh, higher batch
-  that includes a re-stamped latest.
+  rollback only entries with a higher code are installable (the newer
+  versions). The app hides the rest. Going further back than the installed
+  rollback needs a fresh, higher batch: run Rollback APKs with Force.
 - **Updates after a rollback.** The re-stamped name looks like
-  `3.0.5 (rollback from 3.0.11)`. `SlotUpdatePolicy.parse` reads the part
+  `3.0.12 (rollback from 3.0.14)`. `SlotUpdatePolicy.parse` reads the part
   before ` (`, so version comparison still works. The release that is "newer"
-  by name has a *lower* code than the installed rollback, so the updater
-  swaps it for that release's own re-stamp from the index (or offers nothing
-  until one exists), never a download that Android would reject.
+  by name may have a *lower* code than the installed rollback, so the updater
+  swaps it for that release's own re-stamp from the index. If the cached index
+  has no such re-stamp it fetches the index once more; if the index is older
+  than the release, the release's own APK is used (its code is at least the
+  next multiple of 1000, above every stamp); if no index can be loaded the
+  check reports "failed", not "up to date". Logic in
+  `PreviousVersions.updateChoice`.
 - **Personal builds** are the CI APK plus `assets/bios/*` and
   `assets/personal/*` added outside CI (`tools/fork-dev/personal-apk`). The
   updater detects them from the asset list (like `BiosLibrary.hasBundled`),
@@ -89,11 +100,11 @@ the exact flows for someone who has to debug or extend it.
 ### Index (`rollbacks.json`, schema 1)
 
 ```json
-{"schema": 1, "package": "fyi.slot.konkr.diag", "basedOn": "v3.0.11",
+{"schema": 1, "package": "fyi.slot.konkr.diag", "basedOn": "v3.0.13",
  "generated": "2026-12-09T01:02:03Z",
- "entries": [{"versionName": "3.0.10", "originalTag": "v3.0.10",
-   "stampedName": "3.0.10 (rollback from 3.0.11)", "versionCode": 3061002,
-   "latest": false, "apk": "slot-aj-3.0.10-rb3061002.apk",
+ "entries": [{"versionName": "3.0.12", "originalTag": "v3.0.12",
+   "stampedName": "3.0.12 (rollback from 3.0.13)", "versionCode": 3061001,
+   "latest": false, "apk": "slot-aj-3.0.12-rb3061001.apk",
    "sha256": "<64 hex>", "size": 48431372, "date": "2026-12-02",
    "note": "first changelog line of that release"}]}
 ```
@@ -131,7 +142,7 @@ reports package `fyi.slot.konkr.diag`, the new code and name.
 2. `SlotUpdater.previousVersions`: cached index (prefs `pv-index`, `pv-at`,
    7 days) or a fetch through `bytes()` (same allow-list, timeouts and size
    limit as the release check); the list is filtered to `versionCode >
-   installed`. The re-stamped latest leads, then older versions newest first.
+   installed`. The re-stamped latest leads, then older versions newest first (highest code first).
 3. Pick -> confirmation dialog (Cancel is first and focused).
 4. `SettingsBackup.run` on a worker: `slot-konkr-settings.json` and
    `slot-konkr-controls.json` copied to `files/backups/<yyyyMMdd-HHmmss>-<name>`
@@ -162,11 +173,11 @@ folder's `backups/`) with slot. closed.
 | Symptom | Cause | What to do |
 |---|---|---|
 | List says "could not be loaded" | no network, `rollbacks` release missing, index malformed | Refresh; check the release exists; the cached list (up to 7 days) is used when the fetch fails |
-| List says "Nothing older can be installed" | every entry's code <= installed | Run Rollback APKs with Force (new higher codes) or wait for a release |
+| List says "Nothing else can be installed" | every entry's code <= installed (you went back; only newer versions have higher codes), or no release from 3.0.12 on besides the current one | Run Rollback APKs with Force (new higher codes) or wait for a release |
 | Download fails or "verify" toast | SHA mismatch, wrong code, other signer, interrupted | The index and the asset disagree: rerun the workflow with Force |
 | Installer says "App not installed" | signer mismatch (APK signed with another key) | Only the committed test key is valid; a personal build re-signed with that key works |
 | `INSTALL_FAILED_VERSION_DOWNGRADE` | an APK with a lower code reached the installer | should not happen: the app checks first; check the manually installed file |
-| Update offered after rollback fails | no re-stamp of the latest in the index | the app offers nothing then; rerun Rollback APKs |
+| No update offered after rollback | the index covers the release but holds no installable re-stamp (you are already on it or above) | nothing to do; rerun Rollback APKs with Force for a new batch |
 | versionCode room used up | more than 999 codes consumed above one release | publish a normal release (code jumps by 1000) |
 | Workflow does not show in Actions | workflow_dispatch workflows are listed from the default branch (`main`) | the automatic job in `test-apk.yml` still runs; copy `rollback-apk.yml` to main for the button |
 
@@ -175,14 +186,14 @@ folder's `backups/`) with slot. closed.
 Any release APK of the fork can be re-stamped on a PC:
 
 ```bash
-python3 tools/fork-dev/rollback/restamp_apk.py slot-aj-3.0.4-arm64.apk raw.apk \
-  --code 3061010 --name "3.0.4 (rollback from 3.0.11)"      # code above what is installed
+python3 tools/fork-dev/rollback/restamp_apk.py slot-aj-3.0.12-arm64.apk raw.apk \
+  --code 3061010 --name "3.0.12 (rollback from 3.0.14)"      # code above what is installed
 zipalign -f -P 16 4 raw.apk aligned.apk
 apksigner sign --ks .github/test-signing/debug.keystore --ks-pass pass:android \
   --ks-key-alias androiddebugkey --key-pass pass:android \
-  --v1-signing-enabled false --out slot-aj-3.0.4-rb3061010.apk aligned.apk
-apksigner verify --print-certs slot-aj-3.0.4-rb3061010.apk   # same SHA-256 as the original
-adb install -r slot-aj-3.0.4-rb3061010.apk
+  --v1-signing-enabled false --out slot-aj-3.0.12-rb3061010.apk aligned.apk
+apksigner verify --print-certs slot-aj-3.0.12-rb3061010.apk   # same SHA-256 as the original
+adb install -r slot-aj-3.0.12-rb3061010.apk
 ```
 
 Without the Android build-tools, `tools/fork-dev/personal-apk/v2sign.py` (with
@@ -199,5 +210,5 @@ rejection of bad entries, which codes are offered, ordering, 7-day cache,
 stamped-name handling, restamp choice, personal-build detection, backup
 naming and pruning); `tools/fork-dev/rollback/test_rollback.py` (manifest
 re-stamping on synthetic UTF-8 and UTF-16 manifests, release selection, code
-assignment, the 999-code cap); the Rust row test in `runtime.rs`
+assignment with the latest on top, the 999-code cap, the 3.0.12 minimum); the Rust row test in `runtime.rs`
 (`the_debug_log_row_is_in_interface_with_save_and_clear`).

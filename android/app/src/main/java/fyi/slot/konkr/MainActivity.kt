@@ -3657,9 +3657,11 @@ open class MainActivity : Activity() {
             val installed = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
             val dialog = SlotModalDialog(this, "PREVIOUS VERSIONS", when {
                 entries == null -> "The list could not be loaded. Check the connection and try again."
-                entries.isEmpty() -> "Nothing older can be installed over $installed right now: " +
-                    "Android only accepts a higher build number. A new release, or the Rollback " +
-                    "APKs workflow with Force, adds more."
+                entries.isEmpty() -> "Nothing else can be installed over $installed right now. " +
+                    "Rollbacks start with ${PreviousVersions.FIRST_ROLLBACK_VERSION}: older " +
+                    "releases cannot update themselves after a rollback, so they are not " +
+                    "offered. Android only accepts a higher build number, so after going back " +
+                    "only newer versions are listed; a new release adds more."
                 else -> "You have $installed. Pick a version to switch to" +
                     (if (fresh || refresh) "." else " (list from the last 7 days).")
             })
