@@ -610,6 +610,12 @@ impl Engine {
                                 controls::BUTTONS[button].0));
                         }
                     },
+                    (21 | 22 | 96, PortRow::Face) => if let Some(fp) = fp.as_deref() {
+                        let pad = self.controls.pad_mut(fp);
+                        let on = !pad.face_swapped();
+                        pad.set_face_swapped(on);
+                        self.persist_controls();
+                    },
                     (21 | 22 | 96, PortRow::Stick) => if let Some(fp) = fp.as_deref() {
                         let pad = self.controls.pad_mut(fp);
                         pad.stick_off = !pad.stick_off;
@@ -757,6 +763,8 @@ impl Engine {
                             format!("Press a button... {}", l.seconds_left(now)),
                         _ => pad.bind(button).map_or_else(|| "None".into(), controls::key_name),
                     }, false),
+                    PortRow::Face => line("Face Layout",
+                        if pad.face_swapped() { "Swap A-B X-Y".into() } else { "As Sent".into() }, true),
                     PortRow::Stick => line("Left Stick",
                         if pad.stick_off { "Off".into() } else { "D-Pad".into() }, true),
                     PortRow::Reset => line("Reset to Default", String::new(), false),
@@ -766,7 +774,7 @@ impl Engine {
                     (Some(_), _) => vec![("SLOT", "Cancel")],
                     (None, Some(PortRow::Controller)) => vec![("SWAP", "Change"), ("A", "Detect"), ("B", "Back")],
                     (None, Some(PortRow::Button(_))) => vec![("A", "Map"), ("Y", "Clear"), ("B", "Back")],
-                    (None, Some(PortRow::Stick)) => vec![("SWAP", "Change"), ("B", "Back")],
+                    (None, Some(PortRow::Stick | PortRow::Face)) => vec![("SWAP", "Change"), ("B", "Back")],
                     _ => vec![("A", "Select"), ("B", "Back")],
                 };
                 Some((format!("PORT {}", port + 1), lines, row, hints))

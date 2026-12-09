@@ -115,6 +115,20 @@ impl Pad {
         changed
     }
 
+    /// Face Layout "Swap A-B X-Y": this pad's right/bottom and top/left face
+    /// keys are read the other way round (a pad that sends Android's A for
+    /// its bottom button, with no vendor toggle). It only moves this pad's
+    /// keys; menus are Swap Menu A/B's.
+    pub fn face_swapped(&self) -> bool {
+        [(4, 97), (5, 96), (6, 100), (7, 99)].iter().all(|&(button, code)| self.bind(button) == Some(code))
+    }
+
+    /// Set or clear the Face Layout swap (A/B and X/Y keys exchanged).
+    pub fn set_face_swapped(&mut self, on: bool) {
+        let keys = if on { [(4, 97), (5, 96), (6, 100), (7, 99)] } else { [(4, 96), (5, 97), (6, 99), (7, 100)] };
+        for (button, code) in keys { self.map(button, code); }
+    }
+
     pub fn is_default(&self) -> bool { self.binds.is_empty() && !self.stick_off }
 
     pub fn reset(&mut self) {
@@ -425,12 +439,13 @@ impl Listen {
 
 /// A row of a Port page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PortRow { Controller, Button(usize), Stick, Reset }
+pub enum PortRow { Controller, Face, Button(usize), Stick, Reset }
 
 /// A port with no controller only offers its Controller row.
 pub fn port_rows(has_controller: bool) -> Vec<PortRow> {
     let mut rows = vec![PortRow::Controller];
     if has_controller {
+        rows.push(PortRow::Face);
         rows.extend((0..BUTTONS.len()).map(PortRow::Button));
         rows.push(PortRow::Stick);
         rows.push(PortRow::Reset);
@@ -1402,6 +1417,14 @@ mod tests {
         let nintendo = Pad::default();
         assert_eq!([neogeo_name(&nintendo, 97), neogeo_name(&nintendo, 96),
             neogeo_name(&nintendo, 100), neogeo_name(&nintendo, 99)], ["A", "B", "C", "D"]);
+        // Xbox-style pad (Thor, RG Rotate, Odin 3): bottom sends A (96), right B (97),
+        // left X (99), top Y (100). Face Layout "Swap A-B X-Y" puts it on the same diamond.
+        let mut xbox = Pad::default();
+        assert!(!xbox.face_swapped());
+        xbox.set_face_swapped(true);
+        assert!(xbox.face_swapped());
+        assert_eq!([neogeo_name(&xbox, 96), neogeo_name(&xbox, 97),
+            neogeo_name(&xbox, 99), neogeo_name(&xbox, 100)], ["A", "B", "C", "D"]);
         // Start is Start, Select is Coin (Geolith: coin on MVS / Universe, P1 Select on AES).
         let pad = Pad::default();
         assert_eq!(neogeo_name(&pad, 108), "START");
@@ -1449,14 +1472,37 @@ mod tests {
     }
 
     #[test]
+    fn face_layout_moves_only_that_pads_keys() {
+        let mut thor = Pad::default();
+        thor.set_face_swapped(true);
+        assert_eq!(thor.button_for(97), Some(4), "the right button is the game's A");
+        assert_eq!(thor.button_for(96), Some(5));
+        assert_eq!(thor.button_for(100), Some(6), "top is X");
+        assert_eq!(thor.button_for(99), Some(7), "left is Y");
+        assert_eq!(thor.bind(8), Some(102), "other buttons untouched");
+        let konkr = Pad::default();
+        assert!(!konkr.face_swapped() && konkr.binds.is_empty(), "another pad is independent");
+        // Back to As Sent: the defaults, nothing stored.
+        thor.set_face_swapped(false);
+        assert!(thor.binds.is_empty() && !thor.face_swapped());
+        // The menus' Swap A/B is a different switch.
+        let mut c = Controls::default();
+        c.pad_mut(BUILTIN).set_face_swapped(true);
+        assert!(!c.menu_swap_ab);
+        // Reset to Default clears it.
+        c.reset_all();
+        assert!(!c.pad(BUILTIN).face_swapped());
+    }
+
+    #[test]
     fn port_pages_scroll_with_the_selection() {
         assert_eq!(port_rows(false), vec![PortRow::Controller]);
         let rows = port_rows(true).len();
-        assert_eq!(rows, 19);
+        assert_eq!(rows, 20);
         assert_eq!(scroll_offset(0, rows), 0);
         assert_eq!(scroll_offset(2, rows), 0);
         assert_eq!(scroll_offset(3, rows), 1);
-        assert_eq!(scroll_offset(18, rows), rows - VISIBLE_ROWS);
+        assert_eq!(scroll_offset(19, rows), rows - VISIBLE_ROWS);
         assert_eq!(scroll_offset(3, 4), 0, "a short page never scrolls");
     }
 
