@@ -376,9 +376,13 @@ class AppsActivity : Activity() {
             val open: View = if (swapped) SlotUi.hint(this@AppsActivity, "B", "OPEN") else hint("open")
             val back: View = if (swapped) SlotUi.hint(this@AppsActivity, "A", "BACK") else hint("back")
             for (view in listOf(open, back)) {
-                view.layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { leftMargin = spacing }
+                // Keep the scaled params hint() set (swap off); only fallback keycaps lack them.
+                val lp = view.layoutParams as? LinearLayout.LayoutParams
+                    ?: LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                lp.leftMargin = spacing
+                view.layoutParams = lp
                 addView(view)
             }
         }
