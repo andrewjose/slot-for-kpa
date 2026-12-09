@@ -40,9 +40,6 @@ import android.widget.Toast
  *  - Buttons: what the hotkeys do (save / load state, rewind and fast
  *    forward while held, screenshot, screen size, shader, the Screen page,
  *    the game menu).
- *  - Rewind: a picture of the game about once a second; how far back a
- *    rewind reaches, where a held Rewind has got to, a tap on a picture goes
- *    back to it.
  *  - Trackball: the screen as a mouse for games that take one (SNES Mouse,
  *    PlayStation Mouse, ...).
  *  - Light Gun: aim and shoot at the picture (Zapper, Super Scope, Menacer,
@@ -119,20 +116,17 @@ class LowerScreenPanel(private val activity: MainActivity) {
             panel.setOnDismissListener {
                 releaseHeld()
                 panel.stop()
-                activity.nativeLowerScreenShown(false)
                 activity.nativePointerMode(POINTER_NONE)
                 if (shown === panel) shown = null
             }
             panel.show()
             shown = panel
-            activity.nativeLowerScreenShown(true)
         } catch (e: Exception) {
             // A display that refuses a window (gone, or mid-change): stop the
             // half-made panel's ticker, and try again in a while.
             Log.w("SlotLowerScreen", "Lower screen unavailable", e)
             made?.stop()
             activity.nativePointerMode(POINTER_NONE)
-            activity.nativeLowerScreenShown(false)
             failedAt = android.os.SystemClock.elapsedRealtime()
         }
     }
@@ -144,12 +138,10 @@ class LowerScreenPanel(private val activity: MainActivity) {
         private lateinit var content: FrameLayout
         private lateinit var clock: TextView
         private lateinit var battery: BatteryView
-        /** Buttons or Rewind, as last picked. Trackball and Light Gun unplug
-         *  the game's pad, so they are never picked for you: tap them in
-         *  the game that needs them. */
-        private var mode = prefs.getInt(KEY_MODE, MODE_BUTTONS).let {
-            if (it == MODE_REWIND) MODE_REWIND else MODE_BUTTONS
-        }
+        /** Buttons to start with. Trackball and Light Gun unplug the game's
+         *  pad, so they are never picked for you: tap them in the game that
+         *  needs them. (A mode saved by 3.0.12 and earlier is ignored.) */
+        private var mode = MODE_BUTTONS
         /** What the game takes (nativePointerAvailable). */
         private var available = 0
 
@@ -274,7 +266,6 @@ class LowerScreenPanel(private val activity: MainActivity) {
 
         private fun select(m: Int, remember: Boolean) {
             mode = m
-            if (remember && (m == MODE_BUTTONS || m == MODE_REWIND)) prefs.edit().putInt(KEY_MODE, m).apply()
             releaseHeld()
             activity.nativePointerMode(when (m) {
                 MODE_TRACKBALL -> POINTER_MOUSE
@@ -284,7 +275,6 @@ class LowerScreenPanel(private val activity: MainActivity) {
             activity.nativePointerButtons(0)
             content.removeAllViews()
             content.addView(when (m) {
-                MODE_REWIND -> RewindStripView(context)
                 MODE_TRACKBALL -> trackball()
                 MODE_GUN -> lightGun()
                 else -> buttons()
@@ -556,250 +546,6 @@ class LowerScreenPanel(private val activity: MainActivity) {
             }
         }
 
-        // ---- Rewind ----
-
-        /** The rewind history as pictures: the landing spot large, a time
-         *  bar, and a strip of pictures (newest on the right) to tap. */
-        @SuppressLint("ViewConstructor")
-        private inner class RewindStripView(context: Context) : View(context) {
-            private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            private val pictures = HashMap<Int, Bitmap>()
-            private var status = IntArray(0)
-            /** The strip scrolled this far left of its newest end, in px. */
-            private var scroll = 0f
-            private var downX = 0f
-            private var lastX = 0f
-            private var dragged = false
-            private val frame = RectF()
-            /** Pictures still to fetch (a few a poll). */
-            private var morePictures = false
-            /** The history's length when Rewind was pressed: the bar keeps
-             *  that length while the marker walks back along it. */
-            private var heldSpan = 0
-
-            private var polls = 0
-            private val poll = object : Runnable {
-                override fun run() {
-                    refresh()
-                    // A still finger on the timeline says so every second:
-                    // the game ends a hold it hears nothing about for 15 s.
-                    if (scrubbing && sentBack >= 0 && ++polls % 10 == 0) activity.nativeRewindScrub(sentBack)
-                    postDelayed(this, 100)
-                }
-            }
-
-            override fun onAttachedToWindow() {
-                super.onAttachedToWindow()
-                post(poll)
-            }
-
-            override fun onDetachedFromWindow() {
-                removeCallbacks(poll)
-                if (scrubbing) { activity.nativeRewindScrub(-1); scrubbing = false }
-                pictures.values.forEach { it.recycle() }
-                pictures.clear()
-                super.onDetachedFromWindow()
-            }
-
-            private val pos get() = status.getOrElse(0) { 0 }
-            private val depth get() = status.getOrElse(1) { 0 }
-            private val msPerStep get() = status.getOrElse(2) { 100 }
-            private val rewinding get() = status.getOrElse(3) { 0 } != 0
-            /** Scrubbing: snapshots back from the newest (-1: not). */
-            private val scrubBack get() = status.getOrElse(3) { 0 }.let { if (it >= 2) it - 2 else -1 }
-            /** Where play would go on from: the scrub, else the newest. */
-            private val landingPos get() = pos - maxOf(scrubBack, 0)
-            /** The finger is on the timeline (dragging scrubs the game). */
-            private var scrubbing = false
-            private var sentBack = -1
-            private fun ids(): List<Int> {
-                val n = status.getOrElse(4) { 0 }
-                return (0 until n).mapNotNull { status.getOrNull(5 + it) }
-            }
-
-            private fun refresh() {
-                val now = activity.nativeRewindStatus() ?: IntArray(0)
-                if (now.contentEquals(status) && !morePictures) return
-                morePictures = false
-                status = now
-                heldSpan = if (rewinding) maxOf(heldSpan, depth) else depth
-                val wanted = ids().toSet()
-                pictures.keys.filter { it !in wanted }.forEach { pictures.remove(it)?.recycle() }
-                // A few a poll, newest first: opening the tab never stalls
-                // the UI (and the keys it passes on) fetching them all.
-                var fetched = 0
-                for (id in ids().asReversed()) {
-                    if (id in pictures) continue
-                    if (fetched++ >= 6) { morePictures = true; break }
-                    val pixels = activity.nativeRewindPicture(id) ?: continue
-                    if (pixels.size != THUMB_W * THUMB_H) continue
-                    pictures[id] = Bitmap.createBitmap(pixels, THUMB_W, THUMB_H, Bitmap.Config.ARGB_8888)
-                }
-                invalidate()
-            }
-
-            /** Seconds back to picture `id`. */
-            private fun secondsBack(id: Int) = (pos - id + 1).coerceAtLeast(0) * msPerStep / 1000f
-
-            private fun clockText(seconds: Float): String {
-                val s = seconds.toInt()
-                return if (s >= 60) "%d:%02d".format(s / 60, s % 60) else "${s}s"
-            }
-
-            override fun onDraw(canvas: Canvas) {
-                val pad = dp(10).toFloat()
-                val ids = ids()
-                paint.textAlign = Paint.Align.LEFT
-                paint.style = Paint.Style.FILL
-                paint.typeface = Typeface.DEFAULT_BOLD
-                paint.textSize = dp(13).toFloat()
-                paint.color = TEXT
-                val reach = depth * msPerStep / 1000f
-                canvas.drawText(if (depth > 0) "◀◀ ${clockText(reach)} of history" else "No history yet",
-                    pad, pad + dp(10), paint)
-                paint.color = DIM
-                paint.textAlign = Paint.Align.RIGHT
-                canvas.drawText(when {
-                    scrubBack >= 0 -> "Scrubbing · −" + clockText(scrubBack * msPerStep / 1000f)
-                    rewinding -> "Rewinding…"
-                    else -> "Drag the bar to scrub · tap a picture"
-                },
-                    width - pad, pad + dp(10), paint)
-
-                // The landing spot: the newest picture at or before where
-                // rewind is now.
-                val stripH = (height * 0.30f).coerceAtMost(dp(96).toFloat())
-                val barY = height - stripH - pad - dp(14)
-                val top = pad + dp(20)
-                val previewH = barY - top - dp(10)
-                val previewW = previewH * THUMB_W / THUMB_H
-                frame.set((width - previewW) / 2, top, (width + previewW) / 2, top + previewH)
-                val landing = ids.lastOrNull { it - landingPos <= 0 } ?: ids.firstOrNull()
-                val bitmap = landing?.let { pictures[it] }
-                if (bitmap != null) {
-                    canvas.drawBitmap(bitmap, null, frame, null)
-                    paint.textAlign = Paint.Align.LEFT
-                    paint.color = Color.argb(170, 0, 0, 0)
-                    val back = (pos - landing + 1).coerceAtLeast(0) * msPerStep / 1000f
-                    val tag = if (back < 1.5f) "Now" else "−" + clockText(back)
-                    val tw = paint.measureText(tag)
-                    canvas.drawRoundRect(RectF(frame.left + dp(6), frame.top + dp(6),
-                        frame.left + dp(18) + tw, frame.top + dp(30)), dp(6).toFloat(), dp(6).toFloat(), paint)
-                    paint.color = TEXT
-                    canvas.drawText(tag, frame.left + dp(12), frame.top + dp(23), paint)
-                } else {
-                    paint.color = BUTTON
-                    canvas.drawRoundRect(frame, dp(8).toFloat(), dp(8).toFloat(), paint)
-                }
-
-                // The time bar: the whole history, the marker where rewind is.
-                paint.color = BUTTON
-                val bar = RectF(pad, barY, width - pad, barY + dp(6))
-                canvas.drawRoundRect(bar, dp(3).toFloat(), dp(3).toFloat(), paint)
-                val span = maxOf(heldSpan, depth, 1)
-                val oldest = pos - depth + 1
-                fun at(id: Int) = bar.left + bar.width() *
-                    (if (span > 1) (id - oldest).toFloat() / (span - 1) else 1f).coerceIn(0f, 1f)
-                paint.color = DIM
-                for (id in ids) canvas.drawRect(at(id) - 1, bar.top, at(id) + 1, bar.bottom, paint)
-                // Rewound part of the bar, then the marker where it lands.
-                val marker = at(landingPos)
-                if (rewinding && marker < bar.right) {
-                    paint.color = Color.argb(90, 127, 184, 255)
-                    canvas.drawRect(marker, bar.top, bar.right, bar.bottom, paint)
-                }
-                paint.color = if (rewinding) ACCENT else TEXT
-                canvas.drawCircle(marker, bar.centerY(), dp(7).toFloat(), paint)
-
-                // The strip: newest at the right edge.
-                val tileH = stripH
-                val tileW = tileH * THUMB_W / THUMB_H
-                val gap = dp(6).toFloat()
-                val maxScroll = ((tileW + gap) * ids.size - (width - 2 * pad)).coerceAtLeast(0f)
-                scroll = scroll.coerceIn(0f, maxScroll)
-                val stripTop = height - stripH - pad
-                for ((i, id) in ids.withIndex()) {
-                    val fromRight = ids.size - 1 - i
-                    val right = width - pad - fromRight * (tileW + gap) + scroll
-                    if (right < 0 || right - tileW > width) continue
-                    val tile = RectF(right - tileW, stripTop, right, stripTop + tileH)
-                    val bmp = pictures[id]
-                    if (bmp != null) canvas.drawBitmap(bmp, null, tile, null)
-                    paint.textAlign = Paint.Align.CENTER
-                    paint.textSize = dp(11).toFloat()
-                    paint.color = Color.argb(170, 0, 0, 0)
-                    canvas.drawRect(tile.left, tile.bottom - dp(16), tile.right, tile.bottom, paint)
-                    paint.color = TEXT
-                    canvas.drawText("−" + clockText(secondsBack(id)), tile.centerX(), tile.bottom - dp(4), paint)
-                    paint.textSize = dp(13).toFloat()
-                }
-            }
-
-            @SuppressLint("ClickableViewAccessibility")
-            override fun onTouchEvent(event: MotionEvent): Boolean {
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = event.x; lastX = event.x; dragged = false
-                        // Above the strip: the timeline. Dragging scrubs.
-                        scrubbing = event.y < stripTop() && depth > 1
-                        sentBack = -1
-                        if (scrubbing) scrub(event.x)
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        if (scrubbing) { scrub(event.x); return true }
-                        if (kotlin.math.abs(event.x - downX) > dp(10)) dragged = true
-                        if (dragged) { scroll += event.x - lastX; invalidate() }
-                        lastX = event.x
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                        if (scrubbing) {
-                            // Play on from the scrubbed picture.
-                            activity.nativeRewindScrub(-1)
-                            scrubbing = false
-                        } else if (event.actionMasked == MotionEvent.ACTION_UP && !dragged) {
-                            tap(event.x, event.y)
-                        }
-                    }
-                }
-                return true
-            }
-
-            private fun stripTop(): Float {
-                val stripH = (height * 0.30f).coerceAtMost(dp(96).toFloat())
-                return height - stripH - dp(10)
-            }
-
-            /** The finger at `x` on the timeline: left is the oldest. The
-             *  history doesn't shrink while scrubbing, so `depth` holds. */
-            private fun scrub(x: Float) {
-                val pad = dp(10).toFloat()
-                val f = ((x - pad) / (width - 2 * pad)).coerceIn(0f, 1f)
-                val back = Math.round((1 - f) * (depth - 1))
-                if (back == sentBack) return
-                sentBack = back
-                activity.nativeRewindScrub(back)
-            }
-
-
-            private fun tap(x: Float, y: Float) {
-                val ids = ids()
-                val pad = dp(10).toFloat()
-                val stripH = (height * 0.30f).coerceAtMost(dp(96).toFloat())
-                val stripTop = height - stripH - pad
-                if (y < stripTop) return
-                val tileW = stripH * THUMB_W / THUMB_H
-                val gap = dp(6).toFloat()
-                for ((i, id) in ids.withIndex()) {
-                    val right = width - pad - (ids.size - 1 - i) * (tileW + gap) + scroll
-                    if (x in (right - tileW)..right) {
-                        activity.nativeRewindTo(id)
-                        performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
-                        return
-                    }
-                }
-            }
-        }
-
         // ---- Bits ----
 
         private fun label(text: String, size: Float, colour: Int) = TextView(context).apply {
@@ -873,10 +619,9 @@ class LowerScreenPanel(private val activity: MainActivity) {
         const val KEY_MODE = "mode"
         const val KEY_PERCENT = "battery_percent"
         const val MODE_BUTTONS = 0
-        const val MODE_REWIND = 1
-        const val MODE_TRACKBALL = 2
-        const val MODE_GUN = 3
-        val MODES = listOf("Buttons", "Rewind", "Trackball", "Light Gun")
+        const val MODE_TRACKBALL = 1
+        const val MODE_GUN = 2
+        val MODES = listOf("Buttons", "Trackball", "Light Gun")
 
         /** Native pointer_input modes. */
         const val POINTER_NONE = 0
@@ -888,9 +633,6 @@ class LowerScreenPanel(private val activity: MainActivity) {
         const val PTR_AUX_B = 4
         const val PTR_START = 8
         const val PTR_RELOAD = 16
-        /** rewind_strip::THUMB_W / THUMB_H. */
-        const val THUMB_W = 240
-        const val THUMB_H = 160
 
         const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
         const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
