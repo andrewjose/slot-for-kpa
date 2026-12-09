@@ -1555,11 +1555,20 @@ open class MainActivity : Activity() {
      *  descriptor, which stays the same when it reconnects. */
     private fun pushControllers() {
         val list = JSONArray()
+        val identity = StringBuilder()
         knownControllers.clear()
         for (id in InputDevice.getDeviceIds()) {
             val device = InputDevice.getDevice(id) ?: continue
             if (!isController(device)) continue
             knownControllers.add(id)
+            identity.append("Controller id=").append(id)
+                .append(" name=").append(device.name)
+                .append(" vendor/product=").append(Integer.toHexString(device.vendorId))
+                .append(':').append(Integer.toHexString(device.productId))
+                .append(" isExternal=").append(device.isExternal)
+                .append(" builtin=").append(isBuiltIn(device))
+                .append(" fp=").append(device.descriptor.orEmpty().take(8))
+                .append('\n')
             list.put(JSONObject()
                 .put("id", id)
                 .put("name", device.name ?: "Controller")
@@ -1568,8 +1577,16 @@ open class MainActivity : Activity() {
                 .put("sticks", device.hasKeys(KeyEvent.KEYCODE_BUTTON_THUMBL,
                     KeyEvent.KEYCODE_BUTTON_THUMBR).all { it }))
         }
+        // One Debug Log line per controller, only when the list changes.
+        val text = identity.toString()
+        if (text != lastControllerLog) {
+            lastControllerLog = text
+            text.lineSequence().filter { it.isNotEmpty() }.forEach { Log.i(TAG, it) }
+        }
         nativeControllers(list.toString())
     }
+
+    private var lastControllerLog = ""
 
     /** The handheld's own controls. Some report as external: the KONKR's
      *  are an internal USB "Microsoft X-box 360 pad" (045e:028e, dumpsys
