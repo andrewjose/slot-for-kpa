@@ -1097,3 +1097,56 @@ fn a_lower_screen_scrub_hold_ends_by_itself_when_the_panel_goes_quiet() {
     engine.end_quiet_touch_scrub();
     assert!(!engine.touch_scrub && engine.touch_scrub_back.is_none());
 }
+
+/// The shelf (pad_key) and Android's pages (menu_key) read every controller
+/// the same: confirm is slot.'s A (96), back is slot.'s B (97).
+#[test]
+fn android_pages_and_the_shelf_agree_on_confirm_and_back() {
+    use crate::controls::{Device, BUILTIN};
+    let _surface = slot_gfx::TestEgl::new();
+    let own = |variant: &str| Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), variant: variant.into(), ..Default::default() };
+    let xbox = Device { id: 7, name: "Xbox Wireless Controller".into(), fp: "xbox-fp".into(), sticks: true, ..Default::default() };
+    // (device, face layout (right, printed A) or none, label)
+    let cases: Vec<(Device, Option<(i32, i32)>, &str)> = vec![
+        (own("odin"), Some((97, 96)), "odin"),
+        (own("thor-xbox"), Some((97, 97)), "thor-xbox"),
+        (own("thor-nintendo"), Some((96, 96)), "thor-nintendo"),
+        (xbox, Some((97, 96)), "external xbox"),
+        (own(""), None, "KONKR built-in"),
+    ];
+    for (device, face, label) in cases {
+        for listed in [true, false] {
+            let mut engine = Engine::new(0, None).unwrap();
+            engine.controls = Default::default();
+            engine.controllers_changed(vec![device.clone()]);
+            engine.builtin_pressed = Some(device.id);
+            let key = device.pad_key();
+            if let Some((right, printed)) = face {
+                engine.controls.pad_mut(&key).set_face(right, printed).unwrap();
+            }
+            engine.persist_controls();
+            engine.publish_menu_keys();
+            // A listed device, or an id slot. doesn't list (built-in only).
+            let id = if listed { device.id } else if device.fp == BUILTIN { 99 } else { continue };
+            let keys = engine.menu_keys_now();
+            let mut opened = None;
+            for physical in [96, 97] {
+                engine.overlay = ShelfOverlay::ControlsSettings { row: 0 };
+                engine.pad_key(id, physical, true, false);
+                engine.pad_key(id, physical, false, false);
+                let menu = crate::runtime::controls_ui::menu_key_in(&keys, id, physical);
+                match engine.overlay {
+                    ShelfOverlay::ControlsPort { port: 0, row: 0 } => {
+                        assert_eq!(menu, 96, "{label} listed={listed}: key {physical} confirms on the shelf");
+                        opened = Some(physical);
+                    }
+                    ShelfOverlay::Settings { row: 4 } => {
+                        assert_eq!(menu, 97, "{label} listed={listed}: key {physical} goes back on the shelf");
+                    }
+                    ref other => panic!("{label} listed={listed}: key {physical} -> {other:?}"),
+                }
+            }
+            assert!(opened.is_some(), "{label} listed={listed}: one key confirms");
+        }
+    }
+}

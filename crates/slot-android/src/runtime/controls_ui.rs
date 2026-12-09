@@ -33,6 +33,9 @@ pub(super) struct ControlsView {
 pub(crate) struct MenuKeys {
     rev: u64,
     devices: Vec<(i32, String)>,
+    /// The keys of the handheld's current Controller style: what a device
+    /// the engine doesn't list plays as (as on the shelf).
+    fallback: String,
     controls: crate::controls::Controls,
 }
 
@@ -54,27 +57,118 @@ pub(super) fn publish_own_controllers(controls: &crate::controls::Controls) {
 pub(crate) fn menu_key(device: i32, code: i32) -> i32 {
     let keys = MENU_KEYS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(keys) = keys.as_ref() else { return code };
-    // Its keys: per Controller style for the handheld's own controls.
-    let key = keys.devices.iter().find(|(id, _)| *id == device)
-        .map_or(BUILTIN, |(_, key)| key.as_str());
-    keys.controls.slot_code(key, code, false).unwrap_or(-1)
+    let menu = menu_key_in(keys, device, code);
+    // Gamepad buttons only (A/B/X/Y, shoulders, thumbs, START/SELECT/MODE),
+    // not D-pad or stick motion.
+    if (96..=110).contains(&code) {
+        let key = menu_pad_key(keys, device);
+        let slot = keys.controls.slot_code(key, code, false).map_or(-1, |s| s);
+        crate::debug_log::log(crate::debug_log::Level::Debug, "keys", &format!(
+            "android page key: device {device} key {key} code {code} -> slot {slot} -> menu {menu}"));
+    }
+    menu
+}
+
+/// The keys `device` plays with: its own, else the handheld's current style.
+fn menu_pad_key(keys: &MenuKeys, device: i32) -> &str {
+    keys.devices.iter().find(|(id, _)| *id == device)
+        .map_or(keys.fallback.as_str(), |(_, key)| key.as_str())
+}
+
+/// `menu_key` for given keys. The shelf's menus read the printed letters
+/// (Face Buttons: a pad whose bottom button is printed A swaps A/B and X/Y,
+/// `Pad::menu_code`), so Android's own pages must too, or the right-hand
+/// button confirms in Apps while slot. says A (Odin 3).
+pub(super) fn menu_key_in(keys: &MenuKeys, device: i32, code: i32) -> i32 {
+    keys.controls.menu_slot(menu_pad_key(keys, device), code).unwrap_or(-1)
+}
+
+#[cfg(test)]
+mod menu_key_tests {
+    use super::*;
+    use crate::controls::{Controls, Pad, BUILTIN};
+
+    fn keys(pads: &[(&str, Option<(i32, i32)>)], fallback: &str) -> MenuKeys {
+        let mut controls = Controls::default();
+        let mut devices = Vec::new();
+        for (i, (key, face)) in pads.iter().enumerate() {
+            if let Some((right, printed)) = face { controls.pad_mut(key).set_face(*right, *printed).unwrap(); }
+            devices.push((i as i32 + 1, (*key).to_owned()));
+        }
+        MenuKeys { rev: 1, devices, fallback: fallback.to_owned(), controls }
+    }
+
+    fn read(k: &MenuKeys, device: i32) -> [i32; 4] {
+        [96, 97, 99, 100].map(|c| menu_key_in(k, device, c))
+    }
+
+    /// Issue #123: with A and B swapped in Settings > Controls, Android's
+    /// pages read the keys as the shelf does.
+    #[test]
+    fn android_pages_read_swapped_a_and_b_as_the_shelf_does() {
+        let mut controls = Controls::default();
+        let mut pad = Pad::default();
+        assert!(pad.map(4, 97)); // slot. A on the key Android calls B
+        controls.pads.insert(BUILTIN.to_owned(), pad);
+        let k = MenuKeys { rev: 1, devices: vec![(7, BUILTIN.to_owned())], fallback: BUILTIN.to_owned(), controls };
+        assert_eq!(menu_key_in(&k, 7, 97), 96, "B key is slot.'s A");
+        assert_eq!(menu_key_in(&k, 7, 96), 97, "A key is slot.'s B");
+        assert_eq!(menu_key_in(&k, 7, 108), 108, "START unchanged");
+        assert_eq!(menu_key_in(&k, 99, 97), 96, "unlisted device plays as the handheld");
+    }
+
+    #[test]
+    fn face_buttons_layouts_read_as_printed() {
+        // Odin 3: bottom button sends A, printed A; right sends B (a_bottom).
+        let k = keys(&[("builtin#odin", Some((97, 96)))], "builtin#odin");
+        assert_eq!(read(&k, 1), [96, 97, 99, 100]);
+        // Thor: the printed A is the right button.
+        let k = keys(&[("builtin#thor", Some((97, 97)))], "builtin#thor");
+        assert_eq!(read(&k, 1), [97, 96, 100, 99]);
+        // Default and Android-trusting pads.
+        let k = keys(&[("builtin#konkr", None), ("xbox-fp", Some((96, 96)))], "builtin#konkr");
+        assert_eq!(read(&k, 1), [96, 97, 99, 100]);
+        assert_eq!(read(&k, 2), [96, 97, 99, 100]);
+        // External Xbox set up like the Odin.
+        let k = keys(&[("xbox-fp", Some((97, 96)))], "builtin#odin");
+        assert_eq!(read(&k, 1), [96, 97, 99, 100]);
+    }
+
+    #[test]
+    fn unknown_device_uses_the_fallback_pad_and_other_keys_are_unchanged() {
+        let k = keys(&[("builtin#thor", Some((97, 97)))], "builtin#thor");
+        assert_eq!(read(&k, 99), [97, 96, 100, 99]);
+        let k = keys(&[("builtin#odin", Some((97, 96)))], "builtin#odin");
+        assert_eq!(read(&k, 99), [96, 97, 99, 100]);
+        for c in [108, 109, 19, 20, 21, 22] {
+            assert_eq!(menu_key_in(&k, 1, c), menu_key_in(&keys(&[("x", None)], "x"), 1, c));
+        }
+        assert_eq!(menu_key_in(&k, 1, 108), 108, "START");
+        assert_eq!(menu_key_in(&k, 1, 21), 21, "D-pad left");
+    }
 }
 
 impl Engine {
     fn controls_now(&self) -> u64 { self.born.elapsed().as_millis() as u64 }
 
     /// Hand `menu_key` the controls when they or the controllers changed.
+    pub(super) fn menu_keys_now(&self) -> MenuKeys {
+        MenuKeys {
+            rev: self.controls_rev,
+            devices: self.pad_devices.iter().map(|d| (d.id, d.pad_key())).collect(),
+            fallback: self.port_key(BUILTIN),
+            controls: self.controls.clone(),
+        }
+    }
+
     pub(super) fn publish_menu_keys(&self) {
         let mut keys = MENU_KEYS.lock().unwrap_or_else(|e| e.into_inner());
-        let same = keys.as_ref().is_some_and(|k| k.rev == self.controls_rev
+        let fallback = self.port_key(BUILTIN);
+        let same = keys.as_ref().is_some_and(|k| k.rev == self.controls_rev && k.fallback == fallback
             && k.devices.len() == self.pad_devices.len()
             && k.devices.iter().zip(&self.pad_devices).all(|((id, key), d)| *id == d.id && *key == d.pad_key()));
         if same { return; }
-        *keys = Some(MenuKeys {
-            rev: self.controls_rev,
-            devices: self.pad_devices.iter().map(|d| (d.id, d.pad_key())).collect(),
-            controls: self.controls.clone(),
-        });
+        *keys = Some(self.menu_keys_now());
         drop(keys);
         publish_own_controllers(&self.controls);
     }
@@ -96,8 +190,10 @@ impl Engine {
     /// Where a device's keys and face layout are kept: per Controller style
     /// (variant) for the handheld's own controls, else its fingerprint.
     fn device_key(&self, device: i32) -> String {
+        // An id slot. doesn't list (Android re-listed it) plays as the
+        // handheld's current Controller style, as Android's pages read it.
         self.pad_devices.iter().find(|d| d.id == device)
-            .map_or_else(|| BUILTIN.to_owned(), controls::Device::pad_key)
+            .map_or_else(|| self.port_key(BUILTIN), controls::Device::pad_key)
     }
 
     /// The handheld's own controls as listed now: the one pressed last, else
@@ -461,7 +557,8 @@ impl Engine {
         // Menus read the printed letters (Xbox-labelled pads swap A/B, X/Y);
         // games read positions.
         let slot = if moment.playing { slot } else {
-            let menu = self.controls.pad(&key).menu_code(slot);
+            // Stick codes (19-22) pass through menu_code unchanged.
+            let menu = if stick { slot } else { self.controls.menu_slot(&key, code).unwrap_or(slot) };
             if !stick {
                 crate::debug_log::log(crate::debug_log::Level::Debug, "keys", &format!(
                     "menu key: device {device} ({}) code {code} -> slot {slot} -> menu {menu}{}",
@@ -1235,31 +1332,5 @@ impl Engine {
         for (tex, w, x) in centred_hints(&view.hints, LEGEND_GAP) {
             out.push(Draw::Tex { x, y: self.legend_y(), w: w as f32, h: HINT_H as f32, tex, alpha: fade });
         }
-    }
-}
-
-#[cfg(test)]
-mod menu_key_tests {
-    use super::{menu_key, MenuKeys, MENU_KEYS};
-    use crate::controls::{Controls, Pad, BUILTIN};
-
-    /// Issue #123: with A and B swapped in Settings > Controls, Android's
-    /// pages read the keys as the shelf does.
-    #[test]
-    fn android_pages_read_swapped_a_and_b_as_the_shelf_does() {
-        let mut controls = Controls::default();
-        let mut pad = Pad::default();
-        assert!(pad.map(4, 97)); // slot. A on the key Android calls B
-        controls.pads.insert(BUILTIN.to_owned(), pad);
-        *MENU_KEYS.lock().unwrap() = Some(MenuKeys {
-            rev: 1, devices: vec![(7, BUILTIN.to_owned())], controls,
-        });
-        assert_eq!(menu_key(7, 97), 96, "B key is slot.'s A");
-        assert_eq!(menu_key(7, 96), 97, "A key is slot.'s B");
-        assert_eq!(menu_key(7, 108), 108, "START unchanged");
-        // A controller slot. doesn't list yet plays as the handheld.
-        assert_eq!(menu_key(99, 97), 96);
-        *MENU_KEYS.lock().unwrap() = None;
-        assert_eq!(menu_key(7, 97), 97, "before the engine publishes: as Android says");
     }
 }
