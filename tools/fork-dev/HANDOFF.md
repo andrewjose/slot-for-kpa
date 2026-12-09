@@ -1,8 +1,18 @@
 # slot. for KONKR / slot AJ (andrewjose/slot-for-kpa) — HANDOFF / status
 
-_Last updated 2026-12-06 10:20 PT. Written to be enough for a COLD start in Claude (cloud chat or Claude Code) or in OpenCode (Go models, WSL Ubuntu, no cloud workspace). Standard: `E:\Projects\_RESUME-STANDARD.md`._
+_Last updated 2026-12-08 18:10 PT (3.0.12 state; the repo's RESUME.md holds the detailed per-step log for the 3.0.4-3.0.12 work)._ _Older: 2026-12-06 10:20 PT. Written to be enough for a COLD start in Claude (cloud chat or Claude Code) or in OpenCode (Go models, WSL Ubuntu, no cloud workspace). Standard: `E:\Projects\_RESUME-STANDARD.md`._
 
-## STATE (read this first)
+## STATE (read this first)  [updated 2026-12-08 18:10 PT]
+- **Released: slot AJ 3.0.12** (GitHub release v3.0.12, commit 0dfd1a7 on `wip/next-release`, `build/test-apk-v2.2.2`, `feature/neogeo-geolith`; CI green incl. Kotlin compile, unit tests, rollbacks job; art-index republished). Releases since 3.0.3: 3.0.4 Neo Geo (Geolith) · 3.0.5 Neo Geo cart · 3.0.7 Band Colour/System rows/N64 cart · 3.0.8 FDS + Saturn + Dreamcast shelves, PS2 serial covers · 3.0.10 Thor controller identity · 3.0.11 Neo Geo in-game shader pick saved · **3.0.12** (below).
+- **3.0.12 contents:** hex Band Colour (Custom keypad) · cart/disc art from LaunchBox (N64, Neo Geo, Disk System; box fallback) · Neo Geo .zip titles · redrawn Neo Geo/N64/PS2 shapes + TG-CD case · round disc shelf item for PSX/PS2/Saturn/Dreamcast with disc art · **Previous Versions** (Settings > Interface; CI re-stamps release APKs, 3.0.12+ only, one-way ratchet) · personal builds not offered the public update. Review: docs/review-3012.md (3 P0 + 4 P1, all fixed, Opus re-review GO).
+- **Personal APK delivered:** `E:\Projects\slot-for-kpa\slot AJ 3.0.12 - Neo Geo and N64 art, disc shelf, Previous Versions (personal)\` (md5 7ccd5d3d3c859a32294fa951cca61976) + `_NEEDS-PLAYTEST\android\`; 3.0.11 in `archived\`. Recipe: public CI APK + BIOS/`assets/personal/wallpaper.png` taken from the previous personal APK (add_bios.py handles BIOS only; wallpaper added separately), repro-apk zipalign -P 16 4, v2sign.py, apksigtool verify (cert must match CI).
+- **Waiting on Andrew:** playtest of 3.0.10-3.0.12 (shapes, disc faces, Redo All Labels cart/disc art, hex keypad, Previous Versions; Save Log per Thor Controller style). Unverified on device: all of it; CartArt.WINDOWS crop estimates are guesses.
+- **Deferred by Andrew (do not start without his go):** libretro shader loader/stacking/koko-aio (docs/shader-presets-design.md, tooling/shader-survey/); ES-DE/Skraper art importer (PC tool, offline, README+RESUME+shortcut); GameCube/Wii (Dolphin), arcade, PSX/TG-CD cheat packs, Thor Coin/Service, home-console core options. rollback-apk.yml deliberately NOT copied to `main`.
+- **Still owed (Claude-only or Andrew-local):** online sheet row 23 for 3.0.11 + 3.0.12 (Claude Docs project f873851e-21df-474f-aa38-e2dd18b58335); `python E:\Projects\_NEEDS-PLAYTEST\make_needs_playtest.py --apply` and `make_slot_dropin.py --apply` on the PC; remaining reference photos into `reference\`.
+- **Known failing tests:** `slot-ui` `every_toast_is_set_at_full_size`, `slot-store` `each_platform_takes_only_its_own_extensions`, ~13 GL-environment runtime-test failures; CI does not run them.
+- **Do not:** push to `build/test-apk-v2.2.2` without Andrew's OK (it publishes); publish the personal APK, `assets/bios/`, `assets/personal/`; force-push; delete on the PC (move to `_to_delete\`).
+
+## Previous STATE (3.0.3, 2026-12-06; kept for reference)
 - **Released: slot AJ 3.0.3** (GitHub release v3.0.3, 2026-12-05 21:58 PT; build branch `build/test-apk-v2.2.2` = 7e79311 + the ZSO fix; wip head after that is a HANDOFF-only commit). versionName is still 3.0.3 in `android/app/build.gradle.kts`: **bump to 3.0.4 before the next build** (CI refuses an existing tag).
 - **Personal APK delivered:** `E:\Projects\slot-for-kpa\slot AJ 3.0.3 - shelves, calibration, screen timeout (personal)\` (+ What's new.txt); also in `E:\Projects\_NEEDS-PLAYTEST\android\` and `E:\Projects\_SLOT-DROPIN(.zip)`. 3.0.2 is in `archived\`.
 - **Waiting on Andrew:** playtest of 3.0.3 on his devices (nothing in 3.0.3 has run on a device; it is checked by 498 Rust tests + the CI Kotlin compile/tests only). His checklist is in the build's What's new.txt: Face Buttons per pad (Thor / RG Rotate / Odin 3 / KONKR), several ROM folders, N64 shelf -> Joey64, PS2 shelf -> ARMSX2, Screen Timeout, shelf wrap (only with 4+ games), Fair Knight name bars, Share Core Saves.
@@ -25,6 +35,12 @@ _Last updated 2026-12-06 10:20 PT. Written to be enough for a COLD start in Clau
 7. Commit identity: `git -c user.name=andrewjose -c user.email=9953619+andrewjose@users.noreply.github.com commit`. Cloud sessions end commit messages with the Co-Authored-By / Claude-Session lines they are given; OpenCode need not.
 
 ## PROGRESS LOG (newest first)
+- 2026-12-08 18:10: 3.0.12 released and delivered (see STATE); three-level docs refreshed in tools/fork-dev/docs; tracker updated; shader loader and importer deferred.
+- 2026-12-08: 3.0.4-3.0.11 details are in the repo RESUME.md and CHANGELOG.md.
+- 2026-12-08 15:15: 3.0.11 built (CI green): Neo Geo in-game shader saved per game. Andrew asked: include libretro shaders and presets (design pending).
+- 2026-12-08 14:20: queue: N64 cart art, PS2 DVD cases, own cart/case for every system (Andrew); see RESUME.md 'Queue additions'.
+- 2026-12-08 14:00: 3.0.10 built (CI green): handheld pad identity/ports/face layout per Controller style, Handheld's Own row, BIOS hint. Geolith/FDS confirmed working on personal 3.0.9 (public build had no BIOS). Next: stop update check replacing a personal build, rollback APKs + Previous versions screen, hex Band Colour, GameCube/Wii; apply docs/controls-port1.md. Needs Andrew's playtest + a Save Log per Thor Controller style.
+- 2026-12-08 13:00: 3.0.9 built (CI green): Debug Log + error causes, N64-as-GB shelf bug fixed, Neo Geo titles. OPEN: Geolith/FDS 'Couldn't start' (cause unknown, BIOS in APK OK) and confirm-button B/A flip: need Save Log from device (Android/data/fyi.slot.konkr/files/logs/slot-log.txt). Next: read the log; then rollback APKs + Previous versions screen, hex Band Colour, GameCube/Wii. Branches feature/logging, feature/neogeo-titles merged into feature/neogeo-geolith (a009c2b + fixes), pushed to wip/next-release and build/test-apk-v2.2.2.
 - 2026-12-06 10:20: docs rewritten for cold resume (this section, AGENTS.md, `E:\Projects\_RESUME-STANDARD.md`).
 - 2026-12-05 21:58: 3.0.3 built (CI green), personal APK delivered, _NEEDS-PLAYTEST + drop-in updated, tracker + sheet updated (sheet rev 242).
 - 2026-12-05 21:34: small items done on wip (shelf wrap, name band, scrub_log, lower-screen poll, Screen Timeout) = commit 7e79311.
@@ -187,3 +203,51 @@ Andrew moved slot AJ to OpenCode in WSL Ubuntu (like LADX D9) for some sessions 
 - Progress 2026-12-05: (1) Face Buttons calibration DONE 05:04 UTC, commit pushed to wip (controls.rs Pad.face_asked/a_bottom/set_face/menu_code, Listen::Face, PortRow::Face; controls_ui.rs pad_key auto-prompt + menu_code, start_face_setup). 496 tests pass. Next: (2) multiple ROM folders.
 - Progress 2026-12-05: (2) multiple ROM folders DONE (RomFolders.MORE/REQUEST_MORE/parseMore/encodeMore, merge marks duplicate titles '(folder)'; MainActivity chooseRomFolder Add Another / Remove a Folder, onActivityResult REQUEST_MORE, scanRoots labels; RomFoldersTest +2). Kotlin checked locally with a shim; full compile in CI. Next: (3) N64 shelf.
 - Progress 2026-12-05: (3) N64 shelf via Joey64 DONE and (4) PS2 shelf via ARMSX2 DONE (Andrew 21:11 'Let's do armsx2 launcher as well'), commit bba4f68 pushed to wip. Platform::N64/Ps2, Core::Joey64/Armsx2 (external); handoff string '<dir_name>\n<uri>'; Kotlin Joey64Handoff/Armsx2Handoff (com.armsx2 -> .nightly -> come.nanodata.armsx2, activity com.armsx2.BootSplashActivity); PS2 = iso/chd/cso/zso/gz inside a PS2 folder or ONE SYSTEM PS2 root. 496 Rust tests pass; Systems.kt checked with kotlinc. NEXT: ask Andrew before building 3.0.3 (Share Core Saves, calibration, ROM folders, N64, PS2).
+
+## 2026-12-07 - 3.0.4 Neo Geo (Geolith)
+- Neo Geo via Geolith (.neo only) built by CI (release v3.0.4, branch build/test-apk-v2.2.2). Personal APK (CI APK + 3.0.3 BIOS set + neogeo.zip + wallpaper) in "slot AJ 3.0.4 - Neo Geo (Geolith) (personal)\" md5 81810cfabad46717fe96715677eb0d57. 3.0.3 folder moved to archived\.
+- Status: needs playtest. Remaining bookkeeping NOT yet done: _NEEDS-PLAYTEST update, tracker row/Change log, online sheet, project docs.
+
+## 2026-12-07 - 3.0.5 Neo Geo cart art
+- Released v3.0.5 (CI green, 4f57129): own Neo Geo cart mould (tools/home-art/neogeo.py, HomeMould/Outline/HomeSystem::NeoGeo). Personal APK in "slot AJ 3.0.5 - Neo Geo cart art (personal)\" md5 8aa97938f4a52217762e5dcf8b23d16f; 3.0.4 archived.
+- Drop-in: make_slot_dropin.py now has a neogeo system; 5 .neo test ROMs in slot-for-kpa\playtest ROMs\neogeo. _SLOT-DROPIN.zip is invalid: rebuild locally (python3 _NEEDS-PLAYTEST\make_slot_dropin.py --apply).
+- Open: online sheet row 23, claude/slot-for-kpa-fork.md + claude/slot-neogeo-geolith.md, LaunchBoost scope decision.
+
+## LESSONS LEARNED (Neo Geo / 3.0.4-3.0.5 session, 2026-12-07)
+Scoping and sourcing
+- Before saying "X doesn't exist" for a feature of a new system, grep the sibling systems (PSX/TG-CD/MD) for every piece they have and list the gaps. I said Neo Geo had no bezel when Watomsk's repo (github.com/Watomsk/Overlays, NEOGEO.zip) has one and every home system has a Watomsk bezel row. Checklist for any new system: core row, Platform/Core, ROM/save folders, BIOS, art catalogs, cart mould, Watomsk bezel, shader/blending rows, drop-in test ROMs, docs.
+- Sourced assets first: libretro-thumbnails (SNK_-_Neo_Geo/Named_Boxarts, portrait ~0.78, e.g. 512x654), Watomsk overlays, LaunchBox art index. Upstream slot. also ships its own neogeo_* mould art (assets/home/neogeo_*); Andrew does not want to line up with upstream, so draw/derive our own and note it.
+- The cloud workspace cannot reach thumbnails.libretro.com (proxy 403). Ask Andrew for one sample image rather than guessing a size.
+Process and permissions
+- Pushes to wip/next-release or build/test-apk-v2.2.2 (publishes a release) and deleting a scheduled task each need Andrew's explicit word in chat; the classifier blocks them otherwise. Say what is waiting and stop.
+- "build" = bump versionName (CI fails on an existing tag), push feature branch to wip/next-release AND build/test-apk-v2.2.2, poll the Test APK run (about 8 min), then make the personal APK from the release asset (gh api -H "Accept: application/octet-stream" repos/andrewjose/slot-for-kpa/releases/assets/<id>).
+- Personal APK: add_bios.py (BIOS set = the files inside the previous personal APK's assets/bios + new ones) -> repro-apk zipalign -P 16 4 -> v2sign.py -> apksigtool verify. Never published.
+- Tests: two failures exist on a clean tree (slot-ui toast every_toast_is_set_at_full_size, slot-store each_platform_takes_only_its_own_extensions) plus several slot-ui cart/shell/shelf tests in this cloud env. Prove "no new failures" by stashing and diffing the FAILED list, not by reading output.
+Cloud/PC tooling
+- device_commit_files stagedPath is limited to 25 MB: SendUserFile the big file first and pass its fileUuid.
+- device_bash calls die at 180 s and background jobs do not survive the call. A job killed mid-write corrupts its output: the 500 MB _SLOT-DROPIN.zip was left invalid. Long jobs (zip of ~750 MB) must run locally on Andrew's PC (ask him first, per his standing rule).
+- _NEEDS-PLAYTEST: keep new test sets as PROJECTS entries (make_needs_playtest.py) so a full run does not delete them as stale; the drop-in script only places systems listed in its SYSTEMS table.
+- Moving files out needs deletion permission: use E:\Projects\_to_delete\ instead.
+Design/engine
+- A new mould needs: tools/home-art script, assets/home/<name>_{neutral,board,board_battery}.png + _shell.svg + _chip.svg, Outline in slot-store cart_shell.rs (NAMES length!), HomeMould (ALL, ARTS length, system, name), HomeSystem, home_pick, bitmaps slot family, cart seat_grow, cart_studio outlines, tests.
+- Settings keys: Neo Geo shader 103, blending 104; a new per-system Bezel key must be added in settings.rs (bezel_key, bezel_for, set_bezel_for, step, Bezel list, watomsk()), runtime.rs (row value, screen/system key and row lists, test tables), emulation.rs key matches.
+
+- 2026-12-08: Released v3.0.7 (CI green, a24b77e). 3.0.6 (5c8d875) was pushed before the Opus review and is superseded (its commit author is `Claude`, not andrewjose; not rewritten, history is pushed). Personal APK in "slot AJ 3.0.7 - Neo Geo BIOS rows, band colours (personal)\" md5 174df21639265b46ff08cd0da03749ca (BIOS taken from the 3.0.5 personal APK; neogeo.zip kept); 3.0.5 archived. Includes Band Colour (key 108), Neo Geo System/Region (106/107), .nv/.mcr sync, run-ahead off, N64 mould, LaunchBox N64/PS2. Unverified on device: Kotlin save sync, GL band tint, N64 well proportions, symlinked geolith-system folder. Deferred: PSX/TG-CD cheat packs, PS2 serial lookup, Neo Geo face-button preset, Thor Coin/Service, same-stem save collisions, flush on pause, MVS region BIOS pre-check. Needs Andrew: re-run `python E:\Projects\_NEEDS-PLAYTEST\make_slot_dropin.py --apply`; N64 thumbnail sample.
+- Done 2026-12-08: online sheet row 23 (rev 287), claude/slot-for-kpa-fork.md and claude/slot-neogeo-geolith.md updated. Repo docs: docs/neogeo-geolith.md, docs/band-colour-and-n64-cart.md.
+
+- NEXT VERSION PLAN (Andrew 2026-12-08 03:18): 3.0.8 = Neo Geo fixes (BIOS check, periodic .nv/.mcr, save-name collisions, face buttons), PS2 serial lookup, Saturn (YabaSanshiro 2 Pro) + Dreamcast (Flycast) launcher shelves, merged neogeo.zip, two drop-ins. 3.0.9 = Famicom Disk System (FDS: not supported today, .fds is only a listed-unsupported ES-DE folder; needs disksys.rom; FCEUmm/Nestopia run it), GameCube and Wii launcher shelves (Dolphin: package org.dolphinemu.dolphinemu, activity org.dolphinemu.dolphinemu.ui.main.MainActivity, extra AutoStartFile = game URI; verify against Dolphin's manifest; exts .rvz .iso .gcm .gcz .ciso .wbfs .wad; ES-DE folders gc/gamecube and wii; covers libretro Nintendo_-_GameCube / Nintendo_-_Wii). PARKED: Arcade (FBNeo/MAME).
+
+
+## 2026-12-08 04:10 - slot AJ 3.0.8 shipped (STATE UPDATE)
+- Repo andrewjose/slot-for-kpa, branches wip/next-release and build/test-apk-v2.2.2 at bba3eb1; tag/release v3.0.8 (CI green incl. Android compile). Source tree: /home/claude/slot-for-kpa (cloud) - see repo RESUME.md/CHANGELOG.md/docs/ for all details.
+- 3.0.8 contents: Neo Geo fixes, PS2 serial covers, FDS shelf (docs/fds-shelf.md) + Change Disk (docs/fds-change-disk.md), Saturn (YabaSanshiro 2) + Dreamcast (Flycast) launcher shelves (docs/saturn-dreamcast-launchers.md).
+- Personal APK: slot-for-kpa\slot AJ 3.0.8 - FDS, Saturn, Dreamcast, Change Disk (personal)\ (md5 35e7bb41c8654c3cbc10af5a778bcc6e; BIOS incl. disksys.rom md5 ca30b50f...). Built with tooling\personal-apk (add_bios.py, repro-apk zipalign -P 16 4, v2sign.py key.pem cert.der in, out). 3.0.7 folder archived.
+- FDS test ROMs: _NEEDS-PLAYTEST\fds (Akumajou Dracula JP + English, Time Twist English v1.1). make_slot_dropin.py has fds in both drop-ins; run `python E:\Projects\_NEEDS-PLAYTEST\make_slot_dropin.py --apply`.
+- Samples for 3.0.9 (cloud /home/claude/samples): GameCube 512x726, Wii 512x723. 3.0.9 = GameCube + Wii (Dolphin launcher), arcade (parked, decide). Dolphin intent unverified (org.dolphinemu.dolphinemu MainActivity, extra AutoStartFile).
+- Unverified on device: all Kotlin runtime behaviour, YabaSanshiro/Flycast intents + SAF cue/bin, FDS side-change timing (6 frames on / 20 off), Nestopia save format; launchbox TSVs for new systems come from the LaunchBox art-index workflow (ran green on push).
+- Andrew-local: run make_slot_dropin.py --apply; delete _SLOT-DROPIN.zip.invalid; irrmaze.zip still missing.
+- Open: custom hex Band Colour (offered, unconfirmed); deferred list in repo RESUME.md.
+
+- 2026-12-08 04:11 Andrew: WANTS the custom hex Band Colour (Interface > Band Colour, free hex entry besides the 9 presets; key 108 today). Added to the 3.0.9 plan with GameCube, Wii and arcade.
+
+- 2026-12-08 12:10 Andrew: FDS is NOT high-end. Drop-ins now: _SLOT-DROPIN = original systems PLUS high-end (all systems, incl. fds); _SLOT-DROPIN-KPA = original systems only (gb gbc gba nes fds snes md). make_slot_dropin.py (in _NEEDS-PLAYTEST and tooling) updated, dry run OK; run with --apply (not applied yet).
