@@ -39,7 +39,7 @@ pub enum HomeMould {
     JewelCase,
     /// A PSP game's tall UMD keep case.
     Umd,
-    /// A Neo Geo (AES style) cartridge, drawn by tools/home-art/neogeo.py.
+    /// The Neo Geo AES cart (3.0.13: slot.'s own, the label at the top, flush).
     NeoGeo,
     /// A PlayStation 2 DVD keep case, drawn by tools/home-art/dvdcase.py.
     Dvd,
@@ -77,6 +77,12 @@ pub(crate) struct MouldArt {
     pub board: &'static [u8],
     pub board_battery: &'static [u8],
     pub chip_svg: &'static str,
+    /// The outline when it is not the neutral shell's own alpha (3.0.13:
+    /// the Neo Geo's, from upstream slot.'s art): else None.
+    pub silhouette: Option<&'static [u8]>,
+    /// How opaque a clear shell is, texel by texel (its red channel), where
+    /// it is not the same 80% everywhere: else None.
+    pub opacity: Option<&'static [u8]>,
 }
 
 pub const HOME_CART_W: u32 = 312;
@@ -99,6 +105,16 @@ macro_rules! art {
             board: include_bytes!(concat!("../../../assets/home/", $name, "_board.png")),
             board_battery: include_bytes!(concat!("../../../assets/home/", $name, "_board_battery.png")),
             chip_svg: include_str!(concat!("../../../assets/home/", $name, "_chip.svg")),
+            silhouette: None,
+            opacity: None,
+        }
+    };
+    ($name:literal, $h:expr, $label:expr, $fp:expr, $title:expr, $colour:expr, $decal:expr,
+     $silhouette:expr, $opacity:expr) => {
+        MouldArt {
+            silhouette: $silhouette,
+            opacity: $opacity,
+            ..art!($name, $h, $label, $fp, $title, $colour, $decal)
         }
     };
 }
@@ -143,12 +159,16 @@ static ARTS: [MouldArt; 20] = [
     art!("umd", 540, (22, 22, 280, 496),
         [(81.0, 236.0, 150.0, 34.0), (81.0, 236.0, 150.0, 34.0)],
         (91.0, 60.0, 130.0, 30.0), [24, 24, 26], None),
-    // Drawn by tools/home-art/neogeo.py: a wide low AES cart (312 x 224, 1.39)
-    // with a SMALL landscape label well (164 x 86, 1.907, as the real label);
-    // opened, the board with its edge connector in the strip along the bottom.
-    art!("neogeo", 224, (84, 18, 164, 86),
-        [(36.0, 70.0, 110.0, 56.0), (166.0, 70.0, 110.0, 56.0)],
-        (91.0, 24.0, 130.0, 30.0), [34, 34, 38], None),
+    // 3.0.13: slot.'s own Neo Geo AES cart, ported from Baggio94/slot-for-android
+    // (3.2.0), from Siham's kit and previews: the AES label is 47% of the
+    // face's width and 43% of its height, at its top; vents along the bottom.
+    // Replaces the cart drawn by tools/home-art/neogeo.py (superseded).
+    art!("neogeo", 226, (84, 1, 145, 97),
+        [(52.1, 89.2, 103.6, 55.9), (164.5, 89.2, 103.6, 55.9)],
+        (153.2, 28.6, 108.6, 33.3), [19, 19, 20],
+        None,
+        Some(include_bytes!("../../../assets/home/neogeo_silhouette.png")),
+        Some(include_bytes!("../../../assets/home/neogeo_opacity.png"))),
     // Drawn by tools/home-art/dvdcase.py: a 135 x 190 mm keep case (312 x 439,
     // 0.711) whose well is the whole front under the film (288 x 406 = 0.709, a
     // PS2 cover); opened, the disc on its tray with the core's name on a sticker.

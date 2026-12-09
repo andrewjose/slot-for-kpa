@@ -166,3 +166,16 @@ shows; pick a case shape to get the case back).
 
 ## 3.0.13: box art only for FDS, N64 and PS2
 `CartArt.BOX_ART_SYSTEMS` = N64, FDS, PS2: `wantsMedia` is false for them, so `DiscLabels` asks libretro Named_Boxarts (then LaunchBox's box) and never the media column. `CART_SHELVES` is Neo Geo only and `DISC_SYSTEMS` is PSX, Saturn, Dreamcast. The `launchbox-*.tsv` lists keep their fourth column. Once per install (`_box_art_v1` in the miss state) `DiscLabels.dropStaleScans` deletes labels of these systems whose `.kind` sidecar says cart or disc (plus the sidecars and cached cover) and forgets their recorded misses, so the box is fetched without Redo All Labels; the shelf ignores such a scan until then (`slot_ui::stale_media_label`). The `_cart_art_v2` recheck is unchanged (it still serves Neo Geo, PlayStation, Saturn, Dreamcast).
+
+
+## 3.0.13: Neo Geo asks slot.'s own art set first
+Credit: the Neo Geo cart shape and its art set come from [Baggio94's slot. for Android](https://github.com/Baggio94/slot-for-android) (3.2.x), whose cart is drawn from Siham's kit and previews; the `assets/home/neogeo_*` files are copied from there under the same GPL-3.0 as this project.
+
+### Plain language
+A Neo Geo game's cart now gets its label from the same art collection the official slot. for Android uses (art.slot-android.app). If that collection has no label for the game, slot. falls back to LaunchBox's cart photo and then to the box cover, as before. Games that already had a Neo Geo label from 3.0.12 are asked again once (a label you picked in Cart Studio stays).
+
+### Engineer level
+`NeoGeoArt.fetch` (called first in `DiscLabels.fill` for the Neo Geo) works out the game's set name, looks it up in the art set's `NEOGEO.json` (an index of set name -> [type, region, file] entries; files are named by their SHA-1) through `SlotArtSet`, and uses a `support-texture` label scan, best region first. The key is the file's set (`mslug.neo`, `Title (set).neo`, `mslug3.zip`), else its parent in FinalBurn Neo's dat, else the longest known name it begins with (a clone), else a clone the set has, else (a `.neo` named nothing like a set) the title the library read from its header, matched to the dat. `CartArt.WINDOWS["NEOGEO"]` (used for a LaunchBox cart render) is the new well, x 84/312, y 1/226, w 145/312, h 97/226. Once per install (`_neogeo_art_v1` in the miss state) `NeoGeoArt.dropOldLabels` removes labels 3.0.12 saved by itself (a `.kind` sidecar or a cached cover) and forgets their misses.
+
+### Deep technical
+`SlotArtSet.platforms` gains `NEOGEO` (index `NEOGEO.json`); `entries()` tries the key upper-cased then lower-cased because the Neo Geo's are lower-case set names; `neoGeoSet`/`NeoGeoArt.parentSet` port upstream's `neoGeoSet`/`parentSet` (a name minus up to three trailing characters). `pick` ignores `support-2D` renders (no window known), prefers region by the file name ((Japan) only -> jp first; else eu, us, wor, ss, jp...), then any `support-texture`. The label is saved through `SlotArtSet.toPng` and `DiscLabels.shrink`, kind `cart`. Not verified: art.slot-android.app could not be reached from the build machine (egress blocked), so the index format is taken from upstream's code; `DiscLabels.fill` was not compiled (no Gradle here), only the pure parts (`NeoGeoArt`, `CartArt`) ran in the JVM harness.

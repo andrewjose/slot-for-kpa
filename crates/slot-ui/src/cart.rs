@@ -779,6 +779,12 @@ fn shell_face(s: &Spec, shell: &Shell) -> CartFace {
     // the whole disc takes the colour and its own alpha (the clear ring stays
     // clear), and the art is cut to the circle before it is pasted.
     let round = matches!(s.mould, Mould::Home(HomeMould::Disc));
+    // A mould's own clear plastic (3.0.13: the Neo Geo's) instead of the same
+    // 80% everywhere.
+    let opacity = match s.mould {
+        Mould::Home(m) if clear => home::dense_opacity(m),
+        _ => None,
+    };
     for y in 0..th {
         for x in 0..tw {
             let on_label = !round && (lx0..lx1).contains(&x) && (ly0..ly1).contains(&y);
@@ -794,7 +800,8 @@ fn shell_face(s: &Spec, shell: &Shell) -> CartFace {
             rgba[i + 3] = if on_label {
                 255
             } else if clear {
-                ((own * u32::from(CLEAR_ALPHA) + 127) / 255) as u8
+                let k = opacity.as_ref().map_or(CLEAR_ALPHA, |o| o[(y * tw + x) as usize]);
+                ((own * u32::from(k) + 127) / 255) as u8
             } else {
                 own as u8
             };

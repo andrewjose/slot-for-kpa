@@ -129,3 +129,5 @@ there.
 - BFI on a 120 Hz screen.
 - Change Disc in a real multi-disc game.
 - That labels appear for PS1 and TG-CD discs.
+
+- 3.0.13 Neo Geo: the cart is now the official slot. for Android's Neo Geo cart (label on top, vents along the bottom) and its labels come from slot.'s own art collection first, then LaunchBox, then the box cover. Check a Neo Geo game's cart shape and label on the shelf.

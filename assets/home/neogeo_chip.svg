@@ -1,3 +1,33 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 110.0 56.0" width="110.0" height="56.0">
-  <rect x="0.5" y="0.5" width="109.0" height="55.0" rx="3" fill="#181a20" stroke="#606470" stroke-width="1"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 103.6 55.9" width="103.6" height="55.9">
+  <!-- Pins over the board's own pads (14 + 14), measured from neogeo_board.png (3.2.3-beta16). -->
+  <rect x="3.9" y="0" width="3.67" height="7.63" fill="#b3b3b8"/>
+  <rect x="10.9" y="0" width="3.67" height="7.63" fill="#b3b3b8"/>
+  <rect x="18.23" y="0" width="3.33" height="7.63" fill="#b3b3b8"/>
+  <rect x="25.23" y="0" width="3.33" height="7.63" fill="#b3b3b8"/>
+  <rect x="32.23" y="0" width="3.67" height="7.63" fill="#b3b3b8"/>
+  <rect x="39.57" y="0" width="3.33" height="7.63" fill="#b3b3b8"/>
+  <rect x="46.57" y="0" width="3.33" height="7.63" fill="#b3b3b8"/>
+  <rect x="53.57" y="0" width="3.67" height="7.63" fill="#b3b3b8"/>
+  <rect x="60.57" y="0" width="3.67" height="7.63" fill="#b3b3b8"/>
+  <rect x="67.9" y="0" width="3.33" height="7.63" fill="#b3b3b8"/>
+  <rect x="74.9" y="0" width="3.33" height="7.63" fill="#b3b3b8"/>
+  <rect x="81.9" y="0" width="3.67" height="7.63" fill="#b3b3b8"/>
+  <rect x="89.23" y="0" width="3.33" height="7.63" fill="#b3b3b8"/>
+  <rect x="96.23" y="0" width="3.33" height="7.63" fill="#b3b3b8"/>
+  <rect x="3.9" y="48.63" width="3.67" height="7.27" fill="#b3b3b8"/>
+  <rect x="10.9" y="48.63" width="3.67" height="7.27" fill="#b3b3b8"/>
+  <rect x="18.23" y="48.63" width="3.33" height="7.27" fill="#b3b3b8"/>
+  <rect x="25.23" y="48.63" width="3.33" height="7.27" fill="#b3b3b8"/>
+  <rect x="32.23" y="48.63" width="3.67" height="7.27" fill="#b3b3b8"/>
+  <rect x="39.57" y="48.63" width="3.33" height="7.27" fill="#b3b3b8"/>
+  <rect x="46.57" y="48.63" width="3.33" height="7.27" fill="#b3b3b8"/>
+  <rect x="53.57" y="48.63" width="3.67" height="7.27" fill="#b3b3b8"/>
+  <rect x="60.57" y="48.63" width="3.67" height="7.27" fill="#b3b3b8"/>
+  <rect x="67.9" y="48.63" width="3.33" height="7.27" fill="#b3b3b8"/>
+  <rect x="74.9" y="48.63" width="3.33" height="7.27" fill="#b3b3b8"/>
+  <rect x="81.9" y="48.63" width="3.67" height="7.27" fill="#b3b3b8"/>
+  <rect x="89.23" y="48.63" width="3.33" height="7.27" fill="#b3b3b8"/>
+  <rect x="96.23" y="48.63" width="3.33" height="7.27" fill="#b3b3b8"/>
+  <rect x="0" y="6.63" width="103.6" height="43" rx="1.55" fill="#1a1a1a"/>
+  <circle cx="6" cy="13.63" r="2" fill="#393b3e"/>
 </svg>

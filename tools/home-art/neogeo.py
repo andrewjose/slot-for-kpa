@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Draws the Neo Geo AES cartridge mould:
+"""SUPERSEDED in 3.0.13: the shelf now uses upstream slot.'s own Neo Geo AES cart (assets/home/neogeo_*,
+from Siham's kit and previews), which this script no longer draws. Kept for reference only: running
+it would overwrite those assets with the old drawing.
+
+Draws the (old) Neo Geo AES cartridge mould:
 assets/home/neogeo_{neutral,board,board_battery}.png, _shell.svg, _chip.svg.
 
 Original art (no photo, logo or product art), proportioned from a photo of a real

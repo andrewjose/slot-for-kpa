@@ -241,3 +241,5 @@ display can reach at least twice the game's frame rate.
   renders before/after comparison pictures.
 - **Device**: anything involving installs, refresh rate or real cores is
   tested on the KONKR. See the checklist in `HANDOFF.md`.
+
+- 3.0.13 Neo Geo: `home_art.rs` takes upstream's `neogeo` art (silhouette + opacity layers added to `MouldArt`); `NeoGeoArt` asks `SlotArtSet` (`NEOGEO.json`, keyed by set name) before LaunchBox and libretro in `DiscLabels.fill`; `_neogeo_art_v1` drops 3.0.12's Neo Geo labels once; cart cache `hd6`. See docs/home-moulds-accuracy.md and docs/art-sources.md.

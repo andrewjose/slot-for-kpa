@@ -51,7 +51,7 @@ A PlayStation, PS2, Saturn or Dreamcast game that has a printed disc picture now
 After playtesting 3.0.12 the drawn N64 cartridge and FDS disk did not look right, so these systems show their BOX ART in a box-shaped case.
 
 ### 1. Plain language
-FDS and N64 games now look like a game box with its cover on it, and PS2 games stay in the tall DVD case. No cartridge, disk or round disc is drawn for these three. Neo Geo is unchanged.
+FDS and N64 games now look like a game box with its cover on it, and PS2 games stay in the tall DVD case. No cartridge, disk or round disc is drawn for these three. (Neo Geo was unchanged at this step; see the Neo Geo section below.)
 
 ### 2. Engineer level
 `HomeMould::default_for` maps `Fds` and `N64` to the new `HomeMould::Box` (outline name `box`, drawn by `tools/home-art/box.py`) and keeps `Ps2` on `Dvd`. The cartridge and disk-card moulds stay in the code and Cart Studio's Shape list, but are no one's default. `is_box_art_platform` (Fds, N64, Ps2) also stops the automatic bare disc for PS2 (`disc_shell`), and `stale_media_label` makes the face code skip a label whose `.kind` sidecar says `cart` or `disc` (a 3.0.12 scan).
@@ -62,3 +62,20 @@ FDS and N64 games now look like a game box with its cover on it, and PS2 games s
 | box | 312x262 | 12,12,288,238 (1.21) | sticker 81,130 150x34; title 91,50 130x30 |
 
 Labels are letterboxed whole (`art::fit_label`), so a landscape N64 box (about 1.3) and a squarish FDS one (about 0.98) fit with small margins; the aspect is a compromise, not measured on libretro files. `HomeMould::platform` of Box is N64 and `Outline::platform` of Box is N64; an FDS cart whose shell names Box falls through to the default, which is Box as well. `body_foot_y` stands the old N64, Fds and NeoGeo moulds on their own height, since their system default is now the shorter box. Cart disk cache key `hd4` -> `hd5`. Not verified on device.
+
+## 3.0.13: the Neo Geo cart is upstream slot.'s
+
+### 1. Plain language
+The Neo Geo cart on the shelf is now the one from the official slot. for Android (Baggio94's): a wide cart with the label at the top and vents along the bottom, drawn from a real AES cartridge. The label is landscape and about half the width of the cart. The cart we drew ourselves in 3.0.12 looked wrong on device and is gone.
+
+### 2. Engineer level
+`art!("neogeo", ...)` in `slot-ui/src/home_art.rs` now carries upstream's numbers and two extra optional layers, `silhouette` (the outline, used for the shelf mask and shadow instead of the shell's own alpha, so the vent bevels do not leak into it) and `opacity` (how opaque a clear Cart Studio shell is, texel by texel instead of a flat 80%). `HomeMould::NeoGeo`, `Outline::NeoGeo` ("neogeo") and the saved shell files are unchanged, so a saved shell loads as before. The art (`assets/home/neogeo_*`) is copied from upstream's repository (credit in the table below and in `docs/art-sources.md`).
+
+### 3. Deep technical
+Credit: upstream comment "from Siham's kit and previews". Source: Baggio94/slot-for-android 3.3.1, `home_art.rs`.
+
+| Mould | Size | Well (x,y,w,h) | Footprints | Title chip |
+|---|---|---|---|---|
+| neogeo | 312x226 | 84,1,145,97 (1.495) | (52.1,89.2),(164.5,89.2) 103.6x55.9 | 153.2,28.6 108.6x33.3 |
+
+Shell colour [19,19,20]. PNGs are 936x678 (3x): neutral, board, board_battery, silhouette, opacity; shell/chip SVGs as upstream. `MouldArt` gained `silhouette`/`opacity` (a fourth `art!` arm); `home::mask`/`dense_mask` read the silhouette, `home::dense_opacity` feeds `cart.rs shell_face` for clear shells. Not ported: upstream's `lid`/`single_core` (no mould here uses them) and `home_material`. `body_foot_y` and the Neo Geo grow are untouched. Test: `home::tests::neo_geo_carts_wear_slots_own_aes_mould_with_the_label_at_the_top`. Cart disk cache key `hd5` -> `hd6`. `tools/home-art/neogeo.py` is superseded (it would overwrite these assets). Rendered with `examples/home_preview.rs` and a landscape sample label. Not verified on device.

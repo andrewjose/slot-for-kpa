@@ -85,11 +85,21 @@ class CartArtTest {
         assertNull(CartArt.keep("NEOGEO", 300, 300, render(300, 300, CartArt.Rect(100, 100, 110, 110))))
     }
 
-    @Test fun theNeoGeoCartWindowIsLandscapeLikeTheCartsLabel() {
-        // Sanity on the estimates: N64 label wider than tall on a near-square cart.
-        val box = CartArt.Rect(0, 0, 400, 360).let { CartArt.Rect(it.left + 1, it.top + 1, it.right - 1, it.bottom - 1) }
-        val keep = CartArt.keep("NEOGEO", 402, 362, render(402, 362, box))!!
-        assertTrue(keep.width.toFloat() / keep.height > 1.2f)
+    @Test fun theNeoGeoCartWindowIsSlotsAesLabelWell() {
+        // 3.0.13: slot.'s own AES cart (312 x 226): the label well is 145 x 97 at
+        // (84, 1), 47% of the width and 43% of the height, at the top.
+        val w = CartArt.WINDOWS.getValue("NEOGEO")
+        assertEquals(84f / 312, w[0], 1e-6f)
+        assertEquals(1f / 226, w[1], 1e-6f)
+        assertEquals(145f / 312, w[2], 1e-6f)
+        assertEquals(97f / 226, w[3], 1e-6f)
+        // A 624 x 452 render (2x) keeps a landscape label, ~1.5:1 like the well.
+        val box = CartArt.Rect(2, 2, 626, 454)
+        val keep = CartArt.keep("NEOGEO", 628, 456, render(628, 456, box))!!
+        val ratio = keep.width.toFloat() / keep.height
+        assertTrue("$ratio", ratio in 1.4f..1.6f)
+        // At the top of the cart: well above its middle.
+        assertTrue(keep.bottom < (box.top + box.bottom) / 2)
     }
 
     @Test fun theKindSidecarRoundTripsBesideTheLabel() {

@@ -252,3 +252,4 @@ Design/engine
 
 - 2026-12-08 12:10 Andrew: FDS is NOT high-end. Drop-ins now: _SLOT-DROPIN = original systems PLUS high-end (all systems, incl. fds); _SLOT-DROPIN-KPA = original systems only (gb gbc gba nes fds snes md). make_slot_dropin.py (in _NEEDS-PLAYTEST and tooling) updated, dry run OK; run with --apply (not applied yet).
 - 2026-12-08: 3.0.13 prepared locally (not pushed/released): FDS, N64, PS2 box art in a box-shaped case (Box mould, PS2 Dvd), Neo Geo unchanged; stale 3.0.12 scans dropped once. See RESUME.md and CHANGELOG.
+- 2026-12-08: 3.0.13 (local, unpushed) now also ports upstream slot.'s Neo Geo cart (assets/home/neogeo_*, silhouette/opacity layers) and asks slot.'s art set (NEOGEO.json by set name) first for its labels, then LaunchBox, then libretro; `_neogeo_art_v1` re-fetch, cache hd6. Preview: render with examples/home_preview.rs. Not on device; art set unreachable from the VM.

@@ -30,6 +30,9 @@ internal object NeoGeoSets {
         } catch (_: Exception) { emptyMap() }.also { sets = it }
     }
 
+    /** The whole set table (NeoGeoArt's key lookup). */
+    internal fun table(context: Context): Map<String, Entry> = all(context)
+
     private val TRAILING_SET = Regex("""\(([a-z0-9_]+)\)\s*$""")
 
     /** The set a file names: its name without the extension, lower case;

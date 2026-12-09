@@ -123,6 +123,14 @@ internal object DiscLabels {
         return true
     }
 
+    /** Marks a state that has dropped 3.0.12's Neo Geo labels (3.0.13). */
+    internal const val NEOGEO_ART_KEY = NeoGeoArt.RESET_KEY
+
+    /** 3.0.13: Neo Geo labels 3.0.12 saved are dropped once (NeoGeoArt.dropOldLabels). */
+    internal fun dropOldNeoGeoLabels(filesDir: File, state: JSONObject, all: List<Disc>): Boolean =
+        NeoGeoArt.dropOldLabels(filesDir, File(filesDir, COVERS), state,
+            all.filter { it.platform == Systems.NEOGEO }.map { it.uri })
+
     /** The miss list; before the first v3 write, v2's misses minus PS2 discs. */
     private fun state(context: Context, all: List<Disc>): JSONObject {
         val current = File(context.filesDir, STATE)
@@ -316,6 +324,7 @@ internal object DiscLabels {
         if (all.isEmpty()) return false
         val state = state(context, all)
         var dirty = dropStaleScans(context, state, all)
+        dirty = dropOldNeoGeoLabels(context.filesDir, state, all) || dirty
         if (!state.optBoolean(CART_ART_KEY)) {
             // Load the media platforms' lists (the old 3-column ones are
             // refetched once); the recheck waits until one has cart/disc art.
@@ -339,7 +348,24 @@ internal object DiscLabels {
                 var png: ByteArray? = null
                 var japanese = false
                 var kind: String? = null
-                if (CartArt.wantsMedia(disc.platform)) {
+                if (disc.platform == Systems.NEOGEO) {
+                    // 3.0.13: slot. for Android's own art set first (its label
+                    // scans fit the AES cart's well); LaunchBox's cart scan and
+                    // libretro's box art stay behind it, in that order.
+                    try {
+                        NeoGeoArt.fetch(context, fileName, disc.title)?.let { scan ->
+                            shrink(scan)?.let { cut ->
+                                png = cut
+                                name = fileName
+                                kind = CartArt.KIND_CART
+                            }
+                        }
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Own art set unavailable for ${fileName.take(60)}", error)
+                    }
+                    if (!shouldContinue()) { outcome = "INTERRUPTED"; break }
+                }
+                if (png == null && CartArt.wantsMedia(disc.platform)) {
                     // Cart or disc art first; the box exactly as before when
                     // LaunchBox has none (or can't be reached right now).
                     try {

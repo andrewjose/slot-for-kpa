@@ -29,8 +29,9 @@ internal object SlotArtSet {
     private const val MAX_INDEX = 16 * 1024 * 1024
     private const val MAX_FILE = 6 * 1024 * 1024
     private val filePath = Regex("files/[0-9a-f]{2}/[0-9a-f]{40}\\.(png|webp|jpg)")
+    // 3.0.13: the Neo Geo's index (NEOGEO.json), keyed by set name in lower case.
     private val platforms = setOf(Systems.GB, Systems.GBC, Systems.GBA,
-        Systems.NES, Systems.SNES, Systems.MD)
+        Systems.NES, Systems.SNES, Systems.MD, Systems.NEOGEO)
 
     class Entry(val type: String, val region: String, val file: String) {
         val url: String get() = BASE + file
@@ -46,13 +47,25 @@ internal object SlotArtSet {
     @Synchronized
     fun entries(context: Context, platform: String, crc: String): List<Entry>? {
         val index = index(context, platform) ?: return null
-        val list = index.optJSONArray(crc.uppercase()) ?: return null
+        // The Neo Geo's are keyed by set name, in lower case.
+        val list = index.optJSONArray(crc.uppercase()) ?: index.optJSONArray(crc.lowercase()) ?: return null
         return (0 until list.length()).mapNotNull { i ->
             val e = list.optJSONArray(i) ?: return@mapNotNull null
             val file = e.optString(2)
             if (e.length() < 3 || !filePath.matches(file)) null
             else Entry(e.optString(0), e.optString(1), file)
         }
+    }
+
+    /** A Neo Geo set's own name, else the set it is a clone of as FinalBurn
+     *  Neo names clones (the parent's name and a letter or two: mslugh is
+     *  mslug's), as the set knows it: the longest such name it lists.
+     *  Ported from upstream slot. 3.2.x. */
+    @Synchronized
+    fun neoGeoSet(context: Context, stem: String): String? {
+        val name = stem.lowercase(java.util.Locale.ROOT)
+        if (entries(context, Systems.NEOGEO, name) != null) return name
+        return NeoGeoArt.parentSet(name) { entries(context, Systems.NEOGEO, it) != null }
     }
 
     private fun index(context: Context, platform: String): JSONObject? {

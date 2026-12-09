@@ -209,7 +209,21 @@ pub(crate) fn dense_decal(m: HomeMould) -> Option<Arc<Vec<u8>>> {
 /// The outline at 1x: the neutral shell's own alpha.
 pub(crate) fn mask(m: HomeMould) -> &'static [u8] {
     static CACHE: [OnceLock<Vec<u8>>; HomeMould::ALL.len()] = [const { OnceLock::new() }; HomeMould::ALL.len()];
-    CACHE[m.index()].get_or_init(|| neutral(m).iter().skip(3).step_by(4).copied().collect())
+    CACHE[m.index()].get_or_init(|| match m.art().silhouette {
+        Some(png) => {
+            let (w, h) = m.size();
+            decoded(png, w, h).iter().skip(3).step_by(4).copied().collect()
+        }
+        None => neutral(m).iter().skip(3).step_by(4).copied().collect(),
+    })
+}
+
+/// A clear shell's opacity at panel density, one byte a texel, where the
+/// mould has its own (see `MouldArt::opacity`).
+pub(crate) fn dense_opacity(m: HomeMould) -> Option<Arc<Vec<u8>>> {
+    let (w, h) = m.size();
+    let rgba = crate::bitmaps::dense_png(m.art().opacity?, w, h);
+    Some(Arc::new(rgba.iter().step_by(4).copied().collect()))
 }
 
 /// The outline at panel density.
@@ -221,7 +235,13 @@ pub(crate) fn dense_mask(m: HomeMould) -> Arc<Vec<u8>> {
     cache
         .entry(key)
         .or_insert_with(|| {
-            let big = crate::bitmaps::dense_shell(crate::bitmaps::Mould::Home(m), false);
+            let big = match m.art().silhouette {
+                Some(png) => {
+                    let (w, h) = m.size();
+                    crate::bitmaps::dense_png(png, w, h)
+                }
+                None => crate::bitmaps::dense_shell(crate::bitmaps::Mould::Home(m), false),
+            };
             Arc::new(big.iter().skip(3).step_by(4).copied().collect())
         })
         .clone()
@@ -346,14 +366,19 @@ mod tests {
     }
 
     #[test]
-    fn neo_geo_carts_wear_their_own_mould_with_a_small_landscape_label() {
+    fn neo_geo_carts_wear_slots_own_aes_mould_with_the_label_at_the_top() {
         assert_eq!(HomeMould::default_for(Platform::NeoGeo), Some(HomeMould::NeoGeo));
-        // A real AES label is a small landscape strip (~1.9:1), not the whole face.
-        let (_, _, lw, lh) = HomeMould::NeoGeo.art().label;
-        assert!((lw as f32 / lh as f32 - 1.9).abs() < 0.05, "{lw}x{lh}");
+        // 3.0.13: upstream slot.'s AES cart (312 x 226): the label well is 47% of the
+        // face's width and 43% of its height, flush with its top, centred.
+        let (lx, ly, lw, lh) = HomeMould::NeoGeo.art().label;
         let (w, h) = HomeMould::NeoGeo.size();
-        assert!((w as f32 / h as f32 - 1.39).abs() < 0.03, "{w}x{h}");
-        assert!(lw * lh * 4 < w * h, "the label stays well under a quarter of the face");
+        assert_eq!((w, h), (312, 226));
+        assert_eq!((lx, ly, lw, lh), (84, 1, 145, 97));
+        assert!((lw as f32 / w as f32 - 0.47).abs() < 0.01 && (lh as f32 / h as f32 - 0.43).abs() < 0.01);
+        assert!(((lx + lw / 2) as f32 - w as f32 / 2.0).abs() < 2.0, "the well is centred");
+        // The silhouette and clear-shell opacity ship with the mould.
+        assert!(HomeMould::NeoGeo.art().silhouette.is_some() && HomeMould::NeoGeo.art().opacity.is_some());
+        assert_eq!(mask(HomeMould::NeoGeo).len(), (w * h) as usize);
         assert_eq!(slot_store::Outline::parse("neogeo"), Some(slot_store::Outline::NeoGeo));
         assert_eq!(HomeMould::NeoGeo.outline().platform(), Some(Platform::NeoGeo));
     }

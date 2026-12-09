@@ -451,3 +451,5 @@ detection. All 26 `u_mode` values compile under GLSL ES 1.00 on Mesa.
 - Label guessing can pick the wrong game in a series (numbered sequels). That
   is why Clear and Search exist.
 - `gexpress.pce` is not bundled because slot. requires 256 KiB System Cards.
+
+- 3.0.13 Neo Geo: well (84,1,145,97) on 312x226, `CartArt.WINDOWS["NEOGEO"]` = (84/312, 1/226, 145/312, 97/226); `SlotArtSet.platforms += NEOGEO`, `entries()` falls back to the lower-case key, `NeoGeoArt.keyIn/pick/dropOldLabels`; art-set index unreachable from the VM (format from upstream's code), `DiscLabels.fill` not compiled off-device.

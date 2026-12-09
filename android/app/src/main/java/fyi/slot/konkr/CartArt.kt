@@ -59,8 +59,10 @@ internal object CartArt {
 
     /** x, y, w, h as fractions of the render's outline. */
     val WINDOWS: Map<String, FloatArray> = mapOf(
-        // Neo Geo AES: the label fills the front but for the grip ridges at the top and sides.
-        Systems.NEOGEO to floatArrayOf(0.08f, 0.10f, 0.84f, 0.74f),
+        // Neo Geo AES (3.0.13: slot.'s own mould, home_art.rs "neogeo"): the
+        // label is the 145 x 97 well at the top of the 312 x 226 face, flush
+        // with its top edge (x 84, y 1): 47% of the width, 43% of the height.
+        Systems.NEOGEO to floatArrayOf(84f / 312, 1f / 226, 145f / 312, 97f / 226),
     )
 
     private const val OPAQUE = 128
