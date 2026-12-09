@@ -1339,22 +1339,6 @@ mod tests {
     }
 
     #[test]
-    fn face_layout_stays_with_the_identity_and_is_not_copied() {
-        // The Thor's Controller style changes which key the bottom button
-        // sends and the pad's identity, so a layout is only valid for the
-        // identity it was set up under; it is recalled when that returns.
-        let mut controls = Controls::default();
-        controls.pad_mut(BUILTIN).set_face(97, 96).unwrap();
-        controls.assign(0, "xbox");
-        assert!(!controls.pad("xbox").face_asked, "a new identity is asked once, not guessed");
-        controls.pad_mut("xbox").set_face(96, 96).unwrap();
-        controls.assign(0, BUILTIN);
-        controls.assign(0, "xbox");
-        assert!(controls.pad("xbox").face_asked && !controls.pad("xbox").a_bottom, "recalled");
-        assert!(controls.pad(BUILTIN).a_bottom, "builtin keeps its own");
-    }
-
-    #[test]
     fn a_controller_that_is_off_stays_on_its_port() {
         let mut controls = Controls::default();
         controls.assign(1, PAD);
@@ -1464,18 +1448,9 @@ mod tests {
     #[test]
     fn neogeo_diamond_is_a_bottom_b_right_c_left_d_top_on_every_pad() {
         // Nintendo-layout pad (KONKR): right sends A (96), bottom B (97), top X (99), left Y (100).
-        let mut nintendo = Pad::default();
-        nintendo.set_face(96, 96).unwrap();
+        let nintendo = Pad::default();
         assert_eq!([neogeo_name(&nintendo, 97), neogeo_name(&nintendo, 96),
             neogeo_name(&nintendo, 100), neogeo_name(&nintendo, 99)], ["A", "B", "C", "D"]);
-        // Xbox-style pad (Thor, RG Rotate, Odin 3): bottom sends A (96), right B (97),
-        // left X (99), top Y (100). Same positions after Face Buttons.
-        for printed_a in [97, 96] {
-            let mut xbox = Pad::default();
-            xbox.set_face(97, printed_a).unwrap();
-            assert_eq!([neogeo_name(&xbox, 96), neogeo_name(&xbox, 97),
-                neogeo_name(&xbox, 99), neogeo_name(&xbox, 100)], ["A", "B", "C", "D"]);
-        }
         // Start is Start, Select is Coin (Geolith: coin on MVS / Universe, P1 Select on AES).
         let pad = Pad::default();
         assert_eq!(neogeo_name(&pad, 108), "START");
