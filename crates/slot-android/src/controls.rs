@@ -117,8 +117,9 @@ impl Pad {
 
     /// Face Layout "Swap A-B X-Y": this pad's right/bottom and top/left face
     /// keys are read the other way round (a pad that sends Android's A for
-    /// its bottom button, with no vendor toggle). It only moves this pad's
-    /// keys; menus are Swap Menu A/B's.
+    /// its bottom button, with no vendor toggle). It edits this pad's key map,
+    /// and the key map is applied before `menu_action`, so it moves this pad's
+    /// menus too; Swap Menu A/B is a separate global flip on top of that.
     pub fn face_swapped(&self) -> bool {
         [(4, 97), (5, 96), (6, 100), (7, 99)].iter().all(|&(button, code)| self.bind(button) == Some(code))
     }
@@ -1526,7 +1527,7 @@ mod tests {
         // Back to As Sent: the defaults, nothing stored.
         thor.set_face_swapped(false);
         assert!(thor.binds.is_empty() && !thor.face_swapped());
-        // The menus' Swap A/B is a different switch.
+        // Swap Menu A/B is a separate global switch (flips A/B in menus on top of any Face Layout).
         let mut c = Controls::default();
         c.pad_mut(BUILTIN).set_face_swapped(true);
         assert!(!c.menu_swap_ab);
