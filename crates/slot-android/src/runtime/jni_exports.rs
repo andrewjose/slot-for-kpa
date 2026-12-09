@@ -1284,3 +1284,12 @@ pub extern "system" fn Java_fyi_slot_konkr_SlotLog_nativeLogEnabled(
 ) -> u8 {
     crate::debug_log::enabled() as u8
 }
+
+/// Whether this APK carries a bundled BIOS (assets/bios/, personal builds):
+/// a missing-BIOS launch error says to install the personal APK when not.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSetBundledBios(
+    _env: *mut c_void, _this: *mut c_void, present: jboolean,
+) {
+    crate::game::set_bundled_bios(present != 0);
+}

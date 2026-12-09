@@ -579,6 +579,29 @@ pub(crate) fn check_fds_bios(bios: &Path) -> Result<(), String> {
     Err(format!("Famicom Disk System needs {FDS_BIOS} in the BIOS folder (not found)"))
 }
 
+/// Whether the APK carries a bundled BIOS: 0 unknown (not told yet),
+/// 1 none (a public build), 2 yes (a personal build). MainActivity says so
+/// after seeding the bundled BIOS (nativeSetBundledBios).
+static BUNDLED_BIOS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_bundled_bios(present: bool) {
+    BUNDLED_BIOS.store(if present { 2 } else { 1 }, std::sync::atomic::Ordering::Release);
+}
+
+/// A missing-BIOS launch error, with where to get one when this build has
+/// no bundled BIOS (`bundled`: None not known yet, then nothing is added).
+pub(crate) fn missing_bios_hint(error: String, bundled: Option<bool>) -> String {
+    if bundled == Some(false) {
+        format!("{error}; this build has no bundled BIOS, install the personal APK")
+    } else {
+        error
+    }
+}
+
+fn bundled_bios() -> Option<bool> {
+    match BUNDLED_BIOS.load(std::sync::atomic::Ordering::Acquire) { 1 => Some(false), 2 => Some(true), _ => None }
+}
+
 /// Geolith's geolith_region; Auto leaves the core's own.
 pub(crate) fn geolith_region(region: crate::settings::NeoGeoRegion) -> Option<&'static str> {
     use crate::settings::NeoGeoRegion::*;
@@ -894,12 +917,14 @@ impl GameSession {
                 .map_err(|e| format!("Cannot prepare the Neo Geo BIOS links: {e}"))?;
             log_launch_timing(&format!("Neo Geo BIOS: {files:?}, System {:?}, Region {:?}",
                 neogeo_bios.system, neogeo_bios.region));
-            geolith_type = neogeo_system(neogeo_bios.system, files).map_err(str::to_string)?;
+            // Neither neogeo.zip nor aes.zip (as chosen) in the BIOS folder.
+            geolith_type = neogeo_system(neogeo_bios.system, files)
+                .map_err(|e| missing_bios_hint(e.to_string(), bundled_bios()))?;
             check_mvs_region_bios(geolith_type, neogeo_bios.region, files)?;
             system_dir = dir;
         }
         if platform == Platform::Fds {
-            check_fds_bios(&bios)?;
+            check_fds_bios(&bios).map_err(|e| missing_bios_hint(e, bundled_bios()))?;
         }
         let mut geolith_init = vec![
             ("geolith_system_type".to_string(), geolith_type.to_string()),
@@ -3169,6 +3194,15 @@ mod pokemon_flash_guard_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let err = check_fds_bios(&dir).unwrap_err();
         assert!(err.contains("disksys.rom") && err.contains("BIOS folder"), "{err}");
+        // A public build (no bundled BIOS) says where to get one; a personal
+        // build, or before MainActivity has said, keeps the plain text.
+        let hinted = missing_bios_hint(err.clone(), Some(false));
+        assert_eq!(hinted, format!("{err}; this build has no bundled BIOS, install the personal APK"));
+        assert!(hinted.chars().count() <= 140, "fits under the error sentence: {hinted}");
+        assert_eq!(missing_bios_hint(err.clone(), Some(true)), err);
+        assert_eq!(missing_bios_hint(err.clone(), None), err);
+        let neo = neogeo_system(crate::settings::NeoGeoSystem::Auto, NeoGeoFiles::default()).unwrap_err();
+        assert!(missing_bios_hint(neo.into(), Some(false)).chars().count() <= 140);
         std::fs::write(dir.join("disksys.rom"), [0u8; 8192]).unwrap();
         assert_eq!(check_fds_bios(&dir), Ok(()));
         let _ = std::fs::remove_dir_all(&dir);

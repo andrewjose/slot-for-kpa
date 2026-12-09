@@ -133,6 +133,7 @@ open class MainActivity : Activity() {
     external fun nativePadAnalog(device: Int, lx: Float, ly: Float, rx: Float, ry: Float)
     /** Every controller connected now, as [{"id","name","fp"}]. */
     external fun nativeControllers(json: String)
+    external fun nativeSetBundledBios(present: Boolean)
     external fun nativeResetInput()
     external fun nativeExternalReturn()
     external fun nativePerformanceStats(): String?
@@ -1368,6 +1369,8 @@ open class MainActivity : Activity() {
             try {
                 val added = BiosLibrary.seedBundled(this)
                 if (added.isNotEmpty()) Log.i(TAG, "Bundled BIOS installed: $added")
+                // A public build has none: a missing-BIOS error says where to get one.
+                nativeSetBundledBios(BiosLibrary.hasBundled(this))
             } catch (error: Exception) {
                 Log.e(TAG, "Bundled BIOS failed", error)
             }
