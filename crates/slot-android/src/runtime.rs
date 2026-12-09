@@ -893,7 +893,7 @@ const RECENTS_RACK: usize = Platform::ALL.len();
 const FAVORITES_RACK: usize = RECENTS_RACK + 1;
 
 /// Every Settings value face, by index: setting_face gives these indices.
-const SETTING_VALUE_NAMES: [&str; 189] = ["2×", "3×", "4×", "6×", "ON", "OFF",
+const SETTING_VALUE_NAMES: [&str; 193] = ["2×", "3×", "4×", "6×", "ON", "OFF",
                               "LCD3x", "Grid", "Dot", "Simpletex",
                               "STANDARD", "RESPONSIVE", "1 FRAME", "2 FRAMES",
                               "DISPLAY SYNC", "TURBO A/B", "A/B",
@@ -963,9 +963,15 @@ const SETTING_VALUE_NAMES: [&str; 189] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                // 183: Neo Geo Pocket / WonderSwan Language.
                                "ENGLISH", "JAPANESE",
                                // 185: WonderSwan Palette (WS_PALETTES' order).
-                               "GRAYSCALE", "WONDERSWAN", "WONDERSWAN COLOR", "SWANCRYSTAL"];
+                               "GRAYSCALE", "WONDERSWAN", "WONDERSWAN COLOR", "SWANCRYSTAL",
+                               // 189 (OWN_BEZEL_VALUES): slot.'s own Neo Geo
+                               // Pocket and WonderSwan overlays (AUTO is 66).
+                               "NEO GEO POCKET", "NGP COLOR", "WONDERSWAN", "WONDERSWAN COLOR"];
 /// SETTING_VALUE_NAMES' Language values (English, Japanese).
 const LANGUAGE_VALUE: usize = 183;
+/// SETTING_VALUE_NAMES' own overlay names: Neo Geo Pocket, NGP Color,
+/// WonderSwan, WonderSwan Color.
+const OWN_BEZEL_VALUES: usize = 189;
 /// SETTING_VALUE_NAMES' WonderSwan Palette values.
 const WS_PALETTE_VALUE: usize = 185;
 /// SETTING_VALUE_NAMES' Neo Geo System values; Region's are NEOGEO_REGION_VALUE.
@@ -1114,6 +1120,8 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         83 => if settings.bfi_frames == 0 { 66 } else { 54 + usize::from(settings.bfi_frames.min(3)) },
         75 => bezel_value(scoped.bezel_tgcd),
         105 => bezel_value(scoped.bezel_neogeo),
+        crate::settings::BEZEL_NGP_KEY => bezel_value(scoped.bezel_ngp),
+        crate::settings::BEZEL_WS_KEY => bezel_value(scoped.bezel_ws),
         106 => NEOGEO_SYSTEM_VALUE + crate::settings::NeoGeoSystem::ALL.iter()
             .position(|c| *c == settings.neogeo_system).unwrap_or(0),
         107 => match settings.neogeo_region {
@@ -1276,6 +1284,10 @@ fn bezel_value(bezel: crate::settings::Bezel) -> usize {
         Snes => 83, SnesAlt => 84, SnesGrayLogo => 85, SnesGrayLogoAlt => 86,
         GenesisClassic => 87, Genesis => 88, MegaDrive => 89,
         Psx => 116, Turbografx => 117, PcEngine => 118, NeoGeo => 161,
+        // slot.'s own Neo Geo Pocket and WonderSwan overlays.
+        NgpAuto | WsAuto => 66,
+        Ngp => OWN_BEZEL_VALUES, NgpColor => OWN_BEZEL_VALUES + 1,
+        Ws => OWN_BEZEL_VALUES + 2, WsColor => OWN_BEZEL_VALUES + 3,
     }
 }
 
@@ -5686,10 +5698,14 @@ impl Engine {
         use crate::settings::Bezel;
         use video_mode::WatomskFit;
         let platform=self.current_cart_platform();
-        let bezel=self.game_settings().bezel_for(platform);
+        // AUTO (Neo Geo Pocket, WonderSwan): the Color logo for a Color
+        // game, the plain one otherwise (upstream 3.0).
+        let colour=self.game.as_ref().is_some_and(GameSession::colour);
+        let bezel=self.game_settings().bezel_for(platform).resolve(colour);
         let panel=panel_size();
         let fit=video_mode::watomsk_fit(bezel,platform,self.video_mode,panel,self.home_shape());
-        let top=matches!(fit,Some(WatomskFit::Band(_)));
+        let top=matches!(fit,Some(WatomskFit::Band(_)
+            |WatomskFit::Own(slot_ui::own_overlay::Place::Band,_)));
         if top!=self.picture_top {
             self.picture_top=top;
             self.apply_video_geometry();
@@ -5715,25 +5731,26 @@ impl Engine {
             (key,fit_overlay(&slot_bezel_sized(&master,(mw,mh)),panel,window))
         } else {
             let fit=fit?;
-            let design=bezel.watomsk()?;
             let key=(bezel,platform,panel,rect(match fit {
-                WatomskFit::Side(_,r)|WatomskFit::Band(r)=>r,
+                WatomskFit::Side(_,r)|WatomskFit::Band(r)|WatomskFit::Own(_,r)=>r,
             }));
             // On the KONKR the 3:2 game frame is the whole panel.
             let area=if fitted_canvas() {whole} else {slot_gfx::default_area()};
             if let Some((tex,fitted))=self.fitted_bezel {
                 if fitted==key {return Some((tex,area));}
             }
-            use slot_ui::{watomsk, fit_overlay::{fit_band, fit_overlay}};
+            use slot_ui::{watomsk, own_overlay, fit_overlay::{fit_band, fit_overlay}};
             let rgba=match fit {
                 WatomskFit::Side(shape,window)=>{
-                    let side=watomsk::side(design,shape)?;
+                    let side=watomsk::side(bezel.watomsk()?,shape)?;
                     fit_overlay(&side.art(),panel,window)
                 }
                 WatomskFit::Band(pic)=>{
-                    let band=watomsk::band(design)?;
+                    let band=watomsk::band(bezel.watomsk()?)?;
                     fit_band(&band.art(),panel,pic)
                 }
+                // slot.'s own: drawn for the panel around the picture.
+                WatomskFit::Own(place,pic)=>own_overlay::draw(bezel.own(colour)?,place,panel,pic)?,
             };
             let tex=self.bezel_texture(panel,&rgba);
             self.fitted_bezel=Some((tex,key));
@@ -5781,9 +5798,11 @@ impl Engine {
             // bezel where the screen leaves room (bezel_offered).
             (Platform::NeoGeo,false)=>&[120,124],
             (Platform::NeoGeo,true)=>&[120,124,90],
-            // Neo Geo Pocket and WonderSwan: Screen Size and Shader (no
-            // overlays); LCD Effect and Frame Blending follow (look_rows).
-            (Platform::Ngp | Platform::Ws,_)=>&[120,124],
+            // Neo Geo Pocket and WonderSwan: Screen Size and Shader, and
+            // slot.'s own overlay where the screen leaves room; LCD Effect
+            // and Frame Blending follow (look_rows).
+            (Platform::Ngp | Platform::Ws,false)=>&[120,124],
+            (Platform::Ngp | Platform::Ws,true)=>&[120,124,90],
             (Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast,_)=>&[],
         }
     }
@@ -5811,8 +5830,10 @@ impl Engine {
             (Platform::Tgcd,true)=>&[SCREEN_SIZE_KEY,73,75],
             (Platform::NeoGeo,false)=>&[SCREEN_SIZE_KEY,103],
             (Platform::NeoGeo,true)=>&[SCREEN_SIZE_KEY,103,105],
-            (Platform::Ngp,_)=>&[SCREEN_SIZE_KEY,crate::settings::SHADER_NGP_KEY],
-            (Platform::Ws,_)=>&[SCREEN_SIZE_KEY,crate::settings::SHADER_WS_KEY],
+            (Platform::Ngp,false)=>&[SCREEN_SIZE_KEY,crate::settings::SHADER_NGP_KEY],
+            (Platform::Ngp,true)=>&[SCREEN_SIZE_KEY,crate::settings::SHADER_NGP_KEY,crate::settings::BEZEL_NGP_KEY],
+            (Platform::Ws,false)=>&[SCREEN_SIZE_KEY,crate::settings::SHADER_WS_KEY],
+            (Platform::Ws,true)=>&[SCREEN_SIZE_KEY,crate::settings::SHADER_WS_KEY,crate::settings::BEZEL_WS_KEY],
             (Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast,_)=>&[],
         }
     }
@@ -5917,11 +5938,13 @@ impl Engine {
             (Platform::NeoGeo,false,false)=>&[120,124,157,158],
             (Platform::NeoGeo,false,true)=>&[120,124,90,157,158],
             // The Neo Geo Pocket picks Beetle NeoPop or RACE; the WonderSwan
-            // has one core. No overlays.
+            // has one core. Bezel: slot.'s own overlays, where they fit.
             (Platform::Ngp,true,_)=>&[118,124],
-            (Platform::Ngp,false,_)=>&[118,120,124],
+            (Platform::Ngp,false,false)=>&[118,120,124],
+            (Platform::Ngp,false,true)=>&[118,120,124,90],
             (Platform::Ws,true,_)=>&[124],
-            (Platform::Ws,false,_)=>&[120,124],
+            (Platform::Ws,false,false)=>&[120,124],
+            (Platform::Ws,false,true)=>&[120,124,90],
             (Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast,_,_)=>&[],
         }
     }
@@ -5963,9 +5986,11 @@ impl Engine {
             (Platform::NeoGeo,false,false)=>&[SCREEN_SIZE_KEY,103,106,107],
             (Platform::NeoGeo,false,true)=>&[SCREEN_SIZE_KEY,103,105,106,107],
             (Platform::Ngp,true,_)=>&[crate::settings::CORE_NGP_KEY,crate::settings::SHADER_NGP_KEY],
-            (Platform::Ngp,false,_)=>&[crate::settings::CORE_NGP_KEY,SCREEN_SIZE_KEY,crate::settings::SHADER_NGP_KEY],
+            (Platform::Ngp,false,false)=>&[crate::settings::CORE_NGP_KEY,SCREEN_SIZE_KEY,crate::settings::SHADER_NGP_KEY],
+            (Platform::Ngp,false,true)=>&[crate::settings::CORE_NGP_KEY,SCREEN_SIZE_KEY,crate::settings::SHADER_NGP_KEY,crate::settings::BEZEL_NGP_KEY],
             (Platform::Ws,true,_)=>&[crate::settings::SHADER_WS_KEY],
-            (Platform::Ws,false,_)=>&[SCREEN_SIZE_KEY,crate::settings::SHADER_WS_KEY],
+            (Platform::Ws,false,false)=>&[SCREEN_SIZE_KEY,crate::settings::SHADER_WS_KEY],
+            (Platform::Ws,false,true)=>&[SCREEN_SIZE_KEY,crate::settings::SHADER_WS_KEY,crate::settings::BEZEL_WS_KEY],
             (Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast,_,_)=>&[],
         }
     }
@@ -6261,7 +6286,7 @@ impl Engine {
             }
         } else { return; }
         self.game_emulation=Some(profile);
-        if matches!(key,26|27) {self.tell_hidden_bezel();}
+        if matches!(key,26|27|crate::settings::BEZEL_NGP_KEY|crate::settings::BEZEL_WS_KEY) {self.tell_hidden_bezel();}
         let view=self.game_settings();
         if game_look_key(key) {
             self.apply_game_look();
@@ -9746,9 +9771,16 @@ mod settings_value_tests {
         }
         use crate::settings::Bezel;
         for bezel in Bezel::GB.into_iter().chain(Bezel::GBC).chain(Bezel::GBA)
-            .chain(Bezel::NES).chain(Bezel::SNES).chain(Bezel::MD) {
+            .chain(Bezel::NES).chain(Bezel::SNES).chain(Bezel::MD)
+            .chain(Bezel::NGP).chain(Bezel::WS) {
             assert!(bezel_value(bezel) < SETTING_VALUE_NAMES.len(), "{bezel:?}");
         }
+        assert_eq!(SETTING_VALUE_NAMES[bezel_value(Bezel::NgpAuto)], "AUTO");
+        assert_eq!(SETTING_VALUE_NAMES[bezel_value(Bezel::WsAuto)], "AUTO");
+        assert_eq!(SETTING_VALUE_NAMES[bezel_value(Bezel::Ngp)], "NEO GEO POCKET");
+        assert_eq!(SETTING_VALUE_NAMES[bezel_value(Bezel::NgpColor)], "NGP COLOR");
+        assert_eq!(SETTING_VALUE_NAMES[bezel_value(Bezel::Ws)], "WONDERSWAN");
+        assert_eq!(SETTING_VALUE_NAMES[bezel_value(Bezel::WsColor)], "WONDERSWAN COLOR");
     }
 }
 

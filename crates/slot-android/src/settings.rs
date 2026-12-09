@@ -337,6 +337,12 @@ pub enum Bezel {
     Psx, Turbografx, PcEngine,
     // His Neo Geo overlay.
     NeoGeo,
+    // slot.'s own overlays for the Neo Geo Pocket and WonderSwan (upstream
+    // 3.0, in Watomsk's style; Siham 2026-11-21): AUTO shows the Color
+    // logo for a Color game, the plain one otherwise. Saved under
+    // upstream's names.
+    NgpAuto, Ngp, NgpColor,
+    WsAuto, Ws, WsColor,
 }
 impl Bezel {
     /// GB and GBC also keep the slot. bezel; every system's own Watomsk
@@ -354,6 +360,8 @@ impl Bezel {
     /// TurboGrafx-CD: the TurboGrafx-16 frame first, then the PC Engine.
     pub const TGCD: [Bezel; 3] = [Bezel::None, Bezel::Turbografx, Bezel::PcEngine];
     pub const NEOGEO: [Bezel; 2] = [Bezel::None, Bezel::NeoGeo];
+    pub const NGP: [Bezel; 4] = [Bezel::None, Bezel::NgpAuto, Bezel::Ngp, Bezel::NgpColor];
+    pub const WS: [Bezel; 4] = [Bezel::None, Bezel::WsAuto, Bezel::Ws, Bezel::WsColor];
     /// PSP games play in PPSSPP: no bezel of slot.'s.
     pub const PSP: [Bezel; 1] = [Bezel::None];
     pub fn list(platform: slot_store::Platform) -> &'static [Bezel] {
@@ -369,9 +377,10 @@ impl Bezel {
             Platform::Psx => &Self::PSX,
             Platform::Tgcd => &Self::TGCD,
             Platform::NeoGeo => &Self::NEOGEO,
-            // No overlays for the Neo Geo Pocket and WonderSwan either.
-            Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast
-            | Platform::Ngp | Platform::Ws => &Self::PSP,
+            Platform::Ngp => &Self::NGP,
+            Platform::Ws => &Self::WS,
+            Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn
+            | Platform::Dreamcast => &Self::PSP,
         }
     }
     pub fn step_in(self,list:&[Bezel],right:bool)->Self {
@@ -384,6 +393,9 @@ impl Bezel {
         use slot_ui::watomsk::Design as D;
         Some(match self {
             Bezel::None | Bezel::Default => return None,
+            // slot.'s own: Bezel::own.
+            Bezel::NgpAuto | Bezel::Ngp | Bezel::NgpColor
+            | Bezel::WsAuto | Bezel::Ws | Bezel::WsColor => return None,
             Bezel::Gb => D::Gb, Bezel::Pocket => D::Pocket, Bezel::Color => D::Color,
             Bezel::GbaClassic => D::GbaClassic, Bezel::Gba => D::Gba,
             Bezel::GbaSp => D::GbaSp, Bezel::GbaAlt => D::GbaAlt,
@@ -396,11 +408,38 @@ impl Bezel {
             Bezel::PcEngine => D::PcEngine, Bezel::NeoGeo => D::NeoGeo,
         })
     }
+    /// Which of slot.'s own overlays (slot_ui::own_overlay); `colour`: the
+    /// game is a Neo Geo Pocket Color or WonderSwan Color one (for AUTO).
+    pub fn own(self, colour: bool) -> Option<slot_ui::own_overlay::Design> {
+        use slot_ui::own_overlay::Design as D;
+        Some(match self {
+            Bezel::NgpAuto if colour => D::NeoGeoPocketColor,
+            Bezel::NgpAuto | Bezel::Ngp => D::NeoGeoPocket,
+            Bezel::NgpColor => D::NeoGeoPocketColor,
+            Bezel::WsAuto if colour => D::WonderSwanColor,
+            Bezel::WsAuto | Bezel::Ws => D::WonderSwan,
+            Bezel::WsColor => D::WonderSwanColor,
+            _ => return None,
+        })
+    }
+    /// AUTO made definite for the game played: the Color design for a
+    /// Color game, the plain one otherwise. Other choices are kept.
+    pub fn resolve(self, colour: bool) -> Self {
+        match self {
+            Bezel::NgpAuto => if colour { Bezel::NgpColor } else { Bezel::Ngp },
+            Bezel::WsAuto => if colour { Bezel::WsColor } else { Bezel::Ws },
+            bezel => bezel,
+        }
+    }
 }
 
 fn bezel_nes_default() -> Bezel { Bezel::Nes }
 fn bezel_snes_default() -> Bezel { Bezel::Snes }
 fn bezel_md_default() -> Bezel { Bezel::GenesisClassic }
+// The Neo Geo Pocket and WonderSwan start with their overlay, where it has
+// room (upstream 3.0); their settings are new, so no earlier choice is lost.
+fn bezel_ngp_default() -> Bezel { Bezel::NgpAuto }
+fn bezel_ws_default() -> Bezel { Bezel::WsAuto }
 fn shader_lcd3x() -> Shader { Shader::Lcd3x }
 fn blending_ws_default() -> Blending { Blending::Mix }
 
@@ -420,6 +459,9 @@ pub const NGP_LANGUAGE_KEY: usize = 118;
 pub const WS_PALETTE_KEY: usize = 119;
 pub const WS_LANGUAGE_KEY: usize = 120;
 pub const WS_AUDIO_FILTER_KEY: usize = 121;
+/// Bezel rows of the Neo Geo Pocket and WonderSwan (slot.'s own overlays).
+pub const BEZEL_NGP_KEY: usize = 122;
+pub const BEZEL_WS_KEY: usize = 123;
 
 /// Beetle Cygne's palettes for black-and-white WonderSwan games: its own
 /// grey first, then the three consoles' screens (the core's own values;
@@ -738,6 +780,11 @@ pub struct Settings {
     /// PlayStation and TurboGrafx-CD overlays: off for existing installs,
     /// on for a fresh one (first_install_defaults) except on 3:2 screens.
     pub bezel_psx: Bezel, pub bezel_tgcd: Bezel, pub bezel_neogeo: Bezel,
+    /// Neo Geo Pocket and WonderSwan: slot.'s own overlays, AUTO by default.
+    #[serde(default="bezel_ngp_default")]
+    pub bezel_ngp: Bezel,
+    #[serde(default="bezel_ws_default")]
+    pub bezel_ws: Bezel,
     /// Black Frame Insertion, on for the systems whose bit is set (by
     /// Platform index); off everywhere by default.
     /// u32 since the WonderSwan (index 16): a saved u16 reads as before.
@@ -917,6 +964,7 @@ impl Default for Settings {
             bezel_gba: Bezel::None, bezel_gbc: Bezel::Default, bezel_gb: Bezel::Default,
             bezel_nes: Bezel::Nes, bezel_snes: Bezel::Snes, bezel_md: Bezel::GenesisClassic,
             bezel_psx: Bezel::None, bezel_tgcd: Bezel::None, bezel_neogeo: Bezel::None,
+            bezel_ngp: Bezel::NgpAuto, bezel_ws: Bezel::WsAuto,
             bfi_systems: 0, bfi_boost: 100, bfi_dark: 0, bfi_frames: 0,
             gb_palettes: false, gb_palette: 1, rewind: true,
             rewind_speed: 2, lower_screen: true, screen_timeout: 0,
@@ -1341,9 +1389,9 @@ impl Settings {
             slot_store::Platform::Psx=>self.bezel_psx,
             slot_store::Platform::Tgcd=>self.bezel_tgcd,
             slot_store::Platform::NeoGeo=>self.bezel_neogeo,
-            // No overlays for the Neo Geo Pocket and WonderSwan.
-            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast
-            | slot_store::Platform::Ngp | slot_store::Platform::Ws=>Bezel::None,
+            slot_store::Platform::Ngp=>self.bezel_ngp,
+            slot_store::Platform::Ws=>self.bezel_ws,
+            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast=>Bezel::None,
         }
     }
     pub fn set_bezel_for(&mut self,platform:slot_store::Platform,value:Bezel) {
@@ -1357,8 +1405,9 @@ impl Settings {
             slot_store::Platform::Psx=>self.bezel_psx=value,
             slot_store::Platform::Tgcd=>self.bezel_tgcd=value,
             slot_store::Platform::NeoGeo=>self.bezel_neogeo=value,
-            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast
-            | slot_store::Platform::Ngp | slot_store::Platform::Ws=>{}
+            slot_store::Platform::Ngp=>self.bezel_ngp=value,
+            slot_store::Platform::Ws=>self.bezel_ws=value,
+            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast=>{}
         }
     }
     /// Whether Black Frame Insertion is on for this system.
@@ -1387,10 +1436,9 @@ impl Settings {
             slot_store::Platform::Snes=>45, slot_store::Platform::Md=>46,
             slot_store::Platform::Psx=>72,
             slot_store::Platform::NeoGeo=>105,
-            // The Neo Geo Pocket and WonderSwan have no Bezel row (no
-            // overlays): the shared key is never shown for them.
-            slot_store::Platform::Tgcd | slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast
-            | slot_store::Platform::Ngp | slot_store::Platform::Ws=>75,
+            slot_store::Platform::Ngp=>BEZEL_NGP_KEY,
+            slot_store::Platform::Ws=>BEZEL_WS_KEY,
+            slot_store::Platform::Tgcd | slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast=>75,
         }
     }
     fn step_bezel(&mut self,platform:slot_store::Platform,right:bool) {
@@ -1429,6 +1477,8 @@ impl Settings {
             WS_PALETTE_KEY => self.ws_palette = cycle_u8(self.ws_palette, WS_PALETTES.len() as u8 - 1, right),
             WS_LANGUAGE_KEY => self.ws_language = cycle_u8(self.ws_language, 1, right),
             WS_AUDIO_FILTER_KEY => self.ws_audio_filter = !self.ws_audio_filter,
+            BEZEL_NGP_KEY => self.step_bezel(slot_store::Platform::Ngp, right),
+            BEZEL_WS_KEY => self.step_bezel(slot_store::Platform::Ws, right),
             66 => self.lcd_effect_gba = self.lcd_effect_gba.step(right),
             67 => self.lcd_effect_gbc = self.lcd_effect_gbc.step(right),
             68 => self.lcd_effect_gb = self.lcd_effect_gb.step(right),
@@ -2158,6 +2208,41 @@ mod tests {
         assert_eq!(Settings::look_key(slot_store::Platform::Nes), None);
     }
     #[test]
+    fn neo_geo_pocket_and_wonderswan_bezels_are_their_own() {
+        use slot_store::Platform;
+        use slot_ui::own_overlay::Design;
+        assert_eq!(Bezel::list(Platform::Ngp), &[Bezel::None, Bezel::NgpAuto, Bezel::Ngp, Bezel::NgpColor]);
+        assert_eq!(Bezel::list(Platform::Ws), &[Bezel::None, Bezel::WsAuto, Bezel::Ws, Bezel::WsColor]);
+        // New keys after the WonderSwan's Audio Filter (121), one per system.
+        assert_eq!((BEZEL_NGP_KEY, BEZEL_WS_KEY), (122, 123));
+        assert_eq!(Settings::bezel_key(Platform::Ngp), BEZEL_NGP_KEY);
+        assert_eq!(Settings::bezel_key(Platform::Ws), BEZEL_WS_KEY);
+        let mut s = Settings::default();
+        assert_eq!((s.bezel_ngp, s.bezel_ws), (Bezel::NgpAuto, Bezel::WsAuto));
+        assert_eq!(Settings::first_install_defaults().bezel_ngp, Bezel::NgpAuto);
+        assert!(s.change(BEZEL_NGP_KEY, true) && s.bezel_ngp == Bezel::Ngp && s.bezel_ws == Bezel::WsAuto);
+        assert!(s.change(BEZEL_WS_KEY, false) && s.bezel_ws == Bezel::None && s.bezel_ngp == Bezel::Ngp);
+        assert!(s.change(BEZEL_WS_KEY, false) && s.bezel_ws == Bezel::WsColor);
+        // Saved under upstream 3.0's names; none is a Watomsk design.
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains(r#""bezel_ngp":"ngp""#) && json.contains(r#""bezel_ws":"ws_color""#), "{json}");
+        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), s);
+        for bezel in Bezel::NGP.into_iter().chain(Bezel::WS).skip(1) {
+            assert!(bezel.watomsk().is_none(), "{bezel:?}");
+        }
+        // AUTO follows the game; the plain and Color choices don't.
+        assert_eq!(Bezel::NgpAuto.own(true), Some(Design::NeoGeoPocketColor));
+        assert_eq!(Bezel::NgpAuto.own(false), Some(Design::NeoGeoPocket));
+        assert_eq!(Bezel::WsAuto.own(true), Some(Design::WonderSwanColor));
+        assert_eq!(Bezel::WsColor.own(false), Some(Design::WonderSwanColor));
+        assert_eq!(Bezel::Ws.own(true), Some(Design::WonderSwan));
+        assert_eq!(Bezel::NgpAuto.resolve(true), Bezel::NgpColor);
+        assert_eq!(Bezel::WsAuto.resolve(false), Bezel::Ws);
+        assert_eq!(Bezel::Nes.resolve(true), Bezel::Nes);
+        assert_eq!(Bezel::NeoGeo.own(true), None);
+        assert_eq!(Bezel::None.own(true), None);
+    }
+    #[test]
     fn neo_geo_pocket_and_wonderswan_settings_start_as_upstream_and_are_their_own() {
         use slot_store::{Core, Platform};
         // Old settings files have none of these: LCD3x, the WonderSwan's
@@ -2192,9 +2277,9 @@ mod tests {
             assert!(Shader::LCD.contains(&s.shader_ngp));
             s.change(SHADER_NGP_KEY, true);
         }
-        // No overlays for either.
-        assert_eq!(Bezel::list(Platform::Ngp), &[Bezel::None]);
-        assert_eq!(s.bezel_for(Platform::Ws), Bezel::None);
+        // slot.'s own overlays: AUTO first, each system its own.
+        assert_eq!((old.bezel_ngp, old.bezel_ws), (Bezel::NgpAuto, Bezel::WsAuto));
+        assert_eq!(s.bezel_for(Platform::Ws), Bezel::WsAuto);
         // Black Frame Insertion: the WonderSwan (index 16) has its own bit.
         s.set_bfi_for(Platform::Ws, true);
         assert!(s.bfi_for(Platform::Ws) && !s.bfi_for(Platform::Gba));

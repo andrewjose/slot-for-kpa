@@ -3,6 +3,7 @@ use std::path::Path;
 use slot_gfx::{ScreenEffect, SRC_H, SRC_W, WHOLE_TEXTURE};
 use slot_store::{ini, Platform};
 
+use slot_ui::own_overlay::{self, Place};
 use slot_ui::watomsk::{self, Shape};
 
 use crate::settings::{Bezel, Shader};
@@ -268,6 +269,9 @@ pub enum WatomskFit {
     /// The picture at the top of the screen (this rect), his logo centred
     /// in the band under it (GBA and Mega Drive on narrower screens).
     Band([f32; 4]),
+    /// slot.'s own overlay (Neo Geo Pocket, WonderSwan), drawn around the
+    /// picture at this rect (at the top of the screen for a band).
+    Own(Place, [f32; 4]),
 }
 
 /// Under 4% of the panel on each side (or under it) a frame would only
@@ -288,6 +292,42 @@ pub fn fit_rect(fit: slot_gfx::Fit, frame: (u32, u32), panel: (u32, u32), top: b
     [(ow - pw) / 2.0, y, pw, ph]
 }
 
+/// Where a Neo Geo Pocket or WonderSwan overlay goes on `panel` (upstream
+/// 3.0, Siham 2026-11-21): in the bars beside the Original Ratio picture
+/// when they are at least own_overlay::MIN_BAR of the screen's height,
+/// else in a band of at least as much under the picture moved to the top,
+/// else nowhere. Never in Stretch. The window is the picture as the game
+/// draws it in `mode` (home_fit: Integer, Original Ratio), so it frames
+/// the fork's own sizes. `home` is the core's display aspect (Beetle
+/// Cygne's 9:14 for a game played upright) and frame size.
+pub fn own_place(platform: Platform, mode: VideoMode, panel: (u32, u32),
+    home: (f32, (u32, u32))) -> Option<(Place, [f32; 4])>
+{
+    if mode == VideoMode::Stretch { return None; }
+    let (pw, ph) = (panel.0.max(1) as f32, panel.1.max(1) as f32);
+    let (aspect, frame) = home;
+    let full = fit_rect(slot_gfx::Fit::Aspect(aspect), frame, panel, false);
+    let min = own_overlay::MIN_BAR * ph;
+    let shown = |top| fit_rect(home_fit(platform, mode, aspect, frame, panel), frame, panel, top);
+    if full[3] >= ph - 0.5 && full[0] >= min {
+        Some((Place::Side, shown(false)))
+    } else if full[2] >= pw - 0.5 && ph - full[3] >= min {
+        Some((Place::Band, shown(true)))
+    } else {
+        None
+    }
+}
+
+/// The shapes a Neo Geo Pocket or WonderSwan picture takes: the
+/// WonderSwan's games are also played upright.
+fn own_shapes(platform: Platform) -> &'static [(f32, (u32, u32))] {
+    match platform {
+        Platform::Ngp => &[(160.0 / 152.0, (160, 152))],
+        Platform::Ws => &[(224.0 / 144.0, (224, 144)), (144.0 / 224.0, (144, 224))],
+        _ => &[],
+    }
+}
+
 /// Where `bezel`'s Watomsk overlay goes (Siham's plan, 2026-11-03):
 /// GB/GBC beside the Original Ratio picture (not on near-square screens);
 /// GBA nowhere on 3:2, beside it on wider screens in Original Ratio
@@ -300,8 +340,13 @@ pub fn fit_rect(fit: slot_gfx::Fit, frame: (u32, u32), panel: (u32, u32), top: b
 pub fn watomsk_fit(bezel: Bezel, platform: Platform, mode: VideoMode, panel: (u32, u32),
     home: (f32, (u32, u32))) -> Option<WatomskFit>
 {
-    let design = bezel.watomsk()?;
     if !bezel_fits(bezel, mode) || !Bezel::list(platform).contains(&bezel) { return None; }
+    // slot.'s own overlays (Neo Geo Pocket, WonderSwan).
+    if bezel.own(false).is_some() {
+        let (place, pic) = own_place(platform, mode, panel, home)?;
+        return Some(WatomskFit::Own(place, pic));
+    }
+    let design = bezel.watomsk()?;
     let a = panel_aspect(panel);
     let (pw, ph) = (panel.0 as f32, panel.1 as f32);
     let side = |window: [f32; 4]| (window[0] >= ROOM * pw)
@@ -330,7 +375,7 @@ pub fn watomsk_fit(bezel: Bezel, platform: Platform, mode: VideoMode, panel: (u3
                 None
             }
         }
-        // No overlays for the Neo Geo Pocket and WonderSwan.
+        // The Neo Geo Pocket's and WonderSwan's own overlays: above.
         Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast
         | Platform::Ngp | Platform::Ws => None,
     }
@@ -347,8 +392,10 @@ pub fn bezel_offered(platform: Platform, panel: (u32, u32)) -> bool {
         // narrower ones (every home console has a band logo).
         Platform::Nes | Platform::Snes | Platform::Psx | Platform::Tgcd | Platform::NeoGeo | Platform::Fds =>
             !(4.0 / 3.0 * 0.99..=4.0 / 3.0 * 1.01).contains(&a),
-        Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast
-        | Platform::Ngp | Platform::Ws => false,
+        // Where one of its shapes leaves room for slot.'s own overlay.
+        Platform::Ngp | Platform::Ws => own_shapes(platform).iter().any(|&home|
+            own_place(platform, VideoMode::Aspect, panel, home).is_some()),
+        Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast => false,
     }
 }
 
@@ -432,6 +479,57 @@ mod tests {
         assert!(bezel_has_room(Bezel::Pocket, Platform::Gb, four_three));
         assert!(whole_scale(Platform::Gb, picture_rect(Platform::Gb, VideoMode::Actual, four_three)));
         assert!(!whole_scale(Platform::Gb, picture_rect(Platform::Gb, VideoMode::Aspect, four_three)));
+    }
+
+    #[test]
+    fn neo_geo_pocket_and_wonderswan_wear_their_own_overlays() {
+        use VideoMode::*;
+        let kpa = (960, 640);
+        let ngp = (160.0 / 152.0, (160, 152));
+        let ws = (224.0 / 144.0, (224, 144));
+        let upright = (144.0 / 224.0, (144, 224));
+        // The KONKR's 3:2: bars beside the full-height picture.
+        let Some(WatomskFit::Own(Place::Side, pic)) =
+            watomsk_fit(Bezel::NgpAuto, Platform::Ngp, Aspect, kpa, ngp) else { panic!() };
+        assert_eq!(pic[3], 640.0);
+        assert!((pic[2] - 640.0 * 160.0 / 152.0).abs() < 0.5 && (pic[0] - (960.0 - pic[2]) / 2.0).abs() < 0.5);
+        // Integer: the window is the 4x picture the game draws (608 tall).
+        let Some(WatomskFit::Own(Place::Side, pic)) =
+            watomsk_fit(Bezel::Ngp, Platform::Ngp, Actual, kpa, ngp) else { panic!() };
+        assert_eq!((pic[2], pic[3]), (640.0, 608.0));
+        assert_eq!(pic[1], 16.0);
+        // WonderSwan on 3:2: 14:9 nearly fills it (a 23 px strip, under
+        // MIN_BAR), so no overlay; an upright game has wide bars.
+        assert_eq!(watomsk_fit(Bezel::WsAuto, Platform::Ws, Aspect, kpa, ws), None);
+        // 4:3: a band under the 14:9 picture, moved to the top.
+        let Some(WatomskFit::Own(Place::Band, pic)) =
+            watomsk_fit(Bezel::WsAuto, Platform::Ws, Aspect, (1440, 1080), ws) else { panic!() };
+        assert_eq!((pic[1], pic[2]), (0.0, 1440.0));
+        assert!(1080.0 - pic[3] >= own_overlay::MIN_BAR * 1080.0);
+        let Some(WatomskFit::Own(Place::Side, pic)) =
+            watomsk_fit(Bezel::WsColor, Platform::Ws, Aspect, kpa, upright) else { panic!() };
+        assert!(pic[0] > 250.0 && pic[3] == 640.0);
+        // 16:9: bars for both.
+        assert!(matches!(watomsk_fit(Bezel::Ws, Platform::Ws, Aspect, (1920, 1080), ws),
+            Some(WatomskFit::Own(Place::Side, _))));
+        // Never in Stretch, never with OFF, never another system's.
+        assert_eq!(watomsk_fit(Bezel::NgpAuto, Platform::Ngp, Stretch, kpa, ngp), None);
+        assert_eq!(watomsk_fit(Bezel::None, Platform::Ngp, Aspect, kpa, ngp), None);
+        assert_eq!(watomsk_fit(Bezel::WsAuto, Platform::Ngp, Aspect, kpa, ngp), None);
+        assert_eq!(watomsk_fit(Bezel::NgpAuto, Platform::Gb, Aspect, kpa, ngp), None);
+        // Offered where some shape has room: the KONKR, 4:3, 16:9 and the
+        // square screens for the WonderSwan (a band under 14:9, bars beside
+        // 9:14); not the Neo Geo Pocket on a square screen, which it fills
+        // all but a 5 % strip of.
+        for panel in [kpa, (1440, 1080), (1920, 1080)] {
+            assert!(bezel_offered(Platform::Ngp, panel), "{panel:?}");
+            assert!(bezel_offered(Platform::Ws, panel), "{panel:?}");
+        }
+        assert!(!bezel_offered(Platform::Ngp, (720, 720)));
+        assert_eq!(watomsk_fit(Bezel::NgpAuto, Platform::Ngp, Aspect, (720, 720), ngp), None);
+        assert!(bezel_offered(Platform::Ws, (720, 720)));
+        assert!(matches!(own_place(Platform::Ws, Aspect, (720, 720), ws), Some((Place::Band, _))));
+        assert!(matches!(own_place(Platform::Ws, Aspect, (720, 720), upright), Some((Place::Side, _))));
     }
 
     #[test]
@@ -614,22 +712,29 @@ mod watomsk_preview {
             (Platform::Gba, Bezel::GbaClassic), (Platform::Nes, Bezel::Nes),
             (Platform::Snes, Bezel::SnesAlt), (Platform::Md, Bezel::GenesisClassic),
             (Platform::Md, Bezel::MegaDrive), (Platform::Psx, Bezel::Psx),
-            (Platform::Tgcd, Bezel::Turbografx), (Platform::Tgcd, Bezel::PcEngine)];
+            (Platform::Tgcd, Bezel::Turbografx), (Platform::Tgcd, Bezel::PcEngine),
+            (Platform::Ngp, Bezel::NgpColor), (Platform::Ws, Bezel::Ws)];
         for panel in panels {
             for (platform, bezel) in cases {
                 for mode in [VideoMode::Actual, VideoMode::Aspect] {
-                    let home = (4.0 / 3.0, if platform == Platform::Md { (320, 224) } else { (256, 224) });
+                    let home = match platform {
+                        Platform::Md => (4.0 / 3.0, (320, 224)),
+                        Platform::Ngp => (160.0 / 152.0, (160, 152)),
+                        Platform::Ws => (224.0 / 144.0, (224, 144)),
+                        _ => (4.0 / 3.0, (256, 224)),
+                    };
                     let Some(fit) = watomsk_fit(bezel, platform, mode, panel, home) else { continue };
-                    let design = bezel.watomsk().unwrap();
                     let (rgba, pic) = match fit {
                         WatomskFit::Side(shape, window) => {
-                            let side = slot_ui::watomsk::side(design, shape).unwrap();
+                            let side = slot_ui::watomsk::side(bezel.watomsk().unwrap(), shape).unwrap();
                             (fit_overlay(&side.art(), panel, window), window)
                         }
                         WatomskFit::Band(pic) => {
-                            let band = slot_ui::watomsk::band(design).unwrap();
+                            let band = slot_ui::watomsk::band(bezel.watomsk().unwrap()).unwrap();
                             (fit_band(&band.art(), panel, pic), pic)
                         }
+                        WatomskFit::Own(place, pic) => (own_overlay::draw(
+                            bezel.own(false).unwrap(), place, panel, pic).unwrap(), pic),
                     };
                     let name = format!("{dir}/{:?}-{:?}-{}-{}x{}-pic{}_{}_{}_{}.rgba", platform, bezel,
                         mode.as_str(), panel.0, panel.1,

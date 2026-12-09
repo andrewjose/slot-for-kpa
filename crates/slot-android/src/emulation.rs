@@ -182,7 +182,8 @@ impl EmulationProfile {
             (Platform::Gba,2)=>22,
             (Platform::Gbc,2)=>23,
             (Platform::Gb,2)=>24,
-            (_,25..=27|44..=46|72|75|105)=>Settings::bezel_key(platform),
+            (_,25..=27|44..=46|72|75|105|settings::BEZEL_NGP_KEY|settings::BEZEL_WS_KEY)=>
+                Settings::bezel_key(platform),
             (_,47..=49|70|73|103)=>Settings::home_shader_key(platform).unwrap_or(key),
             _=>key,
         };
@@ -196,7 +197,8 @@ impl EmulationProfile {
                 if platform!=Platform::Gba =>
                 self.screen_shader=Some(view.shader_for(platform)),
             2|22|23|24 => self.colour_correction_override=Some(view.colour_for(platform)),
-            25..=27|44..=46|72|75|105 => self.screen_bezel=Some(view.bezel_for(platform)),
+            25..=27|44..=46|72|75|105|settings::BEZEL_NGP_KEY|settings::BEZEL_WS_KEY =>
+                self.screen_bezel=Some(view.bezel_for(platform)),
             3 if platform==Platform::Gb =>
                 self.gb_palettes_override=Some(view.gb_palettes),
             4 => self.ff_speed_override=Some(view.ff_speed),
@@ -610,6 +612,21 @@ mod tests {
         assert_eq!(scoped.colour_correction_gb,global.colour_correction_gb);
         assert_eq!(scoped.bezel_gbc,Bezel::Color);
         assert_eq!(global,Settings::default());
+    }
+
+    #[test]
+    fn a_paused_neo_geo_pocket_or_wonderswan_keeps_its_own_bezel() {
+        let global=Settings::default();
+        for (platform,key,want) in [(Platform::Ngp,settings::BEZEL_NGP_KEY,Bezel::Ngp),
+            (Platform::Ws,settings::BEZEL_WS_KEY,Bezel::Ws)] {
+            let mut profile=EmulationProfile::from_settings(&global);
+            assert!(profile.change_visual_and_gameplay(&global,platform,key,true),"{platform:?}");
+            assert_eq!(profile.screen_bezel,Some(want));
+            let mut scoped=global.clone();
+            profile.apply_visual_and_gameplay(&mut scoped,platform);
+            assert_eq!(scoped.bezel_for(platform),want);
+        }
+        assert_eq!((global.bezel_ngp,global.bezel_ws),(Bezel::NgpAuto,Bezel::WsAuto));
     }
 
     #[test]
