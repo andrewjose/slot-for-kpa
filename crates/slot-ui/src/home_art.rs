@@ -50,6 +50,8 @@ pub enum HomeMould {
     Saturn,
     /// A Sega Dreamcast squarish jewel case, drawn by tools/home-art/dreamcast.py.
     Dreamcast,
+    /// A TurboGrafx-CD / PC Engine CD case (wide black spine), drawn by tools/home-art/tgcd.py.
+    TgCd,
 }
 
 /// A mould's art and where things sit on it, in its logical pixels.
@@ -96,7 +98,7 @@ macro_rules! art {
 }
 
 // Printed by nes-megadrive/export_app.py.
-static ARTS: [MouldArt; 17] = [
+static ARTS: [MouldArt; 18] = [
     art!("nes", 352, (126, 0, 145, 239),
         [(40.6, 234.6, 101.0, 46.5), (170.4, 234.6, 101.0, 46.5)],
         (166.3, 103.6, 121.6, 39.5), [126, 126, 128], None),
@@ -135,22 +137,24 @@ static ARTS: [MouldArt; 17] = [
     art!("umd", 540, (22, 22, 280, 496),
         [(81.0, 236.0, 150.0, 34.0), (81.0, 236.0, 150.0, 34.0)],
         (91.0, 60.0, 130.0, 30.0), [24, 24, 26], None),
-    // Drawn by tools/home-art/neogeo.py: a tall cart, the portrait label well
-    // (0.79, the libretro boxart's shape) showing the cover whole; opened, the board with its edge connector.
-    art!("neogeo", 396, (24, 18, 264, 334),
-        [(36.0, 156.0, 110.0, 56.0), (166.0, 156.0, 110.0, 56.0)],
-        (91.0, 60.0, 130.0, 30.0), [34, 34, 38], None),
-    // Drawn by tools/home-art/dvdcase.py: the cover whole in the tall insert
-    // well (a PS2 cover is ~0.71 wide); opened, the disc on its tray with the
-    // core's name on a sticker.
-    art!("dvd", 420, (22, 22, 268, 377),
-        [(81.0, 250.0, 150.0, 34.0), (81.0, 250.0, 150.0, 34.0)],
+    // Drawn by tools/home-art/neogeo.py: a wide low AES cart (312 x 224, 1.39)
+    // with a SMALL landscape label well (164 x 86, 1.907, as the real label);
+    // opened, the board with its edge connector in the strip along the bottom.
+    art!("neogeo", 224, (84, 18, 164, 86),
+        [(36.0, 70.0, 110.0, 56.0), (166.0, 70.0, 110.0, 56.0)],
+        (91.0, 24.0, 130.0, 30.0), [34, 34, 38], None),
+    // Drawn by tools/home-art/dvdcase.py: a 135 x 190 mm keep case (312 x 439,
+    // 0.711) whose well is the whole front under the film (288 x 406 = 0.709, a
+    // PS2 cover); opened, the disc on its tray with the core's name on a sticker.
+    art!("dvd", 439, (14, 16, 288, 406),
+        [(81.0, 260.0, 150.0, 34.0), (81.0, 260.0, 150.0, 34.0)],
         (91.0, 60.0, 130.0, 30.0), [24, 24, 26], None),
-    // Drawn by tools/home-art/n64.py. The well is landscape, 1.367: the libretro
-    // N64 boxart shape (512x374 sample); see WELL in n64.py.
-    art!("n64", 288, (33, 34, 246, 180),
-        [(36.0, 108.0, 110.0, 56.0), (166.0, 108.0, 110.0, 56.0)],
-        (91.0, 52.0, 130.0, 30.0), [0x7a, 0x7c, 0x80], None),
+    // Drawn by tools/home-art/n64.py: a Game Pak 312 x 236 (1.32) with raised
+    // side blocks; the label bay is a real N64 label's shape, portrait 0.862
+    // (163 x 189); see WELL in n64.py.
+    art!("n64", 236, (75, 28, 163, 189),
+        [(36.0, 76.0, 110.0, 56.0), (166.0, 76.0, 110.0, 56.0)],
+        (91.0, 30.0, 130.0, 30.0), [0x7a, 0x7c, 0x80], None),
     // Drawn by tools/home-art/fds.py. The well is 250 x 254 (0.984): the shape
     // of a real FDS front cover (512x520 sample); see WELL in fds.py.
     art!("fds", 330, (31, 22, 250, 254),
@@ -167,11 +171,16 @@ static ARTS: [MouldArt; 17] = [
     art!("dreamcast", 300, (36, 24, 250, 248),
         [(81.0, 190.0, 150.0, 34.0), (81.0, 190.0, 150.0, 34.0)],
         (91.0, 28.0, 130.0, 30.0), [0xd8, 0xdb, 0xde], None),
+    // Drawn by tools/home-art/tgcd.py: a jewel case with a wide black spine
+    // (17% of the width), 312 x 248 (1.26); the cover well 250 x 232 (1.078).
+    art!("tgcd", 248, (54, 8, 250, 232),
+        [(104.0, 180.0, 150.0, 34.0), (104.0, 180.0, 150.0, 34.0)],
+        (114.0, 36.0, 130.0, 30.0), [24, 24, 26], None),
 ];
 
 
 impl HomeMould {
-    pub const ALL: [HomeMould; 17] = [
+    pub const ALL: [HomeMould; 18] = [
         HomeMould::Nes,
         HomeMould::Famicom,
         HomeMould::FamicomNamco,
@@ -189,6 +198,7 @@ impl HomeMould {
         HomeMould::Fds,
         HomeMould::Saturn,
         HomeMould::Dreamcast,
+        HomeMould::TgCd,
     ];
 
     pub fn index(self) -> usize {
@@ -210,7 +220,7 @@ impl HomeMould {
             }
             HomeMould::Snes | HomeMould::SnesUs => HomeSystem::Snes,
             HomeMould::MegaDrive | HomeMould::MegaDriveJp | HomeMould::MegaDriveEa => HomeSystem::Md,
-            HomeMould::JewelCase | HomeMould::Umd | HomeMould::Dvd => HomeSystem::Disc,
+            HomeMould::JewelCase | HomeMould::Umd | HomeMould::Dvd | HomeMould::TgCd => HomeSystem::Disc,
             HomeMould::NeoGeo => HomeSystem::NeoGeo,
             HomeMould::N64 => HomeSystem::N64,
             HomeMould::Fds => HomeSystem::Fds,
@@ -254,6 +264,7 @@ impl HomeMould {
             HomeMould::Fds => "fds",
             HomeMould::Saturn => "saturn",
             HomeMould::Dreamcast => "dreamcast",
+            HomeMould::TgCd => "tgcd",
         }
     }
 

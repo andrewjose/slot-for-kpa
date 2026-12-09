@@ -1,30 +1,31 @@
-#!/usr/bin/env python3
 """Draws the Nintendo 64 cartridge mould (a grey Game Pak):
 assets/home/n64_{neutral,board,board_battery}.png, _shell.svg, _chip.svg.
 
-Original art (no photo, logo or product art): a wide cartridge with stepped
-top shoulders, a landscape label well, a ribbed grip along the bottom;
-opened, the board with the edge connector along the bottom, the title chip
-above and the two big-chip footprints the cores' names sit on.
-Logical 312 x 288; PNGs at 3x.
-
-THE LABEL WELL follows a real libretro Named_Boxart of "Nintendo - Nintendo 64"
-(512 x 374 = 1.369, The World Is Not Enough, supplied 2026-12-08): 246 x 180 is
-1.367, so a cover shows whole. Change WELL here, rerun, and update
-HomeMould::N64's `art!` label in crates/slot-ui/src/home_art.rs to match.
-The neutral front is grey (128 = the shell colour exactly) for the Overlay
-blend the other moulds use. Run from the repository root:
+Original art (no photo, logo or product art), proportioned from a photo of a real
+Game Pak: 312 x 236 logical (1.32 wide over tall), a tall centre block with the
+label bay flanked by two lower side blocks whose tops sweep down and outward, a
+concave fillet where each shoulder meets the centre block, the side blocks' lower
+outer corners stepped in, and small notches in the bottom edge. The label bay is a
+rounded PORTRAIT rectangle (163 x 189, 0.862), as on the real cart (the photographed
+label was 528 x 610). Opened: the board with the edge connector along the bottom,
+the title chip above and the two big-chip footprints the cores' names sit on.
+PNGs at 3x. The neutral front is grey (128 = the shell colour exactly) for the
+Overlay blend the other moulds use. Run from the repository root:
     python3 tools/home-art/n64.py
 """
-from PIL import Image, ImageDraw, ImageFilter
+import math
 import os
+import sys
+from PIL import Image, ImageDraw
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import shape
 
-W, H, K = 312, 288, 3
-WELL = (33, 34, 246, 180)          # x, y, w, h: the label well, 1.367 = a real libretro N64 box front (512x374, 007 TWINE)
-CHIP = (101, 112, 110, 56)         # one big-chip footprint size (w, h at 2 places below)
-FOOT_L = (36.0, 108.0, 110.0, 56.0)
-FOOT_R = (166.0, 108.0, 110.0, 56.0)
-TITLE = (91.0, 52.0, 130.0, 30.0)  # the title printed on the title chip
+W, H, K = 312, 236, 3
+WELL = (75, 28, 163, 189)          # x, y, w, h: the label bay (0.862, portrait like a real N64 label)
+FOOT_L = (36.0, 76.0, 110.0, 56.0)
+FOOT_R = (166.0, 76.0, 110.0, 56.0)
+TITLE = (91.0, 30.0, 130.0, 30.0)  # the title printed on the title chip
+SIDE = 56                          # width of each side block
 OUT = "assets/home"
 
 
@@ -32,63 +33,69 @@ def rr(draw, box, r, **kw):
     draw.rounded_rectangle([v * K for v in box], radius=r * K, **kw)
 
 
+def paint(d, s):
+    def P(pts):
+        return [(x * s, y * s) for x, y in pts]
+    def arc(cx, cy, r, a0, a1, n=24):
+        return [(cx + r * math.cos(math.radians(a0 + (a1 - a0) * i / n)),
+                 cy + r * math.sin(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
+    # The centre block: tall, rounded top corners, bottom 6 up from the base.
+    d.rounded_rectangle([(SIDE - 2) * s, 2 * s, (W - SIDE + 1) * s, (H - 7) * s], radius=9 * s, fill=255)
+    # Left side block: the top sweeps in from the outer corner and meets the
+    # centre block through a concave fillet.
+    left = (arc(30, 54, 28, 180, 270) + [(SIDE - 14, 26)] + arc(SIDE - 14, 14, 12, 90, 0, 12)
+            + [(SIDE + 4, 14), (SIDE + 4, H - 1), (12, H - 1), (12, 196), (0, 184)])
+    d.polygon(P(left), fill=255)
+    d.polygon(P([(W - x, y) for x, y in left]), fill=255)
+    # Bottom notches in the centre block's lower corners.
+    for nx in (SIDE + 6, W - SIDE - 16):
+        d.rectangle([nx * s, (H - 13) * s, (nx + 10) * s, H * s], fill=0)
+
+
+def silhouette():
+    return shape.mask(W, H, K, paint)
+
+
 def neutral():
-    im = Image.new("RGBA", (W * K, H * K), (0, 0, 0, 0))
+    im = shape.shell(silhouette(), K)
     d = ImageDraw.Draw(im)
-    rr(d, (0, 0, W - 1, H - 1), 10, fill=(128, 128, 128, 255))
-    rr(d, (0, 0, W - 1, H - 1), 10, outline=(176, 176, 176, 255), width=2 * K)
-    # Stepped top shoulders: two raised steps flanking the label.
-    for sx in (8, W - 56):
-        rr(d, (sx, 8, sx + 48, 24), 3, fill=(116, 116, 116, 255), outline=(160, 160, 160, 255), width=1)
-    rr(d, (3, 3, W - 4, H - 4), 8, outline=(104, 104, 104, 255), width=K)
-    # The label well's rim; the label covers the well itself.
+    # The seams between the centre block and the side blocks.
+    for sx in (SIDE + 2, W - SIDE - 3):
+        d.line([sx * K, 24 * K, sx * K, (H - 14) * K], fill=(96, 96, 96, 255), width=2 * K)
+        d.line([(sx + (1 if sx < W / 2 else -1) * 2) * K, 24 * K,
+                (sx + (1 if sx < W / 2 else -1) * 2) * K, (H - 14) * K], fill=(160, 160, 160, 255), width=1)
+    # The label bay's rim; the label covers the bay itself.
     x, y, w, h = WELL
-    rr(d, (x - 4, y - 4, x + w + 4, y + h + 4), 5, fill=(96, 96, 96, 255), outline=(150, 150, 150, 255), width=K)
-    rr(d, (x, y, x + w, y + h), 3, fill=(128, 128, 128, 255))
-    # A ribbed grip below the label: ten raised ribs.
-    gy = y + h + 14
-    for i in range(10):
-        rx = 40 + i * 25
-        rr(d, (rx, gy, rx + 14, H - 16), 3, fill=(112, 112, 112, 255), outline=(158, 158, 158, 255), width=1)
-    # The corner screws.
-    for cx, cy in ((12, 12), (W - 13, 12), (12, H - 13), (W - 13, H - 13)):
-        d.ellipse([(cx - 4) * K, (cy - 4) * K, (cx + 4) * K, (cy + 4) * K], fill=(100, 100, 100, 255), outline=(150, 150, 150, 255), width=1)
-        d.line([(cx - 3) * K, cy * K, (cx + 3) * K, cy * K], fill=(84, 84, 84, 255), width=K)
-    # A soft diagonal gloss.
-    gloss = Image.new("L", im.size, 0)
-    ImageDraw.Draw(gloss).polygon([(0, 0), (110 * K, 0), (20 * K, H * K), (0, H * K)], fill=30)
-    gloss = gloss.filter(ImageFilter.GaussianBlur(16 * K))
-    alpha = im.split()[3]
-    lit = Image.composite(Image.new("RGBA", im.size, (255, 255, 255, 255)), im, gloss)
-    lit.putalpha(alpha)
-    return lit
+    rr(d, (x - 3, y - 3, x + w + 3, y + h + 3), 9, fill=(100, 100, 100, 255), outline=(152, 152, 152, 255), width=K)
+    rr(d, (x, y, x + w, y + h), 7, fill=(128, 128, 128, 255))
+    # The side blocks' lower step lines.
+    for sx0, sx1 in ((14, 40), (W - 40, W - 14)):
+        d.line([sx0 * K, (H - 24) * K, sx1 * K, (H - 24) * K], fill=(100, 100, 100, 255), width=K)
+    return shape.gloss(im, K, [(0, 0), (110, 0), (20, H), (0, H)], 16, 26)
 
 
 def board(battery):
-    im = Image.new("RGBA", (W * K, H * K), (0, 0, 0, 0))
+    m = silhouette()
+    im = Image.new("RGBA", m.size, (26, 26, 28, 255))
     d = ImageDraw.Draw(im)
-    # The open shell's floor, then the board with the edge connector.
-    rr(d, (0, 0, W - 1, H - 1), 10, fill=(26, 26, 28, 255))
-    rr(d, (6, 6, W - 7, H - 7), 8, fill=(34, 34, 37, 255))
-    rr(d, (14, 12, W - 15, H - 30), 5, fill=(22, 84, 52, 255), outline=(40, 120, 80, 255), width=K)
-    # Traces.
-    for yy in range(70, 240, 9):
+    rr(d, (SIDE + 2, 10, W - SIDE - 2, H - 12), 5, fill=(34, 34, 37, 255))
+    rr(d, (14, 40, W - 14, H - 30), 4, fill=(22, 84, 52, 255), outline=(40, 120, 80, 255), width=K)
+    for yy in range(70, 190, 9):
         d.line([24 * K, yy * K, (W - 24) * K, yy * K], fill=(30, 100, 64, 255), width=1)
     # Gold edge connector fingers along the bottom.
-    d.rectangle([14 * K, (H - 30) * K, (W - 15) * K, (H - 12) * K], fill=(24, 24, 26, 255))
-    for fx in range(20, W - 22, 8):
-        d.rectangle([fx * K, (H - 28) * K, (fx + 5) * K, (H - 14) * K], fill=(196, 160, 70, 255))
-    # Footprints for the two big chips and the title chip's outline.
+    d.rectangle([(SIDE + 10) * K, (H - 30) * K, (W - SIDE - 10) * K, (H - 14) * K], fill=(24, 24, 26, 255))
+    for fx in range(SIDE + 14, W - SIDE - 20, 7):
+        d.rectangle([fx * K, (H - 28) * K, (fx + 4) * K, (H - 16) * K], fill=(196, 160, 70, 255))
     for fx, fy, fw, fh in (FOOT_L, FOOT_R):
         rr(d, (fx, fy, fx + fw, fy + fh), 3, fill=(18, 20, 24, 255), outline=(70, 74, 84, 255), width=K)
     tx, ty, tw, th = TITLE
     rr(d, (tx, ty, tx + tw, ty + th), 3, fill=(18, 20, 24, 255), outline=(70, 74, 84, 255), width=K)
-    # Small support parts.
     for px_ in (30, 52, 74, 238, 260, 282):
-        rr(d, (px_, 190, px_ + 10, 202), 2, fill=(60, 60, 66, 255), outline=(100, 100, 108, 255), width=1)
+        rr(d, (px_, 150, px_ + 10, 162), 2, fill=(60, 60, 66, 255), outline=(100, 100, 108, 255), width=1)
     if battery:
-        rr(d, (232, 76, 282, 100), 4, fill=(170, 170, 176, 255), outline=(220, 220, 224, 255), width=K)
-        d.ellipse([250 * K, 78 * K, 270 * K, 98 * K], fill=(190, 190, 196, 255), outline=(120, 120, 128, 255), width=K)
+        rr(d, (226, 168, 280, 194), 4, fill=(170, 170, 176, 255), outline=(220, 220, 224, 255), width=K)
+        d.ellipse([240 * K, 170 * K, 264 * K, 192 * K], fill=(190, 190, 196, 255), outline=(120, 120, 128, 255), width=K)
+    im.putalpha(m)
     return im
 
 
@@ -103,9 +110,10 @@ def main():
     board(False).save(f"{OUT}/n64_board.png", optimize=True)
     board(True).save(f"{OUT}/n64_board_battery.png", optimize=True)
     svg(f"{OUT}/n64_shell.svg",
-        f'  <rect x="0" y="0" width="{W}" height="{H}" rx="10" fill="#ff00ff"/>\n'
-        f'  <rect x="6" y="6" width="{W-12}" height="{H-12}" rx="8" fill="#800080"/>\n'
-        f'  <rect x="14" y="12" width="{W-29}" height="{H-42}" rx="5" fill="none" stroke="#400040" stroke-width="2"/>\n')
+        f'  <rect x="0" y="22" width="{W}" height="{H-22}" rx="14" fill="#ff00ff"/>\n'
+        f'  <rect x="{SIDE-2}" y="2" width="{W-2*SIDE+3}" height="{H-8}" rx="9" fill="#ff00ff"/>\n'
+        f'  <rect x="{SIDE+2}" y="10" width="{W-2*SIDE-4}" height="{H-22}" rx="5" fill="#800080"/>\n'
+        f'  <rect x="{SIDE+6}" y="14" width="{W-2*SIDE-12}" height="{H-44}" rx="4" fill="none" stroke="#400040" stroke-width="2"/>\n')
     fw, fh = FOOT_L[2], FOOT_L[3]
     svg(f"{OUT}/n64_chip.svg",
         f'  <rect x="0.5" y="0.5" width="{fw-1}" height="{fh-1}" rx="3" fill="#181a20" stroke="#606470" stroke-width="1"/>\n',

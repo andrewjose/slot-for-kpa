@@ -33,6 +33,7 @@ impl HomeMould {
             HomeMould::Fds => Platform::Fds,
             HomeMould::Saturn => Platform::Saturn,
             HomeMould::Dreamcast => Platform::Dreamcast,
+            HomeMould::TgCd => Platform::Tgcd,
         }
     }
 
@@ -42,8 +43,9 @@ impl HomeMould {
             Platform::Nes => Some(HomeMould::Nes),
             Platform::Snes => Some(HomeMould::Snes),
             Platform::Md => Some(HomeMould::MegaDrive),
-            // Discs come in a CD jewel case.
-            Platform::Psx | Platform::Tgcd => Some(HomeMould::JewelCase),
+            // Discs come in a CD jewel case; a TurboGrafx-CD one has the wide black spine.
+            Platform::Psx => Some(HomeMould::JewelCase),
+            Platform::Tgcd => Some(HomeMould::TgCd),
             // PSP games come in a tall UMD case, the cover shown whole.
             Platform::Psp => Some(HomeMould::Umd),
             // A Nintendo 64 cartridge, drawn by tools/home-art/n64.py.
@@ -80,6 +82,7 @@ impl HomeMould {
             HomeMould::Fds => Outline::Fds,
             HomeMould::Saturn => Outline::Saturn,
             HomeMould::Dreamcast => Outline::Dreamcast,
+            HomeMould::TgCd => Outline::TgCd,
         }
     }
 
@@ -259,21 +262,26 @@ mod tests {
     }
 
     #[test]
-    fn neo_geo_carts_wear_their_own_mould_with_a_portrait_well() {
+    fn neo_geo_carts_wear_their_own_mould_with_a_small_landscape_label() {
         assert_eq!(HomeMould::default_for(Platform::NeoGeo), Some(HomeMould::NeoGeo));
-        // The libretro boxart is portrait (~0.79): the well shows it whole.
+        // A real AES label is a small landscape strip (~1.9:1), not the whole face.
         let (_, _, lw, lh) = HomeMould::NeoGeo.art().label;
-        assert!((lw as f32 / lh as f32 - 0.79).abs() < 0.02);
+        assert!((lw as f32 / lh as f32 - 1.9).abs() < 0.05, "{lw}x{lh}");
+        let (w, h) = HomeMould::NeoGeo.size();
+        assert!((w as f32 / h as f32 - 1.39).abs() < 0.03, "{w}x{h}");
+        assert!(lw * lh * 4 < w * h, "the label stays well under a quarter of the face");
         assert_eq!(slot_store::Outline::parse("neogeo"), Some(slot_store::Outline::NeoGeo));
         assert_eq!(HomeMould::NeoGeo.outline().platform(), Some(Platform::NeoGeo));
     }
 
     #[test]
-    fn n64_games_wear_their_own_cartridge_with_a_landscape_well() {
+    fn n64_games_wear_their_own_cartridge_with_a_portrait_label_bay() {
         assert_eq!(HomeMould::default_for(Platform::N64), Some(HomeMould::N64));
         let (_, _, lw, lh) = HomeMould::N64.art().label;
-        // The libretro N64 boxart is landscape (512x374, ~1.369): the well shows it whole.
-        assert!((lw as f32 / lh as f32 - 1.369).abs() < 0.02, "{lw}x{lh}");
+        // A real N64 label (photographed 528 x 610) is portrait, ~0.86.
+        assert!((lw as f32 / lh as f32 - 0.862).abs() < 0.02, "{lw}x{lh}");
+        let (w, h) = HomeMould::N64.size();
+        assert!((w as f32 / h as f32 - 1.32).abs() < 0.03, "{w}x{h}");
         assert_eq!(slot_store::Outline::parse("n64"), Some(slot_store::Outline::N64));
         assert_eq!(HomeMould::N64.outline().platform(), Some(Platform::N64));
     }
@@ -316,11 +324,33 @@ mod tests {
 
     #[test]
     fn ps2_games_come_in_a_dvd_case_with_a_portrait_well() {
+        // A real keep case is 135 x 190 mm (0.711) and the cover fills its front.
+        let (w, h) = HomeMould::Dvd.size();
+        assert!((w as f32 / h as f32 - 0.711).abs() < 0.005, "{w}x{h}");
+        let (_, _, cw, ch) = HomeMould::Dvd.art().label;
+        assert!(cw * ch * 100 > w * h * 80, "the cover is most of the front");
         assert_eq!(HomeMould::default_for(Platform::Ps2), Some(HomeMould::Dvd));
         // The libretro PS2 boxart is portrait (~0.71): the well shows it whole.
         let (_, _, lw, lh) = HomeMould::Dvd.art().label;
         assert!((lw as f32 / lh as f32 - 0.71).abs() < 0.02);
         assert_eq!(slot_store::Outline::parse("dvd"), Some(slot_store::Outline::Dvd));
+    }
+
+    #[test]
+    fn tg_cd_games_come_in_their_own_case_with_a_wide_black_spine() {
+        assert_eq!(HomeMould::default_for(Platform::Tgcd), Some(HomeMould::TgCd));
+        assert_eq!(HomeMould::default_for(Platform::Psx), Some(HomeMould::JewelCase));
+        // The photographed case: 1.26 wide over tall, cover ~1.08, spine ~17% of the width.
+        let (w, h) = HomeMould::TgCd.size();
+        assert!((w as f32 / h as f32 - 1.26).abs() < 0.02, "{w}x{h}");
+        let (lx, _, lw, lh) = HomeMould::TgCd.art().label;
+        assert!((lw as f32 / lh as f32 - 1.078).abs() < 0.03, "{lw}x{lh}");
+        assert!(lx as f32 / w as f32 > 0.15, "the spine is wider than a PlayStation case's");
+        assert_eq!(slot_store::Outline::parse("tgcd"), Some(slot_store::Outline::TgCd));
+        assert_eq!(HomeMould::TgCd.outline().platform(), Some(Platform::Tgcd));
+        assert_eq!(HomeMould::of_name("tgcd"), Some(HomeMould::TgCd));
+        assert_eq!(HomeMould::TgCd.system(), HomeSystem::Disc);
+        assert_eq!(HomeMould::TgCd.platform(), Platform::Tgcd);
     }
 
     #[test]

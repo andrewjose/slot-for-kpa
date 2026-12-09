@@ -37,10 +37,12 @@ pub enum Outline {
     Saturn,
     /// A Sega Dreamcast jewel case (square-ish cover).
     Dreamcast,
+    /// A TurboGrafx-CD / PC Engine CD case (jewel case, wide black spine).
+    TgCd,
 }
 
 impl Outline {
-    pub const NAMES: [(Outline, &'static str); 20] = [
+    pub const NAMES: [(Outline, &'static str); 21] = [
         (Outline::Auto, "auto"),
         (Outline::Notched, "notched"),
         (Outline::Rounded, "rounded"),
@@ -61,6 +63,7 @@ impl Outline {
         (Outline::Fds, "fds"),
         (Outline::Saturn, "saturn"),
         (Outline::Dreamcast, "dreamcast"),
+        (Outline::TgCd, "tgcd"),
     ];
 
     pub fn name(self) -> &'static str {
@@ -91,6 +94,7 @@ impl Outline {
             Outline::Fds => Some(Platform::Fds),
             Outline::Saturn => Some(Platform::Saturn),
             Outline::Dreamcast => Some(Platform::Dreamcast),
+            Outline::TgCd => Some(Platform::Tgcd),
         }
     }
 }

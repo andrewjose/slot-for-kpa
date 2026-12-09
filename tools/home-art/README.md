@@ -33,3 +33,14 @@ feature/home-art runs a short trial kept as an artifact.
 Images come from [ScreenScraper](https://www.screenscraper.fr/) (CC BY-NC-SA 4.0); game names
 and CRCs from [libretro-database](https://github.com/libretro/libretro-database) (CC BY-SA 4.0).
 A published set carries both attributions.
+
+## Shelf moulds (shape art)
+
+`neogeo.py`, `n64.py`, `dvdcase.py`, `tgcd.py` (and `jewelcase.py`, `umd.py`, ...) draw the home-shelf cart
+shells into `assets/home/<name>_{neutral,board,board_battery}.png`, `_shell.svg`, `_chip.svg`; run each from
+the repository root (`python3 tools/home-art/neogeo.py`). `shape.py` is the shared helper that draws a
+silhouette mask at 6x and gives the shell its rim and inner line. The label well, footprints and title
+position are constants at the top of each script and are repeated in `crates/slot-ui/src/home_art.rs`
+(`art!`); change both and the matching test in `crates/slot-ui/src/home.rs`. Proportions come from photos of
+the real hardware, see `docs/home-moulds-accuracy.md`. Preview: `HOME_PREVIEW_COVER=cover.png cargo run -p
+slot-ui --example home_preview -- OUT_DIR`.

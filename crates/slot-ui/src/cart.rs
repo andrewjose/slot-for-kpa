@@ -209,11 +209,8 @@ pub fn shelf_grow(body: Body) -> f32 {
 /// A jewel case's height (276 at 1.2x) over the UMD case's (540).
 const UMD_GROW: f32 = 1.2 * 276.0 / 540.0;
 
-/// A jewel case's height (276 at 1.2x) over the Neo Geo cart's (396).
-const NEOGEO_GROW: f32 = 1.2 * 276.0 / 396.0;
-
-/// A jewel case's height (276 at 1.2x) over the DVD case's (420).
-const DVD_GROW: f32 = 1.2 * 276.0 / 420.0;
+/// A jewel case's height (276 at 1.2x) over the DVD case's (439).
+const DVD_GROW: f32 = 1.2 * 276.0 / 439.0;
 
 /// A jewel case's height (276 at 1.2x) over the Saturn case's (468) and the
 /// Dreamcast case's (300).
@@ -227,8 +224,6 @@ fn seat_grow(body: Body) -> f32 {
         // The tall UMD case stands as tall as a jewel case, on the shelf
         // and in the slot.
         Body::Home(HomeMould::Umd) => UMD_GROW,
-        // The Neo Geo cart, drawn tall for its portrait cover, stands as tall too.
-        Body::Home(HomeMould::NeoGeo) => NEOGEO_GROW,
         // And the DVD case.
         Body::Home(HomeMould::Dvd) => DVD_GROW,
         Body::Home(HomeMould::Saturn) => SATURN_GROW,

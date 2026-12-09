@@ -2,13 +2,13 @@
 """Draws the DVD keep case mould for PlayStation 2 games:
 assets/home/dvd_{neutral,board,board_battery}.png, _shell.svg, _chip.svg.
 
-Original art (no photo or product art): a tall case with rounded corners,
-the hinge on the left and a latch on the right, the game's front cover in
-the insert well (a PS2 cover is about 0.71 wide over tall, the libretro
-"Sony - PlayStation 2" Named_Boxarts' shape, so it is shown whole); opened,
-the tray holds the disc, the core's name on a sticker on it and the title
-printed above it. Logical 312 x 420 (a real case is about 135 x 190 mm);
-PNGs at 3x.
+Original art (no photo or product art): a black keep case 312 x 439 logical
+(135 x 190 mm = 0.711), rounded corners, a thin hinge edge on the left, and the
+game's front cover filling the whole front under the clear film: the well is the
+case minus a thin border (288 x 406 = 0.709, the libretro "Sony - PlayStation 2"
+Named_Boxarts' shape, so it is shown whole; the black PlayStation 2 banner at the
+top is part of the cover art itself). Opened, the tray holds the disc, the core's
+name on a sticker on it and the title printed above it. PNGs at 3x.
 The neutral front is grey (128 = the shell colour exactly) for the Overlay
 blend the other moulds use. Run from the repository root:
     python3 tools/home-art/dvdcase.py
@@ -16,10 +16,10 @@ blend the other moulds use. Run from the repository root:
 from PIL import Image, ImageDraw, ImageFilter
 import math, os
 
-W, H, K = 312, 420, 3
-WELL = (22, 22, 268, 377)         # x, y, w, h: the cover insert (a PS2 cover is ~0.71 wide)
-DISC = (156, 214, 104)            # cx, cy, r: the disc in the tray
-FOOT = (81, 250, 150, 34)         # the core-name sticker on the disc
+W, H, K = 312, 439, 3
+WELL = (14, 16, 288, 406)         # x, y, w, h: the cover under the film, nearly the whole front (0.709)
+DISC = (156, 224, 104)            # cx, cy, r: the disc in the tray
+FOOT = (81, 260, 150, 34)         # the core-name sticker on the disc
 TITLE = (91.0, 60.0, 130.0, 30.0)  # the title printed above the disc
 OUT = "assets/home"
 
@@ -33,20 +33,19 @@ def neutral():
     im = Image.new("RGBA", (W * K, H * K), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     # Case body: grey = the shell colour, rounded like the real case.
-    rr(d, (0, 0, W - 1, H - 1), 16, fill=(128, 128, 128, 255))
-    rr(d, (0, 0, W - 1, H - 1), 16, outline=(176, 176, 176, 255), width=2 * K)
-    rr(d, (3, 3, W - 4, H - 4), 14, outline=(104, 104, 104, 255), width=K)
-    # The hinge on the left: a darker spine with ridges.
-    d.rectangle([4 * K, 14 * K, 16 * K, (H - 15) * K], fill=(98, 98, 98, 255))
-    for x in range(6, 16, 3):
-        d.line([x * K, 18 * K, x * K, (H - 19) * K], fill=(86, 86, 86, 255), width=K)
-        d.line([(x + 1) * K, 18 * K, (x + 1) * K, (H - 19) * K], fill=(114, 114, 114, 255), width=1)
-    d.line([18 * K, 10 * K, 18 * K, (H - 11) * K], fill=(160, 160, 160, 255), width=K)
-    # The latch on the right edge, half-way down.
-    rr(d, (W - 8, H // 2 - 26, W - 2, H // 2 + 26), 3, fill=(110, 110, 110, 255), outline=(150, 150, 150, 255), width=K)
+    rr(d, (0, 0, W - 1, H - 1), 14, fill=(128, 128, 128, 255))
+    rr(d, (0, 0, W - 1, H - 1), 14, outline=(176, 176, 176, 255), width=2 * K)
+    rr(d, (3, 3, W - 4, H - 4), 12, outline=(104, 104, 104, 255), width=K)
+    # The hinge edge on the left: a thin darker spine with two ridges.
+    d.rectangle([3 * K, 12 * K, 9 * K, (H - 13) * K], fill=(98, 98, 98, 255))
+    for x in (4, 6, 8):
+        d.line([x * K, 16 * K, x * K, (H - 17) * K], fill=(86, 86, 86, 255), width=K)
+    d.line([10 * K, 9 * K, 10 * K, (H - 10) * K], fill=(160, 160, 160, 255), width=K)
+    # A small latch on the right edge, half-way down.
+    rr(d, (W - 5, H // 2 - 26, W - 1, H // 2 + 26), 2, fill=(110, 110, 110, 255), outline=(150, 150, 150, 255), width=K)
     # The insert well's rim (the cover covers the well itself).
     x, y, w, h = WELL
-    rr(d, (x - 2, y - 2, x + w + 2, y + h + 2), 4, outline=(150, 150, 150, 255), width=K)
+    rr(d, (x - 1, y - 1, x + w + 1, y + h + 1), 2, outline=(150, 150, 150, 255), width=K)
     # A soft diagonal gloss across the clear sleeve's frame.
     gloss = Image.new("L", im.size, 0)
     ImageDraw.Draw(gloss).polygon([(0, 0), (130 * K, 0), (30 * K, H * K), (0, H * K)], fill=36)
@@ -62,14 +61,14 @@ def board(battery):
     d = ImageDraw.Draw(im)
     # The open tray: black plastic with a round bed for the disc and two
     # clips that hold the booklet lower down.
-    rr(d, (0, 0, W - 1, H - 1), 16, fill=(26, 26, 28, 255))
+    rr(d, (0, 0, W - 1, H - 1), 14, fill=(26, 26, 28, 255))
     rr(d, (6, 6, W - 7, H - 7), 13, fill=(34, 34, 37, 255))
     cx, cy, r = DISC
     d.ellipse([(cx - r - 10) * K, (cy - r - 10) * K, (cx + r + 10) * K, (cy + r + 10) * K],
               fill=(30, 30, 33, 255), outline=(48, 48, 52, 255), width=2 * K)
     for x in (96, 216):
-        rr(d, (x - 18, 372, x + 18, 386), 4, fill=(44, 44, 48, 255))
-    for yy in range(338, 366, 10):
+        rr(d, (x - 18, 391, x + 18, 405), 4, fill=(44, 44, 48, 255))
+    for yy in range(357, 385, 10):
         d.line([30 * K, yy * K, (W - 30) * K, yy * K], fill=(38, 38, 42, 255), width=K)
     # The disc: silver rim, dark data side, hub; a soft shadow under it.
     shadow = Image.new("RGBA", im.size, (0, 0, 0, 0))
@@ -105,9 +104,9 @@ def main():
     board(True).save(f"{OUT}/dvd_board_battery.png", optimize=True)
     cx, cy, r = DISC
     svg(f"{OUT}/dvd_shell.svg",
-        f'  <rect x="0" y="0" width="{W}" height="{H}" rx="16" fill="#ff00ff"/>\n'
+        f'  <rect x="0" y="0" width="{W}" height="{H}" rx="14" fill="#ff00ff"/>\n'
         f'  <rect x="6" y="6" width="{W-12}" height="{H-12}" rx="13" fill="#800080"/>\n'
-        f'  <rect x="4" y="14" width="12" height="{H-29}" fill="#400040"/>\n'
+        f'  <rect x="3" y="12" width="7" height="{H-25}" fill="#400040"/>\n'
         f'  <circle cx="{cx}" cy="{cy}" r="{r+10}" fill="none" stroke="#400040" stroke-width="2"/>\n')
     fw, fh = FOOT[2], FOOT[3]
     svg(f"{OUT}/dvd_chip.svg",

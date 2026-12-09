@@ -37,6 +37,9 @@ fn main() {
         // Discs: the jewel case. HOME_PREVIEW_COVER=<png> puts a cover in it.
         ("Raiden Project, The (USA)", Platform::Psx, false, "", None),
         ("Ys Book I & II (USA)", Platform::Tgcd, false, "", None),
+        ("Metal Slug (Japan)", Platform::NeoGeo, false, "", None),
+        ("Super Mario 64 (USA)", Platform::N64, true, "", None),
+        ("Gran Turismo 4 (USA)", Platform::Ps2, false, "", None),
     ];
     for (i, (stem, platform, battery, maker, chosen)) in games.iter().enumerate() {
         let auto = slot_ui::home_shell(*platform, stem, "", maker);
@@ -45,7 +48,7 @@ fn main() {
             platform: *platform,
             stem: stem.to_string(),
             rom: PathBuf::from(format!("{stem}.rom")),
-            label: matches!(platform, Platform::Psx | Platform::Tgcd)
+            label: matches!(platform, Platform::Psx | Platform::Tgcd | Platform::NeoGeo | Platform::N64 | Platform::Ps2)
                 .then(|| std::env::var_os("HOME_PREVIEW_COVER").map(PathBuf::from)).flatten(),
             title: stem.to_string(),
             code: String::new(),
