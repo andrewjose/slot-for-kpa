@@ -223,22 +223,6 @@ impl Controls {
         if self.ports[1] == self.ports[0] { self.ports[1].clear(); }
     }
 
-    /// Port 1 holds a remembered controller that is not connected (the pad
-    /// was listed under another identity this time): back to the handheld's
-    /// own controls. Its settings are kept; Port 2 is untouched; never done
-    /// while that controller is connected. `connected` as for candidates().
-    /// True when Port 1 moved.
-    pub fn park_port1(&mut self, connected: &[String]) -> bool {
-        let owner = self.ports[0].clone();
-        if owner.is_empty() || owner == BUILTIN || connected.iter().any(|fp| *fp == owner) {
-            return false;
-        }
-        self.auto_port1 = false;
-        self.ports[0] = BUILTIN.to_owned();
-        if self.ports[1] == BUILTIN { self.ports[1].clear(); }
-        true
-    }
-
     /// Nobody on `port` (Port 1 always has someone: the handheld's own).
     pub fn clear_port(&mut self, port: usize) {
         if port == 0 || port >= PORTS { return; }
@@ -273,9 +257,8 @@ impl Controls {
         let mut list: Vec<String> = Vec::new();
         let mut push = |fp: &str| if !list.iter().any(|f| f == fp) { list.push(fp.to_owned()); };
         if port == 1 { push(""); } else { push(BUILTIN); }
-        // Connected controllers only: a remembered one that is off is no stop.
         for fp in connected.iter().filter(|fp| fp.as_str() != BUILTIN) { push(fp); }
-        // Except the one that holds this port now, so it can be cycled away from.
+        // A controller that is off stays a stop while it holds this port.
         if let Some(fp) = self.on_port(port) { push(fp); }
         push(BUILTIN);
         list
@@ -305,8 +288,6 @@ impl Controls {
                 return;
             }
             self.assign(port, &fp);
-            // Swapping must not hand Port 1 to an offline remembered pad.
-            self.park_port1(connected);
             return;
         }
     }
@@ -1357,37 +1338,6 @@ mod tests {
         two.cycle(1, false, &[BUILTIN.into(), PAD.into()]);
         assert_eq!(two.on_port(1), Some(BUILTIN));
         assert_eq!(two.on_port(0), Some(PAD));
-    }
-
-    #[test]
-    fn port_one_goes_back_to_the_handheld_when_its_controller_is_off() {
-        let mut controls = Controls::default();
-        controls.assign(0, PAD);
-        controls.pad_mut(PAD).binds.insert("Start".into(), 0);
-        controls.ports[1] = "pro".into();
-        let before = controls.pad(PAD);
-        assert!(!controls.park_port1(&[BUILTIN.into(), PAD.into()]), "never while it is connected");
-        assert_eq!(controls.on_port(0), Some(PAD));
-        assert!(controls.park_port1(&[BUILTIN.into()]));
-        assert_eq!(controls.on_port(0), Some(BUILTIN));
-        assert_eq!(controls.on_port(1), Some("pro"), "Port 2 untouched");
-        assert_eq!(controls.pad(PAD), before, "its settings are kept");
-        assert!(!controls.park_port1(&[BUILTIN.into()]), "nothing more to do");
-    }
-
-    #[test]
-    fn offline_controllers_are_no_stop_except_the_one_on_the_port() {
-        let mut controls = Controls::default();
-        controls.pad_mut("xbox");
-        controls.pad_mut(PAD);
-        controls.ports[1] = PAD.into();
-        let connected = vec![BUILTIN.to_owned()];
-        assert_eq!(controls.candidates(0, &connected), vec![BUILTIN.to_owned()]);
-        assert_eq!(controls.candidates(1, &connected), vec!["".to_owned(), PAD.into(), BUILTIN.into()]);
-        controls.cycle(1, true, &connected);
-        assert_eq!(controls.on_port(0), Some(BUILTIN), "the swap never gives Port 1 an offline pad");
-        assert_eq!(controls.on_port(1), None);
-        assert!(!controls.candidates(1, &connected).contains(&"xbox".to_owned()));
     }
 
     #[test]
