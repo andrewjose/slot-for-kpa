@@ -24,7 +24,7 @@
 4. Full RG Rotate support (RgRotate.kt, lid/cover scene): LOW priority / optional, parked until a rebase onto upstream 3.3.x. Andrew is happy with the fork's forced portrait and uses a separate app for lid-open-to-wake; he owns an RG Rotate to test on. Scout report: /tmp/rgrotate-port-scout.md (cloud only). The one-line Retrogame_Joypad isBuiltIn rule is already in this branch.
 
 ### Progress log
-- 2026-12-08 (evening): 3.0.14 box-ratio work (N64 landscape `box`, FDS near-square `boxfds`, PSX back to box art in jewel case); see CHANGELOG v3.0.14 and docs/home-moulds-accuracy.md. Committed, not released (no build/ push, no versionCode bump yet). TG-CD well 1.078 vs art ~1.0 left as is.
+- 2026-12-08 (evening): 3.0.14 box-ratio work (N64 landscape `box`, FDS near-square `boxfds`, PSX back to box art in jewel case); see CHANGELOG v3.0.14 and docs/home-moulds-accuracy.md. RELEASED as v3.0.14 (CI run 62, 20e6df9; personal APK md5 ebd584b6e75b7863424df9ea0c327f92). TG-CD well 1.078 vs art ~1.0 left as is.
 - 2026-12-08: branch created, reverts, swap port, migration, Face Layout, dialogs, scrub removal, docs (see git log).
 
 ---------------------------------------------------------------------------
