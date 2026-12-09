@@ -2,6 +2,7 @@ mod art;
 pub mod bitmaps;
 pub mod fit_overlay;
 pub mod watomsk;
+pub mod own_overlay;
 mod native_assets;
 mod band_tint;
 pub use band_tint::tint_band;
