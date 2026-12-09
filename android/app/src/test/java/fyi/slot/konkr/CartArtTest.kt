@@ -1,0 +1,70 @@
+package fyi.slot.konkr
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class CartArtTest {
+    /** A w x h picture: opaque inside `box`, transparent elsewhere. */
+    private fun render(w: Int, h: Int, box: CartArt.Rect): (Int, Int) -> Int = { x, y ->
+        if (x >= box.left && x < box.right && y >= box.top && y < box.bottom) 255 else 0
+    }
+
+    @Test fun cartShelvesAreN64NeoGeoAndTheDiskSystemOnly() {
+        assertEquals(setOf("N64", "NEOGEO", "FDS"), CartArt.CART_SHELVES)
+        assertTrue(CartArt.wantsMedia("N64"))
+        assertTrue(CartArt.wantsMedia("NEOGEO"))
+        assertTrue(CartArt.wantsMedia("FDS"))
+        // Cases keep their box art until the shelf has a disc item.
+        assertFalse(CartArt.DISC_ON_SHELF)
+        for (system in listOf("PSX", "PS2", "SATURN", "DREAMCAST", "PSP", "TGCD")) assertFalse(system, CartArt.wantsMedia(system))
+        assertEquals("cart", CartArt.kindOf("N64"))
+        assertEquals("disc", CartArt.kindOf("PS2"))
+    }
+
+    @Test fun aCartRenderIsCutDownToItsLabelWindow() {
+        // A 400x360 picture with the cart in x 20..380, y 10..350 (360x340).
+        val box = CartArt.Rect(20, 10, 380, 350)
+        val keep = CartArt.keep("N64", 400, 360, render(400, 360, box))!!
+        val w = CartArt.WINDOWS.getValue("N64")
+        assertEquals(20 + (w[0] * 360).toInt(), keep.left)
+        assertEquals(10 + (w[1] * 340).toInt(), keep.top)
+        assertEquals((w[2] * 360).toInt(), keep.width)
+        assertEquals((w[3] * 340).toInt(), keep.height)
+        // The window stays inside the cart.
+        assertTrue(keep.left >= box.left && keep.right <= box.right)
+        assertTrue(keep.top >= box.top && keep.bottom <= box.bottom)
+    }
+
+    @Test fun everyWindowFitsInsideTheOutline() {
+        for ((system, w) in CartArt.WINDOWS) {
+            assertTrue(system, w[0] >= 0f && w[1] >= 0f && w[0] + w[2] <= 1f && w[1] + w[3] <= 1f)
+        }
+        assertEquals(CartArt.CART_SHELVES, CartArt.WINDOWS.keys)
+    }
+
+    @Test fun aFlatScanIsKeptWhole() {
+        // Opaque corners: a label scan already, nothing to cut.
+        val keep = CartArt.keep("NEOGEO", 300, 200) { _, _ -> 255 }!!
+        assertEquals(CartArt.Rect(0, 0, 300, 200), keep)
+    }
+
+    @Test fun aDiscIsTrimmedToItsOutlineNotWindowed() {
+        val disc = CartArt.Rect(30, 30, 270, 270)
+        val keep = CartArt.keep("PS2", 300, 300, render(300, 300, disc))!!
+        assertEquals(disc, keep)
+    }
+
+    @Test fun emptyOrTinyPicturesAreRefused() {
+        assertNull(CartArt.keep("N64", 300, 300) { _, _ -> 0 })
+        assertNull(CartArt.keep("N64", 8, 8) { _, _ -> 255 })
+        // A speck of a cart: the window would be under the minimum side.
+        assertNull(CartArt.keep("N64", 300, 300, render(300, 300, CartArt.Rect(100, 100, 110, 110))))
+    }
+
+    @Test fun theNeoGeoCartWindowIsLandscapeLikeTheCartsLabel() {
+        // Sanity on the estimates: N64 label wider than tall on a near-square cart.
+        val box = CartArt.Rect(0, 0, 400, 360).let { CartArt.Rect(it.left + 1, it.top + 1, it.right - 1, it.bottom - 1) }
+        val keep = CartArt.keep("N64", 402, 362, render(402, 362, box))!!
+        assertTrue(keep.width.toFloat() / keep.height > 1.2f)
+    }
+}

@@ -2,6 +2,8 @@ package fyi.slot.konkr
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 
@@ -50,5 +52,21 @@ class CartStudioCatalogTest {
         // NES and Mega Drive carts are listed whole.
         assertEquals(java.util.zip.CRC32().apply { update(headed) }.value,
             CartStudioCatalog.fingerprintStream(ByteArrayInputStream(headed)).crc)
+    }
+
+    @Test fun ownShelfCartsAreAcceptedByTheirOwnExtensionsOnly() {
+        assertTrue(CartStudioCatalog.embeddedMatches("N64", "z64"))
+        assertTrue(CartStudioCatalog.embeddedMatches("N64", "v64"))
+        assertTrue(CartStudioCatalog.embeddedMatches("NEOGEO", "neo"))
+        assertTrue(CartStudioCatalog.embeddedMatches("FDS", "fds"))
+        // The 3.0.8 mistake: an N64 file on the GB shelf is refused ("Unexpected cartridge platform").
+        assertFalse(CartStudioCatalog.embeddedMatches("GB", "z64"))
+        assertFalse(CartStudioCatalog.embeddedMatches("GBC", "neo"))
+        assertFalse(CartStudioCatalog.embeddedMatches("N64", "neo"))
+        assertFalse(CartStudioCatalog.embeddedMatches("NEOGEO", "z64"))
+        // Unchanged shelves.
+        assertTrue(CartStudioCatalog.embeddedMatches("GBA", "gba"))
+        assertTrue(CartStudioCatalog.embeddedMatches("SNES", "sfc"))
+        assertFalse(CartStudioCatalog.embeddedMatches("PSX", "chd"))
     }
 }

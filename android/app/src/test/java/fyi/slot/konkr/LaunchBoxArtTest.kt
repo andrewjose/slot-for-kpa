@@ -27,4 +27,47 @@ class LaunchBoxArtTest {
         // Only a Japanese box: that one.
         assertEquals("Japan", LaunchBoxArt.pickRegion(mapOf("Japan" to "x.jpg"), "Anything (USA).iso"))
     }
+
+    private val withMedia = """
+        Super Mario 64		North America=sm64-box.jpg	Japan=sm64-cart-jp.png;North America=sm64-cart-na.png
+        Metal Slug 3			World=ms3-cart.png
+        Banjo-Kazooie	Banjo to Kazooie no Daibouken	Europe=bk-box.jpg
+        Old Three Column Game	Alt	North America=old.jpg
+    """.trimIndent()
+
+    @Test fun theOptionalFourthColumnCarriesCartAndDiscArt() {
+        val entries = LaunchBoxArt.parse(withMedia)
+        assertEquals(4, entries.size)
+        assertEquals("sm64-cart-jp.png", entries[0].media["Japan"])
+        assertEquals("sm64-box.jpg", entries[0].boxes["North America"])
+        // Media art alone keeps the game (empty box column).
+        assertTrue(entries[1].boxes.isEmpty())
+        assertEquals("ms3-cart.png", entries[1].media["World"])
+        // A list without the column still reads, with no media.
+        assertTrue(entries[2].media.isEmpty())
+        assertTrue(entries[3].media.isEmpty())
+    }
+
+    @Test fun aLineWithNeitherBoxNorMediaIsDropped() {
+        assertEquals(0, LaunchBoxArt.parse("Nothing\t\t\t\nAlso Nothing\t\t").size)
+    }
+
+    @Test fun mediaLookupsOnlyConsiderGamesWithMedia() {
+        val entries = LaunchBoxArt.parse(withMedia)
+        val cart = LaunchBoxArt.pick(entries, "Super Mario 64 (USA).z64", LaunchBoxArt.Kind.MEDIA)!!
+        assertEquals("Super Mario 64", cart.first.name)
+        assertEquals("North America", cart.second)
+        // Banjo has a box but no cart art: no media pick, the box lookup finds it.
+        assertNull(LaunchBoxArt.pick(entries, "Banjo-Kazooie (Europe).z64", LaunchBoxArt.Kind.MEDIA))
+        assertEquals("Banjo-Kazooie",
+            LaunchBoxArt.pick(entries, "Banjo-Kazooie (Europe).z64", LaunchBoxArt.Kind.BOX)!!.first.name)
+        // A media-only game is never a box answer.
+        assertNull(LaunchBoxArt.pick(entries, "Metal Slug 3.neo", LaunchBoxArt.Kind.BOX))
+        assertEquals("World", LaunchBoxArt.pick(entries, "Metal Slug 3.neo", LaunchBoxArt.Kind.MEDIA)!!.second)
+    }
+
+    @Test fun aJapaneseCartIsPreferredForTranslatedGames() {
+        val sm64 = LaunchBoxArt.parse(withMedia)[0].media
+        assertEquals("Japan", LaunchBoxArt.pickRegion(sm64, "Super Mario 64 (English v1.0).z64"))
+    }
 }

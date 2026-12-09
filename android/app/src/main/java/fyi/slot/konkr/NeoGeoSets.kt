@@ -36,7 +36,9 @@ internal object NeoGeoSets {
      *  or, when that is no set, the known set it ends with in brackets:
      *  "Stakes Winner 2 (stakwin2).neo" (Siham 2026-11-28). */
     internal fun setIn(sets: Map<String, Entry>, filename: String): String {
-        val stem = filename.substringAfterLast('/').substringBeforeLast('.').trim().lowercase(Locale.ROOT)
+        // "mslug3.zip" (a zipped .neo) and "mslug3.neo.zip" both name the set mslug3.
+        val stem = filename.substringAfterLast('/').substringBeforeLast('.').trim()
+            .lowercase(Locale.ROOT).removeSuffix(".neo").trim()
         if (stem in sets) return stem
         val named = TRAILING_SET.find(stem) ?: return stem
         val set = named.groupValues[1]

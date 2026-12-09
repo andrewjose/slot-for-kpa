@@ -15,7 +15,10 @@ import java.net.URL
  * The fork's "LaunchBox art index" workflow cuts LaunchBox's daily database
  * down to one small list per system (tools/launchbox-index/build.py),
  * published as assets of the "art-index" release:
- *   name <TAB> alternate|names <TAB> Region=FileName;Region=FileName
+ *   name <TAB> alternate|names <TAB> Region=FileName;... <TAB> Region=FileName;...
+ * Column 3 is the front boxes; the optional column 4 the system's physical
+ * media art ("Cart - Front" for N64 / Neo Geo / Disk System, "Disc" for the
+ * disc systems), absent in lists published before 2026-12-08.
  * The image is https://images.launchbox-app.com/<FileName>. A Japanese or
  * translated disc prefers the Japanese box.
  */
@@ -27,7 +30,14 @@ internal object LaunchBoxArt {
     private const val MAX_INDEX = 8 * 1024 * 1024
     private const val MAX_IMAGE = 8 * 1024 * 1024
 
-    internal data class Entry(val name: String, val alternates: List<String>, val boxes: Map<String, String>)
+    internal data class Entry(
+        val name: String, val alternates: List<String>, val boxes: Map<String, String>,
+        /** Cart or disc art by region (column 4); empty when the list has none. */
+        val media: Map<String, String> = emptyMap(),
+    )
+
+    /** What a lookup is for: the front box, or the cart / disc itself. */
+    internal enum class Kind { BOX, MEDIA }
 
     /** A picked box: the name it was found by, the image, whether it is Japan's. */
     internal data class Box(val name: String, val bytes: ByteArray, val japanese: Boolean)
@@ -48,15 +58,20 @@ internal object LaunchBoxArt {
         else -> null
     }
 
+    private fun regionMap(column: String?): Map<String, String> = column.orEmpty().split(';').mapNotNull {
+        val i = it.indexOf('=')
+        if (i <= 0 || i == it.length - 1) null else it.substring(0, i) to it.substring(i + 1)
+    }.toMap()
+
+    /** A line with neither a box nor media art is dropped; a line with
+     *  media art only (empty column 3) is kept. Three-column lists still parse. */
     internal fun parse(text: String): List<Entry> = text.lineSequence().mapNotNull { line ->
         val cols = line.split('\t')
         if (cols.size < 3 || cols[0].isBlank()) return@mapNotNull null
-        val boxes = cols[2].split(';').mapNotNull {
-            val i = it.indexOf('=')
-            if (i <= 0 || i == it.length - 1) null else it.substring(0, i) to it.substring(i + 1)
-        }.toMap()
-        if (boxes.isEmpty()) null
-        else Entry(cols[0], cols[1].split('|').filter { it.isNotBlank() }, boxes)
+        val boxes = regionMap(cols[2])
+        val media = regionMap(cols.getOrNull(3))
+        if (boxes.isEmpty() && media.isEmpty()) null
+        else Entry(cols[0], cols[1].split('|').filter { it.isNotBlank() }, boxes, media)
     }.toList()
 
     private fun get(url: String, max: Int, shouldContinue: () -> Boolean): ByteArray? {
@@ -137,30 +152,47 @@ internal object LaunchBoxArt {
         return order.firstOrNull { it in boxes } ?: boxes.keys.firstOrNull()
     }
 
-    /** The closest game's box for a disc file name, or null. */
-    internal fun choose(entries: List<Entry>, filename: String): Pair<Entry, String>? {
-        val known = entries.withIndex().flatMap { (i, e) ->
-            (listOf(e.name) + e.alternates).map { ArtGuess.Known(it, tag = i.toString()) }
-        }
-        val best = ArtGuess.rank(ArtGuess.Clues(filename), known, 1).firstOrNull() ?: return null
-        val entry = entries.getOrNull(best.known.tag.toIntOrNull() ?: return null) ?: return null
-        val region = pickRegion(entry.boxes, filename) ?: return null
-        Log.i(TAG, "GUESS ${filename.take(70)} -> ${entry.name} [$region] %.2f".format(best.score))
+    private fun art(entry: Entry, kind: Kind) = if (kind == Kind.BOX) entry.boxes else entry.media
+
+    /** The closest game's art of this kind for a file name, or null. Only
+     *  games that have such art compete, so a game with media art alone
+     *  never hides a better-named game's box. */
+    internal fun choose(entries: List<Entry>, filename: String, kind: Kind = Kind.BOX): Pair<Entry, String>? {
+        val (entry, region, score) = pick(entries, filename, kind) ?: return null
+        Log.i(TAG, "GUESS ${kind.name.lowercase()} ${filename.take(70)} -> ${entry.name} [$region] %.2f".format(score))
         return entry to region
     }
 
-    /** The disc's box, or null when LaunchBox has none for it. Throws
-     *  IOException when the list or the image is out of reach, so the disc
-     *  is asked again later instead of being written off. */
-    fun box(context: Context, platform: String, filename: String, shouldContinue: () -> Boolean): Box? {
-        val entries = index(context, platform, shouldContinue) ?: return null
-        val (entry, region) = choose(entries, filename) ?: return null
-        val file = entry.boxes[region] ?: return null
-        val url = IMAGES + file.split('/').joinToString("/") {
-            java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20")
+    /** choose() without the log line (pure, for tests). */
+    internal fun pick(entries: List<Entry>, filename: String, kind: Kind): Triple<Entry, String, Double>? {
+        val having = entries.filter { art(it, kind).isNotEmpty() }
+        val known = having.withIndex().flatMap { (i, e) ->
+            (listOf(e.name) + e.alternates).map { ArtGuess.Known(it, tag = i.toString()) }
         }
-        val bytes = get(url, MAX_IMAGE, shouldContinue)
-            ?: if (shouldContinue()) throw java.io.IOException("LaunchBox cover unavailable") else return null
+        val best = ArtGuess.rank(ArtGuess.Clues(filename), known, 1).firstOrNull() ?: return null
+        val entry = having.getOrNull(best.known.tag.toIntOrNull() ?: return null) ?: return null
+        val region = pickRegion(art(entry, kind), filename) ?: return null
+        return Triple(entry, region, best.score.toDouble())
+    }
+
+    private fun imageUrl(file: String) = IMAGES + file.split('/').joinToString("/") {
+        java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20")
+    }
+
+    /** The game's box (Kind.BOX) or cart / disc art (Kind.MEDIA), or null when
+     *  LaunchBox has none for it. Throws IOException when the list or the
+     *  image is out of reach, so the disc is asked again later instead of
+     *  being written off. */
+    fun fetch(context: Context, platform: String, filename: String, kind: Kind,
+              shouldContinue: () -> Boolean): Box? {
+        val entries = index(context, platform, shouldContinue) ?: return null
+        val (entry, region) = choose(entries, filename, kind) ?: return null
+        val file = art(entry, kind)[region] ?: return null
+        val bytes = get(imageUrl(file), MAX_IMAGE, shouldContinue)
+            ?: if (shouldContinue()) throw java.io.IOException("LaunchBox image unavailable") else return null
         return Box(entry.name, bytes, region == "Japan")
     }
+
+    fun box(context: Context, platform: String, filename: String, shouldContinue: () -> Boolean): Box? =
+        fetch(context, platform, filename, Kind.BOX, shouldContinue)
 }

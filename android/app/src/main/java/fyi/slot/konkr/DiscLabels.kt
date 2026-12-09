@@ -81,6 +81,19 @@ internal object DiscLabels {
             ?.readText(Charsets.UTF_8)?.let(::JSONObject)
     } catch (_: Exception) { null }
 
+    /** Marks a state whose cart-shelf misses were dropped once for cart art. */
+    internal const val CART_ART_KEY = "_cart_art_v1"
+
+    /** 2026-12-08: N64, Neo Geo and Disk System discs that found no box are
+     *  asked again, now that LaunchBox's cart art may have one. True when
+     *  the state changed (to be written). */
+    internal fun recheckCartMisses(state: JSONObject, all: List<Disc>): Boolean {
+        if (state.optBoolean(CART_ART_KEY)) return false
+        for (disc in all) if (disc.platform in CartArt.CART_SHELVES) state.remove(disc.uri)
+        state.put(CART_ART_KEY, true)
+        return true
+    }
+
     /** The miss list; before the first v3 write, v2's misses minus PS2 discs. */
     private fun state(context: Context, all: List<Disc>): JSONObject {
         val current = File(context.filesDir, STATE)
@@ -273,36 +286,62 @@ internal object DiscLabels {
         val all = discs(context)
         if (all.isEmpty()) return false
         val state = state(context, all)
+        var dirty = recheckCartMisses(state, all)
         val missing = all.filter {
             !CartLabelPaths.file(context.filesDir, it.uri).exists() && !known(state, it) && retry.pending(it.uri)
         }
         if (missing.isEmpty()) return false
         val now = android.os.SystemClock.elapsedRealtime()
-        var dirty = false
         var done = 0
         for (disc in missing.filter { retry.ready(it.uri, now) }) {
             if (!shouldContinue() || done >= MAX_PER_PASS) break
             done++
             var outcome = "NOT_FOUND"
             try {
-                val boxes = ArtCatalogs.boxArts(context, disc.platform, shouldContinue)
-                if (boxes == null) {
-                    outcome = "NETWORK_ERROR"
-                    continue
-                }
                 val fileName = disc.firstName.ifBlank { disc.title }
-                var name = choose(context, disc, boxes, shouldContinue)
-                var png = name?.let { cover(disc.platform, it, shouldContinue) }
-                var japanese = name?.contains("(Japan", ignoreCase = true) == true
-                if (png == null) {
-                    // libretro has no box close enough: LaunchBox's
-                    // (Andrew, 2026-11-29).
+                var name: String? = null
+                var png: ByteArray? = null
+                var japanese = false
+                var kind: String? = null
+                if (CartArt.wantsMedia(disc.platform)) {
+                    // Cart or disc art first; the box exactly as before when
+                    // LaunchBox has none (or can't be reached right now).
+                    try {
+                        LaunchBoxArt.fetch(context, disc.platform, fileName, LaunchBoxArt.Kind.MEDIA,
+                            shouldContinue)?.let { media ->
+                            if (isImage(media.bytes)) {
+                                CartArt.labelPng(media.bytes, disc.platform)?.let { cut ->
+                                    png = shrink(cut)
+                                    name = media.name
+                                    japanese = media.japanese
+                                    kind = CartArt.kindOf(disc.platform)
+                                }
+                            }
+                        }
+                    } catch (error: java.io.IOException) {
+                        Log.w(TAG, "Cart art unavailable for ${fileName.take(60)}; using the box", error)
+                    }
                     if (!shouldContinue()) { outcome = "INTERRUPTED"; break }
-                    LaunchBoxArt.box(context, disc.platform, fileName, shouldContinue)?.let { box ->
-                        if (isImage(box.bytes)) {
-                            png = shrink(box.bytes)
-                            name = box.name
-                            japanese = box.japanese
+                }
+                if (png == null) {
+                    val boxes = ArtCatalogs.boxArts(context, disc.platform, shouldContinue)
+                    if (boxes == null) {
+                        outcome = "NETWORK_ERROR"
+                        continue
+                    }
+                    name = choose(context, disc, boxes, shouldContinue)
+                    png = name?.let { cover(disc.platform, it, shouldContinue) }
+                    japanese = name?.contains("(Japan", ignoreCase = true) == true
+                    if (png == null) {
+                        // libretro has no box close enough: LaunchBox's
+                        // (Andrew, 2026-11-29).
+                        if (!shouldContinue()) { outcome = "INTERRUPTED"; break }
+                        LaunchBoxArt.box(context, disc.platform, fileName, shouldContinue)?.let { box ->
+                            if (isImage(box.bytes)) {
+                                png = shrink(box.bytes)
+                                name = box.name
+                                japanese = box.japanese
+                            }
                         }
                     }
                 }
@@ -320,6 +359,7 @@ internal object DiscLabels {
                 CartLabelPaths.markBorrowed(target,
                     CartLabelPaths.differs(fileName, shown) || japanese)
                 writeAtomic(target, label)
+                CartArt.markKind(target, kind)
                 outcome = "SAVED"
                 onSaved(disc.uri)
             } catch (error: Exception) {

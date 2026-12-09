@@ -56,4 +56,13 @@ class NeoGeoSetsTest {
         val pick = ArtGuess.rank(ArtGuess.Clues("samsho.neo", listOf(full, NeoGeoSets.shelfTitle(full))), boxes, 1)
         assertEquals(boxes[1].name, pick.first().known.name)
     }
+
+    @Test fun aZippedNeoNamesItsSetLikeTheNeoItself() {
+        assertEquals("mslug", NeoGeoSets.setIn(sets, "mslug.zip"))
+        assertEquals("mslug", NeoGeoSets.setIn(sets, "MSLUG.ZIP"))
+        assertEquals("mslug", NeoGeoSets.setIn(sets, "mslug.neo.zip"))
+        assertEquals("stakwin2", NeoGeoSets.setIn(sets, "roms/Stakes Winner 2 (stakwin2).zip"))
+        assertEquals("twsoc96", NeoGeoSets.setIn(sets, "Tecmo World Soccer '96 (tws96).zip"))
+        assertEquals("kof98a", NeoGeoSets.setIn(sets, "kof98a.zip"))
+    }
 }

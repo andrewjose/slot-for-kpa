@@ -36,21 +36,27 @@ jobs:
           done
           unzip -o -q Metadata.zip Metadata.xml
           ls -la Metadata.zip Metadata.xml
+      - name: Test the builder
+        run: python3 -I -m unittest discover -s tools/launchbox-index
       - name: Build the lists
         run: python3 tools/launchbox-index/build.py Metadata.xml out
       - name: Check the image address
         run: |
-          file=$(head -1 out/launchbox-psp.tsv | cut -f3 | cut -d';' -f1 | cut -d= -f2-)
-          echo "first image: $file"
-          code=$(curl -s -o /dev/null -w '%{http_code}' "https://images.launchbox-app.com/$file")
-          echo "HTTP $code"
-          test "$code" = 200
+          # Column 3 is empty for a game that only has cart/disc art (column 4).
+          for spec in "psp 3" "n64 4"; do
+            set -- $spec
+            file=$(awk -F'\t' -v c="$2" '$c != "" {print $c; exit}' out/launchbox-$1.tsv | cut -d';' -f1 | cut -d= -f2-)
+            echo "$1 column $2 first image: $file"
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://images.launchbox-app.com/$file")
+            echo "HTTP $code"
+            test "$code" = 200
+          done
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view art-index >/dev/null 2>&1 || \
             gh release create art-index --prerelease --target "$GITHUB_SHA" \
-              --title "Art index (LaunchBox box-art lists)" \
+              --title "Art index (LaunchBox box, cart and disc art lists)" \
               --notes "Data for slot.'s disc labels. Not an app release."
           gh release upload art-index out/*.tsv --clobber

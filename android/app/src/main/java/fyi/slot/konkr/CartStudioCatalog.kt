@@ -177,6 +177,18 @@ internal object CartStudioCatalog {
         } catch (_: Exception) { null }
     }
 
+    /** Whether a file whose (embedded) extension is `ext` may be fingerprinted
+     *  as a cart of `platform`. N64, Neo Geo and Disk System carts have their
+     *  own shelves since 3.0.9 (Systems.ownShelf); 3.0.8 filed them as "GB",
+     *  which this refuses (a GB shelf entry holding a .z64 is a stale index). */
+    internal fun embeddedMatches(platform: String, ext: String): Boolean = when (platform) {
+        "GBA" -> ext == "gba"
+        "GB", "GBC" -> ext in setOf("gb", "gbc")
+        in Systems.HOME_PLATFORMS -> Systems.platformFor(ext) == platform
+        in Systems.CART_ONLY_SHELVES -> Systems.ownShelf(ext) == platform
+        else -> false
+    }
+
     /**
      * Called off the UI thread. Missing or unreliable SAF metadata triggers
      * recalculation, while unchanged ROMs reuse the exact previous CRC/header.
@@ -191,12 +203,7 @@ internal object CartStudioCatalog {
             ?: throw IllegalArgumentException("Unable to read the ROM")
         val filename = rom.filename.ifBlank { Uri.parse(rom.uri).lastPathSegment.orEmpty() }
         val fingerprint = RomSource.useRom(content, filename) { input, embeddedExt ->
-            require(when (rom.platform) {
-                "GBA" -> embeddedExt == "gba"
-                "GB", "GBC" -> embeddedExt in setOf("gb", "gbc")
-                in Systems.HOME_PLATFORMS -> Systems.platformFor(embeddedExt) == rom.platform
-                else -> false
-            }) { "Unexpected cartridge platform in ZIP" }
+            require(embeddedMatches(rom.platform, embeddedExt)) { "Unexpected cartridge platform in ZIP" }
             fingerprintStream(input, copierHeader = rom.platform == Systems.SNES)
         }
         if (rom.size > 0 && rom.modified > 0 && fingerprint.head.size == HEAD_BYTES) {

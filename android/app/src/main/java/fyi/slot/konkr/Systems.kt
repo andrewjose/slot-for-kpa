@@ -158,6 +158,8 @@ internal object Systems {
     /** Cartridge systems whose extension alone names the shelf, outside the
      *  Game Boy family and the home consoles' header reads. */
     private val OWN_SHELF = setOf(N64, NEOGEO, FDS)
+    /** The same three shelves, for callers outside this object. */
+    val CART_ONLY_SHELVES: Set<String> get() = OWN_SHELF
 
     /** The shelf of a cartridge that is not a home console's or a GBA's and
      *  has no colour Game Boy header: an N64, Neo Geo or Disk System file
