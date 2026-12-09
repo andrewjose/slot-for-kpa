@@ -27,8 +27,9 @@ internal object CartArt {
 
     /** 3.0.13 (Andrew, after playtesting 3.0.12): the shelf item is the
      *  game's BOX ART in a box-shaped case, never a cart, disk or disc scan
-     *  (the drawn cartridge, disk and disc did not look right on device). */
-    val BOX_ART_SYSTEMS = setOf(Systems.N64, Systems.FDS, Systems.PS2)
+     *  (the drawn cartridge, disk and disc did not look right on device). PlayStation
+     *  joined in 3.0.14: its shelf item is the box in the jewel case, not a disc. */
+    val BOX_ART_SYSTEMS = setOf(Systems.N64, Systems.FDS, Systems.PS2, Systems.PSX)
 
     /** Systems whose games the shelf can draw as a round disc (slot-ui's
      *  `HomeMould::Disc`, chosen per game from the `.kind` sidecar): their
@@ -36,7 +37,7 @@ internal object CartArt {
      *  fallback for a game that has none. PSP and TurboGrafx-CD discs are
      *  not here: the Rust side can draw a disc for them (Cart Studio, Shape
      *  = Disc) but their art is not looked up yet. */
-    val DISC_SYSTEMS = setOf(Systems.PSX, Systems.SATURN, Systems.DREAMCAST)
+    val DISC_SYSTEMS = setOf(Systems.SATURN, Systems.DREAMCAST)
 
     /** On since the shelf has a disc-shaped item. Set false to go back to
      *  boxes in cases everywhere (existing `.kind` = `disc` labels would then

@@ -98,8 +98,8 @@ internal object DiscLabels {
         return true
     }
 
-    /** Marks a state that has dropped 3.0.12's cart and disc scans of box-art systems. */
-    internal const val BOX_ART_KEY = "_box_art_v1"
+    /** Marks a state that has dropped stale cart and disc scans of box-art systems (v1: 3.0.13; v2: 3.0.14 adds PlayStation). */
+    internal const val BOX_ART_KEY = "_box_art_v2"
 
     /** 3.0.13: N64, Disk System and PS2 games show box art only. A label that
      *  3.0.12 saved from a cart or disc scan (its `.kind` sidecar says so) is

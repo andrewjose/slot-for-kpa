@@ -2,6 +2,13 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.14 — slot AJ (fork), not released yet
+
+- Box shapes now match the real box art. Measured on libretro's Named_Boxarts (the art slot. fetches; 512 px wide covers sampled from the libretro-thumbnails repos): N64 covers are 1.37-1.43 wide-to-tall, Famicom Disk System covers 0.89-1.03, PlayStation 1.00, PS2 0.70, Saturn 0.59-0.60, Dreamcast 0.99-1.04, PSP 0.58. The one shared 3.0.13 box (1.21) fitted none of them well. Now the N64 has a landscape box (312 x 230, well 1.40) and the FDS its own near-square box (312 x 319, well 0.976; new mould `boxfds`, Cart Studio's Box for FDS). PS2 DVD case, Saturn, Dreamcast and PSP UMD cases were already within 3% and are unchanged.
+- PlayStation games show their box art in the jewel case again, not a round disc (Andrew, 2026-12-08). Saturn and Dreamcast still show discs when they have disc art. A disc scan saved for a PlayStation game is not drawn and is replaced by the box art once, without Redo All Labels (`_box_art_v2`, which also re-runs the 3.0.13 cleanup for FDS, N64 and PS2).
+- Found, not changed: the TurboGrafx-CD case well is 1.08 but its box art is about 1.0 (4 samples; two Japanese ones 0.83-0.85), an 8% squeeze. Saturn's Japanese jewel-case covers are square (1.0, 0.71 for some) and get letterboxed in the tall case.
+- Unverified on device; Kotlin uncompiled here. `every_toast_is_set_at_full_size` fails in this environment with or without these changes.
+
 ## v3.0.13 — slot AJ (fork)
 
 - Controls rebuilt on upstream slot.'s model (branch `controls-upstream-base`; docs/controls.md). One switch, Settings > Controls > Swap Menu A/B (upstream issue #127, ported word for word), swaps A and B in every menu: the shelf, Apps, slot.'s dialogs, the RetroAchievements panel, and the keycaps shown in their legends; games are untouched by Swap Menu A/B. Reset to Fresh Install and Redo All Labels are now slot.'s own dialogs, so they obey the swap (they were Android alert dialogs that ignored it). A new per-controller row, Face Layout (As Sent / Swap A-B X-Y), swaps that controller's A/B and X/Y keys everywhere for that pad, menus included (it edits the pad's key map, which is applied before the menu swap); Swap Menu A/B then flips A/B in menus on top of it. Odin 3 recipe (positional games, bottom button confirms): Face Layout Swap on its pad plus Swap Menu A/B ON, which is what the migration of an Odin file with Face Buttons set produces. Thor in Xbox mode with Face Layout Swap confirms with the right button.

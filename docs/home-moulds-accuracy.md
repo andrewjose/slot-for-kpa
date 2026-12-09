@@ -63,6 +63,33 @@ FDS and N64 games now look like a game box with its cover on it, and PS2 games s
 
 Labels are letterboxed whole (`art::fit_label`), so a landscape N64 box (about 1.3) and a squarish FDS one (about 0.98) fit with small margins; the aspect is a compromise, not measured on libretro files. `HomeMould::platform` of Box is N64 and `Outline::platform` of Box is N64; an FDS cart whose shell names Box falls through to the default, which is Box as well. `body_foot_y` stands the old N64, Fds and NeoGeo moulds on their own height, since their system default is now the shorter box. Cart disk cache key `hd4` -> `hd5`. Not verified on device.
 
+## 3.0.14: box shapes measured against the real box art
+
+### 1. Plain language
+N64 and Famicom Disk System games sat in one shared box that was the wrong shape for both, so their covers looked stretched or had empty margins. Each now has a box shaped like its own covers: wide for the N64, nearly square for the Disk System. PlayStation games show their box in the jewel case again instead of a round disc.
+
+### 2. Engineer level
+The cover is fitted into the box's "well" (the picture area); if the well's shape differs from the cover's, the picture is squeezed or cropped. So the well must match the shape of the covers the app downloads. I sampled the real files (the PNG header holds the width and height, so a 32-byte range request per file is enough) in libretro's thumbnail repos and set each mould's well to the median. PlayStation moved from the disc list to the box-art list (`CartArt.BOX_ART_SYSTEMS`), which is a Kotlin set that decides which art is fetched; the Rust side (`is_box_art_platform`) mirrors it.
+
+### 3. Deep technical
+Measured 2026-12-08 (width/height of Named_Boxarts PNGs, all 512 px wide; n = files sampled, titles in /tmp/ratios*.py of that session):
+
+| System | n | Range | Median | Mould well | Fit |
+|---|---|---|---|---|---|
+| N64 | 18 | 1.369 (512x374) and 1.434 (512x357) | 1.434 | box 288x206 = 1.398 | within 3% |
+| FDS | 8 | 0.887-1.034 | 0.978 | boxfds 288x295 = 0.976 | within 9% at the extremes (Zelda 0.887) |
+| PSX | 11 | 1.000 (512x512), Tekken 3 1.026; two JP 1.17 | 1.000 | jewelcase 260x260 = 1.0 | ok |
+| PS2 | 10 | 0.697-0.707 | 0.705 | dvd 288x406 = 0.709 | ok |
+| Saturn (USA) | 8 | 0.593-0.602 (512x852..860) | 0.597 | saturn 240x405 = 0.593 | ok; Japanese jewel covers are 1.0 or 0.71 |
+| Dreamcast | 16 | 0.988-1.039 | 1.004 | dreamcast 250x248 = 1.008 | ok |
+| PSP | 4 | 0.579-0.580 | 0.58 | umd 280x496 = 0.565 | within 3% |
+| TG-CD | 4 | 0.834, 0.850, 0.998, 1.000 | n/a (small sample) | tgcd 250x232 = 1.078 | about 8% squeeze on the square covers; not changed |
+
+- `tools/home-art/box.py` now builds `box` (312x230, well 12,12,288,206, sticker 81,98, title 91,38) and `boxfds` (312x319, well 12,12,288,295, sticker 81,160, title 91,60). New `HomeMould::BoxFds` / `Outline::BoxFds` ("boxfds", platform Fds), `HomeSystem::BoxFds`; `HomeMould::default_for(Fds)` = BoxFds, N64 = Box; ALL/ARTS/NAMES arrays are 21/21/24; `bitmaps::home_slot_family` and `shelf::body_foot_y` list the new mould.
+- PlayStation: `is_box_art_platform` now includes Psx, so `disc_shell` is None for it and `stale_media_label` treats a `.kind` = disc/cart sidecar as stale; `DiscLabels.BOX_ART_KEY` = `_box_art_v2` re-runs `dropStaleScans` once.
+- Not changed, found: TG-CD well 1.078 vs covers about 1.0; Saturn Japan jewel covers (1.0) in the tall case.
+- Tests: `box_art_systems_wear_a_box_shaped_case` now asserts each well against the measured ratio; `the_label_kind_sidecar_...` no longer treats Psx as a disc system. Not verified on device.
+
 ## 3.0.13: the Neo Geo cart is upstream slot.'s
 
 ### 1. Plain language

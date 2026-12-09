@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Draws the plain game BOX mould (FDS and Nintendo 64 games on the shelf):
-assets/home/box_{neutral,board,board_battery}.png, _shell.svg, _chip.svg.
+"""Draws the plain game BOX moulds (Nintendo 64 and FDS games on the shelf):
+assets/home/box_* (N64, landscape) and boxfds_* (FDS, near-square):
+{neutral,board,board_battery}.png, _shell.svg, _chip.svg.
 
-Original art: a cardboard box front 312 x 262 logical (1.19), rounded corners,
-a thin darker rim, and the game's box art filling the whole front: the well is
-the box minus a 12 px border (288 x 238 = 1.21), so a libretro Named_Boxarts
-cover is shown whole (fitted whole into the well; a landscape N64 box leaves a sliver of margin, a
-squarish FDS one a little at the sides). No cartridge, disk or disc shell.
+Original art (3.0.14: one box per system, each the shape of its own libretro
+Named_Boxarts covers, measured by sampling the libretro-thumbnails repos):
+  box     N64: covers are 512 x 357..374 (1.37-1.43, median 1.43). Box 312 x 230,
+          well 288 x 206 = 1.398 (12 px border), so a cover is shown whole with a
+          2-3% squeeze at most.
+  boxfds  FDS: covers are 512 x 495..577 (0.89-1.03, median 0.98). Box 312 x 319,
+          well 288 x 295 = 0.976.
+Rounded corners, a thin darker rim, the box art filling the whole front. No
+cartridge, disk or disc shell.
 Opened, the box shows a dark inner tray with the core's name on a sticker and
 the title printed above it. PNGs at 3x; the neutral front is grey (128) for the
 Overlay blend the other moulds use. Run from the repository root:
@@ -15,11 +20,15 @@ Overlay blend the other moulds use. Run from the repository root:
 from PIL import Image, ImageDraw, ImageFilter
 import os
 
-W, H, K = 312, 262, 3
-WELL = (12, 12, 288, 238)          # x, y, w, h: the box art, nearly the whole front
-FOOT = (81, 130, 150, 34)          # the core-name sticker
-TITLE = (91.0, 50.0, 130.0, 30.0)  # the title printed above it
+K = 3
 OUT = "assets/home"
+# name: (W, H, WELL x,y,w,h: the box art, nearly the whole front; FOOT: the core-name sticker;
+#        TITLE: the title printed above it)
+VARIANTS = {
+    "box":    (312, 230, (12, 12, 288, 206), (81, 98, 150, 34), (91.0, 38.0, 130.0, 30.0)),
+    "boxfds": (312, 319, (12, 12, 288, 295), (81, 160, 150, 34), (91.0, 60.0, 130.0, 30.0)),
+}
+W = H = WELL = FOOT = TITLE = None
 
 
 def rr(draw, box, r, **kw):
@@ -61,17 +70,24 @@ def svg(path, body, w=W, h=H):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    neutral().save(f"{OUT}/box_neutral.png", optimize=True)
-    board(False).save(f"{OUT}/box_board.png", optimize=True)
-    board(True).save(f"{OUT}/box_board_battery.png", optimize=True)
-    svg(f"{OUT}/box_shell.svg",
+    for name in VARIANTS:
+        make(name)
+
+
+def make(name):
+    global W, H, WELL, FOOT, TITLE
+    W, H, WELL, FOOT, TITLE = VARIANTS[name]
+    neutral().save(f"{OUT}/{name}_neutral.png", optimize=True)
+    board(False).save(f"{OUT}/{name}_board.png", optimize=True)
+    board(True).save(f"{OUT}/{name}_board_battery.png", optimize=True)
+    svg(f"{OUT}/{name}_shell.svg",
         f'  <rect x="0" y="0" width="{W}" height="{H}" rx="8" fill="#ff00ff"/>\n'
         f'  <rect x="6" y="6" width="{W-12}" height="{H-12}" rx="6" fill="#800080"/>\n')
     fw, fh = FOOT[2], FOOT[3]
-    svg(f"{OUT}/box_chip.svg",
+    svg(f"{OUT}/{name}_chip.svg",
         f'  <rect x="0.5" y="0.5" width="{fw-1}" height="{fh-1}" rx="4" fill="#181a20" stroke="#606470" stroke-width="1"/>\n',
         fw, fh)
-    print("label", WELL, "footprint", FOOT, "title", TITLE)
+    print(name, "label", WELL, "footprint", FOOT, "title", TITLE)
 
 
 if __name__ == "__main__":

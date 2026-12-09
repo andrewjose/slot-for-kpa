@@ -14,7 +14,7 @@ class CartArtTest {
         assertTrue(CartArt.wantsMedia("NEOGEO"))
         assertEquals("cart", CartArt.kindOf("NEOGEO"))
         // 3.0.13: N64, Disk System and PS2 are box art only.
-        assertEquals(setOf("N64", "FDS", "PS2"), CartArt.BOX_ART_SYSTEMS)
+        assertEquals(setOf("N64", "FDS", "PS2", "PSX"), CartArt.BOX_ART_SYSTEMS)
         for (system in CartArt.BOX_ART_SYSTEMS) assertFalse(system, CartArt.wantsMedia(system))
     }
 
@@ -36,7 +36,7 @@ class CartArtTest {
     @Test fun discArtIsLookedUpForTheThreeSystemsThatHaveADiscItemOnTheShelf() {
         // The shelf draws a round disc (slot-ui HomeMould::Disc) for these.
         assertTrue(CartArt.DISC_ON_SHELF)
-        assertEquals(setOf("PSX", "SATURN", "DREAMCAST"), CartArt.DISC_SYSTEMS)
+        assertEquals(setOf("SATURN", "DREAMCAST"), CartArt.DISC_SYSTEMS)
         for (system in listOf("PSX", "SATURN", "DREAMCAST")) {
             assertTrue(system, CartArt.wantsMedia(system))
             assertEquals(system, "disc", CartArt.kindOf(system))

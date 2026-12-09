@@ -21,6 +21,7 @@ pub enum HomeSystem {
     N64,
     Fds,
     Box,
+    BoxFds,
     Saturn,
     Dreamcast,
 }
@@ -47,8 +48,10 @@ pub enum HomeMould {
     N64,
     /// A Famicom Disk System disk card, drawn by tools/home-art/fds.py.
     Fds,
-    /// A plain game box (box art shown whole), drawn by tools/home-art/box.py: FDS and N64 games.
+    /// A plain landscape game box (box art shown whole), drawn by tools/home-art/box.py: N64 games.
     Box,
+    /// A plain near-square game box, drawn by tools/home-art/box.py: FDS games.
+    BoxFds,
     /// A Sega Saturn tall jewel case, drawn by tools/home-art/saturn.py.
     Saturn,
     /// A Sega Dreamcast squarish jewel case, drawn by tools/home-art/dreamcast.py.
@@ -120,7 +123,7 @@ macro_rules! art {
 }
 
 // Printed by nes-megadrive/export_app.py.
-static ARTS: [MouldArt; 20] = [
+static ARTS: [MouldArt; 21] = [
     art!("nes", 352, (126, 0, 145, 239),
         [(40.6, 234.6, 101.0, 46.5), (170.4, 234.6, 101.0, 46.5)],
         (166.3, 103.6, 121.6, 39.5), [126, 126, 128], None),
@@ -186,12 +189,18 @@ static ARTS: [MouldArt; 20] = [
     art!("fds", 330, (31, 22, 250, 254),
         [(40.6, 234.6, 101.0, 46.5), (170.4, 234.6, 101.0, 46.5)],
         (91.0, 44.0, 130.0, 30.0), [150, 148, 140], None),
-    // Drawn by tools/home-art/box.py: a plain box 312 x 262 (1.19) whose well
-    // (288 x 238 = 1.21) shows a libretro box art (N64 landscape, FDS squarish)
-    // nearly whole; opened, a dark tray with the core's name on a sticker.
-    art!("box", 262, (12, 12, 288, 238),
-        [(81.0, 130.0, 150.0, 34.0), (81.0, 130.0, 150.0, 34.0)],
-        (91.0, 50.0, 130.0, 30.0), [150, 140, 120], None),
+    // Drawn by tools/home-art/box.py (3.0.14): a plain landscape box 312 x 230 whose
+    // well (288 x 206 = 1.398) is the shape of a libretro N64 box art (512 x 357..374,
+    // 1.37-1.43); opened, a dark tray with the core's name on a sticker.
+    art!("box", 230, (12, 12, 288, 206),
+        [(81.0, 98.0, 150.0, 34.0), (81.0, 98.0, 150.0, 34.0)],
+        (91.0, 38.0, 130.0, 30.0), [150, 140, 120], None),
+    // Drawn by tools/home-art/box.py (3.0.14): a near-square box 312 x 319 whose well
+    // (288 x 295 = 0.976) is the shape of a libretro Famicom Disk System box art
+    // (512 x 495..577, median 0.98); same tray inside.
+    art!("boxfds", 319, (12, 12, 288, 295),
+        [(81.0, 160.0, 150.0, 34.0), (81.0, 160.0, 150.0, 34.0)],
+        (91.0, 60.0, 130.0, 30.0), [150, 140, 120], None),
     // Drawn by tools/home-art/saturn.py: a TALL case; the well (240 x 405 =
     // 0.5926) is the shape of a libretro Saturn boxart (512 x 864, spine
     // strip included), shown whole.
@@ -222,7 +231,7 @@ pub const DISC_HUB_HOLE: f32 = 19.25 / 150.0;
 
 
 impl HomeMould {
-    pub const ALL: [HomeMould; 20] = [
+    pub const ALL: [HomeMould; 21] = [
         HomeMould::Nes,
         HomeMould::Famicom,
         HomeMould::FamicomNamco,
@@ -239,6 +248,7 @@ impl HomeMould {
         HomeMould::N64,
         HomeMould::Fds,
         HomeMould::Box,
+        HomeMould::BoxFds,
         HomeMould::Saturn,
         HomeMould::Dreamcast,
         HomeMould::TgCd,
@@ -271,6 +281,7 @@ impl HomeMould {
             HomeMould::N64 => HomeSystem::N64,
             HomeMould::Fds => HomeSystem::Fds,
             HomeMould::Box => HomeSystem::Box,
+            HomeMould::BoxFds => HomeSystem::BoxFds,
             HomeMould::Saturn => HomeSystem::Saturn,
             HomeMould::Dreamcast => HomeSystem::Dreamcast,
         }
@@ -284,8 +295,10 @@ impl HomeMould {
             HomeSystem::Md => HomeMould::MegaDrive,
             HomeSystem::Disc => HomeMould::JewelCase,
             HomeSystem::NeoGeo => HomeMould::NeoGeo,
-            // 3.0.13: FDS and N64 show box art in a plain box (the drawn cartridge and disk did not look right).
-            HomeSystem::N64 | HomeSystem::Fds | HomeSystem::Box => HomeMould::Box,
+            // 3.0.13: FDS and N64 show box art in a plain box (the drawn cartridge and disk did not look right);
+            // 3.0.14: each in a box of its own art's shape (N64 landscape, FDS near-square).
+            HomeSystem::N64 | HomeSystem::Box => HomeMould::Box,
+            HomeSystem::Fds | HomeSystem::BoxFds => HomeMould::BoxFds,
             HomeSystem::Saturn => HomeMould::Saturn,
             HomeSystem::Dreamcast => HomeMould::Dreamcast,
         }
@@ -310,6 +323,7 @@ impl HomeMould {
             HomeMould::N64 => "n64",
             HomeMould::Fds => "fds",
             HomeMould::Box => "box",
+            HomeMould::BoxFds => "boxfds",
             HomeMould::Saturn => "saturn",
             HomeMould::Dreamcast => "dreamcast",
             HomeMould::TgCd => "tgcd",
@@ -489,6 +503,7 @@ pub fn home_pick(system: HomeSystem, stem: &str, region: &str, maker: &str) -> (
         HomeSystem::N64 => (HomeMould::N64, HomeMould::N64.art().colour, false),
         HomeSystem::Fds => (HomeMould::Fds, HomeMould::Fds.art().colour, false),
         HomeSystem::Box => (HomeMould::Box, HomeMould::Box.art().colour, false),
+        HomeSystem::BoxFds => (HomeMould::BoxFds, HomeMould::BoxFds.art().colour, false),
         HomeSystem::Saturn => (HomeMould::Saturn, HomeMould::Saturn.art().colour, false),
         HomeSystem::Dreamcast => (HomeMould::Dreamcast, HomeMould::Dreamcast.art().colour, false),
     }

@@ -178,7 +178,7 @@ fn outlines(platform: Platform) -> Vec<(&'static str, Outline)> {
         Platform::Psp => &[("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase), ("Disc", Outline::Disc)][..],
         Platform::N64 => &[("Box", Outline::Box), ("Cartridge", Outline::N64)][..],
         Platform::NeoGeo => &[("Cartridge", Outline::NeoGeo)][..],
-        Platform::Fds => &[("Box", Outline::Box), ("Disk card", Outline::Fds)][..],
+        Platform::Fds => &[("Box", Outline::BoxFds), ("Disk card", Outline::Fds)][..],
         Platform::Saturn => &[("Saturn case", Outline::Saturn), ("Jewel case", Outline::JewelCase), ("Disc", Outline::Disc)][..],
         Platform::Dreamcast => &[("Dreamcast case", Outline::Dreamcast), ("Jewel case", Outline::JewelCase), ("Disc", Outline::Disc)][..],
         Platform::Ps2 => &[("DVD case", Outline::Dvd), ("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase),

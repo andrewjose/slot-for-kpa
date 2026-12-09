@@ -32,6 +32,7 @@ impl HomeMould {
             HomeMould::N64 => Platform::N64,
             HomeMould::Fds => Platform::Fds,
             HomeMould::Box => Platform::N64,
+            HomeMould::BoxFds => Platform::Fds,
             HomeMould::Saturn => Platform::Saturn,
             HomeMould::Dreamcast => Platform::Dreamcast,
             HomeMould::TgCd => Platform::Tgcd,
@@ -59,7 +60,7 @@ impl HomeMould {
             Platform::Ps2 => Some(HomeMould::Dvd),
             // A Neo Geo (AES style) cartridge, drawn by tools/home-art/neogeo.py.
             Platform::NeoGeo => Some(HomeMould::NeoGeo),
-            Platform::Fds => Some(HomeMould::Box),
+            Platform::Fds => Some(HomeMould::BoxFds),
             // Saturn and Dreamcast games come in jewel cases, the cover shown whole.
             Platform::Saturn => Some(HomeMould::Saturn),
             Platform::Dreamcast => Some(HomeMould::Dreamcast),
@@ -85,6 +86,7 @@ impl HomeMould {
             HomeMould::N64 => Outline::N64,
             HomeMould::Fds => Outline::Fds,
             HomeMould::Box => Outline::Box,
+            HomeMould::BoxFds => Outline::BoxFds,
             HomeMould::Saturn => Outline::Saturn,
             HomeMould::Dreamcast => Outline::Dreamcast,
             HomeMould::TgCd => Outline::TgCd,
@@ -125,10 +127,10 @@ pub fn home_mould_of(cart: &Cart) -> Option<HomeMould> {
 }
 
 /// 3.0.13: the systems whose shelf item is always the game's BOX ART in a
-/// box-shaped case (FDS and N64 in the plain box, PS2 in its DVD case): never a cartridge, disk or disc scan, and never the automatic
+/// box-shaped case (FDS and N64 in a plain box, PS2 in its DVD case, PlayStation in its jewel case; PlayStation since 3.0.14): never a cartridge, disk or disc scan, and never the automatic
 /// bare disc. (A shape picked in Cart Studio still wins.)
 pub fn is_box_art_platform(platform: Platform) -> bool {
-    matches!(platform, Platform::Fds | Platform::N64 | Platform::Ps2)
+    matches!(platform, Platform::Fds | Platform::N64 | Platform::Ps2 | Platform::Psx)
 }
 
 /// The shell a disc system's game wears automatically when it has disc art:
@@ -398,7 +400,7 @@ mod tests {
 
     #[test]
     fn fds_disk_card_mould_is_still_there_but_no_default() {
-        assert_eq!(HomeMould::default_for(Platform::Fds), Some(HomeMould::Box));
+        assert_eq!(HomeMould::default_for(Platform::Fds), Some(HomeMould::BoxFds));
         // A real FDS front cover is 512x520 (0.985): the well shows it whole.
         let (_, _, lw, lh) = HomeMould::Fds.art().label;
         assert!((lw as f32 / lh as f32 - 512.0 / 520.0).abs() < 0.01);
@@ -513,7 +515,7 @@ mod tests {
         let disc = label_in("disc", Some("disc"));
         let cart_art = label_in("cart", Some("cart"));
         let box_art = label_in("box", None);
-        for platform in [Platform::Psx, Platform::Saturn, Platform::Dreamcast, Platform::Psp, Platform::Tgcd] {
+        for platform in [Platform::Saturn, Platform::Dreamcast, Platform::Psp, Platform::Tgcd] {
             let mut cart = disc_cart(platform, Some(disc.clone()));
             assert!(refresh_disc_shell(&mut cart), "{platform:?}");
             assert_eq!(home_mould_of(&cart), Some(HomeMould::Disc), "{platform:?}");
@@ -533,7 +535,12 @@ mod tests {
         assert!(stale_media_label(Platform::Ps2, Some(&disc)));
         assert!(stale_media_label(Platform::N64, Some(&cart_art)));
         assert!(!stale_media_label(Platform::N64, Some(&box_art)));
-        assert!(!stale_media_label(Platform::Psx, Some(&disc)));
+        // PlayStation shows box art only since 3.0.14: a disc scan is stale and never a disc.
+        assert!(stale_media_label(Platform::Psx, Some(&disc)));
+        let mut psx = disc_cart(Platform::Psx, Some(disc.clone()));
+        assert!(!refresh_disc_shell(&mut psx));
+        assert_eq!(home_mould_of(&psx), Some(HomeMould::JewelCase));
+        assert!(!stale_media_label(Platform::Saturn, Some(&disc)));
         // A sidecar without its label file is stale: still a case.
         let mut gone = disc_cart(Platform::Ps2, Some(disc.with_file_name("missing.png")));
         assert!(!refresh_disc_shell(&mut gone));
@@ -547,15 +554,27 @@ mod tests {
 
     #[test]
     fn box_art_systems_wear_a_box_shaped_case() {
-        // FDS, N64 and PS2 show box art whole: no cartridge, disk or round disc.
-        assert_eq!(HomeMould::default_for(Platform::Fds), Some(HomeMould::Box));
+        // FDS, N64, PS2 and PlayStation show box art whole: no cartridge, disk or round disc.
+        // Each box is the shape of its libretro box art (measured 3.0.14): N64 1.37-1.43,
+        // FDS 0.89-1.03, PS2 0.70, PlayStation 1.00.
+        assert_eq!(HomeMould::default_for(Platform::Fds), Some(HomeMould::BoxFds));
         assert_eq!(HomeMould::default_for(Platform::N64), Some(HomeMould::Box));
+        assert_eq!(HomeMould::default_for(Platform::Psx), Some(HomeMould::JewelCase));
         assert_eq!(HomeMould::default_for(Platform::NeoGeo), Some(HomeMould::NeoGeo));
         assert_eq!(HomeMould::default_for(Platform::Ps2), Some(HomeMould::Dvd));
         let (_, _, lw, lh) = HomeMould::Box.art().label;
-        assert!((lw as f32 / lh as f32 - 1.21).abs() < 0.02, "{lw}x{lh}");
+        assert!((lw as f32 / lh as f32 - 1.40).abs() < 0.03, "{lw}x{lh}");
+        let (_, _, fw, fh) = HomeMould::BoxFds.art().label;
+        assert!((fw as f32 / fh as f32 - 0.98).abs() < 0.03, "{fw}x{fh}");
+        let (_, _, jw, jh) = HomeMould::JewelCase.art().label;
+        assert!((jw as f32 / jh as f32 - 1.0).abs() < 0.02, "{jw}x{jh}");
+        let (_, _, dw, dh) = HomeMould::Dvd.art().label;
+        assert!((dw as f32 / dh as f32 - 0.705).abs() < 0.02, "{dw}x{dh}");
         assert_eq!(slot_store::Outline::parse("box"), Some(slot_store::Outline::Box));
+        assert_eq!(slot_store::Outline::parse("boxfds"), Some(slot_store::Outline::BoxFds));
         assert_eq!(HomeMould::of_name("box"), Some(HomeMould::Box));
+        assert_eq!(HomeMould::of_name("boxfds"), Some(HomeMould::BoxFds));
+        assert_eq!(HomeMould::BoxFds.outline().platform(), Some(Platform::Fds));
         // A disc sidecar never turns them into a disc.
         for p in [Platform::Fds, Platform::N64] {
             assert_eq!(disc_shell(p), None);
