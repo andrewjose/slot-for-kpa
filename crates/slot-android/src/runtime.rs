@@ -5030,6 +5030,7 @@ impl Engine {
                 // reverse): the cart then changes shape, and its texture is
                 // redrawn at the new size (update_face resizes it).
                 slot_ui::refresh_disc_shell(&mut shelf.carts[index]);
+                shelf.refresh_body(index);
                 if let Some(tex) = shelf.face(index) {
                     let face = cart_face_with_material(&shelf.carts[index], None);
                     self.gpu.update_face(tex, &face);
@@ -6708,7 +6709,7 @@ impl Engine {
             85 => self.cycle_appearance(),
             // A on Custom edits its hex; anything else steps the colours.
             156 if confirm && self.settings.band_colour == crate::settings::BandColour::Custom =>
-                self.open_hex_entry(row),
+                self.open_hex_entry(row, crate::settings::BandColour::Custom),
             156 => self.cycle_band_colour(right, row),
             DEBUG_LOG_TEXT => {
                 self.settings.debug_log = !self.settings.debug_log;
@@ -6889,11 +6890,12 @@ impl Engine {
     }
 
     fn cycle_band_colour(&mut self, right: bool, row: usize) {
+        let previous = self.settings.band_colour;
         self.settings.band_colour=self.settings.band_colour.step(right);
         // Custom with no colour chosen yet asks for one.
         if self.settings.band_colour == crate::settings::BandColour::Custom
             && self.settings.band_hex.is_none() {
-            self.open_hex_entry(row);
+            self.open_hex_entry(row, previous);
             return;
         }
         self.apply_band_colour();

@@ -104,6 +104,15 @@ impl Shelf {
         }
     }
 
+    /// Re-reads cart `i`'s body after its shell changed in place (a label
+    /// that turned a box into a disc face), so the shadow and the star follow
+    /// the new mould.
+    pub fn refresh_body(&mut self, i: usize) {
+        if let (Some(cart), Some(slot)) = (self.carts.get(i), self.shells.get_mut(i)) {
+            *slot = body_of(cart);
+        }
+    }
+
     /// Reorder the Recents rack without discarding reusable GPU faces or
     /// shadow handles. The returned old/new indices re-key Engine's bounded
     /// texture pool; removed ROM faces remain recyclable there.

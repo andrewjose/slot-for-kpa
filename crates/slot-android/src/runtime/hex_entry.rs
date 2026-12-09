@@ -40,12 +40,15 @@ pub(super) struct HexEntry {
     pub(super) error: Option<&'static str>,
     /// The Interface row to return to.
     pub(super) row: usize,
+    /// The band colour before Custom was stepped onto (restored on B when no
+    /// custom colour exists yet).
+    pub(super) previous: crate::settings::BandColour,
 }
 
 impl HexEntry {
-    pub(super) fn new(current: Option<[u8; 3]>, row: usize) -> Self {
+    pub(super) fn new(current: Option<[u8; 3]>, row: usize, previous: crate::settings::BandColour) -> Self {
         let digits = current.map(|c| format_hex_colour(c)[1..].to_owned()).unwrap_or_default();
-        Self { digits, key: 0, error: None, row }
+        Self { digits, key: 0, error: None, row, previous }
     }
 
     /// The text of the field.
@@ -97,8 +100,8 @@ impl HexEntry {
 
 impl Engine {
     /// Opens the Custom colour page over the Interface page's `row`.
-    pub(super) fn open_hex_entry(&mut self, row: usize) {
-        self.hex_entry = Some(HexEntry::new(self.settings.band_hex, row));
+    pub(super) fn open_hex_entry(&mut self, row: usize, previous: crate::settings::BandColour) {
+        self.hex_entry = Some(HexEntry::new(self.settings.band_hex, row, previous));
         self.overlay = ShelfOverlay::HexEntry;
     }
 
@@ -107,13 +110,17 @@ impl Engine {
             self.overlay = ShelfOverlay::None;
             return;
         };
-        let row = entry.row;
+        let (row, previous) = (entry.row, entry.previous);
         match entry.key(code) {
             HexResult::Nothing => {}
             HexResult::Cancel => {
-                // Backing out of a first try leaves the bars as they were.
+                // Backing out of a first try leaves the bars as they were:
+                // the colour before Custom is back, and drawn again.
                 if self.settings.band_hex.is_none() {
-                    self.settings.band_colour = crate::settings::BandColour::Default;
+                    self.settings.band_colour = if previous == crate::settings::BandColour::Custom {
+                        crate::settings::BandColour::Default
+                    } else { previous };
+                    self.apply_band_colour();
                     self.persist_settings();
                 }
                 self.hex_entry = None;
@@ -224,7 +231,7 @@ mod tests {
 
     #[test]
     fn typing_then_ok_gives_the_colour() {
-        let mut e = HexEntry::new(None, 3);
+        let mut e = HexEntry::new(None, 3, crate::settings::BandColour::Default);
         assert_eq!(e.field(), "#RRGGBB");
         type_str(&mut e, "1a2B3c");
         assert_eq!(e.field(), "#1A2B3C");
@@ -235,17 +242,17 @@ mod tests {
 
     #[test]
     fn shorthand_is_accepted_and_a_seventh_digit_is_ignored() {
-        let mut e = HexEntry::new(None, 0);
+        let mut e = HexEntry::new(None, 0, crate::settings::BandColour::Default);
         type_str(&mut e, "f80");
         assert_eq!(e.key(66), HexResult::Done([0xff, 0x88, 0x00]));
-        let mut e = HexEntry::new(None, 0);
+        let mut e = HexEntry::new(None, 0, crate::settings::BandColour::Default);
         type_str(&mut e, "123456789");
         assert_eq!(e.digits, "123456");
     }
 
     #[test]
     fn a_bad_entry_stays_with_a_message_and_typing_clears_it() {
-        let mut e = HexEntry::new(None, 0);
+        let mut e = HexEntry::new(None, 0, crate::settings::BandColour::Default);
         assert_eq!(e.key(66), HexResult::Nothing);
         assert!(e.error.is_some());
         type_str(&mut e, "12");
@@ -258,7 +265,7 @@ mod tests {
 
     #[test]
     fn delete_x_back_and_the_pad_work() {
-        let mut e = HexEntry::new(Some([0xab, 0xcd, 0xef]), 2);
+        let mut e = HexEntry::new(Some([0xab, 0xcd, 0xef]), 2, crate::settings::BandColour::Default);
         assert_eq!(e.digits, "ABCDEF");
         assert_eq!(e.key(99), HexResult::Nothing);
         assert_eq!(e.digits, "ABCDE");
@@ -280,7 +287,7 @@ mod tests {
 
     #[test]
     fn a_physical_keyboard_types_digits_and_letters() {
-        let mut e = HexEntry::new(None, 0);
+        let mut e = HexEntry::new(None, 0, crate::settings::BandColour::Default);
         for code in [7, 16, 29, 34] { e.key(code); }
         assert_eq!(e.digits, "09AF");
         e.key(67);
