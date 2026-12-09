@@ -3,14 +3,15 @@ use slot_store::Platform;
 #[test]
 fn every_platform_has_a_directory() {
     let names: Vec<&str> = Platform::ALL.iter().map(|p| p.dir_name()).collect();
-    assert_eq!(names, vec!["GBA", "GB", "GBC", "NES", "SNES", "MD", "PSX", "TGCD", "PSP", "N64", "PS2", "NEOGEO", "FDS", "SATURN", "DREAMCAST"]);
+    assert_eq!(names, vec!["GBA", "GB", "GBC", "NES", "SNES", "MD", "PSX", "TGCD", "PSP", "N64", "PS2", "NEOGEO", "FDS", "SATURN", "DREAMCAST", "NGP", "WS"]);
 }
 
 #[test]
 fn every_platform_is_a_shelf_of_its_own() {
     assert_eq!(Platform::ALL, [Platform::Gba, Platform::Gb, Platform::Gbc,
         Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd,
-        Platform::Psp, Platform::N64, Platform::Ps2, Platform::NeoGeo, Platform::Fds, Platform::Saturn, Platform::Dreamcast]);
+        Platform::Psp, Platform::N64, Platform::Ps2, Platform::NeoGeo, Platform::Fds, Platform::Saturn, Platform::Dreamcast,
+        Platform::Ngp, Platform::Ws]);
     for (i, p) in Platform::ALL.iter().enumerate() {
         assert!(
             !Platform::ALL[..i].contains(p),
@@ -125,4 +126,28 @@ fn saturn_and_dreamcast_are_disc_launcher_shelves() {
     }
     assert_eq!(Platform::Saturn.picture(), (320, 224));
     assert_eq!(Platform::Dreamcast.picture(), (640, 480));
+}
+
+#[test]
+fn neo_geo_pocket_and_wonderswan_are_appended_shelves() {
+    // Appended after the Dreamcast: every earlier index stays where it was.
+    assert_eq!(Platform::ALL.len(), 17);
+    assert_eq!(Platform::ALL[14], Platform::Dreamcast);
+    assert_eq!((Platform::ALL[15], Platform::ALL[16]), (Platform::Ngp, Platform::Ws));
+    assert_eq!(Platform::parse("ngp"), Some(Platform::Ngp));
+    assert_eq!(Platform::parse("WS"), Some(Platform::Ws));
+    assert_eq!((Platform::Ngp.dir_name(), Platform::Ws.dir_name()), ("NGP", "WS"));
+    assert_eq!((Platform::Ngp.name(), Platform::Ws.name()), ("Neo Geo Pocket", "WonderSwan"));
+    for f in ["a.ngp", "a.NGC", "a.ngpc"] {
+        assert!(Platform::Ngp.accepts(std::path::Path::new(f)), "{f}");
+        assert!(!Platform::Ws.accepts(std::path::Path::new(f)), "{f}");
+    }
+    for f in ["a.ws", "a.WSC"] {
+        assert!(Platform::Ws.accepts(std::path::Path::new(f)), "{f}");
+        assert!(!Platform::Ngp.accepts(std::path::Path::new(f)), "{f}");
+    }
+    assert_eq!((Platform::Ngp.picture(), Platform::Ws.picture()), ((160, 152), (224, 144)));
+    for p in [Platform::Ngp, Platform::Ws] {
+        assert!(!p.handheld() && !p.disc() && !p.external());
+    }
 }

@@ -34,23 +34,30 @@ pub enum Core {
     /// Not a libretro core: the standalone Flycast app, which a Dreamcast game
     /// is handed to (this is not libretro's flycast core).
     Flycast,
+    /// Beetle NeoPop, the Neo Geo Pocket's default core.
+    Neopop,
+    /// RACE, the Neo Geo Pocket's alternate core.
+    Race,
+    /// Beetle WonderSwan (Cygne), the WonderSwan's only core.
+    BeetleCygne,
 }
 
 impl Core {
-    pub const ALL: [Core; 17] = [
+    pub const ALL: [Core; 20] = [
         Core::Mgba, Core::Gpsp, Core::Gambatte,
         Core::Fceumm, Core::Nestopia, Core::Snes9x, Core::Bsnes,
         Core::GenesisPlusGx, Core::Picodrive, Core::PcsxRearmed, Core::MednafenPceFast,
         Core::Ppsspp, Core::Joey64, Core::Armsx2,
         Core::Geolith, Core::YabaSanshiro, Core::Flycast,
+        Core::Neopop, Core::Race, Core::BeetleCygne,
     ];
 
     /// The libretro cores slot. ships (lib{as_str}_libretro.so).
-    pub const LIBRETRO: [Core; 12] = [
+    pub const LIBRETRO: [Core; 15] = [
         Core::Mgba, Core::Gpsp, Core::Gambatte,
         Core::Fceumm, Core::Nestopia, Core::Snes9x, Core::Bsnes,
         Core::GenesisPlusGx, Core::Picodrive, Core::PcsxRearmed, Core::MednafenPceFast,
-        Core::Geolith,
+        Core::Geolith, Core::Neopop, Core::Race, Core::BeetleCygne,
     ];
 
     /// Another app, not a core slot. runs.
@@ -79,6 +86,9 @@ impl Core {
             Core::Geolith => "geolith",
             Core::YabaSanshiro => "yabasanshiro",
             Core::Flycast => "flycast",
+            Core::Neopop => "mednafen_ngp",
+            Core::Race => "race",
+            Core::BeetleCygne => "mednafen_wswan",
         }
     }
 
@@ -114,6 +124,9 @@ impl Core {
             Core::Geolith => "Geolith",
             Core::YabaSanshiro => "YabaSanshiro",
             Core::Flycast => "Flycast",
+            Core::Neopop => "Beetle NeoPop",
+            Core::Race => "RACE",
+            Core::BeetleCygne => "Beetle WonderSwan",
         }
     }
 
@@ -141,12 +154,16 @@ impl Core {
             Platform::NeoGeo => Core::Geolith,
             Platform::Saturn => Core::YabaSanshiro,
             Platform::Dreamcast => Core::Flycast,
+            Platform::Ngp => Core::Neopop,
+            Platform::Ws => Core::BeetleCygne,
         }
     }
 
     /// The second socket on the board: gpSP for GBA, Gambatte for GB/GBC,
-    /// Nestopia for NES, bsnes for SNES, PicoDrive for Mega Drive. The
-    /// PlayStation has a single core: both are PCSX ReARMed.
+    /// Nestopia for NES, bsnes for SNES, PicoDrive for Mega Drive, RACE for
+    /// the Neo Geo Pocket (Beetle NeoPop is its first). The PlayStation has
+    /// a single core: both are PCSX ReARMed; so do the WonderSwan's (both
+    /// Beetle WonderSwan).
     pub fn alternate_for(platform: Platform) -> Core {
         match platform {
             Platform::Gba => Core::Gpsp,
@@ -162,6 +179,8 @@ impl Core {
             Platform::NeoGeo => Core::Geolith,
             Platform::Saturn => Core::YabaSanshiro,
             Platform::Dreamcast => Core::Flycast,
+            Platform::Ngp => Core::Race,
+            Platform::Ws => Core::BeetleCygne,
         }
     }
 
@@ -170,8 +189,9 @@ impl Core {
         match self {
             Core::Mgba | Core::Fceumm | Core::Snes9x | Core::GenesisPlusGx | Core::PcsxRearmed
             | Core::MednafenPceFast | Core::Ppsspp | Core::Joey64 | Core::Armsx2 | Core::Geolith
-            | Core::YabaSanshiro | Core::Flycast => 0,
-            Core::Gpsp | Core::Gambatte | Core::Nestopia | Core::Bsnes | Core::Picodrive => 1,
+            | Core::YabaSanshiro | Core::Flycast | Core::Neopop | Core::BeetleCygne => 0,
+            Core::Gpsp | Core::Gambatte | Core::Nestopia | Core::Bsnes | Core::Picodrive
+            | Core::Race => 1,
         }
     }
 
@@ -224,6 +244,8 @@ pub fn default_key(platform: Platform) -> &'static str {
         Platform::Fds => "fds",
         Platform::Saturn => "saturn",
         Platform::Dreamcast => "dreamcast",
+        Platform::Ngp => "ngp",
+        Platform::Ws => "ws",
     }
 }
 

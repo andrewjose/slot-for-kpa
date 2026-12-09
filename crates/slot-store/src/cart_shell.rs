@@ -46,10 +46,16 @@ pub enum Outline {
     /// A bare optical disc showing its printed face: any disc system's
     /// game that has disc art (the cases are for games that have only a box).
     Disc,
+    /// A Neo Geo Pocket (Color) cartridge.
+    NeoGeoPocket,
+    /// A WonderSwan cartridge.
+    WonderSwan,
+    /// A WonderSwan Color cartridge.
+    WonderSwanColor,
 }
 
 impl Outline {
-    pub const NAMES: [(Outline, &'static str); 24] = [
+    pub const NAMES: [(Outline, &'static str); 27] = [
         (Outline::Auto, "auto"),
         (Outline::Notched, "notched"),
         (Outline::Rounded, "rounded"),
@@ -74,6 +80,9 @@ impl Outline {
         (Outline::Dreamcast, "dreamcast"),
         (Outline::TgCd, "tgcd"),
         (Outline::Disc, "disc"),
+        (Outline::NeoGeoPocket, "ngp"),
+        (Outline::WonderSwan, "wonderswan"),
+        (Outline::WonderSwanColor, "wonderswan-color"),
     ];
 
     pub fn name(self) -> &'static str {
@@ -111,6 +120,8 @@ impl Outline {
             Outline::TgCd => Some(Platform::Tgcd),
             // Any disc system's: the PlayStation's stands for them all, as the jewel case does.
             Outline::Disc => Some(Platform::Psx),
+            Outline::NeoGeoPocket => Some(Platform::Ngp),
+            Outline::WonderSwan | Outline::WonderSwanColor => Some(Platform::Ws),
         }
     }
 }

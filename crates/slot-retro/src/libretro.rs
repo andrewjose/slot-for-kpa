@@ -42,6 +42,13 @@ struct Host {
     frame: (u32, u32),
     /// The core's display aspect, from its geometry (0: not reported).
     aspect: f32,
+    /// SET_ROTATION: the core's picture turned by this many 90° steps
+    /// counter-clockwise (an upright WonderSwan game in Beetle Cygne).
+    /// Native frames only; the aspect the core reports is the turned
+    /// picture's.
+    rotation: u8,
+    /// The frame before it is turned, reused.
+    unturned: Vec<u8>,
     /// Timing the core changed with SET_SYSTEM_AV_INFO, not yet read.
     timing: Option<(f64, f64)>,
     format: PixelFormat,
@@ -181,6 +188,13 @@ unsafe extern "C" fn environment(cmd: c_uint, data: *mut c_void) -> bool {
                 true
             })
             .unwrap_or(false)
+        }
+        SET_ROTATION => {
+            if data.is_null() {
+                return false;
+            }
+            let steps = (*(data as *const c_uint) % 4) as u8;
+            with_host(|h| h.rotation = steps).is_some()
         }
         SET_GEOMETRY => {
             if data.is_null() {
@@ -569,6 +583,30 @@ unsafe fn copy_native_frame(h: &mut Host, data: *const c_void, width: c_uint, he
             }
         }
     }
+    if h.rotation != 0 {
+        turn_frame(h, cols, rows);
+    }
+}
+
+/// Turns the packed frame `h.video` (cols x rows) by `h.rotation` 90° steps
+/// counter-clockwise, as RetroArch does for SET_ROTATION.
+fn turn_frame(h: &mut Host, cols: usize, rows: usize) {
+    std::mem::swap(&mut h.video, &mut h.unturned);
+    h.video.resize(cols * rows * 4, 0);
+    let (out_w, out_h) = if h.rotation % 2 == 1 { (rows, cols) } else { (cols, rows) };
+    for y in 0..rows {
+        for x in 0..cols {
+            let (nx, ny) = match h.rotation {
+                1 => (y, cols - 1 - x),
+                2 => (cols - 1 - x, rows - 1 - y),
+                _ => (rows - 1 - y, x),
+            };
+            let from = (y * cols + x) * 4;
+            let to = (ny * out_w + nx) * 4;
+            h.video[to..to + 4].copy_from_slice(&h.unturned[from..from + 4]);
+        }
+    }
+    h.frame = (out_w as u32, out_h as u32);
 }
 
 // F9: return the last committed PCM Vec to libretro for the next frame.
@@ -929,6 +967,8 @@ impl LibretroCore {
             native: false,
             frame: (GBA_W, GBA_H),
             aspect: 0.0,
+            rotation: 0,
+            unturned: Vec::new(),
             timing: None,
             format: PixelFormat::default(),
             audio: Vec::new(),
@@ -1826,6 +1866,8 @@ mod tests {
             native: false,
             frame: (GBA_W, GBA_H),
             aspect: 0.0,
+            rotation: 0,
+            unturned: Vec::new(),
             timing: None,
             format: PixelFormat::Xrgb8888,
             audio: Vec::new(),
@@ -3153,6 +3195,60 @@ mod tests {
             });
         }
         assert!(matches!(host.format, PixelFormat::Rgb1555));
+    }
+
+    #[test]
+    fn a_turned_native_frame_is_turned_counter_clockwise() {
+        let mut host = host_with(HashMap::new(), false);
+        host.native = true;
+        host.format = PixelFormat::Xrgb8888;
+        // 3x2: a b c / d e f, one byte of colour per pixel.
+        let px = |v: u8| [v, 0, 0, 0];
+        let frame: Vec<u8> = [1, 2, 3, 4, 5, 6].into_iter().flat_map(px).collect();
+        let picture = |host: &Host| host.video.chunks_exact(4).map(|p| p[0]).collect::<Vec<_>>();
+        let show = |host: &mut Host, steps: c_uint| {
+            let _active = Active::bind(host);
+            unsafe {
+                assert!(environment(SET_ROTATION, &steps as *const c_uint as *mut c_void));
+                video_refresh(frame.as_ptr().cast(), 3, 2, 12);
+            }
+        };
+        show(&mut host, 1);
+        assert_eq!(host.frame, (2, 3));
+        assert_eq!(picture(&host), vec![3, 6, 2, 5, 1, 4]);
+        show(&mut host, 2);
+        assert_eq!(host.frame, (3, 2));
+        assert_eq!(picture(&host), vec![6, 5, 4, 3, 2, 1]);
+        show(&mut host, 3);
+        assert_eq!(host.frame, (2, 3));
+        assert_eq!(picture(&host), vec![4, 1, 5, 2, 6, 3]);
+        show(&mut host, 0);
+        assert_eq!(host.frame, (3, 2));
+        assert_eq!(picture(&host), vec![1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn an_upright_wonderswan_frame_turns_to_portrait() {
+        // Beetle Cygne in portrait mode: 224x144 drawn, SET_ROTATION 1,
+        // shown 144x224 (as its own software rotation would).
+        let mut host = host_with(HashMap::new(), false);
+        host.native = true;
+        host.format = PixelFormat::Xrgb8888;
+        let frame: Vec<u8> = (0..224u32 * 144).flat_map(|i| (i as u32).to_le_bytes()).collect();
+        let steps: c_uint = 1;
+        {
+            let _active = Active::bind(&mut host);
+            unsafe {
+                assert!(environment(SET_ROTATION, &steps as *const c_uint as *mut c_void));
+                video_refresh(frame.as_ptr().cast(), 224, 144, 224 * 4);
+            }
+        }
+        assert_eq!(host.frame, (144, 224));
+        let at = |x: usize, y: usize| u32::from_le_bytes(host.video[(y * 144 + x) * 4..][..4].try_into().unwrap());
+        // The source's top-right corner is the top-left; its top-left the bottom-left.
+        assert_eq!(at(0, 0), 223);
+        assert_eq!(at(0, 223), 0);
+        assert_eq!(at(143, 223), 143 * 224);
     }
 
     #[test]

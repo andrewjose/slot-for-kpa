@@ -37,14 +37,21 @@ pub enum Platform {
     /// Sega Dreamcast: a launcher shelf, its games handed to the standalone
     /// Flycast app (Andrew, 2026-12-08; not libretro's flycast core).
     Dreamcast,
+    /// Neo Geo Pocket and Neo Geo Pocket Color: one shelf, run in slot. by
+    /// Beetle NeoPop (default) or RACE. No BIOS.
+    Ngp,
+    /// WonderSwan and WonderSwan Color: one shelf, run in slot. by Beetle
+    /// WonderSwan (Cygne). No BIOS.
+    Ws,
 }
 
 impl Platform {
-    pub const ALL: [Platform; 15] = [
+    pub const ALL: [Platform; 17] = [
         Platform::Gba, Platform::Gb, Platform::Gbc,
         Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd,
         Platform::Psp, Platform::N64, Platform::Ps2,
         Platform::NeoGeo, Platform::Fds, Platform::Saturn, Platform::Dreamcast,
+        Platform::Ngp, Platform::Ws,
     ];
 
     pub fn name(self) -> &'static str {
@@ -64,6 +71,8 @@ impl Platform {
             Platform::Fds => "Famicom Disk System",
             Platform::Saturn => "Sega Saturn",
             Platform::Dreamcast => "Sega Dreamcast",
+            Platform::Ngp => "Neo Geo Pocket",
+            Platform::Ws => "WonderSwan",
         }
     }
 
@@ -84,6 +93,8 @@ impl Platform {
             Platform::Fds => "FDS",
             Platform::Saturn => "SATURN",
             Platform::Dreamcast => "DREAMCAST",
+            Platform::Ngp => "NGP",
+            Platform::Ws => "WS",
         }
     }
 
@@ -120,6 +131,10 @@ impl Platform {
             // In a Dreamcast folder (Android): a GDI (its .bin/.raw tracks are
             // not games), CDI, CHD, cue sheet or ISO.
             Platform::Dreamcast => &["chd", "gdi", "cdi", "cue", "iso", "bin"],
+            // Neo Geo Pocket and Pocket Color share the shelf.
+            Platform::Ngp => &["ngp", "ngc", "ngpc"],
+            // WonderSwan and WonderSwan Color share the shelf.
+            Platform::Ws => &["ws", "wsc"],
         }
     }
 
@@ -160,6 +175,8 @@ impl Platform {
             Platform::Fds => (256, 240),
             Platform::Saturn => (320, 224),
             Platform::Dreamcast => (640, 480),
+            Platform::Ngp => (160, 152),
+            Platform::Ws => (224, 144),
         }
     }
 

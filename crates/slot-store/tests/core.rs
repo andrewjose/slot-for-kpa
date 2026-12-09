@@ -326,3 +326,30 @@ fn saturn_and_dreamcast_are_launcher_shelves_with_their_own_app() {
     assert_eq!((Core::YabaSanshiro.socket(), Core::Flycast.socket()), (0, 0));
     assert_eq!((default_key(Platform::Saturn), default_key(Platform::Dreamcast)), ("saturn", "dreamcast"));
 }
+
+#[test]
+fn neo_geo_pocket_has_two_cores_and_wonderswan_one() {
+    use slot_store::{default_key, Core, Platform};
+    assert_eq!(Core::default_for(Platform::Ngp), Core::Neopop);
+    assert_eq!(Core::alternate_for(Platform::Ngp), Core::Race);
+    assert!(!Core::single(Platform::Ngp));
+    assert_eq!((Core::Neopop.socket(), Core::Race.socket()), (0, 1));
+    assert!(Core::Neopop.runs(Platform::Ngp) && Core::Race.runs(Platform::Ngp));
+    assert!(!Core::Neopop.runs(Platform::Ws) && !Core::Race.runs(Platform::Gb));
+    assert_eq!(Core::default_for(Platform::Ws), Core::BeetleCygne);
+    assert!(Core::single(Platform::Ws));
+    assert!(Core::BeetleCygne.runs(Platform::Ws) && !Core::BeetleCygne.runs(Platform::Ngp));
+    assert_eq!(Core::BeetleCygne.socket(), 0);
+    assert_eq!((Core::Neopop.as_str(), Core::Race.as_str(), Core::BeetleCygne.as_str()),
+        ("mednafen_ngp", "race", "mednafen_wswan"));
+    assert_eq!((Core::Neopop.text(), Core::Race.text(), Core::BeetleCygne.text()),
+        ("Beetle NeoPop", "RACE", "Beetle WonderSwan"));
+    for c in [Core::Neopop, Core::Race, Core::BeetleCygne] {
+        assert_eq!(Core::parse(c.as_str()), Some(c));
+        assert!(Core::LIBRETRO.contains(&c) && !c.external() && !c.netplay());
+    }
+    // Appended after Flycast (16): earlier indices unchanged.
+    assert_eq!(Core::Flycast.index(), 16);
+    assert_eq!((Core::Neopop.index(), Core::Race.index(), Core::BeetleCygne.index()), (17, 18, 19));
+    assert_eq!((default_key(Platform::Ngp), default_key(Platform::Ws)), ("ngp", "ws"));
+}
