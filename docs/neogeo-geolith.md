@@ -109,15 +109,15 @@ System (Auto/AES/MVS/Universe) and Region (Auto/Japan/USA/Europe) rows (keys 106
 
 ## Face-button layout (diamond preset)
 
-Plain: the four Neo Geo buttons sit on the pad like the AES controller's diamond: A at the bottom, B on the right, C on the left, D on top. START is Start; SELECT is Coin (on an AES BIOS it is the pad's Select button). Face Buttons calibration (Nintendo or Xbox style pad) keeps this the same on every handheld. No new setting.
+Plain: the four Neo Geo buttons sit on the pad like the AES controller's diamond: A at the bottom, B on the right, C on the left, D on top. START is Start; SELECT is Coin (on an AES BIOS it is the pad's Select button). On an Xbox-style pad whose bottom button sends Android's A, Face Layout (Swap A-B X-Y) on that port gives the same diamond. No new setting.
 
-Engineer: slot.'s Face Buttons step normalises each pad to positions: slot. `A` is the right button, `B` bottom, `X` top, `Y` left, whatever key codes the pad sends. The Neo Geo table (`NEOGEO` in `crates/slot-android/src/controls.rs`) takes those positions as-is, so the preset is the default table, not a special case. Nothing else changed.
+Engineer: slot. reads the key codes a pad sends (3.0.13 removed the Face Buttons step). With default codes slot. `A` is the key Android calls A (the right button on a Nintendo-style pad), `B` the key called B. The Neo Geo table (`NEOGEO` in `crates/slot-android/src/controls.rs`) is the default table, so the preset is not a special case; Face Layout on a pad swaps A/B and X/Y for that pad. See docs/controls.md.
 
 Deep:
 - Geolith (`libretro/libretro.c`, `bindmap_js`): `JOYPAD_B`=0x10 (A), `JOYPAD_A`=0x20 (B), `JOYPAD_Y`=0x40 (C), `JOYPAD_X`=0x80 (D); `L`=C+D, `R`=A+B, `L2`=B+C, `R2`=A+B+C (macro buttons); `L3` Test, `R3` Service.
 - slot. `NEOGEO`: A from `bit::B` (bottom), B from `bit::A` (right), C from `bit::Y` (left), D from `bit::X` (top), Coin from `bit::SELECT`, START from `bit::START`. Same as RetroArch's mapping of the libretro descriptors. L1/R1 are not passed to the core (`spare_shoulders`).
 - Select/Coin: `geo_input_poll_stat_a` reads SELECT as coin for ports 0/1 only when `systype == SYSTEM_MVS`; `geo_input_poll_stat_b` reads SELECT as P1/P2 Select only when not MVS (on the Universe BIOS in arcade mode it also inserts a coin). Start is read on every system type.
-- Test: `neogeo_diamond_is_a_bottom_b_right_c_left_d_top_on_every_pad` in `controls.rs` runs Nintendo-layout and Xbox-layout pads (both printed-A choices) through `set_face` and checks physical position -> Neo Geo name. `untouched_systems_play_exactly_as_before` still pins every system's default.
+- Test: `neogeo_diamond_is_a_bottom_b_right_c_left_d_top_on_every_pad` in `controls.rs` runs a default pad and an Xbox-style pad through Face Layout (`set_face_swapped`) and checks physical position -> Neo Geo name. `untouched_systems_play_exactly_as_before` still pins every system's default.
 - Unverified: the diamond feel on real hardware; whether a given game wants the staggered AES layout (real AES A/B sit lower than C/D) is a matter of taste.
 
 ## Game titles on the shelf (3.0.9)

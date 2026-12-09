@@ -1,5 +1,30 @@
 # RESUME: Neo Geo (Geolith libretro core only) in the slot AJ fork
 
+## CONTROLS REBUILD (3.0.13, branch `controls-upstream-base`, 2026-12-08)
+
+### STATE
+- Branch `controls-upstream-base` off `feature/neogeo-geolith` (6d8c5b6). Not pushed. `feature/neogeo-geolith`, `wip/next-release` and `build/test-apk-v2.2.2` untouched. Version stays 3.0.13.
+- Done: reverted 82d84fe, b4d2cbb, 3228d16, 147fc07 (fc8c626 reverted too, with the Port 1 pieces below); bundled-BIOS hint restored; upstream's Swap Menu A/B ported (`menu_swap_ab`, `menu_action`, `menu_keycap`, row, hints, `menu_key`); settings migration; per-pad Face Layout row; Reset to Fresh Install / Redo All Labels moved to SlotModalDialog; Kotlin legends follow the swap (`SlotKeys.cap`, JNI `nativeMenuSwap`); rewind scrub removed (Rust + Kotlin); isBuiltIn matches upstream (Retrogame_Joypad rule in, RG Rotate pad counts as built-in); docs/controls.md (plain / engineer / deep); CHANGELOG 3.0.13.
+- Intentionally DROPPED by Andrew (2026-12-08); restore from history if he reports a regression: (1) AYN/Odin/Thor/AYANEO name rule in isBuiltIn, 9db54dd (symptom it solved: the Thor's pad came back external after sleep and lost Port 1); (2) built-in pad recognition when a mode switch re-lists it under a new id, b4d2cbb Kotlin part (symptom: pad on Port 2 or "(off)" after a Controller-style switch); (3) Port 1 takeover / auto-return / `park_port1`, 4c37cbd + 44ec223 + fc8c626 (symptom: Thor controls dead in game until slot. restarted).
+- Tests: `cargo +stable test --offline -p slot-android --lib` 424 passed. runtime-tests recipe: 549 passed, 12 failed, all GL/EGL-environment (known 13 minus the two removed scrub/port-1 tests plus `the_first_pad_pressed_plays_when_android_lists_no_built_in_controls`, which needs Engine::new / EGL too). Not run here: slot-ui / slot-store known failures unchanged.
+- Uncompiled / unverified: ALL Kotlin (MainActivity dialogs and isBuiltIn, SlotKeys, SlotUi, AppsActivity, LowerScreenPanel); everything on device.
+
+### HOW TO RESUME
+- Repo `/home/claude/slot-for-kpa` (cloud), `~/slot-for-kpa` (WSL), `E:\Projects\slot-for-kpa` and `/mnt/e/Projects/slot-for-kpa`. `git switch controls-upstream-base`; `git log --oneline 6d8c5b6..` lists the commits. Progress log of the run: /tmp/controls-rebuild-progress.md (cloud only).
+- Test: commands above. Plan source: /tmp/controls-upstream-review.md (Opus review). Docs: docs/controls.md.
+- On-device checklist: Odin 3 main menu, Apps list, a modal dialog (ROM Folder), RA panel, Reset to Fresh Install and Redo All Labels, with Swap Menu A/B off and on (the legend names the button that confirms); in game (SNES jump/spin, Neo Geo A-D follow Face Layout); Thor in both Controller styles, and WATCH for Thor controls dying in game / after sleep and for Odin/Thor not recognised as built-in after a mode switch (the dropped fixes); KONKR fresh install (A on the right confirms, no set-up); external BT pad claims Port 2 and its Face Layout is independent; upgrade from 3.0.13 with Face Buttons set on Odin (menus still confirm with the bottom button).
+
+### DOCKET (later, after the controls rebuild; nothing started, keep this branch free of them)
+1. Upstream Hotkey Button remap (#158; upstream commits 14e9a9e, 63c38b7).
+2. Upstream C/Z six-button pads (upstream commit 587f8b0).
+3. Cheats catch-up: port upstream's cheat support for the systems the fork lacks (GG, SMS, WS, PC Engine, Neo Geo via FinalBurn Neo cheat packs; custom cheats from the slot. folder; tools/cheats/pack.py), THEN build the PSX and TG-CD cheat packs on top of that (this ordering replaces the old "deferred: PSX/TG-CD cheat packs").
+4. Full RG Rotate support (RgRotate.kt, lid/cover scene): LOW priority / optional, parked until a rebase onto upstream 3.3.x. Andrew is happy with the fork's forced portrait and uses a separate app for lid-open-to-wake; he owns an RG Rotate to test on. Scout report: /tmp/rgrotate-port-scout.md (cloud only). The one-line Retrogame_Joypad isBuiltIn rule is already in this branch.
+
+### Progress log
+- 2026-12-08: branch created, reverts, swap port, migration, Face Layout, dialogs, scrub removal, docs (see git log).
+
+---------------------------------------------------------------------------
+
 Branch `feature/neogeo-geolith` (off `wip/next-release` at e6742c8). This file is the plan and the shared interface spec for parallel implementers. Rule from Andrew: follow the existing PSX / TG-CD pattern; every item cites how an existing core was added in this fork (`bba4f68` N64+PS2 shelves is the newest full platform-add; PSX/TGCD were added before the history was squashed, so their touch points are found with `grep`) or what upstream does (`git show upstream/main:<path>`, upstream = Baggio94/slot-for-android). Anything with no precedent is under OPEN QUESTIONS, not invented.
 
 ---------------------------------------------------------------------------
