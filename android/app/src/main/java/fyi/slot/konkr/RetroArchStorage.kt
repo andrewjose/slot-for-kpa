@@ -41,7 +41,8 @@ internal object RetroArchStorage {
         val saveLocal: File,
         val rtcLocal: File,
         /** Files a core keeps beside the SRAM: Geolith's MVS NVRAM and
-         *  memory card (Game.nv, Game.mcr). */
+         *  memory card (Game.nv, Game.mcr), the Neo Geo Pocket cores' flash
+         *  (Beetle NeoPop Game.flash, RACE Game.ngf). */
         val extraLocals: List<File>,
         val stateDefaultLocal: File,
         val manualExportPrefix: File,
@@ -55,11 +56,18 @@ internal object RetroArchStorage {
     )
 
     /** The extensions of the files a core writes beside its SRAM. */
-    internal fun extraSaveNames(core: String): List<String> =
-        if (core == "Geolith") listOf("nv", "mcr") else emptyList()
+    internal fun extraSaveNames(core: String): List<String> = when (core) {
+        "Geolith" -> listOf("nv", "mcr")
+        "Beetle NeoPop" -> listOf("flash")
+        "RACE" -> listOf("ngf")
+        else -> emptyList()
+    }
 
-    /** The biggest NVRAM or memory card taken from a folder. */
-    private const val MAX_EXTRA_SAVE = 1024 * 1024
+    /** The biggest NVRAM, memory card or flash save taken from a folder. It
+     *  stays at MAX_SAVE (2 MiB) and not more: writeSaf and the folder
+     *  transfers read what is already in the folder with that cap, so a
+     *  bigger extra would write once and then fail to read back. */
+    private const val MAX_EXTRA_SAVE = MAX_SAVE
 
     fun target(context: Context, rawUri: String, core: String, savesTree: Uri?, statesTree: Uri?,
                scannedFileName: String? = null,
@@ -1397,7 +1405,8 @@ internal object RetroArchStorage {
     internal fun transferKind(name: String, states: Boolean): Boolean =
         if (states) Regex(".+\\.state(\\.auto|[1-9])?(\\.png)?").matches(name)
         else name.endsWith(".srm") || name.endsWith(".rtc") ||
-            name.endsWith(".nv") || name.endsWith(".mcr")
+            name.endsWith(".nv") || name.endsWith(".mcr") ||
+            name.endsWith(".flash") || name.endsWith(".ngf")
 
     /** `accept(core folder, file name)` leaves a file out of the transfer
      *  (a folder of one system's own takes only that system's files). */

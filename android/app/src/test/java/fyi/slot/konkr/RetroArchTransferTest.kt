@@ -23,6 +23,15 @@ class RetroArchTransferTest {
         assertEquals(emptyList<String>(), RetroArchStorage.extraSaveNames("mGBA"))
     }
 
+    @Test fun neoGeoPocketFlashSavesAreSavesToo() {
+        assertEquals(listOf("flash"), RetroArchStorage.extraSaveNames("Beetle NeoPop"))
+        assertEquals(listOf("ngf"), RetroArchStorage.extraSaveNames("RACE"))
+        assertEquals(emptyList<String>(), RetroArchStorage.extraSaveNames("Beetle WonderSwan"))
+        assertTrue(RetroArchStorage.transferKind("Metal Slug 1st Mission.flash", false))
+        assertTrue(RetroArchStorage.transferKind("Metal Slug 1st Mission.ngf", false))
+        assertFalse(RetroArchStorage.transferKind("Metal Slug 1st Mission.flash", true))
+    }
+
     @Test fun statesAreTheAutoStateAndEveryPolaroidSlot() {
         for (name in listOf("Super Mario Bros. 3 (USA).state.auto", "Game.state", "Game.state1",
                 "Game.state9", "Game.state.png", "Game.state4.png", "Game.state.auto.png")) {
