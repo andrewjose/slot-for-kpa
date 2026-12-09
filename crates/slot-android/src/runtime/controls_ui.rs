@@ -559,12 +559,8 @@ impl Engine {
             self.persist_controls();
             set_message(format!("Controller 1: {}", Self::builtin_name()));
         }
-        let connected = self.connected_fps();
-        let parked = !moment.playing && self.controls.park_port1(&connected);
-        if parked {
-            crate::game::log_launch_timing("Controller 1 back on the built-in controls (its controller is not connected)");
-            self.persist_controls();
-        }
+        // (park_port1 runs only when the Controller row cycles: at cold start
+        // a Bluetooth pad is not listed yet, and parking here took Port 1 from it.)
         for device in gone {
             for sink in self.pad_held.drop_device(device.id) {
                 match sink {
