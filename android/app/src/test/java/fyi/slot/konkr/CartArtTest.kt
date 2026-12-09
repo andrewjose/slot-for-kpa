@@ -13,7 +13,7 @@ class CartArtTest {
         assertEquals(setOf("NEOGEO"), CartArt.CART_SHELVES)
         assertTrue(CartArt.wantsMedia("NEOGEO"))
         assertEquals("cart", CartArt.kindOf("NEOGEO"))
-        // 3.0.13: N64, Disk System and PS2 are box art only.
+        // 3.0.13: N64, Disk System and PS2 are box art only; PlayStation joined in 3.0.14.
         assertEquals(setOf("N64", "FDS", "PS2", "PSX"), CartArt.BOX_ART_SYSTEMS)
         for (system in CartArt.BOX_ART_SYSTEMS) assertFalse(system, CartArt.wantsMedia(system))
     }
@@ -29,20 +29,22 @@ class CartArtTest {
             assertFalse(CartArt.isStaleScan("NEOGEO", label))
             CartArt.markKind(label, CartArt.KIND_DISC)
             assertTrue(CartArt.isStaleScan("PS2", label))
-            assertFalse(CartArt.isStaleScan("PSX", label))
+            // PlayStation shows box art only since 3.0.14: a disc scan of it is stale.
+            assertTrue(CartArt.isStaleScan("PSX", label))
+            assertFalse(CartArt.isStaleScan("SATURN", label))
         } finally { dir.deleteRecursively() }
     }
 
-    @Test fun discArtIsLookedUpForTheThreeSystemsThatHaveADiscItemOnTheShelf() {
+    @Test fun discArtIsLookedUpForTheTwoSystemsThatHaveADiscItemOnTheShelf() {
         // The shelf draws a round disc (slot-ui HomeMould::Disc) for these.
         assertTrue(CartArt.DISC_ON_SHELF)
         assertEquals(setOf("SATURN", "DREAMCAST"), CartArt.DISC_SYSTEMS)
-        for (system in listOf("PSX", "SATURN", "DREAMCAST")) {
+        for (system in listOf("SATURN", "DREAMCAST")) {
             assertTrue(system, CartArt.wantsMedia(system))
             assertEquals(system, "disc", CartArt.kindOf(system))
         }
-        // PSP and TurboGrafx-CD keep their cases and box art.
-        for (system in listOf("PSP", "TGCD")) assertFalse(system, CartArt.wantsMedia(system))
+        // PlayStation (3.0.14), PSP and TurboGrafx-CD keep their cases and box art.
+        for (system in listOf("PSX", "PSP", "TGCD")) assertFalse(system, CartArt.wantsMedia(system))
     }
 
     @Test fun aCartRenderIsCutDownToItsLabelWindow() {
