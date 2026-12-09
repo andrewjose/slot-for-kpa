@@ -3623,15 +3623,21 @@ open class MainActivity : Activity() {
 
     /** Settings > Reset to Fresh Install: ask, then the native side resets and asks for a restart (52). */
     private fun askResetSettings() {
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Reset to Fresh Install")
-            .setMessage("Every setting goes back to how a fresh install starts: wallpaper, " +
+        // SlotModalDialog, not an AlertDialog: it reads A / B as the shelf
+        // does, so Swap Menu A/B applies to this destructive question too.
+        if (isDestroyed || isFinishing) return
+        val dialog = SlotModalDialog(this, "RESET TO FRESH INSTALL",
+            "Every setting goes back to how a fresh install starts: wallpaper, " +
                 "shaders, bezels, Run-Ahead, the status bar, each system's default core and " +
-                "Screen Size.\n\nYour games, saves, save states, labels, folders and " +
+                "Screen Size. Your games, saves, save states, labels, folders and " +
                 "per-game choices stay. slot. restarts to apply it.")
-            .setPositiveButton("Reset") { _, _ -> nativeResetSettings() }
-            .setNegativeButton("Cancel", null)
-            .show()
+        // Safe first choice: an accidental A changes nothing.
+        dialog.addButton("CANCEL") { dialog.dismiss() }
+        dialog.addButton("RESET") {
+            dialog.dismiss()
+            nativeResetSettings()
+        }
+        dialog.show()
     }
 
     /** Starts slot. again from its launcher, so the fresh settings load as on a first start. */
@@ -3674,13 +3680,18 @@ open class MainActivity : Activity() {
             else "No labels you picked are on record yet.") +
             " Every other label is fetched again." +
             "\n\nLabels picked before this update can't be told apart, so they are redone too."
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Redo All Labels")
-            .setMessage(message)
-            .setPositiveButton("Keep My Picks") { _, _ -> redoAllLabels(keepPicks = true) }
-            .setNegativeButton("Redo Everything") { _, _ -> redoAllLabels(keepPicks = false) }
-            .setNeutralButton("Cancel", null)
-            .show()
+        if (isDestroyed || isFinishing) return
+        val dialog = SlotModalDialog(this, "REDO ALL LABELS", message)
+        dialog.addButton("CANCEL") { dialog.dismiss() }
+        dialog.addButton("KEEP MY PICKS") {
+            dialog.dismiss()
+            redoAllLabels(keepPicks = true)
+        }
+        dialog.addButton("REDO EVERYTHING") {
+            dialog.dismiss()
+            redoAllLabels(keepPicks = false)
+        }
+        dialog.show()
     }
 
     private fun redoAllLabels(keepPicks: Boolean) {

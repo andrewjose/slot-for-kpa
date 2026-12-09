@@ -371,12 +371,16 @@ class AppsActivity : Activity() {
             minimumHeight = dp(35)
             setPadding(0, 0, 0, 0)
             addView(hint("move"))
-            val open = hint("open")
-            (open.layoutParams as LinearLayout.LayoutParams).leftMargin = spacing
-            addView(open)
-            val back = hint("back")
-            (back.layoutParams as LinearLayout.LayoutParams).leftMargin = spacing
-            addView(back)
+            // Swap Menu A/B: the keycaps trade places (no raster of B Open / A Back).
+            val swapped = SlotKeys.menuSwap()
+            val open: View = if (swapped) SlotUi.hint(this@AppsActivity, "B", "OPEN") else hint("open")
+            val back: View = if (swapped) SlotUi.hint(this@AppsActivity, "A", "BACK") else hint("back")
+            for (view in listOf(open, back)) {
+                view.layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { leftMargin = spacing }
+                addView(view)
+            }
         }
     }
 

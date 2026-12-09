@@ -14,6 +14,20 @@ internal object SlotKeys {
 
     @JvmStatic private external fun nativeMenuKey(device: Int, code: Int): Int
 
+    /** Settings > Controls > Swap Menu A/B (upstream #127). */
+    @JvmStatic private external fun nativeMenuSwap(): Boolean
+
+    /** Whether the menus read A and B the other way round. */
+    fun menuSwap(): Boolean = try { nativeMenuSwap() } catch (_: UnsatisfiedLinkError) { false }
+
+    /** The keycap a legend shows for `key`: A and B trade places when swapped,
+     *  as the shelf's own hints do (controls::menu_keycap). */
+    fun cap(key: String): String = if (!menuSwap()) key else when (key.uppercase()) {
+        "A" -> "B"
+        "B" -> "A"
+        else -> key
+    }
+
     /**
      * The slot. button (its Android code) that `event`'s key is, as on the
      * shelf. Keys not from a controller (touch Back, a keyboard) and D-pad

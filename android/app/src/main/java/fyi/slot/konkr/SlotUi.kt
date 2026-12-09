@@ -183,6 +183,9 @@ internal object SlotUi {
      * Retain the label-font approximation only as a safe asset fallback.
      */
     fun nativeHint(context: Context, key: String, action: String): View {
+        // Swapped A/B: no raster of that keycap exists, so draw it like the fallback.
+        val cap = SlotKeys.cap(key)
+        if (cap != key) return hint(context, cap, action)
         val assetName = when (key.uppercase(Locale.ROOT) to action.uppercase(Locale.ROOT)) {
             "A" to "SELECT" -> "select.png"
             "B" to "BACK" -> "back.png"

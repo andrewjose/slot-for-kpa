@@ -1222,6 +1222,15 @@ pub extern "system" fn Java_fyi_slot_konkr_SlotKeys_nativeMenuKey(
     super::controls_ui::menu_key(device, key)
 }
 
+/// Whether Settings > Controls > Swap Menu A/B is on: Android's pages swap
+/// their keycaps to match the shelf (upstream #127).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_SlotKeys_nativeMenuSwap(
+    _env: *mut c_void, _class: *mut c_void,
+) -> u8 {
+    super::controls_ui::menu_swap() as u8
+}
+
 /// Every controller connected now, as JSON: [{"id","name","fp"}].
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeControllers(

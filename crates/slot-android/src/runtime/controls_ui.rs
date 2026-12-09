@@ -50,6 +50,13 @@ pub(crate) fn menu_key(device: i32, code: i32) -> i32 {
         keys.controls.menu_swap_ab)
 }
 
+/// Whether the menus read A and B swapped (false before the engine has
+/// published its controls).
+pub(crate) fn menu_swap() -> bool {
+    MENU_KEYS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        .is_some_and(|keys| keys.controls.menu_swap_ab)
+}
+
 impl Engine {
     fn controls_now(&self) -> u64 { self.born.elapsed().as_millis() as u64 }
 
