@@ -35,7 +35,7 @@ import android.widget.Toast
 /**
  * The AYN Thor's lower screen while a game plays (Andrew, 2026-11-28). A
  * status bar (clock, battery; tap the battery for its percentage), then one
- * of these, picked from the tabs and remembered:
+ * of these, picked from the tabs:
  *
  *  - Buttons: what the hotkeys do (save / load state, rewind and fast
  *    forward while held, screenshot, screen size, shader, the Screen page,
@@ -175,7 +175,7 @@ class LowerScreenPanel(private val activity: MainActivity) {
                 // A Trackball or Light Gun the game doesn't take: Buttons.
                 // Neither comes back by itself (Andrew, 2026-11-29: the
                 // remembered Trackball unplugged the pad in every SNES game).
-                if (!modeAvailable(mode)) select(MODE_BUTTONS, remember = false)
+                if (!modeAvailable(mode)) select(MODE_BUTTONS)
             }
             ticker.postDelayed({ tick() }, 500)
         }
@@ -206,7 +206,7 @@ class LowerScreenPanel(private val activity: MainActivity) {
             })
             content = FrameLayout(context)
             root.addView(content, LinearLayout.LayoutParams(MATCH, 0, 1f))
-            select(mode, remember = false)
+            select(mode)
             return root
         }
 
@@ -240,7 +240,7 @@ class LowerScreenPanel(private val activity: MainActivity) {
                     gravity = Gravity.CENTER
                     typeface = Typeface.DEFAULT_BOLD
                     setOnClickListener {
-                        if (modeAvailable(index)) select(index, remember = true)
+                        if (modeAvailable(index)) select(index)
                         else Toast.makeText(context,
                             if (index == MODE_GUN) "This game takes no light gun"
                             else "This game takes no mouse", Toast.LENGTH_SHORT).show()
@@ -264,7 +264,7 @@ class LowerScreenPanel(private val activity: MainActivity) {
             }
         }
 
-        private fun select(m: Int, remember: Boolean) {
+        private fun select(m: Int) {
             mode = m
             releaseHeld()
             activity.nativePointerMode(when (m) {
@@ -616,7 +616,6 @@ class LowerScreenPanel(private val activity: MainActivity) {
     }
 
     private companion object {
-        const val KEY_MODE = "mode"
         const val KEY_PERCENT = "battery_percent"
         const val MODE_BUTTONS = 0
         const val MODE_TRACKBALL = 1

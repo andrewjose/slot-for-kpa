@@ -362,7 +362,7 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeKey(
 ) {
     if pressed != 0 {
         // Keys from no controller (or the slot. key) reach the menus as they
-        // are, without a controller's Face Buttons swap.
+        // are, without a controller's Swap Menu A/B.
         crate::debug_log::log(crate::debug_log::Level::Debug, "keys",
             &format!("menu key: no controller, code {key} as is"));
     }

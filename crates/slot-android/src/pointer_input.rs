@@ -74,7 +74,6 @@ pub fn take_frame() -> (u8, Pointer) {
 
 static OWNER: Mutex<u64> = Mutex::new(0);
 
-/// A game (by its rewind-strip number) says what it takes.
 static SESSIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// A number for each game played, so one game's pointer owner never clears another's.
@@ -82,6 +81,7 @@ pub fn next_session() -> u64 {
     SESSIONS.fetch_add(1, Ordering::Relaxed)
 }
 
+/// A game (by its pointer session number) says what it takes.
 pub fn set_available(session: u64, mouse: bool, gun: bool, aspect: f32) {
     let aspect = (aspect.clamp(0.0, 4.0) * 1000.0).round() as i32;
     *OWNER.lock().unwrap_or_else(|e| e.into_inner()) = session;
