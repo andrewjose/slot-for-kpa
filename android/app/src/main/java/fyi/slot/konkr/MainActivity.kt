@@ -94,11 +94,6 @@ open class MainActivity : Activity() {
         private const val PREFS = "slot_konkr_library"
         private const val ROM_ROOT = "rom_root_uri"
         private const val BIOS_ROOT = "bios_root_uri"
-        // Descriptors the handheld's own pad has been listed under (vendor
-        // controller modes, e.g. the Thor's Controller style, change it).
-        private const val OWN_PADS = "own_controller_descriptors"
-        // Descriptors the player set apart (Settings > Controls > Handheld's Own: No).
-        private const val NOT_OWN_PADS = "not_own_controller_descriptors"
         private const val SAVE_ROOT = SaveFolders.SAVE_ROOT
         private const val SHARE_GBA_SAVES = "share_gba_saves"
         private const val STATE_ROOT = SaveFolders.STATE_ROOT
@@ -138,8 +133,6 @@ open class MainActivity : Activity() {
     external fun nativePadAnalog(device: Int, lx: Float, ly: Float, rx: Float, ry: Float)
     /** Every controller connected now, as [{"id","name","fp"}]. */
     external fun nativeControllers(json: String)
-    external fun nativeOwnControllers(): String?
-    external fun nativeSetBundledBios(present: Boolean)
     external fun nativeResetInput()
     external fun nativeExternalReturn()
     external fun nativePerformanceStats(): String?
@@ -408,19 +401,6 @@ open class MainActivity : Activity() {
     private val hats = HashMap<Int, IntArray>()
     // Controllers last sent to slot. (nativeControllers), by device id.
     private val knownControllers = HashSet<Int>()
-    // Device ids ever listed as the handheld's own pad in this process:
-    // Android keeps the id when a controller mode changes the descriptor.
-    private val ownIds = HashSet<Int>()
-    // The descriptor each controller id had at the last push.
-    private val lastDescriptor = HashMap<Int, String>()
-    // Learned (persisted) descriptors of the handheld's own pad, and the
-    // ones the player said are not.
-    private val ownDescriptors: MutableSet<String> by lazy {
-        HashSet(getSharedPreferences(PREFS, MODE_PRIVATE).getStringSet(OWN_PADS, null).orEmpty())
-    }
-    private val notOwnDescriptors: MutableSet<String> by lazy {
-        HashSet(getSharedPreferences(PREFS, MODE_PRIVATE).getStringSet(NOT_OWN_PADS, null).orEmpty())
-    }
     private val controllerListener = object : InputManager.InputDeviceListener {
         override fun onInputDeviceAdded(deviceId: Int) = pushControllers()
         override fun onInputDeviceRemoved(deviceId: Int) = pushControllers()
@@ -1388,8 +1368,6 @@ open class MainActivity : Activity() {
             try {
                 val added = BiosLibrary.seedBundled(this)
                 if (added.isNotEmpty()) Log.i(TAG, "Bundled BIOS installed: $added")
-                // A public build has none: a missing-BIOS error says where to get one.
-                nativeSetBundledBios(BiosLibrary.hasBundled(this))
             } catch (error: Exception) {
                 Log.e(TAG, "Bundled BIOS failed", error)
             }
@@ -1578,84 +1556,28 @@ open class MainActivity : Activity() {
 
     /** Tell slot. every controller connected now. The handheld's own input
      *  devices are all one controller, "builtin"; any other is known by its
-     *  descriptor, which stays the same when it reconnects. Every identity
-     *  the handheld's pad can take counts: by isBuiltIn's rules, by its
-     *  device id (a vendor controller mode re-lists the same id under a new
-     *  descriptor), or by a descriptor learned before (persisted). Its
-     *  current descriptor goes along as "variant": slot. keeps keys and face
-     *  layout per controller style. */
+     *  descriptor, which stays the same when it reconnects. */
     private fun pushControllers() {
-        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        var learned = false
-        // Settings > Controls > Handheld's Own, as slot. has it now.
-        nativeOwnControllers()?.let { text ->
-            try {
-                val json = JSONObject(text)
-                val own = json.optJSONArray("own")
-                val notOwn = json.optJSONArray("notOwn")
-                val notOwnNow = HashSet<String>()
-                if (notOwn != null) for (i in 0 until notOwn.length()) notOwnNow.add(notOwn.getString(i))
-                if (notOwnNow != notOwnDescriptors) {
-                    notOwnDescriptors.clear()
-                    notOwnDescriptors.addAll(notOwnNow)
-                    learned = true
-                }
-                if (own != null) for (i in 0 until own.length()) {
-                    if (ownDescriptors.add(own.getString(i))) learned = true
-                }
-                if (ownDescriptors.removeAll(notOwnDescriptors)) learned = true
-            } catch (error: Exception) {
-                Log.w(TAG, "Handheld controller identities unreadable", error)
-            }
-        }
         val list = JSONArray()
-        val builtInDevices = ArrayList<JSONObject>()
         knownControllers.clear()
         for (id in InputDevice.getDeviceIds()) {
             val device = InputDevice.getDevice(id) ?: continue
             if (!isController(device)) continue
             knownControllers.add(id)
-            val descriptor = device.descriptor.orEmpty()
-            val previous = lastDescriptor.put(id, descriptor)
-            val byRule = isBuiltIn(device)
-            // The player's "not the handheld's" beats every rule.
-            val builtIn = descriptor !in notOwnDescriptors &&
-                (byRule || id in ownIds || descriptor in ownDescriptors)
-            if (builtIn) {
-                ownIds.add(id)
-                if (descriptor.isNotEmpty() && ownDescriptors.add(descriptor)) learned = true
-                // Listed by another descriptor before under this same id:
-                // that one is the handheld's too.
-                if (!previous.isNullOrEmpty() && previous !in notOwnDescriptors &&
-                    ownDescriptors.add(previous)) learned = true
-            }
-            // Why an identity is or is not "builtin" (a controller mode can
-            // list the handheld's pad as an Xbox controller of its own).
+            val builtIn = isBuiltIn(device)
+            // Why an identity is or is not "builtin" (the Thor's Controller
+            // style can list its pad as an Xbox controller of its own).
             Log.i(TAG, "Controller id=$id name=\"${device.name}\" " +
                 "vendor=0x${Integer.toHexString(device.vendorId)} " +
                 "product=0x${Integer.toHexString(device.productId)} " +
-                "isExternal=${device.isExternal} descriptor=$descriptor builtIn=$builtIn rule=$byRule")
-            val entry = JSONObject()
+                "isExternal=${device.isExternal} descriptor=${device.descriptor} builtIn=$builtIn")
+            list.put(JSONObject()
                 .put("id", id)
                 .put("name", device.name ?: "Controller")
-                .put("fp", if (builtIn) "builtin" else descriptor)
+                .put("fp", if (builtIn) "builtin" else device.descriptor)
                 // L3 / R3 (stick clicks): the Hotkeys page offers them only if present.
                 .put("sticks", device.hasKeys(KeyEvent.KEYCODE_BUTTON_THUMBL,
-                    KeyEvent.KEYCODE_BUTTON_THUMBR).all { it })
-            if (builtIn) {
-                entry.put("variant", descriptor)
-                builtInDevices.add(entry)
-            }
-            list.put(entry)
-        }
-        // Every learned identity, so slot. can free a port that still holds
-        // one the pad is not listed under right now.
-        for (entry in builtInDevices) entry.put("own", JSONArray(ownDescriptors.toList()))
-        if (learned) {
-            prefs.edit()
-                .putStringSet(OWN_PADS, HashSet(ownDescriptors))
-                .putStringSet(NOT_OWN_PADS, HashSet(notOwnDescriptors))
-                .apply()
+                    KeyEvent.KEYCODE_BUTTON_THUMBR).all { it }))
         }
         nativeControllers(list.toString())
     }

@@ -25,14 +25,10 @@ This changelog covers the public releases of slot. for Android, an Android port 
 
 ## v3.0.10 — slot AJ (fork)
 
-- Controls: every identity of the handheld's own pad is now the built-in controls. Vendor controller modes (the Thor's Controller style, and similar modes on the Odin 3, Retroid Pocket Classic, RG Rotate and KONKR) re-list the same pad under a new descriptor, e.g. as an "Xbox controller"; slot. recognises it by its Android device id, which stays the same across the switch, and remembers every descriptor it has seen (kept across restarts). Port 1 no longer gets stuck on an "Xbox controller (off)" with "Turn on the controller first.", and a two-player game keeps Player 1 when the mode is switched mid-session. No per-model rules: a real Bluetooth Xbox pad stays a controller of its own. See docs/controls-port1.md.
-- Controls: keys and face layout of the handheld's own pad are kept per controller mode. Set Face Buttons once in each mode and it is recalled when the mode comes back; a layout is never copied between modes (the mode changes which key each button sends).
-- Controls: the handheld's own pad never gets the "New controller" face-button prompt. Android's key codes are trusted (its A confirms, whatever the controller mode says A is); Settings > Controls > Face Buttons stays as a per-mode override. External controllers are still asked once each.
-- Controls: a port's page has a new row, Handheld's Own. Set it on an external controller that is really the handheld (a mode slot. has not seen yet) and it is the built-in controls from then on, with its set-up; set it to No on the built-in controls to make the mode in use a controller of its own again.
-- Controls: saved controls from 3.0.9 and earlier move over by themselves. A port holding one of the handheld's descriptors holds the built-in controls; that descriptor's face set-up becomes its mode's; the old built-in set-up goes to the first mode seen without one.
-- Controls: a Bluetooth controller chosen for Port 1 keeps Port 1 while it is off or not reconnected yet (no automatic switch back to the built-in controls on a controller-list change). The Controller row's arrows no longer stop on remembered controllers that are off (except the one on that port), and swapping with Port 1 never gives it an offline pad.
-- Missing BIOS: when a Famicom Disk System or Neo Geo game cannot start because the BIOS folder lacks the file and this APK has no bundled BIOS, the error adds "this build has no bundled BIOS, install the personal APK".
-- Debug Log: every controller push logs each controller's id, name, vendor/product id, isExternal, descriptor, whether it counted as built-in and whether a rule (rather than the id or a learned descriptor) said so.
+- Controls: when Port 1 holds a remembered controller that is not connected (the Thor's own pad listed under another identity, e.g. an "Xbox controller"), Port 1 goes back to the built-in controls, so Settings > Controls no longer opens on "Turn on the controller first." Its settings are kept, Port 2 is untouched, and it never happens while that controller is connected or while a game is on screen. See docs/controls-port1.md.
+- Controls: the Controller row's arrows no longer stop on remembered controllers that are off (except the one on that port), and swapping with Port 1 never gives it an offline pad.
+- Face buttons stay per identity (the Thor's Controller style changes the key layout): recalled when an identity returns, asked once for a new one, never copied from the built-in controls.
+- Debug Log: every controller push logs each controller's id, name, vendor/product id, isExternal, descriptor and whether it counted as built-in.
 
 ## v3.0.9 — slot AJ (fork)
 

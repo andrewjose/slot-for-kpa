@@ -168,7 +168,7 @@ impl Pad {
 }
 
 /// A controller Android reports right now.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Device {
     pub id: i32,
     pub name: String,
@@ -176,30 +176,6 @@ pub struct Device {
     /// Android says it has L3 and R3.
     #[serde(default)]
     pub sticks: bool,
-    /// The handheld's own controls ("builtin") only: Android's descriptor
-    /// of this device now. The Thor's Controller style changes it, and the
-    /// keys its face buttons send, so keys and face layout are kept per
-    /// variant (pads["builtin#<variant>"]). Empty from older builds.
-    #[serde(default)]
-    pub variant: String,
-    /// The handheld's own controls only: every descriptor MainActivity has
-    /// learned they can be listed under.
-    #[serde(default)]
-    pub own: Vec<String>,
-}
-
-/// Where the keys and face layout of one Controller style of the handheld's
-/// own controls are kept in Controls::pads.
-pub fn variant_key(variant: &str) -> String { format!("{BUILTIN}#{variant}") }
-
-impl Device {
-    /// Its entry in Controls::pads: per variant for the handheld's own
-    /// controls (when the variant is known), else its fingerprint. Ports
-    /// always use `fp`.
-    pub fn pad_key(&self) -> String {
-        if self.fp == BUILTIN && !self.variant.is_empty() { variant_key(&self.variant) }
-        else { self.fp.clone() }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,13 +196,6 @@ pub struct Controls {
     /// their own pad as an "Xbox controller"). When the built-in controls
     /// do appear, Port 1 goes back to them. Picking a controller clears it.
     pub auto_port1: bool,
-    /// Every descriptor Android has listed the handheld's own controls
-    /// under (the Thor's Controller style changes it): such a device is
-    /// "builtin", never a controller of its own.
-    pub own: Vec<String>,
-    /// Descriptors the player said are not the handheld's own (Settings >
-    /// Controls > a port > Handheld's Own): never taken for it again.
-    pub not_own: Vec<String>,
 }
 
 impl Default for Controls {
@@ -234,7 +203,7 @@ impl Default for Controls {
         Self {
             ports: [BUILTIN.to_owned(), String::new()], pads: BTreeMap::new(),
             systems: BTreeMap::new(), games: BTreeMap::new(), hotkeys: Hotkeys::default(),
-            builtin_sticks: false, auto_port1: false, own: Vec::new(), not_own: Vec::new(),
+            builtin_sticks: false, auto_port1: false,
         }
     }
 }
@@ -288,12 +257,11 @@ impl Controls {
         if self.ports[1] == self.ports[0] { self.ports[1].clear(); }
     }
 
-    /// After a swap on the Controller row only (cycle): Port 1 never ends on
-    /// a remembered controller that is not connected; it goes back to the
-    /// handheld's own controls. Its settings are kept; Port 2 is untouched.
-    /// Never run on a controller-list change: a Bluetooth pad that has not
-    /// reconnected yet (cold start, sleep) keeps Port 1 (review 2026-12-08).
-    /// `connected` as for candidates(). True when Port 1 moved.
+    /// Port 1 holds a remembered controller that is not connected (the pad
+    /// was listed under another identity this time): back to the handheld's
+    /// own controls. Its settings are kept; Port 2 is untouched; never done
+    /// while that controller is connected. `connected` as for candidates().
+    /// True when Port 1 moved.
     pub fn park_port1(&mut self, connected: &[String]) -> bool {
         let owner = self.ports[0].clone();
         if owner.is_empty() || owner == BUILTIN || connected.iter().any(|fp| *fp == owner) {
@@ -303,123 +271,6 @@ impl Controls {
         self.ports[0] = BUILTIN.to_owned();
         if self.ports[1] == BUILTIN { self.ports[1].clear(); }
         true
-    }
-
-    /// Android's controller list, with every identity of the handheld's own
-    /// controls as "builtin" (variant: the descriptor it has now), and the
-    /// saved controls moved over to it. `previous` is the list before:
-    /// Android keeps a device's id when the Thor's Controller style changes
-    /// its descriptor, so an id that was "builtin" under one descriptor and
-    /// is listed under another (or the reverse) is the handheld's in both.
-    /// A real Bluetooth controller never shares the handheld's id and never
-    /// is "builtin", so it is never taken for it. True when the controls
-    /// changed (to be saved).
-    pub fn adopt_devices(&mut self, previous: &[Device], devices: Vec<Device>) -> (Vec<Device>, bool) {
-        let mut own = self.own.clone();
-        let not_own = &self.not_own;
-        let mut learn = |fp: &str| if !fp.is_empty() && fp != BUILTIN && !own.iter().any(|o| o == fp)
-            && !not_own.iter().any(|o| o == fp)
-        {
-            own.push(fp.to_owned());
-        };
-        for device in &devices {
-            let before = previous.iter().find(|d| d.id == device.id);
-            if let Some(before) = before.filter(|d| d.fp == BUILTIN) { learn(&before.variant); }
-            if device.fp == BUILTIN {
-                learn(&device.variant);
-                for fp in &device.own { learn(fp); }
-                if let Some(before) = before.filter(|d| d.fp != BUILTIN) { learn(&before.fp); }
-            } else if before.is_some_and(|d| d.fp == BUILTIN) {
-                learn(&device.fp);
-            }
-        }
-        let mut changed = own != self.own;
-        self.own = own;
-        let devices = self.classify(devices);
-        changed |= self.migrate_own(&devices);
-        (devices, changed)
-    }
-
-    /// The list with the handheld's identities (`own`) as "builtin" and the
-    /// ones the player set apart (`not_own`) as controllers of their own.
-    pub fn classify(&self, mut devices: Vec<Device>) -> Vec<Device> {
-        for device in devices.iter_mut() {
-            if device.fp != BUILTIN && self.own.iter().any(|o| *o == device.fp) {
-                device.variant = std::mem::replace(&mut device.fp, BUILTIN.to_owned());
-            } else if device.fp == BUILTIN && !device.variant.is_empty()
-                && self.not_own.iter().any(|o| *o == device.variant)
-            {
-                device.fp = std::mem::take(&mut device.variant);
-                device.own.clear();
-            }
-        }
-        devices
-    }
-
-    /// Settings > Controls > a port > Handheld's Own: the player says a
-    /// descriptor is (or is not) one of the handheld's own identities, for
-    /// an identity no rule caught the first time. On: its port and its
-    /// keys become the handheld's (that variant's). Off: it is a controller
-    /// of its own again, with that variant's keys, and takes Port 1 if the
-    /// handheld's controls had it. `devices`: the list now, reclassified.
-    pub fn set_own(&mut self, fp: &str, yes: bool, devices: Vec<Device>) -> Vec<Device> {
-        if fp.is_empty() || fp == BUILTIN { return devices; }
-        self.own.retain(|o| o != fp);
-        self.not_own.retain(|o| o != fp);
-        if yes {
-            self.own.push(fp.to_owned());
-            let devices = self.classify(devices);
-            self.migrate_own(&devices);
-            devices
-        } else {
-            self.not_own.push(fp.to_owned());
-            if let Some(pad) = self.pads.remove(&variant_key(fp)) { self.pads.insert(fp.to_owned(), pad); }
-            self.pads.entry(fp.to_owned()).or_default();
-            let devices = self.classify(devices);
-            if self.ports[0] == BUILTIN && devices.iter().any(|d| d.fp == fp)
-                && !devices.iter().any(|d| d.fp == BUILTIN)
-            {
-                self.assign(0, fp);
-            }
-            devices
-        }
-    }
-
-    /// Saved controls from before the handheld's identities were one: a
-    /// port holding one of its descriptors holds "builtin"; that
-    /// descriptor's keys and face layout become its variant's; the old
-    /// "builtin" entry goes to the connected variants that have none yet
-    /// (Andrew's Nintendo-style set-up), never copied over one that has.
-    /// Idempotent. True when anything changed.
-    fn migrate_own(&mut self, devices: &[Device]) -> bool {
-        let mut changed = false;
-        for fp in self.own.clone() {
-            for port in 0..PORTS {
-                if self.ports[port] == fp {
-                    self.ports[port] = BUILTIN.to_owned();
-                    if port == 0 { self.auto_port1 = false; }
-                    changed = true;
-                }
-            }
-            if let Some(pad) = self.pads.remove(&fp) {
-                self.pads.entry(variant_key(&fp)).or_insert(pad);
-                changed = true;
-            }
-        }
-        if let Some(old) = self.pads.get(BUILTIN).cloned() {
-            let mut given = false;
-            for device in devices.iter().filter(|d| d.fp == BUILTIN && !d.variant.is_empty()) {
-                let key = variant_key(&device.variant);
-                if !self.pads.contains_key(&key) {
-                    self.pads.insert(key, old.clone());
-                    given = true;
-                }
-            }
-            if given { self.pads.remove(BUILTIN); changed = true; }
-        }
-        if self.ports[0].is_empty() { self.ports[0] = BUILTIN.to_owned(); }
-        if self.ports[1] == self.ports[0] { self.ports[1].clear(); changed = true; }
-        changed
     }
 
     /// Nobody on `port` (Port 1 always has someone: the handheld's own).
@@ -658,10 +509,7 @@ impl Listen {
 
 /// A row of a Port page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PortRow { Controller, Face, Button(usize), Stick,
-    /// Handheld's Own: this controller is one of the handheld's own
-    /// identities (a Controller style no rule caught).
-    Own, Reset }
+pub enum PortRow { Controller, Face, Button(usize), Stick, Reset }
 
 /// A port with no controller only offers its Controller row.
 pub fn port_rows(has_controller: bool) -> Vec<PortRow> {
@@ -670,7 +518,6 @@ pub fn port_rows(has_controller: bool) -> Vec<PortRow> {
         rows.push(PortRow::Face);
         rows.extend((0..BUTTONS.len()).map(PortRow::Button));
         rows.push(PortRow::Stick);
-        rows.push(PortRow::Own);
         rows.push(PortRow::Reset);
     }
     rows
@@ -1540,171 +1387,20 @@ mod tests {
         assert!(!controls.candidates(1, &connected).contains(&"xbox".to_owned()));
     }
 
-    fn dev(id: i32, fp: &str, variant: &str) -> Device {
-        Device { id, name: "pad".into(), fp: fp.into(), variant: variant.into(), ..Default::default() }
-    }
-
     #[test]
-    fn face_layout_is_kept_per_controller_style_and_never_copied() {
+    fn face_layout_stays_with_the_identity_and_is_not_copied() {
         // The Thor's Controller style changes which key the bottom button
-        // sends and the pad's descriptor: each style keeps its own layout,
-        // recalled when the style comes back.
+        // sends and the pad's identity, so a layout is only valid for the
+        // identity it was set up under; it is recalled when that returns.
         let mut controls = Controls::default();
-        let xbox = dev(10, BUILTIN, "thor-xbox");
-        let nintendo = dev(10, BUILTIN, "thor-nintendo");
-        controls.pad_mut(&xbox.pad_key()).set_face(97, 97).unwrap();
-        assert_eq!(xbox.pad_key(), "builtin#thor-xbox");
-        assert!(!controls.pad(&nintendo.pad_key()).face_asked, "not copied to another style");
-        assert_eq!(controls.slot_code(&nintendo.pad_key(), 96, false), Some(96), "Android's A is A");
-        assert_eq!(controls.slot_code(&xbox.pad_key(), 96, false), Some(97), "its own swap");
-        assert_eq!(controls.pad(&xbox.pad_key()).menu_code(96), 96);
-        // Flipping back and forth: both recalled, the port never moves.
-        let (devices, _) = controls.adopt_devices(&[nintendo.clone()], vec![xbox.clone()]);
-        assert_eq!(devices[0].pad_key(), "builtin#thor-xbox");
-        assert!(controls.pad("builtin#thor-xbox").face_asked);
-        assert_eq!(controls.on_port(0), Some(BUILTIN));
-        // An older build sends no variant: the plain "builtin" entry.
-        assert_eq!(dev(3, BUILTIN, "").pad_key(), BUILTIN);
-        assert_eq!(dev(4, "bt", "").pad_key(), "bt");
-    }
-
-    #[test]
-    fn a_style_switch_keeps_the_same_device_on_port_one() {
-        // The review's hole: style switched mid-session, device 10 listed by
-        // a descriptor no rule knows. Same id: still the handheld's, so a
-        // two-player game keeps Player 1's input.
-        let mut controls = Controls::default();
-        let before = vec![dev(10, BUILTIN, "thor-nintendo")];
-        let (devices, changed) = controls.adopt_devices(&before, vec![dev(10, "thor-xbox", "")]);
-        assert!(changed);
-        assert_eq!(devices[0].fp, BUILTIN);
-        assert_eq!(devices[0].variant, "thor-xbox");
-        assert_eq!(controls.on_port(0), Some(BUILTIN));
-        assert!(controls.own.contains(&"thor-xbox".to_owned()) && controls.own.contains(&"thor-nintendo".to_owned()));
-        let moment = Moment { playing: true, second_player: true };
-        assert_eq!(sink(controls.port_of(&devices[0].fp), 96, moment), Sink::Slot(96));
-        // A later cold start in that style, with no history: learned.
-        let (cold, _) = controls.adopt_devices(&[], vec![dev(11, "thor-xbox", "")]);
-        assert_eq!(cold[0].fp, BUILTIN);
-        // And the reverse: listed by descriptor first, then "builtin" under
-        // the same id: the descriptor seen before is the handheld's too.
-        let mut fresh = Controls::default();
-        let (_, _) = fresh.adopt_devices(&[dev(10, "rotate-x", "")], vec![dev(10, BUILTIN, "rotate-n")]);
-        assert!(fresh.own.contains(&"rotate-x".to_owned()));
-    }
-
-    #[test]
-    fn saved_controls_move_to_the_handhelds_styles() {
-        // 3.0.9: Port 1 holds the Thor's Xbox-style descriptor (calibrated,
-        // swapped) and "builtin" has the Nintendo-style set-up.
-        let mut controls = Controls::default();
-        controls.ports = ["thor-xbox".into(), "pro".into()];
-        controls.pad_mut("thor-xbox").set_face(97, 97).unwrap();
-        controls.pad_mut(BUILTIN).set_face(96, 96).unwrap();
-        controls.pad_mut(BUILTIN).binds.insert("START".into(), 4);
-        controls.pad_mut("pro");
-        let xbox = Device { own: vec!["thor-xbox".into()], ..dev(10, BUILTIN, "thor-xbox") };
-        let (_, changed) = controls.adopt_devices(&[], vec![xbox.clone()]);
-        assert!(changed);
-        assert_eq!(controls.ports, [BUILTIN.to_owned(), "pro".to_owned()]);
-        assert!(!controls.auto_port1);
-        assert!(!controls.pads.contains_key("thor-xbox"));
-        assert!(controls.pad("builtin#thor-xbox").face_asked && !controls.pad("builtin#thor-xbox").a_bottom);
-        assert!(controls.pads.contains_key(BUILTIN), "kept for the first style with no set-up");
-        assert!(controls.pads.contains_key("pro"), "a real pad is untouched");
-        // Then Nintendo style: the old "builtin" set-up is its.
-        let (_, changed) = controls.adopt_devices(&[xbox], vec![dev(10, BUILTIN, "thor-nintendo")]);
-        assert!(changed);
-        assert!(!controls.pads.contains_key(BUILTIN));
-        assert_eq!(controls.pad("builtin#thor-nintendo").binds.get("START"), Some(&4));
-        assert!(controls.pad("builtin#thor-xbox").face_asked, "never overwritten");
-        // Idempotent.
-        let again = controls.clone();
-        let (_, changed) = controls.adopt_devices(&[dev(10, BUILTIN, "thor-nintendo")],
-            vec![dev(10, BUILTIN, "thor-nintendo")]);
-        assert!(!changed);
-        assert_eq!(controls, again);
-        // A descriptor learned while it is off (style switched away) still
-        // frees the port it held: no "(off)" handheld on Port 1.
-        let mut stuck = Controls::default();
-        stuck.ports[0] = "thor-xbox".into();
-        stuck.pad_mut("thor-xbox");
-        let nintendo = Device { own: vec!["thor-xbox".into()], ..dev(10, BUILTIN, "thor-nintendo") };
-        stuck.adopt_devices(&[], vec![nintendo]);
-        assert_eq!(stuck.on_port(0), Some(BUILTIN));
-        assert!(stuck.pads.contains_key("builtin#thor-xbox"));
-    }
-
-    #[test]
-    fn old_files_and_old_builds_still_load() {
-        let old = r#"{"ports":["thor-xbox",""],"pads":{"thor-xbox":{"face_asked":true}},"auto_port1":true}"#;
-        let controls: Controls = serde_json::from_str(old).unwrap();
-        assert!(controls.own.is_empty() && controls.not_own.is_empty());
-        let devices: Vec<Device> = serde_json::from_str(r#"[{"id":10,"name":"x","fp":"builtin"}]"#).unwrap();
-        assert_eq!(devices[0].variant, "");
-        let devices: Vec<Device> = serde_json::from_str(
-            r#"[{"id":10,"name":"x","fp":"builtin","variant":"d","own":["d","e"],"sticks":true}]"#).unwrap();
-        assert_eq!(devices[0].own, vec!["d".to_owned(), "e".to_owned()]);
-    }
-
-    #[test]
-    fn a_real_bluetooth_pad_is_never_taken_for_the_handheld() {
-        let mut controls = Controls::default();
-        controls.assign(0, "bt-xbox");
-        let before = vec![dev(10, BUILTIN, "thor-n"), dev(20, "bt-xbox", "")];
-        let (devices, _) = controls.adopt_devices(&before,
-            vec![dev(10, BUILTIN, "thor-x"), dev(20, "bt-xbox", ""), dev(21, "bt-2", "")]);
-        assert_eq!(devices[1].fp, "bt-xbox");
-        assert_eq!(devices[2].fp, "bt-2");
-        assert!(!controls.own.contains(&"bt-xbox".to_owned()));
-        assert_eq!(controls.on_port(0), Some("bt-xbox"));
-    }
-
-    #[test]
-    fn a_real_pad_that_is_off_keeps_port_one_across_a_push() {
-        // Cold start or sleep: the Bluetooth pad isn't back yet. Port 1 stays
-        // its (the review's blocker against parking it).
-        let mut controls = Controls::default();
-        controls.assign(0, "bt-xbox");
-        let (_, changed) = controls.adopt_devices(&[], vec![dev(10, BUILTIN, "thor-n")]);
-        assert_eq!(controls.on_port(0), Some("bt-xbox"));
-        assert!(changed, "only the handheld's style was learned");
-        let (_, changed) = controls.adopt_devices(&[dev(10, BUILTIN, "thor-n")], vec![dev(10, BUILTIN, "thor-n")]);
-        assert!(!changed);
-        assert_eq!(controls.on_port(0), Some("bt-xbox"));
-    }
-
-    #[test]
-    fn handhelds_own_can_be_set_by_hand_and_undone() {
-        // A first-time vendor mode no rule knows, listed under a new id.
-        let mut controls = Controls::default();
-        controls.pad_mut("odin-mode").set_face(97, 96).unwrap();
-        controls.ports[1] = "odin-mode".into();
-        let devices = vec![dev(3, "odin-mode", ""), dev(20, "bt", "")];
-        let devices = controls.set_own("odin-mode", true, devices);
-        assert_eq!(devices[0].fp, BUILTIN);
-        assert_eq!(devices[0].variant, "odin-mode");
-        assert_eq!(devices[1].fp, "bt");
-        assert_eq!(controls.ports, [BUILTIN.to_owned(), String::new()], "Port 2 no longer holds it");
-        assert!(controls.pad("builtin#odin-mode").face_asked, "its set-up goes with it");
-        // Learned: the next push from Android (still by descriptor) agrees.
-        let (next, _) = controls.adopt_devices(&devices, vec![dev(3, "odin-mode", ""), dev(20, "bt", "")]);
-        assert_eq!(next[0].fp, BUILTIN);
-        // Undone: a controller of its own again, even when Android (or the
-        // id it shares) says "builtin"; it keeps its set-up and Port 1.
-        let devices = controls.set_own("odin-mode", false, next);
-        assert_eq!(devices[0].fp, "odin-mode");
-        assert!(controls.pad("odin-mode").face_asked);
-        assert_eq!(controls.on_port(0), Some("odin-mode"), "the handheld's Port 1 goes with it");
-        let (again, _) = controls.adopt_devices(&devices,
-            vec![Device { own: vec!["odin-mode".into()], ..dev(3, BUILTIN, "odin-mode") }, dev(20, "bt", "")]);
-        assert_eq!(again[0].fp, "odin-mode", "the player's word beats learning");
-        assert!(!controls.own.contains(&"odin-mode".to_owned()));
-        // Never for "builtin" itself or nothing.
-        let unchanged = controls.clone();
-        controls.set_own(BUILTIN, false, Vec::new());
-        controls.set_own("", true, Vec::new());
-        assert_eq!(controls, unchanged);
+        controls.pad_mut(BUILTIN).set_face(97, 96).unwrap();
+        controls.assign(0, "xbox");
+        assert!(!controls.pad("xbox").face_asked, "a new identity is asked once, not guessed");
+        controls.pad_mut("xbox").set_face(96, 96).unwrap();
+        controls.assign(0, BUILTIN);
+        controls.assign(0, "xbox");
+        assert!(controls.pad("xbox").face_asked && !controls.pad("xbox").a_bottom, "recalled");
+        assert!(controls.pad(BUILTIN).a_bottom, "builtin keeps its own");
     }
 
     #[test]
@@ -1797,7 +1493,7 @@ mod tests {
     #[test]
     fn names_are_remembered_only_for_controllers_slot_keeps() {
         let mut controls = Controls::default();
-        let device = Device { id: 9, name: "8BitDo SN30 Pro".into(), fp: PAD.into(), sticks: true, ..Default::default() };
+        let device = Device { id: 9, name: "8BitDo SN30 Pro".into(), fp: PAD.into(), sticks: true };
         assert!(!controls.remember(&device), "a controller on no port leaves no trace");
         controls.assign(1, PAD);
         assert!(controls.remember(&device));
@@ -1877,7 +1573,7 @@ mod tests {
     fn port_pages_scroll_with_the_selection() {
         assert_eq!(port_rows(false), vec![PortRow::Controller]);
         let rows = port_rows(true).len();
-        assert_eq!(rows, 21);
+        assert_eq!(rows, 20);
         assert_eq!(scroll_offset(0, rows), 0);
         assert_eq!(scroll_offset(2, rows), 0);
         assert_eq!(scroll_offset(3, rows), 1);

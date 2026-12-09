@@ -956,13 +956,13 @@ fn port1_lent_to_a_pad_goes_back_to_the_built_in_controls() {
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     engine.controls = Default::default();
-    let xbox = Device { id: 5, name: "Xbox Wireless Controller".into(), fp: "xbox-fp".into(), sticks: true, ..Default::default() };
+    let xbox = Device { id: 5, name: "Xbox Wireless Controller".into(), fp: "xbox-fp".into(), sticks: true };
     engine.controllers_changed(vec![xbox.clone()]);
     engine.pad_key(5, 96, true, false);
     engine.pad_key(5, 96, false, false);
     assert_eq!(engine.controls.on_port(0), Some("xbox-fp"), "the first pad pressed plays");
     assert!(engine.controls.auto_port1);
-    let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false, ..Default::default() };
+    let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false };
     engine.controllers_changed(vec![own.clone()]);
     assert_eq!(engine.controls.on_port(0), Some(BUILTIN), "the built-in controls take Port 1 back");
     assert!(!engine.controls.auto_port1);

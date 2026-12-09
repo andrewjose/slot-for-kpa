@@ -1222,9 +1222,7 @@ pub extern "system" fn Java_fyi_slot_konkr_SlotKeys_nativeMenuKey(
     super::controls_ui::menu_key(device, key)
 }
 
-/// Every controller connected now, as JSON: [{"id","name","fp","sticks"}],
-/// plus "variant" (its descriptor) and "own" (every descriptor learned for
-/// the handheld) on the handheld's own controls.
+/// Every controller connected now, as JSON: [{"id","name","fp"}].
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeControllers(
     mut env: JNIEnv<'_>, _this: JObject<'_>, json: JString<'_>,
@@ -1285,26 +1283,4 @@ pub extern "system" fn Java_fyi_slot_konkr_SlotLog_nativeLogEnabled(
     _env: JNIEnv<'_>, _class: JObject<'_>,
 ) -> u8 {
     crate::debug_log::enabled() as u8
-}
-
-/// The handheld's identities and the ones the player set apart (Settings >
-/// Controls > Handheld's Own), as {"own": [...], "notOwn": [...]}; null
-/// until the engine has loaded its controls. Read on every controller push.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeOwnControllers(
-    env: JNIEnv<'_>, _this: JObject<'_>,
-) -> jstring {
-    let json = super::controls_ui::OWN_CONTROLLERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    match json.and_then(|v| env.new_string(v).ok()) {
-        Some(v) => v.into_raw(), None => std::ptr::null_mut(),
-    }
-}
-
-/// Whether this APK carries a bundled BIOS (assets/bios/, personal builds):
-/// a missing-BIOS launch error says to install the personal APK when not.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSetBundledBios(
-    _env: *mut c_void, _this: *mut c_void, present: jboolean,
-) {
-    crate::game::set_bundled_bios(present != 0);
 }
