@@ -1,5 +1,8 @@
 # slot. fork — engineering guide (for software engineers new to emulators)
 
+## 3.0.13
+FDS and N64 use a new plain `Box` shelf mould, PS2 its DVD case; `CartArt.BOX_ART_SYSTEMS` makes the art lookup skip cart and disc scans for them. State left by 3.0.12 is cleaned once: scans with a `.kind` sidecar are deleted and refetched as box art (`DiscLabels.dropStaleScans`), and the shelf ignores such a scan meanwhile. The cart face cache key is bumped (`hd5`). Neo Geo is untouched.
+
 ## 3.0.12 (newest round)
 
 Everything in this section is in slot AJ 3.0.12. The rest of the guide

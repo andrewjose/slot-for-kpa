@@ -251,3 +251,4 @@ Design/engine
 - 2026-12-08 04:11 Andrew: WANTS the custom hex Band Colour (Interface > Band Colour, free hex entry besides the 9 presets; key 108 today). Added to the 3.0.9 plan with GameCube, Wii and arcade.
 
 - 2026-12-08 12:10 Andrew: FDS is NOT high-end. Drop-ins now: _SLOT-DROPIN = original systems PLUS high-end (all systems, incl. fds); _SLOT-DROPIN-KPA = original systems only (gb gbc gba nes fds snes md). make_slot_dropin.py (in _NEEDS-PLAYTEST and tooling) updated, dry run OK; run with --apply (not applied yet).
+- 2026-12-08: 3.0.13 prepared locally (not pushed/released): FDS, N64, PS2 box art in a box-shaped case (Box mould, PS2 Dvd), Neo Geo unchanged; stale 3.0.12 scans dropped once. See RESUME.md and CHANGELOG.

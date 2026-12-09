@@ -25,7 +25,7 @@ android {
         // rollback APKs (docs/previous-versions.md): they must stay below the
         // next real release.
         versionCode = 3000000
-        versionName = "3.0.12"
+        versionName = "3.0.13"
         System.getenv("SLOT_FORK_RUN")?.toIntOrNull()?.let { run ->
             versionCode = 3000000 + run * 1000
         }

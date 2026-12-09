@@ -9,6 +9,9 @@ Latest build: **slot v2.2.2 (357) test run 12** (personal copy, with BIOS).
 It installs as a separate app ("slot. diag") next to the normal slot., so the
 normal app's saves are never touched.
 
+## What changed in 3.0.13
+FDS, N64 and PS2 games show their box art in a box again, instead of a drawn cartridge, disk or disc, because the drawn shapes did not look right on the device. Old scans from 3.0.12 are replaced by the box art by themselves. Neo Geo, PSX, Saturn and Dreamcast are as in 3.0.12. Not verified on device.
+
 ## What's new in 3.0.12 (newest round)
 
 The sections after this one describe the earlier rounds (test runs 9 to 12).

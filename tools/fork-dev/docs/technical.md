@@ -5,6 +5,9 @@ This document covers the internals of the work in test runs 9–12 and, in the
 relative to the repository root. Kotlin files live in
 `android/app/src/main/java/fyi/slot/konkr/`.
 
+## 3.0.13
+Box mould: `tools/home-art/box.py`, 312x262, well 12,12,288,238, `HomeMould::Box` (`Outline::Box`, "box"). `default_for`: Fds, N64 -> Box, Ps2 -> Dvd. `disc_shell` is None for Ps2 (`is_box_art_platform`). `CartArt`: CART_SHELVES {NEOGEO}, DISC_SYSTEMS {PSX, SATURN, DREAMCAST}, BOX_ART_SYSTEMS {N64, FDS, PS2}, WINDOWS NEOGEO only. Stale state: `_box_art_v1` key in the disc-label state, `slot_ui::stale_media_label`, and `cart_disk_cache` `hd4` -> `hd5`. A label picked in Cart Studio already drops the `.kind` sidecar (`save_picked_label`), so it is never taken for a stale scan. Neo Geo, PSX, Saturn, Dreamcast: unchanged. Not verified on device.
+
 ## 3.0.12 (newest round)
 
 Everything here is in slot AJ 3.0.12 (branch `feature/neogeo-geolith`). The

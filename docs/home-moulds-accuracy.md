@@ -46,3 +46,19 @@ A PlayStation, PS2, Saturn or Dreamcast game that has a printed disc picture now
 - Selection: `label_is_disc` (label file must exist, `.kind` trimmed == `disc`), `disc_art_shell`, `refresh_disc_shell` (leaves any shell that is not the automatic disc). Applied at shelf build (runtime.rs, where the label path is attached) and in `reload_cart_label`, where the texture is redrawn at the new size.
 - Not verified: the look on a real device and at 2x/3x density (only rendered on the host from a synthetic scan), and real LaunchBox discs.
 
+
+## 3.0.13: box art in a box for FDS, N64 and PS2
+After playtesting 3.0.12 the drawn N64 cartridge and FDS disk did not look right, so these systems show their BOX ART in a box-shaped case.
+
+### 1. Plain language
+FDS and N64 games now look like a game box with its cover on it, and PS2 games stay in the tall DVD case. No cartridge, disk or round disc is drawn for these three. Neo Geo is unchanged.
+
+### 2. Engineer level
+`HomeMould::default_for` maps `Fds` and `N64` to the new `HomeMould::Box` (outline name `box`, drawn by `tools/home-art/box.py`) and keeps `Ps2` on `Dvd`. The cartridge and disk-card moulds stay in the code and Cart Studio's Shape list, but are no one's default. `is_box_art_platform` (Fds, N64, Ps2) also stops the automatic bare disc for PS2 (`disc_shell`), and `stale_media_label` makes the face code skip a label whose `.kind` sidecar says `cart` or `disc` (a 3.0.12 scan).
+
+### 3. Deep technical
+| Mould | Size | Well (x,y,w,h) | Sticker / title |
+|---|---|---|---|
+| box | 312x262 | 12,12,288,238 (1.21) | sticker 81,130 150x34; title 91,50 130x30 |
+
+Labels are letterboxed whole (`art::fit_label`), so a landscape N64 box (about 1.3) and a squarish FDS one (about 0.98) fit with small margins; the aspect is a compromise, not measured on libretro files. `HomeMould::platform` of Box is N64 and `Outline::platform` of Box is N64; an FDS cart whose shell names Box falls through to the default, which is Box as well. `body_foot_y` stands the old N64, Fds and NeoGeo moulds on their own height, since their system default is now the shorter box. Cart disk cache key `hd4` -> `hd5`. Not verified on device.

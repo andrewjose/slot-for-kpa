@@ -2,6 +2,12 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.13 — slot AJ (fork)
+
+- Changed: Famicom Disk System, Nintendo 64 and PS2 games are back to their box art, shown whole in a box-shaped case, because the drawn cartridge and disk shapes did not look right on device. FDS and N64 use a new plain Box mould (a rounded box, 312 x 262, the cover fitted whole); PS2 keeps its tall DVD case. These three no longer use LaunchBox cart or disc scans (box art from libretro Named_Boxarts, LaunchBox's box as the fallback, as before 3.0.12), and PS2 never turns into a round disc by itself. Scans are still used for the PlayStation, Saturn and Dreamcast discs (round disc when there is disc art, else the case); TurboGrafx-CD keeps its jewel case.
+- A cart or disc scan that 3.0.12 saved as the label of an FDS, N64 or PS2 game is not drawn any more, and is replaced by the box art once, in the background, without Redo All Labels (a label you picked in Cart Studio is kept). Saved cart faces are drawn again for the new shapes (cache revision bumped). Cart Studio's Shape list offers Box (and still the old Cartridge / Disk card) for N64 and FDS.
+- Unchanged: Neo Geo (its cartridge shape and cart art), the other systems' shapes, hex Band Colour and Previous Versions. Unverified on device.
+
 ## v3.0.12 — slot AJ (fork)
 
 - Interface > Band Colour has a new last choice, Custom: a keypad (0-9, A-F, DEL, OK) takes a hex colour, `#RRGGBB`, with or without the # or as a 3-digit shorthand, in any case. A bad entry stays on the page with a message. The row shows the chosen hex and the console bars take it; it is remembered. Backing out of the first Custom entry (B) puts the previous colour back and redraws the bars. Settings files without it load as before and Default is unchanged. Unverified on device. See docs/band-colour-and-n64-cart.md.

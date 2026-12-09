@@ -163,3 +163,6 @@ shows; pick a case shape to get the case back).
   and whether the hub hole is already transparent); `DiscLabels` Kotlin end to
   end (only `CartArt`'s pure parts compiled and ran off-device).
 
+
+## 3.0.13: box art only for FDS, N64 and PS2
+`CartArt.BOX_ART_SYSTEMS` = N64, FDS, PS2: `wantsMedia` is false for them, so `DiscLabels` asks libretro Named_Boxarts (then LaunchBox's box) and never the media column. `CART_SHELVES` is Neo Geo only and `DISC_SYSTEMS` is PSX, Saturn, Dreamcast. The `launchbox-*.tsv` lists keep their fourth column. Once per install (`_box_art_v1` in the miss state) `DiscLabels.dropStaleScans` deletes labels of these systems whose `.kind` sidecar says cart or disc (plus the sidecars and cached cover) and forgets their recorded misses, so the box is fetched without Redo All Labels; the shelf ignores such a scan until then (`slot_ui::stale_media_label`). The `_cart_art_v2` recheck is unchanged (it still serves Neo Geo, PlayStation, Saturn, Dreamcast).
