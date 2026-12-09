@@ -40,6 +40,7 @@ fn main() {
         ("Metal Slug (Japan)", Platform::NeoGeo, false, "", None),
         ("Super Mario 64 (USA)", Platform::N64, true, "", None),
         ("Gran Turismo 4 (USA)", Platform::Ps2, false, "", None),
+        ("Zelda no Densetsu 1 (Japan)", Platform::Fds, false, "", None),
     ];
     for (i, (stem, platform, battery, maker, chosen)) in games.iter().enumerate() {
         let auto = slot_ui::home_shell(*platform, stem, "", maker);
@@ -48,7 +49,7 @@ fn main() {
             platform: *platform,
             stem: stem.to_string(),
             rom: PathBuf::from(format!("{stem}.rom")),
-            label: matches!(platform, Platform::Psx | Platform::Tgcd | Platform::NeoGeo | Platform::N64 | Platform::Ps2)
+            label: matches!(platform, Platform::Psx | Platform::Tgcd | Platform::NeoGeo | Platform::N64 | Platform::Ps2 | Platform::Fds)
                 .then(|| std::env::var_os("HOME_PREVIEW_COVER").map(PathBuf::from)).flatten(),
             title: stem.to_string(),
             code: String::new(),

@@ -20,6 +20,7 @@ pub enum HomeSystem {
     NeoGeo,
     N64,
     Fds,
+    Box,
     Saturn,
     Dreamcast,
 }
@@ -46,6 +47,8 @@ pub enum HomeMould {
     N64,
     /// A Famicom Disk System disk card, drawn by tools/home-art/fds.py.
     Fds,
+    /// A plain game box (box art shown whole), drawn by tools/home-art/box.py: FDS and N64 games.
+    Box,
     /// A Sega Saturn tall jewel case, drawn by tools/home-art/saturn.py.
     Saturn,
     /// A Sega Dreamcast squarish jewel case, drawn by tools/home-art/dreamcast.py.
@@ -101,7 +104,7 @@ macro_rules! art {
 }
 
 // Printed by nes-megadrive/export_app.py.
-static ARTS: [MouldArt; 19] = [
+static ARTS: [MouldArt; 20] = [
     art!("nes", 352, (126, 0, 145, 239),
         [(40.6, 234.6, 101.0, 46.5), (170.4, 234.6, 101.0, 46.5)],
         (166.3, 103.6, 121.6, 39.5), [126, 126, 128], None),
@@ -163,6 +166,12 @@ static ARTS: [MouldArt; 19] = [
     art!("fds", 330, (31, 22, 250, 254),
         [(40.6, 234.6, 101.0, 46.5), (170.4, 234.6, 101.0, 46.5)],
         (91.0, 44.0, 130.0, 30.0), [150, 148, 140], None),
+    // Drawn by tools/home-art/box.py: a plain box 312 x 262 (1.19) whose well
+    // (288 x 238 = 1.21) shows a libretro box art (N64 landscape, FDS squarish)
+    // nearly whole; opened, a dark tray with the core's name on a sticker.
+    art!("box", 262, (12, 12, 288, 238),
+        [(81.0, 130.0, 150.0, 34.0), (81.0, 130.0, 150.0, 34.0)],
+        (91.0, 50.0, 130.0, 30.0), [150, 140, 120], None),
     // Drawn by tools/home-art/saturn.py: a TALL case; the well (240 x 405 =
     // 0.5926) is the shape of a libretro Saturn boxart (512 x 864, spine
     // strip included), shown whole.
@@ -193,7 +202,7 @@ pub const DISC_HUB_HOLE: f32 = 19.25 / 150.0;
 
 
 impl HomeMould {
-    pub const ALL: [HomeMould; 19] = [
+    pub const ALL: [HomeMould; 20] = [
         HomeMould::Nes,
         HomeMould::Famicom,
         HomeMould::FamicomNamco,
@@ -209,6 +218,7 @@ impl HomeMould {
         HomeMould::Dvd,
         HomeMould::N64,
         HomeMould::Fds,
+        HomeMould::Box,
         HomeMould::Saturn,
         HomeMould::Dreamcast,
         HomeMould::TgCd,
@@ -240,6 +250,7 @@ impl HomeMould {
             HomeMould::NeoGeo => HomeSystem::NeoGeo,
             HomeMould::N64 => HomeSystem::N64,
             HomeMould::Fds => HomeSystem::Fds,
+            HomeMould::Box => HomeSystem::Box,
             HomeMould::Saturn => HomeSystem::Saturn,
             HomeMould::Dreamcast => HomeSystem::Dreamcast,
         }
@@ -252,9 +263,9 @@ impl HomeMould {
             HomeSystem::Snes => HomeMould::Snes,
             HomeSystem::Md => HomeMould::MegaDrive,
             HomeSystem::Disc => HomeMould::JewelCase,
-            HomeSystem::NeoGeo => HomeMould::NeoGeo,
-            HomeSystem::N64 => HomeMould::N64,
-            HomeSystem::Fds => HomeMould::Fds,
+            // 3.0.13: box art in a box-shaped case (the drawn cartridges and disk did not look right).
+            HomeSystem::NeoGeo => HomeMould::Dvd,
+            HomeSystem::N64 | HomeSystem::Fds | HomeSystem::Box => HomeMould::Box,
             HomeSystem::Saturn => HomeMould::Saturn,
             HomeSystem::Dreamcast => HomeMould::Dreamcast,
         }
@@ -278,6 +289,7 @@ impl HomeMould {
             HomeMould::Dvd => "dvd",
             HomeMould::N64 => "n64",
             HomeMould::Fds => "fds",
+            HomeMould::Box => "box",
             HomeMould::Saturn => "saturn",
             HomeMould::Dreamcast => "dreamcast",
             HomeMould::TgCd => "tgcd",
@@ -456,6 +468,7 @@ pub fn home_pick(system: HomeSystem, stem: &str, region: &str, maker: &str) -> (
         HomeSystem::NeoGeo => (HomeMould::NeoGeo, HomeMould::NeoGeo.art().colour, false),
         HomeSystem::N64 => (HomeMould::N64, HomeMould::N64.art().colour, false),
         HomeSystem::Fds => (HomeMould::Fds, HomeMould::Fds.art().colour, false),
+        HomeSystem::Box => (HomeMould::Box, HomeMould::Box.art().colour, false),
         HomeSystem::Saturn => (HomeMould::Saturn, HomeMould::Saturn.art().colour, false),
         HomeSystem::Dreamcast => (HomeMould::Dreamcast, HomeMould::Dreamcast.art().colour, false),
     }

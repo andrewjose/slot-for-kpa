@@ -46,6 +46,9 @@ pub fn foot_y(h: f32) -> f32 {
 /// the rest of its shelf instead of being centred on its own height.
 pub fn body_foot_y(body: Body) -> f32 {
     let h = match body {
+        // The cartridge and disk-card moulds of 3.0.12 are no one's default any
+        // more (the box is), so they stand on their own height when picked.
+        Body::Home(HomeMould::N64 | HomeMould::Fds | HomeMould::NeoGeo) => shelf_box(body).1,
         Body::Home(m) => shelf_box(Body::Home(HomeMould::default_of(m.system()))).1,
         _ => shelf_box(body).1,
     };

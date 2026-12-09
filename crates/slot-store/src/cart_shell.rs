@@ -33,6 +33,8 @@ pub enum Outline {
     N64,
     /// A Famicom Disk System disk card.
     Fds,
+    /// A plain game box showing its box art whole (FDS and N64 games), drawn by tools/home-art/box.py.
+    Box,
     /// A Sega Saturn jewel case (tall: the cover with its spine strip).
     Saturn,
     /// A Sega Dreamcast jewel case (square-ish cover).
@@ -45,7 +47,7 @@ pub enum Outline {
 }
 
 impl Outline {
-    pub const NAMES: [(Outline, &'static str); 22] = [
+    pub const NAMES: [(Outline, &'static str); 23] = [
         (Outline::Auto, "auto"),
         (Outline::Notched, "notched"),
         (Outline::Rounded, "rounded"),
@@ -64,6 +66,7 @@ impl Outline {
         (Outline::Dvd, "dvd"),
         (Outline::N64, "n64"),
         (Outline::Fds, "fds"),
+        (Outline::Box, "box"),
         (Outline::Saturn, "saturn"),
         (Outline::Dreamcast, "dreamcast"),
         (Outline::TgCd, "tgcd"),
@@ -96,6 +99,8 @@ impl Outline {
             Outline::Dvd => Some(Platform::Ps2),
             Outline::N64 => Some(Platform::N64),
             Outline::Fds => Some(Platform::Fds),
+            // The box stands in for the N64's (and the FDS's) cartridge.
+            Outline::Box => Some(Platform::N64),
             Outline::Saturn => Some(Platform::Saturn),
             Outline::Dreamcast => Some(Platform::Dreamcast),
             Outline::TgCd => Some(Platform::Tgcd),

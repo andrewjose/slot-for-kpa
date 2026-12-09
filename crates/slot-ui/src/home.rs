@@ -31,6 +31,7 @@ impl HomeMould {
             HomeMould::Dvd => Platform::Ps2,
             HomeMould::N64 => Platform::N64,
             HomeMould::Fds => Platform::Fds,
+            HomeMould::Box => Platform::N64,
             HomeMould::Saturn => Platform::Saturn,
             HomeMould::Dreamcast => Platform::Dreamcast,
             HomeMould::TgCd => Platform::Tgcd,
@@ -50,14 +51,15 @@ impl HomeMould {
             Platform::Tgcd => Some(HomeMould::TgCd),
             // PSP games come in a tall UMD case, the cover shown whole.
             Platform::Psp => Some(HomeMould::Umd),
-            // A Nintendo 64 cartridge, drawn by tools/home-art/n64.py.
-            Platform::N64 => Some(HomeMould::N64),
+            // 3.0.13: the N64, FDS and Neo Geo show their BOX ART in a box (the drawn
+            // cartridges and disk did not look right on device; the old moulds stay
+            // selectable in code but are no one's default). N64 and FDS: the plain box.
+            Platform::N64 => Some(HomeMould::Box),
             // PS2 games come in a tall DVD case, the cover shown whole.
             Platform::Ps2 => Some(HomeMould::Dvd),
-            // A Neo Geo (AES style) cartridge, drawn by tools/home-art/neogeo.py.
-            Platform::NeoGeo => Some(HomeMould::NeoGeo),
-            // A Famicom Disk System disk card, drawn by tools/home-art/fds.py.
-            Platform::Fds => Some(HomeMould::Fds),
+            // Neo Geo AES boxes are tall: the tall DVD-style case shows them whole.
+            Platform::NeoGeo => Some(HomeMould::Dvd),
+            Platform::Fds => Some(HomeMould::Box),
             // Saturn and Dreamcast games come in jewel cases, the cover shown whole.
             Platform::Saturn => Some(HomeMould::Saturn),
             Platform::Dreamcast => Some(HomeMould::Dreamcast),
@@ -82,6 +84,7 @@ impl HomeMould {
             HomeMould::Dvd => Outline::Dvd,
             HomeMould::N64 => Outline::N64,
             HomeMould::Fds => Outline::Fds,
+            HomeMould::Box => Outline::Box,
             HomeMould::Saturn => Outline::Saturn,
             HomeMould::Dreamcast => Outline::Dreamcast,
             HomeMould::TgCd => Outline::TgCd,
@@ -326,8 +329,9 @@ mod tests {
     }
 
     #[test]
-    fn neo_geo_carts_wear_their_own_mould_with_a_small_landscape_label() {
-        assert_eq!(HomeMould::default_for(Platform::NeoGeo), Some(HomeMould::NeoGeo));
+    fn neo_geo_cartridge_mould_is_still_there_but_no_default() {
+        // 3.0.13: Neo Geo games show their box art in the tall box (DVD-style) case.
+        assert_eq!(HomeMould::default_for(Platform::NeoGeo), Some(HomeMould::Dvd));
         // A real AES label is a small landscape strip (~1.9:1), not the whole face.
         let (_, _, lw, lh) = HomeMould::NeoGeo.art().label;
         assert!((lw as f32 / lh as f32 - 1.9).abs() < 0.05, "{lw}x{lh}");
@@ -339,8 +343,9 @@ mod tests {
     }
 
     #[test]
-    fn n64_games_wear_their_own_cartridge_with_a_portrait_label_bay() {
-        assert_eq!(HomeMould::default_for(Platform::N64), Some(HomeMould::N64));
+    fn n64_cartridge_mould_is_still_there_but_no_default() {
+        // 3.0.13: N64 games show their box art in the plain box.
+        assert_eq!(HomeMould::default_for(Platform::N64), Some(HomeMould::Box));
         let (_, _, lw, lh) = HomeMould::N64.art().label;
         // A real N64 label (photographed 528 x 610) is portrait, ~0.86.
         assert!((lw as f32 / lh as f32 - 0.862).abs() < 0.02, "{lw}x{lh}");
@@ -351,8 +356,8 @@ mod tests {
     }
 
     #[test]
-    fn fds_games_wear_their_own_disk_card_with_a_near_square_well() {
-        assert_eq!(HomeMould::default_for(Platform::Fds), Some(HomeMould::Fds));
+    fn fds_disk_card_mould_is_still_there_but_no_default() {
+        assert_eq!(HomeMould::default_for(Platform::Fds), Some(HomeMould::Box));
         // A real FDS front cover is 512x520 (0.985): the well shows it whole.
         let (_, _, lw, lh) = HomeMould::Fds.art().label;
         assert!((lw as f32 / lh as f32 - 512.0 / 520.0).abs() < 0.01);
@@ -487,7 +492,26 @@ mod tests {
         let mut n64 = disc_cart(Platform::N64, Some(disc));
         assert!(!refresh_disc_shell(&mut n64));
         assert_eq!(disc_shell(Platform::N64), None);
-        assert_eq!(home_mould_of(&n64), Some(HomeMould::N64));
+        assert_eq!(home_mould_of(&n64), Some(HomeMould::Box));
+    }
+
+    #[test]
+    fn box_art_systems_wear_a_box_shaped_case() {
+        // FDS, Neo Geo, N64 and PS2 show box art whole: no cartridge, disk or round disc.
+        assert_eq!(HomeMould::default_for(Platform::Fds), Some(HomeMould::Box));
+        assert_eq!(HomeMould::default_for(Platform::N64), Some(HomeMould::Box));
+        assert_eq!(HomeMould::default_for(Platform::NeoGeo), Some(HomeMould::Dvd));
+        assert_eq!(HomeMould::default_for(Platform::Ps2), Some(HomeMould::Dvd));
+        let (_, _, lw, lh) = HomeMould::Box.art().label;
+        assert!((lw as f32 / lh as f32 - 1.21).abs() < 0.02, "{lw}x{lh}");
+        assert_eq!(slot_store::Outline::parse("box"), Some(slot_store::Outline::Box));
+        assert_eq!(HomeMould::of_name("box"), Some(HomeMould::Box));
+        // A disc sidecar never turns them into a disc.
+        for p in [Platform::Fds, Platform::N64, Platform::NeoGeo] {
+            assert_eq!(disc_shell(p), None);
+            let mut cart = disc_cart(p, None);
+            assert!(!refresh_disc_shell(&mut cart));
+        }
     }
 
     #[test]
