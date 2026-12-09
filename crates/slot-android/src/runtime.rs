@@ -120,11 +120,6 @@ enum Input {
     /// A button of the Thor's lower-screen panel (LowerScreenPanel.kt), by
     /// its number in TOUCH_ACTIONS; Fast Forward and Rewind are held.
     TouchAction { action: u8, pressed: bool },
-    /// The lower screen's rewind strip: back to this picture.
-    RewindTo { picture: i32 },
-    /// The lower screen's timeline dragged to this many snapshots back
-    /// (None: the finger lifted, play on from there).
-    ScrubTouch { back: Option<u32> },
     /// Cart Studio's pictures for a cart: the real label and the logo.
     StudioArt { uri: String, real: Option<Vec<u8>>, logo: Option<Vec<u8>>, kind: i32, name: String },
     // Android announces network return; only wake the HTTP retry timer.
@@ -233,9 +228,6 @@ const SELECT_TAP_FRAMES: u8 = 6;
 /// Enable Delay, 5 frames). A hotkey within the window keeps SELECT from the
 /// game entirely; one after it lets SELECT go first (Andrew 2026-11-28).
 const SELECT_LIVE_AFTER: Duration = Duration::from_millis(83);
-/// The lower screen's held scrub ends after this long without a word from
-/// it (it re-sends every second while the finger is down).
-const TOUCH_SCRUB_TIMEOUT: Duration = Duration::from_secs(15);
 fn select_tap_frames_for(held: Duration) -> u8 {
     let frames = (held.as_secs_f32() * 60.0).round() as u32;
     frames.clamp(u32::from(SELECT_TAP_FRAMES), 30) as u8
@@ -916,7 +908,7 @@ const SETTING_VALUE_NAMES: [&str; 180] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                "INTEGER (NO CROP)", "4:3",
                                // 150: the even-scanline shaders.
                                "Shimmerless CRT", "crt-1tap", "crt-2tap",
-                               // 153: Gameplay > Rewind Style.
+                               // 153: formerly Gameplay > Rewind Style (the row is gone).
                                "CLASSIC", "SCRUB",
                                // 155: Interface > Screen Timeout (OFF is 5).
                                "1 MIN", "2 MIN", "5 MIN", "10 MIN", "30 MIN",
@@ -994,7 +986,6 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         3 => if scoped.gb_palettes { 4 } else { 5 },
         4 => match scoped.ff_speed { 0 => 5, 2 => 0, 3 => 1, 4 => 2, _ => 3 },
         5 => if scoped.ff_sound { 4 } else { 5 },
-        97 => if settings.rewind_scrub { 154 } else { 153 },
         98 => if settings.lower_screen { 4 } else { 5 },
         99 => match crate::settings::SCREEN_TIMEOUTS.iter().position(|&m| m == settings.screen_timeout) {
             Some(at) if at > 0 => TIMEOUT_VALUE + at - 1,
@@ -1234,10 +1225,8 @@ const SETTINGS_ROWS: [usize; 7] = [81, 117, 33, 49, 125, 58, 151];
 /// old value is the default until a system or game chooses.
 const GAMEPLAY_ROWS: [usize; 5] = [27, 28, 37, 30, 39];
 const GAMEPLAY_KEYS: [usize; 5] = [4, 5, 6, 8, 9];
-/// Settings > Gameplay adds Rewind Style (Classic / Scrub, Andrew
-/// 2026-11-28), a choice for every game, after Rewind.
-const SHELF_GAMEPLAY_ROWS: [usize; 7] = [27, 28, 37, 152, 30, 39, 153];
-const SHELF_GAMEPLAY_KEYS: [usize; 7] = [4, 5, 6, 97, 8, 9, 98];
+const SHELF_GAMEPLAY_ROWS: [usize; 6] = [27, 28, 37, 30, 39, 153];
+const SHELF_GAMEPLAY_KEYS: [usize; 6] = [4, 5, 6, 8, 9, 98];
 
 /// Settings > Status Bar (Siham 2026-11-09).
 const INTERFACE_ROWS: [usize; 7] = [127, 128, 129, 130, 116, 144, 154];
@@ -1395,25 +1384,10 @@ struct Engine {
     ff_latched: bool,
     ff_last_release: Option<Instant>,
     rewind_held: bool,
-    /// Rewind Style: Scrub - Fast Forward held while Rewind is: scrub
-    /// forward; and how far back the scrub is now.
-    scrub_forward: bool,
-    scrub_back: u32,
-    /// Steps scrubbed in one direction (faster after a second), and which.
-    scrub_run: u32,
-    scrub_run_forward: bool,
-    /// The lower screen's timeline is being dragged: the game holds still
-    /// on the scrubbed picture until the finger lifts.
-    touch_scrub: bool,
     /// The touch mouse / gun was unplugged for a menu (plugged back quietly).
     pointer_paused: bool,
     /// The game menu was opened by a passing audio-focus loss.
     audio_paused: bool,
-    /// When the lower screen last spoke while holding the game (its finger
-    /// re-sends its place every second), and that place: a hold with no word
-    /// for TOUCH_SCRUB_TIMEOUT ends, so the game can never stay held.
-    touch_scrub_at: Instant,
-    touch_scrub_back: Option<u32>,
     rewind_accum: f32,
     awaiting_game: bool,
     requested_uri: Option<String>,
@@ -2138,8 +2112,7 @@ impl Engine {
             ff_held: false,
             ff_latched: false,
             ff_last_release: None,
-            rewind_held: false, scrub_forward: false, scrub_back: 0, scrub_run: 0, scrub_run_forward: false, touch_scrub: false, pointer_paused: false, audio_paused: false,
-            touch_scrub_at: Instant::now(), touch_scrub_back: None,
+            rewind_held: false, pointer_paused: false, audio_paused: false,
             rewind_accum: 0.0,
             awaiting_game: false,
             requested_uri: None,
@@ -2443,15 +2416,6 @@ impl Engine {
         self.hud.release_rewind();
         AUDIO_SPEED_PERMILLE.store(1000, Ordering::Release);
         RUMBLE_STRENGTH.store(0, Ordering::Release);
-        // A scrub (keys or the lower screen) never outlives the controls
-        // that drove it: play goes on from where it stopped.
-        self.scrub_forward = false;
-        self.scrub_back = 0;
-        self.scrub_run = 0;
-        self.touch_scrub = false;
-        self.touch_scrub_back = None;
-        if let Some(session) = self.game.as_mut() { session.scrub_end(); }
-        crate::rewind_strip::lock().rewinding = false;
     }
 
 
@@ -2496,17 +2460,6 @@ impl Engine {
                 };
             }
         }
-    }
-
-    /// The lower screen went quiet mid-hold (a lost finger, a panel gone
-    /// without a word): play on rather than stay held.
-    fn end_quiet_touch_scrub(&mut self) {
-        if !self.touch_scrub || self.touch_scrub_at.elapsed() <= TOUCH_SCRUB_TIMEOUT { return; }
-        crate::game::log_launch_timing("Lower screen scrub: no word for 15 s; playing on");
-        self.touch_scrub = false;
-        self.touch_scrub_back = None;
-        self.game_accum = 0.0;
-        if let Some(session) = self.game.as_mut() { session.scrub_end(); }
     }
 
     /// SELECT held past SELECT_LIVE_AFTER with no hotkey: the game's, live
@@ -2803,17 +2756,7 @@ impl Engine {
     fn rewind_key(&mut self, pressed: bool) {
         // Only a press waits on the Rewind option: a release always lands.
         if pressed && !self.live_game_options().rewind { return; }
-        crate::rewind_strip::lock().rewinding = pressed;
         if pressed {
-            // A lower-screen scrub in progress ends where it is: the keys
-            // take over from there.
-            if self.touch_scrub {
-                self.touch_scrub = false;
-                self.touch_scrub_back = None;
-                if let Some(session) = self.game.as_mut() { session.scrub_end(); }
-            }
-            self.scrub_back = 0;
-            self.scrub_run = 0;
             self.rewind_held = true;
             self.rewind_accum = 0.0;
             self.ff_held = false;
@@ -2826,11 +2769,6 @@ impl Engine {
             self.rewind_held = false;
             self.rewind_accum = 0.0;
             self.game_accum = 0.0;
-            // Scrub: play on from where the scrub stopped.
-            self.scrub_forward = false;
-            self.scrub_back = 0;
-            self.scrub_run = 0;
-            if let Some(session) = self.game.as_mut() { session.scrub_end(); }
             self.hud.release_rewind();
             AUDIO.lock().unwrap_or_else(|e| e.into_inner()).clear();
         }
@@ -2838,14 +2776,6 @@ impl Engine {
 
     /// Fast Forward's key (R2 by default): held, or double-tapped to lock.
     fn fast_forward_key(&mut self, pressed: bool) {
-        // Rewind Style: Scrub - while Rewind is held, Fast Forward scrubs
-        // forward again (Andrew, 2026-11-28).
-        if self.rewind_held && self.settings.rewind_scrub {
-            self.scrub_forward = pressed;
-            self.rewind_accum = 0.0;
-            return;
-        }
-        if !pressed { self.scrub_forward = false; }
         // Fast Forward Off (original Slot 1.8.1): R2 does nothing.
         if pressed && self.live_game_options().ff_speed == 0 { return; }
         if pressed {
@@ -3697,53 +3627,6 @@ impl Engine {
                 if self.game.is_some() {
                     if let Some(action) = TOUCH_ACTIONS.get(usize::from(action)) {
                         self.run_hotkey(*action, pressed);
-                    }
-                }
-            }
-            Input::ScrubTouch { back } => {
-                // Only a press waits on the Rewind option: a release always lands.
-                if back.is_some() && !self.live_game_options().rewind { return; }
-                // The Rewind key is driving: a touch on the bar waits for it.
-                if back.is_some() && self.rewind_held { return; }
-                let at = self.born.elapsed().as_millis() as u64;
-                if let Some(session) = self.game.as_mut() {
-                    self.touch_scrub_at = Instant::now();
-                    match back {
-                        // The heartbeat of a still finger: nothing to redo.
-                        Some(back) if self.touch_scrub && self.touch_scrub_back == Some(back) => return,
-                        Some(back) => {
-                            // Held still only when the scrub took (never in a
-                            // Link game, where it would hold the other console).
-                            if session.scrub_to(back).is_some() {
-                                self.touch_scrub = true;
-                                self.touch_scrub_back = Some(back);
-                                self.hud.show(HudKind::Rewind, session.rewind_fill(), false, at);
-                            }
-                        }
-                        None => {
-                            self.touch_scrub = false;
-                            self.touch_scrub_back = None;
-                            session.scrub_end();
-                            self.game_accum = 0.0;
-                        }
-                    }
-                    AUDIO.lock().unwrap_or_else(|e| e.into_inner()).clear();
-                }
-            }
-            Input::RewindTo { picture } => {
-                if !self.live_game_options().rewind { return; }
-                let at = self.born.elapsed().as_millis() as u64;
-                // Any scrub (keys or touch) ends where it is; a held Rewind
-                // key scrubs on from the picture.
-                self.scrub_back = 0;
-                self.scrub_run = 0;
-                self.touch_scrub = false;
-                self.touch_scrub_back = None;
-                if let Some(session) = self.game.as_mut() {
-                    if session.rewind_to_picture(picture) {
-                        self.game_accum = 0.0;
-                        AUDIO.lock().unwrap_or_else(|e| e.into_inner()).clear();
-                        self.hud.show(HudKind::Rewind, session.rewind_fill(), false, at);
                     }
                 }
             }
@@ -8391,7 +8274,6 @@ impl Engine {
         self.draw_game_footer(&mut footer_draws);
         // Before this frame's input reaches the core.
         if self.game.is_some() { self.select_goes_live(); }
-        self.end_quiet_touch_scrub();
         // The Thor lower screen as a mouse or light gun.
         // While a menu is over the game the pad is back (the menu, and the
         // game after it, are driven with it), and plugged again as play
@@ -8426,12 +8308,7 @@ impl Engine {
             self.bfi_gain = 1.0;
             // RETROARCH mode runs Run-Ahead as RetroArch's Preemptive Frames.
             let mut preemptive = false;
-            if self.touch_scrub && !self.rewind_held {
-                // The lower screen holds the game on its scrubbed picture.
-                self.ra_clock.reset();
-                self.ra_sync_steps.reset();
-                self.game_accum = 0.0;
-            } else if self.rewind_held {
+            if self.rewind_held {
                 self.ra_clock.reset();
                 self.ra_sync_steps.reset();
                 // Rewind is mutually exclusive with forward libretro frames.
@@ -8443,33 +8320,12 @@ impl Engine {
                 // captures per second. Each restored state
                 // refreshes just one video frame, with no forward PCM or
                 // speculative Run-Ahead; keep bounded work per callback.
-                let mut rewind_period = crate::settings::rewind_step_seconds(live.rewind_speed);
-                // Scrub frame by frame: the game moves at up to its own
-                // speed, backwards or forwards (a sixth of a snapshot step).
-                let by_frames = self.settings.rewind_scrub && session.scrub_begin()
-                    && session.scrub_by_frames();
-                if by_frames { rewind_period = (rewind_period / 6.0).max(1.0 / 60.0); }
-                // Held a second in one direction: two frames a step.
-                let frames_a_step = if by_frames && self.scrub_run >= 60 { 2 } else { 1 };
+                let rewind_period = crate::settings::rewind_step_seconds(live.rewind_speed);
                 self.rewind_accum = (self.rewind_accum + dt).min(0.30);
                 while self.rewind_accum >= rewind_period && stepped < 3 {
                     self.rewind_accum -= rewind_period;
                     let rewind_started = Instant::now();
-                    let rewound = if self.settings.rewind_scrub {
-                        // Back one frame (or snapshot), or forward one with
-                        // Fast Forward.
-                        let target = if self.scrub_forward { self.scrub_back.saturating_sub(frames_a_step) }
-                            else { self.scrub_back + frames_a_step };
-                        if self.scrub_forward != self.scrub_run_forward {
-                            self.scrub_run_forward = self.scrub_forward;
-                            self.scrub_run = 0;
-                        }
-                        self.scrub_run = self.scrub_run.saturating_add(1);
-                        let moved = session.scrub_step_to(target);
-                        let was = self.scrub_back;
-                        if let Some(at) = moved { self.scrub_back = at; }
-                        moved.is_some_and(|at| at != was)
-                    } else { session.rewind_step() };
+                    let rewound = session.rewind_step();
                     frame_phases.rewind_work_us = frame_phases.rewind_work_us
                         .saturating_add(rewind_started.elapsed().as_micros() as u64);
                     if !rewound {
@@ -8541,7 +8397,6 @@ impl Engine {
                 preemptive = ra_sync && !fast;
                 session.set_preemptive_frames(
                     if preemptive { profile.run_ahead_frames } else { 0 });
-                session.set_scrub_recording(self.settings.rewind_scrub);
                 // A11: this is the *same* double-GBA lockstep on both ends,
                 // even for equal ROMs. One late packet must not make gameplay
                 // and audio permanently lose an emulated frame. Restrict

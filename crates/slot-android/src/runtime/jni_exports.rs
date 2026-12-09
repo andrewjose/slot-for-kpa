@@ -202,58 +202,6 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeTouchAction(
         .push_back(Input::TouchAction { action, pressed: pressed != 0 });
 }
 
-/// The lower screen's rewind strip: [pos, depth, ms per step, rewinding,
-/// count, each picture's number].
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeRewindStatus(
-    env: JNIEnv<'_>, _this: JObject<'_>,
-) -> jni::sys::jintArray {
-    let values = crate::rewind_strip::lock().status();
-    let Ok(result) = env.new_int_array(values.len() as i32) else { return std::ptr::null_mut() };
-    let _ = env.set_int_array_region(&result, 0, &values);
-    result.into_raw()
-}
-
-/// One rewind picture, THUMB_W x THUMB_H ARGB (null: gone).
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeRewindPicture(
-    env: JNIEnv<'_>, _this: JObject<'_>, picture: jint,
-) -> jni::sys::jintArray {
-    let Some(pixels) = crate::rewind_strip::lock().picture(picture) else {
-        return std::ptr::null_mut();
-    };
-    let Ok(result) = env.new_int_array(pixels.len() as i32) else { return std::ptr::null_mut() };
-    let _ = env.set_int_array_region(&result, 0, &pixels);
-    result.into_raw()
-}
-
-/// The lower screen's timeline dragged: `back` snapshots behind the newest
-/// (-1: the finger lifted).
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeRewindScrub(
-    _env: *mut c_void, _activity: *mut c_void, back: jint,
-) {
-    let back = u32::try_from(back).ok();
-    INPUT.lock().unwrap_or_else(|e| e.into_inner()).push_back(Input::ScrubTouch { back });
-}
-
-/// A rewind picture tapped: go back to it.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeRewindTo(
-    _env: *mut c_void, _activity: *mut c_void, picture: jint,
-) {
-    INPUT.lock().unwrap_or_else(|e| e.into_inner()).push_back(Input::RewindTo { picture });
-}
-
-/// The Thor's lower-screen panel came up / went away: the rewind strip
-/// keeps pictures only while one is up.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeLowerScreenShown(
-    _env: *mut c_void, _this: *mut c_void, shown: jboolean,
-) {
-    crate::rewind_strip::WANTED.store(shown != 0, Ordering::Relaxed);
-}
-
 /// Settings > Gameplay > Lower Screen (Thor).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeLowerScreenEnabled(

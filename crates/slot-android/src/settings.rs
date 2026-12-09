@@ -674,10 +674,6 @@ pub struct Settings {
     // Prior Android builds captured 10/s and replayed 10/s (1x). Original
     // Slot captures ~30/s and replays ~60/s (2x). Optional 5x is faster.
     pub rewind_speed: u8,
-    /// Rewind Style: false Classic (Rewind steps back and play goes on from
-    /// the release), true Scrub (hold Rewind to go back, Fast Forward with
-    /// it to go forward again; play goes on from the release).
-    pub rewind_scrub: bool,
     /// The AYN Thor's lower-screen panel while a game plays (Andrew,
     /// 2026-11-29: an option to turn it off). On by default.
     #[serde(default = "lower_screen_default")]
@@ -819,7 +815,7 @@ impl Default for Settings {
             bezel_psx: Bezel::None, bezel_tgcd: Bezel::None, bezel_neogeo: Bezel::None,
             bfi_systems: 0, bfi_boost: 100, bfi_dark: 0, bfi_frames: 0,
             gb_palettes: false, gb_palette: 1, rewind: true,
-            rewind_speed: 2, rewind_scrub: false, lower_screen: true, screen_timeout: 0,
+            rewind_speed: 2, lower_screen: true, screen_timeout: 0,
             turbo: true, eject_save: true,
             show_fps: false, responsive_loop: false,
             run_ahead_frames: 0,
@@ -1318,7 +1314,6 @@ impl Settings {
             }
             5 => self.ff_sound = !self.ff_sound,
             6 => cycle_rewind_setting(&mut self.rewind, &mut self.rewind_speed, right),
-            97 => self.rewind_scrub = !self.rewind_scrub,
             98 => self.lower_screen = !self.lower_screen,
             99 => self.screen_timeout = step_screen_timeout(self.screen_timeout, right),
             7 => self.turbo = !self.turbo,
@@ -2162,14 +2157,14 @@ mod tests {
     }
 
     #[test]
-    fn rewind_style_is_classic_until_scrub_is_picked_and_old_files_stay_classic() {
-        let mut s = Settings::default();
-        assert!(!s.rewind_scrub);
-        assert!(s.change(97, true) && s.rewind_scrub);
-        let restored: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-        assert!(restored.rewind_scrub);
-        let old: Settings = serde_json::from_str(r#"{"rewind":true}"#).unwrap();
-        assert!(!old.rewind_scrub);
+    fn an_old_saved_rewind_style_is_ignored_without_error() {
+        // 3.0.13 removed the lower-screen scrub and its Rewind Style row.
+        let old: Settings = serde_json::from_str(r#"{"rewind":true,"rewind_scrub":true,"rewind_speed":3}"#).unwrap();
+        assert!(old.rewind && old.rewind_speed == 3);
+        assert!(!serde_json::to_string(&old).unwrap().contains("rewind_scrub"));
+        let lenient = crate::settings::lenient_from_slice::<Settings>(
+            br#"{"rewind_scrub":"junk","rewind":true}"#, &Settings::default());
+        assert!(lenient.is_some_and(|(s, dropped)| s.rewind && dropped.is_empty()));
     }
     #[test]
     fn status_bar_rows_cycle_their_choices() {

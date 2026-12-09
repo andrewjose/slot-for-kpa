@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 pub const REWIND_BYTES: usize = 20 * 1024 * 1024;
 
 /// A full snapshot is kept every this many deltas, so a long jump (the
-/// lower screen's pictures, a far touch scrub) decodes at most about this
+/// rewind step) decodes at most about this
 /// many deltas instead of the whole history (review 2026-11-29: PS1 states
 /// are megabytes, and the game waits for the jump).
 pub const KEY_EVERY: usize = 50;
@@ -27,10 +27,6 @@ pub struct Rewind {
     scratch: Vec<u8>,
     /// Deltas pushed since the last keyframe.
     since_key: usize,
-    /// Scrubbing (Rewind Style: Scrub): the state `back` snapshots before
-    /// the newest, rebuilt without dropping any history, so the cursor can
-    /// go forward again. Committed (newer history dropped) on release.
-    scrub: Option<(usize, Vec<u8>)>,
 }
 
 impl Rewind {
@@ -42,7 +38,6 @@ impl Rewind {
             bytes: 0,
             scratch: Vec::new(),
             since_key: 0,
-            scrub: None,
         }
     }
 
@@ -91,37 +86,6 @@ impl Rewind {
         Some(state)
     }
 
-    /// Scrub to `back` snapshots before the newest (clamped to the history);
-    /// answers the state there and how far back that is.
-    pub fn scrub_to(&mut self, back: usize) -> Option<(Vec<u8>, usize)> {
-        self.cur.as_ref()?;
-        let n = self.deltas.len();
-        let target = back.min(n);
-        let held = self.scrub.take();
-        let from = held.as_ref().map(|(at, state)| (n - (*at).min(n), state.as_slice()));
-        let state = match self.state_at(n - target, from) {
-            Some(state) => state,
-            None => {
-                // A history that won't decode: stay where the scrub was.
-                let (at, state) = held.or_else(|| self.cur.clone().map(|c| (0, c)))?;
-                self.scrub = Some((at, state.clone()));
-                return Some((state, at));
-            }
-        };
-        let out = state.clone();
-        self.scrub = Some((target, state));
-        Some((out, target))
-    }
-
-    /// Scrubbing ended where it is: that state becomes the newest; the
-    /// history after it is gone. Answers how far back it was.
-    pub fn scrub_commit(&mut self) -> usize {
-        let Some((back, state)) = self.scrub.take() else { return 0 };
-        self.truncate(self.deltas.len().saturating_sub(back));
-        self.cur = Some(state);
-        back
-    }
-
     /// Drop the newest deltas until `len` are left.
     fn truncate(&mut self, len: usize) {
         while self.deltas.len() > len {
@@ -133,7 +97,6 @@ impl Rewind {
     }
 
     pub fn push(&mut self, state: &[u8]) {
-        self.scrub_commit();
         let Some(prev) = self.cur.replace(state.to_vec()) else {
             return;
         };
@@ -162,7 +125,6 @@ impl Rewind {
     }
 
     pub fn pop(&mut self) -> Option<Vec<u8>> {
-        self.scrub_commit();
         let cur = self.cur.take()?;
         let Some(entry) = self.deltas.pop_back() else {
             return Some(cur);
@@ -192,7 +154,6 @@ impl Rewind {
     /// step in between.
     pub fn pop_steps(&mut self, steps: usize) -> Option<Vec<u8>> {
         if steps <= 1 { return self.pop(); }
-        self.scrub_commit();
         self.cur.as_ref()?;
         let n = self.deltas.len();
         let s = steps.min(n + 1);
@@ -248,10 +209,6 @@ enum Msg {
     Push(Vec<u8>),
     /// Step back this many snapshots; answers the last one.
     Pop(u32, std::sync::mpsc::SyncSender<Option<Vec<u8>>>),
-    /// Scrub to this many snapshots back: the state and where it landed.
-    Scrub(u32, std::sync::mpsc::SyncSender<Option<(Vec<u8>, usize)>>),
-    /// Scrubbing ended: how far back it was.
-    Commit(std::sync::mpsc::SyncSender<usize>),
 }
 
 impl RewindThread {
@@ -279,14 +236,6 @@ impl RewindThread {
                             let out = rewind.pop_steps(steps.max(1) as usize);
                             publish(&rewind);
                             let _ = reply.send(out);
-                        }
-                        Msg::Scrub(back, reply) => {
-                            let _ = reply.send(rewind.scrub_to(back as usize));
-                        }
-                        Msg::Commit(reply) => {
-                            let back = rewind.scrub_commit();
-                            publish(&rewind);
-                            let _ = reply.send(back);
                         }
                     }
                 }
@@ -318,21 +267,6 @@ impl RewindThread {
             return None;
         }
         rx.recv().ok().flatten()
-    }
-
-    /// Scrub to `back` snapshots before the newest (nothing is dropped
-    /// until scrub_commit): the state there and how far back it landed.
-    pub fn scrub_to(&self, back: u32) -> Option<(Vec<u8>, u32)> {
-        let (tx, rx) = std::sync::mpsc::sync_channel(0);
-        self.tx.send(Msg::Scrub(back, tx)).ok()?;
-        rx.recv().ok().flatten().map(|(state, at)| (state, at as u32))
-    }
-
-    /// Keep the scrubbed state, drop the history after it; how far back.
-    pub fn scrub_commit(&self) -> u32 {
-        let (tx, rx) = std::sync::mpsc::sync_channel(0);
-        if self.tx.send(Msg::Commit(tx)).is_err() { return 0; }
-        rx.recv().unwrap_or(0) as u32
     }
 
     /// Snapshots held once the queued work is done.
@@ -386,25 +320,6 @@ mod tests {
         assert_eq!(rewind.pop(),None);
     }
 
-    #[test]
-    fn scrubbing_goes_back_and_forward_and_keeps_where_it_stops() {
-        let mut rewind=Rewind::new(REWIND_BYTES);
-        for i in 0..10 {rewind.push(&state(i));}
-        assert_eq!(rewind.scrub_to(4), Some((state(5), 4)));
-        assert_eq!(rewind.scrub_to(1), Some((state(8), 1)), "forward again");
-        assert_eq!(rewind.scrub_to(99), Some((state(0), 9)), "the oldest is as far as it goes");
-        assert_eq!(rewind.scrub_to(0), Some((state(9), 0)));
-        assert_eq!(rewind.depth(), 10, "nothing dropped while scrubbing");
-        rewind.scrub_to(3);
-        assert_eq!(rewind.scrub_commit(), 3);
-        assert_eq!(rewind.depth(), 7);
-        // Play carries on from snapshot 6.
-        rewind.push(&state(50));
-        assert_eq!(rewind.pop(), Some(state(50)));
-        assert_eq!(rewind.pop(), Some(state(6)));
-        assert_eq!(rewind.pop(), Some(state(5)));
-    }
-
     fn small(n: u32) -> Vec<u8> {
         let mut out = vec![0u8; 256];
         out[..4].copy_from_slice(&n.to_le_bytes());
@@ -435,22 +350,6 @@ mod tests {
         assert!(rewind.pop_steps(d + 10).is_some());
         assert_eq!(rewind.depth(), 0);
         assert_eq!(rewind.pop(), None);
-    }
-
-    #[test]
-    fn scrubbing_crosses_keyframes_both_ways() {
-        let mut rewind = Rewind::new(REWIND_BYTES);
-        for i in 0..200 { rewind.push(&small(i)); }
-        assert_eq!(rewind.scrub_to(170), Some((small(29), 170)));
-        assert_eq!(rewind.scrub_to(20), Some((small(179), 20)), "forward past keyframes");
-        assert_eq!(rewind.scrub_to(121), Some((small(78), 121)));
-        assert_eq!(rewind.scrub_to(500), Some((small(0), 199)));
-        assert_eq!(rewind.depth(), 200, "nothing dropped while scrubbing");
-        rewind.scrub_to(60);
-        assert_eq!(rewind.scrub_commit(), 60);
-        assert_eq!(rewind.depth(), 140);
-        assert_eq!(rewind.pop(), Some(small(139)));
-        assert_eq!(rewind.pop_steps(100), Some(small(39)));
     }
 
     #[test]

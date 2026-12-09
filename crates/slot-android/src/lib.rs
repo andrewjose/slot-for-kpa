@@ -59,9 +59,6 @@ mod retroarch_state;
 // Reuse the upstream 20 MiB XOR/LZ4 rewind ring without forking its algorithm.
 mod rewind;
 // The Thor lower screen's rewind pictures.
-mod rewind_strip;
-// Frame-exact rewind scrubbing: each frame's input since each snapshot.
-mod scrub_log;
 // The Thor lower screen as a mouse or light gun.
 mod pointer_input;
 mod core_selection;

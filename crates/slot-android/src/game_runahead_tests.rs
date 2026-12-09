@@ -173,8 +173,7 @@ fn session(root: &Path, failure: Failure) -> (GameSession, Arc<Mutex<Calls>>) {
         gambatte_legacy_export: false,
         ring: StateRing::new(root, Platform::Gba, Core::Mgba, "test"),
         rewind: RewindThread::spawn(REWIND_BYTES),
-        rewind_frames: 0, strip_session: 0, pointer_mode: 0, pointer_port: None, pointer_device: 0, scrub_refused_logged: false, pointer: slot_retro::Pointer::default(), scrubbing: false,
-        scrub_log: Default::default(), scrub_recording: true, scrub_by_frames: false, scrub_at: None, analog_now: [[0; 4]; 2],
+        rewind_frames: 0, pointer_session: 0, pointer_mode: 0, pointer_port: None, pointer_device: 0, pointer: slot_retro::Pointer::default(),
         frame_count: 0,
         full_pad: false,
         second_player: false,
@@ -659,109 +658,18 @@ fn core_frame(game: &mut GameSession) -> u32 {
 }
 
 #[test]
-fn scrub_goes_frame_by_frame_both_ways_and_plays_on_from_the_frame_it_stopped_at() {
+fn classic_rewind_steps_back_through_the_snapshots_and_play_goes_on() {
     let root = tempfile::tempdir().unwrap();
     let (mut game, _calls) = session(root.path(), Failure::None);
     // Snapshots after frames 6, 12 and 18; frames 19 and 20 since.
     for _ in 0..20 { assert!(game.advance(0, false, true)); }
     assert_eq!(core_frame(&mut game), 20);
-    assert!(game.scrub_begin());
-    assert!(game.scrub_by_frames(), "the fixture replays exactly");
-    assert_eq!(core_frame(&mut game), 20, "checking left the game where it was");
-    assert_eq!(game.scrub_step_to(1), Some(1));
-    assert_eq!(core_frame(&mut game), 19);
-    assert_eq!(game.scrub_step_to(2), Some(2));
-    assert_eq!(core_frame(&mut game), 18);
-    assert_eq!(game.scrub_step_to(9), Some(9));
-    assert_eq!(core_frame(&mut game), 11);
-    // Forward again, across a snapshot.
-    assert_eq!(game.scrub_step_to(8), Some(8));
-    assert_eq!(core_frame(&mut game), 12);
-    assert_eq!(game.scrub_step_to(7), Some(7));
-    assert_eq!(core_frame(&mut game), 13);
-    // As far back as the history goes: frame 7 (one after the oldest).
-    assert_eq!(game.scrub_step_to(99), Some(13));
-    assert_eq!(core_frame(&mut game), 7);
-    assert_eq!(game.scrub_step_to(7), Some(7));
-    assert_eq!(core_frame(&mut game), 13);
-    game.scrub_end();
-    // Play goes on from frame 13; the next snapshot is after frame 18 again.
-    for _ in 0..5 { assert!(game.advance(0, false, true)); }
-    assert_eq!(core_frame(&mut game), 18);
-    // Classic rewind finds that history: snapshot 18, then 12 (each shown
-    // with one frame run).
     assert!(game.rewind_step());
-    assert_eq!(core_frame(&mut game), 19);
+    assert_eq!(core_frame(&mut game), 19, "snapshot 18, shown with one frame run");
     assert!(game.rewind_step());
     assert_eq!(core_frame(&mut game), 13);
-}
-
-#[test]
-fn the_lower_screens_snapshot_scrub_lands_on_each_snapshots_own_moment() {
-    let root = tempfile::tempdir().unwrap();
-    let (mut game, _calls) = session(root.path(), Failure::None);
-    for _ in 0..20 { assert!(game.advance(0, false, true)); }
-    // Snapshot 0 back was taken after frame 18, 1 back after 12.
-    assert!(game.scrub_to(0).is_some());
-    assert_eq!(core_frame(&mut game), 18);
-    assert!(game.scrub_to(1).is_some());
-    assert_eq!(core_frame(&mut game), 12);
-    game.scrub_end();
-    assert!(game.advance(0, false, true));
-    assert_eq!(core_frame(&mut game), 13);
-}
-
-#[test]
-fn the_scrub_log_records_only_while_rewind_style_is_scrub() {
-    let root = tempfile::tempdir().unwrap();
-    let (mut game, _calls) = session(root.path(), Failure::None);
-    game.set_scrub_recording(false);
-    for _ in 0..20 { assert!(game.advance(0, false, true)); }
-    assert_eq!(game.scrub_log.reach(), 0, "Classic keeps no input log");
-    game.set_scrub_recording(true);
-    for _ in 0..20 { assert!(game.advance(0, false, true)); }
-    assert!(game.scrub_log.reach() > 0, "Scrub logs the frames that follow");
-    game.set_scrub_recording(false);
-    assert_eq!(game.scrub_log.reach(), 0, "switching back drops the log");
-}
-
-#[test]
-fn a_classic_rewind_in_the_middle_of_a_scrub_ends_the_scrub_first() {
-    let root = tempfile::tempdir().unwrap();
-    let (mut game, _calls) = session(root.path(), Failure::None);
-    // Snapshots after frames 6, 12 and 18.
-    for _ in 0..20 { assert!(game.advance(0, false, true)); }
-    assert!(game.scrub_begin());
-    assert_eq!(game.scrub_step_to(9), Some(9));
-    assert_eq!(core_frame(&mut game), 11);
-    // A Rewind key (Classic) mid-scrub: the scrub is kept where it was
-    // (snapshot 6, frame 11), then one step back from there.
-    assert!(game.rewind_step());
-    assert!(!game.scrubbing());
-    assert_eq!(core_frame(&mut game), 7, "snapshot 6, shown with one frame run");
-    // Nothing more goes when the scrub's own release comes after.
-    let depth = game.rewind.depth();
-    game.scrub_end();
-    assert_eq!(game.rewind.depth(), depth);
-    // Play and history carry on normally afterwards.
     for _ in 0..12 { assert!(game.advance(0, false, true)); }
     assert!(game.rewind_step());
-}
-
-#[test]
-fn a_game_whose_frames_dont_replay_exactly_scrubs_by_snapshots() {
-    let root = tempfile::tempdir().unwrap();
-    let (mut game, _calls) = session(root.path(), Failure::ReplayDrift);
-    for _ in 0..20 { assert!(game.advance(0, false, true)); }
-    assert!(game.scrub_begin());
-    assert!(!game.scrub_by_frames());
-    assert_eq!(core_frame(&mut game), 20, "the check put the game back");
-    // Snapshot steps, each shown with one frame run (as classic rewind).
-    assert_eq!(game.scrub_step_to(1), Some(1));
-    assert_eq!(core_frame(&mut game), 13);
-    game.scrub_end();
-    // And it stays that way for this game.
-    assert!(game.scrub_begin() && !game.scrub_by_frames());
 }
 
 #[test]
