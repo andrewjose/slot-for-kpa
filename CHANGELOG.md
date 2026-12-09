@@ -23,13 +23,6 @@ This changelog covers the public releases of slot. for Android, an Android port 
 
 - Neo Geo: the paused game's Shader row now saves your pick for that game (it was missing from the list of rows that do, so the choice was not kept). Unverified on device.
 
-## v3.0.10 — slot AJ (fork)
-
-- Controls: when Port 1 holds a remembered controller that is not connected (the Thor's own pad listed under another identity, e.g. an "Xbox controller"), Port 1 goes back to the built-in controls, so Settings > Controls no longer opens on "Turn on the controller first." Its settings are kept, Port 2 is untouched, and it never happens while that controller is connected or while a game is on screen. See docs/controls-port1.md.
-- Controls: the Controller row's arrows no longer stop on remembered controllers that are off (except the one on that port), and swapping with Port 1 never gives it an offline pad.
-- Face buttons stay per identity (the Thor's Controller style changes the key layout): recalled when an identity returns, asked once for a new one, never copied from the built-in controls.
-- Debug Log: every controller push logs each controller's id, name, vendor/product id, isExternal, descriptor and whether it counted as built-in.
-
 ## v3.0.9 — slot AJ (fork)
 
 - Debug Log: slot. writes its diagnostics to `Android/data/fyi.slot.konkr/files/logs/slot-log.txt` (about 1 MB at most, one older file kept) and copies it to `logs/` in the chosen save folder whenever slot. goes to the background; Settings > Interface has Debug Log (on by default), Save Log (to the save folder, or the share menu) and Clear Log. No adb needed. See docs/debug-log.md.

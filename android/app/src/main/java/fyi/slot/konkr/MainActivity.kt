@@ -1567,17 +1567,10 @@ open class MainActivity : Activity() {
             val device = InputDevice.getDevice(id) ?: continue
             if (!isController(device)) continue
             knownControllers.add(id)
-            val builtIn = isBuiltIn(device)
-            // Why an identity is or is not "builtin" (the Thor's Controller
-            // style can list its pad as an Xbox controller of its own).
-            Log.i(TAG, "Controller id=$id name=\"${device.name}\" " +
-                "vendor=0x${Integer.toHexString(device.vendorId)} " +
-                "product=0x${Integer.toHexString(device.productId)} " +
-                "isExternal=${device.isExternal} descriptor=${device.descriptor} builtIn=$builtIn")
             list.put(JSONObject()
                 .put("id", id)
                 .put("name", device.name ?: "Controller")
-                .put("fp", if (builtIn) "builtin" else device.descriptor)
+                .put("fp", if (isBuiltIn(device)) "builtin" else device.descriptor)
                 // L3 / R3 (stick clicks): the Hotkeys page offers them only if present.
                 .put("sticks", device.hasKeys(KeyEvent.KEYCODE_BUTTON_THUMBL,
                     KeyEvent.KEYCODE_BUTTON_THUMBR).all { it }))
