@@ -14,6 +14,9 @@
 - Test: commands above. Plan source: /tmp/controls-upstream-review.md (Opus review). Docs: docs/controls.md.
 - On-device checklist: Odin 3 main menu, Apps list, a modal dialog (ROM Folder), RA panel, Reset to Fresh Install and Redo All Labels, with Swap Menu A/B off and on (the legend names the button that confirms); in game (SNES jump/spin, Neo Geo A-D follow Face Layout); Thor in both Controller styles, and WATCH for Thor controls dying in game / after sleep and for Odin/Thor not recognised as built-in after a mode switch (the dropped fixes); KONKR fresh install (A on the right confirms, no set-up); external BT pad claims Port 2 and its Face Layout is independent; upgrade from 3.0.13 with Face Buttons set on Odin (menus still confirm with the bottom button).
 
+### KNOWN ISSUES (controls)
+- Migration: an external pad's legacy 'A is bottom' answer is no longer carried forward (the global swap is taken only from the handheld's own pad). If someone reports an external pad confirming with the wrong button after upgrading, carry that pad's a_bottom into its own Face Layout row instead (no global swap).
+
 ### DOCKET (later, after the controls rebuild; nothing started, keep this branch free of them)
 1. Upstream Hotkey Button remap (#158; upstream commits 14e9a9e, 63c38b7).
 2. Upstream C/Z six-button pads (upstream commit 587f8b0).

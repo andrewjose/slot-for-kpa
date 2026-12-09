@@ -16,6 +16,8 @@ Before 3.0.13 the fork had two places deciding what "A" meant: a per-pad `a_bott
 
 Data flow: a key goes `pad_key` -> `Controls::slot_code(fp, code)` -> `menu_action(slot, !playing && menu_swap_ab)` -> sink. Android pages call `SlotKeys.menuCode` -> JNI `nativeMenuKey` -> `menu_key` -> the same `menu_action`. Legends: Rust hints use `menu_keycap`; the hint textures made at start-up are redrawn when the switch changes (`refresh_swap_hints`); Kotlin legends ask `SlotKeys.cap` (JNI `nativeMenuSwap`). The two destructive native AlertDialogs (Reset to Fresh Install, Redo All Labels) became `SlotModalDialog`, which reads keys through `menuCode`, so they obey the swap.
 
+Migration caveat: an external pad's legacy `a_bottom` answer is not carried forward (the global swap comes only from the handheld's own pad); if an external pad confirms with the wrong button after upgrading, set that pad's Face Layout row instead of the global swap.
+
 Trade-offs: Face Layout is per pad and edits that pad's key map, which is applied before the menu swap, so it moves menus as well as games (a Thor in Xbox mode with Face Layout Swap confirms with the right button); Swap Menu A/B is the one global flip on top. A device that wants positional games but a bottom-button confirm uses both. Dropped on purpose (Andrew, 2026-12-08), restorable from history if a regression shows up: the AYN/Odin/Thor/AYANEO name rule (9db54dd), built-in recognition after a mode switch re-lists the pad (b4d2cbb Kotlin part), Port 1 takeover when idle/gone and `auto_port1` (4c37cbd, 44ec223), `park_port1` (fc8c626). Symptoms they solved: Thor controls dead in game after sleep or a Controller-style switch; the Thor's pad landing on Port 2 or "(off)".
 
 ## 3. Deep
