@@ -134,12 +134,6 @@ pub fn home_mould_of(cart: &Cart) -> Option<HomeMould> {
     )
 }
 
-/// Whether a cart opens onto its board: not a one-core cart (the WonderSwan's
-/// board has no sockets to show: Beetle WonderSwan is its only core).
-pub fn cart_opens(cart: &Cart) -> bool {
-    !home_mould_of(cart).is_some_and(|m| m.art().single_core)
-}
-
 /// 3.0.13: the systems whose shelf item is always the game's BOX ART in a
 /// box-shaped case (FDS and N64 in a plain box, PS2 in its DVD case, PlayStation in its jewel case; PlayStation since 3.0.14): never a cartridge, disk or disc scan, and never the automatic
 /// bare disc. (A shape picked in Cart Studio still wins.)
@@ -648,7 +642,9 @@ mod tests {
         assert_eq!((ngp.outline, ngp.finish), (Outline::NeoGeoPocket, ShellFinish::Solid));
         let ws = home_shell(Platform::Ws, "Gunpey (Japan)", "", "").unwrap();
         assert_eq!(ws.outline, Outline::WonderSwan);
-        // The WonderSwan's board has one core: its cart never opens; the Pocket's does.
+        // The WonderSwan's board has one core and no printed sockets, but its
+        // cart opens like a PlayStation's (so X toggles the file name band):
+        // its board and the Pocket's both draw without panicking.
         let cart = |platform, shell: ShellChoice| Cart {
             platform,
             stem: "Test".into(),
@@ -659,9 +655,12 @@ mod tests {
             shell: Some(shell),
             battery: false,
         };
-        assert!(!cart_opens(&cart(Platform::Ws, ws)));
-        assert!(!cart_opens(&cart(Platform::Ws, ShellChoice { outline: Outline::WonderSwanColor, ..ws })));
-        assert!(cart_opens(&cart(Platform::Ngp, ngp)));
+        for c in [cart(Platform::Ws, ws), cart(Platform::Ws, ShellChoice { outline: Outline::WonderSwanColor, ..ws }), cart(Platform::Ngp, ngp)] {
+            let face = crate::board_face(&c);
+            assert_eq!(face.rgba.len(), (face.w * face.h * 4) as usize, "{:?}", c.platform);
+            assert!(face.rgba.iter().any(|b| *b != 0));
+        }
+        assert!(ngp_and_ws_chip_faces_decode());
         // A WonderSwan Color cart picked in Cart Studio keeps its own mould.
         let color = ShellChoice { outline: Outline::WonderSwanColor, colour: [145, 148, 148], finish: ShellFinish::Clear };
         assert_eq!(home_mould_of(&cart(Platform::Ws, color)), Some(HomeMould::WonderSwanColor));
@@ -669,6 +668,13 @@ mod tests {
         assert_eq!(home_mould_of(&cart(Platform::Nes, color)), Some(HomeMould::Nes));
         assert!(HomeMould::WonderSwanColor.art().opacity.is_some() && HomeMould::WonderSwan.art().single_core);
         assert!(!HomeMould::NeoGeoPocket.art().single_core);
+    }
+
+    fn ngp_and_ws_chip_faces_decode() -> bool {
+        [Platform::Ngp, Platform::Ws].into_iter().all(|p| {
+            let face = crate::home_chip_face(p, None);
+            face.rgba.len() == (face.w * face.h * 4) as usize
+        })
     }
 
     #[test]

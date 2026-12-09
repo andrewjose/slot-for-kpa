@@ -94,7 +94,7 @@ pub(crate) struct MouldArt {
     /// How opaque a clear shell is, texel by texel (its red channel), where
     /// it is not the same 80% everywhere: else None.
     pub opacity: Option<&'static [u8]>,
-    /// One core only: the board has no empty footprints and never opens (the WonderSwan).
+    /// One core only: the board prints no sockets (the WonderSwan); the cart still opens, with its one core.
     pub single_core: bool,
 }
 
@@ -244,7 +244,7 @@ static ARTS: [MouldArt; 24] = [
         (91.0, 76.0, 130.0, 30.0), [196, 200, 208], None),
     // The Neo Geo Pocket and WonderSwan carts, from upstream slot.'s 3.0 art
     // package (ported with WS/NGP, 3.0.15). The WonderSwan's board has one core
-    // (Beetle WonderSwan), so its cart never opens.
+    // (Beetle WonderSwan), so its board prints no sockets (its cart still opens, like a PlayStation's).
     art!("ngp", 280, (31, 66, 252, 138),
         [(46.0, 132.0, 98.0, 64.0), (168.0, 132.0, 98.0, 64.0)],
         (150.0, 58.0, 100.0, 38.0), [18, 18, 18],

@@ -1606,7 +1606,7 @@ struct Engine {
     pak_chip_textures: [slot_gfx::TexId; Core::ALL.len()],
     pak_chip_blank: slot_gfx::TexId,
     /// The NES, Super Nintendo and Mega Drive chips with no core name.
-    home_chip_blanks: [slot_gfx::TexId; 4],
+    home_chip_blanks: [slot_gfx::TexId; 6],
     chip_shadow: slot_gfx::TexId,
     core_legend_faces: [(slot_gfx::TexId, u32); 3],
     a_down_at: Option<Instant>,
@@ -2056,7 +2056,7 @@ impl Engine {
         // GB/GBC boards hop their own big pak chip between two footprints.
         let pak_chip_textures = Core::ALL.map(|core| gpu.create_face(&pak_chip_face(Some(core))));
         let pak_chip_blank = gpu.create_face(&pak_chip_face(None));
-        let home_chip_blanks = [Platform::Nes, Platform::Snes, Platform::Md, Platform::NeoGeo]
+        let home_chip_blanks = [Platform::Nes, Platform::Snes, Platform::Md, Platform::NeoGeo, Platform::Ngp, Platform::Ws]
             .map(|p| gpu.create_face(&slot_ui::home_chip_face(p, None)));
         let shadow = chip_shadow_face();
         let chip_shadow = gpu.create_face(&shadow);
@@ -4803,19 +4803,11 @@ impl Engine {
                             self.overlay = ShelfOverlay::Menu { row: 0 };
                             return;
                         }
-                        // One-core systems (PS1, TG-CD) open the menu too, with
+                        // One-core systems (PS1, TG-CD, WonderSwan) open the menu too, with
                         // their one core, so X there toggles the file name band
                         // like everywhere else (Andrew, 2026-11-25).
                         109 if !self.inserted && !self.shelves[self.active].carts.is_empty() => {
                             let selected = &self.shelves[self.active].carts[self.shelves[self.active].index];
-                            // A WonderSwan cart doesn't open: its board has
-                            // no sockets (Beetle WonderSwan is its only core),
-                            // so it shakes, as on an empty shelf (upstream 3.0).
-                            if !slot_ui::cart_opens(selected) {
-                                self.refusal = Some(slot_ui::Refusal::started(
-                                    self.born.elapsed().as_millis() as u64));
-                                return;
-                            }
                             let face = board_face(selected);
                             if let Some(texture) = self.board_texture {
                                 self.gpu.update_face(texture, &face);
@@ -7825,6 +7817,8 @@ impl Engine {
                 Platform::Snes => self.home_chip_blanks[1],
                 // Neo Geo's own mould carries its own chip.
                 Platform::NeoGeo => self.home_chip_blanks[3],
+                Platform::Ngp => self.home_chip_blanks[4],
+                Platform::Ws => self.home_chip_blanks[5],
                 // PlayStation games borrow the Mega Drive shell.
                 Platform::Md | Platform::Psx | Platform::Tgcd => self.home_chip_blanks[2],
                 _ => self.pak_chip_blank,
