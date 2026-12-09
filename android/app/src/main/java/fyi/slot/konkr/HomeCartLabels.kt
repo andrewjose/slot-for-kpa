@@ -68,6 +68,10 @@ internal object HomeCartLabels {
         Systems.NES -> 3
         Systems.SNES -> 4
         Systems.MD -> 1
+        // ScreenScraper's Neo Geo Pocket (Color is 82) and WonderSwan (Color is 46);
+        // the shelf's label shape is the same for both of each pair.
+        Systems.NGP -> 25
+        Systems.WS -> 45
         else -> null
     }
 
@@ -114,6 +118,9 @@ internal object HomeCartLabels {
                 usa && ("T-50" in maker || "ELECTRONIC ARTS" in maker) -> "md_ea"
                 else -> "md"
             }
+            Systems.NGP -> "ngp"
+            // WS and WSC share the same outline and label window.
+            Systems.WS -> "ws"
             else -> ""
         }
     }
@@ -122,6 +129,14 @@ internal object HomeCartLabels {
     internal fun labelRegions(rom: Rom): List<String> {
         val europe = listOf("eu", "fr", "de", "uk", "sp", "it", "nl", "se", "au")
         val regions = nameRegions(rom.filename.ifBlank { rom.title })
+        if (rom.platform == Systems.NGP || rom.platform == Systems.WS) {
+            // One label shape across regions: the cart's own region first.
+            val japanOnly = regions?.let { it.first && !it.second && !it.third } ?: (rom.region == "J")
+            val west = if (regions?.second == true && regions.third != true)
+                listOf("us", "wor") + europe else europe + listOf("us", "wor")
+            return if (japanOnly) listOf("jp") + west + listOf("asi", "kr", "ss")
+            else west + listOf("ss", "jp", "asi", "kr")
+        }
         return when (shell(rom)) {
             "fc", "md_jp" -> listOf("jp")
             "snes_us", "md_ea" -> listOf("us")
@@ -143,6 +158,9 @@ internal object HomeCartLabels {
         "md" to floatArrayOf(48f / 312, 0f / 210, 216f / 312, 179f / 210),
         "md_jp" to floatArrayOf(39f / 312, 0f / 209, 232f / 312, 175f / 209),
         "md_ea" to floatArrayOf(62f / 312, 0f / 290, 218f / 312, 240f / 290),
+        // slot-ui's NGP and WonderSwan moulds (home_art.rs), 3.0.15.
+        "ngp" to floatArrayOf(31f / 312, 66f / 280, 252f / 312, 138f / 280),
+        "ws" to floatArrayOf(10f / 312, 26f / 188, 293f / 312, 108f / 188),
     )
 
     /** The label to fetch: the region's scan, else its front render when

@@ -24,6 +24,18 @@ class HomeCartLabelsTest {
     }
 
     @Test
+    fun neoGeoPocketAndWonderSwanCartsHaveTheirOwnShellAndLabelRegions() {
+        assertEquals(25, HomeCartLabels.systemId(Systems.NGP))
+        assertEquals(45, HomeCartLabels.systemId(Systems.WS))
+        assertEquals("ngp", HomeCartLabels.shell(rom(Systems.NGP, "Metal Slug 1st Mission (World)")))
+        assertEquals("ws", HomeCartLabels.shell(rom(Systems.WS, "Gunpey (Japan)")))
+        // One shape across regions: the cart's own region first.
+        assertEquals("jp", HomeCartLabels.labelRegions(rom(Systems.WS, "Gunpey (Japan)")).first())
+        assertEquals("us", HomeCartLabels.labelRegions(rom(Systems.NGP, "Sonic Pocket Adventure (USA)")).first())
+        assertEquals("eu", HomeCartLabels.labelRegions(rom(Systems.NGP, "Dive Alert (Europe)")).first())
+    }
+
+    @Test
     fun labelsComeFromTheShellsRegion() {
         assertEquals(listOf("jp"), HomeCartLabels.labelRegions(rom(Systems.NES, "Dig Dug (Japan)")))
         assertEquals("us", HomeCartLabels.labelRegions(rom(Systems.NES, "Metroid (USA)")).first())

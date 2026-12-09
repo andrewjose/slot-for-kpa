@@ -35,6 +35,12 @@ internal object Systems {
      *  with disksys.rom from the BIOS folder. Equal to
      *  slot_store::Platform::Fds.dir_name(). */
     const val FDS = "FDS"
+    /** Neo Geo Pocket and Pocket Color: one shelf, played by Beetle NeoPop
+     *  or RACE. Equal to slot_store::Platform::Ngp.dir_name(). */
+    const val NGP = "NGP"
+    /** WonderSwan and WonderSwan Color: one shelf, played by Beetle
+     *  WonderSwan. Equal to slot_store::Platform::Ws.dir_name(). */
+    const val WS = "WS"
 
     private val NES_EXT = setOf("nes", "fc", "unf", "unif")
     private val SNES_EXT = setOf("sfc", "smc")
@@ -46,6 +52,10 @@ internal object Systems {
     val NEOGEO_EXT = setOf("neo")
     /** Disk System images: .fds (with or without the fwNES header) and .qd (Quick Disk). */
     val FDS_EXT = setOf("fds", "qd")
+    /** Neo Geo Pocket carts (.ngc and .ngpc are Pocket Color dumps). */
+    val NGP_EXT = setOf("ngp", "ngc", "ngpc")
+    /** WonderSwan carts (.wsc is a WonderSwan Color's). */
+    val WS_EXT = setOf("ws", "wsc")
     /** PlayStation discs: CHD, PBP, ISO, a cue sheet (its .bin tracks are
      *  found beside it at launch, DiscSource) or a playlist of them. */
     val DISC_EXT = setOf("chd", "pbp", "iso", "cue", "m3u")
@@ -131,10 +141,10 @@ internal object Systems {
 
     /** Every cartridge (and disc) extension, without the .zip container. */
     val ROM_EXTENSIONS: Set<String> = setOf("gba", "gb", "gbc") + NES_EXT + SNES_EXT + MD_EXT + DISC_EXT + "cso" +
-        N64_EXT + PS2_ONLY_EXT + NEOGEO_EXT + FDS_EXT + SATURN_ONLY_EXT + DREAMCAST_ONLY_EXT
+        N64_EXT + PS2_ONLY_EXT + NEOGEO_EXT + FDS_EXT + NGP_EXT + WS_EXT + SATURN_ONLY_EXT + DREAMCAST_ONLY_EXT
 
     /** The cartridge home consoles: shells, labels and headers. */
-    val HOME_PLATFORMS = setOf(NES, SNES, MD)
+    val HOME_PLATFORMS = setOf(NES, SNES, MD, NGP, WS)
 
     private fun lower(ext: String) = ext.lowercase(Locale.ROOT)
 
@@ -152,6 +162,8 @@ internal object Systems {
         in N64_EXT -> N64
         in NEOGEO_EXT -> NEOGEO
         in FDS_EXT -> FDS
+        in NGP_EXT -> NGP
+        in WS_EXT -> WS
         else -> null
     }
 
@@ -193,6 +205,9 @@ internal object Systems {
         "pcsx_rearmed" to "PCSX-ReARMed",
         "mednafen_pce_fast" to "Beetle PCE Fast",
         "geolith" to "Geolith",
+        "mednafen_ngp" to "Beetle NeoPop",
+        "race" to "RACE",
+        "mednafen_wswan" to "Beetle WonderSwan",
     )
 
     val CORE_FOLDERS: Set<String> = FOLDERS.values.toSet()
@@ -213,6 +228,9 @@ internal object Systems {
         NEOGEO -> listOf("geolith")
         // The same two cores as the NES, FCEUmm first.
         FDS -> listOf("fceumm", "nestopia")
+        // Beetle NeoPop first, RACE the alternate; the WonderSwan has one core.
+        NGP -> listOf("mednafen_ngp", "race")
+        WS -> listOf("mednafen_wswan")
         else -> emptyList()
     }
 
@@ -324,6 +342,34 @@ internal object Systems {
             MD -> mdHeader(ext, header, fromName)
             else -> HomeHeader("", fromName, false)
         }
+    }
+
+    /** A WonderSwan cart keeps its save on a battery when its footer (the
+     *  ROM's last 10 bytes) names SRAM (types 1 to 5); EEPROM needs none.
+     *  Reads the cart once, from a stream, keeping only its tail. */
+    fun wsBattery(input: java.io.InputStream): Boolean {
+        val buffer = ByteArray(64 * 1024)
+        val tail = ByteArray(10)
+        var have = 0
+        var total = 0L
+        while (true) {
+            if (Thread.currentThread().isInterrupted) return false
+            val n = input.read(buffer)
+            if (n <= 0) break
+            total += n
+            if (total > 64L * 1024 * 1024) return false
+            if (n >= 10) {
+                System.arraycopy(buffer, n - 10, tail, 0, 10)
+                have = 10
+            } else {
+                val keep = minOf(have, 10 - n)
+                System.arraycopy(tail, have - keep, tail, 0, keep)
+                System.arraycopy(buffer, 0, tail, keep, n)
+                have = keep + n
+            }
+        }
+        if (have < 10) return false
+        return (tail[5].toInt() and 0xff) in 0x01..0x05
     }
 
     /** No-Intro / GoodTools tags: (Japan), (USA), (Europe), (J), (U), (E)... */

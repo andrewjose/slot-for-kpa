@@ -264,6 +264,63 @@ class SystemsTest {
         assertTrue(RomLibrary.isSupportedRomExtension("neo"))
     }
 
+    @Test fun neoGeoPocketAndWonderSwanFilesAreHomeCartsOnTheirOwnShelves() {
+        // Equal to slot_store::Platform::Ngp / Ws .dir_name().
+        assertEquals("NGP", Systems.NGP)
+        assertEquals("WS", Systems.WS)
+        for (ext in listOf("ngp", "NGC", "ngpc")) assertEquals("NGP", Systems.platformFor(ext))
+        for (ext in listOf("ws", "WSC")) assertEquals("WS", Systems.platformFor(ext))
+        assertTrue(listOf("ngp", "ngc", "ngpc", "ws", "wsc").all { it in Systems.ROM_EXTENSIONS })
+        assertTrue(RomLibrary.isSupportedRomExtension("wsc") && RomLibrary.isSupportedRomExtension("ngpc"))
+        // Home carts: they get a shell, a label and a header like the NES's.
+        assertTrue(Systems.NGP in Systems.HOME_PLATFORMS && Systems.WS in Systems.HOME_PLATFORMS)
+        assertTrue(Systems.isHome("ngp") && Systems.isHome("ws") && !Systems.isDisc("ws"))
+        assertEquals("U", Systems.homeHeader("ngp", ByteArray(0x200), "Metal Slug (USA)").region)
+        // Beetle NeoPop is the default, RACE the alternate; the WonderSwan has one core.
+        assertEquals("Beetle NeoPop", Systems.coreFolder("", "ngp"))
+        assertEquals("RACE", Systems.coreFolder("race", "ngc"))
+        assertEquals("Beetle NeoPop", Systems.coreFolder("mednafen_wswan", "ngp"))
+        assertEquals("Beetle WonderSwan", Systems.coreFolder("", "ws"))
+        assertEquals("Beetle WonderSwan", Systems.coreFolder("race", "wsc"))
+        assertEquals(setOf("Beetle NeoPop", "RACE"), Systems.coreFoldersFor("NGP"))
+        assertEquals(setOf("Beetle WonderSwan"), Systems.coreFoldersFor("WS"))
+        assertEquals("mednafen_ngp", Systems.keyForFolder("Beetle NeoPop"))
+        assertEquals("race", Systems.keyForFolder("RACE"))
+        assertEquals("mednafen_wswan", Systems.keyForFolder("Beetle WonderSwan"))
+        assertEquals("RACE", Systems.folderForKey("race"))
+        assertTrue(Systems.CORE_FOLDERS.containsAll(listOf("Beetle NeoPop", "RACE", "Beetle WonderSwan")))
+        // ES-DE's folders are searched now that slot. plays them.
+        for (folder in listOf("ngp", "ngpc", "wonderswan", "wonderswancolor")) {
+            assertFalse(folder in RomLibrary.OTHER_SYSTEM_DIRECTORIES)
+        }
+        // Not the NES's, SNES's or Mega Drive's.
+        assertEquals("NES", Systems.platformFor("nes"))
+        assertEquals("MD", Systems.platformFor("md"))
+    }
+
+    @Test fun aWonderSwanCartKeepsItsSaveOnABatteryWhenItsFooterSaysSram() {
+        fun rom(type: Int, size: Int = 0x20000) = ByteArray(size).also { it[size - 10 + 5] = type.toByte() }
+        assertFalse(Systems.wsBattery(rom(0x00).inputStream()))
+        for (type in 0x01..0x05) assertTrue("type $type", Systems.wsBattery(rom(type).inputStream()))
+        // EEPROM (0x10 and up) needs no battery.
+        assertFalse(Systems.wsBattery(rom(0x10).inputStream()))
+        // A cart read in odd pieces still finds its footer.
+        val pieces = object : java.io.InputStream() {
+            private val data = rom(0x02, 200_001)
+            private var at = 0
+            override fun read() = if (at < data.size) data[at++].toInt() and 0xff else -1
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (at >= data.size) return -1
+                val n = minOf(len, 7, data.size - at)
+                System.arraycopy(data, at, b, off, n)
+                at += n
+                return n
+            }
+        }
+        assertTrue(Systems.wsBattery(pieces))
+        assertFalse(Systems.wsBattery(ByteArray(4).inputStream()))
+    }
+
     @Test fun binNeedsASegaHeader() {
         val sega = ByteArray(0x200).also { "SEGA GENESIS    ".toByteArray().copyInto(it, 0x100) }
         assertTrue(Systems.acceptsHeader("bin", sega))

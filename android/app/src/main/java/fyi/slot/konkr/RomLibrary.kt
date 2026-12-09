@@ -305,6 +305,14 @@ internal object RomLibrary {
                         RomSource.useRom(input, name) { rom, _ -> Systems.gbaBattery(rom) }
                     } ?: false
                 } catch (_: Exception) { false })
+                // The WonderSwan's save type is in the footer, at the ROM's end.
+                if (home && Systems.platformFor(embeddedExtension) == Systems.WS) {
+                    homeHeader = homeHeader.copy(battery = try {
+                        resolver.openInputStream(fileUri)?.use { input ->
+                            RomSource.useRom(input, name) { rom, _ -> Systems.wsBattery(rom) }
+                        } ?: false
+                    } catch (_: Exception) { false })
+                }
                 // Use the exact Nintendo GB header fields read by
                 // Cart Studio's automatic shell selector. Never infer
                 // colours from the ROM filename or download artwork.
@@ -431,16 +439,16 @@ internal object RomLibrary {
         "lcdgames", "lowresnx", "lutro", "macintosh", "mame", "mame-advmame", "mastersystem",
         "megacd", "megacdjp", "megaduck", "mess", "model2", "model3", "moto", "msx", "msx1",
         "msx2", "msxturbor", "mugen", "multivision", "n3ds", "n64dd", "naomi",
-        "naomi2", "naomigd", "nds", "neogeocd", "neogeocdjp", "ngage", "ngp",
-        "ngpc", "odyssey2", "openbor", "oric", "palm", "pc", "pc88", "pc98", "pcarcade",
+        "naomi2", "naomigd", "nds", "neogeocd", "neogeocdjp", "ngage",
+        "odyssey2", "openbor", "oric", "palm", "pc", "pc88", "pc98", "pcarcade",
         "pcengine", "pcfx", "pico8", "plus4", "pokemini", "ports", "ps3",
         "ps4", "psvita", "pv1000", "quake", "samcoupe",
         "scummvm", "scv", "sega32x", "sega32xjp", "sega32xna", "segacd", "sg-1000",
         "solarus", "spectravideo", "steam", "stv", "supergrafx", "supervision", "supracan",
         "switch", "symbian", "tanodragon", "tg16", "ti99", "tic80", "to8", "trs-80",
         "uzebox", "vectrex", "vic20", "videopac", "virtualboy", "vpinball", "vsmile",
-        "wasm4", "wii", "wiiu", "windows", "windows3x", "windows9x", "wonderswan",
-        "wonderswancolor", "x1", "x68000", "xbox", "xbox360", "zmachine", "zx81", "zxnext",
+        "wasm4", "wii", "wiiu", "windows", "windows3x", "windows9x",
+        "x1", "x68000", "xbox", "xbox360", "zmachine", "zx81", "zxnext",
         "zxspectrum"
     )
 

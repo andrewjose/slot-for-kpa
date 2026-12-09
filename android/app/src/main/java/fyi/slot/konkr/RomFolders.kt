@@ -36,7 +36,9 @@ internal object RomFolders {
         NEOGEO(Systems.NEOGEO, "Neo Geo", "NEOGEO"),
         FDS(Systems.FDS, "Famicom Disk System", "FDS"),
         SATURN(Systems.SATURN, "Sega Saturn", "SATURN"),
-        DREAMCAST(Systems.DREAMCAST, "Sega Dreamcast", "DREAMCAST");
+        DREAMCAST(Systems.DREAMCAST, "Sega Dreamcast", "DREAMCAST"),
+        NGP(Systems.NGP, "Neo Geo Pocket", "NGP"),
+        WS(Systems.WS, "WonderSwan", "WS");
 
         companion object {
             fun of(platform: String): System? = entries.firstOrNull { it.platform == platform }
