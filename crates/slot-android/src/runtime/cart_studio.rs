@@ -181,6 +181,8 @@ fn outlines(platform: Platform) -> Vec<(&'static str, Outline)> {
         Platform::Fds => &[("Box", Outline::BoxFds), ("Disk card", Outline::Fds)][..],
         Platform::Saturn => &[("Saturn case", Outline::Saturn), ("Jewel case", Outline::JewelCase), ("Disc", Outline::Disc)][..],
         Platform::Dreamcast => &[("Dreamcast case", Outline::Dreamcast), ("Jewel case", Outline::JewelCase), ("Disc", Outline::Disc)][..],
+        Platform::Ngp => &[("Neo Geo Pocket", Outline::NeoGeoPocket)][..],
+        Platform::Ws => &[("WonderSwan", Outline::WonderSwan), ("WonderSwan Color", Outline::WonderSwanColor)][..],
         Platform::Ps2 => &[("DVD case", Outline::Dvd), ("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase),
             ("Disc", Outline::Disc)][..],
         Platform::Gba => &[][..],
@@ -202,7 +204,7 @@ fn finish_of(finish: slot_store::ShellFinish) -> Finish {
 
 /// The Finish row's place for a finish ("glitter" on its system's plastic).
 fn finish_index(finish: Finish, platform: Platform) -> usize {
-    let home = matches!(platform, Platform::Nes | Platform::Snes | Platform::Md);
+    let home = matches!(platform, Platform::Nes | Platform::Snes | Platform::Md | Platform::Ngp | Platform::Ws);
     match finish {
         Finish::Solid => 1,
         Finish::Translucent => 2,
@@ -276,6 +278,8 @@ pub(super) fn platform_key(platform: Platform) -> &'static str {
         Platform::Dreamcast => "DREAMCAST",
         Platform::NeoGeo => "NEOGEO",
         Platform::Fds => "FDS",
+        Platform::Ngp => "NGP",
+        Platform::Ws => "WS",
     }
 }
 
@@ -297,6 +301,9 @@ pub(super) fn search_platforms(platform: Platform) -> &'static [&'static str] {
         Platform::Dreamcast => &["DREAMCAST", "Sega Dreamcast"],
         Platform::NeoGeo => &["NEOGEO"],
         Platform::Fds => &["FDS", "Famicom Disk System"],
+        // Neo Geo Pocket Color and WonderSwan Color labels too.
+        Platform::Ngp => &["NGP", "NGPC"],
+        Platform::Ws => &["WS", "WSC"],
     }
 }
 
@@ -392,7 +399,7 @@ impl Studio {
         let platform = cart.platform;
         let auto = crate::library::auto_shell_of(&uri).or_else(|| {
             // Not in the library's index (a test cart): the shelf's own.
-            matches!(platform, Platform::Nes | Platform::Snes | Platform::Md)
+            matches!(platform, Platform::Nes | Platform::Snes | Platform::Md | Platform::Ngp | Platform::Ws)
                 .then(|| slot_ui::home_shell(platform, &cart.stem, "", "")).flatten()
         })
         // A disc system's game whose label is disc art: Automatic is the disc.
@@ -1085,7 +1092,8 @@ impl Engine {
         let first = if studio.chart.is_some() { studio.colour } else { studio.finish };
         let order: Vec<usize> = (0..n).map(|k| (first + k) % n.max(1)).collect();
         let todo: Vec<usize> = order.into_iter().filter(|&i| studio.minis.tex[i].is_none()).collect();
-        let home = matches!(studio.original.platform, Platform::Nes | Platform::Snes | Platform::Md);
+        let home = matches!(studio.original.platform, Platform::Nes | Platform::Snes | Platform::Md
+            | Platform::Ngp | Platform::Ws);
         for i in todo {
             let Some(studio) = self.studio.as_ref() else { return };
             let (colour, finish) = match studio.minis.wanted[i] {

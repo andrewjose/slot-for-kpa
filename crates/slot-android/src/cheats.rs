@@ -36,6 +36,9 @@ fn pack(platform: Platform) -> Option<&'static [u8]> {
         Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2
         | Platform::Saturn | Platform::Dreamcast
         | Platform::NeoGeo | Platform::Fds => return None,
+        // No cheats for the Neo Geo Pocket (NeoPop and RACE apply none) nor
+        // the WonderSwan (Andrew, 2026-12-09: no ws.cht.z).
+        Platform::Ngp | Platform::Ws => return None,
     })
 }
 

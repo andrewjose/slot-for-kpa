@@ -41,6 +41,13 @@ pub struct RomEntry {
     /// The Mega Drive header's copyright field: "(C)T-50" is Electronic Arts.
     #[serde(default)]
     pub home_maker: String,
+    /// The game's file name as the scan found it (a WonderSwan Color game
+    /// is a .wsc).
+    #[serde(default)]
+    pub filename: String,
+    /// The ROM's own extension inside a ZIP (the scan's rom_ext).
+    #[serde(default)]
+    pub rom_ext: String,
 }
 
 pub struct LibraryState {
@@ -67,6 +74,16 @@ pub fn next_populated(current: usize, direction: i32, count: &[usize]) -> usize 
     current
 }
 
+/// A WonderSwan Color game (.wsc, zipped or not) comes in the Color's clear
+/// cart; the WonderSwan shelf's own mould is the black one.
+fn colour_swan(shell: ShellChoice, entry: &RomEntry) -> ShellChoice {
+    let colour = entry.filename.to_ascii_lowercase().ends_with(".wsc")
+        || entry.rom_ext.eq_ignore_ascii_case("wsc");
+    if !colour || shell.outline != Outline::WonderSwan { return shell; }
+    ShellChoice { outline: Outline::WonderSwanColor, colour: [145, 148, 148],
+        finish: slot_store::ShellFinish::Clear }
+}
+
 /// A cart's automatic shell, as the shelf gives it when Cart Studio names none.
 fn auto_shell(entry: &RomEntry, platform: Platform) -> Option<ShellChoice> {
     match platform {
@@ -76,6 +93,11 @@ fn auto_shell(entry: &RomEntry, platform: Platform) -> Option<ShellChoice> {
         // The region's mould, a publisher's, and the game's colour.
         Platform::Nes | Platform::Snes | Platform::Md | Platform::Fds => slot_ui::home_shell(
             platform, entry.title.trim(), &entry.home_region, &entry.home_maker),
+        // The Neo Geo Pocket's and WonderSwan's moulds; a WonderSwan Color
+        // game in the Color's clear cart.
+        Platform::Ngp | Platform::Ws => slot_ui::home_shell(
+            platform, entry.title.trim(), &entry.home_region, &entry.home_maker)
+            .map(|shell| colour_swan(shell, entry)),
         Platform::Gb | Platform::Gbc => {
             // Cart Studio and the shelf must resolve the same automatic
             // per-game shell, even for SAF content URIs and zipped ROMs.
@@ -125,7 +147,8 @@ pub fn chosen_shell(platform: Platform, auto: Option<ShellChoice>, chosen: Optio
             // A Studio colour on a home cart keeps the automatic mould
             // unless it names one of that system's own.
             if let Some(auto) = auto.filter(|_| {
-                matches!(platform, Platform::Nes | Platform::Snes | Platform::Md | Platform::Fds)
+                matches!(platform, Platform::Nes | Platform::Snes | Platform::Md | Platform::Fds
+                    | Platform::Ngp | Platform::Ws)
                     && chosen.outline.platform() != Some(platform)
             }) {
                 chosen.outline = auto.outline;
@@ -228,7 +251,7 @@ mod tests {
             code: String::new(), color_only: false, shell_override: None,
             gb_title: String::new(), gb_code: String::new(),
             gb_japan: false, gb_cgb_flag: None,
-            home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(),
+            home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(),
         };
         let grouped = carts_by_platform(&[
             example("GBA", "Zelda", "content://roms/z"),
@@ -250,7 +273,7 @@ mod tests {
             color_only: false, shell_override: None,
             gb_title: String::new(), gb_code: String::new(),
             gb_japan: false, gb_cgb_flag: None,
-            home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(),
+            home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(),
         };
         let grouped = carts_by_platform(&[
             entry("GBA", "gba"), entry("GB", "gb"), entry("GBC", "gbc"),
@@ -264,6 +287,8 @@ mod tests {
             entry("FDS", "fds"),
             entry("SATURN", "cue"),
             entry("DREAMCAST", "gdi"),
+            entry("NGP", "ngc"),
+            entry("WS", "wsc"),
         ]);
         assert_eq!(grouped.len(), slot_store::Platform::ALL.len());
         assert!(grouped.iter().all(|shelf| shelf.len() == 1));
@@ -294,7 +319,7 @@ mod tests {
             color_only: false, shell_override: None,
             gb_title: String::new(), gb_code: String::new(),
             gb_japan: false, gb_cgb_flag: None,
-            home_title: header.into(), home_region: String::new(), home_battery: false, home_maker: String::new(),
+            home_title: header.into(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(),
         };
         let grouped = carts_by_platform(&[
             neo("mslug", ""), neo("garou", "Garou - Mark of the"), neo("kof98", ""),
@@ -322,12 +347,35 @@ mod tests {
         assert_eq!(cart.display(), "Advance Wars");
     }
 
+    #[test]
+    fn a_wonderswan_color_game_takes_the_clear_cart() {
+        let black = ShellChoice { outline: Outline::WonderSwan, colour: [30, 30, 30],
+            finish: ShellFinish::Solid };
+        let entry = |filename: &str, rom_ext: &str| RomEntry {
+            platform: "WS".into(), title: "Final Fantasy (Japan)".into(), uri: "content://roms/ff".into(),
+            code: String::new(), color_only: false, shell_override: None,
+            gb_title: String::new(), gb_code: String::new(), gb_japan: false, gb_cgb_flag: None,
+            home_title: String::new(), home_region: String::new(), home_battery: false,
+            home_maker: String::new(), filename: filename.into(), rom_ext: rom_ext.into(),
+        };
+        // A zipped game: its ROM's own extension decides.
+        assert_eq!(colour_swan(black, &entry("Final Fantasy (Japan).zip", "")).outline, Outline::WonderSwan);
+        let zipped = colour_swan(black, &entry("Final Fantasy (Japan).zip", "wsc"));
+        assert_eq!(zipped.outline, Outline::WonderSwanColor);
+        let plain = colour_swan(black, &entry("Final Fantasy (Japan).WSC", ""));
+        assert_eq!((plain.outline, plain.finish), (Outline::WonderSwanColor, ShellFinish::Clear));
+        assert_eq!(colour_swan(black, &entry("Gunpey (Japan).ws", "")), black);
+        // Another system's mould is never turned into the Color's.
+        let ngp = ShellChoice { outline: Outline::NeoGeoPocket, ..black };
+        assert_eq!(colour_swan(ngp, &entry("x.wsc", "wsc")), ngp);
+    }
+
     fn grouped_one(platform: &str, title: &str) -> Cart {
         let entry = RomEntry {
             platform: platform.into(), title: title.into(), uri: "content://roms/x".into(),
             code: String::new(), color_only: false, shell_override: None,
             gb_title: String::new(), gb_code: String::new(), gb_japan: false, gb_cgb_flag: None,
-            home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(),
+            home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(),
         };
         carts_by_platform(&[entry]).into_iter().flatten().next().unwrap()
     }
@@ -341,7 +389,7 @@ mod tests {
                 color_only: flag == 0xc0, shell_override: None,
                 gb_title: title.into(), gb_code: code.into(),
                 gb_japan: false, gb_cgb_flag: Some(flag),
-                home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(),
+                home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(),
             }
         };
         let mut manual = entry("GB", "Manual", "POKEMON RED", "", 0);

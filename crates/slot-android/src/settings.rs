@@ -369,7 +369,9 @@ impl Bezel {
             Platform::Psx => &Self::PSX,
             Platform::Tgcd => &Self::TGCD,
             Platform::NeoGeo => &Self::NEOGEO,
-            Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast => &Self::PSP,
+            // No overlays for the Neo Geo Pocket and WonderSwan either.
+            Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast
+            | Platform::Ngp | Platform::Ws => &Self::PSP,
         }
     }
     pub fn step_in(self,list:&[Bezel],right:bool)->Self {
@@ -399,6 +401,71 @@ impl Bezel {
 fn bezel_nes_default() -> Bezel { Bezel::Nes }
 fn bezel_snes_default() -> Bezel { Bezel::Snes }
 fn bezel_md_default() -> Bezel { Bezel::GenesisClassic }
+fn shader_lcd3x() -> Shader { Shader::Lcd3x }
+fn blending_ws_default() -> Blending { Blending::Mix }
+
+/// Settings keys of the Neo Geo Pocket's and WonderSwan's rows (the fork
+/// used up to 110 by 3.0.14; upstream 3.0 numbers these differently).
+/// Neo Geo Pocket: Default Core (Beetle NeoPop / RACE), Shader, Frame
+/// Blending, LCD Effect, Language. WonderSwan (one core): Shader, Frame
+/// Blending, LCD Effect, Palette, Language, Audio Filter.
+pub const CORE_NGP_KEY: usize = 111;
+pub const SHADER_NGP_KEY: usize = 112;
+pub const SHADER_WS_KEY: usize = 113;
+pub const BLENDING_NGP_KEY: usize = 114;
+pub const BLENDING_WS_KEY: usize = 115;
+pub const LCD_EFFECT_NGP_KEY: usize = 116;
+pub const LCD_EFFECT_WS_KEY: usize = 117;
+pub const NGP_LANGUAGE_KEY: usize = 118;
+pub const WS_PALETTE_KEY: usize = 119;
+pub const WS_LANGUAGE_KEY: usize = 120;
+pub const WS_AUDIO_FILTER_KEY: usize = 121;
+
+/// Beetle Cygne's palettes for black-and-white WonderSwan games: its own
+/// grey first, then the three consoles' screens (the core's own values;
+/// "wondeswan_color" is spelled as the core spells it).
+pub const WS_PALETTES: [&str; 4] = ["default", "wonderswan", "wondeswan_color", "swancrystal"];
+
+/// The Neo Geo Pocket's and WonderSwan's core options a game starts with,
+/// kept by the runtime whenever Settings change (the game thread reads
+/// them at launch, as upstream 3.0's CORE_EXTRAS).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CoreExtras {
+    pub ngp_language: u8,
+    pub ws_palette: u8,
+    pub ws_language: u8,
+    pub ws_audio_filter: bool,
+}
+pub static CORE_EXTRAS: std::sync::Mutex<CoreExtras> = std::sync::Mutex::new(CoreExtras {
+    ngp_language: 0, ws_palette: 0, ws_language: 0, ws_audio_filter: false });
+
+impl CoreExtras {
+    pub fn of(s: &Settings) -> Self {
+        Self { ngp_language: s.ngp_language, ws_palette: s.ws_palette,
+            ws_language: s.ws_language, ws_audio_filter: s.ws_audio_filter }
+    }
+    pub fn store(s: &Settings) {
+        *CORE_EXTRAS.lock().unwrap_or_else(|e| e.into_inner()) = Self::of(s);
+    }
+    pub fn current() -> Self { *CORE_EXTRAS.lock().unwrap_or_else(|e| e.into_inner()) }
+    /// The core options these choices set for a system's core.
+    pub fn options(&self, platform: slot_store::Platform, core: slot_store::Core)
+        -> Vec<(&'static str, &'static str)>
+    {
+        use slot_store::{Core, Platform};
+        let language = |japanese: u8| if japanese == 1 { "japanese" } else { "english" };
+        match (platform, core) {
+            (Platform::Ngp, Core::Neopop) => vec![("ngp_language", language(self.ngp_language))],
+            (Platform::Ngp, Core::Race) => vec![("race_language", language(self.ngp_language))],
+            (Platform::Ws, Core::BeetleCygne) => vec![
+                ("wswan_mono_palette", WS_PALETTES[usize::from(self.ws_palette).min(WS_PALETTES.len() - 1)]),
+                ("wswan_language", language(self.ws_language)),
+                ("wswan_sound_low_pass", if self.ws_audio_filter { "enabled" } else { "disabled" }),
+            ],
+            _ => Vec::new(),
+        }
+    }
+}
 
 pub const REWIND_SPEEDS: [u8; 4] = [1, 2, 3, 5];
 
@@ -547,6 +614,12 @@ impl Shader {
         Self::CrtEasymode, Self::CrtHyllian, Self::ShimmerlessCrt, Self::Crt1tap,
         Self::Crt2tap, Self::Sabr, Self::SuperEagle, Self::XbrLv2,
     ];
+    /// Neo Geo Pocket and WonderSwan LCDs: the Game Boys' LCD shaders
+    /// without their own colours (upstream 3.0, Siham 2026-11-21).
+    pub const LCD: [Self; 8] = [
+        Self::Off, Self::SharpBilinear, Self::Lcd1x, Self::Lcd3x, Self::ZfastLcd,
+        Self::Simpletex, Self::Dot, Self::LcdGridV2,
+    ];
     pub fn effect(self) -> ScreenEffect {
         match self {
             Self::Off => ScreenEffect::None,
@@ -645,6 +718,11 @@ pub struct Settings {
     pub shader_tgcd: Shader,
     /// Neo Geo: off by default, as the PlayStation and TurboGrafx-CD.
     pub shader_neogeo: Shader,
+    /// Neo Geo Pocket and WonderSwan LCDs: LCD3x by default (upstream 3.0).
+    #[serde(default = "shader_lcd3x")]
+    pub shader_ngp: Shader,
+    #[serde(default = "shader_lcd3x")]
+    pub shader_ws: Shader,
     // Retain legacy field for old RC1 Settings.json and old desktop Link code;
     // the three platform fields below are authoritative after migration.
     pub colour_correction_gba: bool,
@@ -662,7 +740,8 @@ pub struct Settings {
     pub bezel_psx: Bezel, pub bezel_tgcd: Bezel, pub bezel_neogeo: Bezel,
     /// Black Frame Insertion, on for the systems whose bit is set (by
     /// Platform index); off everywhere by default.
-    pub bfi_systems: u16,
+    /// u32 since the WonderSwan (index 16): a saved u16 reads as before.
+    pub bfi_systems: u32,
     /// BFI: the lit refreshes' brightness, in percent (100..=200).
     pub bfi_boost: u8,
     /// BFI: the dark refreshes' brightness, in percent (0 black ..= 50).
@@ -782,6 +861,12 @@ pub struct Settings {
     pub blending_tgcd: Blending,
     #[serde(default)]
     pub blending_neogeo: Blending,
+    #[serde(default)]
+    pub blending_ngp: Blending,
+    /// The WonderSwan mixes each picture with the one before, as its slow
+    /// LCD showed the sprites its games flicker (upstream 3.0).
+    #[serde(default = "blending_ws_default")]
+    pub blending_ws: Blending,
     /// LCD Effect of each Game Boy (Systems > [system] > LCD Effect).
     #[serde(default)]
     pub lcd_effect_gba: LcdEffect,
@@ -789,6 +874,24 @@ pub struct Settings {
     pub lcd_effect_gbc: LcdEffect,
     #[serde(default)]
     pub lcd_effect_gb: LcdEffect,
+    /// LCD Effect of the Neo Geo Pocket and WonderSwan (upstream 3.1).
+    #[serde(default)]
+    pub lcd_effect_ngp: LcdEffect,
+    #[serde(default)]
+    pub lcd_effect_ws: LcdEffect,
+    /// The Neo Geo Pocket's and WonderSwan's own core options (upstream
+    /// 3.0-3.2), each at the core's own default so games start as on the
+    /// real console: the Neo Geo Pocket's language (0 English, 1 Japanese),
+    /// the WonderSwan's palette for black-and-white games (WS_PALETTES),
+    /// its language and its audio low-pass filter.
+    #[serde(default)]
+    pub ngp_language: u8,
+    #[serde(default)]
+    pub ws_palette: u8,
+    #[serde(default)]
+    pub ws_language: u8,
+    #[serde(default)]
+    pub ws_audio_filter: bool,
     /// Mega Drive: Sp00kyFox's GDAPT blends the dithering games used for
     /// transparency (Systems > Mega Drive > Dither Blending).
     #[serde(default)]
@@ -808,6 +911,7 @@ impl Default for Settings {
             shader_nes: Shader::ZfastCrt, shader_snes: Shader::ZfastCrt,
             shader_md: Shader::ZfastCrt, shader_psx: Shader::Off, shader_tgcd: Shader::Off,
             shader_neogeo: Shader::Off,
+            shader_ngp: Shader::Lcd3x, shader_ws: Shader::Lcd3x,
             colour_correction_gba: false, colour_correction_gb: false,
             colour_correction_gbc: false,
             bezel_gba: Bezel::None, bezel_gbc: Bezel::Default, bezel_gb: Bezel::Default,
@@ -837,7 +941,10 @@ impl Default for Settings {
             blending_psx: Blending::Off,
             blending_tgcd: Blending::Off,
             blending_neogeo: Blending::Off,
+            blending_ngp: Blending::Off, blending_ws: Blending::Mix,
             lcd_effect_gba: LcdEffect::Off, lcd_effect_gbc: LcdEffect::Off, lcd_effect_gb: LcdEffect::Off,
+            lcd_effect_ngp: LcdEffect::Off, lcd_effect_ws: LcdEffect::Off,
+            ngp_language: 0, ws_palette: 0, ws_language: 0, ws_audio_filter: false,
             dither_blend_md: false,
             lcd_params: crate::lcd_params::LcdSettings::default() }
     }
@@ -967,6 +1074,11 @@ impl Settings {
                 if !Shader::HOME.contains(&s.shader_psx) { s.shader_psx = Shader::Off; }
                 if !Shader::HOME.contains(&s.shader_tgcd) { s.shader_tgcd = Shader::Off; }
                 if !Shader::HOME.contains(&s.shader_neogeo) { s.shader_neogeo = Shader::Off; }
+                if !Shader::LCD.contains(&s.shader_ngp) { s.shader_ngp = Shader::Lcd3x; }
+                if !Shader::LCD.contains(&s.shader_ws) { s.shader_ws = Shader::Lcd3x; }
+                if usize::from(s.ws_palette) >= WS_PALETTES.len() { s.ws_palette = 0; }
+                s.ngp_language = s.ngp_language.min(1);
+                s.ws_language = s.ws_language.min(1);
                 if s.gb_palette as usize >= GbPalette::COUNT { s.gb_palette = 1; }
                 s.lcd_params = s.lcd_params.sanitize();
                 if !REWIND_SPEEDS.contains(&s.rewind_speed) { s.rewind_speed = 2; }
@@ -1090,6 +1202,8 @@ impl Settings {
             slot_store::Platform::Psx=>self.shader_psx,
             slot_store::Platform::Tgcd=>self.shader_tgcd,
             slot_store::Platform::NeoGeo=>self.shader_neogeo,
+            slot_store::Platform::Ngp=>self.shader_ngp,
+            slot_store::Platform::Ws=>self.shader_ws,
             // PSP games play in PPSSPP, with its own shaders.
             slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast=>Shader::Off,
         }
@@ -1105,11 +1219,13 @@ impl Settings {
             slot_store::Platform::Psx=>self.shader_psx=shader,
             slot_store::Platform::Tgcd=>self.shader_tgcd=shader,
             slot_store::Platform::NeoGeo=>self.shader_neogeo=shader,
+            slot_store::Platform::Ngp=>self.shader_ngp=shader,
+            slot_store::Platform::Ws=>self.shader_ws=shader,
             slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast=>{}
         }
     }
     /// The Shader row's key of a home console (47 NES, 48 SNES, 49 MD,
-    /// 70 PlayStation).
+    /// 70 PlayStation), and of the Neo Geo Pocket (112) and WonderSwan (113).
     pub fn home_shader_key(platform:slot_store::Platform)->Option<usize> {
         match platform {
             slot_store::Platform::Nes | slot_store::Platform::Fds=>Some(47),
@@ -1118,6 +1234,8 @@ impl Settings {
             slot_store::Platform::Psx=>Some(70),
             slot_store::Platform::Tgcd=>Some(73),
             slot_store::Platform::NeoGeo=>Some(103),
+            slot_store::Platform::Ngp=>Some(SHADER_NGP_KEY),
+            slot_store::Platform::Ws=>Some(SHADER_WS_KEY),
             _=>None,
         }
     }
@@ -1135,7 +1253,8 @@ impl Settings {
         // PSP (in PPSSPP) has no Frame Blending row: it shares TG-CD's
         // key, never shown for it.
         match platform { Gba => 60, Gbc => 61, Gb => 62, Nes | Fds => 63, Snes => 64, Md => 65, Psx => 71,
-            Tgcd | Psp | N64 | Ps2 | Saturn | Dreamcast => 74, NeoGeo => 104 }
+            Tgcd | Psp | N64 | Ps2 | Saturn | Dreamcast => 74, NeoGeo => 104,
+            Ngp => BLENDING_NGP_KEY, Ws => BLENDING_WS_KEY }
     }
 
     pub(crate) fn blending_mut(&mut self, platform: slot_store::Platform) -> &mut Blending {
@@ -1145,20 +1264,34 @@ impl Settings {
             Nes | Fds => &mut self.blending_nes, Snes => &mut self.blending_snes, Md => &mut self.blending_md,
             Psx => &mut self.blending_psx, Tgcd | Psp | N64 | Ps2 | Saturn | Dreamcast => &mut self.blending_tgcd,
             NeoGeo => &mut self.blending_neogeo,
+            Ngp => &mut self.blending_ngp, Ws => &mut self.blending_ws,
         }
     }
 
-    /// The Settings key of a Game Boy's LCD Effect row (66..=68), or the
-    /// Mega Drive's Dither Blending row (69): the row after the shader.
+    /// The Settings key of a Game Boy's LCD Effect row (66..=68), the
+    /// Mega Drive's Dither Blending row (69), or the Neo Geo Pocket's and
+    /// WonderSwan's LCD Effect rows: the row after the shader.
     pub fn look_key(platform: slot_store::Platform) -> Option<usize> {
         use slot_store::Platform::*;
-        match platform { Gba => Some(66), Gbc => Some(67), Gb => Some(68), Md => Some(69), _ => None }
+        match platform { Gba => Some(66), Gbc => Some(67), Gb => Some(68), Md => Some(69),
+            Ngp => Some(LCD_EFFECT_NGP_KEY), Ws => Some(LCD_EFFECT_WS_KEY), _ => None }
+    }
+
+    /// The system an LCD Effect row's key belongs to.
+    pub fn lcd_effect_platform(key: usize) -> Option<slot_store::Platform> {
+        use slot_store::Platform::*;
+        Some(match key {
+            66 => Gba, 67 => Gbc, 68 => Gb,
+            LCD_EFFECT_NGP_KEY => Ngp, LCD_EFFECT_WS_KEY => Ws,
+            _ => return None,
+        })
     }
 
     pub fn lcd_effect_for(&self, platform: slot_store::Platform) -> LcdEffect {
         use slot_store::Platform::*;
         match platform {
             Gba => self.lcd_effect_gba, Gbc => self.lcd_effect_gbc, Gb => self.lcd_effect_gb,
+            Ngp => self.lcd_effect_ngp, Ws => self.lcd_effect_ws,
             _ => LcdEffect::Off,
         }
     }
@@ -1167,7 +1300,8 @@ impl Settings {
         use slot_store::Platform::*;
         match platform {
             Gba => self.lcd_effect_gba = value, Gbc => self.lcd_effect_gbc = value,
-            Gb => self.lcd_effect_gb = value, _ => {}
+            Gb => self.lcd_effect_gb = value,
+            Ngp => self.lcd_effect_ngp = value, Ws => self.lcd_effect_ws = value, _ => {}
         }
     }
 
@@ -1177,6 +1311,7 @@ impl Settings {
             Gba => self.blending_gba, Gbc => self.blending_gbc, Gb => self.blending_gb,
             Nes | Fds => self.blending_nes, Snes => self.blending_snes, Md => self.blending_md,
             Psx => self.blending_psx, Tgcd => self.blending_tgcd, NeoGeo => self.blending_neogeo,
+            Ngp => self.blending_ngp, Ws => self.blending_ws,
             Psp | N64 | Ps2 | Saturn | Dreamcast => Blending::Off,
         }
     }
@@ -1206,7 +1341,9 @@ impl Settings {
             slot_store::Platform::Psx=>self.bezel_psx,
             slot_store::Platform::Tgcd=>self.bezel_tgcd,
             slot_store::Platform::NeoGeo=>self.bezel_neogeo,
-            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast=>Bezel::None,
+            // No overlays for the Neo Geo Pocket and WonderSwan.
+            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast
+            | slot_store::Platform::Ngp | slot_store::Platform::Ws=>Bezel::None,
         }
     }
     pub fn set_bezel_for(&mut self,platform:slot_store::Platform,value:Bezel) {
@@ -1220,15 +1357,16 @@ impl Settings {
             slot_store::Platform::Psx=>self.bezel_psx=value,
             slot_store::Platform::Tgcd=>self.bezel_tgcd=value,
             slot_store::Platform::NeoGeo=>self.bezel_neogeo=value,
-            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast=>{}
+            slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast
+            | slot_store::Platform::Ngp | slot_store::Platform::Ws=>{}
         }
     }
     /// Whether Black Frame Insertion is on for this system.
     pub fn bfi_for(&self, platform: slot_store::Platform) -> bool {
-        self.bfi_systems & (1u16 << (platform as u16 & 15)) != 0
+        self.bfi_systems & (1u32 << (platform as u32 & 31)) != 0
     }
     pub fn set_bfi_for(&mut self, platform: slot_store::Platform, on: bool) {
-        let bit = 1u16 << (platform as u16 & 15);
+        let bit = 1u32 << (platform as u32 & 31);
         if on { self.bfi_systems |= bit } else { self.bfi_systems &= !bit }
     }
     /// BFI's lit and dark brightness as picture gains, and how many of
@@ -1249,7 +1387,10 @@ impl Settings {
             slot_store::Platform::Snes=>45, slot_store::Platform::Md=>46,
             slot_store::Platform::Psx=>72,
             slot_store::Platform::NeoGeo=>105,
-            slot_store::Platform::Tgcd | slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast=>75,
+            // The Neo Geo Pocket and WonderSwan have no Bezel row (no
+            // overlays): the shared key is never shown for them.
+            slot_store::Platform::Tgcd | slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast
+            | slot_store::Platform::Ngp | slot_store::Platform::Ws=>75,
         }
     }
     fn step_bezel(&mut self,platform:slot_store::Platform,right:bool) {
@@ -1278,6 +1419,16 @@ impl Settings {
                 let blending = self.blending_mut(platform);
                 *blending = blending.step(right);
             }
+            LCD_EFFECT_NGP_KEY => self.lcd_effect_ngp = self.lcd_effect_ngp.step(right),
+            LCD_EFFECT_WS_KEY => self.lcd_effect_ws = self.lcd_effect_ws.step(right),
+            SHADER_NGP_KEY => self.shader_ngp = self.shader_ngp.step(&Shader::LCD, right),
+            SHADER_WS_KEY => self.shader_ws = self.shader_ws.step(&Shader::LCD, right),
+            BLENDING_NGP_KEY => self.blending_ngp = self.blending_ngp.step(right),
+            BLENDING_WS_KEY => self.blending_ws = self.blending_ws.step(right),
+            NGP_LANGUAGE_KEY => self.ngp_language = cycle_u8(self.ngp_language, 1, right),
+            WS_PALETTE_KEY => self.ws_palette = cycle_u8(self.ws_palette, WS_PALETTES.len() as u8 - 1, right),
+            WS_LANGUAGE_KEY => self.ws_language = cycle_u8(self.ws_language, 1, right),
+            WS_AUDIO_FILTER_KEY => self.ws_audio_filter = !self.ws_audio_filter,
             66 => self.lcd_effect_gba = self.lcd_effect_gba.step(right),
             67 => self.lcd_effect_gbc = self.lcd_effect_gbc.step(right),
             68 => self.lcd_effect_gb = self.lcd_effect_gb.step(right),
@@ -2006,6 +2157,66 @@ mod tests {
         assert_eq!((old.lcd_effect_gbc, old.dither_blend_md), (LcdEffect::Off, false));
         assert_eq!(Settings::look_key(slot_store::Platform::Nes), None);
     }
+    #[test]
+    fn neo_geo_pocket_and_wonderswan_settings_start_as_upstream_and_are_their_own() {
+        use slot_store::{Core, Platform};
+        // Old settings files have none of these: LCD3x, the WonderSwan's
+        // Frame Blending on, every option at the core's own default.
+        let old: Settings = serde_json::from_str(r#"{"shader_md":"zfastcrt","bfi_systems":2}"#).unwrap();
+        assert_eq!((old.shader_ngp, old.shader_ws), (Shader::Lcd3x, Shader::Lcd3x));
+        assert_eq!((old.blending_ngp, old.blending_ws), (Blending::Off, Blending::Mix));
+        assert_eq!((old.lcd_effect_ngp, old.lcd_effect_ws), (LcdEffect::Off, LcdEffect::Off));
+        assert_eq!((old.ngp_language, old.ws_palette, old.ws_language, old.ws_audio_filter), (0, 0, 0, false));
+        assert!(old.bfi_for(Platform::Gb) && !old.bfi_for(Platform::Ws));
+        // The keys are new (the fork's own used up to 110) and distinct.
+        let keys = [CORE_NGP_KEY, SHADER_NGP_KEY, SHADER_WS_KEY, BLENDING_NGP_KEY, BLENDING_WS_KEY,
+            LCD_EFFECT_NGP_KEY, LCD_EFFECT_WS_KEY, NGP_LANGUAGE_KEY, WS_PALETTE_KEY, WS_LANGUAGE_KEY,
+            WS_AUDIO_FILTER_KEY];
+        assert_eq!(keys, std::array::from_fn(|i| 111 + i));
+        assert_eq!(Settings::home_shader_key(Platform::Ngp), Some(SHADER_NGP_KEY));
+        assert_eq!(Settings::home_shader_key(Platform::Ws), Some(SHADER_WS_KEY));
+        assert_eq!(Settings::blending_key(Platform::Ngp), BLENDING_NGP_KEY);
+        assert_eq!(Settings::blending_key(Platform::Ws), BLENDING_WS_KEY);
+        assert_eq!(Settings::look_key(Platform::Ngp), Some(LCD_EFFECT_NGP_KEY));
+        assert_eq!(Settings::lcd_effect_platform(LCD_EFFECT_WS_KEY), Some(Platform::Ws));
+        // Each key changes only its own system.
+        let mut s = Settings::default();
+        assert!(s.change(SHADER_NGP_KEY, true) && s.shader_ngp != Shader::Lcd3x && s.shader_ws == Shader::Lcd3x);
+        assert!(s.change(BLENDING_WS_KEY, true) && s.blending_ws == Blending::Ghosting && s.blending_ngp == Blending::Off);
+        assert!(s.change(LCD_EFFECT_WS_KEY, true) && s.lcd_effect_ws == LcdEffect::Transparency
+            && s.lcd_effect_ngp == LcdEffect::Off && s.lcd_effect_gb == LcdEffect::Off);
+        assert!(s.change(WS_PALETTE_KEY, false) && usize::from(s.ws_palette) == WS_PALETTES.len() - 1);
+        assert!(s.change(NGP_LANGUAGE_KEY, true) && s.ngp_language == 1 && s.ws_language == 0);
+        assert!(s.change(WS_AUDIO_FILTER_KEY, true) && s.ws_audio_filter);
+        for _ in 0..Shader::LCD.len() {
+            assert!(Shader::LCD.contains(&s.shader_ngp));
+            s.change(SHADER_NGP_KEY, true);
+        }
+        // No overlays for either.
+        assert_eq!(Bezel::list(Platform::Ngp), &[Bezel::None]);
+        assert_eq!(s.bezel_for(Platform::Ws), Bezel::None);
+        // Black Frame Insertion: the WonderSwan (index 16) has its own bit.
+        s.set_bfi_for(Platform::Ws, true);
+        assert!(s.bfi_for(Platform::Ws) && !s.bfi_for(Platform::Gba));
+        let json = serde_json::to_string(&s).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&json).unwrap(), s);
+        // The core options each choice sets.
+        let value = |options: Vec<(&str, &str)>, key: &str| options.into_iter()
+            .find(|(k, _)| *k == key).map(|(_, v)| v.to_owned());
+        let extras = CoreExtras::of(&s);
+        assert_eq!(value(extras.options(Platform::Ngp, Core::Neopop), "ngp_language").as_deref(), Some("japanese"));
+        assert_eq!(value(extras.options(Platform::Ngp, Core::Race), "race_language").as_deref(), Some("japanese"));
+        let ws = extras.options(Platform::Ws, Core::BeetleCygne);
+        assert_eq!(value(ws.clone(), "wswan_mono_palette").as_deref(), Some("swancrystal"));
+        assert_eq!(value(ws.clone(), "wswan_language").as_deref(), Some("english"));
+        assert_eq!(value(ws, "wswan_sound_low_pass").as_deref(), Some("enabled"));
+        let defaults = CoreExtras::of(&Settings::default());
+        assert_eq!(value(defaults.options(Platform::Ws, Core::BeetleCygne), "wswan_mono_palette").as_deref(), Some("default"));
+        assert_eq!(value(defaults.options(Platform::Ws, Core::BeetleCygne), "wswan_sound_low_pass").as_deref(), Some("disabled"));
+        assert!(defaults.options(Platform::Gba, Core::Mgba).is_empty());
+        assert!(defaults.options(Platform::Ngp, Core::BeetleCygne).is_empty());
+    }
+
     #[test]
     fn gba_grid_v2_migration_keeps_original_gb_gbc() {
         let root=std::env::temp_dir().join(format!(

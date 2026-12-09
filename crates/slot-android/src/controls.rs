@@ -500,11 +500,19 @@ pub fn slot_button_name(slot: u16) -> &'static str {
 }
 
 /// A button of the console. `core` is the joypad bit the core reads it
-/// from; slot.'s button with that same bit plays it by default.
+/// from; slot.'s button `slot` plays it by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ConsoleButton { pub name: &'static str, pub core: u16 }
+pub struct ConsoleButton {
+    pub name: &'static str,
+    pub core: u16,
+    /// The slot. button playing it by default: its core bit, unless that
+    /// is a key slot. keeps (L2 and R2 rewind and fast-forward outside the
+    /// PlayStation).
+    pub slot: u16,
+}
 
-const fn cb(name: &'static str, core: u16) -> ConsoleButton { ConsoleButton { name, core } }
+const fn cb(name: &'static str, core: u16) -> ConsoleButton { ConsoleButton { name, core, slot: core } }
+const fn cb_on(name: &'static str, core: u16, slot: u16) -> ConsoleButton { ConsoleButton { name, core, slot } }
 const DPAD: [ConsoleButton; 4] =
     [cb("Up", bit::UP), cb("Down", bit::DOWN), cb("Left", bit::LEFT), cb("Right", bit::RIGHT)];
 const GBA: [ConsoleButton; 10] = [DPAD[0], DPAD[1], DPAD[2], DPAD[3],
@@ -541,8 +549,33 @@ const NEOGEO: [ConsoleButton; 10] = [DPAD[0], DPAD[1], DPAD[2], DPAD[3],
     cb("A", bit::B), cb("B", bit::A), cb("C", bit::Y), cb("D", bit::X),
     cb("Coin", bit::SELECT), cb("START", bit::START)];
 
+/// NeoPop and RACE read the Neo Geo Pocket as RetroArch does: A from B,
+/// B from A, Option from START.
+const NGP: [ConsoleButton; 7] = [DPAD[0], DPAD[1], DPAD[2], DPAD[3],
+    cb("A", bit::B), cb("B", bit::A), cb("Option", bit::START)];
+/// Beetle Cygne's WonderSwan held sideways: the X pad from the D-pad, the
+/// Y pad from R2, R1, L2 and L1 (core bits R2, R1, L2, L1). slot. keeps L2
+/// and R2 (Rewind, Fast Forward), so Y1 and Y3 come from X and Y; Y2 and
+/// Y4 stay on R1 and L1 (upstream 3.0).
+const WS: [ConsoleButton; 11] = [
+    cb("X1 (Up)", bit::UP), cb("X2 (Right)", bit::RIGHT),
+    cb("X3 (Down)", bit::DOWN), cb("X4 (Left)", bit::LEFT),
+    cb_on("Y1", bit::R2, bit::X), cb("Y2", bit::R), cb_on("Y3", bit::L2, bit::Y), cb("Y4", bit::L),
+    cb("A", bit::A), cb("B", bit::B), cb("START", bit::START)];
+/// A game held upright: Beetle Cygne's Auto mapping turns the buttons with
+/// the picture (the Y pad from the D-pad, the X pad from the four face
+/// buttons, A and B from L1 and R1), as in RetroArch.
+const WS_UPRIGHT: [ConsoleButton; 11] = [
+    cb("Y1", bit::LEFT), cb("Y2", bit::UP), cb("Y3", bit::RIGHT), cb("Y4", bit::DOWN),
+    cb("X1", bit::Y), cb("X2", bit::X), cb("X3", bit::A), cb("X4", bit::B),
+    cb("A", bit::L), cb("B", bit::R), cb("START", bit::START)];
+
 /// Systems, by the names slot. files their controls under.
-pub const SYSTEMS: [&str; 9] = ["gba", "gbc", "gb", "nes", "snes", "md", "psx", "tgcd", "neogeo"];
+pub const SYSTEMS: [&str; 12] = ["gba", "gbc", "gb", "nes", "snes", "md", "psx", "tgcd", "neogeo",
+    "ngp", "ws", "wsv"];
+
+/// Controls of a WonderSwan game made to be held upright.
+pub const WS_UPRIGHT_SYSTEM: &str = "wsv";
 
 pub fn console_buttons(system: &str) -> &'static [ConsoleButton] {
     match system {
@@ -552,6 +585,9 @@ pub fn console_buttons(system: &str) -> &'static [ConsoleButton] {
         "psx" => &PSX,
         "tgcd" => &TGCD,
         "neogeo" => &NEOGEO,
+        "ngp" => &NGP,
+        "ws" => &WS,
+        "wsv" => &WS_UPRIGHT,
         _ => &TWO_BUTTONS,
     }
 }
@@ -608,8 +644,8 @@ impl ShoulderRole {
 }
 
 /// X / Y and L1 / R1 rows: on which systems they are spare.
-pub fn spare_xy(system: &str) -> bool { matches!(system, "gba" | "gb" | "gbc" | "nes" | "tgcd") }
-pub fn spare_shoulders(system: &str) -> bool { matches!(system, "gb" | "gbc" | "nes" | "tgcd" | "neogeo") }
+pub fn spare_xy(system: &str) -> bool { matches!(system, "gba" | "gb" | "gbc" | "nes" | "tgcd" | "ngp") }
+pub fn spare_shoulders(system: &str) -> bool { matches!(system, "gb" | "gbc" | "nes" | "tgcd" | "neogeo" | "ngp") }
 
 /// One port's choices at one level. Only what was changed there is kept.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -721,7 +757,7 @@ impl Controls {
         if let Some(slot) = own { return (slot, true); }
         let below = self.levels(scope, port).into_iter()
             .find_map(|level| level.binds.get(button.name).copied());
-        (below.unwrap_or(button.core), false)
+        (below.unwrap_or(button.slot), false)
     }
 
     /// Console button `index` <- slot.'s button `slot`. A console button
@@ -1574,7 +1610,9 @@ mod tests {
     #[test]
     fn untouched_systems_play_exactly_as_before() {
         let controls = Controls::default();
-        for system in SYSTEMS {
+        // The systems before the Neo Geo Pocket and WonderSwan (their own
+        // pads have no "before"; see the tests below).
+        for system in &SYSTEMS[..9] {
             for turbo in [true, false] {
                 let default_xy = if turbo { XyRole::TurboAB } else { XyRole::BA };
                 let layout = controls.resolve(system, None, 0, default_xy);
@@ -1606,6 +1644,62 @@ mod tests {
         // L1/R1 resized the screen and never reached Game Boy or NES cores.
         if system != "gba" { mapped &= !(bit::L | bit::R); }
         mapped
+    }
+
+    #[test]
+    fn a_neo_geo_pocket_pad_plays_a_b_and_option() {
+        let layout = Controls::default().resolve("ngp", None, 0, XyRole::TurboAB);
+        // A, B and Option as RetroArch maps them; SELECT, L1 / R1 not the game's.
+        assert_eq!(layout.apply(bit::A | bit::B | bit::START | bit::UP, 0),
+            bit::A | bit::B | bit::START | bit::UP);
+        assert_eq!(layout.apply(bit::SELECT | bit::L | bit::R, 0), 0);
+        // X / Y are turbo B / A by default, as on the Game Boys.
+        assert_eq!(layout.apply(bit::X, 0), bit::A);
+        assert!(!takes_port2("ngp") && spare_xy("ngp") && spare_shoulders("ngp"));
+        let names: Vec<&str> = console_buttons("ngp").iter().map(|b| b.name).collect();
+        assert_eq!(names, ["Up", "Down", "Left", "Right", "A", "B", "Option"]);
+    }
+
+    #[test]
+    fn a_sideways_wonderswan_plays_its_y_pad_from_x_y_and_the_shoulders() {
+        let layout = Controls::default().resolve("ws", None, 0, XyRole::TurboAB);
+        // Y1 (core R2) on X and Y3 (core L2) on Y: slot. keeps L2 / R2.
+        assert_eq!(layout.apply(bit::X, 0), bit::R2);
+        assert_eq!(layout.apply(bit::Y, 0), bit::L2);
+        assert_eq!(layout.apply(bit::R, 0), bit::R);
+        assert_eq!(layout.apply(bit::L, 0), bit::L);
+        assert_eq!(layout.apply(bit::L2 | bit::R2, 0), 0, "L2 / R2 never reach the core");
+        assert_eq!(layout.apply(bit::A | bit::B | bit::START | bit::LEFT, 0),
+            bit::A | bit::B | bit::START | bit::LEFT);
+        assert!(!takes_port2("ws") && !spare_xy("ws") && !spare_shoulders("ws"));
+        // The page shows Y1 on X by default, and moving it works as any button.
+        let y1 = console_buttons("ws").iter().position(|b| b.name == "Y1").unwrap();
+        let mut controls = Controls::default();
+        let scope = Scope::System("ws");
+        assert_eq!(controls.bind(&scope, 0, y1), (bit::X, false));
+        controls.map_console(&scope, 0, y1, bit::SELECT);
+        let layout = controls.resolve("ws", None, 0, XyRole::TurboAB);
+        assert_eq!(layout.apply(bit::SELECT, 0), bit::R2);
+        assert_eq!(layout.apply(bit::X, 0), 0);
+    }
+
+    #[test]
+    fn an_upright_wonderswan_game_has_its_own_turned_controls() {
+        assert_eq!(WS_UPRIGHT_SYSTEM, "wsv");
+        assert!(SYSTEMS.contains(&"wsv") && SYSTEMS.contains(&"ws") && SYSTEMS.contains(&"ngp"));
+        let layout = Controls::default().resolve("wsv", None, 0, XyRole::TurboAB);
+        // Every slot. button plays the core bit of the same name: Beetle
+        // Cygne's Auto mapping turns them with the picture.
+        for b in [bit::UP, bit::DOWN, bit::LEFT, bit::RIGHT, bit::A, bit::B, bit::X, bit::Y,
+            bit::L, bit::R, bit::START] {
+            assert_eq!(layout.apply(b, 0), b);
+        }
+        assert_eq!(layout.apply(bit::SELECT, 0), 0);
+        // Its own file: changing "wsv" leaves "ws" alone.
+        let mut controls = Controls::default();
+        controls.map_console(&Scope::System("wsv"), 0, 0, bit::B);
+        assert_eq!(controls.resolve("ws", None, 0, XyRole::TurboAB).apply(bit::X, 0), bit::R2);
+        assert_ne!(controls.resolve("wsv", None, 0, XyRole::TurboAB).apply(bit::B, 0), bit::B);
     }
 
     #[test]

@@ -136,6 +136,38 @@ fn solar_cart(rom: &Path, which: Core, platform: Platform) -> Option<Solar> {
     else { None }
 }
 
+/// A Neo Geo Pocket Color game (byte 0x23 of its header is 0x10, 0x00 for
+/// the black and white Neo Geo Pocket) or a WonderSwan Color one (the
+/// footer's second byte, the console it needs, is 1). Read from the ROM,
+/// whatever its file is called.
+pub fn colour_cart(platform: Platform, rom: &Path) -> bool {
+    let read = |from: SeekFrom| -> std::io::Result<u8> {
+        let mut file = std::fs::File::open(rom)?;
+        file.seek(from)?;
+        let mut byte = [0u8; 1];
+        file.read_exact(&mut byte)?;
+        Ok(byte[0])
+    };
+    match platform {
+        Platform::Ngp => read(SeekFrom::Start(0x23)).is_ok_and(|b| b == 0x10),
+        Platform::Ws => read(SeekFrom::End(-9)).is_ok_and(|b| b & 1 != 0),
+        _ => false,
+    }
+}
+
+/// A WonderSwan game made to be held upright: bit 0 of the flags byte in
+/// the footer, the ROM's last 10 bytes (Mednafen reads it there too).
+pub fn ws_upright(rom: &Path) -> bool {
+    let footer = || -> std::io::Result<[u8; 10]> {
+        let mut file = std::fs::File::open(rom)?;
+        file.seek(SeekFrom::End(-10))?;
+        let mut footer = [0u8; 10];
+        file.read_exact(&mut footer)?;
+        Ok(footer)
+    };
+    footer().is_ok_and(|f| f[6] & 1 != 0)
+}
+
 /// Tilt and gyro cartridges, which only mGBA emulates: Yoshi Topsy-Turvy
 /// and Koro Koro Puzzle (tilt), WarioWare: Twisted! (gyro), and the Game
 /// Boy Color MBC7 carts, Kirby Tilt 'n' Tumble's (upstream v2.3.0).
@@ -187,9 +219,13 @@ fn active_state_generation(root: &Path, id: &str, which: Core) -> Result<Option<
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("Cannot read protected state generation: {e}")),
     };
-    if key.len() > 180 || !key.starts_with(&format!("{id}.{}.gen-", which.as_str()))
-        || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-        || !key.ends_with(|c: char| c.is_ascii_digit()) {
+    // The core's name may hold '_' (mednafen_wswan, mednafen_ngp, upstream
+    // #133): the nonce after "gen-" is digits only.
+    let prefix = format!("{id}.{}.gen-", which.as_str());
+    let valid_nonce = key.strip_prefix(&prefix).is_some_and(|nonce|
+        !nonce.is_empty() && nonce.bytes().all(|b| b.is_ascii_digit()));
+    if key.len() > 180 || !valid_nonce
+        || !key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')) {
         return Err("Protected state-generation journal is corrupt; refusing stale auto-state".into());
     }
     Ok(Some(key))
@@ -372,6 +408,10 @@ pub struct GameSession {
     core_kind: Core,
     /// SNES / Mega Drive: every face button goes to the core as is.
     full_pad: bool,
+    /// A WonderSwan game held upright: its Controls are "wsv"'s.
+    upright: bool,
+    /// A Neo Geo Pocket Color or WonderSwan Color game.
+    colour: bool,
     /// NES, SNES and Mega Drive take a second local player on port 2.
     second_player: bool,
     /// Port 2's buttons as slot. read them (Settings > Controls).
@@ -1066,6 +1106,27 @@ impl GameSession {
             Core::Armsx2 => return Err("PS2 games play in ARMSX2".into()),
             Core::YabaSanshiro => return Err("Saturn games play in YabaSanshiro 2".into()),
             Core::Flycast => return Err("Dreamcast games play in Flycast".into()),
+            // NeoPop runs on its own defaults, as RetroArch starts it.
+            Core::Neopop => {}
+            // RetroArch's "auto" gives 48 kHz on this output; slot. answers no
+            // target rate, so the core fell back to 44.1 kHz (upstream 3.3).
+            Core::Race => core.set_option("race_audio_samplerate", "48000"),
+            // A game held upright is turned on screen, its buttons with it
+            // (Beetle Cygne's own Auto mapping); never SELECT to rotate. The
+            // core turns the picture with SET_ROTATION (slot-retro turns
+            // the frame), or in software if a frontend refuses it.
+            Core::BeetleCygne => {
+                core.set_option("wswan_rotate_display", if ws_upright(rom) { "portrait" } else { "landscape" });
+                core.set_option("wswan_rotate_keymap", "auto");
+                core.set_option("wswan_60hz_mode", if crate::runtime::handheld_core_60hz(75.47) {
+                    "enabled"
+                } else { "disabled" });
+            }
+        }
+        // The Neo Geo Pocket's and WonderSwan's own options from Settings >
+        // Systems (language, palette, audio filter).
+        for (key, value) in crate::settings::CoreExtras::current().options(platform, which) {
+            core.set_option(key, value);
         }
         // rcheevos shares ONE evaluator, protected against cross-console
         // memory reads. GB=4 / GBA=5 / GBC=6 use their own libretro maps.
@@ -1078,6 +1139,8 @@ impl GameSession {
             Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2
             | Platform::Saturn | Platform::Dreamcast
             | Platform::NeoGeo | Platform::Fds => None,
+            // No RetroAchievements for the Neo Geo Pocket and WonderSwan.
+            Platform::Ngp | Platform::Ws => None,
         };
         // Where a multi-disc game remembers the disc in the drive.
         let disc_memory = (platform.disc() && linked_boot.is_none())
@@ -1103,8 +1166,9 @@ impl GameSession {
         // Saves/bsnes/<game>.srm like every other core's. Geolith does the
         // same with its MVS NVRAM and memory card (Saves/Geolith/<game>.nv,
         // .mcr; it has no libretro save RAM): upstream Slot aliases it too.
-        // Nestopia writes an FDS game's disk the same way (<game>.sav).
-        let named_rom = if (matches!(which, Core::Bsnes | Core::Geolith)
+        // Nestopia writes an FDS game's disk the same way (<game>.sav), and
+        // Beetle NeoPop (.flash) and RACE (.ngf) their flash, as in RetroArch.
+        let named_rom = if (matches!(which, Core::Bsnes | Core::Geolith | Core::Neopop | Core::Race)
             || (which == Core::Nestopia && fds.is_some())) && linked_boot.is_none() {
             Some(named_rom_alias(storage, rom, rom_stem)?)
         } else { None };
@@ -1335,8 +1399,13 @@ impl GameSession {
             pointer_mode: crate::pointer_input::NONE, pointer_port: None, pointer_device: 0,
             pointer: slot_retro::Pointer::default(),
             frame_count: 0, palette_live, core_kind: which,
-            full_pad: matches!(platform, Platform::Snes | Platform::Md | Platform::Psx | Platform::NeoGeo),
-            second_player: !platform.handheld(), port2: 0, layouts: [None, None], fds,
+            full_pad: matches!(platform, Platform::Snes | Platform::Md | Platform::Psx | Platform::NeoGeo
+                | Platform::Ws),
+            upright: which == Core::BeetleCygne && ws_upright(rom),
+            colour: colour_cart(platform, rom),
+            // The Neo Geo Pocket and WonderSwan have no second pad: their
+            // link cable is another console.
+            second_player: !platform.handheld() && !matches!(platform, Platform::Ngp | Platform::Ws), port2: 0, layouts: [None, None], fds,
             blending: None, slot_blending: crate::frame_blend::Mode::Off,
             runahead_video: Vec::new(), runahead_size: (0, 0), runahead_state: Vec::new(),
             // bsnes shows the frame before an unserialize on the first run
@@ -1644,6 +1713,12 @@ impl GameSession {
     /// A second local player plays now: a home console game outside
     /// Multiplayer (Settings > Controls, Port 2).
     pub fn takes_port2(&self) -> bool { self.second_player && !self.in_multiplayer() }
+
+    /// A WonderSwan game held upright (turned on screen).
+    pub fn upright(&self) -> bool { self.upright }
+
+    /// A Neo Geo Pocket Color or WonderSwan Color game.
+    pub fn colour(&self) -> bool { self.colour }
 
     /// A home console game whose port 2 is the other console's right now.
     pub fn port2_is_remote(&self) -> bool { self.second_player && self.in_multiplayer() }
@@ -2278,6 +2353,14 @@ impl GameSession {
         } else if self.palette_live {
             self.set_core_option("mgba_gb_colors_preset", "0");
             self.set_core_option("mgba_gb_colors", name);
+        }
+    }
+
+    /// The Neo Geo Pocket's or WonderSwan's own options changed (Settings >
+    /// Systems): the core takes them at its next frame, without restarting.
+    pub fn apply_core_extras(&mut self, extras: crate::settings::CoreExtras, platform: Platform) {
+        for (key, value) in extras.options(platform, self.core_kind) {
+            self.set_core_option(key, value);
         }
     }
 
@@ -3181,6 +3264,68 @@ mod a13r3_generation_rejoin_tests {
         fs::write(&record, "../other").unwrap();
         assert!(active_export_filename(&root, id, Core::Mgba).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_state_generation_of_a_core_named_with_underscores_is_accepted() {
+        // Upstream #133: mednafen_wswan and mednafen_ngp hold '_'.
+        let root = fixture();
+        let id = "c0ffee";
+        for core in [Core::BeetleCygne, Core::Neopop, Core::Race] {
+            let record = root.join(format!("{id}.{}.state-generation.active", core.as_str()));
+            let key = format!("{id}.{}.gen-1234567", core.as_str());
+            fs::write(&record, &key).unwrap();
+            assert_eq!(active_state_generation(&root, id, core).unwrap(), Some(key.clone()), "{core:?}");
+            let name = active_export_filename(&root, id, core).unwrap();
+            assert_eq!(name, format!("{key}.retroarch-export.state.auto"));
+            // Still fail-closed: no nonce, a non-digit nonce, another core's.
+            for bad in [format!("{id}.{}.gen-", core.as_str()), format!("{id}.{}.gen-12a", core.as_str()),
+                format!("{id}.mgba.gen-1"), format!("{id}.{}.gen-1/2", core.as_str())] {
+                fs::write(&record, bad).unwrap();
+                assert!(active_state_generation(&root, id, core).is_err(), "{core:?}");
+            }
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn rom_file(name: &str, bytes: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("slot-wsngp-{}-{name}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn colour_carts_are_read_from_the_rom() {
+        // Neo Geo Pocket: header byte 0x23, 0x10 for the Color.
+        let mut ngp = vec![0u8; 0x40];
+        assert!(!colour_cart(Platform::Ngp, &rom_file("mono.ngp", &ngp)));
+        ngp[0x23] = 0x10;
+        assert!(colour_cart(Platform::Ngp, &rom_file("colour.ngc", &ngp)));
+        // WonderSwan: the footer's second byte (end - 9), bit 0.
+        let mut ws = vec![0u8; 0x100];
+        assert!(!colour_cart(Platform::Ws, &rom_file("mono.ws", &ws)));
+        let at = ws.len() - 9;
+        ws[at] = 1;
+        assert!(colour_cart(Platform::Ws, &rom_file("colour.wsc", &ws)));
+        // Whatever the file is called, and never for another system.
+        assert!(colour_cart(Platform::Ws, &rom_file("colour.ws", &ws)));
+        assert!(!colour_cart(Platform::Gbc, &rom_file("other.gbc", &ws)));
+        assert!(!colour_cart(Platform::Ngp, Path::new("/nonexistent/game.ngc")));
+    }
+
+    #[test]
+    fn an_upright_wonderswan_game_is_read_from_its_footer() {
+        // The footer is the last 10 bytes; its flags byte (index 6) bit 0.
+        let mut ws = vec![0u8; 0x100];
+        assert!(!ws_upright(&rom_file("sideways.ws", &ws)));
+        let at = ws.len() - 10 + 6;
+        ws[at] = 0x05;
+        assert!(ws_upright(&rom_file("upright.ws", &ws)));
+        ws[at] = 0x04;
+        assert!(!ws_upright(&rom_file("flags.ws", &ws)));
+        assert!(!ws_upright(&rom_file("short.ws", &[1, 2, 3])));
     }
 }
 

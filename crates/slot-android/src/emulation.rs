@@ -192,7 +192,8 @@ impl EmulationProfile {
                 self.screen_shader=Some(view.shader_gba),
             // The paused game's rows send each system's own key (21 GBC
             // shader, 22/23/24 corrections); 1 and 2 are the old shared ones.
-            1|21|47..=49|70|73|103 if platform!=Platform::Gba =>
+            1|21|47..=49|70|73|103|settings::SHADER_NGP_KEY|settings::SHADER_WS_KEY
+                if platform!=Platform::Gba =>
                 self.screen_shader=Some(view.shader_for(platform)),
             2|22|23|24 => self.colour_correction_override=Some(view.colour_for(platform)),
             25..=27|44..=46|72|75|105 => self.screen_bezel=Some(view.bezel_for(platform)),
@@ -207,8 +208,10 @@ impl EmulationProfile {
             7 => self.turbo_override=Some(view.turbo),
             8 => self.rumble_override=Some(view.rumble),
             9 => self.eject_save_override=Some(view.eject_save),
-            60..=65|71|74 => self.blending_override=Some(view.blending_for(platform)),
-            66..=68 => self.lcd_effect_override=Some(view.lcd_effect_for(platform)),
+            60..=65|71|74|settings::BLENDING_NGP_KEY|settings::BLENDING_WS_KEY =>
+                self.blending_override=Some(view.blending_for(platform)),
+            66..=68|settings::LCD_EFFECT_NGP_KEY|settings::LCD_EFFECT_WS_KEY =>
+                self.lcd_effect_override=Some(view.lcd_effect_for(platform)),
             69 if platform==Platform::Md => self.dither_override=Some(view.dither_blend_md),
             _ => return false,
         }
@@ -638,6 +641,33 @@ mod tests {
             p.apply_visual_and_gameplay(&mut scoped,platform);
             assert_ne!(scoped.shader_for(platform),global.shader_for(platform),"{platform:?}");
         }
+    }
+
+    #[test]
+    fn a_neo_geo_pocket_or_wonderswan_games_look_is_its_own() {
+        // Shader, LCD Effect and Frame Blending changed in game are that
+        // game's; the system's defaults stay.
+        let global=Settings::default();
+        for platform in [Platform::Ngp,Platform::Ws] {
+            let keys=[Settings::home_shader_key(platform).unwrap(),
+                Settings::look_key(platform).unwrap(), Settings::blending_key(platform)];
+            let mut p=EmulationProfile::from_settings(&global);
+            for key in keys {
+                assert!(p.change_visual_and_gameplay(&global,platform,key,true),"{platform:?} {key}");
+            }
+            let mut scoped=global.clone();
+            p.apply_visual_and_gameplay(&mut scoped,platform);
+            assert_ne!(scoped.shader_for(platform),global.shader_for(platform),"{platform:?}");
+            assert_ne!(scoped.lcd_effect_for(platform),global.lcd_effect_for(platform),"{platform:?}");
+            assert_ne!(scoped.blending_for(platform),global.blending_for(platform),"{platform:?}");
+            // The other system keeps its own.
+            let other=if platform==Platform::Ngp {Platform::Ws} else {Platform::Ngp};
+            assert_eq!(scoped.shader_for(other),global.shader_for(other));
+        }
+        // Language, palette and audio filter are the system's, never a game's.
+        let mut p=EmulationProfile::from_settings(&global);
+        assert!(!p.change_visual_and_gameplay(&global,Platform::Ws,settings::WS_PALETTE_KEY,true));
+        assert!(!p.change_visual_and_gameplay(&global,Platform::Ngp,settings::NGP_LANGUAGE_KEY,true));
     }
 
     #[test]

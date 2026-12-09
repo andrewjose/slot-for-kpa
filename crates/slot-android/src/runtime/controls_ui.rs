@@ -139,7 +139,17 @@ impl Engine {
             Platform::Ps2 => "ps2",
             Platform::Saturn => "saturn",
             Platform::Dreamcast => "dreamcast",
+            Platform::Ngp => "ngp",
+            Platform::Ws => "ws",
         }
+    }
+
+    /// The Controls a page of the game being played edits: an upright
+    /// WonderSwan game's are filed apart ("wsv"), its buttons turned with
+    /// it (upstream 3.0).
+    fn game_system_key(&self, platform: Platform) -> &'static str {
+        let upright = platform == Platform::Ws && self.game.as_ref().is_some_and(GameSession::upright);
+        if upright { controls::WS_UPRIGHT_SYSTEM } else { Self::system_key(platform) }
     }
 
     /// The game being played, as its Controls are filed: its library URI.
@@ -148,7 +158,7 @@ impl Engine {
     }
 
     fn layout_scope(&self, platform: Platform, game: bool) -> Scope {
-        let system = Self::system_key(platform);
+        let system = if game { self.game_system_key(platform) } else { Self::system_key(platform) };
         match self.game_key().filter(|_| game) {
             Some(game) => Scope::Game { system, game },
             None => Scope::System(system),
@@ -167,7 +177,7 @@ impl Engine {
         let Some(game) = self.game.as_ref() else { return };
         let wanted = (self.controls_rev, turbo);
         if game.has_layouts() && self.layouts_for == Some(wanted) { return; }
-        let system = Self::system_key(self.current_cart_platform());
+        let system = self.game_system_key(self.current_cart_platform());
         let key = self.game_key();
         let default_xy = if turbo { XyRole::TurboAB } else { XyRole::BA };
         let layouts = [0, 1].map(|port| self.controls.resolve(system, key.as_deref(), port, default_xy));

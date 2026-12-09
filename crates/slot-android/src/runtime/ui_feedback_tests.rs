@@ -738,7 +738,8 @@ fn neo_geo_pages_follow_the_turbografx_cd_pattern() {
     assert_eq!(Engine::system_page_rows(Platform::NeoGeo), vec![120, 124, 90, 157, 158, 126, 125]);
     assert_eq!(Engine::system_page_keys(Platform::NeoGeo), vec![SCREEN_SIZE_KEY, 103, 105, 106, 107, 104, usize::MAX]);
     assert_eq!(Engine::screen_keys(Platform::NeoGeo), &[SCREEN_SIZE_KEY, 103, 105]);
-    assert_eq!(MENU_TEXT[SYSTEM_TITLES[SYSTEM_ORDER.len() - 1]], "Neo Geo");
+    let at = SYSTEM_ORDER.iter().position(|p| *p == Platform::NeoGeo).unwrap();
+    assert_eq!(MENU_TEXT[SYSTEM_TITLES[at]], "Neo Geo");
     assert_eq!(SETTING_VALUE_NAMES[core_value(Core::Geolith)], "Geolith");
     assert!(Core::single(Platform::NeoGeo) && !Platform::NeoGeo.disc());
     assert_eq!(Engine::system_key(Platform::NeoGeo), "neogeo");
@@ -1076,3 +1077,59 @@ fn a_held_select_reaches_the_game_live_once_no_hotkey_came() {
     assert!(engine.buttons & ButtonMask::SELECT == 0);
 }
 
+
+#[test]
+fn neo_geo_pocket_and_wonderswan_pages() {
+    use crate::settings::*;
+    let kpa = (960, 640);
+    // The Neo Geo Pocket picks Beetle NeoPop or RACE; Screen Size, Shader,
+    // LCD Effect, Frame Blending, Language, Controls. No Bezel row.
+    let rows = |platform| {
+        let mut rows = Engine::system_rows_on(platform, kpa).to_vec();
+        rows.extend(Engine::look_rows(platform).0);
+        rows.extend(Engine::extra_rows(platform).0);
+        rows
+    };
+    let keys = |platform| {
+        let mut keys = Engine::system_keys_on(platform, kpa).to_vec();
+        keys.extend(Engine::look_rows(platform).1);
+        keys.extend(Engine::extra_rows(platform).1);
+        keys
+    };
+    assert_eq!(rows(Platform::Ngp), vec![118, 120, 124, 131, 126, LANGUAGE_TEXT]);
+    assert_eq!(keys(Platform::Ngp), vec![CORE_NGP_KEY, SCREEN_SIZE_KEY, SHADER_NGP_KEY,
+        LCD_EFFECT_NGP_KEY, BLENDING_NGP_KEY, NGP_LANGUAGE_KEY]);
+    // The WonderSwan has one core: no Default Core row.
+    assert_eq!(rows(Platform::Ws), vec![120, 124, 131, 126, WS_PALETTE_TEXT, LANGUAGE_TEXT, AUDIO_FILTER_TEXT]);
+    assert_eq!(keys(Platform::Ws), vec![SCREEN_SIZE_KEY, SHADER_WS_KEY, LCD_EFFECT_WS_KEY,
+        BLENDING_WS_KEY, WS_PALETTE_KEY, WS_LANGUAGE_KEY, WS_AUDIO_FILTER_KEY]);
+    assert_eq!(Engine::screen_keys_on(Platform::Ws, kpa), &[SCREEN_SIZE_KEY, SHADER_WS_KEY]);
+    for (platform, title) in [(Platform::Ngp, "Neo Geo Pocket"), (Platform::Ws, "WonderSwan")] {
+        let at = SYSTEM_ORDER.iter().position(|p| *p == platform).unwrap();
+        assert_eq!(MENU_TEXT[SYSTEM_TITLES[at]], title);
+        assert_eq!(Engine::system_key(platform), if platform == Platform::Ngp { "ngp" } else { "ws" });
+    }
+    assert_eq!(Engine::core_key_platform(CORE_NGP_KEY), Some(Platform::Ngp));
+    assert_eq!(SETTING_VALUE_NAMES[core_value(Core::Neopop)], "Beetle NeoPop");
+    assert_eq!(SETTING_VALUE_NAMES[core_value(Core::Race)], "RACE");
+    assert_eq!(SETTING_VALUE_NAMES[core_value(Core::BeetleCygne)], "Beetle WonderSwan");
+    assert!(game_look_key(SHADER_WS_KEY) && game_look_key(LCD_EFFECT_NGP_KEY) && lcd_key(LCD_EFFECT_WS_KEY));
+    assert!(!game_look_key(WS_PALETTE_KEY));
+    // Every value the new rows show has a face.
+    let s = Settings::default();
+    let profile = crate::emulation::EmulationProfile::from_settings(&s);
+    let cores = Platform::ALL.map(Core::default_for);
+    for key in keys(Platform::Ngp).into_iter().chain(keys(Platform::Ws)) {
+        let face = setting_face(key, &s, &s, &profile, Platform::Ws, VideoMode::Aspect, &cores);
+        assert!(face.is_some_and(|f| f < SETTING_VALUE_NAMES.len()), "key {key}");
+    }
+    assert_eq!(SETTING_VALUE_NAMES[setting_face(WS_PALETTE_KEY, &s, &s, &profile, Platform::Ws,
+        VideoMode::Aspect, &cores).unwrap()], "GRAYSCALE");
+    assert_eq!(SETTING_VALUE_NAMES[setting_face(NGP_LANGUAGE_KEY, &s, &s, &profile, Platform::Ngp,
+        VideoMode::Aspect, &cores).unwrap()], "ENGLISH");
+    // The WonderSwan's 75.47 Hz takes the core's 60 Hz mode on a 60 Hz
+    // panel, not on one that shows every frame (151 Hz).
+    assert!(crate::runtime::handheld_core_60hz_for_display(75.47, 60.0));
+    assert!(!crate::runtime::handheld_core_60hz_for_display(75.47, 150.94));
+    assert!(crate::runtime::handheld_core_60hz_for_display(75.47, 0.0));
+}

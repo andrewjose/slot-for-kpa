@@ -308,6 +308,22 @@ static SAMPLE_RATE: AtomicI32 = AtomicI32::new(0);
 // RETROARCH pacing inputs from Kotlin: the panel refresh rate (mHz) and the
 // AudioTrack queue depth/capacity in frames, sampled by the audio worker.
 static DISPLAY_REFRESH_MILLIHZ: AtomicI32 = AtomicI32::new(0);
+
+/// Whether a handheld core whose own rate is `native_hz` (the WonderSwan's
+/// 75.47 Hz) should run its 60 Hz mode: yes unless the panel shows every
+/// frame at a whole multiple of its rate. Beetle WonderSwan keeps the
+/// game's and sound's speed by emulating the frames in between inside a
+/// 60 Hz callback. An unknown refresh counts as 60 Hz (upstream 3.0).
+pub(crate) fn handheld_core_60hz(native_hz: f64) -> bool {
+    let display_hz = f64::from(DISPLAY_REFRESH_MILLIHZ.load(Ordering::Acquire)) / 1000.0;
+    handheld_core_60hz_for_display(native_hz, display_hz)
+}
+
+pub(crate) fn handheld_core_60hz_for_display(native_hz: f64, display_hz: f64) -> bool {
+    if !(native_hz > 0.0) || !(display_hz > 0.0) { return true; }
+    let multiple = (display_hz / native_hz).round().max(1.0);
+    ((display_hz / native_hz) - multiple).abs() > 0.02
+}
 /// The fastest refresh the panel offers, in mHz (0 = unknown): Black Frame
 /// Insertion is offered when it is at least twice the game's.
 static MAX_REFRESH_MILLIHZ: AtomicI32 = AtomicI32::new(0);
@@ -617,7 +633,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 165] = [
+const MENU_TEXT: [&str; 170] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -783,7 +799,16 @@ const MENU_TEXT: [&str; 165] = [
     "Save Log",                           // 162, Interface: copy / share slot-log.txt
     "Clear Log",                          // 163, Interface
     "Previous Versions",                  // 164, Interface: step back to an older release
+    "Neo Geo Pocket",                     // 165, Settings > Systems
+    "WonderSwan",                         // 166, Settings > Systems
+    "Language",                           // 167, Neo Geo Pocket / WonderSwan (core option)
+    "Palette",                            // 168, WonderSwan black-and-white games
+    "Audio Filter",                       // 169, WonderSwan low-pass filter
 ];
+/// MENU_TEXT's Neo Geo Pocket / WonderSwan option rows.
+const LANGUAGE_TEXT: usize = 167;
+const WS_PALETTE_TEXT: usize = 168;
+const AUDIO_FILTER_TEXT: usize = 169;
 /// MENU_TEXT's Debug Log rows (Settings > Interface).
 const DEBUG_LOG_TEXT: usize = 161;
 const SAVE_LOG_TEXT: usize = 162;
@@ -837,30 +862,38 @@ fn home_shader_platform(key: usize) -> Option<Platform> {
     Some(match key {
         47 => Platform::Nes, 48 => Platform::Snes, 49 => Platform::Md,
         70 => Platform::Psx, 73 => Platform::Tgcd, 103 => Platform::NeoGeo,
+        crate::settings::SHADER_NGP_KEY => Platform::Ngp,
+        crate::settings::SHADER_WS_KEY => Platform::Ws,
         _ => return None,
     })
 }
 /// In-game Screen keys that change the picture itself: the paused game's
 /// look is redone after them (each system's shader, palette, LCD Effect).
 fn game_look_key(key: usize) -> bool {
-    matches!(key, 0 | 1 | 3 | 21 | 47 | 48 | 49 | 66..=68 | 70 | 73 | 103)
+    use crate::settings::{SHADER_NGP_KEY, SHADER_WS_KEY};
+    matches!(key, 0 | 1 | 3 | 21 | 47 | 48 | 49 | 66..=68 | 70 | 73 | 103
+        | SHADER_NGP_KEY | SHADER_WS_KEY) || lcd_key(key)
 }
-/// Settings keys of the Game Boys' LCD Effect rows.
-fn lcd_key(key: usize) -> bool { (66..=68).contains(&key) }
+/// Settings keys of the LCD Effect rows: the Game Boys', the Neo Geo
+/// Pocket's and the WonderSwan's.
+fn lcd_key(key: usize) -> bool {
+    (66..=68).contains(&key)
+        || matches!(key, crate::settings::LCD_EFFECT_NGP_KEY | crate::settings::LCD_EFFECT_WS_KEY)
+}
 
 /// Settings > Systems, top to bottom.
-const SYSTEM_ORDER: [Platform; 9] = [
+const SYSTEM_ORDER: [Platform; 11] = [
     Platform::Gba, Platform::Gbc, Platform::Gb,
     Platform::Nes, Platform::Snes, Platform::Md, Platform::Psx, Platform::Tgcd,
-    Platform::NeoGeo,
+    Platform::NeoGeo, Platform::Ngp, Platform::Ws,
 ];
-const SYSTEM_TITLES: [usize; 9] = [91, 92, 93, 121, 122, 123, 135, 136, 155];
+const SYSTEM_TITLES: [usize; 11] = [91, 92, 93, 121, 122, 123, 135, 136, 155, 165, 166];
 // Special racks follow the supported platforms, not hard-coded GB-era indices.
 const RECENTS_RACK: usize = Platform::ALL.len();
 const FAVORITES_RACK: usize = RECENTS_RACK + 1;
 
 /// Every Settings value face, by index: setting_face gives these indices.
-const SETTING_VALUE_NAMES: [&str; 180] = ["2×", "3×", "4×", "6×", "ON", "OFF",
+const SETTING_VALUE_NAMES: [&str; 189] = ["2×", "3×", "4×", "6×", "ON", "OFF",
                               "LCD3x", "Grid", "Dot", "Simpletex",
                               "STANDARD", "RESPONSIVE", "1 FRAME", "2 FRAMES",
                               "DISPLAY SYNC", "TURBO A/B", "A/B",
@@ -924,7 +957,17 @@ const SETTING_VALUE_NAMES: [&str; 180] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                // then Region (AUTO is 172, JAPAN, USA, EUROPE).
                                "AUTO", "AES", "MVS", "UNIVERSE", "JAPAN", "USA", "EUROPE",
                                // 179: Band Colour > Custom, until a hex is chosen.
-                               "CUSTOM"];
+                               "CUSTOM",
+                               // 180: the Neo Geo Pocket's cores, then the WonderSwan's.
+                               "Beetle NeoPop", "RACE", "Beetle WonderSwan",
+                               // 183: Neo Geo Pocket / WonderSwan Language.
+                               "ENGLISH", "JAPANESE",
+                               // 185: WonderSwan Palette (WS_PALETTES' order).
+                               "GRAYSCALE", "WONDERSWAN", "WONDERSWAN COLOR", "SWANCRYSTAL"];
+/// SETTING_VALUE_NAMES' Language values (English, Japanese).
+const LANGUAGE_VALUE: usize = 183;
+/// SETTING_VALUE_NAMES' WonderSwan Palette values.
+const WS_PALETTE_VALUE: usize = 185;
 /// SETTING_VALUE_NAMES' Neo Geo System values; Region's are NEOGEO_REGION_VALUE.
 const NEOGEO_SYSTEM_VALUE: usize = 172;
 const NEOGEO_REGION_VALUE: usize = 172;
@@ -933,8 +976,9 @@ const BAND_VALUE: usize = 162;
 /// SETTING_VALUE_NAMES' Band Colour > Custom (after the Neo Geo values).
 const BAND_CUSTOM_VALUE: usize = 179;
 /// The first start pictures are the console bars: 2 official themes x
-/// back/front, then 3 themes x 7 families x back/front.
-const BAND_PICTURES: usize = 4 + 3 * 7 * 2;
+/// back/front, then 3 themes x every console bar (CONSOLE_SLOTS: the Neo
+/// Geo Pocket's and WonderSwans' since 3.0.15) x back/front.
+const BAND_PICTURES: usize = 4 + 3 * slot_ui::bitmaps::CONSOLE_SLOTS * 2;
 /// SETTING_VALUE_NAMES' Integer (No Crop), then 4:3.
 const SCREEN_FIT_VALUE: usize = 148;
 /// Library's rows (MENU_TEXT): ROM, BIOS, save and state folders, Share
@@ -1078,6 +1122,25 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
             crate::settings::NeoGeoRegion::Usa => NEOGEO_REGION_VALUE + 5,
             crate::settings::NeoGeoRegion::Europe => NEOGEO_REGION_VALUE + 6,
         },
+        crate::settings::SHADER_NGP_KEY => shader(scoped.shader_ngp),
+        crate::settings::SHADER_WS_KEY => shader(scoped.shader_ws),
+        crate::settings::BLENDING_NGP_KEY | crate::settings::BLENDING_WS_KEY =>
+            match scoped.blending_for(if key == crate::settings::BLENDING_NGP_KEY { Platform::Ngp } else { Platform::Ws }) {
+                crate::settings::Blending::Off => 5,
+                crate::settings::Blending::Mix => 96,
+                crate::settings::Blending::Ghosting => 97,
+            },
+        crate::settings::LCD_EFFECT_NGP_KEY | crate::settings::LCD_EFFECT_WS_KEY =>
+            match scoped.lcd_effect_for(if key == crate::settings::LCD_EFFECT_NGP_KEY { Platform::Ngp } else { Platform::Ws }) {
+                crate::settings::LcdEffect::Off => 5,
+                crate::settings::LcdEffect::Transparency => 111,
+                crate::settings::LcdEffect::Sunlight => 112,
+            },
+        crate::settings::NGP_LANGUAGE_KEY => LANGUAGE_VALUE + usize::from(settings.ngp_language.min(1)),
+        crate::settings::WS_LANGUAGE_KEY => LANGUAGE_VALUE + usize::from(settings.ws_language.min(1)),
+        crate::settings::WS_PALETTE_KEY => WS_PALETTE_VALUE
+            + usize::from(settings.ws_palette).min(crate::settings::WS_PALETTES.len() - 1),
+        crate::settings::WS_AUDIO_FILTER_KEY => if settings.ws_audio_filter {4} else {5},
         DEBUG_LOG_KEY => if settings.debug_log {4} else {5},
         108 => if settings.band_colour == crate::settings::BandColour::Custom { BAND_CUSTOM_VALUE }
             else { BAND_VALUE + crate::settings::BandColour::ALL.iter()
@@ -1104,7 +1167,7 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
                 PsxCard::Off => 5,
             }
         }
-        29..=31 | 41..=43 => core_value(Engine::core_key_platform(key)
+        29..=31 | 41..=43 | crate::settings::CORE_NGP_KEY => core_value(Engine::core_key_platform(key)
             .map_or(Core::Mgba, |platform| cores[platform as usize])),
         // Frame Blending, LCD Effect and Dither Blending: the game's own in
         // game, the system's default in Settings > Systems.
@@ -1171,6 +1234,7 @@ fn core_value(core: Core) -> usize {
         Core::PcsxRearmed => 114,
         Core::MednafenPceFast => 115,
         Core::Geolith => 160,
+        Core::Neopop => 180, Core::Race => 181, Core::BeetleCygne => 182,
         other => 70 + other.index() - Core::Fceumm.index(),
     }
 }
@@ -1686,6 +1750,7 @@ impl Engine {
         gpu.set_colour_correction(false);
         FF_AUDIO_ENABLED.store(settings.ff_sound, Ordering::Release);
         crate::debug_log::set_enabled(settings.debug_log);
+        crate::settings::CoreExtras::store(&settings);
         let visuals_root = PATHS.lock().unwrap_or_else(|e| e.into_inner())
             .as_ref().map(|(root, _)| root.clone());
         if let Some(root) = visuals_root.as_deref() {
@@ -1722,7 +1787,7 @@ impl Engine {
         let slot_dark_faces = (upload(&mut gpu), upload(&mut gpu));
         let slot_light_faces = (upload(&mut gpu), upload(&mut gpu));
         let footer_inked_dark_at_start = settings.appearance == crate::settings::Appearance::Light;
-        let home_slot_themes = [0usize, 1, 2].map(|_| [0usize, 1, 2, 3, 4, 5, 6]
+        let home_slot_themes = [0usize, 1, 2].map(|_| [(); slot_ui::bitmaps::CONSOLE_SLOTS]
             .map(|_| (upload(&mut gpu), upload(&mut gpu))));
         let home_slot_faces = home_slot_themes[settings.appearance.bar_theme()];
         // The home consoles' bars are open recesses like the GB/GBA bar
@@ -4731,6 +4796,14 @@ impl Engine {
                         // like everywhere else (Andrew, 2026-11-25).
                         109 if !self.inserted && !self.shelves[self.active].carts.is_empty() => {
                             let selected = &self.shelves[self.active].carts[self.shelves[self.active].index];
+                            // A WonderSwan cart doesn't open: its board has
+                            // no sockets (Beetle WonderSwan is its only core),
+                            // so it shakes, as on an empty shelf (upstream 3.0).
+                            if !slot_ui::cart_opens(selected) {
+                                self.refusal = Some(slot_ui::Refusal::started(
+                                    self.born.elapsed().as_millis() as u64));
+                                return;
+                            }
                             let face = board_face(selected);
                             if let Some(texture) = self.board_texture {
                                 self.gpu.update_face(texture, &face);
@@ -5066,7 +5139,7 @@ impl Engine {
             let platform = self.shelves[self.active].carts
                 .get(self.shelves[self.active].index)
                 .map_or(Platform::Gba, |cart|cart.platform);
-            NO_CHEATS.store(platform == Platform::NeoGeo, Ordering::Release);
+            NO_CHEATS.store(matches!(platform, Platform::NeoGeo | Platform::Ngp | Platform::Ws), Ordering::Release);
             let mut core = core_selection::selected_for(&storage, uri, platform);
             if core == Core::Gambatte && crate::game::gambatte_cannot_run(Path::new(local)) {
                 crate::game::log_launch_timing("MBC7 tilt cartridge: mGBA instead of Gambatte");
@@ -5283,7 +5356,7 @@ impl Engine {
             .unwrap_or_else(|| self.settings.blending_for(platform))
     }
     fn game_lcd_effect(&self, platform: Platform) -> crate::settings::LcdEffect {
-        if !matches!(platform, Platform::Gba | Platform::Gbc | Platform::Gb) {
+        if Settings::look_key(platform).is_none_or(|key| !lcd_key(key)) {
             return crate::settings::LcdEffect::Off;
         }
         self.game_emulation.and_then(|p| p.lcd_effect_override)
@@ -5380,7 +5453,8 @@ impl Engine {
             LcdFrom::Systems { platform, .. } => platform,
             LcdFrom::Pause { .. } => self.current_cart_platform(),
         };
-        if platform.handheld() { &LcdPage::LCD } else { &LcdPage::SCAN }
+        if platform.handheld() || matches!(platform, Platform::Ngp | Platform::Ws) { &LcdPage::LCD }
+        else { &LcdPage::SCAN }
     }
 
     /// A settings row whose A opens a parameter list: a Game Boy's LCD
@@ -5707,6 +5781,9 @@ impl Engine {
             // bezel where the screen leaves room (bezel_offered).
             (Platform::NeoGeo,false)=>&[120,124],
             (Platform::NeoGeo,true)=>&[120,124,90],
+            // Neo Geo Pocket and WonderSwan: Screen Size and Shader (no
+            // overlays); LCD Effect and Frame Blending follow (look_rows).
+            (Platform::Ngp | Platform::Ws,_)=>&[120,124],
             (Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast,_)=>&[],
         }
     }
@@ -5734,6 +5811,8 @@ impl Engine {
             (Platform::Tgcd,true)=>&[SCREEN_SIZE_KEY,73,75],
             (Platform::NeoGeo,false)=>&[SCREEN_SIZE_KEY,103],
             (Platform::NeoGeo,true)=>&[SCREEN_SIZE_KEY,103,105],
+            (Platform::Ngp,_)=>&[SCREEN_SIZE_KEY,crate::settings::SHADER_NGP_KEY],
+            (Platform::Ws,_)=>&[SCREEN_SIZE_KEY,crate::settings::SHADER_WS_KEY],
             (Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast,_)=>&[],
         }
     }
@@ -5755,17 +5834,31 @@ impl Engine {
         keys.push(Settings::blending_key(platform));
         (rows, keys)
     }
+    /// The Neo Geo Pocket's and WonderSwan's own core options, as row
+    /// labels and Settings keys: Settings > Systems only (they take effect
+    /// at once in a running game, and at the next start for Language).
+    fn extra_rows(platform: Platform) -> (Vec<usize>, Vec<usize>) {
+        use crate::settings::{NGP_LANGUAGE_KEY, WS_PALETTE_KEY, WS_LANGUAGE_KEY, WS_AUDIO_FILTER_KEY};
+        match platform {
+            Platform::Ngp => (vec![LANGUAGE_TEXT], vec![NGP_LANGUAGE_KEY]),
+            Platform::Ws => (vec![WS_PALETTE_TEXT, LANGUAGE_TEXT, AUDIO_FILTER_TEXT],
+                vec![WS_PALETTE_KEY, WS_LANGUAGE_KEY, WS_AUDIO_FILTER_KEY]),
+            _ => (Vec::new(), Vec::new()),
+        }
+    }
     /// A system's page: its own rows, LCD Effect or Dither Blending, Frame
-    /// Blending, then Controls (a page).
+    /// Blending, the core's own options, then Controls (a page).
     fn system_page_rows(platform: Platform) -> Vec<usize> {
         let mut rows = Self::system_rows(platform).to_vec();
         rows.extend(Self::look_rows(platform).0);
+        rows.extend(Self::extra_rows(platform).0);
         rows.push(125);
         rows
     }
     fn system_page_keys(platform: Platform) -> Vec<usize> {
         let mut keys = Self::system_keys(platform).to_vec();
         keys.extend(Self::look_rows(platform).1);
+        keys.extend(Self::extra_rows(platform).1);
         keys.push(usize::MAX);
         keys
     }
@@ -5823,6 +5916,12 @@ impl Engine {
             (Platform::NeoGeo,true,_)=>&[124,157,158],
             (Platform::NeoGeo,false,false)=>&[120,124,157,158],
             (Platform::NeoGeo,false,true)=>&[120,124,90,157,158],
+            // The Neo Geo Pocket picks Beetle NeoPop or RACE; the WonderSwan
+            // has one core. No overlays.
+            (Platform::Ngp,true,_)=>&[118,124],
+            (Platform::Ngp,false,_)=>&[118,120,124],
+            (Platform::Ws,true,_)=>&[124],
+            (Platform::Ws,false,_)=>&[120,124],
             (Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast,_,_)=>&[],
         }
     }
@@ -5863,6 +5962,10 @@ impl Engine {
             (Platform::NeoGeo,true,_)=>&[103,106,107],
             (Platform::NeoGeo,false,false)=>&[SCREEN_SIZE_KEY,103,106,107],
             (Platform::NeoGeo,false,true)=>&[SCREEN_SIZE_KEY,103,105,106,107],
+            (Platform::Ngp,true,_)=>&[crate::settings::CORE_NGP_KEY,crate::settings::SHADER_NGP_KEY],
+            (Platform::Ngp,false,_)=>&[crate::settings::CORE_NGP_KEY,SCREEN_SIZE_KEY,crate::settings::SHADER_NGP_KEY],
+            (Platform::Ws,true,_)=>&[crate::settings::SHADER_WS_KEY],
+            (Platform::Ws,false,_)=>&[SCREEN_SIZE_KEY,crate::settings::SHADER_WS_KEY],
             (Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast,_,_)=>&[],
         }
     }
@@ -5870,6 +5973,7 @@ impl Engine {
         match key {
             29=>Some(Platform::Gba), 30=>Some(Platform::Gbc), 31=>Some(Platform::Gb),
             41=>Some(Platform::Nes), 42=>Some(Platform::Snes), 43=>Some(Platform::Md),
+            crate::settings::CORE_NGP_KEY=>Some(Platform::Ngp),
             _=>None,
         }
     }
@@ -6374,6 +6478,7 @@ impl Engine {
     }
     fn persist_settings(&self) {
         crate::debug_log::set_enabled(self.settings.debug_log);
+        crate::settings::CoreExtras::store(&self.settings);
         if let Some(root) = storage_root().as_deref() {
             if let Err(error) = self.settings.save(root) {
                 set_error_message("Couldn't save settings.", &error);
@@ -6838,9 +6943,17 @@ impl Engine {
             UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
                 .push_back(41 + self.settings.orientation as i32);
         }
-        if (66..=68).contains(&key) || key == CURVE_KEY {
+        if lcd_key(key) || key == CURVE_KEY {
             if self.game.is_some() { self.apply_game_look(); }
             self.keep_lcd_integer();
+        }
+        // The Neo Geo Pocket's and WonderSwan's own options reach a game of
+        // that system at once (Language at its next start, as the cores say).
+        if matches!(key, crate::settings::NGP_LANGUAGE_KEY | crate::settings::WS_PALETTE_KEY
+            | crate::settings::WS_LANGUAGE_KEY | crate::settings::WS_AUDIO_FILTER_KEY) {
+            let platform = self.current_cart_platform();
+            let extras = crate::settings::CoreExtras::of(&self.settings);
+            if let Some(game) = self.game.as_mut() { game.apply_core_extras(extras, platform); }
         }
         if key == 5 {
             FF_AUDIO_ENABLED.store(self.settings.ff_sound, Ordering::Release);
@@ -9318,7 +9431,7 @@ impl StartJob {
             jobs.extend([StartJob::Band(back), StartJob::Band(front)]);
         }
         for theme in 0..3 {
-            for family in 0..7 {
+            for family in 0..slot_ui::bitmaps::CONSOLE_SLOTS {
                 let (back, front) = home_slot_png(family, theme);
                 jobs.extend([StartJob::Band(back), StartJob::Band(front)]);
             }
@@ -9432,7 +9545,8 @@ fn pick_closer(
     cart: Option<&slot_store::Cart>,
 ) -> Option<slot_ui::SlotCloser> {
     faces?;
-    closers[cart.and_then(slot_ui::bitmaps::home_slot_family)?]
+    // The Neo Geo Pocket's and WonderSwans' bars (families 7-9) have none.
+    closers.get(cart.and_then(slot_ui::bitmaps::home_slot_family)?).copied().flatten()
 }
 
 /// The screen columns the core picker covers at `progress`.

@@ -160,7 +160,9 @@ pub fn write_system_mode(root: &Path, platform: Platform, mode: VideoMode) -> st
 /// picture then fills it and neither Screen Size nor a bezel is offered,
 /// as GBA on the KONKR's 3:2 screen.
 pub fn screen_fits(platform: Platform, panel: (u32, u32)) -> bool {
-    let shape = if platform.handheld() {
+    // The handhelds' LCDs (the Neo Geo Pocket's and WonderSwan's too):
+    // the picture's own shape.
+    let shape = if platform.handheld() || matches!(platform, Platform::Ngp | Platform::Ws) {
         let (w, h) = platform.picture();
         w as f32 / h as f32
     } else {
@@ -328,7 +330,9 @@ pub fn watomsk_fit(bezel: Bezel, platform: Platform, mode: VideoMode, panel: (u3
                 None
             }
         }
-        Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast => None,
+        // No overlays for the Neo Geo Pocket and WonderSwan.
+        Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast
+        | Platform::Ngp | Platform::Ws => None,
     }
 }
 
@@ -343,7 +347,8 @@ pub fn bezel_offered(platform: Platform, panel: (u32, u32)) -> bool {
         // narrower ones (every home console has a band logo).
         Platform::Nes | Platform::Snes | Platform::Psx | Platform::Tgcd | Platform::NeoGeo | Platform::Fds =>
             !(4.0 / 3.0 * 0.99..=4.0 / 3.0 * 1.01).contains(&a),
-        Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast => false,
+        Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast
+        | Platform::Ngp | Platform::Ws => false,
     }
 }
 
