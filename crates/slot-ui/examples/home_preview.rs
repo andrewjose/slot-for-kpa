@@ -61,6 +61,46 @@ fn main() {
         let finish = shell.map_or(ShellFinish::Solid, |s| s.finish);
         println!("{i:02}\t{stem}\t{:?}\t{:?}\tbattery={battery}", slot_ui::body_of(&cart), finish);
     }
+    // Disc art: HOME_PREVIEW_DISC=<png> (a disc scan on a transparent ground) makes the
+    // PS2, Saturn, PlayStation and Dreamcast games below wear the disc (their label gets a
+    // `.kind` = disc sidecar, as Android writes it); the last one has no disc art and keeps
+    // its case and box (HOME_PREVIEW_COVER). Prints the shelf box of each for the contact sheet.
+    if let Some(disc) = std::env::var_os("HOME_PREVIEW_DISC").map(PathBuf::from) {
+        let labels = dir.join("disc-labels");
+        std::fs::create_dir_all(&labels).unwrap();
+        let games: &[(&str, Platform, bool)] = &[
+            ("Gran Turismo 4 (USA)", Platform::Ps2, true),
+            ("Panzer Dragoon Saga (USA)", Platform::Saturn, true),
+            ("Crash Bandicoot (USA)", Platform::Psx, true),
+            ("Shenmue (USA)", Platform::Dreamcast, true),
+            ("Okami (USA)", Platform::Ps2, false),
+            ("Sonic Adventure (USA)", Platform::Dreamcast, false),
+        ];
+        for (i, (stem, platform, has_disc)) in games.iter().enumerate() {
+            let source = if *has_disc { Some(disc.clone()) } else { std::env::var_os("HOME_PREVIEW_COVER").map(PathBuf::from) };
+            let label = source.map(|src| {
+                let file = labels.join(format!("{i}.png"));
+                std::fs::copy(src, &file).unwrap();
+                if *has_disc { std::fs::write(labels.join(format!("{i}.kind")), "disc").unwrap(); }
+                file
+            });
+            let mut cart = Cart {
+                platform: *platform,
+                stem: stem.to_string(),
+                rom: PathBuf::from(format!("{stem}.chd")),
+                label,
+                title: stem.to_string(),
+                code: String::new(),
+                shell: None,
+                battery: false,
+            };
+            slot_ui::refresh_disc_shell(&mut cart);
+            save(&dir, &format!("disc_{i}_closed.png"), &slot_ui::cart_face_with_material(&cart, None));
+            save(&dir, &format!("disc_{i}_open.png"), &slot_ui::board_face(&cart));
+            let (sw, sh) = slot_ui::shelf_box_for(&cart);
+            println!("disc_{i}\t{stem}\t{:?}\tshelf={sw:.1}x{sh:.1}", slot_ui::body_of(&cart));
+        }
+    }
     for (p, name) in [(Platform::Nes, "nes"), (Platform::Snes, "snes"), (Platform::Md, "md"), (Platform::Psx, "psx")] {
         let core = slot_store::Core::primary_for(p);
         save(&dir, &format!("chip_{name}.png"), &slot_ui::home_chip_face(p, Some(core)));

@@ -170,15 +170,19 @@ fn outlines(platform: Platform) -> Vec<(&'static str, Outline)> {
         Platform::Snes => &[("Super Nintendo", Outline::Snes), ("Super Nintendo US", Outline::SnesUs)][..],
         Platform::Md => &[("Mega Drive", Outline::MegaDrive), ("Mega Drive Japan", Outline::MegaDriveJp),
             ("Mega Drive EA", Outline::MegaDriveEa)][..],
-        Platform::Psx => &[("Jewel case", Outline::JewelCase), ("UMD case", Outline::Umd)][..],
-        Platform::Tgcd => &[("TurboGrafx-CD case", Outline::TgCd), ("Jewel case", Outline::JewelCase), ("UMD case", Outline::Umd)][..],
-        Platform::Psp => &[("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase)][..],
+        // Every disc system may also show its bare disc (the printed face):
+        // Automatic does it by itself for a game that has disc art.
+        Platform::Psx => &[("Jewel case", Outline::JewelCase), ("UMD case", Outline::Umd), ("Disc", Outline::Disc)][..],
+        Platform::Tgcd => &[("TurboGrafx-CD case", Outline::TgCd), ("Jewel case", Outline::JewelCase), ("UMD case", Outline::Umd),
+            ("Disc", Outline::Disc)][..],
+        Platform::Psp => &[("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase), ("Disc", Outline::Disc)][..],
         Platform::N64 => &[("Cartridge", Outline::N64)][..],
         Platform::NeoGeo => &[("Cartridge", Outline::NeoGeo)][..],
         Platform::Fds => &[("Disk card", Outline::Fds)][..],
-        Platform::Saturn => &[("Saturn case", Outline::Saturn), ("Jewel case", Outline::JewelCase)][..],
-        Platform::Dreamcast => &[("Dreamcast case", Outline::Dreamcast), ("Jewel case", Outline::JewelCase)][..],
-        Platform::Ps2 => &[("DVD case", Outline::Dvd), ("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase)][..],
+        Platform::Saturn => &[("Saturn case", Outline::Saturn), ("Jewel case", Outline::JewelCase), ("Disc", Outline::Disc)][..],
+        Platform::Dreamcast => &[("Dreamcast case", Outline::Dreamcast), ("Jewel case", Outline::JewelCase), ("Disc", Outline::Disc)][..],
+        Platform::Ps2 => &[("DVD case", Outline::Dvd), ("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase),
+            ("Disc", Outline::Disc)][..],
         Platform::Gba => &[][..],
     });
     out
@@ -390,7 +394,9 @@ impl Studio {
             // Not in the library's index (a test cart): the shelf's own.
             matches!(platform, Platform::Nes | Platform::Snes | Platform::Md)
                 .then(|| slot_ui::home_shell(platform, &cart.stem, "", "")).flatten()
-        });
+        })
+        // A disc system's game whose label is disc art: Automatic is the disc.
+        .or_else(|| slot_ui::disc_art_shell(platform, cart.label.as_deref()));
         let stored = cart.shell.filter(|s| Some(*s) != auto);
         let mut colours = Vec::new();
         let mut start = (0, 0, 0);
@@ -978,6 +984,8 @@ impl Engine {
             for (index, cart) in shelf.carts.iter_mut().enumerate() {
                 if cart.rom.to_string_lossy() != uri { continue; }
                 if let (Some(choice), Some(auto)) = (shell, auto) {
+                    // Automatic on a disc system's game with disc art is the disc.
+                    let auto = auto.or_else(|| slot_ui::disc_art_shell(cart.platform, cart.label.as_deref()));
                     cart.shell = crate::library::chosen_shell(cart.platform, auto, choice);
                 }
                 redraw.push((sid, index));

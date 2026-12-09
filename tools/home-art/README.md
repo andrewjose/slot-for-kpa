@@ -36,7 +36,7 @@ A published set carries both attributions.
 
 ## Shelf moulds (shape art)
 
-`neogeo.py`, `n64.py`, `dvdcase.py`, `tgcd.py` (and `jewelcase.py`, `umd.py`, ...) draw the home-shelf cart
+`neogeo.py`, `n64.py`, `dvdcase.py`, `tgcd.py`, `disc.py` (the bare disc for disc art) (and `jewelcase.py`, `umd.py`, ...) draw the home-shelf cart
 shells into `assets/home/<name>_{neutral,board,board_battery}.png`, `_shell.svg`, `_chip.svg`; run each from
 the repository root (`python3 tools/home-art/neogeo.py`). `shape.py` is the shared helper that draws a
 silhouette mask at 6x and gives the shell its rim and inner line. The label well, footprints and title

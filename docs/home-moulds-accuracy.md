@@ -24,3 +24,25 @@ Measured from the reference photos (pixel profiles), logical px, canvas 312 wide
 - DVD: the old well 268x377 sat in a 312x420 case; case is now 0.711, hinge a thin 6 px edge at x3..9, well is 85% of the front. `DVD_GROW` is now 1.2*276/439. `NEOGEO_GROW` is removed (the cart is short now; the default 1.2 grow applies).
 - Tests: `home::tests` (neo_geo_..._small_landscape_label, n64_..._portrait_label_bay, ps2_..._dvd_case..., tg_cd_games_...), `every_mould_decodes_at_its_size`, `every_home_cart_stands_inside_the_screen`.
 - Not verified: the look on a real device or at 2x/3x density; the preview was rendered on the host with `home_preview`.
+
+## Bare disc (disc systems with disc art)
+
+### 1. Plain language
+A PlayStation, PS2, Saturn or Dreamcast game that has a printed disc picture now shows on the shelf as a round silver disc with that picture on it, a hole in the middle and a clear ring around the hole, like a real disc. Games without a disc picture keep their case and box cover, so a shelf can hold both.
+
+### 2. Engineer level
+- The disc is one more mould, `HomeMould::Disc`: 312 x 312, a silver rim, a hub hole (transparent, 12.5% of the radius) and a clear stacking ring (half opaque, to 28%). Its well is the printed face (300 x 300). The scan is cut to the circle and the hub hole by `disc_face_mask` before it is drawn, so a scan trimmed to any square-ish size fits; it never adds coverage, so applying it twice is harmless.
+- Which mould a game uses is decided from the label: Android writes `<label>.kind` = `disc` beside a label made from a disc scan; `refresh_disc_shell` turns that into the automatic shell `Outline::Disc`. A shape picked in Cart Studio always wins; "Disc" is one of its Shape choices on every disc system.
+- The disc is drawn as tall as a jewel case on the shelf (`DISC_GROW`), so mixed rows stay level.
+
+### 3. Deep technical
+| Mould | Size | Well (x,y,w,h) | Hole r | Clear ring r | Sticker / title |
+|---|---|---|---|---|---|
+| disc | 312x312 | 6,6,300,300 | 19.25 (0.125 of 154; 0.1283 of the face's 150) | 43.6 (0.283 R) | sticker 81,206 150x34; title 91,76 130x30 |
+
+- Real disc: 120 mm, hole 15 mm, clear ring about 34 mm; scaled so R = 154 px (2 px margin). `tools/home-art/disc.py` draws the neutral (grey 128, tinted by the Overlay blend like the other moulds, plain colour 196,200,208), the data-side board and the svgs, via `shape.mask` / `shape.shell` at 6x.
+- `shell_face` skips the label-box exemption for the disc (it would paint a grey square under the scan) and `shade_label_well` is skipped; `clip_to_silhouette` keeps the hole and corners clear and the clear ring at alpha 128, and the hit mask is the circle.
+- `DISC_HUB_HOLE = 19.25 / 150` in `home_art.rs` is the face mask's hole; keep it equal to the script's `HOLE / 150`. The mask is anti-aliased by 1 px at the outer edge and at the hole.
+- Selection: `label_is_disc` (label file must exist, `.kind` trimmed == `disc`), `disc_art_shell`, `refresh_disc_shell` (leaves any shell that is not the automatic disc). Applied at shelf build (runtime.rs, where the label path is attached) and in `reload_cart_label`, where the texture is redrawn at the new size.
+- Not verified: the look on a real device and at 2x/3x density (only rendered on the host from a synthetic scan), and real LaunchBox discs.
+

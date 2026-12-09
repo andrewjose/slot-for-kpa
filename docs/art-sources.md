@@ -9,16 +9,21 @@ Every game on the shelf wears a picture. For the systems drawn as cartridges
 (Nintendo 64, Neo Geo, Famicom Disk System) slot. now looks first for a photo of
 the real cartridge's label and puts that on the cart; if no such photo exists
 for a game, it uses the box cover exactly as before. For the systems drawn as
-cases (PlayStation, PS2, Saturn, Dreamcast, PSP) nothing changes yet: they keep
-their box covers. Slot. can already find the printed disc face for the four disc
-systems, but it is switched off until the shelf can show a round disc instead
-of a case.
+cases, it now does the same for PlayStation, PS2, Saturn and Dreamcast: a game
+that has a printed disc picture shows as a round disc on the shelf, with that
+picture on it, and a game with no disc picture keeps its case and box cover
+exactly as before, so one shelf can mix both. PSP and TurboGrafx-CD games keep
+their cases and boxes. In Cart Studio the Shape row has a new "Disc" choice for
+any disc system's game (and the case shapes for a game that shows as a disc);
+Automatic means the disc where there is disc art.
 
 What you will notice, once the new art list is published and the app is
 updated: N64 / Neo Geo / Disk System games that LaunchBox has a cart photo for
 show the cart's label instead of a box. Games already labelled keep their label
-(use Cart Studio to change one). Games that found no art before are tried once
-more.
+(use Cart Studio to change one; Library > Redo All Labels looks again). Games
+that found no art before are tried once more. A PlayStation, PS2, Saturn or
+Dreamcast game that already has a box label keeps its case until its label is
+redone and LaunchBox turns out to have its disc.
 
 Neo Geo `.zip` files: a zip that holds a `.neo` file (for example `mslug3.zip`)
 is recognised by its name like the `.neo` itself. A raw MAME set (the zip of
@@ -62,11 +67,17 @@ is squeezed or cropped to that, so the home-art moulds should move to label-shap
 wells if cart art is to show whole.
 
 `<label>.kind` (next to the label PNG, content `cart` or `disc`) records that
-the label is cart or disc art rather than a box; no file means a box. Nothing
-reads it yet (Rust `borrowed_label` reads `.title` the same way).
+the label is cart or disc art rather than a box; no file means a box. Rust
+reads it with `home::label_is_disc` (as `borrowed_label` reads `.title`): a disc
+system's game whose label file exists and whose kind is `disc` gets the
+automatic shell `Outline::Disc`, i.e. `HomeMould::Disc`; every other game keeps
+its case. The runtime applies it when the shelves are built (the label path is
+attached) and when `nativeReloadCartLabel` brings a new label
+(`refresh_disc_shell`: the cart changes shape and its texture is redrawn at the
+new size). A shape Cart Studio saved always wins over the automatic disc.
 
-`DiscLabels` state: the cart-shelf misses recorded before this change are
-dropped once (key `_cart_art_v1` in `disc-labels-v3.json`).
+`DiscLabels` state: the cart-shelf and disc-system misses recorded before this
+change are dropped once (key `_cart_art_v2` in `disc-labels-v3.json`).
 
 ScreenScraper (`HomeCartLabels`) only serves NES, SNES and Mega Drive: its
 platform list, shell/region logic and CRC lookup are specific to them, and a
@@ -79,14 +90,16 @@ verify against its systemesListe), a name-based lookup, and the existing
 developer credentials (`SCREENSCRAPER_DEV_ID`, `SCREENSCRAPER_DEV_PASSWORD`,
 `SCREENSCRAPER_SOFTNAME` build secrets, absent in a fork's build).
 
-Disc art for case systems: `CartArt.DISC_ON_SHELF = false`. Set it true to
-make PSX / PS2 / Saturn / Dreamcast look up "Disc" art first (the same path,
-`.kind` = `disc`); do that only together with a disc-shaped shelf item
-(needs: a round mould in `crates/slot-ui` and `tools/home-art`; art fitted to
-a circle with the hub hole punched out and the label ring kept; a platform
-setting choosing disc or case per game from `.kind`; the case + box as the
-fallback when a game has no disc art; Cart Studio's Real Label and Picture
-choices kept working for both).
+Disc art for case systems: `CartArt.DISC_ON_SHELF = true` makes PSX / PS2 /
+Saturn / Dreamcast look up "Disc" art first (`.kind` = `disc`). The shelf item is
+`HomeMould::Disc` (312 x 312, `tools/home-art/disc.py`); the disc scan is cut to
+the circle with the hub hole punched out in Rust (`cart::disc_face_mask`,
+applied in `label_art_from_rgba`, the shelf's label loader and `cart_face_with`),
+so any square-ish scan fits; the case + box stay the fallback. PSP and TG-CD are
+not in `DISC_SYSTEMS`: their art is not looked up, but Studio can still pick the
+Disc shape for them. Cart Studio's Real Label and Picture choices work for
+both (the saved label keeps `.kind`, so what Studio previewed is what the shelf
+shows; pick a case shape to get the case back).
 
 ## 3. Deep technical
 
@@ -127,3 +140,26 @@ choices kept working for both).
   North America / Japan / Europe releases of popular games and thinner for the
   rest; Neo Geo (AES carts, some MVS) and Disk System are patchy. The workflow
   log prints "with cart/disc art" counts per system on the first real run.
+
+### Disc item (2026-12-08)
+
+- Rust: `Outline::Disc` ("disc", slot-store `cart_shell.rs`), `HomeMould::Disc`
+  (`home_art.rs`, art `disc_*`), `is_disc_platform`, `disc_shell`,
+  `label_is_disc`, `disc_art_shell`, `refresh_disc_shell` (`home.rs`),
+  `DISC_GROW` = 1.2 * 276 / 312 (the disc stands as tall as a jewel case on the
+  shelf and in the slot), `shell_face` draws a disc without the rectangular
+  well exemption (the colour reaches the rim and the clear ring stays clear),
+  `shade_label_well` is skipped for a disc.
+- `home_mould_of` accepts `Disc` for the six disc platforms (PSX, TGCD, PSP, PS2,
+  Saturn, Dreamcast); other systems ignore it.
+- Cart Studio: `auto` is the disc when the label is disc art
+  (`disc_art_shell`); the Shape list gains "Disc" on the six disc platforms.
+- Tests: `home::tests` (`the_disc_mould_...`, `the_label_kind_sidecar_...`,
+  `a_shelf_mixes_...`, `a_shape_cart_studio_picked_...`), `cart::disc_tests`,
+  `CartArtTest`, `DiscLabelsStateTest`. Preview:
+  `HOME_PREVIEW_DISC=disc.png HOME_PREVIEW_COVER=box.png cargo run -p slot-ui
+  --example home_preview -- OUT`.
+- Not verified: the look on a device; real LaunchBox disc scans (their trimming
+  and whether the hub hole is already transparent); `DiscLabels` Kotlin end to
+  end (only `CartArt`'s pure parts compiled and ran off-device).
+

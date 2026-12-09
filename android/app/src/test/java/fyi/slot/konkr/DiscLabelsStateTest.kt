@@ -14,8 +14,16 @@ class DiscLabelsStateTest {
             .put("neo", JSONObject().put("size", 1))
             .put("fds", JSONObject().put("size", 1))
             .put("psp", JSONObject().put("size", 1))
-        val all = listOf(disc("n64", "N64"), disc("neo", "NEOGEO"), disc("fds", "FDS"), disc("psp", "PSP"))
+            .put("ps2", JSONObject().put("size", 1))
+            .put("saturn", JSONObject().put("size", 1))
+            .put("tgcd", JSONObject().put("size", 1))
+        val all = listOf(disc("n64", "N64"), disc("neo", "NEOGEO"), disc("fds", "FDS"), disc("psp", "PSP"),
+            disc("ps2", "PS2"), disc("saturn", "SATURN"), disc("tgcd", "TGCD"))
         assertTrue(DiscLabels.recheckCartMisses(state, all))
+        // The disc systems with a disc item on the shelf are asked again too.
+        assertFalse(state.has("ps2"))
+        assertFalse(state.has("saturn"))
+        assertTrue(state.has("tgcd"))
         assertFalse(state.has("n64"))
         assertFalse(state.has("neo"))
         assertFalse(state.has("fds"))

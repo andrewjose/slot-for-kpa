@@ -1777,6 +1777,10 @@ impl Engine {
                     let filename = format!("{}.png", core_selection::key(&uri));
                     // Only app-private labels are used; never rewrite ROMs.
                     cart.label = Some(root.join("Labels").join(filename));
+                    // A disc system's game whose label is disc art (the
+                    // `.kind` sidecar) is drawn as a disc; the rest keep
+                    // their case and box.
+                    slot_ui::refresh_disc_shell(cart);
                 }
             }
             shelves.push(Shelf::new(carts));
@@ -5013,13 +5017,16 @@ impl Engine {
     // GPU texture uploads stay on their GL owner and are bounded per frame.
     /// A cart's label file changed: redraw its face on every shelf.
     fn reload_cart_label(&mut self, uri: &str) {
-        for shelf in &self.shelves {
-            for (index, cart) in shelf.carts.iter().enumerate() {
-                if cart.rom.to_string_lossy() == uri {
-                    if let Some(tex) = shelf.face(index) {
-                        let face = cart_face_with_material(cart, None);
-                        self.gpu.update_face(tex, &face);
-                    }
+        for shelf in &mut self.shelves {
+            for index in 0..shelf.carts.len() {
+                if shelf.carts[index].rom.to_string_lossy() != uri { continue; }
+                // The new label may be disc art where there was a box (or the
+                // reverse): the cart then changes shape, and its texture is
+                // redrawn at the new size (update_face resizes it).
+                slot_ui::refresh_disc_shell(&mut shelf.carts[index]);
+                if let Some(tex) = shelf.face(index) {
+                    let face = cart_face_with_material(&shelf.carts[index], None);
+                    self.gpu.update_face(tex, &face);
                 }
             }
         }

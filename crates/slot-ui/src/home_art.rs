@@ -52,6 +52,9 @@ pub enum HomeMould {
     Dreamcast,
     /// A TurboGrafx-CD / PC Engine CD case (wide black spine), drawn by tools/home-art/tgcd.py.
     TgCd,
+    /// A bare optical disc showing its printed face, drawn by tools/home-art/disc.py:
+    /// what a disc system's game wears when it has disc art.
+    Disc,
 }
 
 /// A mould's art and where things sit on it, in its logical pixels.
@@ -98,7 +101,7 @@ macro_rules! art {
 }
 
 // Printed by nes-megadrive/export_app.py.
-static ARTS: [MouldArt; 18] = [
+static ARTS: [MouldArt; 19] = [
     art!("nes", 352, (126, 0, 145, 239),
         [(40.6, 234.6, 101.0, 46.5), (170.4, 234.6, 101.0, 46.5)],
         (166.3, 103.6, 121.6, 39.5), [126, 126, 128], None),
@@ -176,11 +179,21 @@ static ARTS: [MouldArt; 18] = [
     art!("tgcd", 248, (54, 8, 250, 232),
         [(104.0, 180.0, 150.0, 34.0), (104.0, 180.0, 150.0, 34.0)],
         (114.0, 36.0, 130.0, 30.0), [24, 24, 26], None),
+    // Drawn by tools/home-art/disc.py: a 120 mm disc, 312 x 312, silver. The
+    // well is the printed face inside the rim (300 x 300, 1.0); the app cuts the
+    // art to that circle and the hub hole (cart.rs disc_face_mask). Opened: the
+    // data side with the core's name on a sticker.
+    art!("disc", 312, (6, 6, 300, 300),
+        [(81.0, 206.0, 150.0, 34.0), (81.0, 206.0, 150.0, 34.0)],
+        (91.0, 76.0, 130.0, 30.0), [196, 200, 208], None),
 ];
+
+/// A disc's hub hole as a fraction of the printed face's radius: 19.25 of 150 logical px.
+pub const DISC_HUB_HOLE: f32 = 19.25 / 150.0;
 
 
 impl HomeMould {
-    pub const ALL: [HomeMould; 18] = [
+    pub const ALL: [HomeMould; 19] = [
         HomeMould::Nes,
         HomeMould::Famicom,
         HomeMould::FamicomNamco,
@@ -199,6 +212,7 @@ impl HomeMould {
         HomeMould::Saturn,
         HomeMould::Dreamcast,
         HomeMould::TgCd,
+        HomeMould::Disc,
     ];
 
     pub fn index(self) -> usize {
@@ -220,7 +234,9 @@ impl HomeMould {
             }
             HomeMould::Snes | HomeMould::SnesUs => HomeSystem::Snes,
             HomeMould::MegaDrive | HomeMould::MegaDriveJp | HomeMould::MegaDriveEa => HomeSystem::Md,
-            HomeMould::JewelCase | HomeMould::Umd | HomeMould::Dvd | HomeMould::TgCd => HomeSystem::Disc,
+            HomeMould::JewelCase | HomeMould::Umd | HomeMould::Dvd | HomeMould::TgCd | HomeMould::Disc => {
+                HomeSystem::Disc
+            }
             HomeMould::NeoGeo => HomeSystem::NeoGeo,
             HomeMould::N64 => HomeSystem::N64,
             HomeMould::Fds => HomeSystem::Fds,
@@ -265,6 +281,7 @@ impl HomeMould {
             HomeMould::Saturn => "saturn",
             HomeMould::Dreamcast => "dreamcast",
             HomeMould::TgCd => "tgcd",
+            HomeMould::Disc => "disc",
         }
     }
 

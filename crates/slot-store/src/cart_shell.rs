@@ -39,10 +39,13 @@ pub enum Outline {
     Dreamcast,
     /// A TurboGrafx-CD / PC Engine CD case (jewel case, wide black spine).
     TgCd,
+    /// A bare optical disc showing its printed face: any disc system's
+    /// game that has disc art (the cases are for games that have only a box).
+    Disc,
 }
 
 impl Outline {
-    pub const NAMES: [(Outline, &'static str); 21] = [
+    pub const NAMES: [(Outline, &'static str); 22] = [
         (Outline::Auto, "auto"),
         (Outline::Notched, "notched"),
         (Outline::Rounded, "rounded"),
@@ -64,6 +67,7 @@ impl Outline {
         (Outline::Saturn, "saturn"),
         (Outline::Dreamcast, "dreamcast"),
         (Outline::TgCd, "tgcd"),
+        (Outline::Disc, "disc"),
     ];
 
     pub fn name(self) -> &'static str {
@@ -95,6 +99,8 @@ impl Outline {
             Outline::Saturn => Some(Platform::Saturn),
             Outline::Dreamcast => Some(Platform::Dreamcast),
             Outline::TgCd => Some(Platform::Tgcd),
+            // Any disc system's: the PlayStation's stands for them all, as the jewel case does.
+            Outline::Disc => Some(Platform::Psx),
         }
     }
 }

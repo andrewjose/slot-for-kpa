@@ -24,13 +24,18 @@ internal object CartArt {
     /** Systems drawn as cartridges: cart art first, the box otherwise. */
     val CART_SHELVES = setOf(Systems.N64, Systems.NEOGEO, Systems.FDS)
 
-    /** Systems drawn as cases: their disc face is looked up only while
-     *  DISC_ON_SHELF is true. */
+    /** Systems whose games the shelf can draw as a round disc (slot-ui's
+     *  `HomeMould::Disc`, chosen per game from the `.kind` sidecar): their
+     *  disc face is looked up first, the case and box art staying the
+     *  fallback for a game that has none. PSP and TurboGrafx-CD discs are
+     *  not here: the Rust side can draw a disc for them (Cart Studio, Shape
+     *  = Disc) but their art is not looked up yet. */
     val DISC_SYSTEMS = setOf(Systems.PSX, Systems.PS2, Systems.SATURN, Systems.DREAMCAST)
 
-    /** Off until the shelf has a disc-shaped item: a printed disc face in a
-     *  case's cover well would look wrong. */
-    const val DISC_ON_SHELF = false
+    /** On since the shelf has a disc-shaped item. Set false to go back to
+     *  boxes in cases everywhere (existing `.kind` = `disc` labels would then
+     *  still draw as discs until they are redone). */
+    const val DISC_ON_SHELF = true
 
     const val KIND_CART = "cart"
     const val KIND_DISC = "disc"

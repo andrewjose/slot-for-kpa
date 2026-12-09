@@ -34,6 +34,8 @@ impl HomeMould {
             HomeMould::Saturn => Platform::Saturn,
             HomeMould::Dreamcast => Platform::Dreamcast,
             HomeMould::TgCd => Platform::Tgcd,
+            // Any disc system's; the PlayStation's stands for them (see is_disc_platform).
+            HomeMould::Disc => Platform::Psx,
         }
     }
 
@@ -83,12 +85,21 @@ impl HomeMould {
             HomeMould::Saturn => Outline::Saturn,
             HomeMould::Dreamcast => Outline::Dreamcast,
             HomeMould::TgCd => Outline::TgCd,
+            HomeMould::Disc => Outline::Disc,
         }
     }
 
     pub fn of_outline(outline: Outline) -> Option<HomeMould> {
         HomeMould::ALL.into_iter().find(|m| m.outline() == outline)
     }
+}
+
+/// The systems whose games are discs: any of them may wear the bare-disc mould.
+pub fn is_disc_platform(platform: Platform) -> bool {
+    matches!(
+        platform,
+        Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast
+    )
 }
 
 /// The mould a home console cart is drawn with: the one its shell names
@@ -99,10 +110,56 @@ pub fn home_mould_of(cart: &Cart) -> Option<HomeMould> {
         cart.shell
             .and_then(|choice| HomeMould::of_outline(choice.outline))
             // Any disc may sit in either disc case (a jewel case for a PSP
-            // game, a UMD case for a PlayStation one).
-            .filter(|m| m.platform() == cart.platform || m.system() == HomeSystem::Disc && default.system() == HomeSystem::Disc)
+            // game, a UMD case for a PlayStation one), and any disc system's
+            // game may be the bare disc.
+            .filter(|m| {
+                m.platform() == cart.platform
+                    || m.system() == HomeSystem::Disc && default.system() == HomeSystem::Disc
+                    || *m == HomeMould::Disc && is_disc_platform(cart.platform)
+            })
             .unwrap_or(default),
     )
+}
+
+/// The shell a disc system's game wears automatically when it has disc art:
+/// the bare disc in its plain silver. None for a system that has no discs.
+pub fn disc_shell(platform: Platform) -> Option<ShellChoice> {
+    is_disc_platform(platform).then(|| ShellChoice {
+        outline: Outline::Disc,
+        colour: HomeMould::Disc.art().colour,
+        finish: ShellFinish::Solid,
+    })
+}
+
+/// Whether a label file is disc art (a printed disc face, as against a box):
+/// Android writes `<label>.kind` = `disc` beside a label it took from a disc
+/// scan (CartArt.markKind). No file, no sidecar or any other word: a box or
+/// cart label.
+pub fn label_is_disc(label: Option<&std::path::Path>) -> bool {
+    let Some(label) = label.filter(|l| l.is_file()) else { return false };
+    std::fs::read_to_string(label.with_extension("kind")).is_ok_and(|kind| kind.trim() == "disc")
+}
+
+/// The automatic shell of a disc system's game given its label: the bare
+/// disc when the label is disc art, otherwise None (its case, as ever).
+pub fn disc_art_shell(platform: Platform, label: Option<&std::path::Path>) -> Option<ShellChoice> {
+    disc_shell(platform).filter(|_| label_is_disc(label))
+}
+
+/// Brings a disc system's cart in line with its label's kind: a cart that
+/// wears no shell choice of its own (none, or the automatic disc) shows the
+/// disc when the label is disc art and its case otherwise; a shape Cart
+/// Studio picked stays. True when the cart's shell changed (its face needs
+/// drawing again, and its size may differ).
+pub fn refresh_disc_shell(cart: &mut Cart) -> bool {
+    let Some(auto) = disc_shell(cart.platform) else { return false };
+    if cart.shell.is_some_and(|s| s != auto) {
+        return false;
+    }
+    let new = disc_art_shell(cart.platform, cart.label.as_deref());
+    let changed = new != cart.shell;
+    cart.shell = new;
+    changed
 }
 
 fn decoded(bytes: &'static [u8], w: u32, h: u32) -> Vec<u8> {
@@ -183,6 +240,8 @@ pub fn home_shell(platform: Platform, stem: &str, region: &str, maker: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cart::body_of;
+    use crate::cart::Body;
 
     fn mould(platform: Platform, stem: &str, region: &str, maker: &str) -> HomeMould {
         let choice = home_shell(platform, stem, region, maker).unwrap();
@@ -246,6 +305,11 @@ mod tests {
             assert_eq!(HomeMould::of_name(m.name()), Some(m));
             // Each disc case is its own system's: the jewel case the
             // PlayStation's, the UMD case the PSP's.
+            // The bare disc is no system's default: it is chosen per game.
+            if m == HomeMould::Disc {
+                assert_eq!(slot_store::Outline::parse("disc"), Some(slot_store::Outline::Disc));
+                continue;
+            }
             let default = if m.system() == HomeSystem::Disc { m } else { HomeMould::default_of(m.system()) };
             assert_eq!(HomeMould::default_for(m.platform()), Some(default));
         }
@@ -351,6 +415,116 @@ mod tests {
         assert_eq!(HomeMould::of_name("tgcd"), Some(HomeMould::TgCd));
         assert_eq!(HomeMould::TgCd.system(), HomeSystem::Disc);
         assert_eq!(HomeMould::TgCd.platform(), Platform::Tgcd);
+    }
+
+
+    fn disc_cart(platform: Platform, label: Option<std::path::PathBuf>) -> Cart {
+        Cart {
+            platform,
+            stem: "Game (USA)".into(),
+            rom: "game.chd".into(),
+            label,
+            title: "Game".into(),
+            code: String::new(),
+            shell: None,
+            battery: false,
+        }
+    }
+
+    /// A label file in a fresh directory, with a `.kind` sidecar when given.
+    fn label_in(name: &str, kind: Option<&str>) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("slot-disc-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let label = dir.join("abc.png");
+        std::fs::write(&label, b"png").unwrap();
+        match kind {
+            Some(kind) => std::fs::write(dir.join("abc.kind"), kind).unwrap(),
+            None => drop(std::fs::remove_file(dir.join("abc.kind"))),
+        }
+        label
+    }
+
+    #[test]
+    fn the_disc_mould_is_a_round_312_square_with_a_hub_hole_and_a_clear_ring() {
+        assert_eq!(HomeMould::Disc.size(), (312, 312));
+        assert_eq!(HomeMould::of_name("disc"), Some(HomeMould::Disc));
+        assert_eq!(HomeMould::Disc.system(), HomeSystem::Disc);
+        let (lx, ly, lw, lh) = HomeMould::Disc.art().label;
+        assert_eq!((lw, lh), (300, 300), "the whole printed face, a square");
+        assert_eq!((lx, ly), (6, 6));
+        // The silhouette: opaque on the rim, clear ring half-covered, hole and corners empty.
+        let (w, _) = HomeMould::Disc.size();
+        let at = |x: u32, y: u32| mask(HomeMould::Disc)[(y * w + x) as usize];
+        assert_eq!(at(0, 0), 0, "corner");
+        assert_eq!(at(156, 156), 0, "hub hole");
+        assert_eq!(at(156, 4), 255, "rim");
+        assert_eq!(at(156, 156 - 30), 128, "clear stacking ring");
+        assert_eq!(at(156 + 100, 156), 255, "the face");
+    }
+
+    #[test]
+    fn the_label_kind_sidecar_makes_a_disc_system_game_wear_the_disc() {
+        let disc = label_in("disc", Some("disc"));
+        let cart_art = label_in("cart", Some("cart"));
+        let box_art = label_in("box", None);
+        for platform in [Platform::Psx, Platform::Ps2, Platform::Saturn, Platform::Dreamcast, Platform::Psp, Platform::Tgcd] {
+            let mut cart = disc_cart(platform, Some(disc.clone()));
+            assert!(refresh_disc_shell(&mut cart), "{platform:?}");
+            assert_eq!(home_mould_of(&cart), Some(HomeMould::Disc), "{platform:?}");
+            assert_eq!(body_of(&cart), Body::Home(HomeMould::Disc));
+            // No disc art (a box, or cart art): the case it always had.
+            for label in [Some(cart_art.clone()), Some(box_art.clone()), None] {
+                let mut cart = disc_cart(platform, label);
+                assert!(!refresh_disc_shell(&mut cart));
+                assert_eq!(home_mould_of(&cart), HomeMould::default_for(platform), "{platform:?}");
+            }
+        }
+        // A sidecar without its label file is stale: still a case.
+        let mut gone = disc_cart(Platform::Ps2, Some(disc.with_file_name("missing.png")));
+        assert!(!refresh_disc_shell(&mut gone));
+        assert_eq!(home_mould_of(&gone), Some(HomeMould::Dvd));
+        // Cartridge systems never wear the disc.
+        let mut n64 = disc_cart(Platform::N64, Some(disc));
+        assert!(!refresh_disc_shell(&mut n64));
+        assert_eq!(disc_shell(Platform::N64), None);
+        assert_eq!(home_mould_of(&n64), Some(HomeMould::N64));
+    }
+
+    #[test]
+    fn a_shelf_mixes_discs_and_cases_and_follows_the_label_when_it_changes() {
+        let disc = label_in("mix-disc", Some("disc"));
+        let mut with = disc_cart(Platform::Ps2, Some(disc.clone()));
+        let mut without = disc_cart(Platform::Ps2, None);
+        refresh_disc_shell(&mut with);
+        refresh_disc_shell(&mut without);
+        assert_eq!(body_of(&with), Body::Home(HomeMould::Disc));
+        assert_eq!(body_of(&without), Body::Home(HomeMould::Dvd));
+        assert_ne!(crate::cart::shelf_box_for(&with), crate::cart::shelf_box_for(&without));
+        // The disc stands as tall as a jewel case (276 at 1.2x).
+        let (dw, dh) = crate::cart::shelf_box(Body::Home(HomeMould::Disc));
+        assert!((dh - 331.2).abs() < 0.5 && (dw - dh).abs() < 0.5, "{dw}x{dh}");
+        // The label turns out to be a box (Cart Studio replaced it): the case returns.
+        std::fs::write(disc.with_extension("kind"), "cart").unwrap();
+        assert!(refresh_disc_shell(&mut with));
+        assert_eq!(body_of(&with), Body::Home(HomeMould::Dvd));
+    }
+
+    #[test]
+    fn a_shape_cart_studio_picked_beats_the_disc_art() {
+        let disc = label_in("studio", Some("disc"));
+        let case = ShellChoice { outline: Outline::Dvd, colour: [10, 10, 10], finish: ShellFinish::Solid };
+        let mut cart = disc_cart(Platform::Ps2, Some(disc.clone()));
+        cart.shell = Some(case);
+        assert!(!refresh_disc_shell(&mut cart));
+        assert_eq!(home_mould_of(&cart), Some(HomeMould::Dvd));
+        // And the disc can be picked on a game that has only a box.
+        let mut box_game = disc_cart(Platform::Saturn, None);
+        box_game.shell = disc_shell(Platform::Saturn);
+        assert_eq!(home_mould_of(&box_game), Some(HomeMould::Disc));
+        // Not on a cartridge system's cart, whatever its shell says.
+        let mut nes = disc_cart(Platform::Nes, None);
+        nes.shell = disc_shell(Platform::Psx);
+        assert_eq!(home_mould_of(&nes), Some(HomeMould::Nes));
     }
 
     #[test]

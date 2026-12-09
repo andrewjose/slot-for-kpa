@@ -217,6 +217,10 @@ const DVD_GROW: f32 = 1.2 * 276.0 / 439.0;
 const SATURN_GROW: f32 = 1.2 * 276.0 / 468.0;
 const DREAMCAST_GROW: f32 = 1.2 * 276.0 / 300.0;
 
+/// A bare disc (312 x 312) stands as tall as a jewel case (276 at 1.2x) on the
+/// shelf and in the slot, so a shelf that mixes discs and cases stays level.
+const DISC_GROW: f32 = 1.2 * 276.0 / 312.0;
+
 /// How much larger a cart is drawn once seated: SNES and Mega Drive carts,
 /// EA's included, fill their slot's recess, which is drawn to fit them.
 fn seat_grow(body: Body) -> f32 {
@@ -228,6 +232,7 @@ fn seat_grow(body: Body) -> f32 {
         Body::Home(HomeMould::Dvd) => DVD_GROW,
         Body::Home(HomeMould::Saturn) => SATURN_GROW,
         Body::Home(HomeMould::Dreamcast) => DREAMCAST_GROW,
+        Body::Home(HomeMould::Disc) => DISC_GROW,
         Body::Home(m) if m.system() != home::HomeSystem::Nes => 1.2,
         _ => 1.0,
     }
@@ -298,6 +303,10 @@ fn label_art(cart: &Cart, w: u32, h: u32) -> Option<Vec<u8>> {
 fn plain_label_art(cart: &Cart, w: u32, h: u32) -> Option<Vec<u8>> {
     let path = cart.label.as_deref()?;
     match body_of(cart) {
+        Body::Home(HomeMould::Disc) => art::fit_label(path, w, h).map(|mut rgba| {
+            mask_disc_face(&mut rgba, w, h);
+            rgba
+        }),
         Body::Home(_) => art::fit_label(path, w, h),
         _ => art::cover(path, w, h),
     }
@@ -427,8 +436,44 @@ pub fn label_art_from_rgba(cart: &Cart, src: &[u8], sw: u32, sh: u32) -> Option<
         return None;
     }
     match body_of(cart) {
+        // A disc scan (or any square-ish picture) is cut to the disc's circle
+        // with the hub hole out, so it fits however it was trimmed.
+        Body::Home(HomeMould::Disc) => art::fit_label_rgba(src, sw, sh, w, h).map(|mut rgba| {
+            mask_disc_face(&mut rgba, w, h);
+            rgba
+        }),
         Body::Home(_) => art::fit_label_rgba(src, sw, sh, w, h),
         _ => art::cover_rgba(src, sw, sh, w, h),
+    }
+}
+
+/// The printed face of a disc, `w` x `h` texels, as coverage: 255 inside the
+/// circle that touches the well's edges, 0 outside it and in the hub hole
+/// (`DISC_HUB_HOLE` of the radius), a texel of antialiasing at both edges.
+pub fn disc_face_mask(w: u32, h: u32) -> Vec<u8> {
+    let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
+    let outer = w.min(h) as f32 / 2.0;
+    let hole = outer * home::DISC_HUB_HOLE;
+    let mut out = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
+            let inside = (outer - d + 0.5).clamp(0.0, 1.0);
+            let beyond_hole = (d - hole + 0.5).clamp(0.0, 1.0);
+            out.push((inside * beyond_hole * 255.0).round() as u8);
+        }
+    }
+    out
+}
+
+/// Cuts a label (`w` x `h` straight RGBA) to the disc's face. Never adds
+/// coverage, so it can be applied twice.
+pub fn mask_disc_face(rgba: &mut [u8], w: u32, h: u32) {
+    if rgba.len() < (w * h * 4) as usize {
+        return;
+    }
+    for (px, cover) in rgba.chunks_exact_mut(4).zip(disc_face_mask(w, h)) {
+        px[3] = px[3].min(cover);
     }
 }
 
@@ -572,12 +617,20 @@ fn blend_over(dst: &mut [u8], src: &[u8]) {
 pub fn cart_face_with(cart: &Cart, art: Option<Vec<u8>>) -> CartFace {
     let s = spec(shape_of(cart));
     let mut face = shell_face(&s, &shell_for(cart));
-    let label = match art {
+    let mut label = match art {
         Some(rgba) => rgba,
         None => generated_label(&s, &label_text(cart)),
     };
+    let disc = s.body == Body::Home(HomeMould::Disc);
+    if disc {
+        // Whatever the label is (a scan, the generated one, a name band), only
+        // the round face shows.
+        let (_, _, lw, lh) = s.label;
+        mask_disc_face(&mut label, px(lw), px(lh));
+    }
     paste_label(&s, &mut face, &label);
-    if let Body::Home(_) = s.body {
+    // The well's edge shading is for a rectangular well, not a disc's face.
+    if matches!(s.body, Body::Home(_)) && !disc {
         shade_label_well(&s, &mut face);
     }
     clip_to_silhouette(&s, &mut face);
@@ -718,9 +771,13 @@ fn shell_face(s: &Spec, shell: &Shell) -> CartFace {
     // The label box stays opaque.
     let (lx, ly, lw, lh) = s.label;
     let (lx0, ly0, lx1, ly1) = (px(lx), px(ly), px(lx + lw), px(ly + lh));
+    // A disc's well is round and its silhouette already says where the face is:
+    // the whole disc takes the colour and its own alpha (the clear ring stays
+    // clear), and the art is cut to the circle before it is pasted.
+    let round = matches!(s.mould, Mould::Home(HomeMould::Disc));
     for y in 0..th {
         for x in 0..tw {
-            let on_label = (lx0..lx1).contains(&x) && (ly0..ly1).contains(&y);
+            let on_label = !round && (lx0..lx1).contains(&x) && (ly0..ly1).contains(&y);
             let i = ((y * tw + x) * 4) as usize;
             if !on_label {
                 for c in 0..3 {
@@ -890,5 +947,130 @@ mod dense_tests {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod disc_tests {
+    use super::*;
+    use slot_store::{ShellChoice, ShellFinish};
+
+    fn disc_cart() -> Cart {
+        Cart {
+            platform: Platform::Ps2,
+            stem: "Game (USA)".into(),
+            rom: "game.chd".into(),
+            label: None,
+            title: "Game".into(),
+            code: String::new(),
+            shell: home::disc_shell(Platform::Ps2),
+            battery: false,
+        }
+    }
+
+    #[test]
+    fn the_face_mask_is_a_circle_with_a_hub_hole() {
+        let n = 300;
+        let m = disc_face_mask(n, n);
+        let at = |x: u32, y: u32| m[(y * n + x) as usize];
+        assert_eq!(at(0, 0), 0, "corner");
+        assert_eq!(at(n - 1, n - 1), 0, "corner");
+        assert_eq!(at(150, 150), 0, "hub hole");
+        assert_eq!(at(150, 150 - 10), 0, "inside the hole radius (19.25)");
+        assert_eq!(at(150, 150 - 25), 255, "just outside the hole");
+        assert_eq!(at(150, 2), 255, "near the top edge");
+        assert_eq!(at(150 + 100, 150), 255);
+        // Diagonal: the circle's edge is 106 px out along each axis.
+        assert_eq!(at(150 + 110, 150 + 110), 0);
+        assert_eq!(at(150 + 100, 150 + 100), 255);
+        // Antialiased: some partial coverage at the rim, none far from it.
+        assert!(m.iter().any(|a| *a > 0 && *a < 255));
+        // Area is close to pi r^2 minus the hole.
+        let area: f32 = m.iter().map(|a| *a as f32 / 255.0).sum();
+        let want = std::f32::consts::PI * (150.0f32.powi(2) - 19.25f32.powi(2));
+        assert!((area - want).abs() / want < 0.01, "{area} vs {want}");
+    }
+
+    #[test]
+    fn any_square_ish_scan_is_cut_to_the_circle_whatever_it_was_trimmed_to() {
+        let cart = disc_cart();
+        let (lw, lh) = label_size(&cart);
+        assert_eq!((lw, lh), (300, 300));
+        let (w, h) = (px(lw), px(lh));
+        // A square opaque scan, a slightly wide one and a slightly tall one.
+        for (sw, sh) in [(500u32, 500u32), (560, 500), (480, 540)] {
+            let src = vec![255u8; (sw * sh * 4) as usize];
+            let out = label_art_from_rgba(&cart, &src, sw, sh).expect("fits");
+            assert_eq!(out.len(), (w * h * 4) as usize);
+            let a = |x: u32, y: u32| out[((y * w + x) * 4 + 3) as usize];
+            assert_eq!(a(0, 0), 0, "{sw}x{sh} corner");
+            assert_eq!(a(w / 2, h / 2), 0, "{sw}x{sh} hub hole");
+            assert_eq!(a(w / 2, h / 2 - h / 4), 255, "{sw}x{sh} face");
+        }
+        // Applying the mask twice changes nothing.
+        let src = vec![255u8; 500 * 500 * 4];
+        let once = label_art_from_rgba(&cart, &src, 500, 500).unwrap();
+        let mut twice = once.clone();
+        mask_disc_face(&mut twice, px(lw), px(lh));
+        assert_eq!(once, twice);
+    }
+
+    #[test]
+    fn a_case_keeps_its_rectangular_box_art_fit() {
+        let mut cart = disc_cart();
+        cart.shell = None;
+        let (lw, lh) = label_size(&cart);
+        let src = vec![255u8; 400 * 560 * 4];
+        let out = label_art_from_rgba(&cart, &src, 400, 560).unwrap();
+        // The DVD case's whole well is opaque: no circle, no hole.
+        assert!(out.chunks_exact(4).all(|p| p[3] == 255));
+        assert_eq!(out.len(), (px(lw) * px(lh) * 4) as usize);
+        assert_eq!(body_of(&cart), Body::Home(HomeMould::Dvd));
+    }
+
+    #[test]
+    fn the_disc_face_is_round_with_the_art_inside_and_the_hole_and_corners_clear() {
+        let mut cart = disc_cart();
+        let (lw, lh) = label_size(&cart);
+        // Opaque red art over the whole well, as a scan fitted to it.
+        let mut art = vec![0u8; (px(lw) * px(lh) * 4) as usize];
+        for p in art.chunks_exact_mut(4) {
+            p.copy_from_slice(&[220, 20, 20, 255]);
+        }
+        let face = cart_face_with(&cart, Some(art.clone()));
+        assert_eq!((face.w, face.h), (312, 312));
+        let w = px(312);
+        let px_at = |x: u32, y: u32| {
+            let i = ((y * w + x) * 4) as usize;
+            [face.rgba[i], face.rgba[i + 1], face.rgba[i + 2], face.rgba[i + 3]]
+        };
+        let c = w / 2;
+        assert_eq!(px_at(0, 0)[3], 0, "corner");
+        assert_eq!(px_at(c, c)[3], 0, "hub hole");
+        let on_face = px_at(c, c - w / 4);
+        assert_eq!(on_face, [220, 20, 20, 255], "the art shows on the face");
+        // The rim is the silver plastic, not the art.
+        let rim = px_at(c, px(3));
+        assert!(rim[3] == 255 && rim[0] != 220, "{rim:?}");
+        // Even art that fills a square (not pre-masked) is cut by the face itself.
+        assert_eq!(px_at(px(10), px(10))[3], 0, "outside the circle at the top-left");
+        // The generated label of a game with no scan is round too.
+        let generated = cart_face_with(&cart, None);
+        let gi = ((c * w + px(20)) * 4 + 3) as usize;
+        assert_eq!(generated.rgba[(px(10) * w + px(10)) as usize * 4 + 3], 0);
+        assert!(generated.rgba[gi] > 0);
+        // A user's colour is blended onto the rim and the plastic of the disc.
+        cart.shell = Some(ShellChoice { outline: slot_store::Outline::Disc, colour: [20, 20, 220], finish: ShellFinish::Solid });
+        let blue = cart_face_with(&cart, Some(art));
+        let rim = blue.rgba[((px(3) * w + c) * 4) as usize..][..3].to_vec();
+        assert!(rim[2] > rim[0], "{rim:?}");
+    }
+
+    #[test]
+    fn a_disc_hits_only_where_it_is() {
+        // The outline's mask is the circle: the corners miss.
+        let m = home::mask(HomeMould::Disc);
+        assert_eq!(m[0], 0);
+        assert!(m.iter().filter(|a| **a == 255).count() > 60_000);
     }
 }

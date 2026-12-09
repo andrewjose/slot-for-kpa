@@ -82,14 +82,15 @@ internal object DiscLabels {
     } catch (_: Exception) { null }
 
     /** Marks a state whose cart-shelf misses were dropped once for cart art. */
-    internal const val CART_ART_KEY = "_cart_art_v1"
+    internal const val CART_ART_KEY = "_cart_art_v2"
 
-    /** 2026-12-08: N64, Neo Geo and Disk System discs that found no box are
-     *  asked again, now that LaunchBox's cart art may have one. True when
-     *  the state changed (to be written). */
+    /** 2026-12-08: N64, Neo Geo and Disk System discs, and PlayStation, PS2,
+     *  Saturn and Dreamcast ones (their disc art), that found no box are
+     *  asked again, now that LaunchBox's cart or disc art may have one. True
+     *  when the state changed (to be written). */
     internal fun recheckCartMisses(state: JSONObject, all: List<Disc>): Boolean {
         if (state.optBoolean(CART_ART_KEY)) return false
-        for (disc in all) if (disc.platform in CartArt.CART_SHELVES) state.remove(disc.uri)
+        for (disc in all) if (CartArt.wantsMedia(disc.platform)) state.remove(disc.uri)
         state.put(CART_ART_KEY, true)
         return true
     }

@@ -51,12 +51,15 @@ pub use board::{
     SLIDE_SHARE, SLIDE_UP, SOCKET_H, SOCKET_U, SOCKET_V, SOCKET_W, TURN_PAD,
 };
 pub use cart::{
-    cart_box, cart_box_for, band_text, generated_label_art, label_file_art, label_name_band, borrowed_label, label_art_from_rgba, logo_label_art, body_box, body_of, body_seated_box, platform_body, seated_box_for, home_cart_shadow, Body, cart_face, cart_face_with, cart_face_with_material, cart_interior, cart_backing, is_clear, cart_shadow, clean_label, gb_cart_shadow, gb_label_panel,
+    cart_box, cart_box_for, band_text, generated_label_art, label_file_art, label_name_band, borrowed_label, label_art_from_rgba, logo_label_art, body_box, body_of, body_seated_box, platform_body, seated_box_for, shelf_box_for, home_cart_shadow, Body, cart_face, cart_face_with, cart_face_with_material, cart_interior, cart_backing, is_clear, cart_shadow, clean_label, gb_cart_shadow, gb_label_panel,
     gb_shell_of, label_colour, label_panel, label_rect, label_size, label_tags, label_text, seated_box,
     CartFace, CART_H, CART_W, GB_CART_H, GB_CART_W, GB_LABEL_H, GB_LABEL_W, GB_LABEL_X, GB_LABEL_Y,
     LABEL_H, LABEL_W, LABEL_X, LABEL_Y,
 };
-pub use home::{home_mould_of, home_shell, title_key, HomeMould, HOME_CART_W};
+pub use home::{
+    disc_art_shell, disc_shell, home_mould_of, home_shell, is_disc_platform, label_is_disc, refresh_disc_shell, title_key,
+    HomeMould, HOME_CART_W,
+};
 pub use clock::{clock_label, date_time_text, hhmm, set_clock_hint_face, ClockPicker, Field};
 pub use density::Face;
 pub use draw::{Draw, TexId, OUT_H, out_w};

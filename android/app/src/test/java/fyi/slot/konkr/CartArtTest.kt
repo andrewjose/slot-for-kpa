@@ -14,11 +14,20 @@ class CartArtTest {
         assertTrue(CartArt.wantsMedia("N64"))
         assertTrue(CartArt.wantsMedia("NEOGEO"))
         assertTrue(CartArt.wantsMedia("FDS"))
-        // Cases keep their box art until the shelf has a disc item.
-        assertFalse(CartArt.DISC_ON_SHELF)
-        for (system in listOf("PSX", "PS2", "SATURN", "DREAMCAST", "PSP", "TGCD")) assertFalse(system, CartArt.wantsMedia(system))
         assertEquals("cart", CartArt.kindOf("N64"))
         assertEquals("disc", CartArt.kindOf("PS2"))
+    }
+
+    @Test fun discArtIsLookedUpForTheFourSystemsThatHaveADiscItemOnTheShelf() {
+        // The shelf draws a round disc (slot-ui HomeMould::Disc) for these.
+        assertTrue(CartArt.DISC_ON_SHELF)
+        assertEquals(setOf("PSX", "PS2", "SATURN", "DREAMCAST"), CartArt.DISC_SYSTEMS)
+        for (system in listOf("PSX", "PS2", "SATURN", "DREAMCAST")) {
+            assertTrue(system, CartArt.wantsMedia(system))
+            assertEquals(system, "disc", CartArt.kindOf(system))
+        }
+        // PSP and TurboGrafx-CD keep their cases and box art.
+        for (system in listOf("PSP", "TGCD")) assertFalse(system, CartArt.wantsMedia(system))
     }
 
     @Test fun aCartRenderIsCutDownToItsLabelWindow() {
@@ -66,5 +75,26 @@ class CartArtTest {
         val box = CartArt.Rect(0, 0, 400, 360).let { CartArt.Rect(it.left + 1, it.top + 1, it.right - 1, it.bottom - 1) }
         val keep = CartArt.keep("N64", 402, 362, render(402, 362, box))!!
         assertTrue(keep.width.toFloat() / keep.height > 1.2f)
+    }
+
+    @Test fun theKindSidecarRoundTripsBesideTheLabel() {
+        val dir = java.nio.file.Files.createTempDirectory("kind").toFile()
+        try {
+            val label = java.io.File(dir, "abc123.png")
+            label.writeBytes(ByteArray(1))
+            assertNull(CartArt.kindOf(label))
+            CartArt.markKind(label, CartArt.KIND_DISC)
+            // slot-ui reads `<label>.kind` (label_is_disc), so the name must match.
+            assertEquals("disc", java.io.File(dir, "abc123.kind").readText())
+            assertEquals("disc", CartArt.kindOf(label))
+            CartArt.markKind(label, CartArt.KIND_CART)
+            assertEquals("cart", CartArt.kindOf(label))
+            // A label from the box (no kind) removes the marker: a case again.
+            CartArt.markKind(label, null)
+            assertNull(CartArt.kindOf(label))
+            assertFalse(java.io.File(dir, "abc123.kind").exists())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }
