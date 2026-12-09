@@ -25,16 +25,18 @@ class DiscLabelsStateTest {
         assertFalse(state.has(DiscLabels.CART_ART_KEY))
         assertTrue(DiscLabels.recheckCartMisses(state, all, true))
         // The disc systems with a disc item on the shelf are asked again too.
-        assertFalse(state.has("ps2"))
         assertFalse(state.has("saturn"))
         assertTrue(state.has("tgcd"))
-        assertFalse(state.has("n64"))
         assertFalse(state.has("neo"))
-        assertFalse(state.has("fds"))
+        // 3.0.13: N64, Disk System and PS2 are box art only; their misses are
+        // forgotten by dropStaleScans, not by this recheck.
+        assertTrue(state.has("n64"))
+        assertTrue(state.has("fds"))
+        assertTrue(state.has("ps2"))
         assertTrue(state.has("psp"))
         // A later miss is kept: the second call does nothing.
-        state.put("n64", JSONObject().put("size", 1))
+        state.put("neo", JSONObject().put("size", 1))
         assertFalse(DiscLabels.recheckCartMisses(state, all, true))
-        assertTrue(state.has("n64"))
+        assertTrue(state.has("neo"))
     }
 }

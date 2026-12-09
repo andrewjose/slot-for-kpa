@@ -9,20 +9,35 @@ class CartArtTest {
         if (x >= box.left && x < box.right && y >= box.top && y < box.bottom) 255 else 0
     }
 
-    @Test fun cartShelvesAreN64NeoGeoAndTheDiskSystemOnly() {
-        assertEquals(setOf("N64", "NEOGEO", "FDS"), CartArt.CART_SHELVES)
-        assertTrue(CartArt.wantsMedia("N64"))
+    @Test fun cartShelvesAreNeoGeoOnlyAndBoxArtSystemsAskForNoMedia() {
+        assertEquals(setOf("NEOGEO"), CartArt.CART_SHELVES)
         assertTrue(CartArt.wantsMedia("NEOGEO"))
-        assertTrue(CartArt.wantsMedia("FDS"))
-        assertEquals("cart", CartArt.kindOf("N64"))
-        assertEquals("disc", CartArt.kindOf("PS2"))
+        assertEquals("cart", CartArt.kindOf("NEOGEO"))
+        // 3.0.13: N64, Disk System and PS2 are box art only.
+        assertEquals(setOf("N64", "FDS", "PS2"), CartArt.BOX_ART_SYSTEMS)
+        for (system in CartArt.BOX_ART_SYSTEMS) assertFalse(system, CartArt.wantsMedia(system))
     }
 
-    @Test fun discArtIsLookedUpForTheFourSystemsThatHaveADiscItemOnTheShelf() {
+    @Test fun aStaleScanIsOneOfTheBoxArtSystemsWithACartOrDiscSidecar() {
+        val dir = java.io.File.createTempFile("stale", "").apply { delete(); mkdirs() }
+        try {
+            val label = java.io.File(dir, "a.png").apply { writeBytes(byteArrayOf(1)) }
+            assertFalse(CartArt.isStaleScan("N64", label))
+            CartArt.markKind(label, CartArt.KIND_CART)
+            assertTrue(CartArt.isStaleScan("N64", label))
+            assertTrue(CartArt.isStaleScan("FDS", label))
+            assertFalse(CartArt.isStaleScan("NEOGEO", label))
+            CartArt.markKind(label, CartArt.KIND_DISC)
+            assertTrue(CartArt.isStaleScan("PS2", label))
+            assertFalse(CartArt.isStaleScan("PSX", label))
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun discArtIsLookedUpForTheThreeSystemsThatHaveADiscItemOnTheShelf() {
         // The shelf draws a round disc (slot-ui HomeMould::Disc) for these.
         assertTrue(CartArt.DISC_ON_SHELF)
-        assertEquals(setOf("PSX", "PS2", "SATURN", "DREAMCAST"), CartArt.DISC_SYSTEMS)
-        for (system in listOf("PSX", "PS2", "SATURN", "DREAMCAST")) {
+        assertEquals(setOf("PSX", "SATURN", "DREAMCAST"), CartArt.DISC_SYSTEMS)
+        for (system in listOf("PSX", "SATURN", "DREAMCAST")) {
             assertTrue(system, CartArt.wantsMedia(system))
             assertEquals(system, "disc", CartArt.kindOf(system))
         }
@@ -33,8 +48,8 @@ class CartArtTest {
     @Test fun aCartRenderIsCutDownToItsLabelWindow() {
         // A 400x360 picture with the cart in x 20..380, y 10..350 (360x340).
         val box = CartArt.Rect(20, 10, 380, 350)
-        val keep = CartArt.keep("N64", 400, 360, render(400, 360, box))!!
-        val w = CartArt.WINDOWS.getValue("N64")
+        val keep = CartArt.keep("NEOGEO", 400, 360, render(400, 360, box))!!
+        val w = CartArt.WINDOWS.getValue("NEOGEO")
         assertEquals(20 + (w[0] * 360).toInt(), keep.left)
         assertEquals(10 + (w[1] * 340).toInt(), keep.top)
         assertEquals((w[2] * 360).toInt(), keep.width)
@@ -64,16 +79,16 @@ class CartArtTest {
     }
 
     @Test fun emptyOrTinyPicturesAreRefused() {
-        assertNull(CartArt.keep("N64", 300, 300) { _, _ -> 0 })
-        assertNull(CartArt.keep("N64", 8, 8) { _, _ -> 255 })
+        assertNull(CartArt.keep("NEOGEO", 300, 300) { _, _ -> 0 })
+        assertNull(CartArt.keep("NEOGEO", 8, 8) { _, _ -> 255 })
         // A speck of a cart: the window would be under the minimum side.
-        assertNull(CartArt.keep("N64", 300, 300, render(300, 300, CartArt.Rect(100, 100, 110, 110))))
+        assertNull(CartArt.keep("NEOGEO", 300, 300, render(300, 300, CartArt.Rect(100, 100, 110, 110))))
     }
 
     @Test fun theNeoGeoCartWindowIsLandscapeLikeTheCartsLabel() {
         // Sanity on the estimates: N64 label wider than tall on a near-square cart.
         val box = CartArt.Rect(0, 0, 400, 360).let { CartArt.Rect(it.left + 1, it.top + 1, it.right - 1, it.bottom - 1) }
-        val keep = CartArt.keep("N64", 402, 362, render(402, 362, box))!!
+        val keep = CartArt.keep("NEOGEO", 402, 362, render(402, 362, box))!!
         assertTrue(keep.width.toFloat() / keep.height > 1.2f)
     }
 

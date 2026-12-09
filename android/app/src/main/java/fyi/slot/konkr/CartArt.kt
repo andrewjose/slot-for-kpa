@@ -21,8 +21,14 @@ import java.io.File
  * "Disc" art is a round scan: it is only trimmed to its outline.
  */
 internal object CartArt {
-    /** Systems drawn as cartridges: cart art first, the box otherwise. */
-    val CART_SHELVES = setOf(Systems.N64, Systems.NEOGEO, Systems.FDS)
+    /** Systems drawn as cartridges: cart art first, the box otherwise. Only
+     *  the Neo Geo since 3.0.13. */
+    val CART_SHELVES = setOf(Systems.NEOGEO)
+
+    /** 3.0.13 (Andrew, after playtesting 3.0.12): the shelf item is the
+     *  game's BOX ART in a box-shaped case, never a cart, disk or disc scan
+     *  (the drawn cartridge, disk and disc did not look right on device). */
+    val BOX_ART_SYSTEMS = setOf(Systems.N64, Systems.FDS, Systems.PS2)
 
     /** Systems whose games the shelf can draw as a round disc (slot-ui's
      *  `HomeMould::Disc`, chosen per game from the `.kind` sidecar): their
@@ -30,7 +36,7 @@ internal object CartArt {
      *  fallback for a game that has none. PSP and TurboGrafx-CD discs are
      *  not here: the Rust side can draw a disc for them (Cart Studio, Shape
      *  = Disc) but their art is not looked up yet. */
-    val DISC_SYSTEMS = setOf(Systems.PSX, Systems.PS2, Systems.SATURN, Systems.DREAMCAST)
+    val DISC_SYSTEMS = setOf(Systems.PSX, Systems.SATURN, Systems.DREAMCAST)
 
     /** On since the shelf has a disc-shaped item. Set false to go back to
      *  boxes in cases everywhere (existing `.kind` = `disc` labels would then
@@ -40,7 +46,7 @@ internal object CartArt {
     const val KIND_CART = "cart"
     const val KIND_DISC = "disc"
 
-    fun wantsMedia(platform: String) = platform in CART_SHELVES || (DISC_ON_SHELF && platform in DISC_SYSTEMS)
+    fun wantsMedia(platform: String) = platform !in BOX_ART_SYSTEMS && platform in CART_SHELVES || (DISC_ON_SHELF && platform in DISC_SYSTEMS)
 
     /** What kind of media art a platform's lookup returns, for the sidecar. */
     fun kindOf(platform: String) = if (platform in DISC_SYSTEMS) KIND_DISC else KIND_CART
@@ -53,12 +59,8 @@ internal object CartArt {
 
     /** x, y, w, h as fractions of the render's outline. */
     val WINDOWS: Map<String, FloatArray> = mapOf(
-        // N64: the sticker is the recessed face between the top ridge and the connector shroud.
-        Systems.N64 to floatArrayOf(0.10f, 0.20f, 0.80f, 0.58f),
         // Neo Geo AES: the label fills the front but for the grip ridges at the top and sides.
         Systems.NEOGEO to floatArrayOf(0.08f, 0.10f, 0.84f, 0.74f),
-        // Disk System card: the sticker above the shutter.
-        Systems.FDS to floatArrayOf(0.06f, 0.05f, 0.88f, 0.58f),
     )
 
     private const val OPAQUE = 128
@@ -132,6 +134,10 @@ internal object CartArt {
             if (kind != null) marker.writeText(kind) else marker.delete()
         } catch (_: Exception) {}
     }
+
+    /** A label 3.0.12 saved from a cart or disc scan for a box-art system. */
+    fun isStaleScan(platform: String, label: File): Boolean =
+        platform in BOX_ART_SYSTEMS && label.isFile && kindOf(label).let { it == KIND_CART || it == KIND_DISC }
 
     fun kindOf(label: File): String? = try {
         File(label.parentFile, label.nameWithoutExtension + ".kind").takeIf { it.isFile }?.readText()?.trim()

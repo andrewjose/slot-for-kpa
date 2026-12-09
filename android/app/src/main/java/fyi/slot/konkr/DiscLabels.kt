@@ -98,6 +98,31 @@ internal object DiscLabels {
         return true
     }
 
+    /** Marks a state that has dropped 3.0.12's cart and disc scans of box-art systems. */
+    internal const val BOX_ART_KEY = "_box_art_v1"
+
+    /** 3.0.13: N64, Disk System and PS2 games show box art only. A label that
+     *  3.0.12 saved from a cart or disc scan (its `.kind` sidecar says so) is
+     *  deleted with its sidecars and cached cover, and the game's recorded
+     *  miss is forgotten, so the box art is fetched once without Redo All
+     *  Labels (the shelf ignores such a scan meanwhile). Labels without that
+     *  sidecar (boxes, Cart Studio's) stay. True when the state changed. */
+    internal fun dropStaleScans(context: Context, state: JSONObject, all: List<Disc>): Boolean {
+        if (state.optBoolean(BOX_ART_KEY)) return false
+        for (disc in all) {
+            if (disc.platform !in CartArt.BOX_ART_SYSTEMS) continue
+            state.remove(disc.uri)
+            val label = CartLabelPaths.file(context.filesDir, disc.uri)
+            if (!CartArt.isStaleScan(disc.platform, label)) continue
+            label.delete()
+            CartArt.markKind(label, null)
+            CartLabelPaths.markBorrowed(label, false)
+            coverFile(context, disc.uri).delete()
+        }
+        state.put(BOX_ART_KEY, true)
+        return true
+    }
+
     /** The miss list; before the first v3 write, v2's misses minus PS2 discs. */
     private fun state(context: Context, all: List<Disc>): JSONObject {
         val current = File(context.filesDir, STATE)
@@ -290,13 +315,13 @@ internal object DiscLabels {
         val all = discs(context)
         if (all.isEmpty()) return false
         val state = state(context, all)
-        var dirty = false
+        var dirty = dropStaleScans(context, state, all)
         if (!state.optBoolean(CART_ART_KEY)) {
             // Load the media platforms' lists (the old 3-column ones are
             // refetched once); the recheck waits until one has cart/disc art.
             val seen = all.map { it.platform }.distinct().filter { CartArt.wantsMedia(it) }
                 .map { LaunchBoxArt.mediaListSeen(context, it, shouldContinue) }
-            dirty = recheckCartMisses(state, all, seen.any { it })
+            dirty = recheckCartMisses(state, all, seen.any { it }) || dirty
         }
         val missing = all.filter {
             !CartLabelPaths.file(context.filesDir, it.uri).exists() && !known(state, it) && retry.pending(it.uri)
