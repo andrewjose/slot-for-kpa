@@ -949,9 +949,10 @@ fn settings_reset_to_fresh_install_asks_android() {
 }
 
 #[test]
-fn port1_lent_to_a_pad_goes_back_to_the_built_in_controls() {
-    // The Thor / RG Rotate / Odin 3: the handheld's own pad first shows up
-    // as an "Xbox controller", the built-in controls only later.
+fn the_first_pad_pressed_plays_when_android_lists_no_built_in_controls() {
+    // Upstream's rule (the Thor / Odin 3 own pad listed as an "Xbox
+    // controller"). The fork's auto-return to the built-in controls and its
+    // in-game Port 1 takeover were dropped in 3.0.13: Port 1 stays put.
     use crate::controls::{Device, BUILTIN};
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
@@ -961,15 +962,9 @@ fn port1_lent_to_a_pad_goes_back_to_the_built_in_controls() {
     engine.pad_key(5, 96, true, false);
     engine.pad_key(5, 96, false, false);
     assert_eq!(engine.controls.on_port(0), Some("xbox-fp"), "the first pad pressed plays");
-    assert!(engine.controls.auto_port1);
     let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false };
-    engine.controllers_changed(vec![own.clone()]);
-    assert_eq!(engine.controls.on_port(0), Some(BUILTIN), "the built-in controls take Port 1 back");
-    assert!(!engine.controls.auto_port1);
-    // A controller he picks himself stays picked.
-    engine.controls.assign(0, "xbox-fp");
-    engine.controllers_changed(vec![xbox, own]);
-    assert_eq!(engine.controls.on_port(0), Some("xbox-fp"));
+    engine.controllers_changed(vec![own, xbox]);
+    assert_eq!(engine.controls.on_port(0), Some("xbox-fp"), "no automatic return");
 }
 
 #[test]

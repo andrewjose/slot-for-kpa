@@ -294,39 +294,6 @@ impl Engine {
         }
     }
 
-    /// Port 1 follows the hands (Andrew, 2026-11-29: the Thor lost its
-    /// controls in a Game Boy game until slot. restarted). In a game, a
-    /// controller pressing while not on Port 1 takes it when Port 1's
-    /// controller is gone (the Thor's own controls can come back under a
-    /// new name after sleep), or - the handheld's own controls only, in a
-    /// one-player game - when Port 1's controller hasn't pressed a thing
-    /// since slot. started. A connected controller in use keeps Port 1.
-    pub(super) fn reclaim_port1(&mut self, fp: &str, stick: bool) {
-        if self.controls.port_of(fp) == Some(0) { return; }
-        let owner = self.controls.on_port(0).unwrap_or("").to_owned();
-        let owner_gone = owner.is_empty() || !self.pad_connected(&owner);
-        // Still for PORT1_IDLE: since its last press, or, never pressed
-        // yet, since slot. started (review 2026-11-30: a pad not pressed
-        // yet this run used to count as idle at once).
-        let owner_idle = match self.pressed_fps.iter().find(|(p, _)| *p == owner) {
-            Some((_, at)) => at.elapsed() >= controls::PORT1_IDLE,
-            None => self.controls_started.elapsed() >= controls::PORT1_IDLE,
-        };
-        let Some(why) = controls::port1_takeover(self.controls_moment(), fp, stick, owner_gone, owner_idle)
-            else { return };
-        crate::game::log_launch_timing(&format!("Controller 1 reassigned: {owner:?} ({why}) -> {fp:?}"));
-        self.controls.assign(0, fp);
-        // A controller that isn't there doesn't keep Port 2 either.
-        if owner_gone && self.controls.on_port(1) == Some(owner.as_str()) {
-            self.controls.clear_port(1);
-        }
-        if let Some(found) = self.pad_devices.iter().find(|d| d.fp == fp).cloned() {
-            self.controls.remember(&found);
-        }
-        self.persist_controls();
-        set_message(format!("Controller 1: {}", self.pad_name(Some(fp))));
-    }
-
     /// Whether the handheld has L3 and R3: Android says so (but the KONKR's
     /// Xbox-like pad claims them without sticks), or slot. saw one pressed.
     pub(super) fn refresh_sticks(&mut self) {
@@ -375,7 +342,6 @@ impl Engine {
             && self.controls.port_of(&fp).is_none()
         {
             self.controls.assign(0, &fp);
-            self.controls.auto_port1 = true;
             if let Some(found) = self.pad_devices.iter().find(|d| d.fp == fp).cloned() {
                 self.controls.remember(&found);
             }
@@ -386,11 +352,6 @@ impl Engine {
             }
             self.persist_controls();
             set_message(format!("Controller 2: {}", self.pad_name(Some(fp.as_str()))));
-        }
-        self.reclaim_port1(&fp, stick);
-        match self.pressed_fps.iter_mut().find(|(p, _)| *p == fp) {
-            Some(entry) => entry.1 = std::time::Instant::now(),
-            None => self.pressed_fps.push((fp.clone(), std::time::Instant::now())),
         }
         let port = self.controls.port_of(&fp);
         // A DualShock game reads the left stick itself (pad_analog): its
@@ -562,15 +523,6 @@ impl Engine {
         let moment = self.controls_moment();
         self.pad_devices = devices;
         self.refresh_sticks();
-        // Port 1 was only lent to a controller while the handheld's own
-        // controls weren't listed: now they are, they take it back.
-        if self.controls.auto_port1 && self.pad_devices.iter().any(|d| d.fp == BUILTIN)
-            && self.controls.on_port(0) != Some(BUILTIN)
-        {
-            self.controls.assign(0, BUILTIN);
-            self.persist_controls();
-            set_message(format!("Controller 1: {}", Self::builtin_name()));
-        }
         for device in gone {
             for sink in self.pad_held.drop_device(device.id) {
                 match sink {

@@ -1580,21 +1580,11 @@ open class MainActivity : Activity() {
 
     /** The handheld's own controls. Some report as external: the KONKR's
      *  are an internal USB "Microsoft X-box 360 pad" (045e:028e, dumpsys
-     *  input 2026-11-06), and a Retroid's may be too. The KONKR (an AYANEO
-     *  make) can also list its pad as an "AYANEO" controller of its own;
-     *  that one is the handheld's too, so Player 1 has it by default. */
-    private val AYN_PAD = Regex("\\b(AYN|Odin|Thor)\\b", RegexOption.IGNORE_CASE)
-
+     *  input 2026-11-06), and a Retroid's may be too. */
     private fun isBuiltIn(device: InputDevice): Boolean =
         !device.isExternal ||
             (device.vendorId == 0x045e && device.productId == 0x028e) ||
-            device.name.orEmpty().contains("Retroid", ignoreCase = true) ||
-            device.name.orEmpty().contains("AYANEO", ignoreCase = true) ||
-            // AYN's handhelds (Thor, Odin): their own pad by its name, so it
-            // stays "built-in" when it comes back after sleep or a
-            // controller-mode switch (Andrew, 2026-11-29: Thor controls died
-            // in game until a restart).
-            AYN_PAD.containsMatchIn(device.name.orEmpty())
+            device.name.orEmpty().contains("Retroid", ignoreCase = true)
 
     /** A key (or hat direction) of a controller: to Settings > Controls. */
     private fun sendKey(event: InputEvent, code: Int, pressed: Boolean, stick: Boolean = false) {

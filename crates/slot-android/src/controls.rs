@@ -150,11 +150,6 @@ pub struct Controls {
     pub menu_swap_ab: bool,
     /// The handheld's own controls sent L3 or R3 once: they exist.
     pub builtin_sticks: bool,
-    /// Port 1 went to the first controller pressed because Android listed
-    /// no built-in controls yet (the Thor, RG Rotate and Odin 3 start with
-    /// their own pad as an "Xbox controller"). When the built-in controls
-    /// do appear, Port 1 goes back to them. Picking a controller clears it.
-    pub auto_port1: bool,
 }
 
 impl Default for Controls {
@@ -162,7 +157,7 @@ impl Default for Controls {
         Self {
             ports: [BUILTIN.to_owned(), String::new()], pads: BTreeMap::new(),
             systems: BTreeMap::new(), games: BTreeMap::new(), hotkeys: Hotkeys::default(),
-            builtin_sticks: false, menu_swap_ab: false, auto_port1: false,
+            builtin_sticks: false, menu_swap_ab: false,
         }
     }
 }
@@ -212,7 +207,6 @@ impl Controls {
     /// with this one; Port 1 is never left empty.
     pub fn assign(&mut self, port: usize, fp: &str) {
         if port >= PORTS { return; }
-        self.auto_port1 = false;
         let old = std::mem::take(&mut self.ports[port]);
         if let Some(other) = self.port_of(fp) {
             self.ports[other] = if other == 0 && old.is_empty() { BUILTIN.to_owned() } else { old };
@@ -350,28 +344,6 @@ pub struct Moment {
     /// That game takes a second player here: a NES, SNES or Mega Drive game
     /// outside Multiplayer.
     pub second_player: bool,
-}
-
-/// How long Port 1's controller must have been still before another one
-/// pressing in a one-player game takes Port 1.
-pub const PORT1_IDLE: std::time::Duration = std::time::Duration::from_secs(10);
-
-/// Whether a controller pressing in game, not on Port 1, takes Port 1 from
-/// its controller (`owner_gone`: not connected; `owner_idle`: not pressed
-/// for PORT1_IDLE), and why. Port 1 follows the hands when its controller is
-/// gone, or in a one-player game when its controller has been still: the
-/// Thor's own pad can flip between being listed as built-in and as an Xbox
-/// pad, and whichever name it presses under must play (Andrew, 2026-11-29:
-/// controls dead in game until a restart). Two-player games only move it
-/// when Port 1's controller is gone. Only a button takes it (`stick`: a
-/// stick's D-pad copy, which a drifting or bumped stick sends unasked;
-/// review 2026-11-30).
-pub fn port1_takeover(moment: Moment, fp: &str, stick: bool, owner_gone: bool, owner_idle: bool)
-    -> Option<&'static str>
-{
-    if !moment.playing || fp.is_empty() || stick { return None; }
-    if owner_gone { return Some("not connected"); }
-    (!moment.second_player && owner_idle).then_some("idle")
 }
 
 /// Where a key pressed on `port` (None: on no port) goes. `code` is already
@@ -1182,29 +1154,6 @@ impl Controls {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn port_1_follows_the_hands_only_when_its_controller_is_gone_or_unused() {
-        let one = Moment { playing: true, second_player: false };
-        let two = Moment { playing: true, second_player: true };
-        let menu = Moment { playing: false, second_player: false };
-        // Port 1's pad gone (the Thor's own controls back under a new name).
-        assert_eq!(port1_takeover(one, "new-pad", false, true, true), Some("not connected"));
-        assert_eq!(port1_takeover(two, "new-pad", false, true, true), Some("not connected"));
-        // One player: whoever presses while Port 1's controller is still
-        // (the Thor's pad back under its other name included).
-        assert_eq!(port1_takeover(one, BUILTIN, false, false, true), Some("idle"));
-        assert_eq!(port1_takeover(one, "xbox-pad", false, false, true), Some("idle"));
-        assert_eq!(port1_takeover(two, BUILTIN, false, false, true), None);
-        // A pad in use keeps Port 1.
-        assert_eq!(port1_takeover(one, BUILTIN, false, false, false), None);
-        assert_eq!(port1_takeover(one, "other-pad", false, false, false), None);
-        // Menus never move anything.
-        assert_eq!(port1_takeover(menu, BUILTIN, false, true, true), None);
-        // A stick (drift, a bump) never takes it, even from a pad that's gone.
-        assert_eq!(port1_takeover(one, "xbox-pad", true, false, true), None);
-        assert_eq!(port1_takeover(one, "new-pad", true, true, true), None);
-    }
-
     #[test]
     fn clearing_port_2_leaves_port_1_alone() {
         let mut c = Controls::default();
