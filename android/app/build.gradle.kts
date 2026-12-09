@@ -18,13 +18,16 @@ android {
         // 1.2.3: Frame Pacing NATIVE / RESPONSIVE.
         // slot AJ, andrewjose's hard fork of slot. 2.2.2 (2026-11-30): its own
         // semantic versions from 3.0.0. Bump versionName for every release;
-        // CI refuses a tag that already exists. versionCode is 3000000 + the
-        // CI run number (SLOT_FORK_RUN), above every 2.2.2-fork.N build
-        // (357000 + N), so updates over the air keep working.
+        // CI refuses a tag that already exists. versionCode is 3000000 + 1000
+        // x the CI run number (SLOT_FORK_RUN), above every 2.2.2-fork.N build
+        // (357000 + N) and every earlier 3000000 + run build, so updates over
+        // the air keep working. The 999 codes between two runs belong to the
+        // rollback APKs (docs/previous-versions.md): they must stay below the
+        // next real release.
         versionCode = 3000000
         versionName = "3.0.11"
         System.getenv("SLOT_FORK_RUN")?.toIntOrNull()?.let { run ->
-            versionCode = 3000000 + run
+            versionCode = 3000000 + run * 1000
         }
         ndk { abiFilters += listOf("arm64-v8a") }
         // slot.'s ScreenScraper developer credentials for the NES, Super

@@ -625,7 +625,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 164] = [
+const MENU_TEXT: [&str; 165] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -790,11 +790,17 @@ const MENU_TEXT: [&str; 164] = [
     "Debug Log",                          // 161, Interface (key 110), debug_log.rs
     "Save Log",                           // 162, Interface: copy / share slot-log.txt
     "Clear Log",                          // 163, Interface
+    "Previous Versions",                  // 164, Interface: step back to an older release
 ];
 /// MENU_TEXT's Debug Log rows (Settings > Interface).
 const DEBUG_LOG_TEXT: usize = 161;
 const SAVE_LOG_TEXT: usize = 162;
 const CLEAR_LOG_TEXT: usize = 163;
+/// Settings > Interface > Previous Versions: MainActivity lists the older
+/// releases Android will install over this one (PreviousVersions.kt), asks,
+/// backs up the settings, then hands the APK to the system installer.
+const PREVIOUS_VERSIONS_TEXT: usize = 164;
+const PREVIOUS_VERSIONS_ACTION: i32 = 54;
 /// The Debug Log row's setting key (ON / OFF faces).
 const DEBUG_LOG_KEY: usize = 110;
 /// UI_ACTION for Settings > Interface > Save Log (MainActivity: copy the log
@@ -6666,7 +6672,7 @@ impl Engine {
     fn general_rows(&self) -> Vec<usize> {
         let mut rows=vec![83]; // Wallpaper
         if self.settings.wallpaper == crate::settings::WallpaperPick::Shelf {rows.push(133);}
-        rows.extend_from_slice(&[84,85,156,86,87,43,45,DEBUG_LOG_TEXT,SAVE_LOG_TEXT,CLEAR_LOG_TEXT]);
+        rows.extend_from_slice(&[84,85,156,86,87,43,45,DEBUG_LOG_TEXT,SAVE_LOG_TEXT,CLEAR_LOG_TEXT,PREVIOUS_VERSIONS_TEXT]);
         rows
     }
     /// A row shown but idle: Wallpaper Tint over no personal image, Delete
@@ -6716,6 +6722,9 @@ impl Engine {
             CLEAR_LOG_TEXT if confirm => {
                 crate::debug_log::clear();
                 set_message("Debug Log cleared.".into());
+            }
+            PREVIOUS_VERSIONS_TEXT if confirm => {
+                UI_ACTION.lock().unwrap_or_else(|e|e.into_inner()).push_back(PREVIOUS_VERSIONS_ACTION);
             }
             86 => {
                 self.settings.show_recents=!self.settings.show_recents;
@@ -9800,6 +9809,7 @@ mod error_text_tests {
         assert_eq!(MENU_TEXT[DEBUG_LOG_TEXT], "Debug Log");
         assert_eq!(MENU_TEXT[SAVE_LOG_TEXT], "Save Log");
         assert_eq!(MENU_TEXT[CLEAR_LOG_TEXT], "Clear Log");
+        assert_eq!(MENU_TEXT[PREVIOUS_VERSIONS_TEXT], "Previous Versions");
         let mut s = Settings::default();
         assert!(s.debug_log, "on by default");
         let face = |s: &Settings| setting_face(DEBUG_LOG_KEY, s, s,

@@ -93,6 +93,19 @@ internal class SlotUpdater(private val context: Context, private val notify: (In
     private fun version() = context.packageManager.getPackageInfo(
         context.packageName, 0).versionName.orEmpty()
 
+    private fun installedCode(): Long = context.packageManager.getPackageInfo(
+        context.packageName, 0).longVersionCode
+
+    /**
+     * A personal build carries the owner's BIOS (assets/bios) or wallpaper
+     * (assets/personal), added after CI. The public APK has neither, so the
+     * automatic check leaves it alone (no "update available" it did not ask
+     * for); the manual Check for Updates still runs and Install warns first.
+     */
+    fun isPersonalBuild(): Boolean = PreviousVersions.isPersonalBuild(
+        runCatching { context.assets.list("bios")?.toList() }.getOrNull(),
+        runCatching { context.assets.list("personal")?.toList() }.getOrNull())
+
     fun enabled(): Boolean = prefs.getBoolean("enabled", true)
     fun toggle(): Boolean {
         val value = !enabled()
@@ -157,6 +170,7 @@ internal class SlotUpdater(private val context: Context, private val notify: (In
 
     fun check(manual: Boolean) {
         if (!manual && !enabled()) return
+        if (!manual && isPersonalBuild()) return
         // Automatic checks wait for a validated network; explicit checks may
         // start during Android's brief network-validation window.
         if (!manual && !network()) return
@@ -167,7 +181,7 @@ internal class SlotUpdater(private val context: Context, private val notify: (In
         publish(CHECKING)
         worker.execute {
             try {
-                val found = findReleaseWithRetry()
+                val found = findReleaseWithRetry()?.let { resolveForStamped(it) }
                 prefs.edit().putLong("success", System.currentTimeMillis())
                     .remove("failure").apply()
                 latest = found
@@ -187,6 +201,63 @@ internal class SlotUpdater(private val context: Context, private val notify: (In
                 val cached = latest
                 publish(if (cached == null) FAILED else AVAILABLE, cached?.version.orEmpty())
             } finally { running.set(false) }
+        }
+    }
+
+    /**
+     * A re-stamped rollback build has a HIGHER versionCode than the release
+     * that is newer by name, so Android would refuse that release as a
+     * downgrade. Offer the release's own re-stamp from the rollbacks index
+     * instead, or nothing when there is none yet (never a doomed install).
+     */
+    private fun resolveForStamped(release: Release): Release? {
+        if (!PreviousVersions.isStamped(version())) return release
+        val stamp = PreviousVersions.stampOf(indexEntries(false) ?: return null,
+            release.version, installedCode()) ?: return null
+        return Release(release.version, release.page, stamp.url, stamp.sha256)
+    }
+
+    /** Cached rollbacks index (7 days), fetched when stale or `refresh`. Worker thread only. */
+    private fun indexEntries(refresh: Boolean): List<PreviousVersions.Entry>? {
+        val now = System.currentTimeMillis()
+        val cached = prefs.getString("pv-index", null)
+        if (!refresh && cached != null && !PreviousVersions.stale(now, prefs.getLong("pv-at", 0L))) {
+            return PreviousVersions.parseIndex(cached)
+        }
+        return try {
+            val text = String(bytes(PreviousVersions.INDEX_URL, PreviousVersions.INDEX_MAX_BYTES))
+            val parsed = PreviousVersions.parseIndex(text)
+            if (parsed.isNotEmpty()) prefs.edit().putString("pv-index", text).putLong("pv-at", now).apply()
+            parsed
+        } catch (error: Exception) {
+            Log.w(TAG, "Rollback index unavailable", error)
+            cached?.let { PreviousVersions.parseIndex(it) }
+        }
+    }
+
+    /**
+     * Previous Versions: the offerable rollback APKs, fetched on the worker
+     * thread (cached up to 7 days unless `refresh`). `done` runs on the main
+     * thread with null when there is neither a fetched nor a cached index,
+     * else the entries Android will accept (maybe empty) and whether they
+     * came from the network just now.
+     */
+    fun previousVersions(refresh: Boolean, done: (List<PreviousVersions.Entry>?, Boolean) -> Unit) {
+        if (!running.compareAndSet(false, true)) {
+            Handler(Looper.getMainLooper()).post { done(null, false) }
+            return
+        }
+        worker.execute {
+            var entries: List<PreviousVersions.Entry>? = null
+            var fresh = false
+            try {
+                val before = prefs.getLong("pv-at", 0L)
+                entries = indexEntries(refresh)?.let { PreviousVersions.offered(it, installedCode()) }
+                fresh = prefs.getLong("pv-at", 0L) != before
+            } catch (error: Exception) {
+                Log.w(TAG, "Previous versions unavailable", error)
+            } finally { running.set(false) }
+            Handler(Looper.getMainLooper()).post { done(entries, fresh) }
         }
     }
 
@@ -249,8 +320,28 @@ internal class SlotUpdater(private val context: Context, private val notify: (In
     /** Called ONLY after pressing A on Install in Slot's native UI. */
     fun downloadAndInstall(onVerified: (File) -> Unit) {
         val release = latest ?: return
-        if (!running.compareAndSet(false, true)) return
-        publish(DOWNLOADING, release.version)
+        fetchVerified(release, null, onVerified)
+    }
+
+    /**
+     * Called ONLY after the player confirmed the rollback to this entry. The
+     * same download, hash, package, signer and "newer code" checks as an
+     * update, plus the exact versionCode the index promised.
+     */
+    fun downloadRollback(entry: PreviousVersions.Entry, onVerified: (File) -> Unit,
+                         onFailed: () -> Unit) {
+        fetchVerified(Release(entry.versionName, RELEASES, entry.url, entry.sha256),
+            entry.versionCode, onVerified, onFailed)
+    }
+
+    /** `onFailed` non-null marks a rollback: the About update status stays as it was. */
+    private fun fetchVerified(release: Release, expectedCode: Long?, onVerified: (File) -> Unit,
+                              onFailed: (() -> Unit)? = null) {
+        if (!running.compareAndSet(false, true)) {
+            onFailed?.let { failed -> Handler(Looper.getMainLooper()).post { failed() } }
+            return
+        }
+        if (onFailed == null) publish(DOWNLOADING, release.version)
         worker.execute {
             val destination = File(context.cacheDir, "slot-updates").apply { mkdirs() }
                 .resolve("slot-update.apk")
@@ -285,24 +376,26 @@ internal class SlotUpdater(private val context: Context, private val notify: (In
                         "%02x".format(it.toInt() and 255)
                     }
                     require(count > 1024 && computed == release.sha) { "SHA-256 mismatch" }
-                    require(validPackage(destination)) { "APK package/signature/version mismatch" }
+                    require(validPackage(destination, expectedCode)) { "APK package/signature/version mismatch" }
                 } finally { conn.disconnect() }
-                publish(READY, release.version)
+                if (onFailed == null) publish(READY, release.version)
                 Handler(Looper.getMainLooper()).post { onVerified(destination) }
             } catch (_: Exception) {
                 destination.delete()
-                publish(FAILED, release.version)
+                if (onFailed == null) publish(FAILED, release.version)
+                else Handler(Looper.getMainLooper()).post { onFailed() }
             } finally { running.set(false) }
         }
     }
 
-    private fun validPackage(file: File): Boolean {
+    private fun validPackage(file: File, expectedCode: Long? = null): Boolean {
         val pm = context.packageManager
         val flags = PackageManager.GET_SIGNING_CERTIFICATES
         val downloaded = pm.getPackageArchiveInfo(file.absolutePath, flags) ?: return false
         val installed = pm.getPackageInfo(context.packageName, flags)
         if (downloaded.packageName != context.packageName ||
-            downloaded.longVersionCode <= installed.longVersionCode) return false
+            downloaded.longVersionCode <= installed.longVersionCode ||
+            (expectedCode != null && downloaded.longVersionCode != expectedCode)) return false
         val newSigners = downloaded.signingInfo?.apkContentsSigners ?: return false
         val oldSigners = installed.signingInfo?.apkContentsSigners ?: return false
         return oldSigners.isNotEmpty() && oldSigners.map { it.toByteArray().toList() }.toSet() ==

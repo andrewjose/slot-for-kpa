@@ -943,20 +943,10 @@ open class MainActivity : Activity() {
                 20 -> slotUpdater.openNotes()
                 21 -> {
                     if (!nativeIsPlaying()) {
-                        slotUpdater.downloadAndInstall { apk ->
-                            if (!isDestroyed && resumed && !nativeIsPlaying()) {
-                                try {
-                                    slotUpdater.startInstaller(apk)
-                                } catch (error: Exception) {
-                                    Log.w(TAG, "User-confirmed installer not available", error)
-                                    SlotToast.makeText(this@MainActivity,
-                                        "Allow updates from slot. in Android settings.",
-                                        Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        }
+                        if (slotUpdater.isPersonalBuild()) confirmPublicUpdate() else installUpdate()
                     }
                 }
+                54 -> if (!nativeIsPlaying()) showPreviousVersions(false)
                 22 -> {
                     val enabled = slotUpdater.toggle()
                     slotUpdater.refreshVisibleStatus()
@@ -3622,6 +3612,103 @@ open class MainActivity : Activity() {
                     ?: "Couldn't import this file.", Toast.LENGTH_LONG).show() }
             }
         } } catch (_: java.util.concurrent.RejectedExecutionException) { /* closing */ }
+    }
+
+    /** The update download and the system installer, only after the player's A on Install. */
+    private fun installUpdate() {
+        slotUpdater.downloadAndInstall { apk -> launchInstaller(apk) }
+    }
+
+    private fun launchInstaller(apk: File) {
+        if (!isDestroyed && resumed && !nativeIsPlaying()) {
+            try {
+                slotUpdater.startInstaller(apk)
+            } catch (error: Exception) {
+                Log.w(TAG, "User-confirmed installer not available", error)
+                SlotToast.makeText(this, "Allow updates from slot. in Android settings.",
+                    Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** A personal build (own BIOS and wallpaper packed in) is about to be replaced by the public APK. */
+    private fun confirmPublicUpdate() {
+        val dialog = SlotModalDialog(this, "PERSONAL BUILD",
+            "This build carries your own BIOS files and wallpaper. The update is the public " +
+                "build, which has neither. Files already copied into slot. stay, but they " +
+                "cannot be added again from the APK.")
+        dialog.addButton("CANCEL") { dialog.dismiss() }
+        dialog.addButton("INSTALL THE PUBLIC BUILD") {
+            dialog.dismiss()
+            installUpdate()
+        }
+        dialog.show()
+    }
+
+    /**
+     * Settings > Interface > Previous Versions (action 54): the older releases Android will install over
+     * this one (re-stamped by rollback-apk.yml), from the cached index or a
+     * fresh one. Picking one asks first; nothing installs on its own.
+     */
+    private fun showPreviousVersions(refresh: Boolean) {
+        SlotToast.makeText(this, "Loading previous versions...", Toast.LENGTH_SHORT).show()
+        slotUpdater.previousVersions(refresh) { entries, fresh ->
+            if (isDestroyed || nativeIsPlaying()) return@previousVersions
+            val installed = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+            val dialog = SlotModalDialog(this, "PREVIOUS VERSIONS", when {
+                entries == null -> "The list could not be loaded. Check the connection and try again."
+                entries.isEmpty() -> "Nothing older can be installed over $installed right now: " +
+                    "Android only accepts a higher build number. A new release, or the Rollback " +
+                    "APKs workflow with Force, adds more."
+                else -> "You have $installed. Pick a version to switch to" +
+                    (if (fresh || refresh) "." else " (list from the last 7 days).")
+            })
+            entries?.forEach { entry ->
+                dialog.addButton(PreviousVersions.label(entry)) {
+                    dialog.dismiss()
+                    confirmRollback(entry, installed)
+                }
+            }
+            dialog.addButton("REFRESH LIST") {
+                dialog.dismiss()
+                showPreviousVersions(true)
+            }
+            dialog.addButton("BACK") { dialog.dismiss() }
+            dialog.show()
+        }
+    }
+
+    private fun confirmRollback(entry: PreviousVersions.Entry, installed: String) {
+        val personal = slotUpdater.isPersonalBuild()
+        val dialog = SlotModalDialog(this, "SWITCH TO ${entry.versionName}",
+            PreviousVersions.confirmMessage(entry, installed, personal))
+        dialog.addButton("CANCEL") { dialog.dismiss() }
+        dialog.addButton("BACK UP SETTINGS, THEN INSTALL") {
+            dialog.dismiss()
+            val tree = getSharedPreferences(PREFS, MODE_PRIVATE).getString(SAVE_ROOT, null)
+                ?.takeIf { it.startsWith("content://") }?.let { Uri.parse(it) }
+            screenshotWorker.execute {
+                val backup = runCatching { SettingsBackup.run(this, tree) }
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    if (backup.isFailure) {
+                        Log.w(TAG, "Settings backup failed; not switching", backup.exceptionOrNull())
+                        SlotToast.makeText(this, "Couldn't back up your settings, so nothing was changed.",
+                            Toast.LENGTH_LONG).show()
+                        return@runOnUiThread
+                    }
+                    SlotToast.makeText(this, "Downloading ${entry.versionName}...", Toast.LENGTH_LONG).show()
+                    slotUpdater.downloadRollback(entry,
+                        onVerified = { apk -> launchInstaller(apk) },
+                        onFailed = {
+                            if (!isDestroyed) SlotToast.makeText(this,
+                                "Couldn't download or verify ${entry.versionName}.",
+                                Toast.LENGTH_LONG).show()
+                        })
+                }
+            }
+        }
+        dialog.show()
     }
 
     /** Settings > Reset to Fresh Install: ask, then the native side resets and asks for a restart (52). */

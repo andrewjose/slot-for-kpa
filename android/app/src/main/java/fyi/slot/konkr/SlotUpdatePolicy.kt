@@ -13,7 +13,9 @@ internal object SlotUpdatePolicy {
                                 val pre: List<String>?)
 
     fun parse(raw: String): Version? {
-        val normal = raw.removePrefix("konkr-v").removePrefix("v").trim()
+        // A re-stamped rollback build reports "3.0.5 (rollback from 3.0.7)":
+        // its version is the part before the bracket, so updates still work.
+        val normal = raw.substringBefore(" (").removePrefix("konkr-v").removePrefix("v").trim()
         val match = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z0-9.-]+))?$""")
             .matchEntire(normal) ?: return null
         val nums = (1..3).map { match.groupValues[it].toIntOrNull() ?: return null }

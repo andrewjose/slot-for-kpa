@@ -99,4 +99,13 @@ class SlotUpdatePolicyTest {
         assertEquals(0, SlotUpdatePolicy.apkRank("slot-for-android-1.3.5-arm64.apk", "1.3.6"))
         assertEquals(0, SlotUpdatePolicy.apkRank("SHA256SUMS.txt", "1.3.6"))
     }
+
+    @Test fun aRolledBackBuildStillParsesAndUpdates() {
+        val stamped = "3.0.5 (rollback from 3.0.11)"
+        assertNotNull(SlotUpdatePolicy.parse(stamped))
+        assertTrue(SlotUpdatePolicy.newer("3.0.6", stamped))
+        assertFalse(SlotUpdatePolicy.newer("3.0.5", stamped))
+        assertNull(SlotUpdatePolicy.parse("(rollback from 3.0.11)"))
+        assertNull(SlotUpdatePolicy.tagVersion("rollbacks"))
+    }
 }

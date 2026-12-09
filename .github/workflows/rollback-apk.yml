@@ -1,0 +1,61 @@
+# Rollback APKs for slot. > About > Previous Versions.
+#
+# Android refuses to install an APK whose versionCode is lower than the
+# installed one, so going back a version needs the OLD release re-stamped with
+# a HIGHER versionCode and signed with the same key. This workflow does that
+# for the last N previous fork releases (plus the latest, so a user who rolled
+# back can step forward again) and publishes them with an index on the stable
+# release "rollbacks" (prerelease, never "latest", ignored by the in-app
+# updater: its tag is not a version).
+#
+# Runs after every normal release (the rollbacks job of test-apk.yml) and by
+# hand: Actions > Rollback APKs > Run workflow (GitHub lists a dispatchable
+# workflow only when the file is on the default branch, main). Run it by hand with "force" to mint
+# a fresh set of higher versionCodes (needed when the installed rollback has a
+# higher code than the one you want next). No release is created or changed
+# apart from "rollbacks". Design and failure modes: docs/previous-versions.md.
+name: Rollback APKs
+
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: How many previous releases to offer (the latest is always added)
+        type: number
+        default: 5
+      extra_tag:
+        description: Also build this release tag (e.g. v3.0.2), even if older than the last N
+        type: string
+        default: ''
+      force:
+        description: Rebuild even if the index is already for the latest release (mints new, higher versionCodes)
+        type: boolean
+        default: false
+
+# One run at a time: two would hand out the same codes.
+concurrency:
+  group: rollback-apk
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  rollbacks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Re-stamp, sign and publish
+        env:
+          COUNT: ${{ inputs.count }}
+          FORCE: ${{ inputs.force }}
+          EXTRA_TAG: ${{ inputs.extra_tag }}
+        run: bash tools/fork-dev/rollback/run-ci.sh
