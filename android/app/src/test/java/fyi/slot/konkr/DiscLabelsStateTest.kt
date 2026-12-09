@@ -19,7 +19,11 @@ class DiscLabelsStateTest {
             .put("tgcd", JSONObject().put("size", 1))
         val all = listOf(disc("n64", "N64"), disc("neo", "NEOGEO"), disc("fds", "FDS"), disc("psp", "PSP"),
             disc("ps2", "PS2"), disc("saturn", "SATURN"), disc("tgcd", "TGCD"))
-        assertTrue(DiscLabels.recheckCartMisses(state, all))
+        // No list with media art seen yet (old 3-column list, or offline): nothing is used up.
+        assertFalse(DiscLabels.recheckCartMisses(state, all, false))
+        assertTrue(state.has("n64"))
+        assertFalse(state.has(DiscLabels.CART_ART_KEY))
+        assertTrue(DiscLabels.recheckCartMisses(state, all, true))
         // The disc systems with a disc item on the shelf are asked again too.
         assertFalse(state.has("ps2"))
         assertFalse(state.has("saturn"))
@@ -30,7 +34,7 @@ class DiscLabelsStateTest {
         assertTrue(state.has("psp"))
         // A later miss is kept: the second call does nothing.
         state.put("n64", JSONObject().put("size", 1))
-        assertFalse(DiscLabels.recheckCartMisses(state, all))
+        assertFalse(DiscLabels.recheckCartMisses(state, all, true))
         assertTrue(state.has("n64"))
     }
 }

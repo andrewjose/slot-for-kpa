@@ -44,6 +44,16 @@ internal object LaunchBoxArt {
 
     private val parsed = HashMap<String, List<Entry>>()
     private var failedAt = HashMap<String, Long>()
+    private val mediaRechecked = HashSet<String>()
+
+    /** Whether a parsed list carries any cart or disc art (column 4). */
+    internal fun hasMedia(entries: List<Entry>): Boolean = entries.any { it.media.isNotEmpty() }
+
+    /** Whether this system's list (fetched if need be) has cart or disc art:
+     *  false when it has none yet or cannot be reached. */
+    fun mediaListSeen(context: Context, platform: String, shouldContinue: () -> Boolean): Boolean =
+        try { index(context, platform, shouldContinue)?.let { hasMedia(it) } ?: false }
+        catch (_: java.io.IOException) { false }
 
     private fun systemFile(platform: String): String? = when (platform) {
         Systems.PSP -> "launchbox-psp.tsv"
@@ -110,7 +120,13 @@ internal object LaunchBoxArt {
         val file = File(File(context.cacheDir, "slot-art-catalogs").apply { mkdirs() }, name)
         val fresh = file.isFile && file.length() in 1..MAX_INDEX.toLong() &&
             System.currentTimeMillis() - file.lastModified() < FRESH_MS
-        if (!fresh && shouldContinue()) {
+        // A list cached before the media column existed is stale once, so a
+        // device does not wait up to a week for the new list. At most one
+        // extra fetch per run and list (the published list may still be old).
+        val legacy = fresh && CartArt.wantsMedia(platform) && name !in mediaRechecked &&
+            !hasMedia(parse(file.readText(Charsets.UTF_8)))
+        if (legacy) mediaRechecked.add(name)
+        if ((!fresh || legacy) && shouldContinue()) {
             val last = failedAt[name] ?: 0L
             if (last == 0L || android.os.SystemClock.elapsedRealtime() - last > 600_000L) {
                 val bytes = try { get(INDEX + name, MAX_INDEX, shouldContinue) } catch (error: Exception) {

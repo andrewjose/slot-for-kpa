@@ -70,4 +70,11 @@ class LaunchBoxArtTest {
         val sm64 = LaunchBoxArt.parse(withMedia)[0].media
         assertEquals("Japan", LaunchBoxArt.pickRegion(sm64, "Super Mario 64 (English v1.0).z64"))
     }
+
+    @Test fun aThreeColumnListHasNoMediaSoItIsStaleOnce() {
+        assertTrue(LaunchBoxArt.hasMedia(LaunchBoxArt.parse(withMedia)))
+        assertFalse(LaunchBoxArt.hasMedia(LaunchBoxArt.parse(
+            "Banjo-Kazooie\tBanjo\tEurope=bk-box.jpg\nOld\tAlt\tNorth America=old.jpg")))
+        assertFalse(LaunchBoxArt.hasMedia(emptyList()))
+    }
 }

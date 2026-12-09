@@ -86,10 +86,13 @@ internal object DiscLabels {
 
     /** 2026-12-08: N64, Neo Geo and Disk System discs, and PlayStation, PS2,
      *  Saturn and Dreamcast ones (their disc art), that found no box are
-     *  asked again, now that LaunchBox's cart or disc art may have one. True
-     *  when the state changed (to be written). */
-    internal fun recheckCartMisses(state: JSONObject, all: List<Disc>): Boolean {
-        if (state.optBoolean(CART_ART_KEY)) return false
+     *  asked again, now that LaunchBox's cart or disc art may have one. Only
+     *  once a LaunchBox list that carries media art (column 4) has actually
+     *  been seen (`mediaSeen`): against an old 3-column list the recheck
+     *  would be used up and find nothing. True when the state changed (to be
+     *  written). */
+    internal fun recheckCartMisses(state: JSONObject, all: List<Disc>, mediaSeen: Boolean): Boolean {
+        if (state.optBoolean(CART_ART_KEY) || !mediaSeen) return false
         for (disc in all) if (CartArt.wantsMedia(disc.platform)) state.remove(disc.uri)
         state.put(CART_ART_KEY, true)
         return true
@@ -287,7 +290,14 @@ internal object DiscLabels {
         val all = discs(context)
         if (all.isEmpty()) return false
         val state = state(context, all)
-        var dirty = recheckCartMisses(state, all)
+        var dirty = false
+        if (!state.optBoolean(CART_ART_KEY)) {
+            // Load the media platforms' lists (the old 3-column ones are
+            // refetched once); the recheck waits until one has cart/disc art.
+            val seen = all.map { it.platform }.distinct().filter { CartArt.wantsMedia(it) }
+                .map { LaunchBoxArt.mediaListSeen(context, it, shouldContinue) }
+            dirty = recheckCartMisses(state, all, seen.any { it })
+        }
         val missing = all.filter {
             !CartLabelPaths.file(context.filesDir, it.uri).exists() && !known(state, it) && retry.pending(it.uri)
         }
