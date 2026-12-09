@@ -6284,7 +6284,7 @@ impl Engine {
             self.apply_game_look();
         }
         // This game's LCD Effect holds it at Integer, or gives its size back.
-        if (66..=68).contains(&key) { self.keep_lcd_integer(); }
+        if lcd_key(key) { self.keep_lcd_integer(); }
         // A shader change can switch to/from a preset with its own GBA Color.
         // Recompute core colour here as well as when the correction toggle moves.
         if matches!(key,0|1|21|2|22|23|24) {
@@ -9615,7 +9615,7 @@ mod settings_value_tests {
     #[test]
     fn each_system_page_changes_only_its_own_system() {
         // Default core, shader, colour/palette and overlay keys of each page.
-        let own: [(Platform, &[usize]); 9] = [
+        let own: [(Platform, &[usize]); 11] = [
             (Platform::Gba, &[29, 0, 22, 25]),
             (Platform::Gbc, &[30, 21, 23, 26]),
             (Platform::Gb, &[31, 1, 3, 27]),
@@ -9625,6 +9625,8 @@ mod settings_value_tests {
             (Platform::Psx, &[70, 72]),
             (Platform::Tgcd, &[73, 75]),
             (Platform::NeoGeo, &[103, 105, 106, 107]),
+            (Platform::Ngp, &[111, 112, 114, 116, 118, 122]),
+            (Platform::Ws, &[113, 115, 117, 119, 120, 121, 123]),
         ];
         for (platform, keys) in own {
             for panel in PANELS {

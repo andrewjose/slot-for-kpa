@@ -3,10 +3,11 @@
 ## WONDERSWAN + NEO GEO POCKET (3.0.15, branch `ws-ngp-3.0.15`, 2026-12-09) — newest work
 
 ### STATE
-- Branch `ws-ngp-3.0.15` off 759ebcc (3.0.14). Not pushed, not released; versionName is 3.0.15 (versionCode is CI-derived: 3000000 + 1000 x run). Plan: /home/claude/ws-ngp-plan.md (cloud only). Docs: docs/ws-ngp.md (plain, engineer, deep).
+- Branch `ws-ngp-3.0.15` off 759ebcc (3.0.14). Pushed, not released; versionName is 3.0.15 (versionCode is CI-derived: 3000000 + 1000 x run). Plan: /home/claude/ws-ngp-plan.md (cloud only). Docs: docs/ws-ngp.md (plain, engineer, deep).
 - Done: assets and core build/CI (Beetle NeoPop a50d5ac, RACE c660d9a, Beetle WonderSwan 4b01295); slot-store Platform/Core/Outline; slot-ui moulds, bars, single-core cart; Kotlin systems/folders/labels/save extras (`.flash`, `.ngf`); slot-retro SET_ROTATION + turn_frame; slot-android engine, controls, settings keys 111-123, strings 165-169, values 180-192; upstream's own overlays (bezels) for both systems; WonderSwan carts open the menu (X toggles the file name band); #133 state fix, RACE 48 kHz.
 - Not done by decision: cheats, RetroAchievements, wallpapers for the two systems; nothing of upstream's SMS/GG/Lynx/Pokemon mini.
-- Unverified on device; ALL Kotlin uncompiled here (CI compiles it).
+- Independent Opus review (2026-12-09) found no blockers; its findings are fixed in the follow-up commit (save-family aliases for Beetle NeoPop/WonderSwan, lcd_key in the in-game LCD Effect path, NGP/WS in the key-coverage test, docs). Left as documented: the shelf's clear WonderSwan Color cart is by file extension while the Color bezel reads the ROM footer (a colour game named .ws differs); fix needs a footer colour flag from the Kotlin scan into RomEntry.
+- Unverified on device; Kotlin compiled and unit-tested in GitHub Checks run 48372579946.
 
 ### HOW TO RESUME
 - Repo `/home/claude/slot-for-kpa` (cloud), `~/slot-for-kpa` (WSL), `E:\Projects\slot-for-kpa` and `/mnt/e/Projects/slot-for-kpa`. `git switch ws-ngp-3.0.15`; `git log --oneline 759ebcc..` lists the work.
@@ -23,7 +24,7 @@
 3. Later: cheats (ws.cht.z / NGP packs), RetroAchievements, wallpapers; WSC clear cart and bezel polish from what the playtest shows.
 
 ### PLAYTEST LIST
-NGP mono and colour games on both cores (Beetle NeoPop, RACE); `.flash` (NeoPop) and `.ngf` (RACE) saves persist and mirror to the saves folder; WonderSwan sideways and upright games (picture turns, keys follow); WonderSwan Color clear cart on the shelf; 60 Hz pacing option; save and load state (and a stale state key is refused); bezels on AUTO at 4:3, 16:9 and 3:2; X on a WonderSwan cart opens the menu and toggles the file name band; LCD Effect, Blending, Language, Palette and Audio Filter rows in Settings > Systems.
+NGP mono and colour games on both cores (Beetle NeoPop, RACE); `.flash` (NeoPop) and `.ngf` (RACE) saves persist and mirror to the saves folder; WonderSwan sideways and upright games (picture turns, keys follow); WonderSwan Color clear cart on the shelf; 60 Hz mode (automatic, no setting); save and load state (and a stale state key is refused); bezels on AUTO at 4:3, 16:9 and 3:2; X on a WonderSwan cart opens the menu and toggles the file name band; LCD Effect, Blending, Language, Palette and Audio Filter rows in Settings > Systems.
 
 ### DECISIONS
 - The extra-save cap stays 2 MiB (not 4): writeSaf and the folder transfers read existing files with MAX_SAVE.

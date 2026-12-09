@@ -53,6 +53,8 @@ pub fn family(core: &str) -> String {
         "pcsx_rearmed" | "pcsx-rearmed" => "psx",
         "mednafen_pce_fast" | "beetle pce fast" => "pce",
         "geolith" => "neogeo",
+        "mednafen_ngp" | "beetle neopop" => "mednafen_ngp",
+        "mednafen_wswan" | "beetle wonderswan" => "mednafen_wswan",
         other => return other.to_owned(),
     }.to_owned()
 }
@@ -230,7 +232,8 @@ mod tests {
             ("fceumm", "FCEUmm"), ("nestopia", "Nestopia"), ("snes9x", "Snes9x"),
             ("bsnes", "bsnes"), ("genesis_plus_gx", "Genesis Plus GX"),
             ("picodrive", "PicoDrive"), ("pcsx_rearmed", "PCSX-ReARMed"),
-            ("mednafen_pce_fast", "Beetle PCE Fast"), ("geolith", "Geolith")] {
+            ("mednafen_pce_fast", "Beetle PCE Fast"), ("geolith", "Geolith"),
+            ("mednafen_ngp", "Beetle NeoPop"), ("mednafen_wswan", "Beetle WonderSwan")] {
             assert_eq!(family(key), family(folder), "{key}");
         }
         assert_eq!(family("gambatte"), family("gpSP"));
