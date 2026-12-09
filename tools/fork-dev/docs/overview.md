@@ -131,3 +131,6 @@ there.
 - That labels appear for PS1 and TG-CD discs.
 
 - 3.0.13 Neo Geo: the cart is now the official slot. for Android's Neo Geo cart (label on top, vents along the bottom) and its labels come from slot.'s own art collection first, then LaunchBox, then the box cover. Check a Neo Geo game's cart shape and label on the shelf.
+
+## What changed in 3.0.14
+The boxes on the shelf now match the real box art. The N64 box is wide and the Famicom Disk System box nearly square, because that is how their covers really are; before, both shared one box that stretched or left gaps. PlayStation games show their box in the jewel case again instead of a round disc. Old PlayStation disc pictures are replaced by the box art by themselves.

@@ -453,3 +453,6 @@ detection. All 26 `u_mode` values compile under GLSL ES 1.00 on Mesa.
 - `gexpress.pce` is not bundled because slot. requires 256 KiB System Cards.
 
 - 3.0.13 Neo Geo: well (84,1,145,97) on 312x226, `CartArt.WINDOWS["NEOGEO"]` = (84/312, 1/226, 145/312, 97/226); `SlotArtSet.platforms += NEOGEO`, `entries()` falls back to the lower-case key, `NeoGeoArt.keyIn/pick/dropOldLabels`; art-set index unreachable from the VM (format from upstream's code), `DiscLabels.fill` not compiled off-device.
+
+## 3.0.14
+`tools/home-art/box.py` builds `box` (312x230, well 12,12,288,206 = 1.398, sticker 81,98, title 91,38) and `boxfds` (312x319, well 12,12,288,295 = 0.976, sticker 81,160, title 91,60). `HomeMould::BoxFds`/`Outline::BoxFds` ("boxfds", platform Fds), `HomeSystem::BoxFds`; arrays ALL 21, ARTS 21, Outline::NAMES 24. `default_for`: N64 -> Box, Fds -> BoxFds, Psx -> JewelCase. `is_box_art_platform` adds Psx (so `disc_shell(Psx)` is None and a `.kind` disc/cart sidecar is stale); `CartArt.BOX_ART_SYSTEMS` {N64, FDS, PS2, PSX}, `DISC_SYSTEMS` {SATURN, DREAMCAST}; `_box_art_v2`. Measured libretro Named_Boxarts w/h: N64 1.369/1.434, FDS 0.887-1.034 (median 0.978), PSX 1.000, PS2 0.70-0.707, Saturn USA 0.593-0.602, Dreamcast 0.988-1.039, PSP 0.58, TG-CD 0.83-1.0 (n=4, well 1.078 left). Unverified on device.

@@ -243,3 +243,6 @@ display can reach at least twice the game's frame rate.
   tested on the KONKR. See the checklist in `HANDOFF.md`.
 
 - 3.0.13 Neo Geo: `home_art.rs` takes upstream's `neogeo` art (silhouette + opacity layers added to `MouldArt`); `NeoGeoArt` asks `SlotArtSet` (`NEOGEO.json`, keyed by set name) before LaunchBox and libretro in `DiscLabels.fill`; `_neogeo_art_v1` drops 3.0.12's Neo Geo labels once; cart cache `hd6`. See docs/home-moulds-accuracy.md and docs/art-sources.md.
+
+## 3.0.14
+A cover is fitted into a "well" on the shelf item; a well of the wrong shape stretches or crops the picture. I measured the real covers libretro serves (the PNG header holds width and height, so one tiny ranged request per file was enough) and set each well to the median: N64 1.40 (box 312x230), FDS 0.976 (new `boxfds`, 312x319). PlayStation moved into `CartArt.BOX_ART_SYSTEMS`, the Kotlin set that decides which art is fetched, mirrored by Rust `is_box_art_platform`. `DiscLabels.BOX_ART_KEY` is now `_box_art_v2`, so the one-time stale-scan cleanup runs again (it now covers PSX).
