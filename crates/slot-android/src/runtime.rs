@@ -1859,8 +1859,9 @@ impl Engine {
             let tex = gpu.create_face(&face);
             (tex, face.w, face.h)
         }).collect();
+        let swap = controls.menu_swap_ab;
         let menu_hints = [("A", "Select"), ("B", "Back")].map(|(key, label)| {
-            let face = hint_face(key, label);
+            let face = hint_face(crate::controls::menu_keycap(key, swap), label);
             let tex = gpu.create_face(&face);
             (tex, face.w)
         });
@@ -1893,7 +1894,7 @@ impl Engine {
         let game_menu_hints = [
             ("B", "Back"), ("SEL+R1", "Save"), ("SEL+L1", "Load"),
         ].map(|(key, label)| {
-            let face = hint_face(key, label);
+            let face = hint_face(crate::controls::menu_keycap(key, swap), label);
             let tex = gpu.create_face(&face);
             (tex, face.w)
         });
@@ -1913,7 +1914,7 @@ impl Engine {
         let link_connected_face = make_link_text(&mut gpu, "Linked");
         let mut link_hint = |key, label, ink| {
             let face = if key == "SWAP" { slot_ui::arrows_hint_face_ink(label, ink) }
-                else { slot_ui::hint_face_ink(key, label, ink) };
+                else { slot_ui::hint_face_ink(crate::controls::menu_keycap(key, swap), label, ink) };
             (gpu.create_face(&face), face.w)
         };
         let inks = [[246,244,239], [23,23,25]];
@@ -1973,7 +1974,7 @@ impl Engine {
             (tex, face.w, face.h)
         });
         let settings_hints = [
-            hint_face("B", "Back"), arrows_hint_face("Change")
+            hint_face(crate::controls::menu_keycap("B", swap), "Back"), arrows_hint_face("Change")
         ].map(|face| {
             let tex = gpu.create_face(&face);
             (tex, face.w)
@@ -1983,7 +1984,8 @@ impl Engine {
             (gpu.create_face(&face), face.w, face.h)
         }).collect();
         let [lcd_row_hints, lcd_page_hints] = [("A", "Adjust"), ("Y", "Preview")].map(|middle| {
-            [hint_face("B", "Back"), hint_face(middle.0, middle.1), arrows_hint_face("Change")]
+            [hint_face(crate::controls::menu_keycap("B", swap), "Back"),
+                hint_face(crate::controls::menu_keycap(middle.0, swap), middle.1), arrows_hint_face("Change")]
                 .map(|face| (gpu.create_face(&face), face.w))
         });
         let screen_size_hint = {
@@ -2016,9 +2018,9 @@ impl Engine {
         // The actual Slot legend is a set of three compact keycaps, not
         // oversized menu labels. These are the original Slot UI generators.
         let core_legend_faces = [
-            hint_face("B", "Cancel"),
+            hint_face(crate::controls::menu_keycap("B", swap), "Cancel"),
             arrows_hint_face("Swap"),
-            hint_face("A", "Choose"),
+            hint_face(crate::controls::menu_keycap("A", swap), "Choose"),
         ].map(|face| {
             let texture = gpu.create_face(&face);
             (texture, face.w)
@@ -7944,7 +7946,7 @@ impl Engine {
         let hints=[("B","Back"),("Y","Delete"),("A","Load"),("X","Undo")];
         let legend: Vec<_> = hints.iter().chain(slot_ui::CONFIRM_LEGEND.iter())
             .enumerate().map(|(index, (key, label))| {
-                let face=hint_face(key,label);
+                let face=hint_face(crate::controls::menu_keycap(key, self.controls.menu_swap_ab),label);
                 if let Some(tex)=self.polaroid_legend.get(index).copied() {
                     self.gpu.update_face(tex, &face);
                     tex

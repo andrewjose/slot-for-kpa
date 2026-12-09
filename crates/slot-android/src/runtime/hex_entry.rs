@@ -210,7 +210,7 @@ impl Engine {
         }
         out.push(Draw::Rect { x: 0.0, y: 420.0, w: width, h: 60.0, colour: opening() });
         let hints: Vec<(slot_gfx::TexId, u32)> = [("B", "BACK"), ("X", "DELETE"), ("A", "TYPE")].iter()
-            .filter_map(|key| self.controls_hint_faces.get(key).copied()).collect();
+            .filter_map(|key| self.cached_hint(key)).collect();
         for (tex, w, x) in centred_hints(&hints, LEGEND_GAP) {
             out.push(Draw::Tex { x, y: self.legend_y(), w: w as f32, h: HINT_H as f32, tex, alpha: fade });
         }

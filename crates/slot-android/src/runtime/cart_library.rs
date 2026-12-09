@@ -490,7 +490,7 @@ impl Engine {
         // work the same everywhere; SELECT goes last, seen before any edit
         // (Siham 2026-11-09).
         let hints_of = |keys: &[(&str, &str)]| -> Vec<(slot_gfx::TexId, u32)> {
-            keys.iter().filter_map(|key| self.controls_hint_faces.get(key).copied()).collect()
+            keys.iter().filter_map(|key| self.cached_hint(key)).collect()
         };
         for dropped in ["A", "B", "SELECT"] {
             if !legend_too_wide(&hints_of(&keys)) { break; }

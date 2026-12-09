@@ -1194,7 +1194,7 @@ impl Engine {
         // The legend, under its own band.
         out.push(Draw::Rect { x: 0.0, y: 420.0, w: width, h: 60.0, colour: opening() });
         let hints_of = |keys: &[(&'static str, &'static str)]| -> Vec<(slot_gfx::TexId, u32)> {
-            keys.iter().filter_map(|key| self.controls_hint_faces.get(key).copied()).collect()
+            keys.iter().filter_map(|key| self.cached_hint(key)).collect()
         };
         let mut hints = hints_of(&hint_keys);
         // A narrow screen drops the obvious A, then B (Siham 2026-11-09).
@@ -1355,7 +1355,7 @@ impl Engine {
             if search.on_results { ("R1", "KEYS") } else { ("R1", "RESULTS") },
             if search.on_results { ("A", "USE") } else { ("A", "TYPE") }];
         let hints: Vec<(slot_gfx::TexId, u32)> = keys.iter()
-            .filter_map(|key| self.controls_hint_faces.get(key).copied()).collect();
+            .filter_map(|key| self.cached_hint(key)).collect();
         for (tex, w, x) in centred_hints(&hints, LEGEND_GAP) {
             out.push(Draw::Tex { x, y: self.legend_y(), w: w as f32, h: HINT_H as f32, tex, alpha: fade });
         }

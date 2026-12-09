@@ -46,7 +46,8 @@ pub(crate) fn menu_key(device: i32, code: i32) -> i32 {
     let Some(keys) = keys.as_ref() else { return code };
     let fp = keys.devices.iter().find(|(id, _)| *id == device)
         .map_or(BUILTIN, |(_, fp)| fp.as_str());
-    keys.controls.slot_code(fp, code, false).unwrap_or(-1)
+    controls::menu_action(keys.controls.slot_code(fp, code, false).unwrap_or(-1),
+        keys.controls.menu_swap_ab)
 }
 
 impl Engine {
@@ -402,7 +403,18 @@ impl Engine {
             self.pad_held.press(device, held, Sink::Nowhere);
             return;
         };
-        let sink = controls::sink(port, slot, self.controls_moment());
+        // Swap Menu A/B (upstream issue #127): everywhere but in the game
+        // itself, the shelf and its grids too, as Android's pages (menu_key).
+        let moment = self.controls_moment();
+        let menu = controls::menu_action(slot, !moment.playing && self.controls.menu_swap_ab);
+        if !stick && !moment.playing && matches!(code, 96 | 97 | 99 | 100) {
+            crate::debug_log::log(crate::debug_log::Level::Debug, "keys", &format!(
+                "menu key: device {device} ({}) code {code} -> slot {slot} -> menu {menu}{}",
+                if fp == BUILTIN { "builtin" } else { "external" },
+                if menu != slot { " (Swap Menu A/B)" } else { "" }));
+        }
+        let slot = menu;
+        let sink = controls::sink(port, slot, moment);
         self.pad_held.press(device, held, sink);
         match sink {
             Sink::Slot(slot) => self.handle(Input::Key(slot, true)),
@@ -592,13 +604,20 @@ impl Engine {
         match self.overlay {
             ShelfOverlay::ControlsSettings { row } => match code {
                 19 | 20 => self.overlay = ShelfOverlay::ControlsSettings {
-                    row: move_menu_row(row, code, 4),
+                    row: move_menu_row(row, code, 5),
                 },
                 96 if row < PORTS => self.overlay = ShelfOverlay::ControlsPort { port: row, row: 0 },
                 96 if row == PORTS => self.overlay = ShelfOverlay::Hotkeys { row: 0 },
+                21 | 22 | 96 if row == PORTS + 1 => {
+                    self.controls.menu_swap_ab = !self.controls.menu_swap_ab;
+                    self.persist_controls();
+                    self.publish_menu_keys();
+                    self.refresh_swap_hints();
+                }
                 96 => {
                     self.controls.reset_all();
                     self.persist_controls();
+                    self.refresh_swap_hints();
                     set_message("Controls reset to default.".into());
                 }
                 97 => self.overlay = ShelfOverlay::Settings { row: 4 },
@@ -770,6 +789,7 @@ impl Engine {
                 line("Port 1", self.pad_name(self.controls.on_port(0)), false),
                 line("Port 2", self.pad_name(self.controls.on_port(1)), false),
                 line("Hotkeys", String::new(), false),
+                line("Swap Menu A/B", if self.controls.menu_swap_ab { "ON" } else { "OFF" }.into(), true),
                 line("Reset to Default", String::new(), false),
             ], row, vec![("A", "Select"), ("B", "Back")])),
             ShelfOverlay::ControlsPort { port, row } => {
@@ -934,11 +954,56 @@ impl Engine {
         self.controls_faces.insert(key, (tex, face.w, face.h));
     }
 
+    /// Swap Menu A/B changed: draw the A and B keycaps of the hints made at
+    /// start-up again (the same lists as the engine's constructor).
+    pub(super) fn refresh_swap_hints(&mut self) {
+        let swap = self.controls.menu_swap_ab;
+        let cap = |key: &'static str| controls::menu_keycap(key, swap);
+        let mut redo = |gpu: &mut Compositor, slot: &mut (slot_gfx::TexId, u32), face: slot_ui::UndoFace| {
+            gpu.update_face(slot.0, &face);
+            slot.1 = face.w;
+        };
+        let g = &mut self.gpu;
+        for (slot, (key, label)) in self.menu_hints.iter_mut().zip([("A", "Select"), ("B", "Back")]) {
+            redo(g, slot, hint_face(cap(key), label));
+        }
+        redo(g, &mut self.game_menu_hints[0], hint_face(cap("B"), "Back"));
+        redo(g, &mut self.settings_hints[0], hint_face(cap("B"), "Back"));
+        for hints in [&mut self.lcd_row_hints, &mut self.lcd_page_hints] {
+            redo(g, &mut hints[0], hint_face(cap("B"), "Back"));
+        }
+        redo(g, &mut self.lcd_row_hints[1], hint_face(cap("A"), "Adjust"));
+        redo(g, &mut self.lcd_page_hints[1], hint_face(cap("Y"), "Preview"));
+        redo(g, &mut self.core_legend_faces[0], hint_face(cap("B"), "Cancel"));
+        redo(g, &mut self.core_legend_faces[2], hint_face(cap("A"), "Choose"));
+        let inks = [[246, 244, 239], [23, 23, 25]];
+        for (i, ink) in inks.into_iter().enumerate() {
+            let f = |key: &'static str, label: &str| slot_ui::hint_face_ink(cap(key), label, ink);
+            redo(g, &mut self.link_switch_hints[i][0], f("B", "Cancel"));
+            redo(g, &mut self.link_switch_hints[i][3], f("A", "Link"));
+            redo(g, &mut self.link_hints[i][0], f("B", "Cancel"));
+            redo(g, &mut self.link_hints[i][2], f("A", "Link"));
+            redo(g, &mut self.link_connected_hints[i][0], f("B", "Back"));
+            redo(g, &mut self.link_connected_hints[i][1], f("A", "End Link"));
+            redo(g, &mut self.link_failed_hints[i][0], f("A", "OK"));
+            redo(g, &mut self.link_inet_hints[i][5], f("A", "Join"));
+        }
+    }
+
+    /// A hint face `controls_hint` made for (key, label), under the keycap
+    /// Swap Menu A/B gives it.
+    pub(super) fn cached_hint(&self, &(key, label): &(&str, &str)) -> Option<(slot_gfx::TexId, u32)> {
+        let cap = controls::menu_keycap(key, self.controls.menu_swap_ab);
+        self.controls_hint_faces.iter().find(|((k, l), _)| *k == cap && *l == label).map(|(_, v)| *v)
+    }
+
     pub(super) fn controls_hint(&mut self, key: &'static str, label: &'static str) -> (slot_gfx::TexId, u32) {
-        if let Some(&hint) = self.controls_hint_faces.get(&(key, label)) { return hint; }
-        let face = if key == "SWAP" { arrows_hint_face(label) } else { hint_face(key, label) };
+        // Swap Menu A/B: the keycap shows the printed button that does it.
+        let cap = controls::menu_keycap(key, self.controls.menu_swap_ab);
+        if let Some(&hint) = self.controls_hint_faces.get(&(cap, label)) { return hint; }
+        let face = if key == "SWAP" { arrows_hint_face(label) } else { hint_face(cap, label) };
         let hint = (self.gpu.create_face(&face), face.w);
-        self.controls_hint_faces.insert((key, label), hint);
+        self.controls_hint_faces.insert((cap, label), hint);
         hint
     }
 
@@ -976,7 +1041,7 @@ impl Engine {
     pub(super) fn controls_cursor(&self) -> Option<(u8, usize, usize)> {
         let rows = self.controls_view.lines.len();
         match self.overlay {
-            ShelfOverlay::ControlsSettings { row } => Some((18, row, 4)),
+            ShelfOverlay::ControlsSettings { row } => Some((18, row, 5)),
             ShelfOverlay::Hotkeys { row } if rows > 0 => {
                 let offset = controls::scroll_offset(row, rows);
                 Some((24, row - offset, rows.min(controls::VISIBLE_ROWS)))
@@ -1058,19 +1123,26 @@ impl Engine {
 #[cfg(test)]
 mod menu_key_tests {
     use super::{menu_key, MenuKeys, MENU_KEYS};
-    use crate::controls::{Controls, Pad, BUILTIN};
+    use crate::controls::{menu_action, menu_keycap, Controls, Pad, BUILTIN};
+    use std::sync::Mutex;
 
-    /// Issue #123: with A and B swapped in Settings > Controls, Android's
+    /// MENU_KEYS is one global: these tests take turns.
+    static TURN: Mutex<()> = Mutex::new(());
+
+    fn publish(controls: Controls, devices: Vec<(i32, String)>) {
+        *MENU_KEYS.lock().unwrap() = Some(MenuKeys { rev: 1, devices, controls });
+    }
+
+    /// Issue #123: with a button remapped in Settings > Controls, Android's
     /// pages read the keys as the shelf does.
     #[test]
-    fn android_pages_read_swapped_a_and_b_as_the_shelf_does() {
+    fn android_pages_read_remapped_keys_as_the_shelf_does() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let mut controls = Controls::default();
         let mut pad = Pad::default();
         assert!(pad.map(4, 97)); // slot. A on the key Android calls B
         controls.pads.insert(BUILTIN.to_owned(), pad);
-        *MENU_KEYS.lock().unwrap() = Some(MenuKeys {
-            rev: 1, devices: vec![(7, BUILTIN.to_owned())], controls,
-        });
+        publish(controls, vec![(7, BUILTIN.to_owned())]);
         assert_eq!(menu_key(7, 97), 96, "B key is slot.'s A");
         assert_eq!(menu_key(7, 96), 97, "A key is slot.'s B");
         assert_eq!(menu_key(7, 108), 108, "START unchanged");
@@ -1078,5 +1150,51 @@ mod menu_key_tests {
         assert_eq!(menu_key(99, 97), 96);
         *MENU_KEYS.lock().unwrap() = None;
         assert_eq!(menu_key(7, 97), 97, "before the engine publishes: as Android says");
+    }
+
+    /// Issue #127 (upstream): one global switch, applied by one function.
+    #[test]
+    fn menu_swap_is_one_switch_for_every_menu() {
+        for (code, plain, swapped) in [(96, 96, 97), (97, 97, 96), (99, 99, 99), (100, 100, 100),
+                                       (108, 108, 108), (19, 19, 19), (-1, -1, -1)] {
+            assert_eq!(menu_action(code, false), plain);
+            assert_eq!(menu_action(code, true), swapped);
+        }
+        for (key, plain, swapped) in [("A", "A", "B"), ("B", "B", "A"), ("X", "X", "X"),
+                                      ("START", "START", "START"), ("SEL+R1", "SEL+R1", "SEL+R1")] {
+            assert_eq!(menu_keycap(key, false), plain);
+            assert_eq!(menu_keycap(key, true), swapped);
+        }
+        let mut c = Controls::default();
+        assert!(!c.menu_swap_ab);
+        c.menu_swap_ab = true;
+        assert_eq!(c.slot_code(BUILTIN, 96, false), Some(96), "the key map itself is untouched");
+        c.reset_all();
+        assert!(!c.menu_swap_ab, "Reset to Default clears it");
+    }
+
+    /// The shelf (pad_key: slot_code, then menu_action while not playing) and
+    /// Android's pages (menu_key) come to the same button for every key, for
+    /// the handheld's own pad and an external one, switch on and off.
+    #[test]
+    fn menu_key_agrees_with_the_shelf_for_builtin_and_external_pads() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        for swap in [false, true] {
+            let mut controls = Controls::default();
+            controls.menu_swap_ab = swap;
+            let mut external = Pad::default();
+            assert!(external.map(4, 97));
+            controls.pads.insert("ext".to_owned(), external);
+            publish(controls.clone(), vec![(1, BUILTIN.to_owned()), (2, "ext".to_owned())]);
+            for (device, fp) in [(1, BUILTIN), (2, "ext")] {
+                for code in [96, 97, 99, 100, 102, 103, 108, 109, 19, 20, 21, 22, 4, 1000] {
+                    let shelf = controls.slot_code(fp, code, false)
+                        .map_or(-1, |slot| menu_action(slot, swap));
+                    assert_eq!(menu_key(device, code), shelf, "{fp} code {code} swap {swap}");
+                }
+            }
+            if swap { assert_eq!(menu_key(1, 96), 97); } else { assert_eq!(menu_key(1, 96), 96); }
+        }
+        *MENU_KEYS.lock().unwrap() = None;
     }
 }

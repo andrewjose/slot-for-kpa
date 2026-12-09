@@ -145,6 +145,9 @@ pub struct Controls {
     /// The in-game Controls, by game (its ROM's library key).
     pub games: BTreeMap<String, Layout>,
     pub hotkeys: Hotkeys,
+    /// Menus swap A and B (upstream issue #127): one switch for every menu,
+    /// the shelf's and Android's pages alike; games are not affected.
+    pub menu_swap_ab: bool,
     /// The handheld's own controls sent L3 or R3 once: they exist.
     pub builtin_sticks: bool,
     /// Port 1 went to the first controller pressed because Android listed
@@ -159,9 +162,16 @@ impl Default for Controls {
         Self {
             ports: [BUILTIN.to_owned(), String::new()], pads: BTreeMap::new(),
             systems: BTreeMap::new(), games: BTreeMap::new(), hotkeys: Hotkeys::default(),
-            builtin_sticks: false, auto_port1: false,
+            builtin_sticks: false, menu_swap_ab: false, auto_port1: false,
         }
     }
+}
+
+pub fn menu_action(code: i32, swap: bool) -> i32 {
+    match (swap, code) { (true, 96) => 97, (true, 97) => 96, _ => code }
+}
+pub fn menu_keycap(key: &str, swap: bool) -> &str {
+    match (swap, key) { (true, "A") => "B", (true, "B") => "A", _ => key }
 }
 
 impl Controls {
@@ -304,6 +314,7 @@ impl Controls {
     /// Settings > Controls > Reset to Default: every controller's keys back
     /// to the defaults, and the hotkeys too. Who is on which port stays.
     pub fn reset_all(&mut self) {
+        self.menu_swap_ab = false;
         for pad in self.pads.values_mut() { pad.reset(); }
         self.hotkeys = Hotkeys::default();
     }
@@ -1101,6 +1112,7 @@ mod file {
         /// keep a player out of slot.
         pub fn load(dir: &Path) -> Self {
             let Ok(bytes) = std::fs::read(dir.join(FILE)) else { return Controls::default() };
+            let bytes = super::migrate_legacy(&bytes);
             if let Ok(controls) = serde_json::from_slice::<Controls>(&bytes) {
                 return controls.sanitized();
             }
@@ -1132,6 +1144,46 @@ mod file {
 }
 #[cfg(not(slot_harness))]
 pub use file::devices;
+
+/// Controls files of 3.0.3 to 3.0.13 kept a Face Buttons choice per pad
+/// (`a_bottom`) and, from 3.0.10, the handheld's keys per controller mode
+/// (`pads["builtin#<variant>"]`). Both are gone (the menus now follow the one
+/// Swap Menu A/B switch). Read once: any pad with `a_bottom` set turns the
+/// switch on, so menus still confirm with the same button; the first
+/// non-default per-mode key set becomes the plain `builtin` entry (when it has
+/// none of its own) and every `builtin#...` entry is dropped. Key maps are
+/// kept as they are (Face Buttons stored positions as binds), and the other
+/// obsolete fields (`face_asked`, `own`, `not_own`...) are ignored by serde.
+/// Bytes that are not a JSON object come back unchanged.
+pub(crate) fn migrate_legacy(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    use serde_json::Value;
+    let Ok(mut root) = serde_json::from_slice::<Value>(bytes) else { return bytes.into() };
+    let Some(top) = root.as_object_mut() else { return bytes.into() };
+    let mut changed = false;
+    let mut swap = false;
+    if let Some(pads) = top.get_mut("pads").and_then(Value::as_object_mut) {
+        swap = pads.values().any(|pad| pad.get("a_bottom").and_then(Value::as_bool) == Some(true));
+        let variants: Vec<String> = pads.keys().filter(|k| k.starts_with("builtin#")).cloned().collect();
+        let non_default = |pad: &Value| {
+            pad.get("binds").and_then(Value::as_object).is_some_and(|b| !b.is_empty())
+                || pad.get("stick_off").and_then(Value::as_bool) == Some(true)
+        };
+        if !pads.contains_key(BUILTIN) {
+            if let Some(first) = variants.iter().find(|k| non_default(&pads[k.as_str()])) {
+                let pad = pads[first.as_str()].clone();
+                pads.insert(BUILTIN.to_owned(), pad);
+                changed = true;
+            }
+        }
+        for key in &variants { pads.remove(key); changed = true; }
+    }
+    if swap {
+        top.insert("menu_swap_ab".to_owned(), Value::Bool(true));
+        changed = true;
+    }
+    if !changed { return bytes.into(); }
+    serde_json::to_vec(&root).map(Into::into).unwrap_or_else(|_| bytes.into())
+}
 
 impl Controls {
     /// A hand-edited file can't leave Port 1 empty or one controller on both.
@@ -1455,6 +1507,46 @@ mod tests {
         let pad = Pad::default();
         assert_eq!(neogeo_name(&pad, 108), "START");
         assert_eq!(neogeo_name(&pad, 109), "Coin");
+    }
+
+    #[test]
+    fn old_controls_files_migrate_to_the_menu_swap() {
+        // 3.0.3 to 3.0.9: Face Buttons per pad (a_bottom), the keys as binds.
+        let v309 = r#"{"ports":["builtin",""],"pads":{
+            "builtin":{"binds":{"A":97,"B":96},"stick_off":false,"face_asked":true,"a_bottom":true},
+            "xbox":{"binds":{},"stick_off":true,"face_asked":true,"a_bottom":false}}}"#;
+        let c: Controls = serde_json::from_slice(&migrate_legacy(v309.as_bytes())).unwrap();
+        assert!(c.menu_swap_ab, "a pad with a_bottom turns the global swap on");
+        assert_eq!(c.pad(BUILTIN).binds.get("A"), Some(&97), "the key maps are kept");
+        assert!(c.pad("xbox").stick_off);
+        // The same file with no a_bottom anywhere leaves the swap off.
+        let plain = r#"{"pads":{"builtin":{"binds":{"A":97},"face_asked":true}}}"#;
+        let c: Controls = serde_json::from_slice(&migrate_legacy(plain.as_bytes())).unwrap();
+        assert!(!c.menu_swap_ab);
+        // 3.0.10 to 3.0.13: the handheld's keys per controller mode.
+        let v3010 = r#"{"ports":["builtin","pad2"],"own":["d1"],"not_own":[],"pads":{
+            "builtin#a":{"binds":{},"stick_off":false},
+            "builtin#b":{"binds":{"A":97},"stick_off":false,"a_bottom":true},
+            "builtin#c":{"binds":{"B":99},"stick_off":false},
+            "pad2":{"binds":{"X":96}}}}"#;
+        let c: Controls = serde_json::from_slice(&migrate_legacy(v3010.as_bytes())).unwrap();
+        assert!(c.menu_swap_ab);
+        assert_eq!(c.pad(BUILTIN).binds.get("A"), Some(&97), "the first non-default mode becomes builtin");
+        assert!(c.pad(BUILTIN).binds.get("B").is_none());
+        assert!(c.pads.keys().all(|k| !k.starts_with("builtin#")), "{:?}", c.pads.keys());
+        assert_eq!(c.pad("pad2").binds.get("X"), Some(&96));
+        assert_eq!(c.on_port(1), Some("pad2"));
+        // A plain builtin entry wins over a mode's.
+        let both = r#"{"pads":{"builtin":{"binds":{"Y":96}},"builtin#a":{"binds":{"A":97}}}}"#;
+        let c: Controls = serde_json::from_slice(&migrate_legacy(both.as_bytes())).unwrap();
+        assert_eq!(c.pad(BUILTIN).binds.get("Y"), Some(&96));
+        assert!(c.pad(BUILTIN).binds.get("A").is_none());
+        assert!(!c.pads.contains_key("builtin#a"));
+        // A current file, an empty one and garbage come back untouched.
+        let current = serde_json::to_vec(&Controls::default()).unwrap();
+        assert_eq!(&*migrate_legacy(&current), &current[..]);
+        assert_eq!(&*migrate_legacy(b"{}"), b"{}");
+        assert_eq!(&*migrate_legacy(b"not json"), b"not json");
     }
 
     #[test]
