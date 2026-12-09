@@ -9,7 +9,63 @@ Latest build: **slot v2.2.2 (357) test run 12** (personal copy, with BIOS).
 It installs as a separate app ("slot. diag") next to the normal slot., so the
 normal app's saves are never touched.
 
-## What's new in this round
+## What's new in 3.0.12 (newest round)
+
+The sections after this one describe the earlier rounds (test runs 9 to 12).
+Everything here is in slot AJ 3.0.12.
+
+**Pick any colour for the bar at the bottom of the home screen.**
+In Settings, Interface, Band Colour, the last choice is now **Custom**. It
+opens a small keypad with 0-9, A-F, DEL and OK. Type a colour code such as
+`#1A2B3C` (the # is optional, and a short code like `f80` works too), and press
+OK. The row shows your code and the bar takes the colour. If the code is wrong
+the page stays open and says so. B leaves without changing anything.
+
+**Cartridge and disc pictures instead of box covers.**
+For Nintendo 64, Neo Geo and Famicom Disk System games, slot. now looks first
+for a photo of the real cartridge's label and puts it on the cart. If there is
+none, it uses the box cover like before. For PlayStation, PS2, Saturn and
+Dreamcast it looks for the printed disc picture first. Games that already have
+a label keep it. Library, Redo All Labels asks again for every game.
+
+**Round discs on the shelf.**
+A disc game that has a disc picture now sits on the shelf as a round silver
+disc with that picture on it. A disc game without one keeps its case and box,
+so one shelf can hold both. TurboGrafx-CD games stay in their case.
+
+**More accurate shapes.**
+The Neo Geo cart, the N64 cart and the PS2 case are redrawn to the real
+proportions, and TurboGrafx-CD games get their own case (wide black spine on
+the left) instead of the PlayStation one. The covers on them are fitted to the
+real label area.
+
+**Neo Geo games in .zip files show their real title**, like the `.neo` ones.
+
+**Previous Versions (Settings, Interface).**
+Lists the latest release and older ones (3.0.12 and newer only) and installs
+the one you pick over the current one. Before it does, it backs up your
+settings and controls, and it asks you twice. Your games and saves are not
+touched. After going back, only newer versions are listed until a newer
+release comes out.
+
+**The personal build no longer offers the public update by itself.**
+The copy with your BIOS packed in would lose them if you installed the public
+build over it. Check for Updates still works when you press it, and it asks
+first.
+
+### Not verified on device yet (3.0.12)
+- The Custom colour keypad: how it looks on the real screen and in other
+  densities, and the tint of unusual colours.
+- The cartridge and disc pictures: how they are cropped (the crop windows are
+  estimates until checked on real LaunchBox pictures).
+- The round disc on the shelf, and the redrawn Neo Geo, N64, PS2 and TG-CD
+  shapes.
+- Neo Geo `.zip` titles.
+- Previous Versions: Android accepting a re-stamped APK, the dialogs, and the
+  update offer after going back.
+- Older builds reading 3.0.12's settings and controls after going back.
+
+## Earlier round: test run 12
 
 **Watomsk overlays for PS1 and TurboGrafx / PC Engine.**
 These are the decorative frames around the game picture, made by the artist
