@@ -2,6 +2,15 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.15 — slot AJ (fork)
+
+- New systems: WonderSwan and WonderSwan Color, Neo Geo Pocket and Neo Geo Pocket Color, pulled from upstream slot. 3.0.0 on their own (upstream's Master System, Game Gear, Lynx and Pokemon mini are not in the fork), with upstream's later fixes: the #133 state-generation fix (a state key's generation must be digits only), RACE at 48 kHz (`race_audio_samplerate`), the LCD Effect for both systems (3.1.0) and the WonderSwan Audio Filter, Language and Palette (3.2.x).
+- Cores: Beetle NeoPop is the Neo Geo Pocket's default and RACE its alternate (pick per system in Settings > Systems or per game from the board); Beetle WonderSwan runs the WonderSwan and WonderSwan Color. Saves: Beetle NeoPop writes `<game>.flash` and RACE `<game>.ngf`; both are mirrored to the saves folder, imported, exported and transferred like Geolith's `.nv` and `.mcr`.
+- Shelves and carts: NGP, WS and WSC home moulds and bars (art from upstream's 3.0 package), cart shapes in Cart Studio, labels and ROM folders (ngp, ngpc, wonderswan, wonderswancolor). A WonderSwan cart opens the menu like PlayStation and TurboGrafx-CD ones, with its one core, so X toggles the file name band.
+- Picture: Neo Geo Pocket 160x152; WonderSwan 224x144 (sideways) or 144x224 (upright games, read from the ROM footer, turned by the core with SET_ROTATION). slot.'s own overlays/bezels for both systems (Auto picks by screen: 4:3, 16:9, 3:2) ported next to the fork's Watomsk bezels. Shader (LCD3x default) and Blending (WonderSwan defaults to Mix) per system; 60 Hz pacing option for the handhelds' own rate.
+- Known not done: no cheats, no achievements (RetroAchievements), no wallpapers for the two systems.
+- Unverified on device; Kotlin uncompiled here (CI compiles it). `every_toast_is_set_at_full_size` and the other known failures are unchanged. See docs/ws-ngp.md (plain, engineer and deep levels).
+
 ## v3.0.14 — slot AJ (fork)
 
 - Box shapes now match the real box art. Measured on libretro's Named_Boxarts (the art slot. fetches; 512 px wide covers sampled from the libretro-thumbnails repos): N64 covers are 1.37-1.43 wide-to-tall, Famicom Disk System covers 0.89-1.03, PlayStation 1.00, PS2 0.70, Saturn 0.59-0.60, Dreamcast 0.99-1.04, PSP 0.58. The one shared 3.0.13 box (1.21) fitted none of them well. Now the N64 has a landscape box (312 x 230, well 1.40) and the FDS its own near-square box (312 x 319, well 0.976; new mould `boxfds`, Cart Studio's Box for FDS). PS2 DVD case, Saturn, Dreamcast and PSP UMD cases were already within 3% and are unchanged.

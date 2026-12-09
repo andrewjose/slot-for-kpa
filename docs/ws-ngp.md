@@ -1,0 +1,62 @@
+# WonderSwan and Neo Geo Pocket (slot AJ 3.0.15)
+
+Three levels: plain language, engineer, deep technical. They describe the same change. Status: unverified on a device; the Kotlin is uncompiled here.
+
+## 1. Plain language
+
+slot. now has shelves for four more handhelds: the WonderSwan, WonderSwan Color, Neo Geo Pocket and Neo Geo Pocket Color. Put your `.ws`, `.wsc`, `.ngp` or `.ngc` games in their folders (wonderswan, wonderswancolor, ngp, ngpc, or one All Systems folder) and they show up as little cartridges, each in the right colour, with the WonderSwan Color one in clear plastic.
+
+- The Neo Geo Pocket has two emulators: Beetle NeoPop (the default) and RACE. Pick one for the whole system in Settings > Systems, or per game by opening the cartridge on the shelf (X) and choosing a chip. The WonderSwan has one, Beetle WonderSwan, and its cartridge opens the same way (X) so the file-name band can be switched like on the other systems.
+- Games that were made to be held upright on a WonderSwan are turned for you; sideways games stay as they are.
+- Saves are kept in the same folders as for other systems. The Neo Geo Pocket's saves have their own file types (`.flash` for NeoPop, `.ngf` for RACE), and they are copied to your saves folder like the Neo Geo's.
+- Each system has its own Shader, Blending, and LCD Effect settings, plus Language (and Palette and Audio Filter for the WonderSwan). Each also has its own frame around the picture (a bezel), picked automatically for a 4:3, 16:9 or 3:2 screen.
+- Not included: cheats, RetroAchievements and wallpapers for these systems.
+
+## 2. Engineer level
+
+Concepts, by analogy:
+
+- A libretro core is a plugin (a shared library) with a fixed C ABI: the host calls `retro_run` once per frame and answers the core's `environment` callback (a feature-negotiation call, like a plugin host's `get_capability`). The fork bundles each core into the APK and loads it by name.
+- A ROM header is a few bytes at a known offset. Neo Geo Pocket carts say "colour" at 0x23; a WonderSwan ROM keeps a 10-byte footer at its end with the console it needs and a flags byte whose bit 0 means "held upright". We read those directly instead of trusting the file extension (a `.ws` file can be a colour game).
+- "Save RAM" on these systems is flash memory, so the core writes a different file: `<game>.flash` (NeoPop) or `<game>.ngf` (RACE). The storage layer (RetroArchStorage.kt) mirrors saves between the app's private folder and a folder the user picked through Android's document picker. It already knew a list of "extra" file extensions per core (Geolith's `.nv`, `.mcr`); this change adds two entries to that list and nothing else.
+- Platform and core lists are enums that are stored by index in saved files and shared with Kotlin by name. The rule is append-only: new values go at the end, so existing saves and settings keep their meaning. Every new settings field has a serde default so an old settings file still loads.
+- Rotation: a core can ask the host to turn the picture ("SET_ROTATION, N quarter turns"). Cygne draws an upright game sideways and expects the host to turn it, so the libretro layer now keeps both buffers and rotates the pixels before they reach the screen, swapping width and height.
+- A state-generation record guards against loading a stale save state. Its key is `<id>.<core>.gen-<digits>`; the old parser split on `_` and broke on core names like `mednafen_wswan` (upstream issue #133). It now strips the known prefix and checks the rest is digits.
+- Cart art: carts are PNG moulds with a label well, two "chip footprints" where cores plug in, and a title chip. The WonderSwan mould is marked `single_core`: its board prints no sockets. It still opens, like PS1 (whose two cores are the same one).
+- Overlays: upstream's own bezel code is ported for these two systems (`own_overlay.rs`), alongside the fork's Watomsk bezels; the picture shapes it fits are in the video-mode layer.
+
+Trade-offs: the extra-save size cap stays 2 MiB because the code that reads existing folder files uses that cap, so a bigger flash file would be written once and then fail to read back. No cheats or achievements, to keep the port small.
+
+## 3. Deep technical
+
+Platforms and cores (append-only)
+- `Platform::ALL` is 17 (Ngp, Ws appended after Dreamcast; dirs NGP, WS; extensions ngp ngc ngpc / ws wsc). `Core::ALL` is 20 (Neopop `mednafen_ngp`, Race `race`, BeetleCygne `mednafen_wswan`); Neopop is `primary_for(Ngp)`, Race `alternate_for(Ngp)`; Ws has the same core in both slots (`Core::single`). Kotlin folder names: "Beetle NeoPop", "RACE", "Beetle WonderSwan" (Systems.kt CORE_FOLDERS).
+- Cores are built by scripts/build-home-core-android.sh at pinned revisions (beetle-ngp a50d5ac, RACE c660d9a, beetle-wswan 4b01295); the CI workflows build, unzip-check and revision-check them.
+
+Settings (crates/slot-android/src/settings.rs; all `#[serde(default)]`)
+- Keys: 111 core_ngp, 112 shader_ngp, 113 shader_ws, 114 blending_ngp, 115 blending_ws, 116 lcd_effect_ngp, 117 lcd_effect_ws, 118 ngp_language, 119 ws_palette, 120 ws_language, 121 ws_audio_filter, 122 bezel_ngp, 123 bezel_ws. Defaults: shaders LCD3x; blending Mix for the WonderSwan.
+- `bfi_systems` widened from u16 to u32 (one bit per `Platform as u32 & 31`; a 17-platform ALL overflows 16 bits); old files with `"bfi_systems":2` still load (test).
+- Core options written at start: `wswan_mono_palette` from WS_PALETTES = ["default", "wonderswan", "wondeswan_color", "swancrystal"] (the third is the core's own spelling), `wswan_language`, `wswan_sound_low_pass`; for WonderSwan games also `wswan_rotate_display` = portrait|landscape from `ws_upright`, `wswan_rotate_keymap` = auto, `wswan_60hz_mode` from `handheld_core_60hz(75.47)`; for RACE `race_audio_samplerate` = 48000.
+
+Runtime strings and values (runtime.rs)
+- Strings 165 "Neo Geo Pocket", 166 "WonderSwan" (Settings > Systems titles), 167 Language, 168 Palette, 169 Audio Filter. Fork precedent ended at 164; SYSTEM_TITLES grows to 11 entries.
+- Values 180-182 core names (Neopop, Race, BeetleCygne), 183 Language list, 185 WonderSwan Palette (WS_PALETTES order), 189 start of OWN_BEZEL_VALUES (slot.'s own bezels) through 192.
+
+Header probes (crates/slot-android/src/game.rs)
+- `colour_cart(Ngp)`: byte 0x23 == 0x10. `colour_cart(Ws)`: ROM[len-9] & 1 (footer's console byte). `ws_upright`: ROM[len-10 + 6] & 1 (footer flags byte). Used for the cart shape, the options above and `upright`/`colour` accessors. library.rs `colour_swan` decides the shelf mould by the same bytes.
+- Save names: `named_rom` list includes Neopop and Race so `Saves/<core folder>/<stem>.flash|.ngf` are used like Bsnes and Geolith's.
+- #133: `active_state_generation` requires the key to start with `<id>.<core>.gen-` followed by non-empty digits only (`valid_nonce`), and total length <= 180.
+
+Rotation (crates/slot-retro/src/libretro.rs, ffi.rs)
+- `SET_ROTATION = 1`: `h.rotation` is stored mod 4; `turn_frame(h, cols, rows)` swaps `video` with `unturned`, then for rotation 1 maps (x, y) -> (y, cols-1-x), 2 -> (cols-1-x, rows-1-y), 3 -> (rows-1-y, x), and sets `h.frame` to (rows, cols) for odd rotations. Test: Beetle Cygne portrait, 224x144 drawn, SET_ROTATION 1 gives a 144x224 frame. Finding: the core draws upright games sideways when `wswan_rotate_display` is portrait only if the host honours SET_ROTATION; before this change the picture came out turned the wrong way on screen.
+
+UI and layout
+- Controls families 7 (Neo Geo Pocket), 8 (WonderSwan), 9 (WonderSwan Color) in `slot_ui::bitmaps` (`CONSOLE_SLOTS` 7 -> 10; slot_{front,back}_{ngp,ws,wsc}{,_dark,_light}.png); family 9's pearl-blue bar takes white ink (`!matches!(family, 3 | 6 | 9)`). controls.rs gets NGP, WS and WS_UPRIGHT tables ("ngp", "ws", "wsv"), SYSTEMS 9 -> 12.
+- Picture shapes (video_mode.rs `own_shapes`): NGP 160x152; WS 224x144 and 144x224; the shapes count as "handheld" for fitting. Bezels: Bezel::{Ngp, NgpAuto, Ws, WsAuto, WsColor, ...} picked by AUTO from the screen's shape (4:3, 16:9, 3:2); assets/overlays-3.0/{wonderswan,wonderswan-color,neo-geo-pocket,neo-geo-pocket-color}.png.
+- Art: home moulds NeoGeoPocket (280 tall, footprints 98x64), WonderSwan and WonderSwanColor (188 tall, clear plastic with an opacity map), `MouldArt.single_core`. `board.rs` prints no sockets for a single-core board; since this release the cart opens (runtime.rs key 109) with the core picker showing its one core, and Ngp/Ws have their own blank chip textures (`home_chip_blanks[4..6]`). `slot_ui::cart_opens` and its shake refusal were removed.
+
+Kotlin
+- Systems.kt constants and extensions; RomLibrary/RomFolders folders ngp, ngpc, wonderswan, wonderswancolor; HomeCartLabels, CartArt shelves; RetroArchStorage: `extraSaveNames("Beetle NeoPop") = [flash]`, `("RACE") = [ngf]`, `transferKind` accepts `.flash` and `.ngf`, `MAX_EXTRA_SAVE = MAX_SAVE` (2 MiB; 4 MiB rejected: writeSaf, planTransfer and the transfer limit read existing files with MAX_SAVE). The extras are staged in, mirrored out and transferred wherever Geolith's `.nv`/`.mcr` are (`extraLocals`); this fork has no SaveDeletes or SlotFolder classes.
+
+Known issues and not done
+- No cheats, no RetroAchievements, no wallpapers. Everything unverified on device; Kotlin and the three core builds are only checked by CI.
