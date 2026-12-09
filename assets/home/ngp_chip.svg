@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 98 64" width="98" height="64">
+  <!-- Pins over the board's own pads (23 + 23), measured from ngp_board.png (3.2.3-beta16). -->
+  <rect x="4" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="8" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="12" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="16" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="20" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="24" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="28" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="32" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="36" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="40" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="44" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="48" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="52" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="56" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="60" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="64" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="68" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="72" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="76" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="80" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="84" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="88" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="92" y="1.17" width="2.33" height="6.33" fill="#b3b3b8"/>
+  <rect x="4" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="8" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="12" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="16" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="20" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="24" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="28" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="32" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="36" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="40" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="44" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="48" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="52" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="56" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="60" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="64" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="68" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="72" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="76" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="80" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="84" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="88" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="92" y="56.5" width="2.33" height="6.67" fill="#b3b3b8"/>
+  <rect x="0" y="6.5" width="98" height="51" rx="1.55" fill="#1a1a1a"/>
+</svg>
