@@ -176,10 +176,10 @@ fn outlines(platform: Platform) -> Vec<(&'static str, Outline)> {
         Platform::Tgcd => &[("TurboGrafx-CD case", Outline::TgCd), ("Jewel case", Outline::JewelCase), ("UMD case", Outline::Umd),
             ("Disc", Outline::Disc)][..],
         Platform::Psp => &[("UMD case", Outline::Umd), ("Jewel case", Outline::JewelCase), ("Disc", Outline::Disc)][..],
-        Platform::N64 => &[("Box", Outline::Box), ("Cartridge", Outline::N64)][..],
+        Platform::N64 => &[("Box", Outline::Box), ("Box (Japan)", Outline::BoxJp), ("Cartridge", Outline::N64)][..],
         Platform::NeoGeo => &[("Cartridge", Outline::NeoGeo)][..],
         Platform::Fds => &[("Box", Outline::BoxFds), ("Disk card", Outline::Fds)][..],
-        Platform::Saturn => &[("Saturn case", Outline::Saturn), ("Jewel case", Outline::JewelCase), ("Disc", Outline::Disc)][..],
+        Platform::Saturn => &[("Saturn case", Outline::Saturn), ("Case (Japan)", Outline::BoxSq), ("Jewel case", Outline::JewelCase), ("Disc", Outline::Disc)][..],
         Platform::Dreamcast => &[("Dreamcast case", Outline::Dreamcast), ("Jewel case", Outline::JewelCase), ("Disc", Outline::Disc)][..],
         Platform::Ngp => &[("Neo Geo Pocket", Outline::NeoGeoPocket)][..],
         Platform::Ws => &[("WonderSwan", Outline::WonderSwan), ("WonderSwan Color", Outline::WonderSwanColor)][..],
@@ -1446,6 +1446,14 @@ mod layout_tests {
                 assert!(((l.x1 - l.x0) - (c1 - c0)).abs() < 0.01);
             }
         }
+    }
+
+    #[test]
+    fn japan_box_shapes_are_selectable_for_n64_and_saturn() {
+        assert!(outlines(Platform::N64).contains(&("Box (Japan)", Outline::BoxJp)));
+        assert!(outlines(Platform::Saturn).contains(&("Case (Japan)", Outline::BoxSq)));
+        assert!(!outlines(Platform::N64).contains(&("Case (Japan)", Outline::BoxSq)));
+        assert!(!outlines(Platform::Saturn).contains(&("Box (Japan)", Outline::BoxJp)));
     }
 }
 

@@ -313,7 +313,7 @@ pub fn home_slot_family(cart: &slot_store::Cart) -> Option<usize> {
         M::Snes | M::SnesUs => 2,
         // A disc case goes into the Mega Drive's wide slot: the same width.
         M::MegaDrive | M::MegaDriveJp | M::MegaDriveEa | M::JewelCase | M::Umd | M::NeoGeo | M::Dvd | M::N64 | M::Fds | M::Box | M::BoxFds
-        | M::Saturn | M::Dreamcast | M::TgCd | M::Disc => 3,
+        | M::BoxJp | M::BoxSq | M::Saturn | M::Dreamcast | M::TgCd | M::Disc => 3,
         M::NeoGeoPocket => 7,
         M::WonderSwan => 8,
         M::WonderSwanColor => 9,

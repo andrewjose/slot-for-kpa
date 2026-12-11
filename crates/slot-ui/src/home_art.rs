@@ -22,6 +22,8 @@ pub enum HomeSystem {
     Fds,
     Box,
     BoxFds,
+    BoxJp,
+    BoxSq,
     Saturn,
     Dreamcast,
     NeoGeoPocket,
@@ -54,6 +56,10 @@ pub enum HomeMould {
     Box,
     /// A plain near-square game box, drawn by tools/home-art/box.py: FDS games.
     BoxFds,
+    /// A portrait Japanese Nintendo 64 game box (cover ratio 0.718).
+    BoxJp,
+    /// A square Japanese Sega Saturn jewel case (cover ratio 1.0).
+    BoxSq,
     /// A Sega Saturn tall jewel case, drawn by tools/home-art/saturn.py.
     Saturn,
     /// A Sega Dreamcast squarish jewel case, drawn by tools/home-art/dreamcast.py.
@@ -141,7 +147,7 @@ macro_rules! art {
 }
 
 // Printed by nes-megadrive/export_app.py.
-static ARTS: [MouldArt; 24] = [
+static ARTS: [MouldArt; 26] = [
     art!("nes", 352, (126, 0, 145, 239),
         [(40.6, 234.6, 101.0, 46.5), (170.4, 234.6, 101.0, 46.5)],
         (166.3, 103.6, 121.6, 39.5), [126, 126, 128], None),
@@ -219,6 +225,16 @@ static ARTS: [MouldArt; 24] = [
     art!("boxfds", 319, (12, 12, 288, 295),
         [(81.0, 160.0, 150.0, 34.0), (81.0, 160.0, 150.0, 34.0)],
         (91.0, 60.0, 130.0, 30.0), [150, 140, 120], None),
+    // 3.0.16: a Japanese N64 box, 312 x 425. Its well is 288 x 401 =
+    // 0.718, the measured 512 x 712 (0.719) libretro cover's shape.
+    art!("boxjp", 425, (12, 12, 288, 401),
+        [(81.0, 215.0, 150.0, 34.0), (81.0, 215.0, 150.0, 34.0)],
+        (91.0, 80.0, 130.0, 30.0), [150, 140, 120], None),
+    // 3.0.16: a Japanese Saturn square jewel case, 312 x 312, with a
+    // square 288 x 288 well for the measured 512 x 512 cover.
+    art!("boxsq", 312, (12, 12, 288, 288),
+        [(81.0, 156.0, 150.0, 34.0), (81.0, 156.0, 150.0, 34.0)],
+        (91.0, 60.0, 130.0, 30.0), [150, 140, 120], None),
     // Drawn by tools/home-art/saturn.py: a TALL case; the well (240 x 405 =
     // 0.5926) is the shape of a libretro Saturn boxart (512 x 864, spine
     // strip included), shown whole.
@@ -231,8 +247,8 @@ static ARTS: [MouldArt; 24] = [
         [(81.0, 190.0, 150.0, 34.0), (81.0, 190.0, 150.0, 34.0)],
         (91.0, 28.0, 130.0, 30.0), [0xd8, 0xdb, 0xde], None),
     // Drawn by tools/home-art/tgcd.py: a jewel case with a wide black spine
-    // (17% of the width), 312 x 248 (1.26); the cover well 250 x 232 (1.078).
-    art!("tgcd", 248, (54, 8, 250, 232),
+    // (17% of the width), 312 x 248 (1.26); the cover well is square, 232 x 232.
+    art!("tgcd", 248, (63, 8, 232, 232),
         [(104.0, 180.0, 150.0, 34.0), (104.0, 180.0, 150.0, 34.0)],
         (114.0, 36.0, 130.0, 30.0), [24, 24, 26], None),
     // Drawn by tools/home-art/disc.py: a 120 mm disc, 312 x 312, silver. The
@@ -270,7 +286,7 @@ pub const DISC_HUB_HOLE: f32 = 19.25 / 150.0;
 
 
 impl HomeMould {
-    pub const ALL: [HomeMould; 24] = [
+    pub const ALL: [HomeMould; 26] = [
         HomeMould::Nes,
         HomeMould::Famicom,
         HomeMould::FamicomNamco,
@@ -288,6 +304,8 @@ impl HomeMould {
         HomeMould::Fds,
         HomeMould::Box,
         HomeMould::BoxFds,
+        HomeMould::BoxJp,
+        HomeMould::BoxSq,
         HomeMould::Saturn,
         HomeMould::Dreamcast,
         HomeMould::TgCd,
@@ -324,6 +342,8 @@ impl HomeMould {
             HomeMould::Fds => HomeSystem::Fds,
             HomeMould::Box => HomeSystem::Box,
             HomeMould::BoxFds => HomeSystem::BoxFds,
+            HomeMould::BoxJp => HomeSystem::BoxJp,
+            HomeMould::BoxSq => HomeSystem::BoxSq,
             HomeMould::Saturn => HomeSystem::Saturn,
             HomeMould::Dreamcast => HomeSystem::Dreamcast,
             HomeMould::NeoGeoPocket => HomeSystem::NeoGeoPocket,
@@ -341,9 +361,9 @@ impl HomeMould {
             HomeSystem::NeoGeo => HomeMould::NeoGeo,
             // 3.0.13: FDS and N64 show box art in a plain box (the drawn cartridge and disk did not look right);
             // 3.0.14: each in a box of its own art's shape (N64 landscape, FDS near-square).
-            HomeSystem::N64 | HomeSystem::Box => HomeMould::Box,
+            HomeSystem::N64 | HomeSystem::Box | HomeSystem::BoxJp => HomeMould::Box,
             HomeSystem::Fds | HomeSystem::BoxFds => HomeMould::BoxFds,
-            HomeSystem::Saturn => HomeMould::Saturn,
+            HomeSystem::Saturn | HomeSystem::BoxSq => HomeMould::Saturn,
             HomeSystem::Dreamcast => HomeMould::Dreamcast,
             HomeSystem::NeoGeoPocket => HomeMould::NeoGeoPocket,
             HomeSystem::WonderSwan => HomeMould::WonderSwan,
@@ -370,6 +390,8 @@ impl HomeMould {
             HomeMould::Fds => "fds",
             HomeMould::Box => "box",
             HomeMould::BoxFds => "boxfds",
+            HomeMould::BoxJp => "boxjp",
+            HomeMould::BoxSq => "boxsq",
             HomeMould::Saturn => "saturn",
             HomeMould::Dreamcast => "dreamcast",
             HomeMould::TgCd => "tgcd",
@@ -551,12 +573,35 @@ pub fn home_pick(system: HomeSystem, stem: &str, region: &str, maker: &str) -> (
         HomeSystem::NeoGeo => (HomeMould::NeoGeo, HomeMould::NeoGeo.art().colour, false),
         HomeSystem::N64 => (HomeMould::N64, HomeMould::N64.art().colour, false),
         HomeSystem::Fds => (HomeMould::Fds, HomeMould::Fds.art().colour, false),
-        HomeSystem::Box => (HomeMould::Box, HomeMould::Box.art().colour, false),
+        HomeSystem::Box => {
+            let mould = if japan_only { HomeMould::BoxJp } else { HomeMould::Box };
+            (mould, mould.art().colour, false)
+        }
         HomeSystem::BoxFds => (HomeMould::BoxFds, HomeMould::BoxFds.art().colour, false),
-        HomeSystem::Saturn => (HomeMould::Saturn, HomeMould::Saturn.art().colour, false),
+        HomeSystem::BoxJp => (HomeMould::BoxJp, HomeMould::BoxJp.art().colour, false),
+        HomeSystem::BoxSq => (HomeMould::BoxSq, HomeMould::BoxSq.art().colour, false),
+        HomeSystem::Saturn => {
+            let mould = if japan_only { HomeMould::BoxSq } else { HomeMould::Saturn };
+            (mould, mould.art().colour, false)
+        }
         HomeSystem::Dreamcast => (HomeMould::Dreamcast, HomeMould::Dreamcast.art().colour, false),
         HomeSystem::NeoGeoPocket => (HomeMould::NeoGeoPocket, HomeMould::NeoGeoPocket.art().colour, false),
         // The WonderSwan Color's clear cart is picked from the file (Android), not here.
         HomeSystem::WonderSwan => (HomeMould::WonderSwan, HomeMould::WonderSwan.art().colour, false),
+    }
+}
+
+#[cfg(test)]
+mod art_table_tests {
+    use super::*;
+
+    #[test]
+    fn arts_and_all_have_the_same_length_and_index_order() {
+        assert_eq!(ARTS.len(), HomeMould::ALL.len());
+        for (index, mould) in HomeMould::ALL.into_iter().enumerate() {
+            assert_eq!(mould.index(), index, "{mould:?} must match its ARTS slot");
+            assert!(std::ptr::eq(mould.art(), &ARTS[index]), "{mould:?} reads the wrong art");
+            assert!(!mould.art().neutral.is_empty(), "{mould:?} has no front art");
+        }
     }
 }

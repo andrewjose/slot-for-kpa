@@ -213,9 +213,10 @@ const UMD_GROW: f32 = 1.2 * 276.0 / 540.0;
 /// A jewel case's height (276 at 1.2x) over the DVD case's (439).
 const DVD_GROW: f32 = 1.2 * 276.0 / 439.0;
 
-/// A jewel case's height (276 at 1.2x) over the Saturn case's (468) and the
-/// Dreamcast case's (300).
+/// A jewel case's height (276 at 1.2x) over the Saturn case's (468), the
+/// Japanese N64 box's (425) and the Dreamcast case's (300).
 const SATURN_GROW: f32 = 1.2 * 276.0 / 468.0;
+const BOXJP_GROW: f32 = 1.2 * 276.0 / 425.0;
 const DREAMCAST_GROW: f32 = 1.2 * 276.0 / 300.0;
 
 /// A bare disc (312 x 312) stands as tall as a jewel case (276 at 1.2x) on the
@@ -231,6 +232,7 @@ fn seat_grow(body: Body) -> f32 {
         Body::Home(HomeMould::Umd) => UMD_GROW,
         // And the DVD case.
         Body::Home(HomeMould::Dvd) => DVD_GROW,
+        Body::Home(HomeMould::BoxJp) => BOXJP_GROW,
         Body::Home(HomeMould::Saturn) => SATURN_GROW,
         Body::Home(HomeMould::Dreamcast) => DREAMCAST_GROW,
         Body::Home(HomeMould::Disc) => DISC_GROW,

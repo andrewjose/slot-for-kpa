@@ -2,6 +2,12 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.16 — slot AJ (fork)
+
+- Controls: **Settings > Controls > Follow the controller I use** (default ON) makes a pad used in an ordinary menu Player 1. The old Player 1 pad moves to an empty Player 2 slot, or becomes unassigned without displacing a deliberate Player 2 choice and still works in menus. Nothing follows during play, Multiplayer, button mapping or analog-stick input. OFF keeps the 3.0.15 first-seen Port 2 behaviour. The setting is appended to Controls persistence and defaults ON when an older file has no key. See `docs/controls.md`.
+- Shelf shapes: Japan-only N64 names get a new portrait `boxjp` (well 0.718) and Japan-only Saturn names a square `boxsq` (well 1.0), matching measured libretro covers; USA/Europe/World and untagged names keep the old `box`/`saturn`. Cart Studio adds Box (Japan) and Case (Japan), and any deliberate shape still wins. TurboGrafx-CD keeps its wide-spine case but gets a square 232x232 cover well instead of the 8%-squeezed old one. PS2, PSX, PSP, FDS and Dreamcast shapes and the box-art title strip are unchanged. See `docs/home-moulds-accuracy.md`.
+- Not verified on device; Kotlin has not yet been changed for the translation-region work in this entry. Local Rust results are reported in RESUME.md against the known GL/toast baseline failures.
+
 ## v3.0.15 — slot AJ (fork)
 
 - New systems: WonderSwan and WonderSwan Color, Neo Geo Pocket and Neo Geo Pocket Color, pulled from upstream slot. 3.0.0 on their own (upstream's Master System, Game Gear, Lynx and Pokemon mini are not in the fork), with upstream's later fixes: the #133 state-generation fix (a state key's generation must be digits only), RACE at 48 kHz (`race_audio_samplerate`), the LCD Effect for both systems (3.1.0) and the WonderSwan Audio Filter, Language and Palette (3.2.x).

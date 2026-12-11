@@ -87,11 +87,11 @@ fn colour_swan(shell: ShellChoice, entry: &RomEntry) -> ShellChoice {
 /// A cart's automatic shell, as the shelf gives it when Cart Studio names none.
 fn auto_shell(entry: &RomEntry, platform: Platform) -> Option<ShellChoice> {
     match platform {
-        Platform::Gba | Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::N64 | Platform::Ps2
-        | Platform::Saturn | Platform::Dreamcast
-        | Platform::NeoGeo => None,
-        // The region's mould, a publisher's, and the game's colour.
-        Platform::Nes | Platform::Snes | Platform::Md | Platform::Fds => slot_ui::home_shell(
+        Platform::Gba | Platform::Psx | Platform::Tgcd | Platform::Psp | Platform::Ps2
+        | Platform::Dreamcast | Platform::NeoGeo => None,
+        // The region's mould, a publisher's, and the game's colour. N64 and
+        // Saturn also choose their Japan-only box/case here (3.0.16).
+        Platform::Nes | Platform::Snes | Platform::Md | Platform::Fds | Platform::N64 | Platform::Saturn => slot_ui::home_shell(
             platform, entry.title.trim(), &entry.home_region, &entry.home_maker),
         // The Neo Geo Pocket's and WonderSwan's moulds; a WonderSwan Color
         // game in the Color's clear cart.
@@ -148,7 +148,7 @@ pub fn chosen_shell(platform: Platform, auto: Option<ShellChoice>, chosen: Optio
             // unless it names one of that system's own.
             if let Some(auto) = auto.filter(|_| {
                 matches!(platform, Platform::Nes | Platform::Snes | Platform::Md | Platform::Fds
-                    | Platform::Ngp | Platform::Ws)
+                    | Platform::N64 | Platform::Saturn | Platform::Ngp | Platform::Ws)
                     && chosen.outline.platform() != Some(platform)
             }) {
                 chosen.outline = auto.outline;
@@ -378,6 +378,19 @@ mod tests {
             home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(),
         };
         carts_by_platform(&[entry]).into_iter().flatten().next().unwrap()
+    }
+
+    #[test]
+    fn n64_and_saturn_library_entries_use_the_regional_automatic_shell() {
+        assert_eq!(grouped_one("N64", "Wonder Project J2 (Japan)").shell.unwrap().outline, Outline::BoxJp);
+        assert_eq!(grouped_one("N64", "Diddy Kong Racing (USA)").shell.unwrap().outline, Outline::Box);
+        assert_eq!(grouped_one("N64", "Untagged N64 Hack").shell.unwrap().outline, Outline::Box);
+        assert_eq!(grouped_one("SATURN", "Devil Summoner (Japan)").shell.unwrap().outline, Outline::BoxSq);
+        assert_eq!(grouped_one("SATURN", "Radiant Silvergun (USA)").shell.unwrap().outline, Outline::Saturn);
+        // A colour/finish-only Studio edit keeps the automatic Japan mould.
+        let auto = grouped_one("N64", "Wonder Project J2 (Japan)").shell.unwrap();
+        let chosen = ShellChoice::parse("auto 010203 solid").unwrap();
+        assert_eq!(chosen_shell(Platform::N64, Some(auto), Some(chosen)).unwrap().outline, Outline::BoxJp);
     }
 
     #[test]

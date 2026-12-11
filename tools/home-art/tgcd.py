@@ -4,8 +4,8 @@ assets/home/tgcd_{neutral,board,board_battery}.png, _shell.svg, _chip.svg.
 
 Original art (no photo or product art), proportioned from a photo of a real case: a
 CD jewel case with a WIDE black spine strip on the left (about 17% of the width, where
-a PlayStation jewel case's hinge is 6%), a clear front over a near-square cover
-(250 x 232 = 1.078), 312 x 248 logical (1.26 wide over tall). Opened, the tray holds
+a PlayStation jewel case's hinge is 6%), a clear front over a square cover
+(232 x 232 = 1.0), 312 x 248 logical (1.26 wide over tall). Opened, the tray holds
 the disc with the core's name on a sticker and the title printed on the disc. PNGs at 3x.
 The neutral front is grey (128 = the shell colour exactly) for the Overlay
 blend the other moulds use. Run from the repository root:
@@ -17,7 +17,7 @@ import math, os
 W, H, K = 312, 248, 3
 SPINE = 48                        # the black spine strip
 CX, CY, R = 179, 124, 112         # the disc in the tray, centred under the cover
-WELL = (54, 8, 250, 232)          # x, y, w, h: the cover insert (1.078, as the photographed case)
+WELL = (63, 8, 232, 232)          # x, y, w, h: square Japanese cover, centred over the tray/disc
 FOOT = (104, 180, 150, 34)         # the core-name sticker on the disc
 TITLE = (114.0, 36.0, 130.0, 30.0)  # the title printed on the disc
 OUT = "assets/home"

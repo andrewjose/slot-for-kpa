@@ -31,9 +31,9 @@ impl HomeMould {
             HomeMould::Dvd => Platform::Ps2,
             HomeMould::N64 => Platform::N64,
             HomeMould::Fds => Platform::Fds,
-            HomeMould::Box => Platform::N64,
+            HomeMould::Box | HomeMould::BoxJp => Platform::N64,
             HomeMould::BoxFds => Platform::Fds,
-            HomeMould::Saturn => Platform::Saturn,
+            HomeMould::Saturn | HomeMould::BoxSq => Platform::Saturn,
             HomeMould::Dreamcast => Platform::Dreamcast,
             HomeMould::NeoGeoPocket => Platform::Ngp,
             HomeMould::WonderSwan | HomeMould::WonderSwanColor => Platform::Ws,
@@ -92,6 +92,8 @@ impl HomeMould {
             HomeMould::Fds => Outline::Fds,
             HomeMould::Box => Outline::Box,
             HomeMould::BoxFds => Outline::BoxFds,
+            HomeMould::BoxJp => Outline::BoxJp,
+            HomeMould::BoxSq => Outline::BoxSq,
             HomeMould::Saturn => Outline::Saturn,
             HomeMould::Dreamcast => Outline::Dreamcast,
             HomeMould::TgCd => Outline::TgCd,
@@ -287,9 +289,13 @@ pub fn home_shell(platform: Platform, stem: &str, region: &str, maker: &str) -> 
         Platform::Md => HomeSystem::Md,
         Platform::Ngp => HomeSystem::NeoGeoPocket,
         Platform::Ws => HomeSystem::WonderSwan,
-        // One plain shell for every disc: no regional or publisher shells.
+        // Box-art platforms can still pick a regional case by the file name.
+        // N64 Japan gets the portrait box; Saturn Japan the square case.
+        Platform::N64 => HomeSystem::Box,
+        Platform::Saturn => HomeSystem::Saturn,
+        // One plain shell for every other disc/system: no regional or publisher shells.
         Platform::Gba | Platform::Gb | Platform::Gbc | Platform::Psx | Platform::Tgcd | Platform::Psp
-        | Platform::N64 | Platform::Ps2 | Platform::NeoGeo | Platform::Fds | Platform::Saturn | Platform::Dreamcast => return None,
+        | Platform::Ps2 | Platform::NeoGeo | Platform::Fds | Platform::Dreamcast => return None,
     };
     let (mould, colour, glitter) = home_pick(system, stem, region, maker);
     let finish = if glitter { ShellFinish::Glitter } else { ShellFinish::Solid };
@@ -324,6 +330,19 @@ mod tests {
         assert_eq!(mould(Platform::Md, "Road Rash (USA, Europe)", "", "(C)T-50 1991.SEP"), HomeMould::MegaDriveEa);
         assert_eq!(mould(Platform::Md, "Road Rash (Europe)", "", "(C)T-50 1991.SEP"), HomeMould::MegaDrive);
         assert_eq!(mould(Platform::Md, "Sonic (USA, Europe)", "", "(C)SEGA 1991.APR"), HomeMould::MegaDrive);
+    }
+
+    #[test]
+    fn japan_only_names_pick_the_regional_n64_and_saturn_boxes() {
+        assert_eq!(mould(Platform::N64, "Wonder Project J2 (Japan)", "", ""), HomeMould::BoxJp);
+        assert_eq!(mould(Platform::N64, "Diddy Kong Racing (USA)", "", ""), HomeMould::Box);
+        assert_eq!(mould(Platform::N64, "Untagged N64 Hack", "", ""), HomeMould::Box);
+        assert_eq!(mould(Platform::N64, "Shared Release (Japan, USA)", "", ""), HomeMould::Box);
+        assert_eq!(mould(Platform::N64, "Header Says Japan", "J", ""), HomeMould::BoxJp);
+        assert_eq!(mould(Platform::Saturn, "Devil Summoner (Japan)", "", ""), HomeMould::BoxSq);
+        assert_eq!(mould(Platform::Saturn, "Radiant Silvergun (USA)", "", ""), HomeMould::Saturn);
+        assert_eq!(mould(Platform::Saturn, "Untagged Saturn Hack", "", ""), HomeMould::Saturn);
+        assert_eq!(mould(Platform::Saturn, "Shared Release (Japan, Europe)", "", ""), HomeMould::Saturn);
     }
 
     #[test]
@@ -440,6 +459,26 @@ mod tests {
     }
 
     #[test]
+    fn japan_n64_and_saturn_moulds_fit_their_measured_cover_ratios() {
+        assert_eq!(HomeMould::BoxJp.size(), (312, 425));
+        assert_eq!(HomeMould::BoxJp.art().label, (12, 12, 288, 401));
+        let (_, _, jw, jh) = HomeMould::BoxJp.art().label;
+        assert!((jw as f32 / jh as f32 - 0.72).abs() < 0.0072, "{jw}x{jh}");
+        assert_eq!(HomeMould::BoxSq.size(), (312, 312));
+        assert_eq!(HomeMould::BoxSq.art().label, (12, 12, 288, 288));
+        let (_, _, sw, sh) = HomeMould::BoxSq.art().label;
+        assert!((sw as f32 / sh as f32 - 1.0).abs() < 0.01, "{sw}x{sh}");
+        assert_eq!(HomeMould::BoxJp.platform(), Platform::N64);
+        assert_eq!(HomeMould::BoxSq.platform(), Platform::Saturn);
+        assert_eq!(HomeMould::BoxJp.system(), HomeSystem::BoxJp);
+        assert_eq!(HomeMould::BoxSq.system(), HomeSystem::BoxSq);
+        assert_eq!(HomeMould::default_of(HomeSystem::BoxJp), HomeMould::Box);
+        assert_eq!(HomeMould::default_of(HomeSystem::BoxSq), HomeMould::Saturn);
+        assert_eq!(slot_store::Outline::parse("boxjp"), Some(slot_store::Outline::BoxJp));
+        assert_eq!(slot_store::Outline::parse("boxsq"), Some(slot_store::Outline::BoxSq));
+    }
+
+    #[test]
     fn dreamcast_games_come_in_a_squarish_case_whose_well_fits_the_libretro_box() {
         assert_eq!(HomeMould::default_for(Platform::Dreamcast), Some(HomeMould::Dreamcast));
         // The libretro Dreamcast Named_Boxart is ~516 x 512 = 1.008.
@@ -469,11 +508,12 @@ mod tests {
     fn tg_cd_games_come_in_their_own_case_with_a_wide_black_spine() {
         assert_eq!(HomeMould::default_for(Platform::Tgcd), Some(HomeMould::TgCd));
         assert_eq!(HomeMould::default_for(Platform::Psx), Some(HomeMould::JewelCase));
-        // The photographed case: 1.26 wide over tall, cover ~1.08, spine ~17% of the width.
+        // The case keeps its 1.26 shape and wide spine; 3.0.16 makes the cover well square.
         let (w, h) = HomeMould::TgCd.size();
         assert!((w as f32 / h as f32 - 1.26).abs() < 0.02, "{w}x{h}");
         let (lx, _, lw, lh) = HomeMould::TgCd.art().label;
-        assert!((lw as f32 / lh as f32 - 1.078).abs() < 0.03, "{lw}x{lh}");
+        assert_eq!((lw, lh), (232, 232));
+        assert!((lw as f32 / lh as f32 - 1.0).abs() < 0.01, "{lw}x{lh}");
         assert!(lx as f32 / w as f32 > 0.15, "the spine is wider than a PlayStation case's");
         assert_eq!(slot_store::Outline::parse("tgcd"), Some(slot_store::Outline::TgCd));
         assert_eq!(HomeMould::TgCd.outline().platform(), Some(Platform::Tgcd));
@@ -608,6 +648,21 @@ mod tests {
             assert_eq!(disc_shell(p), None);
             let mut cart = disc_cart(p, None);
             assert!(!refresh_disc_shell(&mut cart));
+        }
+    }
+
+    #[test]
+    fn cart_studio_japan_shapes_are_accepted_only_on_their_own_platform() {
+        for (platform, outline, expected) in [
+            (Platform::N64, Outline::BoxJp, HomeMould::BoxJp),
+            (Platform::Saturn, Outline::BoxSq, HomeMould::BoxSq),
+            // A shape from another platform is filtered back to the default.
+            (Platform::N64, Outline::BoxSq, HomeMould::Box),
+            (Platform::Saturn, Outline::BoxJp, HomeMould::Saturn),
+        ] {
+            let mut cart = disc_cart(platform, None);
+            cart.shell = Some(ShellChoice { outline, colour: [1, 2, 3], finish: ShellFinish::Solid });
+            assert_eq!(home_mould_of(&cart), Some(expected), "{platform:?} {outline:?}");
         }
     }
 

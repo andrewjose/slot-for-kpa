@@ -37,6 +37,10 @@ pub enum Outline {
     Box,
     /// A plain near-square game box (FDS games, art 0.89-1.03), drawn by tools/home-art/box.py.
     BoxFds,
+    /// A portrait Japanese Nintendo 64 game box (art 0.719).
+    BoxJp,
+    /// A square Japanese Sega Saturn jewel case (art 1.0).
+    BoxSq,
     /// A Sega Saturn jewel case (tall: the cover with its spine strip).
     Saturn,
     /// A Sega Dreamcast jewel case (square-ish cover).
@@ -55,7 +59,7 @@ pub enum Outline {
 }
 
 impl Outline {
-    pub const NAMES: [(Outline, &'static str); 27] = [
+    pub const NAMES: [(Outline, &'static str); 29] = [
         (Outline::Auto, "auto"),
         (Outline::Notched, "notched"),
         (Outline::Rounded, "rounded"),
@@ -76,6 +80,8 @@ impl Outline {
         (Outline::Fds, "fds"),
         (Outline::Box, "box"),
         (Outline::BoxFds, "boxfds"),
+        (Outline::BoxJp, "boxjp"),
+        (Outline::BoxSq, "boxsq"),
         (Outline::Saturn, "saturn"),
         (Outline::Dreamcast, "dreamcast"),
         (Outline::TgCd, "tgcd"),
@@ -115,6 +121,8 @@ impl Outline {
             Outline::Box => Some(Platform::N64),
             // The squarer box of the FDS (its front covers are near-square).
             Outline::BoxFds => Some(Platform::Fds),
+            Outline::BoxJp => Some(Platform::N64),
+            Outline::BoxSq => Some(Platform::Saturn),
             Outline::Saturn => Some(Platform::Saturn),
             Outline::Dreamcast => Some(Platform::Dreamcast),
             Outline::TgCd => Some(Platform::Tgcd),
@@ -205,4 +213,21 @@ pub fn layered(system: &str, labels: &str) -> HashMap<String, ShellChoice> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn japan_box_outline_names_round_trip() {
+        for (name, outline, platform) in [
+            ("boxjp", Outline::BoxJp, crate::Platform::N64),
+            ("boxsq", Outline::BoxSq, crate::Platform::Saturn),
+        ] {
+            assert_eq!(Outline::parse(name), Some(outline));
+            assert_eq!(outline.name(), name);
+            assert_eq!(outline.platform(), Some(platform));
+        }
+    }
 }

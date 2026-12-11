@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Draws the plain game BOX moulds (Nintendo 64 and FDS games on the shelf):
-assets/home/box_* (N64, landscape) and boxfds_* (FDS, near-square):
+"""Draws the plain game BOX moulds (Nintendo 64, FDS and Saturn games):
+assets/home/box_* (N64 US/EU, landscape), boxfds_* (FDS, near-square),
+boxjp_* (N64 Japan, portrait) and boxsq_* (Saturn Japan, square):
 {neutral,board,board_battery}.png, _shell.svg, _chip.svg.
 
 Original art (3.0.14: one box per system, each the shape of its own libretro
@@ -27,6 +28,10 @@ OUT = "assets/home"
 VARIANTS = {
     "box":    (312, 230, (12, 12, 288, 206), (81, 98, 150, 34), (91.0, 38.0, 130.0, 30.0)),
     "boxfds": (312, 319, (12, 12, 288, 295), (81, 160, 150, 34), (91.0, 60.0, 130.0, 30.0)),
+    # 3.0.16: Japanese covers (measured 2026-12-11 on libretro art): N64 Japan 512 x 712 (0.719),
+    # Saturn Japan 512 x 512 (1.0). Portrait box 312 x 425, well 288 x 401 = 0.718; square box 312 x 312, well 288 x 288.
+    "boxjp":  (312, 425, (12, 12, 288, 401), (81, 215, 150, 34), (91.0, 80.0, 130.0, 30.0)),
+    "boxsq":  (312, 312, (12, 12, 288, 288), (81, 156, 150, 34), (91.0, 60.0, 130.0, 30.0)),
 }
 W = H = WELL = FOOT = TITLE = None
 

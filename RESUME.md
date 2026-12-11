@@ -8,7 +8,9 @@
 - Clean-tree baseline on WSL: slot-android 562 passed / 12 known GL-environment failures / 2 ignored; slot-ui 66 passed / 1 known toast failure / 1 ignored; slot-store `--lib` 2 passed. Logs: `/tmp/opencode/slot-3.0.16/baseline-*.txt` (temporary; rerun commands below after a restart).
 - Task A COMPLETE: `Follow the controller I use` (default ON) is appended to Controls persistence and Settings > Controls; menu-only Port 1 follow runs before the old fallback/Port 2 claim, preserves deliberate Port 2 choices, and has no play/listen/Multiplayer path. Three-level docs in `docs/controls.md`.
 - Task A verification: 7 new non-EGL tests pass; full slot-android = 569 passed / the same 12 GL failures / 2 ignored (baseline 562/12/2), log `/tmp/opencode/slot-3.0.16/task-a-slot-android.txt`. Existing first-pad runtime test remains GL-blocked locally, with the OFF ordering covered by a non-EGL regression test.
-- In progress: Task B supplied art copy and mould wiring. Next: Task C shared region rule and verified title aliases, changelog, independent reviewer, tracker, push only `wip/3.0.16`.
+- Task B COMPLETE: supplied `boxjp`/`boxsq` art copied and cleanly regenerated (PNG pixels identical; SVG drawings identical after transfer-only C2PA removal); all mould/outline/art tables and Cart Studio/library paths wired; TG-CD well centred and squared to 232x232; docs and initial v3.0.16 CHANGELOG entry added. `BOXJP_GROW` fixes the new portrait box's screen-fit regression.
+- Task B verification: slot-android 571 passed / same 12 GL failures / 2 ignored; slot-ui 70 passed / 1 known toast failure / 1 ignored; slot-store `--lib` 3 passed. Logs `/tmp/opencode/slot-3.0.16/task-b-*.txt`. Python generators syntax-checked and rerun with Pillow 13 in `/tmp/opencode/slot-3.0.16/art-venv`.
+- In progress: Task C shared translation region rule, Kotlin parity and verified title aliases. Then final changelog/docs, independent reviewer, full tests, tracker and push only `wip/3.0.16`.
 
 ### HOW TO RESUME (3.0.16)
 - Repo `~/slot-for-kpa`; `git switch wip/3.0.16`. PC handoff `E:\Projects\slot-for-kpa\HANDOFF.md` = `/mnt/e/Projects/slot-for-kpa/HANDOFF.md`.

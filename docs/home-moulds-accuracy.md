@@ -108,3 +108,38 @@ Credit: upstream comment "from Siham's kit and previews". Source: Baggio94/slot-
 | neogeo | 312x226 | 84,1,145,97 (1.495) | (52.1,89.2),(164.5,89.2) 103.6x55.9 | 153.2,28.6 108.6x33.3 |
 
 Shell colour [19,19,20]. PNGs are 936x678 (3x): neutral, board, board_battery, silhouette, opacity; shell/chip SVGs as upstream. `MouldArt` gained `silhouette`/`opacity` (a fourth `art!` arm); `home::mask`/`dense_mask` read the silhouette, `home::dense_opacity` feeds `cart.rs shell_face` for clear shells. Not ported: upstream's `lid`/`single_core` (no mould here uses them) and `home_material`. `body_foot_y` and the Neo Geo grow are untouched. Test: `home::tests::neo_geo_carts_wear_slots_own_aes_mould_with_the_label_at_the_top`. Cart disk cache key `hd5` -> `hd6`. `tools/home-art/neogeo.py` is superseded (it would overwrite these assets). Rendered with `examples/home_preview.rs` and a landscape sample label. Not verified on device.
+
+## 3.0.16: Japan N64/Saturn shapes and a square TG-CD cover well
+
+### 1. Plain language
+
+Japanese Nintendo 64 boxes are portrait, not landscape like US/European ones, and Japanese Saturn cases are square rather than the tall US case. A game whose file name says **(Japan)** now gets the matching shape: `boxjp` for N64 and `boxsq` for Saturn. USA, Europe, World and untagged games keep their old shapes. Choosing **Box (Japan)** or **Case (Japan)** yourself in Cart Studio always wins over the automatic choice.
+
+TurboGrafx-CD keeps its wide black spine and case, but its cover area is now square, so a square Japanese cover is no longer squeezed by about 8%. PS2, PlayStation and Dreamcast shapes are unchanged. The dark title strip over box art is unchanged too.
+
+### 2. Engineer level
+
+`tools/home-art/box.py` generates two new moulds alongside `box` and `boxfds`: `boxjp` is 312 x 425 with well `(12,12,288,401)` = 0.718, and `boxsq` is 312 x 312 with well `(12,12,288,288)` = 1.0. Their five assets each live in `assets/home/`. The supplied art was regenerated with Pillow: every PNG matched the source pixel-for-pixel and every SVG drawing matched after removing transfer-only C2PA metadata; the clean generated files are committed.
+
+`HomeSystem`, `HomeMould`, `HomeMould::ALL`, `ARTS`, `Outline` and `Outline::NAMES` grow in matching order (26 moulds/arts, 29 outline names). `home.rs`, `home_art.rs`, `bitmaps.rs`, `shelf.rs`, slot-store's `cart_shell.rs` and Cart Studio all know the new shapes. `BoxJp.platform()` is N64 and `BoxSq.platform()` is Saturn, so `home_mould_of` accepts their own platform's automatic or Studio choice and rejects a cross-platform one. The platform defaults stay `Box` and `Saturn`; `home_shell` returns an explicit regional `ShellChoice` instead.
+
+`home_pick` uses the existing name-region rule: Japan-only means `j && !u && !e`. N64 maps that to `BoxJp`, Saturn to `BoxSq`; every other tagged or untagged name keeps the base mould unless the ROM-header region supplies Japan when the name has no region tag. `slot-android/src/library.rs` now routes N64 and Saturn through this automatic picker, and a Studio colour/finish-only edit preserves the regional outline. A deliberate shape choice still wins.
+
+`tools/home-art/tgcd.py` and the `tgcd` `art!` entry change only the well from `(54,8,250,232)` to `(63,8,232,232)`, centred on the same tray/disc at x=179. The case remains 312 x 248 and the 48 px spine stays. `BOXJP_GROW` scales the portrait box to the same shelf height as a jewel case; without it, the fit test caught its top 44 px off-screen.
+
+### 3. Deep technical
+
+Measured region-by-system aspect ratios (width/height of libretro-thumbnails `Named_Boxarts`, measured 2026-12-11 unless noted):
+
+| System | Region | Real cover ratio | 3.0.16 mould well | Result |
+|---|---|---:|---:|---|
+| Nintendo 64 | USA / Europe | 1.369; 3.0.14 sample 1.37-1.43 | `box` 288x206 = 1.398 | Unchanged |
+| Nintendo 64 | Japan | 0.719 (512x712) | `boxjp` 288x401 = 0.718 | New portrait mould |
+| Saturn | USA | 0.593 (512x864) | `saturn` 240x405 = 0.593 | Unchanged |
+| Saturn | Japan | 1.000 (512x512) | `boxsq` 288x288 = 1.000 | New square mould |
+| TurboGrafx-CD | Japan | 1.000 (512x512) | `tgcd` 232x232 = 1.000 | Was 250x232 = 1.078 |
+| PlayStation 2 | All | 0.70-0.715 | `dvd` 288x406 = 0.709 | Unchanged |
+| PlayStation | All | 1.0-1.012 | `jewelcase` 260x260 = 1.0 | Unchanged |
+| Dreamcast | All | 1.0 | `dreamcast` 250x248 = 1.008 | Unchanged |
+
+Tests cover `boxjp` 0.72 and `boxsq`/`tgcd` 1.0 within 1%, Japan/USA/untagged region picks, N64/Saturn library auto-shells, Studio choices and platform filters, `Outline::parse` round trips, all mould PNG sizes, every shelf item staying on-screen, and direct `ARTS`/`ALL` length plus index/pointer consistency. Regeneration commands from the repo root are `python3 tools/home-art/box.py` and `python3 tools/home-art/tgcd.py` (Pillow required). No title-strip code, PSP/FDS/PSX/PS2/Dreamcast shape, or late-label publishing path changed. Visual results on Android/device densities remain unverified.
