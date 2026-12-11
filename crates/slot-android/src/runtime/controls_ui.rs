@@ -351,24 +351,43 @@ impl Engine {
             if !stick { self.listened(&fp, code); }
             return;
         }
-        // A handheld whose own controls Android doesn't report as built-in
-        // (or none at all): the first controller pressed plays on Port 1.
         if fp == BUILTIN { self.builtin_seen = true; }
-        let builtin_here = self.builtin_seen || self.pad_devices.iter().any(|d| d.fp == BUILTIN);
-        if !builtin_here && fp != BUILTIN && self.controls.on_port(0) == Some(BUILTIN)
-            && self.controls.port_of(&fp).is_none()
-        {
-            self.controls.assign(0, &fp);
+        let moment = self.controls_moment();
+        let multiplayer = matches!(self.overlay, ShelfOverlay::Multiplayer)
+            || self.game.as_ref().is_some_and(GameSession::in_multiplayer);
+        let may_follow = self.controls.follow_menu_pad
+            && controls::follow_menu_button(moment, self.controls_listen.is_some(), multiplayer, stick);
+        let followed = if may_follow {
+            let connected = self.connected_fps();
+            self.controls.follow_menu_pad(&fp, &connected)
+        } else {
+            false
+        };
+        if followed {
             if let Some(found) = self.pad_devices.iter().find(|d| d.fp == fp).cloned() {
                 self.controls.remember(&found);
             }
             self.persist_controls();
-        } else if self.controls.claim_free_port(&fp) {
-            if let Some(found) = self.pad_devices.iter().find(|d| d.fp == fp).cloned() {
-                self.controls.remember(&found);
+        } else {
+            // 3.0.15's path, unchanged when Follow is OFF or this press is
+            // ineligible: first a handheld Android did not list as built-in,
+            // then a never-met pad's one-time free Port 2 claim.
+            let builtin_here = self.builtin_seen || self.pad_devices.iter().any(|d| d.fp == BUILTIN);
+            if !builtin_here && fp != BUILTIN && self.controls.on_port(0) == Some(BUILTIN)
+                && self.controls.port_of(&fp).is_none()
+            {
+                self.controls.assign(0, &fp);
+                if let Some(found) = self.pad_devices.iter().find(|d| d.fp == fp).cloned() {
+                    self.controls.remember(&found);
+                }
+                self.persist_controls();
+            } else if self.controls.claim_free_port(&fp) {
+                if let Some(found) = self.pad_devices.iter().find(|d| d.fp == fp).cloned() {
+                    self.controls.remember(&found);
+                }
+                self.persist_controls();
+                set_message(format!("Controller 2: {}", self.pad_name(Some(fp.as_str()))));
             }
-            self.persist_controls();
-            set_message(format!("Controller 2: {}", self.pad_name(Some(fp.as_str()))));
         }
         let port = self.controls.port_of(&fp);
         // A DualShock game reads the left stick itself (pad_analog): its
@@ -383,7 +402,6 @@ impl Engine {
         };
         // Swap Menu A/B (upstream issue #127): everywhere but in the game
         // itself, the shelf and its grids too, as Android's pages (menu_key).
-        let moment = self.controls_moment();
         let menu = controls::menu_action(slot, !moment.playing && self.controls.menu_swap_ab);
         if !stick && !moment.playing && matches!(code, 96 | 97 | 99 | 100) {
             crate::debug_log::log(crate::debug_log::Level::Debug, "keys", &format!(
@@ -571,7 +589,7 @@ impl Engine {
         match self.overlay {
             ShelfOverlay::ControlsSettings { row } => match code {
                 19 | 20 => self.overlay = ShelfOverlay::ControlsSettings {
-                    row: move_menu_row(row, code, 5),
+                    row: move_menu_row(row, code, 6),
                 },
                 96 if row < PORTS => self.overlay = ShelfOverlay::ControlsPort { port: row, row: 0 },
                 96 if row == PORTS => self.overlay = ShelfOverlay::Hotkeys { row: 0 },
@@ -580,6 +598,10 @@ impl Engine {
                     self.persist_controls();
                     self.publish_menu_keys();
                     self.refresh_swap_hints();
+                }
+                21 | 22 | 96 if row == PORTS + 2 => {
+                    self.controls.follow_menu_pad = !self.controls.follow_menu_pad;
+                    self.persist_controls();
                 }
                 96 => {
                     self.controls.reset_all();
@@ -763,6 +785,7 @@ impl Engine {
                 line("Port 2", self.pad_name(self.controls.on_port(1)), false),
                 line("Hotkeys", String::new(), false),
                 line("Swap Menu A/B", if self.controls.menu_swap_ab { "ON" } else { "OFF" }.into(), true),
+                line("Follow the controller I use", if self.controls.follow_menu_pad { "ON" } else { "OFF" }.into(), true),
                 line("Reset to Default", String::new(), false),
             ], row, vec![("A", "Select"), ("B", "Back")])),
             ShelfOverlay::ControlsPort { port, row } => {
@@ -1016,7 +1039,7 @@ impl Engine {
     pub(super) fn controls_cursor(&self) -> Option<(u8, usize, usize)> {
         let rows = self.controls_view.lines.len();
         match self.overlay {
-            ShelfOverlay::ControlsSettings { row } => Some((18, row, 5)),
+            ShelfOverlay::ControlsSettings { row } => Some((18, row, 6)),
             ShelfOverlay::Hotkeys { row } if rows > 0 => {
                 let offset = controls::scroll_offset(row, rows);
                 Some((24, row - offset, rows.min(controls::VISIBLE_ROWS)))

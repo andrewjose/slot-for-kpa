@@ -165,6 +165,9 @@ pub struct Controls {
     pub menu_swap_ab: bool,
     /// The handheld's own controls sent L3 or R3 once: they exist.
     pub builtin_sticks: bool,
+    /// A pad used in a menu becomes Player 1. Missing in 3.0.15 files = ON.
+    /// Append new fields after this one: saved Controls keys are append-only.
+    pub follow_menu_pad: bool,
 }
 
 impl Default for Controls {
@@ -172,7 +175,7 @@ impl Default for Controls {
         Self {
             ports: [BUILTIN.to_owned(), String::new()], pads: BTreeMap::new(),
             systems: BTreeMap::new(), games: BTreeMap::new(), hotkeys: Hotkeys::default(),
-            builtin_sticks: false, menu_swap_ab: false,
+            builtin_sticks: false, menu_swap_ab: false, follow_menu_pad: true,
         }
     }
 }
@@ -257,6 +260,38 @@ impl Controls {
         true
     }
 
+    /// Follow a controller actually used in a menu. The caller handles the
+    /// playing / listen / Multiplayer gates (`follow_menu_button`). This runs
+    /// before `claim_free_port`: following makes the pad known and gives it
+    /// Port 1, so the old first-seen Port 2 claim cannot also fire.
+    ///
+    /// Port 1's previous owner moves to Port 2 only when Port 2 was empty.
+    /// Otherwise it becomes unassigned and still works in menus. In
+    /// particular, pressing the pad already on Port 2 must not make `assign`
+    /// swap the old Port 1 owner back into that deliberately occupied slot.
+    /// True when the ports changed.
+    pub fn follow_menu_pad(&mut self, fp: &str, connected: &[String]) -> bool {
+        if !self.follow_menu_pad || fp.is_empty() || self.on_port(0) == Some(fp)
+            || !connected.iter().any(|connected| connected == fp)
+        {
+            return false;
+        }
+        let previous = self.ports[0].clone();
+        let port2_was_empty = self.ports[1].is_empty();
+        let pressed_from_port2 = self.port_of(fp) == Some(1);
+        self.assign(0, fp);
+        if port2_was_empty {
+            if !previous.is_empty() && self.port_of(&previous).is_none() {
+                self.assign(1, &previous);
+            }
+        } else if pressed_from_port2 {
+            // `assign` swaps a Port 2 pad with Port 1. The follow rule
+            // is not a swap: the old Port 1 pad stays off an occupied Port 2.
+            self.ports[1].clear();
+        }
+        true
+    }
+
     /// The controllers ◀▶ goes through on `port`, in order. `connected` is
     /// every connected controller's fingerprint (built-in included).
     /// The same order whatever is chosen now, so ◀▶ always goes round the
@@ -305,6 +340,7 @@ impl Controls {
     /// to the defaults, and the hotkeys too. Who is on which port stays.
     pub fn reset_all(&mut self) {
         self.menu_swap_ab = false;
+        self.follow_menu_pad = true;
         for pad in self.pads.values_mut() { pad.reset(); }
         self.hotkeys = Hotkeys::default();
     }
@@ -359,6 +395,13 @@ pub struct Moment {
     /// That game takes a second player here: a NES, SNES or Mega Drive game
     /// outside Multiplayer.
     pub second_player: bool,
+}
+
+/// Only a real button used in an ordinary menu may move Port 1. Keeping this
+/// gate pure lets the no-play / no-listen / no-Multiplayer regression tests run
+/// without constructing an EGL-backed Engine.
+pub fn follow_menu_button(moment: Moment, listening: bool, multiplayer: bool, stick: bool) -> bool {
+    !moment.playing && !listening && !multiplayer && !stick
 }
 
 /// Where a key pressed on `port` (None: on no port) goes. `code` is already
@@ -1386,6 +1429,103 @@ mod tests {
         assert!(controls.claim_free_port(PAD));
         assert_eq!(controls.on_port(1), Some(PAD));
         assert!(!controls.claim_free_port("pro"), "Port 2 is taken");
+    }
+
+    #[test]
+    fn menu_follow_runs_before_claim_free_port_and_moves_the_handheld_to_port_two() {
+        let mut controls = Controls::default();
+        let connected = vec![BUILTIN.into(), PAD.into()];
+        assert!(controls.follow_menu_pad);
+        assert!(controls.follow_menu_pad(PAD, &connected));
+        assert_eq!(controls.on_port(0), Some(PAD));
+        assert_eq!(controls.on_port(1), Some(BUILTIN));
+        assert!(!controls.claim_free_port(PAD), "follow already met and placed the pad");
+    }
+
+    #[test]
+    fn menu_follow_off_keeps_claim_free_port_exactly_as_3_0_15() {
+        let mut controls = Controls::default();
+        controls.follow_menu_pad = false;
+        let connected = vec![BUILTIN.into(), PAD.into()];
+        assert!(!controls.follow_menu_pad(PAD, &connected));
+        assert_eq!(controls.on_port(0), Some(BUILTIN));
+        assert!(controls.claim_free_port(PAD), "the old first-seen rule still runs next");
+        assert_eq!(controls.on_port(0), Some(BUILTIN));
+        assert_eq!(controls.on_port(1), Some(PAD));
+    }
+
+    #[test]
+    fn a_mid_game_listen_multiplayer_or_stick_press_never_follows_the_menu() {
+        let menu = Moment { playing: false, second_player: false };
+        let game = Moment { playing: true, second_player: true };
+        assert!(follow_menu_button(menu, false, false, false));
+        for (moment, listening, multiplayer, stick) in [
+            (game, false, false, false),
+            (menu, true, false, false),
+            (menu, false, true, false),
+            (menu, false, false, true),
+        ] {
+            let mut controls = Controls::default();
+            let before = controls.clone();
+            let connected = vec![BUILTIN.into(), PAD.into()];
+            if follow_menu_button(moment, listening, multiplayer, stick) {
+                controls.follow_menu_pad(PAD, &connected);
+            }
+            assert_eq!(controls, before, "the ineligible press changes no port");
+        }
+    }
+
+    #[test]
+    fn menu_follow_never_displaces_a_deliberate_port_two_choice() {
+        let mut controls = Controls::default();
+        controls.assign(0, "old-p1");
+        controls.assign(1, "deliberate-p2");
+        let connected = vec!["old-p1".into(), "deliberate-p2".into(), PAD.into()];
+        assert!(controls.follow_menu_pad(PAD, &connected));
+        assert_eq!(controls.on_port(0), Some(PAD));
+        assert_eq!(controls.on_port(1), Some("deliberate-p2"));
+        assert_eq!(controls.port_of("old-p1"), None, "old Port 1 still works in menus, on no port");
+    }
+
+    #[test]
+    fn a_port_two_pad_takes_port_one_without_swapping_the_old_owner_back() {
+        let mut controls = Controls::default();
+        controls.assign(0, "old-p1");
+        controls.assign(1, PAD);
+        let connected = vec!["old-p1".into(), PAD.into()];
+        assert!(controls.follow_menu_pad(PAD, &connected));
+        assert_eq!(controls.on_port(0), Some(PAD));
+        assert_eq!(controls.on_port(1), None, "Port 2 was occupied, so this is not an assign swap");
+        assert_eq!(controls.port_of("old-p1"), None);
+    }
+
+    #[test]
+    fn the_handhelds_menu_press_takes_port_one_back() {
+        let mut controls = Controls::default();
+        controls.assign(0, PAD);
+        let connected = vec![BUILTIN.into(), PAD.into()];
+        assert!(controls.follow_menu_pad(BUILTIN, &connected));
+        assert_eq!(controls.on_port(0), Some(BUILTIN));
+        assert_eq!(controls.on_port(1), Some(PAD), "Port 2 was empty before the press");
+        assert!(!controls.follow_menu_pad(BUILTIN, &connected), "already Port 1: no change");
+        assert!(!controls.follow_menu_pad(PAD, &[BUILTIN.into()]), "a disconnected pad cannot follow");
+    }
+
+    #[test]
+    fn follow_the_controller_i_use_is_append_only_and_defaults_on_when_loading() {
+        let old = br#"{"ports":["builtin",""],"pads":{},"menu_swap_ab":true}"#;
+        let mut controls: Controls = serde_json::from_slice(&migrate_legacy(old)).unwrap();
+        assert!(controls.follow_menu_pad, "a 3.0.15 file has no key, so the new default is ON");
+        assert!(controls.menu_swap_ab, "the existing setting still migrates unchanged");
+        controls.follow_menu_pad = false;
+        let saved = serde_json::to_vec(&controls).unwrap();
+        let follow_at = saved.windows(b"follow_menu_pad".len()).rposition(|w| w == b"follow_menu_pad").unwrap();
+        let sticks_at = saved.windows(b"builtin_sticks".len()).rposition(|w| w == b"builtin_sticks").unwrap();
+        assert!(follow_at > sticks_at, "the new saved key is appended after the existing fields");
+        let loaded: Controls = serde_json::from_slice(&saved).unwrap();
+        assert!(!loaded.follow_menu_pad, "an explicit OFF survives a save/load round trip");
+        controls.reset_all();
+        assert!(controls.follow_menu_pad, "Reset to Default restores the default ON");
     }
 
     #[test]

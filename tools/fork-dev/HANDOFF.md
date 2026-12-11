@@ -5,7 +5,8 @@ _Last updated 2026-12-08 18:10 PT (3.0.12 state; the repo's RESUME.md holds the 
 ## 3.0.16 WORK IN PROGRESS (OpenCode, 2026-12-11 15:41 PST)
 - Branch `wip/3.0.16` at `aedcc45` (3.0.15 + release docs), clean setup and existing pre-work backup confirmed. Tasks A/B/C are Andrew's fixed decisions in the PC HANDOFF; no late-label performance work, release or build-branch push.
 - Baseline: slot-android 562 passed / 12 known GL failures / 2 ignored; slot-ui 66 passed / 1 known toast failure / 1 ignored; slot-store `--lib` 2 passed. EGL stub `/tmp/stubs/libEGL.so`; detailed resume commands are at the top of repo `RESUME.md`.
-- Current step: Task A (controller follows the menu). Then B (regional moulds), C (translation = Japan), docs, reviewer, tracker and push only `wip/3.0.16`.
+- 2026-12-11 15:55 Task A COMPLETE: default-ON `Follow the controller I use` Settings > Controls row and appended Controls JSON key; menu-only follow before old fallback/Port 2 claim, deliberate Port 2 preserved, play/listen/Multiplayer blocked; docs/controls.md (three levels). Full slot-android 569 passed / same 12 GL failures / 2 ignored; 7 new tests pass.
+- Current step: Task B (regional moulds and supplied art). Then C (translation = Japan), changelog, reviewer, tracker and push only `wip/3.0.16`.
 
 ## WONDERSWAN + NEO GEO POCKET (3.0.15, branch `ws-ngp-3.0.15`, 2026-12-09) — newest released work
 

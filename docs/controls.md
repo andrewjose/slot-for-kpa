@@ -1,4 +1,4 @@
-# Controls (3.0.13): upstream's swap model
+# Controls (3.0.13 and 3.0.16): swap model and menu-following controller
 
 Three levels: plain, engineer, deep. Kept in step with `crates/slot-android/src/controls.rs`, `runtime/controls_ui.rs` and the Kotlin `SlotKeys.kt`.
 
@@ -28,3 +28,32 @@ Trade-offs: Face Layout is per pad and edits that pad's key map, which is applie
 - Tests: `menu_swap_is_one_switch_for_every_menu`, `menu_key_agrees_with_the_shelf_for_builtin_and_external_pads`, `face_layout_moves_only_that_pads_keys`, `neogeo_diamond_is_a_bottom_b_right_c_left_d_top_on_every_pad` (Xbox case through Face Layout), migration fixtures (external-only `a_bottom` leaves the swap off).
 - Removed rewind scrub: `rewind_strip.rs`, `scrub_log.rs`, `Rewind::scrub_to/scrub_commit`, `Msg::Scrub/Commit`, game.rs scrub/replay/strip code, `Input::ScrubTouch/RewindTo`, `settings.rewind_scrub` (Gameplay > Rewind Style row, key 97), JNI nativeRewind*/nativeLowerScreenShown; Kotlin `RewindStripView` and the Rewind tab (tabs are now Buttons / Trackball / Light Gun, saved tab mode ignored). A saved `rewind_scrub` JSON key is ignored (test `an_old_saved_rewind_style_is_ignored_without_error`). MENU_TEXT entries 152-154 were left in place so value indices do not shift.
 - Unverified: all Kotlin (no Gradle here), all on-device behaviour.
+
+## 3.0.16: Follow the controller I use
+
+### 1. Plain
+
+**Settings > Controls > Follow the controller I use** is ON by default. Use a controller in an ordinary menu and it becomes Player 1, so the same controller works when you start the game; you no longer have to assign it first. The controller that was Player 1 moves to Player 2 if that port is empty. If somebody already occupies Player 2, the old Player 1 controller becomes unassigned instead of displacing that choice; it can still use the menus. Pressing the handheld's own controls in a menu takes Player 1 back in the same way.
+
+Nothing takes Player 1 during gameplay, during Multiplayer, while a Map/Detect prompt is listening, or from an analog-stick direction. A pad already on Player 1 changes nothing. Turn the setting OFF for the 3.0.15 behaviour: a never-seen controller can still claim an empty Port 2 once, and a controller you deliberately set aside stays off it. This is not the old in-game Port 1 takeover that was removed in 3.0.13.
+
+### 2. Engineer
+
+The switch is `Controls.follow_menu_pad`, stored in `slot-konkr-controls.json` beside `menu_swap_ab`. It is the last serialized field; no numeric setting IDs or value faces were added or renumbered. `#[serde(default)]` plus `Controls::default()` makes a missing key in a 3.0.15 file load as ON, while an explicit `false` round-trips. Reset to Default restores ON and does not move either port.
+
+`runtime/controls_ui.rs::pad_key` computes the moment once. `controls::follow_menu_button` admits only a non-stick button while `!moment.playing`, outside controls-listen mode, and outside both the Multiplayer overlay and an active linked session. `Controls::follow_menu_pad(fp, connected)` then runs **before** the legacy no-built-in fallback and `claim_free_port`. A successful follow remembers/persists the pad and skips both old claims. If Follow is OFF or the press is ineligible, the original 3.0.15 branch runs unchanged, including `the_first_pad_pressed_plays_when_android_lists_no_built_in_controls`.
+
+The port update uses `Controls::assign(0, fp)`, remembers the previous owner, and puts that owner on Port 2 only if Port 2 was empty before the press. An unassigned old owner still reaches menus through the existing `sink(None, ..)` rule. `sink`, `assign`, `controllers_changed`, and the dropped idle/gone/auto-return mechanisms were not changed.
+
+### 3. Deep technical
+
+`follow_menu_pad` rejects OFF, an empty/disconnected fingerprint, and a pad already on Port 1. It snapshots `previous = ports[0]`, `port2_was_empty`, and whether the pressed pad came from Port 2. After `assign(0, fp)`:
+
+- empty Port 2 + previously unassigned `fp`: assign the previous Port 1 owner to Port 2 (including `BUILTIN`);
+- occupied Port 2 + previously unassigned `fp`: leave Port 2 untouched and the old owner unassigned;
+- pressed pad came from Port 2: `assign` would swap the old owner into Port 2, so clear that slot instead. Follow is a takeover, not a swap, and never overwrites the deliberate Port 2 choice;
+- pressed pad already on Port 1: return `false` before any assignment.
+
+Unit tests in `controls.rs` cover the ordering and regressions without EGL: `menu_follow_runs_before_claim_free_port_and_moves_the_handheld_to_port_two`, `menu_follow_off_keeps_claim_free_port_exactly_as_3_0_15`, `a_mid_game_listen_multiplayer_or_stick_press_never_follows_the_menu`, `menu_follow_never_displaces_a_deliberate_port_two_choice`, `a_port_two_pad_takes_port_one_without_swapping_the_old_owner_back`, `the_handhelds_menu_press_takes_port_one_back`, and `follow_the_controller_i_use_is_append_only_and_defaults_on_when_loading`. The Settings page and its cursor both have six rows; the new toggle is row `PORTS + 2`, immediately before Reset to Default.
+
+Not verified on a device: real Bluetooth reconnects, Thor controller-style changes, Multiplayer overlays, and the visual layout of the longer row. Kotlin is unchanged by this feature.

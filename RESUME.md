@@ -6,7 +6,9 @@
 - Implementing Andrew's fixed Tasks A/B/C: menu-following controller setting (default ON), Japan N64/Saturn moulds plus square TG-CD well, and fan translations counting as Japan. Late label publishing is deferred; no release or build-branch push.
 - Setup complete: branched at `aedcc45` (3.0.15, one commit ahead of `origin/build/test-apk-v2.2.2`), clean tree, correct Andrew no-reply commit identity. Existing backups: tag `backup-pre-3.0.16-v3.0.15` and `E:\Projects\_BACKUPS\slot-for-kpa-pre-3.0.16-20261211-1525`.
 - Clean-tree baseline on WSL: slot-android 562 passed / 12 known GL-environment failures / 2 ignored; slot-ui 66 passed / 1 known toast failure / 1 ignored; slot-store `--lib` 2 passed. Logs: `/tmp/opencode/slot-3.0.16/baseline-*.txt` (temporary; rerun commands below after a restart).
-- In progress: Task A. Next: Task B art copy/wiring, Task C shared region rule and verified title aliases, three-level docs, independent reviewer, tracker, push only `wip/3.0.16`.
+- Task A COMPLETE: `Follow the controller I use` (default ON) is appended to Controls persistence and Settings > Controls; menu-only Port 1 follow runs before the old fallback/Port 2 claim, preserves deliberate Port 2 choices, and has no play/listen/Multiplayer path. Three-level docs in `docs/controls.md`.
+- Task A verification: 7 new non-EGL tests pass; full slot-android = 569 passed / the same 12 GL failures / 2 ignored (baseline 562/12/2), log `/tmp/opencode/slot-3.0.16/task-a-slot-android.txt`. Existing first-pad runtime test remains GL-blocked locally, with the OFF ordering covered by a non-EGL regression test.
+- In progress: Task B supplied art copy and mould wiring. Next: Task C shared region rule and verified title aliases, changelog, independent reviewer, tracker, push only `wip/3.0.16`.
 
 ### HOW TO RESUME (3.0.16)
 - Repo `~/slot-for-kpa`; `git switch wip/3.0.16`. PC handoff `E:\Projects\slot-for-kpa\HANDOFF.md` = `/mnt/e/Projects/slot-for-kpa/HANDOFF.md`.
