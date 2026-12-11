@@ -1,6 +1,24 @@
 # RESUME: Neo Geo (Geolith libretro core only) in the slot AJ fork
 
-## WONDERSWAN + NEO GEO POCKET (3.0.15, branch `ws-ngp-3.0.15`, 2026-12-09) — newest work
+## SLOT AJ 3.0.16 (branch `wip/3.0.16`, 2026-12-11) — current work
+
+### STATE
+- Implementing Andrew's fixed Tasks A/B/C: menu-following controller setting (default ON), Japan N64/Saturn moulds plus square TG-CD well, and fan translations counting as Japan. Late label publishing is deferred; no release or build-branch push.
+- Setup complete: branched at `aedcc45` (3.0.15, one commit ahead of `origin/build/test-apk-v2.2.2`), clean tree, correct Andrew no-reply commit identity. Existing backups: tag `backup-pre-3.0.16-v3.0.15` and `E:\Projects\_BACKUPS\slot-for-kpa-pre-3.0.16-20261211-1525`.
+- Clean-tree baseline on WSL: slot-android 562 passed / 12 known GL-environment failures / 2 ignored; slot-ui 66 passed / 1 known toast failure / 1 ignored; slot-store `--lib` 2 passed. Logs: `/tmp/opencode/slot-3.0.16/baseline-*.txt` (temporary; rerun commands below after a restart).
+- In progress: Task A. Next: Task B art copy/wiring, Task C shared region rule and verified title aliases, three-level docs, independent reviewer, tracker, push only `wip/3.0.16`.
+
+### HOW TO RESUME (3.0.16)
+- Repo `~/slot-for-kpa`; `git switch wip/3.0.16`. PC handoff `E:\Projects\slot-for-kpa\HANDOFF.md` = `/mnt/e/Projects/slot-for-kpa/HANDOFF.md`.
+- `export PATH="$HOME/.cargo/bin:$PATH"` (the OpenCode shell does not include Cargo by default).
+- EGL stub already built this boot at `/tmp/stubs/libEGL.so`; rebuild with `gcc -shared -fPIC -Wl,-soname,libEGL.so -o /tmp/stubs/libEGL.so /tmp/stubs/egl.c` if needed. It exports a null `eglGetProcAddress` only for linking/running the host tests.
+- `RUSTFLAGS="-L /tmp/stubs -C link-arg=-Wl,--unresolved-symbols=ignore-all" RUSTUP_TOOLCHAIN=stable LD_LIBRARY_PATH=/tmp/stubs cargo +stable test -p slot-android --features runtime-tests --lib`
+- `cargo +stable test -p slot-ui --lib` and `cargo +stable test -p slot-store --lib`. Kotlin cannot be compiled locally; device behaviour is unverified.
+- Commit with `git -c user.name=andrewjose -c user.email=9953619+andrewjose@users.noreply.github.com commit`. Never push `build/test-apk-v2.2.2` in this task.
+
+---------------------------------------------------------------------------
+
+## WONDERSWAN + NEO GEO POCKET (3.0.15, branch `ws-ngp-3.0.15`, 2026-12-09) — newest released work
 
 ### STATE
 - 2026-12-09 Andrew: Saturn and Dreamcast must show BOX ART in the case like PS2/PlayStation (3.0.14 still showed discs). Done on this branch: `is_box_art_platform` adds Saturn and Dreamcast (`disc_shell` None, `.kind` disc labels stale and not drawn, a Cart Studio Disc shape still wins); Kotlin `BOX_ART_SYSTEMS` adds SATURN, DREAMCAST, `DISC_SYSTEMS`/`DISC_ON_SHELF` removed (`wantsMedia` = CART_SHELVES only, `kindOf` = cart), `DiscLabels.BOX_ART_KEY` = `_box_art_v3` so the one-time drop of old disc labels re-runs once and clears `.kind` (`dropStaleScans` now takes `filesDir`, new unit test). Kotlin NOT compiled here (CI will); Rust tests run. Unverified on device.

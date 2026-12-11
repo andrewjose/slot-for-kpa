@@ -2,7 +2,12 @@
 
 _Last updated 2026-12-08 18:10 PT (3.0.12 state; the repo's RESUME.md holds the detailed per-step log for the 3.0.4-3.0.12 work)._ _Older: 2026-12-06 10:20 PT. Written to be enough for a COLD start in Claude (cloud chat or Claude Code) or in OpenCode (Go models, WSL Ubuntu, no cloud workspace). Standard: `E:\Projects\_RESUME-STANDARD.md`._
 
-## WONDERSWAN + NEO GEO POCKET (3.0.15, branch `ws-ngp-3.0.15`, 2026-12-09) — newest work
+## 3.0.16 WORK IN PROGRESS (OpenCode, 2026-12-11 15:41 PST)
+- Branch `wip/3.0.16` at `aedcc45` (3.0.15 + release docs), clean setup and existing pre-work backup confirmed. Tasks A/B/C are Andrew's fixed decisions in the PC HANDOFF; no late-label performance work, release or build-branch push.
+- Baseline: slot-android 562 passed / 12 known GL failures / 2 ignored; slot-ui 66 passed / 1 known toast failure / 1 ignored; slot-store `--lib` 2 passed. EGL stub `/tmp/stubs/libEGL.so`; detailed resume commands are at the top of repo `RESUME.md`.
+- Current step: Task A (controller follows the menu). Then B (regional moulds), C (translation = Japan), docs, reviewer, tracker and push only `wip/3.0.16`.
+
+## WONDERSWAN + NEO GEO POCKET (3.0.15, branch `ws-ngp-3.0.15`, 2026-12-09) — newest released work
 
 ### STATE
 - 2026-12-09 Andrew: Saturn and Dreamcast must show BOX ART in the case like PS2/PlayStation (3.0.14 still showed discs). Done on this branch: `is_box_art_platform` adds Saturn and Dreamcast (`disc_shell` None, `.kind` disc labels stale and not drawn, a Cart Studio Disc shape still wins); Kotlin `BOX_ART_SYSTEMS` adds SATURN, DREAMCAST, `DISC_SYSTEMS`/`DISC_ON_SHELF` removed (`wantsMedia` = CART_SHELVES only, `kindOf` = cart), `DiscLabels.BOX_ART_KEY` = `_box_art_v3` so the one-time drop of old disc labels re-runs once and clears `.kind` (`dropStaleScans` now takes `filesDir`, new unit test). Kotlin NOT compiled here (CI will); Rust tests run. Unverified on device.
