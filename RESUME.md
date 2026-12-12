@@ -1,9 +1,9 @@
 # RESUME: Neo Geo (Geolith libretro core only) in the slot AJ fork
 
-## SLOT AJ 3.0.16 (branch `wip/3.0.16`, 2026-12-11) — current work
+## SLOT AJ 3.0.16 (branch `wip/3.0.16`, updated 2026-12-12) — awaiting final review
 
 ### STATE
-- Implementing Andrew's fixed Tasks A/B/C: menu-following controller setting (default ON), Japan N64/Saturn moulds plus square TG-CD well, and fan translations counting as Japan. Late label publishing is deferred; no release or build-branch push.
+- Andrew's Tasks A/B/C are complete: menu-following controller setting (default ON), Japan N64/Saturn moulds plus square TG-CD well, and fan translations counting as Japan. The final parity follow-up is committed as `c6900e7`; the branch is local-only and no release/build-branch push has occurred. Late label publishing remains deferred.
 - Setup complete: branched at `aedcc45` (3.0.15, one commit ahead of `origin/build/test-apk-v2.2.2`), clean tree, correct Andrew no-reply commit identity. Existing backups: tag `backup-pre-3.0.16-v3.0.15` and `E:\Projects\_BACKUPS\slot-for-kpa-pre-3.0.16-20261211-1525`.
 - Clean-tree baseline on WSL: slot-android 562 passed / 12 known GL-environment failures / 2 ignored; slot-ui 66 passed / 1 known toast failure / 1 ignored; slot-store `--lib` 2 passed. Logs: `/tmp/opencode/slot-3.0.16/baseline-*.txt` (temporary; rerun commands below after a restart).
 - Task A COMPLETE: `Follow the controller I use` (default ON) is appended to Controls persistence and Settings > Controls; menu-only Port 1 follow runs before the old fallback/Port 2 claim, preserves deliberate Port 2 choices, and has no play/listen/Multiplayer path. Three-level docs in `docs/controls.md`.
@@ -16,10 +16,11 @@
 - Review-fix verification: slot-android 572 passed / same 12 GL failures / 2 ignored; slot-ui 73 passed / 1 known toast failure / 1 ignored; slot-store `--lib` 3 passed. Targeted saved-override and Korea tests pass. Full store (extra) retains only known `each_platform_takes_only_its_own_extensions` integration failure.
 - Independent re-review returned GO at `496a2a0` (all findings resolved, no blocker). Final parity hardening after that GO: Kotlin/Rust combined USA tags are case-insensitive and `(Taiwan)` is explicit OTHER; docs note only the existing region vocabulary is recognised.
 - Final verification before the parity follow-up: slot-android 572 passed / 12 GL failures / 2 ignored; slot-ui 73 passed / 1 known toast failure / 1 ignored; slot-store `--lib` 3 passed (`final-*.txt`).
-- 2026-12-12 pre-commit verification on the exact parity follow-up: slot-android **584 passed / 0 failed / 2 ignored** (the earlier 12 GL-environment failures did not recur); slot-ui 73 passed / only the known `every_toast_is_set_at_full_size` failure / 1 ignored; slot-store `--lib` 3 passed. Logs: `/tmp/opencode/slot-3.0.16/precommit-*.txt`. Next: commit this follow-up, final reviewer confirmation/tracker/HANDOFF, push only `wip/3.0.16` (no release/build branch).
+- 2026-12-12 pre-commit verification on the exact parity follow-up: slot-android **584 passed / 0 failed / 2 ignored** (the earlier 12 GL-environment failures did not recur); slot-ui 73 passed / only the known `every_toast_is_set_at_full_size` failure / 1 ignored; slot-store `--lib` 3 passed. Logs: `/tmp/opencode/slot-3.0.16/precommit-*.txt`. Follow-up committed as **`c6900e7`**. Next: an independent session reviews `496a2a0..c6900e7`, records its verdict, and updates HANDOFF/tracker. No push or build unless Andrew explicitly asks; after GO the intended push is only `wip/3.0.16`.
 
 ### HOW TO RESUME (3.0.16)
 - Repo `~/slot-for-kpa`; `git switch wip/3.0.16`. PC handoff `E:\Projects\slot-for-kpa\HANDOFF.md` = `/mnt/e/Projects/slot-for-kpa/HANDOFF.md`.
+- Final-review target: `git diff 496a2a0..c6900e7` (exact parity follow-up). Full Tasks A-C: `git diff aedcc45..c6900e7`. Read `docs/review-3016.md`; the previous GO was at `496a2a0`, so the new session must confirm the follow-up separately.
 - `export PATH="$HOME/.cargo/bin:$PATH"` (the OpenCode shell does not include Cargo by default).
 - EGL stub already built this boot at `/tmp/stubs/libEGL.so`; rebuild with `gcc -shared -fPIC -Wl,-soname,libEGL.so -o /tmp/stubs/libEGL.so /tmp/stubs/egl.c` if needed. It exports a null `eglGetProcAddress` only for linking/running the host tests.
 - `RUSTFLAGS="-L /tmp/stubs -C link-arg=-Wl,--unresolved-symbols=ignore-all" RUSTUP_TOOLCHAIN=stable LD_LIBRARY_PATH=/tmp/stubs cargo +stable test -p slot-android --features runtime-tests --lib`

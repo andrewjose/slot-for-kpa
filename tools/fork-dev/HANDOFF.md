@@ -1,21 +1,21 @@
 # slot. for KONKR / slot AJ (andrewjose/slot-for-kpa) — HANDOFF / status
 
-_Last updated 2026-12-08 18:10 PT (3.0.12 state; the repo's RESUME.md holds the detailed per-step log for the 3.0.4-3.0.12 work)._ _Older: 2026-12-06 10:20 PT. Written to be enough for a COLD start in Claude (cloud chat or Claude Code) or in OpenCode (Go models, WSL Ubuntu, no cloud workspace). Standard: `E:\Projects\_RESUME-STANDARD.md`._
+_Last updated 2026-12-12 15:22 PST by OpenCode (3.0.16 parity follow-up committed; awaiting final independent review)._ Written for a cold start in Claude or OpenCode. Standard: `E:\Projects\_RESUME-STANDARD.md` (`/mnt/e/Projects/_RESUME-STANDARD.md`). Detailed implementation and test log: repo `RESUME.md`.
 
-## 3.0.16 WORK IN PROGRESS (OpenCode, 2026-12-11 15:41 PST)
-- Branch `wip/3.0.16` at `aedcc45` (3.0.15 + release docs), clean setup and existing pre-work backup confirmed. Tasks A/B/C are Andrew's fixed decisions in the PC HANDOFF; no late-label performance work, release or build-branch push.
-- Baseline: slot-android 562 passed / 12 known GL failures / 2 ignored; slot-ui 66 passed / 1 known toast failure / 1 ignored; slot-store `--lib` 2 passed. EGL stub `/tmp/stubs/libEGL.so`; detailed resume commands are at the top of repo `RESUME.md`.
-- 2026-12-11 15:55 Task A COMPLETE: default-ON `Follow the controller I use` Settings > Controls row and appended Controls JSON key; menu-only follow before old fallback/Port 2 claim, deliberate Port 2 preserved, play/listen/Multiplayer blocked; docs/controls.md (three levels). Full slot-android 569 passed / same 12 GL failures / 2 ignored; 7 new tests pass.
-- 2026-12-11 16:20 Task B COMPLETE: `boxjp`/`boxsq` art reproducibly generated and fully wired; Japan-only N64/Saturn automatic shapes + Cart Studio choices; TG-CD square 232 well; three-level docs + CHANGELOG. Tests: android 571/12 known GL/2 ignored, ui 70/1 known toast/1 ignored, store lib 3 pass. Portrait screen-fit issue found and fixed with BOXJP_GROW.
-- 2026-12-11 Task C COMPLETE: shared filename-tag -> translation -> header region rule in Kotlin/Rust (incl. indirect guesses + NeoGeoArt), N64/Saturn Japan moulds, existing GB/disc paths regression-tested, 12 verified Famicom title aliases, docs/translation-region.md + final CHANGELOG. Tests: android 571/12 known GL/2 ignored, ui 73/1 known toast/1 ignored, store lib 3 pass; Kotlin uncompiled. One GL SIGSEGV did not recur on exact rerun.
-- 2026-12-11 independent review found 3 issues; all fixed: Saturn Disc/JewelCase Studio overrides now beat regional auto (only Outline::Auto is reconciled); explicit non-J/U/E tags such as Korea cannot be overridden by translation; N64/Saturn docs accurately say name/translation only (no scanner header). Tests now android 572/12 known GL/2 ignored, ui 73/1 known toast/1 ignored, store lib 3 pass. `docs/review-3016.md` maps findings to fixes/tests.
-- Current step: independent re-review of fixes, then final tracker/HANDOFF and push only `wip/3.0.16`.
+## 3.0.16 WORK IN PROGRESS — READY FOR FINAL REVIEW
+- Branch `wip/3.0.16`; **review target `c6900e7`** (`Home: harden explicit region tag handling`). Base was `aedcc45` (3.0.15 + release docs). Everything is committed locally; the branch has **not** been pushed and no build/release was started.
+- Tasks A/B/C are complete: default-ON `Follow the controller I use`; Japan N64/Saturn moulds + square TG-CD well; fan translations count as Japan, including 12 verified Famicom aliases. Tasks D-G recorded later in this file are queued, not part of this OpenCode A-C branch.
+- Independent re-review gave **GO at `496a2a0`**. The follow-up at `c6900e7` only makes combined USA tags case-insensitive in Kotlin/Rust, treats `(Taiwan)` as explicit OTHER, adds regression tests, and updates review/region docs. Previous findings/fixes and evidence: `docs/review-3016.md`.
+- 2026-12-12 pre-commit verification: slot-android **584 passed / 0 failed / 2 ignored** (the earlier 12 GL-environment failures did not recur); slot-ui **73 passed / 1 known toast failure / 1 ignored** (`every_toast_is_set_at_full_size`); slot-store `--lib` **3 passed**. Logs: `/tmp/opencode/slot-3.0.16/precommit-*.txt` (temporary). Kotlin is uncompiled locally; all device behaviour is unverified.
+- **Next session: independent review, not implementation.** Read repo `RESUME.md` top and `docs/review-3016.md`; then run `cd ~/slot-for-kpa && git switch wip/3.0.16` and inspect `git diff 496a2a0..c6900e7` (the exact follow-up). Use `git diff aedcc45..c6900e7` for the full A-C change. Check Kotlin/Rust parity, explicit-region precedence, test coverage and branch safety.
+- Reviewer: record the verdict in `docs/review-3016.md`, update both HANDOFF copies + tracker, and report findings. Do not push or build in the review session unless Andrew explicitly asks. After GO, the intended next action is push only `wip/3.0.16`; **never** push `build/test-apk-v2.2.2` without Andrew's build OK.
+- Existing pre-work backup: tag `backup-pre-3.0.16-v3.0.15` and `E:\Projects\_BACKUPS\slot-for-kpa-pre-3.0.16-20261211-1525`. Late-label performance work remains deferred. Detailed test/resume commands are at the top of repo `RESUME.md`.
 
 ## WONDERSWAN + NEO GEO POCKET (3.0.15, branch `ws-ngp-3.0.15`, 2026-12-09) — newest released work
 
 ### STATE
 - 2026-12-09 Andrew: Saturn and Dreamcast must show BOX ART in the case like PS2/PlayStation (3.0.14 still showed discs). Done on this branch: `is_box_art_platform` adds Saturn and Dreamcast (`disc_shell` None, `.kind` disc labels stale and not drawn, a Cart Studio Disc shape still wins); Kotlin `BOX_ART_SYSTEMS` adds SATURN, DREAMCAST, `DISC_SYSTEMS`/`DISC_ON_SHELF` removed (`wantsMedia` = CART_SHELVES only, `kindOf` = cart), `DiscLabels.BOX_ART_KEY` = `_box_art_v3` so the one-time drop of old disc labels re-runs once and clears `.kind` (`dropStaleScans` now takes `filesDir`, new unit test). Kotlin NOT compiled here (CI will); Rust tests run. Unverified on device.
-- Branch `ws-ngp-3.0.15` off 759ebcc (3.0.14). Pushed, not released; versionName is 3.0.15 (versionCode is CI-derived: 3000000 + 1000 x run). Plan: /home/claude/ws-ngp-plan.md (cloud only). Docs: docs/ws-ngp.md (plain, engineer, deep).
+- Branch `ws-ngp-3.0.15` off 759ebcc (3.0.14). **Released 2026-12-09 as v3.0.15** (CI run 48378706512; personal APK md5 04f9fe8fd65092d832d1fdff8dc9de25). Plan: /home/claude/ws-ngp-plan.md (cloud only). Docs: docs/ws-ngp.md (plain, engineer, deep).
 - Done: assets and core build/CI (Beetle NeoPop a50d5ac, RACE c660d9a, Beetle WonderSwan 4b01295); slot-store Platform/Core/Outline; slot-ui moulds, bars, single-core cart; Kotlin systems/folders/labels/save extras (`.flash`, `.ngf`); slot-retro SET_ROTATION + turn_frame; slot-android engine, controls, settings keys 111-123, strings 165-169, values 180-192; upstream's own overlays (bezels) for both systems; WonderSwan carts open the menu (X toggles the file name band); #133 state fix, RACE 48 kHz.
 - Not done by decision: cheats, RetroAchievements, wallpapers for the two systems; nothing of upstream's SMS/GG/Lynx/Pokemon mini.
 - Independent Opus review (2026-12-09) found no blockers; its findings are fixed in the follow-up commit (save-family aliases for Beetle NeoPop/WonderSwan, lcd_key in the in-game LCD Effect path, NGP/WS in the key-coverage test, docs). Left as documented: the shelf's clear WonderSwan Color cart is by file extension while the Color bezel reads the ROM footer (a colour game named .ws differs); fix needs a footer colour flag from the Kotlin scan into RomEntry.
@@ -30,9 +30,9 @@ _Last updated 2026-12-08 18:10 PT (3.0.12 state; the repo's RESUME.md holds the 
   - Known failures, not ours: slot-store `each_platform_takes_only_its_own_extensions`; slot-ui `toast::every_toast_is_set_at_full_size`, `tests/cart.rs`, `insert_neighbour_motion.rs`; ~12 GL/EGL runtime-test failures.
 - Release (only on Andrew's OK): push the branch into `wip/next-release`, then `build/test-apk-v2.2.2` (a push without `[skip ci]` publishes), per the 3.0.14 steps below.
 
-### NEXT STEPS
-1. Push the branch and let CI compile the Kotlin and build the three cores; fix whatever the compiler finds.
-2. Playtest on device (list below), then release 3.0.15 on Andrew's go and update tracker, online sheet and project doc.
+### NEXT STEPS (3.0.15 release complete)
+1. DONE: CI compiled the Kotlin, built the cores and published v3.0.15.
+2. Andrew: playtest on device (list below); the release is still awaiting device verification.
 3. Later: cheats (ws.cht.z / NGP packs), RetroAchievements, wallpapers; WSC clear cart and bezel polish from what the playtest shows.
 
 ### PLAYTEST LIST
@@ -72,12 +72,14 @@ NGP mono and colour games on both cores (Beetle NeoPop, RACE); `.flash` (NeoPop)
 - 2026-12-08: branch created, reverts, swap port, migration, Face Layout, dialogs, scrub removal, docs (see git log).
 
 
-## STATE (read this first)  [updated 2026-12-08 18:10 PT]
+## STATE / RELEASE HISTORY (current summary first; updated 2026-12-12 15:22 PST)
+- **Latest release: slot AJ 3.0.15** (GitHub v3.0.15, CI run 48378706512; personal APK md5 04f9fe8fd65092d832d1fdff8dc9de25). **Current code:** 3.0.16 WIP on `wip/3.0.16`, final-review target `c6900e7`, committed locally but not pushed or released. The 3.0.13/3.0.12 entries below are retained history.
+- **Released: slot AJ 3.0.13** (GitHub release v3.0.13, branch `controls-upstream-base` HEAD a28e928, CI run 48217385558 green, versionCode 3060000). Contents: controls rebuilt on upstream's system (Swap Menu A/B + Face Layout; Apps/dialogs obey the swap), FDS/N64/PS2 back to box art in a box shape, Neo Geo on upstream's cart and art source, second-screen Rewind tab removed. **Personal APK delivered:** `E:\Projects\slot-for-kpa\slot AJ 3.0.13 - controls on upstream swap, box art, Neo Geo cart (personal)\` (md5 baa6f260fe8ae3230185d83bd09504fc; sha256 fb6075b5f505bba25799e7b57254f1ee61c63bd4877fb4a09037b46b8167d25c; signing cert matches the CI APK) + `_NEEDS-PLAYTEST\android\`; 3.0.12 folder and APK moved to `archived\`. **Waiting on Andrew:** playtest 3.0.13 (checklist in its What's new.txt: Odin 3 confirm button with swap off/on, Thor both Controller styles, KONKR fresh install, RG Rotate, BT pad Port 2, FDS/N64/PS2 box shape, Neo Geo cart). The 3.0.12 STATE below is the previous state.
 - **Released: slot AJ 3.0.12** (GitHub release v3.0.12, commit 0dfd1a7 on `wip/next-release`, `build/test-apk-v2.2.2`, `feature/neogeo-geolith`; CI green incl. Kotlin compile, unit tests, rollbacks job; art-index republished). Releases since 3.0.3: 3.0.4 Neo Geo (Geolith) · 3.0.5 Neo Geo cart · 3.0.7 Band Colour/System rows/N64 cart · 3.0.8 FDS + Saturn + Dreamcast shelves, PS2 serial covers · 3.0.10 Thor controller identity · 3.0.11 Neo Geo in-game shader pick saved · **3.0.12** (below).
 - **3.0.12 contents:** hex Band Colour (Custom keypad) · cart/disc art from LaunchBox (N64, Neo Geo, Disk System; box fallback) · Neo Geo .zip titles · redrawn Neo Geo/N64/PS2 shapes + TG-CD case · round disc shelf item for PSX/PS2/Saturn/Dreamcast with disc art · **Previous Versions** (Settings > Interface; CI re-stamps release APKs, 3.0.12+ only, one-way ratchet) · personal builds not offered the public update. Review: docs/review-3012.md (3 P0 + 4 P1, all fixed, Opus re-review GO).
 - **Personal APK delivered:** `E:\Projects\slot-for-kpa\slot AJ 3.0.12 - Neo Geo and N64 art, disc shelf, Previous Versions (personal)\` (md5 7ccd5d3d3c859a32294fa951cca61976) + `_NEEDS-PLAYTEST\android\`; 3.0.11 in `archived\`. Recipe: public CI APK + BIOS/`assets/personal/wallpaper.png` taken from the previous personal APK (add_bios.py handles BIOS only; wallpaper added separately), repro-apk zipalign -P 16 4, v2sign.py, apksigtool verify (cert must match CI).
 - **Waiting on Andrew:** playtest of 3.0.10-3.0.12 (shapes, disc faces, Redo All Labels cart/disc art, hex keypad, Previous Versions; Save Log per Thor Controller style). Unverified on device: all of it; CartArt.WINDOWS crop estimates are guesses.
-- **Deferred by Andrew (do not start without his go):** libretro shader loader/stacking/koko-aio (docs/shader-presets-design.md, tooling/shader-survey/); ES-DE/Skraper art importer (PC tool, offline, README+RESUME+shortcut); GameCube/Wii (Dolphin), arcade, Thor Coin/Service, home-console core options. rollback-apk.yml deliberately NOT copied to `main`.
+- **Deferred by Andrew (do not start without his go):** libretro shader loader/stacking/koko-aio (docs/shader-presets-design.md, tooling/shader-survey/); ES-DE/Skraper art importer (PC tool, offline, README+RESUME+shortcut); GameCube/Wii (Dolphin), arcade, PSX/TG-CD cheat packs, Thor Coin/Service, home-console core options. rollback-apk.yml deliberately NOT copied to `main`.
 - **Still owed (Claude-only or Andrew-local):** online sheet row 23 for 3.0.11 + 3.0.12 (Claude Docs project f873851e-21df-474f-aa38-e2dd18b58335); `python E:\Projects\_NEEDS-PLAYTEST\make_needs_playtest.py --apply` and `make_slot_dropin.py --apply` on the PC; remaining reference photos into `reference\`.
 - **Known failing tests:** `slot-ui` `every_toast_is_set_at_full_size`, `slot-store` `each_platform_takes_only_its_own_extensions`, ~13 GL-environment runtime-test failures; CI does not run them.
 - **Do not:** push to `build/test-apk-v2.2.2` without Andrew's OK (it publishes); publish the personal APK, `assets/bios/`, `assets/personal/`; force-push; delete on the PC (move to `_to_delete\`).
@@ -105,6 +107,10 @@ NGP mono and colour games on both cores (Beetle NeoPop, RACE); `.flash` (NeoPop)
 7. Commit identity: `git -c user.name=andrewjose -c user.email=9953619+andrewjose@users.noreply.github.com commit`. Cloud sessions end commit messages with the Co-Authored-By / Claude-Session lines they are given; OpenCode need not.
 
 ## PROGRESS LOG (newest first)
+- 2026-12-12 15:22: 3.0.16 final parity follow-up committed as `c6900e7`; pre-commit Rust results recorded, PC/repo HANDOFFs merged and synced, tracker updated. Awaiting independent review of `496a2a0..c6900e7`; no push/build.
+- 2026-12-08 20:45: 3.0.14 RELEASED (commit 20e6df9, CI run 62, v3.0.14). Personal APK: E:\Projects\slot-for-kpa\slot AJ 3.0.14 - box shapes match box art, PSX box art (personal)\ (md5 ebd584b6e75b7863424df9ea0c327f92, built from CI apk sha a4e73b8c + 14 BIOS + wallpaper, cert d14befdc matches CI). 3.0.13 folder in archived\. Scripts make_needs_playtest.py / make_slot_dropin.py rerun. Awaiting playtest.
+- 2026-12-08 20:20: 3.0.14 box ratios (N64 `box` landscape, FDS `boxfds`, PSX box art in jewel case), commit 96e9f98 on controls-upstream-base / wip/next-release; not released. _NEEDS-PLAYTEST and _SLOT-DROPIN scripts gained saturn, dreamcast, tg-cd (backups *.backup-before-saturn-dc-tgcd.py).
+- 2026-12-08 evening: 3.0.13 personal APK built from the v3.0.13 CI asset (BIOS + wallpaper from the 3.0.12 personal APK, zipalign -P 16 4, v2sign, apksigtool v2 verified, cert matches CI), delivered, 3.0.12 archived, _NEEDS-PLAYTEST note updated (run make_needs_playtest.py --apply on the PC).
 - 2026-12-08 18:10: 3.0.12 released and delivered (see STATE); three-level docs refreshed in tools/fork-dev/docs; tracker updated; shader loader and importer deferred.
 - 2026-12-08: 3.0.4-3.0.11 details are in the repo RESUME.md and CHANGELOG.md.
 - 2026-12-08 15:15: 3.0.11 built (CI green): Neo Geo in-game shader saved per game. Andrew asked: include libretro shaders and presets (design pending).
@@ -321,7 +327,101 @@ Design/engine
 - 2026-12-08 04:11 Andrew: WANTS the custom hex Band Colour (Interface > Band Colour, free hex entry besides the 9 presets; key 108 today). Added to the 3.0.9 plan with GameCube, Wii and arcade.
 
 - 2026-12-08 12:10 Andrew: FDS is NOT high-end. Drop-ins now: _SLOT-DROPIN = original systems PLUS high-end (all systems, incl. fds); _SLOT-DROPIN-KPA = original systems only (gb gbc gba nes fds snes md). make_slot_dropin.py (in _NEEDS-PLAYTEST and tooling) updated, dry run OK; run with --apply (not applied yet).
-- 2026-12-08: 3.0.13 prepared locally (not pushed/released): FDS, N64, PS2 box art in a box-shaped case (Box mould, PS2 Dvd), Neo Geo unchanged; stale 3.0.12 scans dropped once. See RESUME.md and CHANGELOG.
-- 2026-12-08: 3.0.13 (local, unpushed) now also ports upstream slot.'s Neo Geo cart (assets/home/neogeo_*, silhouette/opacity layers) and asks slot.'s art set (NEOGEO.json by set name) first for its labels, then LaunchBox, then libretro; `_neogeo_art_v1` re-fetch, cache hd6. Preview: render with examples/home_preview.rs. Not on device; art set unreachable from the VM.
-## 3.0.15 release record (2026-12-09)
-- Released as v3.0.15 via push to build/test-apk-v2.2.2 (CI run 48378706512). Personal APK md5 04f9fe8fd65092d832d1fdff8dc9de25 (personal build is not published). Awaiting Andrew playtest; see docs/ws-ngp.md and CHANGELOG.
+
+- 2026-12-08 21:40 Standalone emulators in the non-KPA drop-in: E:\Projects\_EMULATORS (fetch_emulators.py in _NEEDS-PLAYTEST keeps Flycast, ARMSX2, Joey64 current; YabaSanshiro*.apk is your own build, dropped in by hand or fetched with --yaba from andrewjose/yabasanshiro releases). make_slot_dropin.py --set highend copies them to _SLOT-DROPIN\_apks\emulators\. Backup: make_slot_dropin.backup-before-emulators.py. Not verified on a device: slot launching each (package names match: com.flycast.emulator, com.armsx2, com.joeysretro.joey64).
+
+- 2026-12-09: Launchers for make_needs_playtest / make_slot_dropin / fetch_emulators: E:\Projects\_NEEDS-PLAYTEST\Shortcuts\ (see README.txt there). PS2 BIOS bundled in highend drop-in _apks\emulators\ps2-bios.
+
+- 2026-12-09 11:15: slot AJ 3.0.15 RELEASED (branch ws-ngp-3.0.15 -> build/test-apk-v2.2.2, CI run 48378706512; personal APK md5 04f9fe8fd65092d832d1fdff8dc9de25 in "slot AJ 3.0.15 - WonderSwan and Neo Geo Pocket plus Saturn and Dreamcast boxes (personal)"). WonderSwan/NGP from upstream by themselves + Saturn/Dreamcast boxes. Repo RESUME.md/CHANGELOG/docs/ws-ngp.md hold the detail. Next: Andrew playtests (What's new.txt); WS/NGP test ROMs needed in _NEEDS-PLAYTEST.
+
+## DROP-INS 3 and 4 (2026-12-09 evening)
+- `_SLOT-DROPIN-WIDE` (up to 20 games/system, official + ROM hacks + translations) from `E:\Projects\slot-for-kpa\wide selection ROMs`; `_SLOT-DROPIN-TASTE` from `taste selection ROMs` (picked from what he keeps in `E:\Syncthing\ROMs`: Castlevania, Silent Hill/horror-adjacent, SMT/JRPG, Capcom/SNK, Fire Emblem/Advance Wars, Zelda, Mega Man). Both made with `python make_slot_dropin.py --set wide|taste|all --apply --no-zip` in `_NEEDS-PLAYTEST` (profiles in PROFILES; `source_dir` = selection folder).
+- Selection tools: `E:\Projects\slot-for-kpa\wide-selection\select_wide.py` / `select_taste.py` (edit PICKS, dry run by default, `--apply`, `--only sys,sys`; zip via zipfile, 7z via 7-Zip CLI else py7zr). PC one-click: `Make wide and taste selections.cmd` (Shortcuts 10-12 in `_NEEDS-PLAYTEST\Shortcuts`). Details in `wide-selection\README.md` and `RESUME.md`.
+- Done: gb gbc gba nes fds snes genesis n64 neogeo wonderswan wonderswancolor ngp ngpc for both sets. NOT done: tg-cd and disc systems (psx/ps2/psp/saturn/dreamcast: sources are 7z bin/cue, need 7-Zip + chdman); wide tg-cd picks are listed in select_wide.py and the PC script extracts them.
+- Also: WS/WSC/NGP/NGPC test ROMs now in `_NEEDS-PLAYTEST` and `_SLOT-DROPIN`. Open: Triple Triad/gun ROMs left the playtest folder (a full `make_needs_playtest.py` run would also prune other entries: not run); `_SLOT-DROPIN.zip` not rebuilt; Yaba APK not in `_EMULATORS`.
+
+## NEXT RELEASE (queued)
+- Deferred to the next release (Andrew, 2026-12-09): path-independent label cache for disc/N64/Neo Geo/FDS (today keyed by FNV hash of the ROM URI in CartLabelPaths.file, so a moved or re-added ROM refetches; cartridge labels already reuse by CRC in home-real-labels). Plan: key by title_key or checksum, keep Cart Studio picks tied to it, migrate old Labels\ files.
+
+- 2026-12-11: `make_slot_dropin.py --kpa` (any set limited to the original slot. systems, no emulators; dest gets -KPA: _SLOT-DROPIN-WIDE-KPA / -TASTE-KPA) and `--custom <folder>` (repeatable; your ROMs on top of the set, system folders and/or loose ROMs by extension, same name = yours wins; dest gets -CUSTOM). Launchers 13-15 in _NEEDS-PLAYTEST\Shortcuts. Dry-run tested only; not applied.
+
+- 2026-12-11: `_NEEDS-PLAYTEST` now holds only Andrew's own projects (make_needs_playtest.py skips entries flagged `third_party=True`: slot test ROMs for WS/NGP/Neo Geo/N64/PS2/Saturn/Dreamcast/TG-CD, light guns, motion). Those ROMs stay in `slot-for-kpa\playtest ROMs` (+ `lower screen`, `motion test ROMs`) and make_slot_dropin.py reads them from there for the standard and high-end drop-ins. 29 third-party files moved from `_NEEDS-PLAYTEST` to `_NEEDS-PLAYTEST\_to_delete\third-party-moved-2026-12-11`. Caution: run `Playtest folder - update.cmd` on the PC, not make_needs_playtest.py from the cloud VM (its manifest uses Windows paths, so a full VM run would list own builds as stale).
+
+- 2026-12-11 QUEUED for the next slot release (Andrew's screenshots, not implemented; performance item explicitly deferred):
+  1. Performance: a scraped label reaches the carousel late. Labels are published one per UI tick and only when CAROUSEL_QUIET (no navigation for 3.2 s, menu closed 1.2 s, scanner idle, renderer idle); GPU face uploads are capped at 2 ms/frame and wait 400 ms after navigation. Idea: publish labels for the selected cart +/-1 at once, several per tick, own shorter quiet threshold for the label queue (runtime.rs CAROUSEL_QUIET ~9080, MainActivity.publishAutoLabelsWhenIdle, runtime.rs reload_cart_label/prepare_visible).
+  2. Saturn box art: shows in the tall Saturn case (home_art.rs "saturn", well 240x405 = 0.5926 for a libretro 512x864 boxart with spine strip) but Andrew says it does not look right and should show the WHOLE box image (title banner over the lower part of the art; the case's own spine tabs overlap the art's spine). Need his definition of "whole" (no banner? art uncropped incl. spine? JP vs US shape?).
+  3. Regional box shapes: N64 JP and US box art have different aspect ratios, so they should get different moulds like the cartridge systems already do by region (home_pick/name_regions: Famicom vs NES, Super Famicom vs SNES, MD JP). Today N64 has one landscape "box" mould (well 288x206 = 1.398, shaped for libretro US art 512x357..374). Same question for Saturn (JP/US cases) and Dreamcast. Needs real aspect numbers per region (measure the Labels\*.png on the device or allow thumbnails.libretro.com), new moulds drawn by tools/home-art/box.py, a region pick for box-art systems in home_pick.
+  Screenshots seen 2026-12-11: IMG_0192-0195 (Wonder Project J2 JP N64, Diddy Kong Racing US N64, Devil Summoner and Radiant Silvergun Saturn shown as separate "Track N" carts).
+- 2026-12-11 FIXED (RGT tool, not slot): Saturn/PSX discs from RGT archives appeared as one cart per `.bin` track ("(Track 02)", "(Track 03)"...). Cause: rgt_to_dropin.py moved the .bin tracks out of the temp folder before chdman read the .cue, so no CHD was made. Now the cue/gdi/iso is converted first and the tracks stay in temp until the CHD exists; loose tracks of that disc are moved to _to_delete. Re-run launcher 19 to rebuild _SLOT-DROPIN-RGT.
+
+- 2026-12-11 15:10 DECISIONS FOR 3.0.16 (nothing implemented; resume 2026-12-12). Full detail: Context doc claude/slot-aj-next-release-decisions.md.
+  1. Controller follows the menu: new SETTING, DEFAULT ON. A pad that presses a button in a menu (not mid-game) takes Port 1; the old Port 1 pad goes to Port 2 if free. Files: runtime/controls_ui.rs (pad_key ~355), controls.rs assign(), settings key + row + test.
+  2. Regional box shapes by real cover ratio: N64 Japan portrait box `boxjp` (0.718) vs US landscape `box`; Saturn Japan square case `boxsq` (1.0) vs US tall `saturn`; TG-CD case reshaped to square (1.0). PS2, PSX, Dreamcast unchanged (checked US+JP). Pick by name_regions (Japan-only = Japan mould). Art for boxjp/boxsq already generated by tools/home-art/box.py (assets/home/boxjp_*, boxsq_*) but NOT wired into code.
+  3. Title strip over box art stays (Andrew does not mind it).
+  4. Performance (late label publish) stays deferred.
+  Also owed: online sheet row 23 + Context docs (claude/slot-for-kpa-fork.md, project-tracker.md) updates.
+
+- 2026-12-11 15:25 DECISION 3 for 3.0.16 (not implemented): translations count as Japan for ALL systems. One rule everywhere a region is picked: file-name region tag, else fan-translation tag (ArtGuess.translated) -> Japan, else ROM header. Fix HomeCartLabels.shell()/labelRegions() (Kotlin) and home_art.rs home_pick/name_regions (Rust) so they agree; add an English-to-Japanese title alias list for Famicom/Super Famicom/MD colour tables (Trigger: Adventure Island 4 translation scraped as US NES). Context doc: claude/slot-aj-next-release-decisions-addendum.md.
+  Files now on PC for the OpenCode run: OPENCODE-PROMPT-slot-3.0.16.md (Tasks A, B, C), tooling\backup-slot-pre-3.0.16.sh (run in WSL before starting), tooling\mould-art-3.0.16\ (box.py + boxjp/boxsq art, NOT yet in the repo clone; the prompt copies them in).
+
+- 2026-12-11 16:05 REQUESTED for the next version (not implemented, not in the OpenCode prompt Tasks A-C): Saturn and Dreamcast hand-off to RetroArch as an extra choice in the Select menu, only when RetroArch is installed and its core is present (Beetle Saturn mednafen_saturn_libretro_android.so, Flycast flycast_libretro_android.so). Default target stays YabaSanshiro 2 / Flycast app. New RetroArchHandoff.kt modelled on FlycastHandoff.kt (ROM, LIBRETRO extras; needs a real path, not a SAF URI). Core presence is not readable from another app when cores sit in RetroArch's private dir: detect a readable core dir else show whenever RetroArch is installed. Detail: Context doc claude/slot-aj-next-release-decisions-addendum.md section 7.
+
+
+## 2026-12-11 16:10 QUEUED FOR NEXT VERSION (recorded, NOT implemented)
+- Curvature: add two lighter steps below Light (Off, Faint ~0.2, Very Light ~0.35, Light 0.5, Medium 1.0, Strong 1.6). Keep saved values 1..3 as they are; store the new steps as 4 and 5 with an explicit cycle order. Details: Context doc claude/slot-aj-next-release-decisions-addendum.md section 8. Not in the OpenCode prompt (Tasks A-C); add as Task E or do in a later release.
+
+
+## 2026-12-11 16:12 DECISION: ONE VERSION (3.0.16), CLAUDE IMPLEMENTS, COMPARE WITH OPENCODE
+- Scope of 3.0.16 = everything queued: A controller follow (setting, default ON), B regional moulds (boxjp, boxsq, TG-CD reshape), C translations -> Japan (all systems + title alias list), D RetroArch hand-off for Saturn/Dreamcast (addendum section 7), E two lighter Curvature steps (addendum section 8).
+- Andrew (2026-12-11 16:10): Claude does A-C itself; OpenCode Go's A-C result is then compared with it. D and E are not in the OpenCode prompt, so Claude does those on top.
+- Keep the two attempts apart: OpenCode works on wip/3.0.16 (from ws-ngp-3.0.15); Claude uses its own branch (claude/3.0.16, same base). Compare the A-C diffs, then pick/merge the better pieces into one 3.0.16. Release only after Andrew's go (push to build/test-apk-v2.2.2 auto-publishes).
+- Start when Andrew says so; nothing implemented yet.
+
+
+## 2026-12-11 16:20 QUEUED: TASK F, EXPORT / IMPORT SAVES (3.0.16, recorded, NOT implemented)
+- Andrew wipes and refreshes the games directory; with the default save location (inside the ROM folder, `<system>/<Core>/`) that deletes the saves. Add Settings > Library rows Export Saves / Import Saves (one zip with manifest, Kotlin/SAF, states optional and off by default, import restores to the current save location, never deletes). Full design: Context doc claude/slot-aj-save-export-import.md. Workaround today: set Library > Save Folder to a folder outside the games directory.
+- 3.0.16 task list is now A controller follow, B moulds, C translations->Japan, D RetroArch hand-off, E lighter Curvature, F save export/import. Claude does all; OpenCode only A-C.
+
+
+## 2026-12-11 16:25 TASK F DECISIONS
+- Saves only; auto "Export saves first" offer before Reset to Fresh Install (both Andrew, 16:17). Long term: self-hosted sync over his tailnet; analysis in Context claude/slot-aj-save-export-import.md (Syncthing + dedicated save folder + staggered versioning is the low-effort route; built-in WebDAV sync only if needed). Phase 2 (a how-to doc, no code) can follow task F.
+
+
+## 2026-12-11 16:30 TASK G QUEUED: BUILT-IN SAVE SYNC (recorded, NOT implemented)
+- Andrew wants a slot-only solution (he already uses Syncthing but prefers slot to do it). Design: WebDAV to an endpoint on his tailnet + a tiny offline server script for his PC, three-way (base-hash) conflict logic, never propagate deletes, versions on both sides, saves only. Builds on task F. Full design: Context claude/slot-aj-save-sync.md. 3.0.16 if time allows, otherwise 3.0.17.
+
+
+## 2026-12-11 16:35 TASK G: SERVER MUST MOVE TO UNRAID LATER
+- Andrew (16:20): he will have an Unraid box eventually; host locally first, then transfer to Unraid. Design consequence: the endpoint is a Docker container (compose file + image or stock rclone/WebDAV image) with ONE data volume and one config, identical on his PC (Docker Desktop/WSL) and on Unraid. Migration = copy the data folder, start the same container on Unraid, change the server address in slot (use a stable tailnet name, e.g. the same MagicDNS name or `tailscale serve` on Unraid, so slot needs no change). Keep the stdlib Python server script only as a no-Docker fallback. slot itself only needs a URL, so nothing in the app depends on where it runs. Context doc claude/slot-aj-save-sync.md still says "PC endpoint": apply this change when task G starts.
+
+
+## 2026-12-11 16:40 TASK G: FRESH-INSTALL BEHAVIOUR (design answer to Andrew, not implemented)
+- Fresh install = no sync_state, empty settings. After he enters the server once: a first-sync PLAN prompt ("N saves on the server match games in your library; restore?", default yes, y/n like his test scripts). Safe cases (remote only, no local file) restore without further questions; both sides exist and differ with no base = conflict (newest wins, loser kept in _versions/ and _replaced/). Remote saves for games not in the library stay on the server and restore when that game is added (also pulled just before a game launches, so a late-added game still gets its save). Nothing is deleted anywhere.
+- Open idea: let the drop-in (`_SLOT-DROPIN`) carry the server address (and optionally the password) so a fresh install is pre-configured; his call on putting a password in a plain file.
+
+
+## 2026-12-11 16:45 TASK G: NEW GAMES AND THE CLOUD (design answer, not implemented)
+- When a game is added (library scan) slot lists the server once (cheap PROPFIND) and marks games that have a cloud save; the save is pulled just before the game launches if no local save exists (and in the background after a scan). Match = core folder + file stem (+ SaveNames suffix).
+- Risk found: server unreachable at launch -> game starts, makes a NEW local save, later it looks newer than the cloud one and "newest wins" would overwrite the real save. Rule: with NO sync base (never synced file) and both sides present, do NOT auto-pick: prompt "Keep cloud / Keep this device / Keep both" (loser always kept in versions). Newest-wins only when a base exists. Optional setting: "Wait for cloud check before launching" (when the server is reachable; short timeout, then toast "Cloud saves not checked").
+
+
+## 2026-12-11 16:50 TASK F/G: SAVE BACKUP SLOTS + MENU (Andrew, 16:22; recorded, not implemented)
+- Andrew: backup slots so a bad restore can be reverted, with a menu inside slot.
+- Design: per-game **Save Backups** menu (shelf Select menu and the pause menu) listing: Back up now (manual, named by time, never auto-pruned), automatic backups (taken BEFORE any import, cloud restore/overwrite, Reset to Fresh Install, optional snapshot on game exit; keep last 10 per game, size-capped), and cloud versions from the server's _versions/ (task G). Pick one -> Restore (always takes a backup of the current save first, so a restore is itself revertable) / Delete / Rename. Saves only, not states.
+- Storage: local backups go OUTSIDE the games directory: `<save folder>/_backups/<Core>/<stem>/<timestamp>-<reason>/` when a save folder is set; with the default saves-with-ROMs layout a wipe would take them too, so use the app's own files folder and say so in the menu (they die on uninstall/fresh install; cloud versions are the answer there, and Export Saves includes them as an option).
+- Belongs mainly to task F (works without the cloud); task G adds the cloud versions list. Tests: restore-then-revert round trip, retention prune keeps manual ones, backup taken before import/overwrite, with-ROMs fallback location.
+
+
+## 2026-12-11 16:55 TASK F: ONE-TAP "SAVES NEXT TO MY GAMES" (Andrew, 16:29; recorded, not implemented)
+- Context: he co-located games and saves so ONE Syncthing share served RetroArch. He accepts separate directories if the setup stays as easy.
+- Design: Library > Save Folder gets a one-tap row "Use a saves folder next to my games": creates `saves/` as a SIBLING of the games folder inside the same synced parent (e.g. `ROMs/games/` + `ROMs/saves/`, or `ROMs/<system>` + `ROMs/_saves`), sets it as the save folder, and offers to COPY existing `<system>/<Core>/` saves into it (copy only, never delete; plan + confirm). Layout stays RetroArch "sort by core" (`saves/<Core>/<stem>.srm`), so RetroArch can use the same folder (savefile_directory = that folder, sort by core ON) and the Syncthing share stays ONE folder (the parent). Wiping the games folder no longer touches saves. Check on device that the SAF-picked sibling is what Syncthing syncs.
+- Not changing the default for fresh installs without his word.
+
+
+## 2026-12-11 17:00 TASK F: PRIVATE SAVE MIRROR (proposed to Andrew 16:30, included unless he objects)
+- Local backups are snapshots, not the live store: slot still reads/writes saves in the games/save folder. If that folder is wiped, slot would just see no save.
+- Addition: a private mirror of the latest save per game in the app's own storage (updated when a game exits and after any restore/import), plus "restore on launch": if a game starts with NO local save and a mirror or backup exists, slot offers/pulls it (same hook as the cloud pull, order: local -> mirror -> cloud). Caveat: app storage dies on uninstall / Clear Data / fresh install (Reset to Fresh Install offers Export first; cloud versions cover it long term).
+
+
+## 2026-12-11 17:05 TASK F: private mirror CONFIRMED by Andrew (16:31); keep-data-on-uninstall
+- Add `android:hasFragileUserData="true"` to the <application> in AndroidManifest.xml (API 29+): Android then shows a "keep app data" choice when uninstalling. Reinstall with the same signing key reads the kept data (the fixed key is already used). Verify on device: uninstall with keep-data, reinstall, saves mirror still there. Apps without this flag get no such choice (data is wiped); Android 15 app archiving keeps data too. Not implemented.
