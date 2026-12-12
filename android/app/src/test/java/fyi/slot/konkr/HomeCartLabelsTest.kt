@@ -24,6 +24,32 @@ class HomeCartLabelsTest {
     }
 
     @Test
+    fun translationsCountAsJapanAfterNameTagsAndBeforeHeaders() {
+        val adventure = rom(Systems.NES, "Adventure Island 4 (English v1.0)")
+        assertEquals("J", HomeCartLabels.preferredRegion(adventure))
+        assertEquals("fc", HomeCartLabels.shell(adventure))
+        assertEquals(listOf("jp"), HomeCartLabels.labelRegions(adventure))
+        // A translation patch normally leaves the header alone; it must not turn this US.
+        assertEquals("fc", HomeCartLabels.shell(rom(Systems.NES, "Adventure Island 4 (English v1.0)", region = "U")))
+        // An explicit filename region always wins.
+        val usa = rom(Systems.NES, "Adventure Island 4 (USA) (English v1.0)", region = "J")
+        assertEquals("U", HomeCartLabels.preferredRegion(usa))
+        assertEquals("nes", HomeCartLabels.shell(usa))
+        assertEquals("us", HomeCartLabels.labelRegions(usa).first())
+        // Untagged, non-translated names still use the header and otherwise keep the NES shape.
+        assertEquals("U", HomeCartLabels.preferredRegion(rom(Systems.NES, "Untagged Ordinary Game", region = "U")))
+        assertEquals("nes", HomeCartLabels.shell(rom(Systems.NES, "Untagged Ordinary Game")))
+        // The same fixtures as Rust home_pick: SNES/MD and the new N64/Saturn rule's inputs.
+        assertEquals("snes", HomeCartLabels.shell(rom(Systems.SNES, "Tales of Phantasia [T-En]", region = "U")))
+        assertEquals("jp", HomeCartLabels.labelRegions(rom(Systems.SNES, "Tales of Phantasia [T-En]", region = "U")).first())
+        assertEquals("snes_us", HomeCartLabels.shell(rom(Systems.SNES, "Tales of Phantasia (USA) [T-En]", region = "J")))
+        assertEquals("md_jp", HomeCartLabels.shell(rom(Systems.MD, "Bare Knuckle III (English v1.0)", region = "U")))
+        assertEquals("md", HomeCartLabels.shell(rom(Systems.MD, "Bare Knuckle III (USA) (English v1.0)", region = "J")))
+        assertEquals("jp", HomeCartLabels.labelRegions(rom(Systems.NGP, "Metal Slug [T-En]")).first())
+        assertEquals("jp", HomeCartLabels.labelRegions(rom(Systems.WS, "Gunpey (English v1.0)")).first())
+    }
+
+    @Test
     fun neoGeoPocketAndWonderSwanCartsHaveTheirOwnShellAndLabelRegions() {
         assertEquals(25, HomeCartLabels.systemId(Systems.NGP))
         assertEquals(45, HomeCartLabels.systemId(Systems.WS))

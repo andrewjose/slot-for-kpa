@@ -7,7 +7,8 @@ _Last updated 2026-12-08 18:10 PT (3.0.12 state; the repo's RESUME.md holds the 
 - Baseline: slot-android 562 passed / 12 known GL failures / 2 ignored; slot-ui 66 passed / 1 known toast failure / 1 ignored; slot-store `--lib` 2 passed. EGL stub `/tmp/stubs/libEGL.so`; detailed resume commands are at the top of repo `RESUME.md`.
 - 2026-12-11 15:55 Task A COMPLETE: default-ON `Follow the controller I use` Settings > Controls row and appended Controls JSON key; menu-only follow before old fallback/Port 2 claim, deliberate Port 2 preserved, play/listen/Multiplayer blocked; docs/controls.md (three levels). Full slot-android 569 passed / same 12 GL failures / 2 ignored; 7 new tests pass.
 - 2026-12-11 16:20 Task B COMPLETE: `boxjp`/`boxsq` art reproducibly generated and fully wired; Japan-only N64/Saturn automatic shapes + Cart Studio choices; TG-CD square 232 well; three-level docs + CHANGELOG. Tests: android 571/12 known GL/2 ignored, ui 70/1 known toast/1 ignored, store lib 3 pass. Portrait screen-fit issue found and fixed with BOXJP_GROW.
-- Current step: Task C (translation = Japan everywhere + Kotlin parity + verified aliases). Then final docs/review/tests/tracker and push only `wip/3.0.16`.
+- 2026-12-11 Task C COMPLETE: shared filename-tag -> translation -> header region rule in Kotlin/Rust (incl. indirect guesses + NeoGeoArt), N64/Saturn Japan moulds, existing GB/disc paths regression-tested, 12 verified Famicom title aliases, docs/translation-region.md + final CHANGELOG. Tests: android 571/12 known GL/2 ignored, ui 73/1 known toast/1 ignored, store lib 3 pass; Kotlin uncompiled. One GL SIGSEGV did not recur on exact rerun.
+- Current step: independent reviewer over A/B/C, then fixes/final tests/tracker and push only `wip/3.0.16`.
 
 ## WONDERSWAN + NEO GEO POCKET (3.0.15, branch `ws-ngp-3.0.15`, 2026-12-09) — newest released work
 

@@ -103,12 +103,27 @@ internal object HomeCartLabels {
         return if (j || u || e) Triple(j, u, e) else null
     }
 
+    /** One region rule everywhere: file-name tag, else a fan translation is
+     *  Japanese, else the ROM header. Explicit multi-region names keep the
+     *  old preference (USA, then Europe; Japan only when it is alone). */
+    internal fun preferredRegion(rom: Rom): String {
+        val name = rom.filename.ifBlank { rom.title }
+        nameRegions(name)?.let {
+            return when {
+                it.first && !it.second && !it.third -> "J"
+                it.second -> "U"
+                it.third -> "E"
+                else -> ""
+            }
+        }
+        return if (ArtGuess.translated(name)) "J" else rom.region
+    }
+
     /** The shell slot. draws for this cart (slot-ui's home_shell, without the
      *  Famicom table): its label must come from the same region. */
     internal fun shell(rom: Rom): String {
-        val regions = nameRegions(rom.filename.ifBlank { rom.title })
-        val japanOnly = regions?.let { it.first && !it.second && !it.third } ?: (rom.region == "J")
-        val usa = regions?.second ?: (rom.region == "U")
+        val japanOnly = preferredRegion(rom) == "J"
+        val usa = preferredRegion(rom) == "U"
         val maker = rom.maker.uppercase(Locale.ROOT)
         return when (rom.platform) {
             Systems.NES -> if (japanOnly) "fc" else "nes"
@@ -129,11 +144,11 @@ internal object HomeCartLabels {
     internal fun labelRegions(rom: Rom): List<String> {
         val europe = listOf("eu", "fr", "de", "uk", "sp", "it", "nl", "se", "au")
         val regions = nameRegions(rom.filename.ifBlank { rom.title })
+        val japanOnly = preferredRegion(rom) == "J"
+        val usaOnly = preferredRegion(rom) == "U" && regions?.third != true
         if (rom.platform == Systems.NGP || rom.platform == Systems.WS) {
             // One label shape across regions: the cart's own region first.
-            val japanOnly = regions?.let { it.first && !it.second && !it.third } ?: (rom.region == "J")
-            val west = if (regions?.second == true && regions.third != true)
-                listOf("us", "wor") + europe else europe + listOf("us", "wor")
+            val west = if (usaOnly) listOf("us", "wor") + europe else europe + listOf("us", "wor")
             return if (japanOnly) listOf("jp") + west + listOf("asi", "kr", "ss")
             else west + listOf("ss", "jp", "asi", "kr")
         }
@@ -141,11 +156,8 @@ internal object HomeCartLabels {
             "fc", "md_jp" -> listOf("jp")
             "snes_us", "md_ea" -> listOf("us")
             // Super Famicom labels have the PAL shape.
-            "snes" -> if ((regions?.first ?: (rom.region == "J" || ArtGuess.translated(
-                    rom.filename.ifBlank { rom.title }))) && regions?.third != true)
-                listOf("jp") + europe + listOf("wor") else europe + listOf("jp", "wor")
-            else -> if (regions?.second == true && regions.third != true)
-                listOf("us", "wor") + europe + listOf("ss") else europe + listOf("us", "wor", "ss")
+            "snes" -> if (japanOnly) listOf("jp") + europe + listOf("wor") else europe + listOf("jp", "wor")
+            else -> if (usaOnly) listOf("us", "wor") + europe + listOf("ss") else europe + listOf("us", "wor", "ss")
         }
     }
 
@@ -563,7 +575,7 @@ internal object HomeCartLabels {
     internal fun guessLabel(context: Context, rom: Rom, crcs: List<String>,
                             shouldContinue: () -> Boolean): Pair<Media, ByteArray>? {
         guessUnavailable = false
-        val region = when (rom.region) { "U" -> "USA"; "E" -> "EUROPE"; "J" -> "JAPAN"; else -> null }
+        val region = when (preferredRegion(rom)) { "U" -> "USA"; "E" -> "EUROPE"; "J" -> "JAPAN"; else -> null }
         val picks = try {
             CartGuess.candidates(context, rom.platform, rom.filename.ifBlank { rom.title }, null,
                 listOf(rom.headerTitle), region, shouldContinue)

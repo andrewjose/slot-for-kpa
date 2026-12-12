@@ -126,6 +126,9 @@ class ArtGuessTest {
         assertEquals("USA", CartGuess.preferredRegion(Systems.GBA, "Mother 3 (USA).gba", gba("A3UJ")))
         assertEquals("JAPAN", CartGuess.preferredRegion(Systems.GBA, "Mother 3 [T-En].gba", gba("AXVE")))
         assertEquals("JAPAN", CartGuess.preferredRegion(Systems.GBA, "Mother 3.gba", gba("A3UJ")))
+        assertEquals("USA", CartGuess.preferredRegion(Systems.GBA, "Mother 3 (USA) [T-En].gba", gba("A3UJ")))
+        assertEquals("USA", CartGuess.preferredRegion(Systems.GB, "Kaeru (USA) [T-En].gb", gb(0)))
+        assertEquals("JAPAN", CartGuess.preferredRegion(Systems.GB, "Kaeru [T-En].gb", gb(1)))
         // The file name shows on a translation's label; a Japanese cart
         // renamed without its region counts too.
         assertTrue(CartGuess.translationBand(Systems.GBA, "Mother 3.gba", gba("A3UJ")))

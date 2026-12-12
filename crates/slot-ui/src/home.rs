@@ -346,6 +346,22 @@ mod tests {
     }
 
     #[test]
+    fn fan_translations_count_as_japan_after_name_tags_and_before_headers() {
+        assert_eq!(mould(Platform::Nes, "Adventure Island 4 (English v1.0)", "", ""), HomeMould::Famicom);
+        assert_eq!(mould(Platform::Nes, "Adventure Island 4 (English v1.0)", "U", ""), HomeMould::Famicom);
+        assert_eq!(mould(Platform::Nes, "Adventure Island 4 (USA) (English v1.0)", "J", ""), HomeMould::Nes);
+        assert_eq!(mould(Platform::Nes, "Untagged Ordinary Game", "", ""), HomeMould::Nes);
+        assert_eq!(mould(Platform::Snes, "Tales of Phantasia [T-En]", "U", ""), HomeMould::Snes);
+        assert_eq!(mould(Platform::Snes, "Tales of Phantasia (USA) [T-En]", "J", ""), HomeMould::SnesUs);
+        assert_eq!(mould(Platform::Md, "Bare Knuckle III (English v1.0)", "U", ""), HomeMould::MegaDriveJp);
+        assert_eq!(mould(Platform::Md, "Bare Knuckle III (USA) (English v1.0)", "J", ""), HomeMould::MegaDrive);
+        assert_eq!(mould(Platform::N64, "Wonder Project J2 (English v1.0)", "", ""), HomeMould::BoxJp);
+        assert_eq!(mould(Platform::N64, "Diddy Kong Racing (USA) (English v1.0)", "", ""), HomeMould::Box);
+        assert_eq!(mould(Platform::Saturn, "Devil Summoner (English v1.0)", "", ""), HomeMould::BoxSq);
+        assert_eq!(mould(Platform::Saturn, "Radiant Silvergun (USA) (English v1.0)", "", ""), HomeMould::Saturn);
+    }
+
+    #[test]
     fn colour_exceptions() {
         let zelda = home_shell(Platform::Nes, "Legend of Zelda, The (Europe)", "", "").unwrap();
         assert_eq!((zelda.colour, zelda.finish), (ZELDA_GOLD, ShellFinish::Glitter));

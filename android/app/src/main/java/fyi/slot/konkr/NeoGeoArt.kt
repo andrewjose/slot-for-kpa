@@ -3,7 +3,6 @@ package fyi.slot.konkr
 import android.content.Context
 import org.json.JSONObject
 import java.io.File
-import java.util.Locale
 
 /**
  * 3.0.13: a Neo Geo game's cart label from slot. for Android's own art set
@@ -82,12 +81,15 @@ internal object NeoGeoArt {
      *  the Japanese label, everything else the western ones (upstream's
      *  order for the home systems), any region last. */
     internal fun regionsFor(filename: String): List<String> {
-        val name = filename.lowercase(Locale.ROOT)
-        val japan = "(japan" in name || "(jp" in name
-        val west = "usa" in name || "europe" in name || "world" in name
+        // Same name-tag -> translation rule as HomeCartLabels. Neo Geo has no
+        // header region here, so an untagged non-translation keeps the old west-first order.
+        val regions = HomeCartLabels.nameRegions(filename)
+        val japanOnly = regions?.let { it.first && !it.second && !it.third }
+            ?: ArtGuess.translated(filename)
+        val usa = regions?.second == true
         val europe = listOf("eu", "fr", "de", "uk", "sp", "it", "nl", "se", "au")
-        val order = if (japan && !west) listOf("jp") + europe + listOf("us", "wor", "asi", "kr", "ss")
-        else if ("usa" in name) listOf("us", "wor") + europe + listOf("ss", "jp", "asi", "kr")
+        val order = if (japanOnly) listOf("jp") + europe + listOf("us", "wor", "asi", "kr", "ss")
+        else if (usa) listOf("us", "wor") + europe + listOf("ss", "jp", "asi", "kr")
         else europe + listOf("us", "wor", "ss", "jp", "asi", "kr")
         return order
     }

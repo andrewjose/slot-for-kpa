@@ -443,6 +443,32 @@ pub fn title_key(name: &str) -> String {
         .collect()
 }
 
+/// English titles of fan translations Andrew owns whose Japanese No-Intro
+/// title differs. Keys and targets are `title_key`-normalized. Verified against
+/// the translation pages linked in docs/translation-region.md; do not add an
+/// alias by guessing a subtitle or romanization.
+const TRANSLATION_TITLE_ALIASES: &[(&str, &str)] = &[
+    ("adventureisland4", "takahashimeijinnoboukenjimaiv"),
+    ("adventureislandiv", "takahashimeijinnoboukenjimaiv"),
+    ("bananaprince", "banananoujinodaibouken"),
+    ("thequestofki", "kinoboukenthequestofki"),
+    ("samuraipizzacats", "catnindenteyandee"),
+    ("fireemblem", "fireemblemankokuryuutohikarinotsurugi"),
+    ("fireemblemshadowdragonandthebladeoflight", "fireemblemankokuryuutohikarinotsurugi"),
+    ("godslayersonataofthedistantheavens", "godslayerharukatenkuunosonata"),
+    ("takeshischallenge", "takeshinochousenjou"),
+    ("littleninjahattori", "ninjahattorikunninjawasyugyoudegozarunomaki"),
+    ("wingofmadoolathe", "madoolanotsubasa"),
+    ("thelordofking", "lordofkingthe"),
+];
+
+fn translation_title_key(name: &str) -> String {
+    let key = title_key(name);
+    TRANSLATION_TITLE_ALIASES.iter().find_map(|(english, japanese)| {
+        (key == *english).then_some((*japanese).to_owned())
+    }).unwrap_or(key)
+}
+
 fn famicom_table() -> &'static HashMap<&'static str, ([u8; 3], HomeMould)> {
     static TABLE: OnceLock<HashMap<&'static str, ([u8; 3], HomeMould)>> = OnceLock::new();
     TABLE.get_or_init(|| {
@@ -498,6 +524,67 @@ fn own_shell(mould: HomeMould, key: &str, usa: bool) -> Option<([u8; 3], bool)> 
         .copied()
 }
 
+/// The same fan-translation tag test as Kotlin's `ArtGuess.translated`.
+/// Keep these patterns in step: [T-En], [T+Eng], "(English ...",
+/// "English vN/patch/translation", translated/translation and "(patched)".
+/// No-Intro's "(En)" and the word "English" by itself do not count.
+pub fn fan_translated(stem: &str) -> bool {
+    fn word_byte(byte: u8) -> bool { byte.is_ascii_alphanumeric() || byte == b'_' }
+    fn has_word(haystack: &str, word: &str) -> bool {
+        haystack.match_indices(word).any(|(at, _)| {
+            let before = haystack[..at].bytes().next_back();
+            let after = haystack[at + word.len()..].bytes().next();
+            !before.is_some_and(word_byte) && !after.is_some_and(word_byte)
+        })
+    }
+    let name = stem.to_ascii_lowercase();
+    if has_word(&name, "translated") || has_word(&name, "translation") || name.contains("(patched)") {
+        return true;
+    }
+    // \(English\b: a parenthesised English patch, including "(English)".
+    if name.match_indices("(english").any(|(at, _)| {
+        name[at + "(english".len()..].bytes().next().is_none_or(|b| !word_byte(b))
+    }) {
+        return true;
+    }
+    // English followed by whitespace and v<number>, patch or translation.
+    for (at, _) in name.match_indices("english") {
+        if name[..at].bytes().next_back().is_some_and(word_byte)
+            || name[at + "english".len()..].bytes().next().is_some_and(word_byte)
+        {
+            continue;
+        }
+        let rest = &name[at + "english".len()..];
+        if !rest.bytes().next().is_some_and(|b| b.is_ascii_whitespace()) { continue; }
+        let rest = rest.trim_start();
+        if rest.starts_with("patch") || rest.starts_with("translation")
+            || rest.strip_prefix('v').is_some_and(|v| v.bytes().next().is_some_and(|b| b.is_ascii_digit()))
+        {
+            return true;
+        }
+    }
+    // T-En / T+Eng, with the optional-sign form allowed just after '['.
+    let bytes = name.as_bytes();
+    for at in 0..bytes.len() {
+        if bytes[at] != b't' || at > 0 && word_byte(bytes[at - 1]) { continue; }
+        let mut cursor = at + 1;
+        let signed = cursor < bytes.len() && matches!(bytes[cursor], b'-' | b'+');
+        if signed {
+            cursor += 1;
+        } else if at == 0 || bytes[at - 1] != b'[' {
+            continue;
+        }
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() { cursor += 1; }
+        if name[cursor..].starts_with("en") {
+            let after = cursor + 2;
+            if bytes.get(after) == Some(&b'g') || bytes.get(after).is_none_or(|b| !word_byte(*b)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Which regions a No-Intro / GoodTools name lists: (Japan, USA, Europe),
 /// None when it lists none.
 fn name_regions(stem: &str) -> Option<(bool, bool, bool)> {
@@ -524,14 +611,18 @@ fn name_regions(stem: &str) -> Option<(bool, bool, bool)> {
 /// a publisher's own (Namco and Konami Famicom carts, Electronic Arts in the
 /// US) and the game's colour where it is known. The bool is a glitter finish.
 ///
-/// `region` is the header's (J, U, E or empty) and only counts when the
-/// file name lists no region; `maker` is the Mega Drive copyright field.
+/// Region precedence: the file-name tag, else Japan for a fan translation,
+/// else `region` (the header's J, U, E or empty). `maker` is the Mega Drive
+/// copyright field.
 pub fn home_pick(system: HomeSystem, stem: &str, region: &str, maker: &str) -> (HomeMould, [u8; 3], bool) {
+    let translated = fan_translated(stem);
     let (japan_only, usa) = match name_regions(stem) {
+        // An explicit file-name region always wins, including "(USA)" on a translation.
         Some((j, u, e)) => (j && !u && !e, u),
-        None => (region == "J", region == "U"),
+        // A fan translation counts as Japan before the ROM header is read.
+        None => (translated || region == "J", !translated && region == "U"),
     };
-    let key = title_key(stem);
+    let key = if translated { translation_title_key(stem) } else { title_key(stem) };
     match system {
         HomeSystem::Nes if japan_only => {
             let (colour, mould) = famicom_table().get(key.as_str()).copied().unwrap_or(
@@ -602,6 +693,52 @@ mod art_table_tests {
             assert_eq!(mould.index(), index, "{mould:?} must match its ARTS slot");
             assert!(std::ptr::eq(mould.art(), &ARTS[index]), "{mould:?} reads the wrong art");
             assert!(!mould.art().neutral.is_empty(), "{mould:?} has no front art");
+        }
+    }
+
+    #[test]
+    fn translation_aliases_land_on_real_famicom_colour_and_publisher_keys() {
+        for (english, japanese) in TRANSLATION_TITLE_ALIASES {
+            assert_eq!(translation_title_key(english), *japanese, "{english}");
+            assert!(famicom_table().contains_key(japanese), "missing Famicom key {japanese}");
+        }
+        let adventure = home_pick(HomeSystem::Nes, "Adventure Island 4 (English v1.0)", "", "");
+        assert_eq!(adventure.0, HomeMould::Famicom);
+        assert_eq!(adventure.1, famicom_table()["takahashimeijinnoboukenjimaiv"].0);
+        let banana = home_pick(HomeSystem::Nes, "Banana Prince (English v1.1a)", "", "");
+        assert_eq!((banana.0, banana.1), (HomeMould::Famicom, [0x13, 0x32, 0x66]));
+        let ki = home_pick(HomeSystem::Nes, "The Quest of Ki (English v2.0)", "", "");
+        assert_eq!(ki.0, HomeMould::FamicomNamco, "the Japanese publisher table applies too");
+        // The alias table is only consulted for a tagged fan translation.
+        assert_eq!(translation_title_key("Fire Emblem"), "fireemblemankokuryuutohikarinotsurugi");
+        assert_eq!(title_key("Fire Emblem"), "fireemblem");
+    }
+
+    #[test]
+    fn translation_tags_match_the_kotlin_art_guess_fixtures() {
+        for name in [
+            "Bahamut Lagoon (Japan) [T-En by Tom & Near v1.2].sfc",
+            "Seiken Densetsu 3 (J) [T+Eng1.01_NCorlett+LNFT].smc",
+            "Rhythm Tengoku (English v1.0).zip",
+            "Mother 1+2 (Japan) (patched).gba",
+            "Ace Combat 3 - Electrosphere (English v1.1)(Disc 1)[LoadWordTeam].chd",
+            "Gargoyle's Quest II - The Demon Darkness (Japan) [T-En by Bailli v1.0] [n].7z",
+            "Adventure Island 4 (English v1.0).zip",
+            "A game [T Eng].nes",
+        ] {
+            assert!(fan_translated(name), "{name}");
+        }
+        for name in [
+            "Treasure Hunter G.zip",
+            "Mother 3 (Japan).gba",
+            "Final Fantasy Tactics Advance (USA, Australia).gba",
+            "Pokemon - Crystal Version (USA, Europe) (Rev 1).gbc",
+            "Puyo Puyo (Japan) (En,Ja).gb",
+            "Ten.nes",
+            "English.nes",
+            "Retranslation only.nes",
+        ] {
+            assert!(!fan_translated(name), "{name}");
         }
     }
 }

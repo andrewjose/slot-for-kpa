@@ -24,6 +24,7 @@ class LaunchBoxArtTest {
         assertEquals("Japan", LaunchBoxArt.pickRegion(crisis, "Crisis Core (Japan).iso"))
         assertEquals("Europe", LaunchBoxArt.pickRegion(crisis, "Crisis Core (Europe).iso"))
         assertEquals("North America", LaunchBoxArt.pickRegion(crisis, "Crisis Core.iso"))
+        assertEquals("North America", LaunchBoxArt.pickRegion(crisis, "Crisis Core (USA) (English v1.0).iso"))
         // Only a Japanese box: that one.
         assertEquals("Japan", LaunchBoxArt.pickRegion(mapOf("Japan" to "x.jpg"), "Anything (USA).iso"))
     }
