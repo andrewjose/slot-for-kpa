@@ -53,6 +53,8 @@ class HomeCartLabelsTest {
         assertEquals("nes", HomeCartLabels.shell(korea))
         assertEquals("eu", HomeCartLabels.labelRegions(korea).first())
         assertEquals("U", HomeCartLabels.preferredRegion(rom(Systems.SNES, "Game (UE) [T-En]", region = "J")))
+        assertEquals("U", HomeCartLabels.preferredRegion(rom(Systems.SNES, "Game (ue) [T-En]", region = "J")))
+        assertEquals("OTHER", HomeCartLabels.preferredRegion(rom(Systems.NES, "Game (Taiwan) [T-En]", region = "J")))
     }
 
     @Test

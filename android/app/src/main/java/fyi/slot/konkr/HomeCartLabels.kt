@@ -115,6 +115,14 @@ internal object HomeCartLabels {
                 else -> "OTHER"
             }
         }
+        // ArtGuess's shortRegion is uppercase-only; Home/Rust accept these
+        // tags case-insensitively. Other real regions stay explicit OTHER.
+        Regex("""[(\[]([^)\]]*)[)\]]""").findAll(filename).forEach { tag ->
+            when (tag.groupValues[1].trim().lowercase(Locale.ROOT)) {
+                "ue", "ju", "jue" -> return "U"
+                "taiwan" -> return "OTHER"
+            }
+        }
         // ArtGuess also knows short combined tags and regions outside J/U/E.
         return when (ArtGuess.regionOf(filename)) {
             "JAPAN" -> "J"

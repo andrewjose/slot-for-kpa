@@ -8,7 +8,7 @@ A file tagged as a fan translation is treated as a Japanese game **when its file
 
 An explicit region in the file name always wins. `Adventure Island 4 (USA) (English v1.0)` stays a US NES cart, and a translated game tagged `(USA)` does not get a Japan mould. If there is no region tag and no translation tag, the ROM header decides as before.
 
-**This is a name-based heuristic, not a fact about every patch.** It is wrong for a translation of a Western game (rare in this library), and an untagged, untranslated-looking name cannot be distinguished from a US release. Use Cart Studio to correct an individual shape. The heuristic does not rewrite ROM metadata or change how a game boots.
+**This is a name-based heuristic, not a fact about every patch.** It is wrong for a translation of a Western game (rare in this library), and an untagged, untranslated-looking name cannot be distinguished from a US release. Only the existing region vocabulary is recognised (now including Korea and Taiwan); an unrecognised country name is not guessed and can still reach the translation heuristic. Use Cart Studio to correct an individual shape. The heuristic does not rewrite ROM metadata or change how a game boots.
 
 ## 2. Engineer level
 
@@ -60,7 +60,7 @@ Regression coverage:
 - Rust `fan_translations_count_as_japan_after_name_tags_and_before_headers`: untagged translated NES -> Famicom, translated with `(USA)` -> NES, ordinary untagged NES unchanged, SNES/MD, and translated N64/Saturn -> `boxjp`/`boxsq`.
 - Rust `translation_tags_match_the_kotlin_art_guess_fixtures`: shared tag positives and negatives.
 - Rust `translation_aliases_land_on_real_famicom_colour_and_publisher_keys`: every alias target exists; Adventure Island 4, Banana Prince's `133266` colour, and Quest of Ki's Namco mould are asserted.
-- Kotlin `HomeCartLabelsTest.translationsCountAsJapanAfterNameTagsAndBeforeHeaders`: the same filenames choose the same shell/label region, including NGP/WS, explicit `(Korea)` -> OTHER and combined `(UE)` -> USA.
+- Kotlin `HomeCartLabelsTest.translationsCountAsJapanAfterNameTagsAndBeforeHeaders`: the same filenames choose the same shell/label region, including NGP/WS, explicit `(Korea)`/`(Taiwan)` -> OTHER and combined `(UE)`/`(ue)` -> USA.
 - Kotlin `ArtGuessTest`: GB/GBA explicit-region precedence and translation-before-header; `LaunchBoxArtTest`: a translated `(USA)` disc chooses North America when both boxes exist; `NeoGeoArtTest`: translation, explicit USA, multi-region, short `(J)`, Korea and combined USA ordering.
 - Rust `saturn_studio_shapes_win_and_only_auto_keeps_the_regional_mould` (slot-android) proves Japanese and US `RomEntry.shell_override` paths preserve a deliberate `Disc` or `jewelcase`, while `auto` colour/finish edits retain `boxsq`/`saturn`. Slot-ui also covers shared disc cases on Saturn and Dreamcast.
 

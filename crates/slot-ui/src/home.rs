@@ -362,8 +362,10 @@ mod tests {
         assert_eq!(mould(Platform::Nes, "Game (Korea) [T-En]", "J", ""), HomeMould::Nes);
         assert_eq!(mould(Platform::N64, "Game (Korea) [T-En]", "J", ""), HomeMould::Box);
         assert_eq!(mould(Platform::Saturn, "Game (Korea) [T-En]", "J", ""), HomeMould::Saturn);
-        // ArtGuess's combined short USA tags keep their old meaning too.
+        assert_eq!(mould(Platform::N64, "Game (Taiwan) [T-En]", "J", ""), HomeMould::Box);
+        // ArtGuess's combined short USA tags keep their old meaning too, in any case.
         assert_eq!(mould(Platform::Snes, "Game (UE) [T-En]", "J", ""), HomeMould::SnesUs);
+        assert_eq!(mould(Platform::Snes, "Game (ue) [T-En]", "J", ""), HomeMould::SnesUs);
     }
 
     #[test]

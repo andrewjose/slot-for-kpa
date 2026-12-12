@@ -58,6 +58,8 @@ class NeoGeoArtTest {
         assertEquals("jp", NeoGeoArt.regionsFor("Foo (J).neo").first())
         assertEquals("eu", NeoGeoArt.regionsFor("Foo (Korea) [T-En].neo").first())
         assertEquals("us", NeoGeoArt.regionsFor("Foo (UE) [T-En].neo").first())
+        assertEquals("us", NeoGeoArt.regionsFor("Foo (ue) [T-En].neo").first())
+        assertEquals("eu", NeoGeoArt.regionsFor("Foo (Taiwan) [T-En].neo").first())
     }
 
     @Test fun neoGeoLabelsOf3012AreDroppedOnceAndCartStudiosStay() {

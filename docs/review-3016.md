@@ -44,4 +44,12 @@ Updated `docs/home-moulds-accuracy.md`, `docs/translation-region.md`, and `CHANG
 - Extra full slot-store run: only the known `each_platform_takes_only_its_own_extensions` integration failure.
 - Targeted saved Saturn overrides, shared disc cases, Korea, combined-USA, mould/art tables and alias tests pass.
 
-Kotlin remains uncompiled locally and all device behaviour remains unverified. Re-review of these fixes is pending; update this document with the final verdict when it arrives.
+Kotlin remains uncompiled locally and all device behaviour remains unverified.
+
+## Independent re-review: GO, plus one parity hardening follow-up
+
+The independent reviewer returned **GO at `496a2a0`**: all three findings resolved, no remaining blocker, and safe to push only `wip/3.0.16`. It confirmed the real Saturn override path, the explicit-region semantics, the header-scope documentation, and the supplied test logs.
+
+As a final parity hardening, combined short USA tags are now case-insensitive in Kotlin as they already were in Rust (`UE` and `ue`), and `(Taiwan)` is an explicit `OTHER` region on both sides. The documentation retains the low limitation that an unrecognised country name is not guessed and may still reach the translation heuristic; this is not a universal country parser.
+
+Pre-commit verification of this follow-up on 2026-12-12: slot-android **584 passed, 0 failed, 2 ignored** (the earlier 12 GL-environment failures did not recur); slot-ui **73 passed**, with only the known `every_toast_is_set_at_full_size` failure and 1 ignored; slot-store `--lib` **3 passed**. Logs are `/tmp/opencode/slot-3.0.16/precommit-*.txt`. Kotlin remains uncompiled locally. Final independent review of the follow-up is pending.

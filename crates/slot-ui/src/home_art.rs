@@ -613,12 +613,12 @@ fn explicit_region(stem: &str) -> Option<&'static str> {
     if let Some((j, u, e)) = name_regions(stem) {
         return Some(if j && !u && !e { "J" } else if u { "U" } else if e { "E" } else { "OTHER" });
     }
-    // ArtGuess.regionOf also knows combined short tags and Korea. The other
-    // long region tags it recognises are already covered by name_regions.
+    // ArtGuess.regionOf also knows combined short tags and Korea. Taiwan is
+    // another explicit OTHER example; other long tags are name_regions' job.
     for tag in crate::cart::label_tags(stem) {
         match tag.trim().to_ascii_lowercase().as_str() {
             "ue" | "ju" | "jue" => return Some("U"),
-            "korea" => return Some("OTHER"),
+            "korea" | "taiwan" => return Some("OTHER"),
             _ => {}
         }
     }
