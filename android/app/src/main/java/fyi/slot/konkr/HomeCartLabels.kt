@@ -103,20 +103,34 @@ internal object HomeCartLabels {
         return if (j || u || e) Triple(j, u, e) else null
     }
 
+    /** An explicit filename region: J/U/E, or OTHER for a real region tag
+     *  outside those three (for example Korea). Null only when there is no
+     *  explicit tag, so translation detection can never overwrite one. */
+    internal fun explicitRegion(filename: String): String? {
+        nameRegions(filename)?.let {
+            return when {
+                it.first && !it.second && !it.third -> "J"
+                it.second -> "U"
+                it.third -> "E"
+                else -> "OTHER"
+            }
+        }
+        // ArtGuess also knows short combined tags and regions outside J/U/E.
+        return when (ArtGuess.regionOf(filename)) {
+            "JAPAN" -> "J"
+            "USA", "WORLD" -> "U"
+            "EUROPE" -> "E"
+            null -> null
+            else -> "OTHER"
+        }
+    }
+
     /** One region rule everywhere: file-name tag, else a fan translation is
      *  Japanese, else the ROM header. Explicit multi-region names keep the
      *  old preference (USA, then Europe; Japan only when it is alone). */
     internal fun preferredRegion(rom: Rom): String {
         val name = rom.filename.ifBlank { rom.title }
-        nameRegions(name)?.let {
-            return when {
-                it.first && !it.second && !it.third -> "J"
-                it.second -> "U"
-                it.third -> "E"
-                else -> ""
-            }
-        }
-        return if (ArtGuess.translated(name)) "J" else rom.region
+        return explicitRegion(name) ?: if (ArtGuess.translated(name)) "J" else rom.region
     }
 
     /** The shell slot. draws for this cart (slot-ui's home_shell, without the

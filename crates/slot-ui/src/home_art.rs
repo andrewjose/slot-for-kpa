@@ -606,6 +606,25 @@ fn name_regions(stem: &str) -> Option<(bool, bool, bool)> {
     found.filter(|r| r.0 || r.1 || r.2)
 }
 
+/// An explicit filename region: J/U/E, or OTHER for a real region outside
+/// those three. Null only when the name has no region tag, so translation
+/// detection can never overwrite an explicit tag such as (Korea).
+fn explicit_region(stem: &str) -> Option<&'static str> {
+    if let Some((j, u, e)) = name_regions(stem) {
+        return Some(if j && !u && !e { "J" } else if u { "U" } else if e { "E" } else { "OTHER" });
+    }
+    // ArtGuess.regionOf also knows combined short tags and Korea. The other
+    // long region tags it recognises are already covered by name_regions.
+    for tag in crate::cart::label_tags(stem) {
+        match tag.trim().to_ascii_lowercase().as_str() {
+            "ue" | "ju" | "jue" => return Some("U"),
+            "korea" => return Some("OTHER"),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// The automatic shell of a home console cart, as the real one: the
 /// region's mould (Famicom, the US Super Nintendo, the Japanese Mega Drive),
 /// a publisher's own (Namco and Konami Famicom carts, Electronic Arts in the
@@ -616,11 +635,14 @@ fn name_regions(stem: &str) -> Option<(bool, bool, bool)> {
 /// copyright field.
 pub fn home_pick(system: HomeSystem, stem: &str, region: &str, maker: &str) -> (HomeMould, [u8; 3], bool) {
     let translated = fan_translated(stem);
-    let (japan_only, usa) = match name_regions(stem) {
+    let (japan_only, usa) = match explicit_region(stem) {
         // An explicit file-name region always wins, including "(USA)" on a translation.
-        Some((j, u, e)) => (j && !u && !e, u),
+        Some("J") => (true, false),
+        Some("U") => (false, true),
+        Some("E" | "OTHER") => (false, false),
         // A fan translation counts as Japan before the ROM header is read.
         None => (translated || region == "J", !translated && region == "U"),
+        Some(_) => unreachable!(),
     };
     let key = if translated { translation_title_key(stem) } else { title_key(stem) };
     match system {

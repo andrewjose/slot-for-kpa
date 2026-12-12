@@ -145,11 +145,17 @@ pub fn chosen_shell(platform: Platform, auto: Option<ShellChoice>, chosen: Optio
     chosen
         .map(|mut chosen| {
             // A Studio colour on a home cart keeps the automatic mould
-            // unless it names one of that system's own.
+            // unless it names one of that system's own. N64/Saturn gained a
+            // regional automatic mould in 3.0.16: only Outline::Auto means a
+            // colour/finish-only edit there. A deliberate shared disc case or
+            // bare Disc is a shape choice and must never be replaced.
             if let Some(auto) = auto.filter(|_| {
-                matches!(platform, Platform::Nes | Platform::Snes | Platform::Md | Platform::Fds
-                    | Platform::N64 | Platform::Saturn | Platform::Ngp | Platform::Ws)
-                    && chosen.outline.platform() != Some(platform)
+                let home_console_edit = matches!(platform, Platform::Nes | Platform::Snes | Platform::Md | Platform::Fds
+                    | Platform::Ngp | Platform::Ws)
+                    && chosen.outline.platform() != Some(platform);
+                let regional_box_edit = matches!(platform, Platform::N64 | Platform::Saturn)
+                    && chosen.outline == Outline::Auto;
+                home_console_edit || regional_box_edit
             }) {
                 chosen.outline = auto.outline;
             }
@@ -371,9 +377,13 @@ mod tests {
     }
 
     fn grouped_one(platform: &str, title: &str) -> Cart {
+        grouped_one_with_shell(platform, title, None)
+    }
+
+    fn grouped_one_with_shell(platform: &str, title: &str, shell: Option<&str>) -> Cart {
         let entry = RomEntry {
             platform: platform.into(), title: title.into(), uri: "content://roms/x".into(),
-            code: String::new(), color_only: false, shell_override: None,
+            code: String::new(), color_only: false, shell_override: shell.map(str::to_owned),
             gb_title: String::new(), gb_code: String::new(), gb_japan: false, gb_cgb_flag: None,
             home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(),
         };
@@ -391,6 +401,21 @@ mod tests {
         let auto = grouped_one("N64", "Wonder Project J2 (Japan)").shell.unwrap();
         let chosen = ShellChoice::parse("auto 010203 solid").unwrap();
         assert_eq!(chosen_shell(Platform::N64, Some(auto), Some(chosen)).unwrap().outline, Outline::BoxJp);
+    }
+
+    #[test]
+    fn saturn_studio_shapes_win_and_only_auto_keeps_the_regional_mould() {
+        for (title, regional) in [("Devil Summoner (Japan)", Outline::BoxSq), ("Radiant Silvergun (USA)", Outline::Saturn)] {
+            let auto = grouped_one("SATURN", title).shell.unwrap();
+            assert_eq!(auto.outline, regional);
+            let colour_edit = ShellChoice::parse("auto 010203 clear").unwrap();
+            assert_eq!(chosen_shell(Platform::Saturn, Some(auto), Some(colour_edit)).unwrap().outline, regional);
+            for (saved, deliberate) in [("disc 123456 solid", Outline::Disc), ("jewelcase 123456 solid", Outline::JewelCase)] {
+                let cart = grouped_one_with_shell("SATURN", title, Some(saved));
+                assert_eq!(cart.shell.unwrap().outline, deliberate, "saved override must beat the regional auto");
+                assert_eq!(slot_ui::home_mould_of(&cart).map(|m| m.outline()), Some(deliberate));
+            }
+        }
     }
 
     #[test]

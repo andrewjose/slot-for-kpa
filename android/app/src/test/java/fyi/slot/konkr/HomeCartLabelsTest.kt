@@ -47,6 +47,12 @@ class HomeCartLabelsTest {
         assertEquals("md", HomeCartLabels.shell(rom(Systems.MD, "Bare Knuckle III (USA) (English v1.0)", region = "J")))
         assertEquals("jp", HomeCartLabels.labelRegions(rom(Systems.NGP, "Metal Slug [T-En]")).first())
         assertEquals("jp", HomeCartLabels.labelRegions(rom(Systems.WS, "Gunpey (English v1.0)")).first())
+        // Explicit regions outside J/U/E are not overwritten by translation detection.
+        val korea = rom(Systems.NES, "Game (Korea) [T-En]", region = "J")
+        assertEquals("OTHER", HomeCartLabels.preferredRegion(korea))
+        assertEquals("nes", HomeCartLabels.shell(korea))
+        assertEquals("eu", HomeCartLabels.labelRegions(korea).first())
+        assertEquals("U", HomeCartLabels.preferredRegion(rom(Systems.SNES, "Game (UE) [T-En]", region = "J")))
     }
 
     @Test

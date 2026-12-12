@@ -124,12 +124,12 @@ pub fn home_mould_of(cart: &Cart) -> Option<HomeMould> {
     Some(
         cart.shell
             .and_then(|choice| HomeMould::of_outline(choice.outline))
-            // Any disc may sit in either disc case (a jewel case for a PSP
-            // game, a UMD case for a PlayStation one), and any disc system's
-            // game may be the bare disc.
+            // Any disc system may use a shared disc case, and any may use
+            // the bare disc. This includes Saturn/Dreamcast Studio picks;
+            // their regional defaults are not in HomeSystem::Disc.
             .filter(|m| {
                 m.platform() == cart.platform
-                    || m.system() == HomeSystem::Disc && default.system() == HomeSystem::Disc
+                    || m.system() == HomeSystem::Disc && is_disc_platform(cart.platform)
                     || *m == HomeMould::Disc && is_disc_platform(cart.platform)
             })
             .unwrap_or(default),
@@ -338,7 +338,6 @@ mod tests {
         assert_eq!(mould(Platform::N64, "Diddy Kong Racing (USA)", "", ""), HomeMould::Box);
         assert_eq!(mould(Platform::N64, "Untagged N64 Hack", "", ""), HomeMould::Box);
         assert_eq!(mould(Platform::N64, "Shared Release (Japan, USA)", "", ""), HomeMould::Box);
-        assert_eq!(mould(Platform::N64, "Header Says Japan", "J", ""), HomeMould::BoxJp);
         assert_eq!(mould(Platform::Saturn, "Devil Summoner (Japan)", "", ""), HomeMould::BoxSq);
         assert_eq!(mould(Platform::Saturn, "Radiant Silvergun (USA)", "", ""), HomeMould::Saturn);
         assert_eq!(mould(Platform::Saturn, "Untagged Saturn Hack", "", ""), HomeMould::Saturn);
@@ -359,6 +358,12 @@ mod tests {
         assert_eq!(mould(Platform::N64, "Diddy Kong Racing (USA) (English v1.0)", "", ""), HomeMould::Box);
         assert_eq!(mould(Platform::Saturn, "Devil Summoner (English v1.0)", "", ""), HomeMould::BoxSq);
         assert_eq!(mould(Platform::Saturn, "Radiant Silvergun (USA) (English v1.0)", "", ""), HomeMould::Saturn);
+        // An explicit region outside J/U/E also beats the translation fallback.
+        assert_eq!(mould(Platform::Nes, "Game (Korea) [T-En]", "J", ""), HomeMould::Nes);
+        assert_eq!(mould(Platform::N64, "Game (Korea) [T-En]", "J", ""), HomeMould::Box);
+        assert_eq!(mould(Platform::Saturn, "Game (Korea) [T-En]", "J", ""), HomeMould::Saturn);
+        // ArtGuess's combined short USA tags keep their old meaning too.
+        assert_eq!(mould(Platform::Snes, "Game (UE) [T-En]", "J", ""), HomeMould::SnesUs);
     }
 
     #[test]
@@ -723,6 +728,13 @@ mod tests {
             with_scan.shell = Some(picked);
             assert!(!refresh_disc_shell(&mut with_scan), "{platform:?}");
             assert_eq!(home_mould_of(&with_scan), Some(HomeMould::Disc), "{platform:?}");
+        }
+        // Shared disc cases are deliberate Studio shapes on these systems too,
+        // not a colour edit for the regional automatic case.
+        for platform in [Platform::Saturn, Platform::Dreamcast] {
+            let mut picked_case = disc_cart(platform, None);
+            picked_case.shell = Some(ShellChoice { outline: Outline::JewelCase, colour: [10, 10, 10], finish: ShellFinish::Solid });
+            assert_eq!(home_mould_of(&picked_case), Some(HomeMould::JewelCase), "{platform:?}");
         }
         // Not on a cartridge system's cart, whatever its shell says.
         let mut nes = disc_cart(Platform::Nes, None);

@@ -83,10 +83,10 @@ internal object NeoGeoArt {
     internal fun regionsFor(filename: String): List<String> {
         // Same name-tag -> translation rule as HomeCartLabels. Neo Geo has no
         // header region here, so an untagged non-translation keeps the old west-first order.
-        val regions = HomeCartLabels.nameRegions(filename)
-        val japanOnly = regions?.let { it.first && !it.second && !it.third }
-            ?: ArtGuess.translated(filename)
-        val usa = regions?.second == true
+        val explicit = HomeCartLabels.explicitRegion(filename)
+        val preferred = explicit ?: if (ArtGuess.translated(filename)) "J" else ""
+        val japanOnly = preferred == "J"
+        val usa = preferred == "U"
         val europe = listOf("eu", "fr", "de", "uk", "sp", "it", "nl", "se", "au")
         val order = if (japanOnly) listOf("jp") + europe + listOf("us", "wor", "asi", "kr", "ss")
         else if (usa) listOf("us", "wor") + europe + listOf("ss", "jp", "asi", "kr")
