@@ -1,4 +1,4 @@
-GET /slot-saves/_versions/GBA/Game%20%5B1a2b3c4d%5D.20261213-101500-phone.srm HTTP/1.1
+GET /slot-saves/_versions/GBA/Game%20%5B1a2b3c4d%5D/20261213-101500-phone.srm HTTP/1.1
 Authorization: Basic dGVzdDpzZWNyZXQ=
 Host: 127.0.0.1
 

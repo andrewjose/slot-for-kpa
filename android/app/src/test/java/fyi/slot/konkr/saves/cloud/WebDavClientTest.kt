@@ -207,10 +207,9 @@ internal class FakeDavServer(
                 if (dkey == key) return send(ex, 403)
                 if (parentOf(dkey) !in dirs) return send(ex, 409)
                 val existed = dkey in files || dkey in dirs
-                if (existed && rec.header("Overwrite")?.trim()?.uppercase(Locale.ROOT) == "F") return send(ex, 412)
-                if (dkey in dirs) return send(ex, 409)
+                if (existed) return send(ex, 412) // COPY never replaces anything, like save_server.py
                 files[dkey] = src.copyOf()
-                send(ex, if (existed) 204 else 201)
+                send(ex, 201)
             }
             else -> send(ex, 405, mapOf("Allow" to ALLOW))
         }
@@ -273,7 +272,7 @@ internal class FakeDavServer(
             401 to "Unauthorized", 403 to "Forbidden", 404 to "Not Found", 405 to "Method Not Allowed",
             409 to "Conflict", 412 to "Precondition Failed", 415 to "Unsupported Media Type", 500 to "Internal Server Error",
         )
-        const val ALLOW = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY, MOVE"
+        const val ALLOW = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY"
         val LAST_MODIFIED: String = DateTimeFormatter.RFC_1123_DATE_TIME.format(Instant.ofEpochSecond(1_800_000_000L).atOffset(ZoneOffset.UTC))
 
         fun etag(bytes: ByteArray): String =
@@ -369,7 +368,7 @@ class WebDavClientTest {
     private fun raw(respond: (RawRequest, java.net.Socket) -> Unit): RawServer = RawServer(respond).also { closeables += it }
 
     private val game = "slot-saves/GBA/Game [1a2b3c4d].srm"
-    private val version = "slot-saves/_versions/GBA/Game [1a2b3c4d].20261213-101500-phone.srm"
+    private val version = "slot-saves/_versions/GBA/Game [1a2b3c4d]/20261213-101500-phone.srm"
     private val tom = "slot-saves/GBA/Tom & Jerry (USA).srm"
     private val etag1 = "\"sha256-2caf6778d22d85cde6dfcf8b01d5a9190aa61105d46969b3d94392b463fe7a26\""
     private val etag2 = "\"sha256-d0c15fe7077fc26eb15b23e30138fe78edc3776f0e128ecba1b824516940c28f\""
@@ -462,8 +461,12 @@ class WebDavClientTest {
             },
             "14" to FixtureStep({ c.mkcol("slot-saves/_versions") }) { r -> ok(r) },
             "15" to FixtureStep({ c.mkcol("slot-saves/_versions/GBA") }) { r -> ok(r) },
+            "15a" to FixtureStep({ c.mkcol("slot-saves/_versions/GBA/Game [1a2b3c4d]") }) { r -> ok(r) },
             "16" to FixtureStep({ c.copy(game, version, overwrite = false) }) { r -> ok(r) },
             "17" to FixtureStep({ c.copy(game, version, overwrite = false) }) { r ->
+                assertTrue("$r", r is DavFailure.PreconditionFailed)
+            },
+            "17a" to FixtureStep({ c.copy(game, version, overwrite = true) }) { r ->
                 assertTrue("$r", r is DavFailure.PreconditionFailed)
             },
             "18" to FixtureStep({ c.get(version) }) { r -> assertEquals("SAVE-TWO-LONGER", String((ok(r) as DavFile).bytes)) },
@@ -482,8 +485,8 @@ class WebDavClientTest {
             "25" to FixtureStep({ c.get(game) }) { r -> assertEquals("SAVE-TWO-LONGER", String((ok(r) as DavFile).bytes)) },
             "26" to FixtureStep({ anonymous.get(game) }) { r -> assertTrue("$r", r is DavFailure.Unauthorized) },
         )
-        // 22 (DELETE) has no client method at all; 23 (traversal) is refused before sending.
-        val clientNeverSends = setOf("22", "23")
+        // 22 (DELETE) and 22a (MOVE) have no client method at all; 23 (traversal) is refused before sending.
+        val clientNeverSends = setOf("22", "22a", "23")
 
         for (f in DavFixture.all()) {
             val id = f.name.substringBefore('-')

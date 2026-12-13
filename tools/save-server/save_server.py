@@ -7,7 +7,7 @@ Run:  python3 save_server.py DATA_DIR --htpasswd htpasswd            (127.0.0.1:
 
 Design rules (docs/saves-decisions.md): the server NEVER deletes (DELETE -> 405), ETag is the content
 hash `"sha256-hex"`, conditional PUT (If-Match / If-None-Match: *) is checked atomically, path traversal
-is refused. Put `tailscale serve --bg --https=443 http://127.0.0.1:8080` in front for HTTPS.
+is refused, and nothing is ever removed or overwritten by a COPY (MOVE -> 405; COPY onto an existing file -> 412). Put `tailscale serve --bg --https=443 http://127.0.0.1:8080` in front for HTTPS.
 """
 import argparse
 import base64
@@ -25,7 +25,7 @@ from urllib.parse import quote, unquote, urlsplit
 from xml.sax.saxutils import escape
 
 TMP_PREFIX = ".upload-"
-ALLOW = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY, MOVE"
+ALLOW = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY"
 REALM = "slot-saves"
 LOCK = threading.Lock()  # serialises every mutation so the conditional checks are atomic
 
@@ -240,9 +240,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(401, "auth", {"WWW-Authenticate": 'Basic realm="%s", charset="UTF-8"' % REALM})
             if self.command == "DELETE":
                 raise HttpError(405, "this server never deletes", {"Allow": ALLOW})
+            if self.command == "MOVE":
+                raise HttpError(405, "this server never moves or removes anything", {"Allow": ALLOW})
             handler = {
                 "OPTIONS": self.h_options, "PROPFIND": self.h_propfind, "GET": self.h_get, "HEAD": self.h_get,
-                "PUT": self.h_put, "MKCOL": self.h_mkcol, "COPY": self.h_copy_move, "MOVE": self.h_copy_move,
+                "PUT": self.h_put, "MKCOL": self.h_mkcol, "COPY": self.h_copy,
             }.get(self.command)
             if handler is None:
                 raise HttpError(405, "method not allowed", {"Allow": ALLOW})
@@ -382,7 +384,12 @@ class Handler(BaseHTTPRequestHandler):
             os.mkdir(fs)
         self._send(201)
 
-    def h_copy_move(self):
+    def h_copy(self):
+        """COPY a file to a NEW name (how the client keeps a replaced save in _versions/).
+
+        An existing destination is refused with 412 whatever Overwrite says: a COPY must never replace
+        a file, because that would destroy a save without a copy in _versions/ (review finding M6).
+        """
         self._read_body()
         src, surl = self._resolve(self.path)
         dest_hdr = self.headers.get("Destination")
@@ -392,7 +399,6 @@ class Handler(BaseHTTPRequestHandler):
         dst, durl = self._resolve(dpath)
         if durl == "/" or surl == "/":
             raise HttpError(403, "root")
-        overwrite = self.headers.get("Overwrite", "T").strip().upper() != "F"
         if surl == durl:
             raise HttpError(403, "source equals destination")
         if durl.startswith(surl + "/"):
@@ -402,27 +408,19 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(404, "source not found")
             if not os.path.isdir(os.path.dirname(dst)):
                 raise HttpError(409, "destination parent missing")
-            existed = os.path.exists(dst)
-            if existed and not overwrite:
-                raise HttpError(412, "Overwrite: F")
-            if existed and (os.path.isdir(dst) or os.path.isdir(src)):
-                raise HttpError(409, "will not overwrite a collection")
+            if os.path.exists(dst):
+                raise HttpError(412, "destination exists; COPY never overwrites")
             tmp = os.path.join(os.path.dirname(dst), TMP_PREFIX + secrets.token_hex(8))
             try:
                 if os.path.isdir(src):
-                    if self.command == "MOVE":
-                        os.rename(src, dst)
-                    else:
-                        shutil.copytree(src, dst)
+                    shutil.copytree(src, dst)
                 else:
                     shutil.copyfile(src, tmp)
-                    os.replace(tmp, dst)  # atomic; the old destination (if any) is replaced, as RFC 4918 says
-                    if self.command == "MOVE":
-                        os.unlink(src)    # the move's own source; the only unlink outside temp files
+                    os.replace(tmp, dst)  # dst did not exist (checked under LOCK): nothing is replaced
             finally:
                 if os.path.exists(tmp):
                     os.unlink(tmp)
-        self._send(204 if existed else 201)
+        self._send(201)
 
 
 def main(argv=None):

@@ -65,9 +65,10 @@ class Methods(Base):
         r, _ = self.req("OPTIONS", "/")
         self.assertEqual(r.status, 200)
         self.assertEqual(r.getheader("DAV"), "1")
-        for m in ("PROPFIND", "PUT", "MKCOL", "COPY", "MOVE", "GET"):
+        for m in ("PROPFIND", "PUT", "MKCOL", "COPY", "GET"):
             self.assertIn(m, r.getheader("Allow"))
         self.assertNotIn("DELETE", r.getheader("Allow"))
+        self.assertNotIn("MOVE", r.getheader("Allow"))
 
     def test_auth(self):
         r, _ = self.req("GET", "/", auth=False)
@@ -225,9 +226,14 @@ class Methods(Base):
         r, _ = self.req("COPY", "/a/f.srm", headers={"Destination": "/v/f.1.srm", "Overwrite": "F"})
         self.assertEqual(r.status, 412)
         self.put("/a/f.srm", b"newer")
-        r, _ = self.req("COPY", "/a/f.srm", headers={"Destination": "/v/f.1.srm"})
-        self.assertEqual(r.status, 204)
-        self.assertEqual(self.req("GET", "/v/f.1.srm")[1], b"newer")
+        # COPY never replaces a file, with Overwrite: T or without the header (M6)
+        for hdrs in ({"Destination": "/v/f.1.srm"}, {"Destination": "/v/f.1.srm", "Overwrite": "T"}):
+            r, _ = self.req("COPY", "/a/f.srm", headers=hdrs)
+            self.assertEqual(r.status, 412)
+            self.assertEqual(self.req("GET", "/v/f.1.srm")[1], b"data")
+        r, _ = self.req("COPY", "/a/f.srm", headers={"Destination": "/v/f.2.srm", "Overwrite": "T"})
+        self.assertEqual(r.status, 201)  # a new name is fine whatever Overwrite says
+        self.assertEqual(self.req("GET", "/v/f.2.srm")[1], b"newer")
         r, _ = self.req("COPY", "/a/missing", headers={"Destination": "/v/x"})
         self.assertEqual(r.status, 404)
         r, _ = self.req("COPY", "/a/f.srm", headers={"Destination": "/nodir/x"})
@@ -239,17 +245,27 @@ class Methods(Base):
         r, _ = self.req("COPY", "/a/", headers={"Destination": "/a/inner/"})
         self.assertEqual(r.status, 403)
 
-    def test_move(self):
+    def test_client_precondition_probe(self):
+        # what CloudProbe sends: create-only twice; the second must be refused
+        self.mk("/slot-saves/")
+        self.mk("/slot-saves/_devices/")
+        r, _ = self.put("/slot-saves/_devices/.probe", b"p", **{"If-None-Match": "*"})
+        self.assertEqual(r.status, 201)
+        r, _ = self.put("/slot-saves/_devices/.probe", b"p", **{"If-None-Match": "*"})
+        self.assertEqual(r.status, 412)
+
+    def test_move_refused(self):
         self.mk("/a/")
         self.put("/a/f", b"1")
-        r, _ = self.req("MOVE", "/a/f", headers={"Destination": "/a/g", "Overwrite": "F"})
-        self.assertEqual(r.status, 201)
-        self.assertEqual(self.req("GET", "/a/f")[0].status, 404)
-        self.assertEqual(self.req("GET", "/a/g")[1], b"1")
-        self.put("/a/h", b"2")
-        r, _ = self.req("MOVE", "/a/h", headers={"Destination": "/a/g", "Overwrite": "F"})
-        self.assertEqual(r.status, 412)
-        self.assertEqual(self.req("GET", "/a/h")[1], b"2")
+        self.put("/a/g", b"2")
+        for hdrs in ({"Destination": "/a/h", "Overwrite": "F"}, {"Destination": "/a/g"}, {"Destination": "/a/g", "Overwrite": "T"}, {}):
+            r, _ = self.req("MOVE", "/a/f", headers=hdrs)
+            self.assertEqual(r.status, 405)
+            self.assertNotIn("MOVE", r.getheader("Allow"))
+            self.assertNotIn("DELETE", r.getheader("Allow"))
+        self.assertEqual(self.req("GET", "/a/f")[1], b"1")
+        self.assertEqual(self.req("GET", "/a/g")[1], b"2")
+        self.assertEqual(self.req("GET", "/a/h")[0].status, 404)
 
     def test_delete_refused(self):
         self.put("/a", b"keep")

@@ -1,5 +1,5 @@
 COPY /slot-saves/GBA/Game%20%5B1a2b3c4d%5D.srm HTTP/1.1
-Destination: https://pc.tail1234.ts.net/slot-saves/_versions/GBA/Game%20%5B1a2b3c4d%5D.20261213-101500-phone.srm
+Destination: https://pc.tail1234.ts.net/slot-saves/_versions/GBA/Game%20%5B1a2b3c4d%5D/20261213-101500-phone.srm
 Overwrite: F
 Authorization: Basic dGVzdDpzZWNyZXQ=
 Host: 127.0.0.1
