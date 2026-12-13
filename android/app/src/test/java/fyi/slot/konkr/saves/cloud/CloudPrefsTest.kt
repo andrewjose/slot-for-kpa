@@ -13,7 +13,8 @@ class CloudPrefsTest {
         val p = prefs()
         assertEquals("", p.url); assertEquals("", p.user); assertEquals("", p.password)
         assertEquals("Pixel 8", p.deviceName)
-        assertFalse(p.enabled); assertFalse(p.waitBeforeLaunch)
+        assertEquals(SyncMode.MANUAL, p.mode); assertTrue(p.enabled); assertFalse(p.automatic)
+        assertFalse(p.waitBeforeLaunch); assertFalse(p.presetApplied)
         assertEquals("", p.lastStatus)
         assertFalse(p.configured)
         assertTrue(p.secrets().isEmpty())
@@ -23,13 +24,13 @@ class CloudPrefsTest {
         val store = MemoryKeyValueStore()
         val a = prefs(store)
         a.url = "  https://nas.ts.net/slot/// "; a.user = " andrew "; a.password = " pa ss "
-        a.deviceName = "Thor"; a.enabled = true; a.waitBeforeLaunch = true; a.lastStatus = "Synced"
+        a.deviceName = "Thor"; a.mode = SyncMode.AUTOMATIC; a.waitBeforeLaunch = true; a.lastStatus = "Synced"
         val b = prefs(store)
         assertEquals("https://nas.ts.net/slot", b.url)
         assertEquals("andrew", b.user)
         assertEquals(" pa ss ", b.password)
         assertEquals("Thor", b.deviceName)
-        assertTrue(b.enabled); assertTrue(b.waitBeforeLaunch)
+        assertEquals(SyncMode.AUTOMATIC, b.mode); assertTrue(b.waitBeforeLaunch)
         assertEquals("Synced", b.lastStatus)
         assertTrue(b.configured)
         assertEquals(listOf(" pa ss "), b.secrets())
@@ -41,19 +42,61 @@ class CloudPrefsTest {
         assertEquals("Pixel 8", p.deviceName)
     }
 
-    @Test fun configuredNeedsEnabledUrlAndUser() {
+    @Test fun configuredNeedsAModeOtherThanOffUrlAndUser() {
         val p = prefs()
+        assertFalse(p.configured) // MANUAL by default, but no server yet
         p.url = "https://x"; p.user = "u"
-        assertFalse(p.configured)
-        p.enabled = true
-        assertTrue(p.configured)
+        assertTrue(p.configured) // MANUAL: SYNC NOW may run
+        assertFalse(p.autoConfigured) // but nothing automatic
+        p.mode = SyncMode.AUTOMATIC
+        assertTrue(p.configured); assertTrue(p.autoConfigured)
+        p.mode = SyncMode.OFF
+        assertFalse(p.configured); assertFalse(p.autoConfigured)
+        p.mode = SyncMode.MANUAL
         p.user = ""
         assertFalse(p.configured)
     }
 
+    @Test fun modeCyclesOffManualAutomatic() {
+        assertEquals(SyncMode.MANUAL, SyncMode.OFF.next())
+        assertEquals(SyncMode.AUTOMATIC, SyncMode.MANUAL.next())
+        assertEquals(SyncMode.OFF, SyncMode.AUTOMATIC.next())
+        assertNull(SyncMode.parse("bogus"))
+    }
+
+    @Test fun oldInstallsKeepTheirSyncToggle() {
+        // 3.0.17 stored a boolean "enabled" and no mode
+        val on = MemoryKeyValueStore().apply { putBoolean(CloudPrefs.K_ENABLED, true) }
+        assertEquals(SyncMode.AUTOMATIC, prefs(on).mode)
+        val off = MemoryKeyValueStore().apply { putBoolean(CloudPrefs.K_ENABLED, false) }
+        assertEquals(SyncMode.OFF, prefs(off).mode)
+        // choosing a mode replaces the old key for good
+        val p = prefs(on); p.mode = SyncMode.MANUAL
+        assertEquals(SyncMode.MANUAL, prefs(on).mode)
+        // a brand-new setup starts in MANUAL
+        assertEquals(SyncMode.MANUAL, prefs().mode)
+    }
+
+    @Test fun presetFillsOnlyOnceAndOnlyAnEmptyAddress() {
+        val store = MemoryKeyValueStore()
+        val preset = CloudPreset("https://pc.example.ts.net", "andrew", "Thor")
+        assertFalse(prefs(store).applyPreset(null)); assertFalse(prefs(store).presetApplied)
+        val p = prefs(store)
+        assertTrue(p.applyPreset(preset))
+        assertEquals("https://pc.example.ts.net", p.url); assertEquals("andrew", p.user)
+        assertEquals("Thor", p.deviceName); assertEquals("", p.password); assertEquals(SyncMode.MANUAL, p.mode)
+        // a deliberate clear is not re-filled
+        p.clearCredentials()
+        assertFalse(prefs(store).applyPreset(preset)); assertEquals("", prefs(store).url)
+        // an address already typed is never overwritten (and the preset is spent)
+        val q = prefs()
+        q.url = "https://mine.example"; q.user = "me"
+        assertFalse(q.applyPreset(preset)); assertEquals("https://mine.example", q.url); assertTrue(q.presetApplied)
+    }
+
     @Test fun exportableSettingsNeverHoldPassword() {
         val p = prefs()
-        p.url = "https://x"; p.user = "u"; p.password = "topsecret"; p.enabled = true
+        p.url = "https://x"; p.user = "u"; p.password = "topsecret"; p.mode = SyncMode.AUTOMATIC
         val m = p.exportableSettings()
         assertFalse(m.containsKey(CloudPrefs.K_PASSWORD))
         assertFalse(m.values.any { it.contains("topsecret") })
@@ -62,10 +105,10 @@ class CloudPrefsTest {
 
     @Test fun clearCredentialsKeepsToggles() {
         val p = prefs()
-        p.url = "https://x"; p.user = "u"; p.password = "p"; p.enabled = true; p.deviceName = "Thor"
+        p.url = "https://x"; p.user = "u"; p.password = "p"; p.mode = SyncMode.AUTOMATIC; p.deviceName = "Thor"
         p.clearCredentials()
         assertEquals("", p.url); assertEquals("", p.user); assertEquals("", p.password)
-        assertTrue(p.enabled); assertEquals("Thor", p.deviceName)
+        assertEquals(SyncMode.AUTOMATIC, p.mode); assertEquals("Thor", p.deviceName)
     }
 
     @Test fun preconditionProbeResultIsKeptAndForgottenWithTheAccount() {

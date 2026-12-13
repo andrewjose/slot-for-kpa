@@ -23,6 +23,7 @@ import fyi.slot.konkr.saves.cloud.CloudConflict
 import fyi.slot.konkr.saves.cloud.CloudEvents
 import fyi.slot.konkr.saves.cloud.CloudLayout
 import fyi.slot.konkr.saves.cloud.CloudMarks
+import fyi.slot.konkr.saves.cloud.CloudPreset
 import fyi.slot.konkr.saves.cloud.CloudPrefs
 import fyi.slot.konkr.saves.cloud.CloudSync
 import fyi.slot.konkr.saves.cloud.DavFailure
@@ -117,11 +118,32 @@ internal class CloudUi(
     private val replacedFallback: FileSaveStore by lazy { FileSaveStore(cloudDir) }
 
     init {
+        applyPersonalPreset()
         // Learn the game loader's thread early (also re-learned by every hook that runs there).
         try {
             gameLoader.execute { localIo.markCurrentThread() }
         } catch (e: Exception) {
             Log.w(TAG, "Cloud saves: no game loader yet", e)
+        }
+    }
+
+    /**
+     * A personal build may carry assets/personal/cloud.json (server address and user, never a
+     * password). Filled in once, only while the address is empty; absent in the published build.
+     */
+    private fun applyPersonalPreset() {
+        try {
+            if (prefs.presetApplied) return
+            val text = try {
+                activity.assets.open(CloudPreset.ASSET).use { String(it.readBytes(), Charsets.UTF_8) }
+            } catch (e: java.io.IOException) {
+                return // no preset asset: the normal case
+            }
+            if (prefs.applyPreset(CloudPreset.parse(text))) {
+                Log.i(TAG, "Cloud saves: personal preset applied")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud saves: personal preset skipped")
         }
     }
 
@@ -166,8 +188,9 @@ internal class CloudUi(
             log = { Log.i(TAG, it) },
             initialProbe = prefs.preconditions,
             onProbe = { prefs.preconditions = it },
+            manualMode = { !prefs.automatic },
         )
-        val events = CloudEvents(sync, enabled = { prefs.configured }) { task ->
+        val events = CloudEvents(sync, enabled = { prefs.autoConfigured }) { task ->
             val before = sync.lastReport
             net.execute {
                 task()
@@ -328,7 +351,7 @@ internal class CloudUi(
 
     private fun mainPage(first: Boolean?, conflicts: List<CloudConflict>) {
         val message = CloudUiText.page(
-            prefs.url, prefs.user, prefs.deviceName, prefs.enabled, prefs.waitBeforeLaunch,
+            prefs.url, prefs.user, prefs.deviceName, prefs.mode, prefs.waitBeforeLaunch,
             redact(prefs.lastStatus), first, conflicts.size,
             preconditionsIgnored = prefs.preconditions == PreconditionProbe.IGNORED,
         )
@@ -436,19 +459,14 @@ internal class CloudUi(
     private fun optionsPage() {
         screen(
             "CLOUD SAVE OPTIONS",
-            "Sync uploads a game's save when you eject it and checks the cloud before a launch. " +
-                "Wait for cloud check makes a launch wait up to 2 seconds for the cloud.",
+            CloudUiText.OPTIONS_HELP,
             onExit = { showPage() },
         ) {
-            var syncToggle: TextView? = null
-            syncToggle = stay(CloudUiText.toggle("SYNC", prefs.enabled)) {
-                if (!prefs.enabled && (prefs.url.isEmpty() || prefs.user.isEmpty())) {
-                    toast("Set the server and login first.")
-                } else {
-                    prefs.enabled = !prefs.enabled
-                    syncToggle?.text = CloudUiText.toggle("SYNC", prefs.enabled)
-                    if (prefs.enabled) toast("Use SYNC NOW for the first sync.")
-                }
+            var modeRow: TextView? = null
+            modeRow = stay(CloudUiText.modeRow(prefs.mode)) {
+                prefs.mode = prefs.mode.next()
+                modeRow?.text = CloudUiText.modeRow(prefs.mode)
+                toast(CloudUiText.modeToast(prefs.mode))
             }
             var waitToggle: TextView? = null
             waitToggle = stay(CloudUiText.toggle("WAIT FOR CLOUD CHECK", prefs.waitBeforeLaunch)) {
@@ -499,7 +517,7 @@ internal class CloudUi(
     private fun syncNow() {
         when {
             isPlaying() -> toast(CloudUiText.BLOCKED)
-            !prefs.enabled -> toast("Turn Sync on first (OPTIONS).")
+            !prefs.enabled -> toast("Sync mode is OFF: choose MANUAL or AUTOMATIC (OPTIONS).")
             prefs.url.isEmpty() || prefs.user.isEmpty() -> toast("Set the server and login first.")
             CloudUiText.urlProblem(prefs.url) != null -> result(CloudUiText.TITLE, CloudUiText.urlProblem(prefs.url)!!)
             else -> {
@@ -614,7 +632,7 @@ internal class CloudUi(
         shareGbaSaves: Boolean,
     ) {
         try {
-            if (!prefs.configured) return
+            if (!prefs.autoConfigured) return
             localIo.markCurrentThread()
             // Same limit as SaveUi: with Share GBA Saves the save may live under the other core.
             if (LaunchRestore.skipForSharedGba(romExt, shareGbaSaves)) return
@@ -698,7 +716,7 @@ internal class CloudUi(
      */
     fun onGameExited(rawUri: String, coreKey: String) {
         try {
-            if (!prefs.configured) return
+            if (!prefs.autoConfigured) return
             localIo.markCurrentThread()
             val e = engine() ?: return
             val game = saves.gameForExit(rawUri, coreKey) ?: return
@@ -714,7 +732,7 @@ internal class CloudUi(
      * the first sync starts from SYNC NOW, where its plan is shown. Silent on failure.
      */
     fun afterLibraryScan() {
-        if (!prefs.configured) return
+        if (!prefs.autoConfigured) return
         network("background sync") {
             val e = engine() ?: return@network
             if (isPlaying()) return@network

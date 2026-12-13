@@ -2,6 +2,12 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.18 — slot AJ (fork)
+
+- **Cloud Saves: Sync Mode.** Settings > Library > Cloud Saves > OPTIONS > SYNC MODE cycles OFF, MANUAL, AUTOMATIC (replaces the SYNC on/off toggle). MANUAL, the default for a new setup, talks to the server only for SYNC NOW, TEST CONNECTION and CHOOSE SAVES: no launch check, no upload on eject, no background sync after a library scan, no cloud restore offer at launch. AUTOMATIC is the 3.0.17 behaviour; OFF does nothing at all, even SYNC NOW. An existing install with Sync ON becomes AUTOMATIC, with Sync OFF stays OFF. In MANUAL a game changed on both sides always asks (Keep cloud / Keep this device / Keep both) because no launch check ran; the newer time never decides. See `docs/cloud-saves.md` (1.1, 2.1, 3.11, 4.5).
+- **Personal build preset.** A personal APK may carry `assets/personal/cloud.json` (server address, user, optional device name; never a password) that fills the empty server fields once. The published build has none. `tools/fork-dev/personal-apk/make-personal-apk.sh` can inject it from a local, never-committed file.
+- Not verified on device; the Android glue (`CloudUi.kt`) is compiled only by CI. The pure logic and its tests ran locally.
+
 ## v3.0.17 — slot AJ (fork)
 
 ## What's new in 3.0.17

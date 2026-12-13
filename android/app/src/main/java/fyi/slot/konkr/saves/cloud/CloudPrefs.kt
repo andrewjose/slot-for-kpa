@@ -21,6 +21,23 @@ class MemoryKeyValueStore : KeyValueStore {
 }
 
 /**
+ * How much the app talks to the server on its own.
+ * OFF: nothing at all (SYNC NOW refuses too). MANUAL: only SYNC NOW, TEST CONNECTION and the
+ * choose-saves dialogs talk to the server. AUTOMATIC: also the check before a launch, the push
+ * after an eject, restore offers at launch and the background sync after a library scan.
+ */
+enum class SyncMode {
+    OFF, MANUAL, AUTOMATIC;
+
+    /** The next mode in the 3-way row. */
+    fun next(): SyncMode = values()[(ordinal + 1) % values().size]
+
+    companion object {
+        fun parse(text: String?): SyncMode? = values().firstOrNull { it.name == text }
+    }
+}
+
+/**
  * Cloud Saves settings. Lives only in the private `slot-cloud` preferences
  * file: never in the settings JSON that SettingsBackup copies to the save
  * folder, and never in Export. The password in particular must not leave
@@ -36,6 +53,8 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         const val K_PASSWORD = "password"
         const val K_DEVICE = "deviceName"
         const val K_ENABLED = "enabled"
+        const val K_MODE = "syncMode"
+        const val K_PRESET = "presetApplied"
         const val K_WAIT = "waitBeforeLaunch"
         const val K_STATUS = "lastStatus"
         const val K_PRECOND = "preconditions"
@@ -60,9 +79,35 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         get() = store.getString(K_DEVICE)?.takeIf { it.isNotBlank() } ?: defaultDeviceName
         set(value) = store.putString(K_DEVICE, value.trim())
 
-    var enabled: Boolean
-        get() = store.getBoolean(K_ENABLED, false)
-        set(value) = store.putBoolean(K_ENABLED, value)
+    /**
+     * Sync Mode. Stored under [K_MODE]. Migration: with no stored mode, an install from before
+     * 3.0.18 keeps what it had (the old on/off toggle: ON means AUTOMATIC, OFF stays OFF);
+     * a setup that never had the toggle starts in MANUAL.
+     */
+    var mode: SyncMode
+        get() = SyncMode.parse(store.getString(K_MODE))
+            ?: if (hasLegacyEnabled()) {
+                if (store.getBoolean(K_ENABLED, false)) SyncMode.AUTOMATIC else SyncMode.OFF
+            } else SyncMode.MANUAL
+        set(value) {
+            store.putString(K_MODE, value.name)
+            store.remove(K_ENABLED)
+        }
+
+    // The old toggle was a boolean: present when it reads the same for two opposite defaults.
+    private fun hasLegacyEnabled(): Boolean =
+        store.getBoolean(K_ENABLED, false) || !store.getBoolean(K_ENABLED, true)
+
+    /** Sync is not OFF (SYNC NOW may run). */
+    val enabled: Boolean get() = mode != SyncMode.OFF
+
+    /** The app may talk to the server on its own (launch check, exit push, background sync). */
+    val automatic: Boolean get() = mode == SyncMode.AUTOMATIC
+
+    /** The one-time personal preset ([CloudPreset]) was already applied (or skipped). */
+    var presetApplied: Boolean
+        get() = store.getBoolean(K_PRESET, false)
+        set(value) = store.putBoolean(K_PRESET, value)
 
     var waitBeforeLaunch: Boolean
         get() = store.getBoolean(K_WAIT, false)
@@ -84,8 +129,11 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
             else store.putString(K_PRECOND, value.name)
         }
 
-    /** True when a sync can be attempted: on, with a server address and a user. */
+    /** True when a sync can be attempted (SYNC NOW): not OFF, with a server address and a user. */
     val configured: Boolean get() = enabled && url.isNotEmpty() && user.isNotEmpty()
+
+    /** True when the app may sync by itself: AUTOMATIC and [configured]. */
+    val autoConfigured: Boolean get() = automatic && configured
 
     /** The strings to hand to SlotLog.setSecrets / Redact.apply. */
     fun secrets(): List<String> = listOf(password).filter { it.isNotEmpty() }
@@ -99,9 +147,25 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         K_URL to url,
         K_USER to user,
         K_DEVICE to deviceName,
-        K_ENABLED to enabled.toString(),
+        K_MODE to mode.name,
         K_WAIT to waitBeforeLaunch.toString(),
     )
+
+    /**
+     * Fills the server address, user and (optional) device name from a bundled preset, once:
+     * only while the address is still empty and no preset was applied before. Marks the preset
+     * as applied either way so a later deliberate clear is not re-filled. Never touches the
+     * password or the mode. Returns true when something was filled.
+     */
+    fun applyPreset(preset: CloudPreset?): Boolean {
+        if (preset == null || presetApplied) return false // no asset: nothing to remember
+        presetApplied = true
+        if (url.isNotEmpty()) return false
+        url = preset.url
+        user = preset.user
+        if (preset.deviceName.isNotEmpty() && store.getString(K_DEVICE).isNullOrBlank()) deviceName = preset.deviceName
+        return true
+    }
 
     /** Forget the account (sign out), keeping device name and the toggles. */
     fun clearCredentials() {

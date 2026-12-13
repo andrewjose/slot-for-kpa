@@ -10,14 +10,36 @@
 # Needs: python3, pip packages `cryptography`, `repro-apk` (zipalign),
 # `apksigtool` (verify only), a JDK (keytool), and `gh` for the download.
 #
+# Optional Cloud Saves preset: if a cloud.json exists it is packed as
+# assets/personal/cloud.json so the app opens with the server address and user
+# filled in (you only type the password). The file is {"url": "https://host.tailnet.ts.net",
+# "user": "...", "deviceName": "optional"}; it never holds a password and is never
+# committed (see .gitignore here). Looked up, in order: the 4th argument, $PERSONAL_CLOUD_JSON,
+# /mnt/e/Projects/slot-for-kpa/personal/cloud.json (that is E:\Projects\slot-for-kpa\personal\cloud.json).
+# None found = no preset (fine).
+#
 # Usage:
-#   make-personal-apk.sh <release tag> <bios folder> <out.apk>
+#   make-personal-apk.sh <release tag> <bios folder> <out.apk> [cloud.json]
 #   e.g. make-personal-apk.sh test-v2.2.2-mac-lab-357-run12 "/path/F/Curated ROMS/bios" personal.apk
 # The bios folder should hold only the files to bundle (the app keeps those
 # it recognises: scph*.bin, syscard1-3.pce, gb/gbc/gba_bios.bin).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 tag="$1"; bios="$2"; out="$3"
+cloud="${4:-${PERSONAL_CLOUD_JSON:-}}"
+if [ -z "$cloud" ]; then
+  for c in "/mnt/e/Projects/slot-for-kpa/personal/cloud.json" "E:/Projects/slot-for-kpa/personal/cloud.json"; do
+    [ -f "$c" ] && { cloud="$c"; break; }
+  done
+fi
+cloud_args=()
+if [ -n "$cloud" ]; then
+  [ -f "$cloud" ] || { echo "cloud.json not found: $cloud" >&2; exit 1; }
+  cloud_args=(--cloud-json "$cloud")
+  echo "Cloud Saves preset: $cloud"
+else
+  echo "Cloud Saves preset: none (no cloud.json found)"
+fi
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 
 # 1. The CI build of that run.
@@ -41,9 +63,9 @@ open(f"{w}/cert.der", "wb").write(c.public_bytes(Encoding.DER))
 EOF
 
 # 3. BIOS in, align (4 bytes, .so pages 16 KiB), sign v2, verify.
-python3 "$here/add_bios.py" "$work/ci.apk" "$work/unaligned.apk" "$bios"/*
+python3 "$here/add_bios.py" "${cloud_args[@]}" "$work/ci.apk" "$work/unaligned.apk" "$bios"/*
 repro-apk zipalign -P 16 4 "$work/unaligned.apk" "$work/aligned.apk"
 python3 "$here/v2sign.py" "$work/key.pem" "$work/cert.der" "$work/aligned.apk" "$out"
 apksigtool verify "$out" | tail -1
 apksigtool parse "$out" | grep "X.509 SHA256"   # must match the CI build's certificate
-unzip -Z -1 "$out" | grep assets/bios/
+unzip -Z -1 "$out" | grep -E "assets/(bios|personal)/"

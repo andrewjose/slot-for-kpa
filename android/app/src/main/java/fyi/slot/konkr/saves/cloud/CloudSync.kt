@@ -510,6 +510,11 @@ internal class CloudSync(
     private val clock: () -> Long = System::currentTimeMillis,
     private val localIo: LocalIo = LocalIo.DIRECT,
     private val marks: CloudMarks = CloudMarks(null),
+    /**
+     * True in MANUAL sync mode: no launch check ran, so every play counts as "launched unchecked"
+     * and a file changed on both sides ASKs instead of letting the newer time win.
+     */
+    private val manualMode: () -> Boolean = { false },
     private val log: (String) -> Unit = {},
     /** Monotonic clock for the launch check's one 2 s deadline (tests inject one). */
     private val nanoClock: () -> Long = System::nanoTime,
@@ -1138,7 +1143,7 @@ internal class CloudSync(
                 baseSha = baseSha,
                 localMtime = local?.mtime ?: 0L,
                 remoteMtime = present?.mtime ?: 0L,
-                launchedUnchecked = stale,
+                launchedUnchecked = stale || manualMode(),
             )
             val skipRecord = action == FileAction.RECORD_BASE && base != null &&
                 base.cloudBaseSha == local?.sha && base.cloudEtag != null && base.cloudEtag == remote?.etag

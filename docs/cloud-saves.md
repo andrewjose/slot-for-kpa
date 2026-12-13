@@ -1,8 +1,10 @@
-# Cloud Saves: WebDAV sync over your tailnet (slot AJ 3.0.17, task G)
+# Cloud Saves: WebDAV sync over your tailnet (slot AJ 3.0.17, task G; Sync Mode and personal preset 3.0.18)
 
 Three levels in one file, as the project rule asks: (1) plain language for someone who just plays games, (2) for software engineers who do not know ROM hacking, (3) deep technical. Andrew's decisions are in `docs/saves-decisions.md`; the plan is `docs/plan-saves-3.0.17.md`; the save safety nets this builds on are in `docs/saves-export-backups.md`; the server is `tools/save-server/README.md`. Where the plan and the code differ, the code (and this file) is right.
 
 Status: **not verified on device.** The Kotlin is never compiled where it was written; CI compiles it and runs the JVM tests. The device checklist is at the end (section 4). A few behaviours below are marked *intended 3.0.17 behaviour*: they are being finished in code by a parallel change (rclone probe with a new-files-only fallback, one 2 s launch deadline, password retype when the server changes, MOVE refused by `save_server.py`). If you read the code and it still differs, the code has not caught up yet.
+
+**3.0.18 changes** (Sync Mode, personal preset): the sections below describe the 3.0.17 behaviour as **AUTOMATIC** mode; section 1.1 (plain), 2.1 (engineer) and 3.11 (deep) say what MANUAL and the preset change, and section 4.5 has the extra checklist.
 
 ---
 
@@ -21,13 +23,26 @@ Status: **not verified on device.** The Kotlin is never compiled where it was wr
 
 **First sync.** The first time, slot. shows a plan before it touches anything: "N saves on the server match games in your library. Restore N file(s) that are only on the server?" You confirm, then it runs.
 
-**Settings > Library > Cloud Saves.** Server address, user, password, device name, Sync on/off, Wait for cloud check (off by default: with it off the launch never waits, the check runs in the background and a newer cloud save is offered at the *next* launch), Test Connection, Sync Now, and a status line.
+**Settings > Library > Cloud Saves.** Server address, user, password, device name, Sync Mode (Off / Manual / Automatic, see 1.1), Wait for cloud check (off by default: with it off the launch never waits, the check runs in the background and a newer cloud save is offered at the *next* launch), Test Connection, Sync Now, and a status line.
 
 **Safety rules you can rely on.**
 - Only `https://` addresses work (the address `tailscale serve` gives your PC). A plain `http://` address is refused, except one that points at the device itself.
 - Your password is kept in a private file, never in settings backups, exports or the debug log.
 - Switching to a different server or user starts over with a fresh first-sync plan (the old "last synced" memory belongs to the old server), and you retype the password.
 - Saves bigger than 2 MiB are skipped, as everywhere else in slot.
+
+### 1.1 Sync Mode (3.0.18): Manual or Automatic
+
+Settings > Library > Cloud Saves > OPTIONS > **SYNC MODE** is one row that cycles **OFF, MANUAL, AUTOMATIC**.
+- **MANUAL (the default for a new setup).** slot. talks to the server only when you press **SYNC NOW**, **TEST CONNECTION**, or answer a **CHOOSE SAVES** question. It never looks at the cloud when you start a game, never uploads when you eject, never syncs by itself after a library scan, and never offers a cloud save at launch. Good when you want full control or the server is often off.
+- **AUTOMATIC.** Everything in the list above: eject uploads, launch checks, restore offers, background sync.
+- **OFF.** Nothing at all, not even SYNC NOW.
+- **A safety difference in MANUAL.** Because nothing checks the cloud when you start a game, slot. cannot know whether another device changed the save while you played. So if **both** this device and the cloud changed a game's save since the last sync, MANUAL always **asks** (Keep cloud / Keep this device / Keep both) and never lets the newer time decide. A change on only one side still syncs by itself when you press SYNC NOW.
+- Upgrading from 3.0.17: if Sync was ON you stay on AUTOMATIC; if it was OFF you stay OFF. Only new setups start on MANUAL.
+
+### 1.2 Personal build preset
+
+A personal build (never published) can ship with the server address and user already filled in, so you only type the password. See "Personal build preset" in section 3.11.
 
 ---
 
@@ -55,6 +70,10 @@ You do not need ROM-hacking knowledge for this. The concepts, as ordinary softwa
   - One shared GBA save (Share Core Saves) is keyed by the game's own core folder; it is not specially merged.
   - Two devices need distinct device names so `_versions/` entries are attributable.
   - Server-side `_versions/` is never pruned automatically.
+
+### 2.1 Sync Mode (3.0.18)
+
+A tri-state setting replaces the boolean toggle: `OFF` (no network at all), `MANUAL` (request/response only: every network action starts from a user tap) and `AUTOMATIC` (also event-driven: launch hook, exit hook, post-scan job). It is the difference between a sync *tool* and a sync *daemon*. The reason for the conflict rule: the three-way merge normally trusts a "newest wins" tie-break only because the launch hook has just compared against the server. In MANUAL there is no such hook, so every play session is, in effect, the existing "launched unchecked" case, and that case already means "ask, never auto-pick". MANUAL therefore reuses it for all games rather than adding a new rule. Cost: more questions when two devices diverge; benefit: no silent overwrite of a save the player never saw.
 
 ---
 
@@ -160,6 +179,16 @@ Password and URL live only in prefs file `slot-cloud` (MODE_PRIVATE); `CloudPref
 - A per-save `_slot.json` at the server root (earlier plan): replaced by `_devices/<device>.json`.
 - Syncing states or backups: out of scope, saves only.
 
+### 3.11 Sync Mode and the personal preset (3.0.18)
+
+**Mode.** `SyncMode { OFF, MANUAL, AUTOMATIC }` in `CloudPrefs.kt`, stored as `syncMode` in the private `slot-cloud` file. Migration in the `mode` getter: no `syncMode` and a boolean `enabled` present (3.0.17) gives AUTOMATIC if true, OFF if false; neither present gives MANUAL. Writing `mode` removes the old `enabled` key. Derived: `enabled = mode != OFF`, `automatic = mode == AUTOMATIC`, `configured = enabled && url && user` (SYNC NOW, TEST CONNECTION, the engine, conflict dialogs), `autoConfigured = automatic && configured`. `exportableSettings()` now emits `syncMode` instead of `enabled`.
+
+Gated on `autoConfigured` in `CloudUi`: `beforeLaunch` (launch check, restore-from-cloud offers, background check), `onGameExited` and the `CloudEvents` enabled callback (exit push), `afterLibraryScan` (refresh flags and background sync). Gated on `configured` only: `engine()`, `syncNow`, `testConnection`, conflict flows. The `SYNC NOW` toast for OFF is "Sync mode is OFF: choose MANUAL or AUTOMATIC (OPTIONS)." `CloudUiText.page` shows "Sync OFF." / "Sync MANUAL (only SYNC NOW)." / "Sync AUTOMATIC, wait for cloud check ON|OFF."; the wait row is only meaningful in AUTOMATIC.
+
+**Conflicts in MANUAL.** `CloudSync` takes `manualMode: () -> Boolean` (CloudUi passes `{ !prefs.automatic }`, read each plan so a mode change applies at once). `buildPlan` passes `launchedUnchecked = stale || manualMode()` to `CloudDecide.decide`, so both-changed with a base always gives `ASK`. The conflict reason stays `CHANGED_BOTH` unless the game also has a real stale mark (`UNCHECKED`). `marks` are not set in MANUAL (no launch check is attempted), which is why the rule is applied at decision time, not by marking. Tests: `CloudSyncTest.manualModeAlwaysAsks...`, `manualModeStillPushesAndPullsOneSidedChanges`, `CloudPrefsTest` (migration, derived flags, preset), `CloudUiLogicTest.syncModeTexts`.
+
+**Personal build preset.** `assets/personal/cloud.json`: `{"url": "https://pc.example.ts.net", "user": "andrew", "deviceName": "Thor"}` (`deviceName` optional; a `password` key is never read). `CloudPreset.parse` (pure, `CloudPreset.kt`) returns null for non-JSON, a missing url or user, or an address that fails `WebDavClient.checkUrl` (https only; http only to loopback; no userinfo). `CloudUi.init` calls `prefs.applyPreset(...)` while `presetApplied` is false: it fills url, user and device name only if the address is still empty, and sets `presetApplied` in the private prefs (also when the address was already set), so clearing the account later is not re-filled. No asset (the GitHub build) is a no-op and does not set the flag. Nothing sensitive is logged ("personal preset applied" only). Build recipe: `tools/fork-dev/personal-apk/make-personal-apk.sh` takes an optional fourth argument or `PERSONAL_CLOUD_JSON`, default `E:\Projects\slot-for-kpa\personal\cloud.json` (`/mnt/e/Projects/slot-for-kpa/personal/cloud.json` under WSL) if that file exists, validates it (https, no password) and adds it as `assets/personal/cloud.json` before aligning and signing. The file is never committed (`personal/` is gitignored; the repo holds only example values).
+
 ### 3.10 Known limits
 
 - **rclone ETag/precondition behaviour is unverified.** No Docker daemon was available where this was written. Whether the pinned rclone honours `--etag-hash sha256`, `If-Match`, `If-None-Match: *` and `Overwrite: F` is unchecked. *Intended 3.0.17 behaviour:* the client probes the server on first use (does it return a content-hash ETag? does a conditional PUT fail with 412?) and, if rclone ignores preconditions, falls back to **new-files-only** uploads (create-only; an existing cloud file is never replaced blind, the player is asked instead). The Python server gives the strict guarantee.
@@ -197,7 +226,7 @@ Stop the container. Copy `data/` and `config/` to the Unraid share (for example 
 
 Use a handheld with a few games that have real saves, and ideally a second device or a second install.
 1. **Connect.** Settings > Library > Cloud Saves > SERVER AND LOGIN: address `https://<pc>.<tailnet>.ts.net/`, user, password, device name (unique per device). Try an `http://` address once: it must be refused with the tailscale hint. TEST CONNECTION should say it works.
-2. **First sync plan.** Turn SYNC on, then SYNC NOW. Expect a plan dialog first ("N saves on the server match games in your library..."), nothing written yet. Confirm. Check `data/slot-saves/<Core>/` on the PC has your `.srm` files.
+2. **First sync plan.** Leave SYNC MODE on MANUAL (or AUTOMATIC), then SYNC NOW. Expect a plan dialog first ("N saves on the server match games in your library..."), nothing written yet. Confirm. Check `data/slot-saves/<Core>/` on the PC has your `.srm` files.
 3. **Conflict dialog.** On device A and B (or A plus an edited copy on the server) change the same game's save without syncing in between, then sync both. If a base exists the newer one wins and a toast names `_versions`/`_replaced`. For a never-synced file that differs on both sides expect the **Keep cloud / Keep this device / Keep both** dialog; try KEEP BOTH and check the loser is in `_versions/` on the server and `_replaced/` on the device.
 4. **Launch check with the server down.** Stop the container (or leave the tailnet). Start a game: it must start within about 2 seconds with "Cloud saves not checked". Then turn WAIT FOR CLOUD CHECK on and repeat: same, never longer. Save something, bring the server back, sync: expect a question rather than a silent overwrite.
 5. **Pull before launch.** With WAIT ON, change a save on device B, sync it, start the game on A: it should download the newer save first (a `cloud` backup appears in Save Backups), then load it without the "folder save changed" question.
@@ -207,3 +236,14 @@ Use a handheld with a few games that have real saves, and ideally a second devic
 9. **Not while playing.** SYNC NOW during a game: "Save and Eject first, then sync."
 
 Report failures with the toast text and the debug log lines tagged for cloud saves.
+
+### 4.5 Checklist for 3.0.18 (Sync Mode and preset)
+
+1. **Default.** Fresh setup: OPTIONS shows SYNC MODE: MANUAL. Press the row: OFF, then MANUAL, then AUTOMATIC (a toast says what each does).
+2. **MANUAL is quiet.** With MANUAL, start and eject a game with the server running: no "Cloud saves not checked", no upload (server file unchanged), no restore offer at launch for a game with no local save. Library rescan: no network.
+3. **MANUAL sync.** SYNC NOW uploads the changed save and downloads a changed cloud one. TEST CONNECTION works. First sync plan still appears first.
+4. **MANUAL conflict.** Change the same game on two devices (the other device newer), SYNC NOW on this one: it asks (never auto newest-wins); KEEP BOTH keeps the loser in `_versions/`/`_replaced/`.
+5. **OFF.** SYNC MODE OFF: SYNC NOW says Sync mode is OFF; nothing else talks to the server either.
+6. **AUTOMATIC** behaves as in 4.4 (launch check, exit push, background sync).
+7. **Upgrade.** Installing over a 3.0.17 install with Sync ON keeps AUTOMATIC; with Sync OFF keeps OFF.
+8. **Personal preset (personal APK only).** First open of Cloud Saves shows the server and user already filled and no password; typing the password and TEST CONNECTION works. Clear the account, reopen: it stays empty. The published GitHub build shows an empty address.

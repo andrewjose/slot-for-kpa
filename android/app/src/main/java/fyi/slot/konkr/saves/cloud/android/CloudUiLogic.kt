@@ -21,6 +21,7 @@ import fyi.slot.konkr.saves.cloud.LocalIo
 import fyi.slot.konkr.saves.cloud.MiniHttp
 import fyi.slot.konkr.saves.cloud.PreconditionProbe
 import fyi.slot.konkr.saves.cloud.RemoteCheck
+import fyi.slot.konkr.saves.cloud.SyncMode
 import fyi.slot.konkr.saves.cloud.ResolveResult
 import fyi.slot.konkr.saves.cloud.SyncOutcome
 import fyi.slot.konkr.saves.cloud.SyncReport
@@ -94,6 +95,20 @@ internal object CloudUiText {
 
     fun toggle(name: String, on: Boolean): String = "$name: ${if (on) "ON" else "OFF"}"
 
+    /** The 3-way Sync Mode row of the options page. */
+    fun modeRow(mode: SyncMode): String = "SYNC MODE: ${mode.name}"
+
+    /** What the toast says after the row changes the mode. */
+    fun modeToast(mode: SyncMode): String = when (mode) {
+        SyncMode.OFF -> "Sync OFF: nothing talks to the server, not even SYNC NOW."
+        SyncMode.MANUAL -> "Sync MANUAL: only SYNC NOW talks to the server."
+        SyncMode.AUTOMATIC -> "Sync AUTOMATIC: also checks before a launch and uploads after an eject. Use SYNC NOW for the first sync."
+    }
+
+    const val OPTIONS_HELP = "Sync mode: OFF does nothing. MANUAL syncs only when you press SYNC NOW. " +
+        "AUTOMATIC also checks the cloud before a launch and uploads when you eject. " +
+        "Wait for cloud check (AUTOMATIC only) makes a launch wait up to 2 seconds for the cloud."
+
     /** The status line kept after a sync. Null leaves the previous one. */
     fun statusAfter(outcome: SyncOutcome, time: String): String? = when (outcome) {
         is SyncOutcome.Done -> statusAfter(outcome.report, time)
@@ -117,7 +132,7 @@ internal object CloudUiText {
         url: String,
         user: String,
         device: String,
-        enabled: Boolean,
+        mode: SyncMode,
         wait: Boolean,
         status: String,
         firstSyncPending: Boolean?,
@@ -133,7 +148,13 @@ internal object CloudUiText {
             urlProblem(url)?.let { lines.add(if (it == HTTP_REFUSED) HTTP_SHORT else it) }
         }
         if (preconditionsIgnored && url.isNotEmpty()) lines.add(PRECONDITIONS_WARNING)
-        val state = StringBuilder("Sync ${if (enabled) "ON" else "OFF"}, wait for cloud check ${if (wait) "ON" else "OFF"}.")
+        val state = StringBuilder(
+            when (mode) {
+                SyncMode.OFF -> "Sync OFF."
+                SyncMode.MANUAL -> "Sync MANUAL (only SYNC NOW)."
+                SyncMode.AUTOMATIC -> "Sync AUTOMATIC, wait for cloud check ${if (wait) "ON" else "OFF"}."
+            },
+        )
         if (firstSyncPending == true && url.isNotEmpty()) state.append(" First sync pending: SYNC NOW shows its plan.")
         lines.add(state.toString())
         if (conflicts > 0) lines.add("$conflicts save${if (conflicts == 1) "" else "s"} need your choice.")

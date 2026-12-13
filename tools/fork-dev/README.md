@@ -21,7 +21,7 @@ tools cover what has to happen outside it.
 
 ## personal-apk
 ```
-make-personal-apk.sh test-v2.2.2-mac-lab-357-run12 "<folder with only the BIOS to bundle>" personal.apk
+make-personal-apk.sh test-v2.2.2-mac-lab-357-run12 "<folder with only the BIOS to bundle>" personal.apk [cloud.json]
 ```
 Downloads the CI build for that run, adds `assets/bios/<name, lowercase>`,
 zip-aligns it (`repro-apk zipalign -P 16 4`), signs it with APK Signature Scheme
@@ -34,6 +34,18 @@ couldn't be downloaded. It was checked against an independent verifier
 BIOS used so far: `F:\Curated ROMS\bios` (PS1 scph1001/101/5500/5501/5502/7001,
 syscard1-3, gb/gbc/gba). `gexpress.pce` is left out (32 KB; slot. only accepts
 256 KB System Cards).
+
+Optional Cloud Saves preset (3.0.18): if `E:\Projects\slot-for-kpa\personal\cloud.json`
+exists (or you pass it as the 4th argument or via `PERSONAL_CLOUD_JSON`), it is
+checked and packed as `assets/personal/cloud.json`, so the app opens with the
+server address and user filled in and you only type the password:
+```
+{"url": "https://pc.example.ts.net", "user": "andrew", "deviceName": "Thor"}
+```
+`deviceName` is optional. The file must not contain a password (the script
+refuses it) and the address must be https. Keep it outside the repo; `personal-apk/.gitignore`
+also ignores `cloud.json`. The app applies it once, only while its server
+address is empty. No file = no preset. See `docs/cloud-saves.md` (3.11).
 
 ## shader-check
 Needs Mesa (libEGL) and `pip install PyOpenGL numpy pillow`.

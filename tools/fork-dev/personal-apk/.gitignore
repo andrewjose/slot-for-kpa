@@ -1,0 +1,4 @@
+# Never commit a personal Cloud Saves preset or BIOS files.
+cloud.json
+personal/
+*.apk

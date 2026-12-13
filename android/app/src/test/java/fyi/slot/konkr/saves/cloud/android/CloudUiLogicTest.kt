@@ -20,6 +20,7 @@ import fyi.slot.konkr.saves.cloud.CloudSync
 import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.FileAction
 import fyi.slot.konkr.saves.cloud.SyncOutcome
+import fyi.slot.konkr.saves.cloud.SyncMode
 import fyi.slot.konkr.saves.cloud.SyncReport
 import fyi.slot.konkr.saves.testutil.FakeLocator
 import fyi.slot.konkr.saves.testutil.FakeWebDav
@@ -61,7 +62,7 @@ class CloudUiLogicTest {
 
     @Test fun pageTextStaysWithinFiveLinesAndShowsTheHttpProblem() {
         val page = CloudUiText.page(
-            "http://pc.tail1234.ts.net", "andrew", "KONKR Pocket", enabled = true, wait = false,
+            "http://pc.tail1234.ts.net", "andrew", "KONKR Pocket", mode = SyncMode.AUTOMATIC, wait = false,
             status = "Synced 2026-12-13 12:30: uploaded 1, downloaded 0.", firstSyncPending = true, conflicts = 2,
         )
         assertTrue(page.contains(CloudUiText.HTTP_SHORT))
@@ -69,9 +70,19 @@ class CloudUiLogicTest {
         assertTrue(page.contains("First sync pending"))
         assertTrue(page.contains("2 saves need your choice"))
         assertTrue(page.lines().first().contains("pc.tail1234.ts.net as andrew"))
-        val empty = CloudUiText.page("", "", "Pixel", enabled = false, wait = false, status = "", firstSyncPending = null, conflicts = 0)
+        val empty = CloudUiText.page("", "", "Pixel", mode = SyncMode.OFF, wait = false, status = "", firstSyncPending = null, conflicts = 0)
         assertTrue(empty.startsWith("No server set"))
         assertTrue(empty.lines().size <= 5)
+    }
+
+    @Test fun syncModeTexts() {
+        assertEquals("SYNC MODE: MANUAL", CloudUiText.modeRow(SyncMode.MANUAL))
+        fun page(m: SyncMode) = CloudUiText.page("https://pc.ts.net", "a", "P", m, true, "", false, 0)
+        assertTrue(page(SyncMode.OFF).contains("Sync OFF."))
+        assertTrue(page(SyncMode.MANUAL).contains("Sync MANUAL (only SYNC NOW)."))
+        assertFalse(page(SyncMode.MANUAL).contains("wait for cloud check"))
+        assertTrue(page(SyncMode.AUTOMATIC).contains("Sync AUTOMATIC, wait for cloud check ON."))
+        for (m in SyncMode.values()) assertTrue(CloudUiText.modeToast(m).contains(m.name))
     }
 
     @Test fun conflictWordingFollowsTheReason() {
@@ -104,12 +115,12 @@ class CloudUiLogicTest {
 
     @Test fun theIgnoredPreconditionsWarningHasItsOwnLineOnThePageAndInTestConnection() {
         val page = CloudUiText.page(
-            "https://pc.ts.net", "andrew", "Pocket", enabled = true, wait = false, status = "Synced.",
+            "https://pc.ts.net", "andrew", "Pocket", mode = SyncMode.AUTOMATIC, wait = false, status = "Synced.",
             firstSyncPending = false, conflicts = 1, preconditionsIgnored = true,
         )
         assertEquals(5, page.lines().size)
         assertTrue(page, page.lines()[1] == CloudUiText.PRECONDITIONS_WARNING)
-        val plain = CloudUiText.page("https://pc.ts.net", "a", "P", true, false, "", false, 0)
+        val plain = CloudUiText.page("https://pc.ts.net", "a", "P", SyncMode.AUTOMATIC, false, "", false, 0)
         assertFalse(plain.contains("WARNING"))
         assertTrue(CloudUiText.probeText(PreconditionProbe.IGNORED).contains("save_server.py"))
         assertTrue(CloudUiText.probeText(PreconditionProbe.HONOURED).contains("supported"))

@@ -53,12 +53,13 @@ class CloudSyncTest {
         }
         val replacedFallback = MemorySaveStore(t0)
         var playing = false
+        var manual = false
         var nano = 0L
         val marksFile = File(tmp.newFolder(), "cloud-marks.tsv")
         val sync = CloudSync(
             dav, index, locator, backups, restore, replacedFallback,
             deviceName = { name }, isPlaying = { playing }, clock = clock,
-            marks = CloudMarks(marksFile), nanoClock = { nano },
+            marks = CloudMarks(marksFile), nanoClock = { nano }, manualMode = { manual },
         )
         val game = addGame("Game.gba", "mGBA")
 
@@ -308,6 +309,36 @@ class CloudSyncTest {
         assertEquals(listOf("B"), dev.versions())
         assertEquals(1, report.notices.size)
         assertTrue(report.notices[0], report.notices[0].contains("_versions"))
+        dev.dav.assertSafe()
+    }
+
+    @Test fun manualModeAlwaysAsksWhenBothChangedEvenIfOneSideIsClearlyNewer() {
+        // MANUAL: no launch check ever ran, so the newer time must not overwrite a save never seen.
+        val dev = Device()
+        dev.establish("A")
+        dev.manual = true
+        dev.remote("B", t0 + 10_000)
+        dev.local("C", t0 + 20_000)
+        val report = dev.done(dev.syncAll())
+        assertEquals(1, report.conflicts.size)
+        assertEquals(ConflictReason.CHANGED_BOTH, report.conflicts.single().reason)
+        assertEquals("B", dev.remoteText())
+        assertEquals("C", dev.localText())
+        assertTrue(dev.versions().isEmpty())
+        // a change on one side only still syncs by itself in MANUAL
+        dev.dav.assertSafe()
+    }
+
+    @Test fun manualModeStillPushesAndPullsOneSidedChanges() {
+        val dev = Device()
+        dev.establish("A")
+        dev.manual = true
+        dev.local("B", t0 + 10_000)
+        dev.done(dev.syncAll())
+        assertEquals("B", dev.remoteText())
+        dev.remote("C", t0 + 20_000)
+        dev.done(dev.syncAll())
+        assertEquals("C", dev.localText())
         dev.dav.assertSafe()
     }
 
