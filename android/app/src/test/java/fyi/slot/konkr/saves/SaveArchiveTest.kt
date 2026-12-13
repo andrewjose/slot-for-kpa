@@ -18,12 +18,12 @@ class SaveArchiveTest {
 
     private fun bytes(seed: Int, n: Int = 64) = ByteArray(n) { (it * 7 + seed).toByte() }
 
-    private fun entry(path: String, data: ByteArray, mtime: Long = 5): ArchiveEntry {
+    private fun entry(path: String, data: ByteArray, mtime: Long = 5, core: String? = null): ArchiveEntry {
         val parts = path.split('/')
         val name = parts.last()
         val stem = name.substringBeforeLast('.')
         val ext = name.substringAfterLast('.')
-        return ArchiveEntry(path, EntryKind.SAVE, parts[0], stem, ext, data.size.toLong(), sha256Hex(data), mtime, "folder", "GBA", "x.gba")
+        return ArchiveEntry(path, EntryKind.SAVE, core ?: parts[0], stem, ext, data.size.toLong(), sha256Hex(data), mtime, "folder", "GBA", "x.gba")
     }
 
     private fun manifest(vararg entries: ArchiveEntry) =
@@ -136,7 +136,7 @@ class SaveArchiveTest {
         val good = bytes(9)
         for (v in vectors) {
             val evil = bytes(4)
-            val m = manifest(entry("mGBA/Good.srm", good), entry(v, evil))
+            val m = manifest(entry("mGBA/Good.srm", good), entry(v, evil, core = "mGBA"))
             val zip = rawZip(
                 listOf(
                     "mGBA/Good.srm" to good,
@@ -147,6 +147,20 @@ class SaveArchiveTest {
             val c = SaveArchiveReader.inspect(opener(zip), cores)
             assertEquals("vector $v: only the good entry survives", listOf("mGBA/Good.srm"), c.entries.map { it.path })
             assertTrue("vector $v is listed as rejected", c.rejected.any { it.path == v })
+        }
+    }
+
+    @Test fun manifestEntryWithAnEmptyCoreRefusesTheWholeArchive() {
+        // "/abs/evil.srm" splits to an empty first segment; written as the entry's core the manifest
+        // is malformed ("incomplete"), which is an archive-level refusal, not a per-entry rejection.
+        val good = bytes(9)
+        val m = manifest(entry("mGBA/Good.srm", good), entry("/abs/evil.srm", bytes(4)))
+        val zip = rawZip(listOf("mGBA/Good.srm" to good, "manifest.json" to manifestBytes(m)))
+        try {
+            SaveArchiveReader.inspect(opener(zip), cores)
+            fail("expected ArchiveException")
+        } catch (e: ArchiveException) {
+            assertTrue(e.message!!.contains("incomplete"))
         }
     }
 
