@@ -241,6 +241,10 @@ internal class CloudUi(
             onProbe = { prefs.preconditions = it },
             manualMode = { !prefs.automatic },
             isPaused = { core, stem -> prefs.isPaused(core, stem) },
+            // G4: the last known skew survives an app restart, so the launch check before this
+            // session's first sync still refuses newest-wins; every clock check updates it.
+            initialClockSkewMs = prefs.clockSkewMs,
+            onClockCheck = { prefs.rememberClockCheck(it) },
         )
         val events = CloudEvents(
             sync,
@@ -488,7 +492,7 @@ internal class CloudUi(
         prefs.deviceName = device
         if (switched) {
             prefs.preconditions = null
-            prefs.clockWarning = ""
+            prefs.rememberClockCheck(null) // the old server's clock check says nothing about the new one
             prefs.storageWarning = ""
             storageChecked.set(false)
             clockWarned.set(false)
@@ -574,7 +578,7 @@ internal class CloudUi(
                 is DavOk -> {
                     // G4: the server's Date against this device's clock.
                     val skew = ClockCheck.skewMs(o.value.serverDateMs, sentAt, System.currentTimeMillis())
-                    prefs.clockWarning = ClockCheck.warning(skew).orEmpty()
+                    prefs.rememberClockCheck(skew)
                     try {
                         engine()?.sync?.clockSkewMs = skew
                     } catch (e: Exception) {

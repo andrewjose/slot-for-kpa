@@ -173,6 +173,25 @@ class CloudGuardsTest {
         assertEquals("y", CloudUiText.warningsLine(prefs.clockWarning, prefs.storageWarning))
     }
 
+    @Test fun g4TheLastSkewIsKeptWhileOverTwoMinutesAndClearedByACleanCheck() {
+        val store = MemoryKeyValueStore()
+        val prefs = CloudPrefs(store)
+        assertNull(prefs.clockSkewMs)
+        prefs.rememberClockCheck(600_000L)
+        assertEquals(600_000L, CloudPrefs(store).clockSkewMs) // survives a restart
+        assertTrue(prefs.clockWarning.contains("10 min behind"))
+        prefs.rememberClockCheck(-3 * 3_600_000L)
+        assertEquals(-3 * 3_600_000L, prefs.clockSkewMs)
+        prefs.rememberClockCheck(90_000L) // clean: within 2 minutes
+        assertNull(prefs.clockSkewMs)
+        assertNull(store.getString(CloudPrefs.K_CLOCK_SKEW))
+        assertEquals("", prefs.clockWarning)
+        prefs.rememberClockCheck(600_000L)
+        prefs.rememberClockCheck(null) // the server sent no Date: unknown, newest-wins as before
+        assertNull(prefs.clockSkewMs)
+        assertFalse(prefs.exportableSettings().keys.contains(CloudPrefs.K_CLOCK_SKEW))
+    }
+
     @Test fun textsForTheGlue() {
         assertEquals("CLOUD SYNC: ON", CloudUiText.pauseRow(false))
         assertEquals("CLOUD SYNC: PAUSED", CloudUiText.pauseRow(true))

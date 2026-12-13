@@ -324,6 +324,29 @@ internal interface LocalStates {
     fun install(game: LibraryGame, src: File, sha: String, save: String)
 }
 
+/**
+ * The rule for replacing the resume state on this device (cloud install, undo): the current
+ * state is copied to a local backup first, and when there IS a current state but that copy
+ * could not be made, nothing is overwritten (no undo would exist for it).
+ */
+internal object StateBackupRule {
+    /**
+     * @param current the current state's stat (null: there is none, nothing to keep).
+     * @param backUp makes the backup copy; null or an exception when it could not.
+     * @return the backup (null only when there was no current state).
+     * @throws IOException when a current state exists and no backup could be made.
+     */
+    fun backUpOrAbort(current: LocalStateStat?, backUp: () -> File?): File? {
+        if (current == null) return null
+        val made = try {
+            backUp()
+        } catch (e: IOException) {
+            throw IOException("this device's current state could not be kept as a backup (${e.message}); nothing replaced", e)
+        }
+        return made ?: throw IOException("this device's current state could not be kept as a backup; nothing replaced")
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Persistent index
 // ---------------------------------------------------------------------------------------------

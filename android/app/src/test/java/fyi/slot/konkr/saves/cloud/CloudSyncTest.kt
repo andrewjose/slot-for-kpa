@@ -37,6 +37,7 @@ class CloudSyncTest {
         val kind: SaveLocationKind = SaveLocationKind.FOLDER,
         val dav: FakeWebDav = FakeWebDav(t0, etagStyle),
         name: String = "Pocket A",
+        initialSkew: Long? = null,
     ) {
         var now = t0
         val clock: () -> Long = { now }
@@ -57,11 +58,14 @@ class CloudSyncTest {
         var nano = 0L
         val marksFile = File(tmp.newFolder(), "cloud-marks.tsv")
         val pausedSet = HashSet<String>()
+        val clockChecks = ArrayList<Long?>()
         val sync = CloudSync(
             dav, index, locator, backups, restore, replacedFallback,
             deviceName = { name }, isPlaying = { playing }, clock = clock,
             marks = CloudMarks(marksFile), nanoClock = { nano }, manualMode = { manual },
             isPaused = { core, stem -> "$core/$stem" in pausedSet },
+            initialClockSkewMs = initialSkew,
+            onClockCheck = { clockChecks.add(it) },
         )
         val game = addGame("Game.gba", "mGBA")
 
@@ -1161,6 +1165,25 @@ class CloudSyncTest {
         }
     }
 
+    @Test fun g3AMismatchMarksTheGameSoTheNextSyncAsksInsteadOfPullingTheBadCopy() {
+        for (style in listOf(FakeWebDav.EtagStyle.OPAQUE, FakeWebDav.EtagStyle.SHA256)) {
+            val dev = Device(style)
+            dev.establish("A")
+            dev.dav.mangle = { path, bytes -> if (path == "slot-saves/mGBA/Game.srm") "BROKEN".toByteArray() else bytes }
+            dev.local("B", t0 + 10_000)
+            dev.done(dev.syncAll())
+            assertTrue(style.toString(), CloudMarks(dev.marksFile).isStale("mGBA", "Game"))
+            dev.dav.mangle = { _, b -> b }
+            // The server copy that failed the check is newer than this device's by time: without
+            // the mark newest-wins would pull it over "B". With it, the sync asks.
+            dev.remote("BROKEN", t0 + 60_000)
+            val report = dev.done(dev.syncAll())
+            assertEquals(style.toString(), ConflictReason.UNCHECKED, report.conflicts.single().reason)
+            assertEquals("B", dev.localText())
+            dev.dav.assertSafe()
+        }
+    }
+
     @Test fun g4AFarOffClockMakesBothChangedAskAndIsReported() {
         val dev = Device()
         dev.dav.serverDate = t0 + 10 * 60_000L // the server is 10 minutes ahead of this device
@@ -1181,6 +1204,28 @@ class CloudSyncTest {
         one.local("B", t0 + 10_000)
         assertEquals(listOf(one.game.primaryKey), one.done(one.syncAll()).pushed)
         dev.dav.assertSafe()
+    }
+
+    @Test fun g4AKeptSkewRefusesNewestWinsBeforeAnyCheckAndACleanCheckLiftsIt() {
+        // The engine is seeded with the skew the glue kept (CloudPrefs.clockSkewMs).
+        val dev = Device(initialSkew = 600_000L)
+        assertTrue(dev.sync.clockSkewed()) // before any request: the launch checks refuse newest-wins
+        assertTrue(dev.dav.requests.isEmpty())
+        // A check that cannot reach the server keeps what was known.
+        dev.dav.networkDown = true
+        dev.sync.checkClock()
+        assertTrue(dev.sync.clockSkewed())
+        assertTrue(dev.clockChecks.isEmpty())
+        dev.dav.networkDown = false
+        // A clean check clears it and is handed to the glue to keep.
+        dev.dav.serverDate = t0
+        dev.establish("A")
+        assertFalse(dev.sync.clockSkewed())
+        assertEquals(0L, dev.clockChecks.last())
+        dev.remote("B", t0 + 10_000)
+        dev.local("C", t0 + 20_000)
+        assertTrue(dev.done(dev.syncAll()).conflicts.isEmpty()) // newest-wins again
+        assertEquals("C", dev.remoteText())
     }
 
     @Test fun g4ClocksWithinTwoMinutesOrNoDateKeepNewestWins() {

@@ -60,6 +60,7 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         const val K_PRECOND = "preconditions"
         const val K_PAUSED = "pausedGames"
         const val K_CLOCK_WARNING = "clockWarning"
+        const val K_CLOCK_SKEW = "clockSkewMs"
         const val K_STORAGE_WARNING = "storageWarning"
     }
 
@@ -163,6 +164,28 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
     var clockWarning: String
         get() = store.getString(K_CLOCK_WARNING).orEmpty()
         set(value) = if (value.isEmpty()) store.remove(K_CLOCK_WARNING) else store.putString(K_CLOCK_WARNING, value)
+
+    /**
+     * G4: the skew (server minus device, ms) of the last clock check, kept only while it is over
+     * [ClockCheck.MAX_SKEW_MS]: the engine is seeded with it, so a launch check that runs before
+     * any sync of this app session still refuses newest-wins. Null when the last check was clean
+     * or unknown.
+     */
+    val clockSkewMs: Long?
+        get() = store.getString(K_CLOCK_SKEW)?.toLongOrNull()?.takeIf { ClockCheck.skewed(it) }
+
+    /**
+     * Keeps a clock check's result: a skew over 2 minutes is stored (with its [clockWarning]);
+     * a clean check (within 2 minutes) or one without a server Date clears both.
+     */
+    fun rememberClockCheck(skewMs: Long?) {
+        if (skewMs != null && ClockCheck.skewed(skewMs)) {
+            store.putString(K_CLOCK_SKEW, skewMs.toString())
+        } else {
+            store.remove(K_CLOCK_SKEW)
+        }
+        clockWarning = ClockCheck.warning(skewMs).orEmpty()
+    }
 
     /** G6: the last server size warning for the page ("" when fine or unknown). */
     var storageWarning: String

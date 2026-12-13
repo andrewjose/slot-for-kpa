@@ -9,6 +9,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -117,6 +118,7 @@ internal class FakeLocal(private val dir: File) : LocalStates {
     val markers = HashMap<String, String>()
     var matches = true
     var failInstall = false
+    var failBackup = false
     var copies = 0
 
     private fun k(g: LibraryGame) = "${g.core}/${g.saveStem}"
@@ -137,7 +139,10 @@ internal class FakeLocal(private val dir: File) : LocalStates {
 
     override fun install(game: LibraryGame, src: File, sha: String, save: String) {
         if (failInstall) throw IOException("disk full")
-        states[k(game)]?.let { backups.add(k(game) to it) }
+        // The glue's rule (AndroidLocalStates.install): no backup of a current state, no replace.
+        StateBackupRule.backUpOrAbort(stat(game)) {
+            if (failBackup) null else states[k(game)]!!.also { backups.add(k(game) to it) }.let { File(dir, "backup") }
+        }
         states[k(game)] = src.readBytes()
         mtimes[k(game)] = 99_999L
         markers[k(game)] = "$sha $save"
@@ -446,6 +451,41 @@ class CloudStatesTest {
         assertTrue(report.pulled.isEmpty())
         assertEquals(1, report.errors.size)
         assertNull(r.index.base("mGBA", "Zelda"))
+    }
+
+    @Test
+    fun noBackupOfTheCurrentStateMeansNothingIsReplaced() {
+        // The pure rule.
+        val tmp = File(work, "b").apply { writeBytes(byteArrayOf(1)) }
+        assertNull(StateBackupRule.backUpOrAbort(null) { throw AssertionError("no current state: no copy") })
+        assertEquals(tmp, StateBackupRule.backUpOrAbort(LocalStateStat(5, 1)) { tmp })
+        for (failing in listOf<() -> File?>({ null }, { throw IOException("disk full") })) {
+            try {
+                StateBackupRule.backUpOrAbort(LocalStateStat(5, 1), failing)
+                fail("a current state without a backup must abort")
+            } catch (e: IOException) {
+                assertTrue(e.message!!.contains("nothing replaced"))
+            }
+        }
+        // Through the engine with a fake device whose backup fails: the state stays, no base, no pair.
+        val r = rig()
+        r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        r.local.states["mGBA/Zelda"] = "MINE".toByteArray()
+        r.local.mtimes["mGBA/Zelda"] = 1L
+        r.local.matches = false
+        r.local.failBackup = true
+        seedRemote(r.dav, "CLOUD".toByteArray(), sha256Hex("SAVE".toByteArray()), 100)
+        val report = r.states.syncAll(library, true)
+        assertTrue(report.pulled.isEmpty())
+        assertEquals(report.errors.toString(), 1, report.errors.size)
+        assertEquals("MINE", String(r.local.states["mGBA/Zelda"]!!))
+        assertTrue(r.local.markers.isEmpty())
+        assertNull(r.index.base("mGBA", "Zelda"))
+        assertNull(r.index.pair("mGBA", "Zelda"))
+        // With the backup working the same pull goes through and keeps the old state.
+        r.local.failBackup = false
+        assertEquals(listOf("Zelda"), r.states.syncAll(library, true).pulled)
+        assertEquals("MINE", String(r.local.backups.single().second))
     }
 
     @Test

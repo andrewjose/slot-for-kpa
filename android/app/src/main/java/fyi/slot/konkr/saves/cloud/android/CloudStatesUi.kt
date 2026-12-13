@@ -24,6 +24,7 @@ import fyi.slot.konkr.saves.cloud.CloudSync
 import fyi.slot.konkr.saves.cloud.KeyValueStore
 import fyi.slot.konkr.saves.cloud.LocalStateStat
 import fyi.slot.konkr.saves.cloud.LocalStates
+import fyi.slot.konkr.saves.cloud.StateBackupRule
 import fyi.slot.konkr.saves.cloud.StateIndex
 import fyi.slot.konkr.saves.cloud.StateLayout
 import fyi.slot.konkr.saves.cloud.StateLimits
@@ -149,8 +150,8 @@ internal class AndroidLocalStates(private val context: Context, private val save
         } catch (e: IllegalStateException) {
             throw IOException("not a usable state: ${e.message}")
         }
-        // 2. Undo: keep this device's current state first.
-        val backup = backUpCurrent(game, "before-cloud")
+        // 2. Undo: keep this device's current state first; without that copy nothing is replaced.
+        val backup = StateBackupRule.backUpOrAbort(stat(game)) { backUpCurrent(game, "before-cloud") }
         // 3. Write, then read back and compare.
         try {
             write(game, src)
@@ -205,12 +206,25 @@ internal class AndroidLocalStates(private val context: Context, private val save
 
     private fun backupDir(game: LibraryGame) = File(files, "SaveCloud/states/replaced/${game.core}")
 
-    /** Copies the current state into the backups (the newest [StateLimits.KEEP_LOCAL_BACKUPS] stay). */
+    /**
+     * Copies the current state into the backups (the newest [StateLimits.KEEP_LOCAL_BACKUPS] stay).
+     * Null (or an IOException) when no copy was made: callers go through [StateBackupRule].
+     */
     private fun backUpCurrent(game: LibraryGame, why: String): File? {
         if (stat(game) == null) return null
         val dir = backupDir(game).apply { mkdirs() }
+        if (!dir.isDirectory) return null
         val f = File(dir, "${game.saveStem}.${System.currentTimeMillis()}-$why.${StateLayout.EXT}")
-        if (!copyTo(game, f)) return null
+        val copied = try {
+            copyTo(game, f)
+        } catch (e: IOException) {
+            f.delete()
+            throw e
+        }
+        if (!copied || f.length() <= 0L) {
+            f.delete()
+            return null
+        }
         val mine = dir.listFiles()?.filter { it.name.startsWith("${game.saveStem}.") && it.name.endsWith(".${StateLayout.EXT}") }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
         mine.drop(StateLimits.KEEP_LOCAL_BACKUPS).forEach { it.delete() }
@@ -255,7 +269,7 @@ internal class AndroidLocalStates(private val context: Context, private val save
         val copy = File.createTempFile("state-undo-", ".part", File(files, "SaveCloud/states/tmp").apply { mkdirs() })
         try {
             backup.inputStream().use { input -> copyCapped(input, copy) }
-            backUpCurrent(game, "undone-cloud")
+            StateBackupRule.backUpOrAbort(stat(game)) { backUpCurrent(game, "undone-cloud") }
             write(game, copy)
             cloudMarker(game).delete()
             resumeFailedMarker(game).delete()

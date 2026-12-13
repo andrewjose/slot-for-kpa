@@ -560,6 +560,13 @@ internal class CloudSync(
     private val onProbe: (PreconditionProbe) -> Unit = {},
     /** 3.0.18 (G5): the game (core, save stem) has its cloud sync PAUSED: every sync skips it. */
     private val isPaused: (core: String, stem: String) -> Boolean = { _, _ -> false },
+    /**
+     * 3.0.18 (G4): the skew the last clock check found, kept by the glue ([CloudPrefs.clockSkewMs])
+     * so a launch check that runs before this engine's first sync still refuses newest-wins.
+     */
+    initialClockSkewMs: Long? = null,
+    /** Called with every clock check's result (null: the server sent no Date) so the glue can keep it. */
+    private val onClockCheck: (Long?) -> Unit = {},
 ) {
     private val lock = ReentrantLock()
 
@@ -578,7 +585,7 @@ internal class CloudSync(
      * 3.0.18 (G4): server time minus device time from the last check (at TEST CONNECTION or a
      * sync start), null when unknown (never checked, or the server sent no Date).
      */
-    @Volatile var clockSkewMs: Long? = null
+    @Volatile var clockSkewMs: Long? = initialClockSkewMs
 
     /** True when the last clock check found the clocks more than 2 minutes apart. */
     fun clockSkewed(): Boolean = ClockCheck.skewed(clockSkewMs)
@@ -592,6 +599,11 @@ internal class CloudSync(
             is DavOk -> {
                 clockSkewMs = r.value
                 if (ClockCheck.skewed(r.value)) log("cloud: device clock off the server's by ${r.value} ms")
+                try {
+                    onClockCheck(r.value)
+                } catch (e: Exception) {
+                    // the glue's bookkeeping never stops a sync
+                }
             }
             is DavFailure -> {}
         }
@@ -1542,7 +1554,12 @@ internal class CloudSync(
                         recordBase(key, local.sha, v.etag)
                         PushResult.Ok
                     }
-                    is Verified.Bad -> PushResult.Failed("uploaded, but ${v.why}; not recorded as synced, nothing removed")
+                    is Verified.Bad -> {
+                        // The server may now hold a copy that is not this device's: the next sync
+                        // must ASK (UNCHECKED), never let newest-wins pull that copy back here.
+                        synchronized(retireLock) { if (!retired) marks.markStale(key.core, key.stem) }
+                        PushResult.Failed("uploaded, but ${v.why}; not recorded as synced, nothing removed")
+                    }
                 }
             }
             is DavFailure.PreconditionFailed -> PushResult.Raced
