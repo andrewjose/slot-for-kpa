@@ -362,7 +362,10 @@ impl Engine {
         let moment = self.controls_moment();
         let multiplayer = matches!(self.overlay, ShelfOverlay::Multiplayer)
             || self.game.as_ref().is_some_and(GameSession::in_multiplayer);
+        // Only a key that is one of slot.'s buttons is a menu press: not a
+        // volume key or a button Settings > Controls gives nothing.
         let may_follow = self.controls.follow_menu_pad
+            && self.controls.slot_code(&fp, code, stick).is_some()
             && controls::follow_menu_button(moment, self.game.is_some(), controls_page(&self.overlay),
                 self.controls_listen.is_some(), multiplayer, stick);
         let followed = if may_follow {

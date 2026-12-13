@@ -292,6 +292,10 @@ impl Controls {
     /// someone else leaves the old Port 1 owner on no port: Port 2 is never
     /// taken from a pad that is on it.
     ///
+    /// A listed (connected) controller can follow, and the handheld's own
+    /// controls always can, so they can take Port 1 back even when Android
+    /// does not list them; the cooldown below keeps that from flapping.
+    ///
     /// `now` is the engine's monotonic clock (ms). Every call records the
     /// press; nothing moves while Port 1's controller itself pressed a menu
     /// button less than FOLLOW_COOLDOWN_MS ago. True when the ports changed.
@@ -301,9 +305,10 @@ impl Controls {
             .and_then(|owner| self.menu_presses.0.get(owner))
             .is_some_and(|last| now.saturating_sub(*last) < FOLLOW_COOLDOWN_MS);
         self.menu_presses.0.insert(fp.to_owned(), now);
-        if !self.follow_menu_pad || owner_busy || self.on_port(0) == Some(fp)
-            || !connected.iter().any(|connected| connected == fp)
-        {
+        // The handheld's own controls are always there, listed by Android
+        // or not (keys from a device Android does not list are theirs).
+        let present = fp == BUILTIN || connected.iter().any(|connected| connected == fp);
+        if !self.follow_menu_pad || owner_busy || self.on_port(0) == Some(fp) || !present {
             return false;
         }
         let previous = self.ports[0].clone();
@@ -1556,6 +1561,17 @@ mod tests {
         assert_eq!(controls.on_port(1), Some(PAD), "Port 2 was empty before the press");
         assert!(!controls.follow_menu_pad(BUILTIN, &connected, 0), "already Port 1: no change");
         assert!(!controls.follow_menu_pad(PAD, &[BUILTIN.into()], 10_000), "a disconnected pad cannot follow");
+    }
+
+    #[test]
+    fn the_handhelds_own_controls_take_port_one_back_even_when_android_does_not_list_them() {
+        let mut controls = Controls::default();
+        let listed = vec!["xbox-fp".to_owned()];
+        assert!(controls.follow_menu_pad("xbox-fp", &listed, 0));
+        assert_eq!((controls.on_port(0), controls.on_port(1)), (Some("xbox-fp"), Some(BUILTIN)));
+        assert!(!controls.follow_menu_pad(BUILTIN, &listed, 1), "within 3 s of the pad's press: no");
+        assert!(controls.follow_menu_pad(BUILTIN, &listed, FOLLOW_COOLDOWN_MS), "then yes, unlisted or not");
+        assert_eq!((controls.on_port(0), controls.on_port(1)), (Some(BUILTIN), Some("xbox-fp")));
     }
 
     #[test]
