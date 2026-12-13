@@ -3739,11 +3739,18 @@ open class MainActivity : Activity() {
             dialog.dismiss()
             // An automatic "reset" backup of each game's save first, on the
             // storage worker (at most 30 s); the reset follows either way.
+            SlotToast.makeText(this, "Backing up saves...", Toast.LENGTH_SHORT).show()
             try {
                 gameLoader.execute {
                     try {
                         val made = saveUi.backUpAllBeforeReset(30_000L)
                         Log.i(TAG, "Reset to Fresh Install: $made save backups made first")
+                        runOnUiThread {
+                            if (!isDestroyed) SlotToast.makeText(this@MainActivity,
+                                if (made == 0) "No saves needed a backup."
+                                else "Backed up $made save${if (made == 1) "" else "s"}.",
+                                Toast.LENGTH_LONG).show()
+                        }
                     } catch (error: Exception) {
                         Log.w(TAG, "Save backups before reset failed", error)
                     }
