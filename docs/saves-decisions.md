@@ -19,3 +19,13 @@ Process rules: commit with git -c user.name=andrewjose -c user.email=9953619+and
 - "If I end the game with slot on one device, it ejects the cartridge and a state is saved automatically. I want it to push at that point ... that device should pick up the save state as well." Supersedes "saves only, states off" for the resume state only (manual slots still not synced).
 - Coordinator follow-up: core-version mismatch is low risk (slot controls its cores); keep same-ROM + same-core identity and the failed-load fallback (normal boot + toast, never touch the save); do not over-engineer version matching. ALWAYS keep the previous local resume state as an undo (one tap), and offer it back when a cloud state fails to load.
 - Implemented as `docs/cloud-states.md`: server `slot-saves/_states/<Core>/<stem>.state.auto` + `.meta` sidecar, no `_versions` for states, conditional PUTs, no deletes, pairing with the save, newest wins with a local backup (keep 2), "Sync save states" default ON, MANUAL-mode hook `automatic`.
+
+## 3.0.18: safeguards G1-G6 (Andrew approved all, 2026-12-13)
+- G1 shrink guard: a replace (push or pull, newest-wins included) by a copy under 50% of an old save of >= 1 KiB, or under 16 bytes, ASKs (`ConflictReason.SHRINKS`, both sizes shown); states: a state under 1 KiB never replaces a bigger one (ratio rule not used for states: compressed state sizes vary).
+- G2 RESTORE PREVIOUS in CHOOSE SAVES and the SYNC NOW report: newest "cloud" backup that differs from the current save, through SaveRestore, with confirmation; never deletes.
+- G3 verify after upload: sha256 ETag compare, else GET (2 MiB cap) and byte compare; mismatch = error, no base, loser copies kept. States: PROPFIND (size/ETag/sha) + sidecar read-back, no re-download.
+- G4 clock check: server Date vs device clock at TEST CONNECTION and every sync start; > 2 min = warning (page, SYNC NOW) and no newest-wins (saves ASK, states UNDECIDED).
+- G5 per-game pause: CLOUD SYNC: ON/PAUSED row in Save Backups (Kotlin dialog of action 58; no Rust change), stored in private `slot-cloud` prefs keyed core+stem, skipped by every sync path including states; pausing only skips.
+- G6 server size: quota (RFC 4331) or listing sum; warn once per session when used > 1 GiB, free < 500 MiB or free < 10%; text says prune `_versions` by hand or move the data folder.
+- G7 (server snapshots) and G8 (states undo) already existed.
+
