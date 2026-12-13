@@ -1,0 +1,122 @@
+package fyi.slot.konkr.saves
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class LaunchRestoreTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val game = LibraryGame("u", "Game.gba", "gba", "GBA", "mGBA", "Game")
+
+    private class FakeSource(override val name: String, val cand: Candidate?, val boom: Boolean = false) : SaveSource {
+        override fun latest(key: SaveKey): Candidate? {
+            if (boom) throw IllegalStateException("down")
+            return cand
+        }
+        override fun fetch(candidate: Candidate): Map<String, ByteArray> = emptyMap()
+    }
+
+    private fun cand(source: String, size: Long = 8) =
+        Candidate(source, game.primaryKey, "aa", 1, size, "r", source)
+
+    @Test fun localSaveAlwaysWins() {
+        val sources = listOf(FakeSource("mirror", cand("mirror")))
+        assertEquals(LaunchDecision.Proceed, LaunchRestore.decide(game, true, false, sources))
+        assertEquals(LaunchDecision.Proceed, LaunchRestore.decide(game, false, true, sources))
+        assertEquals(LaunchDecision.Proceed, LaunchRestore.decide(game, true, true, sources))
+    }
+
+    @Test fun mirrorBeatsBackupBeatsCloud() {
+        val m = FakeSource("mirror", cand("mirror"))
+        val b = FakeSource("backup", cand("backup"))
+        val c = FakeSource("cloud", cand("cloud"))
+        assertEquals("mirror", (LaunchRestore.decide(game, false, false, listOf(m, b, c)) as LaunchDecision.Offer).candidate.source)
+        assertEquals("backup", (LaunchRestore.decide(game, false, false, listOf(FakeSource("mirror", null), b, c)) as LaunchDecision.Offer).candidate.source)
+        assertEquals("cloud", (LaunchRestore.decide(game, false, false, listOf(FakeSource("mirror", null), FakeSource("backup", null), c)) as LaunchDecision.Offer).candidate.source)
+    }
+
+    @Test fun nothingAvailableMeansProceedAndAFailingSourceIsSkipped() {
+        assertEquals(LaunchDecision.Proceed, LaunchRestore.decide(game, false, false, emptyList()))
+        assertEquals(LaunchDecision.Proceed, LaunchRestore.decide(game, false, false, listOf(FakeSource("mirror", null))))
+        val d = LaunchRestore.decide(game, false, false, listOf(FakeSource("mirror", null, boom = true), FakeSource("backup", cand("backup"))))
+        assertEquals("backup", (d as LaunchDecision.Offer).candidate.source)
+        assertEquals(LaunchDecision.Proceed, LaunchRestore.decide(game, false, false, listOf(FakeSource("mirror", cand("mirror", size = 0)))))
+    }
+
+    @Test fun sourceOfFindsTheProducingSource() {
+        val m = FakeSource("mirror", null)
+        val b = FakeSource("backup", null)
+        assertEquals(b, LaunchRestore.sourceOf(cand("backup"), listOf(m, b)))
+        assertEquals(null, LaunchRestore.sourceOf(cand("cloud"), listOf(m, b)))
+    }
+
+    @Test fun eventsLookAtTheFolderAndThePrivateCopy() {
+        val env = SaveTestEnv(tmp)
+        env.mirror().update(env.game, mapOf("srm" to "mirrored".toByteArray()))
+        val events = LaunchRestoreEvents(env.locator, listOf(MirrorSource(env.mirror()), BackupSource(env.backups())))
+        assertTrue(events.beforeLaunch(env.game) is LaunchDecision.Offer)
+        env.putPrivate("srm", "local")
+        assertEquals(LaunchDecision.Proceed, events.beforeLaunch(env.game))
+        java.io.File(env.privateDir, "Game.srm").delete()
+        env.putFolder("srm", "in-folder")
+        assertEquals(LaunchDecision.Proceed, events.beforeLaunch(env.game))
+        env.locator.location = null
+        assertEquals(LaunchDecision.Proceed, events.beforeLaunch(env.game))
+    }
+
+    @Test fun fullFlowMirrorThenBackupFallback() {
+        val env = SaveTestEnv(tmp)
+        env.putFolder("srm", "important")
+        val backups = env.backups()
+        backups.before(env.game, BackupReason.MANUAL)
+        val sources = listOf(MirrorSource(env.mirror()), BackupSource(backups))
+        java.io.File(env.folderRoot, "mGBA/Game.srm").delete()
+        // no mirror yet: the backup is offered
+        assertEquals("backup", (LaunchRestoreEvents(env.locator, sources).beforeLaunch(env.game) as LaunchDecision.Offer).candidate.source)
+        // after an exit mirrors a save, the mirror takes precedence
+        env.putPrivate("srm", "latest")
+        MirrorEvents(env.mirror(), env.locator).gameExited(env.game)
+        java.io.File(env.privateDir, "Game.srm").delete()
+        assertEquals("mirror", (LaunchRestoreEvents(env.locator, sources).beforeLaunch(env.game) as LaunchDecision.Offer).candidate.source)
+    }
+
+    @Test fun compositeFansOutSurvivesThrowingListenersAndTakesTheFirstOffer() {
+        val calls = ArrayList<String>()
+        val thrower = object : SaveEvents {
+            override fun gameExited(game: LibraryGame) { throw IllegalStateException("x") }
+            override fun restoreDone(game: LibraryGame, keys: List<SaveKey>) { throw IllegalStateException("x") }
+            override fun importDone(game: LibraryGame, keys: List<SaveKey>) { throw IllegalStateException("x") }
+            override fun beforeLaunch(game: LibraryGame): LaunchDecision { throw IllegalStateException("x") }
+        }
+        val recorder = object : SaveEvents {
+            override fun gameExited(game: LibraryGame) { calls.add("exit") }
+            override fun restoreDone(game: LibraryGame, keys: List<SaveKey>) { calls.add("restore") }
+            override fun importDone(game: LibraryGame, keys: List<SaveKey>) { calls.add("import") }
+            override fun beforeLaunch(game: LibraryGame): LaunchDecision = LaunchDecision.Offer(cand("mirror"))
+        }
+        val c = CompositeSaveEvents(listOf(thrower, recorder))
+        c.gameExited(game); c.restoreDone(game, emptyList()); c.importDone(game, emptyList())
+        assertEquals(listOf("exit", "restore", "import"), calls)
+        assertTrue(c.beforeLaunch(game) is LaunchDecision.Offer)
+        assertEquals(LaunchDecision.Proceed, CompositeSaveEvents(listOf(thrower)).beforeLaunch(game))
+    }
+
+    @Test fun exitSnapshotOnlyWhenEnabledAndDeduped() {
+        val env = SaveTestEnv(tmp)
+        env.putFolder("srm", "state-1")
+        val backups = env.backups()
+        var on = false
+        val events = ExitSnapshotEvents(backups) { on }
+        events.gameExited(env.game)
+        assertEquals(0, backups.list(env.game).size)
+        on = true
+        events.gameExited(env.game)
+        events.gameExited(env.game) // identical: no duplicate
+        val list = backups.list(env.game)
+        assertEquals(1, list.size)
+        assertEquals(BackupReason.EXIT, list[0].reason)
+    }
+}
