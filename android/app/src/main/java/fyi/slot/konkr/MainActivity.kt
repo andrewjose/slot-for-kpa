@@ -3268,7 +3268,8 @@ open class MainActivity : Activity() {
             .joinToString(", ") { it.short }
         val summary = "All systems: " + (folderName(prefs.getString(base, null) ?: SaveFolders.WITH_ROMS)
             ?: "not set") +
-            "\nOwn folder: " + own.ifEmpty { "none" }
+            "\nOwn folder: " + own.ifEmpty { "none" } +
+            (if (states) "" else "\nNext to my games: one extra tap, USE THIS FOLDER, in the picker.")
         val dialog = SlotModalDialog(this,
             if (states) "SAVE STATE FOLDER" else "SAVE FOLDER", summary)
         dialog.addButton("ALL SYSTEMS") {
@@ -3289,6 +3290,25 @@ open class MainActivity : Activity() {
                     " now go with the ROMs: each system's folder, in its core's folder."
                 else "Couldn't save this setting.",
                 Toast.LENGTH_LONG).show()
+        }
+        if (!states) {
+            // 3.0.17: a saves/ folder beside the ROM folder. SaveUi asks for
+            // the parent folder, shows its copy plan and copies (never moves);
+            // it replaces the whole-folder transfer, so none is started here.
+            dialog.addButton("NEXT TO MY GAMES") {
+                dialog.dismiss()
+                try {
+                    saveUi.startSiblingFlow { folder ->
+                        // On the game loader, before SaveUi's copy.
+                        val saved = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putString(SAVE_ROOT, folder.toString()).commit()
+                        if (saved) Log.i(TAG, "Save folder set next to the games: $folder")
+                        else Log.w(TAG, "Couldn't save the save folder next to the games")
+                    }
+                } catch (error: Exception) {
+                    Log.e(TAG, "Cannot open the saves folder next to the games", error)
+                }
+            }
         }
         dialog.show()
     }
@@ -3687,11 +3707,36 @@ open class MainActivity : Activity() {
                 "shaders, bezels, Run-Ahead, the status bar, each system's default core and " +
                 "Screen Size. Your games, saves, save states, labels, folders and " +
                 "per-game choices stay. slot. restarts to apply it.")
-        // Safe first choice: an accidental A changes nothing.
+        // Safe first choices: an accidental A changes nothing. Exporting the
+        // saves first is the default (3.0.17); this question comes back after.
+        dialog.addButton("EXPORT SAVES FIRST") {
+            dialog.dismiss()
+            try {
+                saveUi.exportSaves(then = { askResetSettings() })
+            } catch (error: Exception) {
+                Log.e(TAG, "Cannot open Export Saves", error)
+                askResetSettings()
+            }
+        }
         dialog.addButton("CANCEL") { dialog.dismiss() }
         dialog.addButton("RESET") {
             dialog.dismiss()
-            nativeResetSettings()
+            // An automatic "reset" backup of each game's save first, on the
+            // storage worker (at most 30 s); the reset follows either way.
+            try {
+                gameLoader.execute {
+                    try {
+                        val made = saveUi.backUpAllBeforeReset(30_000L)
+                        Log.i(TAG, "Reset to Fresh Install: $made save backups made first")
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Save backups before reset failed", error)
+                    }
+                    nativeResetSettings()
+                }
+            } catch (error: Exception) {
+                Log.w(TAG, "Save backups before reset skipped", error)
+                nativeResetSettings()
+            }
         }
         dialog.show()
     }
