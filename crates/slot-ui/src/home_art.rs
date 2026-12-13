@@ -631,8 +631,9 @@ fn explicit_region(stem: &str) -> Option<&'static str> {
 
 /// Kotlin explicitRegion's last step, ArtGuess.regionOf's long-tag prefix
 /// rule: the first "(" directly followed by one of its region words and a
-/// word boundary, case-sensitive. "(USA Beta)" is U, "(Japan Rev 1)" J,
-/// "(Brazil Beta)" OTHER. Copied here so both sides agree on prefixed tags.
+/// word boundary, ignoring ASCII case like Kotlin's IGNORE_CASE regex.
+/// "(USA Beta)" and "(usa beta)" are U, "(Japan Rev 1)" J, "(Brazil Beta)"
+/// OTHER. Copied here so both sides agree on prefixed tags.
 fn region_prefix(stem: &str) -> Option<&'static str> {
     const WORDS: [(&str, &str); 12] = [
         ("USA", "U"), ("Europe", "E"), ("Japan", "J"), ("World", "U"),
@@ -642,7 +643,7 @@ fn region_prefix(stem: &str) -> Option<&'static str> {
     for (at, _) in stem.match_indices('(') {
         let rest = &stem[at + 1..];
         for (word, region) in WORDS {
-            if rest.starts_with(word)
+            if rest.get(..word.len()).is_some_and(|p| p.eq_ignore_ascii_case(word))
                 && rest[word.len()..].chars().next().is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
             {
                 return Some(region);
@@ -781,6 +782,7 @@ mod art_table_tests {
         ("Game (ue) [T-En]", Some("U"), false),
         ("Game (Japan, USA)", Some("U"), false),
         ("Game (USA Beta) [T-En]", Some("U"), false),
+        ("Game (usa beta) [T-En]", Some("U"), false),
         ("Game (Europe)", Some("E"), false),
         ("Game (Japan, Europe)", Some("E"), false),
         ("Game (Europe, Japan)", Some("E"), false),
@@ -792,7 +794,6 @@ mod art_table_tests {
         ("Game [T-En]", None, true),
         ("Game (T-En by X)", None, true),
         ("Game Translation", None, true),
-        ("Game (usa beta) [T-En]", None, true),
         ("Game", None, false),
     ];
 

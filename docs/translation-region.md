@@ -27,7 +27,7 @@ Kotlin changes:
 - Still on raw `ArtGuess.regionOf`, on purpose: `CartGuess.translationBand` (equivalent, since `explicitRegion` is null exactly when `regionOf` is null) and `CartGuess.japaneseCart` (whether to add the file-name band to a Japanese label, not which region's art to fetch).
 
 Rust changes:
-- `fan_translated` mirrors the Kotlin tag patterns; `explicit_region` mirrors the J/U/E/OTHER distinction, and `home_pick` applies the same precedence for NES/SNES/Mega Drive and the N64/Saturn box choices. Both explicit-region loops split a tag on commas (`(Korea, Taiwan)` is OTHER), and Rust's `region_prefix` copies Kotlin's last step, ArtGuess's case-sensitive prefix rule (`(USA Beta)` is U, `(Brazil Beta)` OTHER), so prefixed tags agree too.
+- `fan_translated` mirrors the Kotlin tag patterns; `explicit_region` mirrors the J/U/E/OTHER distinction, and `home_pick` applies the same precedence for NES/SNES/Mega Drive and the N64/Saturn box choices. Both explicit-region loops split a tag on commas (`(Korea, Taiwan)` is OTHER), and Rust's `region_prefix` copies Kotlin's last step, ArtGuess's case-insensitive prefix rule (`(USA Beta)` and `(usa beta)` are U, `(Brazil Beta)` OTHER), so prefixed tags agree too.
 - Cart Studio: Shape = Automatic on N64/Saturn saves `Outline::Auto`, not the concrete `boxjp`/`boxsq`, so a later rename to `(USA)` switches the case back (`studio_outline`).
 - `home_shell` and slot-android's library `auto_shell` therefore return the same region/mould as Kotlin's label wherever both have that metadata. N64/Saturn mould selection is name/translation-based because those scans have no region header. An explicit Cart Studio shape still wins, including Saturn's shared `Disc` and disc cases; only `Outline::Auto` is replaced by the regional outline for a colour/finish edit.
 - `TRANSLATION_TITLE_ALIASES` is consulted only for a tagged translation. It maps an English `title_key` to the existing Japanese Famicom colour/publisher key, so an English title no longer misses `famicom_table`. Normal names that already match need no alias.
@@ -55,7 +55,7 @@ No unverified aliases were added. Extend this table only with evidence for the e
 
 `ArtGuess.translated` and Rust `fan_translated` recognise the same forms: `[T-En ...]`, `[T+Eng ...]`, the optional-sign bracket form, `(English ...)`, `English vN`, `English patch...`, `English translation`, the standalone words `translated` / `translation`, and `(patched)`. No-Intro's `(En)` and a bare `English` do not count; `Retranslation` alone is not broadened into a new rule. Shared positive/negative fixtures guard parity.
 
-Kotlin `explicitRegion` order: `nameRegions` (exact comma-split words: Japan-only -> J, any USA/World -> U, else Europe -> E); then each comma-split tag part `ue`/`ju`/`jue` -> U, `korea`/`taiwan` -> OTHER (case-insensitive); then `ArtGuess.regionOf`'s prefix rule (`\((USA|Europe|Japan|World|Asia|Korea|Brazil|Australia|France|Germany|Spain|Italy)\b`, case-sensitive: Japan -> J, USA/World -> U, Europe -> E, the rest OTHER). Rust `explicit_region` is the same three steps (`name_regions`, the split loop, `region_prefix`). Kotlin `preferredRegion` returns `J`/`U`/`E`/`OTHER`: `explicitRegion`, then `ArtGuess.translated` only when that is null, then `Rom.region`. `guessLabel` converts J/U/E to `JAPAN`/`USA`/`EUROPE`; for `OTHER` it passes no region, and `CartGuess.candidates` falls back to `CartGuess.preferredRegion`, which now returns `artRegion`'s `KOREA`/`OTHER` for such a name instead of reaching the translation -> `JAPAN` rule.
+Kotlin `explicitRegion` order: `nameRegions` (exact comma-split words: Japan-only -> J, any USA/World -> U, else Europe -> E); then each comma-split tag part `ue`/`ju`/`jue` -> U, `korea`/`taiwan` -> OTHER (case-insensitive); then `ArtGuess.regionOf`'s prefix rule (`\((USA|Europe|Japan|World|Asia|Korea|Brazil|Australia|France|Germany|Spain|Italy)\b` with `IGNORE_CASE`; Rust compares ASCII-case-insensitively: Japan -> J, USA/World -> U, Europe -> E, the rest OTHER). Rust `explicit_region` is the same three steps (`name_regions`, the split loop, `region_prefix`). Kotlin `preferredRegion` returns `J`/`U`/`E`/`OTHER`: `explicitRegion`, then `ArtGuess.translated` only when that is null, then `Rom.region`. `guessLabel` converts J/U/E to `JAPAN`/`USA`/`EUROPE`; for `OTHER` it passes no region, and `CartGuess.candidates` falls back to `CartGuess.preferredRegion`, which now returns `artRegion`'s `KOREA`/`OTHER` for such a name instead of reaching the translation -> `JAPAN` rule.
 
 ### Region parity table
 
@@ -75,18 +75,18 @@ Walked by hand through both implementations and asserted on both sides (Rust `ho
 | `Game (ue) [T-En]` | U | U | USA | no | yes |
 | `Game (Japan, USA)` | U | U | USA | no | yes |
 | `Game (USA Beta) [T-En]` | U | U | USA | no | yes |
+| `Game (usa beta) [T-En]` | U | U | USA (prefix rule ignores case) | no | yes |
 | `Game (Europe)` | E | E | EUROPE | no | yes |
 | `Game (Japan, Europe)` / `(Europe, Japan)` | E | E | EUROPE | no | yes |
 | `Game (France)` | E | E | FRANCE | no | yes |
 | `Game (Korea) [T-En]` | OTHER | OTHER | KOREA | no | yes |
 | `Game (Taiwan) [T-En]` | OTHER | OTHER | OTHER | no | yes |
 | `Game (Korea, Taiwan) [T-En]` | OTHER | OTHER | KOREA | no | yes |
-| `Game (Hong Kong, Korea) [T-En]` | OTHER | OTHER | KOREA | no | yes |
-| `Game (Brazil Beta) [T-En]` | OTHER | OTHER | BRAZIL | no | yes |
+| `Game (Hong Kong, Korea) [T-En]` | OTHER | OTHER | OTHER (Korea is not right after the parenthesis) | no | yes |
+| `Game (Brazil Beta) [T-En]` | OTHER | OTHER | OTHER (BRAZIL is in the European group, so `artRegion` does not keep it for OTHER) | no | yes |
 | `Game [T-En]` | null | None | JAPAN (translation) | yes | yes |
 | `Game (T-En by X)` | null | None | JAPAN (translation) | yes | yes |
 | `Game Translation` | null | None | JAPAN (translation) | yes | yes |
-| `Game (usa beta) [T-En]` | null | None | JAPAN (translation; prefix rule is case-sensitive) | yes | yes |
 | `Game` | null | None | header, else none | no | yes |
 
 Rust computes `translated` and calls `explicit_region`. Explicit J produces Japan-only, U produces USA, E or OTHER produces neither, and only a null result falls through to `(translated || region == "J", !translated && region == "U")`. The aliased title key is selected only when `translated` is true; `title_key` itself is unchanged for other callers.

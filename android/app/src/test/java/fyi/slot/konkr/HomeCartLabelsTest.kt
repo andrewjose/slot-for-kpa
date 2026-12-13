@@ -74,6 +74,7 @@ class HomeCartLabelsTest {
         Triple("Game (ue) [T-En]", "U", false),
         Triple("Game (Japan, USA)", "U", false),
         Triple("Game (USA Beta) [T-En]", "U", false),
+        Triple("Game (usa beta) [T-En]", "U", false),
         Triple("Game (Europe)", "E", false),
         Triple("Game (Japan, Europe)", "E", false),
         Triple("Game (Europe, Japan)", "E", false),
@@ -85,7 +86,6 @@ class HomeCartLabelsTest {
         Triple("Game [T-En]", null, true),
         Triple("Game (T-En by X)", null, true),
         Triple("Game Translation", null, true),
-        Triple("Game (usa beta) [T-En]", null, true),
         Triple("Game", null, false),
     )
 
@@ -109,6 +109,10 @@ class HomeCartLabelsTest {
         assertEquals("WORLD", HomeCartLabels.artRegion("Game (World).z64"))
         assertEquals("FRANCE", HomeCartLabels.artRegion("Game (France).sfc"))
         assertEquals("KOREA", HomeCartLabels.artRegion("Game (Korea) [T-En].sfc"))
+        assertEquals("OTHER", HomeCartLabels.artRegion("Game (Hong Kong, Korea) [T-En].sfc"))
+        assertEquals("OTHER", HomeCartLabels.artRegion("Game (Brazil Beta) [T-En].sfc"))
+        // The prefix rule ignores case, as Rust region_prefix does.
+        assertEquals("USA", HomeCartLabels.artRegion("Game (usa beta) [T-En].sfc"))
         // No explicit tag: null, so callers keep translation -> Japan and the header.
         assertNull(HomeCartLabels.artRegion("Game [T-En].z64"))
         assertNull(HomeCartLabels.artRegion("Game.z64"))
