@@ -117,19 +117,46 @@ internal object HomeCartLabels {
         }
         // ArtGuess's shortRegion is uppercase-only; Home/Rust accept these
         // tags case-insensitively. Other real regions stay explicit OTHER.
+        // Each comma-separated part counts, as in nameRegions and Rust
+        // explicit_region: "(Korea, Taiwan)" is OTHER.
         Regex("""[(\[]([^)\]]*)[)\]]""").findAll(filename).forEach { tag ->
-            when (tag.groupValues[1].trim().lowercase(Locale.ROOT)) {
-                "ue", "ju", "jue" -> return "U"
-                "taiwan" -> return "OTHER"
+            tag.groupValues[1].split(',').forEach { part ->
+                when (part.trim().lowercase(Locale.ROOT)) {
+                    "ue", "ju", "jue" -> return "U"
+                    "korea", "taiwan" -> return "OTHER"
+                }
             }
         }
-        // ArtGuess also knows short combined tags and regions outside J/U/E.
+        // ArtGuess's prefix rule: "(USA Beta)" is USA, "(Brazil Beta)" OTHER.
+        // Rust explicit_region copies it (region_prefix) so both agree.
         return when (ArtGuess.regionOf(filename)) {
             "JAPAN" -> "J"
             "USA", "WORLD" -> "U"
             "EUROPE" -> "E"
             null -> null
             else -> "OTHER"
+        }
+    }
+
+    private val EUROPEAN = setOf("EUROPE", "FRANCE", "GERMANY", "SPAIN", "ITALY", "AUSTRALIA", "BRAZIL")
+    private val JUE = setOf("JAPAN", "USA", "WORLD") + EUROPEAN
+
+    /** The file name's explicit region for box and label art, in ArtGuess's
+     *  words (JAPAN, USA, EUROPE...): the same tag that picks the Home case
+     *  shape (explicitRegion), so a fetched cover never disagrees with its
+     *  well: "(Japan, USA)" is USA, "(Asia)" and "(j)" JAPAN. A finer
+     *  ArtGuess name of the same group is kept ("(World)" stays WORLD,
+     *  "(France)" FRANCE). A region outside J/U/E is its ArtGuess name, else
+     *  "OTHER" ("(Taiwan)"): never Japan. Null only when the name has no
+     *  region tag; callers then apply translation -> JAPAN and the header. */
+    internal fun artRegion(filename: String): String? {
+        val own = ArtGuess.regionOf(filename)
+        return when (explicitRegion(filename)) {
+            null -> null
+            "J" -> "JAPAN"
+            "U" -> if (own == "WORLD") own else "USA"
+            "E" -> if (own != null && own in EUROPEAN) own else "EUROPE"
+            else -> own?.takeIf { it !in JUE } ?: "OTHER"
         }
     }
 

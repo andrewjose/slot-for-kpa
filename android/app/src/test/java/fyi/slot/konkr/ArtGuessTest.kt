@@ -111,6 +111,35 @@ class ArtGuessTest {
             ArtGuess.rank(ArtGuess.Clues("Tales of Phantasia.sfc"), sfc, 1).first().known.name)
     }
 
+    @Test fun theCoverRegionIsTheCaseShapesExplicitTag() {
+        // The names where ArtGuess.regionOf alone disagreed with the Home case
+        // shape (HomeCartLabels.explicitRegion): the cover follows the shape.
+        val n64 = listOf(k("Wave Race 64 (Japan)"), k("Wave Race 64 (USA)"), k("Wave Race 64 (Europe)"))
+        assertEquals("Wave Race 64 (USA)", best("Wave Race 64 (Japan, USA).z64", n64))
+        assertEquals("Wave Race 64 (Europe)", best("Wave Race 64 (Japan, Europe).z64", n64))
+        assertEquals("Wave Race 64 (Japan)", best("Wave Race 64 (Asia).z64", n64))
+        assertEquals("Wave Race 64 (USA)", best("Wave Race 64 (ue) [T-En].z64", n64))
+        assertEquals("Wave Race 64 (Japan)", best("Wave Race 64 (j) [T-En].z64", n64))
+        // An explicit region outside J/U/E is not Japan, even on a translation.
+        val usFirst = listOf(k("Wave Race 64 (USA)"), k("Wave Race 64 (Japan)"))
+        assertEquals("Wave Race 64 (USA)", best("Wave Race 64 (Taiwan) [T-En].z64", usFirst))
+        // No tag: unchanged (translation -> Japan, else the USA preference).
+        assertEquals("Wave Race 64 (Japan)", best("Wave Race 64 [T-En].z64", n64))
+        assertEquals("Wave Race 64 (USA)", best("Wave Race 64.z64", n64))
+        // CartGuess.preferredRegion uses the same helper before the header.
+        fun gb(destination: Int) = ByteArray(0x150).also { head ->
+            "KAERUNOTAME".toByteArray().copyInto(head, 0x134)
+            head[0x14A] = destination.toByte()
+        }
+        assertEquals("USA", CartGuess.preferredRegion(Systems.GB, "Kaeru (Japan, USA).gb", gb(0)))
+        assertEquals("EUROPE", CartGuess.preferredRegion(Systems.GB, "Kaeru (Japan, Europe).gb", gb(0)))
+        assertEquals("JAPAN", CartGuess.preferredRegion(Systems.GB, "Kaeru (Asia).gb", gb(1)))
+        assertEquals("OTHER", CartGuess.preferredRegion(Systems.GB, "Kaeru (Taiwan) [T-En].gb", gb(0)))
+        assertEquals("USA", CartGuess.preferredRegion(Systems.GB, "Kaeru (ue) [T-En].gb", gb(0)))
+        assertEquals("JAPAN", CartGuess.preferredRegion(Systems.GB, "Kaeru (j) [T-En].gb", gb(1)))
+        assertEquals("JAPAN", CartGuess.preferredRegion(Systems.GB, "Kaeru (j).gb", gb(1)))
+    }
+
     @Test fun theCartsOwnHeaderNamesItsRelease() {
         fun gb(destination: Int) = ByteArray(0x150).also { head ->
             "KAERUNOTAME".toByteArray().copyInto(head, 0x134)

@@ -487,10 +487,7 @@ impl Studio {
         if base.is_none() && finish == 0 && outline == 0 { return None; }
         let plastic = base.unwrap_or_else(|| self.auto_plastic());
         let worn = if finish == 0 { plastic.finish } else { FINISH_OF[finish - 1] };
-        let shape = match outline {
-            0 => self.auto.map_or(Outline::Auto, |a| a.outline),
-            k => outlines(self.original.platform).get(k).map_or(Outline::Auto, |(_, o)| *o),
-        };
+        let shape = studio_outline(self.original.platform, self.auto, outline);
         Some(ShellChoice { outline: shape, colour: plastic.colour, finish: worn.stored() })
     }
 
@@ -1425,6 +1422,19 @@ fn studio_layout_in(width: f32, cart: Option<(u32, u32)>) -> StudioLayout {
     }
 }
 
+/// The outline a Studio choice saves for the Shape row's entry `outline`.
+/// Automatic (0) on N64/Saturn saves `Outline::Auto`, never the concrete
+/// regional mould (`boxjp`/`boxsq`), so the library re-picks the case when
+/// the file is renamed later ("(Japan)" -> "(USA)"). Elsewhere Automatic
+/// keeps the automatic shell's outline, as before.
+fn studio_outline(platform: Platform, auto: Option<ShellChoice>, outline: usize) -> Outline {
+    match outline {
+        0 if matches!(platform, Platform::N64 | Platform::Saturn) => Outline::Auto,
+        0 => auto.map_or(Outline::Auto, |a| a.outline),
+        k => outlines(platform).get(k).map_or(Outline::Auto, |(_, o)| *o),
+    }
+}
+
 #[cfg(test)]
 mod layout_tests {
     use super::*;
@@ -1454,6 +1464,26 @@ mod layout_tests {
         assert!(outlines(Platform::Saturn).contains(&("Case (Japan)", Outline::BoxSq)));
         assert!(!outlines(Platform::N64).contains(&("Case (Japan)", Outline::BoxSq)));
         assert!(!outlines(Platform::Saturn).contains(&("Box (Japan)", Outline::BoxJp)));
+    }
+
+    #[test]
+    fn automatic_shape_on_n64_and_saturn_saves_auto_so_a_rename_switches_the_case() {
+        let auto = |outline| Some(ShellChoice { outline, colour: [1, 2, 3], finish: slot_store::ShellFinish::Solid });
+        // A colour-only edit with Shape = Automatic on a Japanese cart.
+        assert_eq!(studio_outline(Platform::N64, auto(Outline::BoxJp), 0), Outline::Auto);
+        assert_eq!(studio_outline(Platform::Saturn, auto(Outline::BoxSq), 0), Outline::Auto);
+        // Renamed to (USA): the library replaces Auto with the new automatic case.
+        let saved = ShellChoice { outline: studio_outline(Platform::N64, auto(Outline::BoxJp), 0), colour: [9, 9, 9], finish: slot_store::ShellFinish::Solid };
+        let worn = crate::library::chosen_shell(Platform::N64, auto(Outline::Box), Some(saved)).unwrap();
+        assert_eq!((worn.outline, worn.colour), (Outline::Box, [9, 9, 9]));
+        let saved = ShellChoice { outline: studio_outline(Platform::Saturn, auto(Outline::BoxSq), 0), colour: [9, 9, 9], finish: slot_store::ShellFinish::Solid };
+        let worn = crate::library::chosen_shell(Platform::Saturn, auto(Outline::Saturn), Some(saved)).unwrap();
+        assert_eq!(worn.outline, Outline::Saturn);
+        // A deliberate shape is still saved as that shape.
+        let japan = outlines(Platform::N64).iter().position(|(_, o)| *o == Outline::BoxJp).unwrap();
+        assert_eq!(studio_outline(Platform::N64, auto(Outline::Box), japan), Outline::BoxJp);
+        // Other systems keep the automatic shell's outline, as before.
+        assert_eq!(studio_outline(Platform::Nes, auto(Outline::Famicom), 0), Outline::Famicom);
     }
 }
 

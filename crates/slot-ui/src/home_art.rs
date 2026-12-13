@@ -615,11 +615,38 @@ fn explicit_region(stem: &str) -> Option<&'static str> {
     }
     // ArtGuess.regionOf also knows combined short tags and Korea. Taiwan is
     // another explicit OTHER example; other long tags are name_regions' job.
+    // Each comma-separated part counts, as in name_regions and Kotlin's
+    // explicitRegion: "(Korea, Taiwan)" is OTHER.
     for tag in crate::cart::label_tags(stem) {
-        match tag.trim().to_ascii_lowercase().as_str() {
-            "ue" | "ju" | "jue" => return Some("U"),
-            "korea" | "taiwan" => return Some("OTHER"),
-            _ => {}
+        for part in tag.split(',') {
+            match part.trim().to_ascii_lowercase().as_str() {
+                "ue" | "ju" | "jue" => return Some("U"),
+                "korea" | "taiwan" => return Some("OTHER"),
+                _ => {}
+            }
+        }
+    }
+    region_prefix(stem)
+}
+
+/// Kotlin explicitRegion's last step, ArtGuess.regionOf's long-tag prefix
+/// rule: the first "(" directly followed by one of its region words and a
+/// word boundary, case-sensitive. "(USA Beta)" is U, "(Japan Rev 1)" J,
+/// "(Brazil Beta)" OTHER. Copied here so both sides agree on prefixed tags.
+fn region_prefix(stem: &str) -> Option<&'static str> {
+    const WORDS: [(&str, &str); 12] = [
+        ("USA", "U"), ("Europe", "E"), ("Japan", "J"), ("World", "U"),
+        ("Asia", "OTHER"), ("Korea", "OTHER"), ("Brazil", "OTHER"), ("Australia", "OTHER"),
+        ("France", "OTHER"), ("Germany", "OTHER"), ("Spain", "OTHER"), ("Italy", "OTHER"),
+    ];
+    for (at, _) in stem.match_indices('(') {
+        let rest = &stem[at + 1..];
+        for (word, region) in WORDS {
+            if rest.starts_with(word)
+                && rest[word.len()..].chars().next().is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+            {
+                return Some(region);
+            }
         }
     }
     None
@@ -734,6 +761,49 @@ mod art_table_tests {
         // The alias table is only consulted for a tagged fan translation.
         assert_eq!(translation_title_key("Fire Emblem"), "fireemblemankokuryuutohikarinotsurugi");
         assert_eq!(title_key("Fire Emblem"), "fireemblem");
+    }
+
+    /// The region-parity table shared with Kotlin's
+    /// HomeCartLabelsTest.explicitRegionMatchesTheRustParityTable: name,
+    /// explicit tag, and whether the automatic N64/Saturn case is Japan's.
+    const REGION_PARITY: &[(&str, Option<&str>, bool)] = &[
+        ("Game (Japan)", Some("J"), true),
+        ("Game (J)", Some("J"), true),
+        ("Game (j) [T-En]", Some("J"), true),
+        ("Game (Asia)", Some("J"), true),
+        ("Game (Japan) [T-En by X]", Some("J"), true),
+        ("Game (USA)", Some("U"), false),
+        ("Game (U) [!]", Some("U"), false),
+        ("Game (World)", Some("U"), false),
+        ("Game (UE)", Some("U"), false),
+        ("Game (JU)", Some("U"), false),
+        ("Game (JUE)", Some("U"), false),
+        ("Game (ue) [T-En]", Some("U"), false),
+        ("Game (Japan, USA)", Some("U"), false),
+        ("Game (USA Beta) [T-En]", Some("U"), false),
+        ("Game (Europe)", Some("E"), false),
+        ("Game (Japan, Europe)", Some("E"), false),
+        ("Game (Europe, Japan)", Some("E"), false),
+        ("Game (Korea) [T-En]", Some("OTHER"), false),
+        ("Game (Taiwan) [T-En]", Some("OTHER"), false),
+        ("Game (Korea, Taiwan) [T-En]", Some("OTHER"), false),
+        ("Game (Hong Kong, Korea) [T-En]", Some("OTHER"), false),
+        ("Game (Brazil Beta) [T-En]", Some("OTHER"), false),
+        ("Game [T-En]", None, true),
+        ("Game (T-En by X)", None, true),
+        ("Game Translation", None, true),
+        ("Game (usa beta) [T-En]", None, true),
+        ("Game", None, false),
+    ];
+
+    #[test]
+    fn explicit_regions_match_the_kotlin_parity_table() {
+        for &(name, explicit, japan) in REGION_PARITY {
+            assert_eq!(explicit_region(name), explicit, "{name}");
+            let jp = |system| home_pick(system, name, "", "").0;
+            assert_eq!(jp(HomeSystem::Box) == HomeMould::BoxJp, japan, "N64 {name}");
+            assert_eq!(jp(HomeSystem::Saturn) == HomeMould::BoxSq, japan, "Saturn {name}");
+        }
     }
 
     #[test]

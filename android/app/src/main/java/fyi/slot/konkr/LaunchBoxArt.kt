@@ -154,7 +154,8 @@ internal object LaunchBoxArt {
     /** Which region's box: Japan's for a Japanese or translated disc, else
      *  the disc's own region's, then North America's, the world's, Europe's. */
     internal fun pickRegion(boxes: Map<String, String>, filename: String): String? {
-        val own = ArtGuess.regionOf(filename)
+        // The same explicit tag as the Home case shape (HomeCartLabels.artRegion).
+        val own = HomeCartLabels.artRegion(filename)
         val japanese = own == "JAPAN" || (own == null && ArtGuess.translated(filename))
         val order = buildList {
             if (japanese) add("Japan")
