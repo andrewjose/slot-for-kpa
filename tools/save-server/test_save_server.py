@@ -149,7 +149,17 @@ class Methods(Base):
         self.assertEqual(r.status, 405)
 
     def test_put_too_large(self):
-        r, _ = self.put("/big", b"x" * ((1 << 20) + 1))
+        # Announce an oversize body but do not send it: the server must answer 413 from the headers
+        # alone. (Sending the whole body raced with the server closing the socket: BrokenPipe.)
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.putrequest("PUT", "/big")
+        for k, v in AUTH.items():
+            c.putheader(k, v)
+        c.putheader("Content-Length", str((1 << 20) + 1))
+        c.endheaders()
+        r = c.getresponse()
+        r.read()
+        c.close()
         self.assertEqual(r.status, 413)
         self.assertEqual(self.req("GET", "/big")[0].status, 404)
         self.assertEqual(os.listdir(self.tmp.name), [])
