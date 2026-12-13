@@ -1,0 +1,412 @@
+package fyi.slot.konkr.saves
+
+import java.io.IOException
+
+/*
+ * "Use a saves folder next to my games" (Library > Save Folder > NEXT TO MY GAMES).
+ *
+ * Pure Kotlin, no android.*: the glue turns the chosen ROM tree URIs into document ids, calls
+ * [SiblingSavesFolder.propose], creates/picks the folder, switches the save folder setting to it,
+ * then runs [SiblingSavesFolder.buildPlan] and [SiblingSavesFolder.apply].
+ *
+ * Rules (Andrew's decisions): the new folder is a sibling "saves" folder of the ROM folder; saves
+ * already sitting in `<system>/<Core>/` are COPIED to `saves/<Core>/`; nothing is ever deleted;
+ * this is a one-tap choice and is NEVER the default for a fresh install (nothing here selects it by
+ * itself); the result is reported as counts.
+ */
+
+/** A document id split into volume and path segments ("primary:ROMs/games" -> primary, [ROMs, games]). */
+internal data class DocPath(val volume: String, val segments: List<String>) {
+    /** The id again: "primary:ROMs/games", or "1234-ABCD:" for a volume root. */
+    val id: String get() = "$volume:${segments.joinToString("/")}"
+}
+
+/** One proposed sibling folder. */
+internal data class SiblingProposal(
+    /** Volume the folder lives on ("primary", "1234-ABCD"). */
+    val volume: String,
+    /** Document id of the folder the new one goes into (the ROM roots' parent). */
+    val parentDocId: String,
+    /** Name of the folder to create or reuse: "saves", or "_saves" when a ROM root is itself called saves. */
+    val name: String,
+    /** Document id of the proposed folder (parent + name). */
+    val docId: String,
+    /** The ROM roots (document ids) this proposal sits beside. */
+    val romRoots: List<String>,
+    /** Number of library games under [romRoots] (0 when the caller gave no counts). */
+    val games: Int,
+    /** Something the dialog should say, or null: the folder is inside another ROM root. */
+    val warning: String?,
+)
+
+/** A ROM root that cannot get a sibling folder, with the text for the dialog. */
+internal data class SiblingRefusal(val rootDocId: String, val message: String)
+
+/**
+ * What [SiblingSavesFolder.propose] found. [proposals] has one entry per volume, the volume with
+ * the most games first. [leftOut] lists ROM roots that are on a proposal's volume but under another
+ * parent (only the parent with the most games gets the proposal).
+ */
+internal data class SiblingProposals(
+    val proposals: List<SiblingProposal>,
+    val refused: List<SiblingRefusal>,
+    val leftOut: List<String>,
+) {
+    /** The proposal the dialog offers first: the one that holds the most games. Null when none. */
+    val best: SiblingProposal? get() = proposals.firstOrNull()
+}
+
+/** One folder of existing saves to copy from: [dir] inside [store] holds `<stem>.<ext>` of [core]. */
+internal class SiblingSource(val store: SaveStore, val dir: String, val core: String) {
+    override fun toString(): String = "SiblingSource($dir -> $core)"
+}
+
+/** What the plan does with one existing save file. */
+internal enum class SiblingAction {
+    /** Not in the saves folder yet: copied. */
+    COPY_NEW,
+
+    /** The saves folder already has identical content (same SHA-256): left alone. */
+    SAME,
+
+    /** The saves folder has a different file; its game is backed up through BackupsApi, then it is replaced. */
+    REPLACE_AFTER_BACKUP,
+
+    /** The saves folder has a different, newer file: left alone (the original stays where it is). */
+    KEEP_EXISTING_NEWER,
+
+    /** A different file exists and the game is not in the library, so it cannot be backed up: left alone. */
+    CONFLICT_NO_GAME,
+
+    /** Another source folder already planned a different file for the same name: left alone. */
+    DUPLICATE_SOURCE,
+
+    /** A file that could not be read (too big, unreadable): left alone. */
+    UNREADABLE,
+}
+
+/** One planned file. [game] is set only when it is known. [destMtime] is null when there is no file there yet. */
+internal class SiblingItem(
+    val source: SiblingSource,
+    val fileName: String,
+    val key: SaveKey,
+    val size: Long,
+    val mtime: Long,
+    val sha256: String,
+    val destMtime: Long?,
+    val action: SiblingAction,
+    val game: LibraryGame?,
+) {
+    val sourcePath: String get() = SaveStorePaths.join(source.dir, fileName)
+
+    /** Path in the saves folder: `<Core>/<file>`. */
+    val destPath: String get() = SaveStorePaths.join(key.core, fileName)
+}
+
+/** Everything the copy would do. Building it changes nothing. */
+internal class SiblingPlan(val items: List<SiblingItem>) {
+    fun count(action: SiblingAction): Int = items.count { it.action == action }
+
+    /** Files that will be written (new or replaced). */
+    val toWrite: Int get() = count(SiblingAction.COPY_NEW) + count(SiblingAction.REPLACE_AFTER_BACKUP)
+
+    val isEmpty: Boolean get() = items.isEmpty()
+}
+
+/** The counts shown to the player after [SiblingSavesFolder.apply]. */
+internal data class SiblingReport(
+    val copied: Int,
+    val alreadyThere: Int,
+    val replacedAfterBackup: Int,
+    val keptExistingNewer: Int,
+    val leftConflicting: Int,
+    val duplicateSources: Int,
+    val unreadable: Int,
+    val failed: Int,
+) {
+    /** One short line for a toast or dialog. Nothing was deleted, so it does not say so per file. */
+    fun summary(): String {
+        if (copied + alreadyThere + replacedAfterBackup + keptExistingNewer + leftConflicting +
+            duplicateSources + unreadable + failed == 0
+        ) {
+            return "No saves found next to the ROMs to copy."
+        }
+        val parts = ArrayList<String>()
+        parts.add("$copied copied")
+        if (replacedAfterBackup > 0) parts.add("$replacedAfterBackup replaced after a backup")
+        if (alreadyThere > 0) parts.add("$alreadyThere already there")
+        if (keptExistingNewer > 0) parts.add("$keptExistingNewer kept (newer in the saves folder)")
+        if (leftConflicting > 0) parts.add("$leftConflicting left (different, no backup possible)")
+        if (duplicateSources > 0) parts.add("$duplicateSources skipped (same name in two folders)")
+        if (unreadable > 0) parts.add("$unreadable unreadable")
+        if (failed > 0) parts.add("$failed failed")
+        return parts.joinToString(", ") + ". Originals were not touched."
+    }
+}
+
+internal object SiblingSavesFolder {
+    const val NAME = "saves"
+    const val NAME_WHEN_TAKEN = "_saves"
+
+    /** Splits a document id; null when it has no volume, or has "." / ".." segments. */
+    fun parseDocId(id: String): DocPath? {
+        val colon = id.indexOf(':')
+        if (colon <= 0) return null
+        val volume = id.substring(0, colon)
+        val segments = id.substring(colon + 1).split('/').filter { it.isNotEmpty() }
+        if (segments.any { it == "." || it == ".." || it.contains('\\') || it.contains('\u0000') }) return null
+        return DocPath(volume, segments)
+    }
+
+    /** True when [child] is [parent] or lies below it (same volume, segments compared without case). */
+    fun isInside(child: String, parent: String): Boolean {
+        val c = parseDocId(child) ?: return false
+        val p = parseDocId(parent) ?: return false
+        if (c.volume != p.volume || c.segments.size < p.segments.size) return false
+        for (i in p.segments.indices) {
+            if (!c.segments[i].equals(p.segments[i], ignoreCase = true)) return false
+        }
+        return true
+    }
+
+    /**
+     * Proposes the sibling folder for [romRootDocIds] (the document ids of the chosen ROM trees).
+     * [gamesPerRoot] maps a root's id to its game count; it only decides which volume or parent
+     * is offered first. One proposal per volume. A root with no parent folder (a volume root) or an
+     * unreadable id is refused with a message and gets no proposal.
+     */
+    fun propose(romRootDocIds: List<String>, gamesPerRoot: Map<String, Int> = emptyMap()): SiblingProposals {
+        val refused = ArrayList<SiblingRefusal>()
+        val parsed = ArrayList<Pair<String, DocPath>>()
+        for (id in romRootDocIds.distinct()) {
+            val path = parseDocId(id)
+            when {
+                path == null ->
+                    refused.add(SiblingRefusal(id, "This ROM folder's location is not understood, so no folder next to it can be proposed."))
+                path.segments.isEmpty() ->
+                    refused.add(SiblingRefusal(id, "The ROM folder is the whole storage volume, so there is no place next to it. Pick a saves folder yourself instead."))
+                else -> parsed.add(id to path)
+            }
+        }
+
+        // volume -> parent id -> roots
+        val byVolume = LinkedHashMap<String, LinkedHashMap<String, MutableList<Pair<String, DocPath>>>>()
+        for (entry in parsed) {
+            val path = entry.second
+            val parent = DocPath(path.volume, path.segments.dropLast(1))
+            byVolume.getOrPut(path.volume) { LinkedHashMap() }.getOrPut(parent.id) { ArrayList() }.add(entry)
+        }
+
+        val proposals = ArrayList<SiblingProposal>()
+        val leftOut = ArrayList<String>()
+        for ((volume, parents) in byVolume) {
+            var bestParent: String? = null
+            var bestGames = -1
+            for ((parentId, roots) in parents) {
+                val games = roots.sumOf { gamesPerRoot[it.first] ?: 0 }
+                if (games > bestGames) {
+                    bestGames = games
+                    bestParent = parentId
+                }
+            }
+            val parentId = bestParent ?: continue
+            val roots = parents.getValue(parentId)
+            for ((otherParent, otherRoots) in parents) {
+                if (otherParent != parentId) otherRoots.forEach { leftOut.add(it.first) }
+            }
+            val taken = roots.any { it.second.segments.last().equals(NAME, ignoreCase = true) }
+            val name = if (taken) NAME_WHEN_TAKEN else NAME
+            val parentPath = parseDocId(parentId)!!
+            val docId = DocPath(volume, parentPath.segments + name).id
+            val inside = parsed.firstOrNull { (id, _) -> id !in roots.map { it.first } && isInside(docId, id) }
+            proposals.add(
+                SiblingProposal(
+                    volume = volume,
+                    parentDocId = parentPath.id,
+                    name = name,
+                    docId = docId,
+                    romRoots = roots.map { it.first },
+                    games = bestGames,
+                    warning = inside?.let { "The folder would sit inside another ROM folder (${it.first}), so that folder's scan would see it." },
+                ),
+            )
+        }
+        // Most games first; the sort is stable, so ties keep the order the roots were given in.
+        return SiblingProposals(proposals.sortedByDescending { it.games }, refused, leftOut)
+    }
+
+    /**
+     * Finds the folders `<system>/<Core>/` (and `<Core>/` straight under the root) of [romStore]
+     * whose name is one of [coreNames] (compared without case; the canonical spelling from
+     * [coreNames] is used). Excluded folders (backups, logs, states ...) are not entered.
+     */
+    fun discoverSources(romStore: SaveStore, coreNames: Collection<String>): List<SiblingSource> {
+        val canonical = HashMap<String, String>()
+        for (name in coreNames) if (name.isNotEmpty()) canonical.putIfAbsent(name.lowercase(), name)
+        val found = ArrayList<SiblingSource>()
+        fun scan(dir: String) {
+            for (entry in romStore.list(dir)) {
+                if (!entry.isDir || SaveKinds.isExcludedDir(entry.name)) continue
+                val core = canonical[entry.name.lowercase()] ?: continue
+                found.add(SiblingSource(romStore, SaveStorePaths.join(dir, entry.name), core))
+            }
+        }
+        scan("")
+        for (system in romStore.list("")) {
+            if (!system.isDir || SaveKinds.isExcludedDir(system.name)) continue
+            if (canonical.containsKey(system.name.lowercase())) continue
+            scan(system.name)
+        }
+        return found
+    }
+
+    /**
+     * Compares the saves found in [sources] with [dest] (the new saves folder, `<Core>/<file>`).
+     * Reads files, writes nothing. Files with the same SHA-256 are SAME; a different file in [dest]
+     * is a conflict that [apply] resolves by backing up first.
+     */
+    fun buildPlan(sources: List<SiblingSource>, dest: SaveStore, index: LibraryIndex): SiblingPlan {
+        val items = ArrayList<SiblingItem>()
+        val destListing = HashMap<String, Map<String, SaveStore.Entry>>()
+        val planned = HashMap<String, String>() // dest path -> sha256 of the file planned for it
+        for (source in sources) {
+            val entries = try {
+                source.store.list(source.dir)
+            } catch (e: IOException) {
+                emptyList()
+            }
+            for (entry in entries) {
+                if (entry.isDir) continue
+                val name = SaveKinds.parseName(entry.name) ?: continue
+                val key = SaveKey(source.core, name.stem, name.ext)
+                if (!key.isSafe) continue
+                val sourcePath = SaveStorePaths.join(source.dir, entry.name)
+                val bytes = try {
+                    source.store.read(sourcePath)
+                } catch (e: IOException) {
+                    null
+                }
+                val game = index.byCoreStem(source.core, name.stem)
+                if (bytes == null) {
+                    items.add(SiblingItem(source, entry.name, key, entry.size, entry.mtime, "", null, SiblingAction.UNREADABLE, game))
+                    continue
+                }
+                val sha = sha256Hex(bytes)
+                val destPath = SaveStorePaths.join(source.core, entry.name)
+                val destEntry = destListing.getOrPut(source.core) {
+                    try {
+                        dest.list(source.core).filter { !it.isDir }.associateBy { it.name }
+                    } catch (e: IOException) {
+                        emptyMap()
+                    }
+                }[entry.name]
+                fun item(action: SiblingAction) =
+                    SiblingItem(source, entry.name, key, bytes.size.toLong(), entry.mtime, sha, destEntry?.mtime, action, game)
+
+                val earlier = planned[destPath]
+                if (earlier != null) {
+                    items.add(item(if (earlier == sha) SiblingAction.SAME else SiblingAction.DUPLICATE_SOURCE))
+                    continue
+                }
+                if (destEntry == null) {
+                    planned[destPath] = sha
+                    items.add(item(SiblingAction.COPY_NEW))
+                    continue
+                }
+                val existing = try {
+                    dest.read(destPath)
+                } catch (e: IOException) {
+                    null
+                }
+                planned[destPath] = existing?.let { sha256Hex(it) } ?: sha
+                items.add(
+                    when {
+                        existing == null -> item(SiblingAction.UNREADABLE)
+                        sha256Hex(existing) == sha -> item(SiblingAction.SAME)
+                        game == null -> item(SiblingAction.CONFLICT_NO_GAME)
+                        destEntry.mtime > 0 && entry.mtime > 0 && destEntry.mtime > entry.mtime ->
+                            item(SiblingAction.KEEP_EXISTING_NEWER)
+                        else -> item(SiblingAction.REPLACE_AFTER_BACKUP)
+                    },
+                )
+            }
+        }
+        return SiblingPlan(items)
+    }
+
+    /**
+     * Carries out [plan] into [dest]. Never deletes. A file that exists in [dest] with different
+     * content is replaced only after [backups] took a backup of its game ([BackupReason.IMPORT],
+     * once per game) and said it is safe to go on; if the backup fails the file is left alone and
+     * counted as failed.
+     *
+     * Call this AFTER the save folder setting points at [dest]: [BackupsApi.before] backs up the
+     * game's CURRENT location, which must be the file that is about to be replaced.
+     */
+    fun apply(plan: SiblingPlan, dest: SaveStore, backups: BackupsApi): SiblingReport {
+        var copied = 0
+        var same = 0
+        var replaced = 0
+        var keptNewer = 0
+        var leftConflicting = 0
+        var duplicates = 0
+        var unreadable = 0
+        var failed = 0
+
+        // One backup per game that has a file to replace.
+        val backupOk = HashMap<String, Boolean>()
+        for (item in plan.items) {
+            if (item.action != SiblingAction.REPLACE_AFTER_BACKUP) continue
+            val game = item.game ?: continue
+            if (backupOk.containsKey(game.uri)) continue
+            backupOk[game.uri] = try {
+                backups.before(game, BackupReason.IMPORT, "before using the saves folder next to my games").safeToContinue
+            } catch (e: Exception) {
+                false
+            }
+        }
+
+        for (item in plan.items) {
+            when (item.action) {
+                SiblingAction.SAME -> same++
+                SiblingAction.KEEP_EXISTING_NEWER -> keptNewer++
+                SiblingAction.CONFLICT_NO_GAME -> leftConflicting++
+                SiblingAction.DUPLICATE_SOURCE -> duplicates++
+                SiblingAction.UNREADABLE -> unreadable++
+                SiblingAction.COPY_NEW, SiblingAction.REPLACE_AFTER_BACKUP -> {
+                    val replacing = item.action == SiblingAction.REPLACE_AFTER_BACKUP
+                    val gameUri = item.game?.uri
+                    if (replacing && (gameUri == null || backupOk[gameUri] != true)) {
+                        failed++
+                        continue
+                    }
+                    when (copyOne(item, dest, replacing)) {
+                        CopyResult.WRITTEN -> if (replacing) replaced++ else copied++
+                        CopyResult.EXISTS -> same++ // appeared meanwhile and createOnly kept it
+                        CopyResult.FAILED -> failed++
+                    }
+                }
+            }
+        }
+        return SiblingReport(copied, same, replaced, keptNewer, leftConflicting, duplicates, unreadable, failed)
+    }
+
+    private enum class CopyResult { WRITTEN, EXISTS, FAILED }
+
+    private fun copyOne(item: SiblingItem, dest: SaveStore, overwrite: Boolean): CopyResult {
+        return try {
+            val bytes = item.source.store.read(item.sourcePath) ?: return CopyResult.FAILED
+            if (sha256Hex(bytes) != item.sha256) return CopyResult.FAILED // changed since the plan
+            val written = dest.write(item.destPath, bytes, createOnly = !overwrite)
+            if (!written) return CopyResult.EXISTS
+            val back = dest.read(item.destPath)
+            if (back == null || sha256Hex(back) != item.sha256) return CopyResult.FAILED
+            if (item.mtime > 0) dest.setMtime(item.destPath, item.mtime)
+            CopyResult.WRITTEN
+        } catch (e: IOException) {
+            CopyResult.FAILED
+        } catch (e: IllegalArgumentException) {
+            CopyResult.FAILED
+        }
+    }
+}
