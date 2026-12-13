@@ -49,7 +49,8 @@ internal object SettingsBackup {
 
     private fun copyToFolder(context: Context, tree: Uri, files: List<Pair<String, File>>): Boolean = try {
         val resolver = context.contentResolver
-        val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        // The folder itself, also when it is a folder inside a tree (saves/ next to the games).
+        val root = DocumentsContract.buildDocumentUriUsingTree(tree, RetroArchStorage.rootId(tree))
         val folder = child(context, tree, root, FOLDER)
             ?: DocumentsContract.createDocument(resolver, root, DocumentsContract.Document.MIME_TYPE_DIR, FOLDER)
             ?: error("No backups folder")

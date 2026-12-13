@@ -3250,7 +3250,7 @@ open class MainActivity : Activity() {
     private fun folderName(uri: String?): String? = uri?.let {
         if (it == SaveFolders.WITH_ROMS) return@let "with the ROMs"
         try {
-            SaveFolders.shortName(DocumentsContract.getTreeDocumentId(Uri.parse(it)))
+            SaveFolders.shortName(RetroArchStorage.rootId(Uri.parse(it)))
         } catch (error: IllegalArgumentException) {
             null
         }

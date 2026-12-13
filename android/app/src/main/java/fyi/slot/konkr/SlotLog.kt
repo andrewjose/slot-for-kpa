@@ -120,8 +120,10 @@ internal object SlotLog {
      */
     fun copyTo(context: Context, tree: Uri): Boolean = try {
         val resolver = context.contentResolver
+        // The folder itself, also when it is a folder inside a tree (the
+        // saves/ folder next to the games), not the top of that tree.
         val root = DocumentsContract.buildDocumentUriUsingTree(tree,
-            DocumentsContract.getTreeDocumentId(tree))
+            RetroArchStorage.rootId(tree))
         val logs = child(context, tree, root, FOLDER)
             ?: DocumentsContract.createDocument(resolver, root,
                 DocumentsContract.Document.MIME_TYPE_DIR, FOLDER)
