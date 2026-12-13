@@ -25,6 +25,13 @@ internal class MemorySaveStore(var now: Long = 1_000L) : SaveStore {
     /** Makes [write] throw an IOException for the paths this returns true for. */
     var failWrites: (String) -> Boolean = { false }
 
+    /**
+     * Makes [write] behave like a SAF "wt" write that fails half-way for the paths this returns
+     * true for: the file is truncated to the first half of the new bytes, then IOException.
+     * Called once per write, so a test can let a later write (the put-back) through.
+     */
+    var cutWrites: (String) -> Boolean = { false }
+
     /** Seeds a file without recording a write. */
     fun put(path: String, bytes: ByteArray, mtime: Long = now) {
         SaveStorePaths.normalize(path)
@@ -76,6 +83,11 @@ internal class MemorySaveStore(var now: Long = 1_000L) : SaveStore {
         SaveStorePaths.normalize(path)
         if (failWrites(path)) throw IOException("injected failure for $path")
         if (createOnly && files.containsKey(path)) return false
+        if (cutWrites(path)) {
+            files[path] = F(bytes.copyOf(bytes.size / 2), now)
+            addParents(path)
+            throw IOException("injected cut-off write for $path")
+        }
         files[path] = F(bytes.copyOf(), now)
         addParents(path)
         writes.add(path)

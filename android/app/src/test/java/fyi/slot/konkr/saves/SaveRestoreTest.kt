@@ -1,5 +1,7 @@
 package fyi.slot.konkr.saves
 
+import fyi.slot.konkr.saves.testutil.MemorySaveStore
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -44,6 +46,37 @@ class SaveRestoreTest {
         // the overwritten save is now a "restore" backup
         val restoreBackup = f.backups.list(env.game).first { it.reason == BackupReason.RESTORE }
         assertEquals("overwritten-by-mistake", String(f.backups.read(restoreBackup.id)!!.getValue("srm")))
+    }
+
+    // Review M5: a write that fails half-way puts the previous save back.
+
+    @Test fun aCutOffRestoreWritePutsTheCurrentSaveBack() {
+        val game = LibraryGame("content://rom/Game.gba", "Game.gba", "gba", "GBA", "mGBA", "Game")
+        val folder = MemorySaveStore()
+        val current = ByteArray(64) { 3 }
+        folder.put("mGBA/Game.srm", current)
+        val locator = FixedLocator(SaveLocation(folder, "mGBA", tmp.newFolder(), SaveLocationKind.FOLDER))
+        val backups = SaveBackups(MemorySaveStore(), locator)
+        val copy = ByteArray(64) { 4 }
+        val source = object : SaveSource {
+            override val name = "test"
+            override fun latest(key: SaveKey): Candidate? = null
+            override fun fetch(candidate: Candidate): Map<String, ByteArray> = mapOf("srm" to copy)
+        }
+        val candidate = Candidate("test", game.primaryKey, sha256Hex(copy), 1, 64, "x", "copy")
+        val markers = ArrayList<LibraryGame>()
+        val restore = SaveRestore(backups, locator, NoSaveEvents) { g, _ -> markers.add(g) }
+        var cuts = 0
+        folder.cutWrites = { cuts++ == 0 }
+        val result = restore.restore(game, candidate, source)
+        assertTrue(result is RestoreResult.Failed)
+        val failed = result as RestoreResult.Failed
+        assertTrue(failed.message, failed.message.contains("put back"))
+        assertFalse(failed.partial)
+        assertArrayEquals(current, folder.bytes("mGBA/Game.srm"))
+        assertTrue(markers.isEmpty())
+        // The current save was backed up before the attempt, as always.
+        assertEquals(1, backups.list(game).size)
     }
 
     @Test fun restoreIsRevertable() {

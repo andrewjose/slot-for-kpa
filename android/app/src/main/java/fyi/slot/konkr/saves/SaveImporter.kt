@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves
 
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 
@@ -11,6 +12,55 @@ import java.io.InputStream
  */
 internal fun interface AdoptMarker {
     fun mark(game: LibraryGame, location: SaveLocation)
+}
+
+/**
+ * Replaces one save file in a [SaveLocation] so that a failed write never leaves a cut-off file
+ * behind for the next launch to load. A SAF write opens the file with "wt" (truncate), so a write
+ * that fails half-way leaves a short file; the file's previous content (read into memory first)
+ * is then written back. When the folder had no such file, the private working copy is what the
+ * next launch would otherwise use, so that is written back instead.
+ */
+internal object SaveWrites {
+    /** Null when [bytes] went in; otherwise what went wrong, and whether the old content is back. */
+    fun replace(location: SaveLocation, key: SaveKey, bytes: ByteArray): String? {
+        val path = try {
+            location.path(key)
+        } catch (e: IllegalArgumentException) {
+            return "unsafe path"
+        }
+        val previous: ByteArray? = try {
+            location.store.read(path)
+        } catch (e: IOException) {
+            null
+        } catch (e: IllegalArgumentException) {
+            return "unsafe path"
+        } ?: privateCopy(location, key)
+        val error = try {
+            if (location.store.write(path, bytes)) null else "could not be written"
+        } catch (e: IOException) {
+            e.message ?: "write failed"
+        } catch (e: IllegalArgumentException) {
+            return "unsafe path"
+        } ?: return null
+        if (previous == null) return "$error (a partly written file may be left)"
+        val putBack = try {
+            location.store.write(path, previous)
+        } catch (e: IOException) {
+            false
+        } catch (e: IllegalArgumentException) {
+            false
+        }
+        return if (putBack) "$error (the previous file was put back)"
+        else "$error (the previous file could not be put back)"
+    }
+
+    private fun privateCopy(location: SaveLocation, key: SaveKey): ByteArray? = try {
+        val file = File(location.privateDir, key.fileName)
+        if (file.isFile && file.length() in 1L..SaveKinds.MAX_SAVE.toLong()) file.readBytes() else null
+    } catch (e: IOException) {
+        null
+    }
 }
 
 internal enum class GameImportStatus {
@@ -68,23 +118,63 @@ internal class SaveImporter(
         return ImportPlanner(index, locator).plan(contents)
     }
 
-    /** @throws ArchiveException when the zip cannot be read again; nothing has been written then. */
-    fun apply(opener: () -> InputStream, plan: ImportPlan, policy: ConflictPolicy): ImportResult {
+    /**
+     * Reads the zip again in passes of whole games, at most [batchBytes] of save data each (a
+     * game bigger than that is a pass of its own), and imports each pass before reading the
+     * next, so the saves are never all in memory at once (usually one pass is enough).
+     *
+     * @throws ArchiveException when the zip cannot be read again in the first pass; nothing has
+     *   been written then. When a later pass fails, the games already imported stay imported and
+     *   the rest are reported as [GameImportStatus.FAILED].
+     */
+    fun apply(
+        opener: () -> InputStream,
+        plan: ImportPlan,
+        policy: ConflictPolicy,
+        batchBytes: Long = BATCH_BYTES,
+    ): ImportResult {
         val items = plan.itemsToWrite(policy)
         if (items.isEmpty()) return ImportResult(emptyList())
-        val data = HashMap<String, ByteArray>()
-        SaveArchiveReader.readEntries(opener, plan.contents, items.map { it.entry.path }.toSet()) { entry, bytes ->
-            data[entry.path] = bytes
-        }
         val perGame = LinkedHashMap<String, MutableList<PlanItem>>()
         for (item in items) perGame.getOrPut(item.game!!.uri) { ArrayList() }.add(item)
 
-        val results = ArrayList<GameImportResult>()
+        val batches = ArrayList<List<List<PlanItem>>>()
+        var current = ArrayList<List<PlanItem>>()
+        var currentBytes = 0L
         for (list in perGame.values) {
-            val game = list[0].game!!
-            val exts = SaveKinds.extsFor(game.core)
-            val ordered = list.sortedBy { exts.indexOf(it.key!!.ext) }
-            results.add(importGame(game, ordered, data))
+            val gameBytes = list.sumOf { it.entry.size }
+            if (current.isNotEmpty() && currentBytes + gameBytes > batchBytes) {
+                batches.add(current)
+                current = ArrayList()
+                currentBytes = 0L
+            }
+            current.add(list)
+            currentBytes += gameBytes
+        }
+        if (current.isNotEmpty()) batches.add(current)
+
+        val results = ArrayList<GameImportResult>()
+        for ((n, batch) in batches.withIndex()) {
+            val data = HashMap<String, ByteArray>()
+            val wanted = batch.flatten().map { it.entry.path }.toSet()
+            try {
+                SaveArchiveReader.readEntries(opener, plan.contents, wanted) { entry, bytes ->
+                    data[entry.path] = bytes
+                }
+            } catch (e: ArchiveException) {
+                if (n == 0) throw e
+                val why = "the archive could not be read again: ${e.message ?: "error"}"
+                for (rest in batches.subList(n, batches.size)) {
+                    for (list in rest) results.add(GameImportResult(list[0].game!!, GameImportStatus.FAILED, emptyList(), why))
+                }
+                break
+            }
+            for (list in batch) {
+                val game = list[0].game!!
+                val exts = SaveKinds.extsFor(game.core)
+                val ordered = list.sortedBy { exts.indexOf(it.key!!.ext) }
+                results.add(importGame(game, ordered, data))
+            }
         }
         return ImportResult(results)
     }
@@ -116,19 +206,12 @@ internal class SaveImporter(
                 failure = "${key.fileName}: not read from the archive"
                 break
             }
-            try {
-                if (!location.store.write(location.path(key), bytes)) {
-                    failure = "${key.fileName}: could not be written"
-                    break
-                }
-                written.add(key)
-            } catch (e: IOException) {
-                failure = "${key.fileName}: ${e.message ?: "write failed"}"
-                break
-            } catch (e: IllegalArgumentException) {
-                failure = "${key.fileName}: unsafe path"
+            val error = SaveWrites.replace(location, key, bytes)
+            if (error != null) {
+                failure = "${key.fileName}: $error"
                 break
             }
+            written.add(key)
         }
         var message = failure
         if (written.isNotEmpty()) {
@@ -146,5 +229,10 @@ internal class SaveImporter(
         }
         val status = if (failure.isEmpty()) GameImportStatus.IMPORTED else GameImportStatus.FAILED
         return GameImportResult(game, status, written, message, backup)
+    }
+
+    companion object {
+        /** The most save data one pass over the zip holds in memory. */
+        const val BATCH_BYTES: Long = 8L * 1024 * 1024
     }
 }

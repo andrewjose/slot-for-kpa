@@ -287,6 +287,109 @@ class SaveImporterTest {
         assertEquals(listOf(SaveKey("mGBA", "A", "srm")), events.imported.single().second)
     }
 
+    // Review M5: a write that fails half-way never leaves a cut-off save.
+
+    @Test fun aCutOffWritePutsThePreviousFileBack() {
+        val g = testGame("A.gba", "mGBA")
+        val s = MemorySaveStore()
+        at(g, s)
+        val old = b(7, 64)
+        s.put("mGBA/A.srm", old, mtime = 1)
+        var cuts = 0
+        s.cutWrites = { cuts++ == 0 } // the import's write is cut, the put-back goes through
+        val zip = zipOf(Triple(SaveKey("mGBA", "A", "srm"), b(1, 64), 500L))
+        val imp = importer(backups())
+        val result = imp.apply(opener(zip), imp.plan(opener(zip), LibraryIndex(listOf(g))), ConflictPolicy.DEFAULT)
+        val r = result.games.single()
+        assertEquals(GameImportStatus.FAILED, r.status)
+        assertTrue(r.written.isEmpty())
+        assertTrue(r.message, r.message.contains("put back"))
+        assertArrayEquals(old, s.bytes("mGBA/A.srm"))
+        assertTrue(adopt.marked.isEmpty())
+        assertTrue(events.imported.isEmpty())
+        assertEquals(1, result.failed.size)
+    }
+
+    @Test fun aCutOffNewFileGetsThePrivateWorkingCopy() {
+        // The folder had no A.srm; the game's live save is the private copy, so that goes there.
+        val g = testGame("A.gba", "mGBA")
+        val s = MemorySaveStore()
+        val priv = tmp.newFolder()
+        locator.map[g.uri] = SaveLocation(s, "mGBA", priv, SaveLocationKind.FOLDER)
+        val live = b(9, 64)
+        java.io.File(priv, "A.srm").writeBytes(live)
+        var cuts = 0
+        s.cutWrites = { cuts++ == 0 }
+        val zip = zipOf(Triple(SaveKey("mGBA", "A", "srm"), b(1, 64), 500L))
+        val imp = importer(backups())
+        val plan = imp.plan(opener(zip), LibraryIndex(listOf(g)))
+        val result = imp.apply(opener(zip), plan, ConflictPolicy.OVERWRITE_ALL)
+        assertEquals(GameImportStatus.FAILED, result.games.single().status)
+        assertArrayEquals(live, s.bytes("mGBA/A.srm"))
+    }
+
+    @Test fun aCutOffWriteThatCannotBePutBackSaysSo() {
+        val g = testGame("A.gba", "mGBA")
+        val s = MemorySaveStore()
+        at(g, s)
+        s.put("mGBA/A.srm", b(7, 64), mtime = 1)
+        s.cutWrites = { true }
+        val zip = zipOf(Triple(SaveKey("mGBA", "A", "srm"), b(1, 64), 500L))
+        val imp = importer(backups())
+        val r = imp.apply(opener(zip), imp.plan(opener(zip), LibraryIndex(listOf(g))), ConflictPolicy.DEFAULT)
+            .games.single()
+        assertEquals(GameImportStatus.FAILED, r.status)
+        assertTrue(r.message, r.message.contains("could not be put back"))
+    }
+
+    // Review L6: the saves are read in bounded passes, not all at once.
+
+    @Test fun savesAreReadInPassesOfWholeGames() {
+        val games = (1..5).map { testGame("G$it.gba", "mGBA") }
+        val s = MemorySaveStore()
+        games.forEach { at(it, s) }
+        val zip = zipOf(*games.mapIndexed { i, g -> Triple(g.primaryKey, b(i, 100), 1L) }.toTypedArray())
+        var opens = 0
+        val counting = { opens++; opener(zip)() }
+        val imp = importer(backups())
+        val plan = imp.plan(opener(zip), LibraryIndex(games))
+        val result = imp.apply(counting, plan, ConflictPolicy.DEFAULT, batchBytes = 250)
+        assertEquals(5, result.gamesImported)
+        assertEquals(3, opens) // 2 + 2 + 1 games of 100 bytes in passes of at most 250
+        games.forEachIndexed { i, g -> assertArrayEquals(b(i, 100), s.bytes("mGBA/${g.saveStem}.srm")) }
+        // The default reads everything in one pass when it fits.
+        opens = 0
+        importer(backups()).apply(counting, plan, ConflictPolicy.OVERWRITE_ALL)
+        assertEquals(1, opens)
+    }
+
+    @Test fun aLaterPassThatCannotBeReadReportsTheRestAsFailed() {
+        val games = (1..3).map { testGame("G$it.gba", "mGBA") }
+        val s = MemorySaveStore()
+        games.forEach { at(it, s) }
+        val zip = zipOf(*games.mapIndexed { i, g -> Triple(g.primaryKey, b(i, 100), 1L) }.toTypedArray())
+        val imp = importer(backups())
+        val plan = imp.plan(opener(zip), LibraryIndex(games))
+        var opens = 0
+        val flaky = {
+            opens++
+            if (opens == 1) opener(zip)() else java.io.ByteArrayInputStream(ByteArray(10))
+        }
+        val result = imp.apply(flaky, plan, ConflictPolicy.DEFAULT, batchBytes = 100)
+        assertEquals(1, result.gamesImported)
+        assertEquals(2, result.failed.size)
+        assertTrue(result.failed.all { it.written.isEmpty() && it.message.contains("archive") })
+        // A first pass that cannot be read throws, and nothing was written.
+        val fresh = MemorySaveStore()
+        games.forEach { at(it, fresh) }
+        try {
+            imp.apply({ java.io.ByteArrayInputStream(ByteArray(10)) }, plan, ConflictPolicy.DEFAULT, batchBytes = 100)
+            fail("expected ArchiveException")
+        } catch (e: ArchiveException) {
+            assertTrue(fresh.writes.isEmpty())
+        }
+    }
+
     @Test fun aFailingMarkerIsReportedButTheImportStands() {
         val g = testGame("A.gba", "mGBA")
         val s = MemorySaveStore()
