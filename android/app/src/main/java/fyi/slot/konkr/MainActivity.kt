@@ -2037,7 +2037,7 @@ open class MainActivity : Activity() {
                 // No save anywhere for this game but slot.'s mirror or a
                 // backup has one: offer it (3.0.17). Never stops a launch.
                 try {
-                    saveUi.restoreOnLaunch(rawUri, name, ext, core)
+                    saveUi.restoreOnLaunch(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves)
                 } catch (error: Exception) {
                     Log.w(TAG, "Restore on launch skipped", error)
                 }

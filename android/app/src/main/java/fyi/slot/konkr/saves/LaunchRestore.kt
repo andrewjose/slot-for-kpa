@@ -24,6 +24,14 @@ internal object LaunchRestore {
         return LaunchDecision.Offer(candidate)
     }
 
+    /**
+     * Restore-on-launch is not offered for a GBA game while Share GBA Saves is on: its save can be
+     * under the other core's name or in the share journal, which [decide]'s local check does not
+     * see, so an offer could put an old copy over a save that exists.
+     */
+    fun skipForSharedGba(romExt: String, shareGbaSaves: Boolean): Boolean =
+        shareGbaSaves && romExt.equals("gba", ignoreCase = true)
+
     /** The source named by [candidate], to pass to [SaveRestore.restore]. */
     fun sourceOf(candidate: Candidate, sources: List<SaveSource>): SaveSource? =
         sources.firstOrNull { it.name == candidate.source }

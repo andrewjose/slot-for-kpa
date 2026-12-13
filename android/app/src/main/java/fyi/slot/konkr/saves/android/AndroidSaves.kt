@@ -384,9 +384,15 @@ internal class AndroidSaves(
         return makeGame(request.uri, filename, ext, known?.platform ?: request.platform, core)
     }
 
-    /** The game being launched (ext = the cart's own extension, core = its save folder name). */
-    fun gameForLaunch(rawUri: String, romName: String, romExt: String, coreFolder: String): LibraryGame? =
-        makeGame(rawUri, romName, romExt.lowercase(), Systems.platformFor(romExt) ?: "", coreFolder)
+    /**
+     * The game being launched (ext = the cart's own extension, core = its save folder name), with
+     * the save stem the launch itself uses ([saveStem], from `RetroArchStorage.target`): not derived
+     * again from the document name, which differs for zips and disc sets.
+     */
+    fun gameForLaunch(rawUri: String, romName: String, romExt: String, coreFolder: String, saveStem: String): LibraryGame? {
+        if (!LibraryCache.validStem(saveStem)) return null
+        return LibraryGame(rawUri, romName, romExt.lowercase(), Systems.platformFor(romExt) ?: "", coreFolder, saveStem)
+    }
 
     /** The game that was just ejected ([coreKey] is the libretro key from the save-flush payload). */
     fun gameForExit(rawUri: String, coreKey: String): LibraryGame? {

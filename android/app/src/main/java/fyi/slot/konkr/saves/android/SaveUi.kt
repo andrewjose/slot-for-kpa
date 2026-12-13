@@ -43,6 +43,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** Texts and paging that need no Android classes (unit-tested). */
 internal object SaveUiText {
@@ -548,10 +549,22 @@ internal class SaveUi(
      * logged and the launch goes on normally.
      *
      * @param romExt the cart's own extension (the embedded one for a zip), [coreFolder] its save folder name.
+     * @param saveStem the stem this launch's saves use (`RetroArchStorage.target(...).stem`), taken as is.
+     * @param shareGbaSaves Share GBA Saves is on for this launch: a GBA game is then never offered a
+     *   copy (its save may live under the other core or in the share journal, which this check
+     *   does not see).
      */
-    fun restoreOnLaunch(rawUri: String, romName: String, romExt: String, coreFolder: String) {
+    fun restoreOnLaunch(
+        rawUri: String,
+        romName: String,
+        romExt: String,
+        coreFolder: String,
+        saveStem: String,
+        shareGbaSaves: Boolean,
+    ) {
         try {
-            val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder) ?: return
+            if (LaunchRestore.skipForSharedGba(romExt, shareGbaSaves)) return
+            val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return
             val decision = saves.events.beforeLaunch(game)
             if (decision !is LaunchDecision.Offer) return
             val candidate = decision.candidate
@@ -575,6 +588,7 @@ internal class SaveUi(
     private fun askUseCopy(game: LibraryGame, candidate: Candidate): Boolean {
         val ready = CountDownLatch(1)
         val use = AtomicBoolean(false)
+        val shown = AtomicReference<Screen?>(null)
         ui {
             if (!alive()) {
                 ready.countDown()
@@ -590,6 +604,7 @@ internal class SaveUi(
                         ready.countDown()
                     }
                     s.go("START WITHOUT") { ready.countDown() }
+                    shown.set(s)
                     s.show()
                 } catch (e: Exception) {
                     Log.e(TAG, "Cannot open the restore question", e)
@@ -598,7 +613,18 @@ internal class SaveUi(
             }
         }
         // No answer starts the game without restoring: nothing is lost either way.
-        return ready.await(120L, TimeUnit.SECONDS) && use.get()
+        val answered = ready.await(120L, TimeUnit.SECONDS)
+        if (!answered) {
+            // The question goes away with the timeout, so it is not left over the game.
+            ui {
+                try {
+                    shown.getAndSet(null)?.dialog?.dismiss()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cannot close the restore question", e)
+                }
+            }
+        }
+        return answered && use.get()
     }
 
     // --- Exit and Reset hooks ------------------------------------------------------------------

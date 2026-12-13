@@ -1,6 +1,7 @@
 package fyi.slot.konkr.saves
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -118,5 +119,13 @@ class LaunchRestoreTest {
         val list = backups.list(env.game)
         assertEquals(1, list.size)
         assertEquals(BackupReason.EXIT, list[0].reason)
+    }
+
+    @Test fun sharedGbaSavesSkipTheOfferOnlyForGba() {
+        assertTrue(LaunchRestore.skipForSharedGba("gba", true))
+        assertTrue(LaunchRestore.skipForSharedGba("GBA", true))
+        assertFalse(LaunchRestore.skipForSharedGba("gba", false))
+        assertFalse(LaunchRestore.skipForSharedGba("gb", true))
+        assertFalse(LaunchRestore.skipForSharedGba("nes", true))
     }
 }
