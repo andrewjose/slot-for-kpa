@@ -202,7 +202,9 @@ internal object ArtGuess {
             .filter { it.isNotBlank() }.distinct()
         // A fan translation with no region in its name is of a Japanese
         // release: its box art first (Andrew, 2026-11-27).
-        val region = clues.region ?: regionOf(clues.filename)
+        // The explicit tag is HomeCartLabels.artRegion's, the one the Home
+        // case shape uses, so a "(Japan, USA)" N64 box is the US one.
+        val region = clues.region ?: HomeCartLabels.artRegion(clues.filename)
             ?: if (translated(clues.filename)) "JAPAN" else null
         val disc = discOf(clues.filename)
         val scored = ArrayList<Pick>()

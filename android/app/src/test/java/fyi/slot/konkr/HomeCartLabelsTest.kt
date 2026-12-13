@@ -58,6 +58,23 @@ class HomeCartLabelsTest {
     }
 
     @Test
+    fun artRegionFollowsTheExplicitTagTheCaseShapeUses() {
+        assertEquals("USA", HomeCartLabels.artRegion("Game (Japan, USA).z64"))
+        assertEquals("EUROPE", HomeCartLabels.artRegion("Game (Japan, Europe).z64"))
+        assertEquals("JAPAN", HomeCartLabels.artRegion("Game (Asia).z64"))
+        assertEquals("OTHER", HomeCartLabels.artRegion("Game (Taiwan) [T-En].z64"))
+        assertEquals("USA", HomeCartLabels.artRegion("Game (ue) [T-En].sfc"))
+        assertEquals("JAPAN", HomeCartLabels.artRegion("Game (j) [T-En].sfc"))
+        // A finer ArtGuess name in the same group is kept.
+        assertEquals("WORLD", HomeCartLabels.artRegion("Game (World).z64"))
+        assertEquals("FRANCE", HomeCartLabels.artRegion("Game (France).sfc"))
+        assertEquals("KOREA", HomeCartLabels.artRegion("Game (Korea) [T-En].sfc"))
+        // No explicit tag: null, so callers keep translation -> Japan and the header.
+        assertNull(HomeCartLabels.artRegion("Game [T-En].z64"))
+        assertNull(HomeCartLabels.artRegion("Game.z64"))
+    }
+
+    @Test
     fun neoGeoPocketAndWonderSwanCartsHaveTheirOwnShellAndLabelRegions() {
         assertEquals(25, HomeCartLabels.systemId(Systems.NGP))
         assertEquals(45, HomeCartLabels.systemId(Systems.WS))

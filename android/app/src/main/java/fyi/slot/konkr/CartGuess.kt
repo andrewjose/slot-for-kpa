@@ -63,7 +63,7 @@ internal object CartGuess {
      * header's.
      */
     fun preferredRegion(platform: String, filename: String, head: ByteArray?): String? =
-        ArtGuess.regionOf(filename)
+        HomeCartLabels.artRegion(filename)
             ?: if (ArtGuess.translated(filename)) "JAPAN" else headerRegion(platform, head)
 
     /**

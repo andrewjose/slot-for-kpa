@@ -29,6 +29,17 @@ class LaunchBoxArtTest {
         assertEquals("Japan", LaunchBoxArt.pickRegion(mapOf("Japan" to "x.jpg"), "Anything (USA).iso"))
     }
 
+    @Test fun theBoxRegionIsTheCaseShapesExplicitTag() {
+        val crisis = LaunchBoxArt.parse(list)[2].boxes
+        assertEquals("North America", LaunchBoxArt.pickRegion(crisis, "Crisis Core (Japan, USA).iso"))
+        assertEquals("Europe", LaunchBoxArt.pickRegion(crisis, "Crisis Core (Japan, Europe).iso"))
+        assertEquals("Japan", LaunchBoxArt.pickRegion(crisis, "Crisis Core (Asia).iso"))
+        assertEquals("North America", LaunchBoxArt.pickRegion(crisis, "Crisis Core (Taiwan) [T-En].iso"))
+        assertEquals("North America", LaunchBoxArt.pickRegion(crisis, "Crisis Core (ue) [T-En].iso"))
+        assertEquals("Japan", LaunchBoxArt.pickRegion(crisis, "Crisis Core (j) [T-En].iso"))
+        assertEquals("Japan", LaunchBoxArt.pickRegion(crisis, "Crisis Core (j).iso"))
+    }
+
     private val withMedia = """
         Super Mario 64		North America=sm64-box.jpg	Japan=sm64-cart-jp.png;North America=sm64-cart-na.png
         Metal Slug 3			World=ms3-cart.png

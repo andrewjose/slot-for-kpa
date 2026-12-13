@@ -133,6 +133,28 @@ internal object HomeCartLabels {
         }
     }
 
+    private val EUROPEAN = setOf("EUROPE", "FRANCE", "GERMANY", "SPAIN", "ITALY", "AUSTRALIA", "BRAZIL")
+    private val JUE = setOf("JAPAN", "USA", "WORLD") + EUROPEAN
+
+    /** The file name's explicit region for box and label art, in ArtGuess's
+     *  words (JAPAN, USA, EUROPE...): the same tag that picks the Home case
+     *  shape (explicitRegion), so a fetched cover never disagrees with its
+     *  well: "(Japan, USA)" is USA, "(Asia)" and "(j)" JAPAN. A finer
+     *  ArtGuess name of the same group is kept ("(World)" stays WORLD,
+     *  "(France)" FRANCE). A region outside J/U/E is its ArtGuess name, else
+     *  "OTHER" ("(Taiwan)"): never Japan. Null only when the name has no
+     *  region tag; callers then apply translation -> JAPAN and the header. */
+    internal fun artRegion(filename: String): String? {
+        val own = ArtGuess.regionOf(filename)
+        return when (explicitRegion(filename)) {
+            null -> null
+            "J" -> "JAPAN"
+            "U" -> if (own == "WORLD") own else "USA"
+            "E" -> if (own != null && own in EUROPEAN) own else "EUROPE"
+            else -> own?.takeIf { it !in JUE } ?: "OTHER"
+        }
+    }
+
     /** One region rule everywhere: file-name tag, else a fan translation is
      *  Japanese, else the ROM header. Explicit multi-region names keep the
      *  old preference (USA, then Europe; Japan only when it is alone). */
