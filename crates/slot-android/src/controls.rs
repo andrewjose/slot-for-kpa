@@ -261,7 +261,7 @@ impl Controls {
     }
 
     /// Follow a controller actually used in a menu. The caller handles the
-    /// playing / listen / Multiplayer gates (`follow_menu_button`). This runs
+    /// game / Controls page / listen / Multiplayer gates (`follow_menu_button`). This runs
     /// before `claim_free_port`: following makes the pad known and gives it
     /// Port 1, so the old first-seen Port 2 claim cannot also fire.
     ///
@@ -392,11 +392,16 @@ pub struct Moment {
     pub second_player: bool,
 }
 
-/// Only a real button used in an ordinary menu may move Port 1. Keeping this
-/// gate pure lets the no-play / no-listen / no-Multiplayer regression tests run
-/// without constructing an EGL-backed Engine.
-pub fn follow_menu_button(moment: Moment, listening: bool, multiplayer: bool, stick: bool) -> bool {
-    !moment.playing && !listening && !multiplayer && !stick
+/// Only a real button used in an ordinary menu may move Port 1: never with a
+/// game loaded (in it or on its pause menu, where Player 2 presses too), never
+/// on the Controls pages (Settings > Controls, a port's page, Hotkeys, a
+/// system's Controls: Port 2 is set up there from the Port 2 pad), never
+/// while a Map / Detect listens, in Multiplayer or from a stick. Keeping this
+/// gate pure lets its regression tests run without an EGL-backed Engine.
+pub fn follow_menu_button(moment: Moment, game_loaded: bool, controls_page: bool,
+    listening: bool, multiplayer: bool, stick: bool) -> bool
+{
+    !moment.playing && !game_loaded && !controls_page && !listening && !multiplayer && !stick
 }
 
 /// Where a key pressed on `port` (None: on no port) goes. `code` is already
@@ -1450,20 +1455,24 @@ mod tests {
     }
 
     #[test]
-    fn a_mid_game_listen_multiplayer_or_stick_press_never_follows_the_menu() {
+    fn a_game_pause_controls_page_listen_multiplayer_or_stick_press_never_follows() {
         let menu = Moment { playing: false, second_player: false };
         let game = Moment { playing: true, second_player: true };
-        assert!(follow_menu_button(menu, false, false, false));
-        for (moment, listening, multiplayer, stick) in [
-            (game, false, false, false),
-            (menu, true, false, false),
-            (menu, false, true, false),
-            (menu, false, false, true),
+        assert!(follow_menu_button(menu, false, false, false, false, false));
+        for (moment, game_loaded, controls_page, listening, multiplayer, stick) in [
+            (game, true, false, false, false, false),
+            (menu, false, false, true, false, false),
+            (menu, false, false, false, true, false),
+            (menu, false, false, false, false, true),
+            // A paused game: a menu is up, but the game is still loaded.
+            (menu, true, false, false, false, false),
+            // Settings > Controls and its pages, from the shelf.
+            (menu, false, true, false, false, false),
         ] {
             let mut controls = Controls::default();
             let before = controls.clone();
             let connected = vec![BUILTIN.into(), PAD.into()];
-            if follow_menu_button(moment, listening, multiplayer, stick) {
+            if follow_menu_button(moment, game_loaded, controls_page, listening, multiplayer, stick) {
                 controls.follow_menu_pad(PAD, &connected);
             }
             assert_eq!(controls, before, "the ineligible press changes no port");

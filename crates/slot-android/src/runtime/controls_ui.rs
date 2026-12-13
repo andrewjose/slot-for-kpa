@@ -57,6 +57,13 @@ pub(crate) fn menu_swap() -> bool {
         .is_some_and(|keys| keys.controls.menu_swap_ab)
 }
 
+/// Settings > Controls and the pages under it: a press there sets controllers
+/// up (Port 2 from the Port 2 pad), so it never moves Port 1 by itself.
+pub(super) fn controls_page(overlay: &ShelfOverlay) -> bool {
+    matches!(overlay, ShelfOverlay::ControlsSettings { .. } | ShelfOverlay::ControlsPort { .. }
+        | ShelfOverlay::Hotkeys { .. } | ShelfOverlay::LayoutPorts { .. } | ShelfOverlay::LayoutPort { .. })
+}
+
 impl Engine {
     fn controls_now(&self) -> u64 { self.born.elapsed().as_millis() as u64 }
 
@@ -356,7 +363,8 @@ impl Engine {
         let multiplayer = matches!(self.overlay, ShelfOverlay::Multiplayer)
             || self.game.as_ref().is_some_and(GameSession::in_multiplayer);
         let may_follow = self.controls.follow_menu_pad
-            && controls::follow_menu_button(moment, self.controls_listen.is_some(), multiplayer, stick);
+            && controls::follow_menu_button(moment, self.game.is_some(), controls_page(&self.overlay),
+                self.controls_listen.is_some(), multiplayer, stick);
         let followed = if may_follow {
             let connected = self.connected_fps();
             self.controls.follow_menu_pad(&fp, &connected)

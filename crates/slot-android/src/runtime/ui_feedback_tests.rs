@@ -969,6 +969,38 @@ fn the_first_pad_pressed_plays_when_android_lists_no_built_in_controls() {
 }
 
 #[test]
+fn a_pad_pressed_on_the_shelf_follows_but_not_on_the_controls_pages() {
+    use crate::controls::{Device, BUILTIN};
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.controls = Default::default();
+    let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false };
+    let pad = Device { id: 5, name: "Pad".into(), fp: "pad-fp".into(), sticks: true };
+    engine.controllers_changed(vec![own, pad]);
+    assert_eq!(engine.controls.on_port(0), Some(BUILTIN), "a controller-list change never follows");
+    // Settings > Controls (and a port's page): Port 2 is set up from the
+    // Port 2 pad, so its presses move nobody.
+    engine.controls.assign(1, "pad-fp");
+    for overlay in [ShelfOverlay::ControlsSettings { row: 0 },
+                    ShelfOverlay::ControlsPort { port: 1, row: 0 },
+                    ShelfOverlay::Hotkeys { row: 0 }] {
+        assert!(super::controls_ui::controls_page(&overlay));
+        engine.overlay = overlay;
+        engine.pad_key(5, 20, true, false);
+        engine.pad_key(5, 20, false, false);
+        assert_eq!(engine.controls.on_port(0), Some(BUILTIN), "no follow on {overlay:?}");
+        assert_eq!(engine.controls.on_port(1), Some("pad-fp"));
+    }
+    // The shelf: the pad takes Port 1, the handheld's own swaps to Port 2.
+    engine.overlay = ShelfOverlay::None;
+    assert!(engine.game.is_none() && !super::controls_ui::controls_page(&engine.overlay));
+    engine.pad_key(5, 20, true, false);
+    engine.pad_key(5, 20, false, false);
+    assert_eq!(engine.controls.on_port(0), Some("pad-fp"), "a shelf press follows");
+    assert_eq!(engine.controls.on_port(1), Some(BUILTIN), "the old Port 1 owner keeps a port");
+}
+
+#[test]
 fn shader_settings_open_from_a_home_consoles_shader_row() {
     use crate::lcd_params::{LcdPage, LcdSettings};
     use crate::settings::Shader;
