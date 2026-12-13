@@ -2,6 +2,10 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.17 — slot AJ (fork)
+
+- Curvature: two lighter steps. The Screen > Curvature cycle is now Off, Faint (0.2), Very Light (0.35), Light (0.5), Medium (1.0), Strong (1.6), and steps both ways without the old four-state wrap. Saved values 1/2/3 still load as Light/Medium/Strong; Faint is saved as 5 and Very Light as 4, and an unknown saved value loads as Off. Applies to the pause-menu Screen page and Settings > Screen. Not verified on device (how 0.2 and 0.35 look). See `docs/curvature.md`.
+
 ## v3.0.16 — slot AJ (fork)
 
 - Controls: **Settings > Controls > Follow the controller I use** (default ON) makes a pad used in an ordinary menu Player 1. The old Player 1 pad moves to an empty Player 2 slot, or becomes unassigned without displacing a deliberate Player 2 choice and still works in menus. Nothing follows during play or while a game is being inserted, in Multiplayer, during button mapping, from analog-stick input or from the slot. button. OFF keeps the 3.0.15 first-seen Port 2 behaviour. The setting is appended to Controls persistence and defaults ON when an older file has no key. See `docs/controls.md`.

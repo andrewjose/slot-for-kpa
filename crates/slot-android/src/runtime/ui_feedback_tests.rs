@@ -885,20 +885,58 @@ fn playstation_pad_and_cards_are_emulation_settings() {
 }
 
 #[test]
-fn curvature_is_a_setting_with_four_levels() {
+fn curvature_is_a_setting_with_six_levels() {
+    use crate::settings::Settings;
     assert_eq!(MENU_TEXT[CURVE_ROW], "Curvature");
-    let mut s = crate::settings::Settings::default();
+    let names = ["OFF", "FAINT", "VERY LIGHT", "LIGHT", "MEDIUM", "STRONG"];
+    let mut s = Settings::default();
     assert_eq!(s.curve(), 0.0, "flat unless asked");
-    assert_eq!(SETTING_VALUE_NAMES[5], "OFF");
-    s.change(CURVE_KEY, true);
-    assert_eq!(SETTING_VALUE_NAMES[CURVE_VALUE + s.curvature as usize - 1], "LIGHT");
-    s.change(CURVE_KEY, true);
-    assert_eq!(s.curve(), 1.0, "Medium is crt-pi's own barrel");
-    s.change(CURVE_KEY, true);
-    s.change(CURVE_KEY, true);
-    assert_eq!(s.curvature, 0, "Strong wraps to Off");
-    s.change(CURVE_KEY, false);
-    assert_eq!(SETTING_VALUE_NAMES[CURVE_VALUE + s.curvature as usize - 1], "STRONG");
+    // Forward: every state in order, then wraps.
+    let mut seen = vec![];
+    for _ in 0..6 {
+        seen.push(SETTING_VALUE_NAMES[curve_face(s.curvature)]);
+        assert!(s.change(CURVE_KEY, true));
+    }
+    assert_eq!(seen, names);
+    assert_eq!(s.curvature, 0, "wrapped to Off");
+    // Backward visits them in reverse and wraps.
+    let mut back = vec![];
+    for _ in 0..6 {
+        assert!(s.change(CURVE_KEY, false));
+        back.push(SETTING_VALUE_NAMES[curve_face(s.curvature)]);
+    }
+    let mut rev = names.to_vec();
+    rev.reverse();
+    assert_eq!(back, rev);
+    assert_eq!(s.curvature, 0);
+    // The amounts strictly increase along the cycle; Medium is crt-pi's barrel.
+    let amounts: Vec<f32> = Settings::CURVE_CYCLE.iter()
+        .map(|&l| Settings { curvature: l, ..Settings::default() }.curve()).collect();
+    assert!(amounts.windows(2).all(|w| w[0] < w[1]), "{amounts:?}");
+    assert_eq!(amounts, [0.0, 0.2, 0.35, 0.5, 1.0, 1.6]);
+    // Every level has a name, and the old saved values keep theirs.
+    for l in 0..6u8 { assert!(curve_face(l) < SETTING_VALUE_NAMES.len()); }
+    assert_eq!(SETTING_VALUE_NAMES[curve_face(1)], "LIGHT");
+    assert_eq!(SETTING_VALUE_NAMES[curve_face(2)], "MEDIUM");
+    assert_eq!(SETTING_VALUE_NAMES[curve_face(3)], "STRONG");
+    // Out-of-range values are safe.
+    let bad = Settings { curvature: 200, ..Settings::default() };
+    assert_eq!(bad.curve(), 0.0);
+    assert_eq!(SETTING_VALUE_NAMES[curve_face(200)], "OFF");
+    assert_eq!(Settings::curve_step(200, true), 5);
+}
+
+#[test]
+fn a_saved_curvature_loads_with_its_old_name_and_bad_values_clamp() {
+    use crate::settings::Settings;
+    let dir = std::env::temp_dir().join(format!("slot-curv-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (saved, name) in [(1, "LIGHT"), (2, "MEDIUM"), (3, "STRONG"), (4, "VERY LIGHT"), (5, "FAINT"), (9, "OFF")] {
+        std::fs::write(dir.join("slot-konkr-settings.json"), format!(r#"{{"curvature":{saved}}}"#)).unwrap();
+        let s = Settings::load(&dir);
+        assert_eq!(SETTING_VALUE_NAMES[curve_face(s.curvature)], name, "saved {saved}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
