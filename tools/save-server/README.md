@@ -21,7 +21,7 @@ is kept in a `_versions` folder on the server, so you can always get an old save
 
 Quick start (Windows, no Docker):
 1. Double-click `make-desktop-shortcut.ps1` (right-click > Run with PowerShell) once to get a desktop shortcut.
-2. Run the shortcut. First time it asks for a user name and password. Leave the window open.
+2. Windows one-shot instead of the manual steps: run `setup-save-server.bat` (asks for administrator rights; login, start at boot, nightly snapshot, `tailscale serve`; `--dry-run` previews). Otherwise: run the shortcut. First time it asks for a user name and password. Leave the window open.
 3. In a terminal: `tailscale serve --bg --https=443 http://127.0.0.1:8080`
 4. Once: run `make-snapshot-task.ps1` (right-click > Run with PowerShell). It asks first, then sets up a nightly backup copy of your saves and a desktop shortcut "slot Save Server - Snapshot now".
 5. In slot: Settings > Library > Cloud Saves. Server address `https://<pc>.<tailnet>.ts.net/`, your user, password, a device name. Sync Mode (Options) starts on MANUAL: press SYNC NOW to sync; switch to AUTOMATIC for sync on eject and launch checks.
