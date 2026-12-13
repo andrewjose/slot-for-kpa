@@ -46,6 +46,7 @@
     </queries>
     <application
         android:allowBackup="false"
+        android:hasFragileUserData="true"
         android:networkSecurityConfig="@xml/ra_network_security_config"
         android:label="slot."
         android:icon="@mipmap/ic_launcher"
