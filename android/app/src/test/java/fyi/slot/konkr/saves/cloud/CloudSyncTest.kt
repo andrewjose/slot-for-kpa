@@ -47,7 +47,7 @@ class CloudSyncTest {
         val backups = SaveBackups(backupStore, locator, clock)
         val index: SaveIndex = SaveIndex.open(File(tmp.newFolder(), "index.tsv"))
         val markers = ArrayList<String>()
-        val restore = SaveRestore(backups, locator, NoSaveEvents) { g, l ->
+        val restore = SaveRestore(backups, locator, NoSaveEvents) { g, l, _ ->
             // what the folder holds when the adopt marker is written
             markers.add(l.store.read(l.path(g.primaryKey))?.let { String(it) } ?: "<none>")
         }
