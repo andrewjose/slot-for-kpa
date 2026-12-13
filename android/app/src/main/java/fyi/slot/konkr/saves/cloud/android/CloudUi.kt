@@ -252,12 +252,16 @@ internal class CloudUi(
             runAsync = { task ->
                 val before = sync.lastReport
                 net.execute {
+                    // Automatic-only work (the push after an eject): a mode change to MANUAL or
+                    // OFF made while it waited in the queue cancels it. SYNC NOW never comes here.
+                    if (!prefs.autoConfigured) return@execute
                     task()
                     val report = sync.lastReport
                     if (report != null && report !== before) finished(sync, report, interactive = false)
                 }
             },
             status = CloudStatusHub.machine,
+            paused = { g -> prefs.isPaused(g.core, g.saveStem) },
         )
         return Engine(url, user, password, dav, sync, events).also { engine = it }
     }
@@ -906,11 +910,13 @@ internal class CloudUi(
                 is LaunchCheck.Offer -> offer(e.sync, game, check.candidate)
                 is LaunchCheck.Asks -> {
                     CloudStatusHub.machine.setPending(e.sync.pendingConflicts().size)
-                    toast("The cloud save for ${game.title} was not used: it needs your choice " +
-                        "(Settings > Library > Cloud Saves > CHOOSE SAVES).")
+                    toast(CloudUiText.needsChoiceToast(game.title))
                 }
             }
-            if (!wait) network("background check") { e.sync.backgroundCheck(game) }
+            if (!wait) network("background check") {
+                // Automatic only: not after a switch to MANUAL/OFF or a pause made meanwhile.
+                if (prefs.autoConfigured && !prefs.isPaused(game.core, game.saveStem)) e.sync.backgroundCheck(game)
+            }
         } catch (error: Exception) {
             Log.w(TAG, "Cloud check before launch skipped", error)
         }
@@ -940,6 +946,11 @@ internal class CloudUi(
         when (sync.launchCheck(game, waitForCloud = true)) {
             is LaunchCheck.Pulled -> toast("Using the newer cloud save for ${game.title}.")
             LaunchCheck.NotChecked -> toast("Couldn't get the cloud save. ${CloudUiText.NOT_CHECKED}.")
+            is LaunchCheck.Asks -> {
+                // Same as beforeLaunch: the player said yes, but the files now need a choice.
+                CloudStatusHub.machine.setPending(sync.pendingConflicts().size)
+                toast(CloudUiText.needsChoiceToast(game.title))
+            }
             else -> {}
         }
     }
@@ -969,6 +980,7 @@ internal class CloudUi(
     fun afterLibraryScan() {
         if (!prefs.autoConfigured) return
         network("background sync") {
+            if (!prefs.autoConfigured) return@network // switched to MANUAL or OFF while queued
             val e = engine() ?: return@network
             if (isPlaying()) return@network
             val library = localIo.call { saves.library() }

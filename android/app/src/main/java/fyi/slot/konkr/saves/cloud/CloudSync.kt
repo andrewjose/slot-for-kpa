@@ -212,6 +212,12 @@ internal enum class ConflictReason {
 
     /** 3.0.18 (G4): both changed and this device's clock is too far off the server's to compare times. */
     CLOCK_SKEW,
+
+    /**
+     * Both changed and the sync mode is MANUAL: no launch check ever ran, so the newer time is
+     * never trusted and the player chooses (whatever the times say).
+     */
+    MANUAL_MODE,
 }
 
 /** A file whose cloud and device copies both exist and differ and that the player must decide. */
@@ -1243,7 +1249,8 @@ internal class CloudSync(
             var reason = when {
                 baseSha == null -> ConflictReason.NEVER_SYNCED
                 stale -> ConflictReason.UNCHECKED
-                skewed && !manualMode() -> ConflictReason.CLOCK_SKEW
+                manualMode() -> ConflictReason.MANUAL_MODE
+                skewed -> ConflictReason.CLOCK_SKEW
                 else -> ConflictReason.CHANGED_BOTH
             }
             // G1: a replace (either way) by a much smaller copy asks. The sizes must be known:
@@ -1812,11 +1819,16 @@ internal class CloudEvents(
     private val runAsync: (() -> Unit) -> Unit,
     /** The status bar's cloud icon (null: not tracked). */
     private val status: CloudStatusMachine? = null,
+    /** G5: the game's cloud sync is paused (checked again when the queued push runs). */
+    private val paused: (LibraryGame) -> Boolean = { false },
 ) : SaveEvents {
     override fun gameExited(game: LibraryGame) {
         try {
             if (!enabled()) return
             runAsync {
+                // The push may wait behind other work: a switch to MANUAL or OFF, or a pause,
+                // made since it was queued cancels it (SYNC NOW does not go through here).
+                if (!enabled() || paused(game)) return@runAsync
                 try {
                     if (status == null) sync.syncGame(game)
                     else status.tracked({ sync.pendingConflicts().size }) { sync.syncGame(game) }

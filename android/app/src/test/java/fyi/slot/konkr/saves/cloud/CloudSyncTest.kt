@@ -327,7 +327,7 @@ class CloudSyncTest {
         dev.local("C", t0 + 20_000)
         val report = dev.done(dev.syncAll())
         assertEquals(1, report.conflicts.size)
-        assertEquals(ConflictReason.CHANGED_BOTH, report.conflicts.single().reason)
+        assertEquals(ConflictReason.MANUAL_MODE, report.conflicts.single().reason)
         assertEquals("B", dev.remoteText())
         assertEquals("C", dev.localText())
         assertTrue(dev.versions().isEmpty())
@@ -797,6 +797,37 @@ class CloudSyncTest {
         CloudEvents(dev.sync, { true }, { throw IllegalStateException("shut down") }).gameExited(dev.game)
         CloudEvents(dev.sync, { throw IllegalStateException("prefs") }, { it() }).gameExited(dev.game)
         dev.dav.assertSafe()
+    }
+
+    @Test fun aQueuedPushIsCancelledByAModeChangeOrAPauseMadeWhileItWaited() {
+        val dev = Device()
+        dev.establish("A")
+        dev.local("B", t0 + 10_000)
+        val queued = ArrayList<() -> Unit>()
+        var automatic = true
+        var paused = false
+        val events = CloudEvents(dev.sync, { automatic }, { queued.add(it) }, paused = { paused })
+        // queued while AUTOMATIC, then the player switched to MANUAL before it ran
+        events.gameExited(dev.game)
+        automatic = false
+        queued.removeAt(0)()
+        assertEquals("A", dev.remoteText())
+        // queued, then the game was paused
+        automatic = true
+        events.gameExited(dev.game)
+        paused = true
+        queued.removeAt(0)()
+        assertEquals("A", dev.remoteText())
+        // still wanted when it runs: it pushes
+        paused = false
+        events.gameExited(dev.game)
+        queued.removeAt(0)()
+        assertEquals("B", dev.remoteText())
+        // SYNC NOW (not through CloudEvents) is unaffected by MANUAL
+        dev.manual = true
+        dev.local("C", t0 + 20_000)
+        dev.done(dev.syncAll())
+        assertEquals("C", dev.remoteText())
     }
 
     @Test fun cloudSourceUsesTheLaunchBudget() {

@@ -97,6 +97,19 @@ class CloudUiLogicTest {
         val unchecked = text(ConflictReason.UNCHECKED)
         assertTrue(unchecked, unchecked.contains("without the cloud being checked") && !unchecked.contains("never synced"))
         for (t in listOf(never, both, unchecked)) assertTrue(t.endsWith("Which one should be kept?"))
+        // MANUAL: its own reason, never the "times cannot say" wording
+        val manual = text(ConflictReason.MANUAL_MODE)
+        assertTrue(manual, manual.endsWith("Sync mode is Manual: choose which to keep."))
+        assertFalse(manual, manual.contains("times cannot say"))
+        assertTrue(both, both.contains("times cannot say"))
+        // every reason has wording (the when stays exhaustive)
+        for (r in ConflictReason.values()) assertTrue(r.name, text(r).startsWith("Game (srm): this device's copy"))
+    }
+
+    @Test fun aChoiceNeededAtLaunchOrAfterUseCloudSaveHasOneToast() {
+        val t = CloudUiText.needsChoiceToast("Zelda")
+        assertEquals("The cloud save for Zelda was not used: it needs your choice " +
+            "(Settings > Library > Cloud Saves > CHOOSE SAVES).", t)
     }
 
     @Test fun aNewServerOrUserNeedsTheTypedPassword() {

@@ -44,6 +44,11 @@ import java.util.concurrent.FutureTask
 internal object CloudUiText {
     const val TITLE = "CLOUD SAVES"
     const val NOT_CHECKED = "Cloud saves not checked"
+
+    /** The launch check (or USE CLOUD SAVE) found a choice to make: the cloud save was not used. */
+    fun needsChoiceToast(title: String): String =
+        "The cloud save for $title was not used: it needs your choice " +
+            "(Settings > Library > Cloud Saves > CHOOSE SAVES)."
     const val BLOCKED = "Save and Eject first, then sync."
     const val HTTPS_HELP = "Use the https:// address that 'tailscale serve' gives your PC " +
         "(https://<pc>.<tailnet>.ts.net/, see tools/save-server/README.md)."
@@ -201,8 +206,12 @@ internal object CloudUiText {
                     "so nothing is replaced without you."
             ConflictReason.CLOCK_SKEW ->
                 "both changed since the last sync, and this device's clock is too far off the server's to tell which is newer."
+            ConflictReason.MANUAL_MODE ->
+                "both changed since the last sync. Sync mode is Manual: choose which to keep."
         }
-        return "${c.game.title} (${c.key.ext}): $copies $why Which one should be kept?"
+        // MANUAL_MODE's wording already asks for the choice.
+        val question = if (c.reason == ConflictReason.MANUAL_MODE) "" else " Which one should be kept?"
+        return "${c.game.title} (${c.key.ext}): $copies $why$question"
     }
 
     /** The shown name of a server for the "retype the password" rule: lower-case host and port. */
