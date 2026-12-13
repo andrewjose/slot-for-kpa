@@ -92,7 +92,7 @@ class SaveBackupsTest {
             BackupSource.NAME, env.game.primaryKey, privateCopy.files.single().sha256, privateCopy.createdMs,
             privateCopy.files.single().size, privateCopy.id.path, "private",
         )
-        val result = SaveRestore(b, env.locator, NoSaveEvents) { _, _ -> }.restore(env.game, candidate, source)
+        val result = SaveRestore(b, env.locator, NoSaveEvents) { _, _, _ -> }.restore(env.game, candidate, source)
         assertTrue(result is RestoreResult.Done)
         assertEquals("private-copy", env.folderText("srm"))
     }

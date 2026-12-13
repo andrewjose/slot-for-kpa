@@ -316,14 +316,15 @@ internal class AndroidSaves(
     }
 
     /** WP5's launch marker: the next launch uses the save that was just written. It holds the
-     *  SHA-256 of the .srm now in the folder, so it only counts while the folder still has it. */
-    val adoptMarker = AdoptMarker { game, location ->
+     *  SHA-256 of the .srm now in the folder, so it only counts while the folder still has it,
+     *  and the extensions of the extras that were actually written (only those are adopted). */
+    val adoptMarker = AdoptMarker { game, location, written ->
         when (location.kind) {
             SaveLocationKind.FOLDER, SaveLocationKind.WITH_ROMS -> {
                 val srm = location.store.read(location.path(game.primaryKey))
                 RetroArchStorage.stage(
                     RetroArchStorage.adoptMarker(filesDir, game.uri, game.core),
-                    RetroArchStorage.adoptMarkerContent(srm),
+                    RetroArchStorage.adoptMarkerContent(srm, written.map { it.ext }),
                 )
             }
             SaveLocationKind.PRIVATE_ONLY ->
@@ -331,7 +332,7 @@ internal class AndroidSaves(
         }
     }
 
-    val restore: SaveRestore by lazy { SaveRestore(backups, locator, events) { game, location -> adoptMarker.mark(game, location) } }
+    val restore: SaveRestore by lazy { SaveRestore(backups, locator, events) { game, location, written -> adoptMarker.mark(game, location, written) } }
 
     val importer: SaveImporter by lazy { SaveImporter(locator, backups, adoptMarker, events) }
 

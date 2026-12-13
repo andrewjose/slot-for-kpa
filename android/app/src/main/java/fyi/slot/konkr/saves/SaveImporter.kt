@@ -10,10 +10,12 @@ import java.io.InputStream
  * Called after a game's save was written to its location: the glue writes the WP5 launch marker
  * (RetroArchStorage.adoptMarker for a folder or with-ROMs location, markStateStale for
  * PRIVATE_ONLY, see [SaveLocation.kind]) so the next launch uses the new save without asking.
- * May throw; the importer catches it and reports it.
+ * [written] are the files that actually went in: only their extras (.nv, .mcr...) are adopted
+ * over slot.'s private copies at that launch (review N2). May throw; the caller catches it and
+ * reports it.
  */
 internal fun interface AdoptMarker {
-    fun mark(game: LibraryGame, location: SaveLocation)
+    fun mark(game: LibraryGame, location: SaveLocation, written: List<SaveKey>)
 }
 
 /**
@@ -320,7 +322,7 @@ internal class SaveImporter(
         var message = failure
         if (written.isNotEmpty()) {
             try {
-                adopt.mark(game, location)
+                adopt.mark(game, location, written.toList())
             } catch (e: Exception) {
                 message = (if (message.isEmpty()) "" else "$message; ") +
                     "launch marker not written (${e.message ?: "error"})"

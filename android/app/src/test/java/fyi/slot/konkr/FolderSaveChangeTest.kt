@@ -255,6 +255,61 @@ class FolderSaveChangeTest {
         }
     }
 
+    // Review N2: the marker names the extras Restore or Import wrote; only those are adopted.
+
+    @Test fun theMarkerListsTheExtrasThatWereWritten() {
+        val text = String(RetroArchStorage.adoptMarkerContent(pasted, listOf("srm", "MCR", "nv", "nv")), Charsets.UTF_8)
+        assertEquals(RetroArchStorage.digestOf(pasted) + "\nexts=mcr,nv", text)
+        val marker = text.toByteArray(Charsets.UTF_8)
+        // Line 1 keeps its meaning.
+        assertTrue(RetroArchStorage.adoptMarkerMatches(marker, pasted))
+        assertFalse(RetroArchStorage.adoptMarkerMatches(marker, slotSave))
+        assertEquals(setOf("mcr", "nv"), RetroArchStorage.adoptMarkerExtras(marker))
+        // Extras only, no .srm in the folder.
+        val none = RetroArchStorage.adoptMarkerContent(null, listOf("flash"))
+        assertTrue(RetroArchStorage.adoptMarkerMatches(none, null))
+        assertEquals(setOf("flash"), RetroArchStorage.adoptMarkerExtras(none))
+        // No extras written: one line, as before.
+        assertEquals(RetroArchStorage.digestOf(pasted),
+            String(RetroArchStorage.adoptMarkerContent(pasted, listOf("srm")), Charsets.UTF_8))
+    }
+
+    @Test fun oldOrOddMarkersAdoptNoExtras() {
+        val oneLine = RetroArchStorage.adoptMarkerContent(pasted)
+        assertEquals(emptySet<String>(), RetroArchStorage.adoptMarkerExtras(oneLine))
+        assertEquals(emptySet<String>(), RetroArchStorage.adoptMarkerExtras(oneLine + '\n'.code.toByte()))
+        assertEquals(emptySet<String>(), RetroArchStorage.adoptMarkerExtras(null))
+        assertEquals(emptySet<String>(), RetroArchStorage.adoptMarkerExtras(ByteArray(4096) { 'a'.code.toByte() }))
+        // Tolerant: CRLF, spaces, junk entries dropped, unknown lines ignored.
+        val crlf = (RetroArchStorage.digestOf(pasted) + "\r\nnote=x\r\nexts= nv , ../x ,,MCR\r\n").toByteArray()
+        assertTrue(RetroArchStorage.adoptMarkerMatches(crlf, pasted))
+        assertEquals(setOf("nv", "mcr"), RetroArchStorage.adoptMarkerExtras(crlf))
+        // "exts=" on line 1 is not a hash: the marker does not count at all.
+        assertFalse(RetroArchStorage.adoptMarkerMatches("exts=nv".toByteArray(), null))
+    }
+
+    @Test fun anExtraTheMarkerDoesNotNameKeepsThePrivateCopy() {
+        // The launch passes adopt = (ext in the marker's exts) to bringInFolderExtra per file.
+        val files = Files.createTempDirectory("slot-files").toFile()
+        try {
+            val backups = File(files, "Saves/FolderBackups/Geolith")
+            val nv = File(files, "Saves/Geolith/Game.nv")
+            val mcr = File(files, "Saves/Geolith/Game.mcr")
+            RetroArchStorage.stage(nv, byteArrayOf(1))
+            RetroArchStorage.stage(mcr, byteArrayOf(2))
+            val marker = RetroArchStorage.adoptMarkerContent(pasted, listOf("nv"))
+            val adopted = RetroArchStorage.adoptMarkerExtras(marker)
+            for ((file, folder) in listOf(nv to byteArrayOf(9), mcr to byteArrayOf(8))) {
+                RetroArchStorage.bringInFolderExtra(file, folder, file.extension in adopted, backups, "Game", 5L)
+            }
+            assertTrue(byteArrayOf(9).contentEquals(nv.readBytes()))
+            assertTrue(byteArrayOf(2).contentEquals(mcr.readBytes()))
+            assertEquals(listOf("Game.5.nv"), backups.list()!!.sorted())
+        } finally {
+            files.deleteRecursively()
+        }
+    }
+
     @Test fun markStateStaleWritesTheMarkerTheNativeSideReads() {
         val files = Files.createTempDirectory("slot-files").toFile()
         try {

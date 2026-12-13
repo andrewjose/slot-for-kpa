@@ -19,13 +19,14 @@ internal sealed class RestoreResult {
  * @param adoptMarker writes WP5's marker for the game ("the next launch uses the folder's
  *   save"): for FOLDER/WITH_ROMS `RetroArchStorage.adoptMarker(files, uri, core)`, for
  *   PRIVATE_ONLY it writes the private copy's state-stale marker (`markStateStale`) instead.
- *   It receives the location so it can tell which. Called after the files are in place.
+ *   It receives the location so it can tell which, and the keys written (only those extras
+ *   are adopted at the next launch). Called after ALL the files are in place.
  */
 internal class SaveRestore(
     private val backups: BackupsApi,
     private val locator: SaveLocator,
     private val events: SaveEvents,
-    private val adoptMarker: (LibraryGame, SaveLocation) -> Unit,
+    private val adoptMarker: (LibraryGame, SaveLocation, List<SaveKey>) -> Unit,
 ) {
     fun restore(game: LibraryGame, candidate: Candidate, source: SaveSource): RestoreResult {
         if (candidate.key.core != game.core || candidate.key.stem != game.saveStem) {
@@ -77,7 +78,7 @@ internal class SaveRestore(
 
         var warning: String? = null
         try {
-            adoptMarker(game, location)
+            adoptMarker(game, location, written.toList())
         } catch (e: Exception) {
             warning = "the restored save may not be picked up on the next launch: ${e.message}"
         }

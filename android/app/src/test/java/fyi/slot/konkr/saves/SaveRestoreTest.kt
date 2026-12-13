@@ -25,8 +25,12 @@ class SaveRestoreTest {
         val mirror = env.mirror()
         val spy = Spy()
         val markers = ArrayList<Pair<LibraryGame, SaveLocationKind>>()
+        val markedKeys = ArrayList<List<SaveKey>>()
         val events = CompositeSaveEvents(listOf(MirrorEvents(mirror, env.locator), spy))
-        val restore = SaveRestore(backups, env.locator, events) { g, l -> markers.add(g to l.kind) }
+        val restore = SaveRestore(backups, env.locator, events) { g, l, keys ->
+            markers.add(g to l.kind)
+            markedKeys.add(keys)
+        }
         val backupSource = BackupSource(backups)
     }
 
@@ -41,6 +45,8 @@ class SaveRestoreTest {
         assertEquals(RestoreResult.Done(listOf(env.game.key("srm"))), result)
         assertEquals("old-good", env.folderText("srm"))
         assertEquals(listOf(env.game to SaveLocationKind.FOLDER), f.markers)
+        // Review N2: the marker is told only the .srm went in (no extras to adopt).
+        assertEquals(listOf(listOf(env.game.key("srm"))), f.markedKeys)
         assertEquals(listOf(listOf(env.game.key("srm"))), f.spy.restored)
         assertEquals("old-good", String(f.mirror.read(env.game.key("srm"))!!))
         // the overwritten save is now a "restore" backup
@@ -65,7 +71,7 @@ class SaveRestoreTest {
         }
         val candidate = Candidate("test", game.primaryKey, sha256Hex(copy), 1, 64, "x", "copy")
         val markers = ArrayList<LibraryGame>()
-        val restore = SaveRestore(backups, locator, NoSaveEvents) { g, _ -> markers.add(g) }
+        val restore = SaveRestore(backups, locator, NoSaveEvents) { g, _, _ -> markers.add(g) }
         var cuts = 0
         folder.cutWrites = { cuts++ == 0 }
         val result = restore.restore(game, candidate, source)
@@ -115,7 +121,7 @@ class SaveRestoreTest {
             override fun before(game: LibraryGame, reason: BackupReason, label: String?): BackupOutcome =
                 BackupOutcome.Failed("disk full")
         }
-        val restore = SaveRestore(failing, env.locator, f.events) { _, _ -> error("no marker") }
+        val restore = SaveRestore(failing, env.locator, f.events) { _, _, _ -> error("no marker") }
         val cand = Candidate("mirror", env.game.primaryKey, "", 0, 4, "r", "l")
         val src = object : SaveSource {
             override val name = "mirror"
@@ -182,7 +188,7 @@ class SaveRestoreTest {
         val env = f.env
         env.putFolder("srm", "A")
         f.backups.before(env.game, BackupReason.MANUAL)
-        val restore = SaveRestore(f.backups, env.locator, f.events) { _, _ -> throw IllegalStateException("no space") }
+        val restore = SaveRestore(f.backups, env.locator, f.events) { _, _, _ -> throw IllegalStateException("no space") }
         val r = restore.restore(env.game, f.backupSource.latest(env.game.primaryKey)!!, f.backupSource)
         assertTrue(r is RestoreResult.Done)
         assertTrue((r as RestoreResult.Done).warning!!.contains("no space"))

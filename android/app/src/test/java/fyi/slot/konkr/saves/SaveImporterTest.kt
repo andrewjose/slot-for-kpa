@@ -284,7 +284,26 @@ class SaveImporterTest {
         assertEquals(listOf(SaveKey("mGBA", "A", "srm")), r.written)
         assertTrue(r.message.contains("A.rtc"))
         assertEquals(1, adopt.marked.size)
+        assertEquals(listOf(SaveKey("mGBA", "A", "srm")), adopt.writtenKeys.single())
         assertEquals(listOf(SaveKey("mGBA", "A", "srm")), events.imported.single().second)
+    }
+
+    // Review N2: the marker only names the extras that really went in.
+
+    @Test fun theMarkerIsGivenOnlyTheExtrasThatWereWritten() {
+        val g = testGame("Fight.neo", "Geolith", platform = "NEOGEO")
+        val s = MemorySaveStore()
+        at(g, s)
+        s.failWrites = { it.endsWith(".mcr") }
+        val zip = zipOf(
+            Triple(SaveKey("Geolith", "Fight", "srm"), b(1), 1L),
+            Triple(SaveKey("Geolith", "Fight", "nv"), b(2), 1L),
+            Triple(SaveKey("Geolith", "Fight", "mcr"), b(3), 1L),
+        )
+        val imp = importer(backups())
+        val result = imp.apply(opener(zip), imp.plan(opener(zip), LibraryIndex(listOf(g))), ConflictPolicy.DEFAULT)
+        assertEquals(GameImportStatus.FAILED, result.games.single().status)
+        assertEquals(listOf("srm", "nv"), adopt.writtenKeys.single().map { it.ext })
     }
 
     // Review M5: a write that fails half-way never leaves a cut-off save.

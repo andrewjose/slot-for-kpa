@@ -185,21 +185,48 @@ internal object RetroArchStorage {
     internal fun adoptMarker(files: File, romUri: String, core: String): File =
         File(files, "Saves/${romIdentity(romUri)}.${coreLower(core)}.adopt-folder.once")
 
-    /** The adopt marker's content when no .srm was in the folder (an import of extras only). */
+    /** The adopt marker's first line when no .srm was in the folder (an import of extras only). */
     internal const val ADOPT_NO_SRM = "none"
 
-    /** What the adopt marker holds: the SHA-256 hex of the .srm Restore or Import left in the
-     *  folder, or [ADOPT_NO_SRM]. The next launch adopts only while the folder still has it. */
-    internal fun adoptMarkerContent(folderSrm: ByteArray?): ByteArray =
-        (folderSrm?.takeIf { it.isNotEmpty() }?.let { digestOf(it) } ?: ADOPT_NO_SRM)
-            .toByteArray(Charsets.UTF_8)
+    /** What the adopt marker holds. Line 1: the SHA-256 hex of the .srm Restore or Import left
+     *  in the folder, or [ADOPT_NO_SRM]; the next launch adopts only while the folder still has
+     *  it. Line 2 (only when there are any): `exts=nv,mcr`, the extra save files (.nv, .mcr,
+     *  .flash, .ngf...) Restore or Import actually wrote; only those replace slot.'s private
+     *  copies at that launch (review N2). A one-line marker (earlier builds) adopts no extras. */
+    internal fun adoptMarkerContent(folderSrm: ByteArray?, extras: Collection<String> = emptyList()): ByteArray {
+        val sha = folderSrm?.takeIf { it.isNotEmpty() }?.let { digestOf(it) } ?: ADOPT_NO_SRM
+        val exts = extras.map { it.lowercase(Locale.ROOT) }
+            .filter { it != "srm" && isMarkerExt(it) }.distinct().sorted()
+        val text = if (exts.isEmpty()) sha else "$sha\n$ADOPT_EXTS_PREFIX${exts.joinToString(",")}"
+        return text.toByteArray(Charsets.UTF_8)
+    }
+
+    private const val ADOPT_EXTS_PREFIX = "exts="
+
+    private fun isMarkerExt(ext: String): Boolean =
+        ext.length in 1..10 && ext.all { it in 'a'..'z' || it in '0'..'9' }
+
+    /** The marker's lines, or null when it is missing or too big to be one. */
+    private fun adoptMarkerLines(marker: ByteArray?): List<String>? =
+        marker?.takeIf { it.size <= 256 }?.toString(Charsets.UTF_8)
+            ?.lines()?.map { it.trim() }
+
+    /** The extra save extensions (lower case, no dot) the marker says were written; empty for
+     *  a one-line marker, a missing one or garbage. */
+    internal fun adoptMarkerExtras(marker: ByteArray?): Set<String> {
+        val line = adoptMarkerLines(marker)?.drop(1)?.firstOrNull { it.startsWith(ADOPT_EXTS_PREFIX) }
+            ?: return emptySet()
+        return line.removePrefix(ADOPT_EXTS_PREFIX).split(',')
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it != "srm" && isMarkerExt(it) }.toSet()
+    }
 
     /** True when the marker still describes the folder's save: [folderSave] has the hash the
-     *  marker recorded. A marker without a hash (an earlier test build) or a folder save that
-     *  changed since (a sync, a paste, another device) does not count: the launch then goes on
-     *  as if there were no marker, and the "folder save changed" question can still be asked. */
+     *  marker recorded (line 1). A marker without a hash (an earlier test build) or a folder save
+     *  that changed since (a sync, a paste, another device) does not count: the launch then goes
+     *  on as if there were no marker, and the "folder save changed" question can still be asked. */
     internal fun adoptMarkerMatches(marker: ByteArray?, folderSave: ByteArray?): Boolean {
-        val recorded = marker?.takeIf { it.size <= 256 }?.toString(Charsets.UTF_8)?.trim() ?: return false
+        val recorded = adoptMarkerLines(marker)?.firstOrNull() ?: return false
         val save = folderSave?.takeIf { it.isNotEmpty() }
         return when {
             recorded == ADOPT_NO_SRM -> save == null
@@ -366,8 +393,9 @@ internal object RetroArchStorage {
         // Restore or Import put this save there: use it, without asking, but only while the
         // folder still holds the save they wrote (its hash is in the marker).
         val adoptFile = adoptMarker(files, target.romUri, target.core)
+        val adoptBytes = if (adoptFile.isFile) readAdoptMarker(adoptFile) else null
         val adopt = adoptFile.isFile && run {
-            val matches = adoptMarkerMatches(readAdoptMarker(adoptFile), folderSave)
+            val matches = adoptMarkerMatches(adoptBytes, folderSave)
             if (!matches) {
                 Log.w(TAG, "Adopt marker for ${target.core}/${target.stem} no longer matches the folder save; ignored")
                 if (!adoptFile.delete() && adoptFile.exists()) {
@@ -460,17 +488,20 @@ internal object RetroArchStorage {
         }
         // Geolith's NVRAM and memory card come from the folder only when
         // this device has none yet (the private copy is the live one), or
-        // when Restore or Import just put them there (adopt marker): then the
-        // private copy is kept in FolderBackups first.
+        // when Restore or Import just put that very file there (its extension
+        // is in the adopt marker): then the private copy is kept in
+        // FolderBackups first.
+        val adoptedExtras = if (adopt) adoptMarkerExtras(adoptBytes) else emptySet()
         target.savesTree?.let { root ->
             val stamp = System.currentTimeMillis()
             for (file in target.extraLocals) {
-                if (file.isFile && !adopt) continue
+                val adoptThis = file.name.substringAfterLast('.').lowercase(Locale.ROOT) in adoptedExtras
+                if (file.isFile && !adoptThis) continue
                 try {
                     val folder = readNamed(context, root, target.core, file.name, MAX_EXTRA_SAVE)
-                    if (bringInFolderExtra(file, folder, adopt,
+                    if (bringInFolderExtra(file, folder, adoptThis,
                             File(guardRoot, "FolderBackups/${target.core}"), target.stem, stamp)) {
-                        Log.i(TAG, "${file.name} brought in from the folder" + (if (adopt) " (adopted)" else ""))
+                        Log.i(TAG, "${file.name} brought in from the folder" + (if (adoptThis) " (adopted)" else ""))
                     }
                 } catch (error: Exception) {
                     Log.w(TAG, "${file.name} not brought in from the folder", error)

@@ -61,10 +61,13 @@ internal class RecordingEvents : SaveEvents {
 
 internal class RecordingAdopt : AdoptMarker {
     val marked = ArrayList<Pair<LibraryGame, SaveLocation>>()
+    /** The keys each [mark] call was given, in the same order as [marked]. */
+    val writtenKeys = ArrayList<List<SaveKey>>()
     var failWith: Exception? = null
-    override fun mark(game: LibraryGame, location: SaveLocation) {
+    override fun mark(game: LibraryGame, location: SaveLocation, written: List<SaveKey>) {
         failWith?.let { throw it }
         marked.add(game to location)
+        writtenKeys.add(written)
     }
 }
 
