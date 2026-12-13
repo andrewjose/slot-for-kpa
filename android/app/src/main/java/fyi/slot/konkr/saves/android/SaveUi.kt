@@ -28,6 +28,7 @@ import fyi.slot.konkr.saves.ImportPlan
 import fyi.slot.konkr.saves.LaunchDecision
 import fyi.slot.konkr.saves.LaunchRestore
 import fyi.slot.konkr.saves.LibraryGame
+import fyi.slot.konkr.saves.LooseSaves
 import fyi.slot.konkr.saves.RestoreResult
 import fyi.slot.konkr.saves.SaveKinds
 import fyi.slot.konkr.saves.SiblingAction
@@ -50,6 +51,21 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object SaveUiText {
     const val BLOCKED_RESTORE = "Save and Eject first, then restore from the shelf (Select, then Y)."
     const val BLOCKED_IMPORT = "Save and Eject first, then import saves."
+    const val IMPORT_SOURCES = "Import from a slot. saves zip, or from RetroArch saves found beside your games " +
+        "(named after the ROM, like Tetris.srm). You see what would change before anything is written."
+    const val LOOSE_TITLE = "FOUND BESIDE YOUR GAMES"
+
+    /** The toast when the ROM folders hold no usable loose saves. */
+    fun looseNoneFound(ambiguous: Int): String =
+        if (ambiguous > 0) "No saves beside your games could be matched: $ambiguous name${if (ambiguous == 1) " fits" else "s fit"} several games."
+        else "No saves were found beside your games."
+
+    /** What the plan dialog says first for saves found beside the games. */
+    fun loosePrefix(found: Int, ambiguous: Int): String {
+        val files = "$found save file${if (found == 1) "" else "s"} found beside your games"
+        val left = if (ambiguous > 0) " ($ambiguous more fit several games and are left out)" else ""
+        return "$files$left: "
+    }
     const val BACKUP_ROWS_PER_PAGE = 3
 
     fun exportDone(saves: Int, states: Int, notes: Int): String {
@@ -266,12 +282,24 @@ internal class SaveUi(
 
     // --- Import Saves (action 56) -------------------------------------------------------------
 
-    /** Library > Import Saves: pick a zip, show the plan, ask for the policy. */
+    /**
+     * Library > Import Saves: from a slot. saves zip, or from plain RetroArch saves found beside
+     * the ROMs (matched to library games by file name). Either way the plan is shown first and
+     * the player picks the policy.
+     */
     fun importSaves() {
         if (isPlaying()) {
             toast(SaveUiText.BLOCKED_IMPORT)
             return
         }
+        screen("IMPORT SAVES", SaveUiText.IMPORT_SOURCES) {
+            go("FROM A ZIP FILE") { pickImportZip() }
+            go("FOUND BESIDE YOUR GAMES") { planLooseImport() }
+            go("CANCEL") {}
+        }
+    }
+
+    private fun pickImportZip() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
@@ -288,10 +316,27 @@ internal class SaveUi(
         }
     }
 
+    /** Plain RetroArch saves beside the ROMs, as an in-memory archive through the same plan. */
+    private fun planLooseImport() {
+        work("looking for saves beside your games") {
+            val library = saves.library()
+            val scan = LooseSaves.scan(library, saves.looseFolders())
+            for (w in scan.warnings) Log.i(TAG, "Saves beside the games: $w")
+            if (scan.found == 0) {
+                toast(SaveUiText.looseNoneFound(scan.ambiguous.size))
+                return@work
+            }
+            val opener = scan.opener
+            val plan = saves.importer.plan(opener, library, saves.knownCores)
+            ui { showImportPlan(opener, plan, SaveUiText.LOOSE_TITLE, SaveUiText.loosePrefix(scan.found, scan.ambiguous.size)) }
+        }
+    }
+
     private fun planImport(uri: Uri) {
         work("reading the zip") {
+            val opener: () -> InputStream = { openStream(uri) }
             val plan = try {
-                saves.importer.plan({ openStream(uri) }, saves.library(), saves.knownCores)
+                saves.importer.plan(opener, saves.library(), saves.knownCores)
             } catch (e: ArchiveException) {
                 toast("That file is not a slot. saves zip: ${e.message ?: "unreadable"}")
                 return@work
@@ -303,36 +348,36 @@ internal class SaveUi(
                 toast("There are no saves in that file.")
                 return@work
             }
-            ui { showImportPlan(uri, plan) }
+            ui { showImportPlan(opener, plan, "IMPORT SAVES", "") }
         }
     }
 
-    private fun showImportPlan(uri: Uri, plan: ImportPlan) {
+    private fun showImportPlan(opener: () -> InputStream, plan: ImportPlan, title: String, prefix: String) {
         val writable = plan.count(ImportClass.NEW) + plan.count(ImportClass.NEWER) + plan.count(ImportClass.OLDER)
-        val message = StringBuilder(plan.summary()).append('.')
+        val message = StringBuilder(prefix).append(plan.summary()).append('.')
         if (plan.statesIgnored > 0) message.append(" ${plan.statesIgnored} save states in the file are not imported.")
         if (plan.rejected.isNotEmpty()) message.append(" ${plan.rejected.size} unsafe entries were ignored.")
         if (plan.ambiguousItems.isNotEmpty()) message.append(" ${plan.ambiguousItems.size} names fit several games and are skipped.")
-        screen("IMPORT SAVES", message.toString()) {
+        screen(title, message.toString()) {
             if (writable == 0) {
                 go("CLOSE") {}
             } else {
-                go("OVERWRITE OLDER ONLY") { applyImport(uri, plan, ConflictPolicy.OVERWRITE_OLDER) }
-                go("SKIP EXISTING") { applyImport(uri, plan, ConflictPolicy.SKIP) }
-                go("OVERWRITE ALL") { applyImport(uri, plan, ConflictPolicy.OVERWRITE_ALL) }
+                go("OVERWRITE OLDER ONLY") { applyImport(opener, plan, ConflictPolicy.OVERWRITE_OLDER) }
+                go("SKIP EXISTING") { applyImport(opener, plan, ConflictPolicy.SKIP) }
+                go("OVERWRITE ALL") { applyImport(opener, plan, ConflictPolicy.OVERWRITE_ALL) }
                 go("CANCEL") {}
             }
         }
     }
 
-    private fun applyImport(uri: Uri, plan: ImportPlan, policy: ConflictPolicy) {
+    private fun applyImport(opener: () -> InputStream, plan: ImportPlan, policy: ConflictPolicy) {
         work("the import") {
             if (isPlaying()) {
                 toast(SaveUiText.BLOCKED_IMPORT)
                 return@work
             }
             val result = try {
-                saves.importer.apply({ openStream(uri) }, plan, policy)
+                saves.importer.apply(opener, plan, policy)
             } catch (e: ArchiveException) {
                 toast("Couldn't read the zip again: ${e.message ?: "error"}. Nothing was changed.")
                 return@work

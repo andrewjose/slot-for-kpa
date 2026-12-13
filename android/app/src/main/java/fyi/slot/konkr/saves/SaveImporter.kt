@@ -1,5 +1,7 @@
 package fyi.slot.konkr.saves
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -60,6 +62,94 @@ internal object SaveWrites {
         if (file.isFile && file.length() in 1L..SaveKinds.MAX_SAVE.toLong()) file.readBytes() else null
     } catch (e: IOException) {
         null
+    }
+}
+
+/**
+ * What [LooseSaves.scan] found beside the ROMs. [zip] is an in-memory slot. saves archive of the
+ * matched files (each under its game's own core and save stem, source "loose"), so the normal
+ * import plan and apply read it like a zip the player picked: [opener].
+ */
+internal class LooseScan(
+    val zip: ByteArray,
+    /** Save files put in [zip]. */
+    val found: Int,
+    /** Files whose name fits several library games: left out, never guessed. */
+    val ambiguous: List<String>,
+    /** Unreadable or too large files, and folders that could not be listed. */
+    val warnings: List<String>,
+) {
+    val opener: () -> InputStream get() = { ByteArrayInputStream(zip) }
+}
+
+/**
+ * Import Saves > FOUND BESIDE YOUR GAMES: plain RetroArch saves sitting beside the ROMs (no core
+ * folder, named after the ROM: "Tetris.srm"), matched to library games by file name with
+ * [LibraryIndex.matchLoose], the same matching Export uses for them. Reads only.
+ */
+internal object LooseSaves {
+    /** The most save data one scan keeps in memory; the rest is reported in [LooseScan.warnings]. */
+    const val MAX_BYTES: Long = 64L * 1024 * 1024
+
+    fun scan(index: LibraryIndex, folders: List<LooseFolder>, clock: () -> Long = System::currentTimeMillis,
+             maxBytes: Long = MAX_BYTES): LooseScan {
+        val ambiguous = ArrayList<String>()
+        val warnings = ArrayList<String>()
+        val out = ByteArrayOutputStream()
+        val writer = SaveArchiveWriter(out)
+        writer.addSaveNames("")
+        var found = 0
+        var total = 0L
+        var full = false
+        for (folder in folders) {
+            if (full) break
+            val entries = try {
+                folder.store.list(folder.dir)
+            } catch (e: Exception) {
+                warnings.add("${folder.dir}: could not be listed")
+                continue
+            }
+            for (entry in entries) {
+                if (entry.isDir) continue
+                val match = index.matchLoose(entry.name) ?: continue
+                val path = SaveStorePaths.join(folder.dir, entry.name)
+                if (match.games.size != 1) {
+                    ambiguous.add(path)
+                    continue
+                }
+                val game = match.games[0]
+                if (match.ext !in SaveKinds.extsFor(game.core)) continue
+                if (total + entry.size > maxBytes) {
+                    warnings.add("$path: left out, the scan holds at most ${maxBytes / (1024 * 1024)} MiB")
+                    full = true
+                    break
+                }
+                val bytes = try {
+                    folder.store.read(path)
+                } catch (e: IOException) {
+                    warnings.add("$path: could not be read (${e.message})")
+                    continue
+                } catch (e: IllegalArgumentException) {
+                    warnings.add("$path: unsafe path")
+                    continue
+                }
+                if (bytes == null) {
+                    warnings.add("$path: too large or unreadable")
+                    continue
+                }
+                if (bytes.isEmpty()) continue
+                // Under the game's own core and stem: the plan matches it exactly, and a second
+                // file for the same game (another folder) is refused as a duplicate name.
+                if (!writer.addSave(game.key(match.ext), bytes, entry.mtime, "loose", game.platform, game.filename)) {
+                    warnings.add("$path: another file beside the ROMs is already used for ${game.title}")
+                    continue
+                }
+                found++
+                total += bytes.size
+            }
+        }
+        writer.finish(SaveArchiveWriter.isoTime(clock()), "slot.", "this device", false)
+        return LooseScan(out.toByteArray(), found, ambiguous, warnings)
     }
 }
 

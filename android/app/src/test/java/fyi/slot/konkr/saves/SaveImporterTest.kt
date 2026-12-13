@@ -455,6 +455,79 @@ class SaveImporterTest {
         }
     }
 
+    // Review L9: Import > FOUND BESIDE YOUR GAMES (plain RetroArch saves beside the ROMs).
+
+    @Test fun looseSavesBesideTheRomsGoThroughTheImportPlan() {
+        val tetris = testGame("Tetris.gba", "mGBA")
+        val zelda = testGame("Zelda.gb", "Gambatte", platform = "GB", stem = "Zelda [1a2b3c4d]")
+        val dest = MemorySaveStore()
+        at(tetris, dest)
+        at(zelda, dest)
+        dest.put("mGBA/Tetris.srm", b(1), mtime = 100)
+        val roms = MemorySaveStore()
+        roms.put("GBA/Tetris.srm", b(2), mtime = 500) // newer than the save folder's
+        roms.put("GBA/Tetris.gba", b(9)) // the ROM itself
+        roms.put("GB/Zelda.srm", b(3), mtime = 50) // ROM stem; the game's save stem has a suffix
+        roms.put("GB/Zelda.rtc", b(4), mtime = 50)
+        roms.put("GB/Nobody.srm", b(5)) // no such game
+        val index = LibraryIndex(listOf(tetris, zelda))
+        val scan = LooseSaves.scan(index, listOf(LooseFolder(roms, "GBA"), LooseFolder(roms, "GB")), { 0L })
+        assertEquals(3, scan.found)
+        assertTrue(scan.ambiguous.isEmpty())
+
+        val imp = importer(backups())
+        val plan = imp.plan(scan.opener, index)
+        fun item(stem: String, ext: String) = plan.items.single { it.key?.stem == stem && it.key?.ext == ext }
+        assertEquals(ImportClass.NEWER, item("Tetris", "srm").cls)
+        assertEquals(ImportClass.NEW, item("Zelda [1a2b3c4d]", "srm").cls)
+        assertEquals(ImportClass.NEW, item("Zelda [1a2b3c4d]", "rtc").cls)
+        assertTrue(plan.items.all { it.entry.source == "loose" })
+
+        val result = imp.apply(scan.opener, plan, ConflictPolicy.DEFAULT)
+        assertEquals(3, result.filesWritten)
+        assertArrayEquals(b(2), dest.bytes("mGBA/Tetris.srm"))
+        assertArrayEquals(b(3), dest.bytes("Gambatte/Zelda [1a2b3c4d].srm"))
+        assertArrayEquals(b(4), dest.bytes("Gambatte/Zelda [1a2b3c4d].rtc"))
+        // Backed up first, marked for the next launch, and the ROM folders were only read.
+        assertEquals(2, adopt.marked.size)
+        assertTrue(roms.writes.isEmpty())
+    }
+
+    @Test fun looseNamesThatFitSeveralGamesAreLeftOut() {
+        val a = testGame("Tetris.gba", "mGBA")
+        val c = testGame("Tetris.nes", "FCEUmm", platform = "NES")
+        val roms = MemorySaveStore()
+        roms.put("Tetris.srm", b(5))
+        roms.put("Tetris.nv", b(6))
+        val scan = LooseSaves.scan(LibraryIndex(listOf(a, c)), listOf(LooseFolder(roms, "")))
+        assertEquals(0, scan.found)
+        assertEquals(listOf("Tetris.nv", "Tetris.srm"), scan.ambiguous)
+    }
+
+    @Test fun aSecondLooseFileForTheSameGameIsReportedNotUsed() {
+        val g = testGame("Tetris.gba", "mGBA")
+        val roms = MemorySaveStore()
+        roms.put("A/Tetris.srm", b(1))
+        roms.put("B/Tetris.srm", b(2))
+        val scan = LooseSaves.scan(LibraryIndex(listOf(g)), listOf(LooseFolder(roms, "A"), LooseFolder(roms, "B")))
+        assertEquals(1, scan.found)
+        assertEquals(1, scan.warnings.size)
+        assertTrue(scan.warnings[0].startsWith("B/Tetris.srm"))
+        val plan = importer(backups()).plan(scan.opener, LibraryIndex(listOf(g)))
+        val bytes = ByteArrayOutputStream()
+        SaveArchiveReader.readEntries(scan.opener, plan.contents, setOf("mGBA/Tetris.srm")) { _, data -> bytes.write(data) }
+        assertArrayEquals(b(1), bytes.toByteArray())
+    }
+
+    @Test fun theLooseScanStopsAtItsMemoryCap() {
+        val games = (1..3).map { testGame("G$it.gba", "mGBA") }
+        val roms = MemorySaveStore()
+        games.forEach { roms.put("${it.saveStem}.srm", b(1, 100)) }
+        val scan = LooseSaves.scan(LibraryIndex(games), listOf(LooseFolder(roms, "")), maxBytes = 250)
+        assertEquals(2, scan.found)
+        assertTrue(scan.warnings.single().contains("at most"))
+    }
+
     @Test fun looseRetroArchSavesBesideTheRomsExportAndRestoreToTheCore() {
         val g = testGame("Tetris.gba", "mGBA")
         val folder = MemorySaveStore()
