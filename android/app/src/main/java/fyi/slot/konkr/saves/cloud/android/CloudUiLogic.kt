@@ -107,7 +107,9 @@ internal object CloudUiText {
 
     const val OPTIONS_HELP = "Sync mode: OFF does nothing. MANUAL syncs only when you press SYNC NOW. " +
         "AUTOMATIC also checks the cloud before a launch and uploads when you eject. " +
-        "Wait for cloud check (AUTOMATIC only) makes a launch wait up to 2 seconds for the cloud."
+        "Wait for cloud check (AUTOMATIC only) makes a launch wait up to 2 seconds for the cloud. " +
+        "Sync save states also sends the state slot. makes when you eject (AUTOMATIC) or on SYNC NOW, " +
+        "so another device can resume from that moment (with the save it goes with)."
 
     /** The status line kept after a sync. Null leaves the previous one. */
     fun statusAfter(outcome: SyncOutcome, time: String): String? = when (outcome) {
@@ -166,9 +168,11 @@ internal object CloudUiText {
     }
 
     /** What a finished sync tells the player in a toast (null: nothing worth a toast). */
-    fun syncToast(report: SyncReport, interactive: Boolean, pendingConflicts: Int): String? {
+    /** [states]: the save states' summary of the same SYNC NOW, or null when states did not run. */
+    fun syncToast(report: SyncReport, interactive: Boolean, pendingConflicts: Int, states: String? = null): String? {
         val parts = ArrayList<String>()
         if (interactive) parts.add("Cloud saves: ${report.summary()}.")
+        if (interactive && states != null) parts.add(states.replaceFirstChar { it.uppercase() } + ".")
         report.notices.firstOrNull()?.let {
             parts.add(it + if (report.notices.size > 1) " (+${report.notices.size - 1} more)" else "")
         }

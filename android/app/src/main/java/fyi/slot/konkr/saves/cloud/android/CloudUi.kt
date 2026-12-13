@@ -38,6 +38,7 @@ import fyi.slot.konkr.saves.cloud.Redact
 import fyi.slot.konkr.saves.cloud.Resolution
 import fyi.slot.konkr.saves.cloud.Side
 import fyi.slot.konkr.saves.cloud.SyncOutcome
+import fyi.slot.konkr.saves.cloud.StateReport
 import fyi.slot.konkr.saves.cloud.SyncReport
 import fyi.slot.konkr.saves.cloud.WebDavApi
 import fyi.slot.konkr.saves.cloud.WebDavClient
@@ -114,6 +115,16 @@ internal class CloudUi(
     private val cloudDir: File get() = File(activity.filesDir, "SaveCloud").apply { mkdirs() }
 
     private val marks: CloudMarks by lazy { CloudMarks(File(cloudDir, "marks.tsv")) }
+
+    /** Cloud save states (3.0.18): the resume state after an eject, on its own thread. */
+    val states: CloudStatesUi by lazy {
+        CloudStatesUi(activity, gameLoader, uiHandler, isPlaying, saveUi, prefs,
+            CloudStatePrefs(SharedPrefsStore(activity.getSharedPreferences(CloudPrefs.FILE, Context.MODE_PRIVATE))),
+            backend = { engine()?.let { it.dav to it.sync } },
+            // MANUAL: states move only on SYNC NOW. OFF: CloudStatesUi.enabled needs prefs.configured.
+            manualMode = { !prefs.automatic },
+        )
+    }
 
     /** `_replaced/` for games whose saves only live in slot. (no save folder). */
     private val replacedFallback: FileSaveStore by lazy { FileSaveStore(cloudDir) }
@@ -466,6 +477,18 @@ internal class CloudUi(
     }
 
     private fun optionsPage() {
+        // The undo row needs a file read: off the UI thread first.
+        gameLoader.execute {
+            val label = try {
+                states.undoLabel()
+            } catch (e: Exception) {
+                null
+            }
+            ui { optionsPage(label) }
+        }
+    }
+
+    private fun optionsPage(undoLabel: String?) {
         screen(
             "CLOUD SAVE OPTIONS",
             CloudUiText.OPTIONS_HELP,
@@ -482,6 +505,9 @@ internal class CloudUi(
                 prefs.waitBeforeLaunch = !prefs.waitBeforeLaunch
                 waitToggle?.text = CloudUiText.toggle("WAIT FOR CLOUD CHECK", prefs.waitBeforeLaunch)
             }
+            var statesToggle: TextView? = null
+            statesToggle = stay(states.toggleLabel()) { statesToggle?.text = states.toggle() }
+            undoLabel?.let { label -> go(label) { states.undoLast() } }
             go("BACK") { showPage() }
         }
     }
@@ -545,8 +571,19 @@ internal class CloudUi(
         }
         CloudUiText.statusAfter(outcome, now())?.let { prefs.lastStatus = it }
         when (outcome) {
-            is SyncOutcome.Done -> finished(e.sync, outcome.report, interactive)
-            is SyncOutcome.NeedsFirstSyncConfirmation -> if (interactive) ui { firstSyncPlan(outcome.plan) }
+            is SyncOutcome.Done -> if (interactive && states.enabled) {
+                // SYNC NOW: one report for saves and save states, once the states are done.
+                states.afterSavesSync(library, interactive = true) { statesReport ->
+                    finished(e.sync, outcome.report, interactive = true, statesReport = statesReport)
+                }
+            } else {
+                finished(e.sync, outcome.report, interactive)
+                states.afterSavesSync(library, interactive)
+            }
+            is SyncOutcome.NeedsFirstSyncConfirmation -> if (interactive) {
+                val statesLine = states.firstSyncPlanText(library)
+                ui { firstSyncPlan(outcome.plan, statesLine) }
+            }
             SyncOutcome.GameRunning -> if (interactive) toast(CloudUiText.BLOCKED)
             SyncOutcome.AlreadyRunning -> if (interactive) toast("A cloud sync is already running.")
             SyncOutcome.NotStarted -> {}
@@ -555,19 +592,20 @@ internal class CloudUi(
     }
 
     /** After any finished sync: status line, toast, and (when the player asked) the choices. */
-    private fun finished(sync: CloudSync, report: SyncReport, interactive: Boolean) {
+    private fun finished(sync: CloudSync, report: SyncReport, interactive: Boolean, statesReport: StateReport? = null) {
         try {
-            prefs.lastStatus = CloudUiText.statusAfter(report, now())
+            prefs.lastStatus = CloudUiText.statusAfter(report, now()) +
+                (statesReport?.let { " | " + it.summary() } ?: "")
             val pending = sync.pendingConflicts()
-            CloudUiText.syncToast(report, interactive, pending.size)?.let { toast(redact(it)) }
+            CloudUiText.syncToast(report, interactive, pending.size, statesReport?.summary())?.let { toast(redact(it)) }
             if (interactive && pending.isNotEmpty()) ui { conflictsFlow(pending, 0) }
         } catch (e: Exception) {
             Log.w(TAG, "Cloud saves: report failed", e)
         }
     }
 
-    private fun firstSyncPlan(plan: FirstSyncPlan) {
-        screen("FIRST CLOUD SYNC", plan.message()) {
+    private fun firstSyncPlan(plan: FirstSyncPlan, statesLine: String = "") {
+        screen("FIRST CLOUD SYNC", plan.message() + statesLine) {
             go("SYNC") {
                 toast("Syncing cloud saves...")
                 network("first sync") { syncAll(confirmed = true, interactive = true) }

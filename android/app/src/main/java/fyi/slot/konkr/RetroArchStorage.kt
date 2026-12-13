@@ -368,6 +368,24 @@ internal object RetroArchStorage {
             target.statesTree?.let { root -> readNamed(context, root, target.core, stateName, MAX_STATE) }
         }
         val statePrint = stateTree?.let { lastSynced(files, it, target.core, stateName) }
+        // Cloud Saves (3.0.18): a resume state slot. took from the cloud leaves a one-shot
+        // marker naming that state and the save it was taken with. PAIRED: the save in use is
+        // that save, so the state resumes even though the save was just restored; UNPAIRED: the
+        // save in use is another one, so the state is set aside and the game boots from its save.
+        val cloudMarker = File(guardRoot, "${target.romIdentity}.$coreLower.cloud-state.once")
+        val cloudMarkerBytes = if (cloudMarker.isFile) try { cloudMarker.readBytes() } catch (_: Exception) { null } else null
+        fun cloudState(usedSave: ByteArray?): fyi.slot.konkr.saves.cloud.StateMarker.Verdict {
+            if (cloudMarkerBytes == null) return fyi.slot.konkr.saves.cloud.StateMarker.Verdict.NONE
+            val state = try {
+                if (target.statesTree != null) stateRead.value
+                else target.stateDefaultLocal.takeIf { it.isFile }?.readBytes()
+            } catch (_: Exception) { null }
+            return fyi.slot.konkr.saves.cloud.StateMarker.verdict(cloudMarkerBytes,
+                state?.let { digestOf(it) }, usedSave?.takeIf { it.isNotEmpty() }?.let { digestOf(it) })
+        }
+        fun dropCloudMarker() {
+            if (cloudMarker.isFile && !cloudMarker.delete()) Log.w(TAG, "Cloud state marker not cleared")
+        }
         val stateOutside = lazy {
             val folderState = stateRead.value
             stateChangedOutside(folderState, statePrint,
@@ -431,9 +449,14 @@ internal object RetroArchStorage {
                         val stamp = System.currentTimeMillis()
                         stage(File(guardRoot, "FolderBackups/${target.core}/${target.stem}.$stamp.srm"), it)
                     }
-                    stage(File(guardRoot, "${target.romIdentity}.$coreLower.state-stale.once"),
-                        byteArrayOf(1))
-                    Log.i(TAG, "Folder save chosen for ${target.core}/${target.stem}; slot.'s resume point set aside")
+                    if (cloudState(folderSave) == fyi.slot.konkr.saves.cloud.StateMarker.Verdict.PAIRED) {
+                        Log.i(TAG, "Cloud save and the cloud state taken with it: resuming that state " +
+                            "for ${target.core}/${target.stem}")
+                    } else {
+                        stage(File(guardRoot, "${target.romIdentity}.$coreLower.state-stale.once"),
+                            byteArrayOf(1))
+                        Log.i(TAG, "Folder save chosen for ${target.core}/${target.stem}; slot.'s resume point set aside")
+                    }
                 }
                 FolderSaveChoice.RESUME -> {
                     // The folder's save stays beside slot.'s, under a dated name.
@@ -471,13 +494,21 @@ internal object RetroArchStorage {
         if (adopt) {
             // No save folder: the restored save is the private copy itself.
             if (saveTree == null && ownPrivate != null &&
-                hasResumePoint(context, target) { stateRead.value }) {
+                hasResumePoint(context, target) { stateRead.value } &&
+                cloudState(ownPrivate) != fyi.slot.konkr.saves.cloud.StateMarker.Verdict.PAIRED) {
                 markStateStale(files, target.romUri, target.core)
             }
             if (!adoptFile.delete() && adoptFile.exists()) {
                 Log.w(TAG, "Adopt marker not cleared: ${adoptFile.name}")
             }
             Log.i(TAG, "Restored/imported save adopted: ${target.core}/${target.stem} (action $action)")
+        }
+        // A cloud state whose save is not the one this launch uses must not resume: its
+        // memory would roll the save back.
+        val cloudVerdict = cloudState(if (keepSlotSave || folderSave == null) ownPrivate else folderSave)
+        if (cloudVerdict == fyi.slot.konkr.saves.cloud.StateMarker.Verdict.UNPAIRED) {
+            markStateStale(files, target.romUri, target.core)
+            Log.i(TAG, "Cloud state set aside: the save in use is not the one it was taken with")
         }
         target.savesTree?.let { root ->
             readNamed(context, root, target.core, target.stem + ".rtc", 4096)
@@ -539,6 +570,7 @@ internal object RetroArchStorage {
                 if (stateTree != null) rememberSynced(files, stateTree, target.core, stateName, seen)
             }
             Log.i(TAG, "Deferred stale RetroArch state import; SRAM / existing states preserved")
+            dropCloudMarker()
             return
         }
         if (stateProtected) {
@@ -566,10 +598,16 @@ internal object RetroArchStorage {
             } catch (error: Exception) {
                 Log.w(TAG, "RetroArch state not importable; private fallback preserved", error)
                 target.stateImportLocal.delete()
+                // A cloud state that cannot be read: slot.'s own older state may not go with the
+                // save in use either, so boot from the save (never roll it back).
+                if (cloudVerdict != fyi.slot.konkr.saves.cloud.StateMarker.Verdict.NONE) {
+                    markStateStale(files, target.romUri, target.core)
+                }
             }
         } else {
             target.stateImportLocal.delete()
         }
+        dropCloudMarker()
         val doneAt = SystemClock.elapsedRealtime()
         Log.i(TAG, "RetroArch SAF import breakdown: saves=${savesAt - started}ms, " +
             "state read=${readAt - savesAt}ms, state decode/stage=${doneAt - readAt}ms, " +

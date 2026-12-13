@@ -100,6 +100,35 @@ internal class CloudStatusMachine(
         return outcome
     }
 
+    /**
+     * Runs [block] as a follow-up part of a sync (the save states after the saves, or a state
+     * upload after an eject). It shows SYNCING while it runs; its errors ([failed] true) turn the
+     * icon to ERROR; a part that did not run ([skipped] true) changes nothing. A part that worked
+     * never clears an ERROR left by the saves (only a later save sync that works does), and it
+     * leaves the pending count alone; with no result yet it counts as DONE.
+     */
+    fun <T> trackedPart(failed: (T) -> Boolean, skipped: (T) -> Boolean, block: () -> T): T {
+        begin()
+        val result = try {
+            block()
+        } catch (e: Exception) {
+            end(Last.ERROR, null)
+            throw e
+        }
+        val bad = try { failed(result) } catch (e: Exception) { true }
+        val none = !bad && try { skipped(result) } catch (e: Exception) { false }
+        when {
+            bad -> end(Last.ERROR, null)
+            none -> abort()
+            else -> synchronized(lock) {
+                if (running > 0) running--
+                if (last == Last.NONE) last = Last.DONE
+                holdUntil = startedAt + MIN_SYNCING_MS
+            }
+        }
+        return result
+    }
+
     /** What to draw now. */
     fun indicator(enabled: Boolean): CloudIndicator = synchronized(lock) {
         when {

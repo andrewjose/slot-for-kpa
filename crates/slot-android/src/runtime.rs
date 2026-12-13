@@ -152,8 +152,16 @@ const SAVE_BACKUPS_ACTION: i32 = 58;
 /// The SAVE_SYNC event for a flushed save. `exited` is true only when the
 /// game was ejected (Android then updates the mirror and may snapshot).
 fn save_sync_event(uri: &str, core: &str, mirrored: &str, exited: bool) -> String {
+    save_sync_event_with_state(uri, core, mirrored, exited, false)
+}
+
+/// As `save_sync_event`; `state` is true when this eject also wrote the
+/// resume state (Save and Eject with a state, not Link): Cloud Saves (3.0.18)
+/// then pairs that state with the save just written and uploads it.
+fn save_sync_event_with_state(uri: &str, core: &str, mirrored: &str, exited: bool, state: bool) -> String {
     let mut event = serde_json::json!({"uri": uri, "core": core, "mirrored_core": mirrored});
     if exited { event["exited"] = serde_json::Value::Bool(true); }
+    if exited && state { event["state"] = serde_json::Value::Bool(true); }
     event.to_string()
 }
 
@@ -3860,6 +3868,9 @@ impl Engine {
                 // only live emulator state. Keep gameplay and the save menu
                 // available so a storage issue can be resolved and retried.
                 let with_state = self.live_game_options().eject_save;
+                // A resume state is written only with the option on and outside Link.
+                let state_written = with_state && self.game.as_ref()
+                    .is_some_and(|session| !session.in_multiplayer());
                 let eject_saved = match self.game.as_mut() {
                     Some(session) if session.runahead_rollback_failed() => {
                         // The in-memory core may be from speculative time.
@@ -3918,7 +3929,7 @@ impl Engine {
                         .then(|| self.requested_uri.as_deref()).flatten().map(|uri| {
                             let core = session.core_kind().as_str();
                             let mirrored = session.mirror_shared_battery().unwrap_or("");
-                            save_sync_event(uri, core, mirrored, true)
+                            save_sync_event_with_state(uri, core, mirrored, true, state_written)
                         });
                     // Unload the core before Android may export: Geolith
                     // writes its .nv/.mcr only in retro_unload_game.
@@ -9894,5 +9905,28 @@ mod error_text_tests {
         v.as_object_mut().unwrap().remove("debug_log");
         let old: Settings = serde_json::from_value(v).unwrap();
         assert!(old.debug_log, "settings saved before 3.0.9 load with the log on");
+    }
+}
+
+#[cfg(test)]
+mod cloud_state_event_tests {
+    use super::{save_sync_event, save_sync_event_with_state};
+
+    #[test]
+    fn an_eject_with_a_state_says_so() {
+        let v: serde_json::Value = serde_json::from_str(
+            &save_sync_event_with_state("content://g", "mgba", "", true, true)).unwrap();
+        assert_eq!(v["exited"], true);
+        assert_eq!(v["state"], true);
+    }
+
+    #[test]
+    fn no_state_flag_without_a_state_or_outside_an_eject() {
+        for event in [save_sync_event("u", "mgba", "", true),
+                      save_sync_event_with_state("u", "mgba", "", true, false),
+                      save_sync_event_with_state("u", "mgba", "", false, true)] {
+            let v: serde_json::Value = serde_json::from_str(&event).unwrap();
+            assert!(v.get("state").is_none(), "{event}");
+        }
     }
 }

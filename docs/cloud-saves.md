@@ -1,4 +1,4 @@
-# Cloud Saves: WebDAV sync over your tailnet (slot AJ 3.0.17, task G; Sync Mode and personal preset 3.0.18)
+# Cloud Saves: WebDAV sync over your tailnet (slot AJ 3.0.17, task G; Sync Mode, personal preset, status icon and save states 3.0.18)
 
 Three levels in one file, as the project rule asks: (1) plain language for someone who just plays games, (2) for software engineers who do not know ROM hacking, (3) deep technical. Andrew's decisions are in `docs/saves-decisions.md`; the plan is `docs/plan-saves-3.0.17.md`; the save safety nets this builds on are in `docs/saves-export-backups.md`; the server is `tools/save-server/README.md`. Where the plan and the code differ, the code (and this file) is right.
 
@@ -48,6 +48,7 @@ When sync mode is MANUAL or AUTOMATIC and a server is set, a small cloud shows i
 - **Cloud with a slash:** the server could not be reached, the login was refused, or some files failed. It stays until a later sync works, so a slash after you came home means "your saves are not safely in the cloud yet".
 - **Cloud with an exclamation mark:** the sync worked but some saves are waiting for your choice (Settings > Library > Cloud Saves > CHOOSE SAVES). It goes away when you have chosen for all of them.
 - **No cloud:** sync mode is OFF, no server is set, or nothing has synced since the app started.
+- Save states (section 5) count too: dots while a state goes up or down, a slash if one failed.
 The icon is only a status light: you cannot press it. It also needs the status bar itself to be on (Settings > Status Bar).
 
 ### 1.2 Personal build preset
@@ -60,7 +61,7 @@ A personal build (never published) can ship with the server address and user alr
 
 You do not need ROM-hacking knowledge for this. The concepts, as ordinary software:
 
-- **A save is one small file.** A cartridge has battery-backed memory; the emulator exposes it as a blob and slot. stores it as `<game>.srm` (plus siblings such as `.rtc`, `.nv`, `.mcr`, `.flash`, `.ngf`). Think of each as the application's single data file, at most 2 MiB. A *save state* is a different thing, a VM-snapshot-like dump, and is never synced.
+- **A save is one small file.** A cartridge has battery-backed memory; the emulator exposes it as a blob and slot. stores it as `<game>.srm` (plus siblings such as `.rtc`, `.nv`, `.mcr`, `.flash`, `.ngf`). Think of each as the application's single data file, at most 2 MiB. A *save state* is a different thing, a VM-snapshot-like dump; since 3.0.18 the one resume state written on eject is synced by a separate engine (section 5, `docs/cloud-states.md`).
 - **The design is "git without history"** or `rsync` with a conflict policy. The server is a dumb file store with optimistic concurrency. It speaks WebDAV (HTTP verbs `PROPFIND`, `PUT`, `MKCOL`, `COPY` over a folder tree). All the intelligence is in the client.
 - **Why not mtime alone.** Last-write-wins on timestamps loses data when clocks differ or a file is copied with its old time. So every file has a **content hash** (SHA-256) and the client remembers, per file, the hash both sides had at the last successful sync: the **base**. That is a three-way merge exactly like `git merge` with a merge-base: compare *local*, *remote* and *base*.
   - local equals base, remote differs: only the cloud changed, so download.
@@ -191,7 +192,7 @@ Password and URL live only in prefs file `slot-cloud` (MODE_PRIVATE); `CloudPref
 - Propagating deletes: rejected outright; neither client nor server can delete.
 - Cleartext `http://` over the tailnet (traffic is already WireGuard-encrypted): left **off**. `res/xml/ra_network_security_config.xml` still forbids cleartext except loopback and `MiniHttp` refuses it too. A `ts.net` exception needs Andrew's explicit yes; it is not enabled.
 - A per-save `_slot.json` at the server root (earlier plan): replaced by `_devices/<device>.json`.
-- Syncing states or backups: out of scope, saves only.
+- Syncing backups: out of scope. States: only the eject/resume state, since 3.0.18 (section 5).
 
 ### 3.11 Sync Mode and the personal preset (3.0.18)
 
@@ -212,6 +213,8 @@ Gated on `autoConfigured` in `CloudUi`: `beforeLaunch` (launch check, restore-fr
 **Where it is driven.** `CloudUi.syncAll` (SYNC NOW, first sync, background sync after a scan) wraps `e.sync.syncAll` in `tracked`, passing `sync.pendingConflicts().size`. `CloudEvents` (exit push, AUTOMATIC only) wraps `syncGame` the same way (new optional `status` parameter, default null so the existing tests are unchanged). `beforeLaunch` (AUTOMATIC only): `CloudMissingSave.Result.Unreachable` and `LaunchCheck.NotChecked` call `checkFailed()`, `LaunchCheck.Pulled` calls `succeeded()`; `Proceed` changes nothing because it does not prove the server answered. `resolve` calls `setPending`. `engine()` calls `reset()` when the server or login changed. `CloudUi.init` sets `CloudStatusHub.enabled = { prefs.configured }` (mode is not OFF, URL and user set), read on every status refresh (a SharedPreferences map lookup, no IO).
 
 **Drawing.** One `StatusGlyph` (`cloud`) first in the right-hand group (before Wi-Fi), same 20 px square, stroke weight and shadow as its neighbours, white (black on a light bar like the others). Feather's cloud outline `M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z` plus one mark: `CLOUD_SYNCING` three dots with minimum levels 1, 2, 3 (the existing Wi-Fi level mechanism: unlit parts drawn at 15%), the pulse sets `level = (elapsed / 250) % 4`; `CLOUD_DONE` a check; `CLOUD_ERROR` a slash `M3 3L21 21`; `CLOUD_ATTENTION` an exclamation mark. `StatusGlyph.glyph` became a settable property that invalidates. The group takes one more 20 + 5 px at the right; at the narrowest canvas (551 wide, 12 px edges) the clock, the app icons on the left and Wi-Fi, Bluetooth and battery on the right still leave room, but this was checked by arithmetic only.
+
+**Save states.** `CloudStatesUi` wraps its `syncAll` (after a save sync) and `pushAfterExit` (eject) in `CloudStatusMachine.trackedPart(failed = errors not empty, skipped = notRun != null)`: SYNCING while it runs; errors give ERROR; skipped changes nothing (plain `abort`); a clean run only ends the running state and turns NONE into DONE, never ERROR into DONE (a state part is a follow-up of a save sync and must not hide that sync's failure). The launch check and the background prefetch are not tracked (they report no errors). Tests: five `CloudStatusTest` cases.
 
 **Not covered.** TEST CONNECTION does not change the icon (it is not a sync). The icon does not appear when the whole status bar is switched off. The machine lives in memory: after an app restart nothing shows until the next sync, and waiting conflicts (also in memory) are forgotten.
 
@@ -261,6 +264,13 @@ Use a handheld with a few games that have real saves, and ideally a second devic
 8. **Password retype and redaction.** Enter a wrong password: status "the server refused the user or password". Export the debug log: it must not contain the password or an `Authorization` value.
 9. **Not while playing.** SYNC NOW during a game: "Save and Eject first, then sync."
 
+10. **States: hand-over (3.0.18).** SYNC SAVE STATES on (OPTIONS) on both devices. On device A play a game, Save and Eject. Within a few seconds `data/slot-saves/_states/<Core>/<stem>.state.auto` and `.state.auto.meta` appear on the PC (the save upload is not delayed by it). On device B open slot. (or SYNC NOW): the save and the state come down; starting the game resumes at A's exact moment. Check Save Backups on B has a `cloud` backup of B's old save.
+11. **States: undo.** On B, Cloud Saves > OPTIONS shows UNDO CLOUD STATE (game). Tap it, start the game: it resumes from B's previous moment.
+12. **States: pairing.** Make the saves differ (play on B without syncing, then pick KEEP THIS DEVICE in the save conflict). The cloud state must NOT be taken on B (the game resumes from B's own state or starts from its save); the status line counts it as left alone.
+13. **States: launch offer.** WAIT FOR CLOUD CHECK on; eject on A, then on B start the game without syncing first: expect NEWER SAVE STATE with USE CLOUD STATE / KEEP THIS DEVICE'S, the question coming within the usual 2 s. With the server down the game starts within 2 s as before.
+14. **States: big one.** A PlayStation game (about 1-2.5 MB compressed state) goes up and down; the debug log shows no out-of-memory and the transfer lines.
+15. **States: failed load.** Hard to force on purpose (needs a state from a different core build); if it happens, expect the toast "The cloud save state didn't load here..." and PUT IT BACK at the eject. The save must be unchanged.
+
 Report failures with the toast text and the debug log lines tagged for cloud saves.
 
 ### 4.5 Checklist for 3.0.18 (Sync Mode and preset)
@@ -271,6 +281,7 @@ Report failures with the toast text and the debug log lines tagged for cloud sav
 4. **MANUAL conflict.** Change the same game on two devices (the other device newer), SYNC NOW on this one: it asks (never auto newest-wins); KEEP BOTH keeps the loser in `_versions/`/`_replaced/`.
 5. **OFF.** SYNC MODE OFF: SYNC NOW says Sync mode is OFF; nothing else talks to the server either.
 6. **AUTOMATIC** behaves as in 4.4 (launch check, exit push, background sync).
+6a. **States follow the mode.** SYNC SAVE STATES on. MANUAL: eject a game, nothing appears in `_states/` on the PC; SYNC NOW uploads the state and the toast reads "Cloud saves: ... Save states: uploaded 1, ..." (one message). OFF: nothing moves. AUTOMATIC: the state goes up a few seconds after the eject, as in 4.4 item 10.
 7. **Upgrade.** Installing over a 3.0.17 install with Sync ON keeps AUTOMATIC; with Sync OFF keeps OFF.
 8. **Personal preset (personal APK only).** First open of Cloud Saves shows the server and user already filled and no password; typing the password and TEST CONNECTION works. Clear the account, reopen: it stays empty. The published GitHub build shows an empty address.
 
@@ -285,3 +296,16 @@ Report failures with the toast text and the debug log lines tagged for cloud sav
 7. **AUTOMATIC.** Start a game with the server off: after "Cloud saves not checked" the icon is slashed; with it on again, a successful eject push turns it to the check.
 8. **Narrow screen.** On the Retroid Pocket Classic (551 wide) the icon fits with Wi-Fi and Bluetooth on and shows no overlap with the battery or the clock.
 9. **Light theme.** On a light console bar the icon is black like its neighbours.
+10. **States.** AUTOMATIC with SYNC SAVE STATES on: eject a PlayStation game; the dots stay while the state uploads, then the check. Stop the server and eject again: slashed cloud.
+
+---
+
+## 5. Save states (3.0.18)
+
+Full write-up at three levels, with exact files and code paths: `docs/cloud-states.md`. In short:
+
+**Plain.** With SYNC SAVE STATES on (Cloud Saves > OPTIONS, on by default), the snapshot slot. makes when you Save and Eject also goes to your server, after the save and in the background, and your other device picks it up with the save so the game resumes at the same moment. A snapshot is only used with the save it was made with, on the same emulator, for the same game; a newer snapshot on the device is never replaced; the one replaced is kept and UNDO CLOUD STATE puts it back; a snapshot that does not load leaves the game starting from its save, untouched.
+
+**Engineer.** A separate engine (`CloudStates`: own lock, thread, index, 64 MiB cap, 10 min transfer budget, streaming HTTP; it follows SYNC MODE and feeds the status icon and the SYNC NOW message) syncs `<states folder>/<Core>/<stem>.state.auto` with `slot-saves/_states/<Core>/<stem>.state.auto` plus a `.meta` sidecar naming the state's hash, its ETag, when it was made, and the hash of the save it goes with. Three-way with a base; both changed: newer "made" time wins; pairing guards every pull and push; no `_versions/` (the save is versioned and is the source of truth), conditional PUTs, no delete. A one-shot marker tells the launch import to resume a cloud state that came with a just-restored save. MANUAL mode: automatic entry points take `automatic = true` and do nothing.
+
+**Deep.** See `docs/cloud-states.md` section 3 (layout, sidecar format, decision table, index records, marker verdicts in `importBeforeLaunch`, the native `"state"` exit flag and `resume-failed.once` note, threads, tests).

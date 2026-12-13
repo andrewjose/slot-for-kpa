@@ -31,6 +31,10 @@ REALM = "slot-saves"
 QUOTA_TTL = 60  # seconds the data-dir size is cached (walking a big tree on every PROPFIND would be wasteful)
 QUOTA_URLS = ("/", "/slot-saves")
 LOCK = threading.Lock()  # serialises every mutation so the conditional checks are atomic
+# Largest accepted upload. Saves are at most 2 MiB; resume states (slot 3.0.18, under
+# slot-saves/_states/) at most 64 MiB on the client (StateLimits.MAX_STATE_BYTES), so 80 MiB
+# leaves headroom. Bodies are streamed to a temp file, never held in memory.
+DEFAULT_MAX_MB = 80
 
 
 def make_htpasswd_line(user, password):
@@ -466,7 +470,8 @@ def main(argv=None):
     ap.add_argument("--user")
     ap.add_argument("--password")
     ap.add_argument("--no-auth", action="store_true", help="testing only: accept anyone")
-    ap.add_argument("--max-mb", type=int, default=64, help="largest accepted upload in MiB (default 64)")
+    ap.add_argument("--max-mb", type=int, default=DEFAULT_MAX_MB,
+                    help="largest accepted upload in MiB (default %d: 64 MiB save states + headroom)" % DEFAULT_MAX_MB)
     ap.add_argument("--make-htpasswd", metavar="USER", help="print an htpasswd {SHA} line for USER and exit")
     a = ap.parse_args(argv)
     if a.make_htpasswd:

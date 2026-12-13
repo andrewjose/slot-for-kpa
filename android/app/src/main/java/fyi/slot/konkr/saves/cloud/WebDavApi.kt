@@ -1,5 +1,7 @@
 package fyi.slot.konkr.saves.cloud
 
+import java.io.File
+
 /*
  * The WebDAV calls cloud save sync needs, and nothing more (task G, WG1).
  *
@@ -64,6 +66,46 @@ internal interface WebDavApi {
 
     /** The same server and credentials with other time limits (the launch check uses [DavTimeouts.LAUNCH_CHECK]). */
     fun withTimeouts(timeouts: DavTimeouts): WebDavApi
+
+    /**
+     * GET a file straight into [dest] (3.0.18, save states: bodies far over [DAV_MAX_BODY]). At
+     * most [maxBytes] are accepted ([DavFailure.TooLarge] otherwise). On any failure [dest] is
+     * left deleted. The result describes what was downloaded: its size, ETag and Last-Modified.
+     *
+     * This default buffers through [get] (fakes, and clients that cannot stream);
+     * [WebDavClient] overrides it and streams through [MiniHttp] in 64 KiB pieces.
+     */
+    fun getToFile(path: String, dest: File, maxBytes: Long): DavResult<DavEntry> {
+        val cap = minOf(maxBytes, Int.MAX_VALUE.toLong() - 16).toInt()
+        return when (val r = get(path, cap)) {
+            is DavOk -> try {
+                dest.writeBytes(r.value.bytes)
+                DavOk(DavEntry(path.trim('/'), false, r.value.bytes.size.toLong(), r.value.etag, r.value.mtime))
+            } catch (e: java.io.IOException) {
+                dest.delete()
+                DavFailure.Network("cannot write the download: ${e.javaClass.simpleName}")
+            }
+            is DavFailure -> {
+                dest.delete()
+                r
+            }
+        }
+    }
+
+    /**
+     * PUT the contents of [src] at [path] under [condition] (3.0.18, save states). Same results
+     * as [put]. This default reads the file into memory and calls [put] (so it is capped like
+     * [put]); [WebDavClient] overrides it and streams the file.
+     */
+    fun putFile(path: String, src: File, condition: PutCondition): DavResult<DavPutResult> {
+        if (src.length() > Int.MAX_VALUE - 16) return DavFailure.TooLarge(0, "file too large")
+        val bytes = try {
+            src.readBytes()
+        } catch (e: java.io.IOException) {
+            return DavFailure.Refused("cannot read the upload: ${e.javaClass.simpleName}")
+        }
+        return put(path, bytes, condition)
+    }
 }
 
 /** What OPTIONS reported. [davClasses] is the DAV header ("1", "1, 2"), null when absent. */

@@ -1,0 +1,571 @@
+package fyi.slot.konkr.saves.cloud
+
+import fyi.slot.konkr.saves.LibraryGame
+import fyi.slot.konkr.saves.LibraryIndex
+import fyi.slot.konkr.saves.sha256Hex
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.net.URI
+import java.nio.file.Files
+import java.util.TreeMap
+
+/** An in-memory server for states: records every call, honours preconditions, has no DELETE/MOVE. */
+internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
+    class Node(val bytes: ByteArray, val etag: String, val mtime: Long)
+
+    val files = TreeMap<String, Node>()
+    val dirs = HashSet<String>().apply { add("") }
+    val requests = ArrayList<String>()
+    var counter = 0
+    var down = false
+    var etagOnPut = true
+    val timeouts = ArrayList<DavTimeouts>()
+
+    fun seed(path: String, bytes: ByteArray) {
+        var p = path.substringBeforeLast('/', "")
+        while (p.isNotEmpty()) {
+            dirs.add(p)
+            p = p.substringBeforeLast('/', "")
+        }
+        files[path] = Node(bytes, "\"e${++counter}\"", now)
+    }
+
+    private fun log(s: String): DavFailure? {
+        requests.add(s)
+        return if (down) DavFailure.Network("down") else null
+    }
+
+    override fun options(): DavResult<DavServerInfo> = DavOk(DavServerInfo("1", emptySet()))
+
+    override fun propfind(path: String, depth: Int): DavResult<List<DavEntry>> {
+        log("PROPFIND $path")?.let { return it }
+        val p = path.trim('/')
+        if (p !in dirs) return DavFailure.NotFound(p)
+        val out = arrayListOf(DavEntry(p, true, -1, null, 0))
+        for ((f, n) in files) if (f.substringBeforeLast('/') == p) out.add(DavEntry(f, false, n.bytes.size.toLong(), n.etag, n.mtime))
+        return DavOk(out)
+    }
+
+    override fun stat(path: String): DavResult<DavEntry> {
+        log("STAT $path")?.let { return it }
+        val n = files[path] ?: return if (path in dirs) DavOk(DavEntry(path, true, -1, null, 0)) else DavFailure.NotFound(path)
+        return DavOk(DavEntry(path, false, n.bytes.size.toLong(), n.etag, n.mtime))
+    }
+
+    override fun head(path: String): DavResult<DavEntry> = stat(path)
+
+    override fun get(path: String, maxBytes: Int): DavResult<DavFile> {
+        log("GET $path")?.let { return it }
+        val n = files[path] ?: return DavFailure.NotFound(path)
+        if (n.bytes.size > maxBytes) return DavFailure.TooLarge(0, "big")
+        return DavOk(DavFile(n.bytes.copyOf(), n.etag, n.mtime))
+    }
+
+    override fun put(path: String, bytes: ByteArray, condition: PutCondition): DavResult<DavPutResult> {
+        log("PUT $path $condition")?.let { return it }
+        if (path.substringBeforeLast('/') !in dirs) return DavFailure.Conflict(path)
+        val old = files[path]
+        when (condition) {
+            PutCondition.Unconditional -> throw AssertionError("unconditional PUT of $path")
+            PutCondition.CreateOnly -> if (old != null) return DavFailure.PreconditionFailed(path)
+            is PutCondition.IfMatch -> if (old == null || old.etag != condition.etag) return DavFailure.PreconditionFailed(path)
+        }
+        val node = Node(bytes.copyOf(), "\"e${++counter}\"", now)
+        files[path] = node
+        return DavOk(DavPutResult(if (etagOnPut) node.etag else null, old == null))
+    }
+
+    override fun mkcol(path: String): DavResult<Unit> {
+        log("MKCOL $path")?.let { return it }
+        if (path in dirs) return DavFailure.NotAllowed(path)
+        dirs.add(path)
+        return DavOk(Unit)
+    }
+
+    override fun mkdirs(path: String): DavResult<Unit> {
+        val parts = path.trim('/').split('/')
+        for (i in parts.indices) mkcol(parts.subList(0, i + 1).joinToString("/"))
+        return DavOk(Unit)
+    }
+
+    override fun copy(from: String, to: String, overwrite: Boolean): DavResult<Unit> = throw AssertionError("states never COPY")
+
+    override fun withTimeouts(timeouts: DavTimeouts): WebDavApi {
+        this.timeouts.add(timeouts)
+        return this
+    }
+
+    fun text(path: String) = files[path]?.bytes?.let { String(it) }
+}
+
+/** A device: one state file and one save per game, a backup list, and markers. */
+internal class FakeLocal(private val dir: File) : LocalStates {
+    val states = HashMap<String, ByteArray>()
+    val mtimes = HashMap<String, Long>()
+    val saves = HashMap<String, ByteArray>()
+    val backups = ArrayList<Pair<String, ByteArray>>()
+    val markers = HashMap<String, String>()
+    var matches = true
+    var failInstall = false
+    var copies = 0
+
+    private fun k(g: LibraryGame) = "${g.core}/${g.saveStem}"
+
+    override fun stat(game: LibraryGame): LocalStateStat? =
+        states[k(game)]?.let { LocalStateStat(it.size.toLong(), mtimes[k(game)] ?: 0L) }
+
+    override fun copyTo(game: LibraryGame, dest: File): Boolean {
+        val b = states[k(game)] ?: return false
+        copies++
+        dest.writeBytes(b)
+        return true
+    }
+
+    override fun saveSha(game: LibraryGame): String? = saves[k(game)]?.let { sha256Hex(it) } ?: StateMeta.NO_SAVE
+
+    override fun stateMatchesSave(game: LibraryGame, state: LocalStateStat): Boolean = matches
+
+    override fun install(game: LibraryGame, src: File, sha: String, save: String) {
+        if (failInstall) throw IOException("disk full")
+        states[k(game)]?.let { backups.add(k(game) to it) }
+        states[k(game)] = src.readBytes()
+        mtimes[k(game)] = 99_999L
+        markers[k(game)] = "$sha $save"
+    }
+}
+
+class CloudStatesTest {
+    private val game = LibraryGame("content://roms/Zelda.gba", "Zelda.gba", "gba", "GBA", "mGBA", "Zelda")
+    private val library = LibraryIndex(listOf(game))
+    private val statePath = "slot-saves/_states/mGBA/Zelda.state.auto"
+    private val metaPath = "$statePath.meta"
+    private val work: File = Files.createTempDirectory("states").toFile()
+
+    private class Rig(val dav: StateFakeDav, val local: FakeLocal, val states: CloudStates, val index: StateIndex)
+
+    private var playing = false
+    private var manual = false
+    private var enabled = true
+    private var firstSync = false
+
+    private fun rig(dav: StateFakeDav = StateFakeDav(), device: String = "A", now: Long = 50_000L): Rig {
+        val dir = Files.createTempDirectory("dev").toFile()
+        val local = FakeLocal(dir)
+        val index = StateIndex(File(dir, "states.tsv"), "acct")
+        val states = CloudStates(dav, index, local, LocalIo.DIRECT, File(dir, "work"), { device }, "3.0.18",
+            isPlaying = { playing }, enabled = { enabled }, manualMode = { manual }, savesFirstSync = { firstSync },
+            clock = { now })
+        return Rig(dav, local, states, index)
+    }
+
+    private fun seedRemote(dav: StateFakeDav, bytes: ByteArray, save: String, made: Long, etagOverride: String? = null) {
+        dav.seed(statePath, bytes)
+        val etag = etagOverride ?: dav.files[statePath]!!.etag
+        dav.seed(metaPath, StateMeta(sha256Hex(bytes), bytes.size.toLong(), etag, made, "B", "3.0.18", "mGBA", save).format().toByteArray())
+    }
+
+    // -- decision table --------------------------------------------------------------------------
+
+    private fun side(sha: String, made: Long = 0, save: String? = "S") = StateSide(sha, 10, made, save)
+
+    @Test
+    fun decisionTable() {
+        val d = StateDecide
+        assertEquals(StateAction.NOTHING, d.decide(null, false, null, null, "S"))
+        assertEquals(StateAction.SKIP_REMOTE_UNKNOWN, d.decide(side("a"), true, null, null, "S"))
+        assertEquals(StateAction.PULL, d.decide(null, true, side("r"), null, "S"))
+        assertEquals(StateAction.SKIP_PAIRING, d.decide(null, true, side("r", save = "OTHER"), null, "S"))
+        assertEquals(StateAction.PUSH_NEW, d.decide(side("l"), false, null, null, "S"))
+        assertEquals(StateAction.SKIP_UNPAIRED_LOCAL, d.decide(side("l", save = null), false, null, null, "S"))
+        assertEquals(StateAction.SKIP_UNPAIRED_LOCAL, d.decide(side("l", save = "OLD"), false, null, null, "S"))
+        assertEquals(StateAction.RECORD_BASE, d.decide(side("x"), true, side("x"), null, "S"))
+        assertEquals(StateAction.PULL, d.decide(side("b"), true, side("r"), "b", "S"))
+        assertEquals(StateAction.PUSH, d.decide(side("l"), true, side("b"), "b", "S"))
+        // both changed: newer wins, both ways, each with its guard
+        assertEquals(StateAction.PUSH, d.decide(side("l", 200), true, side("r", 100), "b", "S"))
+        assertEquals(StateAction.PULL, d.decide(side("l", 100), true, side("r", 200), "b", "S"))
+        assertEquals(StateAction.SKIP_PAIRING, d.decide(side("l", 100), true, side("r", 200, "OTHER"), null, "S"))
+        // never replace a newer local state; unknown or equal times leave both alone
+        assertEquals(StateAction.UNDECIDED, d.decide(side("l", 0), true, side("r", 200), null, "S"))
+        assertEquals(StateAction.UNDECIDED, d.decide(side("l", 200), true, side("r", 200), null, "S"))
+        // unknown save on this device: nothing moves
+        assertEquals(StateAction.SKIP_PAIRING, d.decide(null, true, side("r"), null, null))
+    }
+
+    @Test
+    fun sizeCapsApplyBothWays() {
+        val big = StateSide("x", StateLimits.MAX_STATE_BYTES + 1, 1, "S")
+        assertEquals(StateAction.SKIP_TOO_BIG, StateDecide.decide(null, true, big, null, "S"))
+        assertEquals(StateAction.SKIP_TOO_BIG, StateDecide.decide(big, false, null, null, "S"))
+        assertEquals(64L * 1024 * 1024, StateLimits.MAX_STATE_BYTES)
+        assertTrue(StateLimits.TRANSFER.totalMillis >= 60_000L)
+        assertTrue(StateLimits.MAX_STATE_BYTES > DAV_MAX_BODY)
+    }
+
+    @Test
+    fun namingKeepsTheCoreInThePathAndRefusesUnsafeNames() {
+        assertEquals("slot-saves/_states/mGBA/Zelda.state.auto", StateLayout.file("mGBA", "Zelda"))
+        assertEquals("slot-saves/_states/mGBA/Zelda.state.auto.meta", StateLayout.meta("mGBA", "Zelda"))
+        assertEquals("Zelda", StateLayout.stemOf("Zelda.state.auto"))
+        assertNull(StateLayout.stemOf("Zelda.state.auto.meta"))
+        assertNull(StateLayout.stemOf("Zelda.srm"))
+        assertTrue(StateLayout.syncable(game))
+        assertFalse(StateLayout.syncable(game.copy(core = "_versions")))
+        assertFalse(StateLayout.syncable(game.copy(saveStem = "../x")))
+        // the saves engine never treats _states as a core folder
+        assertFalse(CloudLayout.syncable(fyi.slot.konkr.saves.SaveKey.primary("_states", "Zelda")))
+    }
+
+    @Test
+    fun metaRoundTripsAndRejectsJunk() {
+        val m = StateMeta("a".repeat(64), 123, "\"e1\"", 5, "dev", "3.0.18", "mGBA", StateMeta.NO_SAVE)
+        assertEquals(m, StateMeta.parse(m.format().toByteArray()))
+        assertNull(StateMeta.parse("hello".toByteArray()))
+        assertNull(StateMeta.parse(m.format().replace("sha256=" + "a".repeat(64), "sha256=zz").toByteArray()))
+        assertNull(StateMeta.parse(m.format().replace("save=none", "save=maybe").toByteArray()))
+        assertNull(StateMeta.parse(ByteArray(StateLimits.MAX_META_BYTES + 1) { 'a'.code.toByte() }))
+    }
+
+    @Test
+    fun markerVerdicts() {
+        val c = StateMarker.content("s1", "v1")
+        assertEquals(StateMarker.Verdict.PAIRED, StateMarker.verdict(c, "s1", "v1"))
+        assertEquals(StateMarker.Verdict.UNPAIRED, StateMarker.verdict(c, "s1", "v2"))
+        assertEquals(StateMarker.Verdict.NONE, StateMarker.verdict(c, "s2", "v1"))
+        assertEquals(StateMarker.Verdict.NONE, StateMarker.verdict(null, "s1", "v1"))
+        assertEquals(StateMarker.Verdict.PAIRED, StateMarker.verdict(StateMarker.content("s1", StateMeta.NO_SAVE), "s1", null))
+    }
+
+    // -- engine ----------------------------------------------------------------------------------
+
+    @Test
+    fun exitPushUploadsStateAndSidecarCreateOnlyWithLongTimeouts() {
+        val r = rig()
+        r.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
+        r.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
+        val report = r.states.pushAfterExit(game, stateWritten = true)
+        assertEquals(listOf("Zelda"), report.pushed)
+        assertArrayEquals("STATE-A".toByteArray(), r.dav.files[statePath]!!.bytes)
+        val meta = StateMeta.parse(r.dav.files[metaPath]!!.bytes)!!
+        assertEquals(sha256Hex("SAVE-A".toByteArray()), meta.save)
+        assertEquals(r.dav.files[statePath]!!.etag, meta.etag)
+        assertEquals(50_000L, meta.madeMs)
+        assertTrue(r.dav.requests.any { it.startsWith("PUT $statePath") && it.contains("CreateOnly") })
+        assertTrue(r.dav.timeouts.contains(StateLimits.TRANSFER))
+        assertTrue(r.dav.requests.none { it.startsWith("DELETE") || it.startsWith("MOVE") })
+    }
+
+    @Test
+    fun exitWithoutAStateUploadsNothing() {
+        val r = rig()
+        r.local.states["mGBA/Zelda"] = "OLD".toByteArray()
+        r.states.pushAfterExit(game, stateWritten = false)
+        assertTrue(r.dav.requests.isEmpty())
+    }
+
+    @Test
+    fun secondExitReplacesWithIfMatchAndNoVersions() {
+        val r = rig()
+        r.local.states["mGBA/Zelda"] = "ONE".toByteArray()
+        r.states.pushAfterExit(game, true)
+        val first = r.dav.files[statePath]!!.etag
+        r.local.states["mGBA/Zelda"] = "TWO".toByteArray()
+        r.local.mtimes["mGBA/Zelda"] = 2
+        assertEquals(listOf("Zelda"), r.states.pushAfterExit(game, true).pushed)
+        assertTrue(r.dav.requests.any { it == "PUT $statePath IfMatch(etag=$first)" })
+        assertTrue(r.dav.files.keys.none { it.contains("_versions") })
+    }
+
+    @Test
+    fun anotherDeviceTakesTheStateWithTheSaveAndKeepsItsOwnAsBackup() {
+        val dav = StateFakeDav()
+        val a = rig(dav, "A", now = 50_000L)
+        a.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
+        a.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
+        a.states.pushAfterExit(game, true)
+        val b = rig(dav, "B", now = 60_000L)
+        b.local.states["mGBA/Zelda"] = "STATE-B-OLD".toByteArray()
+        b.local.mtimes["mGBA/Zelda"] = 10_000L
+        b.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray() // the save sync already brought A's save
+        val report = b.states.syncAll(library, automatic = true)
+        assertEquals(listOf("Zelda"), report.pulled)
+        assertArrayEquals("STATE-A".toByteArray(), b.local.states["mGBA/Zelda"])
+        assertArrayEquals("STATE-B-OLD".toByteArray(), b.local.backups.single().second)
+        assertEquals("${sha256Hex("STATE-A".toByteArray())} ${sha256Hex("SAVE-A".toByteArray())}", b.local.markers["mGBA/Zelda"])
+        // and the next sync is quiet
+        val again = b.states.syncAll(library, automatic = true)
+        assertTrue(again.pushed.isEmpty() && again.pulled.isEmpty())
+    }
+
+    @Test
+    fun aCloudStateForAnotherSaveIsNeverTaken() {
+        val r = rig()
+        seedRemote(r.dav, "S".toByteArray(), sha256Hex("THEIR-SAVE".toByteArray()), 100)
+        r.local.saves["mGBA/Zelda"] = "MY-SAVE".toByteArray()
+        val report = r.states.syncAll(library, true)
+        assertTrue(report.pulled.isEmpty())
+        assertEquals(1, report.skipped.size)
+        assertTrue(r.local.states.isEmpty())
+    }
+
+    @Test
+    fun aNewerLocalStateIsNeverReplaced() {
+        val r = rig()
+        r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        seedRemote(r.dav, "CLOUD".toByteArray(), sha256Hex("SAVE".toByteArray()), made = 100)
+        r.local.states["mGBA/Zelda"] = "MINE".toByteArray()
+        r.local.mtimes["mGBA/Zelda"] = 500
+        val report = r.states.syncAll(library, true)
+        assertTrue(report.pulled.isEmpty())
+        assertArrayEquals("MINE".toByteArray(), r.local.states["mGBA/Zelda"])
+        assertEquals(listOf("Zelda"), report.pushed) // local newer and paired: it goes up instead
+    }
+
+    @Test
+    fun anInconsistentSidecarIsSkipped() {
+        val r = rig()
+        r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        seedRemote(r.dav, "CLOUD".toByteArray(), sha256Hex("SAVE".toByteArray()), 100, etagOverride = "\"stale\"")
+        val report = r.states.syncAll(library, true)
+        assertTrue(report.pulled.isEmpty())
+        assertTrue(report.skipped.single().contains("being written"))
+    }
+
+    @Test
+    fun aDownloadThatDoesNotMatchTheSidecarIsDropped() {
+        val r = rig()
+        r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        seedRemote(r.dav, "CLOUD".toByteArray(), sha256Hex("SAVE".toByteArray()), 100)
+        // the file changes between the stat and the GET, keeping the ETag (a broken server)
+        val etag = r.dav.files[statePath]!!.etag
+        val metaBytes = r.dav.files[metaPath]!!.bytes
+        r.dav.files[metaPath] = StateFakeDav.Node(String(metaBytes).replace(sha256Hex("CLOUD".toByteArray()), "b".repeat(64)).toByteArray(), "\"m\"", 1)
+        val report = r.states.syncAll(library, true)
+        assertTrue(report.pulled.isEmpty())
+        assertTrue(r.local.states.isEmpty())
+        assertEquals(etag, r.dav.files[statePath]!!.etag)
+    }
+
+    @Test
+    fun manualModeAutomaticCallsDoNothingButSyncNowWorks() {
+        val r = rig()
+        manual = true
+        r.local.states["mGBA/Zelda"] = "S".toByteArray()
+        assertEquals("manual sync mode", r.states.pushAfterExit(game, true, automatic = true).notRun)
+        assertEquals("manual sync mode", r.states.syncAll(library, automatic = true).notRun)
+        assertTrue(r.dav.requests.isEmpty())
+        val now = r.states.syncAll(library, automatic = false)
+        assertNull(now.notRun)
+        assertEquals(listOf("Zelda"), now.pushed) // no stale guard on the fake: inferred pairing
+    }
+
+    @Test
+    fun nothingBeforeTheFirstSaveSyncOrWhenOff() {
+        val r = rig()
+        r.local.states["mGBA/Zelda"] = "S".toByteArray()
+        firstSync = true
+        assertNotNull(r.states.syncAll(library, false).notRun)
+        firstSync = false
+        enabled = false
+        assertNotNull(r.states.pushAfterExit(game, true).notRun)
+        assertTrue(r.dav.requests.isEmpty())
+    }
+
+    @Test
+    fun aStateOfUnknownPairingIsNotUploaded() {
+        val r = rig()
+        r.local.matches = false // e.g. ejected without a state after saving in-game
+        r.local.states["mGBA/Zelda"] = "OLD".toByteArray()
+        r.local.saves["mGBA/Zelda"] = "NEW-SAVE".toByteArray()
+        val report = r.states.syncAll(library, true)
+        assertTrue(report.pushed.isEmpty())
+        assertFalse(r.dav.files.containsKey(statePath))
+    }
+
+    @Test
+    fun whilePlayingADownloadWaitsAndIsOfferedAtTheNextLaunch() {
+        val r = rig()
+        r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        seedRemote(r.dav, "CLOUD".toByteArray(), sha256Hex("SAVE".toByteArray()), 100)
+        r.states.prefetch(game)
+        assertTrue(r.local.states.isEmpty()) // nothing put in place
+        r.dav.down = true
+        val offer = r.states.launchCheck(game, network = false, deadlineNanos = System.nanoTime() + 2_000_000_000L)
+        assertNotNull(offer)
+        assertTrue(offer!!.downloaded)
+        assertTrue(r.states.acceptOffer(offer))
+        assertArrayEquals("CLOUD".toByteArray(), r.local.states["mGBA/Zelda"])
+    }
+
+    @Test
+    fun launchCheckOnlyStatsAndReadsTheSidecarNeverTheState() {
+        val r = rig()
+        r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        seedRemote(r.dav, "CLOUD".toByteArray(), sha256Hex("SAVE".toByteArray()), 100)
+        val offer = r.states.launchCheck(game, network = true, deadlineNanos = System.nanoTime() + 2_000_000_000L)
+        assertNotNull(offer)
+        assertFalse(offer!!.downloaded)
+        assertTrue(r.dav.requests.none { it == "GET $statePath" })
+        assertTrue(r.dav.timeouts.all { it.totalMillis <= 2_000L })
+        // no time left: no network at all
+        r.dav.requests.clear()
+        assertNull(r.states.launchCheck(game, network = true, deadlineNanos = System.nanoTime()))
+        assertTrue(r.dav.requests.isEmpty())
+    }
+
+    @Test
+    fun aDeclinedCloudStateIsNotOfferedOrTakenAgain() {
+        val r = rig()
+        r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        seedRemote(r.dav, "CLOUD".toByteArray(), sha256Hex("SAVE".toByteArray()), 100)
+        val offer = r.states.launchCheck(game, true, System.nanoTime() + 2_000_000_000L)!!
+        r.states.declineOffer(offer)
+        assertNull(r.states.launchCheck(game, true, System.nanoTime() + 2_000_000_000L))
+        assertTrue(r.states.syncAll(library, true).pulled.isEmpty())
+    }
+
+    @Test
+    fun aFailedInstallKeepsTheLocalStateAndReports() {
+        val r = rig()
+        r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        r.local.failInstall = true
+        seedRemote(r.dav, "CLOUD".toByteArray(), sha256Hex("SAVE".toByteArray()), 100)
+        val report = r.states.syncAll(library, true)
+        assertTrue(report.pulled.isEmpty())
+        assertEquals(1, report.errors.size)
+        assertNull(r.index.base("mGBA", "Zelda"))
+    }
+
+    @Test
+    fun anUndoneStateIsNeitherUploadedNorReplacedAgain() {
+        val dav = StateFakeDav()
+        val a = rig(dav, "A", now = 50_000L)
+        a.local.states["mGBA/Zelda"] = "CLOUD".toByteArray()
+        a.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        a.states.pushAfterExit(game, true)
+        val b = rig(dav, "B", now = 60_000L)
+        b.local.states["mGBA/Zelda"] = "MINE".toByteArray()
+        b.local.mtimes["mGBA/Zelda"] = 1L
+        b.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        assertEquals(listOf("Zelda"), b.states.syncAll(library, true).pulled)
+        // the player puts the previous state back (the glue writes it, then tells the engine)
+        b.local.states["mGBA/Zelda"] = b.local.backups.last().second
+        b.local.mtimes["mGBA/Zelda"] = 70_000L
+        b.states.forgetUndone(game)
+        val after = b.states.syncAll(library, true)
+        assertTrue(after.pushed.isEmpty() && after.pulled.isEmpty())
+        assertArrayEquals("MINE".toByteArray(), b.local.states["mGBA/Zelda"])
+        assertArrayEquals("CLOUD".toByteArray(), dav.files[statePath]!!.bytes)
+    }
+
+    @Test
+    fun aRacedUploadIsLeftForTheNextSync() {
+        val r = rig()
+        r.local.states["mGBA/Zelda"] = "S".toByteArray()
+        r.local.saves["mGBA/Zelda"] = "V".toByteArray()
+        // another device creates the state between our stat and our PUT
+        val inner = r.dav
+        val racing = object : WebDavApi by inner {
+            override fun withTimeouts(timeouts: DavTimeouts): WebDavApi = this
+            override fun putFile(path: String, src: File, condition: PutCondition): DavResult<DavPutResult> {
+                if (path == statePath && !inner.files.containsKey(path)) inner.seed(path, "OTHER".toByteArray())
+                return inner.putFile(path, src, condition)
+            }
+        }
+        val dir = Files.createTempDirectory("race").toFile()
+        val states = CloudStates(racing, StateIndex(null, "a"), r.local, LocalIo.DIRECT, dir, { "A" }, "v",
+            { false }, { true })
+        val report = states.pushAfterExit(game, true)
+        assertTrue(report.pushed.isEmpty())
+        assertArrayEquals("OTHER".toByteArray(), inner.files[statePath]!!.bytes)
+    }
+
+    @Test
+    fun theIndexBelongsToOneAccount() {
+        val f = File(work, "idx.tsv")
+        StateIndex(f, "one").setBase("mGBA", "Zelda", StateIndex.Base("x", "\"e\""))
+        assertEquals("x", StateIndex(f, "one").base("mGBA", "Zelda")?.sha)
+        assertNull(StateIndex(f, "two").base("mGBA", "Zelda"))
+        assertEquals("https://h|u", StateIndex.accountKey("https://h/", " u "))
+    }
+
+    @Test
+    fun firstSyncPlanCounts() {
+        val r = rig()
+        val other = LibraryGame("content://roms/Metroid.gba", "Metroid.gba", "gba", "GBA", "mGBA", "Metroid")
+        val third = LibraryGame("content://roms/Kirby.gba", "Kirby.gba", "gba", "GBA", "mGBA", "Kirby")
+        r.dav.seed("slot-saves/_states/mGBA/Zelda.state.auto", "x".toByteArray())
+        r.dav.seed("slot-saves/_states/mGBA/Metroid.state.auto", "y".toByteArray())
+        r.local.states["mGBA/Metroid"] = "y".toByteArray()
+        r.local.states["mGBA/Kirby"] = "z".toByteArray()
+        val plan = r.states.plan(LibraryIndex(listOf(game, other, third)))
+        assertEquals(StatePlan(1, 1, 1), plan)
+        assertTrue(plan.message().contains("1 only on the server"))
+    }
+
+    // -- streaming transport -------------------------------------------------------------------
+
+    @Test
+    fun miniHttpStreamsLargeBodiesBothWays() {
+        val payload = ByteArray(6 * 1024 * 1024) { (it * 31).toByte() }
+        RawServer { req, socket ->
+            val out = socket.getOutputStream()
+            if (req.requestLine.startsWith("PUT")) {
+                val ok = req.body.contentEquals(payload) && req.header("Content-Length") == payload.size.toString()
+                out.write("HTTP/1.1 ${if (ok) 201 else 400} X\r\nETag: \"e9\"\r\nContent-Length: 0\r\n\r\n".toByteArray())
+            } else {
+                out.write("HTTP/1.1 200 OK\r\nETag: \"e9\"\r\nContent-Length: ${payload.size}\r\n\r\n".toByteArray())
+                out.write(payload)
+            }
+        }.use { server ->
+            val client = WebDavClient("http://127.0.0.1:${server.port}/", "u", "p")
+                .withTimeouts(StateLimits.TRANSFER)
+            val src = File(work, "up.bin").apply { writeBytes(payload) }
+            val put = client.putFile("slot-saves/_states/mGBA/Big.state.auto", src, PutCondition.CreateOnly)
+            assertTrue(put.toString(), put is DavOk)
+            val dest = File(work, "down.bin")
+            val got = client.getToFile("slot-saves/_states/mGBA/Big.state.auto", dest, StateLimits.MAX_STATE_BYTES)
+            assertTrue(got.toString(), got is DavOk)
+            assertEquals("\"e9\"", (got as DavOk).value.etag)
+            assertArrayEquals(payload, dest.readBytes())
+            // over the cap: refused and nothing left behind
+            val small = client.getToFile("slot-saves/_states/mGBA/Big.state.auto", dest, 1024)
+            assertTrue(small is DavFailure.TooLarge)
+            assertFalse(dest.exists())
+        }
+    }
+
+    @Test
+    fun streamingResponseReaderHandlesChunkedAndErrors() {
+        val sink = ByteArrayOutputStream()
+        val chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"
+        val r = MiniHttp.readResponseStreaming(chunked.byteInputStream(), "GET", 1024, sink, 100)
+        assertEquals(200, r.status)
+        assertEquals("abcde", sink.toString())
+        val err = "HTTP/1.1 412 No\r\nContent-Length: 2\r\n\r\nno"
+        val sink2 = ByteArrayOutputStream()
+        val e = MiniHttp.readResponseStreaming(err.byteInputStream(), "GET", 1024, sink2, 100)
+        assertEquals(412, e.status)
+        assertEquals(0, sink2.size())
+        try {
+            MiniHttp.readResponseStreaming("HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n".byteInputStream(), "GET", 1024, ByteArrayOutputStream(), 100)
+            throw AssertionError("expected too large")
+        } catch (expected: HttpBodyTooLargeException) {
+        }
+    }
+
+    @Test
+    fun webDavApiHasNoDeleteOrMove() {
+        val names = WebDavApi::class.java.methods.map { it.name.lowercase() }
+        assertTrue(names.none { it.contains("delete") || it.contains("move") })
+        assertTrue(URI("x").toString().isNotEmpty())
+    }
+}

@@ -4,8 +4,11 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
+import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -72,6 +75,29 @@ internal interface HttpTransport {
     fun execute(request: HttpRequest, limits: HttpLimits): HttpResponse
 }
 
+/**
+ * A transport that can stream large bodies (3.0.18, cloud save states, up to 64 MiB): the request
+ * body comes from a file and a 200 response body goes to a stream, 64 KiB at a time, so a big
+ * state never has to fit in memory. Every other answer is read into memory as with
+ * [HttpTransport.execute] (capped by [HttpLimits.maxBody]).
+ */
+internal interface StreamingTransport {
+    /**
+     * Sends [request] (its [HttpRequest.body] must be null) with the contents of [upload] as the
+     * body when it is not null (Content-Length = its size). A 200 answer to a GET has its body
+     * written to [download] (at most [maxDownload] bytes, [HttpBodyTooLargeException] otherwise)
+     * and an empty [HttpResponse.body]. With [HttpLimits.totalMillis] > 0 the whole request,
+     * uploads included, is cut off at that deadline (a watchdog closes the socket).
+     */
+    fun executeStreaming(
+        request: HttpRequest,
+        upload: File?,
+        download: OutputStream?,
+        maxDownload: Long,
+        limits: HttpLimits,
+    ): HttpResponse
+}
+
 /** Refused before anything was sent (insecure scheme/host, malformed request). */
 internal class HttpRefusedException(message: String) : IOException(message)
 
@@ -86,7 +112,90 @@ internal class MiniHttp(
     private val hostnameVerifier: () -> HostnameVerifier = { HttpsURLConnection.getDefaultHostnameVerifier() },
     private val cleartextAllowed: (String) -> Boolean = { host -> MiniHttp.isLoopbackHost(host) },
     private val resolver: (String) -> InetAddress = { host -> InetAddress.getByName(host) },
-) : HttpTransport {
+) : HttpTransport, StreamingTransport {
+
+    override fun executeStreaming(
+        request: HttpRequest,
+        upload: File?,
+        download: OutputStream?,
+        maxDownload: Long,
+        limits: HttpLimits,
+    ): HttpResponse {
+        if (request.body != null) throw HttpRefusedException("streaming request with an in-memory body")
+        val target = checkRequest(request)
+        val start = System.nanoTime()
+        val deadline = if (limits.totalMillis > 0) start + limits.totalMillis * 1_000_000L else Long.MAX_VALUE
+        val length = upload?.length()
+        if (upload != null && (!upload.isFile || length == null || length < 0)) throw HttpRefusedException("upload is not a file")
+
+        val raw = Socket()
+        var socket: Socket = raw
+        // Writes have no socket timeout in Java: past the deadline a watchdog closes the socket,
+        // which makes a write (or read) stuck on a stalled server fail at once.
+        val watchdog = if (deadline == Long.MAX_VALUE) null else Thread({
+            try {
+                val waitMs = (deadline - System.nanoTime()) / 1_000_000L
+                if (waitMs > 0) Thread.sleep(waitMs)
+                try {
+                    raw.close()
+                } catch (ignored: IOException) {
+                }
+            } catch (e: InterruptedException) {
+                // finished in time
+            }
+        }, "slot-cloud-watchdog").apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            raw.tcpNoDelay = true
+            val address = resolve(target.host, limits, deadline)
+            raw.connect(InetSocketAddress(address, target.port), stepTimeout(limits.connectMillis, deadline))
+            if (target.tls) socket = startTls(raw, target, limits, deadline)
+            val out = BufferedOutputStream(socket.getOutputStream(), 64 * 1024)
+            socket.soTimeout = stepTimeout(limits.readMillis, deadline)
+            out.write(requestHead(request, target, length))
+            if (upload != null) {
+                FileInputStream(upload).use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    var sent = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        sent += n
+                        // The file grew while it was being sent: the length promised is wrong.
+                        if (sent > length!!) throw IOException("upload changed while sending")
+                        out.write(buf, 0, n)
+                        if (deadline != Long.MAX_VALUE && System.nanoTime() > deadline) {
+                            throw SocketTimeoutException("time budget spent")
+                        }
+                    }
+                    if (sent != length) throw IOException("upload changed while sending")
+                }
+            }
+            out.flush()
+            val input = BufferedInputStream(DeadlineInputStream(socket, limits.readMillis, deadline), 64 * 1024)
+            return readResponseStreaming(input, request.method, limits.maxBody, download, maxDownload)
+        } catch (e: IOException) {
+            // A socket closed by the watchdog surfaces as "Socket closed": report it as the timeout it is.
+            if (deadline != Long.MAX_VALUE && System.nanoTime() >= deadline && e !is SocketTimeoutException) {
+                throw SocketTimeoutException("time budget spent")
+            }
+            throw e
+        } finally {
+            watchdog?.interrupt()
+            try {
+                socket.close()
+            } catch (ignored: IOException) {
+            }
+            if (socket !== raw) {
+                try {
+                    raw.close()
+                } catch (ignored: IOException) {
+                }
+            }
+        }
+    }
 
     override fun execute(request: HttpRequest, limits: HttpLimits): HttpResponse {
         val target = checkRequest(request)
@@ -206,12 +315,13 @@ internal class MiniHttp(
         return ssl
     }
 
-    private fun requestHead(request: HttpRequest, target: Target): ByteArray {
+    private fun requestHead(request: HttpRequest, target: Target, streamedLength: Long? = null): ByteArray {
         val sb = StringBuilder(256)
         sb.append(request.method).append(' ').append(target.requestTarget).append(" HTTP/1.1\r\n")
         sb.append("Host: ").append(target.hostHeader).append("\r\n")
         for ((name, value) in request.headers) sb.append(name).append(": ").append(value).append("\r\n")
         request.body?.let { sb.append("Content-Length: ").append(it.size).append("\r\n") }
+        if (request.body == null && streamedLength != null) sb.append("Content-Length: ").append(streamedLength).append("\r\n")
         sb.append("Connection: close\r\n\r\n")
         return sb.toString().toByteArray(Charsets.ISO_8859_1)
     }
@@ -244,6 +354,34 @@ internal class MiniHttp(
 
         /** Parses one response from [input]. [method] decides whether a body follows (not for HEAD). */
         internal fun readResponse(input: InputStream, method: String, maxBody: Int): HttpResponse {
+            val head = readHead(input)
+            val body = readBody(input, method, head.status, head.headers, maxBody)
+            return HttpResponse(head.status, head.reason, head.headers, body)
+        }
+
+        /**
+         * [readResponse], but a 200 answer to anything but HEAD has its body copied to [sink] (at
+         * most [maxStream] bytes) instead of read into memory; other answers are read as usual.
+         */
+        internal fun readResponseStreaming(
+            input: InputStream,
+            method: String,
+            maxBody: Int,
+            sink: OutputStream?,
+            maxStream: Long,
+        ): HttpResponse {
+            val head = readHead(input)
+            if (sink == null || head.status != 200 || method == "HEAD") {
+                return HttpResponse(head.status, head.reason, head.headers, readBody(input, method, head.status, head.headers, maxBody))
+            }
+            streamBody(input, head.headers, sink, maxStream)
+            return HttpResponse(head.status, head.reason, head.headers, ByteArray(0))
+        }
+
+        private class Head(val status: Int, val reason: String, val headers: List<Pair<String, String>>)
+
+        /** The status line and headers of the final (non-1xx) response. */
+        private fun readHead(input: InputStream): Head {
             var headerBytes = 0
             var interim = 0
             while (true) {
@@ -267,8 +405,70 @@ internal class MiniHttp(
                     if (++interim > MAX_INTERIM) throw HttpProtocolException("too many interim responses")
                     continue
                 }
-                val body = readBody(input, method, status.first, headers, maxBody)
-                return HttpResponse(status.first, status.second, headers, body)
+                return Head(status.first, status.second, headers)
+            }
+        }
+
+        /** Copies one body (chunked, Content-Length or to EOF) to [sink], at most [max] bytes. */
+        private fun streamBody(input: InputStream, headers: List<Pair<String, String>>, sink: OutputStream, max: Long) {
+            val buf = ByteArray(64 * 1024)
+            fun copy(n: Long) {
+                var left = n
+                while (left > 0) {
+                    val r = input.read(buf, 0, minOf(left, buf.size.toLong()).toInt())
+                    if (r < 0) throw EOFException("body cut off with $left bytes to go")
+                    sink.write(buf, 0, r)
+                    left -= r
+                }
+            }
+            val te = headers.lastOrNull { it.first.equals("Transfer-Encoding", ignoreCase = true) }?.second
+            if (te != null) {
+                val last = te.substringAfterLast(',').trim().lowercase(Locale.ROOT)
+                if (last != "chunked") throw HttpProtocolException("unsupported transfer coding")
+                var total = 0L
+                while (true) {
+                    val line = readLine(input) ?: throw HttpProtocolException("chunked body cut off")
+                    val hex = line.substringBefore(';').trim()
+                    if (hex.isEmpty() || hex.length > 8 || !hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                        throw HttpProtocolException("bad chunk size")
+                    }
+                    val size = hex.toLong(16)
+                    if (size == 0L) break
+                    total += size
+                    if (total > max) throw HttpBodyTooLargeException("chunked body is over the $max byte cap")
+                    copy(size)
+                    val end = readLine(input) ?: throw HttpProtocolException("chunk not terminated")
+                    if (end.isNotEmpty()) throw HttpProtocolException("chunk not terminated")
+                }
+                var trailerBytes = 0
+                while (true) {
+                    val line = readLine(input) ?: break
+                    if (line.isEmpty()) break
+                    trailerBytes += line.length
+                    if (trailerBytes > MAX_HEADER_BYTES) throw HttpBodyTooLargeException("trailers too large")
+                }
+                return
+            }
+            val lengths = headers.filter { it.first.equals("Content-Length", ignoreCase = true) }
+                .map { it.second.trim() }.distinct()
+            if (lengths.size > 1) throw HttpProtocolException("conflicting Content-Length")
+            if (lengths.size == 1) {
+                val text = lengths[0]
+                if (text.isEmpty() || text.length > 18 || !text.all { it in '0'..'9' }) {
+                    throw HttpProtocolException("bad Content-Length")
+                }
+                val n = text.toLong()
+                if (n > max) throw HttpBodyTooLargeException("body of $n bytes is over the $max byte cap")
+                copy(n)
+                return
+            }
+            var total = 0L
+            while (true) {
+                val r = input.read(buf)
+                if (r < 0) break
+                total += r
+                if (total > max) throw HttpBodyTooLargeException("body is over the $max byte cap")
+                sink.write(buf, 0, r)
             }
         }
 
