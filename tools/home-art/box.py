@@ -68,7 +68,9 @@ def board(battery):
     return im
 
 
-def svg(path, body, w=W, h=H):
+def svg(path, body, w, h):
+    # w and h are passed explicitly: a w=W default was bound at import time,
+    # when W and H were still None, so shells were written as viewBox="0 0 None None".
     with open(path, "w") as f:
         f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">\n{body}</svg>\n')
 
@@ -87,7 +89,8 @@ def make(name):
     board(True).save(f"{OUT}/{name}_board_battery.png", optimize=True)
     svg(f"{OUT}/{name}_shell.svg",
         f'  <rect x="0" y="0" width="{W}" height="{H}" rx="8" fill="#ff00ff"/>\n'
-        f'  <rect x="6" y="6" width="{W-12}" height="{H-12}" rx="6" fill="#800080"/>\n')
+        f'  <rect x="6" y="6" width="{W-12}" height="{H-12}" rx="6" fill="#800080"/>\n',
+        W, H)
     fw, fh = FOOT[2], FOOT[3]
     svg(f"{OUT}/{name}_chip.svg",
         f'  <rect x="0.5" y="0.5" width="{fw-1}" height="{fh-1}" rx="4" fill="#181a20" stroke="#606470" stroke-width="1"/>\n',
