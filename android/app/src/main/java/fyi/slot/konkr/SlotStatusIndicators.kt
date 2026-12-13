@@ -27,6 +27,8 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.core.graphics.PathParser
+import fyi.slot.konkr.saves.cloud.CloudIndicator
+import fyi.slot.konkr.saves.cloud.CloudStatusHub
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -78,6 +80,7 @@ internal class SlotStatusIndicators(
     private val basicsync = StatusGlyph(host, StatusGlyph.SYNC)
     private val syncthing = StatusGlyph(host, StatusGlyph.SYNCTHING)
     private val ra = StatusGlyph(host, StatusGlyph.TROPHY)
+    private val cloud = StatusGlyph(host, StatusGlyph.CLOUD_DONE)
     private val wifi = StatusGlyph(host, StatusGlyph.WIFI)
     private val bluetooth = StatusGlyph(host, StatusGlyph.BLUETOOTH)
     private val worker = Executors.newSingleThreadExecutor { task ->
@@ -139,6 +142,7 @@ internal class SlotStatusIndicators(
         add(left, basicsync)
         add(left, syncthing)
         add(left, ra)
+        add(right, cloud)
         add(right, wifi)
         add(right, bluetooth)
         frame.addView(left, FrameLayout.LayoutParams(-2, iconSize, Gravity.TOP or Gravity.START).apply {
@@ -436,7 +440,7 @@ internal class SlotStatusIndicators(
         val runningOnly = flags and 128 != 0
         place(flags and 32 != 0, flags and 64 != 0, (flags shr 10) and 0xff, (flags shr 18) and 0xff)
         val darkInk = flags and 256 != 0
-        for (glyph in listOf(sleep, basicsync, syncthing, ra, wifi, bluetooth)) glyph.darkInk = darkInk
+        for (glyph in listOf(sleep, basicsync, syncthing, ra, cloud, wifi, bluetooth)) glyph.darkInk = darkInk
         val radios = flags and 6 != 0
         val now = SystemClock.elapsedRealtime()
         if (now - lastStatePoll >= 3000L || lastStatePoll == 0L) {
@@ -490,10 +494,35 @@ internal class SlotStatusIndicators(
             wifi.visibility = View.GONE
             bluetooth.visibility = View.GONE
         }
+        updateCloud(now)
         for (group in listOf(left, right)) {
             group.visibility = if ((0 until group.childCount)
                     .any { group.getChildAt(it).visibility == View.VISIBLE }) View.VISIBLE else View.GONE
         }
+    }
+
+    /**
+     * The cloud-saves icon (CloudStatusHub, written by the sync code on its network thread).
+     * Hidden while sync is OFF or no server is set; otherwise the result of the last sync:
+     * dots filling in while syncing, a check, a slash (server unreachable / errors) or an
+     * exclamation mark (choices waiting in CHOOSE SAVES). Reads one volatile state: no IO.
+     */
+    private fun updateCloud(now: Long) {
+        val state = CloudStatusHub.indicator()
+        if (state == CloudIndicator.HIDDEN) {
+            cloud.visibility = View.GONE
+            return
+        }
+        cloud.glyph = when (state) {
+            CloudIndicator.SYNCING -> StatusGlyph.CLOUD_SYNCING
+            CloudIndicator.ERROR -> StatusGlyph.CLOUD_ERROR
+            CloudIndicator.ATTENTION -> StatusGlyph.CLOUD_ATTENTION
+            else -> StatusGlyph.CLOUD_DONE
+        }
+        // Syncing: 0..3 dots lit, one step every 250 ms (the 100 ms pulse redraws it).
+        cloud.level = if (state == CloudIndicator.SYNCING) ((now / 250L) % 4L).toInt()
+            else StatusGlyph.MAX_LEVEL
+        cloud.visibility = View.VISIBLE
     }
 
     private companion object {
@@ -513,12 +542,18 @@ internal class SlotStatusIndicators(
  * wallpaper. Neither colour changes when the shelf switches Dark/Light.
  * Only the Wi-Fi glyph has a level: unlit arcs are drawn at 15%, unshadowed.
  */
-internal class StatusGlyph(context: Context, private val glyph: Glyph) : View(context) {
+internal class StatusGlyph(context: Context, glyph: Glyph) : View(context) {
     /** Stroked paths, filled paths, and the minimum level each one needs. */
     class Glyph(val strokes: List<Pair<String, Int>>, val fills: List<Pair<String, Int>>) {
         internal val strokePaths = strokes.map { (d, l) -> PathParser.createPathFromPathData(d) to l }
         internal val fillPaths = fills.map { (d, l) -> PathParser.createPathFromPathData(d) to l }
     }
+
+    /** The picture; the cloud icon swaps it as its state changes. */
+    var glyph: Glyph = glyph
+        set(value) {
+            if (field !== value) { field = value; invalidate() }
+        }
 
     var level = MAX_LEVEL
         set(value) {
@@ -626,6 +661,27 @@ internal class StatusGlyph(context: Context, private val glyph: Glyph) : View(co
                 dot(12f, 5.4f, 2.1f) to 0, dot(17.7f, 15.3f, 2.1f) to 0,
                 dot(6.3f, 15.3f, 2.1f) to 0, dot(12f, 12f, 1.5f) to 0
             )
+        )
+        // Cloud-saves icon (Feather's cloud outline on the 24 grid) with one mark inside.
+        private const val CLOUD = "M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"
+        /** Three dots light up one after the other (level 1..3). */
+        val CLOUD_SYNCING = Glyph(
+            strokes = listOf(CLOUD to 0),
+            fills = listOf(dot(8f, 15.6f, 1.2f) to 1, dot(12f, 15.6f, 1.2f) to 2, dot(16f, 15.6f, 1.2f) to 3)
+        )
+        val CLOUD_DONE = Glyph(
+            strokes = listOf(CLOUD to 0, "M8.9 15.2L11.2 17.5L15.4 12.9" to 0),
+            fills = emptyList()
+        )
+        /** Slashed: the server could not be reached, or the last sync had errors. */
+        val CLOUD_ERROR = Glyph(
+            strokes = listOf(CLOUD to 0, "M3 3L21 21" to 0),
+            fills = emptyList()
+        )
+        /** Exclamation mark: cloud saves wait for a choice (Settings > Cloud Saves). */
+        val CLOUD_ATTENTION = Glyph(
+            strokes = listOf(CLOUD to 0, "M12.5 11.6V15" to 0),
+            fills = listOf(dot(12.5f, 17.5f, 1.15f) to 0)
         )
         val TROPHY = Glyph(
             strokes = listOf(

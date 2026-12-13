@@ -40,6 +40,16 @@ Settings > Library > Cloud Saves > OPTIONS > **SYNC MODE** is one row that cycle
 - **A safety difference in MANUAL.** Because nothing checks the cloud when you start a game, slot. cannot know whether another device changed the save while you played. So if **both** this device and the cloud changed a game's save since the last sync, MANUAL always **asks** (Keep cloud / Keep this device / Keep both) and never lets the newer time decide. A change on only one side still syncs by itself when you press SYNC NOW.
 - Upgrading from 3.0.17: if Sync was ON you stay on AUTOMATIC; if it was OFF you stay OFF. Only new setups start on MANUAL.
 
+### 1.3 The cloud icon in the status bar (3.0.18)
+
+When sync mode is MANUAL or AUTOMATIC and a server is set, a small cloud shows in slot.'s status bar (the row with the clock, Wi-Fi and Bluetooth), left of the Wi-Fi icon. It tells you what the last sync did, so you do not have to open Cloud Saves to find out.
+- **Cloud with dots filling in:** a sync is running (SYNC NOW, an upload after eject, the background sync). A very quick sync still shows this for about a second.
+- **Cloud with a check:** the last sync finished with no problems. It stays until the next sync or until you close the app.
+- **Cloud with a slash:** the server could not be reached, the login was refused, or some files failed. It stays until a later sync works, so a slash after you came home means "your saves are not safely in the cloud yet".
+- **Cloud with an exclamation mark:** the sync worked but some saves are waiting for your choice (Settings > Library > Cloud Saves > CHOOSE SAVES). It goes away when you have chosen for all of them.
+- **No cloud:** sync mode is OFF, no server is set, or nothing has synced since the app started.
+The icon is only a status light: you cannot press it. It also needs the status bar itself to be on (Settings > Status Bar).
+
 ### 1.2 Personal build preset
 
 A personal build (never published) can ship with the server address and user already filled in, so you only type the password. See "Personal build preset" in section 3.11.
@@ -74,6 +84,10 @@ You do not need ROM-hacking knowledge for this. The concepts, as ordinary softwa
 ### 2.1 Sync Mode (3.0.18)
 
 A tri-state setting replaces the boolean toggle: `OFF` (no network at all), `MANUAL` (request/response only: every network action starts from a user tap) and `AUTOMATIC` (also event-driven: launch hook, exit hook, post-scan job). It is the difference between a sync *tool* and a sync *daemon*. The reason for the conflict rule: the three-way merge normally trusts a "newest wins" tie-break only because the launch hook has just compared against the server. In MANUAL there is no such hook, so every play session is, in effect, the existing "launched unchecked" case, and that case already means "ask, never auto-pick". MANUAL therefore reuses it for all games rather than adding a new rule. Cost: more questions when two devices diverge; benefit: no silent overwrite of a save the player never saw.
+
+### 2.2 The cloud status icon (3.0.18)
+
+A small state machine (`CloudStatusMachine`) is the single source of truth: the sync code writes to it on the network thread, the status bar reads it every 100 ms on the UI thread, much like a progress property observed by a view. It holds three facts: how many syncs are running, the last result (none, done, error) and how many conflicts wait. The icon is derived from them: running gives SYNCING, otherwise an error shows ERROR, otherwise waiting conflicts show ATTENTION, otherwise DONE. A result is kept until the next sync replaces it, because a status light that fades hides exactly the failure you want to notice; an error is only replaced by a later success. Trade-off: no background reachability probe, so the icon says "the last attempt failed", not "the server is down now". In MANUAL mode that is the only honest answer, since nothing is allowed to talk to the server on its own.
 
 ---
 
@@ -189,6 +203,18 @@ Gated on `autoConfigured` in `CloudUi`: `beforeLaunch` (launch check, restore-fr
 
 **Personal build preset.** `assets/personal/cloud.json`: `{"url": "https://pc.example.ts.net", "user": "andrew", "deviceName": "Thor"}` (`deviceName` optional; a `password` key is never read). `CloudPreset.parse` (pure, `CloudPreset.kt`) returns null for non-JSON, a missing url or user, or an address that fails `WebDavClient.checkUrl` (https only; http only to loopback; no userinfo). `CloudUi.init` calls `prefs.applyPreset(...)` while `presetApplied` is false: it fills url, user and device name only if the address is still empty, and sets `presetApplied` in the private prefs (also when the address was already set), so clearing the account later is not re-filled. No asset (the GitHub build) is a no-op and does not set the flag. Nothing sensitive is logged ("personal preset applied" only). Build recipe: `tools/fork-dev/personal-apk/make-personal-apk.sh` takes an optional fourth argument or `PERSONAL_CLOUD_JSON`, default `E:\Projects\slot-for-kpa\personal\cloud.json` (`/mnt/e/Projects/slot-for-kpa/personal/cloud.json` under WSL) if that file exists, validates it (https, no password) and adds it as `assets/personal/cloud.json` before aligning and signing. The file is never committed (`personal/` is gitignored; the repo holds only example values).
 
+### 3.12 Status bar cloud icon (3.0.18)
+
+**Files.** `saves/cloud/CloudStatus.kt` (pure; `CloudIndicator { HIDDEN, SYNCING, DONE, ERROR, ATTENTION }`, `CloudStatusMachine`, `CloudStatusHub`), `SlotStatusIndicators.kt` (glyphs and drawing), small hooks in `CloudUi.kt` and `CloudEvents` (end of `CloudSync.kt`). Tests: `CloudStatusTest` (13 cases, injected clock). There is no Rust change: the shelf's Wi-Fi, Bluetooth and app icons are Android views (`StatusGlyph`, vector paths on a 24 grid) laid out over the GL surface, not drawn by `slot-ui`, so the cloud icon follows that path. The Thor has no separate lower-screen status bar in this code.
+
+**Machine.** `begin()` (running++, remember start), `finish(outcome, pending)`, `abort()`, `tracked(pending, block)`, `checkFailed()`, `succeeded()`, `setPending(n)`, `reset()`, `indicator(enabled)`. `finish` maps `SyncOutcome`: `Done` with an empty `report.errors` is DONE, with errors ERROR; `Unreachable(any DavFailure)` is ERROR (Network, Tls, Unauthorized, Forbidden, ServerError and the rest all mean "not in sync"; the icon does not distinguish them, the toast and the Cloud Saves status line do); `NeedsFirstSyncConfirmation`, `GameRunning`, `AlreadyRunning`, `NotStarted` are not results and only end the running state. `tracked` also turns an exception into ERROR and rethrows. SYNCING lasts while `running > 0` and until `start + MIN_SYNCING_MS` (1200 ms), so a 50 ms sync is visible. `indicator(false)` is HIDDEN but the state is kept, so switching OFF then MANUAL again shows the old result. `ATTENTION` needs a good result and `pending > 0`; an ERROR is never hidden by pending conflicts.
+
+**Where it is driven.** `CloudUi.syncAll` (SYNC NOW, first sync, background sync after a scan) wraps `e.sync.syncAll` in `tracked`, passing `sync.pendingConflicts().size`. `CloudEvents` (exit push, AUTOMATIC only) wraps `syncGame` the same way (new optional `status` parameter, default null so the existing tests are unchanged). `beforeLaunch` (AUTOMATIC only): `CloudMissingSave.Result.Unreachable` and `LaunchCheck.NotChecked` call `checkFailed()`, `LaunchCheck.Pulled` calls `succeeded()`; `Proceed` changes nothing because it does not prove the server answered. `resolve` calls `setPending`. `engine()` calls `reset()` when the server or login changed. `CloudUi.init` sets `CloudStatusHub.enabled = { prefs.configured }` (mode is not OFF, URL and user set), read on every status refresh (a SharedPreferences map lookup, no IO).
+
+**Drawing.** One `StatusGlyph` (`cloud`) first in the right-hand group (before Wi-Fi), same 20 px square, stroke weight and shadow as its neighbours, white (black on a light bar like the others). Feather's cloud outline `M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z` plus one mark: `CLOUD_SYNCING` three dots with minimum levels 1, 2, 3 (the existing Wi-Fi level mechanism: unlit parts drawn at 15%), the pulse sets `level = (elapsed / 250) % 4`; `CLOUD_DONE` a check; `CLOUD_ERROR` a slash `M3 3L21 21`; `CLOUD_ATTENTION` an exclamation mark. `StatusGlyph.glyph` became a settable property that invalidates. The group takes one more 20 + 5 px at the right; at the narrowest canvas (551 wide, 12 px edges) the clock, the app icons on the left and Wi-Fi, Bluetooth and battery on the right still leave room, but this was checked by arithmetic only.
+
+**Not covered.** TEST CONNECTION does not change the icon (it is not a sync). The icon does not appear when the whole status bar is switched off. The machine lives in memory: after an app restart nothing shows until the next sync, and waiting conflicts (also in memory) are forgotten.
+
 ### 3.10 Known limits
 
 - **rclone ETag/precondition behaviour is unverified.** No Docker daemon was available where this was written. Whether the pinned rclone honours `--etag-hash sha256`, `If-Match`, `If-None-Match: *` and `Overwrite: F` is unchecked. *Intended 3.0.17 behaviour:* the client probes the server on first use (does it return a content-hash ETag? does a conditional PUT fail with 412?) and, if rclone ignores preconditions, falls back to **new-files-only** uploads (create-only; an existing cloud file is never replaced blind, the player is asked instead). The Python server gives the strict guarantee.
@@ -247,3 +273,15 @@ Report failures with the toast text and the debug log lines tagged for cloud sav
 6. **AUTOMATIC** behaves as in 4.4 (launch check, exit push, background sync).
 7. **Upgrade.** Installing over a 3.0.17 install with Sync ON keeps AUTOMATIC; with Sync OFF keeps OFF.
 8. **Personal preset (personal APK only).** First open of Cloud Saves shows the server and user already filled and no password; typing the password and TEST CONNECTION works. Clear the account, reopen: it stays empty. The published GitHub build shows an empty address.
+
+### 4.6 Checklist for the status bar cloud icon (3.0.18)
+
+1. **OFF / not set up.** SYNC MODE OFF, or no server address: no cloud icon in the status bar (Settings > Status Bar must be on).
+2. **During SYNC NOW.** MANUAL, server running: press SYNC NOW. A cloud with three dots filling in appears left of the Wi-Fi icon for at least a second.
+3. **After success.** It turns into a cloud with a check and stays there (leave the app on the shelf for a minute; go into a game and back: still there).
+4. **Server off.** Stop the server, press SYNC NOW (or use AUTOMATIC and eject a game): the icon becomes a slashed cloud and stays. Start the server, SYNC NOW: dots, then the check.
+5. **Wrong password.** Same slashed cloud; fixing the password and syncing clears it.
+6. **Conflict.** Make a both-changed conflict, SYNC NOW, answer LATER: an exclamation mark cloud. Choose KEEP CLOUD for all of them: it becomes the check.
+7. **AUTOMATIC.** Start a game with the server off: after "Cloud saves not checked" the icon is slashed; with it on again, a successful eject push turns it to the check.
+8. **Narrow screen.** On the Retroid Pocket Classic (551 wide) the icon fits with Wi-Fi and Bluetooth on and shows no overlap with the battery or the clock.
+9. **Light theme.** On a light console bar the icon is black like its neighbours.
