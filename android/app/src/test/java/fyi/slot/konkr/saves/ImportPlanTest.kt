@@ -18,16 +18,19 @@ import java.io.File
 class ImportPlanTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private class Spec(val core: String, val stem: String, val ext: String, val bytes: ByteArray, val mtime: Long)
+    private class Spec(
+        val core: String, val stem: String, val ext: String, val bytes: ByteArray, val mtime: Long,
+        val platform: String = "GBA",
+    )
 
-    private fun spec(core: String, stem: String, ext: String, seed: Int, mtime: Long) =
-        Spec(core, stem, ext, ByteArray(32) { (it + seed).toByte() }, mtime)
+    private fun spec(core: String, stem: String, ext: String, seed: Int, mtime: Long, platform: String = "GBA") =
+        Spec(core, stem, ext, ByteArray(32) { (it + seed).toByte() }, mtime, platform)
 
     private fun archive(specs: List<Spec>, saveNames: String = ""): ByteArray {
         val out = ByteArrayOutputStream()
         val w = SaveArchiveWriter(out)
         w.addSaveNames(saveNames)
-        for (s in specs) w.addSave(SaveKey(s.core, s.stem, s.ext), s.bytes, s.mtime, "folder", "GBA", "${s.stem}.gba")
+        for (s in specs) w.addSave(SaveKey(s.core, s.stem, s.ext), s.bytes, s.mtime, "folder", s.platform, "${s.stem}.gba")
         w.finish("t", "v", "d", false)
         return out.toByteArray()
     }
@@ -136,12 +139,14 @@ class ImportPlanTest {
     }
 
     @Test fun ambiguousNamesAreFlaggedNotGuessed() {
-        val a = testGame("Tetris.gba", "mGBA")
-        val b = testGame("Tetris.nes", "FCEUmm", platform = "NES")
+        // Two Game Boy games with one name, neither on Gambatte: either could be its save.
+        val a = testGame("Tetris.gb", "mGBA", platform = "GB")
+        val b = testGame("Tetris.gbc", "mGBA", platform = "GBC", uri = "content://roms/other/Tetris.gbc")
         place(a)
         place(b)
         val contents = SaveArchiveReader.inspect(
-            opener(archive(listOf(spec("Gambatte", "Tetris", "srm", 1, 10)))), listOf("mGBA", "FCEUmm", "Gambatte"),
+            opener(archive(listOf(spec("Gambatte", "Tetris", "srm", 1, 10, platform = "GB")))),
+            listOf("mGBA", "FCEUmm", "Gambatte"),
         )
         val p = ImportPlanner(LibraryIndex(listOf(a, b)), locator).plan(contents)
         val item = p.items.single()
@@ -151,6 +156,54 @@ class ImportPlanTest {
         assertNull(item.game)
         assertEquals(1, p.ambiguousItems.size)
         assertTrue(p.itemsToWrite(ConflictPolicy.OVERWRITE_ALL).isEmpty())
+    }
+
+    // Review M4: a name-only match never crosses systems.
+
+    @Test fun aSaveOfAnotherSystemDoesNotGoIntoASameNamedGame() {
+        val nes = testGame("Tetris.nes", "FCEUmm", platform = "NES")
+        place(nes)
+        val contents = SaveArchiveReader.inspect(
+            opener(archive(listOf(spec("Gambatte", "Tetris", "srm", 1, 10, platform = "GB")))),
+            listOf("FCEUmm", "Gambatte"),
+        )
+        val p = ImportPlanner(LibraryIndex(listOf(nes)), locator).plan(contents)
+        val item = p.items.single()
+        assertEquals(ImportClass.NO_GAME, item.cls)
+        assertNull(item.game)
+        assertFalse(item.ambiguous)
+        assertTrue(p.itemsToWrite(ConflictPolicy.OVERWRITE_ALL).isEmpty())
+    }
+
+    @Test fun theOtherSystemsGameIsNotCountedAsACandidate() {
+        // NES Tetris and GB Tetris share the name: Gambatte's save is the Game Boy game's.
+        val nes = testGame("Tetris.nes", "FCEUmm", platform = "NES")
+        val gb = testGame("Tetris.gb", "mGBA", platform = "GB")
+        place(nes)
+        place(gb)
+        val contents = SaveArchiveReader.inspect(
+            opener(archive(listOf(spec("Gambatte", "Tetris", "srm", 1, 10, platform = "GB")))),
+            listOf("FCEUmm", "mGBA", "Gambatte"),
+        )
+        val item = ImportPlanner(LibraryIndex(listOf(nes, gb)), locator).plan(contents).items.single()
+        assertEquals(gb, item.game)
+        assertEquals(ImportClass.NEW, item.cls)
+    }
+
+    @Test fun theManifestPlatformAlsoLetsAMatchThrough() {
+        // A core folder this build does not list for the platform, but the manifest says GBA.
+        val g = testGame("Game.gba", "mGBA")
+        place(g)
+        val contents = SaveArchiveReader.inspect(
+            opener(archive(listOf(spec("VBA-M", "Game", "srm", 1, 10, platform = "GBA")))),
+            listOf("mGBA", "VBA-M"),
+        )
+        assertEquals(g, ImportPlanner(LibraryIndex(listOf(g)), locator).plan(contents).items.single().game)
+        val other = SaveArchiveReader.inspect(
+            opener(archive(listOf(spec("VBA-M", "Game", "srm", 1, 10, platform = "SNES")))),
+            listOf("mGBA", "VBA-M"),
+        )
+        assertNull(ImportPlanner(LibraryIndex(listOf(g)), locator).plan(other).items.single().game)
     }
 
     @Test fun sameCoreBreaksATie() {

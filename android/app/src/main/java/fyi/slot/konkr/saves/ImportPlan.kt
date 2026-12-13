@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves
 
+import fyi.slot.konkr.Systems
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -86,7 +87,8 @@ internal class ImportPlan(
  * Builds an [ImportPlan] from an inspected archive. Matching, per entry: (core, stem) in the
  * library; else the stem alone (case-insensitive; the same core wins when several games share
  * it), also through the zip's SaveNames.tsv back to the plain stem of a "Game [xxxxxxxx]"
- * name; else the ROM name (as RetroArch would name the save). Several games left means
+ * name; else the ROM name (as RetroArch would name the save). A name-only match must be of the
+ * same system (see [fits]). Several games left means
  * ambiguous: flagged, not written. The destination is the game's CURRENT location, and the
  * game's own save stem and core are used there.
  */
@@ -177,20 +179,32 @@ internal class ImportPlanner(private val index: LibraryIndex, private val locato
         val stems = listOfNotNull(entry.stem, plain).distinctBy { it.lowercase(Locale.ROOT) }
         var ambiguous: List<LibraryGame> = emptyList()
         for (stem in stems) {
-            val hits = index.byStem(stem)
+            val hits = index.byStem(stem).filter { fits(it, entry) }
             if (hits.isEmpty()) continue
             val picked = pick(hits, entry.core)
             if (picked != null) return Match(picked, hits, false)
             if (ambiguous.isEmpty()) ambiguous = hits
         }
         for (stem in stems) {
-            val hits = index.matchLoose("$stem.srm")?.games.orEmpty()
+            val hits = index.matchLoose("$stem.srm")?.games.orEmpty().filter { fits(it, entry) }
             if (hits.isEmpty()) continue
             val picked = pick(hits, entry.core)
             if (picked != null) return Match(picked, hits, false)
             if (ambiguous.isEmpty()) ambiguous = hits
         }
         return Match(null, ambiguous, false)
+    }
+
+    /**
+     * A name-only match may cross cores of one system (a Gambatte save for a Game Boy game that
+     * mGBA runs) but never systems: Gambatte's Tetris.srm is not NES Tetris's save. [game] fits
+     * when it uses the entry's core, when the entry's core is one of the cores of [game]'s
+     * platform, or when the manifest names the same platform.
+     */
+    private fun fits(game: LibraryGame, entry: ArchiveEntry): Boolean {
+        if (game.core.equals(entry.core, ignoreCase = true)) return true
+        if (Systems.coreFoldersFor(game.platform).any { it.equals(entry.core, ignoreCase = true) }) return true
+        return entry.platform.isNotEmpty() && entry.platform.equals(game.platform, ignoreCase = true)
     }
 
     /** One game out of [hits]: the only one, or the only one on [core]; null when still several. */
