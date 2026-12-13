@@ -893,7 +893,7 @@ const RECENTS_RACK: usize = Platform::ALL.len();
 const FAVORITES_RACK: usize = RECENTS_RACK + 1;
 
 /// Every Settings value face, by index: setting_face gives these indices.
-const SETTING_VALUE_NAMES: [&str; 193] = ["2×", "3×", "4×", "6×", "ON", "OFF",
+const SETTING_VALUE_NAMES: [&str; 195] = ["2×", "3×", "4×", "6×", "ON", "OFF",
                               "LCD3x", "Grid", "Dot", "Simpletex",
                               "STANDARD", "RESPONSIVE", "1 FRAME", "2 FRAMES",
                               "DISPLAY SYNC", "TURBO A/B", "A/B",
@@ -966,7 +966,10 @@ const SETTING_VALUE_NAMES: [&str; 193] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                "GRAYSCALE", "WONDERSWAN", "WONDERSWAN COLOR", "SWANCRYSTAL",
                                // 189 (OWN_BEZEL_VALUES): slot.'s own Neo Geo
                                // Pocket and WonderSwan overlays (AUTO is 66).
-                               "NEO GEO POCKET", "NGP COLOR", "WONDERSWAN", "WONDERSWAN COLOR"];
+                               "NEO GEO POCKET", "NGP COLOR", "WONDERSWAN", "WONDERSWAN COLOR",
+                               // 193: Curvature's two lighter steps (saved 5, 4);
+                               // appended so no later index moves.
+                               "FAINT", "VERY LIGHT"];
 /// SETTING_VALUE_NAMES' Language values (English, Japanese).
 const LANGUAGE_VALUE: usize = 183;
 /// SETTING_VALUE_NAMES' own overlay names: Neo Geo Pocket, NGP Color,
@@ -992,9 +995,21 @@ const SCREEN_FIT_VALUE: usize = 148;
 const LIBRARY_ROWS: [usize; 7] = [6, 24, 7, 8, 79, 9, 150];
 /// SETTING_VALUE_NAMES' first Curvature value: Light, Medium, Strong.
 const CURVE_VALUE: usize = 145;
+/// SETTING_VALUE_NAMES' Faint and Very Light (saved Curvature 5 and 4).
+const CURVE_FAINT_VALUE: usize = 193;
 /// The Curvature row (MENU_TEXT) and its setting key.
 const CURVE_ROW: usize = 149;
 const CURVE_KEY: usize = 96;
+/// The value face (SETTING_VALUE_NAMES index) of a saved Curvature level;
+/// an unknown level shows OFF.
+fn curve_face(level: u8) -> usize {
+    match level {
+        1..=3 => CURVE_VALUE + usize::from(level) - 1,
+        4 => CURVE_FAINT_VALUE + 1,
+        5 => CURVE_FAINT_VALUE,
+        _ => 5,
+    }
+}
 /// SETTING_VALUE_NAMES' PS1 values: DualShock, Standard, then the cards'.
 const PSX_VALUE: usize = 140;
 /// Settings > Emulation: its rows (MENU_TEXT) and their setting keys.
@@ -1165,7 +1180,7 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         91 => ORIENTATION_VALUE + settings.orientation as usize,
         92 => PSX_VALUE + if settings.psx_dualshock { 0 } else { 1 },
         93 => if settings.psx_vibration { 4 } else { 5 },
-        CURVE_KEY => match settings.curvature { 0 => 5, level => CURVE_VALUE + level as usize - 1 },
+        CURVE_KEY => curve_face(settings.curvature),
         94 | 95 => {
             use crate::settings::PsxCard;
             match if key == 94 { settings.psx_card1 } else { settings.psx_card2 } {

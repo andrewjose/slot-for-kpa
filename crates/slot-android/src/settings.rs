@@ -249,7 +249,20 @@ impl Settings {
     /// The shader's curvature for a Curvature level (crt-pi's own barrel
     /// is Medium).
     pub fn curve(&self) -> f32 {
-        [0.0, 0.5, 1.0, 1.6][usize::from(self.curvature.min(3))]
+        Self::CURVE_AMOUNTS.get(usize::from(self.curvature)).copied().unwrap_or(0.0)
+    }
+    /// Curvature levels by saved value: 0 Off, 1 Light, 2 Medium, 3 Strong
+    /// (the 3.0.16 values, unchanged), 4 Very Light, 5 Faint.
+    pub const CURVE_AMOUNTS: [f32; 6] = [0.0, 0.5, 1.0, 1.6, 0.35, 0.2];
+    /// The cycle order of the saved values: Off, Faint, Very Light, Light,
+    /// Medium, Strong.
+    pub const CURVE_CYCLE: [u8; 6] = [0, 5, 4, 1, 2, 3];
+    /// The saved Curvature value one step on (right) or back, wrapping; a
+    /// value outside 0..=5 counts as Off.
+    pub fn curve_step(level: u8, right: bool) -> u8 {
+        let at = Self::CURVE_CYCLE.iter().position(|&l| l == level).unwrap_or(0);
+        let n = Self::CURVE_CYCLE.len();
+        Self::CURVE_CYCLE[if right { (at + 1) % n } else { (at + n - 1) % n }]
     }
 }
 fn yes() -> bool { true }
@@ -837,7 +850,7 @@ pub struct Settings {
     #[serde(default = "psx_card2_default")]
     pub psx_card2: PsxCard,
     /// Screen > Curvature for the CRT shaders that bend: 0 Off, 1 Light,
-    /// 2 Medium, 3 Strong.
+    /// 2 Medium, 3 Strong, 4 Very Light, 5 Faint (cycle: Settings::CURVE_CYCLE).
     pub curvature: u8,
     /// Clock & Battery at the top of the shelf instead of on the bar.
     #[serde(default)]
@@ -1125,6 +1138,7 @@ impl Settings {
                 if !Shader::LCD.contains(&s.shader_ngp) { s.shader_ngp = Shader::Lcd3x; }
                 if !Shader::LCD.contains(&s.shader_ws) { s.shader_ws = Shader::Lcd3x; }
                 if usize::from(s.ws_palette) >= WS_PALETTES.len() { s.ws_palette = 0; }
+                if usize::from(s.curvature) >= Settings::CURVE_AMOUNTS.len() { s.curvature = 0; }
                 s.ngp_language = s.ngp_language.min(1);
                 s.ws_language = s.ws_language.min(1);
                 if s.gb_palette as usize >= GbPalette::COUNT { s.gb_palette = 1; }
@@ -1546,7 +1560,7 @@ impl Settings {
             93 => self.psx_vibration = !self.psx_vibration,
             94 => self.psx_card1 = self.psx_card1.step(right, false),
             95 => self.psx_card2 = self.psx_card2.step(right, true),
-            96 => self.curvature = if right { (self.curvature + 1) % 4 } else { (self.curvature + 3) % 4 },
+            96 => self.curvature = Self::curve_step(self.curvature, right),
             _ => return false,
         }
         *self != before
