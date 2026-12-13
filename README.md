@@ -49,6 +49,7 @@ Everything you love about the original slot., now on Android handhelds — with 
 - **RetroArch save compatibility** — Share SRAM saves, RTC data and compatible save states with RetroArch, using the same folders and matching emulation cores.
 - **Share Core Saves** — Switch any game to its other core and keep your in-game save, on every system.
 - **Syncthing-friendly** — Keep your saves synchronized across devices by sharing your RetroArch save and state folders.
+- **Save safety nets** — Export and Import Saves, per-game Save Backups, a private mirror with restore-on-launch, and a saves folder next to your games. See [docs/saves-export-backups.md](docs/saves-export-backups.md).
 - **RetroAchievements, online and offline** — Earn achievements on every system. Prepare your library while connected, then play offline and synchronize your unlocks when you're back online.
 - **Multiplayer on Android** — Play on the same Wi-Fi (LAN) or over the Internet (WAN, beta) with a four-digit room code: mGBA Link Cable for GBA, GB and GBC, gpSP Link Cable and Wireless Adapter for GBA, and two-player netplay for NES, Super Nintendo and Mega Drive. Each console plugs in its own connector.
 - **Your controls, your way** — Choose the controller of each player, remap its buttons, give each system or game its own layout, and pick your own hotkeys. With a second controller, two players can share one handheld on NES, Super Nintendo and Mega Drive.

@@ -1,0 +1,154 @@
+# Saves: Export / Import, Save Backups, the private mirror (slot AJ 3.0.17)
+
+Three levels in one file, as the project rule asks: (1) plain language for someone who just plays games, (2) for software engineers who do not know ROM hacking, (3) deep technical. This describes what is built on branch `claude/3.0.17-docs` (all of task F merged), read from the code, not from the plan (`docs/plan-saves-3.0.17.md`); where the two differ, this file is right. Andrew's decisions are in `docs/saves-decisions.md`.
+
+Status: **not verified on device.** The Kotlin is never compiled where it was written; CI compiles it and runs the JVM tests. The device checklist is at the end.
+
+---
+
+## 1. Plain-language overview
+
+**What it is for.** Your game progress (the "save") lives in files next to your games. If you wipe or move the games folder, reinstall slot., or get a new handheld, those files can go with it. 3.0.17 gives you four safety nets.
+
+**Export Saves / Import Saves** (Settings > Library). Export packs the saves of every game in your library into one zip file, `slot-saves-YYYYMMDD-HHMM.zip`, wherever you choose to put it. Import reads such a zip back.
+- Save states (the big "freeze the game here" snapshots) are left out unless you switch INCLUDE STATES on. Export has no option to include backups.
+- Import first shows you what it would do ("3 new, 1 newer (will overwrite), 0 older (skip), 2 same, 1 no matching game") and then asks how to treat saves you already have: **Overwrite older only** (the default: only replaces a save with a newer one), **Skip existing**, or **Overwrite all**.
+- Import puts each save where that game's saves are *now*, even if you have since moved your saves folder. It never deletes anything, and before it touches a game it backs up that game's current save.
+- It also picks up plain RetroArch saves sitting beside your ROMs, when the file name matches a game in your library.
+- You cannot import while a game is running ("Save and Eject first").
+
+**Save Backups** (per game). On the shelf, press Select to open the cart menu, then **Y**. In a game, open the pause menu and choose Save Backups. You can:
+- **Back up now**: a backup you made on purpose. These are never removed automatically.
+- See the list of backups, **Restore** one, **Rename** it, or **Delete** it. Restoring first backs up the save you have now, so a restore can be undone.
+- slot. also makes backups by itself before anything overwrites a save: before an import, before a restore, and before Reset to Fresh Install. It keeps the newest 10 of these per game (and no more than 64 MB per game). An optional **BACK UP ON EXIT** switch (off by default) also takes one every time you eject a game.
+- While a game is running you can back up, rename and delete, but not restore ("Save and Eject first, then restore from the shelf").
+
+**The private mirror.** After you eject a game, slot. keeps a copy of its latest save in slot.'s own private storage, separate from your games and saves folders. You never see it. It is what lets slot. help when your folders are gone.
+
+**Restore on launch.** If you start a game and slot. finds no save for it anywhere on the device, but the mirror or a backup has one, it asks: "No save found for <game>. Use the copy from ...?" Choose **USE IT** or **START WITHOUT**. If you do not answer for two minutes it starts without restoring. Nothing is lost either way.
+
+**Next to my games.** Settings > Library > Save Folder now has a button **NEXT TO MY GAMES**. It sets up a `saves` folder beside your ROM folder (your games stay where they are), copies the saves you already have into it, and uses it from then on. It needs one extra tap, USE THIS FOLDER, in Android's folder picker. It never moves or deletes your old saves, and it is not switched on for fresh installs; you choose it.
+
+**Reset to Fresh Install** now offers **EXPORT SAVES FIRST** as its first button, and takes an automatic backup of every game's save before it resets.
+
+**Uninstalling.** slot. now tells Android its data is valuable, so on uninstall Android offers to keep slot.'s data (this keeps the mirror and any backups stored privately).
+
+**Before you wipe the games folder, do this:**
+1. Settings > Library > Export Saves, and keep the zip somewhere other than the folder you are about to wipe.
+2. Do not assume the saves folder is safe: if your saves are "with the ROMs" they go with the folder. A saves folder somewhere else, or **Next to my games** with the games folder wiped, is separate from the games.
+3. After wiping and refilling, Import Saves, or just start the games and accept the restore offer.
+
+Backups are stored in your saves folder (`_backups`) when you picked one folder for all systems; otherwise in slot.'s private storage, where they are lost if you uninstall without keeping data (the Save Backups screen says so).
+
+---
+
+## 2. Engineer level
+
+You do not need ROM-hacking knowledge for this. The concepts, as ordinary software:
+
+- **A save (SRAM).** A cartridge has a small battery-backed memory chip. The emulator exposes it as a byte blob and slot. stores it as `<game>.srm`. Think of it as the application's one data file. Some cores add siblings (`.rtc` real-time clock, Neo Geo `.nv`/`.mcr` memory cards, `.flash`, `.ngf`). A *save state* is different: a full process snapshot of the emulator (like a VM snapshot), big and tied to the core version. The feature handles saves only unless asked.
+- **Working copy vs synced copy.** The core reads and writes a private file under the app's own storage (`filesDir/Saves/<Core>/<stem>.srm`). slot. copies it in before a launch and back out after each flush to the user-visible "save folder". That folder is like a replica on shared storage. The new features sit around this existing flow.
+- **RetroArch layout.** RetroArch's "sort saves into folders by core" option stores `saves/<Core>/<game>.srm`. slot. uses the same layout, so a folder can be shared with RetroArch. A folder of plain `.srm` files beside the ROMs ("loose" saves) is the older RetroArch default; export and import understand it too.
+- **SAF (Storage Access Framework).** Android's sandbox hides most of the filesystem. The user grants access to a *tree* through a picker; the app then talks to a content provider through document ids, not paths: no rename, listing is a query, and `createDocument` silently renames a collision to `name (1)`. All SAF code sits behind one interface (`SaveStore`: list, read, write, mkdirs, exists, `deleteTree`) so the logic runs the same on a real folder, an in-memory fake in tests, and a SAF tree.
+- **Seams.** The design is ports and adapters. `SaveLocator` (where is this game's save *now*), `SaveStore`, `SaveSource` (a place a save can be fetched from: mirror, backup, later cloud), `BackupsApi`, and `SaveEvents` (hooks: game exited, restore done, import done, before launch) are interfaces. Mirror, exit snapshots and the launch decision are listeners on one composite event bus. A persistent `SaveIndex` records per-file hashes, so a later cloud sync has a three-way merge base. No cloud code is part of F.
+- **The adopt marker.** The launcher has a conflict rule: if the folder's save changed outside slot. and a resume state exists, it asks which to trust, and "resume" would silently bring back the old SRAM and undo a restore. A restore or import therefore drops a one-shot marker file (like a "dirty, reload from disk" flag) that says "the folder copy is intentional": the next launch takes it without asking and sets slot.'s resume state aside, then deletes the marker.
+- **Threading.** All storage I/O runs on the single `gameLoader` thread, as before, so exports, imports, backups and launches cannot interleave.
+- **Never delete.** Import, restore, mirror and the sibling-folder copy do not delete. The one delete in the feature is `deleteTree`, which the store refuses unless the path is under `_backups/`.
+- **Trade-offs.** Hashes plus mtimes decide "newer"; SAF mtimes are provider-dependent. A restore trusts a backup's recorded SHA-256. Backups are plain folders so you can inspect or copy them by hand.
+
+---
+
+## 3. Deep technical
+
+Code: `android/app/src/main/java/fyi/slot/konkr/saves/` (pure logic, no `android.*`, JVM-tested) and `saves/android/` (glue, CI-compiled only). Rust side: `crates/slot-android/src/runtime.rs`.
+
+### 3.1 Save files and keys
+`SaveKey(core, stem, ext)`; `core` is the save folder name (`mGBA`, `Geolith`; `""` for a loose save). Saves are classified by the last extension: `srm rtc nv mcr flash ngf`. Per game: `srm`, `rtc`, plus extras by core (Geolith `nv mcr`, Beetle NeoPop `flash`, RACE `ngf`). Never saves: `.state*`, `.folder-*`, `.before-transfer-*`, `.slot-*`, `" (1)"` stems (SAF duplicates), `.sync-conflict*`, and dirs `_backups _replaced _versions backups logs states`. Cap `MAX_SAVE` = 2 MiB per file; empty files count as absent. A game's stem is its ROM stem, or `Stem [xxxxxxxx]` when `SaveNames.tsv` assigned a suffix. `.m3u` disc sets use the ROM stem (see gaps).
+
+### 3.2 Export zip, manifest v1
+Entries: `SaveNames.tsv` (copy of `filesDir/Saves/SaveNames.tsv`, information only, never merged on import), `<Core>/<file>`, optional `states/<Core>/<file>`, and `manifest.json` written **last** (it needs every size and hash). Default name `slot-saves-YYYYMMDD-HHMM.zip`, mime `application/zip`, via `ACTION_CREATE_DOCUMENT` (request 4760; import `ACTION_OPEN_DOCUMENT` 4761; sibling parent-tree picker 4762).
+
+```
+{ "format":"slot-saves", "version":1, "created":"ISO-8601", "app":"<versionName>",
+  "device":"<name>", "states":false,
+  "entries":[ { "path":"mGBA/Game.srm", "kind":"save|state", "core":"mGBA", "stem":"Game",
+                "ext":"srm", "size":N, "sha256":"hex", "mtime":ms,
+                "source":"folder|loose|private|state", "platform":"GBA", "rom":"Game.gba" } ] }
+```
+Per game and file the exporter takes, in order: the game's current location (core folder), a loose save beside the ROM, the private working copy. Loose saves are filed under the core the matching game uses (`source:"loose"`); a loose name that fits several games is left out and logged, never guessed. States (only with INCLUDE STATES): private `States/<Core>/` first, then a chosen states folder; `.state.auto`, `.state`, `.stateN`; per-state cap 64 MiB.
+
+**Reader guards** (`SaveArchiveReader`): entry names refused if empty, containing `\`, `:`, NUL or control chars, a leading `/`, `..`, or an empty or `.` segment; the first segment must be a known core folder (case-insensitive; or `states/<Core>/`) and the file name a save (or state) name; layout exactly two (or three for states) segments. Limits: 20 000 entries, 512 MiB total, 2 MiB per save, 8 MiB for text entries; two `manifest.json` refuse; no or unparsable manifest refuses with "This zip has no manifest.json, so it is not a slot. saves archive"; wrong `format` or `version != 1` refuses. Entries whose sha256 or size differ from the manifest are rejected and listed; content is re-hashed again at apply time. Archive states are never imported (counted as ignored).
+
+### 3.3 Import plan and policy
+Match per entry: `(core, stem)` in the library; else the stem alone (case-insensitive, same core preferred), also back through the zip's `SaveNames.tsv` from `Game [xxxxxxxx]` to the plain stem; else the ROM name as RetroArch would name it. Several candidate games means *ambiguous*: flagged, skipped. The destination is the game's **current** `SaveLocation` and its current save stem. Classes: `NEW` (nothing there), `SAME` (equal sha256), `NEWER` (entry mtime > destination mtime), `OLDER` (entry older or age unknown), `NO_GAME` (kept in the plan, never written). Policy writes: SKIP = NEW; OVERWRITE_OLDER (default, focused button) = NEW + NEWER; OVERWRITE_ALL = NEW + NEWER + OLDER. Apply, per game: `BackupsApi.before(game, IMPORT)` (a failed backup skips that game and reports it); write `.srm` first, then `.rtc`/extras; call the adopt marker; fire `SaveEvents.importDone` (the mirror updates). Blocked while `nativeIsPlaying()`.
+
+### 3.4 Backups
+Layout under a store root (`_backups` is the first segment):
+```
+_backups/<Core>/<stem>/<yyyyMMdd-HHmmss>-<reason>/{<stem>.<ext>..., meta.json}
+```
+UTC timestamp; on a name clash the stamp advances by seconds. `reason` is `manual import restore reset exit cloud`; only `manual` is non-automatic. `meta.json`, written last (a folder without it is an unfinished backup and ignored): `{"version":1,"reason":..,"label":..,"createdMs":..,"files":[{"ext","size","sha256"}]}`. Rename edits only `label` (max 80 chars, control chars stripped); the folder name never changes. `read` verifies each file against its recorded sha256.
+
+Retention, automatic backups only (manual never pruned): keep the newest **10** per game and no more than **64 MiB** in total per game; the backup just made always stays; an automatic backup identical (by per-extension sha) to the newest existing backup is skipped (`NothingToBackUp`). Optional exit snapshot (reason `exit`): preference toggled in the Save Backups screen (`BACK UP ON EXIT`, default off). Backup source of the current save: folder copy first, else private copy (`CurrentSave.read`).
+
+Store location: when an all-systems save folder is set (not "with the ROMs") and slot. holds a write grant on it, `<save folder>/_backups/`; otherwise `filesDir/SaveBackups/` (private; lost on uninstall without keep-data). The Save Backups screen says which. The Settings backups the app already writes to `backups/` do not collide.
+
+Restore (`SaveRestore`): fetch the candidate first (taking a backup may prune the one being restored), verify sha256 against the listing, `BackupsApi.before(game, RESTORE)` (failure aborts, nothing changed), write files (srm first), adopt marker, `restoreDone`. A marker failure is returned as a warning. Blocked while a game runs.
+
+### 3.5 Mirror and SaveIndex
+Mirror: `filesDir/SaveMirror/<Core>/<stem>.<ext>`, latest save per game. Updated by `MirrorEvents`: on game exit from the private working copy (authoritative bytes); after restore and import from the files just written. Unchanged content (per `SaveIndex.mirrorSha`) is not rewritten; empty or over-2 MiB files are never mirrored, so a broken save cannot replace a good one. The mirror never deletes. `SaveIndex` (`filesDir/SaveIndex/index.tsv`): header + `core, stem, ext, mirrorSha, mirroredAt, cloudBaseSha, cloudEtag, cloudSyncedAt`, atomic rewrite via temp file and rename, a bad line is skipped at load. The cloud columns are unused in F (the later cloud-sync base).
+
+Game exit signal: the eject path in `runtime.rs` adds `"exited": true` to the save-flush JSON (pause-menu saves do not); `MainActivity.drainPendingSaveFlush` calls `saveUi.onGameExited` after `exportAfterSave`, which fires `SaveEvents.gameExited` (mirror, optional exit snapshot).
+
+### 3.6 Restore-on-launch decision
+`loadGameFromSaf` calls `saveUi.restoreOnLaunch(...)` on the game loader before the normal import, inside try/catch (it never blocks a launch). `LaunchRestore.decide`: if a folder save (non-empty) or the private working copy exists, proceed. Otherwise the first `SaveSource` with a candidate wins, in precedence **mirror, then backup** (cloud later): offer it. The dialog blocks the loader up to 120 s; no answer or START WITHOUT proceeds unrestored. USE IT runs `SaveRestore` (including the "restore" backup, which is a no-op here as there is no save) and toasts. Precedence is local, mirror, backup, cloud. A consequence worth knowing: on one install with intact private data, a wiped games folder is repaired by the normal export-after-save path without any offer; the offer appears when the private working copy is gone too (fresh install, changed stem, new device). Shared GBA (Share Core Saves) is not special-cased in the decision (see gaps).
+
+### 3.7 Adopt marker contract (`RetroArchStorage.kt`)
+Restore and Import call `RetroArchStorage.adoptMarker(files, romUri, core)` = `filesDir/Saves/<sha256(romUri)>.<coreLower>.adopt-folder.once` (`romIdentity` is now a pure function of the URI). In `importBeforeLaunch`, when the marker exists: `adoptAction` turns `KEEP_SLOT_SAVE` into `ASK`, `adoptChoice` answers `ASK` as `USE_FOLDER`, and the "changed outside" stateOutside signal is ignored for that launch, so the resume point is set aside (new state generation) instead of the user being asked. `chooseGbaSource(..., adoptOwn)` makes the shared-GBA path take this core's own folder save. With no save folder (`PRIVATE_ONLY`) the restore writes the private copy directly and `markStateStale` is set when a resume point exists. The marker is deleted after the launch consumed it, with a log line.
+
+### 3.8 Next to my games (`SiblingSavesFolder`)
+Library > Save Folder > NEXT TO MY GAMES (`SaveUi.startSiblingFlow`, opened from the Save Folder dialog, only for the saves folder, not states). Proposes one sibling folder per volume: `<parent of the ROM root>/saves`, or `_saves` when the ROM root itself is called `saves`; the volume holding most games is offered first; a ROM root at a volume root, or an unreadable id, is refused with a message. The player picks the parent in the folder picker (one extra tap, USE THIS FOLDER), slot. creates or reuses the folder, sets the save-folder preference to it, then copies `<system>/<Core>/<file>` (and `<Core>/` directly under a ROM root) to `saves/<Core>/<file>`. Per file: new = copy; same sha256 = leave; different in the destination = back up that game (`IMPORT`), then replace; different but newer in the destination, no library game, duplicate name or unreadable = left alone. Never deletes, never the default.
+
+### 3.9 SAF store quirks (`SafSaveStore`)
+Roots are a tree URI or a document URI inside a tree. On `ExternalStorageProvider` (internal volume `primary:` and SD `XXXX-XXXX:`) document ids are path-like, so files are addressed directly (`primary:Saves/mGBA/Game.srm`) instead of listing a big folder; other providers are listed. Every create is preceded by an exists-check and the returned name is verified (SAF renames to `name (1)`; a renamed leftover created by that call is removed). Writes use mode `wt` and are read back; SAF has no atomic rename, so a failed write can leave a short file (hence "back up first"). mtime comes from `COLUMN_LAST_MODIFIED` (0 if absent), `setMtime` returns false. Persisted write grants are cached 5 s. Local `FileSaveStore` writes temp file + rename.
+
+### 3.10 UI and Rust wiring
+Library rows `LIBRARY_ROWS = [6, 24, 7, 8, 79, 9, 150, 170, 171]`; `MENU_TEXT` 170 "Export Saves", 171 "Import Saves", 172 "Save Backups". UI actions 55 export, 56 import, 58 Save Backups (payload from `nativePollSaveMenu()`: `{uri, platform, core, file, playing}`). Shelf: the CorePicker (Select menu) Y; pause menu row `SaveBackups` in solo pause lists. Activity results 4760-4762 only are routed to `SaveUi`. Reset to Fresh Install: EXPORT SAVES FIRST (then asks the reset question again); the reset itself runs `backUpAllBeforeReset` (reason `reset`, 30 s budget) on the loader first. `android:hasFragileUserData="true"` on `<application>` (uninstall offers to keep data; fallback `adb uninstall -k`). No new dependencies: `java.util.zip`, `DocumentsContract`, `org.json`.
+
+### 3.11 RetroArch interop of `saves/<Core>/`
+The folder uses RetroArch's sort-saves-by-core layout and the same extensions, so pointing RetroArch's `savefile_directory` at it (with that sort option on) shares saves in both directions. slot. core names are folder names (`mGBA`, `Gambatte`...). Reservations: `_backups/` is slot.'s; RetroArch ignores it. The `(1)` and `.sync-conflict` files a sync tool may create are never treated as saves. Loose `.srm` files beside ROMs are import and export sources, not a place slot. writes to (except when the player chose "with the ROMs", where saves go to `<system folder>/<Core>/`).
+
+### 3.12 Limits and known gaps
+- No "include backups" option in Export (the plan had one; not built). Export covers current saves only.
+- `.m3u` multi-disc sets use the ROM (playlist) stem; discs are not separate games.
+- Shared GBA saves (mGBA and gpSP with Share Core Saves) are not special-cased by restore-on-launch, mirror, backups or export: they follow the game's own core folder; only the adopt marker knows about the shared path at launch.
+- Loose-folder scanning works only where document ids are paths (internal storage and SD card); other providers get only the core folders.
+- `SaveNames.tsv` is keyed by ROM URI, so it is information in the zip; import matches by stem (and the SaveNames-suffix mapping), not by URI.
+- Archive states are never imported; a zip made with states still imports saves.
+- Mtimes decide NEWER/OLDER; a provider without mtimes classifies everything as older (the default policy then skips it; use Overwrite all deliberately).
+- SAF writes are not atomic; a crash mid-write can leave a short file (automatic backups are the guard).
+- No cloud sync in F. Seams (`SaveIndex` cloud columns, `SaveSource`, `SaveEvents`) are prepared.
+- Not verified on device; Kotlin uncompiled locally.
+
+---
+
+## 4. Device test checklist (Andrew)
+
+Do these on the handheld with a few games that have real saves (one GBA, one with a core-specific extra if you have it).
+
+1. **Export, wipe, Import.**
+   - Settings > Library > Export Saves. Leave INCLUDE STATES off. Pick a place outside your games and saves folders. Expect a toast "Exported N saves." and a `slot-saves-YYYYMMDD-HHMM.zip`.
+   - Move one game's `.srm` out of the saves folder (or wipe the saves folder). In slot. start a game: depending on private data it may still have its save; that is expected (see 3.6).
+   - Settings > Library > Import Saves, pick the zip. Check the plan line looks right; choose OVERWRITE OLDER ONLY. Start the game: the save should be there, with no "folder save changed" question.
+   - Try importing during a running game: expect "Save and Eject first, then import saves."
+2. **Backup now and Restore with a resume state.**
+   - Play a game, save in game, make a resume point (eject with the slot button). On the shelf press Select, then Y: Save Backups. BACK UP NOW. Open BACKUPS, confirm one entry.
+   - Play more, save, eject. Then Restore the earlier backup from the shelf. Confirm the dialog; start the game: it should load the *restored* progress (the old resume point is set aside), without asking about the folder save.
+   - Open Save Backups from the pause menu in a game: BACK UP NOW works ("as last saved"), RESTORE says to eject first. Rename and delete a backup.
+3. **Restore on launch.** Eject a game once so the mirror has it. Remove the game's save from the saves folder and the app's private working copy (clear it via a reinstall that keeps data is not needed: simplest is import-free reproduction on a second device or after Reset to Fresh Install). Start the game: expect "NO SAVE FOUND ... Use the copy from ..."; USE IT restores, START WITHOUT starts new. Also let it sit two minutes once to see it start without restoring.
+4. **Next to my games picker tap.** Settings > Library > Save Folder > NEXT TO MY GAMES. Expect the explanation of the extra tap; in Android's picker pick the folder next to your ROM folder and tap USE THIS FOLDER. Expect a plan ("USE IT AND COPY"), then a count toast. Check `saves/<Core>/` has your saves, and the old ones are still where they were.
+5. **Uninstall keep-data.** Uninstall slot. from system settings or the launcher: Android should offer to keep app data. Keep it, reinstall, and check that the mirror still lets a game restore (test 3). Fallback: `adb uninstall -k fyi.slot.konkr` (check the package id in the manifest).
+6. **Reset export-first.** Settings > Reset to Fresh Install: first button EXPORT SAVES FIRST (default). Export, then the reset question comes back. Cancel once to see nothing changed; once, accept and after the reset confirm each game's save has a `reset` backup (Save Backups list, or `_backups/` in the saves folder / `SaveBackups` privately).
+7. **Retention spot check (optional).** Turn BACK UP ON EXIT on, play and eject a game 12 times with a changed save; the list should show 10 automatic ones plus any manual ones.
+
+Report what failed with the toast text and, where available, the debug log lines tagged `SlotSaves`.
