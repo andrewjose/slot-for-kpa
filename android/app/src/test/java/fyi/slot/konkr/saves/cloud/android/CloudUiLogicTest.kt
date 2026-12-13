@@ -1,0 +1,229 @@
+package fyi.slot.konkr.saves.cloud.android
+
+import fyi.slot.konkr.saves.LibraryGame
+import fyi.slot.konkr.saves.LibraryIndex
+import fyi.slot.konkr.saves.MirrorSource
+import fyi.slot.konkr.saves.NoSaveEvents
+import fyi.slot.konkr.saves.FileSaveStore
+import fyi.slot.konkr.saves.SaveBackups
+import fyi.slot.konkr.saves.SaveIndex
+import fyi.slot.konkr.saves.SaveLocation
+import fyi.slot.konkr.saves.SaveLocationKind
+import fyi.slot.konkr.saves.SaveMirror
+import fyi.slot.konkr.saves.SaveRestore
+import fyi.slot.konkr.saves.sha256Hex
+import fyi.slot.konkr.saves.cloud.CloudMarks
+import fyi.slot.konkr.saves.cloud.CloudSync
+import fyi.slot.konkr.saves.cloud.DavFailure
+import fyi.slot.konkr.saves.cloud.FileAction
+import fyi.slot.konkr.saves.cloud.SyncOutcome
+import fyi.slot.konkr.saves.cloud.SyncReport
+import fyi.slot.konkr.saves.testutil.FakeLocator
+import fyi.slot.konkr.saves.testutil.FakeWebDav
+import fyi.slot.konkr.saves.testutil.MemorySaveStore
+import fyi.slot.konkr.saves.testutil.testGame
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+class CloudUiLogicTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val t0 = 1_800_000_000_000L
+
+    // ---------------------------------------------------------------------------------------
+    // Texts
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun plainHttpToATailnetAddressIsRefusedWithTheHttpsHint() {
+        for (url in listOf("http://100.101.102.103:8080/", "http://pc.tail1234.ts.net/", "HTTP://pc/")) {
+            val problem = CloudUiText.urlProblem(url)
+            assertEquals(url, CloudUiText.HTTP_REFUSED, problem)
+            assertTrue(problem!!.contains("tailscale serve"))
+        }
+        assertNull(CloudUiText.urlProblem("https://pc.tail1234.ts.net/"))
+        assertNull(CloudUiText.urlProblem("http://127.0.0.1:8080/"))
+        assertNotNull(CloudUiText.urlProblem(""))
+        assertNotNull(CloudUiText.urlProblem("ftp://pc/"))
+        assertNotNull(CloudUiText.urlProblem("https://user:pw@pc/"))
+    }
+
+    @Test fun pageTextStaysWithinFiveLinesAndShowsTheHttpProblem() {
+        val page = CloudUiText.page(
+            "http://pc.tail1234.ts.net", "andrew", "KONKR Pocket", enabled = true, wait = false,
+            status = "Synced 2026-12-13 12:30: uploaded 1, downloaded 0.", firstSyncPending = true, conflicts = 2,
+        )
+        assertTrue(page.contains(CloudUiText.HTTP_SHORT))
+        assertEquals(5, page.lines().size)
+        assertTrue(page.contains("First sync pending"))
+        assertTrue(page.contains("2 saves need your choice"))
+        assertTrue(page.lines().first().contains("pc.tail1234.ts.net as andrew"))
+        val empty = CloudUiText.page("", "", "Pixel", enabled = false, wait = false, status = "", firstSyncPending = null, conflicts = 0)
+        assertTrue(empty.startsWith("No server set"))
+        assertTrue(empty.lines().size <= 5)
+    }
+
+    @Test fun statusAndToastTexts() {
+        val report = SyncReport()
+        assertEquals("Synced T: uploaded 0, downloaded 0.", CloudUiText.statusAfter(report, "T"))
+        report.errors.add("Game.srm: server error 500")
+        assertTrue(CloudUiText.statusAfter(report, "T").endsWith("Last error: Game.srm: server error 500."))
+        assertEquals("Last try T: the server refused the user or password.",
+            CloudUiText.statusAfter(SyncOutcome.Unreachable(DavFailure.Unauthorized()), "T"))
+        assertNull(CloudUiText.statusAfter(SyncOutcome.GameRunning, "T"))
+        // background: quiet unless something needs the player
+        assertNull(CloudUiText.syncToast(SyncReport(), interactive = false, pendingConflicts = 0))
+        assertTrue(CloudUiText.syncToast(SyncReport(), interactive = false, pendingConflicts = 2)!!.contains("2 cloud saves need"))
+        assertTrue(CloudUiText.syncToast(SyncReport(), interactive = true, pendingConflicts = 0)!!.startsWith("Cloud saves:"))
+        assertTrue(CloudUiText.describe(DavFailure.Tls("x")).contains("tailscale serve"))
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // ExecutorLocalIo
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun localIoRunsOnTheLoaderAndIsReentrantThere() {
+        val loader = Executors.newSingleThreadExecutor()
+        try {
+            val io = ExecutorLocalIo(loader)
+            val loaderThread = loader.submit<Thread> { Thread.currentThread() }.get(5, TimeUnit.SECONDS)
+            // from another thread: queued on the loader
+            assertTrue(io.call { Thread.currentThread() } === loaderThread)
+            // from the loader itself (the launch check): runs at once, no deadlock
+            val nested = loader.submit<Thread> {
+                io.markCurrentThread()
+                io.call { io.call { Thread.currentThread() } }
+            }.get(5, TimeUnit.SECONDS)
+            assertTrue(nested === loaderThread)
+            // exceptions come through unchanged
+            val thrown = try {
+                io.call { throw IllegalStateException("boom") }
+                null
+            } catch (e: IllegalStateException) {
+                e
+            }
+            assertEquals("boom", thrown?.message)
+        } finally {
+            loader.shutdownNow()
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // CloudMissingSave
+    // ---------------------------------------------------------------------------------------
+
+    private inner class Env {
+        val dav = FakeWebDav(t0, FakeWebDav.EtagStyle.OPAQUE)
+        val folder = MemorySaveStore(t0)
+        val locator = FakeLocator()
+        val backups = SaveBackups(MemorySaveStore(t0), locator, { t0 })
+        val index: SaveIndex = SaveIndex.open(File(tmp.newFolder(), "index.tsv"))
+        val mirror = SaveMirror(FileSaveStore(tmp.newFolder()), index)
+        val restore = SaveRestore(backups, locator, NoSaveEvents) { _, _, _ -> }
+        val games = ArrayList<LibraryGame>()
+        val sync = CloudSync(
+            dav, index, locator, backups, restore, MemorySaveStore(t0),
+            deviceName = { "Pocket" }, isPlaying = { false }, clock = { t0 },
+            marks = CloudMarks(null),
+        )
+
+        fun game(file: String): LibraryGame {
+            val g = testGame(file, "mGBA")
+            locator.map[g.uri] = SaveLocation(folder, "mGBA", tmp.newFolder(), SaveLocationKind.FOLDER)
+            games.add(g)
+            return g
+        }
+
+        fun local(g: LibraryGame, text: String) = folder.put("mGBA/${g.saveStem}.srm", text.toByteArray())
+        fun localText(g: LibraryGame) = folder.bytes("mGBA/${g.saveStem}.srm")?.let { String(it) }
+        fun remote(g: LibraryGame, text: String) = dav.seed("slot-saves/mGBA/${g.saveStem}.srm", text.toByteArray())
+        fun remoteText(g: LibraryGame) = dav.text("slot-saves/mGBA/${g.saveStem}.srm")
+        fun library() = LibraryIndex(games.toList())
+
+        fun missing(g: LibraryGame, ask: Boolean = true, network: Boolean = true, record: Boolean = true) =
+            CloudMissingSave(dav, index) { t0 }.run(
+                g, locator, listOf(MirrorSource(mirror)), restore,
+                askNetwork = network, recordBase = record,
+            ) { ask }
+    }
+
+    @Test fun aRestoredCloudSaveIsTheBaseSoTheNextSaveIsUploadedNotAsked() {
+        val env = Env()
+        val other = env.game("Other.gba")
+        env.local(other, "O")
+        assertTrue(env.sync.syncAll(env.library()) is SyncOutcome.Done) // first sync: nothing to restore or ask
+        val g = env.game("Game.gba")
+        env.remote(g, "CLOUD")
+
+        val r = env.missing(g)
+        assertTrue("$r", r is CloudMissingSave.Result.Restored)
+        assertTrue((r as CloudMissingSave.Result.Restored).baseRecorded)
+        assertEquals("CLOUD", env.localText(g))
+        assertEquals(sha256Hex("CLOUD".toByteArray()), env.index.get(g.primaryKey)?.cloudBaseSha)
+
+        // played on top of it: the sync uploads, nothing to choose
+        env.local(g, "PLAYED")
+        val out = env.sync.syncAll(env.library()) as SyncOutcome.Done
+        assertTrue(out.report.conflicts.isEmpty())
+        assertEquals("PLAYED", env.remoteText(g))
+        env.dav.assertSafe()
+    }
+
+    @Test fun withoutTheBaseTheSameSituationWouldAsk() {
+        // documents why recordBase matters (and that it is off before the first sync is confirmed)
+        val env = Env()
+        val other = env.game("Other.gba")
+        env.local(other, "O")
+        env.sync.syncAll(env.library())
+        val g = env.game("Game.gba")
+        env.remote(g, "CLOUD")
+        val r = env.missing(g, record = false) as CloudMissingSave.Result.Restored
+        assertFalse(r.baseRecorded)
+        assertNull(env.index.get(g.primaryKey)?.cloudBaseSha)
+        env.local(g, "PLAYED")
+        val out = env.sync.syncAll(env.library()) as SyncOutcome.Done
+        assertEquals(1, out.report.conflicts.size)
+        assertEquals("CLOUD", env.remoteText(g))
+        assertEquals(FileAction.ASK, fyi.slot.konkr.saves.cloud.CloudDecide.decide(
+            sha256Hex("PLAYED".toByteArray()), true, sha256Hex("CLOUD".toByteArray()), null, 1, 2, false))
+    }
+
+    @Test fun aLocalSaveOrALocalCopyMeansTheCloudIsNotAsked() {
+        val env = Env()
+        val g = env.game("Game.gba")
+        env.local(g, "HERE")
+        env.remote(g, "CLOUD")
+        assertEquals(CloudMissingSave.Result.NotNeeded, env.missing(g))
+        assertEquals("HERE", env.localText(g))
+        assertTrue(env.dav.requests.isEmpty())
+
+        val h = env.game("Mirrored.gba")
+        env.mirror.update(h, mapOf("srm" to "MIRROR".toByteArray()))
+        env.remote(h, "CLOUD")
+        env.dav.clearLog()
+        assertEquals(CloudMissingSave.Result.NotNeeded, env.missing(h))
+        assertTrue(env.dav.requests.isEmpty())
+    }
+
+    @Test fun declinedNotAskedUnreachable() {
+        val env = Env()
+        val g = env.game("Game.gba")
+        env.remote(g, "CLOUD")
+        assertEquals(CloudMissingSave.Result.Declined, env.missing(g, ask = false))
+        assertNull(env.localText(g))
+        env.dav.clearLog()
+        assertEquals(CloudMissingSave.Result.NotNeeded, env.missing(g, network = false))
+        assertTrue(env.dav.requests.isEmpty())
+        env.dav.networkDown = true
+        assertTrue(env.missing(g) is CloudMissingSave.Result.Unreachable)
+        assertNull(env.localText(g))
+    }
+}

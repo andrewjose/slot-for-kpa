@@ -61,6 +61,7 @@ import android.os.Bundle
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.saves.LaunchWindow
 import fyi.slot.konkr.saves.android.SaveUi
+import fyi.slot.konkr.saves.cloud.android.CloudUi
 import android.hardware.input.InputManager
 import android.view.InputDevice
 import android.view.InputEvent
@@ -289,6 +290,13 @@ open class MainActivity : Activity() {
             { LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime()) },
             { nativeCoreForUri(it) },
             { dir, core, uri, stem -> nativeSaveStemPeek(dir, core, uri, stem) })
+    }
+    /** Cloud Saves (3.0.17 G): the page, the check before a launch, the push after an eject
+     *  and the sync after a library scan. Never syncs while a game runs or launches. */
+    private val cloudUi by lazy {
+        CloudUi(this, gameLoader, uiHandler,
+            { LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime()) },
+            saveUi)
     }
 
     // Audio focus while a game is in (review 2026-11-29): a call, another
@@ -947,6 +955,10 @@ open class MainActivity : Activity() {
                 56 -> try { saveUi.importSaves() } catch (error: Exception) {
                     Log.e(TAG, "Cannot open Import Saves", error)
                 }
+                // Library > Cloud Saves (3.0.17 G).
+                57 -> try { cloudUi.showPage() } catch (error: Exception) {
+                    Log.e(TAG, "Cannot open Cloud Saves", error)
+                }
                 58 -> {
                     // Take the payload even if the dialog cannot open, so a
                     // stale game is never shown by a later request.
@@ -1121,6 +1133,12 @@ open class MainActivity : Activity() {
                             } catch (error: Exception) {
                                 Log.w(TAG, "Save exit hook failed", error)
                             }
+                            // Cloud Saves: queue this game's upload (network thread).
+                            try {
+                                cloudUi.onGameExited(uri, payload.getString("core"))
+                            } catch (error: Exception) {
+                                Log.w(TAG, "Cloud exit hook failed", error)
+                            }
                         }
                     }
                 }
@@ -1177,6 +1195,8 @@ open class MainActivity : Activity() {
         nativeConfigure(filesDir.absolutePath, applicationInfo.nativeLibraryDir, retroidPocketClassic)
         // Debug Log (Settings > Interface): its folder and the session header.
         Log.start(this)
+        // Cloud Saves: the stored password never reaches the debug log or logcat.
+        try { Log.setSecrets(CloudUi.storedSecrets(this)) } catch (_: Exception) {}
         nativeSetDevice(SlotDevice.displayName(Build.MANUFACTURER, Build.MODEL), Build.MODEL)
         // The slot. canvas takes the display's shape (3:2 on the KONKR, 16:9,
         // 4:3...) before the renderer builds its first face.
@@ -2056,6 +2076,13 @@ open class MainActivity : Activity() {
                     saveUi.restoreOnLaunch(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves)
                 } catch (error: Exception) {
                     Log.w(TAG, "Restore on launch skipped", error)
+                }
+                // Cloud Saves (3.0.17 G): a newer or missing save from the
+                // cloud, within the 2 s check. Never stops a launch.
+                try {
+                    cloudUi.beforeLaunch(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves)
+                } catch (error: Exception) {
+                    Log.w(TAG, "Cloud check before launch skipped", error)
                 }
                 // A save folder that can't be read no longer stops the game
                 // (backport of upstream 39db0c3): it starts with slot.'s own
@@ -4467,6 +4494,16 @@ open class MainActivity : Activity() {
                         nativeSetShelfStatus(shelfReadError)
                     }
                 }
+            }
+        }
+        // Cloud Saves (3.0.17 G): after this scan, a quiet background sync
+        // on the cloud's own thread (nothing while a game runs).
+        scanner.execute {
+            if (scanSerial.get() != serial) return@execute
+            try {
+                cloudUi.afterLibraryScan()
+            } catch (error: Exception) {
+                Log.w(TAG, "Cloud sync after the library scan skipped", error)
             }
         }
     }
