@@ -128,4 +128,14 @@ class LaunchRestoreTest {
         assertFalse(LaunchRestore.skipForSharedGba("gb", true))
         assertFalse(LaunchRestore.skipForSharedGba("nes", true))
     }
+
+    @Test fun launchWindowCoversPlayingAndARecentPreparedLaunch() {
+        assertTrue(LaunchWindow.busy(true, 0L, 1_000L))
+        assertFalse(LaunchWindow.busy(false, 0L, 1_000L))
+        assertTrue(LaunchWindow.busy(false, 1_000L, 1_000L))
+        assertTrue(LaunchWindow.busy(false, 1_000L, 1_000L + LaunchWindow.WINDOW_MS))
+        assertFalse(LaunchWindow.busy(false, 1_000L, 1_001L + LaunchWindow.WINDOW_MS))
+        // A clock that went backwards (reboot-free elapsedRealtime never does) is not busy.
+        assertFalse(LaunchWindow.busy(false, 5_000L, 1_000L))
+    }
 }

@@ -59,6 +59,7 @@ import android.opengl.GLSurfaceView
 import android.view.Choreographer
 import android.os.Bundle
 import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.saves.LaunchWindow
 import fyi.slot.konkr.saves.android.SaveUi
 import android.hardware.input.InputManager
 import android.view.InputDevice
@@ -277,10 +278,16 @@ open class MainActivity : Activity() {
     // have settled. The renderer's manual reload path is synchronous.
     private val autoLabelUpdates = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private val activeTargets = ConcurrentHashMap<String, RetroArchStorage.Target>()
+    /** elapsedRealtime of the last launch step (queued, then prepared) until the game is
+     *  PLAYING, else 0. Import and restore wait while it is recent ([LaunchWindow]).
+     *  activeTargets cannot say this: it keeps the last game after eject (save exports). */
+    @Volatile private var launchPreparingAt = 0L
     private val uiHandler = Handler(Looper.getMainLooper())
     /** Export / Import Saves, Save Backups, restore on launch, saves next to the games (saves/). */
     private val saveUi by lazy {
-        SaveUi(this, gameLoader, uiHandler, { nativeIsPlaying() }, { nativeCoreForUri(it) },
+        SaveUi(this, gameLoader, uiHandler,
+            { LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime()) },
+            { nativeCoreForUri(it) },
             { dir, core, uri, stem -> nativeSaveStemPeek(dir, core, uri, stem) })
     }
 
@@ -1004,6 +1011,8 @@ open class MainActivity : Activity() {
                 // Only a PLAYING -> stopped edge means a game was ejected.
                 // Earlier Beta19 incorrectly treated loading as ejected.
                 if (gameActive && !raWasPlaying) {
+                    // PLAYING now covers it (import/restore guard).
+                    launchPreparingAt = 0L
                     raLaunchPending = false
                     raPendingGameNotice?.let { raAchievementOverlay.push(it) }
                     raPendingGameNotice = null
@@ -1930,6 +1939,7 @@ open class MainActivity : Activity() {
             return
         }
         val queuedAt = SystemClock.elapsedRealtime()
+        launchPreparingAt = queuedAt
         LaunchBoost.loadUp()
         gameLoader.execute {
             LaunchBoost.join(this@MainActivity)
@@ -2190,10 +2200,13 @@ open class MainActivity : Activity() {
                 Log.i(TAG, "Slot launch preparation: ROM cache=${romReadyAt - launchStart}ms, " +
                     "RetroArch import=${readyAt - romReadyAt}ms, total=${readyAt - launchStart}ms")
                 nativeSetNextResumeMode(resumeChoice)
+                // Prepared, not PLAYING yet: import and restore still wait.
+                launchPreparingAt = SystemClock.elapsedRealtime()
                 nativeGameReady(rawUri, target.absolutePath)
                 if (ext == "gba") prefs.edit().putString("last_gba_core_$digest", core).apply()
             } catch (error: Exception) {
                 Log.e(TAG, "Could not prepare ROM ($step)", error)
+                launchPreparingAt = 0L
                 nativeGameError(rawUri, "$step: " + (error.message ?: "Cannot open ROM"))
             }
         }

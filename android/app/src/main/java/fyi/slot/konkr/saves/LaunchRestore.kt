@@ -36,3 +36,19 @@ internal object LaunchRestore {
     fun sourceOf(candidate: Candidate, sources: List<SaveSource>): SaveSource? =
         sources.firstOrNull { it.name == candidate.source }
 }
+
+/**
+ * Whether a game is running or on its way: import and restore wait for both, since a launch that
+ * is prepared (its save already copied in) but not yet PLAYING would run, and later save over,
+ * the save they write.
+ */
+internal object LaunchWindow {
+    /** A launch that has not reached PLAYING within this long is treated as failed or cancelled. */
+    const val WINDOW_MS = 60_000L
+
+    /**
+     * @param preparingAt `elapsedRealtime` of the last launch step (queued or prepared), 0 when none.
+     */
+    fun busy(playing: Boolean, preparingAt: Long, now: Long, windowMs: Long = WINDOW_MS): Boolean =
+        playing || (preparingAt > 0L && now >= preparingAt && now - preparingAt <= windowMs)
+}
