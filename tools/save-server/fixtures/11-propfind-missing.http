@@ -1,8 +1,10 @@
 PROPFIND /slot-saves/GBA/nope.srm HTTP/1.1
 Depth: 0
+Content-Type: application/xml
 Authorization: Basic dGVzdDpzZWNyZXQ=
 Host: 127.0.0.1
+Content-Length: 130
 
-
+<?xml version="1.0"?><propfind xmlns="DAV:"><prop><getetag/><getlastmodified/><getcontentlength/><resourcetype/></prop></propfind>
 ### EXPECT
 status: 404
