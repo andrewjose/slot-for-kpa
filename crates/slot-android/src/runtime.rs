@@ -146,6 +146,7 @@ pub(crate) static SAVE_MENU: Mutex<Option<String>> = Mutex::new(None);
 /// UI_ACTION: Library > Export Saves / Import Saves, and a game's Save Backups.
 const EXPORT_SAVES_ACTION: i32 = 55;
 const IMPORT_SAVES_ACTION: i32 = 56;
+const CLOUD_SAVES_ACTION: i32 = 57;
 const SAVE_BACKUPS_ACTION: i32 = 58;
 
 /// The SAVE_SYNC event for a flushed save. `exited` is true only when the
@@ -659,7 +660,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 173] = [
+const MENU_TEXT: [&str; 174] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -833,6 +834,7 @@ const MENU_TEXT: [&str; 173] = [
     "Export Saves",                       // 170, Library
     "Import Saves",                       // 171, Library
     "Save Backups",                       // 172, pause menu (and the shelf's Select menu, Y)
+    "Cloud Saves",                        // 173, Library
 ];
 /// MENU_TEXT's Neo Geo Pocket / WonderSwan option rows.
 const LANGUAGE_TEXT: usize = 167;
@@ -1020,8 +1022,9 @@ const BAND_PICTURES: usize = 4 + 3 * slot_ui::bitmaps::CONSOLE_SLOTS * 2;
 /// SETTING_VALUE_NAMES' Integer (No Crop), then 4:3.
 const SCREEN_FIT_VALUE: usize = 148;
 /// Library's rows (MENU_TEXT): ROM, BIOS, save and state folders, Share
-/// Saves, Refresh Library, Redo All Labels, Export Saves, Import Saves.
-const LIBRARY_ROWS: [usize; 9] = [6, 24, 7, 8, 79, 9, 150, 170, 171];
+/// Saves, Refresh Library, Redo All Labels, Export Saves, Import Saves,
+/// Cloud Saves.
+const LIBRARY_ROWS: [usize; 10] = [6, 24, 7, 8, 79, 9, 150, 170, 171, 173];
 /// SETTING_VALUE_NAMES' first Curvature value: Light, Medium, Strong.
 const CURVE_VALUE: usize = 145;
 /// SETTING_VALUE_NAMES' Faint and Very Light (saved Curvature 5 and 4).
@@ -4653,7 +4656,9 @@ impl Engine {
                                         5 => 2,
                                         6 => 50,
                                         7 => EXPORT_SAVES_ACTION,
-                                        _ => IMPORT_SAVES_ACTION,
+                                        8 => IMPORT_SAVES_ACTION,
+                                        9 => CLOUD_SAVES_ACTION,
+                                        _ => unreachable!("row < LIBRARY_ROWS.len()"),
                                     };
                                     UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
                                         .push_back(action);
