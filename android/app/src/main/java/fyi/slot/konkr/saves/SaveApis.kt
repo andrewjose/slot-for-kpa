@@ -135,13 +135,18 @@ internal data class BackupId(val core: String, val stem: String, val folder: Str
 /** One file inside a backup. */
 internal data class BackupFile(val ext: String, val size: Long, val sha256: String)
 
-/** A backup as the list shows it. [createdMs] is when it was taken; [label] is "" when unnamed. */
+/**
+ * A backup as the list shows it. [createdMs] is when it was taken; [label] is "" when unnamed.
+ * [privateCopy] marks the second backup [BackupsApi.before] takes when slot.'s private working
+ * copy differed from the folder's: it holds the private copy's files and restores like any other.
+ */
 internal data class BackupInfo(
     val id: BackupId,
     val reason: BackupReason,
     val label: String,
     val createdMs: Long,
     val files: List<BackupFile>,
+    val privateCopy: Boolean = false,
 ) {
     val manual: Boolean get() = reason == BackupReason.MANUAL
     val totalSize: Long get() = files.sumOf { it.size }
@@ -167,7 +172,8 @@ internal interface BackupsApi {
     /**
      * Backs up the game's current save (its location's file, else the private working copy)
      * for [reason], before the caller changes it. [label] names a manual backup.
-     * Manual backups are never pruned; automatic ones are.
+     * Manual backups are never pruned; automatic ones are. When the private working copy
+     * differs from the folder's, it is kept too, as a second backup ([BackupInfo.privateCopy]).
      */
     fun before(game: LibraryGame, reason: BackupReason, label: String? = null): BackupOutcome
 

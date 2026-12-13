@@ -232,11 +232,26 @@ class SaveUiTextTest {
         assertEquals("BACK UP ON EXIT: OFF", SaveUiText.exitLabel(false))
     }
 
+    @Test fun looseImportTexts() {
+        assertEquals("No saves were found beside your games.", SaveUiText.looseNoneFound(0))
+        assertEquals("No saves beside your games could be matched: 1 name fits several games.", SaveUiText.looseNoneFound(1))
+        assertEquals("No saves beside your games could be matched: 2 names fit several games.", SaveUiText.looseNoneFound(2))
+        assertEquals("1 save file found beside your games: ", SaveUiText.loosePrefix(1, 0))
+        assertEquals(
+            "3 save files found beside your games (2 more fit several games and are left out): ",
+            SaveUiText.loosePrefix(3, 2),
+        )
+    }
+
     @Test fun siblingSummary() {
         assertTrue(SaveUiText.siblingSummary(0, 0, 0, 0, true).startsWith("No saves were found"))
         assertEquals(
             "4 to copy, 2 already there, 1 kept (newer in the folder). Nothing is moved or deleted.",
             SaveUiText.siblingSummary(4, 2, 1, 0, false),
+        )
+        assertEquals(
+            "1 to copy, 1 beside the ROMs left alone (slot.'s own save differs and is used). Nothing is moved or deleted.",
+            SaveUiText.siblingSummary(1, 0, 0, 0, false, slotWins = 1),
         )
     }
 }

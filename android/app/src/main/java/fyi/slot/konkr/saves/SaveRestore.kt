@@ -1,7 +1,5 @@
 package fyi.slot.konkr.saves
 
-import java.io.IOException
-
 /** The outcome of [SaveRestore.restore]. */
 internal sealed class RestoreResult {
     /** [keys] are in place. [warning] is set when the adopt marker could not be written
@@ -69,15 +67,10 @@ internal class SaveRestore(
         val written = ArrayList<SaveKey>()
         for ((ext, bytes) in files) { // srm first (extsFor order)
             val key = game.key(ext)
-            val ok = try {
-                location.store.write(location.path(key), bytes)
-            } catch (e: IOException) {
-                false
-            } catch (e: IllegalArgumentException) {
-                false
-            }
-            if (!ok) {
-                return RestoreResult.Failed("could not write ${key.fileName}", partial = written.isNotEmpty())
+            // A failed write puts the file's previous content back (no cut-off save is left).
+            val error = SaveWrites.replace(location, key, bytes)
+            if (error != null) {
+                return RestoreResult.Failed("could not write ${key.fileName}: $error", partial = written.isNotEmpty())
             }
             written.add(key)
         }

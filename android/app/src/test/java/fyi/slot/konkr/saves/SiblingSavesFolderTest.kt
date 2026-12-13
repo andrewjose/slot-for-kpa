@@ -308,6 +308,95 @@ class SiblingSavesFolderTest {
         assertEquals(0, again.copied)
     }
 
+    // ---- review H2: slot.'s own current saves (private working copies) ----
+
+    private fun privateRoot(): FileSaveStore = FileSaveStore(tmp.newFolder("files-Saves"))
+
+    @Test fun privateSourcesAreTheCoreFoldersOnly() {
+        val p = privateRoot()
+        p.write("mGBA/Tetris.srm", byteArrayOf(1))
+        p.write("FolderBackups/mGBA/Tetris.1.srm", byteArrayOf(2))
+        p.write("SharedGBA/abc.srm", byteArrayOf(3))
+        p.write("Snes9x/Other.srm", byteArrayOf(4))
+        val found = SiblingSavesFolder.privateSources(p, listOf("mGBA", "Gambatte"))
+        assertEquals(listOf("mGBA"), found.map { it.dir })
+        assertTrue(found.single().isPrivate)
+    }
+
+    @Test fun slotsOwnSaveWinsOverADifferentCopyBesideTheRoms() {
+        val r = rig()
+        val p = privateRoot()
+        r.roms.write("GBA/mGBA/Tetris.srm", byteArrayOf(1)) // older copy beside the ROMs
+        r.roms.setMtime("GBA/mGBA/Tetris.srm", 9_000_000L) // even with a newer date
+        p.write("mGBA/Tetris.srm", byteArrayOf(2)) // what slot. last played
+        p.write("mGBA/Tetris.srm.partial", byteArrayOf(9)) // not a save
+        p.write("mGBA/Tetris.srm.before-gpsp", byteArrayOf(9)) // not a save
+        // The ROM sources come first in the list: the private copy still wins.
+        val plan = SiblingSavesFolder.buildPlan(
+            sources(r) + SiblingSavesFolder.privateSources(p, listOf("mGBA")), r.dest, index,
+        )
+        assertEquals(1, plan.count(SiblingAction.COPY_NEW))
+        assertEquals(1, plan.count(SiblingAction.SLOT_COPY_WINS))
+        assertTrue(plan.items.single { it.action == SiblingAction.COPY_NEW }.source.isPrivate)
+        val report = SiblingSavesFolder.apply(plan, r.dest, FakeBackups())
+        assertEquals(1, report.copied)
+        assertEquals(1, report.slotCopyWon)
+        assertArrayEquals(byteArrayOf(2), r.dest.read("mGBA/Tetris.srm"))
+        // Neither side's own file changed.
+        assertArrayEquals(byteArrayOf(1), r.roms.read("GBA/mGBA/Tetris.srm"))
+        assertArrayEquals(byteArrayOf(2), p.read("mGBA/Tetris.srm"))
+        assertFalse(r.dest.exists("mGBA/Tetris.srm.partial"))
+        assertTrue(report.summary().contains("slot.'s own save was used"))
+    }
+
+    @Test fun anIdenticalCopyBesideTheRomsIsAlreadyThere() {
+        val r = rig()
+        val p = privateRoot()
+        r.roms.write("GBA/mGBA/Tetris.srm", byteArrayOf(2))
+        p.write("mGBA/Tetris.srm", byteArrayOf(2))
+        p.write("mGBA/Tetris.rtc", byteArrayOf(3)) // only slot. has the clock
+        val plan = SiblingSavesFolder.buildPlan(
+            SiblingSavesFolder.privateSources(p, listOf("mGBA")) + sources(r), r.dest, index,
+        )
+        assertEquals(2, plan.count(SiblingAction.COPY_NEW))
+        assertEquals(1, plan.count(SiblingAction.SAME))
+        val report = SiblingSavesFolder.apply(plan, r.dest, FakeBackups())
+        assertArrayEquals(byteArrayOf(2), r.dest.read("mGBA/Tetris.srm"))
+        assertArrayEquals(byteArrayOf(3), r.dest.read("mGBA/Tetris.rtc"))
+        assertEquals(0, report.slotCopyWon)
+    }
+
+    @Test fun slotsOwnSaveReplacesAnOlderFileInTheSavesFolderOnlyAfterABackup() {
+        val r = rig()
+        val p = privateRoot()
+        r.dest.write("mGBA/Tetris.srm", byteArrayOf(7))
+        r.dest.setMtime("mGBA/Tetris.srm", 1000L)
+        p.write("mGBA/Tetris.srm", byteArrayOf(2))
+        p.setMtime("mGBA/Tetris.srm", 5000L)
+        r.roms.write("GBA/mGBA/Tetris.srm", byteArrayOf(1))
+        val plan = SiblingSavesFolder.buildPlan(
+            sources(r) + SiblingSavesFolder.privateSources(p, listOf("mGBA")), r.dest, index,
+        )
+        assertEquals(1, plan.count(SiblingAction.REPLACE_AFTER_BACKUP))
+        assertEquals(1, plan.count(SiblingAction.SLOT_COPY_WINS))
+        val backups = FakeBackups(BackupOutcome.Created(BackupId("mGBA", "Tetris", "20261213-101010-import")))
+        val report = SiblingSavesFolder.apply(plan, r.dest, backups)
+        assertEquals(1, backups.calls.size)
+        assertEquals(1, report.replacedAfterBackup)
+        assertArrayEquals(byteArrayOf(2), r.dest.read("mGBA/Tetris.srm"))
+        // A failed backup leaves the saves folder's file alone.
+        val dest2 = FileSaveStore(tmp.newFolder("saves-2"))
+        val p2 = FileSaveStore(tmp.newFolder("files-Saves-2"))
+        dest2.write("mGBA/Tetris.srm", byteArrayOf(7))
+        dest2.setMtime("mGBA/Tetris.srm", 1000L)
+        p2.write("mGBA/Tetris.srm", byteArrayOf(2))
+        p2.setMtime("mGBA/Tetris.srm", 5000L)
+        val plan2 = SiblingSavesFolder.buildPlan(SiblingSavesFolder.privateSources(p2, listOf("mGBA")), dest2, index)
+        val failed = SiblingSavesFolder.apply(plan2, dest2, FakeBackups(BackupOutcome.Failed("disk full")))
+        assertEquals(1, failed.failed)
+        assertArrayEquals(byteArrayOf(7), dest2.read("mGBA/Tetris.srm"))
+    }
+
     @Test fun summaryText() {
         assertEquals("No saves found next to the ROMs to copy.", SiblingReport(0, 0, 0, 0, 0, 0, 0, 0).summary())
         val text = SiblingReport(3, 2, 1, 0, 0, 0, 0, 1).summary()

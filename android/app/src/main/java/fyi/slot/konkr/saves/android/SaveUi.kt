@@ -22,11 +22,13 @@ import fyi.slot.konkr.saves.BackupSource
 import fyi.slot.konkr.saves.Candidate
 import fyi.slot.konkr.saves.ConflictPolicy
 import fyi.slot.konkr.saves.ExportOptions
+import fyi.slot.konkr.saves.FileSaveStore
 import fyi.slot.konkr.saves.ImportClass
 import fyi.slot.konkr.saves.ImportPlan
 import fyi.slot.konkr.saves.LaunchDecision
 import fyi.slot.konkr.saves.LaunchRestore
 import fyi.slot.konkr.saves.LibraryGame
+import fyi.slot.konkr.saves.LooseSaves
 import fyi.slot.konkr.saves.RestoreResult
 import fyi.slot.konkr.saves.SaveKinds
 import fyi.slot.konkr.saves.SiblingAction
@@ -34,6 +36,7 @@ import fyi.slot.konkr.saves.SiblingPlan
 import fyi.slot.konkr.saves.SiblingProposal
 import fyi.slot.konkr.saves.SiblingSavesFolder
 import fyi.slot.konkr.saves.SiblingSource
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.text.SimpleDateFormat
@@ -49,6 +52,21 @@ import java.util.concurrent.atomic.AtomicReference
 internal object SaveUiText {
     const val BLOCKED_RESTORE = "Save and Eject first, then restore from the shelf (Select, then Y)."
     const val BLOCKED_IMPORT = "Save and Eject first, then import saves."
+    const val IMPORT_SOURCES = "Import from a slot. saves zip, or from RetroArch saves found beside your games " +
+        "(named after the ROM, like Tetris.srm). You see what would change before anything is written."
+    const val LOOSE_TITLE = "FOUND BESIDE YOUR GAMES"
+
+    /** The toast when the ROM folders hold no usable loose saves. */
+    fun looseNoneFound(ambiguous: Int): String =
+        if (ambiguous > 0) "No saves beside your games could be matched: $ambiguous name${if (ambiguous == 1) " fits" else "s fit"} several games."
+        else "No saves were found beside your games."
+
+    /** What the plan dialog says first for saves found beside the games. */
+    fun loosePrefix(found: Int, ambiguous: Int): String {
+        val files = "$found save file${if (found == 1) "" else "s"} found beside your games"
+        val left = if (ambiguous > 0) " ($ambiguous more fit several games and are left out)" else ""
+        return "$files$left: "
+    }
     const val BACKUP_ROWS_PER_PAGE = 3
 
     fun exportDone(saves: Int, states: Int, notes: Int): String {
@@ -98,12 +116,13 @@ internal object SaveUiText {
     fun exitLabel(on: Boolean): String = "BACK UP ON EXIT: ${if (on) "ON" else "OFF"}"
 
     /** The sibling-folder plan as one short line. */
-    fun siblingSummary(toWrite: Int, same: Int, keptNewer: Int, other: Int, empty: Boolean): String {
+    fun siblingSummary(toWrite: Int, same: Int, keptNewer: Int, other: Int, empty: Boolean, slotWins: Int = 0): String {
         if (empty) return "No saves were found beside your games yet. The folder will be used for new saves."
         val parts = ArrayList<String>()
         parts.add("$toWrite to copy")
         if (same > 0) parts.add("$same already there")
         if (keptNewer > 0) parts.add("$keptNewer kept (newer in the folder)")
+        if (slotWins > 0) parts.add("$slotWins beside the ROMs left alone (slot.'s own save differs and is used)")
         if (other > 0) parts.add("$other left alone")
         return parts.joinToString(", ") + ". Nothing is moved or deleted."
     }
@@ -264,12 +283,24 @@ internal class SaveUi(
 
     // --- Import Saves (action 56) -------------------------------------------------------------
 
-    /** Library > Import Saves: pick a zip, show the plan, ask for the policy. */
+    /**
+     * Library > Import Saves: from a slot. saves zip, or from plain RetroArch saves found beside
+     * the ROMs (matched to library games by file name). Either way the plan is shown first and
+     * the player picks the policy.
+     */
     fun importSaves() {
         if (isPlaying()) {
             toast(SaveUiText.BLOCKED_IMPORT)
             return
         }
+        screen("IMPORT SAVES", SaveUiText.IMPORT_SOURCES) {
+            go("FROM A ZIP FILE") { pickImportZip() }
+            go("FOUND BESIDE YOUR GAMES") { planLooseImport() }
+            go("CANCEL") {}
+        }
+    }
+
+    private fun pickImportZip() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
@@ -286,10 +317,27 @@ internal class SaveUi(
         }
     }
 
+    /** Plain RetroArch saves beside the ROMs, as an in-memory archive through the same plan. */
+    private fun planLooseImport() {
+        work("looking for saves beside your games") {
+            val library = saves.library()
+            val scan = LooseSaves.scan(library, saves.looseFolders())
+            for (w in scan.warnings) Log.i(TAG, "Saves beside the games: $w")
+            if (scan.found == 0) {
+                toast(SaveUiText.looseNoneFound(scan.ambiguous.size))
+                return@work
+            }
+            val opener = scan.opener
+            val plan = saves.importer.plan(opener, library, saves.knownCores)
+            ui { showImportPlan(opener, plan, SaveUiText.LOOSE_TITLE, SaveUiText.loosePrefix(scan.found, scan.ambiguous.size)) }
+        }
+    }
+
     private fun planImport(uri: Uri) {
         work("reading the zip") {
+            val opener: () -> InputStream = { openStream(uri) }
             val plan = try {
-                saves.importer.plan({ openStream(uri) }, saves.library(), saves.knownCores)
+                saves.importer.plan(opener, saves.library(), saves.knownCores)
             } catch (e: ArchiveException) {
                 toast("That file is not a slot. saves zip: ${e.message ?: "unreadable"}")
                 return@work
@@ -301,36 +349,36 @@ internal class SaveUi(
                 toast("There are no saves in that file.")
                 return@work
             }
-            ui { showImportPlan(uri, plan) }
+            ui { showImportPlan(opener, plan, "IMPORT SAVES", "") }
         }
     }
 
-    private fun showImportPlan(uri: Uri, plan: ImportPlan) {
+    private fun showImportPlan(opener: () -> InputStream, plan: ImportPlan, title: String, prefix: String) {
         val writable = plan.count(ImportClass.NEW) + plan.count(ImportClass.NEWER) + plan.count(ImportClass.OLDER)
-        val message = StringBuilder(plan.summary()).append('.')
+        val message = StringBuilder(prefix).append(plan.summary()).append('.')
         if (plan.statesIgnored > 0) message.append(" ${plan.statesIgnored} save states in the file are not imported.")
         if (plan.rejected.isNotEmpty()) message.append(" ${plan.rejected.size} unsafe entries were ignored.")
         if (plan.ambiguousItems.isNotEmpty()) message.append(" ${plan.ambiguousItems.size} names fit several games and are skipped.")
-        screen("IMPORT SAVES", message.toString()) {
+        screen(title, message.toString()) {
             if (writable == 0) {
                 go("CLOSE") {}
             } else {
-                go("OVERWRITE OLDER ONLY") { applyImport(uri, plan, ConflictPolicy.OVERWRITE_OLDER) }
-                go("SKIP EXISTING") { applyImport(uri, plan, ConflictPolicy.SKIP) }
-                go("OVERWRITE ALL") { applyImport(uri, plan, ConflictPolicy.OVERWRITE_ALL) }
+                go("OVERWRITE OLDER ONLY") { applyImport(opener, plan, ConflictPolicy.OVERWRITE_OLDER) }
+                go("SKIP EXISTING") { applyImport(opener, plan, ConflictPolicy.SKIP) }
+                go("OVERWRITE ALL") { applyImport(opener, plan, ConflictPolicy.OVERWRITE_ALL) }
                 go("CANCEL") {}
             }
         }
     }
 
-    private fun applyImport(uri: Uri, plan: ImportPlan, policy: ConflictPolicy) {
+    private fun applyImport(opener: () -> InputStream, plan: ImportPlan, policy: ConflictPolicy) {
         work("the import") {
             if (isPlaying()) {
                 toast(SaveUiText.BLOCKED_IMPORT)
                 return@work
             }
             val result = try {
-                saves.importer.apply({ openStream(uri) }, plan, policy)
+                saves.importer.apply(opener, plan, policy)
             } catch (e: ArchiveException) {
                 toast("Couldn't read the zip again: ${e.message ?: "error"}. Nothing was changed.")
                 return@work
@@ -681,6 +729,10 @@ internal class SaveUi(
      * start the old whole-folder transfer, because the copy plan here replaces it.
      */
     fun startSiblingFlow(setSaveFolder: (Uri) -> Unit) {
+        if (isPlaying()) {
+            toast(BLOCKED_SIBLING)
+            return
+        }
         work("the saves folder") {
             val rootUri = LinkedHashMap<String, String>() // tree document id -> tree uri
             for (uri in saves.romRootUris()) saves.treeIdOf(uri)?.let { rootUri.putIfAbsent(it, uri) }
@@ -704,7 +756,7 @@ internal class SaveUi(
     private fun siblingIntro(best: SiblingProposal, setSaveFolder: (Uri) -> Unit) {
         val message = StringBuilder()
         message.append("On the next screen pick \"${SaveFolders.shortName(best.parentDocId)}\" and tap USE THIS FOLDER. ")
-        message.append("slot. then keeps saves in \"${best.name}\" beside your ROM folder and copies the saves already next to your games, never moving them.")
+        message.append("slot. then keeps saves in \"${best.name}\" beside your ROM folder and copies its own current saves and the saves already next to your games there, never moving them.")
         best.warning?.let { message.append(' ').append(it) }
         screen("SAVES NEXT TO MY GAMES", message.toString()) {
             go("CHOOSE FOLDER") { chooseParentTree(best, setSaveFolder) }
@@ -740,6 +792,10 @@ internal class SaveUi(
 
     private fun planSibling(pending: PendingSibling, tree: Uri) {
         work("the saves folder") {
+            if (isPlaying()) {
+                toast(BLOCKED_SIBLING)
+                return@work
+            }
             val resolver = activity.contentResolver
             val parent = SafSaveStore(resolver, tree)
             val name = pending.proposal.name
@@ -754,6 +810,10 @@ internal class SaveUi(
             }
             val dest = saves.locator.store(destUri.toString())
             val sources = ArrayList<SiblingSource>()
+            // slot.'s own current saves first: they win over an older copy beside the ROMs.
+            sources.addAll(
+                SiblingSavesFolder.privateSources(FileSaveStore(File(activity.filesDir, "Saves")), saves.knownCores),
+            )
             for (root in saves.romRootUris()) {
                 try {
                     sources.addAll(SiblingSavesFolder.discoverSources(saves.locator.store(root), saves.knownCores))
@@ -771,7 +831,7 @@ internal class SaveUi(
             plan.count(SiblingAction.UNREADABLE)
         val message = SaveUiText.siblingSummary(
             plan.toWrite, plan.count(SiblingAction.SAME), plan.count(SiblingAction.KEEP_EXISTING_NEWER),
-            other, plan.isEmpty,
+            other, plan.isEmpty, plan.count(SiblingAction.SLOT_COPY_WINS),
         )
         screen("SAVES NEXT TO MY GAMES", message) {
             go(if (plan.isEmpty) "USE THIS FOLDER" else "USE IT AND COPY") { applySibling(pending, destUri, plan) }
@@ -781,6 +841,12 @@ internal class SaveUi(
 
     private fun applySibling(pending: PendingSibling, destUri: Uri, plan: SiblingPlan) {
         work("the saves folder") {
+            // A running game rewrites its private copy (a source here) and exports to the old
+            // folder on eject: switching folders under it is never done.
+            if (isPlaying()) {
+                toast(BLOCKED_SIBLING)
+                return@work
+            }
             // The setting must point at the new folder before the copy: replaced saves are backed
             // up from the game's CURRENT location.
             pending.setSaveFolder(destUri)
@@ -836,5 +902,6 @@ internal class SaveUi(
         const val EXPORT_REQUEST = 4760
         const val IMPORT_REQUEST = 4761
         const val PARENT_TREE_REQUEST = 4762
+        private const val BLOCKED_SIBLING = "Save and Eject first, then set up the saves folder next to your games."
     }
 }
