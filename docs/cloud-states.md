@@ -17,7 +17,7 @@ Status: **not verified on device.** The pure engine and the streaming HTTP are u
 **What is new.** If Cloud Saves is set up, slot. now also sends that snapshot to your save server, after the save itself and in the background (a big snapshot never slows the save down). On your other device, the next sync (when slot. starts and scans the library, or SYNC NOW) brings the snapshot down together with the save, so the game resumes from exactly where you left off on the first device.
 
 **Safety rules.**
-- A snapshot is only used **with the save it was made with**. If your other device has a different save for that game (for example you picked "Keep this device" in a save conflict), the cloud snapshot is left alone and the game starts from its save as usual. This stops a snapshot from quietly rolling your save back.
+- A snapshot is only used **with the save it was made with**: all of the game's save files, not just the main one (Neo Geo games also keep NVRAM and a memory card, Neo Geo Pocket games a flash save; these count too). If your other device has a different save for that game (for example you picked "Keep this device" in a save conflict), the cloud snapshot is left alone and the game starts from its save as usual. This stops a snapshot from quietly rolling your save back.
 - A snapshot is only used **by the same emulator** (mGBA snapshots go to mGBA, never to gpSP) and **for the same game** (same save name).
 - A **newer snapshot on this device is never replaced** by an older one from the cloud.
 - Whenever a cloud snapshot replaces this device's, the old one is **kept on this device** (the last two). **Settings > Library > Cloud Saves > OPTIONS > UNDO CLOUD STATE (game)** puts it back with one tap.
@@ -63,11 +63,11 @@ So in practice states are 1-3 MB at most; the 64 MiB cap and the streaming code 
 
 **Design.**
 - *A second, separate engine* (`CloudStates`) next to the saves engine (`CloudSync`): own lock, own executor thread, own index file, own size cap (64 MiB vs 2 MiB), own time limits (connect 5 s, 30 s per read, 10 min per transfer). The saves engine is untouched apart from a 1-line accessor in the glue; the save upload on eject runs first on its own thread, so a big state never delays it.
-- *Server layout* (an extension of the saves layout): `slot-saves/_states/<Core>/<stem>.state.auto` (the exact bytes of the device file) plus `slot-saves/_states/<Core>/<stem>.state.auto.meta`, a small text sidecar: sha256, size, **the state file's ETag right after upload**, when it was made, device, app version, core, and the **sha256 of the save it was taken with** (or `none`). A reader trusts the sidecar only when its ETag and size match the file it describes (otherwise another device is mid-upload: skip this time). The saves engine ignores folders starting with `_`, so `_states` is invisible to it.
+- *Server layout* (an extension of the saves layout): `slot-saves/_states/<Core>/<stem>.state.auto` (the exact bytes of the device file) plus `slot-saves/_states/<Core>/<stem>.state.auto.meta`, a small text sidecar: sha256, size, **the state file's ETag right after upload**, when it was made, device, app version, core, and the **pairing hash of the save files it was taken with** (the `.srm` sha256 for most cores; 3.5a) (or `none`). A reader trusts the sidecar only when its ETag and size match the file it describes (otherwise another device is mid-upload: skip this time). The saves engine ignores folders starting with `_`, so `_states` is invisible to it.
 - *No `_versions/` for states*: a state is superseded by the next eject, can be MBs, and is a convenience; the save beside it is versioned and is the source of truth. Writes are still compare-and-swap (`If-Match` on the ETag last seen, `If-None-Match: *` for a new file), and the client still has no DELETE or MOVE.
-- *Pairing* (the key safety rule): a cloud state is taken only when this device's save (`<stem>.srm`, sha256) equals the save named in the sidecar; a local state is uploaded only when it is known to go with the current save (recorded at the eject from the `"state": true` flag the native side now adds to its exit event, or inferred for older states: no stale guard and not older than the save).
+- *Pairing* (the key safety rule): a cloud state is taken only when this device's save files (the pairing hash: `<stem>.srm`, plus `.nv`/`.mcr` for Geolith, `.flash` for Beetle NeoPop, `.ngf` for RACE, see 3.5a) equal the save named in the sidecar; a save file that cannot be read makes the pairing unknown, which never pairs; a local state is uploaded only when it is known to go with the current save (recorded at the eject from the `"state": true` flag the native side now adds to its exit event, or inferred for older states: no stale guard and not older than the save).
 - *Decision* (`StateDecide`, a pure function): three-way with a base (the state both sides had at the last state sync). Only cloud changed: take it (pairing permitting). Only this device changed: upload it (pairing permitting). Both changed or no base: the newer by "made" time wins (the sidecar records the eject time on the device that made it, so this is not the upload time); equal or unknown times: leave both. A newer local state is never replaced.
-- *Taking a cloud state* (`AndroidLocalStates.install`): validate the container (`RetroArchCompression.requireSupportedContainer`), copy the current state to `filesDir/SaveCloud/states/replaced/<Core>/` (newest 2 kept: the undo), stream the new one into place, read it back and compare the hash (put the old one back on mismatch), then leave a one-shot marker `Saves/<rom id>.<core>.cloud-state.once` (state hash + save hash) and lift `state-stale.once`.
+- *Taking a cloud state* (`AndroidLocalStates.install`): validate the container (`RetroArchCompression.requireSupportedContainer`), copy the current state to `filesDir/SaveCloud/states/replaced/<Core>/` (newest 2 kept: the undo; if there is a current state and that copy cannot be made, nothing is overwritten: `StateBackupRule.backUpOrAbort` throws, no undo is recorded, the engine reports an error; UNDO CLOUD STATE follows the same rule), stream the new one into place, read it back and compare the hash (put the old one back on mismatch), then leave a one-shot marker `Saves/<rom id>.<core>.cloud-state.once` (state hash + save hash) and lift `state-stale.once`.
 - *Why the marker*: when the cloud save is restored, the existing launch code (correctly) sets the old local state aside (`state-stale.once`) because a restored save and an old state do not match. The marker tells `importBeforeLaunch` "this state came WITH this save" (PAIRED: resume it) or "a cloud state, but the save in use is another" (UNPAIRED: set it aside, boot from the save). If the import cannot read it, the state is set aside too (never fall back to an old private state that may not match the save).
 - *Launch*: no state transfer ever runs on the launch path unless the player chose USE CLOUD STATE. With "Wait for cloud check" on, the state check gets what is left of the same 2 s (one PROPFIND of the file and one small GET of the sidecar); a newer, pairing-matching, not-declined state is offered. Off: a background look downloads it while you play into `SaveCloud/states/incoming/` (never put in place during play) and it is offered at the next launch.
 - *Failed load*: the native side writes `Saves/<rom id>.<core>.resume-failed.once` when `retro_unserialize` refuses the state; the glue, which knows the launch used a cloud state, checks 4 s and 10 s in, toasts, and at the eject offers PUT IT BACK (doing it during play would be pointless: the eject writes a new state). The save is never touched by any of this.
@@ -118,7 +118,7 @@ made=<epoch ms of the eject on the making device>
 device=<safeDevice name>
 app=<versionName>
 core=<Core folder, e.g. mGBA>
-save=<64 hex sha256 of <stem>.srm at the eject | none>
+save=<64 hex StatePairing hash of the save files at the eject (3.5a) | none>
 ```
 Consistency rule (`CloudStates.remote`): trusted only if `meta.etag == stat.etag`, `meta.size == stat.size`, `meta.core == game.core`, and, when the ETag is the save server's `"sha256-<hex>"`, that hex equals `meta.sha256`. A download is accepted only if its streamed sha256 and size equal the sidecar's and its ETag (when sent) equals `meta.etag`.
 
@@ -126,7 +126,7 @@ Upload order: state `PUT` (`If-None-Match: *` new, `If-Match: <stat etag>` repla
 
 ### 3.3 Decision table (`StateDecide.decide`)
 
-Inputs: local `L` (sha, size, made, paired save or null), remote `R` (from a trusted sidecar; `remotePresent` with `R == null` means untrusted), base `B` (`StateIndex` `B` record), current save `S` (sha of `<stem>.srm`, `none`, or null when unreadable). Top to bottom:
+Inputs: local `L` (sha, size, made, paired save or null), remote `R` (from a trusted sidecar; `remotePresent` with `R == null` means untrusted), base `B` (`StateIndex` `B` record), current save `S` (`StatePairing` hash of the save files, `none`, or null when any of them is unreadable). Top to bottom:
 
 | Condition | Action |
 |---|---|
@@ -143,7 +143,7 @@ Inputs: local `L` (sha, size, made, paired save or null), remote `R` (from a tru
 
 After the table: a PULL of a sha the player declined (offer declined, or undone) becomes NOTHING. `S == null` (save unreadable) never pulls or pushes.
 
-Local pairing (`CloudStates.side`): the `P` record (state sha -> save sha, made) written by `pushAfterExit(stateWritten = true)` from the native `"state": true` flag, or by an install; else `LocalStates.stateMatchesSave` (no `state-stale.once`, `skip-resume.once`, `state-export-protected` in `filesDir/Saves/<rom id>.<core key>.*`, and state mtime + 5 s >= save mtime, both known); else unknown. After an undo the pairing is `undone`, which never equals a save hash.
+Local pairing (`CloudStates.side`): the `P` record (state sha -> save sha, made) written by `pushAfterExit(stateWritten = true)` from the native `"state": true` flag, or by an install; else `LocalStates.stateMatchesSave` (no `state-stale.once`, `skip-resume.once`, `state-export-protected` in `filesDir/Saves/<rom id>.<core key>.*`, and state mtime + 5 s >= the newest mtime of the pairing save files, all known); else unknown. After an undo the pairing is `undone`, which never equals a save hash.
 
 ### 3.4 Index (`filesDir/SaveCloud/states/index.tsv`)
 
@@ -153,7 +153,7 @@ Other private files: `SaveCloud/states/tmp/` (transfers, deleted after use), `Sa
 
 ### 3.5 Launch marker and `importBeforeLaunch`
 
-`Saves/<rom id>.<core key>.cloud-state.once`: `slot-cloud-state 1\n<state sha>\n<save sha | none>\n`. `StateMarker.verdict(marker, sha(folder state), sha(save in use))`:
+`Saves/<rom id>.<core key>.cloud-state.once`: `slot-cloud-state 1\n<state sha>\n<pairing hash | none>\n`. `StateMarker.verdict(marker, sha(folder state), pairing hash of the save files in use)`; the save files in use are the SRAM chosen below plus, for cores with extra files, the private copy of each extra (or the folder's when there is no private copy yet or Restore/Import adopted it, the same rule as the extras bring-in); any read failure gives `StatePairing.UNREADABLE`, which is always UNPAIRED:
 - In the USE_FOLDER branch (a restored or adopted cloud save, or the player chose the folder save): PAIRED skips the `state-stale.once` that would otherwise set the state aside.
 - Adopt with no save folder (`saveTree == null`): PAIRED skips `markStateStale`.
 - After the action is known, with the save in use = slot.'s own copy when KEEP_SLOT_SAVE (or no folder save), else the folder save: UNPAIRED -> `markStateStale` (boot from the save).
@@ -162,6 +162,18 @@ Other private files: `SaveCloud/states/tmp/` (transfers, deleted after use), `Sa
 `install` also deletes `state-stale.once` (the guard described the replaced state) and any old `resume-failed.once`. The private folder print (`FolderSync/...seen`) is deliberately **not** updated for a cloud state, so the import treats it like a state written by RetroArch on another device (this also lifts a `state-export-protected` guard through the existing "folder state newer" path).
 
 Native order on resume (unchanged): external decoded import first, then the private state; `retro_unserialize` failure -> `eprintln` + `note_resume_failed` (`Saves/<id>.<core key>.resume-failed.once`, first 200 chars of the error), the game runs from its battery save as before.
+
+### 3.5a Pairing hash (`StatePairing`, review fix)
+
+The state's `save=` value, the index's `P` pairs, the marker and every comparison use one hash over **all** save files the core keeps, because cores with extra save files keep progress outside the `.srm` (Geolith `.nv` NVRAM and `.mcr` memory card, Beetle NeoPop `.flash`, RACE `.ngf`; `SaveKinds.extraSaveExts`). Before this fix only `.srm` was hashed, so on those cores every state paired as `none` on every device and a resumed foreign state could roll the NVRAM/flash back at the next eject.
+
+- Cores with only `.srm`: `sha256(<stem>.srm)`, byte for byte the earlier value (sidecars, `P` records and markers written before still match); no or empty `.srm`: `none`.
+- Cores with extras: `sha256` of the UTF-8 text `slot-save-set 1\n` followed by one `<ext>=<sha256 of the file | none>\n` line for `srm` and each extra, sorted by extension (`flash,srm`; `mcr,nv,srm`; `ngf,srm`). All absent or empty: `none`. (Such a core's hash is therefore never the bare `.srm` sha.)
+- `.rtc` never counts (wall-clock data rewritten on every run; it would stop any state from pairing on another device).
+- Unreadable (a stat or read that fails, a file over 2 MiB): `StatePairing.saveSha` returns null (engine: no pull, no push, no offer, no learned pair), and the launch uses `UNREADABLE` (verdict UNPAIRED: the state is set aside, the game boots from its save).
+- Where: `StatePairing` in `CloudStates.kt` (pure, tested), `AndroidLocalStates.saveSha` / `stateMatchesSave` (`CloudStatesUi.kt`, from the save location), `RetroArchStorage.importBeforeLaunch` `cloudState()` (from the save in use and the extras the launch will use).
+- Tests: `pairingHashKeepsTheOldSrmValueAndCoversEveryExtraSaveFile` (formula, order, `.rtc`, unchanged `.srm`-only value, unreadable, marker verdicts), `aGeolithStateIsOnlyTakenWithTheSameNvramAndMemoryCard` (another NVRAM: skipped and not offered; an unreadable file: skipped; the same files: taken).
+- Limit: the device side hashes the extras in the save location (the folder when one is set); the private copy is the live one at launch. They agree after an eject (export writes both) and after a cloud restore (adopted); if they ever differ, the launch check says UNPAIRED and the state is set aside, never resumed.
 
 ### 3.6 Entry points and threads
 
@@ -178,8 +190,9 @@ Nothing is put in place while a game runs (`isPlaying`, checked on the game load
 
 ### 3.7 Tests
 
-- `android/app/src/test/java/fyi/slot/konkr/saves/cloud/CloudStatesTest.kt` (27 tests): the decision table, size caps, naming and the saves engine ignoring `_states`, sidecar round trip and rejects, marker verdicts, exit upload (create-only, transfer timeouts, no DELETE/MOVE), no upload without a state, replace with `If-Match` and no `_versions`, device A -> device B hand-over with the local backup and marker, a state for another save never taken, a newer local state never replaced, inconsistent sidecar skipped, mismatching download dropped, MANUAL mode, nothing before the first save sync or when off, unknown pairing not uploaded, download during play offered at next launch, launch check never GETs the state and respects the deadline, declined not offered again, failed install keeps the local state, undo neither re-pulled nor uploaded, raced upload left alone, account-scoped index, first-sync plan counts, MiniHttp/WebDavClient streaming 6 MiB both ways and the cap, streaming reader (chunked, error bodies, cap), WebDavApi has no delete/move.
-- Local run: `/tmp/kcs/build.sh && /tmp/kcs/run.sh` (copies of `/tmp/kc/build7.sh` / `run7.sh` pointed at this worktree): 373 tests, the only failures are the 2 pre-existing `ImportPlanTest` ones (the local `Systems.kt` stub).
+- `android/app/src/test/java/fyi/slot/konkr/saves/cloud/CloudStatesTest.kt` (37 tests after the safeguards and review fixes): the decision table, size caps, naming and the saves engine ignoring `_states`, sidecar round trip and rejects, marker verdicts, exit upload (create-only, transfer timeouts, no DELETE/MOVE), no upload without a state, replace with `If-Match` and no `_versions`, device A -> device B hand-over with the local backup and marker, a state for another save never taken, a newer local state never replaced, inconsistent sidecar skipped, mismatching download dropped, MANUAL mode, nothing before the first save sync or when off, unknown pairing not uploaded, download during play offered at next launch, launch check never GETs the state and respects the deadline, declined not offered again, failed install keeps the local state, undo neither re-pulled nor uploaded, raced upload left alone, account-scoped index, first-sync plan counts, MiniHttp/WebDavClient streaming 6 MiB both ways and the cap, streaming reader (chunked, error bodies, cap), WebDavApi has no delete/move.
+- The review fixes added: the pairing hash over all save files and the Geolith hand-over (3.5a), and no replace without a backup of the current state (`noBackupOfTheCurrentStateMeansNothingIsReplaced`).
+- Local run (pure Kotlin, all saves tests, 3.0.18 with the review fixes): 441 tests, the only failures are the 2 pre-existing `ImportPlanTest` ones (the local `Systems.kt` stub). (At the first states commit it was 373.)
 - Rust: `RUSTFLAGS="-L /tmp/egllib" cargo +stable test -p slot-android --offline --features runtime-tests --lib`: 604 passed, 0 failed (new: `runtime::cloud_state_event_tests` x2, `game::resume_failed_tests`).
 - Server: `python3 -I tools/save-server/test_save_server.py`: 26 OK (new: default cap fits 64 MiB, 9 MiB state PUT/GET round trip with `If-None-Match` / `If-Match`).
 

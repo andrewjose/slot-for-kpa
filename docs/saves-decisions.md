@@ -29,3 +29,12 @@ Process rules: commit with git -c user.name=andrewjose -c user.email=9953619+and
 - G6 server size: quota (RFC 4331) or listing sum; warn once per session when used > 1 GiB, free < 500 MiB or free < 10%; text says prune `_versions` by hand or move the data folder.
 - G7 (server snapshots) and G8 (states undo) already existed.
 
+## 3.0.18: independent review fixes (2026-12-13)
+- State pairing covers ALL save files of the core (`.srm` + Geolith `.nv`/`.mcr`, Beetle NeoPop `.flash`, RACE `.ngf`; never `.rtc`), one sorted combined hash; the `.srm`-only value is unchanged for other cores; unreadable = unpaired, never paired (`docs/cloud-states.md` 3.5a).
+- A save upload that fails its check (G3) marks the game stale: the next sync asks (`UNCHECKED`).
+- The clock skew over 2 min is kept in the private prefs and seeds the engine; a clean check clears it.
+- A state is never replaced on this device unless the current one was first copied to a backup (install and undo).
+- MANUAL both-changed asks have their own reason `MANUAL_MODE` ("Sync mode is Manual: choose which to keep").
+- USE CLOUD SAVE followed by a launch check that asks shows the same "needs your choice" toast.
+- Queued automatic work re-checks the mode (and the pause) when it runs; SYNC NOW is unaffected.
+- Kept as is (Andrew's rule via the coordinator): an explicit CHOOSE SAVES answer is applied even if the game was paused after the question; documented, with the pause key (core + stem) and Share GBA Saves' mirrored core not being covered.
