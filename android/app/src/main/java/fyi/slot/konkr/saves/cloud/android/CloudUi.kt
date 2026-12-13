@@ -47,6 +47,7 @@ import fyi.slot.konkr.saves.cloud.StateReport
 import fyi.slot.konkr.saves.cloud.SyncReport
 import fyi.slot.konkr.saves.cloud.WebDavApi
 import fyi.slot.konkr.saves.cloud.WebDavClient
+import fyi.slot.konkr.saves.cloud.valueOrNull
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -579,7 +580,7 @@ internal class CloudUi(
                         // the page still shows the result
                     }
                     // G6: how full the server is.
-                    val use = StorageCheck.measure(dav).let { it as? DavOk }?.value
+                    val use = StorageCheck.measure(dav).valueOrNull()
                     if (use != null) {
                         prefs.storageWarning = StorageCheck.warning(use).orEmpty()
                         storageChecked.set(true)
@@ -704,7 +705,7 @@ internal class CloudUi(
         val message = "Downloaded over the save on this device: " + shown.joinToString(", ") { it.title } +
             (if (more > 0) " and $more more" else "") +
             ". Each one's previous save is in its Save Backups; RESTORE PREVIOUS puts it back."
-        val next = { if (pending.isNotEmpty()) conflictsFlow(pending, 0) }
+        val next: () -> Unit = { if (pending.isNotEmpty()) conflictsFlow(pending, 0) }
         screen("SYNC REPORT", message, onExit = next) {
             for (game in shown) {
                 go("${CloudUiText.RESTORE_PREVIOUS}: ${game.title}") { restorePrevious(game, null) { reportPage(replaced, pending) } }

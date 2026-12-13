@@ -5,6 +5,7 @@ import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.DavFile
 import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.DavPutResult
+import fyi.slot.konkr.saves.cloud.DavQuota
 import fyi.slot.konkr.saves.cloud.DavResult
 import fyi.slot.konkr.saves.cloud.DavServerInfo
 import fyi.slot.konkr.saves.cloud.DavTimeouts
@@ -50,6 +51,9 @@ internal class FakeWebDav private constructor(
         var beforePut: (path: String) -> Unit = {}
         var honourPreconditions = true
         val timeoutsSeen = ArrayList<DavTimeouts>()
+        var serverDate: Long = 0L
+        var mangle: (path: String, bytes: ByteArray) -> ByteArray = { _, b -> b }
+        var quota: DavQuota? = null
     }
 
     constructor(now: Long = 1_000L, etagStyle: EtagStyle = EtagStyle.OPAQUE) : this(State(now, etagStyle), "")
@@ -76,6 +80,21 @@ internal class FakeWebDav private constructor(
     var honourPreconditions: Boolean
         get() = state.honourPreconditions
         set(value) { state.honourPreconditions = value }
+
+    /** The `Date` OPTIONS reports (epoch ms; 0 = no Date header). */
+    var serverDate: Long
+        get() = state.serverDate
+        set(value) { state.serverDate = value }
+
+    /** What the server really stores for a PUT (a broken server or disk): identity by default. */
+    var mangle: (path: String, bytes: ByteArray) -> ByteArray
+        get() = state.mangle
+        set(value) { state.mangle = value }
+
+    /** RFC 4331 quota; null = "not supported" (the interface default, like rclone). */
+    var quotaReport: DavQuota?
+        get() = state.quota
+        set(value) { state.quota = value }
 
     val requests: List<String> get() = state.requests
     val violations: List<String> get() = state.violations
@@ -113,7 +132,12 @@ internal class FakeWebDav private constructor(
 
     override fun options(): DavResult<DavServerInfo> {
         gate("OPTIONS", "")?.let { return it }
-        return DavOk(DavServerInfo("1, 2", setOf("OPTIONS", "PROPFIND", "GET", "HEAD", "PUT", "MKCOL", "COPY")))
+        return DavOk(DavServerInfo("1, 2", setOf("OPTIONS", "PROPFIND", "GET", "HEAD", "PUT", "MKCOL", "COPY"), state.serverDate))
+    }
+
+    override fun quota(): DavResult<DavQuota> {
+        gate("QUOTA", "")?.let { return it }
+        return state.quota?.let { DavOk(it) } ?: DavFailure.Refused("quota is not supported by this client")
     }
 
     override fun propfind(path: String, depth: Int): DavResult<List<DavEntry>> {
@@ -183,7 +207,8 @@ internal class FakeWebDav private constructor(
             val kept = state.files.any { (f, n) -> f.startsWith(VERSIONS_PREFIX) && n.bytes.contentEquals(old.bytes) }
             if (!kept) state.violations.add("PUT replaced $p without a copy in _versions")
         }
-        val node = Node(bytes.copyOf(), newEtag(bytes), state.now)
+        val stored = state.mangle(p, bytes.copyOf())
+        val node = Node(stored, newEtag(stored), state.now)
         state.files[p] = node
         return DavOk(DavPutResult(node.etag, created = old == null))
     }
