@@ -1,0 +1,714 @@
+package fyi.slot.konkr.saves.cloud.android
+
+import android.app.Activity
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.widget.TextView
+import android.widget.Toast
+import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.SlotModalDialog
+import fyi.slot.konkr.SlotToast
+import fyi.slot.konkr.saves.Candidate
+import fyi.slot.konkr.saves.CompositeSaveEvents
+import fyi.slot.konkr.saves.FileSaveStore
+import fyi.slot.konkr.saves.LaunchRestore
+import fyi.slot.konkr.saves.LibraryGame
+import fyi.slot.konkr.saves.SaveEvents
+import fyi.slot.konkr.saves.android.AndroidSaves
+import fyi.slot.konkr.saves.android.SaveUi
+import fyi.slot.konkr.saves.cloud.CloudConflict
+import fyi.slot.konkr.saves.cloud.CloudEvents
+import fyi.slot.konkr.saves.cloud.CloudLayout
+import fyi.slot.konkr.saves.cloud.CloudMarks
+import fyi.slot.konkr.saves.cloud.CloudPrefs
+import fyi.slot.konkr.saves.cloud.CloudSync
+import fyi.slot.konkr.saves.cloud.DavFailure
+import fyi.slot.konkr.saves.cloud.DavOk
+import fyi.slot.konkr.saves.cloud.FirstSyncPlan
+import fyi.slot.konkr.saves.cloud.KeyValueStore
+import fyi.slot.konkr.saves.cloud.LaunchCheck
+import fyi.slot.konkr.saves.cloud.Redact
+import fyi.slot.konkr.saves.cloud.Resolution
+import fyi.slot.konkr.saves.cloud.Side
+import fyi.slot.konkr.saves.cloud.SyncOutcome
+import fyi.slot.konkr.saves.cloud.SyncReport
+import fyi.slot.konkr.saves.cloud.WebDavApi
+import fyi.slot.konkr.saves.cloud.WebDavClient
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/** [KeyValueStore] over the private SharedPreferences file [CloudPrefs.FILE]. */
+internal class SharedPrefsStore(private val prefs: SharedPreferences) : KeyValueStore {
+    override fun getString(key: String): String? = prefs.getString(key, null)
+    override fun getBoolean(key: String, default: Boolean): Boolean = prefs.getBoolean(key, default)
+    override fun putString(key: String, value: String?) {
+        prefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
+    }
+    override fun putBoolean(key: String, value: Boolean) {
+        prefs.edit().putBoolean(key, value).apply()
+    }
+    override fun remove(key: String) {
+        prefs.edit().remove(key).apply()
+    }
+}
+
+/**
+ * Cloud save sync on Android (task G, WG5): the Cloud Saves page (Settings > Library, UI
+ * action 57), the first-sync plan, the Keep cloud / Keep this device / Keep both question, the
+ * check before a launch, the push after an eject and the background sync after a library scan.
+ *
+ * Wiring (MainActivity):
+ *  - action 57 -> [showPage];
+ *  - `loadGameFromSaf`, on the game loader, right after SaveUi.restoreOnLaunch -> [beforeLaunch];
+ *  - `drainPendingSaveFlush` with `"exited": true`, on the game loader -> [onGameExited];
+ *  - after a library scan -> [afterLibraryScan];
+ *  - app start -> `SlotLog.setSecrets(CloudUi.storedSecrets(context))`.
+ *
+ * Threads: all network work runs on [net] (one thread), except the launch check, which runs on
+ * the game loader within its 2 s budget. Local file work of the sync engine goes through the
+ * game loader ([localIo], re-entrant). Dialogs on the UI thread. Nothing here blocks a launch
+ * for more than the cloud check (2 s) or a question the player is asked (120 s at most), and
+ * every failure is logged and swallowed. Nothing syncs while a game runs or launches
+ * ([isPlaying], the same LaunchWindow-aware test SaveUi uses).
+ *
+ * The account (server address, user, password) lives only in the private preferences file
+ * [CloudPrefs.FILE]: not in SettingsBackup's copies, not in Export Saves.
+ */
+internal class CloudUi(
+    private val activity: Activity,
+    private val gameLoader: Executor,
+    private val uiHandler: Handler,
+    private val isPlaying: () -> Boolean,
+    private val saveUi: SaveUi,
+) {
+    private val saves: AndroidSaves get() = saveUi.saves
+
+    val prefs = CloudPrefs(
+        SharedPrefsStore(activity.getSharedPreferences(CloudPrefs.FILE, Context.MODE_PRIVATE)),
+        defaultDeviceName = Build.MODEL ?: "",
+    )
+
+    /** The network thread: every sync, test and background check. */
+    private val net: ExecutorService = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "slot-cloud-sync").apply { priority = Thread.MIN_PRIORITY }
+    }
+
+    private val localIo = ExecutorLocalIo(gameLoader)
+
+    private val cloudDir: File get() = File(activity.filesDir, "SaveCloud").apply { mkdirs() }
+
+    private val marks: CloudMarks by lazy { CloudMarks(File(cloudDir, "marks.tsv")) }
+
+    /** `_replaced/` for games whose saves only live in slot. (no save folder). */
+    private val replacedFallback: FileSaveStore by lazy { FileSaveStore(cloudDir) }
+
+    init {
+        // Learn the game loader's thread early (also re-learned by every hook that runs there).
+        try {
+            gameLoader.execute { localIo.markCurrentThread() }
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud saves: no game loader yet", e)
+        }
+    }
+
+    // --- the engine ----------------------------------------------------------------------------
+
+    private class Engine(
+        val url: String,
+        val user: String,
+        val password: String,
+        val dav: WebDavApi,
+        val sync: CloudSync,
+        val events: SaveEvents,
+    )
+
+    private var engine: Engine? = null
+
+    /** The engine for the current account, or null when sync is off or not usable. */
+    @Synchronized
+    private fun engine(): Engine? {
+        if (!prefs.configured) return null
+        val url = prefs.url
+        if (CloudUiText.urlProblem(url) != null) return null
+        val user = prefs.user
+        val password = prefs.password
+        engine?.let { if (it.url == url && it.user == user && it.password == password) return it }
+        val dav = WebDavClient(url, user, password)
+        val sync = CloudSync(
+            dav,
+            saves.index,
+            saves.locator,
+            saves.backups,
+            saves.restore,
+            replacedFallback,
+            deviceName = { prefs.deviceName },
+            isPlaying = isPlaying,
+            localIo = localIo,
+            marks = marks,
+            log = { Log.i(TAG, it) },
+        )
+        val events = CloudEvents(sync, enabled = { prefs.configured }) { task ->
+            val before = sync.lastReport
+            net.execute {
+                task()
+                val report = sync.lastReport
+                if (report != null && report !== before) finished(sync, report, interactive = false)
+            }
+        }
+        return Engine(url, user, password, dav, sync, events).also { engine = it }
+    }
+
+    // --- plumbing ------------------------------------------------------------------------------
+
+    private fun ui(block: () -> Unit) {
+        if (Looper.myLooper() === Looper.getMainLooper()) block() else uiHandler.post { block() }
+    }
+
+    private fun alive(): Boolean = !activity.isDestroyed && !activity.isFinishing
+
+    private fun toast(text: String) = ui {
+        if (alive()) SlotToast.makeText(activity, text, Toast.LENGTH_LONG).show()
+    }
+
+    /** Runs [block] on the network thread; a failure is logged (and swallowed). */
+    private fun network(what: String, block: () -> Unit) {
+        try {
+            net.execute {
+                try {
+                    block()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cloud saves: $what failed", e)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud saves: $what not started", e)
+        }
+    }
+
+    private val timeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+
+    private fun timeText(ms: Long): String = synchronized(timeFormat) { timeFormat.format(Date(ms)) }
+
+    private fun now(): String = timeText(System.currentTimeMillis())
+
+    private fun redact(text: String): String = Redact.apply(text, prefs.secrets())
+
+    /** One dialog. B (or any dismissal that is not a [go]) runs [onExit]. */
+    private inner class Screen(title: String, message: String, private val onExit: () -> Unit) {
+        private var moving = false
+        val dialog = SlotModalDialog(activity, title, message) { if (!moving) onExit() }
+
+        fun go(label: String, action: () -> Unit): TextView = dialog.addButton(label) {
+            moving = true
+            dialog.dismiss()
+            action()
+        }
+
+        fun stay(label: String, action: () -> Unit): TextView = dialog.addButton(label) { action() }
+
+        /** Closes this dialog from a [stay] button, then runs [action] (onExit does not run). */
+        fun leave(action: () -> Unit) {
+            moving = true
+            dialog.dismiss()
+            action()
+        }
+
+        fun show() {
+            try {
+                dialog.show()
+            } catch (e: Exception) {
+                Log.e(TAG, "Cannot open a cloud saves dialog", e)
+                onExit()
+            }
+        }
+    }
+
+    private fun screen(title: String, message: String, onExit: () -> Unit = {}, build: Screen.() -> Unit) = ui {
+        if (!alive()) {
+            onExit()
+        } else {
+            try {
+                val s = Screen(title, message, onExit)
+                s.build()
+                s.show()
+            } catch (e: Exception) {
+                Log.e(TAG, "Cannot build a cloud saves dialog", e)
+            }
+        }
+    }
+
+    /**
+     * Asks a yes/no question from a worker thread and BLOCKS until the answer (120 s at most;
+     * no answer counts as no and the question goes away). Never call on the UI thread.
+     */
+    private fun askBlocking(title: String, message: String, yes: String, no: String): Boolean {
+        val ready = CountDownLatch(1)
+        val answer = AtomicBoolean(false)
+        val shown = AtomicReference<Screen?>(null)
+        ui {
+            if (!alive()) {
+                ready.countDown()
+            } else {
+                try {
+                    val s = Screen(title, message, onExit = { ready.countDown() })
+                    s.go(yes) {
+                        answer.set(true)
+                        ready.countDown()
+                    }
+                    s.go(no) { ready.countDown() }
+                    shown.set(s)
+                    s.show()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Cannot open a cloud saves question", e)
+                    ready.countDown()
+                }
+            }
+        }
+        val answered = try {
+            ready.await(ASK_TIMEOUT_S, TimeUnit.SECONDS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        }
+        if (!answered) {
+            ui {
+                try {
+                    shown.getAndSet(null)?.dialog?.dismiss()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cannot close a cloud saves question", e)
+                }
+            }
+        }
+        return answered && answer.get()
+    }
+
+    // --- the Cloud Saves page (action 57) ------------------------------------------------------
+
+    /** Settings > Library > Cloud Saves. Call on the UI thread. */
+    fun showPage() {
+        // The status needs the save index (a file read on first use): gather it off the UI thread.
+        gameLoader.execute {
+            var first: Boolean? = null
+            var conflicts: List<CloudConflict> = emptyList()
+            try {
+                localIo.markCurrentThread()
+                val e = engine()
+                if (e != null) {
+                    first = e.sync.isFirstSync()
+                    conflicts = e.sync.pendingConflicts()
+                } else if (prefs.url.isNotEmpty()) {
+                    first = saves.index.all().none { it.cloudBaseSha != null }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Cloud saves status unavailable", e)
+            }
+            ui { mainPage(first, conflicts) }
+        }
+    }
+
+    private fun mainPage(first: Boolean?, conflicts: List<CloudConflict>) {
+        val message = CloudUiText.page(
+            prefs.url, prefs.user, prefs.deviceName, prefs.enabled, prefs.waitBeforeLaunch,
+            redact(prefs.lastStatus), first, conflicts.size,
+        )
+        screen(CloudUiText.TITLE, message) {
+            go("SYNC NOW") { syncNow() }
+            go("TEST CONNECTION") { testConnection() }
+            go("SERVER AND LOGIN") { accountPage() }
+            go("OPTIONS") { optionsPage() }
+            if (conflicts.isNotEmpty()) go("CHOOSE SAVES (${conflicts.size})") { conflictsFlow(conflicts, 0) }
+        }
+    }
+
+    private fun accountPage() {
+        val hadPassword = prefs.password.isNotEmpty()
+        screen(
+            "SERVER AND LOGIN",
+            "Use https:// only. ${CloudUiText.HTTPS_HELP}",
+            onExit = { showPage() },
+        ) {
+            val address = dialog.addInput("SERVER ADDRESS", "https://pc.tailnet.ts.net/")
+            address.setText(prefs.url)
+            val user = dialog.addInput("USER", "User name on the save server")
+            user.setText(prefs.user)
+            val password = dialog.addInput(
+                "PASSWORD",
+                if (hadPassword) "Leave empty to keep the saved one" else "Password",
+                password = true,
+            )
+            val device = dialog.addInput("DEVICE NAME", Build.MODEL ?: "This device")
+            device.setText(prefs.deviceName)
+            stay("SAVE") {
+                val url = address.text.toString().trim()
+                val name = user.text.toString().trim()
+                val typed = password.text.toString()
+                val problem = CloudUiText.urlProblem(url)
+                when {
+                    problem != null -> dialog.setError(problem)
+                    name.isEmpty() -> dialog.setError("Enter the user.")
+                    else -> {
+                        val deviceName = device.text.toString().trim()
+                        leave {
+                            saveAccount(url, name, typed, deviceName)
+                            showPage()
+                        }
+                    }
+                }
+            }
+            go("CANCEL") { showPage() }
+        }
+    }
+
+    private fun saveAccount(url: String, user: String, password: String, device: String) {
+        val oldUrl = prefs.url
+        val oldUser = prefs.user
+        prefs.url = url
+        prefs.user = user
+        if (password.isNotEmpty()) prefs.password = password
+        prefs.deviceName = device
+        applySecrets()
+        val switched = oldUrl.isNotEmpty() && (prefs.url != oldUrl || prefs.user != oldUser)
+        if (switched) {
+            // The three-way base belongs to the old server: start over with a first sync (plan,
+            // and a question for every file that differs) instead of trusting it.
+            prefs.lastStatus = "New server or user: the first sync shows its plan first."
+            gameLoader.execute {
+                try {
+                    var cleared = 0
+                    for (entry in saves.index.all()) {
+                        if (entry.cloudBaseSha == null && entry.cloudEtag == null) continue
+                        saves.index.update(entry.key) { it.copy(cloudBaseSha = null, cloudEtag = null, cloudSyncedAt = 0L) }
+                        cleared++
+                    }
+                    Log.i(TAG, "Cloud saves: account changed, $cleared sync records reset")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cloud saves: could not reset sync records", e)
+                }
+            }
+        }
+        Log.i(TAG, "Cloud saves: account saved for ${CloudUiText.hostOf(prefs.url)}")
+    }
+
+    /** SlotLog redacts the stored password (call after it changes). */
+    fun applySecrets() {
+        try {
+            Log.setSecrets(prefs.secrets())
+        } catch (e: Exception) {
+            // never fail over logging
+        }
+    }
+
+    private fun optionsPage() {
+        screen(
+            "CLOUD SAVE OPTIONS",
+            "Sync uploads a game's save when you eject it and checks the cloud before a launch. " +
+                "Wait for cloud check makes a launch wait up to 2 seconds for the cloud.",
+            onExit = { showPage() },
+        ) {
+            var syncToggle: TextView? = null
+            syncToggle = stay(CloudUiText.toggle("SYNC", prefs.enabled)) {
+                if (!prefs.enabled && (prefs.url.isEmpty() || prefs.user.isEmpty())) {
+                    toast("Set the server and login first.")
+                } else {
+                    prefs.enabled = !prefs.enabled
+                    syncToggle?.text = CloudUiText.toggle("SYNC", prefs.enabled)
+                    if (prefs.enabled) toast("Use SYNC NOW for the first sync.")
+                }
+            }
+            var waitToggle: TextView? = null
+            waitToggle = stay(CloudUiText.toggle("WAIT FOR CLOUD CHECK", prefs.waitBeforeLaunch)) {
+                prefs.waitBeforeLaunch = !prefs.waitBeforeLaunch
+                waitToggle?.text = CloudUiText.toggle("WAIT FOR CLOUD CHECK", prefs.waitBeforeLaunch)
+            }
+            go("BACK") { showPage() }
+        }
+    }
+
+    private fun testConnection() {
+        val url = prefs.url
+        val problem = if (url.isEmpty()) "No server address yet." else CloudUiText.urlProblem(url)
+        if (problem != null) {
+            result("TEST CONNECTION", problem)
+            return
+        }
+        toast("Testing ${CloudUiText.hostOf(url)}...")
+        network("connection test") {
+            val dav = WebDavClient(url, prefs.user, prefs.password)
+            val text = when (val o = dav.options()) {
+                is DavFailure -> "Couldn't connect: ${CloudUiText.describe(o)}."
+                is DavOk -> {
+                    val classes = o.value.davClasses ?: "not reported"
+                    val folder = when (val s = dav.stat("${CloudLayout.ROOT}/")) {
+                        is DavOk -> "found"
+                        is DavFailure.NotFound -> "not there yet (the first sync makes it)"
+                        is DavFailure -> CloudUiText.describe(s)
+                    }
+                    "Connected to ${CloudUiText.hostOf(url)}. WebDAV: $classes. " +
+                        "${CloudLayout.ROOT} folder: $folder."
+                }
+            }
+            result("TEST CONNECTION", redact(text))
+        }
+    }
+
+    private fun result(title: String, message: String) {
+        screen(title, message, onExit = { showPage() }) {
+            go("OK") { showPage() }
+        }
+    }
+
+    // --- Sync Now and the first-sync plan -----------------------------------------------------
+
+    private fun syncNow() {
+        when {
+            isPlaying() -> toast(CloudUiText.BLOCKED)
+            !prefs.enabled -> toast("Turn Sync on first (OPTIONS).")
+            prefs.url.isEmpty() || prefs.user.isEmpty() -> toast("Set the server and login first.")
+            CloudUiText.urlProblem(prefs.url) != null -> result(CloudUiText.TITLE, CloudUiText.urlProblem(prefs.url)!!)
+            else -> {
+                toast("Syncing cloud saves...")
+                network("sync") { syncAll(confirmed = false, interactive = true) }
+            }
+        }
+    }
+
+    /** On the network thread. */
+    private fun syncAll(confirmed: Boolean, interactive: Boolean) {
+        val e = engine() ?: return
+        val library = localIo.call { saves.library() }
+        val outcome = e.sync.syncAll(library, confirmed)
+        CloudUiText.statusAfter(outcome, now())?.let { prefs.lastStatus = it }
+        when (outcome) {
+            is SyncOutcome.Done -> finished(e.sync, outcome.report, interactive)
+            is SyncOutcome.NeedsFirstSyncConfirmation -> if (interactive) ui { firstSyncPlan(outcome.plan) }
+            SyncOutcome.GameRunning -> if (interactive) toast(CloudUiText.BLOCKED)
+            SyncOutcome.AlreadyRunning -> if (interactive) toast("A cloud sync is already running.")
+            SyncOutcome.NotStarted -> {}
+            is SyncOutcome.Unreachable -> if (interactive) toast("Couldn't sync: ${CloudUiText.describe(outcome.failure)}.")
+        }
+    }
+
+    /** After any finished sync: status line, toast, and (when the player asked) the choices. */
+    private fun finished(sync: CloudSync, report: SyncReport, interactive: Boolean) {
+        try {
+            prefs.lastStatus = CloudUiText.statusAfter(report, now())
+            val pending = sync.pendingConflicts()
+            CloudUiText.syncToast(report, interactive, pending.size)?.let { toast(redact(it)) }
+            if (interactive && pending.isNotEmpty()) ui { conflictsFlow(pending, 0) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud saves: report failed", e)
+        }
+    }
+
+    private fun firstSyncPlan(plan: FirstSyncPlan) {
+        screen("FIRST CLOUD SYNC", plan.message()) {
+            go("SYNC") {
+                toast("Syncing cloud saves...")
+                network("first sync") { syncAll(confirmed = true, interactive = true) }
+            }
+            go("NOT NOW") {}
+        }
+    }
+
+    // --- Keep cloud / Keep this device / Keep both ---------------------------------------------
+
+    private fun conflictsFlow(list: List<CloudConflict>, index: Int) {
+        if (index >= list.size) return
+        val c = list[index]
+        screen("CHOOSE A SAVE", CloudUiText.conflict(c) { timeText(it) }) {
+            go("KEEP CLOUD") { resolve(list, index, Resolution.KeepCloud) }
+            go("KEEP THIS DEVICE") { resolve(list, index, Resolution.KeepDevice) }
+            go("KEEP BOTH") { keepBoth(list, index) }
+            go("LATER") {}
+        }
+    }
+
+    private fun keepBoth(list: List<CloudConflict>, index: Int) {
+        val c = list[index]
+        screen(
+            "KEEP BOTH",
+            "Which copy should ${c.game.title} use now? The other one is kept in the cloud's " +
+                "_versions folder and in _replaced on this device.",
+            onExit = { conflictsFlow(list, index) },
+        ) {
+            go("USE THE CLOUD COPY") { resolve(list, index, Resolution.KeepBoth(Side.CLOUD)) }
+            go("USE THIS DEVICE'S COPY") { resolve(list, index, Resolution.KeepBoth(Side.DEVICE)) }
+            go("BACK") { conflictsFlow(list, index) }
+        }
+    }
+
+    private fun resolve(list: List<CloudConflict>, index: Int, resolution: Resolution) {
+        val c = list[index]
+        if (isPlaying()) {
+            toast(CloudUiText.BLOCKED)
+            return
+        }
+        network("conflict choice") {
+            val e = engine()
+            if (e == null) {
+                toast("Cloud sync is off or not set up.")
+                return@network
+            }
+            val r = e.sync.resolve(c, resolution)
+            Log.i(TAG, "Cloud saves: ${c.game.title} ${c.key.ext} -> $resolution: $r")
+            toast(redact(CloudUiText.resolved(r, c.game.title)))
+            ui { conflictsFlow(list, index + 1) }
+        }
+    }
+
+    // --- launch, exit, library scan -------------------------------------------------------------
+
+    /**
+     * Call from `loadGameFromSaf` on the game loader, after SaveUi.restoreOnLaunch and before
+     * the normal save import. Never throws and never stops the launch.
+     *
+     *  1. No save on this device and none in slot.'s mirror or backups: the cloud copy is offered
+     *     (asked only when "Wait for cloud check" is on or the last library scan saw the file).
+     *  2. Otherwise CloudSync.launchCheck: with the wait ON a newer cloud save is downloaded now
+     *     (2 s budget; "Cloud saves not checked" when that fails); with it OFF an offer found by
+     *     an earlier background check is asked about once, and a new background check starts.
+     */
+    fun beforeLaunch(
+        rawUri: String,
+        romName: String,
+        romExt: String,
+        coreFolder: String,
+        saveStem: String,
+        shareGbaSaves: Boolean,
+    ) {
+        try {
+            if (!prefs.configured) return
+            localIo.markCurrentThread()
+            // Same limit as SaveUi: with Share GBA Saves the save may live under the other core.
+            if (LaunchRestore.skipForSharedGba(romExt, shareGbaSaves)) return
+            val e = engine() ?: return
+            val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return
+            val wait = prefs.waitBeforeLaunch
+            val first = e.sync.isFirstSync()
+            val missing = CloudMissingSave(e.dav, saves.index).run(
+                game,
+                saves.locator,
+                saves.sources,
+                saves.restore,
+                askNetwork = wait || e.sync.hasCloudSave(game),
+                recordBase = !first,
+            ) { candidate -> askMissing(game, candidate) }
+            when (missing) {
+                is CloudMissingSave.Result.Restored -> {
+                    Log.i(TAG, "Cloud saves: restored ${game.title} at launch, ${missing.keys.size} files, " +
+                        "base ${if (missing.baseRecorded) "recorded" else "not recorded"}")
+                    toast("Restored the cloud save for ${game.title}.")
+                    return
+                }
+                is CloudMissingSave.Result.Failed -> {
+                    Log.w(TAG, "Cloud saves: restore at launch failed: ${missing.message}")
+                    toast("Couldn't restore the cloud save: ${missing.message}")
+                    return
+                }
+                CloudMissingSave.Result.Declined -> return
+                is CloudMissingSave.Result.Unreachable -> {
+                    Log.i(TAG, "Cloud saves: launch check for ${game.title} failed: ${missing.failure}")
+                    // A base means this game was synced: a save made now must be asked about later.
+                    if (saves.index.get(game.primaryKey)?.cloudBaseSha != null) marks.markStale(game.core, game.saveStem)
+                    toast(CloudUiText.NOT_CHECKED)
+                    return
+                }
+                CloudMissingSave.Result.NotNeeded -> {}
+            }
+            when (val check = e.sync.launchCheck(game, wait)) {
+                LaunchCheck.Proceed -> {}
+                LaunchCheck.NotChecked -> toast(CloudUiText.NOT_CHECKED)
+                is LaunchCheck.Pulled -> toast("Using the newer cloud save for ${game.title}.")
+                is LaunchCheck.Offer -> offer(e.sync, game, check.candidate)
+            }
+            if (!wait) network("background check") { e.sync.backgroundCheck(game) }
+        } catch (error: Exception) {
+            Log.w(TAG, "Cloud check before launch skipped", error)
+        }
+    }
+
+    private fun askMissing(game: LibraryGame, candidate: Candidate): Boolean = askBlocking(
+        "NO SAVE FOUND",
+        "No save for ${game.title} on this device. Use the ${candidate.label}?",
+        "USE IT",
+        "START WITHOUT",
+    )
+
+    /** An offer from an earlier background check: asked once; no answer keeps this device's save. */
+    private fun offer(sync: CloudSync, game: LibraryGame, candidate: Candidate) {
+        val take = askBlocking(
+            "NEWER CLOUD SAVE",
+            "The cloud has a newer save for ${game.title} (${candidate.label}). Use it? " +
+                "This device's save is backed up first.",
+            "USE CLOUD SAVE",
+            "KEEP THIS DEVICE'S",
+        )
+        if (!take) {
+            sync.declineOffer(game)
+            return
+        }
+        // The same download the "wait" check does (forLaunch: allowed inside the launch window).
+        when (sync.launchCheck(game, waitForCloud = true)) {
+            is LaunchCheck.Pulled -> toast("Using the newer cloud save for ${game.title}.")
+            LaunchCheck.NotChecked -> toast("Couldn't get the cloud save. ${CloudUiText.NOT_CHECKED}.")
+            else -> {}
+        }
+    }
+
+    /**
+     * The game was ejected and its save exported (`"exited": true`). Call on the game loader after
+     * SaveUi.onGameExited. Queues the upload of that game on the network thread.
+     */
+    fun onGameExited(rawUri: String, coreKey: String) {
+        try {
+            if (!prefs.configured) return
+            localIo.markCurrentThread()
+            val e = engine() ?: return
+            val game = saves.gameForExit(rawUri, coreKey) ?: return
+            CompositeSaveEvents(listOf(e.events)).gameExited(game)
+        } catch (error: Exception) {
+            Log.w(TAG, "Cloud push after exit skipped", error)
+        }
+    }
+
+    /**
+     * After a library scan (any thread): refreshes the "has a cloud save" flags and syncs every
+     * game in the background. Before the first sync is confirmed only the flags are refreshed:
+     * the first sync starts from SYNC NOW, where its plan is shown. Silent on failure.
+     */
+    fun afterLibraryScan() {
+        if (!prefs.configured) return
+        network("background sync") {
+            val e = engine() ?: return@network
+            if (isPlaying()) return@network
+            val library = localIo.call { saves.library() }
+            e.sync.refreshCloudFlags(library)
+            if (e.sync.isFirstSync() || isPlaying()) return@network
+            syncAll(confirmed = false, interactive = false)
+        }
+    }
+
+    companion object {
+        private const val TAG = "SlotCloud"
+        private const val ASK_TIMEOUT_S = 120L
+
+        /** The stored password for SlotLog.setSecrets at app start (no CloudUi needed). */
+        fun storedSecrets(context: Context): List<String> = try {
+            CloudPrefs(SharedPrefsStore(context.getSharedPreferences(CloudPrefs.FILE, Context.MODE_PRIVATE))).secrets()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+}
