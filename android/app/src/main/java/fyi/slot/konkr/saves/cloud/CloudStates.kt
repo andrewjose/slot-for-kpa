@@ -605,6 +605,26 @@ internal class CloudStates(
     }
 
     /**
+     * The player put this device's previous state back (undo): the cloud state that was undone is
+     * not taken again by itself, and the state put back is never uploaded as if it went with the
+     * current save (it goes with an older one) until the next eject pairs a new state.
+     */
+    fun forgetUndone(game: LibraryGame) {
+        if (!tryLock(StateLimits.EXIT_LOCK_WAIT_MS)) return
+        try {
+            index.base(game.core, game.saveStem)?.let { index.setDeclined(game.core, game.saveStem, it.sha) }
+            val report = StateReport()
+            localIo.call {
+                val stat = local.stat(game) ?: return@call
+                val sha = localSha(game, stat, report, forceRead = true) ?: return@call
+                index.setPair(game.core, game.saveStem, StateIndex.Pair(sha, UNDONE, stat.mtime))
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /**
      * While a game plays (the launch did not wait): look for a newer cloud state and download
      * it, without putting it in place; the next launch offers it.
      */
@@ -980,6 +1000,9 @@ internal class CloudStates(
     }
 
     companion object {
+        /** The pairing of a state put back by undo: never equal to a save's sha, so never uploaded as current. */
+        const val UNDONE = "undone"
+
         /** sha256 hex of a file, streamed. */
         fun sha256Of(file: File): String {
             val md = MessageDigest.getInstance("SHA-256")

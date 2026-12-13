@@ -1139,6 +1139,13 @@ open class MainActivity : Activity() {
                             } catch (error: Exception) {
                                 Log.w(TAG, "Cloud exit hook failed", error)
                             }
+                            // Cloud save states (3.0.18): the resume state this eject wrote.
+                            try {
+                                cloudUi.states.onGameExited(uri, payload.getString("core"),
+                                    payload.optBoolean("state", false))
+                            } catch (error: Exception) {
+                                Log.w(TAG, "Cloud state exit hook failed", error)
+                            }
                         }
                     }
                 }
@@ -2079,10 +2086,18 @@ open class MainActivity : Activity() {
                 }
                 // Cloud Saves (3.0.17 G): a newer or missing save from the
                 // cloud, within the 2 s check. Never stops a launch.
+                val cloudCheckAt = SystemClock.elapsedRealtime()
                 try {
                     cloudUi.beforeLaunch(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves)
                 } catch (error: Exception) {
                     Log.w(TAG, "Cloud check before launch skipped", error)
+                }
+                // Cloud save states (3.0.18): within what is left of the same 2 s.
+                try {
+                    cloudUi.states.beforeLaunch(rawUri, name, ext, core, shared.stem,
+                        shared.shareGbaSaves, cloudCheckAt)
+                } catch (error: Exception) {
+                    Log.w(TAG, "Cloud state check before launch skipped", error)
                 }
                 // A save folder that can't be read no longer stops the game
                 // (backport of upstream 39db0c3): it starts with slot.'s own

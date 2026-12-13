@@ -445,6 +445,28 @@ class CloudStatesTest {
     }
 
     @Test
+    fun anUndoneStateIsNeitherUploadedNorReplacedAgain() {
+        val dav = StateFakeDav()
+        val a = rig(dav, "A", now = 50_000L)
+        a.local.states["mGBA/Zelda"] = "CLOUD".toByteArray()
+        a.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        a.states.pushAfterExit(game, true)
+        val b = rig(dav, "B", now = 60_000L)
+        b.local.states["mGBA/Zelda"] = "MINE".toByteArray()
+        b.local.mtimes["mGBA/Zelda"] = 1L
+        b.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        assertEquals(listOf("Zelda"), b.states.syncAll(library, true).pulled)
+        // the player puts the previous state back (the glue writes it, then tells the engine)
+        b.local.states["mGBA/Zelda"] = b.local.backups.last().second
+        b.local.mtimes["mGBA/Zelda"] = 70_000L
+        b.states.forgetUndone(game)
+        val after = b.states.syncAll(library, true)
+        assertTrue(after.pushed.isEmpty() && after.pulled.isEmpty())
+        assertArrayEquals("MINE".toByteArray(), b.local.states["mGBA/Zelda"])
+        assertArrayEquals("CLOUD".toByteArray(), dav.files[statePath]!!.bytes)
+    }
+
+    @Test
     fun aRacedUploadIsLeftForTheNextSync() {
         val r = rig()
         r.local.states["mGBA/Zelda"] = "S".toByteArray()
