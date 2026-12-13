@@ -1,0 +1,1453 @@
+package fyi.slot.konkr.saves.cloud
+
+import fyi.slot.konkr.saves.BackupOutcome
+import fyi.slot.konkr.saves.BackupReason
+import fyi.slot.konkr.saves.BackupsApi
+import fyi.slot.konkr.saves.Candidate
+import fyi.slot.konkr.saves.LibraryGame
+import fyi.slot.konkr.saves.LibraryIndex
+import fyi.slot.konkr.saves.RestoreResult
+import fyi.slot.konkr.saves.SaveEvents
+import fyi.slot.konkr.saves.SaveIndex
+import fyi.slot.konkr.saves.SaveIndexEntry
+import fyi.slot.konkr.saves.SaveKey
+import fyi.slot.konkr.saves.SaveKinds
+import fyi.slot.konkr.saves.SaveLocation
+import fyi.slot.konkr.saves.SaveLocationKind
+import fyi.slot.konkr.saves.SaveLocator
+import fyi.slot.konkr.saves.SaveRestore
+import fyi.slot.konkr.saves.SaveSource
+import fyi.slot.konkr.saves.SaveStore
+import fyi.slot.konkr.saves.sha256Hex
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.IdentityHashMap
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+
+/*
+ * Cloud save sync (task G, WG2): the three-way engine over [WebDavApi].
+ *
+ * Server layout, under the configured URL:
+ *   slot-saves/<Core>/<stem>.<ext>                                  the current save
+ *   slot-saves/_versions/<Core>/<stem>/<yyyyMMdd-HHmmss>-<device>.<ext>  every replaced copy
+ *   slot-saves/_devices/<device>.json                               last sync (informational)
+ *
+ * Per file: L = local sha (the game's location, else slot.'s private working copy), R = the
+ * remote file (etag, sha), B = the base in SaveIndex (cloudBaseSha + cloudEtag at the last sync).
+ * See [CloudDecide]. Deletes are never propagated (a file missing on one side is copied across),
+ * and the client cannot delete or move anything on the server (WebDavApi has no such call).
+ *
+ * Pure Kotlin/JDK (+ org.json like the rest of saves/): no Android types; the clock, the
+ * "is a game running" test and the thread that does local file work are injected.
+ */
+
+// ---------------------------------------------------------------------------------------------
+// Layout
+// ---------------------------------------------------------------------------------------------
+
+/** Paths on the server and in the local `_replaced/` folder. All "/"-joined, not encoded. */
+internal object CloudLayout {
+    const val ROOT = "slot-saves"
+    const val VERSIONS = "_versions"
+    const val DEVICES = "_devices"
+    const val REPLACED = "_replaced"
+
+    private val STAMP: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC)
+    private val SHA_ETAG = Regex("^(?:W/)?\"?sha256-([0-9a-fA-F]{64})\"?$")
+
+    fun stamp(ms: Long): String = STAMP.format(Instant.ofEpochMilli(ms))
+
+    fun coreDir(core: String): String = "$ROOT/$core"
+
+    fun file(key: SaveKey): String = "$ROOT/${key.core}/${key.fileName}"
+
+    fun versionsDir(key: SaveKey): String = "$ROOT/$VERSIONS/${key.core}/${key.stem}"
+
+    fun version(key: SaveKey, stampMs: Long, device: String): String =
+        "${versionsDir(key)}/${stamp(stampMs)}-$device.${key.ext}"
+
+    fun devicesDir(): String = "$ROOT/$DEVICES"
+
+    fun deviceFile(device: String): String = "$ROOT/$DEVICES/$device.json"
+
+    /** `_replaced/<Core>/<stem>.<yyyyMMdd-HHmmss>.<ext>`, relative to the save root. */
+    fun replaced(key: SaveKey, stampMs: Long): String =
+        "$REPLACED/${key.core}/${key.stem}.${stamp(stampMs)}.${key.ext}"
+
+    /** A device name safe for a file name: ASCII letters, digits, '-', '_', '.'; max 40. */
+    fun safeDevice(name: String): String {
+        val cleaned = name.trim().map { c ->
+            if ((c.isLetterOrDigit() && c.code < 128) || c == '-' || c == '_') c else '_'
+        }.joinToString("").trim('_')
+        return cleaned.take(40).ifEmpty { "device" }
+    }
+
+    /** The sha256 carried by an ETag of the form `"sha256-<hex>"` (the save server's), else null. */
+    fun shaFromEtag(etag: String?): String? =
+        etag?.let { SHA_ETAG.matchEntire(it.trim())?.groupValues?.get(1)?.lowercase() }
+
+    /** Keys that are synced: a real core folder (not "", not "_..."), safe parts. */
+    fun syncable(key: SaveKey): Boolean =
+        key.isSafe && key.core.isNotEmpty() && !key.core.startsWith("_")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Decision table
+// ---------------------------------------------------------------------------------------------
+
+/** What to do with one file. */
+internal enum class FileAction {
+    /** Nothing on either side, or already in sync. */
+    NOTHING,
+
+    /** Same content on both sides: remember it as the base, transfer nothing. */
+    RECORD_BASE,
+
+    /** Only on this device: upload (never treated as "deleted in the cloud"). */
+    PUSH_NEW,
+
+    /** Only in the cloud: download (never treated as "deleted on this device"). */
+    PULL_NEW,
+
+    /** Changed here only: upload (old remote copy to _versions first, If-Match). */
+    PUSH,
+
+    /** Changed in the cloud only: download (backup "cloud" first, adopt marker). */
+    PULL,
+
+    /** Changed on both sides, this device's is newer: upload, cloud copy kept in _versions. */
+    LOCAL_WINS,
+
+    /** Changed on both sides, the cloud's is newer: download, local copy kept in _replaced. */
+    REMOTE_WINS,
+
+    /** The player must choose (Keep cloud / Keep this device / Keep both). Never auto-picked. */
+    ASK,
+}
+
+internal object CloudDecide {
+    /**
+     * The three-way decision for one file.
+     *
+     * @param localSha null when there is no (non-empty) local file.
+     * @param remotePresent there is a non-empty remote file.
+     * @param remoteSha its content hash; must be known when both sides are present.
+     * @param baseSha the content both sides had at the last sync, null when never synced.
+     * @param launchedUnchecked the game was played after a launch whose cloud check failed or
+     *   found a newer cloud save that was not taken: a change on both sides then ASKs instead
+     *   of letting the newer mtime win (it would overwrite a save the player never saw).
+     */
+    fun decide(
+        localSha: String?,
+        remotePresent: Boolean,
+        remoteSha: String?,
+        baseSha: String?,
+        localMtime: Long,
+        remoteMtime: Long,
+        launchedUnchecked: Boolean,
+    ): FileAction {
+        if (localSha == null) return if (remotePresent) FileAction.PULL_NEW else FileAction.NOTHING
+        if (!remotePresent) return FileAction.PUSH_NEW
+        if (remoteSha == null) return FileAction.NOTHING // unknown remote content: never guess
+        if (localSha == remoteSha) return FileAction.RECORD_BASE
+        if (baseSha == null) return FileAction.ASK
+        if (localSha == baseSha) return FileAction.PULL
+        if (remoteSha == baseSha) return FileAction.PUSH
+        if (launchedUnchecked) return FileAction.ASK
+        if (localMtime <= 0L || remoteMtime <= 0L || localMtime == remoteMtime) return FileAction.ASK
+        return if (localMtime > remoteMtime) FileAction.LOCAL_WINS else FileAction.REMOTE_WINS
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Public types for the glue (WG5)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Runs local file work (reads of the save folder, backups, restores, `_replaced/` writes) on
+ * the thread that owns save I/O (MainActivity.gameLoader). Must be RE-ENTRANT: when called on
+ * that thread already (the launch check runs there) it runs [block] directly instead of
+ * queueing it, or it would deadlock. Exceptions from [block] propagate.
+ */
+internal interface LocalIo {
+    fun <T> call(block: () -> T): T
+
+    companion object {
+        /** Runs on the calling thread (tests, or when the caller is already on gameLoader). */
+        val DIRECT: LocalIo = object : LocalIo {
+            override fun <T> call(block: () -> T): T = block()
+        }
+    }
+}
+
+/** A file whose cloud and device copies both exist and differ, with no base to decide by. */
+internal data class CloudConflict(
+    val game: LibraryGame,
+    val key: SaveKey,
+    val localSha: String,
+    val localSize: Long,
+    val localMtime: Long,
+    val remoteEtag: String?,
+    val remoteSha: String?,
+    val remoteSize: Long,
+    val remoteMtime: Long,
+)
+
+/** Which copy wins a [CloudConflict]. */
+internal enum class Side { CLOUD, DEVICE }
+
+/** The player's answer to a [CloudConflict]. */
+internal sealed class Resolution {
+    /** The cloud copy replaces this device's (which is backed up with reason "cloud"). */
+    object KeepCloud : Resolution()
+
+    /** This device's copy replaces the cloud's (which is kept in `_versions/`). */
+    object KeepDevice : Resolution()
+
+    /**
+     * [winner] becomes the current save on both sides; the loser is kept on BOTH sides as well:
+     * in the server's `_versions/` and in the local `_replaced/`.
+     */
+    data class KeepBoth(val winner: Side) : Resolution()
+}
+
+internal sealed class ResolveResult {
+    object Done : ResolveResult()
+
+    /** One of the copies changed since the question was asked; the next sync asks again. */
+    object Stale : ResolveResult()
+
+    data class Failed(val message: String) : ResolveResult()
+}
+
+/** What one sync did. Lists are filled while it runs; read them after it returns. */
+internal class SyncReport {
+    val pushed = ArrayList<SaveKey>()
+    val pulled = ArrayList<SaveKey>()
+
+    /** Same content on both sides; the base was recorded. */
+    val recorded = ArrayList<SaveKey>()
+
+    /** Files the player must decide about (also in [CloudSync.pendingConflicts]). */
+    val conflicts = ArrayList<CloudConflict>()
+
+    /** Toast/log lines: a newer copy won and where the older one was kept. */
+    val notices = ArrayList<String>()
+
+    /** Failures (network, server, local write). The sync went on with the other files. */
+    val errors = ArrayList<String>()
+
+    /** Files left alone on purpose (over 2 MiB, changed twice during the sync, no ETag). */
+    val skipped = ArrayList<String>()
+
+    /** Remote saves in synced core folders that match no library game (left alone). */
+    var remoteWithoutGame: Int = 0
+
+    /** Errors, conflicts and give-ups so far (decides whether a game is fully in sync). */
+    internal var problems: Int = 0
+
+    fun summary(): String = buildString {
+        append("uploaded ${pushed.size}, downloaded ${pulled.size}")
+        if (conflicts.isNotEmpty()) append(", ${conflicts.size} to choose")
+        if (skipped.isNotEmpty()) append(", ${skipped.size} skipped")
+        if (errors.isNotEmpty()) append(", ${errors.size} failed")
+    }
+}
+
+/** One file of a [FirstSyncPlan]. */
+internal data class PlannedFile(val game: LibraryGame, val key: SaveKey)
+
+/**
+ * What the first sync (no cloud base anywhere in SaveIndex) would do. Shown to the player
+ * before anything is downloaded: "N saves on the server match games in your library; restore?"
+ * On yes the glue calls [CloudSync.syncAll] with confirmedFirstSync = true; on no nothing happens
+ * (sync stays at "first sync" until confirmed).
+ */
+internal data class FirstSyncPlan(
+    /** Only on the server: restored on yes. */
+    val restore: List<PlannedFile>,
+    /** Only on this device: uploaded. */
+    val upload: List<PlannedFile>,
+    /** Same on both sides: only remembered. */
+    val same: List<PlannedFile>,
+    /** On both sides and different: the player chooses for each (ASK), after yes. */
+    val conflicts: List<CloudConflict>,
+    /** Server files that match no library game: left where they are. */
+    val remoteWithoutGame: List<String>,
+) {
+    /** Library games with at least one save on the server. */
+    val matchedGames: Int
+        get() = (restore.map { it.game.uri } + same.map { it.game.uri } + conflicts.map { it.game.uri })
+            .toSet().size
+
+    /** False when there is nothing to restore or decide (the sync then simply runs). */
+    val needsConfirmation: Boolean get() = restore.isNotEmpty() || conflicts.isNotEmpty()
+
+    fun message(): String = buildString {
+        append("$matchedGames saves on the server match games in your library.")
+        if (restore.isNotEmpty()) append(" Restore ${restore.size} file(s) that are only on the server?")
+        if (conflicts.isNotEmpty()) append(" ${conflicts.size} differ from this device: you choose for each.")
+        if (remoteWithoutGame.isNotEmpty()) {
+            append(" ${remoteWithoutGame.size} server save(s) match no game here and stay on the server.")
+        }
+    }
+}
+
+internal sealed class SyncOutcome {
+    data class Done(val report: SyncReport) : SyncOutcome()
+
+    /** First sync: show [plan] and ask; on yes call syncAll(library, confirmedFirstSync = true). */
+    data class NeedsFirstSyncConfirmation(val plan: FirstSyncPlan) : SyncOutcome()
+
+    /** A game is running (or launching): nothing was done. */
+    object GameRunning : SyncOutcome()
+
+    /** Another sync holds the lock. */
+    object AlreadyRunning : SyncOutcome()
+
+    /** The first sync has not been confirmed yet; exit pushes wait for it. */
+    object NotStarted : SyncOutcome()
+
+    /** The server could not be reached or refused the login. */
+    data class Unreachable(val failure: DavFailure) : SyncOutcome()
+}
+
+/** What the launch path should do about the cloud for one game. */
+internal sealed class LaunchCheck {
+    /** Launch normally. */
+    object Proceed : LaunchCheck()
+
+    /** The check failed or ran out of time: toast "Cloud saves not checked", then launch. */
+    object NotChecked : LaunchCheck()
+
+    /** A newer cloud save was downloaded before the launch (backup taken, adopt marker written). */
+    data class Pulled(val keys: List<SaveKey>) : LaunchCheck()
+
+    /**
+     * An earlier background check found a newer cloud save and this device's save has not
+     * changed since: ask the player; yes -> [CloudSync.acceptOffer], no -> [CloudSync.declineOffer].
+     */
+    data class Offer(val candidate: Candidate) : LaunchCheck()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Persistent per-game marks
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Per game (core + stem): "launched unchecked" (played after a launch whose cloud check failed,
+ * or that skipped a newer cloud save) and a pending offer found by a background check.
+ * Kept in [file] (tab-separated; null = memory only) so an app restart does not forget that a
+ * save was made on top of an unchecked one. Thread-safe.
+ */
+internal class CloudMarks(private val file: File?) {
+    data class Offer(val etag: String?, val mtime: Long, val size: Long)
+
+    private val lock = Any()
+    private val stale = LinkedHashSet<String>()
+    private val offers = LinkedHashMap<String, Offer>()
+
+    init {
+        load()
+    }
+
+    fun isStale(core: String, stem: String): Boolean = synchronized(lock) { id(core, stem) in stale }
+
+    fun markStale(core: String, stem: String) {
+        synchronized(lock) {
+            if (storable(core, stem) && stale.add(id(core, stem))) persist()
+        }
+    }
+
+    fun clearStale(core: String, stem: String) {
+        synchronized(lock) {
+            if (stale.remove(id(core, stem))) persist()
+        }
+    }
+
+    fun offer(core: String, stem: String): Offer? = synchronized(lock) { offers[id(core, stem)] }
+
+    fun setOffer(core: String, stem: String, offer: Offer?) {
+        synchronized(lock) {
+            val id = id(core, stem)
+            if (offer == null) {
+                if (offers.remove(id) != null) persist()
+            } else if (storable(core, stem) && (offer.etag ?: "").none { it == '\t' || it == '\n' || it == '\r' }) {
+                offers[id] = offer
+                persist()
+            }
+        }
+    }
+
+    private fun id(core: String, stem: String) = "$core\t$stem"
+
+    private fun storable(core: String, stem: String) =
+        (core + stem).none { it == '\t' || it == '\n' || it == '\r' }
+
+    private fun load() {
+        val f = file ?: return
+        val text = try {
+            if (f.isFile) f.readText(Charsets.UTF_8) else return
+        } catch (e: IOException) {
+            return
+        }
+        for (raw in text.lineSequence()) {
+            val p = raw.removeSuffix("\r").split('\t')
+            when {
+                p.size == 3 && p[0] == "S" -> stale.add(id(p[1], p[2]))
+                p.size == 6 && p[0] == "O" -> {
+                    val mtime = p[4].toLongOrNull() ?: continue
+                    val size = p[5].toLongOrNull() ?: continue
+                    offers[id(p[1], p[2])] = Offer(p[3].ifEmpty { null }, mtime, size)
+                }
+            }
+        }
+    }
+
+    private fun persist() {
+        val f = file ?: return
+        try {
+            val sb = StringBuilder("#slot-cloud-marks 1\n")
+            for (s in stale) sb.append("S\t").append(s).append('\n')
+            for ((k, o) in offers) {
+                sb.append("O\t").append(k).append('\t').append(o.etag.orEmpty())
+                    .append('\t').append(o.mtime).append('\t').append(o.size).append('\n')
+            }
+            val parent = f.parentFile
+            if (parent != null && !parent.isDirectory) parent.mkdirs()
+            val tmp = File(parent, f.name + ".tmp")
+            tmp.writeText(sb.toString(), Charsets.UTF_8)
+            try {
+                Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE)
+            } catch (e: AtomicMoveNotSupportedException) {
+                Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (e: IOException) {
+            // memory still holds the marks; the file is best effort
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The engine
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The sync engine. One instance per configured server. All public calls are blocking and do
+ * network I/O: call them on the network executor, never on the UI thread. Local file work goes
+ * through [localIo]. Nothing runs while [isPlaying] is true (checked at the start and again
+ * right before every local write, on the [localIo] thread), except the launch check, which runs
+ * before the game starts.
+ *
+ * @param dav the server (normal time limits; the launch check derives its own 2 s client).
+ * @param index the SaveIndex whose cloud fields are the three-way base.
+ * @param locator where each game's saves live now.
+ * @param backups taken with reason "cloud" before any download replaces a save.
+ * @param restore the SaveRestore that writes downloads (same path as any restore: backup,
+ *   write, adopt marker, restoreDone event).
+ * @param replacedFallback the app files store for `_replaced/` when a game has no save folder
+ *   (PRIVATE_ONLY); otherwise `_replaced/` sits in the game's save root.
+ * @param deviceName this device's name (setting; made file-safe here).
+ * @param isPlaying true while a game runs or is launching.
+ * @param marks per-game launch marks (give it a file under filesDir so they survive restarts).
+ * @param log debug log lines; never contain credentials (DavFailure details do not).
+ */
+internal class CloudSync(
+    private val dav: WebDavApi,
+    private val index: SaveIndex,
+    private val locator: SaveLocator,
+    private val backups: BackupsApi,
+    private val restore: SaveRestore,
+    private val replacedFallback: SaveStore,
+    private val deviceName: () -> String,
+    private val isPlaying: () -> Boolean,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val localIo: LocalIo = LocalIo.DIRECT,
+    private val marks: CloudMarks = CloudMarks(null),
+    private val log: (String) -> Unit = {},
+) {
+    private val launchDav: WebDavApi = dav.withTimeouts(DavTimeouts.LAUNCH_CHECK)
+    private val lock = ReentrantLock()
+    private val pending = LinkedHashMap<SaveKey, CloudConflict>()
+    private val flags = ConcurrentHashMap<String, Set<String>>()
+
+    /** The cloud as a SaveSource (last in the launch precedence list). */
+    val source: CloudSource = CloudSource(dav)
+
+    /** The last finished report of syncAll/syncGame, for the status line. */
+    @Volatile var lastReport: SyncReport? = null
+        private set
+
+    /** True until some file has a cloud base: the next Sync Now shows the first-sync plan. */
+    fun isFirstSync(): Boolean = index.all().none { it.cloudBaseSha != null }
+
+    /** Conflicts waiting for the player's choice (from any sync), oldest first. */
+    fun pendingConflicts(): List<CloudConflict> = synchronized(pending) { pending.values.toList() }
+
+    // -- Sync Now / exit push ----------------------------------------------------------------
+
+    /**
+     * Sync Now: every library game. On the first sync this only builds the plan and returns
+     * [SyncOutcome.NeedsFirstSyncConfirmation] (unless there is nothing to restore or decide);
+     * call again with [confirmedFirstSync] after the player said yes.
+     */
+    fun syncAll(library: LibraryIndex, confirmedFirstSync: Boolean = false): SyncOutcome {
+        if (isPlaying()) return SyncOutcome.GameRunning
+        if (!lock.tryLock()) return SyncOutcome.AlreadyRunning
+        try {
+            if (isFirstSync() && !confirmedFirstSync) {
+                val plan = when (val planned = buildPlan(library)) {
+                    is DavOk -> planned.value
+                    is DavFailure -> return SyncOutcome.Unreachable(planned)
+                }
+                if (plan.needsConfirmation) return SyncOutcome.NeedsFirstSyncConfirmation(plan)
+            }
+            val run = Run(dav, forLaunch = false)
+            val outcome = runAll(library, run)
+            if (outcome is SyncOutcome.Done) {
+                writeDeviceFile(run.report)
+                lastReport = run.report
+            }
+            log("cloud sync: " + ((outcome as? SyncOutcome.Done)?.report?.summary() ?: outcome.toString()))
+            return outcome
+        } catch (e: Exception) {
+            log("cloud sync failed: ${e.javaClass.simpleName}")
+            return SyncOutcome.Unreachable(DavFailure.Protocol(0, e.javaClass.simpleName))
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /**
+     * One game, after it was ejected (CloudEvents) or when an offer was accepted. Does nothing
+     * before the first sync was confirmed. Waits up to [EXIT_LOCK_WAIT_MS] for a running sync.
+     */
+    fun syncGame(game: LibraryGame): SyncOutcome {
+        if (isPlaying()) return SyncOutcome.GameRunning
+        if (isFirstSync()) return SyncOutcome.NotStarted
+        if (!tryLock(EXIT_LOCK_WAIT_MS)) return SyncOutcome.AlreadyRunning
+        try {
+            val run = Run(dav, forLaunch = false)
+            syncOneGame(game, run, dav)
+            lastReport = run.report
+            log("cloud sync ${game.title}: ${run.report.summary()}")
+            return SyncOutcome.Done(run.report)
+        } catch (e: Exception) {
+            log("cloud sync of ${game.title} failed: ${e.javaClass.simpleName}")
+            return SyncOutcome.Unreachable(DavFailure.Protocol(0, e.javaClass.simpleName))
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    // -- Conflicts ---------------------------------------------------------------------------
+
+    /** Applies the player's choice for [conflict]. Both copies are re-read first. */
+    fun resolve(conflict: CloudConflict, resolution: Resolution): ResolveResult {
+        if (isPlaying()) return ResolveResult.Failed("a game is running")
+        if (!tryLock(EXIT_LOCK_WAIT_MS)) return ResolveResult.Failed("a sync is running")
+        try {
+            val game = conflict.game
+            val run = Run(dav, forLaunch = false)
+            val plan = planGame(game, run, { statLookup(dav, it) }, only = setOf(conflict.key.ext))
+                ?: return ResolveResult.Failed(run.report.errors.firstOrNull() ?: "no save location")
+            val k = plan.keys.firstOrNull { it.key == conflict.key }
+            val local = k?.local
+            val remote = k?.remote
+            if (k == null || local == null || remote == null || k.action != FileAction.ASK ||
+                local.sha != conflict.localSha || remote.etag != conflict.remoteEtag ||
+                (conflict.remoteSha != null && k.remoteSha != null && k.remoteSha != conflict.remoteSha)
+            ) {
+                if (run.report.errors.isNotEmpty()) return ResolveResult.Failed(run.report.errors.first())
+                forget(conflict.key)
+                return ResolveResult.Stale
+            }
+            val winner = when (resolution) {
+                Resolution.KeepCloud -> Side.CLOUD
+                Resolution.KeepDevice -> Side.DEVICE
+                is Resolution.KeepBoth -> resolution.winner
+            }
+            val keepBoth = resolution is Resolution.KeepBoth
+            val result = if (winner == Side.CLOUD) {
+                resolveToCloud(plan, k, local, keepBoth, run)
+            } else {
+                resolveToDevice(plan, k, local, keepBoth, run)
+            }
+            if (result == ResolveResult.Done || result == ResolveResult.Stale) forget(conflict.key)
+            if (result == ResolveResult.Done) {
+                val left = pendingConflicts().any { it.key.core == game.core && it.key.stem == game.saveStem }
+                if (!left) marks.clearStale(game.core, game.saveStem)
+            }
+            return result
+        } catch (e: Exception) {
+            return ResolveResult.Failed(e.javaClass.simpleName)
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun resolveToCloud(plan: GamePlan, k: KeyPlan, local: LocalCopy, keepBoth: Boolean, run: Run): ResolveResult {
+        val file = download(k, run) ?: return ResolveResult.Failed(run.report.errors.lastOrNull() ?: "download failed")
+        if (keepBoth) {
+            keepReplaced(plan.location, k.key, local.bytes, run)
+                ?: return ResolveResult.Failed("could not keep this device's copy in _replaced")
+            if (!uploadVersion(k.key, local.bytes, run.dav)) {
+                return ResolveResult.Failed("could not keep this device's copy in the cloud's _versions")
+            }
+        }
+        pull(plan, linkedMapOf(k.key.ext to file), run)
+        return if (k.key in run.report.pulled) ResolveResult.Done
+        else ResolveResult.Failed(run.report.errors.lastOrNull() ?: "download failed")
+    }
+
+    private fun resolveToDevice(plan: GamePlan, k: KeyPlan, local: LocalCopy, keepBoth: Boolean, run: Run): ResolveResult {
+        if (keepBoth) {
+            val file = download(k, run)
+                ?: return ResolveResult.Failed(run.report.errors.lastOrNull() ?: "download failed")
+            keepReplaced(plan.location, k.key, file.bytes, run)
+                ?: return ResolveResult.Failed("could not keep the cloud copy in _replaced")
+            if (!copyToVersions(k.key, run.dav)) {
+                return ResolveResult.Failed("could not keep the cloud copy in _versions")
+            }
+        }
+        return when (val r = push(k.key, local, k.remote, run.dav, versionsDone = keepBoth)) {
+            PushResult.Ok -> {
+                run.report.pushed.add(k.key)
+                ResolveResult.Done
+            }
+            PushResult.Raced -> ResolveResult.Stale
+            is PushResult.Failed -> ResolveResult.Failed(r.message)
+        }
+    }
+
+    private fun forget(key: SaveKey) {
+        synchronized(pending) { pending.remove(key) }
+    }
+
+    // -- Launch ------------------------------------------------------------------------------
+
+    /**
+     * Pull-before-launch for a game that HAS a local save (a game without one is handled by
+     * LaunchRestore with [source] last in the precedence list). Call on gameLoader before the
+     * launch starts.
+     *
+     * [waitForCloud] ON: one stat within 2 s; if the cloud copy changed and this device's did
+     * not, it is downloaded now ([LaunchCheck.Pulled]); a failure or timeout gives
+     * [LaunchCheck.NotChecked] and marks the game, so a save made in this session is ASKed
+     * about later instead of overwriting the cloud copy by mtime.
+     * OFF: no network here; returns an offer found by an earlier [backgroundCheck] (only if this
+     * device's save is unchanged since the base), else Proceed. The glue then runs
+     * [backgroundCheck] off the game thread; it never interrupts play.
+     */
+    fun launchCheck(game: LibraryGame, waitForCloud: Boolean): LaunchCheck {
+        try {
+            val key = game.primaryKey
+            if (!CloudLayout.syncable(key) || isFirstSync()) return LaunchCheck.Proceed
+            if (!waitForCloud) return pendingOffer(game)
+            val base: SaveIndexEntry? = index.get(key)
+            val entry = when (val check = source.check(key)) {
+                is RemoteCheck.Unreachable -> {
+                    if (base?.cloudBaseSha != null) marks.markStale(game.core, game.saveStem)
+                    return LaunchCheck.NotChecked
+                }
+                RemoteCheck.Absent -> return LaunchCheck.Proceed
+                is RemoteCheck.Found -> check.entry
+            }
+            if (base == null) return LaunchCheck.Proceed
+            val baseSha = base.cloudBaseSha ?: return LaunchCheck.Proceed // never synced: the sync asks
+            if (remoteMatchesBase(entry, base)) {
+                marks.clearStale(game.core, game.saveStem)
+                marks.setOffer(game.core, game.saveStem, null)
+                return LaunchCheck.Proceed
+            }
+            val localSha = localPrimarySha(game) ?: return LaunchCheck.Proceed // no local save: LaunchRestore
+            if (localSha != baseSha) {
+                // Both changed: the player plays this device's save; the next sync must ask.
+                marks.markStale(game.core, game.saveStem)
+                return LaunchCheck.Proceed
+            }
+            if (!tryLock(LAUNCH_LOCK_WAIT_MS)) {
+                marks.markStale(game.core, game.saveStem)
+                return LaunchCheck.NotChecked
+            }
+            try {
+                val run = Run(launchDav, forLaunch = true)
+                syncOneGame(game, run, launchDav)
+                val pulled = run.report.pulled.toList()
+                if (run.report.problems > 0) marks.markStale(game.core, game.saveStem)
+                marks.setOffer(game.core, game.saveStem, null)
+                if (pulled.isNotEmpty()) return LaunchCheck.Pulled(pulled)
+                return if (run.report.problems > 0) LaunchCheck.NotChecked else LaunchCheck.Proceed
+            } finally {
+                lock.unlock()
+            }
+        } catch (e: Exception) {
+            log("cloud launch check failed: ${e.javaClass.simpleName}")
+            return LaunchCheck.NotChecked
+        }
+    }
+
+    /**
+     * The asynchronous launch check ("Wait for cloud check" OFF): runs while the game plays,
+     * writes nothing local. A newer cloud save with this device's unchanged is remembered as an
+     * offer for the NEXT launch; any newer cloud save, or a failed check, marks the game so a
+     * save made in this session is asked about rather than overwriting the cloud's by mtime.
+     */
+    fun backgroundCheck(game: LibraryGame) {
+        try {
+            val key = game.primaryKey
+            if (!CloudLayout.syncable(key) || isFirstSync()) return
+            val base = index.get(key) ?: return
+            val baseSha = base.cloudBaseSha ?: return
+            when (val r = statLookup(dav, key)) {
+                is RemoteLookup.Failed -> marks.markStale(game.core, game.saveStem)
+                RemoteLookup.Absent -> {}
+                is RemoteLookup.Found -> {
+                    val entry = r.entry
+                    if (entry.isDir) return
+                    if (remoteMatchesBase(entry, base)) {
+                        marks.clearStale(game.core, game.saveStem)
+                        return
+                    }
+                    marks.markStale(game.core, game.saveStem)
+                    if (entry.size > 0 && entry.size <= SaveKinds.MAX_SAVE && localPrimarySha(game) == baseSha) {
+                        marks.setOffer(game.core, game.saveStem, CloudMarks.Offer(entry.etag, entry.mtime, entry.size))
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            log("cloud background check failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** The player took the offer: download (backup "cloud" first, adopt marker). */
+    fun acceptOffer(game: LibraryGame): SyncOutcome {
+        marks.setOffer(game.core, game.saveStem, null)
+        val outcome = syncGame(game)
+        if (outcome is SyncOutcome.Done && outcome.report.problems == 0) marks.clearStale(game.core, game.saveStem)
+        return outcome
+    }
+
+    /** The player declined: forget the offer; the game stays marked (a later change ASKs). */
+    fun declineOffer(game: LibraryGame) {
+        marks.setOffer(game.core, game.saveStem, null)
+    }
+
+    private fun pendingOffer(game: LibraryGame): LaunchCheck {
+        val offer = marks.offer(game.core, game.saveStem) ?: return LaunchCheck.Proceed
+        val baseSha = index.get(game.primaryKey)?.cloudBaseSha
+        if (baseSha == null || localPrimarySha(game) != baseSha) {
+            // This device's save changed since (or is gone): no offer; the sync decides (and asks).
+            marks.setOffer(game.core, game.saveStem, null)
+            return LaunchCheck.Proceed
+        }
+        val entry = DavEntry(CloudLayout.file(game.primaryKey), false, offer.size, offer.etag, offer.mtime)
+        return LaunchCheck.Offer(CloudSource.candidateOf(game.primaryKey, entry))
+    }
+
+    private fun localPrimarySha(game: LibraryGame): String? = localIo.call {
+        val location = try {
+            locator.location(game)
+        } catch (e: Exception) {
+            null
+        } ?: return@call null
+        (readLocal(location, game.primaryKey, Run(dav, forLaunch = true)) as? LocalRead.Present)?.copy?.sha
+    }
+
+    // -- "has cloud save" flags ---------------------------------------------------------------
+
+    /**
+     * After a library scan: one PROPFIND depth 1 per core folder of the library. Returns the
+     * number of core folders that answered. A core that fails keeps its old flags.
+     */
+    fun refreshCloudFlags(library: LibraryIndex): Int {
+        var reached = 0
+        for (core in library.games.map { it.core }.distinct()) {
+            if (!CloudLayout.syncable(SaveKey.primary(core, "x"))) continue
+            when (val r = listCore(dav, core)) {
+                is DavOk -> {
+                    updateFlags(core, r.value)
+                    reached++
+                }
+                is DavFailure -> {}
+            }
+        }
+        return reached
+    }
+
+    /** True when the last listing showed a non-empty `<stem>.srm` for [game] on the server. */
+    fun hasCloudSave(game: LibraryGame): Boolean =
+        flags[game.core]?.contains(game.saveStem.lowercase()) == true
+
+    private fun updateFlags(core: String, listing: Map<String, DavEntry>) {
+        flags[core] = listing.values
+            .filter { it.size != 0L }
+            .mapNotNull { SaveKinds.parseName(it.name) }
+            .filter { it.ext == SaveKinds.PRIMARY_EXT }
+            .map { it.stem.lowercase() }
+            .toSet()
+    }
+
+    // -- Internals ---------------------------------------------------------------------------
+
+    private class LocalCopy(val bytes: ByteArray, val sha: String, val mtime: Long)
+
+    private sealed class LocalRead {
+        class Present(val copy: LocalCopy) : LocalRead()
+        object Absent : LocalRead()
+        object TooBig : LocalRead()
+        class Unreadable(val message: String) : LocalRead()
+    }
+
+    private sealed class RemoteLookup {
+        class Found(val entry: DavEntry) : RemoteLookup()
+        object Absent : RemoteLookup()
+        class Failed(val failure: DavFailure) : RemoteLookup()
+    }
+
+    /** One file's state and decision. [remoteFile] is set when it was already downloaded. */
+    private class KeyPlan(
+        val key: SaveKey,
+        val local: LocalCopy?,
+        val remote: DavEntry?,
+        val remoteFile: DavFile?,
+        val remoteSha: String?,
+        val action: FileAction,
+    )
+
+    private class GamePlan(val game: LibraryGame, val location: SaveLocation, val keys: List<KeyPlan>)
+
+    private class Pulled(val bytes: ByteArray, val etag: String?, val mtime: Long)
+
+    private sealed class PushResult {
+        object Ok : PushResult()
+        object Raced : PushResult()
+        class Failed(val message: String) : PushResult()
+    }
+
+    /** One sync run: its client, its report and a per-run cache of local folder listings. */
+    private class Run(val dav: WebDavApi, val forLaunch: Boolean) {
+        val report = SyncReport()
+        private val listings = IdentityHashMap<SaveStore, HashMap<String, Map<String, SaveStore.Entry>>>()
+
+        fun localEntries(location: SaveLocation): Map<String, SaveStore.Entry> =
+            listings.getOrPut(location.store) { HashMap() }.getOrPut(location.coreDir) {
+                location.store.list(location.coreDir).associateBy { it.name }
+            }
+
+        fun invalidateLocal() = listings.clear()
+
+        fun error(message: String) {
+            report.errors.add(message)
+            report.problems++
+        }
+    }
+
+    private fun tryLock(waitMs: Long): Boolean = try {
+        lock.tryLock(waitMs, TimeUnit.MILLISECONDS)
+    } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+        false
+    }
+
+    private fun device(): String = CloudLayout.safeDevice(
+        try {
+            deviceName()
+        } catch (e: Exception) {
+            ""
+        },
+    )
+
+    private fun remoteMatchesBase(entry: DavEntry, base: SaveIndexEntry): Boolean {
+        val baseSha = base.cloudBaseSha ?: return false
+        if (base.cloudEtag != null && entry.etag == base.cloudEtag) return true
+        return CloudLayout.shaFromEtag(entry.etag) == baseSha
+    }
+
+    private fun statLookup(client: WebDavApi, key: SaveKey): RemoteLookup =
+        when (val r = client.stat(CloudLayout.file(key))) {
+            is DavOk -> RemoteLookup.Found(r.value)
+            is DavFailure.NotFound -> RemoteLookup.Absent
+            is DavFailure -> RemoteLookup.Failed(r)
+        }
+
+    /** The files (not collections) directly in `slot-saves/<core>/`, by name; a missing folder is empty. */
+    private fun listCore(client: WebDavApi, core: String): DavResult<Map<String, DavEntry>> {
+        val dir = CloudLayout.coreDir(core)
+        return when (val r = client.propfind(dir, 1)) {
+            is DavOk -> DavOk(r.value.filter { !it.isDir && it.path != dir }.associateBy { it.name })
+            is DavFailure.NotFound -> DavOk(emptyMap<String, DavEntry>())
+            is DavFailure -> r
+        }
+    }
+
+    /** Games that can be synced, one per (core, save stem). */
+    private fun syncableGames(library: LibraryIndex): List<LibraryGame> =
+        library.games.filter { CloudLayout.syncable(it.primaryKey) }.distinctBy { it.core to it.saveStem }
+
+    /** Reads this device's copy of [key]: the location's file, else the private working copy. */
+    private fun readLocal(location: SaveLocation, key: SaveKey, run: Run): LocalRead {
+        try {
+            val entry = run.localEntries(location)[key.fileName]
+            if (entry != null && !entry.isDir && entry.size > 0) {
+                if (entry.size > SaveKinds.MAX_SAVE) return LocalRead.TooBig
+                val bytes = location.store.read(location.path(key))
+                if (bytes != null && bytes.isNotEmpty()) {
+                    return LocalRead.Present(LocalCopy(bytes, sha256Hex(bytes), entry.mtime))
+                }
+            }
+            val file = File(location.privateDir, key.fileName)
+            if (file.isFile && file.length() > 0) {
+                if (file.length() > SaveKinds.MAX_SAVE) return LocalRead.TooBig
+                val bytes = file.readBytes()
+                if (bytes.size > SaveKinds.MAX_SAVE) return LocalRead.TooBig
+                if (bytes.isNotEmpty()) return LocalRead.Present(LocalCopy(bytes, sha256Hex(bytes), file.lastModified()))
+            }
+            return LocalRead.Absent
+        } catch (e: IOException) {
+            return LocalRead.Unreadable(e.message ?: "read failed")
+        } catch (e: IllegalArgumentException) {
+            return LocalRead.Unreadable("unsafe path")
+        }
+    }
+
+    /** Reads both sides of every file of [game] (or only the extensions in [only]) and decides. */
+    private fun planGame(
+        game: LibraryGame,
+        run: Run,
+        remoteOf: (SaveKey) -> RemoteLookup,
+        only: Set<String>? = null,
+    ): GamePlan? {
+        val location = localIo.call {
+            try {
+                locator.location(game)
+            } catch (e: Exception) {
+                null
+            }
+        }
+        if (location == null) {
+            run.report.skipped.add("${game.title}: no save location")
+            return null
+        }
+        val stale = marks.isStale(game.core, game.saveStem)
+        val plans = ArrayList<KeyPlan>()
+        for (key in game.allKeys()) {
+            if (only != null && key.ext !in only) continue
+            if (!CloudLayout.syncable(key)) continue
+            val local: LocalCopy? = when (val read = localIo.call { readLocal(location, key, run) }) {
+                is LocalRead.Present -> read.copy
+                LocalRead.Absent -> null
+                LocalRead.TooBig -> {
+                    run.report.skipped.add("${key.path}: larger than 2 MiB on this device")
+                    continue
+                }
+                is LocalRead.Unreadable -> {
+                    run.error("${key.path}: ${read.message}")
+                    continue
+                }
+            }
+            val remote: DavEntry? = when (val r = remoteOf(key)) {
+                is RemoteLookup.Found -> r.entry
+                RemoteLookup.Absent -> null
+                is RemoteLookup.Failed -> {
+                    run.error("${key.path}: ${r.failure}")
+                    continue
+                }
+            }
+            if (remote != null && remote.isDir) {
+                run.report.skipped.add("${key.path}: is a folder on the server")
+                continue
+            }
+            if (remote != null && remote.size > SaveKinds.MAX_SAVE) {
+                run.report.skipped.add("${key.path}: larger than 2 MiB on the server")
+                continue
+            }
+            val base = index.get(key)
+            val baseSha = base?.cloudBaseSha
+            var present: DavEntry? = remote?.takeIf { it.size != 0L }
+            var remoteFile: DavFile? = null
+            var remoteSha: String? = null
+            if (present != null && local != null) {
+                remoteSha = if (baseSha != null && present.etag != null && present.etag == base?.cloudEtag) {
+                    baseSha
+                } else {
+                    CloudLayout.shaFromEtag(present.etag)
+                }
+                if (remoteSha == null) {
+                    when (val g = run.dav.get(CloudLayout.file(key), SaveKinds.MAX_SAVE)) {
+                        is DavOk -> {
+                            remoteFile = g.value
+                            if (g.value.bytes.isEmpty()) present = null else remoteSha = sha256Hex(g.value.bytes)
+                        }
+                        is DavFailure.TooLarge -> {
+                            run.report.skipped.add("${key.path}: larger than 2 MiB on the server")
+                            continue
+                        }
+                        is DavFailure -> {
+                            run.error("${key.path}: ${g}")
+                            continue
+                        }
+                    }
+                }
+            }
+            val action = CloudDecide.decide(
+                localSha = local?.sha,
+                remotePresent = present != null,
+                remoteSha = remoteSha,
+                baseSha = baseSha,
+                localMtime = local?.mtime ?: 0L,
+                remoteMtime = present?.mtime ?: 0L,
+                launchedUnchecked = stale,
+            )
+            val skipRecord = action == FileAction.RECORD_BASE && base != null &&
+                base.cloudBaseSha == local?.sha && base.cloudEtag != null && base.cloudEtag == remote?.etag
+            plans.add(KeyPlan(key, local, remote, remoteFile, remoteSha, if (skipRecord) FileAction.NOTHING else action))
+        }
+        return GamePlan(game, location, plans)
+    }
+
+    private fun syncOneGame(game: LibraryGame, run: Run, client: WebDavApi) {
+        val before = run.report.problems
+        val plan = planGame(game, run, { statLookup(client, it) }) ?: return
+        execute(plan, run, attempt = 0)
+        afterGame(game, run, before)
+    }
+
+    /** A game synced with no error, conflict or give-up is in sync: its launch mark is cleared. */
+    private fun afterGame(game: LibraryGame, run: Run, problemsBefore: Int) {
+        if (run.forLaunch) return
+        if (run.report.problems == problemsBefore) marks.clearStale(game.core, game.saveStem)
+    }
+
+    private fun execute(plan: GamePlan, run: Run, attempt: Int) {
+        val game = plan.game
+        val pulls = LinkedHashMap<String, Pulled>()
+        val raced = ArrayList<SaveKey>()
+        for (k in plan.keys) {
+            when (k.action) {
+                FileAction.NOTHING -> {}
+                FileAction.RECORD_BASE -> {
+                    recordBase(k.key, k.local!!.sha, k.remote?.etag)
+                    run.report.recorded.add(k.key)
+                }
+                FileAction.PUSH_NEW, FileAction.PUSH, FileAction.LOCAL_WINS -> {
+                    if (run.forLaunch) continue // uploads wait for the game's exit
+                    when (val r = push(k.key, k.local!!, k.remote, run.dav, versionsDone = false)) {
+                        PushResult.Ok -> {
+                            run.report.pushed.add(k.key)
+                            if (k.action == FileAction.LOCAL_WINS) {
+                                run.report.notices.add(
+                                    "${game.title}: this device's save was newer and is now in the cloud; " +
+                                        "the cloud's older copy is kept in ${CloudLayout.versionsDir(k.key)}",
+                                )
+                            }
+                        }
+                        PushResult.Raced -> raced.add(k.key)
+                        is PushResult.Failed -> run.error("${k.key.path}: ${r.message}")
+                    }
+                }
+                FileAction.PULL_NEW, FileAction.PULL, FileAction.REMOTE_WINS -> {
+                    val file = download(k, run) ?: continue
+                    if (k.action == FileAction.REMOTE_WINS) {
+                        val kept = keepReplaced(plan.location, k.key, k.local!!.bytes, run)
+                        if (kept == null) {
+                            run.error("${k.key.path}: could not keep this device's copy in _replaced; not downloaded")
+                            continue
+                        }
+                        run.report.notices.add(
+                            "${game.title}: the cloud save was newer and is now on this device; " +
+                                "this device's older copy is kept in $kept",
+                        )
+                    }
+                    pulls[k.key.ext] = file
+                }
+                FileAction.ASK -> {
+                    val local = k.local!!
+                    val remote = k.remote!!
+                    val conflict = CloudConflict(
+                        game, k.key, local.sha, local.bytes.size.toLong(), local.mtime,
+                        remote.etag, k.remoteSha, remote.size, remote.mtime,
+                    )
+                    synchronized(pending) { pending[k.key] = conflict }
+                    run.report.conflicts.add(conflict)
+                    run.report.problems++
+                }
+            }
+        }
+        if (pulls.isNotEmpty()) pull(plan, pulls, run)
+        if (raced.isNotEmpty()) {
+            if (attempt == 0) {
+                // The cloud copy changed between the look and the upload: look again, once.
+                val again = planGame(game, run, { statLookup(run.dav, it) }, only = raced.map { it.ext }.toSet())
+                if (again != null) execute(again, run, attempt = 1)
+            } else {
+                for (key in raced) {
+                    run.report.skipped.add("${key.path}: changed on the server during the sync; left for the next sync")
+                    run.report.problems++
+                }
+            }
+        }
+    }
+
+    private fun recordBase(key: SaveKey, sha: String, etag: String?) {
+        val now = clock()
+        index.update(key) { it.copy(cloudBaseSha = sha, cloudEtag = etag, cloudSyncedAt = now) }
+    }
+
+    /** The remote bytes of [k] (already downloaded, or a GET now); null after recording why not. */
+    private fun download(k: KeyPlan, run: Run): Pulled? {
+        k.remoteFile?.let { f ->
+            if (f.bytes.isNotEmpty()) return Pulled(f.bytes, f.etag ?: k.remote?.etag, if (f.mtime > 0) f.mtime else k.remote?.mtime ?: 0L)
+        }
+        return when (val g = run.dav.get(CloudLayout.file(k.key), SaveKinds.MAX_SAVE)) {
+            is DavOk -> {
+                val f = g.value
+                if (f.bytes.isEmpty()) {
+                    null
+                } else {
+                    Pulled(f.bytes, f.etag ?: k.remote?.etag, if (f.mtime > 0) f.mtime else k.remote?.mtime ?: 0L)
+                }
+            }
+            is DavFailure.TooLarge -> {
+                run.report.skipped.add("${k.key.path}: larger than 2 MiB on the server")
+                null
+            }
+            is DavFailure -> {
+                run.error("${k.key.path}: $g")
+                null
+            }
+        }
+    }
+
+    /**
+     * Writes downloaded files through SaveRestore: a "cloud" backup first (the restore's own
+     * "restore" backup is then identical and skipped), the files, the adopt marker, restoreDone.
+     * The primary (srm) always goes in the set; when it was not downloaded, this device's own
+     * srm is written back unchanged (SaveRestore needs one). Without any srm nothing is written.
+     */
+    private fun pull(plan: GamePlan, pulls: Map<String, Pulled>, run: Run) {
+        val game = plan.game
+        val location = plan.location
+        val primary = SaveKinds.PRIMARY_EXT
+        val result: RestoreResult = localIo.call {
+            if (!run.forLaunch && isPlaying()) return@call RestoreResult.Failed("a game is running")
+            val backup = try {
+                backups.before(game, BackupReason.CLOUD)
+            } catch (e: Exception) {
+                BackupOutcome.Failed(e.message ?: "backup failed")
+            }
+            if (backup is BackupOutcome.Failed) {
+                return@call RestoreResult.Failed("could not back up the current save first: ${backup.message}")
+            }
+            val files = LinkedHashMap<String, ByteArray>()
+            if (primary !in pulls) {
+                run.invalidateLocal()
+                val current = readLocal(location, game.key(primary), run)
+                if (current !is LocalRead.Present) {
+                    return@call RestoreResult.Failed("no ${game.key(primary).fileName} to go with the download")
+                }
+                files[primary] = current.copy.bytes
+            }
+            for ((ext, p) in pulls) files[ext] = p.bytes
+            val srm = files.getValue(primary)
+            val candidate = Candidate(
+                source = CloudSource.NAME,
+                key = game.primaryKey,
+                sha256 = sha256Hex(srm),
+                mtime = pulls.values.maxOf { it.mtime },
+                size = srm.size.toLong(),
+                ref = "",
+                label = "cloud save",
+            )
+            restore.restore(game, candidate, FixedSource(files))
+        }
+        run.invalidateLocal()
+        when (result) {
+            is RestoreResult.Done -> {
+                for ((ext, p) in pulls) {
+                    val key = game.key(ext)
+                    if (key !in result.keys) continue
+                    recordBase(key, sha256Hex(p.bytes), p.etag)
+                    run.report.pulled.add(key)
+                }
+                result.warning?.let { run.report.notices.add("${game.title}: $it") }
+            }
+            is RestoreResult.Failed -> run.error("${game.title}: download not applied: ${result.message}")
+        }
+    }
+
+    /** Hands fixed bytes to SaveRestore. */
+    private class FixedSource(private val files: Map<String, ByteArray>) : SaveSource {
+        override val name: String = CloudSource.NAME
+        override fun latest(key: SaveKey): Candidate? = null
+        override fun fetch(candidate: Candidate): Map<String, ByteArray> = files
+    }
+
+    /**
+     * Uploads [local] for [key]. A non-empty remote is first COPYed into `_versions/` (unless
+     * [versionsDone]) and then replaced only If-Match its etag; a new file is created only if it
+     * still does not exist. 412 -> [PushResult.Raced]; the caller re-plans.
+     */
+    private fun push(key: SaveKey, local: LocalCopy, remote: DavEntry?, client: WebDavApi, versionsDone: Boolean): PushResult {
+        val path = CloudLayout.file(key)
+        val condition: PutCondition = if (remote == null) {
+            PutCondition.CreateOnly
+        } else {
+            val etag = remote.etag ?: return PushResult.Failed("the server sent no ETag; not replaced")
+            if (remote.size != 0L && !versionsDone && !copyToVersions(key, client)) {
+                return PushResult.Failed("could not keep the old cloud copy in _versions; not replaced")
+            }
+            PutCondition.IfMatch(etag)
+        }
+        var r = client.put(path, local.bytes, condition)
+        if (r is DavFailure.Conflict) {
+            client.mkdirs(CloudLayout.coreDir(key.core))
+            r = client.put(path, local.bytes, condition)
+        }
+        return when (r) {
+            is DavOk -> {
+                val etag = r.value.etag ?: client.stat(path).valueOrNull()?.etag
+                recordBase(key, local.sha, etag)
+                PushResult.Ok
+            }
+            is DavFailure.PreconditionFailed -> PushResult.Raced
+            is DavFailure -> PushResult.Failed(r.toString())
+        }
+    }
+
+    /** COPY (Overwrite: F) the current remote file of [key] into `_versions/`. True when kept or gone. */
+    private fun copyToVersions(key: SaveKey, client: WebDavApi): Boolean {
+        val from = CloudLayout.file(key)
+        client.mkdirs(CloudLayout.versionsDir(key))
+        val now = clock()
+        val device = device()
+        var step = 0
+        var tries = 0
+        while (tries++ < MAX_NAME_TRIES) {
+            val to = CloudLayout.version(key, now + step * 1000L, device)
+            when (val r = client.copy(from, to, overwrite = false)) {
+                is DavOk -> return true
+                is DavFailure.PreconditionFailed -> step++ // a version with that name exists: next second
+                is DavFailure.Conflict -> client.mkdirs(CloudLayout.versionsDir(key))
+                is DavFailure.NotFound -> return true // nothing left to keep; the If-Match PUT then fails
+                is DavFailure -> {
+                    log("cloud: could not copy $from to _versions: $r")
+                    return false
+                }
+            }
+        }
+        return false
+    }
+
+    /** PUT (create only) [bytes] as a new `_versions/` entry of [key]. */
+    private fun uploadVersion(key: SaveKey, bytes: ByteArray, client: WebDavApi): Boolean {
+        client.mkdirs(CloudLayout.versionsDir(key))
+        val now = clock()
+        val device = device()
+        for (step in 0 until MAX_NAME_TRIES) {
+            val to = CloudLayout.version(key, now + step * 1000L, device)
+            when (client.put(to, bytes, PutCondition.CreateOnly)) {
+                is DavOk -> return true
+                is DavFailure.PreconditionFailed -> continue
+                is DavFailure -> return false
+            }
+        }
+        return false
+    }
+
+    /**
+     * Keeps this device's [bytes] of [key] in `<save root>/_replaced/<Core>/<stem>.<ts>.<ext>`
+     * (the app files fallback for a game without a save folder). Never overwrites. Returns the
+     * path written, or null.
+     */
+    private fun keepReplaced(location: SaveLocation, key: SaveKey, bytes: ByteArray, run: Run): String? =
+        localIo.call {
+            if (!run.forLaunch && isPlaying()) return@call null
+            val store = if (location.kind == SaveLocationKind.PRIVATE_ONLY) replacedFallback else location.store
+            val now = clock()
+            for (step in 0 until MAX_NAME_TRIES) {
+                val path = CloudLayout.replaced(key, now + step * 1000L)
+                val written = try {
+                    store.write(path, bytes, createOnly = true)
+                } catch (e: IOException) {
+                    return@call null
+                } catch (e: IllegalArgumentException) {
+                    return@call null
+                }
+                if (written) return@call path
+            }
+            null
+        }
+
+    /** `_devices/<device>.json`: informational, failures ignored. */
+    private fun writeDeviceFile(report: SyncReport) {
+        try {
+            val device = device()
+            val json = JSONObject()
+                .put("device", device)
+                .put("lastSyncMs", clock())
+                .put("uploaded", report.pushed.size)
+                .put("downloaded", report.pulled.size)
+                .put("conflicts", report.conflicts.size)
+                .toString()
+                .toByteArray(Charsets.UTF_8)
+            val path = CloudLayout.deviceFile(device)
+            if (dav.put(path, json, PutCondition.Unconditional) is DavFailure.Conflict) {
+                dav.mkdirs(CloudLayout.devicesDir())
+                dav.put(path, json, PutCondition.Unconditional)
+            }
+        } catch (e: Exception) {
+            // informational only
+        }
+    }
+
+    /** Every library game against one listing per core folder. */
+    private fun runAll(library: LibraryIndex, run: Run): SyncOutcome {
+        val remoteCores = when (val r = run.dav.propfind(CloudLayout.ROOT, 1)) {
+            is DavOk -> r.value.filter { it.isDir && it.path != CloudLayout.ROOT }.map { it.name }.toSet()
+            is DavFailure.NotFound -> emptySet<String>()
+            is DavFailure -> return SyncOutcome.Unreachable(r)
+        }
+        for ((core, games) in syncableGames(library).groupBy { it.core }) {
+            val listing: Map<String, DavEntry> = if (core in remoteCores) {
+                when (val l = listCore(run.dav, core)) {
+                    is DavOk -> l.value
+                    is DavFailure -> {
+                        run.error("$core: $l")
+                        continue
+                    }
+                }
+            } else {
+                emptyMap()
+            }
+            updateFlags(core, listing)
+            val stems = games.map { it.saveStem }.toSet()
+            run.report.remoteWithoutGame += listing.keys.count { name ->
+                val parsed = SaveKinds.parseName(name)
+                parsed != null && parsed.stem !in stems
+            }
+            for (game in games) {
+                if (isPlaying()) {
+                    run.error("a game started; the sync stopped")
+                    return SyncOutcome.Done(run.report)
+                }
+                val before = run.report.problems
+                val plan = planGame(game, run, { key ->
+                    listing[key.fileName]?.let { RemoteLookup.Found(it) } ?: RemoteLookup.Absent
+                }) ?: continue
+                execute(plan, run, attempt = 0)
+                afterGame(game, run, before)
+            }
+        }
+        return SyncOutcome.Done(run.report)
+    }
+
+    /** The first-sync plan: what [runAll] would do, without doing it. */
+    private fun buildPlan(library: LibraryIndex): DavResult<FirstSyncPlan> {
+        val run = Run(dav, forLaunch = false)
+        val remoteCores = when (val r = dav.propfind(CloudLayout.ROOT, 1)) {
+            is DavOk -> r.value.filter { it.isDir && it.path != CloudLayout.ROOT }.map { it.name }
+                .filter { !it.startsWith("_") }.toSet()
+            is DavFailure.NotFound -> emptySet<String>()
+            is DavFailure -> return r
+        }
+        val restoreList = ArrayList<PlannedFile>()
+        val upload = ArrayList<PlannedFile>()
+        val same = ArrayList<PlannedFile>()
+        val conflicts = ArrayList<CloudConflict>()
+        val orphans = ArrayList<String>()
+        val byCore = syncableGames(library).groupBy { it.core }
+        for ((core, games) in byCore) {
+            val listing: Map<String, DavEntry> = if (core in remoteCores) {
+                when (val l = listCore(dav, core)) {
+                    is DavOk -> l.value
+                    is DavFailure -> return l
+                }
+            } else {
+                emptyMap()
+            }
+            val stems = games.map { it.saveStem }.toSet()
+            for (name in listing.keys) {
+                val parsed = SaveKinds.parseName(name)
+                if (parsed != null && parsed.stem !in stems) orphans.add("$core/$name")
+            }
+            for (game in games) {
+                val plan = planGame(game, run, { key ->
+                    listing[key.fileName]?.let { RemoteLookup.Found(it) } ?: RemoteLookup.Absent
+                }) ?: continue
+                for (k in plan.keys) {
+                    val item = PlannedFile(game, k.key)
+                    when (k.action) {
+                        FileAction.PULL_NEW, FileAction.PULL, FileAction.REMOTE_WINS -> restoreList.add(item)
+                        FileAction.PUSH_NEW, FileAction.PUSH, FileAction.LOCAL_WINS -> upload.add(item)
+                        FileAction.RECORD_BASE -> same.add(item)
+                        FileAction.ASK -> {
+                            val local = k.local!!
+                            val remote = k.remote!!
+                            conflicts.add(
+                                CloudConflict(
+                                    game, k.key, local.sha, local.bytes.size.toLong(), local.mtime,
+                                    remote.etag, k.remoteSha, remote.size, remote.mtime,
+                                ),
+                            )
+                        }
+                        FileAction.NOTHING -> {}
+                    }
+                }
+            }
+        }
+        for (core in remoteCores) {
+            if (core in byCore.keys) continue
+            val l = listCore(dav, core)
+            if (l is DavOk) {
+                for (name in l.value.keys) if (SaveKinds.parseName(name) != null) orphans.add("$core/$name")
+            }
+        }
+        return DavOk(FirstSyncPlan(restoreList, upload, same, conflicts, orphans))
+    }
+
+    companion object {
+        /** How long an exit push or a resolve waits for a running sync. */
+        const val EXIT_LOCK_WAIT_MS = 30_000L
+
+        /** How long the launch check waits for a running sync before giving up ("not checked"). */
+        const val LAUNCH_LOCK_WAIT_MS = 300L
+
+        private const val MAX_NAME_TRIES = 10
+    }
+}
+
+/**
+ * The cloud push on game exit, as a [SaveEvents] listener. Never blocks the caller (gameLoader):
+ * the sync runs through [runAsync] (the network executor), and every error is swallowed.
+ */
+internal class CloudEvents(
+    private val sync: CloudSync,
+    private val enabled: () -> Boolean,
+    private val runAsync: (() -> Unit) -> Unit,
+) : SaveEvents {
+    override fun gameExited(game: LibraryGame) {
+        try {
+            if (!enabled()) return
+            runAsync {
+                try {
+                    sync.syncGame(game)
+                } catch (e: Exception) {
+                    // a failing push never reaches the player or the eject path
+                }
+            }
+        } catch (e: Exception) {
+            // the executor refused the task (shutting down): nothing to do
+        }
+    }
+}
