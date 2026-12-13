@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import androidx.core.content.FileProvider
+import fyi.slot.konkr.saves.cloud.Redact
 import java.io.File
 
 /**
@@ -39,6 +40,28 @@ internal object SlotLog {
     /** Set once MainActivity has loaded the native library. */
     @Volatile private var native = false
 
+    /** Secrets (the cloud password) that must never reach the log file or
+     *  logcat. Patterns (Authorization headers, user:pass@ URLs) are always
+     *  redacted; these are the exact strings on top. */
+    @Volatile private var secrets: List<String> = emptyList()
+
+    fun setSecrets(values: Collection<String?>) {
+        secrets = values.filter { !it.isNullOrBlank() }.map { it!! }
+    }
+
+    private fun scrub(text: String?): String = Redact.apply(text, secrets)
+
+    /** The message for logcat: redacted. The throwable is kept only when its
+     *  own message has nothing to redact (its stack is useful), else its
+     *  redacted summary is folded into the text. */
+    private fun logcatText(message: String?, error: Throwable?): Pair<String, Throwable?> {
+        val msg = scrub(message)
+        if (error == null) return msg to null
+        val raw = error.message.orEmpty()
+        if (scrub(raw) == raw) return msg to error
+        return "$msg: ${error.javaClass.simpleName}: ${scrub(raw)}" to null
+    }
+
     private fun toFile(priority: Int, tag: String?, message: String?, error: Throwable?) {
         if (!native) return
         try {
@@ -50,37 +73,55 @@ internal object SlotLog {
                     error.stackTrace.firstOrNull()?.let { append(" at ").append(it.toString()) }
                 }
             }
-            nativeLog(priority, tag.orEmpty(), text)
+            nativeLog(priority, tag.orEmpty(), scrub(text))
         } catch (_: Throwable) {}
     }
 
     // android.util.Log's calls, same arguments and results.
     @JvmStatic fun d(tag: String?, msg: String?): Int {
-        toFile(android.util.Log.DEBUG, tag, msg, null); return android.util.Log.d(tag, msg.orEmpty())
+        toFile(android.util.Log.DEBUG, tag, msg, null)
+        val (text, err) = logcatText(msg, null)
+        return if (err != null) android.util.Log.d(tag, text, err) else android.util.Log.d(tag, text)
     }
     @JvmStatic fun d(tag: String?, msg: String?, tr: Throwable?): Int {
-        toFile(android.util.Log.DEBUG, tag, msg, tr); return android.util.Log.d(tag, msg, tr)
+        toFile(android.util.Log.DEBUG, tag, msg, tr)
+        val (text, err) = logcatText(msg, tr)
+        return if (err != null) android.util.Log.d(tag, text, err) else android.util.Log.d(tag, text)
     }
     @JvmStatic fun i(tag: String?, msg: String?): Int {
-        toFile(android.util.Log.INFO, tag, msg, null); return android.util.Log.i(tag, msg.orEmpty())
+        toFile(android.util.Log.INFO, tag, msg, null)
+        val (text, err) = logcatText(msg, null)
+        return if (err != null) android.util.Log.i(tag, text, err) else android.util.Log.i(tag, text)
     }
     @JvmStatic fun i(tag: String?, msg: String?, tr: Throwable?): Int {
-        toFile(android.util.Log.INFO, tag, msg, tr); return android.util.Log.i(tag, msg, tr)
+        toFile(android.util.Log.INFO, tag, msg, tr)
+        val (text, err) = logcatText(msg, tr)
+        return if (err != null) android.util.Log.i(tag, text, err) else android.util.Log.i(tag, text)
     }
     @JvmStatic fun w(tag: String?, msg: String?): Int {
-        toFile(android.util.Log.WARN, tag, msg, null); return android.util.Log.w(tag, msg.orEmpty())
+        toFile(android.util.Log.WARN, tag, msg, null)
+        val (text, err) = logcatText(msg, null)
+        return if (err != null) android.util.Log.w(tag, text, err) else android.util.Log.w(tag, text)
     }
     @JvmStatic fun w(tag: String?, msg: String?, tr: Throwable?): Int {
-        toFile(android.util.Log.WARN, tag, msg, tr); return android.util.Log.w(tag, msg, tr)
+        toFile(android.util.Log.WARN, tag, msg, tr)
+        val (text, err) = logcatText(msg, tr)
+        return if (err != null) android.util.Log.w(tag, text, err) else android.util.Log.w(tag, text)
     }
     @JvmStatic fun w(tag: String?, tr: Throwable?): Int {
-        toFile(android.util.Log.WARN, tag, null, tr); return android.util.Log.w(tag, tr)
+        toFile(android.util.Log.WARN, tag, null, tr)
+        val (text, err) = logcatText(null, tr)
+        return if (err != null) android.util.Log.w(tag, text, err) else android.util.Log.w(tag, text)
     }
     @JvmStatic fun e(tag: String?, msg: String?): Int {
-        toFile(android.util.Log.ERROR, tag, msg, null); return android.util.Log.e(tag, msg.orEmpty())
+        toFile(android.util.Log.ERROR, tag, msg, null)
+        val (text, err) = logcatText(msg, null)
+        return if (err != null) android.util.Log.e(tag, text, err) else android.util.Log.e(tag, text)
     }
     @JvmStatic fun e(tag: String?, msg: String?, tr: Throwable?): Int {
-        toFile(android.util.Log.ERROR, tag, msg, tr); return android.util.Log.e(tag, msg, tr)
+        toFile(android.util.Log.ERROR, tag, msg, tr)
+        val (text, err) = logcatText(msg, tr)
+        return if (err != null) android.util.Log.e(tag, text, err) else android.util.Log.e(tag, text)
     }
 
     /** The folder the native side writes to. */
