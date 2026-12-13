@@ -125,8 +125,18 @@ def find_python():
         if IS_WIN and os.path.basename(exe).lower() == "pythonw.exe":
             alt = os.path.join(os.path.dirname(exe), "python.exe")
             if os.path.exists(alt):
-                return alt
-        return exe
+                exe = alt
+        # The Microsoft Store Python lives under ...\WindowsApps and cannot be run by SYSTEM (boot task).
+        if not (IS_WIN and "windowsapps" in exe.lower()):
+            return exe
+        import glob
+        pats = [os.path.expandvars(r"%LOCALAPPDATA%\Programs\Python\Python3*\python.exe"),
+                r"C:\Program Files\Python3*\python.exe", r"C:\Python3*\python.exe"]
+        found = sorted(p for pat in pats for p in glob.glob(pat))
+        if found:
+            return found[-1]
+        raise RuntimeError("Only the Microsoft Store Python was found; the boot task (SYSTEM) cannot run it. "
+                           "Install Python from python.org (or: winget install Python.Python.3.12 --scope machine).")
     found = shutil.which("python") or shutil.which("python3")
     if not found:
         raise RuntimeError("Python 3 was not found.")
