@@ -12,8 +12,8 @@ package fyi.slot.konkr.saves.cloud
  * how an old remote copy is kept in `_versions/` before it is replaced.
  *
  * Paths: relative to the configured server URL, "/"-joined and NOT percent-encoded, for example
- * "slot-saves/GBA/Game [1a2b3c4d].srm". The client encodes each segment. A leading or trailing
- * "/" is ignored. Segments "." and "..", a backslash and control characters are refused on the
+ * "slot-saves/GBA/Game [1a2b3c4d].srm". The client encodes each segment. A leading "/" is
+ * ignored; a trailing "/" only makes PROPFIND/stat depth 0 use the collection URL form ("dir/"). Segments "." and "..", a backslash and control characters are refused on the
  * client ([DavFailure.Refused]) before anything is sent.
  */
 
