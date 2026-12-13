@@ -190,7 +190,19 @@ internal interface LocalIo {
     }
 }
 
-/** A file whose cloud and device copies both exist and differ, with no base to decide by. */
+/** Why a file is a [CloudConflict] (the question's wording follows it). */
+internal enum class ConflictReason {
+    /** No base: this device and the cloud never synced this file and the copies differ. */
+    NEVER_SYNCED,
+
+    /** Both changed since the last sync and the times cannot say which is newer (equal or unknown). */
+    CHANGED_BOTH,
+
+    /** The game was played after a launch whose cloud check failed or was skipped. */
+    UNCHECKED,
+}
+
+/** A file whose cloud and device copies both exist and differ and that the player must decide. */
 internal data class CloudConflict(
     val game: LibraryGame,
     val key: SaveKey,
@@ -201,6 +213,7 @@ internal data class CloudConflict(
     val remoteSha: String?,
     val remoteSize: Long,
     val remoteMtime: Long,
+    val reason: ConflictReason = ConflictReason.NEVER_SYNCED,
 )
 
 /** Which copy wins a [CloudConflict]. */
@@ -284,21 +297,34 @@ internal data class FirstSyncPlan(
     val conflicts: List<CloudConflict>,
     /** Server files that match no library game: left where they are. */
     val remoteWithoutGame: List<String>,
+    /** The server ignores conditional PUTs: only new files are added, nothing is replaced. */
+    val preconditionsIgnored: Boolean = false,
 ) {
     /** Library games with at least one save on the server. */
     val matchedGames: Int
         get() = (restore.map { it.game.uri } + same.map { it.game.uri } + conflicts.map { it.game.uri })
             .toSet().size
 
-    /** False when there is nothing to restore or decide (the sync then simply runs). */
-    val needsConfirmation: Boolean get() = restore.isNotEmpty() || conflicts.isNotEmpty()
+    /**
+     * True whenever the first sync would do anything (download, upload, remember or ask): the
+     * player sees the plan first, uploads included. False only for an empty plan (nothing on
+     * either side), which simply runs.
+     */
+    val needsConfirmation: Boolean
+        get() = restore.isNotEmpty() || upload.isNotEmpty() || same.isNotEmpty() || conflicts.isNotEmpty()
 
     fun message(): String = buildString {
-        append("$matchedGames saves on the server match games in your library.")
+        if (matchedGames > 0) append("$matchedGames saves on the server match games in your library.")
+        else append("The server has no saves for the games in your library yet.")
         if (restore.isNotEmpty()) append(" Restore ${restore.size} file(s) that are only on the server?")
+        if (upload.isNotEmpty()) append(" Upload ${upload.size} file(s) that are only on this device.")
         if (conflicts.isNotEmpty()) append(" ${conflicts.size} differ from this device: you choose for each.")
         if (remoteWithoutGame.isNotEmpty()) {
             append(" ${remoteWithoutGame.size} server save(s) match no game here and stay on the server.")
+        }
+        if (preconditionsIgnored) {
+            append(" Warning: this server ignores conditional uploads, so slot. will only ADD new saves and " +
+                "never replace a cloud copy. Use tools/save-server/save_server.py for full sync.")
         }
     }
 }
@@ -376,6 +402,16 @@ internal class CloudMarks(private val file: File?) {
     }
 
     fun offer(core: String, stem: String): Offer? = synchronized(lock) { offers[id(core, stem)] }
+
+    /** Forgets every mark and offer (the account changed: they described the old server). */
+    fun clearAll() {
+        synchronized(lock) {
+            if (stale.isEmpty() && offers.isEmpty()) return
+            stale.clear()
+            offers.clear()
+            persist()
+        }
+    }
 
     fun setOffer(core: String, stem: String, offer: Offer?) {
         synchronized(lock) {
@@ -475,9 +511,20 @@ internal class CloudSync(
     private val localIo: LocalIo = LocalIo.DIRECT,
     private val marks: CloudMarks = CloudMarks(null),
     private val log: (String) -> Unit = {},
+    /** Monotonic clock for the launch check's one 2 s deadline (tests inject one). */
+    private val nanoClock: () -> Long = System::nanoTime,
+    /** What an earlier probe of this server found (kept in the preferences), if anything. */
+    initialProbe: PreconditionProbe? = null,
+    /** Called with a HONOURED or IGNORED probe result so the glue can keep it. */
+    private val onProbe: (PreconditionProbe) -> Unit = {},
 ) {
-    private val launchDav: WebDavApi = dav.withTimeouts(DavTimeouts.LAUNCH_CHECK)
     private val lock = ReentrantLock()
+
+    /** Set (once, for good) when the account changed: this engine then writes nothing more. */
+    @Volatile private var retired = false
+    private val retireLock = Any()
+
+    @Volatile private var probe: PreconditionProbe? = initialProbe?.takeIf { it != PreconditionProbe.UNKNOWN }
     private val pending = LinkedHashMap<SaveKey, CloudConflict>()
     private val flags = ConcurrentHashMap<String, Set<String>>()
 
@@ -487,6 +534,46 @@ internal class CloudSync(
     /** The last finished report of syncAll/syncGame, for the status line. */
     @Volatile var lastReport: SyncReport? = null
         private set
+
+    /**
+     * The player switched to another server or user. After this returns the engine records no
+     * base, sets no mark, writes nothing local and uploads nothing (a task already running
+     * stops at its next step), so the caller can clear the old server's bases without a late
+     * write undoing it.
+     */
+    fun retire() {
+        synchronized(retireLock) { retired = true }
+    }
+
+    /** True when the probe found that the server ignores conditional PUTs (no replacing). */
+    fun preconditionsIgnored(): Boolean = probe == PreconditionProbe.IGNORED
+
+    /** The probe result so far (null: not run, or inconclusive). */
+    fun preconditionProbe(): PreconditionProbe? = probe
+
+    /** Runs the precondition probe once per engine (an inconclusive result is retried next time). */
+    private fun ensureProbe(client: WebDavApi): PreconditionProbe {
+        probe?.let { return it }
+        val result = CloudProbe.run(client)
+        if (result != PreconditionProbe.UNKNOWN) {
+            probe = result
+            log("cloud: server preconditions $result")
+            try {
+                onProbe(result)
+            } catch (e: Exception) {
+                // the glue's bookkeeping never stops a sync
+            }
+        }
+        return result
+    }
+
+    private fun markStale(game: LibraryGame) {
+        synchronized(retireLock) { if (!retired) marks.markStale(game.core, game.saveStem) }
+    }
+
+    private fun setOffer(game: LibraryGame, offer: CloudMarks.Offer?) {
+        synchronized(retireLock) { if (offer == null || !retired) marks.setOffer(game.core, game.saveStem, offer) }
+    }
 
     /** True until some file has a cloud base: the next Sync Now shows the first-sync plan. */
     fun isFirstSync(): Boolean = index.all().none { it.cloudBaseSha != null }
@@ -502,12 +589,14 @@ internal class CloudSync(
      * call again with [confirmedFirstSync] after the player said yes.
      */
     fun syncAll(library: LibraryIndex, confirmedFirstSync: Boolean = false): SyncOutcome {
+        if (retired) return SyncOutcome.NotStarted
         if (isPlaying()) return SyncOutcome.GameRunning
         if (!lock.tryLock()) return SyncOutcome.AlreadyRunning
         try {
+            if (isFirstSync()) ensureProbe(dav) // before the plan, so the plan can warn
             if (isFirstSync() && !confirmedFirstSync) {
                 val plan = when (val planned = buildPlan(library)) {
-                    is DavOk -> planned.value
+                    is DavOk -> planned.value.copy(preconditionsIgnored = preconditionsIgnored())
                     is DavFailure -> return SyncOutcome.Unreachable(planned)
                 }
                 if (plan.needsConfirmation) return SyncOutcome.NeedsFirstSyncConfirmation(plan)
@@ -533,6 +622,7 @@ internal class CloudSync(
      * before the first sync was confirmed. Waits up to [EXIT_LOCK_WAIT_MS] for a running sync.
      */
     fun syncGame(game: LibraryGame): SyncOutcome {
+        if (retired) return SyncOutcome.NotStarted
         if (isPlaying()) return SyncOutcome.GameRunning
         if (isFirstSync()) return SyncOutcome.NotStarted
         if (!tryLock(EXIT_LOCK_WAIT_MS)) return SyncOutcome.AlreadyRunning
@@ -554,6 +644,7 @@ internal class CloudSync(
 
     /** Applies the player's choice for [conflict]. Both copies are re-read first. */
     fun resolve(conflict: CloudConflict, resolution: Resolution): ResolveResult {
+        if (retired) return ResolveResult.Failed("the server account changed")
         if (isPlaying()) return ResolveResult.Failed("a game is running")
         if (!tryLock(EXIT_LOCK_WAIT_MS)) return ResolveResult.Failed("a sync is running")
         try {
@@ -652,40 +743,43 @@ internal class CloudSync(
     fun launchCheck(game: LibraryGame, waitForCloud: Boolean): LaunchCheck {
         try {
             val key = game.primaryKey
-            if (!CloudLayout.syncable(key) || isFirstSync()) return LaunchCheck.Proceed
+            if (retired || !CloudLayout.syncable(key) || isFirstSync()) return LaunchCheck.Proceed
             if (!waitForCloud) return pendingOffer(game)
+            // One 2 s deadline for everything below (stat, GET, the lock wait): every request gets
+            // the time that is left, and host lookups inside it are bounded by the same budget.
+            val budget = BudgetedDav(dav, LAUNCH_BUDGET_MS, nanoClock)
             val base: SaveIndexEntry? = index.get(key)
-            val entry = when (val check = source.check(key)) {
-                is RemoteCheck.Unreachable -> {
-                    if (base?.cloudBaseSha != null) marks.markStale(game.core, game.saveStem)
+            val entry = when (val r = statLookup(budget, key)) {
+                is RemoteLookup.Failed -> {
+                    if (base?.cloudBaseSha != null) markStale(game)
                     return LaunchCheck.NotChecked
                 }
-                RemoteCheck.Absent -> return LaunchCheck.Proceed
-                is RemoteCheck.Found -> check.entry
+                RemoteLookup.Absent -> return LaunchCheck.Proceed
+                is RemoteLookup.Found -> if (r.entry.isDir) return LaunchCheck.Proceed else r.entry
             }
             if (base == null) return LaunchCheck.Proceed
             val baseSha = base.cloudBaseSha ?: return LaunchCheck.Proceed // never synced: the sync asks
             if (remoteMatchesBase(entry, base)) {
                 marks.clearStale(game.core, game.saveStem)
-                marks.setOffer(game.core, game.saveStem, null)
+                setOffer(game, null)
                 return LaunchCheck.Proceed
             }
             val localSha = localPrimarySha(game) ?: return LaunchCheck.Proceed // no local save: LaunchRestore
             if (localSha != baseSha) {
                 // Both changed: the player plays this device's save; the next sync must ask.
-                marks.markStale(game.core, game.saveStem)
+                markStale(game)
                 return LaunchCheck.Proceed
             }
-            if (!tryLock(LAUNCH_LOCK_WAIT_MS)) {
-                marks.markStale(game.core, game.saveStem)
+            if (!tryLock(minOf(LAUNCH_LOCK_WAIT_MS, budget.leftMillis().coerceAtLeast(0L)))) {
+                markStale(game)
                 return LaunchCheck.NotChecked
             }
             try {
-                val run = Run(launchDav, forLaunch = true)
-                syncOneGame(game, run, launchDav)
+                val run = Run(budget, forLaunch = true)
+                syncOneGame(game, run, budget, prefetched = key to entry)
                 val pulled = run.report.pulled.toList()
-                if (run.report.problems > 0) marks.markStale(game.core, game.saveStem)
-                marks.setOffer(game.core, game.saveStem, null)
+                if (run.report.problems > 0) markStale(game)
+                setOffer(game, null)
                 if (pulled.isNotEmpty()) return LaunchCheck.Pulled(pulled)
                 return if (run.report.problems > 0) LaunchCheck.NotChecked else LaunchCheck.Proceed
             } finally {
@@ -706,11 +800,11 @@ internal class CloudSync(
     fun backgroundCheck(game: LibraryGame) {
         try {
             val key = game.primaryKey
-            if (!CloudLayout.syncable(key) || isFirstSync()) return
+            if (retired || !CloudLayout.syncable(key) || isFirstSync()) return
             val base = index.get(key) ?: return
             val baseSha = base.cloudBaseSha ?: return
             when (val r = statLookup(dav, key)) {
-                is RemoteLookup.Failed -> marks.markStale(game.core, game.saveStem)
+                is RemoteLookup.Failed -> markStale(game)
                 RemoteLookup.Absent -> {}
                 is RemoteLookup.Found -> {
                     val entry = r.entry
@@ -719,9 +813,9 @@ internal class CloudSync(
                         marks.clearStale(game.core, game.saveStem)
                         return
                     }
-                    marks.markStale(game.core, game.saveStem)
+                    markStale(game)
                     if (entry.size > 0 && entry.size <= SaveKinds.MAX_SAVE && localPrimarySha(game) == baseSha) {
-                        marks.setOffer(game.core, game.saveStem, CloudMarks.Offer(entry.etag, entry.mtime, entry.size))
+                        setOffer(game, CloudMarks.Offer(entry.etag, entry.mtime, entry.size))
                     }
                 }
             }
@@ -732,7 +826,7 @@ internal class CloudSync(
 
     /** The player took the offer: download (backup "cloud" first, adopt marker). */
     fun acceptOffer(game: LibraryGame): SyncOutcome {
-        marks.setOffer(game.core, game.saveStem, null)
+        setOffer(game, null)
         val outcome = syncGame(game)
         if (outcome is SyncOutcome.Done && outcome.report.problems == 0) marks.clearStale(game.core, game.saveStem)
         return outcome
@@ -740,7 +834,7 @@ internal class CloudSync(
 
     /** The player declined: forget the offer; the game stays marked (a later change ASKs). */
     fun declineOffer(game: LibraryGame) {
-        marks.setOffer(game.core, game.saveStem, null)
+        setOffer(game, null)
     }
 
     private fun pendingOffer(game: LibraryGame): LaunchCheck {
@@ -748,7 +842,7 @@ internal class CloudSync(
         val baseSha = index.get(game.primaryKey)?.cloudBaseSha
         if (baseSha == null || localPrimarySha(game) != baseSha) {
             // This device's save changed since (or is gone): no offer; the sync decides (and asks).
-            marks.setOffer(game.core, game.saveStem, null)
+            setOffer(game, null)
             return LaunchCheck.Proceed
         }
         val entry = DavEntry(CloudLayout.file(game.primaryKey), false, offer.size, offer.etag, offer.mtime)
@@ -800,6 +894,42 @@ internal class CloudSync(
 
     // -- Internals ---------------------------------------------------------------------------
 
+    /**
+     * The launch check's client: one deadline ([totalMillis] from now) for every request made
+     * through it. Each call goes out on a client whose time limits are what is left (connect and
+     * read capped at 2 s, total = the rest), so a stat followed by a GET can never add up to
+     * more than the one budget, and a call after the deadline fails at once without any I/O.
+     */
+    private class BudgetedDav(
+        private val base: WebDavApi,
+        totalMillis: Long,
+        private val nanoClock: () -> Long,
+    ) : WebDavApi {
+        private val deadline = nanoClock() + totalMillis * 1_000_000L
+
+        fun leftMillis(): Long = (deadline - nanoClock()) / 1_000_000L
+
+        private fun <T> within(block: (WebDavApi) -> DavResult<T>): DavResult<T> {
+            val left = leftMillis()
+            if (left <= 0L) return DavFailure.Network("the 2 s cloud check ran out of time")
+            val step = minOf(left, 2_000L).toInt()
+            return block(base.withTimeouts(DavTimeouts(step, step, left)))
+        }
+
+        override fun options() = within { it.options() }
+        override fun propfind(path: String, depth: Int) = within { it.propfind(path, depth) }
+        override fun stat(path: String) = within { it.stat(path) }
+        override fun head(path: String) = within { it.head(path) }
+        override fun get(path: String, maxBytes: Int) = within { it.get(path, maxBytes) }
+        override fun put(path: String, bytes: ByteArray, condition: PutCondition) =
+            within { it.put(path, bytes, condition) }
+        override fun mkcol(path: String) = within { it.mkcol(path) }
+        override fun mkdirs(path: String) = within { it.mkdirs(path) }
+        override fun copy(from: String, to: String, overwrite: Boolean) =
+            within { it.copy(from, to, overwrite) }
+        override fun withTimeouts(timeouts: DavTimeouts): WebDavApi = this
+    }
+
     private class LocalCopy(val bytes: ByteArray, val sha: String, val mtime: Long)
 
     private sealed class LocalRead {
@@ -823,6 +953,7 @@ internal class CloudSync(
         val remoteFile: DavFile?,
         val remoteSha: String?,
         val action: FileAction,
+        val reason: ConflictReason = ConflictReason.NEVER_SYNCED,
     )
 
     private class GamePlan(val game: LibraryGame, val location: SaveLocation, val keys: List<KeyPlan>)
@@ -1011,14 +1142,26 @@ internal class CloudSync(
             )
             val skipRecord = action == FileAction.RECORD_BASE && base != null &&
                 base.cloudBaseSha == local?.sha && base.cloudEtag != null && base.cloudEtag == remote?.etag
-            plans.add(KeyPlan(key, local, remote, remoteFile, remoteSha, if (skipRecord) FileAction.NOTHING else action))
+            val reason = when {
+                baseSha == null -> ConflictReason.NEVER_SYNCED
+                stale -> ConflictReason.UNCHECKED
+                else -> ConflictReason.CHANGED_BOTH
+            }
+            plans.add(KeyPlan(key, local, remote, remoteFile, remoteSha, if (skipRecord) FileAction.NOTHING else action, reason))
         }
         return GamePlan(game, location, plans)
     }
 
-    private fun syncOneGame(game: LibraryGame, run: Run, client: WebDavApi) {
+    private fun syncOneGame(
+        game: LibraryGame,
+        run: Run,
+        client: WebDavApi,
+        prefetched: Pair<SaveKey, DavEntry>? = null,
+    ) {
         val before = run.report.problems
-        val plan = planGame(game, run, { statLookup(client, it) }) ?: return
+        val plan = planGame(game, run, { k ->
+            if (prefetched != null && prefetched.first == k) RemoteLookup.Found(prefetched.second) else statLookup(client, k)
+        }) ?: return
         execute(plan, run, attempt = 0)
         afterGame(game, run, before)
     }
@@ -1034,6 +1177,11 @@ internal class CloudSync(
         val pulls = LinkedHashMap<String, Pulled>()
         val raced = ArrayList<SaveKey>()
         for (k in plan.keys) {
+            if (retired) {
+                run.report.skipped.add("${k.key.path}: the server account changed; sync stopped")
+                run.report.problems++
+                break
+            }
             when (k.action) {
                 FileAction.NOTHING -> {}
                 FileAction.RECORD_BASE -> {
@@ -1042,6 +1190,24 @@ internal class CloudSync(
                 }
                 FileAction.PUSH_NEW, FileAction.PUSH, FileAction.LOCAL_WINS -> {
                     if (run.forLaunch) continue // uploads wait for the game's exit
+                    if (k.action == FileAction.PUSH_NEW && k.remote == null) {
+                        // The listing may be minutes old: look once more right before creating.
+                        when (val again = statLookup(run.dav, k.key)) {
+                            RemoteLookup.Absent -> {}
+                            is RemoteLookup.Found -> {
+                                if (again.entry.isDir) {
+                                    run.report.skipped.add("${k.key.path}: is a folder on the server")
+                                } else {
+                                    raced.add(k.key) // appeared meanwhile: look again, once
+                                }
+                                continue
+                            }
+                            is RemoteLookup.Failed -> {
+                                run.error("${k.key.path}: ${again.failure}")
+                                continue
+                            }
+                        }
+                    }
                     when (val r = push(k.key, k.local!!, k.remote, run.dav, versionsDone = false)) {
                         PushResult.Ok -> {
                             run.report.pushed.add(k.key)
@@ -1076,7 +1242,7 @@ internal class CloudSync(
                     val remote = k.remote!!
                     val conflict = CloudConflict(
                         game, k.key, local.sha, local.bytes.size.toLong(), local.mtime,
-                        remote.etag, k.remoteSha, remote.size, remote.mtime,
+                        remote.etag, k.remoteSha, remote.size, remote.mtime, k.reason,
                     )
                     synchronized(pending) { pending[k.key] = conflict }
                     run.report.conflicts.add(conflict)
@@ -1101,7 +1267,11 @@ internal class CloudSync(
 
     private fun recordBase(key: SaveKey, sha: String, etag: String?) {
         val now = clock()
-        index.update(key) { it.copy(cloudBaseSha = sha, cloudEtag = etag, cloudSyncedAt = now) }
+        // Under the retire lock: once retire() has returned no base is written for the old server.
+        synchronized(retireLock) {
+            if (retired) return
+            index.update(key) { it.copy(cloudBaseSha = sha, cloudEtag = etag, cloudSyncedAt = now) }
+        }
     }
 
     /** The remote bytes of [k] (already downloaded, or a GET now); null after recording why not. */
@@ -1140,6 +1310,7 @@ internal class CloudSync(
         val location = plan.location
         val primary = SaveKinds.PRIMARY_EXT
         val result: RestoreResult = localIo.call {
+            if (retired) return@call RestoreResult.Failed("the server account changed")
             if (!run.forLaunch && isPlaying()) return@call RestoreResult.Failed("a game is running")
             val backup = try {
                 backups.before(game, BackupReason.CLOUD)
@@ -1199,15 +1370,25 @@ internal class CloudSync(
      * still does not exist. 412 -> [PushResult.Raced]; the caller re-plans.
      */
     private fun push(key: SaveKey, local: LocalCopy, remote: DavEntry?, client: WebDavApi, versionsDone: Boolean): PushResult {
+        if (retired) return PushResult.Failed("the server account changed; not uploaded")
         val path = CloudLayout.file(key)
         val condition: PutCondition = if (remote == null) {
             PutCondition.CreateOnly
         } else {
             val etag = remote.etag ?: return PushResult.Failed("the server sent no ETag; not replaced")
-            if (remote.size != 0L && !versionsDone && !copyToVersions(key, client)) {
-                return PushResult.Failed("could not keep the old cloud copy in _versions; not replaced")
+            if (ensureProbe(client) == PreconditionProbe.IGNORED) {
+                return PushResult.Failed(
+                    "this server ignores conditional uploads, so it never replaces a cloud copy " +
+                        "(tools/save-server/save_server.py does)",
+                )
             }
             PutCondition.IfMatch(etag)
+        }
+        // Whatever is on the server right now goes to _versions first, a new file included: the
+        // listing can be stale and a server that ignores If-None-Match would overwrite silently.
+        // (An empty remote has nothing worth keeping; a missing one answers 404 = nothing to copy.)
+        if (!versionsDone && !(remote != null && remote.size == 0L) && !copyToVersions(key, client)) {
+            return PushResult.Failed("could not keep the old cloud copy in _versions; not replaced")
         }
         var r = client.put(path, local.bytes, condition)
         if (r is DavFailure.Conflict) {
@@ -1228,7 +1409,6 @@ internal class CloudSync(
     /** COPY (Overwrite: F) the current remote file of [key] into `_versions/`. True when kept or gone. */
     private fun copyToVersions(key: SaveKey, client: WebDavApi): Boolean {
         val from = CloudLayout.file(key)
-        client.mkdirs(CloudLayout.versionsDir(key))
         val now = clock()
         val device = device()
         var step = 0
@@ -1238,8 +1418,8 @@ internal class CloudSync(
             when (val r = client.copy(from, to, overwrite = false)) {
                 is DavOk -> return true
                 is DavFailure.PreconditionFailed -> step++ // a version with that name exists: next second
-                is DavFailure.Conflict -> client.mkdirs(CloudLayout.versionsDir(key))
-                is DavFailure.NotFound -> return true // nothing left to keep; the If-Match PUT then fails
+                is DavFailure.Conflict -> client.mkdirs(CloudLayout.versionsDir(key)) // folder missing: make it, retry
+                is DavFailure.NotFound -> return true // nothing there to keep (a new file); an If-Match PUT then fails
                 is DavFailure -> {
                     log("cloud: could not copy $from to _versions: $r")
                     return false
@@ -1397,7 +1577,7 @@ internal class CloudSync(
                             conflicts.add(
                                 CloudConflict(
                                     game, k.key, local.sha, local.bytes.size.toLong(), local.mtime,
-                                    remote.etag, k.remoteSha, remote.size, remote.mtime,
+                                    remote.etag, k.remoteSha, remote.size, remote.mtime, k.reason,
                                 ),
                             )
                         }
@@ -1422,6 +1602,9 @@ internal class CloudSync(
 
         /** How long the launch check waits for a running sync before giving up ("not checked"). */
         const val LAUNCH_LOCK_WAIT_MS = 300L
+
+        /** The whole launch check: one deadline for every request and the lock wait. */
+        const val LAUNCH_BUDGET_MS = 2_000L
 
         private const val MAX_NAME_TRIES = 10
     }

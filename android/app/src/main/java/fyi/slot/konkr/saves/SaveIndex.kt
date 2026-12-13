@@ -56,6 +56,21 @@ internal class SaveIndex private constructor(private val file: File) {
             new
         }
 
+    /**
+     * Forgets the cloud three-way base of every entry (the account changed: the base described
+     * the old server) with ONE rewrite of the file. Returns how many entries had one.
+     */
+    fun clearCloudBases(): Int = synchronized(lock) {
+        var cleared = 0
+        for ((key, e) in entries.entries.toList()) {
+            if (e.cloudBaseSha == null && e.cloudEtag == null && e.cloudSyncedAt == 0L) continue
+            entries[key] = e.copy(cloudBaseSha = null, cloudEtag = null, cloudSyncedAt = 0L)
+            cleared++
+        }
+        if (cleared > 0) persist()
+        cleared
+    }
+
     /** Forgets [key]; true when it was there. */
     fun remove(key: SaveKey): Boolean = synchronized(lock) {
         val had = entries.remove(key) != null

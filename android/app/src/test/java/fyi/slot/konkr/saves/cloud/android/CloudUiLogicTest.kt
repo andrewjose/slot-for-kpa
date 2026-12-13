@@ -13,6 +13,9 @@ import fyi.slot.konkr.saves.SaveMirror
 import fyi.slot.konkr.saves.SaveRestore
 import fyi.slot.konkr.saves.sha256Hex
 import fyi.slot.konkr.saves.cloud.CloudMarks
+import fyi.slot.konkr.saves.cloud.CloudConflict
+import fyi.slot.konkr.saves.cloud.ConflictReason
+import fyi.slot.konkr.saves.cloud.PreconditionProbe
 import fyi.slot.konkr.saves.cloud.CloudSync
 import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.FileAction
@@ -69,6 +72,47 @@ class CloudUiLogicTest {
         val empty = CloudUiText.page("", "", "Pixel", enabled = false, wait = false, status = "", firstSyncPending = null, conflicts = 0)
         assertTrue(empty.startsWith("No server set"))
         assertTrue(empty.lines().size <= 5)
+    }
+
+    @Test fun conflictWordingFollowsTheReason() {
+        val g = testGame("Game.gba", "mGBA")
+        fun text(r: ConflictReason) = CloudUiText.conflict(
+            CloudConflict(g, g.primaryKey, "a", 100, t0, "\"e\"", "b", 200, t0 + 1000, r),
+        ) { "T$it" }
+        val never = text(ConflictReason.NEVER_SYNCED)
+        assertTrue(never, never.contains("were never synced"))
+        val both = text(ConflictReason.CHANGED_BOTH)
+        assertTrue(both, both.contains("both changed since the last sync") && !both.contains("never synced"))
+        val unchecked = text(ConflictReason.UNCHECKED)
+        assertTrue(unchecked, unchecked.contains("without the cloud being checked") && !unchecked.contains("never synced"))
+        for (t in listOf(never, both, unchecked)) assertTrue(t.endsWith("Which one should be kept?"))
+    }
+
+    @Test fun aNewServerOrUserNeedsTheTypedPassword() {
+        val rule = CloudUiText::mustRetypePassword
+        // first setup: nothing stored to protect
+        assertFalse(rule("", "", "https://pc.ts.net", "andrew"))
+        // same server and user (case and trailing slash do not matter): the stored password stays
+        assertFalse(rule("https://pc.ts.net", "andrew", "https://PC.ts.net/", "andrew"))
+        assertFalse(rule("https://pc.ts.net/dav", "andrew", "https://pc.ts.net/other", "andrew"))
+        // another host, port or user: retype
+        assertTrue(rule("https://pc.ts.net", "andrew", "https://evil.example", "andrew"))
+        assertTrue(rule("https://pc.ts.net", "andrew", "https://pc.ts.net:8443", "andrew"))
+        assertTrue(rule("https://pc.ts.net", "andrew", "https://pc.ts.net", "guest"))
+        assertEquals("Enter the password for the new server.", CloudUiText.RETYPE_PASSWORD)
+    }
+
+    @Test fun theIgnoredPreconditionsWarningHasItsOwnLineOnThePageAndInTestConnection() {
+        val page = CloudUiText.page(
+            "https://pc.ts.net", "andrew", "Pocket", enabled = true, wait = false, status = "Synced.",
+            firstSyncPending = false, conflicts = 1, preconditionsIgnored = true,
+        )
+        assertEquals(5, page.lines().size)
+        assertTrue(page, page.lines()[1] == CloudUiText.PRECONDITIONS_WARNING)
+        val plain = CloudUiText.page("https://pc.ts.net", "a", "P", true, false, "", false, 0)
+        assertFalse(plain.contains("WARNING"))
+        assertTrue(CloudUiText.probeText(PreconditionProbe.IGNORED).contains("save_server.py"))
+        assertTrue(CloudUiText.probeText(PreconditionProbe.HONOURED).contains("supported"))
     }
 
     @Test fun statusAndToastTexts() {
@@ -159,7 +203,7 @@ class CloudUiLogicTest {
         val env = Env()
         val other = env.game("Other.gba")
         env.local(other, "O")
-        assertTrue(env.sync.syncAll(env.library()) is SyncOutcome.Done) // first sync: nothing to restore or ask
+        assertTrue(env.sync.syncAll(env.library(), confirmedFirstSync = true) is SyncOutcome.Done) // first sync, confirmed
         val g = env.game("Game.gba")
         env.remote(g, "CLOUD")
 
@@ -182,7 +226,7 @@ class CloudUiLogicTest {
         val env = Env()
         val other = env.game("Other.gba")
         env.local(other, "O")
-        env.sync.syncAll(env.library())
+        env.sync.syncAll(env.library(), confirmedFirstSync = true)
         val g = env.game("Game.gba")
         env.remote(g, "CLOUD")
         val r = env.missing(g, record = false) as CloudMissingSave.Result.Restored

@@ -119,4 +119,22 @@ class SaveIndexTest {
         )
         assertEquals(entries, SaveIndex.parse(SaveIndex.render(entries)))
     }
+
+    @Test fun clearCloudBasesResetsOnlyTheCloudFieldsWithOneWrite() {
+        val f = file()
+        val idx = SaveIndex.open(f)
+        idx.update(k1) { it.copy(mirrorSha = "aa", mirroredAt = 100, cloudBaseSha = "cc", cloudEtag = "\"e1\"", cloudSyncedAt = 5) }
+        idx.update(k2) { it.copy(cloudEtag = "\"e2\"") }
+        val k3 = SaveKey("mGBA", "Other", "srm")
+        idx.update(k3) { it.copy(mirrorSha = "zz", mirroredAt = 9) }
+        assertEquals(2, idx.clearCloudBases())
+        assertEquals(SaveIndexEntry(k1, "aa", 100, null, null, 0), idx.get(k1))
+        assertEquals(SaveIndexEntry(k2), idx.get(k2))
+        assertEquals(SaveIndexEntry(k3, "zz", 9, null, null, 0), idx.get(k3))
+        // persisted
+        val again = SaveIndex.open(f)
+        assertTrue(again.all().none { it.cloudBaseSha != null || it.cloudEtag != null || it.cloudSyncedAt != 0L })
+        assertEquals("aa", again.get(k1)?.mirrorSha)
+        assertEquals(0, idx.clearCloudBases())
+    }
 }

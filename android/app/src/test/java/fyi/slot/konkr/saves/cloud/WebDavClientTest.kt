@@ -853,6 +853,29 @@ class WebDavClientTest {
     }
 
     @Test
+    fun doctypeBeyondFirst64KiBIsRefused() {
+        val pad = " ".repeat(100 * 1024)
+        val late = "<?xml version=\"1.0\"?>$pad<!DOCTYPE m [<!ENTITY a \"b\">]><D:multistatus xmlns:D=\"DAV:\"/>".toByteArray()
+        assertNull(DavXml.parseMultistatus(late, emptyList()))
+        val fine = "<?xml version=\"1.0\"?>$pad<D:multistatus xmlns:D=\"DAV:\"/>".toByteArray()
+        assertEquals(emptyList<DavEntry>(), DavXml.parseMultistatus(fine, emptyList()))
+    }
+
+    @Test
+    fun refusesUtf16Utf32NulAndOtherEncodings() {
+        val body = "<?xml version=\"1.0\"?><!DOCTYPE m []><D:multistatus xmlns:D=\"DAV:\"/>"
+        assertNull(DavXml.parseMultistatus(byteArrayOf(0xFE.toByte(), 0xFF.toByte()) + body.toByteArray(Charsets.UTF_16BE), emptyList()))
+        assertNull(DavXml.parseMultistatus(byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + body.toByteArray(Charsets.UTF_16LE), emptyList()))
+        assertNull(DavXml.parseMultistatus(body.toByteArray(Charsets.UTF_16LE), emptyList()))
+        assertNull(DavXml.parseMultistatus("<D:multistatus xmlns:D=\"DAV:\"/>\u0000".toByteArray(), emptyList()))
+        assertNull(DavXml.parseMultistatus("<?xml version=\"1.0\" encoding=\"UTF-16\"?><D:multistatus xmlns:D=\"DAV:\"/>".toByteArray(), emptyList()))
+        assertNull(DavXml.parseMultistatus("<?xml version='1.0' encoding='ISO-8859-1'?><D:multistatus xmlns:D=\"DAV:\"/>".toByteArray(), emptyList()))
+        val ok = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><D:multistatus xmlns:D=\"DAV:\"/>".toByteArray()
+        assertEquals(emptyList<DavEntry>(), DavXml.parseMultistatus(ok, emptyList()))
+        assertEquals(emptyList<DavEntry>(), DavXml.parseMultistatus(byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + ok, emptyList()))
+    }
+
+    @Test
     fun httpDates() {
         assertEquals(Instant.parse("2026-12-13T10:15:00Z").toEpochMilli(), DavXml.parseHttpDate("Sun, 13 Dec 2026 10:15:00 GMT"))
         assertEquals(0L, DavXml.parseHttpDate(null))

@@ -48,6 +48,7 @@ internal class FakeWebDav private constructor(
         var networkDown = false
         var fail: (method: String, path: String) -> DavFailure? = { _, _ -> null }
         var beforePut: (path: String) -> Unit = {}
+        var honourPreconditions = true
         val timeoutsSeen = ArrayList<DavTimeouts>()
     }
 
@@ -70,6 +71,11 @@ internal class FakeWebDav private constructor(
     var beforePut: (path: String) -> Unit
         get() = state.beforePut
         set(value) { state.beforePut = value }
+
+    /** False: If-None-Match / If-Match are ignored (a sloppy server): every PUT just overwrites. */
+    var honourPreconditions: Boolean
+        get() = state.honourPreconditions
+        set(value) { state.honourPreconditions = value }
 
     val requests: List<String> get() = state.requests
     val violations: List<String> get() = state.violations
@@ -169,8 +175,9 @@ internal class FakeWebDav private constructor(
         val old = state.files[p]
         when (condition) {
             PutCondition.Unconditional -> if (isSave(p)) state.violations.add("unconditional PUT of a save: $p")
-            PutCondition.CreateOnly -> if (old != null) return DavFailure.PreconditionFailed(p)
-            is PutCondition.IfMatch -> if (old == null || old.etag != condition.etag) return DavFailure.PreconditionFailed(p)
+            PutCondition.CreateOnly -> if (old != null && state.honourPreconditions) return DavFailure.PreconditionFailed(p)
+            is PutCondition.IfMatch ->
+                if (state.honourPreconditions && (old == null || old.etag != condition.etag)) return DavFailure.PreconditionFailed(p)
         }
         if (old != null && old.bytes.isNotEmpty() && isSave(p)) {
             val kept = state.files.any { (f, n) -> f.startsWith(VERSIONS_PREFIX) && n.bytes.contentEquals(old.bytes) }
@@ -219,7 +226,7 @@ internal class FakeWebDav private constructor(
 
     override fun withTimeouts(timeouts: DavTimeouts): WebDavApi {
         state.timeoutsSeen.add(timeouts)
-        return FakeWebDav(state, if (timeouts == DavTimeouts.LAUNCH_CHECK) " [launch]" else " [custom]")
+        return FakeWebDav(state, if (timeouts.totalMillis in 1..2_000L && timeouts.connectMillis <= 2_000) " [launch]" else " [custom]")
     }
 
     // -- internals ---------------------------------------------------------------------------

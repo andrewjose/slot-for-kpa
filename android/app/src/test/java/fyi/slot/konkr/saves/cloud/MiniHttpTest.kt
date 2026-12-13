@@ -270,6 +270,21 @@ class MiniHttpTest {
     }
 
     @Test
+    fun tooManyInterimResponsesAreRefused() {
+        val five = "HTTP/1.1 102 Processing\r\n\r\n".repeat(5)
+        val ok = server(RawServer.reply(five + "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"))
+        assertEquals(200, get(ok).status)
+        val six = "HTTP/1.1 102 Processing\r\n\r\n".repeat(6)
+        val bad = server(RawServer.reply(six + "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"))
+        try {
+            get(bad)
+            fail("expected a protocol error")
+        } catch (e: HttpProtocolException) {
+            assertTrue(e.message!!.contains("interim"))
+        }
+    }
+
+    @Test
     fun statusLineWithoutReasonIsAccepted() {
         // com.sun.net.httpserver writes "HTTP/1.1 207 " for codes it has no phrase for.
         val s = server(RawServer.reply("HTTP/1.1 207 \r\nContent-Length: 2\r\n\r\nok"))
@@ -362,6 +377,29 @@ class MiniHttpTest {
         } catch (e: SocketTimeoutException) {
         }
         assertTrue((System.nanoTime() - t0) / 1_000_000 < 2_500)
+    }
+
+    @Test
+    fun hostLookupIsBoundedByTheBudget() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val http = MiniHttp(
+            cleartextAllowed = { true },
+            resolver = { _ ->
+                gate.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                java.net.InetAddress.getLoopbackAddress()
+            },
+        )
+        val t0 = System.nanoTime()
+        try {
+            http.execute(HttpRequest("GET", URI("http://slow.example.test:1/")), HttpLimits(2_000, 2_000, totalMillis = 500, maxBody = 1024))
+            fail("no timeout")
+        } catch (e: SocketTimeoutException) {
+            assertTrue(e.message!!.contains("lookup"))
+        } finally {
+            gate.countDown()
+        }
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertTrue("took $ms ms", ms < 1_500)
     }
 
     @Test

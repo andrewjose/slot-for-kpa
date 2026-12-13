@@ -38,6 +38,7 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         const val K_ENABLED = "enabled"
         const val K_WAIT = "waitBeforeLaunch"
         const val K_STATUS = "lastStatus"
+        const val K_PRECOND = "preconditions"
     }
 
     /** Server address, stored trimmed; trailing slashes are dropped. */
@@ -72,6 +73,17 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         get() = store.getString(K_STATUS).orEmpty()
         set(value) = store.putString(K_STATUS, value)
 
+    /**
+     * What the precondition probe found for the saved server ([PreconditionProbe] name), null
+     * when not probed. Reset whenever the server address or user changes.
+     */
+    internal var preconditions: PreconditionProbe?
+        get() = PreconditionProbe.parse(store.getString(K_PRECOND))
+        set(value) {
+            if (value == null || value == PreconditionProbe.UNKNOWN) store.remove(K_PRECOND)
+            else store.putString(K_PRECOND, value.name)
+        }
+
     /** True when a sync can be attempted: on, with a server address and a user. */
     val configured: Boolean get() = enabled && url.isNotEmpty() && user.isNotEmpty()
 
@@ -93,6 +105,6 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
 
     /** Forget the account (sign out), keeping device name and the toggles. */
     fun clearCredentials() {
-        store.remove(K_URL); store.remove(K_USER); store.remove(K_PASSWORD)
+        store.remove(K_URL); store.remove(K_USER); store.remove(K_PASSWORD); store.remove(K_PRECOND)
     }
 }

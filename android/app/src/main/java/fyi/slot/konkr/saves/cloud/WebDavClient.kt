@@ -400,8 +400,7 @@ internal object DavXml {
      * dropped. Null when the XML is unreadable or declares a DOCTYPE (refused: no entities, no XXE).
      */
     fun parseMultistatus(xml: ByteArray, baseSegments: List<String>): List<DavEntry>? {
-        val head = String(xml, 0, minOf(xml.size, 64 * 1024), Charsets.ISO_8859_1)
-        if (head.contains("<!DOCTYPE", ignoreCase = true) || head.contains("<!ENTITY", ignoreCase = true)) return null
+        if (!safeToParse(xml)) return null
         val doc = try {
             newFactory().newDocumentBuilder().parse(ByteArrayInputStream(xml))
         } catch (e: Exception) {
@@ -441,6 +440,33 @@ internal object DavXml {
             out += DavEntry(rel.joinToString("/"), isDir, if (isDir) -1L else size, if (isDir) null else etag, mtime)
         }
         return out
+    }
+
+    private val XML_ENCODING = Regex("^\\s*<\\?xml[^>]*?encoding\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
+
+    /**
+     * The guard that stands in for parser hardening on every platform: the whole body (at most
+     * [DAV_MAX_BODY]) is scanned for a DOCTYPE or ENTITY declaration, and anything the scan
+     * could be blind to is refused: NUL bytes and UTF-16/32 byte-order marks (the text would
+     * not be ASCII-visible), and a declared encoding other than UTF-8 / US-ASCII.
+     */
+    internal fun safeToParse(xml: ByteArray): Boolean {
+        if (xml.size > DAV_MAX_BODY) return false
+        if (xml.any { it.toInt() == 0 }) return false
+        if (xml.size >= 2) {
+            val b0 = xml[0].toInt() and 0xff
+            val b1 = xml[1].toInt() and 0xff
+            if ((b0 == 0xFE && b1 == 0xFF) || (b0 == 0xFF && b1 == 0xFE)) return false
+        }
+        val text = String(xml, Charsets.ISO_8859_1)
+        if (text.contains("<!DOCTYPE", ignoreCase = true) || text.contains("<!ENTITY", ignoreCase = true)) return false
+        val start = if (text.startsWith("\u00EF\u00BB\u00BF")) 3 else 0
+        val declared = XML_ENCODING.find(text.substring(start, minOf(text.length, start + 1024)))?.groupValues?.get(1)
+        if (declared != null) {
+            val enc = declared.trim().lowercase(Locale.ROOT)
+            if (enc != "utf-8" && enc != "utf8" && enc != "us-ascii") return false
+        }
+        return true
     }
 
     /** "Sun, 13 Dec 2026 10:15:00 GMT" -> epoch millis; 0 when absent or unreadable. */

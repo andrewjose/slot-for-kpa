@@ -29,7 +29,9 @@ import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.FirstSyncPlan
 import fyi.slot.konkr.saves.cloud.KeyValueStore
+import fyi.slot.konkr.saves.cloud.CloudProbe
 import fyi.slot.konkr.saves.cloud.LaunchCheck
+import fyi.slot.konkr.saves.cloud.PreconditionProbe
 import fyi.slot.konkr.saves.cloud.Redact
 import fyi.slot.konkr.saves.cloud.Resolution
 import fyi.slot.konkr.saves.cloud.Side
@@ -136,10 +138,14 @@ internal class CloudUi(
 
     private var engine: Engine? = null
 
+    /** True from saving a new server/user until the old server's sync bases are cleared. */
+    private val resettingBases = AtomicBoolean(false)
+
     /** The engine for the current account, or null when sync is off or not usable. */
     @Synchronized
     private fun engine(): Engine? {
         if (!prefs.configured) return null
+        if (resettingBases.get()) return null // the old server's bases are still being cleared
         val url = prefs.url
         if (CloudUiText.urlProblem(url) != null) return null
         val user = prefs.user
@@ -158,6 +164,8 @@ internal class CloudUi(
             localIo = localIo,
             marks = marks,
             log = { Log.i(TAG, it) },
+            initialProbe = prefs.preconditions,
+            onProbe = { prefs.preconditions = it },
         )
         val events = CloudEvents(sync, enabled = { prefs.configured }) { task ->
             val before = sync.lastReport
@@ -322,6 +330,7 @@ internal class CloudUi(
         val message = CloudUiText.page(
             prefs.url, prefs.user, prefs.deviceName, prefs.enabled, prefs.waitBeforeLaunch,
             redact(prefs.lastStatus), first, conflicts.size,
+            preconditionsIgnored = prefs.preconditions == PreconditionProbe.IGNORED,
         )
         screen(CloudUiText.TITLE, message) {
             go("SYNC NOW") { syncNow() }
@@ -355,9 +364,12 @@ internal class CloudUi(
                 val name = user.text.toString().trim()
                 val typed = password.text.toString()
                 val problem = CloudUiText.urlProblem(url)
+                val retype = CloudUiText.mustRetypePassword(prefs.url, prefs.user, url, name)
                 when {
                     problem != null -> dialog.setError(problem)
                     name.isEmpty() -> dialog.setError("Enter the user.")
+                    // A new server or user never inherits the saved password.
+                    retype && typed.isEmpty() -> dialog.setError(CloudUiText.RETYPE_PASSWORD)
                     else -> {
                         val deviceName = device.text.toString().trim()
                         leave {
@@ -374,27 +386,38 @@ internal class CloudUi(
     private fun saveAccount(url: String, user: String, password: String, device: String) {
         val oldUrl = prefs.url
         val oldUser = prefs.user
+        val retype = CloudUiText.mustRetypePassword(oldUrl, oldUser, url, user)
+        val switched = oldUrl.isNotEmpty() && (url.trim().trimEnd('/') != oldUrl || user != oldUser)
+        if (switched) {
+            // Stop the engine of the old server first: after retire() returns it records no base,
+            // sets no mark and writes nothing local, so the clearing below cannot be undone by a
+            // sync that is still running. New engines wait (engine() is null) until it is done.
+            resettingBases.set(true)
+            synchronized(this) {
+                engine?.sync?.retire()
+                engine = null
+            }
+        }
         prefs.url = url
         prefs.user = user
-        if (password.isNotEmpty()) prefs.password = password
+        if (retype) prefs.password = password // never carry the old password to a new server or user
+        else if (password.isNotEmpty()) prefs.password = password
         prefs.deviceName = device
+        if (switched) prefs.preconditions = null
         applySecrets()
-        val switched = oldUrl.isNotEmpty() && (prefs.url != oldUrl || prefs.user != oldUser)
         if (switched) {
             // The three-way base belongs to the old server: start over with a first sync (plan,
             // and a question for every file that differs) instead of trusting it.
             prefs.lastStatus = "New server or user: the first sync shows its plan first."
             gameLoader.execute {
                 try {
-                    var cleared = 0
-                    for (entry in saves.index.all()) {
-                        if (entry.cloudBaseSha == null && entry.cloudEtag == null) continue
-                        saves.index.update(entry.key) { it.copy(cloudBaseSha = null, cloudEtag = null, cloudSyncedAt = 0L) }
-                        cleared++
-                    }
+                    marks.clearAll() // stale marks and offers described the old server too
+                    val cleared = saves.index.clearCloudBases()
                     Log.i(TAG, "Cloud saves: account changed, $cleared sync records reset")
                 } catch (e: Exception) {
                     Log.w(TAG, "Cloud saves: could not reset sync records", e)
+                } finally {
+                    resettingBases.set(false)
                 }
             }
         }
@@ -455,8 +478,10 @@ internal class CloudUi(
                         is DavFailure.NotFound -> "not there yet (the first sync makes it)"
                         is DavFailure -> CloudUiText.describe(s)
                     }
+                    val probe = CloudProbe.run(dav)
+                    if (probe != PreconditionProbe.UNKNOWN) prefs.preconditions = probe
                     "Connected to ${CloudUiText.hostOf(url)}. WebDAV: $classes. " +
-                        "${CloudLayout.ROOT} folder: $folder."
+                        "${CloudLayout.ROOT} folder: $folder. ${CloudUiText.probeText(probe)}"
                 }
             }
             result("TEST CONNECTION", redact(text))

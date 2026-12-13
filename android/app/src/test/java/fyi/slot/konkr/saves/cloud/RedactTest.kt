@@ -80,4 +80,52 @@ class RedactTest {
     @Test fun longestSecretWins() {
         assertEquals("***", Redact.apply("abcdef", listOf("abc", "abcdef")))
     }
+
+    @Test(timeout = 5000) fun largeInputsStayLinear() {
+        val n = 100 * 1024
+        val inputs = listOf(
+            "x://".repeat(n / 4) + "@",
+            "a".repeat(n) + "://" + "b".repeat(n),
+            "http://" + "u".repeat(n) + "@h/",
+            "ab+.-".repeat(n / 5) + "@",
+            "://@".repeat(n / 4),
+            "a://".repeat(n / 4) + "A".repeat(n),
+        )
+        for (text in inputs) {
+            val t0 = System.nanoTime()
+            Redact.apply(text, listOf(pw))
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            assertTrue("took $ms ms for ${text.take(12)}", ms < 2000)
+        }
+    }
+
+    @Test fun userinfoNeedsBothMarkers() {
+        assertEquals("https://nas/x user", Redact.apply("https://nas/x user"))
+        assertEquals("a@b.c", Redact.apply("a@b.c"))
+    }
+
+    @Test fun userinfoSchemeMustStartAtBoundary() {
+        // the scheme is cut at 32 characters; the userinfo is still masked
+        val out = Redact.apply("see https://u:$pw@h/")
+        assertEquals("see https://***@h/", out)
+    }
+
+    @Test fun throwableChainIsRedacted() {
+        val inner = RuntimeException("connect to https://u:$pw@h/ failed")
+        val outer = java.io.IOException("outer says $pw", inner)
+        val text = Redact.throwable(outer, listOf(pw))
+        assertFalse(text, text.contains(pw))
+        assertTrue(text, text.startsWith("IOException: outer says ***"))
+        assertTrue(text, text.contains(" <- RuntimeException: connect to https://***@h/ failed"))
+    }
+
+    @Test fun throwableChainSurvivesCyclesAndNulls() {
+        val a = RuntimeException("a")
+        val b = RuntimeException("b", a)
+        a.initCause(b)
+        val text = Redact.throwable(b)
+        assertEquals("RuntimeException: b <- RuntimeException: a", text)
+        assertEquals("", Redact.throwable(null))
+        assertEquals("IllegalStateException: ", Redact.throwable(IllegalStateException()))
+    }
 }

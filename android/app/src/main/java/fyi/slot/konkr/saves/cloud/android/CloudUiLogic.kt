@@ -12,12 +12,14 @@ import fyi.slot.konkr.saves.SaveLocator
 import fyi.slot.konkr.saves.SaveRestore
 import fyi.slot.konkr.saves.SaveSource
 import fyi.slot.konkr.saves.cloud.CloudConflict
+import fyi.slot.konkr.saves.cloud.ConflictReason
 import fyi.slot.konkr.saves.cloud.CloudLayout
 import fyi.slot.konkr.saves.cloud.CloudSource
 import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.LocalIo
 import fyi.slot.konkr.saves.cloud.MiniHttp
+import fyi.slot.konkr.saves.cloud.PreconditionProbe
 import fyi.slot.konkr.saves.cloud.RemoteCheck
 import fyi.slot.konkr.saves.cloud.ResolveResult
 import fyi.slot.konkr.saves.cloud.SyncOutcome
@@ -120,6 +122,7 @@ internal object CloudUiText {
         status: String,
         firstSyncPending: Boolean?,
         conflicts: Int,
+        preconditionsIgnored: Boolean = false,
     ): String {
         val lines = ArrayList<String>()
         if (url.isEmpty()) {
@@ -129,6 +132,7 @@ internal object CloudUiText {
             lines.add("${hostOf(url)} as $who, this device: $device")
             urlProblem(url)?.let { lines.add(if (it == HTTP_REFUSED) HTTP_SHORT else it) }
         }
+        if (preconditionsIgnored && url.isNotEmpty()) lines.add(PRECONDITIONS_WARNING)
         val state = StringBuilder("Sync ${if (enabled) "ON" else "OFF"}, wait for cloud check ${if (wait) "ON" else "OFF"}.")
         if (firstSyncPending == true && url.isNotEmpty()) state.append(" First sync pending: SYNC NOW shows its plan.")
         lines.add(state.toString())
@@ -157,9 +161,51 @@ internal object CloudUiText {
     fun conflict(c: CloudConflict, time: (Long) -> String): String {
         fun side(mtime: Long, size: Long) =
             (if (mtime > 0) time(mtime) else "time unknown") + ", " + sizeText(size)
-        return "${c.game.title} (${c.key.ext}): this device's copy (${side(c.localMtime, c.localSize)}) and the " +
-            "cloud's (${side(c.remoteMtime, c.remoteSize)}) differ and were never synced. Which one should be kept?"
+        val copies = "this device's copy (${side(c.localMtime, c.localSize)}) and the " +
+            "cloud's (${side(c.remoteMtime, c.remoteSize)})"
+        val why = when (c.reason) {
+            ConflictReason.NEVER_SYNCED -> "differ and were never synced."
+            ConflictReason.CHANGED_BOTH ->
+                "both changed since the last sync, and the times cannot say which is newer."
+            ConflictReason.UNCHECKED ->
+                "differ: this game was played without the cloud being checked first, so nothing is picked for you."
+        }
+        return "${c.game.title} (${c.key.ext}): $copies $why Which one should be kept?"
     }
+
+    /** The shown name of a server for the "retype the password" rule: lower-case host and port. */
+    fun serverOf(url: String): String = try {
+        val u = URI(url.trim())
+        (u.host ?: url.trim()).lowercase() + ":" + u.port
+    } catch (e: Exception) {
+        url.trim().lowercase()
+    }
+
+    const val RETYPE_PASSWORD = "Enter the password for the new server."
+
+    /**
+     * True when saving the account must also take a freshly typed password: the server (host
+     * or port) or the user changed from a configured account, so the stored password must not
+     * be sent to the new place.
+     */
+    fun mustRetypePassword(oldUrl: String, oldUser: String, newUrl: String, newUser: String): Boolean {
+        if (oldUrl.isEmpty() && oldUser.isEmpty()) return false
+        return serverOf(oldUrl) != serverOf(newUrl) || oldUser != newUser
+    }
+
+    /** What TEST CONNECTION adds about conditional uploads. */
+    fun probeText(probe: PreconditionProbe): String = when (probe) {
+        PreconditionProbe.HONOURED -> "Conditional uploads: supported."
+        PreconditionProbe.IGNORED ->
+            "WARNING: this server ignores conditional uploads (If-None-Match). slot. will only add NEW saves " +
+                "and never replace a cloud copy. Use tools/save-server/save_server.py for full sync."
+        PreconditionProbe.UNKNOWN -> "Conditional uploads: could not be checked."
+    }
+
+    /** The page's warning line for a server that ignores conditional uploads. */
+    const val PRECONDITIONS_WARNING =
+        "WARNING: this server ignores conditional uploads: only new saves are added, nothing is replaced " +
+            "(use save_server.py)."
 
     fun resolved(result: ResolveResult, title: String): String = when (result) {
         ResolveResult.Done -> "Done: $title."

@@ -51,15 +51,14 @@ internal object SlotLog {
 
     private fun scrub(text: String?): String = Redact.apply(text, secrets)
 
-    /** The message for logcat: redacted. The throwable is kept only when its
-     *  own message has nothing to redact (its stack is useful), else its
-     *  redacted summary is folded into the text. */
+    /** The message for logcat: redacted. A throwable is always folded into the
+     *  text as its redacted cause chain (a cause's message can hold the
+     *  password too), so the raw throwable never reaches logcat. */
     private fun logcatText(message: String?, error: Throwable?): Pair<String, Throwable?> {
         val msg = scrub(message)
         if (error == null) return msg to null
-        val raw = error.message.orEmpty()
-        if (scrub(raw) == raw) return msg to error
-        return "$msg: ${error.javaClass.simpleName}: ${scrub(raw)}" to null
+        val folded = Redact.throwable(error, secrets)
+        return (if (msg.isEmpty()) folded else "$msg: $folded") to null
     }
 
     private fun toFile(priority: Int, tag: String?, message: String?, error: Throwable?) {
@@ -69,7 +68,7 @@ internal object SlotLog {
                 append(message.orEmpty())
                 if (error != null) {
                     if (isNotEmpty()) append(": ")
-                    append(error.javaClass.simpleName).append(": ").append(error.message.orEmpty())
+                    append(Redact.throwable(error, secrets))
                     error.stackTrace.firstOrNull()?.let { append(" at ").append(it.toString()) }
                 }
             }

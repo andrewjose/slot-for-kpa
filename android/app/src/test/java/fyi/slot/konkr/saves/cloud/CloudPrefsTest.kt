@@ -2,6 +2,7 @@ package fyi.slot.konkr.saves.cloud
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -65,5 +66,19 @@ class CloudPrefsTest {
         p.clearCredentials()
         assertEquals("", p.url); assertEquals("", p.user); assertEquals("", p.password)
         assertTrue(p.enabled); assertEquals("Thor", p.deviceName)
+    }
+
+    @Test fun preconditionProbeResultIsKeptAndForgottenWithTheAccount() {
+        val store = MemoryKeyValueStore()
+        val p = prefs(store)
+        assertNull(p.preconditions)
+        p.preconditions = PreconditionProbe.IGNORED
+        assertEquals(PreconditionProbe.IGNORED, prefs(store).preconditions)
+        p.preconditions = PreconditionProbe.UNKNOWN // inconclusive: not kept
+        assertNull(p.preconditions)
+        p.preconditions = PreconditionProbe.HONOURED
+        p.url = "https://x"
+        p.clearCredentials()
+        assertNull(p.preconditions)
     }
 }

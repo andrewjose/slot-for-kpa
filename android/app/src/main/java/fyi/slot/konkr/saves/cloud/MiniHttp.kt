@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -84,6 +85,7 @@ internal class MiniHttp(
     private val sslSocketFactory: () -> SSLSocketFactory = { SSLSocketFactory.getDefault() as SSLSocketFactory },
     private val hostnameVerifier: () -> HostnameVerifier = { HttpsURLConnection.getDefaultHostnameVerifier() },
     private val cleartextAllowed: (String) -> Boolean = { host -> MiniHttp.isLoopbackHost(host) },
+    private val resolver: (String) -> InetAddress = { host -> InetAddress.getByName(host) },
 ) : HttpTransport {
 
     override fun execute(request: HttpRequest, limits: HttpLimits): HttpResponse {
@@ -95,7 +97,8 @@ internal class MiniHttp(
         var socket: Socket = raw
         try {
             raw.tcpNoDelay = true
-            raw.connect(InetSocketAddress(target.host, target.port), stepTimeout(limits.connectMillis, deadline))
+            val address = resolve(target.host, limits, deadline)
+            raw.connect(InetSocketAddress(address, target.port), stepTimeout(limits.connectMillis, deadline))
             if (target.tls) socket = startTls(raw, target, limits, deadline)
             val out = BufferedOutputStream(socket.getOutputStream(), 16 * 1024)
             socket.soTimeout = stepTimeout(limits.readMillis, deadline)
@@ -115,6 +118,35 @@ internal class MiniHttp(
                 } catch (ignored: IOException) {
                 }
             }
+        }
+    }
+
+    /**
+     * The host's address. InetAddress.getByName cannot be interrupted or given a timeout, so a
+     * name is looked up on a helper thread and waited for at most the connect timeout (or the
+     * time left in the overall budget, whichever is smaller; 10 s at least when there is no
+     * budget). A literal IP address needs no lookup.
+     */
+    private fun resolve(host: String, limits: HttpLimits, deadline: Long): InetAddress {
+        if (isIpLiteral(host)) return resolver(host)
+        val waitMs = if (deadline == Long.MAX_VALUE) maxOf(limits.connectMillis, 10_000) else stepTimeout(limits.connectMillis, deadline)
+        val task = java.util.concurrent.FutureTask<InetAddress> { resolver(host) }
+        val thread = Thread(task, "slot-cloud-dns")
+        thread.isDaemon = true
+        thread.start()
+        try {
+            return task.get(waitMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            task.cancel(true)
+            throw SocketTimeoutException("host lookup timed out")
+        } catch (e: java.util.concurrent.ExecutionException) {
+            val cause = e.cause
+            if (cause is IOException) throw cause
+            throw IOException("host lookup failed: ${cause?.javaClass?.simpleName ?: "error"}")
+        } catch (e: InterruptedException) {
+            task.cancel(true)
+            Thread.currentThread().interrupt()
+            throw IOException("interrupted")
         }
     }
 
@@ -189,12 +221,16 @@ internal class MiniHttp(
         private const val MAX_LINE = 8 * 1024
         private const val MAX_HEADER_BYTES = 64 * 1024
         private const val MAX_HEADERS = 100
+        private const val MAX_INTERIM = 5
 
         /** The default cleartext policy: loopback only. */
         fun isLoopbackHost(host: String): Boolean {
             val h = host.removePrefix("[").removeSuffix("]").lowercase(Locale.ROOT)
             return h == "127.0.0.1" || h == "localhost"
         }
+
+        private fun isIpLiteral(host: String): Boolean =
+            host.contains(':') || (host.isNotEmpty() && host.all { it in '0'..'9' || it == '.' })
 
         private fun isPrintableAscii(s: String): Boolean = s.all { it.code in 0x20..0x7e || it == '\t' }
 
@@ -209,6 +245,7 @@ internal class MiniHttp(
         /** Parses one response from [input]. [method] decides whether a body follows (not for HEAD). */
         internal fun readResponse(input: InputStream, method: String, maxBody: Int): HttpResponse {
             var headerBytes = 0
+            var interim = 0
             while (true) {
                 val statusLine = readLine(input) ?: throw HttpProtocolException("no response")
                 headerBytes += statusLine.length
@@ -226,7 +263,10 @@ internal class MiniHttp(
                     headers += line.substring(0, colon).trim() to line.substring(colon + 1).trim()
                 }
                 // 1xx interim answers (100 Continue, 102 Processing) precede the real one.
-                if (status.first in 100..199) continue
+                if (status.first in 100..199) {
+                    if (++interim > MAX_INTERIM) throw HttpProtocolException("too many interim responses")
+                    continue
+                }
                 val body = readBody(input, method, status.first, headers, maxBody)
                 return HttpResponse(status.first, status.second, headers, body)
             }
