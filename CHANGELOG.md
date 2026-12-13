@@ -18,7 +18,7 @@ This changelog covers the public releases of slot. for Android, an Android port 
   - **Per-game pause:** Save Backups has CLOUD SYNC: ON / PAUSED (private setting, not exported); a paused game is skipped by SYNC NOW, the launch check, the eject upload, the background sync and save states, and counted as "paused". Pausing only skips.
   - **Server size warning:** TEST CONNECTION shows the server's used/free space (RFC 4331 quota, or a listing sum with rclone); once per session a toast and page line warn above 1 GiB used, under 500 MiB free or under 10% free, telling you to prune `_versions` by hand or move the data folder.
   - New pure `CloudGuards.kt` with named thresholds and `CloudGuardsTest`; engine tests in `CloudSyncTest`/`CloudStatesTest`. No Rust or server change.
-- Not verified on device; the Android glue (`CloudUi.kt`, `CloudStatesUi.kt`, the status bar drawing) is compiled only by CI. The pure Kotlin logic (431 tests with the safeguards), the server and snapshot tests (30 + 14) and the Rust lib tests ran locally.
+- Not verified on device; the Android glue (`CloudUi.kt`, `CloudStatesUi.kt`, the status bar drawing) is compiled only by CI. The pure Kotlin logic (432 tests with the safeguards), the server and snapshot tests (30 + 14) and the Rust lib tests ran locally.
 
 ## v3.0.17 — slot AJ (fork)
 

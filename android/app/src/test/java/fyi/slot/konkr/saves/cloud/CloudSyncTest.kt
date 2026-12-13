@@ -1290,4 +1290,16 @@ class CloudSyncTest {
         assertTrue(r.toString(), r is PreviousSave.Result.Failed)
         assertEquals("C", dev.localText())
     }
+
+    @Test fun g1TheLaunchCheckDoesNotPullAMuchSmallerCloudSaveAndSaysItAsks() {
+        val dev = Device()
+        dev.establish(big)
+        dev.remote("x", t0 + 10_000)
+        val check = dev.sync.launchCheck(dev.game, waitForCloud = true)
+        assertTrue(check.toString(), check is LaunchCheck.Asks)
+        assertEquals(ConflictReason.SHRINKS, (check as LaunchCheck.Asks).conflicts.single().reason)
+        assertEquals(big, dev.localText())
+        assertEquals(1, dev.sync.pendingConflicts().size)
+        dev.dav.assertSafe()
+    }
 }
