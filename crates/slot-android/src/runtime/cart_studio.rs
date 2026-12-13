@@ -420,11 +420,8 @@ impl Studio {
                 }
                 None => colours.push(Colour { name: "Custom".into(), shell: Some(Shell { colour: s.colour, finish: worn }) }),
             }
-            let auto_outline = auto.map(|a| a.outline);
-            if Some(s.outline) != auto_outline && s.outline != Outline::Auto {
-                start.2 = outlines(platform).iter().position(|(_, o)| *o == s.outline).unwrap_or(0);
-            }
         }
+        start.2 = loaded_outline(platform, auto, cart.shell);
         let custom = colours.len();
         if custom > 0 { start.0 = 0; }
         colours.push(Colour { name: "Original".into(), shell: None });
@@ -1422,6 +1419,19 @@ fn studio_layout_in(width: f32, cart: Option<(u32, u32)>) -> StudioLayout {
     }
 }
 
+/// The Shape row's entry that Studio opens on for the saved `shell`.
+/// On N64/Saturn any concrete saved outline is a deliberate choice (Automatic
+/// saves `Outline::Auto` there), so it stays selected even when it equals
+/// today's automatic case: a later colour/finish edit keeps it pinned instead
+/// of saving Automatic. Elsewhere an outline equal to the automatic shell's
+/// opens as Automatic, as before.
+fn loaded_outline(platform: Platform, auto: Option<ShellChoice>, shell: Option<ShellChoice>) -> usize {
+    let Some(s) = shell.filter(|s| s.outline != Outline::Auto) else { return 0 };
+    let pinned = matches!(platform, Platform::N64 | Platform::Saturn);
+    if !pinned && Some(s.outline) == auto.map(|a| a.outline) { return 0; }
+    outlines(platform).iter().position(|(_, o)| *o == s.outline).unwrap_or(0)
+}
+
 /// The outline a Studio choice saves for the Shape row's entry `outline`.
 /// Automatic (0) on N64/Saturn saves `Outline::Auto`, never the concrete
 /// regional mould (`boxjp`/`boxsq`), so the library re-picks the case when
@@ -1484,6 +1494,35 @@ mod layout_tests {
         assert_eq!(studio_outline(Platform::N64, auto(Outline::Box), japan), Outline::BoxJp);
         // Other systems keep the automatic shell's outline, as before.
         assert_eq!(studio_outline(Platform::Nes, auto(Outline::Famicom), 0), Outline::Famicom);
+    }
+
+    #[test]
+    fn a_deliberate_n64_or_saturn_shape_equal_to_the_automatic_case_stays_pinned_after_a_colour_edit() {
+        let auto = |outline| Some(ShellChoice { outline, colour: [1, 2, 3], finish: slot_store::ShellFinish::Solid });
+        let saved = |outline| Some(ShellChoice { outline, colour: [9, 9, 9], finish: slot_store::ShellFinish::Solid });
+        for (platform, shape, japan) in [(Platform::Saturn, Outline::Saturn, Outline::BoxSq),
+                                         (Platform::Saturn, Outline::Disc, Outline::BoxSq),
+                                         (Platform::Saturn, Outline::JewelCase, Outline::BoxSq),
+                                         (Platform::N64, Outline::Box, Outline::BoxJp)] {
+            // Saved deliberately while the automatic case was the same shape.
+            let index = loaded_outline(platform, auto(shape), saved(shape));
+            assert_eq!(outlines(platform)[index].1, shape, "{platform:?} {shape:?} opens on its own entry");
+            // A colour edit saves that index: still the deliberate shape...
+            let edited = ShellChoice { outline: studio_outline(platform, auto(shape), index), colour: [4, 4, 4],
+                finish: slot_store::ShellFinish::Solid };
+            assert_eq!(edited.outline, shape);
+            assert_eq!(crate::library::chosen_shell(platform, auto(shape), Some(edited)).unwrap().outline, shape);
+            // ...and a later rename to a Japanese name does not replace it.
+            assert_eq!(crate::library::chosen_shell(platform, auto(japan), Some(edited)).unwrap().outline, shape);
+        }
+        // Saved Automatic still opens as Automatic and saves Auto again.
+        assert_eq!(loaded_outline(Platform::Saturn, auto(Outline::BoxSq), saved(Outline::Auto)), 0);
+        assert_eq!(studio_outline(Platform::Saturn, auto(Outline::BoxSq), 0), Outline::Auto);
+        assert_eq!(loaded_outline(Platform::N64, auto(Outline::Box), None), 0);
+        // Other systems: an outline equal to the automatic shell opens as Automatic, as before.
+        assert_eq!(loaded_outline(Platform::Nes, auto(Outline::Famicom), saved(Outline::Famicom)), 0);
+        let nes = loaded_outline(Platform::Nes, auto(Outline::Famicom), saved(Outline::Nes));
+        assert_eq!(outlines(Platform::Nes)[nes].1, Outline::Nes);
     }
 }
 
