@@ -76,6 +76,11 @@ internal class LooseScan(
     val found: Int,
     /** Files whose name fits several library games: left out, never guessed. */
     val ambiguous: List<String>,
+    /**
+     * Files named like a library game whose ROM is in ANOTHER folder (review N1): left out, a
+     * save only belongs to a ROM in the folder it sits in.
+     */
+    val otherFolder: List<String>,
     /** Unreadable or too large files, and folders that could not be listed. */
     val warnings: List<String>,
 ) {
@@ -84,8 +89,9 @@ internal class LooseScan(
 
 /**
  * Import Saves > FOUND BESIDE YOUR GAMES: plain RetroArch saves sitting beside the ROMs (no core
- * folder, named after the ROM: "Tetris.srm"), matched to library games by file name with
- * [LibraryIndex.matchLoose], the same matching Export uses for them. Reads only.
+ * folder, named after the ROM: "Tetris.srm"), matched by file name with [LibraryIndex.matchLoose]
+ * to the library games whose ROM sits in that same folder, the same matching Export uses for
+ * them. Reads only.
  */
 internal object LooseSaves {
     /** The most save data one scan keeps in memory; the rest is reported in [LooseScan.warnings]. */
@@ -94,6 +100,7 @@ internal object LooseSaves {
     fun scan(index: LibraryIndex, folders: List<LooseFolder>, clock: () -> Long = System::currentTimeMillis,
              maxBytes: Long = MAX_BYTES): LooseScan {
         val ambiguous = ArrayList<String>()
+        val otherFolder = ArrayList<String>()
         val warnings = ArrayList<String>()
         val out = ByteArrayOutputStream()
         val writer = SaveArchiveWriter(out)
@@ -111,8 +118,12 @@ internal object LooseSaves {
             }
             for (entry in entries) {
                 if (entry.isDir) continue
-                val match = index.matchLoose(entry.name) ?: continue
+                val match = index.matchLoose(entry.name, folder::holds) ?: continue
                 val path = SaveStorePaths.join(folder.dir, entry.name)
+                if (match.games.isEmpty()) {
+                    otherFolder.add(path)
+                    continue
+                }
                 if (match.games.size != 1) {
                     ambiguous.add(path)
                     continue
@@ -149,7 +160,7 @@ internal object LooseSaves {
             }
         }
         writer.finish(SaveArchiveWriter.isoTime(clock()), "slot.", "this device", false)
-        return LooseScan(out.toByteArray(), found, ambiguous, warnings)
+        return LooseScan(out.toByteArray(), found, ambiguous, otherFolder, warnings)
     }
 }
 

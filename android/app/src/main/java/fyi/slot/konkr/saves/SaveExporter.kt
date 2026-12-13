@@ -4,8 +4,15 @@ import java.io.File
 import java.io.IOException
 import java.io.OutputStream
 
-/** A folder with RetroArch-style saves sitting beside ROMs (no core folder): [dir] inside [store]. */
-internal class LooseFolder(val store: SaveStore, val dir: String)
+/**
+ * A folder with RetroArch-style saves sitting beside ROMs (no core folder): [dir] inside [store].
+ * [romUris] are the document URIs of the library games whose ROM sits in this very folder (same
+ * tree, same dir); a loose save only ever matches one of those (review N1).
+ */
+internal class LooseFolder(val store: SaveStore, val dir: String, val romUris: Set<String>) {
+    /** True when [game]'s ROM sits in this folder. */
+    fun holds(game: LibraryGame): Boolean = game.uri in romUris
+}
 
 /** One state file of a game. [fileName] is "Game.state.auto" or "Game.state1". */
 internal class StateData(val fileName: String, val bytes: ByteArray, val mtime: Long)
@@ -175,8 +182,10 @@ internal class SaveExporter(
             }
             for (entry in entries) {
                 if (entry.isDir) continue
-                val match = index.matchLoose(entry.name) ?: continue
+                val match = index.matchLoose(entry.name, folder::holds) ?: continue
                 val path = SaveStorePaths.join(folder.dir, entry.name)
+                // A name that fits games only in other folders is not this folder's save.
+                if (match.games.isEmpty()) continue
                 if (match.games.size != 1) {
                     ambiguous.add(path)
                     continue

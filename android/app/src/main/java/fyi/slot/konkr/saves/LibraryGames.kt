@@ -79,6 +79,25 @@ internal class LibraryIndex(val games: List<LibraryGame>) {
         if (hits.isEmpty()) return null
         return LooseMatch(name.stem, name.ext, hits)
     }
+
+    /**
+     * [matchLoose] for a file in one ROM folder: only games whose ROM document sits in that
+     * folder ([here]) count, so "Zelda.srm" beside the SNES ROMs never goes into the Game Boy
+     * Zelda in another folder, and "Game.srm" beside the second of two same-named ROMs belongs
+     * to that second one. Save stems are tried first, then ROM stems, each among [here]'s games.
+     * Null when [fileName] is not a save name or no game in the whole library has that name;
+     * an EMPTY [LooseMatch.games] means the name fits games only in other folders (the caller
+     * counts it and leaves it out).
+     */
+    fun matchLoose(fileName: String, here: (LibraryGame) -> Boolean): LooseMatch? {
+        val name = SaveKinds.parseName(fileName) ?: return null
+        val lower = name.stem.lowercase()
+        val bySave = bySaveStem[lower].orEmpty()
+        val byRom = byRomStem[lower].orEmpty()
+        if (bySave.isEmpty() && byRom.isEmpty()) return null
+        val hits = bySave.filter(here).ifEmpty { byRom.filter(here) }
+        return LooseMatch(name.stem, name.ext, hits)
+    }
 }
 
 /** One remembered row of Saves/SaveNames.tsv: `family<TAB>uri<TAB>stem<TAB>assigned`. */

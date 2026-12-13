@@ -99,7 +99,7 @@ class SaveExporterTest {
         roms.put("GBA/Tetris.state1", b(7))
         roms.put("GBA/Tetris.gba", b(8))
 
-        val (result, contents, zip) = doExport(listOf(g, other), loose = listOf(LooseFolder(roms, "GBA")))
+        val (result, contents, zip) = doExport(listOf(g, other), loose = listOf(LooseFolder(roms, "GBA", setOf(g.uri, other.uri))))
         assertEquals(1, result.saves)
         assertEquals(1, result.fromLoose)
         val e = contents.saves.single()
@@ -118,7 +118,7 @@ class SaveExporterTest {
         locator.map[c.uri] = SaveLocation(s, "FCEUmm", tmp.newFolder(), SaveLocationKind.FOLDER)
         val roms = MemorySaveStore()
         roms.put("Tetris.srm", b(5))
-        val (result, contents, _) = doExport(listOf(a, c), loose = listOf(LooseFolder(roms, "")))
+        val (result, contents, _) = doExport(listOf(a, c), loose = listOf(LooseFolder(roms, "", setOf(a.uri, c.uri))))
         assertEquals(0, result.saves)
         assertEquals(listOf("Tetris.srm"), result.ambiguousLoose)
         assertEquals(0, contents.entries.size)
@@ -134,7 +134,7 @@ class SaveExporterTest {
         val roms = MemorySaveStore()
         roms.put("A.srm", b(2))
         s.put("mGBA/A.srm", b(1))
-        val (result, contents, zip) = doExport(listOf(g), loose = listOf(LooseFolder(roms, "")))
+        val (result, contents, zip) = doExport(listOf(g), loose = listOf(LooseFolder(roms, "", setOf(g.uri))))
         assertArrayEquals(b(1), read(zip, contents, "mGBA/A.srm"))
         assertEquals("folder", contents.saves.first { it.ext == "srm" }.source)
         // the rtc exists only in the private working copy
@@ -152,7 +152,7 @@ class SaveExporterTest {
         File(priv, "A.srm").writeBytes(b(3))
         val roms = MemorySaveStore()
         roms.put("A.srm", b(2))
-        val (_, contents, zip) = doExport(listOf(g), loose = listOf(LooseFolder(roms, "")))
+        val (_, contents, zip) = doExport(listOf(g), loose = listOf(LooseFolder(roms, "", setOf(g.uri))))
         assertArrayEquals(b(2), read(zip, contents, "mGBA/A.srm"))
     }
 

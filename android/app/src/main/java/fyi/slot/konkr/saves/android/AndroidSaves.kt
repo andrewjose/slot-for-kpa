@@ -449,8 +449,8 @@ internal class AndroidSaves(
      * (only where document ids are paths, as on internal storage and SD cards).
      */
     fun looseFolders(): List<LooseFolder> {
-        val out = ArrayList<LooseFolder>()
-        val seen = HashSet<String>()
+        // authority|treeId|dir -> (tree URI, dir, URIs of the library ROMs in that very folder)
+        val folders = LinkedHashMap<String, Triple<String, String, MutableSet<String>>>()
         for (game in library().games) {
             try {
                 val uri = Uri.parse(game.uri)
@@ -459,11 +459,20 @@ internal class AndroidSaves(
                 val prefix = if (treeId.endsWith(":")) treeId else "$treeId/"
                 if (!docId.startsWith(prefix)) continue
                 val dir = docId.removePrefix(prefix).substringBeforeLast('/', "")
-                if (!seen.add("${uri.authority}|$treeId|$dir")) continue
-                val tree = DocumentsContract.buildTreeDocumentUri(uri.authority, treeId)
-                out.add(LooseFolder(locator.store(tree.toString()), dir))
+                val folder = folders.getOrPut("${uri.authority}|$treeId|$dir") {
+                    Triple(DocumentsContract.buildTreeDocumentUri(uri.authority, treeId).toString(), dir, HashSet())
+                }
+                folder.third.add(game.uri)
             } catch (e: Exception) {
                 // a game without a path-like id has no loose saves to find
+            }
+        }
+        val out = ArrayList<LooseFolder>()
+        for ((tree, dir, uris) in folders.values) {
+            try {
+                out.add(LooseFolder(locator.store(tree), dir, uris))
+            } catch (e: Exception) {
+                // a tree that cannot be opened has no loose saves to find
             }
         }
         return out

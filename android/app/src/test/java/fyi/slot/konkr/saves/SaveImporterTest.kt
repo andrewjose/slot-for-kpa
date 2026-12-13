@@ -471,7 +471,7 @@ class SaveImporterTest {
         roms.put("GB/Zelda.rtc", b(4), mtime = 50)
         roms.put("GB/Nobody.srm", b(5)) // no such game
         val index = LibraryIndex(listOf(tetris, zelda))
-        val scan = LooseSaves.scan(index, listOf(LooseFolder(roms, "GBA"), LooseFolder(roms, "GB")), { 0L })
+        val scan = LooseSaves.scan(index, listOf(LooseFolder(roms, "GBA", setOf(tetris.uri)), LooseFolder(roms, "GB", setOf(zelda.uri))), { 0L })
         assertEquals(3, scan.found)
         assertTrue(scan.ambiguous.isEmpty())
 
@@ -499,7 +499,7 @@ class SaveImporterTest {
         val roms = MemorySaveStore()
         roms.put("Tetris.srm", b(5))
         roms.put("Tetris.nv", b(6))
-        val scan = LooseSaves.scan(LibraryIndex(listOf(a, c)), listOf(LooseFolder(roms, "")))
+        val scan = LooseSaves.scan(LibraryIndex(listOf(a, c)), listOf(LooseFolder(roms, "", setOf(a.uri, c.uri))))
         assertEquals(0, scan.found)
         assertEquals(listOf("Tetris.nv", "Tetris.srm"), scan.ambiguous)
     }
@@ -509,7 +509,8 @@ class SaveImporterTest {
         val roms = MemorySaveStore()
         roms.put("A/Tetris.srm", b(1))
         roms.put("B/Tetris.srm", b(2))
-        val scan = LooseSaves.scan(LibraryIndex(listOf(g)), listOf(LooseFolder(roms, "A"), LooseFolder(roms, "B")))
+        // Two listed folders that both hold the ROM (e.g. All Systems and the system's own tree).
+        val scan = LooseSaves.scan(LibraryIndex(listOf(g)), listOf(LooseFolder(roms, "A", setOf(g.uri)), LooseFolder(roms, "B", setOf(g.uri))))
         assertEquals(1, scan.found)
         assertEquals(1, scan.warnings.size)
         assertTrue(scan.warnings[0].startsWith("B/Tetris.srm"))
@@ -523,9 +524,47 @@ class SaveImporterTest {
         val games = (1..3).map { testGame("G$it.gba", "mGBA") }
         val roms = MemorySaveStore()
         games.forEach { roms.put("${it.saveStem}.srm", b(1, 100)) }
-        val scan = LooseSaves.scan(LibraryIndex(games), listOf(LooseFolder(roms, "")), maxBytes = 250)
+        val scan = LooseSaves.scan(LibraryIndex(games), listOf(LooseFolder(roms, "", games.map { it.uri }.toSet())), maxBytes = 250)
         assertEquals(2, scan.found)
         assertTrue(scan.warnings.single().contains("at most"))
+    }
+
+    // Review N1: a loose save only belongs to a ROM in the folder it sits in.
+
+    @Test fun aLooseSaveNeverGoesIntoAGameInAnotherFolder() {
+        val zeldaGb = testGame("Zelda.gb", "Gambatte", platform = "GB", uri = "content://roms/GB/Zelda.gb")
+        val mario = testGame("Mario.sfc", "Snes9x", platform = "SNES", uri = "content://roms/SNES/Mario.sfc")
+        val roms = MemorySaveStore()
+        roms.put("SNES/Zelda.srm", b(1)) // beside the SNES ROMs, but no SNES Zelda in the library
+        roms.put("GB/Other.srm", b(2)) // no such game anywhere
+        val index = LibraryIndex(listOf(zeldaGb, mario))
+        val scan = LooseSaves.scan(
+            index,
+            listOf(LooseFolder(roms, "SNES", setOf(mario.uri)), LooseFolder(roms, "GB", setOf(zeldaGb.uri))),
+        )
+        assertEquals(0, scan.found)
+        assertTrue(scan.ambiguous.isEmpty())
+        assertEquals(listOf("SNES/Zelda.srm"), scan.otherFolder)
+    }
+
+    @Test fun aLooseSaveBesideTheSecondOfTwoSameNamedRomsBelongsToThatRom() {
+        val first = testGame("Game.gba", "mGBA", uri = "content://roms/A/Game.gba")
+        val second = testGame("Game.gba", "mGBA", stem = "Game [1a2b3c4d]", uri = "content://roms/B/Game.gba")
+        val dest = MemorySaveStore()
+        at(first, dest)
+        at(second, dest)
+        val roms = MemorySaveStore()
+        roms.put("B/Game.srm", b(7))
+        val index = LibraryIndex(listOf(first, second))
+        val scan = LooseSaves.scan(index, listOf(LooseFolder(roms, "B", setOf(second.uri))))
+        assertEquals(1, scan.found)
+        assertTrue(scan.otherFolder.isEmpty())
+        val imp = importer(backups())
+        val plan = imp.plan(scan.opener, index)
+        assertEquals("Game [1a2b3c4d]", plan.items.single().key?.stem)
+        imp.apply(scan.opener, plan, ConflictPolicy.DEFAULT)
+        assertArrayEquals(b(7), dest.bytes("mGBA/Game [1a2b3c4d].srm"))
+        assertNull(dest.bytes("mGBA/Game.srm"))
     }
 
     @Test fun looseRetroArchSavesBesideTheRomsExportAndRestoreToTheCore() {
@@ -536,7 +575,7 @@ class SaveImporterTest {
         roms.put("GBA/Tetris.srm", b(5), mtime = 777)
         val out = ByteArrayOutputStream()
         val res = SaveExporter(
-            LibraryIndex(listOf(g)), locator, { 0L }, "v", "d", loose = listOf(LooseFolder(roms, "GBA")),
+            LibraryIndex(listOf(g)), locator, { 0L }, "v", "d", loose = listOf(LooseFolder(roms, "GBA", setOf(g.uri))),
         ).export(out)
         assertEquals(1, res.fromLoose)
         val zip = out.toByteArray()

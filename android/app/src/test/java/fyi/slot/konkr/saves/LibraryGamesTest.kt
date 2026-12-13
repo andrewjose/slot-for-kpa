@@ -69,6 +69,17 @@ class LibraryGamesTest {
         assertNull(index.matchLoose("Unknown.srm"))
     }
 
+    @Test fun looseMatchInOneFolderOnlyCountsThatFoldersRoms() {
+        // b sits in folder "b": its loose "Tetris.srm" is b's, although a and c carry that save stem.
+        assertEquals(listOf(b), index.matchLoose("Tetris.srm") { it === b }!!.games)
+        // a and c in the folder: save stem hits win, both returned (ambiguous).
+        assertEquals(listOf(a, c), index.matchLoose("Tetris.srm") { it !== d }!!.games)
+        // a name of a game elsewhere: empty list (counted by the caller), not null.
+        assertEquals(emptyList<LibraryGame>(), index.matchLoose("Fight.srm") { it === a }!!.games)
+        assertNull(index.matchLoose("Unknown.srm") { true })
+        assertNull(index.matchLoose("Fight.state1") { true })
+    }
+
     // ---- SaveNamesTsv (port of the save_names.rs parse tests) ----
 
     @Test fun parseFourAndThreeColumnRows() {

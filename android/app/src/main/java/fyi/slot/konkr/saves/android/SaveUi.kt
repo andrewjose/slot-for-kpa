@@ -57,14 +57,21 @@ internal object SaveUiText {
     const val LOOSE_TITLE = "FOUND BESIDE YOUR GAMES"
 
     /** The toast when the ROM folders hold no usable loose saves. */
-    fun looseNoneFound(ambiguous: Int): String =
-        if (ambiguous > 0) "No saves beside your games could be matched: $ambiguous name${if (ambiguous == 1) " fits" else "s fit"} several games."
-        else "No saves were found beside your games."
+    fun looseNoneFound(ambiguous: Int, otherFolder: Int = 0): String {
+        val why = ArrayList<String>()
+        if (ambiguous > 0) why.add("$ambiguous name${if (ambiguous == 1) " fits" else "s fit"} several games")
+        if (otherFolder > 0) why.add("$otherFolder name${if (otherFolder == 1) " fits a game" else "s fit games"} in another folder")
+        return if (why.isEmpty()) "No saves were found beside your games."
+        else "No saves beside your games could be matched: ${why.joinToString("; ")}."
+    }
 
     /** What the plan dialog says first for saves found beside the games. */
-    fun loosePrefix(found: Int, ambiguous: Int): String {
+    fun loosePrefix(found: Int, ambiguous: Int, otherFolder: Int = 0): String {
         val files = "$found save file${if (found == 1) "" else "s"} found beside your games"
-        val left = if (ambiguous > 0) " ($ambiguous more fit several games and are left out)" else ""
+        val notes = ArrayList<String>()
+        if (ambiguous > 0) notes.add("$ambiguous more fit several games")
+        if (otherFolder > 0) notes.add("$otherFolder more fit only games in another folder")
+        val left = if (notes.isEmpty()) "" else " (${notes.joinToString(", ")} and are left out)"
         return "$files$left: "
     }
     const val BACKUP_ROWS_PER_PAGE = 3
@@ -323,13 +330,14 @@ internal class SaveUi(
             val library = saves.library()
             val scan = LooseSaves.scan(library, saves.looseFolders())
             for (w in scan.warnings) Log.i(TAG, "Saves beside the games: $w")
+            for (p in scan.otherFolder) Log.i(TAG, "Saves beside the games: $p fits only a game in another folder")
             if (scan.found == 0) {
-                toast(SaveUiText.looseNoneFound(scan.ambiguous.size))
+                toast(SaveUiText.looseNoneFound(scan.ambiguous.size, scan.otherFolder.size))
                 return@work
             }
             val opener = scan.opener
             val plan = saves.importer.plan(opener, library, saves.knownCores)
-            ui { showImportPlan(opener, plan, SaveUiText.LOOSE_TITLE, SaveUiText.loosePrefix(scan.found, scan.ambiguous.size)) }
+            ui { showImportPlan(opener, plan, SaveUiText.LOOSE_TITLE, SaveUiText.loosePrefix(scan.found, scan.ambiguous.size, scan.otherFolder.size)) }
         }
     }
 
