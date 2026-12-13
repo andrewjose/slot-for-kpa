@@ -202,6 +202,12 @@ internal enum class StateAction {
 
     /** Both changed and the times cannot say which is newer: both stay as they are. */
     UNDECIDED,
+
+    /**
+     * 3.0.18 (G1): the state that would win is tiny ([ShrinkGuard.stateShrinks]) and would
+     * replace a real one: both stay as they are.
+     */
+    SKIP_SMALLER,
 }
 
 /** One side's state for [StateDecide]. [madeMs] 0 = unknown. [pairedSave] null = unknown. */
@@ -224,6 +230,8 @@ internal object StateDecide {
      * | L     | R      | R == base (only this device changed)   | PUSH / SKIP_UNPAIRED_LOCAL |
      * | L     | R      | both changed / no base, times known    | newer wins (PUSH or PULL, same guards) |
      * | L     | R      | both changed, a time unknown or equal  | UNDECIDED            |
+     * | L     | R      | both changed, device clock skewed (G4) | UNDECIDED            |
+     * | L     | R      | the winner is tiny, the loser not (G1) | SKIP_SMALLER         |
      *
      * "Pairing": a state carries the battery save it was taken with. A cloud state is only
      * taken when this device's save is exactly that save (so loading the state cannot roll the
@@ -235,6 +243,26 @@ internal object StateDecide {
         remote: StateSide?,
         baseSha: String?,
         currentSave: String?,
+        clockSkewed: Boolean = false,
+    ): StateAction {
+        val action = decideTimes(local, remotePresent, remote, baseSha, currentSave, clockSkewed)
+        // G1: a tiny state never replaces a real one, whichever way it would go.
+        if (action == StateAction.PULL && local != null && remote != null &&
+            ShrinkGuard.stateShrinks(local.size, remote.size)
+        ) return StateAction.SKIP_SMALLER
+        if (action == StateAction.PUSH && local != null && remote != null &&
+            ShrinkGuard.stateShrinks(remote.size, local.size)
+        ) return StateAction.SKIP_SMALLER
+        return action
+    }
+
+    private fun decideTimes(
+        local: StateSide?,
+        remotePresent: Boolean,
+        remote: StateSide?,
+        baseSha: String?,
+        currentSave: String?,
+        clockSkewed: Boolean,
     ): StateAction {
         if (local == null && !remotePresent) return StateAction.NOTHING
         if (remotePresent && remote == null) return StateAction.SKIP_REMOTE_UNKNOWN
@@ -255,6 +283,7 @@ internal object StateDecide {
         if (local.sha == remote.sha) return StateAction.RECORD_BASE
         if (baseSha != null && local.sha == baseSha) return pull()
         if (baseSha != null && remote.sha == baseSha) return push(new = false)
+        if (clockSkewed) return StateAction.UNDECIDED // G4: the times cannot be compared
         if (local.madeMs <= 0L || remote.madeMs <= 0L || local.madeMs == remote.madeMs) return StateAction.UNDECIDED
         return if (local.madeMs > remote.madeMs) push(new = false) else pull()
     }
@@ -424,12 +453,16 @@ internal class StateReport {
     /** Why nothing ran (disabled, manual mode, first sync not confirmed, a game running), or null. */
     var notRun: String? = null
 
+    /** 3.0.18 (G5): games skipped because their cloud sync is paused (titles). */
+    val paused = ArrayList<String>()
+
     val isEmpty: Boolean get() = pushed.isEmpty() && pulled.isEmpty() && errors.isEmpty() && waiting.isEmpty()
 
     fun summary(): String = buildString {
         append("save states: uploaded ${pushed.size}, downloaded ${pulled.size}")
         if (waiting.isNotEmpty()) append(", ${waiting.size} waiting")
         if (skipped.isNotEmpty()) append(", ${skipped.size} left alone")
+        if (paused.isNotEmpty()) append(", ${paused.size} paused")
         if (errors.isNotEmpty()) append(", ${errors.size} failed")
     }
 }
@@ -470,8 +503,24 @@ internal class CloudStates(
     private val clock: () -> Long = System::currentTimeMillis,
     private val nanoClock: () -> Long = System::nanoTime,
     private val log: (String) -> Unit = {},
+    /** 3.0.18 (G5): the game (core, save stem) has its cloud sync PAUSED: skipped everywhere. */
+    private val isPaused: (core: String, stem: String) -> Boolean = { _, _ -> false },
+    /** 3.0.18 (G4): the device clock is more than 2 minutes off the server's (the saves engine's last check). */
+    private val clockSkewed: () -> Boolean = { false },
 ) {
     private val lock = ReentrantLock()
+
+    private fun paused(game: LibraryGame): Boolean = try {
+        isPaused(game.core, game.saveStem)
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun skewed(): Boolean = try {
+        clockSkewed()
+    } catch (e: Exception) {
+        false
+    }
     private val transfer: WebDavApi get() = dav.withTimeouts(StateLimits.TRANSFER)
 
     @Volatile var lastReport: StateReport? = null
@@ -498,6 +547,10 @@ internal class CloudStates(
                     report.notRun = "a game started"
                     break
                 }
+                if (StateLayout.syncable(game) && paused(game)) {
+                    if (game.title !in report.paused) report.paused.add(game.title)
+                    continue
+                }
                 syncOne(game, report, stateWrittenNow = false)
             }
         } finally {
@@ -517,6 +570,7 @@ internal class CloudStates(
         gate(automatic)?.let { report.notRun = it; return report }
         if (!stateWritten) return report.also { it.notRun = "no state written at this eject" }
         if (!StateLayout.syncable(game)) return report.also { it.notRun = "not syncable" }
+        if (paused(game)) return report.also { it.notRun = "cloud sync paused for this game"; it.paused.add(game.title) }
         if (!tryLock(StateLimits.EXIT_LOCK_WAIT_MS)) return report.also { it.notRun = "a state sync is already running" }
         try {
             if (isPlaying()) return report.also { it.notRun = "a game is running" }
@@ -548,7 +602,7 @@ internal class CloudStates(
      */
     fun launchCheck(game: LibraryGame, network: Boolean, deadlineNanos: Long, automatic: Boolean = true): StateOffer? {
         try {
-            if (gate(automatic) != null || !StateLayout.syncable(game)) return null
+            if (gate(automatic) != null || !StateLayout.syncable(game) || paused(game)) return null
             if (!lock.tryLock()) return null
             try {
                 val report = StateReport()
@@ -629,7 +683,7 @@ internal class CloudStates(
      * it, without putting it in place; the next launch offers it.
      */
     fun prefetch(game: LibraryGame, automatic: Boolean = true) {
-        if (gate(automatic) != null || !StateLayout.syncable(game)) return
+        if (gate(automatic) != null || !StateLayout.syncable(game) || paused(game)) return
         if (!tryLock(0L)) return
         try {
             val report = StateReport()
@@ -695,7 +749,7 @@ internal class CloudStates(
                 Remote.Absent -> null
             }
             val remoteSide = remote?.meta?.let { StateSide(it.sha256, it.size, it.madeMs, it.save) }
-            var action = StateDecide.decide(localSide, remote != null, remoteSide, index.base(core, stem)?.sha, save)
+            var action = StateDecide.decide(localSide, remote != null, remoteSide, index.base(core, stem)?.sha, save, skewed())
             if (action == StateAction.PULL && remote?.meta?.sha256 == index.declined(core, stem)) action = StateAction.NOTHING
             if (pullOnly && action != StateAction.PULL) return
             when (action) {
@@ -721,7 +775,11 @@ internal class CloudStates(
                 }
                 StateAction.SKIP_REMOTE_UNKNOWN -> report.skipped.add("${game.title}: the cloud state is being written or has no description")
                 StateAction.SKIP_TOO_BIG -> report.skipped.add("${game.title}: state over ${StateLimits.MAX_STATE_BYTES shr 20} MiB")
-                StateAction.UNDECIDED -> report.skipped.add("${game.title}: cannot tell which state is newer")
+                StateAction.UNDECIDED -> report.skipped.add(
+                    if (skewed()) "${game.title}: this device's clock is off, so the newer state cannot be told"
+                    else "${game.title}: cannot tell which state is newer",
+                )
+                StateAction.SKIP_SMALLER -> report.skipped.add("${game.title}: the newer state is much smaller than the one it would replace")
             }
         } catch (e: Exception) {
             report.errors.add("${game.title}: ${e.javaClass.simpleName}")
@@ -741,7 +799,7 @@ internal class CloudStates(
         if (meta.core != game.core) return false
         if (index.declined(game.core, game.saveStem) == meta.sha256) return false
         val action = StateDecide.decide(localSide, true, StateSide(meta.sha256, meta.size, meta.madeMs, meta.save),
-            index.base(game.core, game.saveStem)?.sha, save)
+            index.base(game.core, game.saveStem)?.sha, save, skewed())
         return action == StateAction.PULL
     }
 
@@ -827,8 +885,8 @@ internal class CloudStates(
                 client.mkdirs(StateLayout.coreDir(core))
                 put = client.putFile(StateLayout.file(core, stem), tmp, condition)
             }
-            val etag = when (put) {
-                is DavOk -> put.value.etag ?: (client.stat(StateLayout.file(core, stem)) as? DavOk)?.value?.etag
+            val putEtag = when (put) {
+                is DavOk -> put.value.etag
                 is DavFailure.PreconditionFailed -> {
                     report.skipped.add("${game.title}: the cloud state changed during the sync")
                     return
@@ -838,6 +896,21 @@ internal class CloudStates(
                     return
                 }
             }
+            // G3: one PROPFIND of the file (never a download: states are large) must show this
+            // device's size and the ETag the PUT returned (and the sha when the ETag carries one).
+            // Until it does, no sidecar is written (other devices skip the file) and no base.
+            val seen = when (val st = client.stat(StateLayout.file(core, stem))) {
+                is DavOk -> st.value
+                is DavFailure -> {
+                    report.errors.add("${game.title}: the uploaded state could not be checked ($st)")
+                    return
+                }
+            }
+            UploadCheck.stateProblem(sha, tmp.length(), putEtag, seen)?.let { why ->
+                report.errors.add("${game.title}: state uploaded, but $why; not recorded")
+                return
+            }
+            val etag = putEtag ?: seen.etag
             if (etag == null) {
                 report.errors.add("${game.title}: the server sent no ETag for the uploaded state")
                 return
@@ -848,6 +921,12 @@ internal class CloudStates(
             if (!putMeta(game, meta, remote)) {
                 // The state is up but the sidecar is not: other devices skip it until the next push.
                 report.errors.add("${game.title}: the state description was not written")
+                return
+            }
+            // G3: the sidecar is small: read it back whole.
+            val metaBack = dav.get(StateLayout.meta(core, stem), StateLimits.MAX_META_BYTES)
+            if (metaBack !is DavOk || StateMeta.parse(metaBack.value.bytes) != meta) {
+                report.errors.add("${game.title}: the state description could not be read back as written; not recorded")
                 return
             }
             index.setBase(core, stem, StateIndex.Base(sha, etag))

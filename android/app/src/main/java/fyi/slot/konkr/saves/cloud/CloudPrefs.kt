@@ -58,6 +58,9 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         const val K_WAIT = "waitBeforeLaunch"
         const val K_STATUS = "lastStatus"
         const val K_PRECOND = "preconditions"
+        const val K_PAUSED = "pausedGames"
+        const val K_CLOCK_WARNING = "clockWarning"
+        const val K_STORAGE_WARNING = "storageWarning"
     }
 
     /** Server address, stored trimmed; trailing slashes are dropped. */
@@ -128,6 +131,43 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
             if (value == null || value == PreconditionProbe.UNKNOWN) store.remove(K_PRECOND)
             else store.putString(K_PRECOND, value.name)
         }
+
+    /**
+     * 3.0.18 (G5): games whose cloud sync is PAUSED, keyed like their saves (core folder + save
+     * stem, exact case), one `core<TAB>stem` per line under [K_PAUSED]. Private like the rest of
+     * this file: never exported ([exportableSettings] leaves it out). Pausing only makes every
+     * sync skip the game; nothing is deleted or reset.
+     */
+    fun isPaused(core: String, stem: String): Boolean = pausedIds().contains(pauseId(core, stem))
+
+    /** Pauses or resumes one game. Names with a tab or line break cannot be stored (false). */
+    fun setPaused(core: String, stem: String, paused: Boolean): Boolean {
+        if ((core + stem).any { it == '\t' || it == '\n' || it == '\r' } || core.isEmpty() || stem.isEmpty()) return false
+        val ids = LinkedHashSet(pausedIds())
+        val changed = if (paused) ids.add(pauseId(core, stem)) else ids.remove(pauseId(core, stem))
+        if (changed) {
+            if (ids.isEmpty()) store.remove(K_PAUSED) else store.putString(K_PAUSED, ids.joinToString("\n"))
+        }
+        return true
+    }
+
+    /** How many games are paused (the page mentions it). */
+    val pausedCount: Int get() = pausedIds().size
+
+    private fun pauseId(core: String, stem: String) = "$core\t$stem"
+
+    private fun pausedIds(): Set<String> =
+        store.getString(K_PAUSED).orEmpty().split('\n').filter { it.contains('\t') }.toSet()
+
+    /** G4: the last clock warning for the page ("" when the clocks agree or it is unknown). */
+    var clockWarning: String
+        get() = store.getString(K_CLOCK_WARNING).orEmpty()
+        set(value) = if (value.isEmpty()) store.remove(K_CLOCK_WARNING) else store.putString(K_CLOCK_WARNING, value)
+
+    /** G6: the last server size warning for the page ("" when fine or unknown). */
+    var storageWarning: String
+        get() = store.getString(K_STORAGE_WARNING).orEmpty()
+        set(value) = if (value.isEmpty()) store.remove(K_STORAGE_WARNING) else store.putString(K_STORAGE_WARNING, value)
 
     /** True when a sync can be attempted (SYNC NOW): not OFF, with a server address and a user. */
     val configured: Boolean get() = enabled && url.isNotEmpty() && user.isNotEmpty()

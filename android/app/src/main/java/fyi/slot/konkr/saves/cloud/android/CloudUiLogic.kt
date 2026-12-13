@@ -140,6 +140,7 @@ internal object CloudUiText {
         firstSyncPending: Boolean?,
         conflicts: Int,
         preconditionsIgnored: Boolean = false,
+        warnings: String = "",
     ): String {
         val lines = ArrayList<String>()
         if (url.isEmpty()) {
@@ -160,6 +161,7 @@ internal object CloudUiText {
         if (firstSyncPending == true && url.isNotEmpty()) state.append(" First sync pending: SYNC NOW shows its plan.")
         lines.add(state.toString())
         if (conflicts > 0) lines.add("$conflicts save${if (conflicts == 1) "" else "s"} need your choice.")
+        if (warnings.isNotEmpty() && url.isNotEmpty()) lines.add(warnings)
         when {
             status.isNotEmpty() -> lines.add(status)
             url.isNotEmpty() -> lines.add("Not synced yet.")
@@ -194,6 +196,11 @@ internal object CloudUiText {
                 "both changed since the last sync, and the times cannot say which is newer."
             ConflictReason.UNCHECKED ->
                 "differ: this game was played without the cloud being checked first, so nothing is picked for you."
+            ConflictReason.SHRINKS ->
+                "differ, and the newer one is much smaller than the other (it may be cut short or blank), " +
+                    "so nothing is replaced without you."
+            ConflictReason.CLOCK_SKEW ->
+                "both changed since the last sync, and this device's clock is too far off the server's to tell which is newer."
         }
         return "${c.game.title} (${c.key.ext}): $copies $why Which one should be kept?"
     }
@@ -236,6 +243,54 @@ internal object CloudUiText {
         ResolveResult.Done -> "Done: $title."
         ResolveResult.Stale -> "$title changed meanwhile; the next sync asks again."
         is ResolveResult.Failed -> "Couldn't apply the choice for $title: ${result.message}"
+    }
+
+    /** G2: the conflict dialog's / report's button. */
+    const val RESTORE_PREVIOUS = "RESTORE PREVIOUS"
+
+    /** G2: the confirmation for RESTORE PREVIOUS. */
+    fun restorePreviousQuestion(title: String, backupTime: String, size: Long): String =
+        "Put back the save $title had before the last cloud download (backup of $backupTime, ${sizeText(size)})? " +
+            "The save it has now is backed up first, so this can be undone in Save Backups. " +
+            "With cloud sync on for this game, the next sync uploads the restored save (the cloud copy is kept in _versions)."
+
+    /** G2: what RESTORE PREVIOUS did. */
+    fun restorePreviousResult(result: fyi.slot.konkr.saves.cloud.PreviousSave.Result, title: String): String = when (result) {
+        fyi.slot.konkr.saves.cloud.PreviousSave.Result.NoPrevious ->
+            "$title has no save from before a cloud download to put back."
+        is fyi.slot.konkr.saves.cloud.PreviousSave.Result.Done ->
+            "Restored the previous save of $title." + (result.warning?.let { " ($it)" } ?: "")
+        is fyi.slot.konkr.saves.cloud.PreviousSave.Result.Failed -> "Couldn't restore the previous save of $title: ${result.message}"
+    }
+
+    /** G5: the per-game row in Save Backups. */
+    fun pauseRow(paused: Boolean): String = "CLOUD SYNC: ${if (paused) "PAUSED" else "ON"}"
+
+    /** G5: the toast after the row changed. */
+    fun pauseToast(paused: Boolean, title: String): String = if (paused) {
+        "Cloud sync PAUSED for $title: nothing is uploaded or downloaded for it (saves and states) until you turn it back on."
+    } else {
+        "Cloud sync ON for $title again: the next sync compares it as usual."
+    }
+
+    /** G4/G6: the warning line of the page ("" when nothing to warn about). */
+    fun warningsLine(clockWarning: String, storageWarning: String): String =
+        listOf(clockWarning, storageWarning).filter { it.isNotEmpty() }.joinToString(" ")
+
+    /** The TEST CONNECTION line about the clock (G4). */
+    fun clockText(skewMs: Long?): String = when {
+        skewMs == null -> "Clock: the server sent no time."
+        fyi.slot.konkr.saves.cloud.ClockCheck.skewed(skewMs) -> "WARNING: " + fyi.slot.konkr.saves.cloud.ClockCheck.warning(skewMs)
+        else -> "Clock: matches the server."
+    }
+
+    /** The TEST CONNECTION line about the server's size (G6). */
+    fun storageText(use: fyi.slot.konkr.saves.cloud.StorageUse?): String {
+        if (use == null) return "Server size: unknown."
+        fyi.slot.konkr.saves.cloud.StorageCheck.warning(use)?.let { return "WARNING: $it" }
+        val used = use.usedBytes?.let { fyi.slot.konkr.saves.cloud.StorageCheck.sizeText(it) } ?: "unknown"
+        val free = use.availableBytes?.let { ", ${fyi.slot.konkr.saves.cloud.StorageCheck.sizeText(it)} free" } ?: ""
+        return "Server size: $used used$free${if (use.fromListing) " (counted from the listing)" else ""}."
     }
 
     fun sizeText(bytes: Long): String = when {

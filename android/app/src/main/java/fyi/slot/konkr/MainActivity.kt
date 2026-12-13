@@ -963,6 +963,10 @@ open class MainActivity : Activity() {
                     // Take the payload even if the dialog cannot open, so a
                     // stale game is never shown by a later request.
                     val payload = nativePollSaveMenu()
+                    // 3.0.18 (G5): the CLOUD SYNC: ON / PAUSED row needs the cloud glue hooked in.
+                    try { cloudUi.hookSaveBackups() } catch (error: Exception) {
+                        Log.w(TAG, "Cloud sync row for Save Backups unavailable", error)
+                    }
                     try {
                         // The pause menu stays under the dialog and never sets
                         // external_pending, so nothing to hand back on close.

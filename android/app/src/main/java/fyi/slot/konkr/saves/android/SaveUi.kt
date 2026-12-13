@@ -140,6 +140,18 @@ internal object SaveUiText {
 }
 
 /**
+ * What Save Backups (action 58) shows for cloud sync (3.0.18, G5): CloudUi installs it in
+ * [SaveUi.cloud]. Called on the UI thread; both read and write the private cloud preferences.
+ */
+internal interface SaveBackupsCloud {
+    /** "CLOUD SYNC: ON" / "CLOUD SYNC: PAUSED" for [game], or null when no server is set up. */
+    fun pauseLabel(game: LibraryGame): String?
+
+    /** Pauses or resumes [game]'s cloud sync; returns the row's new label. */
+    fun togglePause(game: LibraryGame): String
+}
+
+/**
  * Every dialog of the save features, over [SaveStore]-level logic from the saves package.
  *
  * Wiring (MainActivity, WP8): one instance, and route
@@ -163,6 +175,9 @@ internal class SaveUi(
     saveStem: (filesDir: String, core: String, uri: String, stem: String) -> String?,
 ) {
     val saves = AndroidSaves(activity, coreForUri, saveStem)
+
+    /** The cloud sync row of Save Backups (G5), set by CloudUi; null shows no row. */
+    @Volatile var cloud: SaveBackupsCloud? = null
 
     // --- plumbing -----------------------------------------------------------------------------
 
@@ -464,6 +479,24 @@ internal class SaveUi(
             exitButton = stay(SaveUiText.exitLabel(saves.exitSnapshotEnabled())) {
                 saves.setExitSnapshot(!saves.exitSnapshotEnabled())
                 exitButton?.text = SaveUiText.exitLabel(saves.exitSnapshotEnabled())
+            }
+            // G5: pause or resume this game's cloud sync (saves and states). Pausing only skips.
+            val hook = cloud
+            val pauseLabel = try {
+                hook?.pauseLabel(view.game)
+            } catch (e: Exception) {
+                Log.w(TAG, "Cloud sync row unavailable", e)
+                null
+            }
+            if (hook != null && pauseLabel != null) {
+                var pauseButton: TextView? = null
+                pauseButton = stay(pauseLabel) {
+                    try {
+                        pauseButton?.text = hook.togglePause(view.game)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Cloud sync pause failed", e)
+                    }
+                }
             }
             go("CLOSE") { onClosed() }
         }

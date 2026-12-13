@@ -122,8 +122,12 @@ internal interface WebDavApi {
  */
 internal data class DavQuota(val usedBytes: Long?, val availableBytes: Long?)
 
-/** What OPTIONS reported. [davClasses] is the DAV header ("1", "1, 2"), null when absent. */
-internal data class DavServerInfo(val davClasses: String?, val allow: Set<String>)
+/**
+ * What OPTIONS reported. [davClasses] is the DAV header ("1", "1, 2"), null when absent.
+ * [serverDateMs] is the response's `Date` header (epoch ms, 0 when absent or unreadable; 3.0.18,
+ * the clock check G4: every HTTP/1.1 server sends one, RFC 9110 6.6.1).
+ */
+internal data class DavServerInfo(val davClasses: String?, val allow: Set<String>, val serverDateMs: Long = 0L)
 
 /**
  * One resource as PROPFIND or HEAD reported it.
