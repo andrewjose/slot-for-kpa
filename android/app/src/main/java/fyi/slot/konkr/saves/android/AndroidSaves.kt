@@ -298,7 +298,7 @@ internal class AndroidSaves(
     /** False when backups are in slot.'s own storage (they are lost if slot. is uninstalled without keeping data). */
     fun backupsInSaveFolder(): Boolean = backupsStore() !== privateBackups
 
-    val backups = SaveBackups(DynamicSaveStore { backupsStore() }, locator)
+    val backups = SaveBackups(DynamicSaveStore { backupsStore() }, locator, onWarning = { Log.w(TAG, "Save backup: $it") })
 
     val backupSource = BackupSource(backups)
 

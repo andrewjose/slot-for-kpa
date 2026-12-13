@@ -154,8 +154,11 @@ internal data class BackupInfo(
 
 /** Result of asking for a backup before something changes a save. */
 internal sealed class BackupOutcome {
-    /** A backup was written. */
-    data class Created(val id: BackupId) : BackupOutcome()
+    /**
+     * A backup was written. [warning] is set when the main backup was written but the second
+     * one of slot.'s private working copy was not (review L3): it is safe to go on.
+     */
+    data class Created(val id: BackupId, val warning: String? = null) : BackupOutcome()
 
     /** Nothing needed backing up: the game has no save yet, or an identical backup is already the newest. */
     object NothingToBackUp : BackupOutcome()
@@ -176,6 +179,15 @@ internal interface BackupsApi {
      * differs from the folder's, it is kept too, as a second backup ([BackupInfo.privateCopy]).
      */
     fun before(game: LibraryGame, reason: BackupReason, label: String? = null): BackupOutcome
+
+    /**
+     * Keeps [files] (extension -> bytes, not read from the game's location) as an automatic
+     * backup of [game] with [label], e.g. a copy found in the games folder that changed outside
+     * slot. (review N3). Pruned like other automatic backups. Implementations that cannot do it
+     * say so with [BackupOutcome.Failed].
+     */
+    fun keep(game: LibraryGame, files: Map<String, ByteArray>, reason: BackupReason, label: String): BackupOutcome =
+        BackupOutcome.Failed("keeping a copy is not supported here")
 
     /** The game's backups, newest first. */
     fun list(game: LibraryGame): List<BackupInfo>

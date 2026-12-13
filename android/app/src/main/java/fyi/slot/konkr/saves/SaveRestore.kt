@@ -76,11 +76,12 @@ internal class SaveRestore(
             written.add(key)
         }
 
-        var warning: String? = null
+        var warning: String? = (outcome as? BackupOutcome.Created)?.warning
         try {
             adoptMarker(game, location, written.toList())
         } catch (e: Exception) {
-            warning = "the restored save may not be picked up on the next launch: ${e.message}"
+            val w = "the restored save may not be picked up on the next launch: ${e.message}"
+            warning = if (warning == null) w else "$warning; $w"
         }
         try {
             events.restoreDone(game, written)

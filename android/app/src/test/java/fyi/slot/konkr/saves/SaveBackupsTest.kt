@@ -138,6 +138,82 @@ class SaveBackupsTest {
         assertEquals(2, b.list(env.game).size)
     }
 
+    // Review L3: the private copy pairs with its main backup.
+
+    @Test fun thePrivateCopyHasItsMainBackupsTimeAndListsRightAfterIt() {
+        val env = SaveTestEnv(tmp)
+        env.putFolder("srm", "folder-copy")
+        env.putPrivate("srm", "private-copy")
+        val b = env.backups()
+        val main = created(b.before(env.game, BackupReason.IMPORT))
+        val list = b.list(env.game)
+        assertEquals(listOf(false, true), list.map { it.privateCopy })
+        assertEquals(main, list[0].id)
+        assertEquals(main.folder + SaveBackups.PRIVATE_SUFFIX, list[1].id.folder)
+        assertEquals(list[0].createdMs, list[1].createdMs)
+        // A later pair lists before it, again main first.
+        env.putFolder("srm", "folder-copy-2")
+        env.putPrivate("srm", "private-copy-2")
+        val later = created(b.before(env.game, BackupReason.EXIT))
+        assertEquals(listOf(later, main), b.list(env.game).filter { !it.privateCopy }.map { it.id })
+        assertEquals(listOf(false, true, false, true), b.list(env.game).map { it.privateCopy })
+    }
+
+    @Test fun aMainBackupAndItsPrivateCopyCountAsOneAgainstKeepAuto() {
+        val env = SaveTestEnv(tmp)
+        val b = env.backups(keepAuto = 2)
+        for (i in 1..4) {
+            env.putFolder("srm", "folder-$i")
+            env.putPrivate("srm", "private-$i")
+            created(b.before(env.game, BackupReason.EXIT))
+        }
+        val list = b.list(env.game)
+        assertEquals(4, list.size) // two pairs, not two single backups
+        assertEquals(
+            listOf("folder-4", "private-4", "folder-3", "private-3"),
+            list.map { String(b.read(it.id)!!.getValue("srm")) },
+        )
+    }
+
+    @Test fun aFailedPrivateCopyStillLetsTheChangeGoOn() {
+        val env = SaveTestEnv(tmp)
+        env.putFolder("srm", "folder-copy")
+        env.putPrivate("srm", "private-copy")
+        val store = fyi.slot.konkr.saves.testutil.MemorySaveStore()
+        store.failWrites = { it.contains(SaveBackups.PRIVATE_SUFFIX + "/") }
+        val warnings = ArrayList<String>()
+        val b = SaveBackups(store, env.locator, env.clock, keepAuto = 1, onWarning = { warnings.add(it) })
+        // An older pair to prune: keepAuto 1 still prunes after the private copy failed.
+        env.putFolder("srm", "older")
+        created(b.before(env.game, BackupReason.EXIT))
+        env.putFolder("srm", "folder-copy")
+        val out = b.before(env.game, BackupReason.IMPORT)
+        assertTrue(out.safeToContinue)
+        assertTrue(out is BackupOutcome.Created)
+        assertTrue((out as BackupOutcome.Created).warning!!.contains("own copy"))
+        assertEquals(2, warnings.size)
+        val list = b.list(env.game)
+        assertEquals(listOf(out.id), list.map { it.id })
+        assertEquals("folder-copy", String(b.read(out.id)!!.getValue("srm")))
+    }
+
+    // Review N3: a copy that was never in the save location is kept as a backup of its own.
+
+    @Test fun keepStoresTheGivenFilesAsALabelledAutomaticBackup() {
+        val env = SaveTestEnv(tmp)
+        env.putFolder("srm", "current")
+        val b = env.backups()
+        val out = b.keep(env.game, mapOf("srm" to "outside".toByteArray(), "bad" to byteArrayOf(1)), BackupReason.IMPORT, "from your games folder")
+        val id = created(out)
+        val info = b.list(env.game).single()
+        assertEquals(id, info.id)
+        assertEquals("from your games folder", info.label)
+        assertFalse(info.manual)
+        assertEquals(mapOf("srm" to "outside"), b.read(id)!!.mapValues { String(it.value) })
+        assertEquals("current", env.folderText("srm"))
+        assertEquals(BackupOutcome.NothingToBackUp, b.keep(env.game, emptyMap(), BackupReason.IMPORT, "x"))
+    }
+
     @Test fun automaticBackupIdenticalToNewestIsSkipped() {
         val env = SaveTestEnv(tmp)
         env.putFolder("srm", "same")

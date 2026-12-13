@@ -320,6 +320,9 @@ internal class SaveImporter(
             written.add(key)
         }
         var message = failure
+        (backup as? BackupOutcome.Created)?.warning?.let { w ->
+            message = if (message.isEmpty()) w else "$message; $w"
+        }
         if (written.isNotEmpty()) {
             try {
                 adopt.mark(game, location, written.toList())

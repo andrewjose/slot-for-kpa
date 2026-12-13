@@ -77,7 +77,10 @@ internal object CurrentSave {
  * taken always stay. An automatic backup identical to the newest backup of its kind is skipped.
  * When the private working copy differs from the folder's, [before] keeps it as a second backup
  * (meta.json `"copy":"private"`, [BackupInfo.privateCopy]) that lists, reads and restores like
- * any other: restoring it puts slot.'s own copy into the folder.
+ * any other: restoring it puts slot.'s own copy into the folder. It has the main backup's time
+ * and folder name plus [PRIVATE_SUFFIX], lists right after it, and the two count as ONE backup
+ * against [keepAuto]. If only the private one fails, the main one stands: [before] returns
+ * Created with a warning (also given to [onWarning]) and the change may go on.
  *
  * The only deletions are `deleteTree` calls on one backup folder or an automatic backup to prune.
  */
@@ -87,6 +90,8 @@ internal class SaveBackups(
     private val clock: () -> Long = System::currentTimeMillis,
     private val keepAuto: Int = KEEP_AUTO,
     private val maxAutoBytes: Long = MAX_AUTO_BYTES,
+    /** Told about problems that do not stop the change (the glue logs them). */
+    private val onWarning: (String) -> Unit = {},
 ) : BackupsApi {
 
     override fun before(game: LibraryGame, reason: BackupReason, label: String?): BackupOutcome {
@@ -108,20 +113,61 @@ internal class SaveBackups(
         val privateDiffers = privateFiles.any { (ext, bytes) -> !bytes.contentEquals(files[ext]) }
 
         val existing = listByKey(game.core, game.saveStem)
+        val now = clock()
         return try {
-            val main = take(game, reason, label, files, existing, privateCopy = false)
+            val main = take(game, reason, label, files, existing, privateCopy = false, now = now)
             if (main is BackupOutcome.Failed) return main
+            var warning: String? = null
             val second = if (privateDiffers) {
                 val privateLabel = cleanLabel(label).let { if (it.isEmpty()) PRIVATE_LABEL else "$it ($PRIVATE_LABEL)" }
-                take(game, reason, privateLabel, privateFiles, existing, privateCopy = true)
+                val pairedWith = (main as? BackupOutcome.Created)?.id?.folder
+                val taken = try {
+                    take(game, reason, privateLabel, privateFiles, existing, privateCopy = true, now = now, pairedWith = pairedWith)
+                } catch (e: IOException) {
+                    BackupOutcome.Failed(e.message ?: "cannot write the backup")
+                } catch (e: IllegalArgumentException) {
+                    BackupOutcome.Failed(e.message ?: "unsafe backup path")
+                }
+                if (taken is BackupOutcome.Failed) {
+                    // The folder's copy (what the change replaces) is backed up: going on is safe.
+                    warning = "slot.'s own copy was not backed up (${taken.message})"
+                    onWarning("${game.core}/${game.saveStem}: $warning")
+                    BackupOutcome.NothingToBackUp
+                } else {
+                    taken
+                }
             } else {
                 BackupOutcome.NothingToBackUp
             }
-            if (second is BackupOutcome.Failed) return second
             if (reason.automatic) {
                 prune(game, keep = listOf(main, second).mapNotNull { (it as? BackupOutcome.Created)?.id }.toSet())
             }
-            if (main is BackupOutcome.Created) main else second
+            when {
+                main is BackupOutcome.Created -> main.copy(warning = warning)
+                second is BackupOutcome.Created -> second
+                else -> BackupOutcome.NothingToBackUp
+            }
+        } catch (e: IOException) {
+            BackupOutcome.Failed(e.message ?: "cannot write the backup")
+        } catch (e: IllegalArgumentException) {
+            BackupOutcome.Failed(e.message ?: "unsafe backup path")
+        }
+    }
+
+    override fun keep(game: LibraryGame, files: Map<String, ByteArray>, reason: BackupReason, label: String): BackupOutcome {
+        val allowed = SaveKinds.extsFor(game.core)
+        val kept = LinkedHashMap<String, ByteArray>()
+        for (ext in allowed) {
+            val bytes = files[ext] ?: continue
+            if (bytes.isEmpty()) continue
+            if (bytes.size > SaveKinds.MAX_SAVE) return BackupOutcome.Failed("${game.key(ext).fileName} is too large")
+            kept[ext] = bytes
+        }
+        if (kept.isEmpty()) return BackupOutcome.NothingToBackUp
+        return try {
+            val out = take(game, reason, label, kept, emptyList(), privateCopy = false, now = clock())
+            if (reason.automatic && out is BackupOutcome.Created) prune(game, keep = setOf(out.id))
+            out
         } catch (e: IOException) {
             BackupOutcome.Failed(e.message ?: "cannot write the backup")
         } catch (e: IllegalArgumentException) {
@@ -130,8 +176,10 @@ internal class SaveBackups(
     }
 
     /**
-     * Writes one backup folder of [files]. An automatic backup identical to the newest backup of
-     * the same kind (folder copy or private copy, from [existing]) is skipped.
+     * Writes one backup folder of [files], taken at [now]. An automatic backup identical to the
+     * newest backup of the same kind (folder copy or private copy, from [existing]) is skipped.
+     * A private copy goes in "<[pairedWith]>-private" when its main backup was just written
+     * (same time, lists right after it), else in "<stamp>-<reason>-private".
      */
     private fun take(
         game: LibraryGame,
@@ -140,6 +188,8 @@ internal class SaveBackups(
         files: Map<String, ByteArray>,
         existing: List<BackupInfo>,
         privateCopy: Boolean,
+        now: Long,
+        pairedWith: String? = null,
     ): BackupOutcome {
         val shas = files.mapValues { sha256Hex(it.value) }
         if (reason.automatic) {
@@ -148,15 +198,16 @@ internal class SaveBackups(
                 return BackupOutcome.NothingToBackUp
             }
         }
-        val now = clock()
         val dir = "${SaveStorePaths.BACKUPS_DIR}/${game.core}/${game.saveStem}"
+        val suffix = if (privateCopy) PRIVATE_SUFFIX else ""
         var stamp = now
-        var folder = "${STAMP.format(Instant.ofEpochMilli(stamp))}-${reason.tag}"
+        var folder = if (privateCopy && pairedWith != null) "$pairedWith$suffix"
+            else "${STAMP.format(Instant.ofEpochMilli(stamp))}-${reason.tag}$suffix"
         var guard = 0
         while (store.exists("$dir/$folder")) {
             if (++guard > 1000) return BackupOutcome.Failed("too many backups in one second")
             stamp += 1000
-            folder = "${STAMP.format(Instant.ofEpochMilli(stamp))}-${reason.tag}"
+            folder = "${STAMP.format(Instant.ofEpochMilli(stamp))}-${reason.tag}$suffix"
         }
         val id = BackupId(game.core, game.saveStem, folder)
         for ((ext, bytes) in files) {
@@ -198,7 +249,12 @@ internal class SaveBackups(
         } catch (e: IllegalArgumentException) {
             return emptyList()
         }
-        return out.sortedWith(compareByDescending<BackupInfo> { it.createdMs }.thenByDescending { it.id.folder })
+        // Newest first; a private copy right after its main backup (same time and name + suffix).
+        return out.sortedWith(
+            compareByDescending<BackupInfo> { it.createdMs }
+                .thenByDescending { pairKey(it) }
+                .thenBy { it.privateCopy },
+        )
     }
 
     override fun read(id: BackupId): Map<String, ByteArray>? {
@@ -245,18 +301,29 @@ internal class SaveBackups(
 
     // -- internals ---------------------------------------------------------------------------
 
+    /** The folder name a private copy shares with its main backup (its own name otherwise). */
+    private fun pairKey(info: BackupInfo): String =
+        if (info.privateCopy) info.id.folder.removeSuffix(PRIVATE_SUFFIX) else info.id.folder
+
+    /**
+     * Keeps the newest [keepAuto] automatic backups within [maxAutoBytes]; a main backup and the
+     * private copy taken with it count as one (review L3). [keep] (just taken) always stays.
+     */
     private fun prune(game: LibraryGame, keep: Set<BackupId>) {
         val auto = listByKey(game.core, game.saveStem).filter { !it.manual }
+        val units = LinkedHashMap<String, MutableList<BackupInfo>>()
+        for (info in auto) units.getOrPut(pairKey(info)) { ArrayList() }.add(info) // newest first
         var total = 0L
         var kept = 0
-        for (info in auto) { // newest first
-            val isNew = info.id in keep
-            val fits = kept < keepAuto && total + info.totalSize <= maxAutoBytes
+        for (members in units.values) {
+            val size = members.sumOf { it.totalSize }
+            val isNew = members.any { it.id in keep }
+            val fits = kept < keepAuto && total + size <= maxAutoBytes
             if (isNew || fits) {
                 kept++
-                total += info.totalSize
+                total += size
             } else {
-                delete(info.id)
+                members.forEach { delete(it.id) }
             }
         }
     }
@@ -304,6 +371,9 @@ internal class SaveBackups(
         const val MAX_LABEL = 80
         private const val META = "meta.json"
         private const val COPY_PRIVATE = "private"
+
+        /** Ends the folder name of a private-copy backup ("<stamp>-<reason>-private"). */
+        const val PRIVATE_SUFFIX = "-private"
 
         /** The label of the second backup that holds slot.'s private working copy. */
         const val PRIVATE_LABEL = "slot.'s own copy, differed from the folder"
