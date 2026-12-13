@@ -1,0 +1,14 @@
+PROPFIND /slot-saves/GBA/Game%20%5B1a2b3c4d%5D.srm HTTP/1.1
+Depth: 0
+Content-Type: application/xml
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+Content-Length: 130
+
+<?xml version="1.0"?><propfind xmlns="DAV:"><prop><getetag/><getlastmodified/><getcontentlength/><resourcetype/></prop></propfind>
+### EXPECT
+status: 207
+body-contains: <D:getetag>"sha256-2caf6778d22d85cde6dfcf8b01d5a9190aa61105d46969b3d94392b463fe7a26"</D:getetag>
+body-contains: <D:getcontentlength>8</D:getcontentlength>
+body-contains: <D:getlastmodified>
+body-contains: <D:href>/slot-saves/GBA/Game%20%5B1a2b3c4d%5D.srm</D:href>

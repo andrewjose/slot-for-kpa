@@ -1,0 +1,10 @@
+PUT /slot-saves/GBA/Game%20%5B1a2b3c4d%5D.srm HTTP/1.1
+If-Match: "sha256-2caf6778d22d85cde6dfcf8b01d5a9190aa61105d46969b3d94392b463fe7a26"
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+Content-Length: 15
+
+SAVE-TWO-LONGER
+### EXPECT
+status: 204
+header: ETag = "sha256-d0c15fe7077fc26eb15b23e30138fe78edc3776f0e128ecba1b824516940c28f"

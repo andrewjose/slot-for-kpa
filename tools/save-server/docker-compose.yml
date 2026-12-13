@@ -1,0 +1,30 @@
+# slot cloud saves server (WebDAV). One data volume. Runs the same under Docker Desktop/WSL now and Unraid later.
+# Setup: see README.md. Create config/htpasswd first (see README), then:  docker compose up -d
+#
+# UNVERIFIED on the pinned version (no Docker daemon was available when this was written):
+#   * the tag below exists (check https://hub.docker.com/r/rclone/rclone/tags and bump deliberately),
+#   * `--etag-hash sha256` is accepted (goal: content-hash ETags; if rclone rejects it, try `--etag-hash SHA256`),
+#   * the htpasswd parser accepts {SHA} lines (otherwise use bcrypt via `docker run --rm httpd:2 htpasswd -nbB`).
+# `docker compose logs` shows the error if any of those is wrong. save_server.py is the no-Docker fallback.
+services:
+  slot-saves:
+    image: rclone/rclone:1.68.2
+    container_name: slot-saves
+    # NOT "always": that needs Andrew's word. unless-stopped survives reboots but respects `docker compose stop`.
+    restart: unless-stopped
+    command:
+      - serve
+      - webdav
+      - /data
+      - --addr
+      - :8080
+      - --htpasswd
+      - /config/htpasswd
+      - --etag-hash
+      - sha256
+    volumes:
+      - ./data:/data
+      - ./config:/config:ro
+    ports:
+      # Loopback only: tailscale serve is the single way in (HTTPS on the tailnet).
+      - "127.0.0.1:8080:8080"

@@ -1,0 +1,9 @@
+PROPFIND /slot-saves/GBA/ HTTP/1.1
+Depth: 1
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+
+
+### EXPECT
+status: 207
+body-contains: <D:href>/slot-saves/GBA/Tom%20%26%20Jerry%20%28USA%29.srm</D:href>
