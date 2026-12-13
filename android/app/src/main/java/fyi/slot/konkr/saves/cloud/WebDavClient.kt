@@ -507,7 +507,11 @@ internal object DavXml {
             } catch (e: Exception) {
             }
         }
-        for (attr in listOf(XMLConstants.ACCESS_EXTERNAL_DTD, XMLConstants.ACCESS_EXTERNAL_SCHEMA)) {
+        for (attr in listOf(
+            // Literal property names: the XMLConstants fields for these do not exist in Android's API.
+            "http://javax.xml.XMLConstants/property/accessExternalDTD",
+            "http://javax.xml.XMLConstants/property/accessExternalSchema",
+        )) {
             try {
                 f.setAttribute(attr, "")
             } catch (e: Exception) {
