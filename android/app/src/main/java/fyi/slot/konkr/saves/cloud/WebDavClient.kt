@@ -3,6 +3,8 @@ package fyi.slot.konkr.saves.cloud
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.URI
 import java.net.URISyntaxException
@@ -154,6 +156,63 @@ internal class WebDavClient(
         }
     }
 
+    /** Streams the body into [dest] when the transport can (MiniHttp), else the buffered default. */
+    override fun getToFile(path: String, dest: File, maxBytes: Long): DavResult<DavEntry> {
+        val streaming = transport as? StreamingTransport ?: return super.getToFile(path, dest, maxBytes)
+        if (maxBytes < 0) return DavFailure.Refused("negative size cap")
+        val segments = segmentsOf(path) ?: return refusedPath(path)
+        if (segments.isEmpty()) return refusedPath(path)
+        val url = urlFor(segments, collection = false) ?: return refusedPath(path)
+        var ok = false
+        try {
+            val out = try {
+                FileOutputStream(dest)
+            } catch (e: IOException) {
+                return DavFailure.Refused("cannot write the download: ${e.javaClass.simpleName}")
+            }
+            val result = out.use { sink ->
+                callStreaming(streaming, "GET", url, emptyList(), null, sink, maxBytes) { r ->
+                    if (r.status == 200) {
+                        DavOk(DavEntry(segments.joinToString("/"), false, dest.length(), r.header("ETag"),
+                            DavXml.parseHttpDate(r.header("Last-Modified"))))
+                    } else {
+                        failureFor(r)
+                    }
+                }
+            }
+            ok = result is DavOk
+            return if (result is DavOk) DavOk(result.value.copy(size = dest.length())) else result
+        } finally {
+            if (!ok) dest.delete()
+        }
+    }
+
+    /** Streams [src] as the PUT body when the transport can (MiniHttp), else the buffered default. */
+    override fun putFile(path: String, src: File, condition: PutCondition): DavResult<DavPutResult> {
+        val streaming = transport as? StreamingTransport ?: return super.putFile(path, src, condition)
+        if (!src.isFile) return DavFailure.Refused("upload is not a file")
+        val segments = segmentsOf(path) ?: return refusedPath(path)
+        if (segments.isEmpty()) return refusedPath(path)
+        val url = urlFor(segments, collection = false) ?: return refusedPath(path)
+        val headers = ArrayList<Pair<String, String>>(3)
+        when (condition) {
+            is PutCondition.Unconditional -> Unit
+            is PutCondition.CreateOnly -> headers += "If-None-Match" to "*"
+            is PutCondition.IfMatch -> {
+                val tag = condition.etag.trim()
+                if (tag.isEmpty() || tag.any { it.code < 0x20 || it.code > 0x7e }) return DavFailure.Refused("bad etag")
+                headers += "If-Match" to tag
+            }
+        }
+        headers += "Content-Type" to "application/octet-stream"
+        return callStreaming(streaming, "PUT", url, headers, src, null, 0L) { r ->
+            when (r.status) {
+                200, 201, 204 -> DavOk(DavPutResult(r.header("ETag"), created = r.status == 201))
+                else -> failureFor(r)
+            }
+        }
+    }
+
     override fun mkcol(path: String): DavResult<Unit> {
         val segments = segmentsOf(path) ?: return refusedPath(path)
         if (segments.isEmpty()) return refusedPath(path)
@@ -218,6 +277,37 @@ internal class WebDavClient(
             return DavFailure.Network(clean(e))
         } catch (e: RuntimeException) {
             // e.g. an unresolvable or malformed host from InetSocketAddress, a SecurityException.
+            return DavFailure.Network(clean(e))
+        }
+        return onResponse(response)
+    }
+
+    /** [call] over a [StreamingTransport]: the body from [upload], a 200 body to [download]. */
+    private fun <T> callStreaming(
+        transport: StreamingTransport,
+        method: String,
+        url: URI,
+        headers: List<Pair<String, String>>,
+        upload: File?,
+        download: java.io.OutputStream?,
+        maxDownload: Long,
+        onResponse: (HttpResponse) -> DavResult<T>,
+    ): DavResult<T> {
+        val all = if (user.isEmpty() && password.isEmpty()) headers else listOf("Authorization" to authorization()) + headers
+        val limits = HttpLimits(timeouts.connectMillis, timeouts.readMillis, timeouts.totalMillis, DAV_MAX_BODY)
+        val response = try {
+            transport.executeStreaming(HttpRequest(method, url, all, null), upload, download, maxDownload, limits)
+        } catch (e: HttpRefusedException) {
+            return DavFailure.Refused(clean(e))
+        } catch (e: HttpBodyTooLargeException) {
+            return DavFailure.TooLarge(0, clean(e))
+        } catch (e: HttpProtocolException) {
+            return DavFailure.Protocol(0, clean(e))
+        } catch (e: SSLException) {
+            return DavFailure.Tls(clean(e))
+        } catch (e: IOException) {
+            return DavFailure.Network(clean(e))
+        } catch (e: RuntimeException) {
             return DavFailure.Network(clean(e))
         }
         return onResponse(response)

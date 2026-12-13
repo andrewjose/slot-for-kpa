@@ -271,6 +271,21 @@ fn adopt_retroarch_manual_states(ring: &StateRing, staged: &Path) {
     }
 }
 
+
+/// `Saves/<rom id>.<core>.resume-failed.once`: the resume state did not load
+/// (libretro refused it, e.g. a state from another core build). Android reads
+/// it after a launch that used a cloud state and offers the previous one.
+pub(crate) fn resume_failed_marker(root: &Path, id: &str, which: Core) -> PathBuf {
+    root.join(format!("{id}.{}.resume-failed.once", which.as_str()))
+}
+
+fn note_resume_failed(root: &Path, id: &str, which: Core, error: &str) {
+    let text: String = error.chars().take(200).collect();
+    if let Err(e) = atomic_write(&resume_failed_marker(root, id, which), text.as_bytes()) {
+        log_launch_timing(&format!("Resume failure note not written: {e}"));
+    }
+}
+
 fn active_export_filename(root: &Path, id: &str, which: Core) -> Result<String, String> {
     Ok(match active_state_generation(root, id, which)? {
         Some(key) => format!("{key}.retroarch-export.state.auto"),
@@ -1355,6 +1370,9 @@ impl GameSession {
                     Ok(()) => {}
                     Err(error) => {
                         eprintln!("slot-konkr: {} state resume skipped: {error}", which.text());
+                        // Android (Cloud Saves, 3.0.18) tells the player when a state it took
+                        // from the cloud did not load; the game boots from its save as before.
+                        note_resume_failed(&root, id, which, &error.to_string());
                     }
                 }
             }
@@ -3523,5 +3541,20 @@ mod host_core_launch_tests {
     fn fceumm_starts_a_disk_with_disksys_rom() {
         launch(Core::Fceumm, Platform::Fds, "game.fds", &["disksys.rom"], "Akumajou Dracula")
             .expect("FCEUmm FDS launch");
+    }
+}
+
+#[cfg(test)]
+mod resume_failed_tests {
+    use super::{note_resume_failed, resume_failed_marker};
+    use slot_store::Core;
+
+    #[test]
+    fn a_refused_resume_leaves_a_one_shot_note_for_android() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = resume_failed_marker(dir.path(), "abcd", Core::Mgba);
+        assert_eq!(marker.file_name().unwrap(), "abcd.mgba.resume-failed.once");
+        note_resume_failed(dir.path(), "abcd", Core::Mgba, &"x".repeat(500));
+        assert_eq!(std::fs::read(&marker).unwrap().len(), 200);
     }
 }
