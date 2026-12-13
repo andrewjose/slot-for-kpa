@@ -249,6 +249,20 @@ internal class WebDavClient(
         }
     }
 
+    override fun quota(): DavResult<DavQuota> {
+        val url = urlFor(emptyList(), collection = true) ?: return refusedPath("")
+        val b = base ?: return DavFailure.Refused(baseError.orEmpty())
+        val headers = listOf("Depth" to "0", "Content-Type" to "application/xml")
+        return call("PROPFIND", url, headers, QUOTA_BODY, DAV_MAX_BODY) { r ->
+            if (r.status == 207) {
+                DavXml.parseQuota(r.body, b.decodedSegments)?.let { DavOk(it) }
+                    ?: DavFailure.Protocol(r.status, "unreadable multistatus")
+            } else {
+                failureFor(r)
+            }
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Plumbing
     // ---------------------------------------------------------------------------------------------
@@ -344,6 +358,12 @@ internal class WebDavClient(
         private val PROPFIND_BODY: ByteArray = (
             "<?xml version=\"1.0\"?><propfind xmlns=\"DAV:\"><prop><getetag/><getlastmodified/>" +
                 "<getcontentlength/><resourcetype/></prop></propfind>"
+            ).toByteArray(Charsets.UTF_8)
+
+        /** The RFC 4331 quota PROPFIND body, exactly as fixture 10b pins it. */
+        internal val QUOTA_BODY: ByteArray = (
+            "<?xml version=\"1.0\"?><propfind xmlns=\"DAV:\"><prop><quota-used-bytes/>" +
+                "<quota-available-bytes/></prop></propfind>"
             ).toByteArray(Charsets.UTF_8)
 
         /**
@@ -530,6 +550,44 @@ internal object DavXml {
             out += DavEntry(rel.joinToString("/"), isDir, if (isDir) -1L else size, if (isDir) null else etag, mtime)
         }
         return out
+    }
+
+    /**
+     * The RFC 4331 quota of the base collection itself from a 207 multistatus (same hardening as
+     * [parseMultistatus]: DOCTYPE/ENTITY refused). Only the response whose href is the base counts;
+     * properties in a non-2xx propstat (RFC 4918: 404 for unknown properties) are ignored, as are
+     * negative or unreadable numbers. Null when the XML is unreadable or the base is not described.
+     */
+    fun parseQuota(xml: ByteArray, baseSegments: List<String>): DavQuota? {
+        if (!safeToParse(xml)) return null
+        val doc = try {
+            newFactory().newDocumentBuilder().parse(ByteArrayInputStream(xml))
+        } catch (e: Exception) {
+            return null
+        }
+        val root = doc.documentElement ?: return null
+        if (root.namespaceURI != DAV_NS || root.localName != "multistatus") return null
+        for (response in childElements(root, "response")) {
+            val href = childElements(response, "href").firstOrNull()?.textContent?.trim() ?: continue
+            if (hrefSegments(href) != baseSegments) continue
+            var used: Long? = null
+            var available: Long? = null
+            for (propstat in childElements(response, "propstat")) {
+                val status = childElements(propstat, "status").firstOrNull()?.textContent?.trim()
+                if (status != null && !statusIs2xx(status)) continue
+                for (prop in childElements(propstat, "prop")) {
+                    for (p in childElements(prop, null)) {
+                        val n = p.textContent.trim().toLongOrNull()?.takeIf { it >= 0 }
+                        when (p.localName) {
+                            "quota-used-bytes" -> used = n ?: used
+                            "quota-available-bytes" -> available = n ?: available
+                        }
+                    }
+                }
+            }
+            return DavQuota(used, available)
+        }
+        return null
     }
 
     private val XML_ENCODING = Regex("^\\s*<\\?xml[^>]*?encoding\\s*=\\s*[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)

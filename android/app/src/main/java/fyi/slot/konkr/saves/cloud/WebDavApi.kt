@@ -106,7 +106,21 @@ internal interface WebDavApi {
         }
         return put(path, bytes, condition)
     }
+
+    /**
+     * PROPFIND Depth 0 on the configured root asking for the RFC 4331 properties
+     * `quota-used-bytes` and `quota-available-bytes` (3.0.18; tools/save-server answers them,
+     * fixture 10b). A property the server did not report is null in [DavQuota]. This default
+     * (fakes, other clients) is [DavFailure.Refused]: "not supported", nothing sent.
+     */
+    fun quota(): DavResult<DavQuota> = DavFailure.Refused("quota is not supported by this client")
 }
+
+/**
+ * The server's RFC 4331 quota for the configured root, in bytes. Null when the server did not
+ * report the property (or reported something unusable, such as a negative value).
+ */
+internal data class DavQuota(val usedBytes: Long?, val availableBytes: Long?)
 
 /** What OPTIONS reported. [davClasses] is the DAV header ("1", "1, 2"), null when absent. */
 internal data class DavServerInfo(val davClasses: String?, val allow: Set<String>)

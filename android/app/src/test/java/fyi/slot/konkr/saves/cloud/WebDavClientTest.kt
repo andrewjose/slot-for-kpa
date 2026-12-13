@@ -191,7 +191,11 @@ internal class FakeDavServer(
                 if (depth != "0" && depth != "1") return send(ex, 403)
                 if (key !in dirs && key !in files) return send(ex, 404)
                 val out = StringBuilder()
-                out.append(entry(key))
+                // RFC 4331 quota, like save_server.py: on "/" or "/slot-saves" when the body names
+                // quota- properties, and always on a Depth 0 of "/slot-saves".
+                val quota = key in dirs && key in QUOTA_KEYS &&
+                    (String(rec.body, Charsets.UTF_8).contains("quota-") || (depth == "0" && key == "/slot-saves"))
+                out.append(entry(key, quota))
                 if (depth == "1" && key in dirs) {
                     val prefix = if (key == "/") "/" else "$key/"
                     (dirs + files.keys).filter { it != key && it.startsWith(prefix) && !it.substring(prefix.length).contains('/') }
@@ -215,13 +219,17 @@ internal class FakeDavServer(
         }
     }
 
-    private fun entry(key: String): String {
+    private fun entry(key: String, quota: Boolean = false): String {
         val isDir = key in dirs
         val href = (if (key == "/") "/" else key.split('/').filter { it.isNotEmpty() }.joinToString("/", prefix = "/") { enc(it) }) +
             if (isDir && key != "/") "/" else ""
         val props = StringBuilder("<D:getlastmodified>$LAST_MODIFIED</D:getlastmodified>")
         if (isDir) {
             props.append("<D:resourcetype><D:collection/></D:resourcetype>")
+            if (quota) {
+                props.append("<D:quota-used-bytes>${files.values.sumOf { it.size.toLong() }}</D:quota-used-bytes>")
+                props.append("<D:quota-available-bytes>$QUOTA_AVAILABLE</D:quota-available-bytes>")
+            }
         } else {
             val bytes = files.getValue(key)
             props.append("<D:resourcetype/><D:getcontentlength>${bytes.size}</D:getcontentlength><D:getetag>${etag(bytes)}</D:getetag>")
@@ -240,6 +248,8 @@ internal class FakeDavServer(
         val out = ByteArrayOutputStream()
         out.write("HTTP/1.1 $status ${REASONS[status] ?: "Status"}\r\n".toByteArray(Charsets.ISO_8859_1))
         headers.forEach { (k, v) -> out.write("$k: $v\r\n".toByteArray(Charsets.ISO_8859_1)) }
+        // Every response carries Date (RFC 7231 IMF-fixdate), like save_server.py.
+        out.write("Date: ${DateTimeFormatter.RFC_1123_DATE_TIME.format(Instant.now().atOffset(ZoneOffset.UTC))}\r\n".toByteArray())
         out.write("Connection: close\r\n".toByteArray())
         when {
             headLength != null -> out.write("Content-Length: $headLength\r\n\r\n".toByteArray())
@@ -273,6 +283,8 @@ internal class FakeDavServer(
             409 to "Conflict", 412 to "Precondition Failed", 415 to "Unsupported Media Type", 500 to "Internal Server Error",
         )
         const val ALLOW = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY"
+        val QUOTA_KEYS = setOf("/", "/slot-saves")
+        const val QUOTA_AVAILABLE = 123_456_789_012L
         val LAST_MODIFIED: String = DateTimeFormatter.RFC_1123_DATE_TIME.format(Instant.ofEpochSecond(1_800_000_000L).atOffset(ZoneOffset.UTC))
 
         fun etag(bytes: ByteArray): String =
@@ -451,6 +463,10 @@ class WebDavClientTest {
                 val list = entries(r)
                 assertEquals(DavEntry("slot-saves/GBA", true, -1L, null, mtime), list[0])
                 assertEquals(listOf("Game [1a2b3c4d].srm"), list.drop(1).map { it.name })
+            },
+            "10b" to FixtureStep({ c.quota() }) { r ->
+                // Files so far: only the 8-byte save of fixture 05.
+                assertEquals(DavQuota(usedBytes = 8L, availableBytes = FakeDavServer.QUOTA_AVAILABLE), ok(r))
             },
             "11" to FixtureStep({ c.propfind("slot-saves/GBA/nope.srm", 0) }) { r -> assertTrue("$r", r is DavFailure.NotFound) },
             "12" to FixtureStep({ c.put(game, "SAVE-TWO-LONGER".toByteArray(), PutCondition.IfMatch(etag1)) }) { r ->
@@ -883,6 +899,34 @@ class WebDavClientTest {
         assertEquals(Instant.parse("2026-12-13T10:15:00Z").toEpochMilli(), DavXml.parseHttpDate("Sun, 13 Dec 2026 10:15:00 GMT"))
         assertEquals(0L, DavXml.parseHttpDate(null))
         assertEquals(0L, DavXml.parseHttpDate("yesterday"))
+    }
+
+    @Test
+    fun quotaBodyIsTheFixtureBody() {
+        val f = DavFixture.all().first { it.name.startsWith("10b-") }
+        val server = raw(RawServer.reply("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"))
+        val r = WebDavClient("http://127.0.0.1:${server.port}/", "u", "p").quota()
+        assertTrue("$r", r is DavFailure.NotFound)
+        assertArrayEquals(f.body, server.requests.single().body)
+    }
+
+    @Test
+    fun parsesQuotaOfTheBaseOnly() {
+        val xml = """<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">
+            <d:response><d:href>/dav/</d:href>
+              <d:propstat><d:prop><d:quota-used-bytes>1024</d:quota-used-bytes></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+              <d:propstat><d:prop><d:quota-available-bytes/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>
+            </d:response>
+            <d:response><d:href>/dav/x/</d:href><d:propstat><d:prop><d:quota-used-bytes>9</d:quota-used-bytes>
+              <d:quota-available-bytes>9</d:quota-available-bytes></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+            </d:multistatus>""".toByteArray()
+        assertEquals(DavQuota(1024L, null), DavXml.parseQuota(xml, listOf("dav")))
+        val negative = """<D:multistatus xmlns:D="DAV:"><D:response><D:href>/</D:href><D:propstat><D:prop>
+            <D:quota-used-bytes>5</D:quota-used-bytes><D:quota-available-bytes>-3</D:quota-available-bytes>
+            </D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>""".toByteArray()
+        assertEquals(DavQuota(5L, null), DavXml.parseQuota(negative, emptyList()))
+        assertNull(DavXml.parseQuota("<!DOCTYPE x><D:multistatus xmlns:D=\"DAV:\"/>".toByteArray(), emptyList()))
+        assertNull(DavXml.parseQuota(xml, listOf("other")))
     }
 
     @Test
