@@ -57,6 +57,46 @@ class HomeCartLabelsTest {
         assertEquals("OTHER", HomeCartLabels.preferredRegion(rom(Systems.NES, "Game (Taiwan) [T-En]", region = "J")))
     }
 
+    /** The same table as Rust home_art's REGION_PARITY: name, explicit tag,
+     *  and whether the region rule makes it Japan (the N64/Saturn Japan case). */
+    private val regionParity = listOf(
+        Triple("Game (Japan)", "J", true),
+        Triple("Game (J)", "J", true),
+        Triple("Game (j) [T-En]", "J", true),
+        Triple("Game (Asia)", "J", true),
+        Triple("Game (Japan) [T-En by X]", "J", true),
+        Triple("Game (USA)", "U", false),
+        Triple("Game (U) [!]", "U", false),
+        Triple("Game (World)", "U", false),
+        Triple("Game (UE)", "U", false),
+        Triple("Game (JU)", "U", false),
+        Triple("Game (JUE)", "U", false),
+        Triple("Game (ue) [T-En]", "U", false),
+        Triple("Game (Japan, USA)", "U", false),
+        Triple("Game (USA Beta) [T-En]", "U", false),
+        Triple("Game (Europe)", "E", false),
+        Triple("Game (Japan, Europe)", "E", false),
+        Triple("Game (Europe, Japan)", "E", false),
+        Triple("Game (Korea) [T-En]", "OTHER", false),
+        Triple("Game (Taiwan) [T-En]", "OTHER", false),
+        Triple("Game (Korea, Taiwan) [T-En]", "OTHER", false),
+        Triple("Game (Hong Kong, Korea) [T-En]", "OTHER", false),
+        Triple("Game (Brazil Beta) [T-En]", "OTHER", false),
+        Triple("Game [T-En]", null, true),
+        Triple("Game (T-En by X)", null, true),
+        Triple("Game Translation", null, true),
+        Triple("Game (usa beta) [T-En]", null, true),
+        Triple("Game", null, false),
+    )
+
+    @Test
+    fun explicitRegionMatchesTheRustParityTable() {
+        for ((name, explicit, japan) in regionParity) {
+            assertEquals(name, explicit, HomeCartLabels.explicitRegion(name))
+            assertEquals(name, japan, HomeCartLabels.preferredRegion(rom(Systems.NES, name)) == "J")
+        }
+    }
+
     @Test
     fun artRegionFollowsTheExplicitTagTheCaseShapeUses() {
         assertEquals("USA", HomeCartLabels.artRegion("Game (Japan, USA).z64"))
