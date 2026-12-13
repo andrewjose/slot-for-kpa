@@ -261,7 +261,8 @@ internal class AndroidSaveLocator(private val context: Context) : SaveLocator {
  * LaunchRestoreEvents]`, sources `[MirrorSource, BackupSource]`).
  *
  * @param coreForUri `nativeCoreForUri`: the libretro key of the core chosen for a ROM.
- * @param saveStem `nativeSaveStem(filesDir, coreFolder, uri, plainStem)`: null keeps the plain stem.
+ * @param saveStem `nativeSaveStemPeek(filesDir, coreFolder, uri, plainStem)`: null keeps the plain stem.
+ *   Read-only: building the library must never register a game in SaveNames.tsv (only a launch does).
  */
 internal class AndroidSaves(
     private val context: Context,

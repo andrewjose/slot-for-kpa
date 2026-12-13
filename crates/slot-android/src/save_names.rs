@@ -149,6 +149,25 @@ pub fn resolve(storage: &Path, core: &str, uri: &str, stem: &str) -> String {
     assigned
 }
 
+/// What [`resolve`] would answer for `uri`, without remembering anything:
+/// the stored save stem for this uri and stem, else the name a launch would
+/// give now (the plain stem, or the stem plus hash when another ROM of the
+/// family already holds it). Never writes `SaveNames.tsv`, never creates
+/// `Saves/`: only a real launch registers a game. On any read error it
+/// answers `stem`.
+pub fn peek(storage: &Path, core: &str, uri: &str, stem: &str) -> String {
+    if !clean(uri) || !clean(stem) || core.contains(['\t', '\n', '\r']) {
+        return stem.to_owned();
+    }
+    let family = family(core);
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let rows = match std::fs::read_to_string(storage.join(FILE)) {
+        Ok(text) => parse(&text),
+        Err(_) => return stem.to_owned(),
+    };
+    decide(&rows, &family, uri, stem).0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,5 +270,41 @@ mod tests {
         let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
         assert!(text.ends_with('\n') && !text.contains("Torn"), "{text}");
         assert_eq!(parse(&text).len(), 2);
+    }
+
+    #[test]
+    fn peek_never_writes_the_registry() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(peek(dir.path(), "geolith", "content://a/Game.neo", "Game"), "Game");
+        assert!(!dir.path().join("Saves").exists());
+        assert_eq!(resolve(dir.path(), "geolith", "content://a/Game.neo", "Game"), "Game");
+        let before = std::fs::read(dir.path().join(FILE)).unwrap();
+        // Unregistered games, colliding or not: still nothing written.
+        peek(dir.path(), "geolith", "content://b/Game.neo", "Game");
+        peek(dir.path(), "geolith", "content://c/Other.neo", "Other");
+        assert_eq!(std::fs::read(dir.path().join(FILE)).unwrap(), before);
+    }
+
+    #[test]
+    fn peek_matches_resolve_for_registered_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = resolve(dir.path(), "geolith", "content://a/Game.neo", "Game");
+        let b = resolve(dir.path(), "geolith", "content://b/Game.neo", "Game");
+        assert_eq!(peek(dir.path(), "geolith", "content://a/Game.neo", "Game"), a);
+        assert_eq!(peek(dir.path(), "geolith", "content://b/Game.neo", "Game"), b);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn peek_of_an_unregistered_stem_is_the_plain_stem() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(peek(dir.path(), "mGBA", "content://a/Zelda.gba", "Zelda"), "Zelda");
+        resolve(dir.path(), "mGBA", "content://a/Zelda.gba", "Zelda");
+        assert_eq!(peek(dir.path(), "FCEUmm", "content://n/Other.nes", "Other"), "Other");
+        // Another family's stem does not meet it.
+        assert_eq!(peek(dir.path(), "FCEUmm", "content://n/Zelda.nes", "Zelda"), "Zelda");
+        // The same family would get the hash at launch, and peek says so.
+        assert_eq!(peek(dir.path(), "Gambatte", "content://g/Zelda.gb", "Zelda"),
+            format!("Zelda{}", suffix("content://g/Zelda.gb")));
     }
 }

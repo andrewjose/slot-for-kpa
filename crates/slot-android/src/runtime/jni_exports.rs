@@ -652,6 +652,28 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveStem(
     env.new_string(name).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 
+/// [`Java_fyi_slot_konkr_MainActivity_nativeSaveStem`] without the write:
+/// the name this ROM's saves go by (or would go by if it launched now),
+/// leaving `SaveNames.tsv` untouched. For the save library, backups and
+/// export, which must not register games that were never launched.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveStemPeek(
+    mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, core: JString<'_>,
+    uri: JString<'_>, stem: JString<'_>,
+) -> jni::sys::jstring {
+    let get = |env: &mut JNIEnv<'_>, s: &JString<'_>| env.get_string(s).ok()
+        .map(|s| s.to_string_lossy().into_owned());
+    let (storage, core, uri, stem) = (get(&mut env, &storage), get(&mut env, &core),
+        get(&mut env, &uri), get(&mut env, &stem));
+    let Some(stem) = stem else { return std::ptr::null_mut() };
+    let name = match (storage, core, uri) {
+        (Some(storage), Some(core), Some(uri)) =>
+            crate::save_names::peek(std::path::Path::new(&storage), &core, &uri, &stem),
+        _ => stem,
+    };
+    env.new_string(name).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
 /// Readable from the GL renderer without consulting Android preferences.
 /// Android persists the opt-in first and then updates this display flag.
 #[unsafe(no_mangle)]

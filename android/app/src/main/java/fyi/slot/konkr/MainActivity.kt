@@ -215,6 +215,9 @@ open class MainActivity : Activity() {
      *  whose saves would meet it (same save family as `core`, a RetroArch core folder)
      *  has the same stem. Null only when the native side cannot make the string. */
     external fun nativeSaveStem(storage: String, core: String, uri: String, stem: String): String?
+    /** [nativeSaveStem] without remembering anything: the stored name, else the name a launch
+     *  would give now. For the save library (backups, export, import): only a launch registers. */
+    external fun nativeSaveStemPeek(storage: String, core: String, uri: String, stem: String): String?
     external fun nativePollSaveFlush(): String?
     external fun nativeSetShareSaves(enabled: Boolean)
     /** Share Core Saves (not GBA): "" or the other core whose save moved on too. */
@@ -278,7 +281,7 @@ open class MainActivity : Activity() {
     /** Export / Import Saves, Save Backups, restore on launch, saves next to the games (saves/). */
     private val saveUi by lazy {
         SaveUi(this, gameLoader, uiHandler, { nativeIsPlaying() }, { nativeCoreForUri(it) },
-            { dir, core, uri, stem -> nativeSaveStem(dir, core, uri, stem) })
+            { dir, core, uri, stem -> nativeSaveStemPeek(dir, core, uri, stem) })
     }
 
     // Audio focus while a game is in (review 2026-11-29): a call, another
