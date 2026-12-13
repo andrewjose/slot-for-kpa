@@ -4043,11 +4043,14 @@ open class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         // Export / Import Saves and the folder next to the games (4760-4762).
-        try {
-            if (saveUi.onActivityResult(requestCode, resultCode, data)) return
-        } catch (error: Exception) {
-            Log.e(TAG, "Save feature result failed", error)
-            if (requestCode in SaveUi.EXPORT_REQUEST..SaveUi.PARENT_TREE_REQUEST) return
+        // Only its own codes reach SaveUi: no other result waits on its setup.
+        if (requestCode in SaveUi.EXPORT_REQUEST..SaveUi.PARENT_TREE_REQUEST) {
+            try {
+                saveUi.onActivityResult(requestCode, resultCode, data)
+            } catch (error: Exception) {
+                Log.e(TAG, "Save feature result failed", error)
+            }
+            return
         }
         if (requestCode == STUDIO_PICTURE_REQUEST) {
             val cart = pendingStudioPictureUri
