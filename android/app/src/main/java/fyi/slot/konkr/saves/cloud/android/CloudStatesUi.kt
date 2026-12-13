@@ -29,11 +29,11 @@ import fyi.slot.konkr.saves.cloud.StateIndex
 import fyi.slot.konkr.saves.cloud.StateLayout
 import fyi.slot.konkr.saves.cloud.StateLimits
 import fyi.slot.konkr.saves.cloud.StateMarker
+import fyi.slot.konkr.saves.cloud.StatePairing
 import fyi.slot.konkr.saves.cloud.StateMeta
 import fyi.slot.konkr.saves.cloud.StateOffer
 import fyi.slot.konkr.saves.cloud.StateReport
 import fyi.slot.konkr.saves.cloud.WebDavApi
-import fyi.slot.konkr.saves.sha256Hex
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -113,15 +113,16 @@ internal class AndroidLocalStates(private val context: Context, private val save
 
     override fun saveSha(game: LibraryGame): String? {
         val location = saves.locator.location(game) ?: return null
-        val path = location.path("${game.saveStem}.${SaveKinds.PRIMARY_EXT}")
-        val entry = try {
-            location.store.stat(path)
-        } catch (e: IOException) {
-            return null
-        } ?: return StateMeta.NO_SAVE
-        if (entry.isDir || entry.size <= 0L) return StateMeta.NO_SAVE
-        val bytes = location.store.read(path, SaveKinds.MAX_SAVE) ?: return null
-        return if (bytes.isEmpty()) StateMeta.NO_SAVE else sha256Hex(bytes)
+        // Every save file of the core (StatePairing): .srm, plus .nv/.mcr, .flash or .ngf.
+        return StatePairing.saveSha(game.core) { ext ->
+            val path = location.path("${game.saveStem}.$ext")
+            val entry = location.store.stat(path) // IOException: unknown, never paired
+            if (entry == null || entry.isDir || entry.size <= 0L) {
+                null
+            } else {
+                location.store.read(path, SaveKinds.MAX_SAVE) ?: throw IOException("$path unreadable")
+            }
+        }
     }
 
     override fun stateMatchesSave(game: LibraryGame, state: LocalStateStat): Boolean {
@@ -130,14 +131,21 @@ internal class AndroidLocalStates(private val context: Context, private val save
             if (guard(game, kind).exists()) return false
         }
         val location = saves.locator.location(game) ?: return false
-        val save = try {
-            location.store.stat(location.path("${game.saveStem}.${SaveKinds.PRIMARY_EXT}"))
-        } catch (e: IOException) {
-            return false
-        } ?: return true
-        if (save.mtime <= 0L || state.mtime <= 0L) return false
-        // The eject writes the save, then the state (a few seconds apart through SAF at most).
-        return state.mtime + 5_000L >= save.mtime
+        // The newest of the save files the state pairs with (all of them, not only the .srm).
+        var newest = 0L
+        for (ext in StatePairing.exts(game.core)) {
+            val save = try {
+                location.store.stat(location.path("${game.saveStem}.$ext"))
+            } catch (e: IOException) {
+                return false
+            } ?: continue
+            if (save.mtime <= 0L) return false
+            newest = maxOf(newest, save.mtime)
+        }
+        if (newest == 0L) return true // no save file at all
+        if (state.mtime <= 0L) return false
+        // The eject writes the saves, then the state (a few seconds apart through SAF at most).
+        return state.mtime + 5_000L >= newest
     }
 
     override fun install(game: LibraryGame, src: File, sha: String, save: String) {

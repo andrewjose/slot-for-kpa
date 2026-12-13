@@ -6,6 +6,7 @@ import fyi.slot.konkr.saves.sha256Hex
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -133,7 +134,18 @@ internal class FakeLocal(private val dir: File) : LocalStates {
         return true
     }
 
-    override fun saveSha(game: LibraryGame): String? = saves[k(game)]?.let { sha256Hex(it) } ?: StateMeta.NO_SAVE
+    /** The core's extra save files ("<core>/<stem>.<ext>": .nv, .mcr, .flash, .ngf). */
+    val extraFiles = HashMap<String, ByteArray>()
+
+    /** Save files ("<core>/<stem>.<ext>") that exist but cannot be read. */
+    val unreadable = HashSet<String>()
+
+    // The glue's rule (AndroidLocalStates.saveSha): StatePairing over every save file of the core.
+    override fun saveSha(game: LibraryGame): String? = StatePairing.saveSha(game.core) { ext ->
+        val id = "${k(game)}.$ext"
+        if (id in unreadable) throw IOException("unreadable")
+        if (ext == "srm") saves[k(game)] else extraFiles[id]
+    }
 
     override fun stateMatchesSave(game: LibraryGame, state: LocalStateStat): Boolean = matches
 
@@ -451,6 +463,89 @@ class CloudStatesTest {
         assertTrue(report.pulled.isEmpty())
         assertEquals(1, report.errors.size)
         assertNull(r.index.base("mGBA", "Zelda"))
+    }
+
+    @Test
+    fun pairingHashKeepsTheOldSrmValueAndCoversEveryExtraSaveFile() {
+        val srm = "SRAM".toByteArray()
+        // Cores with only .srm: exactly the old value (sidecars and markers already written match).
+        for (core in listOf("mGBA", "Snes9x", "gpSP")) {
+            assertEquals(listOf("srm"), StatePairing.exts(core))
+            assertEquals(sha256Hex(srm), StatePairing.combine(core, mapOf("srm" to srm)))
+            assertEquals(sha256Hex(srm), StatePairing.combine(core, mapOf("srm" to srm, "rtc" to byteArrayOf(9), "nv" to byteArrayOf(1))))
+            assertEquals(StateMeta.NO_SAVE, StatePairing.combine(core, mapOf("srm" to null)))
+            assertEquals(StateMeta.NO_SAVE, StatePairing.combine(core, mapOf("srm" to ByteArray(0))))
+        }
+        // Cores with extra files: sorted by extension, .rtc never.
+        assertEquals(listOf("mcr", "nv", "srm"), StatePairing.exts("Geolith"))
+        assertEquals(listOf("flash", "srm"), StatePairing.exts("Beetle NeoPop"))
+        assertEquals(listOf("ngf", "srm"), StatePairing.exts("RACE"))
+        val nv = "NVRAM".toByteArray()
+        val card = "CARD".toByteArray()
+        val all = StatePairing.combine("Geolith", mapOf("srm" to srm, "nv" to nv, "mcr" to card))
+        // the documented formula
+        val text = "slot-save-set 1\nmcr=${sha256Hex(card)}\nnv=${sha256Hex(nv)}\nsrm=${sha256Hex(srm)}\n"
+        assertEquals(sha256Hex(text.toByteArray()), all)
+        assertTrue(StateMeta.isSha(all))
+        // stable whatever the map order; the .rtc does not count
+        assertEquals(all, StatePairing.combine("Geolith", linkedMapOf("mcr" to card, "rtc" to byteArrayOf(5), "nv" to nv, "srm" to srm)))
+        // any one file changing changes it
+        assertNotEquals(all, StatePairing.combine("Geolith", mapOf("srm" to srm, "nv" to "NVRAM2".toByteArray(), "mcr" to card)))
+        assertNotEquals(all, StatePairing.combine("Geolith", mapOf("srm" to srm, "nv" to nv)))
+        // only the extra file: still a save (the NeoPop flash is the whole save)
+        val flashOnly = StatePairing.combine("Beetle NeoPop", mapOf("flash" to "F".toByteArray()))
+        assertTrue(StateMeta.isSha(flashOnly))
+        assertNotEquals(flashOnly, StatePairing.combine("Beetle NeoPop", mapOf("flash" to "G".toByteArray())))
+        assertEquals(StateMeta.NO_SAVE, StatePairing.combine("RACE", mapOf("srm" to null, "ngf" to ByteArray(0))))
+        // a file that cannot be read: unknown, never a hash
+        assertNull(StatePairing.saveSha("Geolith") { ext -> if (ext == "nv") throw IOException("SAF") else srm })
+        assertEquals(sha256Hex(srm), StatePairing.saveSha("mGBA") { srm })
+        // the launch marker: unreadable is never PAIRED
+        val c = StateMarker.content("s1", all)
+        assertEquals(StateMarker.Verdict.PAIRED, StateMarker.verdict(c, "s1", all))
+        assertEquals(StateMarker.Verdict.UNPAIRED, StateMarker.verdict(c, "s1", StatePairing.UNREADABLE))
+        assertEquals(StateMarker.Verdict.UNPAIRED, StateMarker.verdict(StateMarker.content("s1", StateMeta.NO_SAVE), "s1", StatePairing.UNREADABLE))
+        assertEquals(StateMarker.Verdict.UNPAIRED, StateMarker.verdict(c, "s1", sha256Hex(srm))) // the old .srm-only value
+    }
+
+    @Test
+    fun aGeolithStateIsOnlyTakenWithTheSameNvramAndMemoryCard() {
+        val kof = LibraryGame("content://roms/kof98.zip", "kof98.zip", "zip", "NEOGEO", "Geolith", "kof98")
+        val lib = LibraryIndex(listOf(kof))
+        val path = "slot-saves/_states/Geolith/kof98.state.auto"
+        val dav = StateFakeDav()
+        // Device A ejects: its state goes with its srm + nv + mcr.
+        val a = rig(dav, "A", now = 50_000L)
+        a.local.saves["Geolith/kof98"] = "SRAM".toByteArray()
+        a.local.extraFiles["Geolith/kof98.nv"] = "NV-A".toByteArray()
+        a.local.extraFiles["Geolith/kof98.mcr"] = "CARD".toByteArray()
+        a.local.states["Geolith/kof98"] = "STATE-A".toByteArray()
+        assertEquals(listOf("kof98"), a.states.pushAfterExit(kof, true).pushed)
+        val meta = StateMeta.parse(dav.files["$path.meta"]!!.bytes)!!
+        assertEquals(a.local.saveSha(kof), meta.save)
+        assertNotEquals(sha256Hex("SRAM".toByteArray()), meta.save) // not the .srm alone
+        // Device B: same .srm, but its NVRAM is another one: the state is NOT taken (it would
+        // roll B's NVRAM back on the next eject).
+        val b = rig(dav, "B", now = 60_000L)
+        b.local.saves["Geolith/kof98"] = "SRAM".toByteArray()
+        b.local.extraFiles["Geolith/kof98.nv"] = "NV-B".toByteArray()
+        b.local.extraFiles["Geolith/kof98.mcr"] = "CARD".toByteArray()
+        val r1 = b.states.syncAll(lib, true)
+        assertTrue(r1.pulled.isEmpty())
+        assertTrue(r1.skipped.toString(), r1.skipped.isNotEmpty())
+        assertNull(b.local.states["Geolith/kof98"])
+        assertNull(b.states.launchCheck(kof, network = true, deadlineNanos = Long.MAX_VALUE))
+        // A save file B cannot read: unknown, never paired.
+        b.local.extraFiles["Geolith/kof98.nv"] = "NV-A".toByteArray()
+        b.local.unreadable.add("Geolith/kof98.mcr")
+        assertNull(b.local.saveSha(kof))
+        assertTrue(b.states.syncAll(lib, true).pulled.isEmpty())
+        assertNull(b.local.states["Geolith/kof98"])
+        // Same files as A: taken.
+        b.local.unreadable.clear()
+        assertEquals(listOf("kof98"), b.states.syncAll(lib, true).pulled)
+        assertEquals("STATE-A", String(b.local.states["Geolith/kof98"]!!))
+        assertEquals("${sha256Hex("STATE-A".toByteArray())} ${meta.save}", b.local.markers["Geolith/kof98"])
     }
 
     @Test

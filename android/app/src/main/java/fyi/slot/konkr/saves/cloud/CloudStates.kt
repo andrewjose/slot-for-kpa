@@ -3,6 +3,8 @@ package fyi.slot.konkr.saves.cloud
 import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.LibraryIndex
 import fyi.slot.konkr.saves.SaveKey
+import fyi.slot.konkr.saves.SaveKinds
+import fyi.slot.konkr.saves.sha256Hex
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
@@ -23,7 +25,8 @@ import java.util.concurrent.locks.ReentrantLock
  * source of truth; a state is a disposable convenience:
  *  - server layout `slot-saves/_states/<Core>/<stem>.state.auto` plus a small text sidecar
  *    `<stem>.state.auto.meta` (sha256, size, the state file's ETag right after upload, when it
- *    was made, device, app version, core, and the sha256 of the save it was taken with);
+ *    was made, device, app version, core, and the [StatePairing] hash of the save files it
+ *    was taken with: the .srm, plus the core's .nv/.mcr/.flash/.ngf where it has them);
  *  - no `_versions/` for states (they are large and superseded by the next eject; the save,
  *    which IS versioned, is what can never be lost), but writes are still conditional
  *    (If-Match / If-None-Match: *), and the client still never deletes or moves anything;
@@ -92,7 +95,7 @@ internal data class StateMeta(
     val device: String,
     val app: String,
     val core: String,
-    /** sha256 of the save (.srm) the state was taken with, or [NO_SAVE]. */
+    /** The [StatePairing] hash of the save files the state was taken with, or [NO_SAVE]. */
     val save: String,
 ) {
     fun format(): String = buildString {
@@ -145,6 +148,64 @@ internal data class StateMeta(
 }
 
 /**
+ * Which save a state "goes with" (the pairing hash in the sidecar's `save=`, the index's pairs
+ * and the one-shot marker).
+ *
+ * The hash covers every save file the core keeps for the game, not only the SRAM: Geolith's
+ * `.nv` NVRAM and `.mcr` memory card, Beetle NeoPop's `.flash`, RACE's `.ngf` hold in-game
+ * progress too, so a state taken with other copies of them could roll that progress back.
+ *  - A core with only `.srm` (every core but those three): the sha256 of the `.srm` bytes,
+ *    exactly the value used before this rule existed, so sidecars and markers already written
+ *    still match. No `.srm` (or an empty one): [StateMeta.NO_SAVE].
+ *  - A core with extra save files: the sha256 of the UTF-8 text
+ *    `"slot-save-set 1\n" + "<ext>=<sha256 of that file, or none>\n"` for each of `srm` and the
+ *    core's extras sorted by extension (`flash`,`srm` / `mcr`,`nv`,`srm` / `ngf`,`srm`). None
+ *    of the files present (or all empty): [StateMeta.NO_SAVE].
+ *  - `.rtc` is never part of it: it is the real-time clock, rewritten with wall-clock data on
+ *    every run, not progress; with it no state would ever pair on another device.
+ *  - A file that exists but cannot be read makes the whole hash unknown (null / [UNREADABLE]):
+ *    the state is then treated as unpaired (asked about or skipped), never as paired.
+ */
+internal object StatePairing {
+    const val SET_HEADER = "slot-save-set 1"
+
+    /** Never equal to a hash: what the launch uses when a save file could not be read. */
+    const val UNREADABLE = "unreadable"
+
+    /** The extensions hashed for [core], sorted: `srm` plus [SaveKinds.extraSaveExts]. */
+    fun exts(core: String): List<String> = (listOf(SaveKinds.PRIMARY_EXT) + SaveKinds.extraSaveExts(core)).distinct().sorted()
+
+    /**
+     * The pairing hash from the bytes of each file of [exts] (missing key or null: no such
+     * file; empty counts as none).
+     */
+    fun combine(core: String, files: Map<String, ByteArray?>): String {
+        val exts = exts(core)
+        if (exts.size == 1) {
+            val srm = files[SaveKinds.PRIMARY_EXT]
+            return if (srm == null || srm.isEmpty()) StateMeta.NO_SAVE else sha256Hex(srm)
+        }
+        val parts = exts.map { ext -> ext to files[ext]?.takeIf { it.isNotEmpty() }?.let { sha256Hex(it) } }
+        if (parts.all { it.second == null }) return StateMeta.NO_SAVE
+        val text = buildString {
+            append(SET_HEADER).append('\n')
+            for ((ext, sha) in parts) append(ext).append('=').append(sha ?: StateMeta.NO_SAVE).append('\n')
+        }
+        return sha256Hex(text.toByteArray(Charsets.UTF_8))
+    }
+
+    /**
+     * The pairing hash, reading each file with [read] (null: absent). Null when any read
+     * throws [IOException]: unknown, so never paired.
+     */
+    fun saveSha(core: String, read: (ext: String) -> ByteArray?): String? = try {
+        combine(core, exts(core).associateWith { read(it) })
+    } catch (e: IOException) {
+        null
+    }
+}
+
+/**
  * The one-shot marker slot. leaves in `Saves/<rom id>.<core>.cloud-state.once` when it puts a
  * cloud state in place: RetroArchStorage.importBeforeLaunch reads it to tell "this folder state
  * came from the cloud WITH this save" (resume it, even though the save was just restored) from
@@ -168,13 +229,16 @@ internal object StateMarker {
 
     /**
      * @param stateSha sha256 of the folder auto-state now (null: none).
-     * @param saveSha sha256 of the save the launch will use (null: none).
+     * @param saveSha the [StatePairing] hash of the save files the launch will use (null or
+     *   [StateMeta.NO_SAVE]: none; [StatePairing.UNREADABLE]: one could not be read).
      */
     fun verdict(marker: ByteArray?, stateSha: String?, saveSha: String?): Verdict {
         if (marker == null || stateSha == null || marker.size > 512) return Verdict.NONE
         val lines = String(marker, Charsets.UTF_8).split('\n').map { it.trim() }
         if (lines.size < 3 || lines[0] != HEADER) return Verdict.NONE
         if (lines[1] != stateSha) return Verdict.NONE
+        // A save file of the launch could not be read: the pairing is unknown, never PAIRED.
+        if (saveSha == StatePairing.UNREADABLE) return Verdict.UNPAIRED
         val used = saveSha ?: StateMeta.NO_SAVE
         return if (lines[2] == used) Verdict.PAIRED else Verdict.UNPAIRED
     }
@@ -307,7 +371,10 @@ internal interface LocalStates {
     /** Copies the current resume state into [dest]; false when there is none. */
     fun copyTo(game: LibraryGame, dest: File): Boolean
 
-    /** sha256 of the game's current save (.srm), [StateMeta.NO_SAVE] when it has none, null when unreadable. */
+    /**
+     * The [StatePairing] hash of the game's current save files (the .srm, plus the core's
+     * extra save files), [StateMeta.NO_SAVE] when it has none, null when one is unreadable.
+     */
     fun saveSha(game: LibraryGame): String?
 
     /**

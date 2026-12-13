@@ -374,15 +374,6 @@ internal object RetroArchStorage {
         // save in use is another one, so the state is set aside and the game boots from its save.
         val cloudMarker = File(guardRoot, "${target.romIdentity}.$coreLower.cloud-state.once")
         val cloudMarkerBytes = if (cloudMarker.isFile) try { cloudMarker.readBytes() } catch (_: Exception) { null } else null
-        fun cloudState(usedSave: ByteArray?): fyi.slot.konkr.saves.cloud.StateMarker.Verdict {
-            if (cloudMarkerBytes == null) return fyi.slot.konkr.saves.cloud.StateMarker.Verdict.NONE
-            val state = try {
-                if (target.statesTree != null) stateRead.value
-                else target.stateDefaultLocal.takeIf { it.isFile }?.readBytes()
-            } catch (_: Exception) { null }
-            return fyi.slot.konkr.saves.cloud.StateMarker.verdict(cloudMarkerBytes,
-                state?.let { digestOf(it) }, usedSave?.takeIf { it.isNotEmpty() }?.let { digestOf(it) })
-        }
         fun dropCloudMarker() {
             if (cloudMarker.isFile && !cloudMarker.delete()) Log.w(TAG, "Cloud state marker not cleared")
         }
@@ -421,6 +412,35 @@ internal object RetroArchStorage {
                 }
             }
             matches
+        }
+        // The marker's save is the StatePairing hash of ALL the game's save files: the SRAM in
+        // use, plus (Geolith, Beetle NeoPop, RACE) the extra files this launch will use, which are
+        // the private copies unless there is none yet or Restore/Import just adopted the folder's
+        // (the same rule as the bring-in below). A file that cannot be read: UNREADABLE, never PAIRED.
+        val adoptedExtrasForPairing = if (adopt) adoptMarkerExtras(adoptBytes) else emptySet()
+        fun cloudState(usedSave: ByteArray?): fyi.slot.konkr.saves.cloud.StateMarker.Verdict {
+            if (cloudMarkerBytes == null) return fyi.slot.konkr.saves.cloud.StateMarker.Verdict.NONE
+            val state = try {
+                if (target.statesTree != null) stateRead.value
+                else target.stateDefaultLocal.takeIf { it.isFile }?.readBytes()
+            } catch (_: Exception) { null }
+            val pairing = try {
+                val files = HashMap<String, ByteArray?>()
+                files[fyi.slot.konkr.saves.SaveKinds.PRIMARY_EXT] = usedSave
+                for (file in target.extraLocals) {
+                    val ext = file.name.substringAfterLast('.').lowercase(Locale.ROOT)
+                    val usePrivate = file.isFile && ext !in adoptedExtrasForPairing
+                    files[ext] = if (usePrivate) file.readBytes() else target.savesTree?.let { root ->
+                        readNamed(context, root, target.core, file.name, MAX_EXTRA_SAVE)
+                    } ?: file.takeIf { it.isFile }?.readBytes()
+                }
+                fyi.slot.konkr.saves.cloud.StatePairing.combine(target.core, files)
+            } catch (error: Exception) {
+                Log.w(TAG, "Save files not readable for the cloud state check", error)
+                fyi.slot.konkr.saves.cloud.StatePairing.UNREADABLE
+            }
+            return fyi.slot.konkr.saves.cloud.StateMarker.verdict(cloudMarkerBytes,
+                state?.let { digestOf(it) }, pairing)
         }
         val found = if (saveTree == null) FolderSaveAction.NONE else {
             val savePrint = lastSynced(files, saveTree, target.core, saveName)
