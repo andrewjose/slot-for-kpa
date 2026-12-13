@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.widget.TextView
 import android.widget.Toast
+import fyi.slot.konkr.RetroArchStorage
 import fyi.slot.konkr.SaveFolders
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.SlotModalDialog
@@ -36,6 +37,7 @@ import fyi.slot.konkr.saves.SiblingPlan
 import fyi.slot.konkr.saves.SiblingProposal
 import fyi.slot.konkr.saves.SiblingSavesFolder
 import fyi.slot.konkr.saves.SiblingSource
+import fyi.slot.konkr.saves.SyncRecords
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -123,13 +125,15 @@ internal object SaveUiText {
     fun exitLabel(on: Boolean): String = "BACK UP ON EXIT: ${if (on) "ON" else "OFF"}"
 
     /** The sibling-folder plan as one short line. */
-    fun siblingSummary(toWrite: Int, same: Int, keptNewer: Int, other: Int, empty: Boolean, slotWins: Int = 0): String {
+    fun siblingSummary(toWrite: Int, same: Int, keptNewer: Int, other: Int, empty: Boolean, slotWins: Int = 0,
+                       changedOutside: Int = 0): String {
         if (empty) return "No saves were found beside your games yet. The folder will be used for new saves."
         val parts = ArrayList<String>()
         parts.add("$toWrite to copy")
         if (same > 0) parts.add("$same already there")
         if (keptNewer > 0) parts.add("$keptNewer kept (newer in the folder)")
         if (slotWins > 0) parts.add("$slotWins beside the ROMs left alone (slot.'s own save differs and is used)")
+        if (changedOutside > 0) parts.add("$changedOutside beside the ROMs changed outside slot. (both kept: slot.'s own save is used, the other is copied in or kept as a backup)")
         if (other > 0) parts.add("$other left alone")
         return parts.joinToString(", ") + ". Nothing is moved or deleted."
     }
@@ -829,7 +833,14 @@ internal class SaveUi(
                     Log.w(TAG, "Couldn't look for saves in a ROM folder", e)
                 }
             }
-            val plan = SiblingSavesFolder.buildPlan(sources, dest, saves.library())
+            // What slot. last synced into each game's CURRENT save location (the setting is
+            // switched only when the plan is applied): a ROM-folder copy that no longer matches
+            // changed outside slot. and is kept too (review N3).
+            val records = SyncRecords { game, key, fileName ->
+                val root = game?.let { saves.locator.saveRootOf(it) }
+                if (root == null) null else RetroArchStorage.lastSynced(activity.filesDir, root, key.core, fileName)
+            }
+            val plan = SiblingSavesFolder.buildPlan(sources, dest, saves.library(), records)
             ui { siblingConfirm(pending, destUri, plan) }
         }
     }
@@ -839,7 +850,7 @@ internal class SaveUi(
             plan.count(SiblingAction.UNREADABLE)
         val message = SaveUiText.siblingSummary(
             plan.toWrite, plan.count(SiblingAction.SAME), plan.count(SiblingAction.KEEP_EXISTING_NEWER),
-            other, plan.isEmpty, plan.count(SiblingAction.SLOT_COPY_WINS),
+            other, plan.isEmpty, plan.count(SiblingAction.SLOT_COPY_WINS), plan.count(SiblingAction.CHANGED_OUTSIDE),
         )
         screen("SAVES NEXT TO MY GAMES", message) {
             go(if (plan.isEmpty) "USE THIS FOLDER" else "USE IT AND COPY") { applySibling(pending, destUri, plan) }

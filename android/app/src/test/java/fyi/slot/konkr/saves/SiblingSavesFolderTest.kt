@@ -100,6 +100,12 @@ class SiblingSavesFolderTest {
 
     private class FakeBackups(var outcome: BackupOutcome = BackupOutcome.NothingToBackUp) : BackupsApi {
         val calls = ArrayList<Pair<LibraryGame, BackupReason>>()
+        val kept = ArrayList<Triple<LibraryGame, Map<String, ByteArray>, String>>()
+        var keepOutcome: BackupOutcome = BackupOutcome.Created(BackupId("mGBA", "Tetris", "20261213-101010-import"))
+        override fun keep(game: LibraryGame, files: Map<String, ByteArray>, reason: BackupReason, label: String): BackupOutcome {
+            kept.add(Triple(game, files, label))
+            return keepOutcome
+        }
         var onBefore: (LibraryGame) -> Unit = {}
         override fun before(game: LibraryGame, reason: BackupReason, label: String?): BackupOutcome {
             calls.add(game to reason)
@@ -312,6 +318,9 @@ class SiblingSavesFolderTest {
 
     private fun privateRoot(): FileSaveStore = FileSaveStore(tmp.newFolder("files-Saves"))
 
+    /** Sync records that say slot. last synced [bytes] for every file. */
+    private fun synced(bytes: ByteArray) = SyncRecords { _, _, _ -> sha256Hex(bytes) }
+
     @Test fun privateSourcesAreTheCoreFoldersOnly() {
         val p = privateRoot()
         p.write("mGBA/Tetris.srm", byteArrayOf(1))
@@ -331,9 +340,10 @@ class SiblingSavesFolderTest {
         p.write("mGBA/Tetris.srm", byteArrayOf(2)) // what slot. last played
         p.write("mGBA/Tetris.srm.partial", byteArrayOf(9)) // not a save
         p.write("mGBA/Tetris.srm.before-gpsp", byteArrayOf(9)) // not a save
-        // The ROM sources come first in the list: the private copy still wins.
+        // The ROM sources come first in the list: the private copy still wins (the ROM copy is
+        // still what slot. last synced there).
         val plan = SiblingSavesFolder.buildPlan(
-            sources(r) + SiblingSavesFolder.privateSources(p, listOf("mGBA")), r.dest, index,
+            sources(r) + SiblingSavesFolder.privateSources(p, listOf("mGBA")), r.dest, index, synced(byteArrayOf(1)),
         )
         assertEquals(1, plan.count(SiblingAction.COPY_NEW))
         assertEquals(1, plan.count(SiblingAction.SLOT_COPY_WINS))
@@ -375,7 +385,7 @@ class SiblingSavesFolderTest {
         p.setMtime("mGBA/Tetris.srm", 5000L)
         r.roms.write("GBA/mGBA/Tetris.srm", byteArrayOf(1))
         val plan = SiblingSavesFolder.buildPlan(
-            sources(r) + SiblingSavesFolder.privateSources(p, listOf("mGBA")), r.dest, index,
+            sources(r) + SiblingSavesFolder.privateSources(p, listOf("mGBA")), r.dest, index, synced(byteArrayOf(1)),
         )
         assertEquals(1, plan.count(SiblingAction.REPLACE_AFTER_BACKUP))
         assertEquals(1, plan.count(SiblingAction.SLOT_COPY_WINS))
@@ -395,6 +405,89 @@ class SiblingSavesFolderTest {
         val failed = SiblingSavesFolder.apply(plan2, dest2, FakeBackups(BackupOutcome.Failed("disk full")))
         assertEquals(1, failed.failed)
         assertArrayEquals(byteArrayOf(7), dest2.read("mGBA/Tetris.srm"))
+    }
+
+    // ---- review N3: a ROM-folder copy that changed outside slot. since its last sync ----
+
+    @Test fun aCopyChangedOutsideSlotIsKeptAsABackupBesideSlotsOwnSave() {
+        val r = rig()
+        val p = privateRoot()
+        r.roms.write("GBA/mGBA/Tetris.srm", byteArrayOf(5)) // Syncthing brought a new one
+        p.write("mGBA/Tetris.srm", byteArrayOf(2))
+        val asked = ArrayList<Triple<LibraryGame?, SaveKey, String>>()
+        val records = SyncRecords { g, k, f -> asked.add(Triple(g, k, f)); sha256Hex(byteArrayOf(1)) }
+        val plan = SiblingSavesFolder.buildPlan(
+            sources(r) + SiblingSavesFolder.privateSources(p, listOf("mGBA")), r.dest, index, records,
+        )
+        assertEquals(1, plan.count(SiblingAction.CHANGED_OUTSIDE))
+        assertEquals(0, plan.count(SiblingAction.SLOT_COPY_WINS))
+        assertEquals(listOf(Triple<LibraryGame?, SaveKey, String>(tetris, SaveKey("mGBA", "Tetris", "srm"), "Tetris.srm")), asked)
+        val backups = FakeBackups()
+        val report = SiblingSavesFolder.apply(plan, r.dest, backups)
+        assertEquals(1, report.copied)
+        assertEquals(1, report.outsideBackedUp)
+        // slot.'s own save is the one in the new folder; the other is a labelled backup.
+        assertArrayEquals(byteArrayOf(2), r.dest.read("mGBA/Tetris.srm"))
+        val kept = backups.kept.single()
+        assertEquals(tetris, kept.first)
+        assertArrayEquals(byteArrayOf(5), kept.second.getValue("srm"))
+        assertEquals(SiblingSavesFolder.OUTSIDE_LABEL, kept.third)
+        // Never touched beside the ROMs.
+        assertArrayEquals(byteArrayOf(5), r.roms.read("GBA/mGBA/Tetris.srm"))
+        assertTrue(report.summary().contains("changed outside slot."))
+    }
+
+    @Test fun withoutASyncRecordADifferentCopyCountsAsChangedOutside() {
+        val r = rig()
+        val p = privateRoot()
+        r.roms.write("GBA/mGBA/Tetris.srm", byteArrayOf(1))
+        p.write("mGBA/Tetris.srm", byteArrayOf(2))
+        val plan = SiblingSavesFolder.buildPlan(
+            sources(r) + SiblingSavesFolder.privateSources(p, listOf("mGBA")), r.dest, index,
+        )
+        assertEquals(1, plan.count(SiblingAction.CHANGED_OUTSIDE))
+    }
+
+    @Test fun aChangedCopyGoesIntoAnEmptySpotOnlyAndNeverOverwrites() {
+        val r = rig()
+        val p = privateRoot()
+        r.roms.write("GBA/mGBA/Tetris.srm", byteArrayOf(5))
+        p.write("mGBA/Tetris.srm", byteArrayOf(2))
+        val plan = SiblingSavesFolder.buildPlan(
+            sources(r) + SiblingSavesFolder.privateSources(p, listOf("mGBA")), r.dest, index,
+        )
+        // slot.'s own copy did not get there (as if its write had failed): the changed one goes in.
+        val onlyOutside = SiblingPlan(plan.items.filter { it.action == SiblingAction.CHANGED_OUTSIDE })
+        val backups = FakeBackups()
+        val report = SiblingSavesFolder.apply(onlyOutside, r.dest, backups)
+        assertEquals(1, report.outsideCopied)
+        assertTrue(backups.kept.isEmpty())
+        assertArrayEquals(byteArrayOf(5), r.dest.read("mGBA/Tetris.srm"))
+        // A file that is there is never overwritten: a failed backup is counted, nothing changes.
+        r.dest.write("mGBA/Tetris.srm", byteArrayOf(8))
+        val failing = FakeBackups().also { it.keepOutcome = BackupOutcome.Failed("disk full") }
+        val again = SiblingSavesFolder.apply(onlyOutside, r.dest, failing)
+        assertEquals(1, again.failed)
+        assertArrayEquals(byteArrayOf(8), r.dest.read("mGBA/Tetris.srm"))
+        assertArrayEquals(byteArrayOf(5), r.roms.read("GBA/mGBA/Tetris.srm"))
+    }
+
+    @Test fun aChangedCopyOfAGameNotInTheLibraryIsLeftBesideTheRoms() {
+        val r = rig()
+        val p = privateRoot()
+        r.roms.write("GBA/mGBA/Gone.srm", byteArrayOf(5))
+        p.write("mGBA/Gone.srm", byteArrayOf(2))
+        val plan = SiblingSavesFolder.buildPlan(
+            sources(r) + SiblingSavesFolder.privateSources(p, listOf("mGBA")), r.dest, index,
+        )
+        assertEquals(1, plan.count(SiblingAction.CHANGED_OUTSIDE))
+        val backups = FakeBackups()
+        val report = SiblingSavesFolder.apply(plan, r.dest, backups)
+        assertEquals(1, report.copied)
+        assertEquals(1, report.leftConflicting)
+        assertTrue(backups.kept.isEmpty())
+        assertArrayEquals(byteArrayOf(2), r.dest.read("mGBA/Gone.srm"))
+        assertArrayEquals(byteArrayOf(5), r.roms.read("GBA/mGBA/Gone.srm"))
     }
 
     @Test fun summaryText() {

@@ -13,8 +13,11 @@ import java.io.IOException
  * already sitting in `<system>/<Core>/` are COPIED to `saves/<Core>/`; nothing is ever deleted;
  * slot.'s own current saves (the private working copies in `filesDir/Saves/<Core>/`, see
  * [SiblingSavesFolder.privateSources]) are copied too and WIN over a different copy beside the
- * ROMs, which is then left where it is (otherwise the next launch could load the older
- * ROM-folder copy over the save the player last used);
+ * ROMs that slot. already knew (it still has what slot. last synced), which is then left where
+ * it is (otherwise the next launch could load the older ROM-folder copy over the save the player
+ * last used); a different copy beside the ROMs that CHANGED outside slot. since its last sync
+ * (Syncthing, another emulator) is a conflict and both are kept: it is copied into the new
+ * folder when nothing is there yet, else kept as a labelled backup, and never touched;
  * this is a one-tap choice and is NEVER the default for a fresh install (nothing here selects it by
  * itself); the result is reported as counts.
  */
@@ -93,10 +96,33 @@ internal enum class SiblingAction {
     UNREADABLE,
 
     /**
-     * A ROM folder's file that differs from slot.'s own current save of the same name, which is
-     * copied instead: the ROM folder's file is left where it is and nothing is written over it.
+     * A ROM folder's file that differs from slot.'s own current save of the same name but is
+     * still what slot. last synced there: slot.'s copy is newer and is copied instead; the ROM
+     * folder's file is left where it is and nothing is written over it.
      */
     SLOT_COPY_WINS,
+
+    /**
+     * A ROM folder's file that differs from slot.'s own current save AND changed outside slot.
+     * since slot.'s last sync (or slot. never synced it): a conflict, both are kept. It goes into
+     * the saves folder only when no file is there yet; otherwise slot.'s copy stays there and
+     * this one is kept as a backup ([SiblingSavesFolder.OUTSIDE_LABEL]). Never deleted or
+     * overwritten in the ROM folder.
+     */
+    CHANGED_OUTSIDE,
+}
+
+/**
+ * What slot. last synced: the SHA-256 hex the sync record (RetroArchStorage.lastSynced) holds for
+ * [fileName] of [key]'s core in the game's CURRENT (old) save location, or null when there is
+ * none. [game] is null when the file belongs to no library game.
+ */
+internal fun interface SyncRecords {
+    fun lastSynced(game: LibraryGame?, key: SaveKey, fileName: String): String?
+
+    companion object {
+        val NONE = SyncRecords { _, _, _ -> null }
+    }
 }
 
 /** One planned file. [game] is set only when it is known. [destMtime] is null when there is no file there yet. */
@@ -139,11 +165,15 @@ internal data class SiblingReport(
     val failed: Int,
     /** ROM-folder files left where they are because slot.'s own, different save was used. */
     val slotCopyWon: Int = 0,
+    /** ROM-folder files changed outside slot. that went into the empty saves folder spot. */
+    val outsideCopied: Int = 0,
+    /** ROM-folder files changed outside slot. kept as backups beside slot.'s own save. */
+    val outsideBackedUp: Int = 0,
 ) {
     /** One short line for a toast or dialog. Nothing was deleted, so it does not say so per file. */
     fun summary(): String {
         if (copied + alreadyThere + replacedAfterBackup + keptExistingNewer + leftConflicting +
-            duplicateSources + unreadable + failed + slotCopyWon == 0
+            duplicateSources + unreadable + failed + slotCopyWon + outsideCopied + outsideBackedUp == 0
         ) {
             return "No saves found next to the ROMs to copy."
         }
@@ -155,6 +185,8 @@ internal data class SiblingReport(
         if (leftConflicting > 0) parts.add("$leftConflicting left (different, no backup possible)")
         if (duplicateSources > 0) parts.add("$duplicateSources skipped (same name in two folders)")
         if (slotCopyWon > 0) parts.add("$slotCopyWon left beside the ROMs (slot.'s own save was used)")
+        if (outsideCopied > 0) parts.add("$outsideCopied changed outside slot. copied in (slot.'s own copy differs)")
+        if (outsideBackedUp > 0) parts.add("$outsideBackedUp changed outside slot. kept as backups (slot.'s own save is used)")
         if (unreadable > 0) parts.add("$unreadable unreadable")
         if (failed > 0) parts.add("$failed failed")
         return parts.joinToString(", ") + ". Originals were not touched."
@@ -164,6 +196,9 @@ internal data class SiblingReport(
 internal object SiblingSavesFolder {
     const val NAME = "saves"
     const val NAME_WHEN_TAKEN = "_saves"
+
+    /** The label of the backup a ROM-folder copy changed outside slot. is kept in. */
+    const val OUTSIDE_LABEL = "from your games folder, changed outside slot."
 
     /** Splits a document id; null when it has no volume, or has "." / ".." segments. */
     fun parseDocId(id: String): DocPath? {
@@ -299,10 +334,16 @@ internal object SiblingSavesFolder {
      * Compares the saves found in [sources] with [dest] (the new saves folder, `<Core>/<file>`).
      * Reads files, writes nothing. Files with the same SHA-256 are SAME; a different file in [dest]
      * is a conflict that [apply] resolves by backing up first. Private sources are planned first
-     * whatever their place in [sources]: a ROM folder's file that differs from slot.'s own copy
-     * of the same name is [SiblingAction.SLOT_COPY_WINS] (left alone), an identical one SAME.
+     * whatever their place in [sources]: a ROM folder's file identical to slot.'s own copy of the
+     * same name is SAME; a different one is [SiblingAction.SLOT_COPY_WINS] (left alone) when it
+     * still has what [records] says slot. last synced, else [SiblingAction.CHANGED_OUTSIDE].
      */
-    fun buildPlan(sources: List<SiblingSource>, dest: SaveStore, index: LibraryIndex): SiblingPlan {
+    fun buildPlan(
+        sources: List<SiblingSource>,
+        dest: SaveStore,
+        index: LibraryIndex,
+        records: SyncRecords = SyncRecords.NONE,
+    ): SiblingPlan {
         val items = ArrayList<SiblingItem>()
         val destListing = HashMap<String, Map<String, SaveStore.Entry>>()
         val planned = HashMap<String, String>() // dest path -> sha256 of the file planned for it
@@ -344,7 +385,12 @@ internal object SiblingSavesFolder {
                 if (!source.isPrivate) {
                     val own = privateSha[destPath.lowercase()]
                     if (own != null) {
-                        items.add(item(if (own == sha) SiblingAction.SAME else SiblingAction.SLOT_COPY_WINS))
+                        val action = when {
+                            own == sha -> SiblingAction.SAME
+                            recordOf(records, game, key, entry.name) == sha -> SiblingAction.SLOT_COPY_WINS
+                            else -> SiblingAction.CHANGED_OUTSIDE
+                        }
+                        items.add(item(action))
                         continue
                     }
                 }
@@ -380,6 +426,12 @@ internal object SiblingSavesFolder {
         return SiblingPlan(items)
     }
 
+    private fun recordOf(records: SyncRecords, game: LibraryGame?, key: SaveKey, fileName: String): String? = try {
+        records.lastSynced(game, key, fileName)?.trim()?.lowercase()
+    } catch (e: Exception) {
+        null
+    }
+
     /**
      * Carries out [plan] into [dest]. Never deletes. A file that exists in [dest] with different
      * content is replaced only after [backups] took a backup of its game ([BackupReason.IMPORT],
@@ -388,6 +440,10 @@ internal object SiblingSavesFolder {
      *
      * Call this AFTER the save folder setting points at [dest]: [BackupsApi.before] backs up the
      * game's CURRENT location, which must be the file that is about to be replaced.
+     *
+     * [SiblingAction.CHANGED_OUTSIDE]: copied only when [dest] has no such file (create-only;
+     * slot.'s own copy, planned first, normally is there already); otherwise kept with
+     * [BackupsApi.keep] under [OUTSIDE_LABEL]. The ROM folder's file is only read.
      */
     fun apply(plan: SiblingPlan, dest: SaveStore, backups: BackupsApi): SiblingReport {
         var copied = 0
@@ -399,6 +455,8 @@ internal object SiblingSavesFolder {
         var unreadable = 0
         var failed = 0
         var slotWins = 0
+        var outsideCopied = 0
+        var outsideBackedUp = 0
 
         // One backup per game that has a file to replace.
         val backupOk = HashMap<String, Boolean>()
@@ -421,6 +479,18 @@ internal object SiblingSavesFolder {
                 SiblingAction.DUPLICATE_SOURCE -> duplicates++
                 SiblingAction.UNREADABLE -> unreadable++
                 SiblingAction.SLOT_COPY_WINS -> slotWins++
+                SiblingAction.CHANGED_OUTSIDE -> when (copyOne(item, dest, overwrite = false)) {
+                    CopyResult.WRITTEN -> outsideCopied++
+                    CopyResult.FAILED -> failed++
+                    CopyResult.EXISTS -> {
+                        val game = item.game
+                        when {
+                            game == null -> leftConflicting++ // no game to keep it for; it stays beside the ROMs
+                            keepOutside(item, game, backups) -> outsideBackedUp++
+                            else -> failed++
+                        }
+                    }
+                }
                 SiblingAction.COPY_NEW, SiblingAction.REPLACE_AFTER_BACKUP -> {
                     val replacing = item.action == SiblingAction.REPLACE_AFTER_BACKUP
                     val gameUri = item.game?.uri
@@ -436,7 +506,19 @@ internal object SiblingSavesFolder {
                 }
             }
         }
-        return SiblingReport(copied, same, replaced, keptNewer, leftConflicting, duplicates, unreadable, failed, slotWins)
+        return SiblingReport(
+            copied, same, replaced, keptNewer, leftConflicting, duplicates, unreadable, failed, slotWins,
+            outsideCopied, outsideBackedUp,
+        )
+    }
+
+    /** Keeps a ROM-folder copy changed outside slot. as a backup of [game]. True when it is kept. */
+    private fun keepOutside(item: SiblingItem, game: LibraryGame, backups: BackupsApi): Boolean = try {
+        val bytes = item.source.store.read(item.sourcePath)
+        if (bytes == null || sha256Hex(bytes) != item.sha256) false // changed since the plan
+        else backups.keep(game, mapOf(item.key.ext to bytes), BackupReason.IMPORT, OUTSIDE_LABEL) is BackupOutcome.Created
+    } catch (e: Exception) {
+        false
     }
 
     private enum class CopyResult { WRITTEN, EXISTS, FAILED }

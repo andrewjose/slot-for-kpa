@@ -217,6 +217,13 @@ internal class AndroidSaveLocator(private val context: Context) : SaveLocator {
         return (if (states) policy.statesRoot else policy.savesRoot) to withRoms
     }
 
+    /** The folder URI string [game]'s saves go to now (the tree its sync records name), or null. */
+    fun saveRootOf(game: LibraryGame): String? = try {
+        resolveRoot(game, states = false).first
+    } catch (e: Exception) {
+        null
+    }
+
     override fun location(game: LibraryGame): SaveLocation? {
         return try {
             val (root, withRoms) = resolveRoot(game, states = false)
