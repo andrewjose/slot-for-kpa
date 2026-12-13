@@ -1,7 +1,5 @@
 package fyi.slot.konkr.saves.cloud
 
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -11,10 +9,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
 import java.net.URI
 import java.net.URLDecoder
 import java.security.MessageDigest
@@ -26,7 +27,8 @@ import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * An in-memory WebDAV server on com.sun.net.httpserver that behaves like
+ * An in-memory WebDAV server on a plain java.net.ServerSocket (com.sun.net.httpserver is not on the
+ * Android unit-test classpath) that behaves like
  * tools/save-server/save_server.py for everything the fixtures cover (Basic test/secret,
  * sha256 ETags, If-Match / If-None-Match: *, MKCOL 405/409, COPY Overwrite: F, DELETE 405,
  * traversal 403). It records every request exactly as received.
@@ -45,37 +47,108 @@ internal class FakeDavServer(
     val requests = CopyOnWriteArrayList<Recorded>()
     val files = HashMap<String, ByteArray>()
     val dirs = HashSet<String>().apply { add("/") }
-    private val server: HttpServer = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
-    val port: Int get() = server.address.port
+    private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    val port: Int get() = server.localPort
     val url: String get() = "http://127.0.0.1:$port/"
 
     init {
-        server.createContext("/") { ex -> handle(ex) }
-        server.start()
+        val t = Thread {
+            while (!server.isClosed) {
+                val socket = try {
+                    server.accept()
+                } catch (e: IOException) {
+                    break
+                }
+                try {
+                    socket.soTimeout = 5_000
+                    handle(socket)
+                } catch (e: Exception) {
+                    // the client went away
+                } finally {
+                    try {
+                        socket.close()
+                    } catch (e: IOException) {
+                    }
+                }
+            }
+        }
+        t.isDaemon = true
+        t.start()
     }
 
     override fun close() {
-        server.stop(0)
+        server.close()
     }
 
-    private fun handle(ex: HttpExchange) {
+    /** One request per connection (the client always sends Connection: close, and we answer with it too). */
+    private fun handle(socket: Socket) {
+        val input = socket.getInputStream()
+        val ex = Exchange(socket)
+        val rec = readRequest(input) ?: return
+        requests += rec
         try {
-            val body = ex.requestBody.readBytes()
-            val headers = ex.requestHeaders.entries.associate { it.key.lowercase(Locale.ROOT) to it.value.toList() }
-            val rec = Recorded(ex.requestMethod, ex.requestURI.rawPath, headers, body)
-            requests += rec
             synchronized(this) { respond(ex, rec) }
         } catch (e: Exception) {
-            try {
-                ex.sendResponseHeaders(500, -1)
-            } catch (ignored: Exception) {
-            }
-        } finally {
-            ex.close()
+            if (!ex.sent) send(ex, 500)
+        }
+        socket.getOutputStream().flush()
+    }
+
+    private class Exchange(val socket: Socket) {
+        var sent = false
+    }
+
+    private fun readLine(input: InputStream): String? {
+        val sb = ByteArrayOutputStream()
+        while (true) {
+            val b = input.read()
+            if (b < 0) return if (sb.size() == 0) null else sb.toString("ISO-8859-1")
+            if (b == '\n'.code) return sb.toString("ISO-8859-1").removeSuffix("\r")
+            sb.write(b)
         }
     }
 
-    private fun respond(ex: HttpExchange, rec: Recorded) {
+    private fun readRequest(input: InputStream): Recorded? {
+        val line = readLine(input) ?: return null
+        val parts = line.split(' ')
+        if (parts.size < 3) return null
+        val headers = LinkedHashMap<String, MutableList<String>>()
+        while (true) {
+            val h = readLine(input) ?: return null
+            if (h.isEmpty()) break
+            val name = h.substringBefore(':').trim().lowercase(Locale.ROOT)
+            headers.getOrPut(name) { ArrayList() } += h.substringAfter(':').trim()
+        }
+        val body = ByteArrayOutputStream()
+        if (headers["transfer-encoding"]?.any { it.contains("chunked", ignoreCase = true) } == true) {
+            while (true) {
+                val size = readLine(input)?.substringBefore(';')?.trim()?.toIntOrNull(16) ?: return null
+                if (size == 0) {
+                    while (readLine(input).let { it != null && it.isNotEmpty() }) { /* trailers */ }
+                    break
+                }
+                body.write(readFully(input, size))
+                readLine(input) // CRLF after the chunk
+            }
+        } else {
+            val length = headers["content-length"]?.firstOrNull()?.toIntOrNull() ?: 0
+            body.write(readFully(input, length))
+        }
+        return Recorded(parts[0], parts[1].substringBefore('?'), headers, body.toByteArray())
+    }
+
+    private fun readFully(input: InputStream, length: Int): ByteArray {
+        val buf = ByteArray(length)
+        var off = 0
+        while (off < length) {
+            val r = input.read(buf, off, length - off)
+            if (r < 0) break
+            off += r
+        }
+        return buf
+    }
+
+    private fun respond(ex: Exchange, rec: Recorded) {
         val expected = "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray())
         if (rec.header("Authorization") != expected) {
             return send(ex, 401, mapOf("WWW-Authenticate" to "Basic realm=\"slot-saves\""))
@@ -108,9 +181,7 @@ internal class FakeDavServer(
                 val cur = files[key] ?: return send(ex, 404)
                 val h = mapOf("ETag" to etag(cur), "Last-Modified" to LAST_MODIFIED, "Content-Type" to "application/octet-stream")
                 if (rec.method == "HEAD") {
-                    h.forEach { (k, v) -> ex.responseHeaders.add(k, v) }
-                    ex.responseHeaders.add("Content-Length", cur.size.toString())
-                    ex.sendResponseHeaders(200, -1)
+                    send(ex, 200, h, ByteArray(0), headLength = cur.size)
                 } else {
                     send(ex, 200, h, cur)
                 }
@@ -160,17 +231,48 @@ internal class FakeDavServer(
             "<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>"
     }
 
-    private fun send(ex: HttpExchange, status: Int, headers: Map<String, String> = emptyMap(), body: ByteArray = ByteArray(0)) {
-        headers.forEach { (k, v) -> ex.responseHeaders.add(k, v) }
-        if (body.isEmpty()) {
-            ex.sendResponseHeaders(status, -1)
-        } else {
-            ex.sendResponseHeaders(status, if (chunked) 0L else body.size.toLong())
-            ex.responseBody.write(body)
+    private fun send(
+        ex: Exchange,
+        status: Int,
+        headers: Map<String, String> = emptyMap(),
+        body: ByteArray = ByteArray(0),
+        headLength: Int? = null,
+    ) {
+        val out = ByteArrayOutputStream()
+        out.write("HTTP/1.1 $status ${REASONS[status] ?: "Status"}\r\n".toByteArray(Charsets.ISO_8859_1))
+        headers.forEach { (k, v) -> out.write("$k: $v\r\n".toByteArray(Charsets.ISO_8859_1)) }
+        out.write("Connection: close\r\n".toByteArray())
+        when {
+            headLength != null -> out.write("Content-Length: $headLength\r\n\r\n".toByteArray())
+            body.isEmpty() -> out.write("Content-Length: 0\r\n\r\n".toByteArray())
+            chunked -> {
+                out.write("Transfer-Encoding: chunked\r\n\r\n".toByteArray())
+                var off = 0
+                while (off < body.size) {
+                    val n = minOf(CHUNK, body.size - off)
+                    out.write("${n.toString(16)}\r\n".toByteArray())
+                    out.write(body, off, n)
+                    out.write("\r\n".toByteArray())
+                    off += n
+                }
+                out.write("0\r\n\r\n".toByteArray())
+            }
+            else -> {
+                out.write("Content-Length: ${body.size}\r\n\r\n".toByteArray())
+                out.write(body)
+            }
         }
+        ex.sent = true
+        ex.socket.getOutputStream().write(out.toByteArray())
     }
 
     companion object {
+        private const val CHUNK = 7
+        private val REASONS = mapOf(
+            200 to "OK", 201 to "Created", 204 to "No Content", 207 to "Multi-Status", 400 to "Bad Request",
+            401 to "Unauthorized", 403 to "Forbidden", 404 to "Not Found", 405 to "Method Not Allowed",
+            409 to "Conflict", 412 to "Precondition Failed", 415 to "Unsupported Media Type", 500 to "Internal Server Error",
+        )
         const val ALLOW = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY, MOVE"
         val LAST_MODIFIED: String = DateTimeFormatter.RFC_1123_DATE_TIME.format(Instant.ofEpochSecond(1_800_000_000L).atOffset(ZoneOffset.UTC))
 
