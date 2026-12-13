@@ -11,6 +11,10 @@ import java.io.IOException
  *
  * Rules (Andrew's decisions): the new folder is a sibling "saves" folder of the ROM folder; saves
  * already sitting in `<system>/<Core>/` are COPIED to `saves/<Core>/`; nothing is ever deleted;
+ * slot.'s own current saves (the private working copies in `filesDir/Saves/<Core>/`, see
+ * [SiblingSavesFolder.privateSources]) are copied too and WIN over a different copy beside the
+ * ROMs, which is then left where it is (otherwise the next launch could load the older
+ * ROM-folder copy over the save the player last used);
  * this is a one-tap choice and is NEVER the default for a fresh install (nothing here selects it by
  * itself); the result is reported as counts.
  */
@@ -56,9 +60,13 @@ internal data class SiblingProposals(
     val best: SiblingProposal? get() = proposals.firstOrNull()
 }
 
-/** One folder of existing saves to copy from: [dir] inside [store] holds `<stem>.<ext>` of [core]. */
-internal class SiblingSource(val store: SaveStore, val dir: String, val core: String) {
-    override fun toString(): String = "SiblingSource($dir -> $core)"
+/**
+ * One folder of existing saves to copy from: [dir] inside [store] holds `<stem>.<ext>` of [core].
+ * [isPrivate] marks slot.'s own working copies (`filesDir/Saves/<Core>/`): they are planned first
+ * and win over a different file of the same name in a ROM folder.
+ */
+internal class SiblingSource(val store: SaveStore, val dir: String, val core: String, val isPrivate: Boolean = false) {
+    override fun toString(): String = "SiblingSource($dir -> $core${if (isPrivate) ", private" else ""})"
 }
 
 /** What the plan does with one existing save file. */
@@ -83,6 +91,12 @@ internal enum class SiblingAction {
 
     /** A file that could not be read (too big, unreadable): left alone. */
     UNREADABLE,
+
+    /**
+     * A ROM folder's file that differs from slot.'s own current save of the same name, which is
+     * copied instead: the ROM folder's file is left where it is and nothing is written over it.
+     */
+    SLOT_COPY_WINS,
 }
 
 /** One planned file. [game] is set only when it is known. [destMtime] is null when there is no file there yet. */
@@ -123,11 +137,13 @@ internal data class SiblingReport(
     val duplicateSources: Int,
     val unreadable: Int,
     val failed: Int,
+    /** ROM-folder files left where they are because slot.'s own, different save was used. */
+    val slotCopyWon: Int = 0,
 ) {
     /** One short line for a toast or dialog. Nothing was deleted, so it does not say so per file. */
     fun summary(): String {
         if (copied + alreadyThere + replacedAfterBackup + keptExistingNewer + leftConflicting +
-            duplicateSources + unreadable + failed == 0
+            duplicateSources + unreadable + failed + slotCopyWon == 0
         ) {
             return "No saves found next to the ROMs to copy."
         }
@@ -138,6 +154,7 @@ internal data class SiblingReport(
         if (keptExistingNewer > 0) parts.add("$keptExistingNewer kept (newer in the saves folder)")
         if (leftConflicting > 0) parts.add("$leftConflicting left (different, no backup possible)")
         if (duplicateSources > 0) parts.add("$duplicateSources skipped (same name in two folders)")
+        if (slotCopyWon > 0) parts.add("$slotCopyWon left beside the ROMs (slot.'s own save was used)")
         if (unreadable > 0) parts.add("$unreadable unreadable")
         if (failed > 0) parts.add("$failed failed")
         return parts.joinToString(", ") + ". Originals were not touched."
@@ -261,15 +278,36 @@ internal object SiblingSavesFolder {
     }
 
     /**
+     * slot.'s private working copies as sources: `<Core>/` folders of [privateRoot] (a store over
+     * `filesDir/Saves`) whose name is exactly one of [coreNames]. Only save file names are taken
+     * from them later, so markers, `.partial` and `.before-<core>` files are never copied.
+     */
+    fun privateSources(privateRoot: SaveStore, coreNames: Collection<String>): List<SiblingSource> {
+        val found = ArrayList<SiblingSource>()
+        val dirs = try {
+            privateRoot.list("").filter { it.isDir }.map { it.name }.toSet()
+        } catch (e: IOException) {
+            return emptyList()
+        }
+        for (core in coreNames.distinct()) {
+            if (core.isNotEmpty() && core in dirs) found.add(SiblingSource(privateRoot, core, core, isPrivate = true))
+        }
+        return found
+    }
+
+    /**
      * Compares the saves found in [sources] with [dest] (the new saves folder, `<Core>/<file>`).
      * Reads files, writes nothing. Files with the same SHA-256 are SAME; a different file in [dest]
-     * is a conflict that [apply] resolves by backing up first.
+     * is a conflict that [apply] resolves by backing up first. Private sources are planned first
+     * whatever their place in [sources]: a ROM folder's file that differs from slot.'s own copy
+     * of the same name is [SiblingAction.SLOT_COPY_WINS] (left alone), an identical one SAME.
      */
     fun buildPlan(sources: List<SiblingSource>, dest: SaveStore, index: LibraryIndex): SiblingPlan {
         val items = ArrayList<SiblingItem>()
         val destListing = HashMap<String, Map<String, SaveStore.Entry>>()
         val planned = HashMap<String, String>() // dest path -> sha256 of the file planned for it
-        for (source in sources) {
+        val privateSha = HashMap<String, String>() // dest path -> sha256 of slot.'s own copy
+        for (source in sources.sortedBy { if (it.isPrivate) 0 else 1 }) {
             val entries = try {
                 source.store.list(source.dir)
             } catch (e: IOException) {
@@ -303,6 +341,14 @@ internal object SiblingSavesFolder {
                 fun item(action: SiblingAction) =
                     SiblingItem(source, entry.name, key, bytes.size.toLong(), entry.mtime, sha, destEntry?.mtime, action, game)
 
+                if (!source.isPrivate) {
+                    val own = privateSha[destPath.lowercase()]
+                    if (own != null) {
+                        items.add(item(if (own == sha) SiblingAction.SAME else SiblingAction.SLOT_COPY_WINS))
+                        continue
+                    }
+                }
+                if (source.isPrivate) privateSha[destPath.lowercase()] = sha
                 val earlier = planned[destPath]
                 if (earlier != null) {
                     items.add(item(if (earlier == sha) SiblingAction.SAME else SiblingAction.DUPLICATE_SOURCE))
@@ -352,6 +398,7 @@ internal object SiblingSavesFolder {
         var duplicates = 0
         var unreadable = 0
         var failed = 0
+        var slotWins = 0
 
         // One backup per game that has a file to replace.
         val backupOk = HashMap<String, Boolean>()
@@ -373,6 +420,7 @@ internal object SiblingSavesFolder {
                 SiblingAction.CONFLICT_NO_GAME -> leftConflicting++
                 SiblingAction.DUPLICATE_SOURCE -> duplicates++
                 SiblingAction.UNREADABLE -> unreadable++
+                SiblingAction.SLOT_COPY_WINS -> slotWins++
                 SiblingAction.COPY_NEW, SiblingAction.REPLACE_AFTER_BACKUP -> {
                     val replacing = item.action == SiblingAction.REPLACE_AFTER_BACKUP
                     val gameUri = item.game?.uri
@@ -388,7 +436,7 @@ internal object SiblingSavesFolder {
                 }
             }
         }
-        return SiblingReport(copied, same, replaced, keptNewer, leftConflicting, duplicates, unreadable, failed)
+        return SiblingReport(copied, same, replaced, keptNewer, leftConflicting, duplicates, unreadable, failed, slotWins)
     }
 
     private enum class CopyResult { WRITTEN, EXISTS, FAILED }

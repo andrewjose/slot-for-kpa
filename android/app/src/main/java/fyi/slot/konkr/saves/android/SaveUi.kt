@@ -22,6 +22,7 @@ import fyi.slot.konkr.saves.BackupSource
 import fyi.slot.konkr.saves.Candidate
 import fyi.slot.konkr.saves.ConflictPolicy
 import fyi.slot.konkr.saves.ExportOptions
+import fyi.slot.konkr.saves.FileSaveStore
 import fyi.slot.konkr.saves.ImportClass
 import fyi.slot.konkr.saves.ImportPlan
 import fyi.slot.konkr.saves.LaunchDecision
@@ -34,6 +35,7 @@ import fyi.slot.konkr.saves.SiblingPlan
 import fyi.slot.konkr.saves.SiblingProposal
 import fyi.slot.konkr.saves.SiblingSavesFolder
 import fyi.slot.konkr.saves.SiblingSource
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.text.SimpleDateFormat
@@ -97,12 +99,13 @@ internal object SaveUiText {
     fun exitLabel(on: Boolean): String = "BACK UP ON EXIT: ${if (on) "ON" else "OFF"}"
 
     /** The sibling-folder plan as one short line. */
-    fun siblingSummary(toWrite: Int, same: Int, keptNewer: Int, other: Int, empty: Boolean): String {
+    fun siblingSummary(toWrite: Int, same: Int, keptNewer: Int, other: Int, empty: Boolean, slotWins: Int = 0): String {
         if (empty) return "No saves were found beside your games yet. The folder will be used for new saves."
         val parts = ArrayList<String>()
         parts.add("$toWrite to copy")
         if (same > 0) parts.add("$same already there")
         if (keptNewer > 0) parts.add("$keptNewer kept (newer in the folder)")
+        if (slotWins > 0) parts.add("$slotWins beside the ROMs left alone (slot.'s own save differs and is used)")
         if (other > 0) parts.add("$other left alone")
         return parts.joinToString(", ") + ". Nothing is moved or deleted."
     }
@@ -655,6 +658,10 @@ internal class SaveUi(
      * start the old whole-folder transfer, because the copy plan here replaces it.
      */
     fun startSiblingFlow(setSaveFolder: (Uri) -> Unit) {
+        if (isPlaying()) {
+            toast(BLOCKED_SIBLING)
+            return
+        }
         work("the saves folder") {
             val rootUri = LinkedHashMap<String, String>() // tree document id -> tree uri
             for (uri in saves.romRootUris()) saves.treeIdOf(uri)?.let { rootUri.putIfAbsent(it, uri) }
@@ -678,7 +685,7 @@ internal class SaveUi(
     private fun siblingIntro(best: SiblingProposal, setSaveFolder: (Uri) -> Unit) {
         val message = StringBuilder()
         message.append("On the next screen pick \"${SaveFolders.shortName(best.parentDocId)}\" and tap USE THIS FOLDER. ")
-        message.append("slot. then keeps saves in \"${best.name}\" beside your ROM folder and copies the saves already next to your games, never moving them.")
+        message.append("slot. then keeps saves in \"${best.name}\" beside your ROM folder and copies its own current saves and the saves already next to your games there, never moving them.")
         best.warning?.let { message.append(' ').append(it) }
         screen("SAVES NEXT TO MY GAMES", message.toString()) {
             go("CHOOSE FOLDER") { chooseParentTree(best, setSaveFolder) }
@@ -714,6 +721,10 @@ internal class SaveUi(
 
     private fun planSibling(pending: PendingSibling, tree: Uri) {
         work("the saves folder") {
+            if (isPlaying()) {
+                toast(BLOCKED_SIBLING)
+                return@work
+            }
             val resolver = activity.contentResolver
             val parent = SafSaveStore(resolver, tree)
             val name = pending.proposal.name
@@ -728,6 +739,10 @@ internal class SaveUi(
             }
             val dest = saves.locator.store(destUri.toString())
             val sources = ArrayList<SiblingSource>()
+            // slot.'s own current saves first: they win over an older copy beside the ROMs.
+            sources.addAll(
+                SiblingSavesFolder.privateSources(FileSaveStore(File(activity.filesDir, "Saves")), saves.knownCores),
+            )
             for (root in saves.romRootUris()) {
                 try {
                     sources.addAll(SiblingSavesFolder.discoverSources(saves.locator.store(root), saves.knownCores))
@@ -745,7 +760,7 @@ internal class SaveUi(
             plan.count(SiblingAction.UNREADABLE)
         val message = SaveUiText.siblingSummary(
             plan.toWrite, plan.count(SiblingAction.SAME), plan.count(SiblingAction.KEEP_EXISTING_NEWER),
-            other, plan.isEmpty,
+            other, plan.isEmpty, plan.count(SiblingAction.SLOT_COPY_WINS),
         )
         screen("SAVES NEXT TO MY GAMES", message) {
             go(if (plan.isEmpty) "USE THIS FOLDER" else "USE IT AND COPY") { applySibling(pending, destUri, plan) }
@@ -755,6 +770,12 @@ internal class SaveUi(
 
     private fun applySibling(pending: PendingSibling, destUri: Uri, plan: SiblingPlan) {
         work("the saves folder") {
+            // A running game rewrites its private copy (a source here) and exports to the old
+            // folder on eject: switching folders under it is never done.
+            if (isPlaying()) {
+                toast(BLOCKED_SIBLING)
+                return@work
+            }
             // The setting must point at the new folder before the copy: replaced saves are backed
             // up from the game's CURRENT location.
             pending.setSaveFolder(destUri)
@@ -810,5 +831,6 @@ internal class SaveUi(
         const val EXPORT_REQUEST = 4760
         const val IMPORT_REQUEST = 4761
         const val PARENT_TREE_REQUEST = 4762
+        private const val BLOCKED_SIBLING = "Save and Eject first, then set up the saves folder next to your games."
     }
 }

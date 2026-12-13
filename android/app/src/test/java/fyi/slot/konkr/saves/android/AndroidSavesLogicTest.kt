@@ -238,5 +238,9 @@ class SaveUiTextTest {
             "4 to copy, 2 already there, 1 kept (newer in the folder). Nothing is moved or deleted.",
             SaveUiText.siblingSummary(4, 2, 1, 0, false),
         )
+        assertEquals(
+            "1 to copy, 1 beside the ROMs left alone (slot.'s own save differs and is used). Nothing is moved or deleted.",
+            SaveUiText.siblingSummary(1, 0, 0, 0, false, slotWins = 1),
+        )
     }
 }
