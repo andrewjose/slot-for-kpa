@@ -148,7 +148,7 @@ fn paused_game_controls_inherit_globals_until_overridden() {
 fn eject_to_play_solo_is_an_action_not_a_noop() {
     assert_eq!(pause_rows(false,false),
         &[PauseRow::Resume,PauseRow::States,PauseRow::Multiplayer,
-            PauseRow::Cheats,PauseRow::Settings,PauseRow::SaveEject]);
+            PauseRow::Cheats,PauseRow::SaveBackups,PauseRow::Settings,PauseRow::SaveEject]);
     assert_eq!(pause_rows(true,false),
         &[PauseRow::Resume,PauseRow::Multiplayer,PauseRow::Settings,
             PauseRow::SaveEject]);
@@ -957,7 +957,7 @@ fn settings_pages_place_the_bar_by_their_own_row_count() {
 fn library_redo_all_labels_asks_android() {
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
-    assert_eq!(MENU_TEXT[*LIBRARY_ROWS.last().unwrap()], "Redo All Labels");
+    assert_eq!(MENU_TEXT[LIBRARY_ROWS[6]], "Redo All Labels");
     engine.overlay = ShelfOverlay::Library { row: 5 };
     engine.handle(Input::Key(20, true));
     engine.handle(Input::Key(20, false));
@@ -1284,4 +1284,117 @@ fn neo_geo_pocket_and_wonderswan_pages() {
     assert!(crate::runtime::handheld_core_60hz_for_display(75.47, 60.0));
     assert!(!crate::runtime::handheld_core_60hz_for_display(75.47, 150.94));
     assert!(crate::runtime::handheld_core_60hz_for_display(75.47, 0.0));
+}
+
+#[test]
+fn library_save_rows_push_their_actions_and_older_rows_keep_theirs() {
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    assert_eq!(MENU_TEXT[170], "Export Saves");
+    assert_eq!(MENU_TEXT[171], "Import Saves");
+    assert_eq!(MENU_TEXT[172], "Save Backups");
+    assert_eq!(LIBRARY_ROWS.len(), 9);
+    assert_eq!(&LIBRARY_ROWS[7..], &[170, 171]);
+    // Row 4 (Share Saves) toggles in place and keeps its overlay; the others close it.
+    let expected = [(0, 1), (1, 4), (2, 5), (3, 6), (5, 2), (6, 50), (7, 55), (8, 56)];
+    for (row, action) in expected {
+        engine.overlay = ShelfOverlay::Library { row };
+        UI_ACTION.lock().unwrap().clear();
+        engine.handle(Input::Key(96, true));
+        engine.handle(Input::Key(96, false));
+        let pushed = UI_ACTION.lock().unwrap().clone();
+        assert!(pushed.contains(&action), "row {row} pushes {action}, got {pushed:?}");
+        assert_eq!(engine.overlay, ShelfOverlay::None);
+    }
+    engine.overlay = ShelfOverlay::Library { row: 4 };
+    UI_ACTION.lock().unwrap().clear();
+    engine.handle(Input::Key(96, true));
+    assert!(UI_ACTION.lock().unwrap().contains(&17));
+    // The longer list scrolls: moving down from the last row wraps to the first.
+    engine.overlay = ShelfOverlay::Library { row: 8 };
+    assert_eq!(engine.menu_cursor(), (2, 8, 9));
+    engine.handle(Input::Key(20, true));
+    engine.handle(Input::Key(20, false));
+    assert_eq!(engine.overlay, ShelfOverlay::Library { row: 0 });
+    assert_eq!(crate::controls::scroll_offset(8, LIBRARY_ROWS.len()),
+        crate::controls::scroll_offset(8, 9));
+}
+
+#[test]
+fn pause_menu_offers_save_backups_in_solo_rows_only() {
+    for no_cheats in [false, true] {
+        let rows = pause_rows_for(false, false, no_cheats);
+        let at = rows.iter().position(|r| *r == PauseRow::SaveBackups).expect("solo has it");
+        assert_eq!(rows[at + 1], PauseRow::Settings, "just before Settings");
+        assert_eq!(pause_row_text(PauseRow::SaveBackups, false), 172);
+        assert_eq!(MENU_TEXT[172], "Save Backups");
+    }
+    assert!(!pause_rows_for(true, false, false).contains(&PauseRow::SaveBackups));
+    assert!(!pause_rows_for(false, true, false).contains(&PauseRow::SaveBackups));
+    for (linked, relaunch, no_cheats) in [(false, false, false), (false, false, true),
+        (true, false, false), (false, true, false)] {
+        let rows = pause_rows_for(linked, relaunch, no_cheats);
+        let eject = rows.iter().position(|r| *r == PauseRow::SaveEject).unwrap();
+        NO_CHEATS.store(no_cheats, Ordering::Release);
+        assert!(game_menu_ejects(eject, linked, relaunch));
+    }
+    NO_CHEATS.store(false, Ordering::Release);
+}
+
+#[test]
+fn y_on_the_select_menu_opens_save_backups_for_slot_managed_carts_only() {
+    use slot_store::Core;
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    let cart = |platform, uri: &str| Cart {
+        platform, stem: "Game".into(), title: "Game".into(),
+        code: String::new(), rom: PathBuf::from(uri), label: None, shell: None, battery: false,
+    };
+    let open = |engine: &mut Engine| {
+        engine.picker = Some(crate::core_picker::CorePicker::open_between(
+            Core::default_for(engine.shelves[0].carts[0].platform),
+            Core::primary_for(engine.shelves[0].carts[0].platform),
+            Core::alternate_for(engine.shelves[0].carts[0].platform), 0));
+        engine.overlay = ShelfOverlay::Core;
+    };
+    engine.active = 0;
+    engine.shelves[0].index = 0;
+    engine.shelves[0].carts = vec![cart(Platform::Gba, "content://roms/doc/Game.gba")];
+    open(&mut engine);
+    SAVE_MENU.lock().unwrap().take();
+    UI_ACTION.lock().unwrap().clear();
+    engine.handle(Input::Key(100, true));
+    engine.handle(Input::Key(100, false));
+    let payload = SAVE_MENU.lock().unwrap().take().expect("payload set");
+    let json: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(json["uri"], "content://roms/doc/Game.gba");
+    assert_eq!(json["platform"], Platform::Gba.name());
+    assert_eq!(json["playing"], false);
+    assert!(json["core"].as_str().is_some_and(|c| !c.is_empty()));
+    assert!(json["file"].is_string());
+    assert!(UI_ACTION.lock().unwrap().contains(&58));
+
+    // A launcher shelf (PSP) keeps no slot-managed saves: Y does nothing.
+    engine.shelves[0].carts = vec![cart(Platform::Psp, "content://roms/doc/Game.iso")];
+    open(&mut engine);
+    SAVE_MENU.lock().unwrap().take();
+    UI_ACTION.lock().unwrap().clear();
+    engine.handle(Input::Key(100, true));
+    engine.handle(Input::Key(100, false));
+    assert!(SAVE_MENU.lock().unwrap().is_none());
+    assert!(!UI_ACTION.lock().unwrap().contains(&58));
+}
+
+#[test]
+fn only_the_eject_event_says_exited() {
+    let exited: serde_json::Value =
+        serde_json::from_str(&save_sync_event("content://x", "mgba", "", true)).unwrap();
+    assert_eq!(exited["exited"], true);
+    assert_eq!(exited["uri"], "content://x");
+    assert_eq!(exited["core"], "mgba");
+    assert_eq!(exited["mirrored_core"], "");
+    let paused: serde_json::Value =
+        serde_json::from_str(&save_sync_event("content://x", "mgba", "gpsp", false)).unwrap();
+    assert!(paused.get("exited").is_none());
+    assert_eq!(paused["mirrored_core"], "gpsp");
 }

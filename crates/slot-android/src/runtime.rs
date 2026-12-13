@@ -139,6 +139,32 @@ static REQUEST: Mutex<Option<String>> = Mutex::new(None);
 /// A game for another app, as "<system dir name>\n<document URI>" (a PSP
 /// game for PPSSPP, an N64 game for Joey64, a PS2 game for ARMSX2, a Saturn game for YabaSanshiro 2, a Dreamcast game for Flycast): Android starts it.
 pub(crate) static HANDOFF: Mutex<Option<String>> = Mutex::new(None);
+/// The game whose Save Backups menu Android should open (UI_ACTION 58), as
+/// JSON {"uri","platform","core","file","playing"}. Taken by
+/// nativePollSaveMenu.
+pub(crate) static SAVE_MENU: Mutex<Option<String>> = Mutex::new(None);
+/// UI_ACTION: Library > Export Saves / Import Saves, and a game's Save Backups.
+const EXPORT_SAVES_ACTION: i32 = 55;
+const IMPORT_SAVES_ACTION: i32 = 56;
+const SAVE_BACKUPS_ACTION: i32 = 58;
+
+/// The SAVE_SYNC event for a flushed save. `exited` is true only when the
+/// game was ejected (Android then updates the mirror and may snapshot).
+fn save_sync_event(uri: &str, core: &str, mirrored: &str, exited: bool) -> String {
+    let mut event = serde_json::json!({"uri": uri, "core": core, "mirrored_core": mirrored});
+    if exited { event["exited"] = serde_json::Value::Bool(true); }
+    event.to_string()
+}
+
+/// The Save Backups menu's payload for one game. `file` is the ROM's file
+/// name as the library scan found it (empty when the library has no entry).
+fn save_menu_payload(uri: &str, platform: Platform, core: &str, playing: bool) -> String {
+    let file = LIBRARY.lock().unwrap_or_else(|e| e.into_inner()).entries.as_ref()
+        .and_then(|entries| entries.iter().find(|e| e.uri == uri))
+        .map(|e| e.filename.clone()).unwrap_or_default();
+    serde_json::json!({"uri": uri, "platform": platform.name(), "core": core,
+        "file": file, "playing": playing}).to_string()
+}
 
 /// The hand-off text for a launcher shelf's game: the shelf's directory name
 /// (Kotlin's Systems.PSP / N64 / PS2 / SATURN / DREAMCAST), a newline, then
@@ -633,7 +659,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 170] = [
+const MENU_TEXT: [&str; 173] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -804,6 +830,9 @@ const MENU_TEXT: [&str; 170] = [
     "Language",                           // 167, Neo Geo Pocket / WonderSwan (core option)
     "Palette",                            // 168, WonderSwan black-and-white games
     "Audio Filter",                       // 169, WonderSwan low-pass filter
+    "Export Saves",                       // 170, Library
+    "Import Saves",                       // 171, Library
+    "Save Backups",                       // 172, pause menu (and the shelf's Select menu, Y)
 ];
 /// MENU_TEXT's Neo Geo Pocket / WonderSwan option rows.
 const LANGUAGE_TEXT: usize = 167;
@@ -991,8 +1020,8 @@ const BAND_PICTURES: usize = 4 + 3 * slot_ui::bitmaps::CONSOLE_SLOTS * 2;
 /// SETTING_VALUE_NAMES' Integer (No Crop), then 4:3.
 const SCREEN_FIT_VALUE: usize = 148;
 /// Library's rows (MENU_TEXT): ROM, BIOS, save and state folders, Share
-/// Saves, Refresh Library, Redo All Labels.
-const LIBRARY_ROWS: [usize; 7] = [6, 24, 7, 8, 79, 9, 150];
+/// Saves, Refresh Library, Redo All Labels, Export Saves, Import Saves.
+const LIBRARY_ROWS: [usize; 9] = [6, 24, 7, 8, 79, 9, 150, 170, 171];
 /// SETTING_VALUE_NAMES' first Curvature value: Light, Medium, Strong.
 const CURVE_VALUE: usize = 145;
 /// SETTING_VALUE_NAMES' Faint and Very Light (saved Curvature 5 and 4).
@@ -3815,8 +3844,7 @@ impl Engine {
                         if let Some(uri) = self.requested_uri.as_deref() {
                             let core = session.core_kind().as_str();
                             let mirrored = session.mirror_shared_battery().unwrap_or("");
-                            let event = serde_json::json!({"uri": uri, "core": core,
-                                "mirrored_core": mirrored}).to_string();
+                            let event = save_sync_event(uri, core, mirrored, false);
                             SAVE_SYNC.lock().unwrap_or_else(|e| e.into_inner()).push_back(event);
                         }
                     }
@@ -3887,8 +3915,7 @@ impl Engine {
                         .then(|| self.requested_uri.as_deref()).flatten().map(|uri| {
                             let core = session.core_kind().as_str();
                             let mirrored = session.mirror_shared_battery().unwrap_or("");
-                            serde_json::json!({"uri": uri, "core": core,
-                                "mirrored_core": mirrored}).to_string()
+                            save_sync_event(uri, core, mirrored, true)
                         });
                     // Unload the core before Android may export: Geolith
                     // writes its .nv/.mcr only in retro_unload_game.
@@ -4269,6 +4296,20 @@ impl Engine {
                                         } else { self.enter_multiplayer_menu(); }
                                     },
                                     Some(PauseRow::Cheats) if !linked && !relaunch => self.open_cheats(),
+                                    Some(PauseRow::SaveBackups) if !linked && !relaunch => {
+                                        // The dialog sits over the paused game; the menu stays.
+                                        if let (Some(uri), Some(session)) =
+                                            (self.requested_uri.as_deref(), self.game.as_ref()) {
+                                            let platform = self.shelves[self.active].carts
+                                                .get(self.shelves[self.active].index)
+                                                .map_or(Platform::Gba, |c| c.platform);
+                                            *SAVE_MENU.lock().unwrap_or_else(|e| e.into_inner()) =
+                                                Some(save_menu_payload(uri, platform,
+                                                    session.core_kind().as_str(), true));
+                                            UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
+                                                .push_back(SAVE_BACKUPS_ACTION);
+                                        }
+                                    }
                                     Some(PauseRow::Settings) if !relaunch =>
                                         self.overlay = ShelfOverlay::PauseSettings { row: 0 },
                                     _ => {}
@@ -4610,7 +4651,9 @@ impl Engine {
                                         3 => 6,
                                         4 => 17,
                                         5 => 2,
-                                        _ => 50,
+                                        6 => 50,
+                                        7 => EXPORT_SAVES_ACTION,
+                                        _ => IMPORT_SAVES_ACTION,
                                     };
                                     UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
                                         .push_back(action);
@@ -4786,6 +4829,22 @@ impl Engine {
                                         // X: the cart's file name band on or off,
                                         // as Cart Studio's File name row.
                                         99 => self.toggle_name_band(),
+                                        // Y: this cart's Save Backups (Android's dialog).
+                                        // Launcher shelves keep no slot-managed saves.
+                                        100 => {
+                                            let core = picker.seat();
+                                            let shelf = &self.shelves[self.active];
+                                            if let Some(cart) = shelf.carts.get(shelf.index)
+                                                .filter(|c| !c.platform.external()) {
+                                                let uri = cart.rom.to_string_lossy();
+                                                *SAVE_MENU.lock().unwrap_or_else(|e| e.into_inner()) =
+                                                    Some(save_menu_payload(&uri, cart.platform,
+                                                        core.as_str(), false));
+                                                UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
+                                                    .push_back(SAVE_BACKUPS_ACTION);
+                                                picker.press(Press::Back, now);
+                                            }
+                                        }
                                         97 | 109 => { picker.press(Press::Back, now); }
                                         _ => {}
                                     }
@@ -9235,14 +9294,14 @@ fn link_mode_can_switch(core: Core, chosen: LinkKind, code: &str,
 /// These rows are modelled by *action*, not by a hardcoded screen index.
 /// It prevents a linked session from routing "Save & Eject" to "Resume".
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PauseRow { Resume, States, Multiplayer, Cheats, Settings, SaveEject }
+enum PauseRow { Resume, States, Multiplayer, Cheats, SaveBackups, Settings, SaveEject }
 const SOLO_PAUSE_ROWS: &[PauseRow] = &[
     PauseRow::Resume, PauseRow::States, PauseRow::Multiplayer, PauseRow::Cheats,
-    PauseRow::Settings, PauseRow::SaveEject,
+    PauseRow::SaveBackups, PauseRow::Settings, PauseRow::SaveEject,
 ];
 const SOLO_NO_CHEATS_ROWS: &[PauseRow] = &[
     PauseRow::Resume, PauseRow::States, PauseRow::Multiplayer,
-    PauseRow::Settings, PauseRow::SaveEject,
+    PauseRow::SaveBackups, PauseRow::Settings, PauseRow::SaveEject,
 ];
 const LINK_PAUSE_ROWS: &[PauseRow] = &[
     PauseRow::Resume, PauseRow::Multiplayer, PauseRow::Settings,
@@ -9268,6 +9327,7 @@ fn pause_row_text(row: PauseRow, requires_relaunch: bool) -> usize {
         PauseRow::States => 22,
         PauseRow::Multiplayer => 66, // Entry always opens status; End Link stays inside adapter
         PauseRow::Cheats => 134,
+        PauseRow::SaveBackups => 172,
         PauseRow::Settings => 25,
         PauseRow::SaveEject if requires_relaunch => 78,
         PauseRow::SaveEject => 21,
