@@ -1,0 +1,193 @@
+# Cloud save states: the eject state goes to the cloud too (slot AJ 3.0.18)
+
+Three levels, as the project rule asks: (1) plain language, (2) for software engineers who do not know emulation, (3) deep technical. The saves side this builds on is `docs/cloud-saves.md` (its section 5 summarises states for the device checklist); Andrew's decisions are in `docs/saves-decisions.md`.
+
+Andrew's request (2026-12-13): "if I end the game with slot on one device, it ejects the cartridge and a state is saved automatically. I want it to push at that point if possible, so that when I pick up on a new device, that device should pick up the save state as well." This supersedes the earlier "saves only, states off" decision **for this one state** (the eject/resume state). Manual Polaroid slots are still not synced.
+
+Follow-up decisions (2026-12-13, from the coordinator): core-version mismatch between devices is low risk (slot ships its own cores and only one changed), so record the app version but do not gate on it; keep the same-ROM and same-core checks and the failed-load fallback (normal boot plus a toast, the save never touched); **always keep the previous local resume state as an undo** (one tap), and when a cloud state fails to load, offer to put the previous one back.
+
+Status: **not verified on device.** The pure engine and the streaming HTTP are unit-tested locally; the Android glue (`CloudStatesUi.kt`, the `RetroArchStorage` and `MainActivity` hooks) only compiles in CI (it was type-checked here against hand-written Android stubs, which is not the same thing).
+
+---
+
+## 1. Plain language
+
+**What slot. already did.** When you Save and Eject, slot. writes two things: the game's own save (what the game saves at a save point), and a *save state*, a snapshot of the exact moment you stopped. Next time you put the cartridge in, slot. resumes from that snapshot.
+
+**What is new.** If Cloud Saves is set up, slot. now also sends that snapshot to your save server, after the save itself and in the background (a big snapshot never slows the save down). On your other device, the next sync (when slot. starts and scans the library, or SYNC NOW) brings the snapshot down together with the save, so the game resumes from exactly where you left off on the first device.
+
+**Safety rules.**
+- A snapshot is only used **with the save it was made with**. If your other device has a different save for that game (for example you picked "Keep this device" in a save conflict), the cloud snapshot is left alone and the game starts from its save as usual. This stops a snapshot from quietly rolling your save back.
+- A snapshot is only used **by the same emulator** (mGBA snapshots go to mGBA, never to gpSP) and **for the same game** (same save name).
+- A **newer snapshot on this device is never replaced** by an older one from the cloud.
+- Whenever a cloud snapshot replaces this device's, the old one is **kept on this device** (the last two). **Settings > Library > Cloud Saves > OPTIONS > UNDO CLOUD STATE (game)** puts it back with one tap.
+- If a cloud snapshot does not load on this device, the game simply starts from its save (nothing is changed) and you get a message; when you eject, slot. offers to put this device's previous snapshot back.
+- Nothing is ever deleted on the server.
+
+**At launch.** Starting a game never waits longer than the usual cloud check (2 seconds, and only with "Wait for cloud check" on). If the cloud has a newer snapshot that was not downloaded yet, slot. asks **USE CLOUD STATE** / **KEEP THIS DEVICE'S** (USE downloads it now, which you chose). With the wait off, slot. looks in the background while you play and asks at the next launch.
+
+**The option.** **SYNC SAVE STATES** (on by default once Cloud Saves is set up) in Cloud Saves > OPTIONS. With the upcoming MANUAL sync mode, snapshots move only when you press SYNC NOW.
+
+**Sizes.** Most snapshots are small (tens to hundreds of KB). PlayStation snapshots are the big ones (about 1-2.5 MB compressed). Anything over 64 MB is skipped. N64, Saturn, PS2, PSP and Dreamcast games run in other apps, so slot. has no snapshot of them to send.
+
+---
+
+## 2. Engineer level
+
+**What a save state is.** An emulator core can serialise its whole machine (CPU registers, RAM, video memory, sound chip, the cartridge's battery RAM) into one opaque blob through libretro's `retro_serialize`, and load it back with `retro_unserialize`. Think of it as a VM snapshot: precise, but only meaningful to the same emulator (and usually the same emulator *version*), and it **includes the battery save**. Loading a state therefore overwrites the in-game save in memory; the next eject writes that memory back to the `.srm` file. That is why a state from another device must only be loaded when the save on this device is the one the state was taken with: otherwise loading it rolls the save back.
+
+**Where slot. keeps the eject state (findings).**
+- Native side (`crates/slot-android/src/game.rs`, `Game::save_for_eject`): on Save and Eject with the per-game option **eject_save** on (default true) and not in Link/Multiplayer, it writes the battery save, then `core.serialize()` to a private file `filesDir/Saves/<rom id>.<core key>.state` (raw libretro bytes; `<rom id>` = SHA-256 of the ROM's document URI, so it differs per device) and a RetroArch container (RASTATE v1: `MEM ` block + `END `) to `...retroarch-export.state.auto`.
+- Kotlin (`RetroArchStorage.exportAfterSave`) then compresses that container to RetroArch's `#RZIPv1#` format (zlib, 128 KiB chunks) and writes it to the player's RetroArch states folder as `<states folder>/<Core>/<stem>.state.auto` (or slot.'s private `filesDir/States/<Core>/<stem>.state.auto` when no states folder is chosen). **This file is the portable one**: it is named after the game (not the device-specific URI hash), its folder is the core name, and RetroArch itself can load it.
+- On the next launch `RetroArchStorage.importBeforeLaunch` reads that file, decodes it, stages it as `...retroarch-import.state.auto`, and the native side prefers it over its private copy (`game.rs`, "Prefer a successfully decoded RetroArch auto state, then the Slot private state"). A state that fails to decode is skipped (the private state is used); a state the core refuses (`retro_unserialize` fails) is logged and the game boots normally from its save.
+- Guards that already existed: `state-stale.once` ("the auto-state is older than the battery": set when you eject without a state after saving in-game, or when a restored/imported save is adopted), `skip-resume.once` and generations for mGBA/gpSP core switches. Cloud states respect all of them.
+- RetroArch states carry **no core name or version**. slot. ships its own cores inside the APK, so the app version identifies the core build; slot. records it but does not gate on it (Andrew: low risk).
+
+**Typical sizes** (estimates from each core's serialise size, not measured on a device; rzip shrinks them a lot):
+
+| Core (folder) | Raw state | rzip on disk (typical) |
+|---|---|---|
+| mGBA (GBA) | ~390 KiB | ~60-200 KiB |
+| gpSP | ~500 KiB | ~80-250 KiB |
+| Gambatte / mGBA (GB, GBC) | ~40-130 KiB | ~10-60 KiB |
+| FCEUmm, Nestopia | ~10-80 KiB | ~5-30 KiB |
+| Snes9x, bsnes | ~0.4-0.6 MiB | ~100-300 KiB |
+| Genesis Plus GX, PicoDrive | ~0.3-1 MiB | ~100-400 KiB |
+| PCSX-ReARMed (PSX) | ~4.3-4.6 MiB | ~1-2.5 MiB |
+| Beetle PCE Fast (PCE / CD) | ~0.2-0.4 MiB | ~50-150 KiB |
+| Geolith (Neo Geo) | ~0.3-1 MiB | ~100-400 KiB |
+| Beetle NeoPop, RACE, Beetle WonderSwan | ~0.1 MiB | ~20-60 KiB |
+| N64, Saturn, PS2, PSP, Dreamcast | none (external apps) | none |
+
+So in practice states are 1-3 MB at most; the 64 MiB cap and the streaming code are headroom.
+
+**Design.**
+- *A second, separate engine* (`CloudStates`) next to the saves engine (`CloudSync`): own lock, own executor thread, own index file, own size cap (64 MiB vs 2 MiB), own time limits (connect 5 s, 30 s per read, 10 min per transfer). The saves engine is untouched apart from a 1-line accessor in the glue; the save upload on eject runs first on its own thread, so a big state never delays it.
+- *Server layout* (an extension of the saves layout): `slot-saves/_states/<Core>/<stem>.state.auto` (the exact bytes of the device file) plus `slot-saves/_states/<Core>/<stem>.state.auto.meta`, a small text sidecar: sha256, size, **the state file's ETag right after upload**, when it was made, device, app version, core, and the **sha256 of the save it was taken with** (or `none`). A reader trusts the sidecar only when its ETag and size match the file it describes (otherwise another device is mid-upload: skip this time). The saves engine ignores folders starting with `_`, so `_states` is invisible to it.
+- *No `_versions/` for states*: a state is superseded by the next eject, can be MBs, and is a convenience; the save beside it is versioned and is the source of truth. Writes are still compare-and-swap (`If-Match` on the ETag last seen, `If-None-Match: *` for a new file), and the client still has no DELETE or MOVE.
+- *Pairing* (the key safety rule): a cloud state is taken only when this device's save (`<stem>.srm`, sha256) equals the save named in the sidecar; a local state is uploaded only when it is known to go with the current save (recorded at the eject from the `"state": true` flag the native side now adds to its exit event, or inferred for older states: no stale guard and not older than the save).
+- *Decision* (`StateDecide`, a pure function): three-way with a base (the state both sides had at the last state sync). Only cloud changed: take it (pairing permitting). Only this device changed: upload it (pairing permitting). Both changed or no base: the newer by "made" time wins (the sidecar records the eject time on the device that made it, so this is not the upload time); equal or unknown times: leave both. A newer local state is never replaced.
+- *Taking a cloud state* (`AndroidLocalStates.install`): validate the container (`RetroArchCompression.requireSupportedContainer`), copy the current state to `filesDir/SaveCloud/states/replaced/<Core>/` (newest 2 kept: the undo), stream the new one into place, read it back and compare the hash (put the old one back on mismatch), then leave a one-shot marker `Saves/<rom id>.<core>.cloud-state.once` (state hash + save hash) and lift `state-stale.once`.
+- *Why the marker*: when the cloud save is restored, the existing launch code (correctly) sets the old local state aside (`state-stale.once`) because a restored save and an old state do not match. The marker tells `importBeforeLaunch` "this state came WITH this save" (PAIRED: resume it) or "a cloud state, but the save in use is another" (UNPAIRED: set it aside, boot from the save). If the import cannot read it, the state is set aside too (never fall back to an old private state that may not match the save).
+- *Launch*: no state transfer ever runs on the launch path unless the player chose USE CLOUD STATE. With "Wait for cloud check" on, the state check gets what is left of the same 2 s (one PROPFIND of the file and one small GET of the sidecar); a newer, pairing-matching, not-declined state is offered. Off: a background look downloads it while you play into `SaveCloud/states/incoming/` (never put in place during play) and it is offered at the next launch.
+- *Failed load*: the native side writes `Saves/<rom id>.<core>.resume-failed.once` when `retro_unserialize` refuses the state; the glue, which knows the launch used a cloud state, checks 4 s and 10 s in, toasts, and at the eject offers PUT IT BACK (doing it during play would be pointless: the eject writes a new state). The save is never touched by any of this.
+- *Undo*: the row UNDO CLOUD STATE (game) on the options page puts the previous state back (the current one is backed up in turn), and the engine then marks that cloud state as declined and the restored state as "undone" so it is neither replaced again automatically nor uploaded as if it matched the current save.
+- *Streaming*: `MiniHttp` buffered whole bodies (4 MiB cap). A new `StreamingTransport.executeStreaming` sends a request body from a file and writes a 200 response body to a stream, 64 KiB at a time, with a watchdog that closes the socket at the overall deadline (Java sockets have no write timeout). `WebDavApi` gained `getToFile` / `putFile` with buffered defaults (fakes) that `WebDavClient` overrides. Peak memory for a transfer is a few 64 KiB buffers; installing a state reads it once into memory to validate the container, as the existing import already does.
+- *MANUAL mode hook*: every entry point takes `automatic: Boolean`; with `manualMode()` true, automatic calls (eject, launch, after a library scan) do nothing and SYNC NOW still runs.
+
+**Trade-offs.**
+- The sidecar and the state are two files, not one atomic write. Readers detect a half-finished pair by the ETag in the sidecar and skip; the next upload repairs it.
+- "Made" time is the device clock of the device that made the state. A badly wrong clock can make an older state look newer; pairing still prevents a state from rolling a save back, and the replaced state is kept locally.
+- A state that the core refuses (different core build) is detected only after the launch, not before (RetroArch states carry no core version).
+- Shared GBA saves (mGBA and gpSP sharing one save) are skipped, as for the saves launch check.
+
+---
+
+## 3. Deep technical
+
+### 3.1 Files and entry points
+
+| Where | What |
+|---|---|
+| `android/app/src/main/java/fyi/slot/konkr/saves/cloud/CloudStates.kt` | `StateLimits`, `StateLayout`, `StateMeta` (sidecar), `StateMarker` (launch marker), `StateDecide` (decision table), `LocalStates` (port), `StateIndex` (persisted TSV), `StateReport`, `StatePlan`, `StateOffer`, engine `CloudStates` |
+| `.../saves/cloud/WebDavApi.kt` | `getToFile(path, dest, maxBytes)`, `putFile(path, src, condition)` (default methods, buffered) |
+| `.../saves/cloud/MiniHttp.kt` | `StreamingTransport`, `MiniHttp.executeStreaming`, `readResponseStreaming` (shared `readHead`), watchdog |
+| `.../saves/cloud/WebDavClient.kt` | streaming overrides of `getToFile` / `putFile`, `callStreaming` |
+| `.../saves/cloud/android/CloudStatesUi.kt` | `CloudStatePrefs` (`syncStates`, default true, prefs file `slot-cloud`), `AndroidLocalStates` (SAF/private I/O, install, undo), `CloudStatesUi` (hooks, offer, failed-load check, undo, own executor `slot-cloud-states`) |
+| `.../saves/cloud/android/CloudUi.kt` | `val states`, states after a Done save sync, first-sync plan line, options rows (toggle, undo) |
+| `android/app/src/main/java/fyi/slot/konkr/RetroArchStorage.kt` | `importBeforeLaunch`: cloud-state marker verdicts |
+| `android/app/src/main/java/fyi/slot/konkr/MainActivity.kt` | `drainPendingSaveFlush` exit hook (`payload.optBoolean("state")`), `loadGameFromSaf` launch hook (after `cloudUi.beforeLaunch`, shares its 2 s via `cloudCheckAt`) |
+| `crates/slot-android/src/runtime.rs` | `save_sync_event_with_state`: `"state": true` in the exit event when `eject_save` and not in multiplayer |
+| `crates/slot-android/src/game.rs` | `resume_failed_marker`, `note_resume_failed` on `retro_unserialize` failure at resume |
+| `tools/save-server/save_server.py` | `DEFAULT_MAX_MB = 80` |
+
+### 3.2 Server layout
+
+```
+slot-saves/_states/<Core>/<stem>.state.auto        RetroArch #RZIPv1# (or plain RASTATE) container, byte-identical to the device file
+slot-saves/_states/<Core>/<stem>.state.auto.meta   sidecar (text, below), <= 4 KiB
+```
+Sidecar (`StateMeta.format`, strict parse; unknown keys are tolerated, missing or malformed required keys reject the whole sidecar):
+```
+slot-state-meta 1
+sha256=<64 lowercase hex of the state file>
+size=<bytes>
+etag=<the state file's ETag as the server returned it after the PUT (or a stat)>
+made=<epoch ms of the eject on the making device>
+device=<safeDevice name>
+app=<versionName>
+core=<Core folder, e.g. mGBA>
+save=<64 hex sha256 of <stem>.srm at the eject | none>
+```
+Consistency rule (`CloudStates.remote`): trusted only if `meta.etag == stat.etag`, `meta.size == stat.size`, `meta.core == game.core`, and, when the ETag is the save server's `"sha256-<hex>"`, that hex equals `meta.sha256`. A download is accepted only if its streamed sha256 and size equal the sidecar's and its ETag (when sent) equals `meta.etag`.
+
+Upload order: state `PUT` (`If-None-Match: *` new, `If-Match: <stat etag>` replace; 409 -> `MKCOL` the folder chain, retry once; 412 -> left for the next sync), then sidecar `PUT` (create-only or `If-Match` on the sidecar's ETag; one re-stat on 412). States use `withTimeouts(StateLimits.TRANSFER)` = connect 5 000 ms, read 30 000 ms, total 600 000 ms.
+
+### 3.3 Decision table (`StateDecide.decide`)
+
+Inputs: local `L` (sha, size, made, paired save or null), remote `R` (from a trusted sidecar; `remotePresent` with `R == null` means untrusted), base `B` (`StateIndex` `B` record), current save `S` (sha of `<stem>.srm`, `none`, or null when unreadable). Top to bottom:
+
+| Condition | Action |
+|---|---|
+| no L, no remote | NOTHING |
+| remote present, sidecar untrusted | SKIP_REMOTE_UNKNOWN |
+| R.size or L.size > 64 MiB | SKIP_TOO_BIG |
+| no L | PULL if R.save == S else SKIP_PAIRING |
+| no remote | PUSH_NEW if L.save == S else SKIP_UNPAIRED_LOCAL |
+| L.sha == R.sha | RECORD_BASE |
+| L.sha == B | PULL / SKIP_PAIRING |
+| R.sha == B | PUSH / SKIP_UNPAIRED_LOCAL |
+| made times both > 0 and different | newer wins (PUSH or PULL with the same guards) |
+| else | UNDECIDED (both kept) |
+
+After the table: a PULL of a sha the player declined (offer declined, or undone) becomes NOTHING. `S == null` (save unreadable) never pulls or pushes.
+
+Local pairing (`CloudStates.side`): the `P` record (state sha -> save sha, made) written by `pushAfterExit(stateWritten = true)` from the native `"state": true` flag, or by an install; else `LocalStates.stateMatchesSave` (no `state-stale.once`, `skip-resume.once`, `state-export-protected` in `filesDir/Saves/<rom id>.<core key>.*`, and state mtime + 5 s >= save mtime, both known); else unknown. After an undo the pairing is `undone`, which never equals a save hash.
+
+### 3.4 Index (`filesDir/SaveCloud/states/index.tsv`)
+
+Header `#slot-cloud-states 1<TAB><url|user>`; another account's file loads empty (a server or user change starts over, like the saves' bases). Records: `B core stem baseSha remoteEtag`, `P core stem stateSha save madeMs`, `H core stem size mtime sha` (local hash cache: a state is re-hashed only when its size or mtime changes), `D core stem sha` (declined). Atomic temp-file rename.
+
+Other private files: `SaveCloud/states/tmp/` (transfers, deleted after use), `SaveCloud/states/incoming/<Core>/<stem>.state.auto(.meta)` (downloaded during play, offered at the next launch), `SaveCloud/states/replaced/<Core>/<stem>.<ms>-<why>.state.auto` (undo; newest 2 per game), `SaveCloud/states/undo.tsv` (the last install: game and backup path).
+
+### 3.5 Launch marker and `importBeforeLaunch`
+
+`Saves/<rom id>.<core key>.cloud-state.once`: `slot-cloud-state 1\n<state sha>\n<save sha | none>\n`. `StateMarker.verdict(marker, sha(folder state), sha(save in use))`:
+- In the USE_FOLDER branch (a restored or adopted cloud save, or the player chose the folder save): PAIRED skips the `state-stale.once` that would otherwise set the state aside.
+- Adopt with no save folder (`saveTree == null`): PAIRED skips `markStateStale`.
+- After the action is known, with the save in use = slot.'s own copy when KEEP_SLOT_SAVE (or no folder save), else the folder save: UNPAIRED -> `markStateStale` (boot from the save).
+- If staging the import fails and the marker matched the state (PAIRED or UNPAIRED) -> `markStateStale`.
+- The marker is deleted at both ends of `importBeforeLaunch` (one launch only; it is also harmless if left, because it names exact hashes).
+`install` also deletes `state-stale.once` (the guard described the replaced state) and any old `resume-failed.once`. The private folder print (`FolderSync/...seen`) is deliberately **not** updated for a cloud state, so the import treats it like a state written by RetroArch on another device (this also lifts a `state-export-protected` guard through the existing "folder state newer" path).
+
+Native order on resume (unchanged): external decoded import first, then the private state; `retro_unserialize` failure -> `eprintln` + `note_resume_failed` (`Saves/<id>.<core key>.resume-failed.once`, first 200 chars of the error), the game runs from its battery save as before.
+
+### 3.6 Entry points and threads
+
+| Call | Thread | Automatic? | Network |
+|---|---|---|---|
+| `CloudStatesUi.onGameExited(uri, coreKey, state)` -> `pushAfterExit` | game loader -> `slot-cloud-states` | yes | stat + sidecar GET, state PUT (streamed), sidecar PUT |
+| `CloudUi.syncAll` Done -> `afterSavesSync` -> `syncAll(library, automatic = !interactive)` | `slot-cloud-states` | after a scan: yes; SYNC NOW: no | per game: stat + sidecar, transfers as decided |
+| `beforeLaunch(..., cloudCheckAt)` -> `launchCheck` | game loader | yes | only with Wait on and time left of the 2 s: stat + sidecar |
+| offer accepted -> `acceptOffer` | game loader | (player's choice) | GET (streamed) if not already downloaded |
+| `prefetch` (Wait off) | `slot-cloud-states` | yes | stat + sidecar, GET into `incoming/` |
+| first-sync plan -> `plan` | saves network thread | n/a | one PROPFIND depth 1 per core folder |
+
+Nothing is put in place while a game runs (`isPlaying`, checked on the game loader right before writing), except the explicit launch offer.
+
+### 3.7 Tests
+
+- `android/app/src/test/java/fyi/slot/konkr/saves/cloud/CloudStatesTest.kt` (27 tests): the decision table, size caps, naming and the saves engine ignoring `_states`, sidecar round trip and rejects, marker verdicts, exit upload (create-only, transfer timeouts, no DELETE/MOVE), no upload without a state, replace with `If-Match` and no `_versions`, device A -> device B hand-over with the local backup and marker, a state for another save never taken, a newer local state never replaced, inconsistent sidecar skipped, mismatching download dropped, MANUAL mode, nothing before the first save sync or when off, unknown pairing not uploaded, download during play offered at next launch, launch check never GETs the state and respects the deadline, declined not offered again, failed install keeps the local state, undo neither re-pulled nor uploaded, raced upload left alone, account-scoped index, first-sync plan counts, MiniHttp/WebDavClient streaming 6 MiB both ways and the cap, streaming reader (chunked, error bodies, cap), WebDavApi has no delete/move.
+- Local run: `/tmp/kcs/build.sh && /tmp/kcs/run.sh` (copies of `/tmp/kc/build7.sh` / `run7.sh` pointed at this worktree): 373 tests, the only failures are the 2 pre-existing `ImportPlanTest` ones (the local `Systems.kt` stub).
+- Rust: `RUSTFLAGS="-L /tmp/egllib" cargo +stable test -p slot-android --offline --features runtime-tests --lib`: 604 passed, 0 failed (new: `runtime::cloud_state_event_tests` x2, `game::resume_failed_tests`).
+- Server: `python3 -I tools/save-server/test_save_server.py`: 26 OK (new: default cap fits 64 MiB, 9 MiB state PUT/GET round trip with `If-None-Match` / `If-Match`).
+
+### 3.8 Known limits and dead ends
+
+- Not verified on device; the Android glue is CI-compiled only.
+- RetroArch states carry no core version; a refused state is found only at resume (toast + PUT IT BACK at the eject).
+- Device clocks decide "newer" when both sides changed; pairing bounds the damage.
+- Two files per state on the server (not atomic): handled by the sidecar's ETag.
+- The `.state.auto.png` thumbnail and manual slots (`.state1`-`.state9`, Polaroids) are not synced.
+- Shared GBA saves are skipped.
+- Considered and dropped: putting the metadata in the file name (no atomic rename on WebDAV without MOVE, which the client never uses); `_versions/` for states (size, and the save is the source of truth); a launch-time download inside the 2 s (states can be MBs: offered instead); auto-restoring the previous state on a failed load during play (the eject would overwrite it, so it is offered at the eject).

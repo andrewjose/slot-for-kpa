@@ -165,6 +165,48 @@ class Methods(Base):
         self.assertEqual(self.req("GET", "/big")[0].status, 404)
         self.assertEqual(os.listdir(self.tmp.name), [])
 
+    def test_default_cap_takes_a_64_mib_state(self):
+        self.assertGreaterEqual(save_server.DEFAULT_MAX_MB << 20, 64 << 20)
+
+    def test_large_state_put_streams_and_round_trips(self):
+        # A save state far over the client's 4 MiB response cap: stored by streaming, ETag = content hash.
+        srv = start(self.tmp.name, max_bytes=save_server.DEFAULT_MAX_MB << 20)
+        try:
+            port = srv.server_address[1]
+            for p in ("/slot-saves", "/slot-saves/_states", "/slot-saves/_states/mGBA"):
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+                c.request("MKCOL", p, headers=AUTH)
+                self.assertIn(c.getresponse().status, (201, 405))
+                c.close()
+            body = os.urandom(1 << 20) * 9  # 9 MiB
+            h = dict(AUTH)
+            h["If-None-Match"] = "*"
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            c.request("PUT", "/slot-saves/_states/mGBA/Big.state.auto", body=body, headers=h)
+            r = c.getresponse()
+            r.read()
+            c.close()
+            self.assertEqual(r.status, 201)
+            self.assertEqual(r.getheader("ETag"), etag(body))
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            c.request("GET", "/slot-saves/_states/mGBA/Big.state.auto", headers=AUTH)
+            r = c.getresponse()
+            got = r.read()
+            c.close()
+            self.assertEqual(got, body)
+            # replacing it needs the right If-Match, as for saves
+            h = dict(AUTH)
+            h["If-Match"] = '"sha256-0"'
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            c.request("PUT", "/slot-saves/_states/mGBA/Big.state.auto", body=b"x" * 10, headers=h)
+            r = c.getresponse()
+            r.read()
+            c.close()
+            self.assertEqual(r.status, 412)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     def test_put_chunked(self):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         c.request("PUT", "/chunk.srm", body=iter([b"hello ", b"chunked ", b"world"]), headers=AUTH, encode_chunked=True)

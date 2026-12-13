@@ -1,4 +1,4 @@
-# Cloud Saves: WebDAV sync over your tailnet (slot AJ 3.0.17, task G)
+# Cloud Saves: WebDAV sync over your tailnet (slot AJ 3.0.17, task G; save states 3.0.18)
 
 Three levels in one file, as the project rule asks: (1) plain language for someone who just plays games, (2) for software engineers who do not know ROM hacking, (3) deep technical. Andrew's decisions are in `docs/saves-decisions.md`; the plan is `docs/plan-saves-3.0.17.md`; the save safety nets this builds on are in `docs/saves-export-backups.md`; the server is `tools/save-server/README.md`. Where the plan and the code differ, the code (and this file) is right.
 
@@ -35,7 +35,7 @@ Status: **not verified on device.** The Kotlin is never compiled where it was wr
 
 You do not need ROM-hacking knowledge for this. The concepts, as ordinary software:
 
-- **A save is one small file.** A cartridge has battery-backed memory; the emulator exposes it as a blob and slot. stores it as `<game>.srm` (plus siblings such as `.rtc`, `.nv`, `.mcr`, `.flash`, `.ngf`). Think of each as the application's single data file, at most 2 MiB. A *save state* is a different thing, a VM-snapshot-like dump, and is never synced.
+- **A save is one small file.** A cartridge has battery-backed memory; the emulator exposes it as a blob and slot. stores it as `<game>.srm` (plus siblings such as `.rtc`, `.nv`, `.mcr`, `.flash`, `.ngf`). Think of each as the application's single data file, at most 2 MiB. A *save state* is a different thing, a VM-snapshot-like dump; since 3.0.18 the one resume state written on eject is synced by a separate engine (section 5, `docs/cloud-states.md`).
 - **The design is "git without history"** or `rsync` with a conflict policy. The server is a dumb file store with optimistic concurrency. It speaks WebDAV (HTTP verbs `PROPFIND`, `PUT`, `MKCOL`, `COPY` over a folder tree). All the intelligence is in the client.
 - **Why not mtime alone.** Last-write-wins on timestamps loses data when clocks differ or a file is copied with its old time. So every file has a **content hash** (SHA-256) and the client remembers, per file, the hash both sides had at the last successful sync: the **base**. That is a three-way merge exactly like `git merge` with a merge-base: compare *local*, *remote* and *base*.
   - local equals base, remote differs: only the cloud changed, so download.
@@ -158,7 +158,7 @@ Password and URL live only in prefs file `slot-cloud` (MODE_PRIVATE); `CloudPref
 - Propagating deletes: rejected outright; neither client nor server can delete.
 - Cleartext `http://` over the tailnet (traffic is already WireGuard-encrypted): left **off**. `res/xml/ra_network_security_config.xml` still forbids cleartext except loopback and `MiniHttp` refuses it too. A `ts.net` exception needs Andrew's explicit yes; it is not enabled.
 - A per-save `_slot.json` at the server root (earlier plan): replaced by `_devices/<device>.json`.
-- Syncing states or backups: out of scope, saves only.
+- Syncing backups: out of scope. States: only the eject/resume state, since 3.0.18 (section 5).
 
 ### 3.10 Known limits
 
@@ -206,4 +206,23 @@ Use a handheld with a few games that have real saves, and ideally a second devic
 8. **Password retype and redaction.** Enter a wrong password: status "the server refused the user or password". Export the debug log: it must not contain the password or an `Authorization` value.
 9. **Not while playing.** SYNC NOW during a game: "Save and Eject first, then sync."
 
+10. **States: hand-over (3.0.18).** SYNC SAVE STATES on (OPTIONS) on both devices. On device A play a game, Save and Eject. Within a few seconds `data/slot-saves/_states/<Core>/<stem>.state.auto` and `.state.auto.meta` appear on the PC (the save upload is not delayed by it). On device B open slot. (or SYNC NOW): the save and the state come down; starting the game resumes at A's exact moment. Check Save Backups on B has a `cloud` backup of B's old save.
+11. **States: undo.** On B, Cloud Saves > OPTIONS shows UNDO CLOUD STATE (game). Tap it, start the game: it resumes from B's previous moment.
+12. **States: pairing.** Make the saves differ (play on B without syncing, then pick KEEP THIS DEVICE in the save conflict). The cloud state must NOT be taken on B (the game resumes from B's own state or starts from its save); the status line counts it as left alone.
+13. **States: launch offer.** WAIT FOR CLOUD CHECK on; eject on A, then on B start the game without syncing first: expect NEWER SAVE STATE with USE CLOUD STATE / KEEP THIS DEVICE'S, the question coming within the usual 2 s. With the server down the game starts within 2 s as before.
+14. **States: big one.** A PlayStation game (about 1-2.5 MB compressed state) goes up and down; the debug log shows no out-of-memory and the transfer lines.
+15. **States: failed load.** Hard to force on purpose (needs a state from a different core build); if it happens, expect the toast "The cloud save state didn't load here..." and PUT IT BACK at the eject. The save must be unchanged.
+
 Report failures with the toast text and the debug log lines tagged for cloud saves.
+
+---
+
+## 5. Save states (3.0.18)
+
+Full write-up at three levels, with exact files and code paths: `docs/cloud-states.md`. In short:
+
+**Plain.** With SYNC SAVE STATES on (Cloud Saves > OPTIONS, on by default), the snapshot slot. makes when you Save and Eject also goes to your server, after the save and in the background, and your other device picks it up with the save so the game resumes at the same moment. A snapshot is only used with the save it was made with, on the same emulator, for the same game; a newer snapshot on the device is never replaced; the one replaced is kept and UNDO CLOUD STATE puts it back; a snapshot that does not load leaves the game starting from its save, untouched.
+
+**Engineer.** A separate engine (`CloudStates`: own lock, thread, index, 64 MiB cap, 10 min transfer budget, streaming HTTP) syncs `<states folder>/<Core>/<stem>.state.auto` with `slot-saves/_states/<Core>/<stem>.state.auto` plus a `.meta` sidecar naming the state's hash, its ETag, when it was made, and the hash of the save it goes with. Three-way with a base; both changed: newer "made" time wins; pairing guards every pull and push; no `_versions/` (the save is versioned and is the source of truth), conditional PUTs, no delete. A one-shot marker tells the launch import to resume a cloud state that came with a just-restored save. MANUAL mode: automatic entry points take `automatic = true` and do nothing.
+
+**Deep.** See `docs/cloud-states.md` section 3 (layout, sidecar format, decision table, index records, marker verdicts in `importBeforeLaunch`, the native `"state"` exit flag and `resume-failed.once` note, threads, tests).

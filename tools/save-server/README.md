@@ -71,10 +71,19 @@ if the machine name does.
 automatically; delete old versions by hand in the `data/` folder if it grows. The restore path is: copy a version back over
 the live file (rename it), and the next sync treats it as a normal change.
 
+**Save states (slot 3.0.18):** with "Sync save states" on, slot also uploads the resume state it writes on eject to
+`slot-saves/_states/<Core>/<stem>.state.auto` (RetroArch rzip, the same bytes as the device's states folder), plus a small text
+sidecar `<stem>.state.auto.meta` (content hash, size, the state file's ETag, when it was made, device, app version, core, and the hash
+of the save it was taken with). States are NOT copied into `_versions/`: each eject supersedes the last, they can be tens of MB,
+and the save beside them (which is versioned) is what matters. Uploads are still conditional (`If-Match` / `If-None-Match: *`)
+and nothing is ever deleted. A state can be up to 64 MiB on the client; the server accepts up to 80 MiB by default and streams
+bodies to a temp file (no memory growth). Behind rclone there is no body cap. `_states/` can be deleted by hand at any time:
+slot then simply uploads the next state.
+
 ### Python fallback
 
 `python3 save_server.py DATA_DIR --htpasswd config/htpasswd` (flags: `--bind`, `--port` 8080, `--user/--password`,
-`--max-mb` 64, `--no-auth` for tests only, `--make-htpasswd USER [--password P]`). Do not bind a non-loopback address without TLS in front.
+`--max-mb` 80 (constant `DEFAULT_MAX_MB`: room for a 64 MiB save state), `--no-auth` for tests only, `--make-htpasswd USER [--password P]`). Do not bind a non-loopback address without TLS in front.
 
 ## Level 3: deep technical
 
@@ -123,6 +132,6 @@ restart it after manual edits.
 
 ### Tests
 
-`python3 -I test_save_server.py` (24 tests, about 0.6 s): every method and status, conditional PUT including a concurrent race (exactly one winner),
-chunked upload, temp-file cleanup, traversal (including encoded and symlink), 413, keep-alive after an error, htpasswd round trip and a known `{SHA}` vector, fixture replay.
+`python3 -I test_save_server.py` (26 tests, about 0.6 s): every method and status, conditional PUT including a concurrent race (exactly one winner),
+chunked upload, temp-file cleanup, traversal (including encoded and symlink), 413, keep-alive after an error, htpasswd round trip and a known `{SHA}` vector, fixture replay, a 9 MiB state PUT/GET round trip under the default cap.
 `python3 -m py_compile save_server.py test_save_server.py`.

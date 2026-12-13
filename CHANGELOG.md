@@ -2,6 +2,10 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.18 — slot AJ (fork)
+
+- **Cloud save states:** with Cloud Saves set up, the resume state slot. writes on Save and Eject now goes to the save server too (after the save, on its own thread), and another device takes it together with the save, so the game resumes at the same moment there. New option Cloud Saves > OPTIONS > **SYNC SAVE STATES** (default ON). Server layout `slot-saves/_states/<Core>/<stem>.state.auto` plus a `.meta` sidecar; no `_versions/` for states (the save stays the versioned source of truth); conditional PUTs, never deletes. A state is only used with the save it was taken with, by the same core, for the same game; a newer local state is never replaced; the replaced one is kept (last 2) and **UNDO CLOUD STATE** puts it back with one tap. Launch: no transfer on the launch path; with Wait for cloud check on, a newer cloud state is offered (USE CLOUD STATE / KEEP THIS DEVICE'S) within the same 2 s check; otherwise it is fetched while you play and offered next time. A cloud state the core refuses boots the game from its save with a toast and offers the previous state back at the eject. States count in the first-sync plan and the sync report. Large transfers stream (64 MiB cap, 10 min budget); `tools/save-server` accepts 80 MiB uploads by default. Native: the exit event says whether a state was written (`"state": true`), and a refused resume leaves `resume-failed.once`. Not verified on device; the Android glue is CI-compiled only. See `docs/cloud-states.md` and `docs/cloud-saves.md` section 5.
+
 ## v3.0.17 — slot AJ (fork)
 
 ## What's new in 3.0.17
