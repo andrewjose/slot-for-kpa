@@ -25,6 +25,7 @@ import fyi.slot.konkr.saves.cloud.CloudLayout
 import fyi.slot.konkr.saves.cloud.CloudMarks
 import fyi.slot.konkr.saves.cloud.CloudPreset
 import fyi.slot.konkr.saves.cloud.CloudPrefs
+import fyi.slot.konkr.saves.cloud.CloudStatusHub
 import fyi.slot.konkr.saves.cloud.CloudSync
 import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.DavOk
@@ -118,6 +119,8 @@ internal class CloudUi(
     private val replacedFallback: FileSaveStore by lazy { FileSaveStore(cloudDir) }
 
     init {
+        // The status bar's cloud icon shows only while sync is MANUAL or AUTOMATIC with a server set.
+        CloudStatusHub.enabled = { prefs.configured }
         applyPersonalPreset()
         // Learn the game loader's thread early (also re-learned by every hook that runs there).
         try {
@@ -173,6 +176,7 @@ internal class CloudUi(
         val user = prefs.user
         val password = prefs.password
         engine?.let { if (it.url == url && it.user == user && it.password == password) return it }
+        if (engine != null) CloudStatusHub.machine.reset() // another server or login: forget the old result
         val dav = WebDavClient(url, user, password)
         val sync = CloudSync(
             dav,
@@ -190,14 +194,19 @@ internal class CloudUi(
             onProbe = { prefs.preconditions = it },
             manualMode = { !prefs.automatic },
         )
-        val events = CloudEvents(sync, enabled = { prefs.autoConfigured }) { task ->
-            val before = sync.lastReport
-            net.execute {
-                task()
-                val report = sync.lastReport
-                if (report != null && report !== before) finished(sync, report, interactive = false)
-            }
-        }
+        val events = CloudEvents(
+            sync,
+            enabled = { prefs.autoConfigured },
+            runAsync = { task ->
+                val before = sync.lastReport
+                net.execute {
+                    task()
+                    val report = sync.lastReport
+                    if (report != null && report !== before) finished(sync, report, interactive = false)
+                }
+            },
+            status = CloudStatusHub.machine,
+        )
         return Engine(url, user, password, dav, sync, events).also { engine = it }
     }
 
@@ -531,7 +540,9 @@ internal class CloudUi(
     private fun syncAll(confirmed: Boolean, interactive: Boolean) {
         val e = engine() ?: return
         val library = localIo.call { saves.library() }
-        val outcome = e.sync.syncAll(library, confirmed)
+        val outcome = CloudStatusHub.machine.tracked({ e.sync.pendingConflicts().size }) {
+            e.sync.syncAll(library, confirmed)
+        }
         CloudUiText.statusAfter(outcome, now())?.let { prefs.lastStatus = it }
         when (outcome) {
             is SyncOutcome.Done -> finished(e.sync, outcome.report, interactive)
@@ -605,6 +616,7 @@ internal class CloudUi(
                 return@network
             }
             val r = e.sync.resolve(c, resolution)
+            CloudStatusHub.machine.setPending(e.sync.pendingConflicts().size)
             Log.i(TAG, "Cloud saves: ${c.game.title} ${c.key.ext} -> $resolution: $r")
             toast(redact(CloudUiText.resolved(r, c.game.title)))
             ui { conflictsFlow(list, index + 1) }
@@ -665,6 +677,7 @@ internal class CloudUi(
                     Log.i(TAG, "Cloud saves: launch check for ${game.title} failed: ${missing.failure}")
                     // A base means this game was synced: a save made now must be asked about later.
                     if (saves.index.get(game.primaryKey)?.cloudBaseSha != null) marks.markStale(game.core, game.saveStem)
+                    CloudStatusHub.machine.checkFailed()
                     toast(CloudUiText.NOT_CHECKED)
                     return
                 }
@@ -672,8 +685,14 @@ internal class CloudUi(
             }
             when (val check = e.sync.launchCheck(game, wait)) {
                 LaunchCheck.Proceed -> {}
-                LaunchCheck.NotChecked -> toast(CloudUiText.NOT_CHECKED)
-                is LaunchCheck.Pulled -> toast("Using the newer cloud save for ${game.title}.")
+                LaunchCheck.NotChecked -> {
+                    CloudStatusHub.machine.checkFailed()
+                    toast(CloudUiText.NOT_CHECKED)
+                }
+                is LaunchCheck.Pulled -> {
+                    CloudStatusHub.machine.succeeded()
+                    toast("Using the newer cloud save for ${game.title}.")
+                }
                 is LaunchCheck.Offer -> offer(e.sync, game, check.candidate)
             }
             if (!wait) network("background check") { e.sync.backgroundCheck(game) }

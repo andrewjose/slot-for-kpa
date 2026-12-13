@@ -1623,13 +1623,16 @@ internal class CloudEvents(
     private val sync: CloudSync,
     private val enabled: () -> Boolean,
     private val runAsync: (() -> Unit) -> Unit,
+    /** The status bar's cloud icon (null: not tracked). */
+    private val status: CloudStatusMachine? = null,
 ) : SaveEvents {
     override fun gameExited(game: LibraryGame) {
         try {
             if (!enabled()) return
             runAsync {
                 try {
-                    sync.syncGame(game)
+                    if (status == null) sync.syncGame(game)
+                    else status.tracked({ sync.pendingConflicts().size }) { sync.syncGame(game) }
                 } catch (e: Exception) {
                     // a failing push never reaches the player or the eject path
                 }

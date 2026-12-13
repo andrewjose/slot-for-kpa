@@ -1,0 +1,134 @@
+package fyi.slot.konkr.saves.cloud
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class CloudStatusTest {
+    private var now = 1_000L
+    private val m = CloudStatusMachine { now }
+    private val on = true
+
+    private fun done(errors: Int = 0) = SyncOutcome.Done(SyncReport().also { r -> repeat(errors) { r.errors.add("e$it") } })
+    private fun fail() = SyncOutcome.Unreachable(DavFailure.Network("down"))
+    private fun ind(enabled: Boolean = on) = m.indicator(enabled)
+
+    @Test fun nothingShownBeforeTheFirstSync() {
+        assertEquals(CloudIndicator.HIDDEN, ind())
+    }
+
+    @Test fun syncingThenDone() {
+        m.begin()
+        assertEquals(CloudIndicator.SYNCING, ind())
+        now += 5_000
+        assertEquals(CloudIndicator.SYNCING, ind())
+        m.finish(done(), 0)
+        assertEquals(CloudIndicator.DONE, ind()) // it ran 5 s: no extra hold (measured from the start)
+        assertEquals(CloudIndicator.DONE, ind())
+        now += 3_600_000
+        assertEquals(CloudIndicator.DONE, ind()) // persists until the next sync
+    }
+
+    @Test fun aFastSyncStillShowsSyncingForAMoment() {
+        m.begin()
+        now += 20
+        m.finish(done(), 0)
+        now += 1_000
+        assertEquals(CloudIndicator.SYNCING, ind())
+        now += 300
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
+    @Test fun unreachableShowsErrorUntilALaterSuccess() {
+        m.begin(); now += 50
+        m.finish(fail(), 0)
+        now += CloudStatusMachine.MIN_SYNCING_MS
+        assertEquals(CloudIndicator.ERROR, ind())
+        now += 100_000
+        assertEquals(CloudIndicator.ERROR, ind())
+        m.begin()
+        assertEquals(CloudIndicator.SYNCING, ind())
+        m.finish(fail(), 0)
+        now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind())
+        m.begin(); m.finish(done(), 0); now += 2_000
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
+    @Test fun reportWithErrorsIsAnError() {
+        m.begin(); m.finish(done(errors = 2), 0); now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind())
+    }
+
+    @Test fun conflictsWaitingAreAttentionUntilResolved() {
+        m.begin(); m.finish(done(), 2); now += 2_000
+        assertEquals(CloudIndicator.ATTENTION, ind())
+        m.setPending(1)
+        assertEquals(CloudIndicator.ATTENTION, ind())
+        m.setPending(0)
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
+    @Test fun conflictsNeverHideAnError() {
+        m.begin(); m.finish(fail(), 3); now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind())
+    }
+
+    @Test fun outcomesWithoutAResultChangeNothing() {
+        m.begin(); m.finish(done(), 0); now += 2_000
+        for (o in listOf(SyncOutcome.GameRunning, SyncOutcome.AlreadyRunning, SyncOutcome.NotStarted)) {
+            m.begin()
+            m.finish(o, 0)
+            assertEquals(CloudIndicator.DONE, ind())
+        }
+        m.begin(); m.finish(fail(), 0); now += 2_000
+        m.begin(); m.finish(SyncOutcome.NotStarted, 0)
+        assertEquals(CloudIndicator.ERROR, ind()) // an aborted sync does not clear the error
+    }
+
+    @Test fun offOrNotConfiguredHidesEverythingButKeepsTheResult() {
+        m.begin(); m.finish(fail(), 0); now += 2_000
+        assertEquals(CloudIndicator.HIDDEN, ind(enabled = false))
+        m.begin()
+        assertEquals(CloudIndicator.HIDDEN, ind(enabled = false))
+        m.finish(fail(), 0); now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind(enabled = true))
+    }
+
+    @Test fun trackedBracketsASyncAndTurnsAThrowIntoAnError() {
+        var seen: CloudIndicator? = null
+        val o = m.tracked({ 0 }) { seen = ind(); done() }
+        assertEquals(CloudIndicator.SYNCING, seen)
+        assertEquals(done().javaClass, o.javaClass)
+        now += 2_000
+        assertEquals(CloudIndicator.DONE, ind())
+        try {
+            m.tracked({ 0 }) { throw IllegalStateException("boom") }
+        } catch (e: IllegalStateException) {
+        }
+        now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind())
+    }
+
+    @Test fun launchChecksSetTheResultWithoutBeingASync() {
+        m.checkFailed()
+        assertEquals(CloudIndicator.ERROR, ind())
+        m.succeeded()
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
+    @Test fun overlappingSyncsStaySyncingUntilTheLastEnds() {
+        m.begin(); m.begin()
+        m.finish(done(), 0)
+        now += 5_000
+        assertEquals(CloudIndicator.SYNCING, ind())
+        m.finish(done(), 0)
+        now += 5_000
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
+    @Test fun resetForgetsTheOldServer() {
+        m.begin(); m.finish(fail(), 2); now += 2_000
+        m.reset()
+        assertEquals(CloudIndicator.HIDDEN, ind())
+    }
+}
