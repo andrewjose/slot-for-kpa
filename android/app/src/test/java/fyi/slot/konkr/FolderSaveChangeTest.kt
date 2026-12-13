@@ -156,10 +156,11 @@ class FolderSaveChangeTest {
         try {
             val uri = "content://x/tree/a/document/Game.gba"
             val marker = RetroArchStorage.adoptMarker(files, uri, "mGBA")
-            RetroArchStorage.stage(marker, byteArrayOf(1))
-            // The same steps importBeforeLaunch takes.
+            RetroArchStorage.stage(marker, RetroArchStorage.adoptMarkerContent(pasted))
+            // The same steps importBeforeLaunch takes (the folder still holds the restored save).
             fun launch(found: FolderSaveAction): Pair<FolderSaveAction, FolderSaveChoice?> {
-                val adopt = marker.isFile
+                val adopt = marker.isFile &&
+                    RetroArchStorage.adoptMarkerMatches(marker.readBytes(), pasted)
                 val action = RetroArchStorage.adoptAction(found, adopt)
                 val choice = RetroArchStorage.adoptChoice(action, adopt, null)
                 if (adopt) marker.delete()
@@ -172,8 +173,83 @@ class FolderSaveChangeTest {
                 launch(FolderSaveAction.KEEP_SLOT_SAVE))
             assertEquals(FolderSaveAction.ASK to null, launch(FolderSaveAction.ASK))
             // Another core's marker for the same ROM is its own.
-            RetroArchStorage.stage(RetroArchStorage.adoptMarker(files, uri, "gpSP"), byteArrayOf(1))
+            RetroArchStorage.stage(RetroArchStorage.adoptMarker(files, uri, "gpSP"),
+                RetroArchStorage.adoptMarkerContent(pasted))
             assertFalse(marker.exists())
+        } finally {
+            files.deleteRecursively()
+        }
+    }
+
+    // Review M7: the marker holds the hash of the save Restore or Import wrote.
+
+    @Test fun theMarkerHoldsTheHashOfTheWrittenSave() {
+        assertEquals(RetroArchStorage.digestOf(pasted),
+            String(RetroArchStorage.adoptMarkerContent(pasted), Charsets.UTF_8))
+        assertEquals(RetroArchStorage.ADOPT_NO_SRM,
+            String(RetroArchStorage.adoptMarkerContent(null), Charsets.UTF_8))
+        assertEquals(RetroArchStorage.ADOPT_NO_SRM,
+            String(RetroArchStorage.adoptMarkerContent(ByteArray(0)), Charsets.UTF_8))
+    }
+
+    @Test fun theMarkerCountsOnlyWhileTheFolderStillHasThatSave() {
+        val marker = RetroArchStorage.adoptMarkerContent(pasted)
+        assertTrue(RetroArchStorage.adoptMarkerMatches(marker, pasted))
+        // A trailing newline (an editor, a sync tool) does not matter.
+        assertTrue(RetroArchStorage.adoptMarkerMatches(marker + '\n'.code.toByte(), pasted))
+        // The folder save changed since (a later sync, a paste): not adopted.
+        assertFalse(RetroArchStorage.adoptMarkerMatches(marker, slotSave))
+        assertFalse(RetroArchStorage.adoptMarkerMatches(marker, null))
+        // Extras only: no .srm was there and none is now.
+        val none = RetroArchStorage.adoptMarkerContent(null)
+        assertTrue(RetroArchStorage.adoptMarkerMatches(none, null))
+        assertTrue(RetroArchStorage.adoptMarkerMatches(none, ByteArray(0)))
+        assertFalse(RetroArchStorage.adoptMarkerMatches(none, pasted))
+        // A marker of an earlier build (one byte, no hash), garbage or nothing: not adopted.
+        assertFalse(RetroArchStorage.adoptMarkerMatches(byteArrayOf(1), pasted))
+        assertFalse(RetroArchStorage.adoptMarkerMatches("xyz".toByteArray(), pasted))
+        assertFalse(RetroArchStorage.adoptMarkerMatches(null, pasted))
+        assertFalse(RetroArchStorage.adoptMarkerMatches(ByteArray(4096) { 'a'.code.toByte() }, pasted))
+    }
+
+    @Test fun aStaleMarkerLeavesTheFolderQuestionToThePlayer() {
+        // A save Restore wrote, then the folder changed again before the next launch.
+        val marker = RetroArchStorage.adoptMarkerContent(pasted)
+        val changedAgain = ByteArray(8192) { 3 }
+        val adopt = RetroArchStorage.adoptMarkerMatches(marker, changedAgain)
+        assertFalse(adopt)
+        assertEquals(FolderSaveAction.ASK,
+            RetroArchStorage.adoptAction(FolderSaveAction.ASK, adopt))
+        assertNull(RetroArchStorage.adoptChoice(FolderSaveAction.ASK, adopt, null))
+    }
+
+    // Review M3: extras (.nv/.mcr/.flash/.ngf) Restore or Import put in the folder.
+
+    @Test fun folderExtrasComeInOnlyWhenThereIsNoPrivateCopyOrTheyWereAdopted() {
+        val files = Files.createTempDirectory("slot-files").toFile()
+        try {
+            val local = File(files, "Saves/Geolith/Game.nv")
+            val backups = File(files, "Saves/FolderBackups/Geolith")
+            val own = byteArrayOf(1, 2, 3)
+            val restored = byteArrayOf(4, 5, 6)
+            // No private copy: the folder's comes in, adopted or not.
+            assertTrue(RetroArchStorage.bringInFolderExtra(local, restored, false, backups, "Game", 7L))
+            assertTrue(restored.contentEquals(local.readBytes()))
+            // A private copy and no marker: the private one is the live save and stays.
+            RetroArchStorage.stage(local, own)
+            assertFalse(RetroArchStorage.bringInFolderExtra(local, restored, false, backups, "Game", 8L))
+            assertTrue(own.contentEquals(local.readBytes()))
+            assertFalse(backups.exists())
+            // Adopted: the private copy is kept in FolderBackups, then replaced.
+            assertTrue(RetroArchStorage.bringInFolderExtra(local, restored, true, backups, "Game", 9L))
+            assertTrue(restored.contentEquals(local.readBytes()))
+            assertTrue(own.contentEquals(File(backups, "Game.9.nv").readBytes()))
+            // Adopted but identical, or nothing in the folder: nothing happens.
+            assertFalse(RetroArchStorage.bringInFolderExtra(local, restored, true, backups, "Game", 10L))
+            assertFalse(RetroArchStorage.bringInFolderExtra(local, null, true, backups, "Game", 11L))
+            assertFalse(RetroArchStorage.bringInFolderExtra(local, ByteArray(0), true, backups, "Game", 12L))
+            assertTrue(restored.contentEquals(local.readBytes()))
+            assertEquals(listOf("Game.9.nv"), backups.list()!!.sorted())
         } finally {
             files.deleteRecursively()
         }

@@ -185,6 +185,62 @@ internal object RetroArchStorage {
     internal fun adoptMarker(files: File, romUri: String, core: String): File =
         File(files, "Saves/${romIdentity(romUri)}.${coreLower(core)}.adopt-folder.once")
 
+    /** The adopt marker's content when no .srm was in the folder (an import of extras only). */
+    internal const val ADOPT_NO_SRM = "none"
+
+    /** What the adopt marker holds: the SHA-256 hex of the .srm Restore or Import left in the
+     *  folder, or [ADOPT_NO_SRM]. The next launch adopts only while the folder still has it. */
+    internal fun adoptMarkerContent(folderSrm: ByteArray?): ByteArray =
+        (folderSrm?.takeIf { it.isNotEmpty() }?.let { digestOf(it) } ?: ADOPT_NO_SRM)
+            .toByteArray(Charsets.UTF_8)
+
+    /** True when the marker still describes the folder's save: [folderSave] has the hash the
+     *  marker recorded. A marker without a hash (an earlier test build) or a folder save that
+     *  changed since (a sync, a paste, another device) does not count: the launch then goes on
+     *  as if there were no marker, and the "folder save changed" question can still be asked. */
+    internal fun adoptMarkerMatches(marker: ByteArray?, folderSave: ByteArray?): Boolean {
+        val recorded = marker?.takeIf { it.size <= 256 }?.toString(Charsets.UTF_8)?.trim() ?: return false
+        val save = folderSave?.takeIf { it.isNotEmpty() }
+        return when {
+            recorded == ADOPT_NO_SRM -> save == null
+            recorded.length == 64 && recorded.all { it in '0'..'9' || it in 'a'..'f' } ->
+                save != null && digestOf(save) == recorded
+            else -> false
+        }
+    }
+
+    /** Reads the marker, or null when it is missing, unreadable or too big to be one. */
+    private fun readAdoptMarker(marker: File): ByteArray? = try {
+        if (marker.isFile && marker.length() <= 256) marker.readBytes() else null
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * One file a core keeps beside the SRAM (Geolith .nv/.mcr, NeoPop .flash, RACE .ngf) at
+     * launch. [folder] is the folder's copy (null or empty: none). Without a private copy the
+     * folder's is brought in. With one, the private copy is the live save and stays, unless
+     * [adopt] (Restore or Import just put the folder's copy there): then the private copy is
+     * kept in [backups] as `<stem>.<stamp>.<ext>` and the folder's replaces it.
+     * True when [local] was written.
+     */
+    internal fun bringInFolderExtra(local: File, folder: ByteArray?, adopt: Boolean,
+                                    backups: File, stem: String, stamp: Long): Boolean {
+        val incoming = folder?.takeIf { it.isNotEmpty() } ?: return false
+        if (!local.isFile) {
+            stage(local, incoming)
+            return true
+        }
+        if (!adopt) return false
+        val own = local.readBytes()
+        if (own.contentEquals(incoming)) return false
+        if (own.isNotEmpty()) {
+            stage(File(backups, "$stem.$stamp.${local.name.substringAfterLast('.')}"), own)
+        }
+        stage(local, incoming)
+        return true
+    }
+
     /** slot.'s resume point is older than the battery save: the next launch
      *  starts a new state generation (game.rs). For a save written straight
      *  into the private working copy (no save folder). */
@@ -307,9 +363,19 @@ internal object RetroArchStorage {
             readNamed(context, root, target.core, saveName, MAX_SAVE)
         }
         val ownPrivate = target.saveLocal.takeIf { it.isFile }?.readBytes()
-        // Restore or Import put this save there: use it, without asking.
+        // Restore or Import put this save there: use it, without asking, but only while the
+        // folder still holds the save they wrote (its hash is in the marker).
         val adoptFile = adoptMarker(files, target.romUri, target.core)
-        val adopt = adoptFile.isFile
+        val adopt = adoptFile.isFile && run {
+            val matches = adoptMarkerMatches(readAdoptMarker(adoptFile), folderSave)
+            if (!matches) {
+                Log.w(TAG, "Adopt marker for ${target.core}/${target.stem} no longer matches the folder save; ignored")
+                if (!adoptFile.delete() && adoptFile.exists()) {
+                    Log.w(TAG, "Adopt marker not cleared: ${adoptFile.name}")
+                }
+            }
+            matches
+        }
         val found = if (saveTree == null) FolderSaveAction.NONE else {
             val savePrint = lastSynced(files, saveTree, target.core, saveName)
             val journal = if (shared) sharedFiles(context, target).first.takeIf { it.isFile }?.readBytes()
@@ -393,13 +459,19 @@ internal object RetroArchStorage {
                 }
         }
         // Geolith's NVRAM and memory card come from the folder only when
-        // this device has none yet (the private copy is the live one).
+        // this device has none yet (the private copy is the live one), or
+        // when Restore or Import just put them there (adopt marker): then the
+        // private copy is kept in FolderBackups first.
         target.savesTree?.let { root ->
+            val stamp = System.currentTimeMillis()
             for (file in target.extraLocals) {
-                if (file.isFile) continue
+                if (file.isFile && !adopt) continue
                 try {
-                    readNamed(context, root, target.core, file.name, MAX_EXTRA_SAVE)
-                        ?.takeIf { it.isNotEmpty() }?.let { stage(file, it) }
+                    val folder = readNamed(context, root, target.core, file.name, MAX_EXTRA_SAVE)
+                    if (bringInFolderExtra(file, folder, adopt,
+                            File(guardRoot, "FolderBackups/${target.core}"), target.stem, stamp)) {
+                        Log.i(TAG, "${file.name} brought in from the folder" + (if (adopt) " (adopted)" else ""))
+                    }
                 } catch (error: Exception) {
                     Log.w(TAG, "${file.name} not brought in from the folder", error)
                 }
