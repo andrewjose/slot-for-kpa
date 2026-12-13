@@ -273,11 +273,15 @@ internal class AndroidSaves(
 
     private val filesDir: File get() = context.filesDir
 
-    val index: SaveIndex = SaveIndex.open(File(File(filesDir, "SaveIndex").apply { mkdirs() }, "index.tsv"))
+    // The disk parts (the index file, the private folders) open on first use, which is on the
+    // game loader (SaveUi's work, the launch and exit hooks), so building this on the UI thread
+    // costs nothing.
 
-    val mirror = SaveMirror(FileSaveStore(File(filesDir, "SaveMirror").apply { mkdirs() }), index)
+    val index: SaveIndex by lazy { SaveIndex.open(File(File(filesDir, "SaveIndex").apply { mkdirs() }, "index.tsv")) }
 
-    private val privateBackups = FileSaveStore(File(filesDir, "SaveBackups").apply { mkdirs() })
+    val mirror: SaveMirror by lazy { SaveMirror(FileSaveStore(File(filesDir, "SaveMirror").apply { mkdirs() }), index) }
+
+    private val privateBackups: FileSaveStore by lazy { FileSaveStore(File(filesDir, "SaveBackups").apply { mkdirs() }) }
 
     /** Backups live in `<save folder>/_backups/` when an all-systems save folder is chosen and writable, else here. */
     private fun backupsStore(): SaveStore {
@@ -299,15 +303,17 @@ internal class AndroidSaves(
     val backupSource = BackupSource(backups)
 
     /** Precedence for a missing local save: the mirror, then the newest backup (cloud joins later). */
-    val sources: List<SaveSource> = listOf(MirrorSource(mirror), backupSource)
+    val sources: List<SaveSource> by lazy { listOf(MirrorSource(mirror), backupSource) }
 
-    val events = CompositeSaveEvents(
-        listOf(
-            MirrorEvents(mirror, locator),
-            ExitSnapshotEvents(backups) { exitSnapshotEnabled() },
-            LaunchRestoreEvents(locator, sources),
-        ),
-    )
+    val events: CompositeSaveEvents by lazy {
+        CompositeSaveEvents(
+            listOf(
+                MirrorEvents(mirror, locator),
+                ExitSnapshotEvents(backups) { exitSnapshotEnabled() },
+                LaunchRestoreEvents(locator, sources),
+            ),
+        )
+    }
 
     /** WP5's launch marker: the next launch uses the save that was just written. */
     val adoptMarker = AdoptMarker { game, location ->
@@ -319,9 +325,9 @@ internal class AndroidSaves(
         }
     }
 
-    val restore = SaveRestore(backups, locator, events) { game, location -> adoptMarker.mark(game, location) }
+    val restore: SaveRestore by lazy { SaveRestore(backups, locator, events) { game, location -> adoptMarker.mark(game, location) } }
 
-    val importer = SaveImporter(locator, backups, adoptMarker, events)
+    val importer: SaveImporter by lazy { SaveImporter(locator, backups, adoptMarker, events) }
 
     private fun prefs() = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
