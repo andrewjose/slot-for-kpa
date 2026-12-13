@@ -434,6 +434,7 @@ internal class StateIndex(private val file: File?, private val account: String) 
     private val pairs = HashMap<String, Pair>()
     private val hashes = HashMap<String, Hash>()
     private val declined = HashMap<String, String>()
+    private val known = HashMap<String, LinkedHashMap<String, Long>>()
 
     init {
         load()
@@ -447,6 +448,20 @@ internal class StateIndex(private val file: File?, private val account: String) 
     fun pair(core: String, stem: String): Pair? = synchronized(lock) { pairs[id(core, stem)] }
     fun hash(core: String, stem: String): Hash? = synchronized(lock) { hashes[id(core, stem)] }
     fun declined(core: String, stem: String): String? = synchronized(lock) { declined[id(core, stem)] }
+
+    /** 3.0.19: contents of manual states this device has uploaded, downloaded or seen on both sides. */
+    fun knownManual(core: String, stem: String): Set<String> = synchronized(lock) { known[id(core, stem)]?.keys?.toSet() ?: emptySet() }
+
+    /** Remembers [sha] as known for the game (the newest [ManualLimits.KNOWN_PER_GAME] are kept). */
+    fun addKnownManual(core: String, stem: String, sha: String, whenMs: Long) = update(core, stem, sha) {
+        val m = known.getOrPut(id(core, stem)) { LinkedHashMap() }
+        m.remove(sha)
+        m[sha] = whenMs
+        if (m.size > ManualLimits.KNOWN_PER_GAME) {
+            val drop = m.entries.sortedBy { it.value }.take(m.size - ManualLimits.KNOWN_PER_GAME).map { it.key }
+            drop.forEach { m.remove(it) }
+        }
+    }
 
     fun setBase(core: String, stem: String, base: Base?) = update(core, stem, base?.etag.orEmpty()) {
         if (base == null) bases.remove(id(core, stem)) else bases[id(core, stem)] = base
@@ -488,6 +503,7 @@ internal class StateIndex(private val file: File?, private val account: String) 
                     hashes[id(p[1], p[2])] = Hash(size, mtime, p[5])
                 }
                 p.size == 4 && p[0] == "D" -> declined[id(p[1], p[2])] = p[3]
+                p.size == 5 && p[0] == "M" -> p[4].toLongOrNull()?.let { known.getOrPut(id(p[1], p[2])) { LinkedHashMap() }[p[3]] = it }
             }
         }
     }
@@ -500,6 +516,7 @@ internal class StateIndex(private val file: File?, private val account: String) 
             for ((k, p) in pairs) sb.append("P\t").append(k).append('\t').append(p.stateSha).append('\t').append(p.save).append('\t').append(p.madeMs).append('\n')
             for ((k, h) in hashes) sb.append("H\t").append(k).append('\t').append(h.size).append('\t').append(h.mtime).append('\t').append(h.sha).append('\n')
             for ((k, d) in declined) sb.append("D\t").append(k).append('\t').append(d).append('\n')
+            for ((k, m) in known) for ((sha, at) in m) sb.append("M\t").append(k).append('\t').append(sha).append('\t').append(at).append('\n')
             val parent = f.parentFile
             if (parent != null && !parent.isDirectory) parent.mkdirs()
             val tmp = File(parent, f.name + ".tmp")
@@ -533,6 +550,10 @@ internal class StateReport {
     val pulled = ArrayList<String>()
     val recorded = ArrayList<String>()
 
+    /** 3.0.19: manual save states (Polaroids) uploaded / downloaded, one entry per state (the game's title). */
+    val manualPushed = ArrayList<String>()
+    val manualPulled = ArrayList<String>()
+
     /** "<title>: why" for states left alone on purpose (pairing, size, unknown, undecided). */
     val skipped = ArrayList<String>()
     val errors = ArrayList<String>()
@@ -546,10 +567,11 @@ internal class StateReport {
     /** 3.0.18 (G5): games skipped because their cloud sync is paused (titles). */
     val paused = ArrayList<String>()
 
-    val isEmpty: Boolean get() = pushed.isEmpty() && pulled.isEmpty() && errors.isEmpty() && waiting.isEmpty()
+    val isEmpty: Boolean get() = pushed.isEmpty() && pulled.isEmpty() && manualPushed.isEmpty() && manualPulled.isEmpty() &&
+        errors.isEmpty() && waiting.isEmpty()
 
     fun summary(): String = buildString {
-        append("save states: uploaded ${pushed.size}, downloaded ${pulled.size}")
+        append("save states: uploaded ${pushed.size + manualPushed.size}, downloaded ${pulled.size + manualPulled.size}")
         if (waiting.isNotEmpty()) append(", ${waiting.size} waiting")
         if (skipped.isNotEmpty()) append(", ${skipped.size} left alone")
         if (paused.isNotEmpty()) append(", ${paused.size} paused")
@@ -597,8 +619,14 @@ internal class CloudStates(
     private val isPaused: (core: String, stem: String) -> Boolean = { _, _ -> false },
     /** 3.0.18 (G4): the device clock is more than 2 minutes off the server's (the saves engine's last check). */
     private val clockSkewed: () -> Boolean = { false },
+    /** 3.0.19: the manual save states (Polaroid slots) on this device; null = manual states are not synced. */
+    manualLocal: LocalManualStates? = null,
 ) {
     private val lock = ReentrantLock()
+
+    private val manual: ManualStateSync? = manualLocal?.let {
+        ManualStateSync(dav, index, it, localIo, workDir, deviceName, appVersion, clock, isPlaying, log)
+    }
 
     private fun paused(game: LibraryGame): Boolean = try {
         isPaused(game.core, game.saveStem)
@@ -632,6 +660,7 @@ internal class CloudStates(
         if (isPlaying()) return report.also { it.notRun = "a game is running" }
         if (!lock.tryLock()) return report.also { it.notRun = "a state sync is already running" }
         try {
+            val listings = HashMap<String, ManualStateSync.Listing?>()
             for (game in library.games) {
                 if (isPlaying()) {
                     report.notRun = "a game started"
@@ -642,6 +671,14 @@ internal class CloudStates(
                     continue
                 }
                 syncOne(game, report, stateWrittenNow = false)
+                // 3.0.19: the game's manual save states, with one server listing per core folder.
+                manual?.let { m ->
+                    if (ManualLayout.syncable(game)) {
+                        val listing = listings.getOrPut(game.core) { m.list(game.core) }
+                        if (listing == null) report.errors.add("${game.title}: manual save states: the server listing failed")
+                        else syncManual(game, listing, report, canPull = true)
+                    }
+                }
             }
         } finally {
             lock.unlock()
@@ -658,12 +695,20 @@ internal class CloudStates(
     fun pushAfterExit(game: LibraryGame, stateWritten: Boolean, automatic: Boolean = true): StateReport {
         val report = StateReport()
         gate(automatic)?.let { report.notRun = it; return report }
-        if (!stateWritten) return report.also { it.notRun = "no state written at this eject" }
+        if (!stateWritten && manual == null) return report.also { it.notRun = "no state written at this eject" }
         if (!StateLayout.syncable(game)) return report.also { it.notRun = "not syncable" }
         if (paused(game)) return report.also { it.notRun = "cloud sync paused for this game"; it.paused.add(game.title) }
         if (!tryLock(StateLimits.EXIT_LOCK_WAIT_MS)) return report.also { it.notRun = "a state sync is already running" }
         try {
             if (isPlaying()) return report.also { it.notRun = "a game is running" }
+            if (!stateWritten) {
+                // 3.0.19: no resume state this time, but Polaroids taken during the session still go up.
+                syncManualFor(game, report)
+                if (report.isEmpty && report.skipped.isEmpty()) report.notRun = "no state written at this eject"
+                lastReport = report
+                log("cloud manual states after exit of ${game.title}: ${report.summary()}")
+                return report
+            }
             // The state and the save were written together by this eject: remember they belong together.
             val learned = localIo.call {
                 val stat = local.stat(game) ?: return@call false
@@ -672,8 +717,10 @@ internal class CloudStates(
                 index.setPair(game.core, game.saveStem, StateIndex.Pair(sha, save, clock()))
                 true
             }
-            if (!learned) return report.also { it.notRun = "no resume state or save to pair" }
-            syncOne(game, report, stateWrittenNow = true)
+            if (learned) syncOne(game, report, stateWrittenNow = true)
+            else report.notRun = "no resume state or save to pair"
+            syncManualFor(game, report)
+            if (!learned && !report.isEmpty) report.notRun = null
         } catch (e: Exception) {
             report.errors.add("${game.title}: ${e.javaClass.simpleName}")
         } finally {
@@ -815,6 +862,25 @@ internal class CloudStates(
     }
 
     // -- one game -------------------------------------------------------------------------------
+
+    /** After an eject: this game's manual states, with its own listing. */
+    private fun syncManualFor(game: LibraryGame, report: StateReport) {
+        val m = manual ?: return
+        if (!ManualLayout.syncable(game)) return
+        val listing = m.list(game.core)
+        if (listing == null) report.errors.add("${game.title}: manual save states: the server listing failed")
+        else syncManual(game, listing, report, canPull = true)
+    }
+
+    private fun syncManual(game: LibraryGame, listing: ManualStateSync.Listing, report: StateReport, canPull: Boolean) {
+        val m = manual ?: return
+        val save = try {
+            localIo.call { local.saveSha(game) }
+        } catch (e: Exception) {
+            null
+        }
+        m.sync(game, listing, report, canPull && !isPlaying(), save)
+    }
 
     private fun syncOne(game: LibraryGame, report: StateReport, stateWrittenNow: Boolean, pullOnly: Boolean = false) {
         if (!StateLayout.syncable(game)) return

@@ -349,6 +349,7 @@ internal class CloudStatesUi(
 
     private val localIo = ExecutorLocalIo(gameLoader)
     private val local: AndroidLocalStates by lazy { AndroidLocalStates(activity, saves) }
+    private val localManual: AndroidLocalManualStates by lazy { AndroidLocalManualStates(activity, saves) }
 
     private var engine: Pair<WebDavApi, CloudStates>? = null
 
@@ -386,6 +387,7 @@ internal class CloudStatesUi(
             log = { Log.i(TAG, it) },
             isPaused = { core, stem -> prefs.isPaused(core, stem) },
             clockSkewed = { sync.clockSkewed() },
+            manualLocal = localManual,
         )
         engine = dav to states
         return states

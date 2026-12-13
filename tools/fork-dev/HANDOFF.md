@@ -2,6 +2,21 @@
 
 _Last updated 2026-12-12 15:22 PST by OpenCode (3.0.16 parity follow-up committed; awaiting final independent review)._ Written for a cold start in Claude or OpenCode. Standard: `E:\Projects\_RESUME-STANDARD.md` (`/mnt/e/Projects/_RESUME-STANDARD.md`). Detailed implementation and test log: repo `RESUME.md`.
 
+## 3.0.19 WORK IN PROGRESS: cloud sync of manual save states (branch `claude/3.0.19`, 2026-12-13) — NOT RELEASED
+
+### STATE
+- Committed on `claude/3.0.19` (from `claude/3.0.18` 104374b). Not pushed, not released, build branch untouched, versionName not bumped.
+- Manual slots (`.state`, `.state1`-`.state9` + `.png`) sync as content-addressed objects `<stem>.m-<sha24>.state` (+`.meta`, `.png`), newest 10 of the union, create-only, no server delete. Design and limits: `docs/cloud-states.md` section 5.
+- New: `CloudStateSlots.kt`, `CloudStateSlotSync.kt`, `cloud/android/CloudManualStatesUi.kt`, `CloudManualStatesTest.kt`; edited `CloudStates.kt`, `CloudStatesUi.kt` (one line wiring `manualLocal`).
+
+### HOW TO RESUME
+- Compile + JVM tests locally (cloud VM): `/tmp/kc/build319.sh` (kotlinc, from the 318 script), run JUnit from the repo root (fixtures are found relative to it). Expect 457 tests, 2 known `ImportPlanTest` stub failures. The Android glue (`CloudManualStatesUi.kt`) cannot be compiled locally: run the Checks workflow on a wip branch.
+- Release only on Andrew's go: bump `versionName`, then push `build/test-apk-v2.2.2`.
+
+### OPEN / PLAYTEST
+- Device test: take a state on device A, SYNC NOW, start the game on device B, check the new Polaroid and picture; delete it on B and sync again (must not return); SAF and private states folders.
+- Open questions: Geolith `.nv`/`.mcr` is not in a state; PSX-size states vs the 64 MiB per-game total; pulled Polaroid stamp = pull time; server orphans need manual pruning.
+
 ## 3.0.16 WORK IN PROGRESS — READY FOR FINAL REVIEW
 - Branch `wip/3.0.16`; **review target `c6900e7`** (`Home: harden explicit region tag handling`). Base was `aedcc45` (3.0.15 + release docs). Everything is committed locally; the branch has **not** been pushed and no build/release was started.
 - Tasks A/B/C are complete: default-ON `Follow the controller I use`; Japan N64/Saturn moulds + square TG-CD well; fan translations count as Japan, including 12 verified Famicom aliases. Tasks D-G recorded later in this file are queued, not part of this OpenCode A-C branch.
