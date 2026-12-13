@@ -1033,6 +1033,46 @@ fn one_handheld_listed_twice_does_not_swap_port_one_on_every_menu_press() {
 }
 
 #[test]
+fn the_slot_button_from_an_unlisted_device_never_takes_port_one() {
+    // The Thor in Xbox mode: its pad is listed as an Xbox controller and the
+    // slot. key comes from gpio keys (unlisted here, so the built-in identity).
+    use crate::controls::{Device, BUILTIN, FOLLOW_COOLDOWN_MS, MODE};
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.controls = Default::default();
+    let xbox = Device { id: 5, name: "Xbox Wireless Controller".into(), fp: "xbox-fp".into(), sticks: true };
+    engine.controllers_changed(vec![xbox]);
+    engine.controls.assign(0, "xbox-fp");
+    // More than 3 s with no press from Port 1's controller.
+    let later = std::time::Duration::from_millis(FOLLOW_COOLDOWN_MS + 1);
+    engine.born = engine.born.checked_sub(later).expect("monotonic clock has room");
+    engine.pad_key(99, MODE, true, false);
+    engine.pad_key(99, MODE, false, false);
+    assert_eq!(engine.controls.on_port(0), Some("xbox-fp"), "the slot. button never moves Port 1");
+    assert_ne!(engine.controls.port_of(BUILTIN), Some(0));
+}
+
+#[test]
+fn a_port_two_press_during_the_cartridge_insert_hold_does_not_take_port_one() {
+    use crate::controls::{Device, BUILTIN};
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.controls = Default::default();
+    let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false };
+    let pad = Device { id: 5, name: "Pad".into(), fp: "pad-fp".into(), sticks: true };
+    engine.controllers_changed(vec![own, pad]);
+    engine.controls.assign(1, "pad-fp");
+    assert!(engine.game.is_none());
+    // The cart is going in: no game session yet.
+    engine.inserted = true;
+    engine.awaiting_game = true;
+    engine.pad_key(5, 20, true, false);
+    engine.pad_key(5, 20, false, false);
+    assert_eq!(engine.controls.on_port(0), Some(BUILTIN), "no follow while a game is being inserted");
+    assert_eq!(engine.controls.on_port(1), Some("pad-fp"));
+}
+
+#[test]
 fn shader_settings_open_from_a_home_consoles_shader_row() {
     use crate::lcd_params::{LcdPage, LcdSettings};
     use crate::settings::Shader;

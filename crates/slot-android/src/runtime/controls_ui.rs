@@ -363,10 +363,17 @@ impl Engine {
         let multiplayer = matches!(self.overlay, ShelfOverlay::Multiplayer)
             || self.game.as_ref().is_some_and(GameSession::in_multiplayer);
         // Only a key that is one of slot.'s buttons is a menu press: not a
-        // volume key or a button Settings > Controls gives nothing.
+        // volume key or a button Settings > Controls gives nothing. The slot.
+        // button (MODE) never follows: on the Thor it arrives from the gpio
+        // keys (the handheld's own identity), so a press after 3 s idle would
+        // hand Port 1 back to the built-in pad while the Xbox-mode pad plays.
+        // A game being inserted counts as loaded (the cartridge-insert hold,
+        // before `game` is set), so a Port 2 press then cannot take Port 1.
+        let game_loaded = self.game.is_some() || self.pending_game.is_some()
+            || self.inserted || self.awaiting_game;
         let may_follow = self.controls.follow_menu_pad
-            && self.controls.slot_code(&fp, code, stick).is_some()
-            && controls::follow_menu_button(moment, self.game.is_some(), controls_page(&self.overlay),
+            && self.controls.slot_code(&fp, code, stick).is_some_and(|s| s != MODE)
+            && controls::follow_menu_button(moment, game_loaded, controls_page(&self.overlay),
                 self.controls_listen.is_some(), multiplayer, stick);
         let followed = if may_follow {
             let connected = self.connected_fps();
