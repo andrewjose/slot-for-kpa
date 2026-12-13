@@ -43,7 +43,7 @@ internal class SaveRestore(
         val fetched = try {
             source.fetch(candidate)
         } catch (e: Exception) {
-            emptyMap()
+            emptyMap<String, ByteArray>()
         }
         val allowed = SaveKinds.extsFor(game.core)
         val files = LinkedHashMap<String, ByteArray>()
