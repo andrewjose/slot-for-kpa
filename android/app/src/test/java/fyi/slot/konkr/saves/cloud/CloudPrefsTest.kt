@@ -85,6 +85,8 @@ class CloudPrefsTest {
         assertTrue(p.applyPreset(preset))
         assertEquals("https://pc.example.ts.net", p.url); assertEquals("andrew", p.user)
         assertEquals("Thor", p.deviceName); assertEquals("", p.password); assertEquals(SyncMode.MANUAL, p.mode)
+        // a preset password (personal build only) is stored when present
+        val w = prefs(); assertTrue(w.applyPreset(CloudPreset("https://pc.example.ts.net", "andrew", "", "pw1"))); assertEquals("pw1", w.password)
         // a deliberate clear is not re-filled
         p.clearCredentials()
         assertFalse(prefs(store).applyPreset(preset)); assertEquals("", prefs(store).url)

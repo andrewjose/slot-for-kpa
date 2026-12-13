@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.Assert.assertFalse
 
 class CloudPresetTest {
     @Test fun parsesAGoodPreset() {
@@ -34,8 +35,13 @@ class CloudPresetTest {
         assertNull(CloudPreset.parse("""{"url":"h.ts.net","user":"u"}"""))
     }
 
-    @Test fun aPasswordInTheFileIsIgnored() {
+    @Test fun aPasswordInTheFileIsRead() {
         val p = CloudPreset.parse("""{"url":"https://h.ts.net","user":"u","password":"secret"}""")!!
-        assertEquals(CloudPreset("https://h.ts.net", "u", ""), p)
+        assertEquals(CloudPreset("https://h.ts.net", "u", "", "secret"), p)
+        assertEquals("", CloudPreset.parse("""{"url":"https://h.ts.net","user":"u"}""")!!.password)
+    }
+
+    @Test fun toStringHidesThePassword() {
+        assertFalse(CloudPreset("https://h.ts.net", "u", "", "secret").toString().contains("secret"))
     }
 }

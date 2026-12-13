@@ -142,7 +142,7 @@ internal class CloudUi(
     }
 
     /**
-     * A personal build may carry assets/personal/cloud.json (server address and user, never a
+     * A personal build may carry assets/personal/cloud.json (server address, user, optional
      * password). Filled in once, only while the address is empty; absent in the published build.
      */
     private fun applyPersonalPreset() {
@@ -154,6 +154,7 @@ internal class CloudUi(
                 return // no preset asset: the normal case
             }
             if (prefs.applyPreset(CloudPreset.parse(text))) {
+                Log.setSecrets(prefs.secrets()) // the preset may have set a password
                 Log.i(TAG, "Cloud saves: personal preset applied")
             }
         } catch (e: Exception) {

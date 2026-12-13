@@ -154,8 +154,8 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
     /**
      * Fills the server address, user and (optional) device name from a bundled preset, once:
      * only while the address is still empty and no preset was applied before. Marks the preset
-     * as applied either way so a later deliberate clear is not re-filled. Never touches the
-     * password or the mode. Returns true when something was filled.
+     * as applied either way so a later deliberate clear is not re-filled. Sets the password too when the
+     * (personal-build-only) preset carries one. Never touches the mode. Returns true when something was filled.
      */
     fun applyPreset(preset: CloudPreset?): Boolean {
         if (preset == null || presetApplied) return false // no asset: nothing to remember
@@ -163,6 +163,7 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         if (url.isNotEmpty()) return false
         url = preset.url
         user = preset.user
+        if (preset.password.isNotEmpty()) password = preset.password
         if (preset.deviceName.isNotEmpty() && store.getString(K_DEVICE).isNullOrBlank()) deviceName = preset.deviceName
         return true
     }

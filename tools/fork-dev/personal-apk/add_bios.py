@@ -2,8 +2,8 @@
 under assets/bios/, lowercase names. Output is unaligned and unsigned.
 
 Optionally also adds assets/personal/cloud.json (the Cloud Saves preset: server
-address and user, never a password) from --cloud-json FILE. The file is checked
-first: https address (http only to loopback), a user, no password key.
+address, user and optional password: personal APK only, never published) from --cloud-json FILE. The file is checked
+first: https address (http only to loopback), a user; a password key is allowed.
 
 Usage: python3 add_bios.py [--cloud-json FILE] <in.apk> <out.apk> <bios file>...
 """
@@ -26,8 +26,8 @@ def check_cloud_json(path):
         sys.exit("cloud.json url must be https:// (or http:// to this device)")
     if "@" in url.split("//", 1)[-1].split("/", 1)[0]:
         sys.exit("cloud.json url must not contain a user or password")
-    if any(k.lower() == "password" for k in data):
-        sys.exit("cloud.json must not contain a password")
+    if str(data.get("password", "")):
+        print("note: cloud.json carries a password; it will be readable inside this APK (personal use only)")
     print("cloud.json ok for", url.split("//", 1)[-1].split("/", 1)[0])
 
 

@@ -12,9 +12,9 @@
 #
 # Optional Cloud Saves preset: if a cloud.json exists it is packed as
 # assets/personal/cloud.json so the app opens with the server address and user
-# filled in (you only type the password). The file is {"url": "https://host.tailnet.ts.net",
-# "user": "...", "deviceName": "optional"}; it never holds a password and is never
-# committed (see .gitignore here). Looked up, in order: the 4th argument, $PERSONAL_CLOUD_JSON,
+# filled in (and the password, if the file has one). The file is {"url": "https://host.tailnet.ts.net",
+# "user": "...", "deviceName": "optional", "password": "optional"}; the password makes the APK
+# sensitive: never publish or share a build made with it. The file is never committed (see .gitignore here). Looked up, in order: the 4th argument, $PERSONAL_CLOUD_JSON,
 # /mnt/e/Projects/slot-for-kpa/personal/cloud.json (that is E:\Projects\slot-for-kpa\personal\cloud.json).
 # None found = no preset (fine).
 #
