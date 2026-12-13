@@ -1,0 +1,11 @@
+PROPFIND /slot-saves/GBA/ HTTP/1.1
+Depth: 1
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+
+
+### EXPECT
+status: 207
+body-contains: <D:href>/slot-saves/GBA/</D:href>
+body-contains: <D:collection/>
+body-contains: <D:href>/slot-saves/GBA/Game%20%5B1a2b3c4d%5D.srm</D:href>

@@ -1,0 +1,9 @@
+PUT /slot-saves/GBA/Game%20%5B1a2b3c4d%5D.srm HTTP/1.1
+If-None-Match: *
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+Content-Length: 15
+
+SHOULD-NOT-LAND
+### EXPECT
+status: 412

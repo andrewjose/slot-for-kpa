@@ -1,0 +1,8 @@
+PROPFIND /slot-saves/GBA/nope.srm HTTP/1.1
+Depth: 0
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+
+
+### EXPECT
+status: 404

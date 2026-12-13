@@ -1,0 +1,9 @@
+OPTIONS /slot-saves/ HTTP/1.1
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+
+
+### EXPECT
+status: 200
+header: DAV
+header: Allow

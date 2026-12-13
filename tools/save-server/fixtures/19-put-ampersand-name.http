@@ -1,0 +1,8 @@
+PUT /slot-saves/GBA/Tom%20%26%20Jerry%20%28USA%29.srm HTTP/1.1
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+Content-Length: 3
+
+AMP
+### EXPECT
+status: 201

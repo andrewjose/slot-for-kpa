@@ -1,0 +1,10 @@
+GET /slot-saves/GBA/Game%20%5B1a2b3c4d%5D.srm HTTP/1.1
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+
+
+### EXPECT
+status: 200
+header: ETag = "sha256-2caf6778d22d85cde6dfcf8b01d5a9190aa61105d46969b3d94392b463fe7a26"
+header: Content-Length = 8
+body: SAVE-ONE

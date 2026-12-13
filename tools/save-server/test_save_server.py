@@ -1,0 +1,374 @@
+#!/usr/bin/env python3
+"""Tests for save_server.py. Run:  python3 -I test_save_server.py   (stdlib only, temp dir, loopback port)."""
+import base64
+import hashlib
+import http.client
+import os
+import re
+import sys
+import tempfile
+import threading
+import unittest
+import xml.etree.ElementTree as ET
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import save_server  # noqa: E402
+
+AUTH = {"Authorization": "Basic " + base64.b64encode(b"test:secret").decode()}
+
+
+def start(root, **kw):
+    users = {"test": hashlib.sha1(b"secret").digest()}
+    srv = save_server.SaveServer(("127.0.0.1", 0), root, users, kw.get("max_bytes", 1 << 20))
+    srv.quiet = True
+    t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+    t.start()
+    return srv
+
+
+def etag(b):
+    return '"sha256-%s"' % hashlib.sha256(b).hexdigest()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.srv = start(self.tmp.name)
+        self.port = self.srv.server_address[1]
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.tmp.cleanup()
+
+    def req(self, method, path, body=None, headers=None, auth=True):
+        h = dict(AUTH) if auth else {}
+        h.update(headers or {})
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request(method, path, body=body, headers=h)
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r, data
+
+    def put(self, path, data, **h):
+        return self.req("PUT", path, data, h)
+
+    def mk(self, path):
+        r, _ = self.req("MKCOL", path)
+        self.assertEqual(r.status, 201)
+
+
+class Methods(Base):
+    def test_options(self):
+        r, _ = self.req("OPTIONS", "/")
+        self.assertEqual(r.status, 200)
+        self.assertEqual(r.getheader("DAV"), "1")
+        for m in ("PROPFIND", "PUT", "MKCOL", "COPY", "MOVE", "GET"):
+            self.assertIn(m, r.getheader("Allow"))
+        self.assertNotIn("DELETE", r.getheader("Allow"))
+
+    def test_auth(self):
+        r, _ = self.req("GET", "/", auth=False)
+        self.assertEqual(r.status, 401)
+        self.assertIn("Basic", r.getheader("WWW-Authenticate"))
+        r, _ = self.req("GET", "/", headers={"Authorization": "Basic " + base64.b64encode(b"test:wrong").decode()}, auth=False)
+        self.assertEqual(r.status, 401)
+        r, _ = self.req("GET", "/", headers={"Authorization": "Basic " + base64.b64encode(b"nobody:secret").decode()}, auth=False)
+        self.assertEqual(r.status, 401)
+        r, _ = self.req("GET", "/", headers={"Authorization": "Basic !!!"}, auth=False)
+        self.assertEqual(r.status, 401)
+        r, _ = self.req("OPTIONS", "/", auth=False)
+        self.assertEqual(r.status, 401)
+
+    def test_put_get_head_roundtrip_binary(self):
+        data = bytes(range(256)) * 50
+        r, _ = self.put("/a.srm", data)
+        self.assertEqual((r.status, r.getheader("ETag")), (201, etag(data)))
+        r, body = self.req("GET", "/a.srm")
+        self.assertEqual((r.status, body, r.getheader("ETag")), (200, data, etag(data)))
+        self.assertTrue(r.getheader("Last-Modified"))
+        r, body = self.req("HEAD", "/a.srm")
+        self.assertEqual((r.status, body, r.getheader("Content-Length")), (200, b"", str(len(data))))
+        self.assertEqual(r.getheader("ETag"), etag(data))
+        r, _ = self.req("GET", "/a.srm", headers={"If-None-Match": etag(data)})
+        self.assertEqual(r.status, 304)
+        r, _ = self.req("GET", "/missing")
+        self.assertEqual(r.status, 404)
+
+    def test_etag_follows_content_not_mtime(self):
+        self.put("/a", b"one")
+        e1 = self.req("HEAD", "/a")[0].getheader("ETag")
+        self.put("/a", b"two")
+        e2 = self.req("HEAD", "/a")[0].getheader("ETag")
+        self.assertNotEqual(e1, e2)
+        self.put("/b", b"two")
+        self.assertEqual(self.req("HEAD", "/b")[0].getheader("ETag"), e2)
+
+    def test_put_preconditions(self):
+        r, _ = self.put("/a", b"1", **{"If-None-Match": "*"})
+        self.assertEqual(r.status, 201)
+        r, _ = self.put("/a", b"2", **{"If-None-Match": "*"})
+        self.assertEqual(r.status, 412)
+        self.assertEqual(self.req("GET", "/a")[1], b"1")
+        r, _ = self.put("/a", b"2", **{"If-Match": etag(b"nope")})
+        self.assertEqual(r.status, 412)
+        r, _ = self.put("/a", b"2", **{"If-Match": etag(b"1")})
+        self.assertEqual(r.status, 204)
+        r, _ = self.put("/a", b"3", **{"If-Match": "W/" + etag(b"2") + ', "x"'})
+        self.assertEqual(r.status, 204)
+        r, _ = self.put("/a", b"4", **{"If-Match": "*"})
+        self.assertEqual(r.status, 204)
+        r, _ = self.put("/new", b"4", **{"If-Match": "*"})   # If-Match on a missing file fails
+        self.assertEqual(r.status, 412)
+        self.assertEqual(self.req("GET", "/new")[0].status, 404)
+        r, _ = self.put("/a", b"5", **{"If-None-Match": etag(b"4")})
+        self.assertEqual(r.status, 412)
+        self.assertEqual(os.listdir(self.tmp.name), ["a"])  # no temp files left behind
+
+    def test_put_race_only_one_wins(self):
+        self.put("/a", b"base")
+        results = []
+
+        def go(i):
+            r, _ = self.put("/a", b"w%d" % i, **{"If-Match": etag(b"base")})
+            results.append(r.status)
+        ts = [threading.Thread(target=go, args=(i,)) for i in range(8)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(sorted(results), [204] + [412] * 7)
+
+    def test_put_errors(self):
+        r, _ = self.put("/no/parent.srm", b"x")
+        self.assertEqual(r.status, 409)
+        self.mk("/d/")
+        r, _ = self.put("/d", b"x")
+        self.assertEqual(r.status, 405)
+        r, _ = self.put("/", b"x")
+        self.assertEqual(r.status, 405)
+
+    def test_put_too_large(self):
+        r, _ = self.put("/big", b"x" * ((1 << 20) + 1))
+        self.assertEqual(r.status, 413)
+        self.assertEqual(self.req("GET", "/big")[0].status, 404)
+        self.assertEqual(os.listdir(self.tmp.name), [])
+
+    def test_put_chunked(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("PUT", "/chunk.srm", body=iter([b"hello ", b"chunked ", b"world"]), headers=AUTH, encode_chunked=True)
+        r = c.getresponse()
+        r.read()
+        c.close()
+        self.assertEqual(r.status, 201)
+        self.assertEqual(self.req("GET", "/chunk.srm")[1], b"hello chunked world")
+
+    def test_mkcol(self):
+        self.mk("/slot-saves/")
+        r, _ = self.req("MKCOL", "/slot-saves/")
+        self.assertEqual(r.status, 405)
+        r, _ = self.req("MKCOL", "/x/y/")
+        self.assertEqual(r.status, 409)
+        r, _ = self.req("MKCOL", "/z/", body=b"<x/>", headers={"Content-Type": "text/xml"})
+        self.assertEqual(r.status, 415)
+
+    def test_propfind(self):
+        self.mk("/c/")
+        self.put("/c/Game [1a2b3c4d].srm".replace(" ", "%20").replace("[", "%5B").replace("]", "%5D"), b"12345")
+        self.put("/c/Tom%20%26%20Jerry.srm", b"xy")
+        r, body = self.req("PROPFIND", "/c/", headers={"Depth": "1"})
+        self.assertEqual(r.status, 207)
+        ns = {"D": "DAV:"}
+        root = ET.fromstring(body)
+        hrefs = [e.text for e in root.findall("D:response/D:href", ns)]
+        self.assertEqual(hrefs, ["/c/", "/c/Game%20%5B1a2b3c4d%5D.srm", "/c/Tom%20%26%20Jerry.srm"])
+        resp = root.findall("D:response", ns)
+        self.assertIsNotNone(resp[0].find(".//D:resourcetype/D:collection", ns))
+        self.assertEqual(resp[1].find(".//D:getcontentlength", ns).text, "5")
+        self.assertEqual(resp[1].find(".//D:getetag", ns).text, etag(b"12345"))
+        self.assertTrue(resp[1].find(".//D:getlastmodified", ns).text.endswith("GMT"))
+        r, body = self.req("PROPFIND", "/c/", headers={"Depth": "0"})
+        self.assertEqual(len(ET.fromstring(body).findall("D:response", ns)), 1)
+        r, _ = self.req("PROPFIND", "/c/nope", headers={"Depth": "0"})
+        self.assertEqual(r.status, 404)
+        r, _ = self.req("PROPFIND", "/c/", headers={"Depth": "infinity"})
+        self.assertEqual(r.status, 403)
+        r, _ = self.req("PROPFIND", "/c/")
+        self.assertEqual(r.status, 403)
+
+    def test_propfind_hides_temp_files(self):
+        self.mk("/c/")
+        open(os.path.join(self.tmp.name, "c", ".upload-deadbeef"), "w").close()
+        r, body = self.req("PROPFIND", "/c/", headers={"Depth": "1"})
+        self.assertNotIn(b".upload-", body)
+        r, _ = self.req("GET", "/c/.upload-deadbeef")
+        self.assertEqual(r.status, 400)
+
+    def test_copy(self):
+        self.mk("/a/")
+        self.mk("/v/")
+        self.put("/a/f.srm", b"data")
+        r, _ = self.req("COPY", "/a/f.srm", headers={"Destination": "http://host.ts.net/v/f.1.srm", "Overwrite": "F"})
+        self.assertEqual(r.status, 201)
+        self.assertEqual(self.req("GET", "/v/f.1.srm")[1], b"data")
+        self.assertEqual(self.req("GET", "/a/f.srm")[1], b"data")
+        r, _ = self.req("COPY", "/a/f.srm", headers={"Destination": "/v/f.1.srm", "Overwrite": "F"})
+        self.assertEqual(r.status, 412)
+        self.put("/a/f.srm", b"newer")
+        r, _ = self.req("COPY", "/a/f.srm", headers={"Destination": "/v/f.1.srm"})
+        self.assertEqual(r.status, 204)
+        self.assertEqual(self.req("GET", "/v/f.1.srm")[1], b"newer")
+        r, _ = self.req("COPY", "/a/missing", headers={"Destination": "/v/x"})
+        self.assertEqual(r.status, 404)
+        r, _ = self.req("COPY", "/a/f.srm", headers={"Destination": "/nodir/x"})
+        self.assertEqual(r.status, 409)
+        r, _ = self.req("COPY", "/a/f.srm")
+        self.assertEqual(r.status, 400)
+        r, _ = self.req("COPY", "/a/f.srm", headers={"Destination": "/a/f.srm"})
+        self.assertEqual(r.status, 403)
+        r, _ = self.req("COPY", "/a/", headers={"Destination": "/a/inner/"})
+        self.assertEqual(r.status, 403)
+
+    def test_move(self):
+        self.mk("/a/")
+        self.put("/a/f", b"1")
+        r, _ = self.req("MOVE", "/a/f", headers={"Destination": "/a/g", "Overwrite": "F"})
+        self.assertEqual(r.status, 201)
+        self.assertEqual(self.req("GET", "/a/f")[0].status, 404)
+        self.assertEqual(self.req("GET", "/a/g")[1], b"1")
+        self.put("/a/h", b"2")
+        r, _ = self.req("MOVE", "/a/h", headers={"Destination": "/a/g", "Overwrite": "F"})
+        self.assertEqual(r.status, 412)
+        self.assertEqual(self.req("GET", "/a/h")[1], b"2")
+
+    def test_delete_refused(self):
+        self.put("/a", b"keep")
+        for p in ("/a", "/"):
+            r, _ = self.req("DELETE", p)
+            self.assertEqual(r.status, 405)
+            self.assertNotIn("DELETE", r.getheader("Allow"))
+        self.assertEqual(self.req("GET", "/a")[1], b"keep")
+        r, _ = self.req("DELETE", "/a", auth=False)
+        self.assertEqual(r.status, 401)
+
+    def test_unknown_methods(self):
+        for m in ("PROPPATCH", "LOCK", "POST", "PATCH"):
+            r, _ = self.req(m, "/")
+            self.assertEqual(r.status, 405, m)
+
+    def test_traversal(self):
+        outside = os.path.join(os.path.dirname(self.tmp.name), "outside-secret.txt")
+        with open(outside, "w") as fh:
+            fh.write("s")
+        try:
+            for p in ("/../outside-secret.txt", "/%2e%2e/outside-secret.txt", "/a/../../outside-secret.txt",
+                      "/a/%2e%2e/%2e%2e/x", "/%2e%2e%2foutside-secret.txt", "/a%5c..%5cx", "/a%00b"):
+                r, _ = self.req("GET", p)
+                self.assertIn(r.status, (400, 403), p)
+            r, _ = self.put("/../evil", b"x")
+            self.assertIn(r.status, (400, 403))
+            self.mk("/d/")
+            r, _ = self.req("COPY", "/d/", headers={"Destination": "/../evil/"})
+            self.assertIn(r.status, (400, 403))
+            self.assertFalse(os.path.exists(os.path.join(os.path.dirname(self.tmp.name), "evil")))
+        finally:
+            os.unlink(outside)
+
+    def test_symlink_escape_refused(self):
+        outdir = tempfile.mkdtemp()
+        try:
+            with open(os.path.join(outdir, "f"), "w") as fh:
+                fh.write("s")
+            os.symlink(outdir, os.path.join(self.tmp.name, "link"))
+            r, _ = self.req("GET", "/link/f")
+            self.assertEqual(r.status, 403)
+        finally:
+            os.unlink(os.path.join(outdir, "f"))
+            os.rmdir(outdir)
+
+    def test_unicode_name(self):
+        self.mk("/c/")
+        self.put("/c/%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3.srm", b"u")
+        r, body = self.req("PROPFIND", "/c/", headers={"Depth": "1"})
+        self.assertIn(b"/c/%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3.srm", body)
+
+    def test_keepalive_after_error(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("GET", "/x", headers=AUTH)
+        r = c.getresponse()
+        r.read()
+        c.request("PUT", "/x", body=b"abc", headers=AUTH)
+        r = c.getresponse()
+        r.read()
+        self.assertEqual(r.status, 201)
+        c.close()
+
+
+class Htpasswd(unittest.TestCase):
+    def test_make_and_load(self):
+        line = save_server.make_htpasswd_line("andrew", "pw")
+        self.assertEqual(line, "andrew:{SHA}" + base64.b64encode(hashlib.sha1(b"pw").digest()).decode())
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "htpasswd")
+            with open(p, "w") as fh:
+                fh.write("# c\n" + line + "\nbob:$2y$05$abcdefghijklmnopqrstuv\n")
+            users = save_server.load_htpasswd(p)
+        self.assertEqual(list(users), ["andrew"])
+        self.assertEqual(users["andrew"], hashlib.sha1(b"pw").digest())
+
+    def test_known_sha_vector(self):  # matches `htpasswd -nbs test secret`
+        self.assertEqual(save_server.make_htpasswd_line("test", "secret"), "test:{SHA}5en6G6MezRroT3XKqkdPOmY/BfQ=")
+
+
+class Fixtures(Base):
+    """Replays fixtures/*.http in name order against one fresh server."""
+
+    def run_fixture(self, name, text):
+        head, _, exp = text.partition("\n### EXPECT\n")
+        head = head[:-1] if head.endswith("\n") else head
+        req_head, _, body = head.partition("\n\n")
+        lines = req_head.split("\n")
+        method, path, _ = lines[0].split(" ")
+        headers = {}
+        for ln in lines[1:]:
+            if ln.strip():
+                k, _, v = ln.partition(":")
+                headers[k.strip()] = v.strip()
+        headers.pop("Host", None)
+        data = body.encode() if body else None
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.putrequest(method, path, skip_host=False)
+        for k, v in headers.items():
+            c.putheader(k, v)
+        c.endheaders(data)
+        r = c.getresponse()
+        got = r.read()
+        c.close()
+        for ln in exp.strip().split("\n"):
+            key, _, val = ln.partition(": ")
+            if key == "status":
+                self.assertEqual(r.status, int(val), name)
+            elif key == "header":
+                if " = " in val:
+                    hn, _, hv = val.partition(" = ")
+                    self.assertEqual(r.getheader(hn), hv, name + " " + hn)
+                else:
+                    self.assertIsNotNone(r.getheader(val), name + " " + val)
+            elif key == "body":
+                self.assertEqual(got.decode(), val, name)
+            elif key == "body-contains":
+                self.assertIn(val, got.decode(), name)
+            else:
+                self.fail("bad expectation %r in %s" % (ln, name))
+
+    def test_replay(self):
+        d = os.path.join(HERE, "fixtures")
+        names = sorted(n for n in os.listdir(d) if n.endswith(".http"))
+        self.assertGreaterEqual(len(names), 20)
+        for n in names:
+            with open(os.path.join(d, n), "r", encoding="utf-8", newline="") as fh:
+                self.run_fixture(n, fh.read())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)
