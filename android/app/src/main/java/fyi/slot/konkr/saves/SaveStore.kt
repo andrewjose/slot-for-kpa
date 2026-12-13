@@ -135,14 +135,14 @@ internal class FileSaveStore(private val root: File) : SaveStore {
             if (createOnly) {
                 try {
                     Files.move(tmp.toPath(), file.toPath())
-                } catch (_: FileAlreadyExistsException) {
+                } catch (e: FileAlreadyExistsException) {
                     tmp.delete()
                     return false
                 }
             } else {
                 try {
                     Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE)
-                } catch (_: AtomicMoveNotSupportedException) {
+                } catch (e: AtomicMoveNotSupportedException) {
                     Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
                 }
             }
