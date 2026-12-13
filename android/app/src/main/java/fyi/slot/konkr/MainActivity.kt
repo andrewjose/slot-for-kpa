@@ -59,6 +59,7 @@ import android.opengl.GLSurfaceView
 import android.view.Choreographer
 import android.os.Bundle
 import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.saves.android.SaveUi
 import android.hardware.input.InputManager
 import android.view.InputDevice
 import android.view.InputEvent
@@ -146,6 +147,8 @@ open class MainActivity : Activity() {
         isRetroidPocketClassic: Boolean)
     external fun nativePollLaunchUri(): String?
     external fun nativePollHandoff(): String?
+    /** The Save Backups menu's game (JSON: uri, platform, core, file, playing), once (UI action 58). */
+    external fun nativePollSaveMenu(): String?
     external fun nativeGameReady(uri: String, path: String)
     external fun nativeGameError(uri: String, message: String)
     external fun nativeExitGame()
@@ -272,6 +275,11 @@ open class MainActivity : Activity() {
     private val autoLabelUpdates = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private val activeTargets = ConcurrentHashMap<String, RetroArchStorage.Target>()
     private val uiHandler = Handler(Looper.getMainLooper())
+    /** Export / Import Saves, Save Backups, restore on launch, saves next to the games (saves/). */
+    private val saveUi by lazy {
+        SaveUi(this, gameLoader, uiHandler, { nativeIsPlaying() }, { nativeCoreForUri(it) },
+            { dir, core, uri, stem -> nativeSaveStem(dir, core, uri, stem) })
+    }
 
     // Audio focus while a game is in (review 2026-11-29): a call, another
     // app's audio or pulled headphones pause the game instead of playing
@@ -921,6 +929,26 @@ open class MainActivity : Activity() {
                     }
                 }
                 54 -> if (!nativeIsPlaying()) showPreviousVersions(false)
+                // Saves (3.0.17): Library > Export Saves / Import Saves, and a
+                // game's Save Backups (shelf Select menu Y, or the pause menu).
+                55 -> try { saveUi.exportSaves() } catch (error: Exception) {
+                    Log.e(TAG, "Cannot open Export Saves", error)
+                }
+                56 -> try { saveUi.importSaves() } catch (error: Exception) {
+                    Log.e(TAG, "Cannot open Import Saves", error)
+                }
+                58 -> {
+                    // Take the payload even if the dialog cannot open, so a
+                    // stale game is never shown by a later request.
+                    val payload = nativePollSaveMenu()
+                    try {
+                        // The pause menu stays under the dialog and never sets
+                        // external_pending, so nothing to hand back on close.
+                        saveUi.showSaveBackups(payload, onClosed = {})
+                    } catch (error: Exception) {
+                        Log.e(TAG, "Cannot open Save Backups", error)
+                    }
+                }
                 22 -> {
                     val enabled = slotUpdater.toggle()
                     slotUpdater.refreshVisibleStatus()
@@ -3953,6 +3981,13 @@ open class MainActivity : Activity() {
     @Deprecated("Android 12 SAF activity result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        // Export / Import Saves and the folder next to the games (4760-4762).
+        try {
+            if (saveUi.onActivityResult(requestCode, resultCode, data)) return
+        } catch (error: Exception) {
+            Log.e(TAG, "Save feature result failed", error)
+            if (requestCode in SaveUi.EXPORT_REQUEST..SaveUi.PARENT_TREE_REQUEST) return
+        }
         if (requestCode == STUDIO_PICTURE_REQUEST) {
             val cart = pendingStudioPictureUri
             pendingStudioPictureUri = null
