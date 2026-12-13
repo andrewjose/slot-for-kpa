@@ -94,8 +94,11 @@ internal class LooseScan(
  * them. Reads only.
  */
 internal object LooseSaves {
-    /** The most save data one scan keeps in memory; the rest is reported in [LooseScan.warnings]. */
-    const val MAX_BYTES: Long = 64L * 1024 * 1024
+    /**
+     * The most save data one scan keeps in memory; the rest is reported in [LooseScan.warnings].
+     * The files are read whole and the archive of them is in memory too, hence 16 MiB (was 64).
+     */
+    const val MAX_BYTES: Long = 16L * 1024 * 1024
 
     fun scan(index: LibraryIndex, folders: List<LooseFolder>, clock: () -> Long = System::currentTimeMillis,
              maxBytes: Long = MAX_BYTES): LooseScan {
