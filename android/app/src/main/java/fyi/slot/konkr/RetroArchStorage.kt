@@ -88,9 +88,7 @@ internal object RetroArchStorage {
             }
         require(stem.isNotEmpty() && stem !in setOf(".", "..") &&
             stem.none { it == '/' || it == '\\' || it.code < 32 })
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(rawUri.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
+        val digest = romIdentity(rawUri)
         val prefix = File(context.filesDir, "Saves").apply { mkdirs() }
         val coreFolder = File(prefix, core).apply { mkdirs() }
         val defaultStates = File(File(context.filesDir, "States"), core).apply { mkdirs() }
@@ -176,6 +174,32 @@ internal object RetroArchStorage {
     internal fun digestOf(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
+
+    /** The private name of a ROM: SHA-256 hex of its URI (Target.romIdentity). */
+    internal fun romIdentity(uri: String): String = digestOf(uri.toByteArray(Charsets.UTF_8))
+
+    /** Written by Restore or Import (saves/) after they put a save in the
+     *  game's save location: the next launch uses that save without asking
+     *  and sets slot.'s resume point aside. One launch only. [core] is the
+     *  core's folder name (mGBA, gpSP, Gambatte...). */
+    internal fun adoptMarker(files: File, romUri: String, core: String): File =
+        File(files, "Saves/${romIdentity(romUri)}.${coreLower(core)}.adopt-folder.once")
+
+    /** slot.'s resume point is older than the battery save: the next launch
+     *  starts a new state generation (game.rs). For a save written straight
+     *  into the private working copy (no save folder). */
+    internal fun markStateStale(files: File, romUri: String, core: String) =
+        stage(File(files, "Saves/${romIdentity(romUri)}.${coreLower(core)}.state-stale.once"),
+            byteArrayOf(1))
+
+    /** With the adopt marker, a folder save slot. would keep back is used. */
+    internal fun adoptAction(action: FolderSaveAction, markerPresent: Boolean): FolderSaveAction =
+        if (markerPresent && action == FolderSaveAction.KEEP_SLOT_SAVE) FolderSaveAction.ASK else action
+
+    /** With the adopt marker, the question is answered "use the folder's save". */
+    internal fun adoptChoice(action: FolderSaveAction, markerPresent: Boolean,
+                             asked: FolderSaveChoice?): FolderSaveChoice? =
+        if (markerPresent && action == FolderSaveAction.ASK) FolderSaveChoice.USE_FOLDER else asked
 
     internal fun rememberSynced(files: File, tree: String, core: String, name: String,
                                 bytes: ByteArray) {
@@ -283,7 +307,10 @@ internal object RetroArchStorage {
             readNamed(context, root, target.core, saveName, MAX_SAVE)
         }
         val ownPrivate = target.saveLocal.takeIf { it.isFile }?.readBytes()
-        val action = if (saveTree == null) FolderSaveAction.NONE else {
+        // Restore or Import put this save there: use it, without asking.
+        val adoptFile = adoptMarker(files, target.romUri, target.core)
+        val adopt = adoptFile.isFile
+        val found = if (saveTree == null) FolderSaveAction.NONE else {
             val savePrint = lastSynced(files, saveTree, target.core, saveName)
             val journal = if (shared) sharedFiles(context, target).first.takeIf { it.isFile }?.readBytes()
                 else null
@@ -293,12 +320,14 @@ internal object RetroArchStorage {
                 resumable = true, stateOutside = false, shared = shared, journal = journal)
             if (changed != FolderSaveAction.ASK) changed else folderSaveAction(
                 folderSave, ownPrivate, savePrint,
-                hasResumePoint(context, target) { stateRead.value }, stateOutside.value,
+                hasResumePoint(context, target) { stateRead.value }, !adopt && stateOutside.value,
                 shared, journal)
         }
+        val action = adoptAction(found, adopt)
+        val choice = adoptChoice(action, adopt, folderChoice)
         var keepSlotSave = false
         when (action) {
-            FolderSaveAction.ASK -> when (folderChoice) {
+            FolderSaveAction.ASK -> when (choice) {
                 null -> throw FolderSaveChanged()
                 FolderSaveChoice.USE_FOLDER -> {
                     // slot.'s place to resume from is kept, not resumed: a new
@@ -337,12 +366,24 @@ internal object RetroArchStorage {
             FolderSaveAction.NONE -> {}
         }
         if (shared) {
-            importSharedGba(context, target, ownFolder = if (keepSlotSave) null else folderSave)
+            importSharedGba(context, target, ownFolder = if (keepSlotSave) null else folderSave,
+                adopt = adopt)
         } else if (!keepSlotSave) {
             folderSave?.let { stage(target.saveLocal, it) }
         }
         if (folderSave != null && saveTree != null && action != FolderSaveAction.KEEP_SLOT_SAVE) {
             rememberSynced(files, saveTree, target.core, saveName, folderSave)
+        }
+        if (adopt) {
+            // No save folder: the restored save is the private copy itself.
+            if (saveTree == null && ownPrivate != null &&
+                hasResumePoint(context, target) { stateRead.value }) {
+                markStateStale(files, target.romUri, target.core)
+            }
+            if (!adoptFile.delete() && adoptFile.exists()) {
+                Log.w(TAG, "Adopt marker not cleared: ${adoptFile.name}")
+            }
+            Log.i(TAG, "Restored/imported save adopted: ${target.core}/${target.stem} (action $action)")
         }
         target.savesTree?.let { root ->
             readNamed(context, root, target.core, target.stem + ".rtc", 4096)
@@ -648,8 +689,11 @@ internal object RetroArchStorage {
      * file size, which Syncthing / document providers frequently rewrite.
      */
     internal fun chooseGbaSource(
-        own: ByteArray?, other: ByteArray?, lastPublished: ByteArray?
+        own: ByteArray?, other: ByteArray?, lastPublished: ByteArray?,
+        /** Restore or Import put [own] there (adopt marker): it wins. */
+        adoptOwn: Boolean = false
     ): SharedGbaSource = when {
+        adoptOwn && own != null -> SharedGbaSource.OWN
         own == null && other == null -> SharedGbaSource.NONE
         own == null -> SharedGbaSource.OTHER
         other == null -> SharedGbaSource.OWN
@@ -831,7 +875,8 @@ internal object RetroArchStorage {
 
     /** [ownFolder]: this core's save in the folder, already read by the
      *  caller; null after "Resume where you left off" set it aside. */
-    private fun importSharedGba(context: Context, target: Target, ownFolder: ByteArray?) {
+    private fun importSharedGba(context: Context, target: Target, ownFolder: ByteArray?,
+                                adopt: Boolean = false) {
         val (journal, loaded) = sharedFiles(context, target)
         val conflict = File(journal.path + ".conflict")
         val previous = journal.takeIf { it.isFile }?.readBytes()
@@ -846,7 +891,7 @@ internal object RetroArchStorage {
         // either one; private caches only fill genuine external absences.
         val own = ownExternal ?: ownPrivate
         val peer = peerExternal ?: peerPrivate
-        val decision = chooseGbaSource(own, peer, previous)
+        val decision = chooseGbaSource(own, peer, previous, adoptOwn = adopt)
         if (decision == SharedGbaSource.CONFLICT) {
             // The caller MUST ask which source to keep. Do not stage one
             // source over the private or external SRAM while asking: Cancel
