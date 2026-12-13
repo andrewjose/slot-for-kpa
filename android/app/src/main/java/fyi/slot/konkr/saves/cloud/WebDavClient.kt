@@ -54,7 +54,7 @@ internal class WebDavClient(
             if (r.status == 200 || r.status == 204) {
                 val allow = r.header("Allow").orEmpty().split(',')
                     .map { it.trim().uppercase(Locale.ROOT) }.filter { it.isNotEmpty() }.toSet()
-                DavOk(DavServerInfo(r.header("DAV"), allow))
+                DavOk(DavServerInfo(r.header("DAV"), allow, DavXml.parseHttpDate(r.header("Date"))))
             } else {
                 failureFor(r)
             }

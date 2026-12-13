@@ -439,7 +439,12 @@ class WebDavClientTest {
 
         val mtime = 1_800_000_000_000L
         val steps: Map<String, FixtureStep> = mapOf(
-            "01" to FixtureStep({ atRoot.options() }) { r -> assertTrue((ok(r) as DavServerInfo).allow.contains("PROPFIND")) },
+            "01" to FixtureStep({ atRoot.options() }) { r ->
+                val info = ok(r) as DavServerInfo
+                assertTrue(info.allow.contains("PROPFIND"))
+                // 3.0.18 G4: the Date header is read (whole seconds, so allow a little either way)
+                assertTrue("${info.serverDateMs}", kotlin.math.abs(info.serverDateMs - System.currentTimeMillis()) < 60_000L)
+            },
             "02" to FixtureStep({ c.mkcol("slot-saves") }) { r -> ok(r) },
             "03" to FixtureStep({ c.mkcol("slot-saves/GBA") }) { r -> ok(r) },
             "04" to FixtureStep({ c.mkcol("slot-saves/GBA") }) { r -> assertTrue("$r", r is DavFailure.NotAllowed) },

@@ -192,3 +192,9 @@ Nothing is put in place while a game runs (`isPlaying`, checked on the game load
 - The `.state.auto.png` thumbnail and manual slots (`.state1`-`.state9`, Polaroids) are not synced.
 - Shared GBA saves are skipped.
 - Considered and dropped: putting the metadata in the file name (no atomic rename on WebDAV without MOVE, which the client never uses); `_versions/` for states (size, and the save is the source of truth); a launch-time download inside the 2 s (states can be MBs: offered instead); auto-restoring the previous state on a failed load during play (the eject would overwrite it, so it is offered at the eject).
+
+---
+
+## 4. Safeguards (3.0.18, G1-G5 for states)
+
+The safeguards in `docs/cloud-saves.md` section 6 also cover states. **Plain:** a state under 1 KiB never replaces a bigger one; an uploaded state is checked on the server before other devices are told about it; with this device's clock more than 2 minutes off the server's, a state changed on both sides is left alone; a game whose cloud sync is PAUSED (Save Backups) moves no state at all. **Engineer:** the checks are cheap by design: states can be 64 MiB, so the upload is verified by one PROPFIND (size, ETag, sha in the ETag) and a read-back of the small sidecar, never by downloading the state. **Deep:** `StateDecide.decide(..., clockSkewed)` (both changed -> `UNDECIDED`), `StateAction.SKIP_SMALLER` via `ShrinkGuard.stateShrinks` (`STATE_TINY_BYTES` = 1024), `CloudStates(isPaused, clockSkewed)` (paused: `syncAll` lists in `StateReport.paused`, `pushAfterExit` notRun, `launchCheck` null, `prefetch` no-op), `push`: `stat` + `UploadCheck.stateProblem` before `putMeta`, then a GET of the sidecar compared with `StateMeta.parse`; no sidecar and no base on any failure. Tests in `CloudStatesTest` (`g1g4DecisionTableAdditions`, `g5APausedGameMovesNoStateAnywhere`, `g3AStateUploadIsCheckedByPropfind...`, `g4ASkewedClockLeavesBothChangedStatesAlone`).

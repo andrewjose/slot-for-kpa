@@ -56,10 +56,12 @@ class CloudSyncTest {
         var manual = false
         var nano = 0L
         val marksFile = File(tmp.newFolder(), "cloud-marks.tsv")
+        val pausedSet = HashSet<String>()
         val sync = CloudSync(
             dav, index, locator, backups, restore, replacedFallback,
             deviceName = { name }, isPlaying = { playing }, clock = clock,
             marks = CloudMarks(marksFile), nanoClock = { nano }, manualMode = { manual },
+            isPaused = { core, stem -> "$core/$stem" in pausedSet },
         )
         val game = addGame("Game.gba", "mGBA")
 
@@ -1050,5 +1052,254 @@ class CloudSyncTest {
         dev.remote("C", t0 + 5_000)
         val report = dev.done(dev.syncAll())
         assertEquals(ConflictReason.CHANGED_BOTH, report.conflicts.single().reason)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // 3.0.18 safeguards (G1-G5)
+    // ---------------------------------------------------------------------------------------
+
+    private val big = "S".repeat(4096)
+
+    @Test fun g1PullOfAMuchSmallerCloudCopyAsksWithBothSizes() {
+        val dev = Device()
+        dev.establish(big)
+        dev.remote("x".repeat(100), t0 + 10_000) // only the cloud changed: would be a PULL
+        val report = dev.done(dev.syncAll())
+        val c = report.conflicts.single()
+        assertEquals(ConflictReason.SHRINKS, c.reason)
+        assertEquals(4096L, c.localSize)
+        assertEquals(100L, c.remoteSize)
+        assertEquals(big, dev.localText()) // nothing replaced
+        assertTrue(report.pulled.isEmpty())
+        assertTrue(dev.backups.list(dev.game).isEmpty())
+        val text = fyi.slot.konkr.saves.cloud.android.CloudUiText.conflict(c) { "T" }
+        assertTrue(text, text.contains("much smaller") && text.contains("4 KiB") && text.contains("100 B"))
+        dev.dav.assertSafe()
+    }
+
+    @Test fun g1PushOfAMuchSmallerLocalCopyAsks() {
+        val dev = Device()
+        dev.establish(big)
+        dev.local("tiny", t0 + 10_000) // only this device changed: would be a PUSH
+        val report = dev.done(dev.syncAll())
+        assertEquals(ConflictReason.SHRINKS, report.conflicts.single().reason)
+        assertEquals(big, dev.remoteText())
+        assertTrue(dev.dav.requests.none { it.startsWith("PUT slot-saves/mGBA/") || it.startsWith("COPY") })
+        dev.dav.assertSafe()
+    }
+
+    @Test fun g1NewestWinsDoesNotReplaceByAMuchSmallerCopyEitherWay() {
+        val dev = Device()
+        dev.establish(big)
+        dev.local(big + "L", t0 + 10_000)
+        dev.remote("r".repeat(200), t0 + 20_000) // REMOTE_WINS by time
+        assertEquals(ConflictReason.SHRINKS, dev.done(dev.syncAll()).conflicts.single().reason)
+        assertEquals(big + "L", dev.localText())
+        val other = Device()
+        other.establish(big)
+        other.remote(big + "R", t0 + 10_000)
+        other.local("l".repeat(200), t0 + 20_000) // LOCAL_WINS by time
+        assertEquals(ConflictReason.SHRINKS, other.done(other.syncAll()).conflicts.single().reason)
+        assertEquals(big + "R", other.remoteText())
+        dev.dav.assertSafe()
+        other.dav.assertSafe()
+    }
+
+    @Test fun g1TheChoiceStillWorksAndAModestShrinkSyncsByItself() {
+        val dev = Device()
+        dev.establish(big)
+        dev.remote("x".repeat(100), t0 + 10_000)
+        dev.done(dev.syncAll())
+        val c = dev.sync.pendingConflicts().single()
+        assertEquals(ResolveResult.Done, dev.sync.resolve(c, Resolution.KeepCloud))
+        assertEquals("x".repeat(100), dev.localText())
+        // 3000 of 4096 bytes (73%) is not "much smaller": a plain PULL
+        val dev2 = Device()
+        dev2.establish(big)
+        dev2.remote("y".repeat(3000), t0 + 10_000)
+        val r2 = dev2.done(dev2.syncAll())
+        assertTrue(r2.conflicts.isEmpty())
+        assertEquals("y".repeat(3000), dev2.localText())
+        dev.dav.assertSafe()
+        dev2.dav.assertSafe()
+    }
+
+    @Test fun g3AnUploadIsReadBackBeforeTheBaseIsRecordedOnOpaqueEtags() {
+        val dev = Device()
+        dev.establish("A")
+        dev.local("B", t0 + 10_000)
+        dev.done(dev.syncAll())
+        val put = dev.dav.requests.indexOfFirst { it.startsWith("PUT slot-saves/mGBA/Game.srm") }
+        val get = dev.dav.requests.indexOfLast { it.startsWith("GET slot-saves/mGBA/Game.srm") }
+        assertTrue(dev.dav.requests.toString(), put in 0 until get)
+        assertEquals(sha256Hex("B".toByteArray()), dev.base())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun g3ShaEtagsVerifyWithoutAnotherRequest() {
+        val dev = Device(FakeWebDav.EtagStyle.SHA256)
+        dev.establish("A")
+        dev.local("B", t0 + 10_000)
+        dev.done(dev.syncAll())
+        assertFalse(dev.dav.methods().contains("GET"))
+        assertEquals(sha256Hex("B".toByteArray()), dev.base())
+    }
+
+    @Test fun g3AMismatchIsAnErrorRecordsNoBaseAndKeepsTheLoserCopies() {
+        for (style in listOf(FakeWebDav.EtagStyle.OPAQUE, FakeWebDav.EtagStyle.SHA256)) {
+            val dev = Device(style)
+            dev.establish("A")
+            dev.dav.mangle = { path, bytes -> if (path == "slot-saves/mGBA/Game.srm") "BROKEN".toByteArray() else bytes }
+            dev.local("B", t0 + 10_000)
+            val report = dev.done(dev.syncAll())
+            assertTrue("$style ${report.errors}", report.errors.single().contains("not recorded as synced"))
+            assertTrue(report.pushed.isEmpty())
+            assertEquals(sha256Hex("A".toByteArray()), dev.base()) // the old base stays
+            assertEquals(listOf("A"), dev.versions()) // the replaced cloud copy is kept
+            assertEquals("B", dev.localText())
+            dev.dav.assertSafe()
+        }
+    }
+
+    @Test fun g4AFarOffClockMakesBothChangedAskAndIsReported() {
+        val dev = Device()
+        dev.dav.serverDate = t0 + 10 * 60_000L // the server is 10 minutes ahead of this device
+        dev.establish("A")
+        assertTrue(dev.sync.clockSkewed())
+        dev.remote("B", t0 + 10_000)
+        dev.local("C", t0 + 20_000) // would be LOCAL_WINS
+        val report = dev.done(dev.syncAll())
+        assertEquals(ConflictReason.CLOCK_SKEW, report.conflicts.single().reason)
+        assertEquals(600_000L, report.clockSkewMs)
+        assertTrue(report.summary(), report.summary().contains("device clock off by 10 min"))
+        assertEquals("B", dev.remoteText())
+        assertEquals("C", dev.localText())
+        // one-sided changes still sync
+        val one = Device()
+        one.dav.serverDate = t0 - 3_600_000L
+        one.establish("A")
+        one.local("B", t0 + 10_000)
+        assertEquals(listOf(one.game.primaryKey), one.done(one.syncAll()).pushed)
+        dev.dav.assertSafe()
+    }
+
+    @Test fun g4ClocksWithinTwoMinutesOrNoDateKeepNewestWins() {
+        for (date in listOf(t0 + 90_000L, 0L)) {
+            val dev = Device()
+            dev.dav.serverDate = date
+            dev.establish("A")
+            assertFalse(dev.sync.clockSkewed())
+            dev.remote("B", t0 + 10_000)
+            dev.local("C", t0 + 20_000)
+            val report = dev.done(dev.syncAll())
+            assertTrue(report.conflicts.isEmpty())
+            assertEquals("C", dev.remoteText())
+        }
+    }
+
+    @Test fun g4TheSyncStartsWithOneOptionsRequest() {
+        val dev = Device()
+        dev.establish("A")
+        dev.done(dev.syncAll())
+        assertEquals("OPTIONS", dev.dav.methods().first())
+    }
+
+    @Test fun g5APausedGameIsSkippedEverywhereAndNothingIsLost() {
+        val dev = Device()
+        dev.establish("A")
+        dev.pausedSet.add("mGBA/Game")
+        dev.local("B", t0 + 10_000)
+        dev.remote("C", t0 + 20_000)
+        val report = dev.done(dev.syncAll())
+        assertEquals(listOf("Game"), report.paused)
+        assertTrue(report.summary().contains("1 paused"))
+        assertEquals("B", dev.localText())
+        assertEquals("C", dev.remoteText())
+        assertTrue(dev.dav.requests.none { it.startsWith("PUT slot-saves/mGBA/") || it.startsWith("COPY") })
+        dev.dav.clearLog()
+        val exit = dev.done(dev.sync.syncGame(dev.game))
+        assertEquals(listOf("Game"), exit.paused)
+        assertEquals(LaunchCheck.Proceed, dev.sync.launchCheck(dev.game, waitForCloud = true))
+        dev.sync.backgroundCheck(dev.game)
+        assertTrue(dev.dav.requests.toString(), dev.dav.requests.isEmpty())
+        assertTrue(dev.sync.pendingConflicts().isEmpty())
+        // resumed: compared as usual (both changed, newer cloud wins, this device's copy kept)
+        dev.pausedSet.clear()
+        dev.done(dev.syncAll())
+        assertEquals("C", dev.localText())
+        assertEquals(listOf("B"), dev.replaced())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun g5TheFirstSyncPlanLeavesPausedGamesOut() {
+        val dev = Device()
+        dev.local("A")
+        dev.pausedSet.add("mGBA/Game")
+        val outcome = dev.syncAll()
+        // nothing else to do: the plan is empty, so it runs and only reports the pause
+        val report = dev.done(outcome)
+        assertEquals(listOf("Game"), report.paused)
+        assertNull(dev.remoteText())
+        val other = dev.addGame("Other.gba", "mGBA")
+        dev.local("O", g = other)
+        val plan = (dev.syncAll() as SyncOutcome.NeedsFirstSyncConfirmation).plan
+        assertEquals(listOf("Game"), plan.paused)
+        assertEquals(1, plan.upload.size)
+        assertTrue(plan.message().contains("1 game(s) with cloud sync paused"))
+    }
+
+    @Test fun g2RestorePreviousPutsBackTheSaveFromBeforeTheDownload() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B", t0 + 10_000)
+        val report = dev.done(dev.syncAll())
+        assertEquals("B", dev.localText())
+        assertEquals(listOf(dev.game), report.replaced)
+        val previous = PreviousSave.find(dev.game, dev.backups, dev.locator)
+        assertNotNull(previous)
+        assertEquals(BackupReason.CLOUD, previous!!.reason)
+        val source = fyi.slot.konkr.saves.BackupSource(dev.backups)
+        val result = PreviousSave.restore(dev.game, previous, dev.backups, dev.locator, dev.restore, source)
+        assertTrue(result.toString(), result is PreviousSave.Result.Done)
+        assertEquals("A", dev.localText())
+        // the save it had (B) was backed up first; nothing was deleted
+        val all = dev.backups.list(dev.game)
+        assertTrue(all.any { b -> String(dev.backups.read(b.id)!!.getValue("srm")) == "B" })
+        assertTrue(all.any { b -> String(dev.backups.read(b.id)!!.getValue("srm")) == "A" })
+        // now A is current again: the A backup is not "previous" any more
+        assertNull(PreviousSave.find(dev.game, dev.backups, dev.locator))
+        // a PULL_NEW (nothing here before) is not "replaced"
+        val fresh = Device()
+        fresh.establish("A")
+        val g = fresh.addGame("New.gba", "mGBA")
+        fresh.remote("N", g = g)
+        assertTrue(fresh.done(fresh.syncAll()).replaced.isEmpty())
+    }
+
+    @Test fun g2RestorePreviousRefusesWhenTheBackupsChangedMeanwhile() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B", t0 + 10_000)
+        dev.done(dev.syncAll())
+        val first = PreviousSave.find(dev.game, dev.backups, dev.locator)!!
+        dev.now += 60_000
+        dev.remote("C", t0 + 20_000)
+        dev.done(dev.syncAll()) // another download: a newer "cloud" backup (of B)
+        val r = PreviousSave.restore(dev.game, first, dev.backups, dev.locator, dev.restore,
+            fyi.slot.konkr.saves.BackupSource(dev.backups))
+        assertTrue(r.toString(), r is PreviousSave.Result.Failed)
+        assertEquals("C", dev.localText())
+    }
+
+    @Test fun g1TheLaunchCheckDoesNotPullAMuchSmallerCloudSaveAndSaysItAsks() {
+        val dev = Device()
+        dev.establish(big)
+        dev.remote("x", t0 + 10_000)
+        val check = dev.sync.launchCheck(dev.game, waitForCloud = true)
+        assertTrue(check.toString(), check is LaunchCheck.Asks)
+        assertEquals(ConflictReason.SHRINKS, (check as LaunchCheck.Asks).conflicts.single().reason)
+        assertEquals(big, dev.localText())
+        assertEquals(1, dev.sync.pendingConflicts().size)
+        dev.dav.assertSafe()
     }
 }

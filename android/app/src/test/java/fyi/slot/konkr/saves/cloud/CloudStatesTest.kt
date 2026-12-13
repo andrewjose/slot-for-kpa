@@ -28,6 +28,8 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
     var down = false
     var etagOnPut = true
     val timeouts = ArrayList<DavTimeouts>()
+    /** What the server really stores for a PUT (a broken server): identity by default. */
+    var mangle: (path: String, bytes: ByteArray) -> ByteArray = { _, b -> b }
 
     fun seed(path: String, bytes: ByteArray) {
         var p = path.substringBeforeLast('/', "")
@@ -78,7 +80,7 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
             PutCondition.CreateOnly -> if (old != null) return DavFailure.PreconditionFailed(path)
             is PutCondition.IfMatch -> if (old == null || old.etag != condition.etag) return DavFailure.PreconditionFailed(path)
         }
-        val node = Node(bytes.copyOf(), "\"e${++counter}\"", now)
+        val node = Node(mangle(path, bytes.copyOf()), "\"e${++counter}\"", now)
         files[path] = node
         return DavOk(DavPutResult(if (etagOnPut) node.etag else null, old == null))
     }
@@ -155,6 +157,8 @@ class CloudStatesTest {
     private var manual = false
     private var enabled = true
     private var firstSync = false
+    private var paused = false
+    private var skewed = false
 
     private fun rig(dav: StateFakeDav = StateFakeDav(), device: String = "A", now: Long = 50_000L): Rig {
         val dir = Files.createTempDirectory("dev").toFile()
@@ -162,7 +166,7 @@ class CloudStatesTest {
         val index = StateIndex(File(dir, "states.tsv"), "acct")
         val states = CloudStates(dav, index, local, LocalIo.DIRECT, File(dir, "work"), { device }, "3.0.18",
             isPlaying = { playing }, enabled = { enabled }, manualMode = { manual }, savesFirstSync = { firstSync },
-            clock = { now })
+            clock = { now }, isPaused = { _, _ -> paused }, clockSkewed = { skewed })
         return Rig(dav, local, states, index)
     }
 
@@ -567,5 +571,100 @@ class CloudStatesTest {
         val names = WebDavApi::class.java.methods.map { it.name.lowercase() }
         assertTrue(names.none { it.contains("delete") || it.contains("move") })
         assertTrue(URI("x").toString().isNotEmpty())
+    }
+
+    // -- 3.0.18 safeguards ------------------------------------------------------------------------
+
+    @Test
+    fun g1g4DecisionTableAdditions() {
+        val d = StateDecide
+        // G4: both changed and the clock is off: never decided by time
+        assertEquals(StateAction.UNDECIDED, d.decide(side("l", 200), true, side("r", 100), "b", "S", clockSkewed = true))
+        assertEquals(StateAction.UNDECIDED, d.decide(side("l", 100), true, side("r", 200), "b", "S", clockSkewed = true))
+        // one-sided changes still move
+        assertEquals(StateAction.PULL, d.decide(side("b"), true, side("r"), "b", "S", clockSkewed = true))
+        // G1: a tiny state never replaces a real one, either way
+        val real = StateSide("l", 4096, 100, "S")
+        val tiny = StateSide("r", 100, 200, "S")
+        assertEquals(StateAction.SKIP_SMALLER, d.decide(real.copy(sha = "b"), true, tiny, "b", "S"))
+        assertEquals(StateAction.SKIP_SMALLER, d.decide(tiny.copy(sha = "l"), true, real.copy(sha = "b"), "b", "S"))
+        // a smaller but real state is fine (compressed states vary)
+        assertEquals(StateAction.PULL, d.decide(real.copy(sha = "b"), true, StateSide("r", 1500, 200, "S"), "b", "S"))
+        // nothing to replace: a new tiny state is not "shrinking"
+        assertEquals(StateAction.PULL, d.decide(null, true, tiny, null, "S"))
+    }
+
+    @Test
+    fun g5APausedGameMovesNoStateAnywhere() {
+        val r = rig()
+        r.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
+        r.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
+        seedRemote(r.dav, "STATE-R".toByteArray(), sha256Hex("SAVE-A".toByteArray()), 99_000L)
+        r.dav.requests.clear()
+        paused = true
+        val exit = r.states.pushAfterExit(game, stateWritten = true)
+        assertEquals(listOf("Zelda"), exit.paused)
+        assertNotNull(exit.notRun)
+        val all = r.states.syncAll(library, automatic = false)
+        assertEquals(listOf("Zelda"), all.paused)
+        assertTrue(all.summary().contains("1 paused"))
+        assertNull(r.states.launchCheck(game, network = true, deadlineNanos = System.nanoTime() + 2_000_000_000L))
+        r.states.prefetch(game)
+        assertTrue(r.dav.requests.toString(), r.dav.requests.isEmpty())
+        assertArrayEquals("STATE-A".toByteArray(), r.local.states["mGBA/Zelda"])
+        paused = false
+        assertTrue(r.states.syncAll(library, automatic = false).paused.isEmpty())
+        assertTrue(r.dav.requests.any { it == "STAT $statePath" }) // looked at again once resumed
+    }
+
+    @Test
+    fun g3AStateUploadIsCheckedByPropfindAndAMismatchRecordsNothing() {
+        val r = rig()
+        r.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
+        r.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
+        val ok = r.states.pushAfterExit(game, stateWritten = true)
+        assertEquals(listOf("Zelda"), ok.pushed)
+        // checked by a STAT after the PUT, never by a GET of the state itself; the sidecar is read back
+        val put = r.dav.requests.indexOfFirst { it.startsWith("PUT $statePath ") }
+        val stat = r.dav.requests.indexOfLast { it == "STAT $statePath" }
+        assertTrue(r.dav.requests.toString(), put in 0 until stat)
+        assertTrue(r.dav.requests.none { it == "GET $statePath" })
+        assertTrue(r.dav.requests.any { it == "GET $metaPath" })
+        // a server that stores something else: error, no sidecar update, no base
+        val bad = rig()
+        bad.dav.mangle = { path, bytes -> if (path == statePath) "CUT".toByteArray() else bytes }
+        bad.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
+        bad.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
+        val report = bad.states.pushAfterExit(game, stateWritten = true)
+        assertTrue(report.pushed.isEmpty())
+        assertTrue(report.errors.toString(), report.errors.single().contains("not recorded"))
+        assertNull(bad.dav.files[metaPath])
+        assertNull(bad.index.base("mGBA", "Zelda"))
+        // a sidecar that does not read back as written: error, no base
+        val badMeta = rig()
+        badMeta.dav.mangle = { path, bytes -> if (path == metaPath) "slot-state-meta 1\n".toByteArray() else bytes }
+        badMeta.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
+        badMeta.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
+        val r2 = badMeta.states.pushAfterExit(game, stateWritten = true)
+        assertTrue(r2.errors.toString(), r2.errors.single().contains("read back"))
+        assertNull(badMeta.index.base("mGBA", "Zelda"))
+    }
+
+    @Test
+    fun g4ASkewedClockLeavesBothChangedStatesAlone() {
+        val dav = StateFakeDav()
+        val a = rig(dav, "A", now = 50_000L)
+        a.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
+        a.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
+        a.states.pushAfterExit(game, true)
+        val b = rig(dav, "B", now = 90_000L)
+        b.local.states["mGBA/Zelda"] = "STATE-B".toByteArray()
+        b.local.mtimes["mGBA/Zelda"] = 80_000L // newer than A's 50_000 by the clock
+        b.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
+        skewed = true
+        val report = b.states.syncAll(library, automatic = false)
+        assertTrue(report.pushed.isEmpty() && report.pulled.isEmpty())
+        assertTrue(report.skipped.toString(), report.skipped.single().contains("clock"))
+        assertEquals("STATE-A", dav.text(statePath))
     }
 }

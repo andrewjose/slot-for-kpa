@@ -362,6 +362,8 @@ internal class CloudStatesUi(
             manualMode = manualMode,
             savesFirstSync = { sync.isFirstSync() },
             log = { Log.i(TAG, it) },
+            isPaused = { core, stem -> prefs.isPaused(core, stem) },
+            clockSkewed = { sync.clockSkewed() },
         )
         engine = dav to states
         return states
