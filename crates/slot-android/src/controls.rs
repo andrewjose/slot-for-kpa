@@ -265,11 +265,12 @@ impl Controls {
     /// before `claim_free_port`: following makes the pad known and gives it
     /// Port 1, so the old first-seen Port 2 claim cannot also fire.
     ///
-    /// Port 1's previous owner moves to Port 2 only when Port 2 was empty.
-    /// Otherwise it becomes unassigned and still works in menus. In
-    /// particular, pressing the pad already on Port 2 must not make `assign`
-    /// swap the old Port 1 owner back into that deliberately occupied slot.
-    /// True when the ports changed.
+    /// Port 1's previous owner moves to Port 2 when Port 2 is free, or when
+    /// the pad pressing is the one on Port 2 (`assign` swaps the two, so the
+    /// old Port 1 owner, often the handheld's own controls, keeps a port and
+    /// still plays as Player 2). Only a third pad pressing while Port 2 holds
+    /// someone else leaves the old Port 1 owner on no port: Port 2 is never
+    /// taken from a pad that is on it. True when the ports changed.
     pub fn follow_menu_pad(&mut self, fp: &str, connected: &[String]) -> bool {
         if !self.follow_menu_pad || fp.is_empty() || self.on_port(0) == Some(fp)
             || !connected.iter().any(|connected| connected == fp)
@@ -278,16 +279,10 @@ impl Controls {
         }
         let previous = self.ports[0].clone();
         let port2_was_empty = self.ports[1].is_empty();
-        let pressed_from_port2 = self.port_of(fp) == Some(1);
+        // From Port 2 this is a swap: the old Port 1 owner lands on Port 2.
         self.assign(0, fp);
-        if port2_was_empty {
-            if !previous.is_empty() && self.port_of(&previous).is_none() {
-                self.assign(1, &previous);
-            }
-        } else if pressed_from_port2 {
-            // `assign` swaps a Port 2 pad with Port 1. The follow rule
-            // is not a swap: the old Port 1 pad stays off an occupied Port 2.
-            self.ports[1].clear();
+        if port2_was_empty && !previous.is_empty() && self.port_of(&previous).is_none() {
+            self.assign(1, &previous);
         }
         true
     }
@@ -1488,15 +1483,29 @@ mod tests {
     }
 
     #[test]
-    fn a_port_two_pad_takes_port_one_without_swapping_the_old_owner_back() {
+    fn a_port_two_pad_takes_port_one_and_the_old_owner_swaps_to_port_two() {
         let mut controls = Controls::default();
         controls.assign(0, "old-p1");
         controls.assign(1, PAD);
         let connected = vec!["old-p1".into(), PAD.into()];
         assert!(controls.follow_menu_pad(PAD, &connected));
         assert_eq!(controls.on_port(0), Some(PAD));
-        assert_eq!(controls.on_port(1), None, "Port 2 was occupied, so this is not an assign swap");
-        assert_eq!(controls.port_of("old-p1"), None);
+        assert_eq!(controls.on_port(1), Some("old-p1"), "a swap: the old Port 1 owner keeps a port");
+    }
+
+    #[test]
+    fn the_handhelds_controls_keep_a_port_when_a_port_two_pad_takes_port_one() {
+        // 4c37cbd's symptom: the handheld's own controls on no port, dead in game.
+        let mut controls = Controls::default();
+        assert!(controls.claim_free_port(PAD));
+        assert_eq!((controls.on_port(0), controls.on_port(1)), (Some(BUILTIN), Some(PAD)));
+        let connected = vec![BUILTIN.into(), PAD.into()];
+        assert!(controls.follow_menu_pad(PAD, &connected));
+        assert_eq!(controls.on_port(0), Some(PAD));
+        assert_eq!(controls.port_of(BUILTIN), Some(1), "the built-in pad is Player 2, not off");
+        // And back: the two keep swapping, nobody is ever left off.
+        assert!(controls.follow_menu_pad(BUILTIN, &connected));
+        assert_eq!((controls.on_port(0), controls.on_port(1)), (Some(BUILTIN), Some(PAD)));
     }
 
     #[test]
