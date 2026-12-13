@@ -1,0 +1,779 @@
+package fyi.slot.konkr.saves.cloud
+
+import fyi.slot.konkr.saves.BackupReason
+import fyi.slot.konkr.saves.LibraryGame
+import fyi.slot.konkr.saves.LibraryIndex
+import fyi.slot.konkr.saves.NoSaveEvents
+import fyi.slot.konkr.saves.SaveBackups
+import fyi.slot.konkr.saves.SaveIndex
+import fyi.slot.konkr.saves.SaveKey
+import fyi.slot.konkr.saves.SaveKinds
+import fyi.slot.konkr.saves.SaveLocation
+import fyi.slot.konkr.saves.SaveLocationKind
+import fyi.slot.konkr.saves.SaveRestore
+import fyi.slot.konkr.saves.sha256Hex
+import fyi.slot.konkr.saves.testutil.FakeLocator
+import fyi.slot.konkr.saves.testutil.FakeWebDav
+import fyi.slot.konkr.saves.testutil.MemorySaveStore
+import fyi.slot.konkr.saves.testutil.testGame
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class CloudSyncTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val t0 = 1_800_000_000_000L
+
+    /** One device: a save folder per game, backups, index, marks, the fake server. */
+    private inner class Device(
+        etagStyle: FakeWebDav.EtagStyle = FakeWebDav.EtagStyle.OPAQUE,
+        val kind: SaveLocationKind = SaveLocationKind.FOLDER,
+        val dav: FakeWebDav = FakeWebDav(t0, etagStyle),
+        name: String = "Pocket A",
+    ) {
+        var now = t0
+        val clock: () -> Long = { now }
+        val folder = MemorySaveStore(t0)
+        val locator = FakeLocator()
+        val games = ArrayList<LibraryGame>()
+        val backupStore = MemorySaveStore(t0)
+        val backups = SaveBackups(backupStore, locator, clock)
+        val index: SaveIndex = SaveIndex.open(File(tmp.newFolder(), "index.tsv"))
+        val markers = ArrayList<String>()
+        val restore = SaveRestore(backups, locator, NoSaveEvents) { g, l ->
+            // what the folder holds when the adopt marker is written
+            markers.add(l.store.read(l.path(g.primaryKey))?.let { String(it) } ?: "<none>")
+        }
+        val replacedFallback = MemorySaveStore(t0)
+        var playing = false
+        val marksFile = File(tmp.newFolder(), "cloud-marks.tsv")
+        val sync = CloudSync(
+            dav, index, locator, backups, restore, replacedFallback,
+            deviceName = { name }, isPlaying = { playing }, clock = clock,
+            marks = CloudMarks(marksFile),
+        )
+        val game = addGame("Game.gba", "mGBA")
+
+        fun addGame(file: String, core: String): LibraryGame {
+            val g = testGame(file, core)
+            games.add(g)
+            val store = if (kind == SaveLocationKind.PRIVATE_ONLY) MemorySaveStore(t0) else folder
+            locator.map[g.uri] = SaveLocation(store, core, tmp.newFolder(), kind)
+            return g
+        }
+
+        fun library() = LibraryIndex(games.toList())
+
+        fun localPath(g: LibraryGame = game, ext: String = "srm") = "${g.core}/${g.saveStem}.$ext"
+        fun remotePath(g: LibraryGame = game, ext: String = "srm") = "slot-saves/${g.core}/${g.saveStem}.$ext"
+
+        fun local(text: String, mtime: Long = now, g: LibraryGame = game, ext: String = "srm") =
+            folder.put(localPath(g, ext), text.toByteArray(), mtime)
+
+        fun localText(g: LibraryGame = game, ext: String = "srm"): String? =
+            folder.bytes(localPath(g, ext))?.let { String(it) }
+
+        fun remote(text: String, mtime: Long = now, g: LibraryGame = game, ext: String = "srm") =
+            dav.seed(remotePath(g, ext), text.toByteArray(), mtime)
+
+        fun remoteText(g: LibraryGame = game, ext: String = "srm"): String? = dav.text(remotePath(g, ext))
+
+        fun versions(g: LibraryGame = game): List<String> =
+            dav.paths("slot-saves/_versions/${g.core}/${g.saveStem}/").map { dav.text(it)!! }
+
+        fun replaced(store: MemorySaveStore = folder): List<String> =
+            store.paths().filter { it.startsWith("_replaced/") }.map { String(store.bytes(it)!!) }
+
+        fun base(key: SaveKey = game.primaryKey): String? = index.get(key)?.cloudBaseSha
+
+        fun syncAll(confirmed: Boolean = false): SyncOutcome = sync.syncAll(library(), confirmed)
+
+        fun done(outcome: SyncOutcome): SyncReport {
+            assertTrue("expected Done, got $outcome", outcome is SyncOutcome.Done)
+            return (outcome as SyncOutcome.Done).report
+        }
+
+        /** Local [text], first sync (nothing on the server): uploaded, base recorded. */
+        fun establish(text: String = "A"): SyncReport {
+            local(text, t0)
+            val report = done(syncAll())
+            assertEquals(text, remoteText())
+            assertEquals(sha256Hex(text.toByteArray()), base())
+            dav.clearLog()
+            return report
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The decision table
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun decisionTable() {
+        fun d(l: String?, r: String?, b: String?, lm: Long = 0, rm: Long = 0, stale: Boolean = false) =
+            CloudDecide.decide(l, r != null, r, b, lm, rm, stale)
+        assertEquals(FileAction.NOTHING, d(null, null, null))
+        assertEquals(FileAction.NOTHING, d(null, null, "b"))
+        assertEquals(FileAction.PUSH_NEW, d("l", null, null))
+        assertEquals(FileAction.PUSH_NEW, d("l", null, "l")) // deleted in the cloud: copied back, never deleted here
+        assertEquals(FileAction.PULL_NEW, d(null, "r", null))
+        assertEquals(FileAction.PULL_NEW, d(null, "r", "r")) // deleted here: copied back
+        assertEquals(FileAction.RECORD_BASE, d("x", "x", null))
+        assertEquals(FileAction.RECORD_BASE, d("x", "x", "old"))
+        assertEquals(FileAction.ASK, d("l", "r", null, 10, 20))
+        assertEquals(FileAction.ASK, d("l", "r", null, 20, 10))
+        assertEquals(FileAction.PULL, d("b", "r", "b"))
+        assertEquals(FileAction.PUSH, d("l", "b", "b"))
+        assertEquals(FileAction.LOCAL_WINS, d("l", "r", "b", 20, 10))
+        assertEquals(FileAction.REMOTE_WINS, d("l", "r", "b", 10, 20))
+        assertEquals(FileAction.ASK, d("l", "r", "b", 10, 10)) // a tie is never guessed
+        assertEquals(FileAction.ASK, d("l", "r", "b", 0, 10)) // unknown time
+        assertEquals(FileAction.ASK, d("l", "r", "b", 20, 10, stale = true))
+        // A launch that was not checked does not stop the one-sided cases.
+        assertEquals(FileAction.PULL, d("b", "r", "b", stale = true))
+        assertEquals(FileAction.PUSH, d("l", "b", "b", stale = true))
+        // Unknown remote content with both present: do nothing rather than guess.
+        assertEquals(FileAction.NOTHING, CloudDecide.decide("l", true, null, "b", 1, 2, false))
+    }
+
+    @Test fun layoutPaths() {
+        val key = SaveKey("Beetle NeoPop", "Game [1a2b3c4d]", "flash")
+        assertEquals("slot-saves/Beetle NeoPop/Game [1a2b3c4d].flash", CloudLayout.file(key))
+        assertEquals(
+            "slot-saves/_versions/Beetle NeoPop/Game [1a2b3c4d]/20270115-080000-Pocket_A.flash",
+            CloudLayout.version(key, 1_800_000_000_000L, CloudLayout.safeDevice("Pocket A")),
+        )
+        assertEquals("_replaced/Beetle NeoPop/Game [1a2b3c4d].20270115-080000.flash", CloudLayout.replaced(key, t0))
+        assertEquals("slot-saves/_devices/KONKR_Pocket.json", CloudLayout.deviceFile(CloudLayout.safeDevice(" KONKR Pocket/../")))
+        assertEquals("device", CloudLayout.safeDevice("  "))
+        val hex = "ab".repeat(32)
+        assertEquals(hex, CloudLayout.shaFromEtag("\"sha256-$hex\""))
+        assertEquals(hex, CloudLayout.shaFromEtag("W/\"sha256-${hex.uppercase()}\""))
+        assertNull(CloudLayout.shaFromEtag("\"e12\""))
+        assertNull(CloudLayout.shaFromEtag(null))
+        assertFalse(CloudLayout.syncable(SaveKey("", "Game", "srm")))
+        assertFalse(CloudLayout.syncable(SaveKey("_versions", "Game", "srm")))
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // One-sided changes
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun firstSyncWithAnEmptyServerUploadsWithoutAsking() {
+        val dev = Device()
+        dev.local("A")
+        val report = dev.done(dev.syncAll())
+        assertEquals(listOf(dev.game.primaryKey), report.pushed)
+        assertEquals("A", dev.remoteText())
+        assertTrue(dev.dav.requests.any { it.startsWith("PUT slot-saves/mGBA/Game.srm create-only") })
+        assertEquals(sha256Hex("A".toByteArray()), dev.base())
+        assertEquals(dev.dav.etag(dev.remotePath()), dev.index.get(dev.game.primaryKey)?.cloudEtag)
+        assertFalse(dev.sync.isFirstSync())
+        // the device file is informational and written after a sync
+        assertTrue(dev.dav.text("slot-saves/_devices/Pocket_A.json")!!.contains("\"device\":\"Pocket_A\""))
+        dev.dav.assertSafe()
+    }
+
+    @Test fun anUnchangedSecondSyncTransfersNothing() {
+        val dev = Device()
+        dev.establish("A")
+        val report = dev.done(dev.syncAll())
+        assertTrue(report.pushed.isEmpty() && report.pulled.isEmpty() && report.recorded.isEmpty())
+        assertFalse(dev.dav.methods().contains("GET"))
+        assertEquals(listOf("PUT"), dev.dav.methods().filter { it == "PUT" || it == "COPY" }) // device file only
+        dev.dav.assertSafe()
+    }
+
+    @Test fun changedInTheCloudOnlyPullsWithACloudBackupFirstAndTheAdoptMarkerAfter() {
+        val dev = Device()
+        dev.establish("A")
+        dev.now += 60_000
+        dev.remote("B", dev.now)
+        val report = dev.done(dev.syncAll())
+        assertEquals(listOf(dev.game.primaryKey), report.pulled)
+        assertEquals("B", dev.localText())
+        // the adopt marker was written after the new file was in place
+        assertEquals(listOf("B"), dev.markers)
+        // the replaced save was backed up with reason "cloud" (the restore's own backup was identical, so skipped)
+        val list = dev.backups.list(dev.game)
+        assertEquals(listOf(BackupReason.CLOUD), list.map { it.reason })
+        assertEquals("A", String(dev.backups.read(list[0].id)!!.getValue("srm")))
+        assertEquals(sha256Hex("B".toByteArray()), dev.base())
+        assertEquals(dev.dav.etag(dev.remotePath()), dev.index.get(dev.game.primaryKey)?.cloudEtag)
+        assertEquals("B", dev.remoteText()) // nothing uploaded
+        dev.dav.assertSafe()
+    }
+
+    @Test fun changedOnThisDeviceOnlyPushesAfterKeepingTheOldCloudCopyInVersions() {
+        val dev = Device()
+        dev.establish("A")
+        val oldEtag = dev.dav.etag(dev.remotePath())
+        dev.now += 60_000
+        dev.local("B", dev.now)
+        val report = dev.done(dev.syncAll())
+        assertEquals(listOf(dev.game.primaryKey), report.pushed)
+        assertEquals("B", dev.remoteText())
+        assertEquals(listOf("A"), dev.versions())
+        val copy = dev.dav.requests.indexOfFirst { it.startsWith("COPY slot-saves/mGBA/Game.srm -> slot-saves/_versions/mGBA/Game/") }
+        val put = dev.dav.requests.indexOfFirst { it == "PUT slot-saves/mGBA/Game.srm if-match $oldEtag" }
+        assertTrue(dev.dav.requests.toString(), copy in 0 until put)
+        assertTrue(dev.dav.paths("slot-saves/_versions/").single().endsWith("-Pocket_A.srm"))
+        assertTrue(dev.markers.isEmpty())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun onlyInTheCloudIsCopiedHereAndOnlyHereIsCopiedUpNeverDeleted() {
+        val dev = Device()
+        val other = dev.addGame("Other.gba", "mGBA")
+        // Game was synced before, then its cloud file vanished (removed by hand on the server).
+        dev.index.update(dev.game.primaryKey) { it.copy(cloudBaseSha = sha256Hex("A".toByteArray()), cloudEtag = "\"gone\"") }
+        dev.local("A")
+        // Other was synced before too, and this device lost its save.
+        dev.index.update(other.primaryKey) { it.copy(cloudBaseSha = sha256Hex("O".toByteArray()), cloudEtag = "\"o\"") }
+        dev.remote("O", g = other)
+        val report = dev.done(dev.syncAll())
+        assertEquals("A", dev.remoteText()) // copied back up; the local file is not deleted
+        assertEquals("A", dev.localText())
+        assertEquals("O", dev.localText(other)) // copied back down; the cloud file is not deleted
+        assertEquals("O", dev.remoteText(other))
+        assertEquals(listOf(dev.game.primaryKey), report.pushed)
+        assertEquals(listOf(other.primaryKey), report.pulled)
+        dev.dav.assertSafe()
+    }
+
+    @Test fun equalContentWithoutABaseOnlyRecordsTheBase() {
+        val dev = Device(FakeWebDav.EtagStyle.SHA256)
+        dev.local("same")
+        dev.remote("same")
+        val report = dev.done(dev.syncAll())
+        assertEquals(listOf(dev.game.primaryKey), report.recorded)
+        assertTrue(report.pushed.isEmpty() && report.pulled.isEmpty())
+        assertFalse(dev.dav.methods().contains("GET")) // the sha came from the ETag
+        assertTrue(dev.dav.requests.none { it.startsWith("PUT slot-saves/mGBA/") || it.startsWith("COPY") })
+        assertEquals(sha256Hex("same".toByteArray()), dev.base())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun equalContentWithOpaqueEtagsIsCheckedByContent() {
+        val dev = Device(FakeWebDav.EtagStyle.OPAQUE)
+        dev.local("same")
+        dev.remote("same")
+        val report = dev.done(dev.syncAll())
+        assertEquals(listOf(dev.game.primaryKey), report.recorded)
+        assertTrue(dev.dav.methods().contains("GET"))
+        assertTrue(dev.dav.requests.none { it.startsWith("PUT slot-saves/mGBA/") })
+        dev.dav.assertSafe()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Both changed
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun bothChangedTheNewerLocalWinsAndTheCloudCopyIsKeptInVersions() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B", t0 + 10_000)
+        dev.local("C", t0 + 20_000)
+        val report = dev.done(dev.syncAll())
+        assertEquals("C", dev.remoteText())
+        assertEquals("C", dev.localText())
+        assertEquals(listOf("B"), dev.versions())
+        assertEquals(1, report.notices.size)
+        assertTrue(report.notices[0], report.notices[0].contains("_versions"))
+        dev.dav.assertSafe()
+    }
+
+    @Test fun bothChangedTheNewerCloudWinsAndThisDevicesCopyIsKeptInReplaced() {
+        val dev = Device()
+        dev.establish("A")
+        dev.local("C", t0 + 10_000)
+        dev.remote("B", t0 + 20_000)
+        val report = dev.done(dev.syncAll())
+        assertEquals("B", dev.localText())
+        assertEquals("B", dev.remoteText())
+        assertEquals(listOf("C"), dev.replaced())
+        assertTrue(dev.folder.paths().any { it.matches(Regex("_replaced/mGBA/Game\\.\\d{8}-\\d{6}\\.srm")) })
+        assertTrue(report.notices.single().contains("_replaced/mGBA/Game."))
+        // and it was also backed up as usual
+        assertEquals("C", String(dev.backups.read(dev.backups.list(dev.game).first().id)!!.getValue("srm")))
+        assertEquals(listOf("B"), dev.markers)
+        dev.dav.assertSafe()
+    }
+
+    @Test fun withoutASaveFolderReplacedGoesToTheAppFilesFallback() {
+        val dev = Device(kind = SaveLocationKind.PRIVATE_ONLY)
+        val store = dev.locator.map[dev.game.uri]!!.store as MemorySaveStore
+        store.put("mGBA/Game.srm", "A".toByteArray(), t0)
+        dev.done(dev.syncAll())
+        store.put("mGBA/Game.srm", "C".toByteArray(), t0 + 10_000)
+        dev.remote("B", t0 + 20_000)
+        dev.done(dev.syncAll())
+        assertEquals("B", String(store.bytes("mGBA/Game.srm")!!))
+        assertEquals(listOf("C"), dev.replaced(dev.replacedFallback))
+        assertTrue(store.paths().none { it.startsWith("_replaced/") })
+        dev.dav.assertSafe()
+    }
+
+    @Test fun neverSyncedAndDifferentAsksAndNeverPicks() {
+        val dev = Device()
+        dev.local("mine", t0 + 50_000)
+        dev.remote("theirs", t0 + 10_000)
+        val first = dev.syncAll()
+        assertTrue(first is SyncOutcome.NeedsFirstSyncConfirmation)
+        val report = dev.done(dev.syncAll(confirmed = true))
+        assertEquals(1, report.conflicts.size)
+        assertTrue(report.pushed.isEmpty() && report.pulled.isEmpty())
+        assertEquals("mine", dev.localText())
+        assertEquals("theirs", dev.remoteText())
+        assertTrue(dev.dav.requests.none { it.startsWith("PUT slot-saves/mGBA/") || it.startsWith("COPY") })
+        assertEquals(1, dev.sync.pendingConflicts().size)
+        // asked again on the next sync, still not picked
+        val again = dev.done(dev.syncAll(confirmed = true))
+        assertEquals(1, again.conflicts.size)
+        assertEquals("theirs", dev.remoteText())
+        dev.dav.assertSafe()
+    }
+
+    private fun conflicted(): Device {
+        val dev = Device()
+        dev.local("mine", t0 + 50_000)
+        dev.remote("theirs", t0 + 10_000)
+        dev.done(dev.syncAll(confirmed = true))
+        assertEquals(1, dev.sync.pendingConflicts().size)
+        dev.dav.clearLog()
+        return dev
+    }
+
+    @Test fun keepCloud() {
+        val dev = conflicted()
+        assertEquals(ResolveResult.Done, dev.sync.resolve(dev.sync.pendingConflicts()[0], Resolution.KeepCloud))
+        assertEquals("theirs", dev.localText())
+        assertEquals("theirs", dev.remoteText())
+        assertEquals(listOf("theirs"), dev.markers)
+        assertEquals(BackupReason.CLOUD, dev.backups.list(dev.game).first().reason)
+        assertTrue(dev.sync.pendingConflicts().isEmpty())
+        assertEquals(sha256Hex("theirs".toByteArray()), dev.base())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun keepThisDevice() {
+        val dev = conflicted()
+        assertEquals(ResolveResult.Done, dev.sync.resolve(dev.sync.pendingConflicts()[0], Resolution.KeepDevice))
+        assertEquals("mine", dev.remoteText())
+        assertEquals(listOf("theirs"), dev.versions())
+        assertTrue(dev.sync.pendingConflicts().isEmpty())
+        assertEquals(sha256Hex("mine".toByteArray()), dev.base())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun keepBothWithThisDeviceWinning() {
+        val dev = conflicted()
+        assertEquals(ResolveResult.Done, dev.sync.resolve(dev.sync.pendingConflicts()[0], Resolution.KeepBoth(Side.DEVICE)))
+        assertEquals("mine", dev.remoteText())
+        assertEquals("mine", dev.localText())
+        assertEquals(listOf("theirs"), dev.versions()) // one copy, not two
+        assertEquals(listOf("theirs"), dev.replaced())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun keepBothWithTheCloudWinning() {
+        val dev = conflicted()
+        assertEquals(ResolveResult.Done, dev.sync.resolve(dev.sync.pendingConflicts()[0], Resolution.KeepBoth(Side.CLOUD)))
+        assertEquals("theirs", dev.localText())
+        assertEquals("theirs", dev.remoteText())
+        assertEquals(listOf("mine"), dev.versions())
+        assertEquals(listOf("mine"), dev.replaced())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun aConflictThatChangedSinceItWasAskedIsStale() {
+        val dev = conflicted()
+        val conflict = dev.sync.pendingConflicts()[0]
+        dev.remote("theirs, newer", t0 + 70_000)
+        assertEquals(ResolveResult.Stale, dev.sync.resolve(conflict, Resolution.KeepDevice))
+        assertEquals("theirs, newer", dev.remoteText())
+        assertEquals("mine", dev.localText())
+        assertTrue(dev.sync.pendingConflicts().isEmpty())
+        dev.dav.assertSafe()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // 412 races
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun aRaceOnUploadIsReplannedOnce() {
+        val dev = Device()
+        dev.establish("A")
+        dev.local("B", t0 + 30_000)
+        var raced = false
+        dev.dav.beforePut = { path ->
+            if (path == dev.remotePath() && !raced) {
+                raced = true
+                dev.remote("C", t0 + 20_000) // another device uploads between our look and our PUT
+            }
+        }
+        val report = dev.done(dev.syncAll())
+        assertTrue(raced)
+        assertEquals(2, dev.dav.requests.count { it.startsWith("PUT slot-saves/mGBA/Game.srm if-match") })
+        // re-planned: both changed, this device's is newer -> uploaded, C kept in _versions
+        assertEquals("B", dev.remoteText())
+        assertTrue(dev.versions().containsAll(listOf("A", "C")))
+        assertEquals(listOf(dev.game.primaryKey), report.pushed)
+        dev.dav.assertSafe()
+    }
+
+    @Test fun aSecondRaceGivesUpQuietly() {
+        val dev = Device()
+        dev.establish("A")
+        dev.local("B", t0 + 30_000)
+        var n = 0
+        dev.dav.beforePut = { path ->
+            if (path == dev.remotePath()) dev.remote("other ${++n}", t0 + 20_000)
+        }
+        val report = dev.done(dev.syncAll())
+        assertEquals(2, n)
+        assertTrue(report.pushed.isEmpty())
+        assertTrue(report.skipped.single().contains("changed on the server during the sync"))
+        assertTrue(report.errors.isEmpty())
+        assertEquals("other 2", dev.remoteText())
+        assertEquals("B", dev.localText())
+        dev.dav.assertSafe()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Launch
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun networkDownAtLaunchThenANewLocalSaveAsksInsteadOfOverwriting() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B from the other device", t0 + 10_000)
+        dev.dav.networkDown = true
+        assertEquals(LaunchCheck.NotChecked, dev.sync.launchCheck(dev.game, waitForCloud = true))
+        dev.dav.networkDown = false
+        // played on top of the old save, saved later: newer by mtime, but must not overwrite
+        dev.local("C", t0 + 20_000)
+        val report = dev.done(dev.sync.syncGame(dev.game))
+        assertEquals(1, report.conflicts.size)
+        assertEquals("B from the other device", dev.remoteText())
+        assertEquals("C", dev.localText())
+        assertTrue(dev.versions().isEmpty())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun theUncheckedMarkSurvivesARestart() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B", t0 + 10_000)
+        dev.dav.networkDown = true
+        dev.sync.backgroundCheck(dev.game) // "wait" OFF: the async check fails
+        dev.dav.networkDown = false
+        dev.local("C", t0 + 20_000)
+        // a new engine over the same marks file (app restarted)
+        val again = CloudSync(
+            dev.dav, dev.index, dev.locator, dev.backups, dev.restore, dev.replacedFallback,
+            deviceName = { "Pocket A" }, isPlaying = { false }, clock = dev.clock, marks = CloudMarks(dev.marksFile),
+        )
+        val outcome = again.syncGame(dev.game)
+        assertEquals(1, (outcome as SyncOutcome.Done).report.conflicts.size)
+        assertEquals("B", dev.remoteText())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun waitOnPullsANewerCloudSaveBeforeLaunchWithinTheLaunchBudget() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B", t0 + 10_000)
+        val check = dev.sync.launchCheck(dev.game, waitForCloud = true)
+        assertEquals(LaunchCheck.Pulled(listOf(dev.game.primaryKey)), check)
+        assertEquals("B", dev.localText())
+        assertEquals(listOf("B"), dev.markers)
+        assertTrue(dev.dav.timeoutsSeen.contains(DavTimeouts.LAUNCH_CHECK))
+        assertTrue(dev.dav.requests.toString(), dev.dav.requests.all { it.endsWith("[launch]") })
+        dev.dav.assertSafe()
+    }
+
+    @Test fun waitOnWithAnUpToDateSaveJustLaunches() {
+        val dev = Device()
+        dev.establish("A")
+        assertEquals(LaunchCheck.Proceed, dev.sync.launchCheck(dev.game, waitForCloud = true))
+        assertEquals(1, dev.dav.requests.size)
+        assertTrue(dev.dav.requests[0].startsWith("STAT slot-saves/mGBA/Game.srm"))
+    }
+
+    @Test fun waitOnNeverUploadsBeforeLaunch() {
+        val dev = Device()
+        dev.establish("A")
+        dev.local("B", t0 + 10_000)
+        assertEquals(LaunchCheck.Proceed, dev.sync.launchCheck(dev.game, waitForCloud = true))
+        assertTrue(dev.dav.methods().none { it == "PUT" || it == "COPY" })
+        assertEquals("A", dev.remoteText())
+    }
+
+    @Test fun waitOffChecksInTheBackgroundAndOffersOnTheNextLaunch() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B", t0 + 10_000)
+        // this launch: no network on the launch path at all
+        assertEquals(LaunchCheck.Proceed, dev.sync.launchCheck(dev.game, waitForCloud = false))
+        assertTrue(dev.dav.requests.isEmpty())
+        dev.sync.backgroundCheck(dev.game) // while the game runs: writes nothing local
+        assertEquals("A", dev.localText())
+        // next launch: offered (local unchanged), still without network
+        dev.dav.clearLog()
+        val offer = dev.sync.launchCheck(dev.game, waitForCloud = false)
+        assertTrue(offer is LaunchCheck.Offer)
+        assertEquals(CloudSource.NAME, (offer as LaunchCheck.Offer).candidate.source)
+        assertTrue(dev.dav.requests.isEmpty())
+        val accepted = dev.sync.acceptOffer(dev.game)
+        assertEquals(listOf(dev.game.primaryKey), (accepted as SyncOutcome.Done).report.pulled)
+        assertEquals("B", dev.localText())
+        assertEquals(LaunchCheck.Proceed, dev.sync.launchCheck(dev.game, waitForCloud = false))
+        dev.dav.assertSafe()
+    }
+
+    @Test fun waitOffOffersNothingWhenThisDevicesSaveChangedMeanwhile() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B", t0 + 10_000)
+        dev.sync.backgroundCheck(dev.game)
+        dev.local("C", t0 + 20_000) // saved during that session
+        assertEquals(LaunchCheck.Proceed, dev.sync.launchCheck(dev.game, waitForCloud = false))
+        // and the later sync asks (the session started from an older save than the cloud's)
+        val report = dev.done(dev.sync.syncGame(dev.game))
+        assertEquals(1, report.conflicts.size)
+        assertEquals("B", dev.remoteText())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun declinedOfferIsForgotten() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B", t0 + 10_000)
+        dev.sync.backgroundCheck(dev.game)
+        assertTrue(dev.sync.launchCheck(dev.game, waitForCloud = false) is LaunchCheck.Offer)
+        dev.sync.declineOffer(dev.game)
+        assertEquals(LaunchCheck.Proceed, dev.sync.launchCheck(dev.game, waitForCloud = false))
+        assertEquals("A", dev.localText())
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // First sync plan
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun firstSyncBuildsAPlanAndChangesNothingUntilConfirmed() {
+        val dev = Device()
+        val onlyRemote = dev.game
+        val onlyLocal = dev.addGame("Local.gba", "mGBA")
+        val same = dev.addGame("Same.sfc", "Snes9x")
+        val clash = dev.addGame("Clash.sfc", "Snes9x")
+        dev.remote("R", g = onlyRemote)
+        dev.local("L", g = onlyLocal)
+        dev.local("S", g = same)
+        dev.remote("S", g = same)
+        dev.local("mine", g = clash)
+        dev.remote("theirs", g = clash)
+        dev.dav.seed("slot-saves/mGBA/Not In Library.srm", "x".toByteArray())
+        dev.dav.seed("slot-saves/Genesis Plus GX/Sonic.srm", "y".toByteArray())
+
+        val outcome = dev.syncAll()
+        assertTrue(outcome.toString(), outcome is SyncOutcome.NeedsFirstSyncConfirmation)
+        val plan = (outcome as SyncOutcome.NeedsFirstSyncConfirmation).plan
+        assertEquals(listOf(PlannedFile(onlyRemote, onlyRemote.primaryKey)), plan.restore)
+        assertEquals(listOf(PlannedFile(onlyLocal, onlyLocal.primaryKey)), plan.upload)
+        assertEquals(listOf(PlannedFile(same, same.primaryKey)), plan.same)
+        assertEquals(listOf(clash.primaryKey), plan.conflicts.map { it.key })
+        assertEquals(setOf("mGBA/Not In Library.srm", "Genesis Plus GX/Sonic.srm"), plan.remoteWithoutGame.toSet())
+        assertEquals(3, plan.matchedGames)
+        assertTrue(plan.message(), plan.message().startsWith("3 saves on the server match games in your library."))
+        // nothing was written anywhere
+        assertTrue(dev.dav.methods().none { it == "PUT" || it == "COPY" || it == "MKCOL" })
+        assertNull(dev.localText(onlyRemote))
+        assertTrue(dev.sync.isFirstSync())
+
+        val report = dev.done(dev.syncAll(confirmed = true))
+        assertEquals("R", dev.localText(onlyRemote))
+        assertEquals("L", dev.remoteText(onlyLocal))
+        assertEquals(listOf(same.primaryKey), report.recorded)
+        assertEquals(listOf(clash.primaryKey), report.conflicts.map { it.key })
+        assertEquals("mine", dev.localText(clash))
+        assertEquals("theirs", dev.remoteText(clash))
+        assertEquals(1, report.remoteWithoutGame)
+        assertEquals("x", dev.dav.text("slot-saves/mGBA/Not In Library.srm"))
+        assertEquals("y", dev.dav.text("slot-saves/Genesis Plus GX/Sonic.srm"))
+        assertFalse(dev.sync.isFirstSync())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun exitPushWaitsForTheFirstSync() {
+        val dev = Device()
+        dev.local("A")
+        dev.remote("R", g = dev.addGame("Other.gba", "mGBA"))
+        assertEquals(SyncOutcome.NotStarted, dev.sync.syncGame(dev.game))
+        assertTrue(dev.dav.requests.isEmpty())
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Limits and safety
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun savesOver2MiBAreNeverTransferredAndEmptyFilesAreIgnored() {
+        val dev = Device()
+        val big = dev.addGame("Big.gba", "mGBA")
+        val bigRemote = dev.addGame("BigRemote.gba", "mGBA")
+        val empty = dev.addGame("Empty.gba", "mGBA")
+        val emptyRemote = dev.addGame("EmptyRemote.gba", "mGBA")
+        dev.folder.put(dev.localPath(big), ByteArray(SaveKinds.MAX_SAVE + 1))
+        dev.dav.seed(dev.remotePath(bigRemote), ByteArray(SaveKinds.MAX_SAVE + 1))
+        dev.folder.put(dev.localPath(empty), ByteArray(0))
+        dev.dav.seed(dev.remotePath(emptyRemote), ByteArray(0))
+        val report = dev.done(dev.syncAll(confirmed = true))
+        assertFalse(dev.dav.exists(dev.remotePath(big)))
+        assertNull(dev.folder.bytes(dev.localPath(bigRemote)))
+        assertFalse(dev.dav.exists(dev.remotePath(empty)))
+        assertNull(dev.folder.bytes(dev.localPath(emptyRemote)))
+        assertEquals(2, report.skipped.count { it.contains("larger than 2 MiB") })
+        assertTrue(report.pushed.isEmpty() && report.pulled.isEmpty())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun anEmptyCloudFileIsReplacedByTheLocalSave() {
+        val dev = Device()
+        dev.local("A")
+        dev.dav.seed(dev.remotePath(), ByteArray(0))
+        dev.done(dev.syncAll())
+        assertEquals("A", dev.remoteText())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun nothingHappensWhileAGameRuns() {
+        val dev = Device()
+        dev.establish("A")
+        dev.local("B", t0 + 10_000)
+        dev.playing = true
+        assertEquals(SyncOutcome.GameRunning, dev.syncAll())
+        assertEquals(SyncOutcome.GameRunning, dev.sync.syncGame(dev.game))
+        assertTrue(dev.dav.requests.isEmpty())
+        assertEquals("A", dev.remoteText())
+    }
+
+    @Test fun aGameThatStartsDuringTheSyncStopsTheDownload() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B", t0 + 10_000)
+        dev.dav.fail = { method, _ ->
+            if (method == "GET") dev.playing = true
+            null
+        }
+        val report = dev.done(dev.syncAll())
+        assertTrue(report.pulled.isEmpty())
+        assertTrue(report.errors.toString(), report.errors.any { it.contains("a game is running") })
+        assertEquals("A", dev.localText())
+        assertTrue(dev.markers.isEmpty())
+    }
+
+    @Test fun aServerThatCannotBeReachedChangesNothing() {
+        val dev = Device()
+        dev.establish("A")
+        dev.local("B", t0 + 10_000)
+        dev.dav.networkDown = true
+        assertTrue(dev.syncAll() is SyncOutcome.Unreachable)
+        val exit = dev.done(dev.sync.syncGame(dev.game))
+        assertTrue(exit.errors.isNotEmpty())
+        dev.dav.networkDown = false
+        assertEquals("A", dev.remoteText())
+        assertEquals("B", dev.localText())
+        // the base is still A, so the next sync is a plain upload
+        assertEquals(sha256Hex("A".toByteArray()), dev.base())
+        assertEquals(listOf(dev.game.primaryKey), dev.done(dev.syncAll()).pushed)
+        dev.dav.assertSafe()
+    }
+
+    @Test fun theExtraFilesSyncPerFile() {
+        val dev = Device()
+        val neo = dev.addGame("Neo.ngp", "Beetle NeoPop")
+        dev.local("srm", g = neo)
+        dev.local("flash 1", g = neo, ext = "flash")
+        dev.done(dev.syncAll())
+        assertEquals("flash 1", dev.remoteText(neo, "flash"))
+        dev.remote("flash 2", t0 + 10_000, g = neo, ext = "flash")
+        val report = dev.done(dev.syncAll())
+        assertEquals(listOf(neo.key("flash")), report.pulled)
+        assertEquals("flash 2", dev.localText(neo, "flash"))
+        assertEquals("srm", dev.localText(neo)) // written back unchanged with it
+        dev.dav.assertSafe()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Events, source, flags
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun cloudEventsPushOnExitAsynchronouslyAndSwallowErrors() {
+        val dev = Device()
+        dev.establish("A")
+        dev.local("B", t0 + 10_000)
+        val queued = ArrayList<() -> Unit>()
+        var enabled = false
+        val events = CloudEvents(dev.sync, { enabled }, { queued.add(it) })
+        events.gameExited(dev.game)
+        assertTrue(queued.isEmpty()) // sync off
+        enabled = true
+        events.gameExited(dev.game)
+        assertEquals("A", dev.remoteText()) // nothing ran on the caller's thread
+        queued.single()()
+        assertEquals("B", dev.remoteText())
+        // an executor that refuses, and a sync that throws, never reach the caller
+        CloudEvents(dev.sync, { true }, { throw IllegalStateException("shut down") }).gameExited(dev.game)
+        CloudEvents(dev.sync, { throw IllegalStateException("prefs") }, { it() }).gameExited(dev.game)
+        dev.dav.assertSafe()
+    }
+
+    @Test fun cloudSourceUsesTheLaunchBudget() {
+        val dav = FakeWebDav(t0, FakeWebDav.EtagStyle.SHA256)
+        dav.seed("slot-saves/mGBA/Game.srm", "B".toByteArray(), t0)
+        dav.seed("slot-saves/mGBA/Game.rtc", "clock".toByteArray(), t0)
+        var on = false
+        val source = CloudSource(dav) { on }
+        val key = SaveKey("mGBA", "Game", "rtc")
+        assertNull(source.latest(key))
+        assertTrue(dav.requests.isEmpty())
+        on = true
+        val c = source.latest(key)!!
+        assertEquals(SaveKey("mGBA", "Game", "srm"), c.key)
+        assertEquals(sha256Hex("B".toByteArray()), c.sha256)
+        assertEquals(1L, c.size)
+        assertEquals(listOf("STAT slot-saves/mGBA/Game.srm [launch]"), dav.requests)
+        assertEquals(listOf(DavTimeouts.LAUNCH_CHECK), dav.timeoutsSeen)
+        val files = source.fetch(c)
+        assertEquals("B", String(files.getValue("srm")))
+        assertEquals("clock", String(files.getValue("rtc")))
+        assertNull(source.latest(SaveKey("mGBA", "Missing", "srm")))
+        dav.seed("slot-saves/mGBA/Huge.srm", ByteArray(SaveKinds.MAX_SAVE + 1))
+        assertNull(source.latest(SaveKey("mGBA", "Huge", "srm")))
+        dav.networkDown = true
+        assertTrue(source.check(SaveKey("mGBA", "Game", "srm")) is RemoteCheck.Unreachable)
+        assertNull(source.latest(SaveKey("mGBA", "Game", "srm")))
+        dav.assertSafe()
+    }
+
+    @Test fun cloudFlagsTakeOnePropfindPerCoreFolder() {
+        val dev = Device()
+        val snes = dev.addGame("Mario.sfc", "Snes9x")
+        dev.addGame("Zelda.sfc", "Snes9x")
+        dev.remote("R")
+        dev.dav.clearLog()
+        assertEquals(2, dev.sync.refreshCloudFlags(dev.library()))
+        assertEquals(
+            listOf("PROPFIND slot-saves/mGBA depth=1", "PROPFIND slot-saves/Snes9x depth=1"),
+            dev.dav.requests,
+        )
+        assertTrue(dev.sync.hasCloudSave(dev.game))
+        assertFalse(dev.sync.hasCloudSave(snes))
+    }
+}
