@@ -54,6 +54,90 @@ class SaveBackupsTest {
         assertEquals("private-only", String(env.backups().read(id)!!.getValue("srm")))
     }
 
+    // Review M6: a private working copy that differs from the folder's is backed up too.
+
+    @Test fun aDifferentPrivateCopyGetsASecondBackup() {
+        val env = SaveTestEnv(tmp)
+        env.putFolder("srm", "folder-copy")
+        env.putFolder("rtc", "clock")
+        env.putPrivate("srm", "private-copy")
+        val b = env.backups()
+        val out = b.before(env.game, BackupReason.IMPORT)
+        assertTrue(out is BackupOutcome.Created)
+        val list = b.list(env.game)
+        assertEquals(2, list.size)
+        val folderCopy = list.single { !it.privateCopy }
+        val privateCopy = list.single { it.privateCopy }
+        assertEquals(created(out), folderCopy.id)
+        assertEquals("folder-copy", String(b.read(folderCopy.id)!!.getValue("srm")))
+        assertEquals("clock", String(b.read(folderCopy.id)!!.getValue("rtc")))
+        // The second one holds only what the private copy has, and says what it is.
+        assertEquals(mapOf("srm" to "private-copy"), b.read(privateCopy.id)!!.mapValues { String(it.value) })
+        assertEquals(SaveBackups.PRIVATE_LABEL, privateCopy.label)
+        assertEquals(BackupReason.IMPORT, privateCopy.reason)
+        assertNotEquals(folderCopy.id.folder, privateCopy.id.folder)
+    }
+
+    @Test fun thePrivateCopyBackupRestoresLikeAnyOther() {
+        val env = SaveTestEnv(tmp)
+        env.putFolder("srm", "folder-copy")
+        env.putPrivate("srm", "private-copy")
+        val b = env.backups()
+        b.before(env.game, BackupReason.MANUAL, "mine")
+        val privateCopy = b.list(env.game).single { it.privateCopy }
+        assertTrue(privateCopy.manual) // a manual backup keeps both copies for good
+        assertEquals("mine (${SaveBackups.PRIVATE_LABEL})", privateCopy.label)
+        val source = BackupSource(b)
+        val candidate = Candidate(
+            BackupSource.NAME, env.game.primaryKey, privateCopy.files.single().sha256, privateCopy.createdMs,
+            privateCopy.files.single().size, privateCopy.id.path, "private",
+        )
+        val result = SaveRestore(b, env.locator, NoSaveEvents) { _, _ -> }.restore(env.game, candidate, source)
+        assertTrue(result is RestoreResult.Done)
+        assertEquals("private-copy", env.folderText("srm"))
+    }
+
+    @Test fun aMatchingPrivateCopyAddsNoSecondBackup() {
+        val env = SaveTestEnv(tmp)
+        env.putFolder("srm", "same")
+        env.putPrivate("srm", "same")
+        env.putPrivate("rtc", "private-only-clock") // not in the folder: part of the one backup
+        val b = env.backups()
+        b.before(env.game, BackupReason.IMPORT)
+        val list = b.list(env.game)
+        assertEquals(1, list.size)
+        assertFalse(list[0].privateCopy)
+        assertEquals(listOf("srm", "rtc"), list[0].files.map { it.ext })
+    }
+
+    @Test fun eachKindIsDedupedAgainstItsOwnNewest() {
+        val env = SaveTestEnv(tmp)
+        env.putFolder("srm", "folder-copy")
+        env.putPrivate("srm", "private-copy")
+        val b = env.backups()
+        b.before(env.game, BackupReason.IMPORT)
+        // Nothing changed: no new backup of either kind.
+        assertEquals(BackupOutcome.NothingToBackUp, b.before(env.game, BackupReason.EXIT))
+        assertEquals(2, b.list(env.game).size)
+        // Only the private copy changed: only it gets a new backup.
+        env.putPrivate("srm", "private-copy-2")
+        val out = b.before(env.game, BackupReason.EXIT)
+        assertTrue(out is BackupOutcome.Created)
+        val list = b.list(env.game)
+        assertEquals(3, list.size)
+        assertEquals(2, list.count { it.privateCopy })
+        assertTrue(list.first { it.id == created(out) }.privateCopy)
+    }
+
+    @Test fun pruningKeepsBothBackupsJustTaken() {
+        val env = SaveTestEnv(tmp)
+        env.putFolder("srm", "folder-copy")
+        env.putPrivate("srm", "private-copy")
+        val b = env.backups(keepAuto = 1)
+        b.before(env.game, BackupReason.IMPORT)
+        assertEquals(2, b.list(env.game).size)
+    }
+
     @Test fun automaticBackupIdenticalToNewestIsSkipped() {
         val env = SaveTestEnv(tmp)
         env.putFolder("srm", "same")
