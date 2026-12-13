@@ -1,0 +1,315 @@
+package fyi.slot.konkr.saves.cloud.android
+
+import fyi.slot.konkr.saves.Candidate
+import fyi.slot.konkr.saves.LaunchDecision
+import fyi.slot.konkr.saves.LaunchRestoreEvents
+import fyi.slot.konkr.saves.LibraryGame
+import fyi.slot.konkr.saves.RestoreResult
+import fyi.slot.konkr.saves.SaveIndex
+import fyi.slot.konkr.saves.SaveKey
+import fyi.slot.konkr.saves.SaveKinds
+import fyi.slot.konkr.saves.SaveLocator
+import fyi.slot.konkr.saves.SaveRestore
+import fyi.slot.konkr.saves.SaveSource
+import fyi.slot.konkr.saves.cloud.CloudConflict
+import fyi.slot.konkr.saves.cloud.CloudLayout
+import fyi.slot.konkr.saves.cloud.CloudSource
+import fyi.slot.konkr.saves.cloud.DavFailure
+import fyi.slot.konkr.saves.cloud.DavOk
+import fyi.slot.konkr.saves.cloud.LocalIo
+import fyi.slot.konkr.saves.cloud.MiniHttp
+import fyi.slot.konkr.saves.cloud.RemoteCheck
+import fyi.slot.konkr.saves.cloud.ResolveResult
+import fyi.slot.konkr.saves.cloud.SyncOutcome
+import fyi.slot.konkr.saves.cloud.SyncReport
+import fyi.slot.konkr.saves.cloud.WebDavApi
+import fyi.slot.konkr.saves.cloud.WebDavClient
+import fyi.slot.konkr.saves.sha256Hex
+import java.net.URI
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
+import java.util.concurrent.FutureTask
+
+/*
+ * The parts of the Cloud Saves glue (task G, WG5) that need no Android classes: texts, the
+ * re-entrant game-loader LocalIo, and the "no save on this device, the cloud has one" restore
+ * at launch. Unit-tested (CloudUiLogicTest); CloudUi.kt is the Android side.
+ */
+
+/** Texts of the Cloud Saves page and its toasts. */
+internal object CloudUiText {
+    const val TITLE = "CLOUD SAVES"
+    const val NOT_CHECKED = "Cloud saves not checked"
+    const val BLOCKED = "Save and Eject first, then sync."
+    const val HTTPS_HELP = "Use the https:// address that 'tailscale serve' gives your PC " +
+        "(https://<pc>.<tailnet>.ts.net/, see tools/save-server/README.md)."
+
+    /** The message for a plain http:// address that is not this device. */
+    const val HTTP_REFUSED = "Plain http:// is not allowed: slot. only talks to a save server over https. " +
+        HTTPS_HELP
+
+    /**
+     * Why [url] cannot be saved as the server address, or null when it is fine. An http://
+     * address to anything but this device gets [HTTP_REFUSED] (cleartext stays off until
+     * Andrew decides otherwise); other problems come from [WebDavClient.checkUrl].
+     */
+    fun urlProblem(url: String): String? {
+        val text = url.trim()
+        if (text.isEmpty()) return "Enter the server address. $HTTPS_HELP"
+        if (text.regionMatches(0, "http://", 0, 7, ignoreCase = true)) {
+            val host = try {
+                URI(text).host
+            } catch (e: Exception) {
+                null
+            }
+            if (host == null || !MiniHttp.isLoopbackHost(host)) return HTTP_REFUSED
+        }
+        val problem = WebDavClient.checkUrl(text) ?: return null
+        return problem.replaceFirstChar { it.uppercaseChar() } + "."
+    }
+
+    /** "pc.tail1234.ts.net" for the page, or the address itself when it has no host. */
+    fun hostOf(url: String): String = try {
+        URI(url.trim()).host ?: url.trim()
+    } catch (e: Exception) {
+        url.trim()
+    }
+
+    /** A failure as the player reads it (never contains credentials: DavFailure details do not). */
+    fun describe(failure: DavFailure): String = when (failure) {
+        is DavFailure.Unauthorized -> "the server refused the user or password"
+        is DavFailure.Forbidden -> "the server refused access (403)"
+        is DavFailure.NotFound -> "the server address was not found (404)"
+        is DavFailure.Network -> "the server could not be reached"
+        is DavFailure.Tls -> "the secure connection failed (certificate). $HTTPS_HELP"
+        is DavFailure.Refused -> if (failure.detail.contains("http", ignoreCase = true)) HTTP_REFUSED
+        else "the request was refused on this device (${failure.detail})"
+        is DavFailure.ServerError -> "server error ${failure.status}"
+        is DavFailure.Protocol -> "the server's answer could not be read"
+        else -> "unexpected answer ${failure.status}"
+    }
+
+    fun toggle(name: String, on: Boolean): String = "$name: ${if (on) "ON" else "OFF"}"
+
+    /** The status line kept after a sync. Null leaves the previous one. */
+    fun statusAfter(outcome: SyncOutcome, time: String): String? = when (outcome) {
+        is SyncOutcome.Done -> statusAfter(outcome.report, time)
+        is SyncOutcome.NeedsFirstSyncConfirmation -> "First sync waiting for your OK (SYNC NOW)."
+        is SyncOutcome.Unreachable -> "Last try $time: ${describe(outcome.failure)}."
+        SyncOutcome.GameRunning, SyncOutcome.AlreadyRunning, SyncOutcome.NotStarted -> null
+    }
+
+    fun statusAfter(report: SyncReport, time: String): String {
+        val sb = StringBuilder("Synced $time: ").append(report.summary()).append('.')
+        report.errors.lastOrNull()?.let { sb.append(" Last error: ").append(it).append('.') }
+        return sb.toString()
+    }
+
+    /** The page's short form of [HTTP_REFUSED]. */
+    const val HTTP_SHORT = "Plain http:// is refused: use the https:// address from 'tailscale serve' " +
+        "(SERVER AND LOGIN)."
+
+    /** The page text: at most five lines, most important first (the dialog shows five). */
+    fun page(
+        url: String,
+        user: String,
+        device: String,
+        enabled: Boolean,
+        wait: Boolean,
+        status: String,
+        firstSyncPending: Boolean?,
+        conflicts: Int,
+    ): String {
+        val lines = ArrayList<String>()
+        if (url.isEmpty()) {
+            lines.add("No server set: choose SERVER AND LOGIN.")
+        } else {
+            val who = if (user.isEmpty()) "no user" else user
+            lines.add("${hostOf(url)} as $who, this device: $device")
+            urlProblem(url)?.let { lines.add(if (it == HTTP_REFUSED) HTTP_SHORT else it) }
+        }
+        val state = StringBuilder("Sync ${if (enabled) "ON" else "OFF"}, wait for cloud check ${if (wait) "ON" else "OFF"}.")
+        if (firstSyncPending == true && url.isNotEmpty()) state.append(" First sync pending: SYNC NOW shows its plan.")
+        lines.add(state.toString())
+        if (conflicts > 0) lines.add("$conflicts save${if (conflicts == 1) "" else "s"} need your choice.")
+        when {
+            status.isNotEmpty() -> lines.add(status)
+            url.isNotEmpty() -> lines.add("Not synced yet.")
+        }
+        return lines.take(5).joinToString("\n")
+    }
+
+    /** What a finished sync tells the player in a toast (null: nothing worth a toast). */
+    fun syncToast(report: SyncReport, interactive: Boolean, pendingConflicts: Int): String? {
+        val parts = ArrayList<String>()
+        if (interactive) parts.add("Cloud saves: ${report.summary()}.")
+        report.notices.firstOrNull()?.let {
+            parts.add(it + if (report.notices.size > 1) " (+${report.notices.size - 1} more)" else "")
+        }
+        if (pendingConflicts > 0 && !interactive) {
+            parts.add("$pendingConflicts cloud save${if (pendingConflicts == 1) "" else "s"} need your choice: " +
+                "Settings > Library > Cloud Saves.")
+        }
+        return if (parts.isEmpty()) null else parts.joinToString(" ")
+    }
+
+    fun conflict(c: CloudConflict, time: (Long) -> String): String {
+        fun side(mtime: Long, size: Long) =
+            (if (mtime > 0) time(mtime) else "time unknown") + ", " + sizeText(size)
+        return "${c.game.title} (${c.key.ext}): this device's copy (${side(c.localMtime, c.localSize)}) and the " +
+            "cloud's (${side(c.remoteMtime, c.remoteSize)}) differ and were never synced. Which one should be kept?"
+    }
+
+    fun resolved(result: ResolveResult, title: String): String = when (result) {
+        ResolveResult.Done -> "Done: $title."
+        ResolveResult.Stale -> "$title changed meanwhile; the next sync asks again."
+        is ResolveResult.Failed -> "Couldn't apply the choice for $title: ${result.message}"
+    }
+
+    fun sizeText(bytes: Long): String = when {
+        bytes < 0L -> "size unknown"
+        bytes < 1024L -> "$bytes B"
+        else -> "${bytes / 1024} KiB"
+    }
+}
+
+/**
+ * [LocalIo] over the game loader (a single-thread executor): a call from the loader thread
+ * itself runs at once (re-entrant: the launch check runs there and must not queue behind
+ * itself); any other thread queues the block and waits for it. The loader thread is learned
+ * from [markCurrentThread] (call it from code known to run on the loader) and from every block
+ * it runs, so a replaced worker thread is picked up again.
+ */
+internal class ExecutorLocalIo(private val executor: Executor) : LocalIo {
+    @Volatile private var owner: Thread? = null
+
+    fun markCurrentThread() {
+        owner = Thread.currentThread()
+    }
+
+    fun onOwnerThread(): Boolean = Thread.currentThread() === owner
+
+    override fun <T> call(block: () -> T): T {
+        if (onOwnerThread()) return block()
+        val task = FutureTask(Callable {
+            owner = Thread.currentThread()
+            block()
+        })
+        executor.execute(task)
+        try {
+            return task.get()
+        } catch (e: ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+}
+
+/**
+ * The cloud as the last restore source at launch, for a game with NO save on this device and
+ * none in slot.'s mirror or backups (those are SaveUi.restoreOnLaunch's, asked first).
+ *
+ * It remembers what it downloaded, so that after a restore the three-way base can be recorded
+ * (as a PULL_NEW sync would): otherwise the first save made on top of the restored copy would
+ * look like a never-synced change on both sides and be ASKed about.
+ */
+internal class CloudMissingSave(
+    dav: WebDavApi,
+    private val index: SaveIndex,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    sealed class Result {
+        /** A local save exists, the mirror/backups have a copy (SaveUi's business), nothing is
+         *  in the cloud, or the cloud was not asked: go on with the normal launch check. */
+        object NotNeeded : Result()
+
+        /** The cloud could not be asked within the launch budget. */
+        data class Unreachable(val failure: DavFailure) : Result()
+
+        object Declined : Result()
+
+        data class Restored(val keys: List<SaveKey>, val baseRecorded: Boolean, val warning: String?) : Result()
+
+        data class Failed(val message: String) : Result()
+    }
+
+    private class Fetched(val bytes: ByteArray, val etag: String?)
+
+    private val client = dav
+    private val check = CloudSource(dav)
+    private val fetched = LinkedHashMap<String, Fetched>()
+    private var lastCheck: RemoteCheck? = null
+
+    /** The cloud as a [SaveSource]; [latest] is one stat within the launch budget. */
+    val source: SaveSource = object : SaveSource {
+        override val name: String = CloudSource.NAME
+
+        override fun latest(key: SaveKey): Candidate? {
+            val primary = key.withExt(SaveKinds.PRIMARY_EXT)
+            val r = check.check(primary)
+            lastCheck = r
+            val entry = (r as? RemoteCheck.Found)?.entry ?: return null
+            if (entry.size == 0L || entry.size > SaveKinds.MAX_SAVE) return null
+            return CloudSource.candidateOf(primary, entry)
+        }
+
+        override fun fetch(candidate: Candidate): Map<String, ByteArray> {
+            if (candidate.source != CloudSource.NAME) return emptyMap()
+            val out = LinkedHashMap<String, ByteArray>()
+            for (ext in SaveKinds.extsFor(candidate.key.core)) {
+                val r = client.get(CloudLayout.file(candidate.key.withExt(ext)), SaveKinds.MAX_SAVE)
+                if (r is DavOk) {
+                    val bytes = r.value.bytes
+                    if (bytes.isNotEmpty() && bytes.size <= SaveKinds.MAX_SAVE) {
+                        out[ext] = bytes
+                        fetched[ext] = Fetched(bytes, r.value.etag)
+                    }
+                }
+            }
+            return out
+        }
+    }
+
+    /**
+     * @param localSources the F sources (mirror, backup), asked before the cloud.
+     * @param askNetwork false skips the cloud (wait OFF and no "has cloud save" flag).
+     * @param recordBase false while the first sync is not confirmed (recording a base would
+     *   end "first sync" without the player ever seeing the plan).
+     * @param ask the blocking question; true = use the cloud copy.
+     */
+    fun run(
+        game: LibraryGame,
+        locator: SaveLocator,
+        localSources: List<SaveSource>,
+        restore: SaveRestore,
+        askNetwork: Boolean,
+        recordBase: Boolean,
+        ask: (Candidate) -> Boolean,
+    ): Result {
+        val sources = if (askNetwork) localSources + source else localSources
+        val decision = LaunchRestoreEvents(locator, sources).beforeLaunch(game)
+        if (decision !is LaunchDecision.Offer) {
+            val c = lastCheck
+            return if (c is RemoteCheck.Unreachable) Result.Unreachable(c.failure) else Result.NotNeeded
+        }
+        val candidate = decision.candidate
+        if (candidate.source != CloudSource.NAME) return Result.NotNeeded
+        if (!ask(candidate)) return Result.Declined
+        return when (val r = restore.restore(game, candidate, source)) {
+            is RestoreResult.Failed -> Result.Failed(r.message)
+            is RestoreResult.Done -> {
+                var recorded = false
+                if (recordBase) {
+                    val now = clock()
+                    for (key in r.keys) {
+                        val f = fetched[key.ext] ?: continue
+                        val sha = sha256Hex(f.bytes)
+                        index.update(key) { it.copy(cloudBaseSha = sha, cloudEtag = f.etag, cloudSyncedAt = now) }
+                        recorded = true
+                    }
+                }
+                Result.Restored(r.keys, recorded, r.warning)
+            }
+        }
+    }
+}
