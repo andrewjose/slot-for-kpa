@@ -1101,6 +1101,15 @@ open class MainActivity : Activity() {
                                 }
                             }
                         }
+                        // Ejected (3.0.17): slot.'s private mirror and the
+                        // optional exit backup, after the save is exported.
+                        if (payload.optBoolean("exited")) {
+                            try {
+                                saveUi.onGameExited(uri, payload.getString("core"))
+                            } catch (error: Exception) {
+                                Log.w(TAG, "Save exit hook failed", error)
+                            }
+                        }
                     }
                 }
             } catch (error: Exception) {
@@ -2022,6 +2031,13 @@ open class MainActivity : Activity() {
                     shareGbaSaves = storage.shareGbaSaves,
                     saveStem = { stem -> nativeSaveStem(filesDir.absolutePath, core, rawUri, stem) ?: stem })
                 if (discSet != null) DiscGroups.adoptDiscSave(shared.saveLocal, discSet.discs.map { it.second })
+                // No save anywhere for this game but slot.'s mirror or a
+                // backup has one: offer it (3.0.17). Never stops a launch.
+                try {
+                    saveUi.restoreOnLaunch(rawUri, name, ext, core)
+                } catch (error: Exception) {
+                    Log.w(TAG, "Restore on launch skipped", error)
+                }
                 // A save folder that can't be read no longer stops the game
                 // (backport of upstream 39db0c3): it starts with slot.'s own
                 // saves, and nothing is copied to the folder this time, so a
