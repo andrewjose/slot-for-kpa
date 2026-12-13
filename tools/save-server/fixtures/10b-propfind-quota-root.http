@@ -1,0 +1,14 @@
+PROPFIND / HTTP/1.1
+Depth: 0
+Content-Type: application/xml
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+Content-Length: 111
+
+<?xml version="1.0"?><propfind xmlns="DAV:"><prop><quota-used-bytes/><quota-available-bytes/></prop></propfind>
+### EXPECT
+status: 207
+body-contains: <D:href>/</D:href>
+body-contains: <D:quota-used-bytes>
+body-contains: <D:quota-available-bytes>
+header: Date

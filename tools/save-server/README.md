@@ -10,7 +10,7 @@ slot's Settings > Library > Cloud Saves talks to it. Two ways to run it, same be
 | Start | `docker compose up -d` | `start-save-server.bat` (desktop shortcut) |
 
 Files here: `docker-compose.yml`, `save_server.py`, `test_save_server.py`, `fixtures/*.http`, `start-save-server.bat`,
-`make-desktop-shortcut.ps1`, `RESUME.md`, `AGENTS.md`.
+`make-desktop-shortcut.ps1`, `snapshot.py`, `snapshot.bat`, `make-snapshot-task.ps1`, `test_snapshot.py`, `RESUME.md`, `AGENTS.md`.
 
 ## Level 1: plain language
 
@@ -23,7 +23,12 @@ Quick start (Windows, no Docker):
 1. Double-click `make-desktop-shortcut.ps1` (right-click > Run with PowerShell) once to get a desktop shortcut.
 2. Run the shortcut. First time it asks for a user name and password. Leave the window open.
 3. In a terminal: `tailscale serve --bg --https=443 http://127.0.0.1:8080`
-4. In slot: Settings > Library > Cloud Saves. Server address `https://<pc>.<tailnet>.ts.net/`, your user, password, a device name. Sync Mode (Options) starts on MANUAL: press SYNC NOW to sync; switch to AUTOMATIC for sync on eject and launch checks.
+4. Once: run `make-snapshot-task.ps1` (right-click > Run with PowerShell). It asks first, then sets up a nightly backup copy of your saves and a desktop shortcut "slot Save Server - Snapshot now".
+5. In slot: Settings > Library > Cloud Saves. Server address `https://<pc>.<tailnet>.ts.net/`, your user, password, a device name. Sync Mode (Options) starts on MANUAL: press SYNC NOW to sync; switch to AUTOMATIC for sync on eject and launch checks.
+
+Backups: every night at 03:00 the server's data folder is copied to a `snapshots` folder next to it (only if something changed). The newest 14 copies
+are kept, plus the first one of each month. To get an old save back, see "Restoring from a snapshot" below.
+The server also tells slot how much space the saves use and how much is free on the drive, and slot compares the PC's clock with your phone's before it trusts "newest wins".
 
 ## Level 2: for software engineers
 
@@ -71,10 +76,47 @@ if the machine name does.
 automatically; delete old versions by hand in the `data/` folder if it grows. The restore path is: copy a version back over
 the live file (rename it), and the next sync treats it as a normal change.
 
+### Snapshots (nightly backup)
+
+`_versions/` keeps replaced saves, but it lives in the same folder as the live data, so a disk failure or a bad manual edit takes both. `snapshot.py` is
+the second line of defence: a stdlib script that copies `data/` into `snapshots/data-YYYYMMDD-HHMMSS/` (think `rsync --link-dest`: files unchanged since the
+previous snapshot are hard-linked, so ten snapshots of a mostly static 1 GB folder cost little more than 1 GB). Nothing changed since the last snapshot
+-> nothing is made (a cheap hash of relative path + size + mtime, no file contents read). Retention: newest 14 plus the first snapshot of each of the last 12 months.
+It only reads `data/`, and only ever deletes whole `data-YYYYMMDD-HHMMSS` folders directly inside the snapshots folder.
+
+- Default snapshots folder: `snapshots\` beside `data\`. For a second drive: `snapshot.bat --dest E:\slot-snapshots` (a hard link cannot cross drives, so every file is simply copied there;
+  to make the nightly task use another folder, edit the task action arguments or put `--dest` in `snapshot.bat` after `snapshot.py`).
+- Flags: `--data`, `--dest`, `--keep 14`, `--keep-months 12`, `--force` (snapshot even if unchanged), `--dry-run`, `--list`, `--restore NAME --to DIR [--file REL]`.
+- `make-snapshot-task.ps1` (no parameters, asks y/n first) registers the Task Scheduler task `slot Save Server - Snapshot` (daily 03:00, current user, only while logged on,
+  runs at next login if the PC was off, one instance at a time) and creates the desktop shortcut `slot Save Server - Snapshot now`. Run it again to replace the task.
+  Check: `Start-ScheduledTask -TaskName 'slot Save Server - Snapshot'` or Task Scheduler > Task Scheduler Library. Remove: `Unregister-ScheduledTask -TaskName 'slot Save Server - Snapshot'`.
+- Safe while the server runs: uploads replace files atomically, so a snapshot sees each save either before or after an upload, never half of one; in-flight `.upload-*` files are skipped.
+- Moving to Unraid: use the same script with Python there, or a cron job around `rsync -a --link-dest`; the `data/` layout is the same.
+
+#### Restoring from a snapshot
+
+Restore never writes into `data\`. Stop the server first for a whole-folder restore (and restart it afterwards, so the ETag cache is rebuilt).
+
+- List: `snapshot.bat --list` (or `python3 snapshot.py --list`).
+- One save: `snapshot.bat --restore data-20261213-030000 --to restored\Game.srm --file slot-saves/GBA/Game.srm`, then copy `restored\Game.srm` over the live file in
+  `data\slot-saves\GBA\` (or just copy it straight out of `snapshots\data-...\slot-saves\GBA\` in Explorer; the snapshot files are normal files, never edit them).
+  The next sync sees an ordinary local change on the server side and the client's three-way merge handles it; the replaced copy is not in `_versions/`, so keep the old file if unsure.
+- Whole data folder: stop the server; `snapshot.bat --restore data-20261213-030000 --to restored`; rename `data` to `data-broken` and `restored` to `data`; start the server.
+  (`--to` must be a new or empty folder and may not be `data` itself.)
+
 ### Python fallback
 
 `python3 save_server.py DATA_DIR --htpasswd config/htpasswd` (flags: `--bind`, `--port` 8080, `--user/--password`,
 `--max-mb` 64, `--no-auth` for tests only, `--make-htpasswd USER [--password P]`). Do not bind a non-loopback address without TLS in front.
+
+### Quota and clock check for the client
+
+- Quota: PROPFIND on the root `/` returns the RFC 4331 properties `quota-used-bytes` (total size of all files under the data folder, upload temp files excluded, cached for 60 s)
+  and `quota-available-bytes` (free space on the volume holding the data folder) when the request body names them, and a PROPFIND `Depth: 0` of `/slot-saves/` returns
+  them always. They appear on the collection itself only, not on its children, and never on a Depth 1 listing unless requested. slot reads them for its status line and falls back to
+  summing the `getcontentlength` values it lists when they are absent (rclone, other servers). `docker-compose` (rclone) answers them its own way or not at all.
+- Clock check: every response (including 401, 304 and errors) carries the standard `Date` header in RFC 7231 form (`Sun, 13 Dec 2026 03:00:00 GMT`, from the server's clock).
+  slot compares it with the phone's clock to warn about clock skew before trusting "newest wins". Make sure the PC's clock is set automatically.
 
 ## Level 3: deep technical
 
@@ -84,7 +126,7 @@ the live file (rename it), and the next sync treats it as a normal change.
 |---|---|
 | any, no/invalid Basic | 401 + `WWW-Authenticate: Basic realm="slot-saves"` (constant-time compare, unknown user costs the same) |
 | OPTIONS | 200, `DAV: 1`, `Allow: OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY` |
-| PROPFIND | `Depth: 0` or `1` -> 207 multistatus with `getlastmodified`, `resourcetype`, and for files `getcontentlength`, `getetag`. Missing -> 404, `infinity`/absent Depth -> 403. Request body ignored (fixed property set). Hrefs percent-encoded, collections end in `/`. In-flight `.upload-*` temp files hidden. |
+| PROPFIND | `Depth: 0` or `1` -> 207 multistatus with `getlastmodified`, `resourcetype`, and for files `getcontentlength`, `getetag`; the root (when the body names `quota-`) and `slot-saves/` at Depth 0 also get `quota-used-bytes` and `quota-available-bytes` (RFC 4331; see "Quota and clock check"). Missing -> 404, `infinity`/absent Depth -> 403. Request body ignored (fixed property set). Hrefs percent-encoded, collections end in `/`. In-flight `.upload-*` temp files hidden. |
 | GET / HEAD | 200 with `ETag`, `Last-Modified`; `If-None-Match` match -> 304; collection -> 405; missing -> 404. No Range support. |
 | PUT | 201 new / 204 replaced, `ETag` of the stored bytes in the response. Missing parent -> 409, target is a collection -> 405, `If-Match` fail (or file missing) -> 412, `If-None-Match` hit -> 412, no length -> 411, over `--max-mb` -> 413. Content-Length and chunked bodies both work. |
 | MKCOL | 201; exists -> 405; missing parent -> 409; body -> 415 |
@@ -93,6 +135,7 @@ the live file (rename it), and the next sync treats it as a normal change.
 
 Path handling: percent-decoded per segment; `.`/`..`, `/` or `\` inside a segment, NUL, control characters and the `.upload-` prefix are refused
 (400/403); the resolved real path must stay inside the root (symlink escape -> 403).
+Every response has a `Date` header (RFC 7231 IMF-fixdate, GMT).
 Logging records method, path and status only, never headers.
 ETags are cached per path keyed on (mtime_ns, size) and recomputed on change, so they follow content, not time. Because a file
 that changes without changing size within the same mtime tick is theoretically possible, edit data only through the server or
@@ -123,6 +166,9 @@ restart it after manual edits.
 
 ### Tests
 
-`python3 -I test_save_server.py` (24 tests, about 0.6 s): every method and status, conditional PUT including a concurrent race (exactly one winner),
+`python3 -I test_save_server.py` (28 tests, about 0.8 s): every method and status, conditional PUT including a concurrent race (exactly one winner),
 chunked upload, temp-file cleanup, traversal (including encoded and symlink), 413, keep-alive after an error, htpasswd round trip and a known `{SHA}` vector, fixture replay.
-`python3 -m py_compile save_server.py test_save_server.py`.
+`python3 -I test_snapshot.py` (14 tests): snapshot copy, unchanged skip, change/force, temp files ignored, dry run, hard links and independence, retention (newest N + first of month), prune never leaves
+the snapshots folder (links, odd names, other folders untouched), data/dest nesting refused, stale work folder cleanup, custom `--dest`, restore of one file and of the whole snapshot, restore refusals, CLI.
+`python3 -m py_compile save_server.py test_save_server.py snapshot.py test_snapshot.py`. `snapshot.bat` and the two `.ps1` scripts were reviewed by hand only (no Windows here); run
+`snapshot.bat --dry-run` once before relying on the task.

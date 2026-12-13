@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for save_server.py. Run:  python3 -I test_save_server.py   (stdlib only, temp dir, loopback port)."""
 import base64
+import email.utils
 import hashlib
 import http.client
 import os
@@ -8,6 +9,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -344,6 +346,68 @@ class Htpasswd(unittest.TestCase):
 
     def test_known_sha_vector(self):  # matches `htpasswd -nbs test secret`
         self.assertEqual(save_server.make_htpasswd_line("test", "secret"), "test:{SHA}5en6G6MezRroT3XKqkdPOmY/BfQ=")
+
+
+class QuotaAndDate(Base):
+    NS = {"D": "DAV:"}
+
+    def props(self, path, depth, body=None):
+        r, data = self.req("PROPFIND", path, body, {"Depth": depth})
+        self.assertEqual(r.status, 207)
+        return ET.fromstring(data).findall("D:response", self.NS)[0], data
+
+    def test_quota_on_root_when_requested(self):
+        self.mk("/slot-saves/")
+        self.put("/slot-saves/a.srm", b"12345")
+        self.put("/slot-saves/b.srm", b"xyz")
+        body = b'<?xml version="1.0"?><propfind xmlns="DAV:"><prop><quota-used-bytes/><quota-available-bytes/></prop></propfind>'
+        resp, _ = self.props("/", "0", body)
+        self.assertEqual(resp.find(".//D:quota-used-bytes", self.NS).text, "8")
+        free = int(resp.find(".//D:quota-available-bytes", self.NS).text)
+        self.assertGreater(free, 0)
+        self.assertEqual(free // (1 << 20), save_server.shutil.disk_usage(self.tmp.name).free // (1 << 20))
+        resp, data = self.props("/", "0")   # not requested: not sent
+        self.assertNotIn(b"quota-", data)
+
+    def test_quota_always_on_slot_saves_depth0(self):
+        self.mk("/slot-saves/")
+        self.put("/slot-saves/a.srm", b"1234")
+        resp, _ = self.props("/slot-saves/", "0")
+        self.assertEqual(resp.find(".//D:quota-used-bytes", self.NS).text, "4")
+        self.assertIsNotNone(resp.find(".//D:quota-available-bytes", self.NS))
+        _, data = self.req("PROPFIND", "/slot-saves/", headers={"Depth": "1"})
+        self.assertNotIn(b"quota-", data)                # Depth 1 listing without a request: unchanged
+        _, data = self.req("PROPFIND", "/slot-saves/", b"<propfind xmlns='DAV:'><prop><quota-used-bytes/></prop></propfind>",
+                           {"Depth": "1"})
+        self.assertEqual(data.count(b"<D:quota-used-bytes>"), 1)   # only on the collection itself, not its children
+        self.mk("/slot-saves/GBA/")
+        _, data = self.req("PROPFIND", "/slot-saves/GBA/", headers={"Depth": "0"})
+        self.assertNotIn(b"quota-", data)
+
+    def test_quota_used_ignores_temp_files_and_is_cached(self):
+        self.mk("/slot-saves/")
+        self.put("/slot-saves/a.srm", b"1234")
+        with open(os.path.join(self.tmp.name, "slot-saves", ".upload-x"), "wb") as fh:
+            fh.write(b"9" * 100)
+        self.assertEqual(self.srv.quota_used(), 4)
+        self.put("/slot-saves/b.srm", b"123456")
+        self.assertEqual(self.srv.quota_used(), 4)       # cached for QUOTA_TTL
+        self.srv._quota = (self.srv._quota[0] - save_server.QUOTA_TTL - 1, 4)
+        self.assertEqual(self.srv.quota_used(), 10)      # expired: recomputed
+
+    def test_date_header_is_rfc7231_and_current(self):
+        for method, path, auth in (("GET", "/", True), ("GET", "/", False), ("OPTIONS", "/", True),
+                                   ("PROPFIND", "/", True), ("GET", "/missing", True)):
+            r, _ = self.req(method, path, headers={"Depth": "0"}, auth=auth)
+            d = r.getheader("Date")
+            self.assertIsNotNone(d, (method, path, r.status))
+            self.assertRegex(d, r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$")
+            t = email.utils.parsedate_to_datetime(d)
+            self.assertLess(abs(t.timestamp() - time.time()), 5)
+        self.put("/f.srm", b"x")
+        r, _ = self.req("GET", "/f.srm", headers={"If-None-Match": etag(b"x")})
+        self.assertEqual(r.status, 304)
+        self.assertIsNotNone(r.getheader("Date"))
 
 
 class Fixtures(Base):

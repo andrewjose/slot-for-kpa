@@ -19,6 +19,7 @@ import secrets
 import shutil
 import sys
 import threading
+import time
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlsplit
@@ -27,6 +28,8 @@ from xml.sax.saxutils import escape
 TMP_PREFIX = ".upload-"
 ALLOW = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY"
 REALM = "slot-saves"
+QUOTA_TTL = 60  # seconds the data-dir size is cached (walking a big tree on every PROPFIND would be wasteful)
+QUOTA_URLS = ("/", "/slot-saves")
 LOCK = threading.Lock()  # serialises every mutation so the conditional checks are atomic
 
 
@@ -69,6 +72,31 @@ class SaveServer(ThreadingHTTPServer):
         self.max_bytes = max_bytes
         self._etags = {}            # path -> (mtime_ns, size, etag)
         self._etag_lock = threading.Lock()
+        self._quota = None          # (monotonic time, bytes)
+        self._quota_lock = threading.Lock()
+
+    def quota_used(self):
+        """Total bytes of regular files under the data root (upload temp files excluded), cached for QUOTA_TTL s."""
+        now = time.monotonic()
+        with self._quota_lock:
+            if self._quota is not None and now - self._quota[0] < QUOTA_TTL:
+                return self._quota[1]
+        total = 0
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            for f in filenames:
+                if f.startswith(TMP_PREFIX):
+                    continue
+                try:
+                    total += os.stat(os.path.join(dirpath, f)).st_size
+                except OSError:
+                    pass
+        with self._quota_lock:
+            self._quota = (now, total)
+        return total
+
+    def quota_available(self):
+        """Free bytes on the volume that holds the data root (what a new upload can still use)."""
+        return shutil.disk_usage(self.root).free
 
     def etag_for(self, path):
         st = os.stat(path)
@@ -269,7 +297,7 @@ class Handler(BaseHTTPRequestHandler):
         self._read_body()
         self._send(200, headers={"DAV": "1", "Allow": ALLOW, "MS-Author-Via": "DAV"})
 
-    def _prop_entry(self, fs, url):
+    def _prop_entry(self, fs, url, quota=False):
         st = os.stat(fs)
         is_dir = os.path.isdir(fs)
         href = quote(url, safe="/")
@@ -278,6 +306,9 @@ class Handler(BaseHTTPRequestHandler):
         props = ["<D:getlastmodified>%s</D:getlastmodified>" % rfc1123(st.st_mtime)]
         if is_dir:
             props.append("<D:resourcetype><D:collection/></D:resourcetype>")
+            if quota:  # RFC 4331
+                props.append("<D:quota-used-bytes>%d</D:quota-used-bytes>" % self.server.quota_used())
+                props.append("<D:quota-available-bytes>%d</D:quota-available-bytes>" % self.server.quota_available())
         else:
             props.append("<D:resourcetype/>")
             props.append("<D:getcontentlength>%d</D:getcontentlength>" % st.st_size)
@@ -286,14 +317,17 @@ class Handler(BaseHTTPRequestHandler):
                 "<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>") % (escape(href), "".join(props))
 
     def h_propfind(self):
-        self._read_body()  # body (allprop/prop) is ignored: the fixed property set is always returned
+        body = self._read_body()  # body (allprop/prop) is otherwise ignored: the fixed property set is always returned
         fs, url = self._resolve(self.path)
         depth = self.headers.get("Depth", "infinity").strip().lower()
         if depth not in ("0", "1"):
             raise HttpError(403, "Depth must be 0 or 1")
         if not os.path.exists(fs):
             raise HttpError(404, "not found")
-        out = [self._prop_entry(fs, url)]
+        # RFC 4331 quota properties, on the root collection when the request names them, and always on
+        # Depth 0 of slot-saves/ (a client that sends no body, or rclone-style probing, still gets them).
+        quota = os.path.isdir(fs) and (b"quota-" in body or (depth == "0" and url == "/slot-saves"))
+        out = [self._prop_entry(fs, url, quota and url in QUOTA_URLS)]
         if depth == "1" and os.path.isdir(fs):
             for name in sorted(os.listdir(fs)):
                 if name.startswith(TMP_PREFIX):
