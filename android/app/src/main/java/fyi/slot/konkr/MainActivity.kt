@@ -1942,6 +1942,12 @@ open class MainActivity : Activity() {
         launchPreparingAt = queuedAt
         LaunchBoost.loadUp()
         gameLoader.execute {
+            // A launch that stops here never reaches PLAYING: import and restore need not wait
+            // out LaunchWindow for it (review L2).
+            fun stopLaunch(message: String) {
+                launchPreparingAt = 0L
+                nativeGameError(rawUri, message)
+            }
             LaunchBoost.join(this@MainActivity)
             LaunchBoost.loadUp()
             val launchStart = SystemClock.elapsedRealtime()
@@ -2068,7 +2074,7 @@ open class MainActivity : Activity() {
                         } catch (error: RetroArchStorage.FolderSaveChanged) {
                             folderChoice = askFolderSave()
                             if (folderChoice == null) {
-                                nativeGameError(rawUri, "Save choice cancelled")
+                                stopLaunch("Save choice cancelled")
                                 return@execute
                             }
                         } catch (error: RetroArchStorage.SaveConflict) {
@@ -2079,7 +2085,7 @@ open class MainActivity : Activity() {
                             Log.w(TAG, "Conflicting mGBA/gpSP SRAM needs explicit choice", error)
                             when (val choice = askSharedGbaConflict()) {
                                 SharedGbaChoice.CANCEL -> {
-                                    nativeGameError(rawUri, "Shared save selection cancelled")
+                                    stopLaunch("Shared save selection cancelled")
                                     return@execute
                                 }
                                 SharedGbaChoice.MGBA, SharedGbaChoice.GPSP -> {
@@ -2114,11 +2120,11 @@ open class MainActivity : Activity() {
                     if (other.isNotEmpty()) {
                         val keepOther = askCoreSaveConflict(core, other)
                         if (keepOther == null) {
-                            nativeGameError(rawUri, "Shared save selection cancelled")
+                            stopLaunch("Shared save selection cancelled")
                             return@execute
                         }
                         if (!nativeShareResolve(savesDir, shared.stem, core, ext, target.absolutePath, keepOther)) {
-                            nativeGameError(rawUri, "Couldn't copy the chosen save; both are unchanged")
+                            stopLaunch("Couldn't copy the chosen save; both are unchanged")
                             return@execute
                         }
                     }
@@ -2138,7 +2144,7 @@ open class MainActivity : Activity() {
                             shared.shareGbaSaves, previous, core, exists)) {
                         when (askCoreSwitchResume(core)) {
                             CoreStateChoice.CANCEL -> {
-                                nativeGameError(rawUri, "Core switch cancelled")
+                                stopLaunch("Core switch cancelled")
                                 return@execute
                             }
                             CoreStateChoice.EXISTING -> {
