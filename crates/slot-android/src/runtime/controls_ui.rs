@@ -367,7 +367,8 @@ impl Engine {
                 self.controls_listen.is_some(), multiplayer, stick);
         let followed = if may_follow {
             let connected = self.connected_fps();
-            self.controls.follow_menu_pad(&fp, &connected)
+            let now = self.controls_now();
+            self.controls.follow_menu_pad(&fp, &connected, now)
         } else {
             false
         };

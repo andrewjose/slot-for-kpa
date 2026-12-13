@@ -1001,6 +1001,38 @@ fn a_pad_pressed_on_the_shelf_follows_but_not_on_the_controls_pages() {
 }
 
 #[test]
+fn one_handheld_listed_twice_does_not_swap_port_one_on_every_menu_press() {
+    // The Thor's own pad as an "Xbox" controller plus its gpio keys.
+    use crate::controls::{Device, BUILTIN, FOLLOW_COOLDOWN_MS};
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.controls = Default::default();
+    let xbox = Device { id: 5, name: "Xbox Wireless Controller".into(), fp: "xbox-fp".into(), sticks: true };
+    let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false };
+    engine.controllers_changed(vec![own, xbox]);
+    let press = |engine: &mut Engine, device: i32| {
+        engine.pad_key(device, 20, true, false);
+        engine.pad_key(device, 20, false, false);
+    };
+    press(&mut engine, 5);
+    assert_eq!(engine.controls.on_port(0), Some("xbox-fp"));
+    let rev = engine.controls_rev;
+    for _ in 0..3 {
+        press(&mut engine, 7);
+        press(&mut engine, 5);
+    }
+    assert_eq!(engine.controls.on_port(0), Some("xbox-fp"), "no flip-flop within 3 s");
+    assert_eq!(engine.controls.on_port(1), Some(BUILTIN));
+    assert_eq!(engine.controls_rev, rev, "nothing saved on those presses");
+    // A fake clock: 3 s with no press from Port 1's controller.
+    let later = std::time::Duration::from_millis(FOLLOW_COOLDOWN_MS + 1);
+    engine.born = engine.born.checked_sub(later).expect("monotonic clock has room");
+    press(&mut engine, 7);
+    assert_eq!(engine.controls.on_port(0), Some(BUILTIN), "after 3 s the handheld's own keys follow");
+    assert_eq!(engine.controls.on_port(1), Some("xbox-fp"));
+}
+
+#[test]
 fn shader_settings_open_from_a_home_consoles_shader_row() {
     use crate::lcd_params::{LcdPage, LcdSettings};
     use crate::settings::Shader;

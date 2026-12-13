@@ -168,7 +168,26 @@ pub struct Controls {
     /// A pad used in a menu becomes Player 1. Missing in 3.0.15 files = ON.
     /// Append new fields after this one: saved Controls keys are append-only.
     pub follow_menu_pad: bool,
+    /// When each controller last pressed a button in a menu. Not saved.
+    #[serde(skip)]
+    pub menu_presses: MenuPresses,
 }
+
+/// How long Port 1's controller keeps Port 1 after its own last menu press:
+/// one handheld Android lists as two controllers (the Thor's "Xbox" pad and
+/// its gpio keys) must not swap Port 1 back and forth press by press.
+pub const FOLLOW_COOLDOWN_MS: u64 = 3_000;
+
+/// Each controller's last menu press, on the engine's monotonic clock (ms).
+/// Moment-to-moment state, not a setting: never saved, and never part of
+/// what makes two `Controls` equal.
+#[derive(Clone, Debug, Default)]
+pub struct MenuPresses(BTreeMap<String, u64>);
+
+impl PartialEq for MenuPresses {
+    fn eq(&self, _: &Self) -> bool { true }
+}
+impl Eq for MenuPresses {}
 
 impl Default for Controls {
     fn default() -> Self {
@@ -176,6 +195,7 @@ impl Default for Controls {
             ports: [BUILTIN.to_owned(), String::new()], pads: BTreeMap::new(),
             systems: BTreeMap::new(), games: BTreeMap::new(), hotkeys: Hotkeys::default(),
             builtin_sticks: false, menu_swap_ab: false, follow_menu_pad: true,
+            menu_presses: MenuPresses::default(),
         }
     }
 }
@@ -270,9 +290,18 @@ impl Controls {
     /// old Port 1 owner, often the handheld's own controls, keeps a port and
     /// still plays as Player 2). Only a third pad pressing while Port 2 holds
     /// someone else leaves the old Port 1 owner on no port: Port 2 is never
-    /// taken from a pad that is on it. True when the ports changed.
-    pub fn follow_menu_pad(&mut self, fp: &str, connected: &[String]) -> bool {
-        if !self.follow_menu_pad || fp.is_empty() || self.on_port(0) == Some(fp)
+    /// taken from a pad that is on it.
+    ///
+    /// `now` is the engine's monotonic clock (ms). Every call records the
+    /// press; nothing moves while Port 1's controller itself pressed a menu
+    /// button less than FOLLOW_COOLDOWN_MS ago. True when the ports changed.
+    pub fn follow_menu_pad(&mut self, fp: &str, connected: &[String], now: u64) -> bool {
+        if fp.is_empty() { return false; }
+        let owner_busy = self.on_port(0).filter(|owner| *owner != fp)
+            .and_then(|owner| self.menu_presses.0.get(owner))
+            .is_some_and(|last| now.saturating_sub(*last) < FOLLOW_COOLDOWN_MS);
+        self.menu_presses.0.insert(fp.to_owned(), now);
+        if !self.follow_menu_pad || owner_busy || self.on_port(0) == Some(fp)
             || !connected.iter().any(|connected| connected == fp)
         {
             return false;
@@ -1436,7 +1465,7 @@ mod tests {
         let mut controls = Controls::default();
         let connected = vec![BUILTIN.into(), PAD.into()];
         assert!(controls.follow_menu_pad);
-        assert!(controls.follow_menu_pad(PAD, &connected));
+        assert!(controls.follow_menu_pad(PAD, &connected, 0));
         assert_eq!(controls.on_port(0), Some(PAD));
         assert_eq!(controls.on_port(1), Some(BUILTIN));
         assert!(!controls.claim_free_port(PAD), "follow already met and placed the pad");
@@ -1447,7 +1476,7 @@ mod tests {
         let mut controls = Controls::default();
         controls.follow_menu_pad = false;
         let connected = vec![BUILTIN.into(), PAD.into()];
-        assert!(!controls.follow_menu_pad(PAD, &connected));
+        assert!(!controls.follow_menu_pad(PAD, &connected, 0));
         assert_eq!(controls.on_port(0), Some(BUILTIN));
         assert!(controls.claim_free_port(PAD), "the old first-seen rule still runs next");
         assert_eq!(controls.on_port(0), Some(BUILTIN));
@@ -1473,7 +1502,7 @@ mod tests {
             let before = controls.clone();
             let connected = vec![BUILTIN.into(), PAD.into()];
             if follow_menu_button(moment, game_loaded, controls_page, listening, multiplayer, stick) {
-                controls.follow_menu_pad(PAD, &connected);
+                controls.follow_menu_pad(PAD, &connected, 0);
             }
             assert_eq!(controls, before, "the ineligible press changes no port");
         }
@@ -1485,7 +1514,7 @@ mod tests {
         controls.assign(0, "old-p1");
         controls.assign(1, "deliberate-p2");
         let connected = vec!["old-p1".into(), "deliberate-p2".into(), PAD.into()];
-        assert!(controls.follow_menu_pad(PAD, &connected));
+        assert!(controls.follow_menu_pad(PAD, &connected, 0));
         assert_eq!(controls.on_port(0), Some(PAD));
         assert_eq!(controls.on_port(1), Some("deliberate-p2"));
         assert_eq!(controls.port_of("old-p1"), None, "old Port 1 still works in menus, on no port");
@@ -1497,7 +1526,7 @@ mod tests {
         controls.assign(0, "old-p1");
         controls.assign(1, PAD);
         let connected = vec!["old-p1".into(), PAD.into()];
-        assert!(controls.follow_menu_pad(PAD, &connected));
+        assert!(controls.follow_menu_pad(PAD, &connected, 0));
         assert_eq!(controls.on_port(0), Some(PAD));
         assert_eq!(controls.on_port(1), Some("old-p1"), "a swap: the old Port 1 owner keeps a port");
     }
@@ -1509,11 +1538,11 @@ mod tests {
         assert!(controls.claim_free_port(PAD));
         assert_eq!((controls.on_port(0), controls.on_port(1)), (Some(BUILTIN), Some(PAD)));
         let connected = vec![BUILTIN.into(), PAD.into()];
-        assert!(controls.follow_menu_pad(PAD, &connected));
+        assert!(controls.follow_menu_pad(PAD, &connected, 0));
         assert_eq!(controls.on_port(0), Some(PAD));
         assert_eq!(controls.port_of(BUILTIN), Some(1), "the built-in pad is Player 2, not off");
         // And back: the two keep swapping, nobody is ever left off.
-        assert!(controls.follow_menu_pad(BUILTIN, &connected));
+        assert!(controls.follow_menu_pad(BUILTIN, &connected, FOLLOW_COOLDOWN_MS));
         assert_eq!((controls.on_port(0), controls.on_port(1)), (Some(BUILTIN), Some(PAD)));
     }
 
@@ -1522,11 +1551,34 @@ mod tests {
         let mut controls = Controls::default();
         controls.assign(0, PAD);
         let connected = vec![BUILTIN.into(), PAD.into()];
-        assert!(controls.follow_menu_pad(BUILTIN, &connected));
+        assert!(controls.follow_menu_pad(BUILTIN, &connected, 0));
         assert_eq!(controls.on_port(0), Some(BUILTIN));
         assert_eq!(controls.on_port(1), Some(PAD), "Port 2 was empty before the press");
-        assert!(!controls.follow_menu_pad(BUILTIN, &connected), "already Port 1: no change");
-        assert!(!controls.follow_menu_pad(PAD, &[BUILTIN.into()]), "a disconnected pad cannot follow");
+        assert!(!controls.follow_menu_pad(BUILTIN, &connected, 0), "already Port 1: no change");
+        assert!(!controls.follow_menu_pad(PAD, &[BUILTIN.into()], 10_000), "a disconnected pad cannot follow");
+    }
+
+    #[test]
+    fn port_one_stays_put_while_its_controller_pressed_a_menu_button_in_the_last_3_s() {
+        // One handheld listed twice (the Thor's "Xbox" pad and its gpio keys):
+        // presses arriving from both must not swap Port 1 press by press.
+        let mut controls = Controls::default();
+        controls.assign(0, "a");
+        let connected = vec!["a".into(), "b".into()];
+        let t = 50_000;
+        assert!(!controls.follow_menu_pad("a", &connected, t), "A already has Port 1");
+        assert!(!controls.follow_menu_pad("b", &connected, t + 1), "A pressed 1 ms ago");
+        assert!(!controls.follow_menu_pad("b", &connected, t + FOLLOW_COOLDOWN_MS - 1));
+        assert_eq!((controls.on_port(0), controls.on_port(1)), (Some("a"), None));
+        assert!(controls.follow_menu_pad("b", &connected, t + FOLLOW_COOLDOWN_MS), "3 s on: B follows");
+        assert_eq!((controls.on_port(0), controls.on_port(1)), (Some("b"), Some("a")));
+        // B pressed just now, so A's press right after moves nothing back.
+        assert!(!controls.follow_menu_pad("a", &connected, t + FOLLOW_COOLDOWN_MS + 500));
+        assert_eq!(controls.on_port(0), Some("b"));
+        // The presses are not a setting: never saved, never compared.
+        let saved = serde_json::to_string(&controls).unwrap();
+        assert!(!saved.contains("menu_presses"));
+        assert_eq!(serde_json::from_str::<Controls>(&saved).unwrap(), controls);
     }
 
     #[test]
