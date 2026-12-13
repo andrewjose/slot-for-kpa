@@ -38,7 +38,8 @@ class SaveImporterTest {
         val out = ByteArrayOutputStream()
         val w = SaveArchiveWriter(out)
         w.addSaveNames("")
-        for ((k, d, m) in saves) w.addSave(k, d, m, "folder", "GBA", "${k.stem}.gba")
+        // The manifest platform the exporter would write for the core (checked on import, review L4).
+        for ((k, d, m) in saves) w.addSave(k, d, m, "folder", if (k.core == "Geolith") "NEOGEO" else "GBA", "${k.stem}.gba")
         w.finish("t", "v", "d", false)
         return out.toByteArray()
     }

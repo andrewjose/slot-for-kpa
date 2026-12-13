@@ -125,13 +125,13 @@ class ImportPlanTest {
     @Test fun stemMatchIsCaseInsensitiveAndAcrossCoresWhenUnique() {
         val g = testGame("Pokemon Red.gb", "mGBA", platform = "GB")
         place(g)
-        val p = plan(archive(listOf(spec("Gambatte", "pokemon red", "srm", 1, 10))), listOf(g))
+        val p = plan(archive(listOf(spec("Gambatte", "pokemon red", "srm", 1, 10, platform = "GB"))), listOf(g))
         // "Gambatte" is not a library core, but the reader's known set here is built from the games only,
         // so the entry is rejected; widen the known set the way the importer does.
         assertEquals(0, p.items.size)
         val index = LibraryIndex(listOf(g))
         val contents = SaveArchiveReader.inspect(
-            opener(archive(listOf(spec("Gambatte", "pokemon red", "srm", 1, 10)))), listOf("mGBA", "Gambatte"),
+            opener(archive(listOf(spec("Gambatte", "pokemon red", "srm", 1, 10, platform = "GB")))), listOf("mGBA", "Gambatte"),
         )
         val p2 = ImportPlanner(index, locator).plan(contents)
         assertEquals(g, p2.items.single().game)
@@ -212,8 +212,25 @@ class ImportPlanTest {
         place(a)
         place(b)
         // exact (core, stem) match wins directly
-        val p = plan(archive(listOf(spec("FCEUmm", "Tetris", "srm", 1, 10))), listOf(a, b))
+        val p = plan(archive(listOf(spec("FCEUmm", "Tetris", "srm", 1, 10, platform = "NES"))), listOf(a, b))
         assertEquals(b, p.items.single().game)
+    }
+
+    // Review L4: the manifest's platform is checked before the core (mGBA runs GB and GBA).
+
+    @Test fun aGameBoySaveOnMgbaNeverGoesIntoTheGbaGameOfThatName() {
+        val gba = testGame("Tetris.gba", "mGBA")
+        place(gba)
+        val p = plan(archive(listOf(spec("mGBA", "Tetris", "srm", 1, 10, platform = "GB"))), listOf(gba))
+        assertNull(p.items.single().game)
+        assertEquals(ImportClass.NO_GAME, p.items.single().cls)
+    }
+
+    @Test fun gameBoyAndGameBoyColorCountAsOneSystem() {
+        val gb = testGame("Tetris.gb", "mGBA", platform = "GB")
+        place(gb)
+        val p = plan(archive(listOf(spec("mGBA", "Tetris", "srm", 1, 10, platform = "GBC"))), listOf(gb))
+        assertEquals(gb, p.items.single().game)
     }
 
     @Test fun extensionTheCoreDoesNotUseHasNoGame() {

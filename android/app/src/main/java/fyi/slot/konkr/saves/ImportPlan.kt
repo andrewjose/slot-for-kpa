@@ -174,7 +174,8 @@ internal class ImportPlanner(private val index: LibraryIndex, private val locato
     }
 
     private fun match(entry: ArchiveEntry, rows: List<SaveNameRow>): Match {
-        index.byCoreStem(entry.core, entry.stem)?.let { return Match(it, listOf(it), true) }
+        index.byCoreStem(entry.core, entry.stem)?.takeIf { samePlatform(it, entry) }
+            ?.let { return Match(it, listOf(it), true) }
         val plain = SaveNamesTsv.plainStem(rows, entry.stem)
         val stems = listOfNotNull(entry.stem, plain).distinctBy { it.lowercase(Locale.ROOT) }
         var ambiguous: List<LibraryGame> = emptyList()
@@ -197,14 +198,28 @@ internal class ImportPlanner(private val index: LibraryIndex, private val locato
 
     /**
      * A name-only match may cross cores of one system (a Gambatte save for a Game Boy game that
-     * mGBA runs) but never systems: Gambatte's Tetris.srm is not NES Tetris's save. [game] fits
-     * when it uses the entry's core, when the entry's core is one of the cores of [game]'s
-     * platform, or when the manifest names the same platform.
+     * mGBA runs) but never systems: Gambatte's Tetris.srm is not NES Tetris's save. When the
+     * manifest names the entry's platform, [game] must be on that system first (review L4: mGBA
+     * runs both GB and GBA, so the core alone does not tell). Then [game] fits when it uses the
+     * entry's core, when the entry's core is one of the cores of [game]'s platform, or when the
+     * manifest names the same platform.
      */
     private fun fits(game: LibraryGame, entry: ArchiveEntry): Boolean {
+        if (!samePlatform(game, entry)) return false
         if (game.core.equals(entry.core, ignoreCase = true)) return true
         if (Systems.coreFoldersFor(game.platform).any { it.equals(entry.core, ignoreCase = true) }) return true
         return entry.platform.isNotEmpty() && entry.platform.equals(game.platform, ignoreCase = true)
+    }
+
+    /**
+     * True when the entry names no platform, or names [game]'s, or a platform with the very same
+     * cores (GB and GBC, NES and FDS: one system under two extensions).
+     */
+    private fun samePlatform(game: LibraryGame, entry: ArchiveEntry): Boolean {
+        val named = entry.platform
+        if (named.isEmpty() || named.equals(game.platform, ignoreCase = true)) return true
+        val cores = Systems.coreFoldersFor(named)
+        return cores.isNotEmpty() && cores == Systems.coreFoldersFor(game.platform)
     }
 
     /** One game out of [hits]: the only one, or the only one on [core]; null when still several. */
