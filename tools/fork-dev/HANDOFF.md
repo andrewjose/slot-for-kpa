@@ -10,8 +10,10 @@ _Last updated 2026-12-12 15:22 PST by OpenCode (3.0.16 parity follow-up committe
 - New: `CloudStateSlots.kt`, `CloudStateSlotSync.kt`, `cloud/android/CloudManualStatesUi.kt`, `CloudManualStatesTest.kt`; edited `CloudStates.kt`, `CloudStatesUi.kt` (one line wiring `manualLocal`).
 
 ### HOW TO RESUME
-- Compile + JVM tests locally (cloud VM): `/tmp/kc/build319.sh` (kotlinc, from the 318 script), run JUnit from the repo root (fixtures are found relative to it). Expect 457 tests, 2 known `ImportPlanTest` stub failures. The Android glue (`CloudManualStatesUi.kt`) cannot be compiled locally: run the Checks workflow on a wip branch.
+- Compile + JVM tests locally (cloud VM): `/tmp/kc/build319.sh` (kotlinc, from the 318 script), run JUnit from the repo root (fixtures are found relative to it). Expect 469 tests, 2 known `ImportPlanTest` stub failures. The Android glue (`CloudManualStatesUi.kt`) cannot be compiled locally: run the Checks workflow on a wip branch.
 - Release only on Andrew's go: bump `versionName`, then push `build/test-apk-v2.2.2`.
+
+- 2026-12-13: added Library > Clean Up Save Names (Rust `save_names::plan/apply`, JNI, action 59, Kotlin `SaveNameCleanup` + `SaveUi.cleanUpSaveNames`, `docs/cloud-saves.md` section 7). Tests: slot-android 611 pass (`RUSTFLAGS="-L /tmp/egllib" cargo +stable test --lib --features runtime-tests`), JVM 469 (2 known stub failures).
 
 ### OPEN / PLAYTEST
 - Device test: take a state on device A, SYNC NOW, start the game on device B, check the new Polaroid and picture; delete it on B and sync again (must not return); SAF and private states folders.

@@ -32,6 +32,7 @@ import fyi.slot.konkr.saves.SaveLocation
 import fyi.slot.konkr.saves.SaveLocationKind
 import fyi.slot.konkr.saves.SaveLocator
 import fyi.slot.konkr.saves.SaveMirror
+import fyi.slot.konkr.saves.SaveNameCleanup
 import fyi.slot.konkr.saves.SaveRestore
 import fyi.slot.konkr.saves.SaveSource
 import fyi.slot.konkr.saves.SaveStore
@@ -485,6 +486,22 @@ internal class AndroidSaves(
         }
         return out
     }
+
+    /** The folders that can hold [game]'s saves and states, for Clean Up Save Names. */
+    private fun cleanupPlaces(game: LibraryGame): List<SaveNameCleanup.Place> {
+        val out = ArrayList<SaveNameCleanup.Place>()
+        val location = locator.location(game)
+        if (location != null) out.add(SaveNameCleanup.Place(location.store, location.coreDir, false))
+        if (location == null || location.kind != SaveLocationKind.PRIVATE_ONLY) {
+            out.add(SaveNameCleanup.Place(FileSaveStore(File(filesDir, "Saves")), game.core, false))
+        }
+        out.add(SaveNameCleanup.Place(FileSaveStore(File(filesDir, "States")), game.core, true))
+        locator.statesStore(game)?.let { out.add(SaveNameCleanup.Place(it, game.core, true)) }
+        return out
+    }
+
+    fun nameCleanup(plan: (String) -> String, apply: (String) -> String) =
+        SaveNameCleanup(::cleanupPlaces, plan, apply)
 
     /** Save states of a game: slot.'s private States/<Core>/ first, then a chosen states folder. */
     fun stateProvider(): StateProvider = StateProvider { game ->

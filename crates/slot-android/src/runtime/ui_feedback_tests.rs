@@ -1294,11 +1294,12 @@ fn library_save_rows_push_their_actions_and_older_rows_keep_theirs() {
     assert_eq!(MENU_TEXT[171], "Import Saves");
     assert_eq!(MENU_TEXT[172], "Save Backups");
     assert_eq!(MENU_TEXT[173], "Cloud Saves");
-    assert_eq!(MENU_TEXT.len(), 174);
-    assert_eq!(LIBRARY_ROWS.len(), 10);
-    assert_eq!(&LIBRARY_ROWS[7..], &[170, 171, 173]);
+    assert_eq!(MENU_TEXT[174], "Clean Up Save Names");
+    assert_eq!(MENU_TEXT.len(), 175);
+    assert_eq!(LIBRARY_ROWS.len(), 11);
+    assert_eq!(&LIBRARY_ROWS[7..], &[170, 171, 173, 174]);
     // Row 4 (Share Saves) toggles in place and keeps its overlay; the others close it.
-    let expected = [(0, 1), (1, 4), (2, 5), (3, 6), (5, 2), (6, 50), (7, 55), (8, 56), (9, 57)];
+    let expected = [(0, 1), (1, 4), (2, 5), (3, 6), (5, 2), (6, 50), (7, 55), (8, 56), (9, 57), (10, 59)];
     for (row, action) in expected {
         engine.overlay = ShelfOverlay::Library { row };
         UI_ACTION.lock().unwrap().clear();
@@ -1313,13 +1314,13 @@ fn library_save_rows_push_their_actions_and_older_rows_keep_theirs() {
     engine.handle(Input::Key(96, true));
     assert!(UI_ACTION.lock().unwrap().contains(&17));
     // The longer list scrolls: moving down from the last row wraps to the first.
-    engine.overlay = ShelfOverlay::Library { row: 9 };
-    assert_eq!(engine.menu_cursor(), (2, 9, 10));
+    engine.overlay = ShelfOverlay::Library { row: 10 };
+    assert_eq!(engine.menu_cursor(), (2, 10, 11));
     engine.handle(Input::Key(20, true));
     engine.handle(Input::Key(20, false));
     assert_eq!(engine.overlay, ShelfOverlay::Library { row: 0 });
-    assert_eq!(crate::controls::scroll_offset(9, LIBRARY_ROWS.len()),
-        crate::controls::scroll_offset(9, 10));
+    assert_eq!(crate::controls::scroll_offset(10, LIBRARY_ROWS.len()),
+        crate::controls::scroll_offset(10, 11));
 }
 
 #[test]

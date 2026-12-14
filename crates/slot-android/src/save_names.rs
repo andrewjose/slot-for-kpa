@@ -104,6 +104,9 @@ fn parse(text: &str) -> Vec<Row> {
     }).collect()
 }
 
+/// [`parse`] for the cleanup's JNI entry point.
+pub fn parse_rows(text: &str) -> Vec<Row> { parse(text) }
+
 fn render(rows: &[Row]) -> String {
     rows.iter().map(|r| format!("{}\t{}\t{}\t{}\n", r.family, r.uri, r.stem, r.assigned))
         .collect()
@@ -166,6 +169,107 @@ pub fn peek(storage: &Path, core: &str, uri: &str, stem: &str) -> String {
         Err(_) => return stem.to_owned(),
     };
     decide(&rows, &family, uri, stem).0
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cleanup of stale claims (3.0.19)
+// ---------------------------------------------------------------------------------------------
+
+/// A game of the library as the cleanup sees it: its save folder name (or core key), the
+/// ROM's document URI and its plain file stem (what `resolve` is asked with).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LibEntry {
+    pub core: String,
+    pub uri: String,
+    pub stem: String,
+}
+
+/// One game that holds a hashed save name only because ROMs that are no longer in the
+/// library hold the plain one: giving it back needs the claimants' rows removed and this
+/// game's row pointed at the plain name.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Fix {
+    pub family: String,
+    pub uri: String,
+    pub stem: String,
+    /// The name the game's saves have now ("Game [1a2b3c4d]").
+    pub hashed: String,
+    /// The name they get back (the plain stem).
+    pub plain: String,
+    /// URIs of the stale ROMs whose rows hold `plain`; every one is absent from the library.
+    pub stale: Vec<String>,
+}
+
+fn same_family(row_family: &str, family: &str) -> bool {
+    row_family == family || row_family == ANY_FAMILY
+}
+
+/// Pure plan. A fix is offered for a library game only when its own row says it was given a
+/// suffix, and EVERY row that holds the plain name in its family belongs to a ROM that is
+/// not in `library`. A game whose plain name is held by a ROM that is still in the library
+/// is left alone, as is a plain name two library games would both want (ambiguous).
+pub fn plan(rows: &[Row], library: &[LibEntry]) -> Vec<Fix> {
+    let live: std::collections::HashSet<&str> = library.iter().map(|e| e.uri.as_str()).collect();
+    let mut fixes: Vec<Fix> = Vec::new();
+    for entry in library {
+        if !clean(&entry.uri) || !clean(&entry.stem) || entry.core.contains(['\t', '\n', '\r']) {
+            continue;
+        }
+        let family = family(&entry.core);
+        let Some(own) = rows.iter().find(|r| r.uri == entry.uri && r.stem == entry.stem
+            && same_family(&r.family, &family)) else { continue };
+        if own.assigned == entry.stem { continue; }
+        let lower = entry.stem.to_lowercase();
+        let holders: Vec<&Row> = rows.iter().filter(|r| r.uri != entry.uri
+            && same_family(&r.family, &family) && r.assigned.to_lowercase() == lower).collect();
+        if holders.is_empty() || holders.iter().any(|r| live.contains(r.uri.as_str())) {
+            continue;
+        }
+        let mut stale: Vec<String> = holders.iter().map(|r| r.uri.clone()).collect();
+        stale.sort();
+        stale.dedup();
+        fixes.push(Fix {
+            family: own.family.clone(), uri: entry.uri.clone(), stem: entry.stem.clone(),
+            hashed: own.assigned.clone(), plain: entry.stem.clone(), stale,
+        });
+    }
+    // Two library games that would both take the same plain name: neither does.
+    let mut seen: std::collections::HashMap<(String, String), usize> = std::collections::HashMap::new();
+    for f in &fixes {
+        *seen.entry((family(&f.family), f.plain.to_lowercase())).or_default() += 1;
+    }
+    fixes.retain(|f| seen[&(family(&f.family), f.plain.to_lowercase())] == 1);
+    fixes
+}
+
+/// Applies fixes the caller has already made safe (the saves are copied to the plain name):
+/// under the registry lock it re-reads the rows, checks each fix still holds, removes the
+/// stale claimants' rows and points the game's row at the plain name, then rewrites the
+/// file once, atomically. Returns the URIs of the games that were changed. A fix whose rows
+/// changed in the meantime is skipped, never forced.
+pub fn apply(storage: &Path, fixes: &[Fix]) -> Result<Vec<String>, String> {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = storage.join(FILE);
+    let mut rows = parse(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?);
+    let mut done = Vec::new();
+    for fix in fixes {
+        let lower = fix.plain.to_lowercase();
+        let Some(own) = rows.iter().position(|r| r.uri == fix.uri && r.stem == fix.stem
+            && r.assigned == fix.hashed && r.family == fix.family) else { continue };
+        let fam = family(&fix.family);
+        let holders: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| r.uri != fix.uri
+            && same_family(&r.family, &fam) && r.assigned.to_lowercase() == lower)
+            .map(|(i, _)| i).collect();
+        if holders.is_empty() || holders.iter().any(|&i| !fix.stale.contains(&rows[i].uri)) {
+            continue;
+        }
+        rows[own].assigned = fix.plain.clone();
+        for &i in holders.iter().rev() { rows.remove(i); }
+        done.push(fix.uri.clone());
+    }
+    if done.is_empty() { return Ok(done); }
+    slot_store::atomic_write(&path, render(&rows).as_bytes()).map_err(|e| e.to_string())?;
+    Ok(done)
 }
 
 #[cfg(test)]
@@ -306,5 +410,122 @@ mod tests {
         // The same family would get the hash at launch, and peek says so.
         assert_eq!(peek(dir.path(), "Gambatte", "content://g/Zelda.gb", "Zelda"),
             format!("Zelda{}", suffix("content://g/Zelda.gb")));
+    }
+
+    fn lib(core: &str, uri: &str, stem: &str) -> LibEntry {
+        LibEntry { core: core.into(), uri: uri.into(), stem: stem.into() }
+    }
+
+    /// Old ROM claimed "Game", it is gone, the ROM now in the library got "Game [hash]".
+    fn stale_setup(dir: &Path) -> (String, String) {
+        let old = resolve(dir, "mGBA", "content://old/Game.gba", "Game");
+        let new = resolve(dir, "mGBA", "content://new/Game.gba", "Game");
+        (old, new)
+    }
+
+    #[test]
+    fn cleanup_plan_hands_the_plain_name_back_when_the_claimant_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = stale_setup(dir.path());
+        assert_eq!(old, "Game");
+        assert_ne!(new, "Game");
+        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
+        let fixes = plan(&rows, &[lib("mGBA", "content://new/Game.gba", "Game")]);
+        assert_eq!(fixes.len(), 1);
+        assert_eq!(fixes[0].hashed, new);
+        assert_eq!(fixes[0].plain, "Game");
+        assert_eq!(fixes[0].stale, vec!["content://old/Game.gba".to_string()]);
+    }
+
+    #[test]
+    fn cleanup_plan_leaves_games_alone_while_the_claimant_is_still_in_the_library() {
+        let dir = tempfile::tempdir().unwrap();
+        stale_setup(dir.path());
+        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
+        let both = [lib("mGBA", "content://old/Game.gba", "Game"), lib("mGBA", "content://new/Game.gba", "Game")];
+        assert!(plan(&rows, &both).is_empty());
+    }
+
+    #[test]
+    fn cleanup_plan_ignores_plain_games_other_families_and_case() {
+        let dir = tempfile::tempdir().unwrap();
+        // A NES row holding "Game" never blocks a handheld game: not a claimant at all.
+        resolve(dir.path(), "FCEUmm", "content://nes/Game.nes", "Game");
+        let hashed = resolve(dir.path(), "mGBA", "content://a/Game.gba", "Game");
+        assert_eq!(hashed, "Game");
+        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
+        assert!(plan(&rows, &[lib("mGBA", "content://a/Game.gba", "Game")]).is_empty());
+        // A case-only claimant counts, like decide().
+        let d2 = tempfile::tempdir().unwrap();
+        resolve(d2.path(), "mGBA", "content://old/GAME.gba", "GAME");
+        let h = resolve(d2.path(), "mGBA", "content://new/Game.gba", "Game");
+        assert_ne!(h, "Game");
+        let rows = parse(&std::fs::read_to_string(d2.path().join(FILE)).unwrap());
+        assert_eq!(plan(&rows, &[lib("mGBA", "content://new/Game.gba", "Game")]).len(), 1);
+    }
+
+    #[test]
+    fn cleanup_plan_skips_a_name_two_library_games_would_both_take() {
+        let dir = tempfile::tempdir().unwrap();
+        resolve(dir.path(), "mGBA", "content://old/Game.gba", "Game");
+        resolve(dir.path(), "mGBA", "content://b/Game.gba", "Game");
+        resolve(dir.path(), "mGBA", "content://c/Game.gba", "Game");
+        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
+        let library = [lib("mGBA", "content://b/Game.gba", "Game"), lib("mGBA", "content://c/Game.gba", "Game")];
+        assert!(plan(&rows, &library).is_empty());
+    }
+
+    #[test]
+    fn cleanup_apply_rewrites_rows_and_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, new) = stale_setup(dir.path());
+        resolve(dir.path(), "FCEUmm", "content://nes/Zelda.nes", "Zelda");
+        let library = [lib("mGBA", "content://new/Game.gba", "Game")];
+        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
+        let fixes = plan(&rows, &library);
+        assert_eq!(apply(dir.path(), &fixes).unwrap(), vec!["content://new/Game.gba".to_string()]);
+        assert_eq!(resolve(dir.path(), "mGBA", "content://new/Game.gba", "Game"), "Game");
+        // The old ROM's row is gone; unrelated rows stay.
+        let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert!(!text.contains("content://old/"), "{text}");
+        assert!(text.contains("content://nes/Zelda.nes") && !text.contains(&new), "{text}");
+        // Second run: nothing to plan, nothing to apply.
+        let rows = parse(&text);
+        assert!(plan(&rows, &library).is_empty());
+        assert!(apply(dir.path(), &fixes).unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(dir.path().join(FILE)).unwrap(), text);
+    }
+
+    #[test]
+    fn cleanup_apply_skips_a_fix_whose_rows_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        stale_setup(dir.path());
+        let library = [lib("mGBA", "content://new/Game.gba", "Game")];
+        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
+        let fixes = plan(&rows, &library);
+        // A ROM that was not in the library when planned claims the name meanwhile.
+        let mut forged = fixes[0].clone();
+        forged.stale = vec!["content://other/Game.gba".to_string()];
+        let before = std::fs::read(dir.path().join(FILE)).unwrap();
+        assert!(apply(dir.path(), &[forged]).unwrap().is_empty());
+        assert_eq!(std::fs::read(dir.path().join(FILE)).unwrap(), before);
+        // A missing registry is an error, never a creation.
+        let empty = tempfile::tempdir().unwrap();
+        assert!(apply(empty.path(), &fixes).is_err());
+    }
+
+    #[test]
+    fn cleanup_apply_keeps_legacy_three_column_claimants_blocking_until_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Saves")).unwrap();
+        // First-format rows have no family and meet every family.
+        std::fs::write(dir.path().join(FILE),
+            "content://old/Game.gba\tGame\tGame\nhandheld\tcontent://new/Game.gba\tGame\tGame [11223344]\n").unwrap();
+        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
+        let fixes = plan(&rows, &[lib("mGBA", "content://new/Game.gba", "Game")]);
+        assert_eq!(fixes.len(), 1);
+        assert_eq!(apply(dir.path(), &fixes).unwrap().len(), 1);
+        let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert_eq!(parse(&text).len(), 1, "{text}");
     }
 }

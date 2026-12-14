@@ -674,6 +674,47 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveStemPeek(
     env.new_string(name).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 
+/// Library > Clean Up Save Names, step 1: which games hold a hashed save name only
+/// because ROMs that are no longer in the library hold the plain one.
+/// `library_json` is `[{"core","uri","stem"}]`; the answer is the JSON of
+/// `save_names::plan` (`[]` when nothing qualifies or anything is unreadable).
+/// Never writes.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesPlan(
+    mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, library_json: JString<'_>,
+) -> jni::sys::jstring {
+    let get = |env: &mut JNIEnv<'_>, s: &JString<'_>| env.get_string(s).ok()
+        .map(|s| s.to_string_lossy().into_owned());
+    let (storage, json) = (get(&mut env, &storage), get(&mut env, &library_json));
+    let out = (|| {
+        let storage = storage?;
+        let library: Vec<crate::save_names::LibEntry> = serde_json::from_str(&json?).ok()?;
+        let text = std::fs::read_to_string(std::path::Path::new(&storage).join("Saves/SaveNames.tsv")).ok()?;
+        let rows = crate::save_names::parse_rows(&text);
+        serde_json::to_string(&crate::save_names::plan(&rows, &library)).ok()
+    })().unwrap_or_else(|| "[]".to_owned());
+    env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
+/// Step 2: applies fixes whose saves the caller has already copied to the plain name.
+/// `fixes_json` is the (sub)set of step 1's answer; the result is a JSON array of
+/// the URIs that were changed (`[]` on any problem, nothing written then).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesApply(
+    mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, fixes_json: JString<'_>,
+) -> jni::sys::jstring {
+    let get = |env: &mut JNIEnv<'_>, s: &JString<'_>| env.get_string(s).ok()
+        .map(|s| s.to_string_lossy().into_owned());
+    let (storage, json) = (get(&mut env, &storage), get(&mut env, &fixes_json));
+    let out = (|| {
+        let storage = storage?;
+        let fixes: Vec<crate::save_names::Fix> = serde_json::from_str(&json?).ok()?;
+        let done = crate::save_names::apply(std::path::Path::new(&storage), &fixes).ok()?;
+        serde_json::to_string(&done).ok()
+    })().unwrap_or_else(|| "[]".to_owned());
+    env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
 /// Readable from the GL renderer without consulting Android preferences.
 /// Android persists the opt-in first and then updates this display flag.
 #[unsafe(no_mangle)]

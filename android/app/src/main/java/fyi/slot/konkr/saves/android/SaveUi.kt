@@ -32,6 +32,8 @@ import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.LooseSaves
 import fyi.slot.konkr.saves.RestoreResult
 import fyi.slot.konkr.saves.SaveKinds
+import fyi.slot.konkr.saves.SaveNameCleanup
+import fyi.slot.konkr.saves.SaveNameCleanupText
 import fyi.slot.konkr.saves.SiblingAction
 import fyi.slot.konkr.saves.SiblingPlan
 import fyi.slot.konkr.saves.SiblingProposal
@@ -173,6 +175,8 @@ internal class SaveUi(
     private val isPlaying: () -> Boolean,
     coreForUri: (String) -> String,
     saveStem: (filesDir: String, core: String, uri: String, stem: String) -> String?,
+    private val namesPlan: (String) -> String = { "[]" },
+    private val namesApply: (String) -> String = { "[]" },
 ) {
     val saves = AndroidSaves(activity, coreForUri, saveStem)
 
@@ -323,6 +327,35 @@ internal class SaveUi(
             go("FROM A ZIP FILE") { pickImportZip() }
             go("FOUND BESIDE YOUR GAMES") { planLooseImport() }
             go("CANCEL") {}
+        }
+    }
+
+    // --- Clean Up Save Names (action 59) ---------------------------------------------------------
+
+    /** Library > Clean Up Save Names: shows what it would do, then copies and edits SaveNames.tsv on confirm. */
+    fun cleanUpSaveNames() {
+        if (isPlaying()) {
+            toast(SaveUiText.BLOCKED_IMPORT)
+            return
+        }
+        work("looking for old save names") {
+            val cleanup = saves.nameCleanup(namesPlan, namesApply)
+            val preview = cleanup.preview(saves.library().games)
+            if (preview.items.isEmpty()) {
+                screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.NOTHING) { go("OK") {} }
+                return@work
+            }
+            screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.preview(preview)) {
+                if (preview.ready.isNotEmpty()) {
+                    go("CLEAN UP") {
+                        work("cleaning up save names") {
+                            val result = cleanup.execute(preview)
+                            screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.result(result)) { go("OK") {} }
+                        }
+                    }
+                }
+                go("CANCEL") {}
+            }
         }
     }
 

@@ -220,6 +220,11 @@ open class MainActivity : Activity() {
     /** [nativeSaveStem] without remembering anything: the stored name, else the name a launch
      *  would give now. For the save library (backups, export, import): only a launch registers. */
     external fun nativeSaveStemPeek(storage: String, core: String, uri: String, stem: String): String?
+    /** Library > Clean Up Save Names, step 1: a JSON array of the games that hold a "Name [hash]" save
+     *  name only because ROMs no longer in the library hold the plain one. Never writes. */
+    external fun nativeSaveNamesPlan(storage: String, libraryJson: String): String
+    /** Step 2: edits SaveNames.tsv for fixes whose files the caller already copied; returns the changed URIs. */
+    external fun nativeSaveNamesApply(storage: String, fixesJson: String): String
     external fun nativePollSaveFlush(): String?
     external fun nativeSetShareSaves(enabled: Boolean)
     /** Share Core Saves (not GBA): "" or the other core whose save moved on too. */
@@ -289,7 +294,9 @@ open class MainActivity : Activity() {
         SaveUi(this, gameLoader, uiHandler,
             { LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime()) },
             { nativeCoreForUri(it) },
-            { dir, core, uri, stem -> nativeSaveStemPeek(dir, core, uri, stem) })
+            { dir, core, uri, stem -> nativeSaveStemPeek(dir, core, uri, stem) },
+            { json -> nativeSaveNamesPlan(filesDir.absolutePath, json) },
+            { json -> nativeSaveNamesApply(filesDir.absolutePath, json) })
     }
     /** Cloud Saves (3.0.17 G): the page, the check before a launch, the push after an eject
      *  and the sync after a library scan. Never syncs while a game runs or launches. */
@@ -951,6 +958,10 @@ open class MainActivity : Activity() {
                 // game's Save Backups (shelf Select menu Y, or the pause menu).
                 55 -> try { saveUi.exportSaves() } catch (error: Exception) {
                     Log.e(TAG, "Cannot open Export Saves", error)
+                }
+                // Library > Clean Up Save Names (3.0.19).
+                59 -> try { saveUi.cleanUpSaveNames() } catch (error: Exception) {
+                    Log.e(TAG, "Cannot open Clean Up Save Names", error)
                 }
                 56 -> try { saveUi.importSaves() } catch (error: Exception) {
                     Log.e(TAG, "Cannot open Import Saves", error)
