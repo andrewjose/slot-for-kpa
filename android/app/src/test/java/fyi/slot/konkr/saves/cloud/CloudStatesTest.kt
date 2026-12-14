@@ -29,6 +29,8 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
     var counter = 0
     var down = false
     var etagOnPut = true
+    /** A stop (cancel/time cap) between the state PUT and its sidecar: every sidecar PUT fails like a cut request. */
+    var failMetaPut = false
     val timeouts = ArrayList<DavTimeouts>()
     /** What the server really stores for a PUT (a broken server): identity by default. */
     var mangle: (path: String, bytes: ByteArray) -> ByteArray = { _, b -> b }
@@ -75,6 +77,7 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
 
     override fun put(path: String, bytes: ByteArray, condition: PutCondition): DavResult<DavPutResult> {
         log("PUT $path $condition")?.let { return it }
+        if (failMetaPut && path.endsWith(".meta")) return DavFailure.Network("cut")
         if (path.substringBeforeLast('/') !in dirs) return DavFailure.Conflict(path)
         val old = files[path]
         when (condition) {
@@ -282,6 +285,47 @@ class CloudStatesTest {
         assertTrue(r.dav.requests.any { it.startsWith("PUT $statePath") && it.contains("CreateOnly") })
         assertTrue(r.dav.timeouts.contains(StateLimits.TRANSFER))
         assertTrue(r.dav.requests.none { it.startsWith("DELETE") || it.startsWith("MOVE") })
+    }
+
+    @Test
+    fun aStopBetweenThePutAndTheSidecarIsRepairedByTheNextRun() {
+        val dav = StateFakeDav()
+        val r = rig(dav)
+        r.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
+        r.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
+        dav.failMetaPut = true
+        r.states.pushAfterExit(game, stateWritten = true)
+        assertNotNull(dav.files[statePath])
+        assertNull(dav.files[metaPath])
+        assertNotNull(r.index.pending("mGBA", "Zelda"))
+        dav.failMetaPut = false
+        // another device would skip it forever; this device finishes the job on its next run
+        val rep = r.states.syncAll(library, automatic = false)
+        assertEquals(listOf("Zelda"), rep.pushed)
+        val meta = StateMeta.parse(dav.files[metaPath]!!.bytes)!!
+        assertEquals(sha256Hex("STATE-A".toByteArray()), meta.sha256)
+        assertEquals(dav.files[statePath]!!.etag, meta.etag)
+        assertEquals(sha256Hex("SAVE-A".toByteArray()), meta.save)
+        assertEquals(50_000L, meta.madeMs)
+        assertNull(r.index.pending("mGBA", "Zelda"))
+        assertEquals(sha256Hex("STATE-A".toByteArray()), r.index.base("mGBA", "Zelda")?.sha)
+        assertEquals(0, rig(dav, "B").states.syncAll(library, automatic = false).errors.size)
+    }
+
+    @Test
+    fun aRepairNeverBlessesAFileThatIsNotTheRecordedContent() {
+        val dav = StateFakeDav()
+        val r = rig(dav)
+        r.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
+        r.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
+        dav.failMetaPut = true
+        r.states.pushAfterExit(game, stateWritten = true)
+        dav.failMetaPut = false
+        dav.seed(statePath, "SOMEONE-ELSE".toByteArray()) // another device's file, same name, no sidecar yet
+        val rep = r.states.syncAll(library, automatic = false)
+        assertTrue(rep.pushed.isEmpty())
+        assertNull(dav.files[metaPath])
+        assertNull(r.index.pending("mGBA", "Zelda"))
     }
 
     @Test

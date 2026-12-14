@@ -433,12 +433,19 @@ internal class StateIndex(private val file: File?, private val account: String) 
     data class Pair(val stateSha: String, val save: String, val madeMs: Long)
     data class Hash(val size: Long, val mtime: Long, val sha: String)
 
+    /**
+     * An eject-state upload that started: written BEFORE the PUT so a stop between the PUT and its sidecar can be
+     * repaired by the next run (the server file is verified against [sha] before the sidecar is written).
+     */
+    data class Pending(val sha: String, val size: Long, val madeMs: Long, val paired: String, val prevEtag: String)
+
     private val lock = Any()
     private val bases = HashMap<String, Base>()
     private val pairs = HashMap<String, Pair>()
     private val hashes = HashMap<String, Hash>()
     private val declined = HashMap<String, String>()
     private val known = HashMap<String, LinkedHashMap<String, Long>>()
+    private val pending = HashMap<String, Pending>()
 
     init {
         load()
@@ -452,6 +459,11 @@ internal class StateIndex(private val file: File?, private val account: String) 
     fun pair(core: String, stem: String): Pair? = synchronized(lock) { pairs[id(core, stem)] }
     fun hash(core: String, stem: String): Hash? = synchronized(lock) { hashes[id(core, stem)] }
     fun declined(core: String, stem: String): String? = synchronized(lock) { declined[id(core, stem)] }
+    fun pending(core: String, stem: String): Pending? = synchronized(lock) { pending[id(core, stem)] }
+
+    fun setPending(core: String, stem: String, p: Pending?) = update(core, stem, (p?.prevEtag.orEmpty() + p?.paired.orEmpty())) {
+        if (p == null) pending.remove(id(core, stem)) else pending[id(core, stem)] = p
+    }
 
     /** 3.0.19: contents of manual states this device has uploaded, downloaded or seen on both sides. */
     fun knownManual(core: String, stem: String): Set<String> = synchronized(lock) { known[id(core, stem)]?.keys?.toSet() ?: emptySet() }
@@ -476,6 +488,7 @@ internal class StateIndex(private val file: File?, private val account: String) 
         pairs.remove(id(core, stem))
         hashes.remove(id(core, stem))
         declined.remove(id(core, stem))
+        pending.remove(id(core, stem))
     }
 
     fun setBase(core: String, stem: String, base: Base?) = update(core, stem, base?.etag.orEmpty()) {
@@ -517,6 +530,11 @@ internal class StateIndex(private val file: File?, private val account: String) 
                     val mtime = p[4].toLongOrNull() ?: continue
                     hashes[id(p[1], p[2])] = Hash(size, mtime, p[5])
                 }
+                p.size == 8 && p[0] == "U" -> {
+                    val size = p[4].toLongOrNull() ?: continue
+                    val made = p[5].toLongOrNull() ?: continue
+                    pending[id(p[1], p[2])] = Pending(p[3], size, made, p[6], p[7])
+                }
                 p.size == 4 && p[0] == "D" -> declined[id(p[1], p[2])] = p[3]
                 p.size == 5 && p[0] == "M" -> p[4].toLongOrNull()?.let { known.getOrPut(id(p[1], p[2])) { LinkedHashMap() }[p[3]] = it }
             }
@@ -530,6 +548,8 @@ internal class StateIndex(private val file: File?, private val account: String) 
             for ((k, b) in bases) sb.append("B\t").append(k).append('\t').append(b.sha).append('\t').append(b.etag.orEmpty()).append('\n')
             for ((k, p) in pairs) sb.append("P\t").append(k).append('\t').append(p.stateSha).append('\t').append(p.save).append('\t').append(p.madeMs).append('\n')
             for ((k, h) in hashes) sb.append("H\t").append(k).append('\t').append(h.size).append('\t').append(h.mtime).append('\t').append(h.sha).append('\n')
+            for ((k, u) in pending) sb.append("U\t").append(k).append('\t').append(u.sha).append('\t').append(u.size).append('\t')
+                .append(u.madeMs).append('\t').append(u.paired).append('\t').append(u.prevEtag).append('\n')
             for ((k, d) in declined) sb.append("D\t").append(k).append('\t').append(d).append('\n')
             for ((k, m) in known) for ((sha, at) in m) sb.append("M\t").append(k).append('\t').append(sha).append('\t').append(at).append('\n')
             val parent = f.parentFile
@@ -928,7 +948,7 @@ internal class CloudStates(
             val (save, stat, sha) = read
             if (stat != null && sha == null) return // unreadable or too big: reported
             val localSide = if (stat != null && sha != null) side(game, stat, sha, save) else null
-            val remote = when (val r = remote(game, dav)) {
+            val first = when (val r = remote(game, dav)) {
                 is Remote.Failed -> {
                     report.errors.add("${game.title}: ${r.failure}")
                     return
@@ -936,6 +956,7 @@ internal class CloudStates(
                 is Remote.Found -> r
                 Remote.Absent -> null
             }
+            val remote = (if (first != null && first.meta == null) repairPending(game, first, report) else null) ?: first
             val remoteSide = remote?.meta?.let { StateSide(it.sha256, it.size, it.madeMs, it.save) }
             var action = StateDecide.decide(localSide, remote != null, remoteSide, index.base(core, stem)?.sha, save, skewed())
             if (action == StateAction.PULL && remote?.meta?.sha256 == index.declined(core, stem)) action = StateAction.NOTHING
@@ -971,6 +992,54 @@ internal class CloudStates(
             }
         } catch (e: Exception) {
             report.errors.add("${game.title}: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * A stop (cancel or time cap) between an upload's PUT and its sidecar leaves a server file nobody can use. The
+     * upload was recorded before the PUT: when the server file is exactly that content (the ETag's sha, else a
+     * download compared by sha-256) the missing sidecar is written now. Anything else is someone else's file: the
+     * record is dropped and the usual rules apply.
+     */
+    private fun repairPending(game: LibraryGame, remote: Remote.Found, report: StateReport): Remote.Found? {
+        val core = game.core
+        val stem = game.saveStem
+        val p = index.pending(core, stem) ?: return null
+        val etag = remote.entry.etag
+        if (etag == null || etag == p.prevEtag || (remote.entry.size >= 0 && remote.entry.size != p.size)) {
+            if (etag != null && etag != p.prevEtag) index.setPending(core, stem, null) // another size: not ours
+            return null
+        }
+        val shaInTag = CloudLayout.shaFromEtag(etag)
+        val ours = if (shaInTag != null) shaInTag == p.sha else {
+            val tmp = tempFile("repair")
+            try {
+                val r = transfer.getToFile(StateLayout.file(core, stem), tmp, StateLimits.MAX_STATE_BYTES)
+                if (r is DavFailure) return null // try again next run
+                sha256Of(tmp) == p.sha
+            } catch (e: IOException) {
+                return null
+            } finally {
+                tmp.delete()
+            }
+        }
+        if (!ours) {
+            index.setPending(core, stem, null)
+            return null
+        }
+        val meta = StateMeta(p.sha, p.size, etag, p.madeMs, StateMeta.clean(CloudLayout.safeDevice(safe { deviceName() })),
+            StateMeta.clean(appVersion), core, p.paired)
+        if (!putMeta(game, meta, remote)) {
+            if (CancelScope.stopped() == null) report.errors.add("${game.title}: the state description was not written")
+            return null
+        }
+        index.setBase(core, stem, StateIndex.Base(p.sha, etag))
+        index.setPending(core, stem, null)
+        report.pushed.add(game.title)
+        log("eject state sidecar repaired after an interrupted upload: ${game.title}")
+        return when (val r = remote(game, dav)) {
+            is Remote.Found -> r
+            else -> null
         }
     }
 
@@ -1068,6 +1137,9 @@ internal class CloudStates(
                 return
             })
             val client = transfer
+            val madeMs = side.madeMs.takeIf { it > 0 } ?: clock()
+            val paired = side.pairedSave ?: StateMeta.NO_SAVE
+            index.setPending(core, stem, StateIndex.Pending(sha, tmp.length(), madeMs, paired, remote?.entry?.etag.orEmpty()))
             var put = client.putFile(StateLayout.file(core, stem), tmp, condition)
             if (put is DavFailure.Conflict) {
                 client.mkdirs(StateLayout.coreDir(core))
@@ -1076,11 +1148,14 @@ internal class CloudStates(
             val putEtag = when (put) {
                 is DavOk -> put.value.etag
                 is DavFailure.PreconditionFailed -> {
+                    index.setPending(core, stem, null)
                     report.skipped.add("${game.title}: the cloud state changed during the sync")
                     return
                 }
                 is DavFailure -> {
-                    report.errors.add("${game.title}: upload failed ($put)")
+                    // A cut-off request may still have reached the server: the pending record stays and the next
+                    // run checks the server file against it (it never trusts it without comparing the content).
+                    if (CancelScope.stopped() == null) report.errors.add("${game.title}: upload failed ($put)")
                     return
                 }
             }
@@ -1103,9 +1178,8 @@ internal class CloudStates(
                 report.errors.add("${game.title}: the server sent no ETag for the uploaded state")
                 return
             }
-            val meta = StateMeta(sha, tmp.length(), etag, side.madeMs.takeIf { it > 0 } ?: clock(),
-                StateMeta.clean(CloudLayout.safeDevice(safe { deviceName() })), StateMeta.clean(appVersion), core,
-                side.pairedSave ?: StateMeta.NO_SAVE)
+            val meta = StateMeta(sha, tmp.length(), etag, madeMs,
+                StateMeta.clean(CloudLayout.safeDevice(safe { deviceName() })), StateMeta.clean(appVersion), core, paired)
             if (!putMeta(game, meta, remote)) {
                 // The state is up but the sidecar is not: other devices skip it until the next push.
                 report.errors.add("${game.title}: the state description was not written")
@@ -1118,6 +1192,7 @@ internal class CloudStates(
                 return
             }
             index.setBase(core, stem, StateIndex.Base(sha, etag))
+            index.setPending(core, stem, null)
             report.pushed.add(game.title)
         } catch (e: IOException) {
             report.errors.add("${game.title}: ${e.javaClass.simpleName}")
