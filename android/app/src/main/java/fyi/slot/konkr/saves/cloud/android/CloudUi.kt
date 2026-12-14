@@ -20,6 +20,7 @@ import fyi.slot.konkr.saves.SaveEvents
 import fyi.slot.konkr.saves.android.AndroidSaves
 import fyi.slot.konkr.saves.android.SaveUi
 import fyi.slot.konkr.saves.BackupInfo
+import fyi.slot.konkr.saves.SaveNameCleanup
 import fyi.slot.konkr.saves.android.SaveBackupsCloud
 import fyi.slot.konkr.saves.cloud.ClockCheck
 import fyi.slot.konkr.saves.cloud.CloudConflict
@@ -193,6 +194,22 @@ internal class CloudUi(
                     toast(CloudUiText.pauseToast(paused, game.title))
                 }
                 return CloudUiText.pauseRow(prefs.isPaused(game.core, game.saveStem))
+            }
+
+            override fun nameCleaned(game: LibraryGame, plain: String) {
+                if (prefs.url.isEmpty()) return
+                for (core in SaveNameCleanup.familyFolders(game.core).let { if (game.core in it) it else it + game.core }) {
+                    // No base means the next sync of this name cannot silently upload or download: if the two
+                    // sides differ it asks (NEVER_SYNCED); a both-changed game also asks (stale mark).
+                    for (entry in saves.index.all()) {
+                        if (entry.key.core == core && entry.key.stem.equals(plain, ignoreCase = true)) {
+                            saves.index.update(entry.key) { it.copy(cloudBaseSha = null, cloudEtag = null, cloudSyncedAt = 0L) }
+                        }
+                    }
+                    marks.markStale(core, plain)
+                    states.forgetKey(core, plain)
+                }
+                Log.i(TAG, "Cloud saves: ${game.title} renamed to its plain save name, sync will ask")
             }
         }
     }

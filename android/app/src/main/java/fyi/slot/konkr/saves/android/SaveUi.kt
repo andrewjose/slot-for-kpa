@@ -151,6 +151,12 @@ internal interface SaveBackupsCloud {
 
     /** Pauses or resumes [game]'s cloud sync; returns the row's new label. */
     fun togglePause(game: LibraryGame): String
+
+    /**
+     * Clean Up Save Names gave [game] the plain save name [plain] (copied from its hashed name): forget what cloud
+     * sync knew about that key in the game's save family, so the next sync asks before it replaces anything.
+     */
+    fun nameCleaned(game: LibraryGame, plain: String) {}
 }
 
 /**
@@ -339,7 +345,7 @@ internal class SaveUi(
             return
         }
         work("looking for old save names") {
-            val cleanup = saves.nameCleanup(namesPlan, namesApply)
+            val cleanup = saves.nameCleanup(namesPlan, namesApply, isPlaying) { game, fix -> cloud?.nameCleaned(game, fix.plain) }
             val preview = cleanup.preview(saves.library().games)
             if (preview.items.isEmpty()) {
                 screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.NOTHING) { go("OK") {} }
@@ -348,6 +354,10 @@ internal class SaveUi(
             screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.preview(preview)) {
                 if (preview.ready.isNotEmpty()) {
                     go("CLEAN UP") {
+                        if (isPlaying()) {
+                            toast(SaveUiText.BLOCKED_IMPORT)
+                            return@go
+                        }
                         work("cleaning up save names") {
                             val result = cleanup.execute(preview)
                             screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.result(result)) { go("OK") {} }

@@ -393,6 +393,25 @@ internal class CloudStatesUi(
         return states
     }
 
+    /**
+     * Clean Up Save Names gave [game] the plain name [stem]: forget what the states engine knew about that key
+     * (it may be an old life of the same name) so the next sync asks instead of overwriting. Uses the running
+     * engine's index when there is one, else the file directly (no engine is writing then).
+     */
+    fun forgetKey(core: String, stem: String) {
+        try {
+            val running = engine()
+            if (running != null) {
+                running.forget(core, stem)
+            } else if (prefs.configured) {
+                val work = File(activity.filesDir, "SaveCloud/states")
+                if (work.isDirectory) StateIndex(File(work, "index.tsv"), StateIndex.accountKey(prefs.url, prefs.user)).forget(core, stem)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud states: could not flag $core/$stem after a rename", e)
+        }
+    }
+
     private fun appVersion(): String = try {
         activity.packageManager.getPackageInfo(activity.packageName, 0).versionName.orEmpty()
     } catch (e: Exception) {

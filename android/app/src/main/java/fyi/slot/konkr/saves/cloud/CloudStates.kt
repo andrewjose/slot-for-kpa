@@ -463,6 +463,17 @@ internal class StateIndex(private val file: File?, private val account: String) 
         }
     }
 
+    /**
+     * Drops what is known about a game's eject state on the server (base, pairing, local hash, declined
+     * choice) so its next sync starts from "never synced" and asks. Known manual states are kept.
+     */
+    fun forget(core: String, stem: String) = update(core, stem) {
+        bases.remove(id(core, stem))
+        pairs.remove(id(core, stem))
+        hashes.remove(id(core, stem))
+        declined.remove(id(core, stem))
+    }
+
     fun setBase(core: String, stem: String, base: Base?) = update(core, stem, base?.etag.orEmpty()) {
         if (base == null) bases.remove(id(core, stem)) else bases[id(core, stem)] = base
     }
@@ -627,6 +638,9 @@ internal class CloudStates(
     private val manual: ManualStateSync? = manualLocal?.let {
         ManualStateSync(dav, index, it, localIo, workDir, deviceName, appVersion, clock, isPlaying, log)
     }
+
+    /** See [StateIndex.forget]. */
+    fun forget(core: String, stem: String) = index.forget(core, stem)
 
     private fun paused(game: LibraryGame): Boolean = try {
         isPaused(game.core, game.saveStem)

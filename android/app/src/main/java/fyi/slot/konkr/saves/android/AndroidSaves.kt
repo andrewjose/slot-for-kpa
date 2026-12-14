@@ -225,26 +225,34 @@ internal class AndroidSaveLocator(private val context: Context) : SaveLocator {
         null
     }
 
+    /** Like [location] but throws when the save folder cannot be resolved or opened (Clean Up must not guess). */
+    fun locationStrict(game: LibraryGame): SaveLocation {
+        val (root, withRoms) = resolveRoot(game, states = false)
+        val privateDir = File(context.filesDir, "Saves/${game.core}")
+        return if (root == null) {
+            SaveLocation(
+                FileSaveStore(File(context.filesDir, "Saves").apply { mkdirs() }),
+                game.core, privateDir, SaveLocationKind.PRIVATE_ONLY,
+            )
+        } else {
+            SaveLocation(
+                store(root), game.core, privateDir,
+                if (withRoms) SaveLocationKind.WITH_ROMS else SaveLocationKind.FOLDER,
+            )
+        }
+    }
+
     override fun location(game: LibraryGame): SaveLocation? {
         return try {
-            val (root, withRoms) = resolveRoot(game, states = false)
-            val privateDir = File(context.filesDir, "Saves/${game.core}")
-            if (root == null) {
-                SaveLocation(
-                    FileSaveStore(File(context.filesDir, "Saves").apply { mkdirs() }),
-                    game.core, privateDir, SaveLocationKind.PRIVATE_ONLY,
-                )
-            } else {
-                SaveLocation(
-                    store(root), game.core, privateDir,
-                    if (withRoms) SaveLocationKind.WITH_ROMS else SaveLocationKind.FOLDER,
-                )
-            }
+            locationStrict(game)
         } catch (e: Exception) {
             Log.w(TAG, "No save location for ${game.title}", e)
             null
         }
     }
+
+    /** Like [statesStore] but throws when a chosen states folder cannot be opened; null only when none is chosen. */
+    fun statesStoreStrict(game: LibraryGame): SaveStore? = resolveRoot(game, states = true).first?.let { store(it) }
 
     /** The chosen save-state folder for [game] (not slot.'s private States/), or null. */
     fun statesStore(game: LibraryGame): SaveStore? = try {
@@ -487,21 +495,42 @@ internal class AndroidSaves(
         return out
     }
 
-    /** The folders that can hold [game]'s saves and states, for Clean Up Save Names. */
+    /**
+     * Every folder that can hold [game]'s saves, states or state pictures under the plain name, for Clean Up Save
+     * Names: the game's core AND each sibling core of its save family (they share saves), in slot.'s private
+     * Saves/ and States/ and in the chosen save and states folders. A folder that cannot be resolved or opened is
+     * returned as an unreadable place, so the game is blocked instead of treated as free.
+     */
     private fun cleanupPlaces(game: LibraryGame): List<SaveNameCleanup.Place> {
         val out = ArrayList<SaveNameCleanup.Place>()
-        val location = locator.location(game)
-        if (location != null) out.add(SaveNameCleanup.Place(location.store, location.coreDir, false))
-        if (location == null || location.kind != SaveLocationKind.PRIVATE_ONLY) {
-            out.add(SaveNameCleanup.Place(FileSaveStore(File(filesDir, "Saves")), game.core, false))
+        val cores = SaveNameCleanup.familyFolders(game.core).let { if (game.core in it) it else it + game.core }
+        val location = try { locator.locationStrict(game) } catch (e: Exception) { out.add(unreadable(game.core, false)); null }
+        val states = try { locator.statesStoreStrict(game) } catch (e: Exception) { out.add(unreadable(game.core, true)); null }
+        for (core in cores) {
+            if (location != null) out.add(SaveNameCleanup.Place(location.store, core, false, core))
+            if (location == null || location.kind != SaveLocationKind.PRIVATE_ONLY) {
+                out.add(SaveNameCleanup.Place(FileSaveStore(File(filesDir, "Saves")), core, false, core))
+            }
+            out.add(SaveNameCleanup.Place(FileSaveStore(File(filesDir, "States")), core, true, core))
+            if (states != null) out.add(SaveNameCleanup.Place(states, core, true, core))
         }
-        out.add(SaveNameCleanup.Place(FileSaveStore(File(filesDir, "States")), game.core, true))
-        locator.statesStore(game)?.let { out.add(SaveNameCleanup.Place(it, game.core, true)) }
         return out
     }
 
-    fun nameCleanup(plan: (String) -> String, apply: (String) -> String) =
-        SaveNameCleanup(::cleanupPlaces, plan, apply)
+    /** A place whose listing always fails: Clean Up treats the game as "needs your choice". */
+    private fun unreadable(core: String, states: Boolean) = SaveNameCleanup.Place(UnreadableStore, core, states, core)
+
+    private object UnreadableStore : SaveStore {
+        override fun list(dir: String): List<SaveStore.Entry> = throw IOException("folder not available")
+        override fun read(path: String, limit: Int): ByteArray? = throw IOException("folder not available")
+        override fun write(path: String, bytes: ByteArray, createOnly: Boolean): Boolean = throw IOException("folder not available")
+        override fun mkdirs(dir: String): Boolean = false
+        override fun exists(path: String): Boolean = false
+        override fun deleteTree(path: String): Boolean = false
+    }
+
+    fun nameCleanup(plan: (String) -> String, apply: (String) -> String, isPlaying: () -> Boolean = { false }, onRenamed: (LibraryGame, SaveNameCleanup.Fix) -> Unit = { _, _ -> }) =
+        SaveNameCleanup(::cleanupPlaces, plan, apply, isPlaying, onRenamed)
 
     /** Save states of a game: slot.'s private States/<Core>/ first, then a chosen states folder. */
     fun stateProvider(): StateProvider = StateProvider { game ->

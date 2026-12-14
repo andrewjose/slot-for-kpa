@@ -142,4 +142,121 @@ class SaveNameCleanupTest {
         assertTrue(text.contains("Game"))
         assertFalse(SaveNameCleanupText.result(SaveNameCleanup.Result(listOf(game), emptyList(), emptyList())).isEmpty())
     }
+
+    // --- review fixes (3.0.19) ---
+
+    private fun familyPlaces(g: LibraryGame) = SaveNameCleanup.familyFolders(g.core).flatMap {
+        listOf(SaveNameCleanup.Place(saves, it, false, it), SaveNameCleanup.Place(states, it, true, it))
+    }
+
+    private fun familyCleanup(isPlaying: () -> Boolean = { false }, places: (LibraryGame) -> List<SaveNameCleanup.Place>) =
+        SaveNameCleanup(places, { fixJson() }, { json ->
+            applied.add(json)
+            SaveNameCleanup.parseFixes(json).joinToString(",", "[", "]") { "\"${it.uri}\"" }
+        }, isPlaying)
+
+    @Test fun aPlainNameInASiblingCoreFolderBlocksTheGame() {
+        put(saves, "mGBA/$hashed.srm", "MINE")
+        put(saves, "Gambatte/Game.srm", "SIBLING")
+        val c = familyCleanup(places = ::familyPlaces)
+        assertEquals(1, c.preview(listOf(game)).needsChoice.size)
+    }
+
+    @Test fun aSiblingCoreStateOrPictureBlocks() {
+        put(saves, "mGBA/$hashed.srm", "MINE")
+        put(states, "gpSP/Game.state2.png", "PIC")
+        assertEquals(1, familyCleanup(places = ::familyPlaces).preview(listOf(game)).needsChoice.size)
+    }
+
+    @Test fun aCoreOutsideTheFamilyDoesNotBlock() {
+        put(saves, "mGBA/$hashed.srm", "MINE")
+        put(saves, "Snes9x/Game.srm", "OTHER SYSTEM")
+        assertEquals(1, familyCleanup(places = ::familyPlaces).preview(listOf(game)).ready.size)
+    }
+
+    @Test fun statePicturesAreCopiedAndBlock() {
+        put(saves, "mGBA/$hashed.srm", "SRAM")
+        put(states, "mGBA/$hashed.state1", "ONE")
+        put(states, "mGBA/$hashed.state1.png", "PIC")
+        val c = familyCleanup(places = ::familyPlaces)
+        val result = c.execute(c.preview(listOf(game)))
+        assertEquals(listOf(game), result.renamed)
+        assertEquals("PIC", text(states, "mGBA/Game.state1.png"))
+        put(states, "mGBA/Game.state.auto.png", "X")
+        // a different plain picture now blocks the next run
+        assertEquals(1, familyCleanup(places = ::familyPlaces).preview(listOf(game)).needsChoice.size)
+    }
+
+    @Test fun anUnlistableFolderBlocksTheGame() {
+        put(saves, "mGBA/$hashed.srm", "MINE")
+        val broken = object : SaveStore by states {
+            override fun list(dir: String): List<SaveStore.Entry> = throw IllegalStateException("SAF revoked")
+        }
+        val c = familyCleanup { listOf(SaveNameCleanup.Place(saves, "mGBA", false), SaveNameCleanup.Place(broken, "mGBA", true)) }
+        val preview = c.preview(listOf(game))
+        assertEquals(1, preview.needsChoice.size)
+        assertTrue(c.execute(preview).renamed.isEmpty())
+        assertTrue(applied.isEmpty())
+    }
+
+    @Test fun aPartialCopyIsRecognisedAndTheRetryFinishes() {
+        put(saves, "mGBA/$hashed.srm", "SRAM")
+        put(saves, "mGBA/$hashed.rtc", "RTC")
+        put(states, "mGBA/$hashed.state1", "ONE")
+        // first run: the states folder refuses writes, saves copy fine
+        val flaky = object : SaveStore by states {
+            override fun write(path: String, bytes: ByteArray, createOnly: Boolean): Boolean = throw java.io.IOException("full")
+        }
+        var useFlaky = true
+        val c = familyCleanup { listOf(SaveNameCleanup.Place(saves, "mGBA", false), SaveNameCleanup.Place(if (useFlaky) flaky else states, "mGBA", true)) }
+        val first = c.execute(c.preview(listOf(game)))
+        assertEquals(listOf(game), first.failed)
+        assertEquals("SRAM", text(saves, "mGBA/Game.srm"))
+        assertTrue(applied.isEmpty())
+        // retry: our own copies do not block, the rest is copied
+        useFlaky = false
+        val again = c.preview(listOf(game))
+        assertEquals(1, again.ready.size)
+        assertEquals(1, again.ready[0].copies.size)
+        assertEquals(listOf(game), c.execute(again).renamed)
+        assertEquals("ONE", text(states, "mGBA/Game.state1"))
+    }
+
+    @Test fun aPlainFileWithOtherContentStillBlocksAfterAPartialCopy() {
+        put(saves, "mGBA/$hashed.srm", "SRAM")
+        put(saves, "mGBA/Game.srm", "NOT OURS")
+        assertEquals(1, familyCleanup(places = ::familyPlaces).preview(listOf(game)).needsChoice.size)
+    }
+
+    @Test fun aDeclinedApplyLeavesOnlyRecognisedCopies() {
+        put(saves, "mGBA/$hashed.srm", "SRAM")
+        val c = cleanup(applyReturns = { "[]" })
+        assertEquals(listOf(game), c.execute(c.preview(listOf(game))).failed)
+        val again = cleanup().preview(listOf(game))
+        assertEquals(1, again.ready.size)
+        assertTrue(again.ready[0].copies.isEmpty())
+    }
+
+    @Test fun aRunningGameCopiesNothing() {
+        put(saves, "mGBA/$hashed.srm", "SRAM")
+        var playing = false
+        val c = familyCleanup({ playing }, ::familyPlaces)
+        val preview = c.preview(listOf(game))
+        playing = true
+        val result = c.execute(preview)
+        assertTrue(result.gameRunning)
+        assertTrue(result.renamed.isEmpty())
+        assertEquals(null, text(saves, "mGBA/Game.srm"))
+        assertTrue(applied.isEmpty())
+        assertTrue(SaveNameCleanupText.result(result).contains("running"))
+    }
+
+    @Test fun renamedGamesAreReportedToTheCloudHook() {
+        put(saves, "mGBA/$hashed.srm", "SRAM")
+        val seen = ArrayList<String>()
+        val c = SaveNameCleanup(::places, { fixJson() }, { json -> SaveNameCleanup.parseFixes(json).joinToString(",", "[", "]") { "\"${it.uri}\"" } },
+            onRenamed = { g, fix -> seen.add(g.uri + ">" + fix.plain) })
+        c.execute(c.preview(listOf(game)))
+        assertEquals(listOf("${game.uri}>Game"), seen)
+    }
 }
