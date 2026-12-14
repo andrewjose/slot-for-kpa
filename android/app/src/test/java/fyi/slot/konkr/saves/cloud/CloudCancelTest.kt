@@ -2,6 +2,7 @@ package fyi.slot.konkr.saves.cloud
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -98,7 +99,10 @@ class CloudCancelTest {
     private fun ident(data: ByteArray, ext: String = "gba", mtime: Long = 5, cache: RomIdentityCache? = null, uri: String = "content://r/G.gba", opens: IntArray = IntArray(1)) =
         RomIdentity.identify(uri, ext, data.size.toLong(), mtime, cache,
             open = { opens[0]++; java.io.ByteArrayInputStream(data) },
-            readAt = { off, len -> data.copyOfRange(off.toInt(), minOf(data.size, off.toInt() + len)) })
+            readAt = { off, len -> data.copyOfRange(off.toInt(), minOf(data.size, off.toInt() + len)) },
+            cancelled = cancelled)
+
+    private var cancelled: () -> Boolean = { false }
 
     @Test fun aSameSizePatchInTheMiddleChangesTheIdentity() {
         val a = ByteArray(2 * 1024 * 1024) { (it % 251).toByte() }
@@ -132,10 +136,33 @@ class CloudCancelTest {
         val second = ident(patched, mtime = 11, cache = cache, opens = opens)
         assertEquals(2, opens[0])
         assertFalse(first == second)
-        // an unknown time is never cached (a change could not be seen)
+        // an unknown time is keyed by size + a fingerprint of the first and last 64 KiB: hashed once, not every sync
         ident(data, mtime = 0, cache = cache, opens = opens); ident(data, mtime = 0, cache = cache, opens = opens)
+        assertEquals(3, opens[0])
+        val headPatched = data.copyOf().also { it[10] = 7 }
+        ident(headPatched, mtime = 0, cache = cache, opens = opens)
         assertEquals(4, opens[0])
         f.delete()
+    }
+
+    @Test fun aCancelMidHashStopsAndCachesNothing() {
+        val data = ByteArray(5 * 1024 * 1024) { it.toByte() }
+        val cache = RomIdentityCache(null)
+        var reads = 0
+        cancelled = { ++reads > 20 } // the 64 KiB read loop sees the stop part-way
+        assertNull(ident(data, cache = cache))
+        cancelled = { false }
+        val opens = IntArray(1)
+        assertNotNull(ident(data, cache = cache, opens = opens))
+        assertEquals(1, opens[0]) // the stopped run cached nothing: this one had to hash
+    }
+
+    @Test fun aBigImageThatIsNotAChdHasNoIdentity() {
+        val size = (RomIdentity.FULL_LIMIT + 1_000_000).toInt()
+        val data = ByteArray(size)
+        assertNull(ident(data, ext = "iso"))
+        assertNull(ident(data, ext = "pbp"))
+        assertNotNull(ident(data, ext = "CHD"))
     }
 
     @Test fun aBigDiscImageIsSampledNotFullyRead() {

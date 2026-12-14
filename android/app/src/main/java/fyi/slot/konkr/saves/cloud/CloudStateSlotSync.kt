@@ -88,7 +88,8 @@ internal class ManualStateSync(
             // Which ROM this is: a server state belongs to this game only when its sidecar names the same ROM
             // (the same file name can be a hack, a translation or another region). Sidecars from before the
             // identity existed, and an unreadable ROM, never pull.
-            val rom = localIo.call { local.romIdentity(game) }
+            // Hashing a ROM can take seconds: it runs here on the network thread (never on the game loader) and stops with the run.
+            val rom = local.romIdentity(game)
             // A sidecar without a ROM identity (written before it existed, or by a device that could not read the
             // ROM) for a state THIS device holds: its bytes are known to be ours, so the sidecar is completed
             // with this device's identity (a conditional replace of the sidecar only; the state is never touched).

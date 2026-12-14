@@ -224,23 +224,32 @@ internal object RomIdentity {
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
 
     /**
-     * The identity of one ROM file, or null when it cannot be known. [open] streams the whole file, [readAt]
-     * reads a chunk (clamped to the file), [size] and [mtime] come from the file system (mtime 0 = unknown:
-     * the cache is then not used, since a change could not be seen).
+     * The identity of one ROM file, or null when it cannot be known (then the game never pulls manual states):
+     * a descriptor, an unreadable or changing file, a run that was stopped while hashing (nothing is cached then),
+     * and any image above [FULL_LIMIT] that is not a CHD (a sample cannot tell two same-size ISO/PBP patches apart;
+     * a CHD carries content checksums in its header, which the sample includes). [open] streams the whole file,
+     * [readAt] reads a chunk (clamped to the file). [mtime] 0 = unknown: the cache key is then the size plus a
+     * fingerprint of the first and last 64 KiB, so the file is not hashed again on every sync.
      */
     fun identify(
         uri: String, ext: String, size: Long, mtime: Long, cache: RomIdentityCache?,
         open: () -> java.io.InputStream, readAt: (offset: Long, len: Int) -> ByteArray,
+        cancelled: () -> Boolean = { CancelScope.stopped() != null },
     ): String? {
         if (isDescriptor(ext) || size <= 0L) return null
-        if (mtime > 0L) cache?.get(uri, size, mtime)?.let { return it }
+        val big = size > FULL_LIMIT
+        if (big && !ext.equals("chd", ignoreCase = true)) return null
+        val stamp = if (mtime > 0L) mtime else fingerprint(size, readAt)
+        if (cancelled()) return null
+        cache?.get(uri, size, stamp)?.let { return it }
         val md = java.security.MessageDigest.getInstance("SHA-256")
-        if (size <= FULL_LIMIT) {
+        if (!big) {
             md.update("slot-rom 2|full|$size|".toByteArray(Charsets.UTF_8))
             open().use { input ->
                 val buf = ByteArray(64 * 1024)
                 var total = 0L
                 while (true) {
+                    if (cancelled()) return null
                     val n = input.read(buf)
                     if (n < 0) break
                     total += n
@@ -252,11 +261,27 @@ internal object RomIdentity {
             md.update("slot-rom 2|sampled|$size|".toByteArray(Charsets.UTF_8))
             md.update(readAt(0, minOf(size, SAMPLE.toLong()).toInt()))
             md.update(readAt(maxOf(0L, size - SAMPLE), minOf(size, SAMPLE.toLong()).toInt()))
-            for (i in 1..MIDDLE_CHUNKS) md.update(readAt(size * i / (MIDDLE_CHUNKS + 1), MIDDLE_CHUNK_BYTES))
+            for (i in 1..MIDDLE_CHUNKS) {
+                if (cancelled()) return null
+                md.update(readAt(size * i / (MIDDLE_CHUNKS + 1), MIDDLE_CHUNK_BYTES))
+            }
         }
         val id = hex(md.digest())
-        if (mtime > 0L) cache?.put(uri, size, mtime, id)
+        cache?.put(uri, size, stamp, id)
         return id
+    }
+
+    /** A cheap stand-in for an unknown mtime: 63 bits of sha-256 over the size and the first and last 64 KiB. */
+    private fun fingerprint(size: Long, readAt: (Long, Int) -> ByteArray): Long {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        md.update("fp|$size|".toByteArray(Charsets.UTF_8))
+        val n = minOf(size, 64L * 1024).toInt()
+        md.update(readAt(0, n))
+        md.update(readAt(maxOf(0L, size - n), n))
+        val d = md.digest()
+        var v = 0L
+        for (i in 0 until 8) v = (v shl 8) or (d[i].toLong() and 0xff)
+        return (v and Long.MAX_VALUE).coerceAtLeast(1L)
     }
 }
 
