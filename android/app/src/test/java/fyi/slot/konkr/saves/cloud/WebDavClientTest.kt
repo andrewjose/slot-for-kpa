@@ -620,7 +620,7 @@ class WebDavClientTest {
         assertNull(WebDavClient.checkUrl("http://localhost:8080/"))
         assertNotNull(WebDavClient.checkUrl("http://pc.tail1234.ts.net/"))
         assertNotNull(WebDavClient.checkUrl("http://100.101.102.103:8080/"))
-        assertNotNull(WebDavClient.checkUrl("https://andrew:pw@pc.tail1234.ts.net/"))
+        assertNotNull(WebDavClient.checkUrl("https://user:pw@pc.tail1234.ts.net/"))
         assertNotNull(WebDavClient.checkUrl("https://pc.tail1234.ts.net/?x=1"))
         assertNotNull(WebDavClient.checkUrl("ftp://pc/"))
         assertNotNull(WebDavClient.checkUrl("pc.tail1234.ts.net"))
@@ -729,7 +729,7 @@ class WebDavClientTest {
         )
         for ((status, type) in cases) {
             val server = raw(RawServer.reply("HTTP/1.1 $status\r\nLocation: https://elsewhere/\r\nContent-Length: 4\r\n\r\nnope"))
-            val c = WebDavClient("http://127.0.0.1:${server.port}/", "andrew", "hunter2-secret")
+            val c = WebDavClient("http://127.0.0.1:${server.port}/", "user", "hunter2-secret")
             val code = status.substringBefore(' ').toInt()
             val results = listOf(
                 c.get(game), c.head(game), c.propfind("slot-saves", 1), c.mkcol("slot-saves/GBA"),
@@ -753,13 +753,13 @@ class WebDavClientTest {
     @Test
     fun putSendsConditionsAndCredentials() {
         val server = raw(RawServer.reply("HTTP/1.1 204 No Content\r\nETag: \"new\"\r\n\r\n"))
-        val c = WebDavClient("http://127.0.0.1:${server.port}/", "andrew", "pässword")
+        val c = WebDavClient("http://127.0.0.1:${server.port}/", "user", "pässword")
         assertEquals(DavPutResult("\"new\"", created = false), ok(c.put(game, "x".toByteArray(), PutCondition.IfMatch("W/\"weak\""))))
         val req = server.requests.single()
         assertEquals("W/\"weak\"", req.header("If-Match"))
         assertNull(req.header("If-None-Match"))
         assertEquals("application/octet-stream", req.header("Content-Type"))
-        assertEquals("Basic " + Base64.getEncoder().encodeToString("andrew:pässword".toByteArray(Charsets.UTF_8)), req.header("Authorization"))
+        assertEquals("Basic " + Base64.getEncoder().encodeToString("user:pässword".toByteArray(Charsets.UTF_8)), req.header("Authorization"))
         assertTrue(c.put(game, ByteArray(1), PutCondition.IfMatch("\"bad\r\nX: y\"")) is DavFailure.Refused)
         assertTrue(c.put(game, ByteArray(1), PutCondition.IfMatch("  ")) is DavFailure.Refused)
         assertEquals(1, server.requests.size)
@@ -798,18 +798,18 @@ class WebDavClientTest {
     fun parsesLowercasePrefixAndForeignPropsNextcloudStyle() {
         val xml = """<?xml version="1.0"?>
             <d:multistatus xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns" xmlns:oc="http://owncloud.org/ns">
-             <d:response><d:href>/remote.php/dav/files/andrew/slot-saves/GBA/</d:href>
+             <d:response><d:href>/remote.php/dav/files/user/slot-saves/GBA/</d:href>
               <d:propstat><d:prop><d:getlastmodified>Sun, 13 Dec 2026 10:15:00 GMT</d:getlastmodified>
                <d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
              </d:response>
-             <d:response><d:href>/remote.php/dav/files/andrew/slot-saves/GBA/Game%20%5B1a2b3c4d%5D.srm</d:href>
+             <d:response><d:href>/remote.php/dav/files/user/slot-saves/GBA/Game%20%5B1a2b3c4d%5D.srm</d:href>
               <d:propstat><d:prop><d:getetag>&quot;6578a1b2c3&quot;</d:getetag><d:getcontentlength>131072</d:getcontentlength>
                <d:getlastmodified>Sun, 13 Dec 2026 10:15:00 GMT</d:getlastmodified><d:resourcetype/></d:prop>
                <d:status>HTTP/1.1 200 OK</d:status></d:propstat>
               <d:propstat><d:prop><oc:fileid/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>
              </d:response>
             </d:multistatus>""".toByteArray()
-        val list = DavXml.parseMultistatus(xml, listOf("remote.php", "dav", "files", "andrew"))!!
+        val list = DavXml.parseMultistatus(xml, listOf("remote.php", "dav", "files", "user"))!!
         val mtime = Instant.parse("2026-12-13T10:15:00Z").toEpochMilli()
         assertEquals(
             listOf(

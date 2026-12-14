@@ -496,7 +496,7 @@ The sync is a three-way merge per file (this device, the server, and the "base" 
 - **C1:** KEEP THE PLAIN COPY and KEEP BOTH never copy the code-name side's `.state.auto` (+ `.png`) or `.rtc` into the plain name (KEEP BOTH keeps them under the "(code ...)" name); USE THE CODE-NAME COPY is refused while a plain-only `.state.auto` or `.rtc` exists (the choice screen says so).
 - **C2:** KEEP BOTH never reuses a name that holds something else (a partial copy of an earlier try): it reads back and moves on to "(code x) 2", "3", ... (at most 5); the failure text says what to do.
 - **C3:** USE THE CODE-NAME COPY makes every new plain file first and overwrites existing plain files last (each kept aside first), with the running-game check before; a failure names what was kept aside. KEEP THE PLAIN COPY never reads the code-name copy.
-- **C4:** autosave rotation never evicts the pinned "last good local" backup (the newest `launch` backup of this device taken without a "did not load" / "older than the save" marker; those are tagged `suspect`); a content already kept in ANY slot is not kept again; all games together stay under 256 MiB (oldest unpinned first); sets of games no longer in the library are dropped 30 days after their newest backup.
+- **C4:** autosave rotation never evicts the pinned "last good local" backup (the newest `launch` backup of this device taken without a "did not load" / "older than the save" marker; those are tagged `suspect`); a content already kept in ANY slot is not kept again; all games together stay under 256 MiB (oldest unpinned first); sets of games no longer in the library are dropped 30 days after the game was first seen missing (see D3 in 11.6).
 - **C5:** a launch backup whose source changed size or mtime during the copy is dropped (torn copy); RESTORE AUTOSAVE reads the written state back and compares its sha (SAF included).
 - **C6:** after a Clean Up rename the hashed stem's autosave backups follow the plain stem (renamed when the plain one has none, otherwise listed together through `<stem>.aliases`, never merged); backups record core and ROM file and RESTORE AUTOSAVE warns on a mismatch.
 
@@ -523,7 +523,7 @@ The sync is a three-way merge per file (this device, the server, and the "base" 
 ### 11.5 Known issues kept (not fixed by decision)
 - A kept eject state (`.a-<hash>.state`) is made by a server-side COPY of whatever the server holds at that moment; if it changed between the look and the COPY, the kept file's content does not match its name. The upload is then refused (the PROPFIND check), but the misnamed file stays (the client never deletes); `prune_versions.py --states` removes it.
 - The CONCURRENT wording is memory-only; FRESH_START is keyed on the main `.srm`; the state hold waits at most 60 s for the save push.
-- Autosave backups of games that left the library are dropped 30 days after their newest backup (a card unmounted longer than that loses those backups, not the games' own files).
+- Autosave backups of games that left the library are dropped 30 days after the game was FIRST seen missing (a `<stem>.missing` marker, reset when the game is seen again; never with an empty library list). A card unmounted for longer than that loses those backups, not the games' own files.
 
 ### 11.6 Delta review fixes, group 1 (data loss / stuck)
 - **D1:** every pull that replaces a file here is downloaded during planning, not only the `.srm`: Geolith `.nv`/`.mcr`, NeoPop `.flash` and RACE `.ngf` questions can be answered too (test with `.flash` and sha256 ETags).
@@ -542,3 +542,12 @@ The sync is a three-way merge per file (this device, the server, and the "base" 
 - **E6:** the answer's log line and the "Couldn't sync" / "Couldn't read the cloud copies" toasts go through Redact.
 - **E7:** `prune_versions.py --states` never drops the picture of the live eject state (its `.meta` sha) or of a kept `.a-` state.
 - Device-only (compiled by CI, not unit-tested): D5 flag capture at launch, E3 scrolling, E5 refusal.
+
+### 11.8 Final review fixes (F1-F8)
+- **F1:** every writer of the autosave folder holds one lock, so while it is held a slot file without a complete description, or a `.<stem>....part` temp file, is always a leftover of a kill or a full disk: `backUp` and `enforceLimits` remove them first (the slot can be used again and its bytes no longer count). The "free only when no file exists" rule stays for a rename target.
+- **F2:** when the plain name has only a resume state / picture / clock (no save) and the code-name save would come in, every choice gives one message: move that file out of its folder by hand, then run Clean Up again (the choice screen says it up front).
+- **F3:** a dedupe hit keeps a `suspect` flag it already had; a good `launch` backup hit by another run (before-cloud, before-restore) only gets the new time and stays the good one.
+- **F4:** a rename whose description cannot follow moves the state and picture back to the old slot.
+- **F5:** a "missing since" time in the future or before 2024 starts the count again; the marker write cannot stop the cap; aliases are followed through (A -> B -> C).
+- **F7:** a scrolling screen opens at its headline only when the focused row stays visible that way.
+- **F8:** the unknown-ROM question says "has no ROM identity to compare".

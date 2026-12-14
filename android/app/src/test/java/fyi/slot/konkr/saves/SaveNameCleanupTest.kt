@@ -775,4 +775,19 @@ class SaveNameCleanupTest {
         assertTrue(r.why, r.why.contains("no save"))
         assertNull(text(saves, "mGBA/Game.srm"))
     }
+
+    @Test fun f2APlainOnlyStateWithACodeNameSaveGetsOneMessageForEveryChoice() {
+        put(saves, "mGBA/$hashed.srm", "CODE-SAVE")
+        put(states, "mGBA/Game.state.auto", "PLAIN-AUTO") // plain side: a state but no save
+        val c = cleanupLogged()
+        val item = c.preview(listOf(game)).needsChoice.single()
+        assertTrue(SaveNameCleanupText.choiceText(item) { "" }.contains("First move Game.state.auto out of its folder by hand"))
+        for (choice in SaveNameCleanup.Choice.values()) {
+            val r = c.choose(item, choice) as SaveNameCleanup.ChoiceResult.Failed
+            assertTrue(r.why, r.why.contains("move it out of that folder by hand"))
+        }
+        assertNull(text(saves, "mGBA/Game.srm"))
+        assertEquals("PLAIN-AUTO", text(states, "mGBA/Game.state.auto"))
+        assertTrue(applied.isEmpty())
+    }
 }

@@ -336,8 +336,23 @@ internal class SlotModalDialog(
         // finish its layout. Start at the top after all inputs are measured.
         if (isRaLogin) scroll.post { scroll.scrollTo(0, 0) }
         (initialFocus ?: fields.firstOrNull() ?: buttons.firstOrNull())?.requestFocus()
-        // E3: a scrolling screen opens at its headline, even when the focused row is further down.
-        if (scrollButtons) scroll.post { scroll.scrollTo(0, 0) }
+        // E3/F7: a scrolling screen opens at its headline, but only when the focused row stays visible that way
+        // (otherwise the row the controller is on wins and the screen stays where focus put it).
+        if (scrollButtons) scroll.post {
+            val focused = dialog.currentFocus
+            if (focused == null) {
+                scroll.scrollTo(0, 0)
+            } else {
+                val r = android.graphics.Rect()
+                focused.getDrawingRect(r)
+                try {
+                    scroll.offsetDescendantRectToMyCoords(focused, r)
+                    if (r.bottom + scroll.scrollY <= scroll.height) scroll.scrollTo(0, 0)
+                } catch (e: IllegalArgumentException) {
+                    // not inside the scrolling body (a fixed row): nothing to adjust
+                }
+            }
+        }
     }
 
     /** 3.0.20 (U10): the row focused when the dialog opens (default: the first field, else the first row). */

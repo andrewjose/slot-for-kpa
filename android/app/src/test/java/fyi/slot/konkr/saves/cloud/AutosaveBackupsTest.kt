@@ -1,6 +1,7 @@
 package fyi.slot.konkr.saves.cloud
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -126,13 +127,14 @@ class AutosaveBackupsTest {
 
     @Test fun c4TheTotalCapEvictsOldestUnpinnedAndStaleGamesGo() {
         val b = backups()
-        for (i in 1..3) { state = ByteArray(1000) { i.toByte() }; mtime = i.toLong(); now = i * 100L; keepX(b) }
+        val t0 = 1_800_000_000_000L // a real date (F5 distrusts "missing since" times before 2024)
+        for (i in 1..3) { state = ByteArray(1000) { i.toByte() }; mtime = i.toLong(); now = t0 + i * 100L; keepX(b) }
         b.enforceLimits(maxBytes = 2500)
         val left = b.list("mGBA", "Zelda")
         assertEquals(2, left.size)
-        assertTrue(left.any { it.madeMs == 300L }) // the pinned (newest good local) stays
+        assertTrue(left.any { it.madeMs == t0 + 300L }) // the pinned (newest good local) stays
         // D3: 30 days are counted from when the game was FIRST seen missing, and seeing it again resets that
-        now = 100L + AutosaveBackups.STALE_MS + 1_000
+        now = t0 + 100L + AutosaveBackups.STALE_MS + 1_000
         b.enforceLimits(inLibrary = { _, _ -> false }) // first seen missing now: marker only
         assertEquals(2, b.list("mGBA", "Zelda").size)
         now += AutosaveBackups.STALE_MS / 2
@@ -190,13 +192,14 @@ class AutosaveBackupsTest {
         assertEquals(1, b.list("mGBA", "Other").size)
     }
 
-    @Test fun d9ASlotWithoutItsDescriptionIsNeverReused() {
+    @Test fun d9F1ASlotWithoutItsDescriptionIsALeftoverAndIsReclaimed() {
         val b = backups()
         val dir = File(tmp.root, "bk/mGBA").apply { mkdirs() }
         File(dir, "Zelda.1.state.auto").writeText("ORPHAN") // a cut write: state without meta
         state = "NEW".toByteArray(); mtime = 1; keepX(b)
-        assertEquals("ORPHAN", File(dir, "Zelda.1.state.auto").readText())
+        // F1: under the lock a state without its description is always a leftover: removed, never listed or offered
         assertEquals(listOf("NEW"), b.list("mGBA", "Zelda").map { it.file.readText() })
+        assertTrue(dir.listFiles()!!.none { it.isFile && it.readText() == "ORPHAN" })
     }
 
     @Test fun d9ARenameThatCannotMoveListsTheOldNameInstead() {
@@ -205,5 +208,68 @@ class AutosaveBackupsTest {
         File(tmp.root, "bk/mGBA/Zelda.2.png").apply { parentFile.mkdirs(); writeText("junk") } // the plain name is not free
         b.rename("mGBA", "Zelda [1a2b3c4d]", "Zelda")
         assertEquals(listOf("HASHED"), b.list("mGBA", "Zelda").map { it.file.readText() })
+    }
+
+    // --- final review F1-F5 ------------------------------------------------------------------------
+
+    @Test fun f1OrphanSlotsAreReclaimedUnderTheLock() {
+        val b = backups()
+        val dir = File(tmp.root, "bk/mGBA").apply { mkdirs() }
+        for (n in 1..3) File(dir, "Zelda.$n.state.auto").writeText("ORPHAN$n") // a kill between meta out and meta in
+        File(dir, ".Zelda.123.part").writeText("temp")
+        state = "NEW".toByteArray(); mtime = 1
+        assertTrue(keepX(b) is AutosaveBackups.Result.Kept)
+        assertEquals(listOf("NEW"), b.list("mGBA", "Zelda").map { it.file.readText() })
+        assertEquals(1, dir.listFiles()!!.count { it.name.endsWith(".state.auto") })
+        assertFalse(File(dir, ".Zelda.123.part").exists())
+    }
+
+    @Test fun f1TwoOrphansAndOnePinnedEntry() {
+        val b = backups()
+        state = "GOOD".toByteArray(); mtime = 1; now = 100; keepX(b) // slot 1, pinned
+        val dir = File(tmp.root, "bk/mGBA")
+        File(dir, "Zelda.2.state.auto").writeText("ORPHAN2")
+        File(dir, "Zelda.3.meta").writeText("slot-autosave 1\nmade=5\n") // a meta without state, unusable
+        state = "NEXT".toByteArray(); mtime = 2; now = 200
+        assertTrue(keepX(b) is AutosaveBackups.Result.Kept)
+        assertEquals(setOf("GOOD", "NEXT"), b.list("mGBA", "Zelda").map { it.file.readText() }.toSet())
+        b.enforceLimits() // orphans gone, nothing else touched
+        assertEquals(setOf("GOOD", "NEXT"), b.list("mGBA", "Zelda").map { it.file.readText() }.toSet())
+        assertFalse(File(dir, "Zelda.3.meta").exists())
+    }
+
+    @Test fun f3ADedupeHitKeepsSuspectAndAGoodHitStaysGood() {
+        val b = backups()
+        state = "A".toByteArray(); mtime = 1; now = 100; keepX(b, suspect = true)
+        state = "B".toByteArray(); mtime = 2; now = 200; keepX(b)
+        state = "A".toByteArray(); mtime = 3; now = 300
+        assertEquals(AutosaveBackups.Result.Identical, keepX(b)) // a clean launch hits A: A stays suspect
+        assertTrue(b.list("mGBA", "Zelda").single { it.file.readText() == "A" }.suspect)
+        assertEquals(300L, b.list("mGBA", "Zelda").first().madeMs)
+        // a good launch backup hit by a before-cloud run keeps being the good one
+        state = "B".toByteArray(); mtime = 4; now = 400
+        assertEquals(AutosaveBackups.Result.Identical, keepX(b, why = "before-cloud", origin = "cloud"))
+        val bb = b.list("mGBA", "Zelda").single { it.file.readText() == "B" }
+        assertTrue(bb.good)
+        assertEquals(400L, bb.madeMs)
+    }
+
+    @Test fun f5AFutureMissingTimeRestartsTheCountAndAliasesAreTransitive() {
+        val b = backups()
+        val t0 = 1_800_000_000_000L
+        now = t0
+        state = "S".toByteArray(); mtime = 1; keepX(b)
+        File(tmp.root, "bk/mGBA/Zelda.missing").writeText((t0 + 10L * AutosaveBackups.STALE_MS).toString())
+        now = t0 + 1
+        b.enforceLimits(inLibrary = { _, _ -> false })
+        assertEquals(1, b.list("mGBA", "Zelda").size)
+        assertEquals((t0 + 1).toString(), File(tmp.root, "bk/mGBA/Zelda.missing").readText())
+        // A -> B -> C: C lists A's backups too
+        fun keepAs(stem: String, text: String) =
+            b.backUp("mGBA", stem, "local", "launch", LocalStateStat(text.length.toLong(), 1), { f -> f.writeText(text); true })
+        keepAs("A", "AAA"); keepAs("B", "BBB"); keepAs("C", "CCC")
+        b.rename("mGBA", "A", "B")
+        b.rename("mGBA", "B", "C")
+        assertEquals(setOf("AAA", "BBB", "CCC"), b.list("mGBA", "C").map { it.file.readText() }.toSet())
     }
 }

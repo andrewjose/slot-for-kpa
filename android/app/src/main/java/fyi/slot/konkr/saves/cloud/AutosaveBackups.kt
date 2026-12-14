@@ -80,7 +80,19 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
 
     private fun aliasFile(core: String, stem: String) = File(dir(core), "$stem.aliases")
 
-    private fun aliases(core: String, stem: String): List<String> = try {
+    /** F5: every stem listed for [stem], directly or through its aliases' own alias files (A -> B -> C). */
+    private fun aliases(core: String, stem: String): List<String> {
+        val seen = LinkedHashSet<String>()
+        val queue = ArrayDeque(directAliases(core, stem))
+        while (queue.isNotEmpty()) {
+            val a = queue.removeFirst()
+            if (a == stem || !seen.add(a)) continue
+            queue.addAll(directAliases(core, a))
+        }
+        return seen.toList()
+    }
+
+    private fun directAliases(core: String, stem: String): List<String> = try {
         aliasFile(core, stem).takeIf { it.isFile }?.readLines(Charsets.UTF_8)?.filter { it.isNotBlank() && it != stem }.orEmpty()
     } catch (e: IOException) {
         emptyList()
@@ -99,13 +111,26 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
                 moved = true
                 for (e in own(core, from)) {
                     val n = e.slot
+                    var stateMoved = false
+                    var pngMoved = false
                     try {
                         // D9: state and picture first, the meta LAST (a slot is listed only once it is complete).
                         move(stateFile(core, from, n), stateFile(core, to, n))
-                        if (pngFile(core, from, n).isFile) move(pngFile(core, from, n), pngFile(core, to, n))
+                        stateMoved = true
+                        if (pngFile(core, from, n).isFile) {
+                            move(pngFile(core, from, n), pngFile(core, to, n))
+                            pngMoved = true
+                        }
                         move(metaFile(core, from, n), metaFile(core, to, n))
                     } catch (x: Exception) {
                         moved = false
+                        // F4: the meta did not follow: the state and picture go back, so the old slot stays whole.
+                        try {
+                            if (pngMoved) move(pngFile(core, to, n), pngFile(core, from, n))
+                            if (stateMoved) move(stateFile(core, to, n), stateFile(core, from, n))
+                        } catch (y: Exception) {
+                            // left for reclaim(): a slot without its description is a leftover under the lock
+                        }
                     }
                 }
             }
@@ -117,7 +142,7 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
     }
 
     private fun addAlias(core: String, to: String, from: String) {
-        val list = (aliases(core, to) + from).distinct()
+        val list = (directAliases(core, to) + from).distinct()
         val tmp = File(dir(core), ".${to}.aliases.part")
         tmp.writeText(list.joinToString("\n"), Charsets.UTF_8)
         move(tmp, aliasFile(core, to))
@@ -183,6 +208,7 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
         rom: String,
     ): Result {
         if (stat == null || stat.size <= 0L) return Result.NoState
+        reclaim(core, stem)
         val all = own(core, stem)
         val newest = all.firstOrNull()
         // Cheap: the same file as last time (size and mtime) is not even read.
@@ -202,7 +228,12 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
             // C4: the same content as ANY kept backup is not kept twice. D6: that backup is the one in use again, so it
             // becomes the newest (and takes this run's origin / why / suspect), never the next one evicted.
             all.firstOrNull { it.sha == sha }?.let { hit ->
-                if (hit !== newest) writeMeta(core, stem, hit.slot, clock(), origin, why, sha, hit.size, stat, suspect, rom)
+                if (hit !== newest) {
+                    // F3: a good "launch" backup only gets the new time (it stays the pinned good copy); any other
+                    // keeps a "suspect" it already had.
+                    if (hit.good) writeMeta(core, stem, hit.slot, clock(), hit.origin, hit.why, sha, hit.size, stat, false, hit.rom)
+                    else writeMeta(core, stem, hit.slot, clock(), origin, why, sha, hit.size, stat, hit.suspect || suspect, romSha(rom))
+                }
                 return Result.Identical
             }
             // The slot to use: a free one, else the oldest backup's, but never the pinned "last good local" one
@@ -220,7 +251,7 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
             metaFile(core, stem, n).delete()
             move(tmp, stateFile(core, stem, n))
             if (hasPng) move(tmpPng, pngFile(core, stem, n)) else pngFile(core, stem, n).delete()
-            writeMeta(core, stem, n, clock(), origin, why, sha, stateFile(core, stem, n).length(), stat, suspect, rom)
+            writeMeta(core, stem, n, clock(), origin, why, sha, stateFile(core, stem, n).length(), stat, suspect, romSha(rom))
             return read(core, stem, n)?.let { Result.Kept(it) } ?: Result.Failed("the backup did not read back")
         } catch (e: IOException) {
             return Result.Failed(e.message ?: "copy failed")
@@ -230,9 +261,12 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
         }
     }
 
+    /** D10: the stored form of a ROM file name ("" stays ""). */
+    private fun romSha(rom: String): String = if (rom.isEmpty()) "" else sha256Hex(rom.toByteArray(Charsets.UTF_8))
+
     private fun writeMeta(
         core: String, stem: String, n: Int, made: Long, origin: String, why: String, sha: String, size: Long,
-        stat: LocalStateStat, suspect: Boolean, rom: String,
+        stat: LocalStateStat, suspect: Boolean, romSha: String,
     ) {
         val meta = buildString {
             append(HEADER).append('\n')
@@ -245,7 +279,7 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
             append("srcMtime=").append(stat.mtime).append('\n')
             append("suspect=").append(if (suspect) 1 else 0).append('\n')
             append("core=").append(clean(core)).append('\n')
-            if (rom.isNotEmpty()) append("romsha=").append(sha256Hex(rom.toByteArray(Charsets.UTF_8))).append('\n')
+            if (romSha.isNotEmpty()) append("romsha=").append(romSha).append('\n')
             append("stem=").append(stem.filter { it.code >= 0x20 }.take(200)).append('\n')
         }
         val metaTmp = File(dir(core), ".$stem.$n.meta.part")
@@ -287,10 +321,16 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
                 val sets = HashMap<kotlin.Pair<String, String>, List<Entry>>()
                 for (coreDir in root.listFiles().orEmpty()) {
                     if (!coreDir.isDirectory) continue
+                    // F1: any slot file (state, picture or meta) names a stem; its leftovers are reclaimed first.
                     val stems = coreDir.listFiles().orEmpty().mapNotNull { f ->
-                        Regex("^(.+)\\.[1-9]\\.meta$").matchEntire(f.name)?.groupValues?.get(1)
+                        Regex("^(.+)\\.[1-9]\\.(meta|png|${StateLayout.EXT.replace(".", "\\.")})$").matchEntire(f.name)?.groupValues?.get(1)
                     }.toSet()
-                    for (stem in stems) sets[coreDir.name to stem] = own(coreDir.name, stem)
+                    coreDir.listFiles().orEmpty().filter { it.name.startsWith(".") && it.name.endsWith(".part") }.forEach { it.delete() }
+                    for (stem in stems) {
+                        reclaim(coreDir.name, stem)
+                        val list = own(coreDir.name, stem)
+                        if (list.isNotEmpty()) sets[coreDir.name to stem] = list
+                    }
                 }
                 val now = clock()
                 if (inLibrary != null) {
@@ -309,8 +349,13 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
                             continue
                         }
                         val since = try { marker.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull() } catch (e: IOException) { null }
-                        if (since == null) {
-                            marker.writeText(now.toString())
+                        // F5: a missing, future or nonsense time (a clock that was wrong) starts the count now.
+                        if (since == null || since > now || since < EARLIEST_MS) {
+                            try {
+                                marker.writeText(now.toString())
+                            } catch (e: IOException) {
+                                // the cap below still runs
+                            }
                         } else if (now - since > staleMs) {
                             entries.forEach { drop(key.first, key.second, it.slot) }
                             marker.delete()
@@ -331,6 +376,18 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
                 // best effort
             }
         }
+
+    /**
+     * F1: every writer holds [LOCK], so while it is held a slot file without a complete description (a kill or a full
+     * disk between "meta out" and "meta in", a failed drop) or a ".<stem>....part" temp file is always a leftover:
+     * it is removed, so the slot can be used again and its bytes stop counting.
+     */
+    private fun reclaim(core: String, stem: String) {
+        for (n in 1..KEEP) {
+            if (read(core, stem, n) == null && !free(core, stem, n)) drop(core, stem, n)
+        }
+        dir(core).listFiles().orEmpty().filter { it.name.startsWith(".$stem.") && it.name.endsWith(".part") }.forEach { it.delete() }
+    }
 
     private fun drop(core: String, stem: String, n: Int) {
         metaFile(core, stem, n).delete() // meta first: a half-dropped slot is never listed
@@ -355,8 +412,11 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
         /** C4: all games' backups together stay under this (256 MiB). */
         const val MAX_TOTAL_BYTES = 256L shl 20
 
-        /** C4: a game gone from the library keeps its backups this long after its newest one (30 days). */
+        /** D3: a game gone from the library keeps its backups this long after it was FIRST seen missing (30 days). */
         const val STALE_MS = 30L * 24 * 3600 * 1000
+
+        /** F5: a "missing since" time before 2024-01-01 is not trusted (a reset clock). */
+        const val EARLIEST_MS = 1_704_067_200_000L
         const val HEADER = "slot-autosave 1"
 
         /** D8: one lock for every change to the backup folder (backUp, restore, rename, enforceLimits). */

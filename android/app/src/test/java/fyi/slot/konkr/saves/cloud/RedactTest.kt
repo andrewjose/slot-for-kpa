@@ -38,9 +38,9 @@ class RedactTest {
     }
 
     @Test fun userinfoUrl() {
-        val out = Redact.apply("connecting to https://andrew:$pw@nas.tail1234.ts.net/slot/_slot.json now")
+        val out = Redact.apply("connecting to https://user:$pw@nas.tail1234.ts.net/slot/_slot.json now")
         assertFalse(out, out.contains(pw))
-        assertFalse(out, out.contains("andrew:"))
+        assertFalse(out, out.contains("user:"))
         assertTrue(out, out.contains("https://***@nas.tail1234.ts.net/slot/_slot.json now"))
     }
 

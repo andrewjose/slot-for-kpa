@@ -8,10 +8,10 @@ import org.junit.Assert.assertFalse
 
 class CloudPresetTest {
     @Test fun parsesAGoodPreset() {
-        val p = CloudPreset.parse("""{"url":" https://pc.example.ts.net/ ","user":" andrew ","deviceName":" Thor "}""")
+        val p = CloudPreset.parse("""{"url":" https://pc.example.ts.net/ ","user":" user ","deviceName":" Thor "}""")
         assertNotNull(p)
         assertEquals("https://pc.example.ts.net", p!!.url)
-        assertEquals("andrew", p.user)
+        assertEquals("user", p.user)
         assertEquals("Thor", p.deviceName)
     }
 

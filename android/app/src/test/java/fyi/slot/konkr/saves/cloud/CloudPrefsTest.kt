@@ -23,11 +23,11 @@ class CloudPrefsTest {
     @Test fun roundTripThroughSharedStore() {
         val store = MemoryKeyValueStore()
         val a = prefs(store)
-        a.url = "  https://nas.ts.net/slot/// "; a.user = " andrew "; a.password = " pa ss "
+        a.url = "  https://nas.ts.net/slot/// "; a.user = " user "; a.password = " pa ss "
         a.deviceName = "Thor"; a.mode = SyncMode.AUTOMATIC; a.waitBeforeLaunch = true; a.lastStatus = "Synced"
         val b = prefs(store)
         assertEquals("https://nas.ts.net/slot", b.url)
-        assertEquals("andrew", b.user)
+        assertEquals("user", b.user)
         assertEquals(" pa ss ", b.password)
         assertEquals("Thor", b.deviceName)
         assertEquals(SyncMode.AUTOMATIC, b.mode); assertTrue(b.waitBeforeLaunch)
@@ -79,14 +79,14 @@ class CloudPrefsTest {
 
     @Test fun presetFillsOnlyOnceAndOnlyAnEmptyAddress() {
         val store = MemoryKeyValueStore()
-        val preset = CloudPreset("https://pc.example.ts.net", "andrew", "Thor")
+        val preset = CloudPreset("https://pc.example.ts.net", "user", "Thor")
         assertFalse(prefs(store).applyPreset(null)); assertFalse(prefs(store).presetApplied)
         val p = prefs(store)
         assertTrue(p.applyPreset(preset))
-        assertEquals("https://pc.example.ts.net", p.url); assertEquals("andrew", p.user)
+        assertEquals("https://pc.example.ts.net", p.url); assertEquals("user", p.user)
         assertEquals("Thor", p.deviceName); assertEquals("", p.password); assertEquals(SyncMode.MANUAL, p.mode)
         // a preset password (personal build only) is stored when present
-        val w = prefs(); assertTrue(w.applyPreset(CloudPreset("https://pc.example.ts.net", "andrew", "", "pw1"))); assertEquals("pw1", w.password)
+        val w = prefs(); assertTrue(w.applyPreset(CloudPreset("https://pc.example.ts.net", "user", "", "pw1"))); assertEquals("pw1", w.password)
         // a deliberate clear is not re-filled
         p.clearCredentials()
         assertFalse(prefs(store).applyPreset(preset)); assertEquals("", prefs(store).url)

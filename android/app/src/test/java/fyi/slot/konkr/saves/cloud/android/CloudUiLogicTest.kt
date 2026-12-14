@@ -72,14 +72,14 @@ class CloudUiLogicTest {
 
     @Test fun pageTextStaysWithinFiveLinesAndShowsTheHttpProblem() {
         val page = CloudUiText.page(
-            "http://pc.tail1234.ts.net", "andrew", "KONKR Pocket", mode = SyncMode.AUTOMATIC, wait = false,
+            "http://pc.tail1234.ts.net", "user", "KONKR Pocket", mode = SyncMode.AUTOMATIC, wait = false,
             status = "Synced 2026-12-13 12:30: uploaded 1, downloaded 0.", firstSyncPending = true, conflicts = 2,
         )
         assertTrue(page.contains(CloudUiText.HTTP_SHORT))
         assertEquals(5, page.lines().size)
         assertTrue(page.contains("First sync pending"))
         assertTrue(page.contains("2 saves need your choice"))
-        assertTrue(page.lines().first().contains("pc.tail1234.ts.net as andrew"))
+        assertTrue(page.lines().first().contains("pc.tail1234.ts.net as user"))
         val empty = CloudUiText.page("", "", "Pixel", mode = SyncMode.OFF, wait = false, status = "", firstSyncPending = null, conflicts = 0)
         assertTrue(empty.startsWith("No server set"))
         assertTrue(empty.lines().size <= 5)
@@ -125,20 +125,20 @@ class CloudUiLogicTest {
     @Test fun aNewServerOrUserNeedsTheTypedPassword() {
         val rule = CloudUiText::mustRetypePassword
         // first setup: nothing stored to protect
-        assertFalse(rule("", "", "https://pc.ts.net", "andrew"))
+        assertFalse(rule("", "", "https://pc.ts.net", "user"))
         // same server and user (case and trailing slash do not matter): the stored password stays
-        assertFalse(rule("https://pc.ts.net", "andrew", "https://PC.ts.net/", "andrew"))
-        assertFalse(rule("https://pc.ts.net/dav", "andrew", "https://pc.ts.net/other", "andrew"))
+        assertFalse(rule("https://pc.ts.net", "user", "https://PC.ts.net/", "user"))
+        assertFalse(rule("https://pc.ts.net/dav", "user", "https://pc.ts.net/other", "user"))
         // another host, port or user: retype
-        assertTrue(rule("https://pc.ts.net", "andrew", "https://evil.example", "andrew"))
-        assertTrue(rule("https://pc.ts.net", "andrew", "https://pc.ts.net:8443", "andrew"))
-        assertTrue(rule("https://pc.ts.net", "andrew", "https://pc.ts.net", "guest"))
+        assertTrue(rule("https://pc.ts.net", "user", "https://evil.example", "user"))
+        assertTrue(rule("https://pc.ts.net", "user", "https://pc.ts.net:8443", "user"))
+        assertTrue(rule("https://pc.ts.net", "user", "https://pc.ts.net", "guest"))
         assertEquals("Enter the password for the new server.", CloudUiText.RETYPE_PASSWORD)
     }
 
     @Test fun theIgnoredPreconditionsWarningHasItsOwnLineOnThePageAndInTestConnection() {
         val page = CloudUiText.page(
-            "https://pc.ts.net", "andrew", "Pocket", mode = SyncMode.AUTOMATIC, wait = false, status = "Synced.",
+            "https://pc.ts.net", "user", "Pocket", mode = SyncMode.AUTOMATIC, wait = false, status = "Synced.",
             firstSyncPending = false, conflicts = 1, preconditionsIgnored = true,
         )
         assertEquals(5, page.lines().size)

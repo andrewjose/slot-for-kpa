@@ -281,6 +281,11 @@ internal class SaveNameCleanup(
         if (fresh.unreadable) return ChoiceResult.Failed(game, fresh.reasons.joinToString("; "))
         if (signature(fresh) != signature(item)) return ChoiceResult.Failed(game, "its files changed since you looked; open Clean Up again")
         val fix = fresh.fix
+        // F2: the plain name has only a resume state / picture / clock of its own (no save to go with it) while the
+        // code-name save would come in: no choice can pair them, so one message for all three choices.
+        val plainOnlyPairedAll = fresh.clashes.filter { it.twin == null && pairedWithSave(it.plain, fix.plain) }
+        val codeSrmComesIn = fresh.copies.any { it.to.equals("${fix.plain}.${SaveKinds.PRIMARY_EXT}", ignoreCase = true) }
+        if (plainOnlyPairedAll.isNotEmpty() && codeSrmComesIn) return ChoiceResult.Failed(game, strayText(plainOnlyPairedAll))
         // C1: a resume state (and its picture) or a real-time clock file belongs to ITS save. Under USE_HASHED a
         // plain-only one would stay next to the code-name save it does not match: refused, with what to do.
         if (choice == Choice.USE_HASHED) {
@@ -374,6 +379,11 @@ internal class SaveNameCleanup(
         log("clean up: ${game.title}: $choice done, ${kept.size} kept aside, ${alternates.size} alternate(s), ${held.size} resume/clock file(s) not copied")
         return ChoiceResult.Renamed(game, kept, alternates)
     }
+
+    /** F2: the one message for a plain-name resume state / clock that has no plain save to go with. */
+    private fun strayText(stray: List<Clash>): String =
+        stray.joinToString(", ") { "${placeName(it.place)}/${it.plain}" } + " belongs to no save under the plain name; " +
+            "move it out of that folder by hand (keep it somewhere safe), then run Clean Up again"
 
     private fun keptNote(kept: List<String>) = if (kept.isEmpty()) "" else " (the plain files replaced so far are kept aside as ${kept.joinToString(", ")})"
 
@@ -772,8 +782,13 @@ internal object SaveNameCleanupText {
         }
         val more = if (item.clashes.size > 3) " and ${item.clashes.size - 3} more" else ""
         val plainOnly = item.clashes.filter { it.twin == null && it.plain.lowercase().let { n -> n.endsWith(".state.auto") || n.endsWith(".state.auto.png") || n.endsWith(".rtc") } }
-        val warn = if (plainOnly.isEmpty()) "" else
-            " USE THE CODE-NAME COPY is not possible while ${plainOnly.joinToString(", ") { it.plain }} exists only under the plain name."
+        val srmComesIn = item.copies.any { it.to.equals("${item.fix.plain}.${SaveKinds.PRIMARY_EXT}", ignoreCase = true) }
+        val warn = when {
+            plainOnly.isEmpty() -> ""
+            // F2: no choice can pair it: say the one thing that helps.
+            srmComesIn -> " First move ${plainOnly.joinToString(", ") { it.plain }} out of its folder by hand (it belongs to no save under the plain name), then open Clean Up again."
+            else -> " USE THE CODE-NAME COPY is not possible while ${plainOnly.joinToString(", ") { it.plain }} exists only under the plain name."
+        }
         return "${item.game.title} has files under both names. $shown$more. Nothing is deleted whatever you pick: " +
             "a replaced plain file is kept aside as <name>.kept-<time>. The resume state and clock of the code-name copy are only kept under its \"(code ...)\" name (KEEP BOTH).$warn"
     }

@@ -1522,7 +1522,7 @@ class CloudSyncTest {
     private fun real(seed: Int, size: Int = 256): String = String(CharArray(size) { 'a' + ((it * 7 + seed) % 26) })
 
     @Test fun a1NoLocalSaveAtLaunchMarksFreshStartAndTheExitUploadAsks() {
-        // Andrew's scenario 1: the game starts without the synced save; the exit upload must not become "newest".
+        // Reported scenario 1: the game starts without the synced save; the exit upload must not become "newest".
         val dev = Device()
         dev.establish(real(1))
         dev.folder.remove(dev.localPath())
@@ -1652,7 +1652,7 @@ class CloudSyncTest {
     }
 
     @Test fun d1TwoDevicesBothPlayAfterAPassingCheckTheLaterExitAsksConcurrent() {
-        // Andrew's scenario 2: Odin and KPA launch with a passing check; Odin exits and pushes; KPA exits later.
+        // Reported scenario 2: Odin and KPA launch with a passing check; Odin exits and pushes; KPA exits later.
         val odin = Device(name = "Odin")
         odin.establish(real(1))
         val kpa = Device(dav = odin.dav, name = "KPA")

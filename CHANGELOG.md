@@ -24,6 +24,8 @@ Delta review fixes, group 1: blank/size questions on extra save files (.nv/.mcr/
 
 Delta review fixes, group 2: a cancel stops the save-state part too; a cloud state of a game whose version cannot be checked can be pulled after a second, plain confirmation; scrolling screens open at their headline; ETags from other WebDAV servers compare correctly; answers respect Clean Up and CANCEL SYNC; more messages are redacted; the prune script keeps the pictures of live and kept states (section 11.7).
 
+Final review fixes: leftover autosave files from a kill or a full disk are cleaned up instead of blocking backups; Clean Up gives one clear instruction for a plain-name state without a save; a reused autosave keeps its "suspect" or "good" mark; a half-done rename is put back; a bad "missing since" time restarts the count; scrolling screens keep the focused row visible (section 11.8).
+
 Stage 2/3, UI:
 - **CHOOSE A SAVE cards.** Each copy is a card with the picture of its paired resume state (when there is one), size, saved time, device and what is special about it; tap a card (touch) or select it to choose, with one confirmation. The old rows stay; the controller works as before. Eject state pictures go to the server as create-only `<stem>.p-<hash>.png`.
 - **SYNC THIS GAME** (Save Backups): one game, saves then states, in every Sync Mode once a server is set; a paused game only after "sync it this once".
