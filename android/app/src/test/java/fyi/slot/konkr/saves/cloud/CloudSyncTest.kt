@@ -1005,8 +1005,8 @@ class CloudSyncTest {
         }
         assertEquals(LaunchCheck.Pulled(listOf(dev.game.primaryKey)), dev.sync.launchCheck(dev.game, waitForCloud = true))
         assertEquals(1, dev.dav.requests.count { it.startsWith("STAT slot-saves/mGBA/Game.srm") })
-        // (the first entry is CloudSource's own launch client, made when the engine was built)
-        val seen = dev.dav.timeoutsSeen.drop(1)
+        // (3.0.20: CloudSync.source is built on use with the current budget, so no client is made up front)
+        val seen = dev.dav.timeoutsSeen
         assertEquals(DavTimeouts(2_000, 2_000, 2_000), seen.first())
         assertTrue(seen.toString(), seen.drop(1).isNotEmpty() && seen.drop(1).all { it.totalMillis in 1..100L && it.connectMillis <= 100 })
     }
@@ -1862,5 +1862,26 @@ class CloudSyncTest {
         assertNull(dev.sync.stateHold(dev.game))
         dev.local("T".repeat(305), t0 + 10_000) // a different blank-looking save, not synced yet
         assertTrue(dev.sync.stateHold(dev.game)!!.contains("blank"))
+    }
+
+    // review fixes, group 2
+
+    @Test fun u8APullOfTheCurrentCopyThatChangedMeanwhileIsRefusedAndAPullClearsTheQuestion() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.remote(real(2), t0 + 10_000)
+        dev.local(real(3), t0 + 10_000)
+        dev.done(dev.syncAll()) // both changed: a question
+        assertEquals(1, dev.sync.pendingConflicts().size)
+        val cur = (dev.sync.listCopies(dev.game) as DavOk).value.current!!
+        dev.remote(real(4), t0 + 20_000) // another device uploads after the list was shown
+        val r = dev.sync.pullCopy(dev.game, cur, confirmed = true)
+        assertTrue(r is CloudSync.PullCopyResult.Failed)
+        assertEquals(real(3), dev.localText())
+        val now = (dev.sync.listCopies(dev.game) as DavOk).value.current!!
+        assertEquals(CloudSync.PullCopyResult.Done, dev.sync.pullCopy(dev.game, now, confirmed = true))
+        assertEquals(real(4), dev.localText())
+        assertTrue(dev.sync.pendingConflicts().isEmpty())
+        assertNull(dev.sync.stateHold(dev.game))
     }
 }

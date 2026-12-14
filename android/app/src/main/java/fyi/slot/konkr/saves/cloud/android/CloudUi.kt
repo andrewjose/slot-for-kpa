@@ -355,9 +355,9 @@ internal class CloudUi(
     private fun redact(text: String): String = Redact.apply(text, prefs.secrets())
 
     /** One dialog. B (or any dismissal that is not a [go]) runs [onExit]. */
-    private inner class Screen(title: String, message: String, private val onExit: () -> Unit) {
+    private inner class Screen(title: String, message: String, private val onExit: () -> Unit, scrollButtons: Boolean = false) {
         private var moving = false
-        val dialog = SlotModalDialog(activity, title, message) { if (!moving) onExit() }
+        val dialog = SlotModalDialog(activity, title, message, scrollButtons = scrollButtons) { if (!moving) onExit() }
 
         fun go(label: String, action: () -> Unit): TextView = dialog.addButton(label) {
             moving = true
@@ -384,12 +384,12 @@ internal class CloudUi(
         }
     }
 
-    private fun screen(title: String, message: String, onExit: () -> Unit = {}, build: Screen.() -> Unit) = ui {
+    private fun screen(title: String, message: String, onExit: () -> Unit = {}, scrollButtons: Boolean = false, build: Screen.() -> Unit) = ui {
         if (!alive()) {
             onExit()
         } else {
             try {
-                val s = Screen(title, message, onExit)
+                val s = Screen(title, message, onExit, scrollButtons)
                 s.build()
                 s.show()
             } catch (e: Exception) {
@@ -924,14 +924,16 @@ internal class CloudUi(
             }
             runCapped {
                 val outcome = CloudStatusHub.machine.tracked({ e.sync.pendingConflicts().size }) { e.sync.syncGame(game, ignorePause = override) }
-                Log.i(TAG, "Cloud saves: SYNC THIS GAME ${game.title}: $outcome")
+                Log.i(TAG, redact("Cloud saves: SYNC THIS GAME ${game.title}: $outcome"))
                 when (outcome) {
                     is SyncOutcome.Done -> {
                         val report = outcome.report
-                        if (CancelScope.stopped() != null) {
+                        // U2: the states get what is left of the same cap, and nothing when under 1 s is left.
+                        val remaining = CancelScope.current()?.remainingMs()
+                        if (!CloudUiText.statesFollow(report.stopped, remaining)) {
                             finished(e.sync, report, interactive = true)
                         } else {
-                            states.syncThisGame(game, override, CancelScope.current()?.remainingMs()) { statesReport ->
+                            states.syncThisGame(game, override, remaining?.coerceAtLeast(1L)) { statesReport ->
                                 finished(e.sync, report, interactive = true, statesReport = statesReport)
                             }
                         }
@@ -994,7 +996,7 @@ internal class CloudUi(
         back: () -> Unit,
     ) {
         val reopen: () -> Unit = { cloudCopies(game, false, back) }
-        screen("CLOUD COPIES", CloudUiText.copiesHeadline(game.title, copies.versions.size, stateCopies.size), onExit = back) {
+        screen("CLOUD COPIES", CloudUiText.copiesHeadline(game.title, copies.versions.size, stateCopies.size), onExit = back, scrollButtons = true) {
             dialog.addCard(CloudUiText.copyCardHere(prefs.deviceName, here) { timeText(it) }) { toast("This is the save on this device.") }
             val pictures = ArrayList<Pair<SlotModalDialog.Card, () -> ByteArray?>>()
             copies.current?.let { cur ->
@@ -1060,7 +1062,7 @@ internal class CloudUi(
                 }
                 network("pull a cloud state") {
                     val (slot, why) = runCapped { states.pullStateCopy(game, copy) }
-                    toast(if (slot != null) "The state is in slot ${CloudUiText.slotName(slot)} of ${game.title}." else "Couldn't pull it: $why.")
+                    toast(if (slot != null) "The state is in slot ${CloudUiText.slotName(slot)} of ${game.title}." else redact("Couldn't pull it: $why."))
                     ui { back() }
                 }
             }
@@ -1080,7 +1082,7 @@ internal class CloudUi(
         if (index >= list.size) return
         val c = list[index]
         val (deviceLines, cloudLines) = CloudUiText.conflictCards(c, prefs.deviceName, null) { timeText(it) }
-        screen("CHOOSE A SAVE", CloudUiText.conflictHeadline(c)) {
+        screen("CHOOSE A SAVE", CloudUiText.conflictHeadline(c), scrollButtons = true) {
             val deviceCard = dialog.addCard(deviceLines) { leave { confirmCard(list, index, cloud = false) } }
             val cloudCard = dialog.addCard(cloudLines) {
                 if (c.remoteMissing) toast("The cloud has no copy of this save.") else leave { confirmCard(list, index, cloud = true) }
@@ -1089,7 +1091,9 @@ internal class CloudUi(
             go("KEEP THIS DEVICE") { resolve(list, index, Resolution.KeepDevice) }
             if (!c.remoteMissing) go("KEEP BOTH") { keepBoth(list, index) }
             go(CloudUiText.RESTORE_PREVIOUS) { restorePrevious(c.game, c.localSha) { conflictsFlow(list, index) } }
-            go("LATER") {}
+            val later = go("LATER") {}
+            // U10: with no cloud copy the safe first choice is LATER, not an upload.
+            if (c.remoteMissing) dialog.initialFocus = later
             loadCardPictures(c, deviceCard, cloudCard)
         }
     }
@@ -1124,9 +1128,28 @@ internal class CloudUi(
         }, "slot-cloud-picture").apply { isDaemon = true }.start()
     }
 
+    /**
+     * U3: bounds first; anything over [MAX_PICTURE_PX] on a side is refused, the rest is sampled down to about the
+     * card's size; any failure (an out-of-memory included) means no picture.
+     */
     private fun decode(png: ByteArray?): android.graphics.Bitmap? = try {
-        png?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
-    } catch (e: Exception) {
+        if (png == null || png.isEmpty()) {
+            null
+        } else {
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size, bounds)
+            val w = bounds.outWidth
+            val h = bounds.outHeight
+            if (w <= 0 || h <= 0 || w > MAX_PICTURE_PX || h > MAX_PICTURE_PX) {
+                null
+            } else {
+                var sample = 1
+                while (w / (sample * 2) >= CARD_PICTURE_PX && h / (sample * 2) >= CARD_PICTURE_PX) sample *= 2
+                android.graphics.BitmapFactory.decodeByteArray(png, 0, png.size,
+                    android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+            }
+        }
+    } catch (e: Throwable) {
         null
     }
 
@@ -1160,7 +1183,8 @@ internal class CloudUi(
             return
         }
         network("conflict choice") {
-            val e = engine()
+            // U1: a question from SYNC THIS GAME can be answered in any Sync Mode (OFF included).
+            val e = engine(anyMode = true)
             if (e == null) {
                 toast("Cloud sync is off or not set up.")
                 return@network
@@ -1425,6 +1449,12 @@ internal class CloudUi(
     companion object {
         private const val TAG = "SlotCloud"
         private const val ASK_TIMEOUT_S = 120L
+
+        /** U3: pictures larger than this on a side are not decoded. */
+        private const val MAX_PICTURE_PX = 2048
+
+        /** U3: pictures are sampled down to about this many pixels on the short side. */
+        private const val CARD_PICTURE_PX = 160
 
         /** CLOUD COPIES shows at most this many older copies (newest first). */
         private const val MAX_VERSION_CARDS = 8

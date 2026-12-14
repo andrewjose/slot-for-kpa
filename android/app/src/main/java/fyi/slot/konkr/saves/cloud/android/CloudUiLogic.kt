@@ -318,7 +318,7 @@ internal object CloudUiText {
 
     /** 3.0.20 (H): the short CHOOSE A SAVE message above the two cards. */
     fun conflictHeadline(c: CloudConflict): String =
-        "${c.game.title} (${c.key.ext}): ${reasonText(c.reason)}${notesText(c)} Tap a copy or choose below; nothing is lost either way."
+        "${c.game.title}: ${reasonText(c.reason)}${notesText(c)}"
 
     /**
      * 3.0.20 (H): the two cards' lines (first line bright): this device's and the cloud's copy, with size, saved

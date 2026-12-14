@@ -77,6 +77,16 @@ class PruneTest(unittest.TestCase):
         for p in (live, new, manual):
             self.assertTrue(os.path.exists(p))
 
+    def test_state_pictures_are_pruned_with_states_only(self):
+        sdir = os.path.join(self.root, "slot-saves", "_states", "mGBA")
+        old = os.path.join(sdir, "Zelda.p-" + "0" * 24 + ".png")
+        new = os.path.join(sdir, "Zelda.p-" + "1" * 24 + ".png")
+        write(old, b"o", mtime=1000)
+        write(new, b"n", mtime=2000)
+        self.assertEqual(prune_versions.run(self.root, 1, False, True, io.StringIO()), [])
+        self.assertEqual(prune_versions.run(self.root, 1, True, True, io.StringIO()), [old])
+        self.assertTrue(os.path.exists(new))
+
     def test_keep_must_be_positive(self):
         with self.assertRaises(ValueError):
             prune_versions.run(self.root, 0, False, False, io.StringIO())

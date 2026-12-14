@@ -581,4 +581,20 @@ class CloudManualStatesTest {
         b.manual.slots.remove(".state5")
         assertTrue(b.states.pullStateCopy(game, m).second!!.contains("ROM"))
     }
+
+    @Test
+    fun u4AHandPullNeedsAKnownSameRom() {
+        val dav = StateFakeDav()
+        val a = rig(dav, "A")
+        a.manual.put(".state1", bytes("x"), 1_000)
+        a.states.syncAll(library, automatic = false)
+        val b = rig(dav, "B")
+        val m = (b.states.listStateCopies(game) as DavOk).value.single { it.manual }
+        b.manual.rom = null
+        assertTrue(b.states.pullStateCopy(game, m).second!!.contains("could not be read"))
+        b.manual.rom = sha256Hex("rom-A".toByteArray())
+        val noRom = m.copy(meta = m.meta!!.copy(rom = RomIdentity.NONE))
+        assertTrue(b.states.pullStateCopy(game, noRom).second!!.contains("does not say"))
+        assertEquals(".state", b.states.pullStateCopy(game, m).first)
+    }
 }

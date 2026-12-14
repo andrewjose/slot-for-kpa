@@ -1349,7 +1349,9 @@ internal class CloudStates(
             is DavFailure -> return r
         }
         val out = ArrayList<StateCopy>()
-        for ((e, manual) in CloudCopies.states(game.saveStem, game.core, entries).take(MAX_LISTED_STATES)) {
+        // U6: newest first BEFORE the cut (the eject state first, then manual states by server time).
+        val found = CloudCopies.states(game.saveStem, game.core, entries).sortedWith(compareBy<kotlin.Pair<DavEntry, Boolean>> { it.second }.thenByDescending { it.first.mtime })
+        for ((e, manual) in found.take(MAX_LISTED_STATES)) {
             val meta = (dav.get(e.path + StateLayout.META_SUFFIX, StateLimits.MAX_META_BYTES) as? DavOk)?.value?.bytes
                 ?.let { StateMeta.parse(it) }
                 ?.takeIf { m -> m.core == game.core && (e.size < 0 || m.size == e.size) && (e.etag == null || m.etag == e.etag) }

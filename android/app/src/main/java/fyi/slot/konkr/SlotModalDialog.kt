@@ -32,6 +32,11 @@ internal class SlotModalDialog(
     message: String,
     /** 3.0.20: lines of the message shown (5 by default; a screen that must explain more asks for more). */
     private val messageLines: Int = 5,
+    /**
+     * 3.0.20 (U5): the rows scroll together with the message and cards (a screen with cards and many rows still
+     * reaches every row on the 480-unit canvas; the focused row is scrolled into view).
+     */
+    private val scrollButtons: Boolean = false,
     private val onDismiss: () -> Unit = {},
 ) {
     private val isRaLogin = title.equals("RETROACHIEVEMENTS", ignoreCase = true)
@@ -164,7 +169,8 @@ internal class SlotModalDialog(
         body.addView(errorText)
         scroll.addView(body, android.widget.FrameLayout.LayoutParams(-1, -2))
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(actions, LinearLayout.LayoutParams(-1, -2))
+        if (scrollButtons) body.addView(actions, LinearLayout.LayoutParams(-1, -2))
+        else root.addView(actions, LinearLayout.LayoutParams(-1, -2))
         val legend = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -276,10 +282,11 @@ internal class SlotModalDialog(
             }
             setOnClickListener { if (!busy) onClick() }
         }
-        body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        // Cards go above the rows (when the rows scroll with the body) and above the error line.
+        val at = listOf(body.indexOfChild(errorText), if (scrollButtons) body.indexOfChild(actions) else -1)
+            .filter { it >= 0 }.minOrNull() ?: body.childCount
+        body.addView(card, at, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         cards.add(card)
-        body.removeView(errorText)
-        body.addView(errorText)
         return Card(picture, views)
     }
 
@@ -290,7 +297,8 @@ internal class SlotModalDialog(
         }
 
         fun setPicture(bitmap: android.graphics.Bitmap?) {
-            if (bitmap == null) return
+            // U3: the dialog may be gone by the time a picture arrives.
+            if (bitmap == null || !picture.isAttachedToWindow) return
             picture.setImageBitmap(bitmap)
             picture.visibility = View.VISIBLE
         }
@@ -325,8 +333,11 @@ internal class SlotModalDialog(
         // The initial focused EditText must not rely on D-pad scrolling to
         // finish its layout. Start at the top after all inputs are measured.
         if (isRaLogin) scroll.post { scroll.scrollTo(0, 0) }
-        (fields.firstOrNull() ?: buttons.firstOrNull())?.requestFocus()
+        (initialFocus ?: fields.firstOrNull() ?: buttons.firstOrNull())?.requestFocus()
     }
+
+    /** 3.0.20 (U10): the row focused when the dialog opens (default: the first field, else the first row). */
+    var initialFocus: View? = null
 
     fun dismiss() = dialog.dismiss()
     fun isShowing(): Boolean = dialog.isShowing

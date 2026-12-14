@@ -683,8 +683,8 @@ internal class CloudSync(
     /** 3.0.20 (E): exit pushes queued or running per game (core TAB stem): the state push waits for them. */
     private val exitQueued = ConcurrentHashMap<String, Int>()
 
-    /** The cloud as a SaveSource (last in the launch precedence list). */
-    val source: CloudSource = CloudSource(dav)
+    /** The cloud as a SaveSource (last in the launch precedence list), within the current LAUNCH CHECK BUDGET. */
+    val source: CloudSource get() = CloudSource(dav, LaunchBudget.timeouts(launchBudgetMs()))
 
     /**
      * 3.0.18 (G4): server time minus device time from the last check (at TEST CONNECTION or a
@@ -978,6 +978,10 @@ internal class CloudSync(
                 is DavFailure -> return PullCopyResult.Failed("download failed ($g)")
             }
             if (f.bytes.isEmpty()) return PullCopyResult.Failed("the copy is empty")
+            // U8: the current file changed since the list was shown: never pull something the player did not see.
+            if (copy.current && copy.etag != null && f.etag != null && f.etag != copy.etag) {
+                return PullCopyResult.Failed("it changed on the server since you looked; open CLOUD COPIES again")
+            }
             if (etagMismatch(f)) return PullCopyResult.Failed("the download does not match the server's checksum")
             val here = localPrimaryBytes(game)
             if (here != null && !confirmed) {
@@ -1000,7 +1004,14 @@ internal class CloudSync(
             }
             return when (result) {
                 is RestoreResult.Done -> {
-                    if (copy.current) recordBase(key, sha256Hex(f.bytes), f.etag ?: copy.etag)
+                    if (copy.current) {
+                        recordBase(key, sha256Hex(f.bytes), f.etag ?: copy.etag)
+                        // U8: this device now holds the cloud copy: no question or unchecked mark is left for it.
+                        forget(key)
+                        if (pendingConflicts().none { it.key.core == game.core && it.key.stem == game.saveStem }) {
+                            synchronized(retireLock) { if (!retired) marks.clearStale(game.core, game.saveStem) }
+                        }
+                    }
                     log("cloud: ${game.title}: pulled ${if (copy.current) "the current cloud save" else "an older cloud copy"} by hand")
                     PullCopyResult.Done
                 }

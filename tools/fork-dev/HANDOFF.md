@@ -36,6 +36,10 @@ _Last updated 2026-12-13 by Claude (3.0.20 stage 1 committed on `wip/3.0.20`; st
 2. Independent review of `84738bd..wip/3.0.20` before any release (release only on Andrew's go: bump versionName, push build branch).
 3. Not done (by decision, documented): slot choice for a pulled cloud state; cloud-card picture for cores with extra save files; pictures for `_versions` copies.
 
+### REVIEW FIXES (three reviews of d724f47, GO WITH FIXES)
+- Group 1 (S1-S3, C1-C6) and group 2 (U1-U10) + group 3 nits: see `docs/cloud-saves.md` section 11 (11.5 = known issues kept). Next: the coordinator's final delta review of d724f47..HEAD.
+- Mixed fleet: every device must run 3.0.20 (section 11.4).
+
 ### PROGRESS
 - 2026-12-13: stage 3 (SYNC THIS GAME, CLOUD COPIES) 8fad70f, Checks 49228314999 green. JVM 578 tests, 2 known ImportPlanTest stub failures; prune script 4 tests OK. No Rust changed. Last code commit 8fad70f; this HANDOFF line is the only later change.
 - 2026-12-13: stage 2 H/I a9d7420, Checks 49227160562 green. Stage 1 docs c6e6941, Checks 49226607515 green.

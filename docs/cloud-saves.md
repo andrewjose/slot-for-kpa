@@ -499,3 +499,28 @@ The sync is a three-way merge per file (this device, the server, and the "base" 
 - **C4:** autosave rotation never evicts the pinned "last good local" backup (the newest `launch` backup of this device taken without a "did not load" / "older than the save" marker; those are tagged `suspect`); a content already kept in ANY slot is not kept again; all games together stay under 256 MiB (oldest unpinned first); sets of games no longer in the library are dropped 30 days after their newest backup.
 - **C5:** a launch backup whose source changed size or mtime during the copy is dropped (torn copy); RESTORE AUTOSAVE reads the written state back and compares its sha (SAF included).
 - **C6:** after a Clean Up rename the hashed stem's autosave backups follow the plain stem (renamed when the plain one has none, otherwise listed together through `<stem>.aliases`, never merged); backups record core and ROM file and RESTORE AUTOSAVE warns on a mismatch.
+
+### 11.2 Group 2 (UI and robustness)
+- **U1:** a CHOOSE A SAVE answer uses the engine in any Sync Mode, so a question from SYNC THIS GAME can be answered with Sync OFF.
+- **U2:** SYNC THIS GAME's states part follows the same cap as SYNC NOW (`statesFollow`: nothing after a stop or with under 1 s left; the budget is never 0 = unlimited).
+- **U3:** pictures are decoded bounds-first, refused above 2048 px, sampled down to the card, any failure (out of memory included) means no picture, and a picture arriving after the dialog closed is dropped.
+- **U4:** a hand pull of a cloud state needs the same ROM: refused when this game's ROM cannot be read, when the sidecar names no ROM, or when it names another.
+- **U5:** Save Backups keeps CLOSE on the 480-unit screen: RESTORE AUTOSAVE, SYNC THIS GAME and CLOUD COPIES are in one "CLOUD AND AUTOSAVES..." submenu. CHOOSE A SAVE and CLOUD COPIES scroll their rows together with the cards (`SlotModalDialog(scrollButtons = true)`; the focused row scrolls into view) and the CHOOSE A SAVE headline is one short line.
+- **U6:** CLOUD COPIES sorts states newest first before it cuts the list at 12.
+- **U7:** the state pull toast and the SYNC THIS GAME log line go through `Redact`.
+- **U8:** pulling the CURRENT cloud copy is refused when its ETag changed since the list was shown ("open CLOUD COPIES again"); a successful pull of it also drops that file's question and the game's unchecked mark.
+- **U9:** only a manual (`.m-`) state pulled by hand is remembered as "known on the server"; an eject state picture is uploaded only when it is not older than the state.
+- **U10:** when the cloud has no copy, CHOOSE A SAVE opens with LATER focused.
+
+### 11.3 Group 3 (small)
+- `CloudSync.source` is built on use with the current LAUNCH CHECK BUDGET.
+- `prune_versions.py --states` also prunes the eject state pictures (`<stem>.p-<hash>.png`), newest `--keep` per game plus the largest.
+- The cloud-first offer (before slot.'s mirror/backup question) and the normal launch check each have the full LAUNCH CHECK BUDGET, so a launch that goes through both can wait up to twice the budget (plus the time the player takes to answer).
+
+### 11.4 Mixed fleet: update every device
+3.0.19 devices still decide "both changed" by the newer time and push blank or resized saves; a 3.0.20 device protects only its own uploads and downloads. Update ALL devices that sync to the server to 3.0.20 before relying on these rules.
+
+### 11.5 Known issues kept (not fixed by decision)
+- A kept eject state (`.a-<hash>.state`) is made by a server-side COPY of whatever the server holds at that moment; if it changed between the look and the COPY, the kept file's content does not match its name. The upload is then refused (the PROPFIND check), but the misnamed file stays (the client never deletes); `prune_versions.py --states` removes it.
+- The CONCURRENT wording is memory-only; FRESH_START is keyed on the main `.srm`; the state hold waits at most 60 s for the save push.
+- Autosave backups of games that left the library are dropped 30 days after their newest backup (a card unmounted longer than that loses those backups, not the games' own files).

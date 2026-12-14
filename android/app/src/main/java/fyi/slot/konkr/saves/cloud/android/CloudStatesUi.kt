@@ -93,6 +93,15 @@ internal class AndroidLocalStates(private val context: Context, private val save
     /** 3.0.20 (J): the rolling 3 local backups of each game's autosave (private, never synced or exported). */
     val autosaves = AutosaveBackups(File(files, "States/_autosave-backups"))
 
+    /** U9: size and mtime of the autosave's picture, or null. */
+    private fun pictureStat(game: LibraryGame): kotlin.Pair<Long, Long>? {
+        val name = "${statePath(game)}.png"
+        val saf = safStore(game)
+        if (saf != null) return saf.stat(name)?.takeIf { !it.isDir && it.size > 0 }?.let { it.size to it.mtime }
+        val f = File(files, "States/$name")
+        return if (f.isFile && f.length() > 0) f.length() to f.lastModified() else null
+    }
+
     /** The autosave's picture ("<stem>.state.auto.png"), copied into [dest]; false when there is none. */
     private fun copyPicture(game: LibraryGame, dest: File): Boolean {
         val name = "${statePath(game)}.png"
@@ -107,16 +116,24 @@ internal class AndroidLocalStates(private val context: Context, private val save
         return true
     }
 
-    /** 3.0.20 (H): the autosave's picture, capped (null: none, unreadable or too big). */
-    override fun picture(game: LibraryGame): ByteArray? = try {
-        val f = File.createTempFile("pic-", ".part", File(files, "SaveCloud/states/tmp").apply { mkdirs() })
+    /**
+     * 3.0.20 (H): the autosave's picture, capped (null: none, unreadable, too big, or U9: older than the state, so
+     * it shows another moment).
+     */
+    override fun picture(game: LibraryGame): ByteArray? {
         try {
-            if (copyPicture(game, f) && f.length() in 1L..StateLayout.MAX_PICTURE_BYTES.toLong()) f.readBytes() else null
-        } finally {
-            f.delete()
+            val stateTime = stat(game)?.mtime ?: 0L
+            val pic = pictureStat(game) ?: return null
+            if (stateTime > 0L && pic.second > 0L && pic.second + 2_000L < stateTime) return null
+            val f = File.createTempFile("pic-", ".part", File(files, "SaveCloud/states/tmp").apply { mkdirs() })
+            try {
+                return if (copyPicture(game, f) && f.length() in 1L..StateLayout.MAX_PICTURE_BYTES.toLong()) f.readBytes() else null
+            } finally {
+                f.delete()
+            }
+        } catch (e: Exception) {
+            return null
         }
-    } catch (e: Exception) {
-        null
     }
 
     /**

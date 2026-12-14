@@ -9,6 +9,7 @@
 What it looks at (nothing else is ever touched, the live saves and states never):
   slot-saves/_versions/<Core>/<stem>/<yyyyMMdd-HHmmss>-<device>.<ext>   (one group per Core, stem and extension)
   slot-saves/_states/<Core>/<stem>.a-<24 hex>.state  (+ its .meta)       (with --states; one group per Core and stem)
+  slot-saves/_states/<Core>/<stem>.p-<24 hex>.png                         (with --states; eject state pictures, one group per Core and stem)
 
 Per group it KEEPS: the newest --keep copies with DISTINCT content (sha-256; an older copy with the same content as
 a kept one is a duplicate), plus the largest copy of the group (a blank or cut-short save is usually smaller, so the
@@ -24,6 +25,7 @@ import sys
 
 VERSION_RE = re.compile(r"^(\d{8}-\d{6})-.+\.([A-Za-z0-9]+)$")
 KEPT_STATE_RE = re.compile(r"^(?P<stem>.+)\.a-[0-9a-f]{24}\.state$")
+PICTURE_RE = re.compile(r"^(?P<stem>.+)\.p-[0-9a-f]{24}\.png$")
 TMP_PREFIX = ".upload-"
 
 
@@ -89,10 +91,14 @@ def state_groups(root):
         for name in sorted(os.listdir(cdir)):
             full = os.path.join(cdir, name)
             m = KEPT_STATE_RE.match(name)
+            kind = "kept states"
+            if not m:
+                m = PICTURE_RE.match(name)
+                kind = "state pictures"
             if not m or not os.path.isfile(full) or os.path.islink(full):
                 continue
             st = os.stat(full)
-            groups.setdefault((core, m.group("stem")), []).append((full, (st.st_mtime_ns, name), st.st_size))
+            groups.setdefault((core, m.group("stem"), kind), []).append((full, (st.st_mtime_ns, name), st.st_size))
     return groups
 
 
@@ -109,7 +115,7 @@ def run(root, keep, states, apply, out=sys.stdout):
         for key, files in sorted(state_groups(root).items()):
             kept, drop = plan_group(files, keep)
             if drop:
-                print("_states/%s/%s kept states: keep %d, prune %d" % (key[0], key[1], len(kept), len(drop)), file=out)
+                print("_states/%s/%s %s: keep %d, prune %d" % (key[0], key[1], key[2], len(kept), len(drop)), file=out)
                 for p in drop:
                     to_drop.append(p)
                     if os.path.isfile(p + ".meta"):

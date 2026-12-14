@@ -408,8 +408,11 @@ internal class ManualStateSync(
         val core = game.core
         val stem = game.saveStem
         if (meta.core != core) return null to "it was made by another core"
+        // U4: the same ROM rule as the automatic pull: an unknown ROM on either side is refused too.
         val rom = try { localIo.call { local.romIdentity(game) } } catch (e: Exception) { null }
-        if (meta.rom != RomIdentity.NONE && rom != null && rom != meta.rom) return null to "it was made with another version of the game (ROM)"
+        if (rom == null) return null to "this game's ROM could not be read to compare it"
+        if (meta.rom == RomIdentity.NONE) return null to "the cloud state does not say which ROM it was made with"
+        if (rom != meta.rom) return null to "it was made with another version of the game (ROM)"
         val tmp = tempFile("hdown")
         val thumb = tempFile("hdownthumb")
         try {
@@ -435,7 +438,8 @@ internal class ManualStateSync(
             val slot = localIo.call {
                 if (isPlaying()) null else local.install(game, tmp, if (hasThumb) thumb else null, meta.sha256, known, meta.madeMs)
             } ?: return null to if (isPlaying()) "a game is running" else "no free state slot (every slot holds a state that is not on the server yet)"
-            index.addKnownManual(core, stem, meta.sha256, clock())
+            // U9: only a manual object is "known" (on the server as one); a pulled eject state is not.
+            if (ManualLayout.shaPrefixOf(stem, path.substringAfterLast('/')) != null) index.addKnownManual(core, stem, meta.sha256, clock())
             log("cloud copies: ${game.title}: a cloud state was put in slot $slot by hand")
             return slot to null
         } catch (e: IOException) {

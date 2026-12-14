@@ -616,17 +616,13 @@ internal class SaveUi(
         screen("SAVE BACKUPS", message.toString(), onExit = onClosed) {
             go("BACK UP NOW") { backUpNow(view, onClosed) }
             if (view.list.isNotEmpty()) go("BACKUPS (${view.list.size})") { backupsList(view, 0, onClosed) }
-            // 3.0.20 (J): the rolling local backups of the automatic resume state.
-            if (view.autosaves > 0) {
-                go("RESTORE AUTOSAVE (${view.autosaves})") {
-                    try {
-                        cloud?.openAutosaves(view.game, view.playing) { reloadHome(view, onClosed) }
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Restore autosave unavailable", e)
-                        reloadHome(view, onClosed)
-                    }
-                }
+            // 3.0.20 (U5): RESTORE AUTOSAVE, SYNC THIS GAME and CLOUD COPIES live in one submenu so CLOSE always fits.
+            val hand = try {
+                cloud?.handActions(view.game) == true
+            } catch (e: Exception) {
+                false
             }
+            if (view.autosaves > 0 || hand) go("CLOUD AND AUTOSAVES...") { cloudMenu(view, hand, onClosed) }
             var exitButton: TextView? = null
             exitButton = stay(SaveUiText.exitLabel(saves.exitSnapshotEnabled())) {
                 saves.setExitSnapshot(!saves.exitSnapshotEnabled())
@@ -640,16 +636,6 @@ internal class SaveUi(
                 Log.w(TAG, "Cloud sync row unavailable", e)
                 null
             }
-            // 3.0.20: per-game cloud actions in every Sync Mode once a server is set.
-            val hand = try {
-                hook?.handActions(view.game) == true
-            } catch (e: Exception) {
-                false
-            }
-            if (hook != null && hand) {
-                go("SYNC THIS GAME") { hook.syncThisGame(view.game, view.playing) { reloadHome(view, onClosed) } }
-                go("CLOUD COPIES") { hook.cloudCopies(view.game, view.playing) { reloadHome(view, onClosed) } }
-            }
             if (hook != null && pauseLabel != null) {
                 var pauseButton: TextView? = null
                 pauseButton = stay(pauseLabel) {
@@ -661,6 +647,30 @@ internal class SaveUi(
                 }
             }
             go("CLOSE") { onClosed() }
+        }
+    }
+
+    /** 3.0.20 (U5): the per-game cloud actions and the autosave backups. */
+    private fun cloudMenu(view: BackupsView, hand: Boolean, onClosed: () -> Unit) {
+        val hook = cloud
+        val back = { reloadHome(view, onClosed) }
+        screen("CLOUD AND AUTOSAVES", "${view.game.title}: per-game cloud actions (any Sync Mode once a server is set) and the autosave backups on this device.",
+            onExit = back) {
+            if (view.autosaves > 0) {
+                go("RESTORE AUTOSAVE (${view.autosaves})") {
+                    try {
+                        hook?.openAutosaves(view.game, view.playing, back) ?: back()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Restore autosave unavailable", e)
+                        back()
+                    }
+                }
+            }
+            if (hook != null && hand) {
+                go("SYNC THIS GAME") { hook.syncThisGame(view.game, view.playing, back) }
+                go("CLOUD COPIES") { hook.cloudCopies(view.game, view.playing, back) }
+            }
+            go("BACK") { back() }
         }
     }
 
