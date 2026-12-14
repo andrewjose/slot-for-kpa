@@ -2,7 +2,7 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
-## v3.0.19 — slot AJ (fork, not released)
+## v3.0.19 — slot AJ (fork, 2026-12-13)
 
 - **Round 5 review fixes (3.0.19).** The SYNC TIMEOUT clock starts when a run gets past Clean Up's gate, not while it waits; an interrupted wait counts as cancelled. Clean Up's journal keeps the old entry as a fallback until an overwrite is confirmed, and a failed create-only write keeps a key only for an exact copy. Queued pushes skip instead of using a stale stem when the game cannot be re-resolved; a rename clears the old stem's records; ROMs with no mtime are hashed once per session instead of cached on disk.
 - **Round 4 review fixes (3.0.19).** Clean Up looks again right before copying and fails a game whose files changed since the preview (it never renames without copying newer hashed files); its journal keeps the right entry after a failed overwrite; a throwing apply still clears cloud bases. Only the install that uploaded a `rom=none` sidecar completes it (not any device with the same name); the no-mtime ROM fingerprint now includes 16 middle samples. CANCEL SYNC stops a run that waits for Clean Up, and queued exit pushes use the game's current save name.
