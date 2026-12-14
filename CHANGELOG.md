@@ -16,6 +16,11 @@ Stage 1, safety (after an independent robustness review of 3.0.19). Not verified
 - **Server:** `tools/save-server/prune_versions.py` (dry run by default) keeps the newest N distinct copies plus the largest per save; `--states` for kept eject states. The size warning points at it.
 - Docs: `docs/cloud-saves.md` sections 7.4 and 9, `docs/cloud-states.md` section 6.
 
+Stage 2/3, UI:
+- **CHOOSE A SAVE cards.** Each copy is a card with the picture of its paired resume state (when there is one), size, saved time, device and what is special about it; tap a card (touch) or select it to choose, with one confirmation. The old rows stay; the controller works as before. Eject state pictures go to the server as create-only `<stem>.p-<hash>.png`.
+- **SYNC THIS GAME** (Save Backups): one game, saves then states, in every Sync Mode once a server is set; a paused game only after "sync it this once".
+- **CLOUD COPIES** (Save Backups): the cloud save, the older copies in `_versions`, the game's cloud states (with pictures) and this device's save; pull one onto this device (current save backed up first, guards still ask; a state goes into a free slot, never over an unsent one). Read-only against the server. Docs: `docs/cloud-saves.md` section 10.
+
 ## v3.0.19 — slot AJ (fork, 2026-12-13)
 
 - **Round 5 review fixes (3.0.19).** The SYNC TIMEOUT clock starts when a run gets past Clean Up's gate, not while it waits; an interrupted wait counts as cancelled. Clean Up's journal keeps the old entry as a fallback until an overwrite is confirmed, and a failed create-only write keeps a key only for an exact copy. Queued pushes skip instead of using a stale stem when the game cannot be re-resolved; a rename clears the old stem's records; ROMs with no mtime are hashed once per session instead of cached on disk.

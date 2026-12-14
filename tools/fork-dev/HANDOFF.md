@@ -7,7 +7,7 @@ _Last updated 2026-12-13 by Claude (3.0.20 stage 1 committed on `wip/3.0.20`; st
 ### STATE
 - Base: 84738bd (3.0.19 released). Worktree `/home/claude/wt-320` (cloud). Pushed to `wip/3.0.20` only; `build/test-apk-v2.2.2` untouched, versionName NOT bumped, no release.
 - Stage 1 (safety) A-G + J (autosave backups) + K (Clean Up choices): implemented, JVM-tested, Checks green per commit (see PROGRESS). Docs: `docs/cloud-saves.md` 7.4 + 9, `docs/cloud-states.md` 6, CHANGELOG `v3.0.20 (unreleased)`.
-- Stage 2 (UI): H (CHOOSE A SAVE cards), I (touch), SYNC THIS GAME, CLOUD COPIES: see NEXT.
+- Stage 2 (UI): H (CHOOSE A SAVE cards with pictures) + I (tappable cards) committed a9d7420 (Checks 49227160562 green). Stage 3: SYNC THIS GAME + CLOUD COPIES (see `docs/cloud-saves.md` 10), droppable as one commit.
 
 ### HOW TO RESUME
 - `cd /home/claude/wt-319 && git worktree add /home/claude/wt-320 claude/3.0.20` (or `git fetch origin wip/3.0.20 && git switch -c claude/3.0.20 origin/wip/3.0.20`).
@@ -32,9 +32,9 @@ _Last updated 2026-12-13 by Claude (3.0.20 stage 1 committed on `wip/3.0.20`; st
 - From 3.0.19 (still open): a short SAF leftover after a failed create-only write blocks Clean Up for that game until deleted by hand (now shown as CHOOSE: on screen with KEEP options).
 
 ### NEXT
-1. Stage 2 H: CHOOSE A SAVE cards (picture from the paired eject state png, size, time, device, reason).
-2. Stage 2 I: tappable cards (SlotModalDialog clickable views).
-3. SYNC THIS GAME (Save Backups, every mode, paused override confirm) and CLOUD COPIES (read-only list of the cloud save, `_versions`, states; pull with local backup first).
+1. Andrew: device playtest (checklists `docs/cloud-saves.md` 9.4 and section 10.1; RESTORE AUTOSAVE; Clean Up on the Thor).
+2. Independent review of `84738bd..wip/3.0.20` before any release (release only on Andrew's go: bump versionName, push build branch).
+3. Not done (by decision, documented): slot choice for a pulled cloud state; cloud-card picture for cores with extra save files; pictures for `_versions` copies.
 
 ### PROGRESS
 - 2026-12-13: stage 1 A-G committed b4d6473 (Checks run 49224714165 green); J e41b101 (run 49225316010 green); K 2731593 (run 49225886401 green); docs + HANDOFF commit follows (stage 1 final).

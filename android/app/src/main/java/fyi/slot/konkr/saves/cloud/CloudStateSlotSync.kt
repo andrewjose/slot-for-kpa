@@ -398,6 +398,54 @@ internal class ManualStateSync(
         }
     }
 
+    /**
+     * 3.0.20 CLOUD COPIES: the player pulls the server state [path] (an eject state or a manual object, described
+     * by [meta]) into a manual slot of this device: a free slot, else the oldest Polaroid that is already on the
+     * server and unchanged (an unsent one is never evicted). Same checks as a sync pull: the content must match the
+     * sidecar, and a state made with another ROM is refused. Returns the slot suffix, or why it was not done.
+     */
+    fun pullByHand(game: LibraryGame, path: String, meta: StateMeta, thumbPath: String?): Pair<String?, String?> {
+        val core = game.core
+        val stem = game.saveStem
+        if (meta.core != core) return null to "it was made by another core"
+        val rom = try { localIo.call { local.romIdentity(game) } } catch (e: Exception) { null }
+        if (meta.rom != RomIdentity.NONE && rom != null && rom != meta.rom) return null to "it was made with another version of the game (ROM)"
+        val tmp = tempFile("hdown")
+        val thumb = tempFile("hdownthumb")
+        try {
+            when (val r = transfer.getToFile(path, tmp, StateLimits.MAX_STATE_BYTES)) {
+                is DavFailure -> return null to "download failed ($r)"
+                is DavOk -> {}
+            }
+            val sha = try { CloudStates.sha256Of(tmp) } catch (e: IOException) { null }
+            if (sha != meta.sha256 || tmp.length() != meta.size) return null to "it changed during the download; try again"
+            var hasThumb = false
+            if (thumbPath != null) {
+                try {
+                    val t = dav.get(thumbPath, ManualLimits.MAX_THUMB_BYTES)
+                    if (t is DavOk && t.value.bytes.isNotEmpty()) {
+                        thumb.writeBytes(t.value.bytes)
+                        hasThumb = true
+                    }
+                } catch (e: Exception) {
+                    log("picture not downloaded: ${e.javaClass.simpleName}")
+                }
+            }
+            val known = index.knownManual(core, stem)
+            val slot = localIo.call {
+                if (isPlaying()) null else local.install(game, tmp, if (hasThumb) thumb else null, meta.sha256, known, meta.madeMs)
+            } ?: return null to if (isPlaying()) "a game is running" else "no free state slot (every slot holds a state that is not on the server yet)"
+            index.addKnownManual(core, stem, meta.sha256, clock())
+            log("cloud copies: ${game.title}: a cloud state was put in slot $slot by hand")
+            return slot to null
+        } catch (e: IOException) {
+            return null to "not put in place (${e.javaClass.simpleName})"
+        } finally {
+            tmp.delete()
+            thumb.delete()
+        }
+    }
+
     private fun tempFile(kind: String): File {
         val dir = File(workDir, "tmp").apply { mkdirs() }
         return File.createTempFile("state-$kind-", ".part", dir)

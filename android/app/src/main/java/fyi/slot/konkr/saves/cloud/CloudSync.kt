@@ -896,11 +896,11 @@ internal class CloudSync(
      * One game, after it was ejected (CloudEvents) or when an offer was accepted. Does nothing
      * before the first sync was confirmed. Waits up to [EXIT_LOCK_WAIT_MS] for a running sync.
      */
-    fun syncGame(game: LibraryGame): SyncOutcome {
+    fun syncGame(game: LibraryGame, ignorePause: Boolean = false): SyncOutcome {
         if (retired) return SyncOutcome.NotStarted
         if (isPlaying()) return SyncOutcome.GameRunning
         if (isFirstSync()) return SyncOutcome.NotStarted
-        if (paused(game)) {
+        if (paused(game) && !ignorePause) {
             // G5: paused games are skipped, never synced; nothing is touched on either side.
             return SyncOutcome.Done(SyncReport().also { it.paused.add(game.title) })
         }
@@ -916,6 +916,93 @@ internal class CloudSync(
         } catch (e: Exception) {
             log("cloud sync of ${game.title} failed: ${e.javaClass.simpleName}")
             return SyncOutcome.Unreachable(DavFailure.Protocol(0, e.javaClass.simpleName))
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    // -- 3.0.20 CLOUD COPIES (read-only listing, explicit pulls) -------------------------------
+
+    /** What the server holds for [game]'s main save: the current file (null: none) and the `_versions` copies. */
+    data class SaveCopies(val current: SaveCopy?, val versions: List<SaveCopy>)
+
+    /** Read only (one stat and one PROPFIND). */
+    fun listCopies(game: LibraryGame): DavResult<SaveCopies> {
+        val key = game.primaryKey
+        if (!CloudLayout.syncable(key)) return DavOk(SaveCopies(null, emptyList()))
+        val current = when (val r = statLookup(dav, key)) {
+            is RemoteLookup.Found -> r.entry.takeIf { !it.isDir && it.size != 0L }
+                ?.let { SaveCopy(it.path, true, it.size, it.mtime, null, it.etag) }
+            RemoteLookup.Absent -> null
+            is RemoteLookup.Failed -> return r.failure
+        }
+        val versions = when (val r = dav.propfind(CloudLayout.versionsDir(key), 1)) {
+            is DavOk -> CloudCopies.versions(key, r.value)
+            is DavFailure.NotFound -> emptyList()
+            is DavFailure -> return r
+        }
+        return DavOk(SaveCopies(current, versions))
+    }
+
+    sealed class PullCopyResult {
+        /** The copy was downloaded but the guards found something: ask, then call again with confirmed = true. */
+        data class NeedsConfirm(val reasons: List<ConflictReason>, val size: Long, val blank: Boolean) : PullCopyResult()
+
+        object Done : PullCopyResult()
+
+        data class Failed(val message: String) : PullCopyResult()
+    }
+
+    /**
+     * CLOUD COPIES > PULL: puts the server file [copy] (the current save or a `_versions` copy) in place of this
+     * device's main save. Nothing is written on the server. The download is checked against a `sha256-` ETag,
+     * then the blank / shrink / size guards compare it with this device's copy: anything they find returns
+     * [PullCopyResult.NeedsConfirm] unless [confirmed]. The save is backed up first (reason "cloud", so RESTORE
+     * PREVIOUS undoes it) and written through SaveRestore. Only a pull of the CURRENT file records the base;
+     * an older copy is this device's own change from then on (the next sync uploads it and keeps the cloud's in
+     * `_versions`, or asks when a guard applies).
+     */
+    fun pullCopy(game: LibraryGame, copy: SaveCopy, confirmed: Boolean): PullCopyResult {
+        if (retired) return PullCopyResult.Failed("the server account changed")
+        if (isPlaying()) return PullCopyResult.Failed("a game is running")
+        if (!tryLock(EXIT_LOCK_WAIT_MS)) return PullCopyResult.Failed("a sync is running")
+        try {
+            val key = game.primaryKey
+            val f = when (val g = dav.get(copy.path, SaveKinds.MAX_SAVE)) {
+                is DavOk -> g.value
+                is DavFailure -> return PullCopyResult.Failed("download failed ($g)")
+            }
+            if (f.bytes.isEmpty()) return PullCopyResult.Failed("the copy is empty")
+            if (etagMismatch(f)) return PullCopyResult.Failed("the download does not match the server's checksum")
+            val here = localPrimaryBytes(game)
+            if (here != null && !confirmed) {
+                val reasons = ArrayList<ConflictReason>()
+                if (BlankGuard.blanks(here, f.bytes)) reasons.add(ConflictReason.BLANK)
+                if (ShrinkGuard.shrinks(here.size.toLong(), f.bytes.size.toLong())) reasons.add(ConflictReason.SHRINKS)
+                if (SizeGuard.changes(here.size.toLong(), f.bytes.size.toLong())) reasons.add(ConflictReason.SIZE_CHANGED)
+                if (reasons.isNotEmpty()) return PullCopyResult.NeedsConfirm(reasons, f.bytes.size.toLong(), BlankGuard.looksBlank(f.bytes))
+            }
+            val result: RestoreResult = localIo.call {
+                if (isPlaying()) return@call RestoreResult.Failed("a game is running")
+                val backup = try {
+                    backups.before(game, BackupReason.CLOUD)
+                } catch (e: Exception) {
+                    BackupOutcome.Failed(e.message ?: "backup failed")
+                }
+                if (backup is BackupOutcome.Failed) return@call RestoreResult.Failed("could not back up the current save first: ${backup.message}")
+                val candidate = Candidate(CloudSource.NAME, key, sha256Hex(f.bytes), copy.savedMs, f.bytes.size.toLong(), "", "cloud copy")
+                restore.restore(game, candidate, FixedSource(linkedMapOf(SaveKinds.PRIMARY_EXT to f.bytes)))
+            }
+            return when (result) {
+                is RestoreResult.Done -> {
+                    if (copy.current) recordBase(key, sha256Hex(f.bytes), f.etag ?: copy.etag)
+                    log("cloud: ${game.title}: pulled ${if (copy.current) "the current cloud save" else "an older cloud copy"} by hand")
+                    PullCopyResult.Done
+                }
+                is RestoreResult.Failed -> PullCopyResult.Failed(result.message)
+            }
+        } catch (e: Exception) {
+            return PullCopyResult.Failed(e.javaClass.simpleName)
         } finally {
             lock.unlock()
         }

@@ -132,7 +132,7 @@ internal class CloudUi(
     val states: CloudStatesUi by lazy {
         CloudStatesUi(activity, gameLoader, uiHandler, isPlaying, saveUi, prefs,
             CloudStatePrefs(SharedPrefsStore(activity.getSharedPreferences(CloudPrefs.FILE, Context.MODE_PRIVATE))),
-            backend = { engine()?.let { it.dav to it.sync } },
+            backend = { anyMode -> engine(anyMode)?.let { it.dav to it.sync } },
             // MANUAL: states move only on SYNC NOW. OFF: CloudStatesUi.enabled needs prefs.configured.
             manualMode = { !prefs.automatic },
         )
@@ -205,6 +205,14 @@ internal class CloudUi(
 
             override fun autosaveCount(game: LibraryGame): Int = states.autosaveCount(game)
 
+            override fun handActions(game: LibraryGame): Boolean = prefs.url.isNotEmpty() && prefs.user.isNotEmpty()
+
+            override fun syncThisGame(game: LibraryGame, playing: Boolean, back: () -> Unit) =
+                this@CloudUi.syncThisGame(game, playing, back)
+
+            override fun cloudCopies(game: LibraryGame, playing: Boolean, back: () -> Unit) =
+                this@CloudUi.cloudCopies(game, playing, back)
+
             override fun openAutosaves(game: LibraryGame, playing: Boolean, back: () -> Unit) =
                 states.openAutosaves(game, playing, back)
 
@@ -250,8 +258,9 @@ internal class CloudUi(
 
     /** The engine for the current account, or null when sync is off or not usable. */
     @Synchronized
-    private fun engine(): Engine? {
-        if (!prefs.configured) return null
+    private fun engine(anyMode: Boolean = false): Engine? {
+        // 3.0.20: SYNC THIS GAME and CLOUD COPIES work in every Sync Mode (OFF included) once a server is set.
+        if (!prefs.configured && !(anyMode && prefs.url.isNotEmpty() && prefs.user.isNotEmpty())) return null
         if (resettingBases.get()) return null // the old server's bases are still being cleared
         val url = prefs.url
         if (CloudUiText.urlProblem(url) != null) return null
@@ -871,6 +880,192 @@ internal class CloudUi(
         }
     }
 
+    // --- 3.0.20: SYNC THIS GAME and CLOUD COPIES (Save Backups, every Sync Mode) ---------------------
+
+    /** Why a per-game cloud action cannot run now (shown on a screen), or null. */
+    private fun handRefusal(playing: Boolean): String? = when {
+        playing || isPlaying() -> CloudUiText.BLOCKED
+        CloudRuns.control.exclusiveHeld -> "Clean Up Save Names is working; try again when it has finished."
+        prefs.url.isEmpty() || prefs.user.isEmpty() -> "Set the server and login first (Settings > Library > Cloud Saves)."
+        CloudUiText.urlProblem(prefs.url) != null -> CloudUiText.urlProblem(prefs.url)
+        else -> null
+    }
+
+    /**
+     * SYNC THIS GAME: the normal sync of one game (saves, then its save states), same rules, guards and questions
+     * as SYNC NOW, under the SYNC TIMEOUT and CANCEL SYNC. A paused game runs only after the player confirms it
+     * for this one run. The first sync must have been confirmed (SYNC NOW shows its plan).
+     */
+    private fun syncThisGame(game: LibraryGame, playing: Boolean, back: () -> Unit) {
+        handRefusal(playing)?.let { why ->
+            screen("SYNC THIS GAME", why, onExit = back) { go("OK") { back() } }
+            return
+        }
+        if (prefs.isPaused(game.core, game.saveStem)) {
+            screen("SYNC THIS GAME", CloudUiText.syncPausedQuestion(game.title), onExit = back) {
+                go("SYNC ONCE") { runSyncThisGame(game, override = true, back = back) }
+                go("CANCEL") { back() }
+            }
+            return
+        }
+        runSyncThisGame(game, override = false, back = back)
+    }
+
+    private fun runSyncThisGame(game: LibraryGame, override: Boolean, back: () -> Unit) {
+        toast("Syncing ${game.title}... (Cloud Saves page: CANCEL SYNC stops it)")
+        ui { back() }
+        network("sync this game") {
+            val e = engine(anyMode = true) ?: return@network
+            if (e.sync.isFirstSync()) {
+                toast(CloudUiText.FIRST_SYNC_FIRST)
+                return@network
+            }
+            runCapped {
+                val outcome = CloudStatusHub.machine.tracked({ e.sync.pendingConflicts().size }) { e.sync.syncGame(game, ignorePause = override) }
+                Log.i(TAG, "Cloud saves: SYNC THIS GAME ${game.title}: $outcome")
+                when (outcome) {
+                    is SyncOutcome.Done -> {
+                        val report = outcome.report
+                        if (CancelScope.stopped() != null) {
+                            finished(e.sync, report, interactive = true)
+                        } else {
+                            states.syncThisGame(game, override, CancelScope.current()?.remainingMs()) { statesReport ->
+                                finished(e.sync, report, interactive = true, statesReport = statesReport)
+                            }
+                        }
+                    }
+                    SyncOutcome.GameRunning -> toast(CloudUiText.BLOCKED)
+                    SyncOutcome.AlreadyRunning -> toast("A cloud sync is already running.")
+                    SyncOutcome.NotStarted -> toast(CloudUiText.FIRST_SYNC_FIRST)
+                    is SyncOutcome.Unreachable -> toast("Couldn't sync: ${CloudUiText.describe(outcome.failure)}.")
+                    is SyncOutcome.NeedsFirstSyncConfirmation -> toast(CloudUiText.FIRST_SYNC_FIRST)
+                }
+            }
+        }
+    }
+
+    /**
+     * CLOUD COPIES: what the server holds for this game (current save, older copies in _versions, its save states)
+     * next to this device's copy, as cards. Read only against the server; PULL puts a chosen copy on this device
+     * (the current save is backed up first; the blank / size guards still ask). Every Sync Mode, once a server is set.
+     */
+    private fun cloudCopies(game: LibraryGame, playing: Boolean, back: () -> Unit) {
+        handRefusal(playing)?.let { why ->
+            screen("CLOUD COPIES", why, onExit = back) { go("OK") { back() } }
+            return
+        }
+        toast("Looking at the cloud copies of ${game.title}...")
+        network("cloud copies") {
+            val e = engine(anyMode = true) ?: return@network
+            if (e.sync.isFirstSync()) {
+                result("CLOUD COPIES", CloudUiText.FIRST_SYNC_FIRST)
+                return@network
+            }
+            // The read side of the run gate: no Clean Up meanwhile, CANCEL SYNC stops it.
+            val listed = runCapped {
+                val saves = e.sync.listCopies(game)
+                val st = states.listStateCopies(game)
+                saves to st
+            }
+            val here = try {
+                localIo.call {
+                    saves.locator.location(game)?.let { loc -> loc.store.stat(loc.path(game.primaryKey)) }
+                }
+            } catch (x: Exception) {
+                null
+            }
+            when (val s = listed.first) {
+                is DavFailure -> {
+                    toast("Couldn't read the cloud copies: ${CloudUiText.describe(s)}.")
+                    ui { back() }
+                }
+                is DavOk -> ui { copiesPage(game, s.value, listed.second, here?.takeIf { !it.isDir }?.let { it.size to it.mtime }, back) }
+            }
+        }
+    }
+
+    private fun copiesPage(
+        game: LibraryGame,
+        copies: CloudSync.SaveCopies,
+        stateCopies: List<fyi.slot.konkr.saves.cloud.StateCopy>,
+        here: Pair<Long, Long>?,
+        back: () -> Unit,
+    ) {
+        val reopen: () -> Unit = { cloudCopies(game, false, back) }
+        screen("CLOUD COPIES", CloudUiText.copiesHeadline(game.title, copies.versions.size, stateCopies.size), onExit = back) {
+            dialog.addCard(CloudUiText.copyCardHere(prefs.deviceName, here) { timeText(it) }) { toast("This is the save on this device.") }
+            val pictures = ArrayList<Pair<SlotModalDialog.Card, () -> ByteArray?>>()
+            copies.current?.let { cur ->
+                val card = dialog.addCard(CloudUiText.copyCard(cur) { timeText(it) }) { leave { confirmPullCopy(game, cur, reopen) } }
+                pictures.add(card to { states.cloudCopyInfo(game, fyi.slot.konkr.saves.cloud.CloudLayout.shaFromEtag(cur.etag)).picture })
+            }
+            for (v in copies.versions.take(MAX_VERSION_CARDS)) {
+                dialog.addCard(CloudUiText.copyCard(v) { timeText(it) }) { leave { confirmPullCopy(game, v, reopen) } }
+            }
+            for (st in stateCopies) {
+                val card = dialog.addCard(CloudUiText.stateCard(st) { timeText(it) }) { leave { confirmPullState(game, st, reopen) } }
+                st.picturePath?.let { path -> pictures.add(card to { states.statePicture(path) }) }
+            }
+            go("BACK") { back() }
+            if (pictures.isNotEmpty()) {
+                Thread({
+                    for ((card, fetch) in pictures) {
+                        val bmp = try { decode(fetch()) } catch (x: Exception) { null }
+                        if (bmp != null) ui { card.setPicture(bmp) }
+                    }
+                }, "slot-cloud-copies").apply { isDaemon = true }.start()
+            }
+        }
+    }
+
+    private fun confirmPullCopy(game: LibraryGame, copy: fyi.slot.konkr.saves.cloud.SaveCopy, back: () -> Unit, confirmed: Boolean = false, why: String = "") {
+        screen("PULL THIS SAVE", why + CloudUiText.pullCopyQuestion(game.title, copy) { timeText(it) }, onExit = back) {
+            go(if (confirmed) "PULL ANYWAY" else "PULL") {
+                if (isPlaying()) {
+                    toast(CloudUiText.BLOCKED)
+                    back()
+                    return@go
+                }
+                network("pull a cloud copy") {
+                    val e = engine(anyMode = true) ?: return@network
+                    val r = runCapped { e.sync.pullCopy(game, copy, confirmed) }
+                    when (r) {
+                        is CloudSync.PullCopyResult.NeedsConfirm -> ui {
+                            confirmPullCopy(game, copy, back, confirmed = true, why = CloudUiText.pullGuardText(r.reasons) + " ")
+                        }
+                        CloudSync.PullCopyResult.Done -> {
+                            toast("That cloud copy is on this device now. RESTORE PREVIOUS (Save Backups) puts your previous save back.")
+                            ui { back() }
+                        }
+                        is CloudSync.PullCopyResult.Failed -> {
+                            toast(redact("Couldn't pull it: ${r.message}"))
+                            ui { back() }
+                        }
+                    }
+                }
+            }
+            go("BACK") { back() }
+        }
+    }
+
+    private fun confirmPullState(game: LibraryGame, copy: fyi.slot.konkr.saves.cloud.StateCopy, back: () -> Unit) {
+        screen("PULL THIS STATE", CloudUiText.pullStateQuestion(game.title, copy), onExit = back) {
+            go("PUT IN A STATE SLOT") {
+                if (isPlaying()) {
+                    toast(CloudUiText.BLOCKED)
+                    back()
+                    return@go
+                }
+                network("pull a cloud state") {
+                    val (slot, why) = runCapped { states.pullStateCopy(game, copy) }
+                    toast(if (slot != null) "The state is in slot ${CloudUiText.slotName(slot)} of ${game.title}." else "Couldn't pull it: $why.")
+                    ui { back() }
+                }
+            }
+            go("BACK") { back() }
+        }
+    }
+
     // --- Keep cloud / Keep this device / Keep both ---------------------------------------------
 
     /**
@@ -1228,6 +1423,9 @@ internal class CloudUi(
     companion object {
         private const val TAG = "SlotCloud"
         private const val ASK_TIMEOUT_S = 120L
+
+        /** CLOUD COPIES shows at most this many older copies (newest first). */
+        private const val MAX_VERSION_CARDS = 8
 
         /** G2: the SYNC NOW report lists at most this many replaced games with a button each. */
         private const val REPORT_GAMES = 4

@@ -549,4 +549,36 @@ class CloudManualStatesTest {
         assertNull(again.declined(core, "Game"))
         assertNotNull(again.base(core, "Other"))
     }
+
+    @Test
+    fun c1CloudCopiesListsStatesAndAPullUsesOnlyAFreeOrKnownSlot() {
+        val dav = StateFakeDav()
+        val a = rig(dav, "A")
+        a.manual.put(".state1", bytes("x"), 1_000, thumb = "pic".toByteArray())
+        a.states.syncAll(library, automatic = false)
+        val b = rig(dav, "B")
+        // B: all 10 slots hold states that are only on B (unlinked): nothing may be evicted
+        for (sfx in ManualSlotPick.SUFFIXES) b.manual.put(sfx, bytes("own$sfx"), 900, link = false)
+        dav.requests.clear()
+        val copies = (b.states.listStateCopies(game) as DavOk).value
+        val m = copies.single { it.manual }
+        assertEquals("A", m.meta!!.device)
+        assertEquals(m.path + ".png", m.picturePath)
+        assertTrue(dav.requests.toString(), dav.requests.all { it.startsWith("PROPFIND") || it.startsWith("GET") })
+        val (none, why) = b.states.pullStateCopy(game, m)
+        assertNull(none)
+        assertTrue(why!!.contains("no free state slot"))
+        assertTrue(ManualSlotPick.SUFFIXES.all { sfx -> b.manual.slots[sfx]!!.contentEquals(bytes("own$sfx")) })
+        // a free slot: it goes there, with its picture
+        b.manual.slots.remove(".state4")
+        val (slot, _) = b.states.pullStateCopy(game, m)
+        assertEquals(".state4", slot)
+        assertTrue(bytes("x").contentEquals(b.manual.slots[".state4"]))
+        assertTrue("pic".toByteArray().contentEquals(b.manual.thumbs[".state4"]))
+        assertTrue(dav.requests.none { it.startsWith("PUT") || it.startsWith("COPY") || it.startsWith("MKCOL") })
+        // another ROM: refused
+        b.manual.rom = sha256Hex("rom-B".toByteArray())
+        b.manual.slots.remove(".state5")
+        assertTrue(b.states.pullStateCopy(game, m).second!!.contains("ROM"))
+    }
 }

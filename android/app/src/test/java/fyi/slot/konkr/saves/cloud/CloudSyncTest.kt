@@ -1750,4 +1750,82 @@ class CloudSyncTest {
         assertTrue(r.errors.toString(), r.errors.any { it.contains("cannot list") })
         assertEquals(real(1), dev.remoteText())
     }
+
+    // ---------------------------------------------------------------------------------------
+    // 3.0.20 SYNC THIS GAME and CLOUD COPIES
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun s1SyncThisGameMayOverrideAPauseForOneRun() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.pausedSet.add("mGBA/Game")
+        dev.local(real(2), t0 + 10_000)
+        assertEquals(listOf("Game"), dev.done(dev.sync.syncGame(dev.game)).paused)
+        assertEquals(real(1), dev.remoteText())
+        assertEquals(listOf(dev.game.primaryKey), dev.done(dev.sync.syncGame(dev.game, ignorePause = true)).pushed)
+        assertEquals(real(2), dev.remoteText())
+    }
+
+    @Test fun v1VersionNamesAreParsedAndSortedNewestFirst() {
+        val key = SaveKey("mGBA", "Game", "srm")
+        assertEquals(java.time.Instant.parse("2025-12-17T19:33:20Z").toEpochMilli(), CloudCopies.parseVersionName("20251217-193320-Odin.srm", "srm")!!.first)
+        assertEquals("Odin_3", CloudCopies.parseVersionName("20261213-101010-Odin_3.srm", "srm")!!.second)
+        assertNull(CloudCopies.parseVersionName("20261213-101010-Odin.rtc", "srm"))
+        assertNull(CloudCopies.parseVersionName("notes.txt", "srm"))
+        val dir = CloudLayout.versionsDir(key)
+        val list = CloudCopies.versions(key, listOf(
+            DavEntry(dir, true, -1, null, 0),
+            DavEntry("$dir/20261201-000000-A.srm", false, 10, "\"a\"", 0),
+            DavEntry("$dir/20261213-000000-B.srm", false, 12, "\"b\"", 0),
+            DavEntry("$dir/20261210-000000-C.rtc", false, 5, "\"c\"", 0),
+            DavEntry("$dir/20261211-000000-D.srm", false, 0, "\"d\"", 0),
+        ))
+        assertEquals(listOf("B", "A"), list.map { it.device })
+        assertFalse(list.any { it.current })
+    }
+
+    @Test fun v2CloudCopiesListsReadOnlyAndAPullBacksUpFirstWithoutWritingTheServer() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.local(real(2), t0 + 10_000)
+        dev.done(dev.syncAll()) // real(1) goes to _versions, real(2) is current
+        dev.local(real(3), t0 + 20_000) // this device moved on (not synced)
+        dev.dav.clearLog()
+        val copies = (dev.sync.listCopies(dev.game) as DavOk).value
+        assertEquals(real(2).length.toLong(), copies.current!!.size)
+        assertEquals(1, copies.versions.size)
+        assertTrue(dev.dav.requests.toString(), dev.dav.methods().all { it == "STAT" || it == "PROPFIND" })
+        val baseBefore = dev.base()
+        val marksBefore = dev.marksFile.takeIf { it.isFile }?.readText()
+        // pull the OLDER copy: backed up first, no base change, nothing written on the server
+        val r = dev.sync.pullCopy(dev.game, copies.versions.single(), confirmed = false)
+        assertEquals(CloudSync.PullCopyResult.Done, r)
+        assertEquals(real(1), dev.localText())
+        assertTrue(dev.dav.methods().none { it == "PUT" || it == "COPY" || it == "MKCOL" })
+        assertEquals(baseBefore, dev.base())
+        assertEquals(marksBefore, dev.marksFile.takeIf { it.isFile }?.readText())
+        val backup = dev.backups.list(dev.game).first()
+        assertEquals(fyi.slot.konkr.saves.BackupReason.CLOUD, backup.reason)
+        assertEquals(real(3), String(dev.backups.read(backup.id)!!.getValue("srm")))
+        // the current one records the base (as a sync pull would)
+        assertEquals(CloudSync.PullCopyResult.Done, dev.sync.pullCopy(dev.game, copies.current!!, confirmed = false))
+        assertEquals(sha256Hex(real(2).toByteArray()), dev.base())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun v3APulledCopyThatLooksBlankOrResizedAsksFirst() {
+        val dev = Device()
+        dev.establish(real(1))
+        val zeros = String(CharArray(512) { '\u0000' })
+        dev.dav.seed("slot-saves/_versions/mGBA/Game/20261201-000000-Odin.srm", zeros.toByteArray(), t0)
+        val v = (dev.sync.listCopies(dev.game) as DavOk).value.versions.single()
+        val r = dev.sync.pullCopy(dev.game, v, confirmed = false) as CloudSync.PullCopyResult.NeedsConfirm
+        assertTrue(r.reasons.containsAll(listOf(ConflictReason.BLANK, ConflictReason.SIZE_CHANGED)))
+        assertTrue(r.blank)
+        assertEquals(real(1), dev.localText())
+        assertEquals(CloudSync.PullCopyResult.Done, dev.sync.pullCopy(dev.game, v, confirmed = true))
+        assertEquals(zeros, dev.localText())
+        dev.playing = true
+        assertTrue(dev.sync.pullCopy(dev.game, v, confirmed = true) is CloudSync.PullCopyResult.Failed)
+    }
 }

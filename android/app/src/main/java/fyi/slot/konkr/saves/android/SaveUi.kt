@@ -169,6 +169,15 @@ internal interface SaveBackupsCloud {
     /** 3.0.20 (A): the launch restored a mirror/backup copy (not the cloud's) for [game]. */
     fun restoredLocalCopyAtLaunch(game: LibraryGame) {}
 
+    /** 3.0.20: SYNC THIS GAME and CLOUD COPIES are offered (a server is set; any Sync Mode). */
+    fun handActions(game: LibraryGame): Boolean = false
+
+    /** 3.0.20: SYNC THIS GAME for [game]; [back] reopens Save Backups. UI thread. */
+    fun syncThisGame(game: LibraryGame, playing: Boolean, back: () -> Unit) {}
+
+    /** 3.0.20: CLOUD COPIES for [game]; [back] reopens Save Backups. UI thread. */
+    fun cloudCopies(game: LibraryGame, playing: Boolean, back: () -> Unit) {}
+
     /** 3.0.20 (J): how many autosave backups [game] has (0 hides RESTORE AUTOSAVE). Game loader. */
     fun autosaveCount(game: LibraryGame): Int = 0
 
@@ -630,6 +639,16 @@ internal class SaveUi(
             } catch (e: Exception) {
                 Log.w(TAG, "Cloud sync row unavailable", e)
                 null
+            }
+            // 3.0.20: per-game cloud actions in every Sync Mode once a server is set.
+            val hand = try {
+                hook?.handActions(view.game) == true
+            } catch (e: Exception) {
+                false
+            }
+            if (hook != null && hand) {
+                go("SYNC THIS GAME") { hook.syncThisGame(view.game, view.playing) { reloadHome(view, onClosed) } }
+                go("CLOUD COPIES") { hook.cloudCopies(view.game, view.playing) { reloadHome(view, onClosed) } }
             }
             if (hook != null && pauseLabel != null) {
                 var pauseButton: TextView? = null

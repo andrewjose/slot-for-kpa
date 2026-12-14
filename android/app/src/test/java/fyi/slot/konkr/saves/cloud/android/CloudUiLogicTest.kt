@@ -370,4 +370,18 @@ class CloudUiLogicTest {
         assertTrue(CloudUiText.cardConfirm(missing, cloud = false).contains("uploaded"))
         assertTrue(CloudUiText.conflictHeadline(c).contains("Another device changed the cloud copy"))
     }
+
+    @Test fun copies320Texts() {
+        val cur = fyi.slot.konkr.saves.cloud.SaveCopy("slot-saves/mGBA/Zelda.srm", true, 8192, 5L, null, null)
+        val old = cur.copy(path = "v", current = false, device = "Odin")
+        assertEquals(listOf("CLOUD (current)", "Saved T5 · 8 KiB"), CloudUiText.copyCard(cur) { "T$it" })
+        assertEquals("OLDER CLOUD COPY (from Odin)", CloudUiText.copyCard(old) { "" }[0])
+        assertTrue(CloudUiText.pullCopyQuestion("Zelda", old) { "" }.contains("_versions"))
+        assertFalse(CloudUiText.pullCopyQuestion("Zelda", cur) { "" }.contains("_versions"))
+        assertEquals("No save here", CloudUiText.copyCardHere("Odin", null) { "" }[1])
+        assertEquals("0", CloudUiText.slotName(".state"))
+        assertEquals("7", CloudUiText.slotName(".state7"))
+        assertTrue(CloudUiText.pullGuardText(listOf(ConflictReason.BLANK)).contains("looks blank"))
+        assertTrue(CloudUiText.syncPausedQuestion("Zelda").contains("PAUSED"))
+    }
 }

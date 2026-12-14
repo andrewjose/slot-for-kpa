@@ -754,7 +754,7 @@ internal class CloudStates(
     // -- entry points ---------------------------------------------------------------------------
 
     /** Sync Now / after a library scan (after the saves sync): every game of [library]. */
-    fun syncAll(library: LibraryIndex, automatic: Boolean): StateReport {
+    fun syncAll(library: LibraryIndex, automatic: Boolean, ignorePause: Boolean = false): StateReport {
         val report = StateReport()
         gate(automatic)?.let { report.notRun = it; return report }
         if (isPlaying()) return report.also { it.notRun = "a game is running" }
@@ -773,7 +773,7 @@ internal class CloudStates(
                     report.notRun = "a game started"
                     break
                 }
-                if (StateLayout.syncable(game) && paused(game)) {
+                if (StateLayout.syncable(game) && paused(game) && !ignorePause) {
                     if (game.title !in report.paused) report.paused.add(game.title)
                     continue
                 }
@@ -1330,6 +1330,53 @@ internal class CloudStates(
         }
     }
 
+    /**
+     * 3.0.20 CLOUD COPIES: the game's states on the server (eject state first, then manual ones newest first), each
+     * with its sidecar when it describes the file, and where its picture would be. Read only (one PROPFIND and one
+     * small GET per state).
+     */
+    fun listStateCopies(game: LibraryGame): DavResult<List<StateCopy>> {
+        if (!StateLayout.syncable(game)) return DavOk(emptyList())
+        val entries = when (val r = dav.propfind(StateLayout.coreDir(game.core), 1)) {
+            is DavOk -> r.value
+            is DavFailure.NotFound -> return DavOk(emptyList())
+            is DavFailure -> return r
+        }
+        val out = ArrayList<StateCopy>()
+        for ((e, manual) in CloudCopies.states(game.saveStem, game.core, entries).take(MAX_LISTED_STATES)) {
+            val meta = (dav.get(e.path + StateLayout.META_SUFFIX, StateLimits.MAX_META_BYTES) as? DavOk)?.value?.bytes
+                ?.let { StateMeta.parse(it) }
+                ?.takeIf { m -> m.core == game.core && (e.size < 0 || m.size == e.size) && (e.etag == null || m.etag == e.etag) }
+            val picture = when {
+                manual -> e.path + ".png"
+                meta != null -> StateLayout.picture(game.core, game.saveStem, meta.sha256)
+                else -> null
+            }
+            out.add(StateCopy(e.path, manual, e.size, meta, picture))
+        }
+        return DavOk(out.sortedWith(compareBy<StateCopy> { it.manual }.thenByDescending { it.meta?.madeMs ?: 0L }))
+    }
+
+    /** 3.0.20 CLOUD COPIES: [copy] into a manual slot (see [ManualStateSync.pullByHand]); the slot, or why not. */
+    fun pullStateCopy(game: LibraryGame, copy: StateCopy): Pair<String?, String?> {
+        val m = manual ?: return null to "manual save states are not set up on this device"
+        val meta = copy.meta ?: return null to "it has no description on the server (still being uploaded?)"
+        if (isPlaying()) return null to "a game is running"
+        if (!tryLock(StateLimits.EXIT_LOCK_WAIT_MS)) return null to "a state sync is running"
+        try {
+            return m.pullByHand(game, copy.path, meta, copy.picturePath)
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    /** A picture of a listed state (best effort, short limits): null when there is none. */
+    fun statePicture(path: String): ByteArray? = try {
+        (dav.withTimeouts(DavTimeouts(2_000, 2_000, 4_000L)).get(path, StateLayout.MAX_PICTURE_BYTES) as? DavOk)?.value?.bytes?.takeIf { it.isNotEmpty() }
+    } catch (e: Exception) {
+        null
+    }
+
     /** 3.0.20 (H): who made the cloud's eject state and its picture, when that state goes with [saveSha]. */
     data class CopyInfo(val device: String?, val picture: ByteArray?)
 
@@ -1481,6 +1528,9 @@ internal class CloudStates(
     }
 
     companion object {
+        /** CLOUD COPIES lists at most this many states per game (the eject one and the newest manual ones). */
+        const val MAX_LISTED_STATES = 12
+
         /** The pairing of a state put back by undo: never equal to a save's sha, so never uploaded as current. */
         const val UNDONE = "undone"
 

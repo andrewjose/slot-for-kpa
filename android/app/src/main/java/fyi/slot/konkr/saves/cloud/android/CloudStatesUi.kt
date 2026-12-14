@@ -18,6 +18,8 @@ import fyi.slot.konkr.saves.android.AndroidSaves
 import fyi.slot.konkr.saves.android.SafSaveStore
 import fyi.slot.konkr.saves.android.SaveUi
 import fyi.slot.konkr.saves.cloud.AutosaveBackups
+import fyi.slot.konkr.saves.cloud.DavOk
+import fyi.slot.konkr.saves.cloud.StateCopy
 import fyi.slot.konkr.saves.cloud.CancelScope
 import fyi.slot.konkr.saves.cloud.CloudPrefs
 import fyi.slot.konkr.saves.cloud.CloudRuns
@@ -400,7 +402,7 @@ internal class CloudStatesUi(
     private val prefs: CloudPrefs,
     private val statePrefs: CloudStatePrefs,
     /** The saves engine's server client and engine for the current account, or null. */
-    private val backend: () -> Pair<WebDavApi, CloudSync>?,
+    private val backend: (anyMode: Boolean) -> Pair<WebDavApi, CloudSync>?,
     /** True in the MANUAL sync mode (the other 3.0.18 change wires its setting here). */
     private val manualMode: () -> Boolean = { false },
 ) {
@@ -429,10 +431,15 @@ internal class CloudStatesUi(
 
     val enabled: Boolean get() = prefs.configured && statePrefs.syncStates
 
+    /** 3.0.20: SYNC THIS GAME / CLOUD COPIES runs in progress: they work in every Sync Mode once a server is set. */
+    private val handRuns = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private val serverSet: Boolean get() = prefs.url.isNotEmpty() && prefs.user.isNotEmpty()
+
     @Synchronized
-    private fun engine(): CloudStates? {
-        if (!enabled) return null
-        val (dav, sync) = backend() ?: return null
+    private fun engine(anyMode: Boolean = false): CloudStates? {
+        if (!enabled && !(anyMode && serverSet)) return null
+        val (dav, sync) = backend(anyMode) ?: return null
         engine?.let { if (it.first === dav) return it.second }
         val work = File(activity.filesDir, "SaveCloud/states").apply { mkdirs() }
         val states = CloudStates(
@@ -444,7 +451,7 @@ internal class CloudStatesUi(
             deviceName = { prefs.deviceName },
             appVersion = appVersion(),
             isPlaying = isPlaying,
-            enabled = { enabled },
+            enabled = { enabled || (handRuns.get() > 0 && serverSet && statePrefs.syncStates) },
             manualMode = manualMode,
             savesFirstSync = { sync.isFirstSync() },
             log = { Log.i(TAG, it) },
@@ -754,6 +761,60 @@ internal class CloudStatesUi(
         }
     }
 
+    // --- 3.0.20: SYNC THIS GAME and CLOUD COPIES -------------------------------------------------
+
+    /**
+     * SYNC THIS GAME, the save-states part (after the saves part, on this executor, within what is left of the same
+     * cap). Works in every Sync Mode; [ignorePause] when the player confirmed it for a paused game. [onDone] gets
+     * the report (null when nothing ran).
+     */
+    fun syncThisGame(game: LibraryGame, ignorePause: Boolean, budgetMs: Long?, onDone: (StateReport?) -> Unit) {
+        if (!statePrefs.syncStates) {
+            onDone(null)
+            return
+        }
+        val queued = background("sync this game", budgetMs) {
+            var report: StateReport? = null
+            handRuns.incrementAndGet()
+            try {
+                val e = engine(anyMode = true) ?: return@background
+                val current = try { localIo.call { saves.refreshed(game) } } catch (x: Exception) { null } ?: return@background
+                report = tracked { e.syncAll(LibraryIndex(listOf(current)), automatic = false, ignorePause = ignorePause) }
+            } finally {
+                handRuns.decrementAndGet()
+                onDone(report?.takeIf { it.notRun == null })
+            }
+        }
+        if (!queued) onDone(null)
+    }
+
+    /** CLOUD COPIES: the game's states on the server (network thread; read only). */
+    fun listStateCopies(game: LibraryGame): List<StateCopy> = try {
+        (engine(anyMode = true)?.listStateCopies(game) as? DavOk)?.value.orEmpty()
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    /** CLOUD COPIES: a listed state into a manual slot (network thread). The slot, or why not. */
+    fun pullStateCopy(game: LibraryGame, copy: StateCopy): Pair<String?, String?> {
+        handRuns.incrementAndGet()
+        try {
+            val e = engine(anyMode = true) ?: return null to "cloud save states are off (OPTIONS > SYNC SAVE STATES)"
+            return e.pullStateCopy(game, copy)
+        } catch (x: Exception) {
+            return null to x.javaClass.simpleName
+        } finally {
+            handRuns.decrementAndGet()
+        }
+    }
+
+    /** CLOUD COPIES: a state's picture (network thread, best effort). */
+    fun statePicture(path: String): ByteArray? = try {
+        engine(anyMode = true)?.statePicture(path)
+    } catch (e: Exception) {
+        null
+    }
+
     // --- 3.0.20 (H): pictures for the CHOOSE A SAVE cards ------------------------------------------
 
     /** This device's paired autosave picture (runs on the game loader; null when none). Never throws. */
@@ -766,7 +827,7 @@ internal class CloudStatesUi(
     /** The cloud copy's uploader and picture (network; short limits). Works whenever a server is set. */
     fun cloudCopyInfo(game: LibraryGame, remoteSaveSha: String?): CloudStates.CopyInfo =
         try {
-            engine()?.cloudCopyInfo(game, remoteSaveSha) ?: CloudStates.CopyInfo(null, null)
+            engine(anyMode = true)?.cloudCopyInfo(game, remoteSaveSha) ?: CloudStates.CopyInfo(null, null)
         } catch (e: Exception) {
             CloudStates.CopyInfo(null, null)
         }

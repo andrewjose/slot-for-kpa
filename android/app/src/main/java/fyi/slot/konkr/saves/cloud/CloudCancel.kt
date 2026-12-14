@@ -148,6 +148,9 @@ internal class RunControl(private val nano: () -> Long = System::nanoTime) {
 
     val running: Boolean get() = active.isNotEmpty()
 
+    /** 3.0.20: Clean Up Save Names holds the exclusive side right now. */
+    val exclusiveHeld: Boolean get() = gate.isWriteLocked
+
     /** Stops every run in progress; returns how many there were. Never blocks. */
     fun cancelAll(): Int {
         val all = active.toList()

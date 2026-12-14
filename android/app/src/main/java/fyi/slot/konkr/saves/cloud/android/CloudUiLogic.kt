@@ -356,6 +356,49 @@ internal object CloudUiText {
             if (c.remoteMissing) "It is uploaded to the cloud." else "The cloud's copy is kept in the server's _versions folder."
     }
 
+    // --- 3.0.20: SYNC THIS GAME and CLOUD COPIES ---------------------------------------------------
+
+    const val FIRST_SYNC_FIRST = "Do the first cloud sync first: SYNC NOW on the Cloud Saves page shows its plan."
+
+    fun syncPausedQuestion(title: String): String =
+        "Cloud sync is PAUSED for $title. Sync it this once anyway? It stays paused afterwards."
+
+    fun copiesHeadline(title: String, versions: Int, states: Int): String =
+        "$title: this device's save, the cloud's, $versions older cloud cop${if (versions == 1) "y" else "ies"} and $states save state${if (states == 1) "" else "s"}. " +
+            "Tap or choose one to put it on this device; nothing on the server changes."
+
+    fun copyCardHere(device: String, here: Pair<Long, Long>?, time: (Long) -> String): List<String> =
+        listOf("THIS DEVICE" + if (device.isNotBlank()) " ($device)" else "",
+            if (here == null) "No save here" else (if (here.second > 0) "Saved ${time(here.second)}" else "Saved: time unknown") + " · ${sizeText(here.first)}")
+
+    fun copyCard(c: fyi.slot.konkr.saves.cloud.SaveCopy, time: (Long) -> String): List<String> = listOf(
+        if (c.current) "CLOUD (current)" else "OLDER CLOUD COPY" + (c.device?.let { " (from $it)" } ?: ""),
+        (if (c.savedMs > 0) "Saved ${time(c.savedMs)}" else "Saved: time unknown") + " · ${sizeText(c.size)}",
+    )
+
+    fun stateCard(c: fyi.slot.konkr.saves.cloud.StateCopy, time: (Long) -> String): List<String> {
+        val m = c.meta
+        val head = if (c.manual) "CLOUD SAVE STATE" else "CLOUD AUTOSAVE (resume state)"
+        val from = m?.device?.takeIf { it.isNotBlank() }?.let { " (from $it)" } ?: ""
+        val made = if (m != null && m.madeMs > 0) "Made ${time(m.madeMs)}" else "Made: time unknown"
+        return listOf(head + from, "$made · ${sizeText(c.size)}" + if (m == null) " · no description yet" else "")
+    }
+
+    fun pullCopyQuestion(title: String, c: fyi.slot.konkr.saves.cloud.SaveCopy, time: (Long) -> String): String =
+        "Put this cloud copy of $title (${copyCard(c, time).joinToString(", ")}) on this device? " +
+            "Your current save is backed up first; RESTORE PREVIOUS in Save Backups puts it back." +
+            if (c.current) "" else " The next sync uploads it as the newest (the cloud's copy is kept in _versions)."
+
+    /** The guards that apply to a pulled copy, as the question's first sentence. */
+    fun pullGuardText(reasons: List<ConflictReason>): String = "Careful: " + reasons.joinToString(" ") { reasonText(it) }
+
+    fun pullStateQuestion(title: String, c: fyi.slot.konkr.saves.cloud.StateCopy): String =
+        "Put this cloud save state of $title in a free state slot (or one whose state is already on the server)? " +
+            "No slot with a state that is only on this device is used. Load it from the slot in game; it goes with the save it was made with."
+
+    /** ".state" -> "0", ".state3" -> "3". */
+    fun slotName(suffix: String): String = suffix.removePrefix(".state").ifEmpty { "0" }
+
     /** 3.0.20 (J): the RESTORE AUTOSAVE page text. */
     fun autosaveHelp(title: String, count: Int, playing: Boolean): String =
         "$count backup${if (count == 1) "" else "s"} of $title's automatic resume state, newest first (kept on this device only)." +
