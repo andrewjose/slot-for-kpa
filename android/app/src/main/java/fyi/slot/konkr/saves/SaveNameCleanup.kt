@@ -37,9 +37,9 @@ internal class SaveNameCleanup(
     /** Called on the loader thread with each game that really got its plain name (cloud bookkeeping). */
     private val onRenamed: (LibraryGame, Fix) -> Unit = { _, _ -> },
     /**
-     * The plain-name files this tool created and has not yet committed with a rename. A file in it is ours
-     * whatever it holds now (a failed run may leave a short or stale copy, and the hashed file moves on when the
-     * game is played), so it never blocks the game and is refreshed from the hashed file instead.
+     * The plain-name files this tool created and has not yet committed with a rename, with the size and sha-256 of
+     * the bytes it wrote. A file in it is our leftover ONLY while it still holds exactly those bytes (or a strict
+     * prefix of them: a short write), so a file the game has written to since never counts as ours.
      */
     private val journal: CleanupJournal = MemoryCleanupJournal(),
 ) {
@@ -49,8 +49,8 @@ internal class SaveNameCleanup(
      * decide which save files count); null means the game's own core.
      */
     class Place(val store: SaveStore, val dir: String, val states: Boolean, val core: String? = null, val label: String = "") {
-        /** The journal key of file [name] in this place. */
-        fun key(name: String) = "$label|$dir/$name"
+        /** The journal key of file [name]: the store's REAL identity (path or tree URI), never a label that survives a folder change. */
+        fun key(name: String) = "${store.identity.ifEmpty { label }}|$dir/$name"
     }
 
     /** What the native planner returns for one game. */
@@ -66,7 +66,8 @@ internal class SaveNameCleanup(
     /** [overwrite]: [to] is a leftover of ours from an earlier run (journal): replaced by a fresh copy. */
     class Copy(val place: Place, val from: String, val to: String, val overwrite: Boolean = false)
 
-    class Item(val game: LibraryGame, val fix: Fix, val copies: List<Copy>, val blocked: Boolean)
+    /** [plainKeys]: the journal keys of every plain-name file of the game found or planned in any place. */
+    class Item(val game: LibraryGame, val fix: Fix, val copies: List<Copy>, val blocked: Boolean, val plainKeys: List<String> = emptyList())
 
     class Preview(val items: List<Item>) {
         val ready: List<Item> get() = items.filter { !it.blocked }
@@ -97,6 +98,7 @@ internal class SaveNameCleanup(
 
     private fun classify(game: LibraryGame, fix: Fix): Item {
         val copies = ArrayList<Copy>()
+        val plainKeys = ArrayList<String>()
         var blocked = false
         val mine = journal.load()
         for (place in places(game)) {
@@ -112,9 +114,10 @@ internal class SaveNameCleanup(
             val ourCopies = HashSet<String>()
             val leftovers = HashSet<String>()
             for (name in plainNames) {
+                plainKeys.add(place.key(name))
                 val twin = fix.hashed + name.substring(fix.plain.length)
                 if (twin in hashedNames && sameBytes(place, name, twin)) ourCopies.add(name.lowercase())
-                else if (place.key(name) in mine) leftovers.add(name.lowercase())
+                else if (isLeftover(place, name, twin.takeIf { it in hashedNames }, mine[place.key(name)])) leftovers.add(name.lowercase())
                 else blocked = true
             }
             for (name in hashedNames) {
@@ -125,11 +128,34 @@ internal class SaveNameCleanup(
                         val actual = plainNames.first { it.lowercase() == target.lowercase() }
                         copies.add(Copy(place, name, actual, overwrite = true))
                     }
-                    else -> copies.add(Copy(place, name, target))
+                    else -> {
+                        copies.add(Copy(place, name, target))
+                        plainKeys.add(place.key(target))
+                    }
                 }
             }
         }
-        return Item(game, fix, copies, blocked)
+        return Item(game, fix, copies, blocked, plainKeys.distinct())
+    }
+
+    private fun limitOf(place: Place) = if (place.states) SaveArchiveReader.MAX_STATE else SaveKinds.MAX_SAVE
+
+    /**
+     * Whether the plain-name file [name] is a leftover of ours: the journal has an entry for it and it still holds
+     * exactly the bytes we wrote, or a strict prefix of them (a short write; proven against the hashed twin while
+     * the twin still holds those bytes). Anything else, a game's own progress included, is not ours.
+     */
+    private fun isLeftover(place: Place, name: String, twin: String?, entry: JournalEntry?): Boolean {
+        if (entry == null) return false
+        return try {
+            val cur = place.store.read(SaveStorePaths.join(place.dir, name), limitOf(place)) ?: return false
+            if (cur.size.toLong() == entry.size) return sha256Hex(cur) == entry.sha
+            if (cur.size.toLong() > entry.size || twin == null) return false
+            val t = place.store.read(SaveStorePaths.join(place.dir, twin), limitOf(place)) ?: return false
+            t.size.toLong() == entry.size && sha256Hex(t) == entry.sha && t.copyOfRange(0, cur.size).contentEquals(cur)
+        } catch (e: Exception) {
+            false
+        }
     }
 
     /** Whether the two files of [place] hold the same bytes (an unreadable or oversized file is "different"). */
@@ -172,11 +198,17 @@ internal class SaveNameCleanup(
             }
         }
         if (fixes.isNotEmpty()) {
-            val done = parseUris(apply(fixesJson(fixes)))
+            val done = try {
+                parseUris(apply(fixesJson(fixes)))
+            } catch (e: Exception) {
+                emptySet() // nothing is known to be renamed: the journal keeps the copies, which stay checked by content
+            }
             for (item in fixed) {
                 if (item.game.uri in done) {
                     renamed.add(item.game)
-                    journal.remove(item.copies.map { it.place.key(it.to) })
+                    // The game owns its plain names now: no journal key of any of them may survive (a later ROM
+                    // change must not make a file the game wrote look like our leftover).
+                    journal.remove(item.plainKeys + item.copies.map { it.place.key(it.to) })
                     try { onRenamed(item.game, item.fix) } catch (e: Exception) { /* bookkeeping only */ }
                 } else failed.add(item.game)
             }
@@ -190,22 +222,35 @@ internal class SaveNameCleanup(
      */
     private fun copyAll(item: Item): Boolean {
         for (copy in item.copies) {
+            val key = copy.place.key(copy.to)
+            var bytes: ByteArray? = null
             try {
                 val store = copy.place.store
                 val from = SaveStorePaths.join(copy.place.dir, copy.from)
                 val to = SaveStorePaths.join(copy.place.dir, copy.to)
-                val limit = if (copy.place.states) SaveArchiveReader.MAX_STATE else SaveKinds.MAX_SAVE
-                val bytes = store.read(from, limit) ?: return false
+                val limit = limitOf(copy.place)
+                bytes = store.read(from, limit) ?: return false
+                val entry = JournalEntry(bytes.size.toLong(), sha256Hex(bytes))
                 if (copy.overwrite) {
-                    // A leftover of an earlier unfinished run (journal): provably ours, refreshed from the hashed file.
-                    if (!store.write(to, bytes, createOnly = false)) return false
+                    // A leftover of ours: replaced only while it STILL holds what we wrote (the game may have used it).
+                    val twin = copy.from
+                    val old = journal.load()[key]
+                    if (!isLeftover(copy.place, copy.to, twin, old)) {
+                        journal.remove(listOf(key))
+                        return false
+                    }
+                    journal.put(key, entry)
+                    if (!store.write(to, bytes, createOnly = false)) {
+                        cleanKey(copy.place, to, key, bytes)
+                        return false
+                    }
                 } else {
                     // Write the intent down first: a crash or a short SAF write after this still counts as ours.
-                    journal.add(copy.place.key(copy.to))
+                    journal.put(key, entry)
                     if (!store.write(to, bytes, createOnly = true)) {
                         // Someone else made the target meanwhile: not ours unless it is the same content.
                         if (store.read(to, limit)?.contentEquals(bytes) != true) {
-                            journal.remove(listOf(copy.place.key(copy.to)))
+                            journal.remove(listOf(key))
                             return false
                         }
                     }
@@ -213,10 +258,21 @@ internal class SaveNameCleanup(
                 val mtime = store.stat(from)?.mtime ?: 0L
                 if (mtime > 0) store.setMtime(to, mtime)
             } catch (e: Exception) {
+                cleanKey(copy.place, SaveStorePaths.join(copy.place.dir, copy.to), key, bytes)
                 return false
             }
         }
         return true
+    }
+
+    /** After a failed or thrown write: the key stays only when the file now holds exactly the bytes we meant to write. */
+    private fun cleanKey(place: Place, path: String, key: String, bytes: ByteArray?) {
+        val same = try {
+            bytes != null && place.store.read(path, limitOf(place))?.contentEquals(bytes) == true
+        } catch (e: Exception) {
+            false
+        }
+        if (!same) journal.remove(listOf(key))
     }
 
     companion object {
@@ -296,54 +352,63 @@ internal class SaveNameCleanup(
     }
 }
 
-/** The dialog texts of Clean Up Save Names (pure, so a test can read them). */
-/** The plain-name files a cleanup created and has not committed yet (see [SaveNameCleanup]). */
+/** Size and sha-256 of the bytes a cleanup wrote to a plain-name file. */
+internal data class JournalEntry(val size: Long, val sha: String)
+
+/** The plain-name files a cleanup created and has not committed yet, by real store identity (see [SaveNameCleanup]). */
 internal interface CleanupJournal {
-    fun load(): Set<String>
-    fun add(key: String)
+    fun load(): Map<String, JournalEntry>
+    fun put(key: String, entry: JournalEntry)
     fun remove(keys: Collection<String>)
 }
 
 internal class MemoryCleanupJournal : CleanupJournal {
-    private val keys = LinkedHashSet<String>()
-    override fun load(): Set<String> = synchronized(keys) { keys.toSet() }
-    override fun add(key: String) { synchronized(keys) { keys.add(key) } }
-    override fun remove(keys: Collection<String>) { synchronized(this.keys) { this.keys.removeAll(keys.toSet()) } }
+    private val map = LinkedHashMap<String, JournalEntry>()
+    override fun load(): Map<String, JournalEntry> = synchronized(map) { LinkedHashMap(map) }
+    override fun put(key: String, entry: JournalEntry) { synchronized(map) { map[key] = entry } }
+    override fun remove(keys: Collection<String>) { synchronized(map) { keys.forEach { map.remove(it) } } }
 }
 
-/** One key per line in [file]; written whole through a temp file and a rename. Keys with a newline are not stored. */
+/** One `key<TAB>size<TAB>sha` line per file in [file]; written whole through a temp file and a rename. */
 internal class FileCleanupJournal(private val file: File) : CleanupJournal {
-    private val keys = LinkedHashSet<String>()
+    private val map = LinkedHashMap<String, JournalEntry>()
     private var loaded = false
 
     private fun ensure() {
         if (loaded) return
         loaded = true
         try {
-            if (file.isFile) file.readLines(Charsets.UTF_8).filter { it.isNotEmpty() }.forEach { keys.add(it) }
+            if (!file.isFile) return
+            for (line in file.readLines(Charsets.UTF_8)) {
+                val p = line.split('\t')
+                val size = p.getOrNull(1)?.toLongOrNull()
+                if (p.size == 3 && p[0].isNotEmpty() && size != null) map[p[0]] = JournalEntry(size, p[2])
+            }
         } catch (e: IOException) {
             // an unreadable journal only means leftovers block until the player decides
         }
     }
 
-    @Synchronized override fun load(): Set<String> { ensure(); return keys.toSet() }
+    @Synchronized override fun load(): Map<String, JournalEntry> { ensure(); return LinkedHashMap(map) }
 
-    @Synchronized override fun add(key: String) {
+    @Synchronized override fun put(key: String, entry: JournalEntry) {
         ensure()
-        if (key.any { it == '\n' || it == '\r' }) return
-        if (keys.add(key)) persist()
+        if (key.any { it == '\n' || it == '\r' || it == '\t' }) return
+        if (map.put(key, entry) != entry) persist()
     }
 
     @Synchronized override fun remove(keys: Collection<String>) {
         ensure()
-        if (this.keys.removeAll(keys.toSet())) persist()
+        var changed = false
+        for (k in keys) if (map.remove(k) != null) changed = true
+        if (changed) persist()
     }
 
     private fun persist() {
         try {
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(keys.joinToString("\n", postfix = if (keys.isEmpty()) "" else "\n"), Charsets.UTF_8)
+            tmp.writeText(map.entries.joinToString("") { (k, v) -> "$k\t${v.size}\t${v.sha}\n" }, Charsets.UTF_8)
             if (!tmp.renameTo(file)) { file.writeText(tmp.readText()); tmp.delete() }
         } catch (e: IOException) {
             // best effort

@@ -140,6 +140,7 @@ internal object StateNames {
 
 /** A [SaveStore] that asks [current] for the store to use on every call (the backups root can change). */
 internal class DynamicSaveStore(private val current: () -> SaveStore) : SaveStore {
+    override val identity: String get() = current().identity
     override fun list(dir: String): List<SaveStore.Entry> = current().list(dir)
     override fun read(path: String, limit: Int): ByteArray? = current().read(path, limit)
     override fun write(path: String, bytes: ByteArray, createOnly: Boolean): Boolean =
@@ -522,6 +523,7 @@ internal class AndroidSaves(
     private fun unreadable(core: String, states: Boolean) = SaveNameCleanup.Place(UnreadableStore, core, states, core)
 
     private object UnreadableStore : SaveStore {
+        override val identity: String = "unreadable"
         override fun list(dir: String): List<SaveStore.Entry> = throw IOException("folder not available")
         override fun read(path: String, limit: Int): ByteArray? = throw IOException("folder not available")
         override fun write(path: String, bytes: ByteArray, createOnly: Boolean): Boolean = throw IOException("folder not available")

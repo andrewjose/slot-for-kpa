@@ -13,6 +13,9 @@ import java.util.TreeSet
 internal class MemorySaveStore(var now: Long = 1_000L) : SaveStore {
     private class F(var bytes: ByteArray, var mtime: Long)
 
+    /** A distinct identity per store (a test may set it to model "the same folder"). */
+    override var identity: String = "mem:" + java.util.UUID.randomUUID()
+
     private val files = TreeMap<String, F>()
     private val dirs = TreeSet<String>()
 

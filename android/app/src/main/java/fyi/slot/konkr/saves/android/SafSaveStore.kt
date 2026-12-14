@@ -63,6 +63,7 @@ internal class SafSaveStore(
     private val resolver: ContentResolver,
     private val root: Uri,
 ) : SaveStore {
+    override val identity: String = root.toString()
     private val authority: String? = root.authority
     private val rootId: String = RetroArchStorage.rootId(root)
 

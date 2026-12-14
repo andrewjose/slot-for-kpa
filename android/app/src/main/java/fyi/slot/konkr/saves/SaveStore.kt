@@ -22,6 +22,9 @@ internal interface SaveStore {
     /** One directory entry. [mtime] is milliseconds, 0 when unknown; [size] is 0 for directories. */
     data class Entry(val name: String, val isDir: Boolean, val size: Long, val mtime: Long)
 
+    /** The real identity of the folder this store is rooted in (an absolute path or a tree URI); "" when unknown. */
+    val identity: String get() = ""
+
     /** The entries of [dir] sorted by name; empty when [dir] does not exist. */
     fun list(dir: String): List<Entry>
 
@@ -96,6 +99,7 @@ internal object SaveStorePaths {
  */
 internal class FileSaveStore(private val root: File) : SaveStore {
     private val rootPath = root.canonicalFile.toPath()
+    override val identity: String = rootPath.toString()
 
     private fun resolve(path: String): File {
         SaveStorePaths.normalize(path)
