@@ -28,7 +28,7 @@ Quick start (Windows, no Docker):
 
 Backups: every night at 03:00 the server's data folder is copied to a `snapshots` folder next to it (only if something changed). The newest 14 copies
 are kept, plus the first one of each month. To get an old save back, see "Restoring from a snapshot" below.
-The server also tells slot how much space the saves use and how much is free on the drive, and slot compares the PC's clock with your phone's before it trusts "newest wins".
+The server also tells slot how much space the saves use and how much is free on the drive, and slot compares the PC's clock with your phone's (since slot AJ 3.0.20 nothing is decided by time: a save or save state changed on two devices is always asked about).
 
 ## Level 2: for software engineers
 
@@ -50,7 +50,7 @@ content-addressed file store with optimistic concurrency.
 - The client probes the server once (Test Connection, first sync, or before it would replace a file): two `PUT slot-saves/_devices/.probe` with
   `If-None-Match: *`; the second must be `412`. A server that does not honour that (some proxies, some WebDAV servers) is detected, the page shows a
   warning and the client then only ADDS new files and never replaces a cloud copy. This server honours it, so it gets full sync.
-- Known limitation (both-changed "newest wins"): the server's `Last-Modified` is when the file was UPLOADED, not when the save was made on the device.
+- Historical limitation (slot AJ 3.0.19 and older, both-changed "newest wins"; 3.0.20 asks instead): the server's `Last-Modified` is when the file was UPLOADED, not when the save was made on the device.
   The client compares this device's file time with that upload time, so a save made earlier on another device but uploaded later can look newer.
   Nothing is lost (the older copy is always kept in `_versions/` or `_replaced/`), a tie or an unknown time asks the player, and a game played after an
   unchecked launch asks instead of guessing, but "newest" is only as good as that approximation.
@@ -125,7 +125,7 @@ Restore never writes into `data\`. Stop the server first for a whole-folder rest
   them always. They appear on the collection itself only, not on its children, and never on a Depth 1 listing unless requested. The app's client can read them since 3.0.18
   (`WebDavClient.quota()`, fixture 10b; a property the server does not report comes back as unknown); the app does not show them anywhere yet. `docker-compose` (rclone) answers them its own way or not at all.
 - Clock check: every response (including 401, 304 and errors) carries the standard `Date` header in RFC 7231 form (`Sun, 13 Dec 2026 03:00:00 GMT`, from the server's clock).
-  It is there so a client can compare it with the phone's clock before trusting "newest wins"; the app does not do that check yet (planned). Make sure the PC's clock is set automatically.
+  It is there so a client can compare it with the phone's clock (slot AJ 3.0.18+ does, at TEST CONNECTION and every sync; since 3.0.20 time never decides a both-changed file). Make sure the PC's clock is set automatically.
 
 ## Level 3: deep technical
 

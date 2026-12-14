@@ -11,7 +11,7 @@ Process rules: commit with git -c user.name=andrewjose -c user.email=9953619+and
 - Account change (M4, M5, L9): a new server (host/port) or user requires the password to be typed again; the old engine is retired (writes no base, mark or local file afterwards), then all bases (SaveIndex.clearCloudBases, one write), marks and offers are cleared; no engine runs until that is done.
 - First sync (L7): the plan is shown whenever the first sync would upload, download, remember or ask (uploads included).
 - Conflict wording (L5): never synced / changed on both sides / played after an unchecked launch.
-- Limitation (L4): the server's Last-Modified is the upload time, not the time the save was made, so "newest wins" for a both-changed file compares this device's file time with the other device's upload time. The loser is always kept (`_versions/`, `_replaced/`), ties and unknown times ask. Not changed.
+- Limitation (L4): the server's Last-Modified is the upload time, not the time the save was made, so "newest wins" for a both-changed file compares this device's file time with the other device's upload time. The loser is always kept (`_versions/`, `_replaced/`), ties and unknown times ask. Superseded in 3.0.20: both-changed saves and eject states always ask, time decides nothing.
 - Hardening (L1-L3, M3): DOCTYPE/ENTITY scan covers the whole PROPFIND body and refuses UTF-16/32, NUL bytes and non-UTF-8 declarations; at most 5 interim 1xx responses; the log redacts the whole exception cause chain (SlotLog always folds the throwable into the text); the user:pass@ redaction regex is linear (100 KB test).
 - L8: device-verify (needs a run on the phone; no code change here). L10: skipped.
 
@@ -24,7 +24,7 @@ Process rules: commit with git -c user.name=andrewjose -c user.email=9953619+and
 - G1 shrink guard: a replace (push or pull, newest-wins included) by a copy under 50% of an old save of >= 1 KiB, or under 16 bytes, ASKs (`ConflictReason.SHRINKS`, both sizes shown); states: a state under 1 KiB never replaces a bigger one (ratio rule not used for states: compressed state sizes vary).
 - G2 RESTORE PREVIOUS in CHOOSE SAVES and the SYNC NOW report: newest "cloud" backup that differs from the current save, through SaveRestore, with confirmation; never deletes.
 - G3 verify after upload: sha256 ETag compare, else GET (2 MiB cap) and byte compare; mismatch = error, no base, loser copies kept. States: PROPFIND (size/ETag/sha) + sidecar read-back, no re-download.
-- G4 clock check: server Date vs device clock at TEST CONNECTION and every sync start; > 2 min = warning (page, SYNC NOW) and no newest-wins (saves ASK, states UNDECIDED).
+- G4 clock check: server Date vs device clock at TEST CONNECTION and every sync start; > 2 min = warning (page, SYNC NOW) and no newest-wins (saves ASK, states UNDECIDED; since 3.0.20 states that both go with the save ASK too, clock or not).
 - G5 per-game pause: CLOUD SYNC: ON/PAUSED row in Save Backups (Kotlin dialog of action 58; no Rust change), stored in private `slot-cloud` prefs keyed core+stem, skipped by every sync path including states; pausing only skips.
 - G6 server size: quota (RFC 4331) or listing sum; warn once per session when used > 1 GiB, free < 500 MiB or free < 10%; text says prune `_versions` by hand or move the data folder.
 - G7 (server snapshots) and G8 (states undo) already existed.

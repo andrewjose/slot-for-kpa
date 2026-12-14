@@ -1196,6 +1196,22 @@ class CloudStatesTest {
         assertEquals("S_ODIN", dav.text(statePath))
         holdAction = null
         hold = null
+        val tmp = File(kpa.dir, "work/tmp")
+        // KEEP THIS DEVICE: the save gets held only at the last check, right before the upload
+        calls = 0
+        holdAction = { calls++; hold = if (calls >= 3) "the save upload of this eject has not finished" else null }
+        val r3 = kpa.states.resolveQuestion(game, q, keepCloud = false)
+        assertTrue(r3.toString(), r3 is CloudStates.StateResolve.Failed && r3.message.contains("waits"))
+        assertEquals("S_ODIN", dav.text(statePath))
+        assertTrue(tmp.listFiles().orEmpty().isEmpty())
+        // KEEP CLOUD: held after the download: nothing installed, the downloaded temp file removed
+        calls = 0
+        val r4 = kpa.states.resolveQuestion(game, q, keepCloud = true)
+        assertTrue(r4.toString(), r4 is CloudStates.StateResolve.Failed && r4.message.contains("waits"))
+        assertArrayEquals("S_KPA".toByteArray(), kpa.local.states["mGBA/Zelda"])
+        assertTrue(tmp.listFiles().orEmpty().toList().toString(), tmp.listFiles().orEmpty().isEmpty())
+        holdAction = null
+        hold = null
     }
 
     @Test

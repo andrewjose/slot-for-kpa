@@ -30,8 +30,9 @@ import java.util.concurrent.locks.ReentrantLock
  *  - no `_versions/` for states (they are large and superseded by the next eject; the save,
  *    which IS versioned, is what can never be lost), but writes are still conditional
  *    (If-Match / If-None-Match: *), and the client still never deletes or moves anything;
- *  - newest wins automatically, the replaced local state is kept as a local backup
- *    (the last [StateLimits.KEEP_LOCAL_BACKUPS]) and can be put back with one tap;
+ *  - a one-sided change syncs by itself; when both changed (3.0.20, S-ASK) the player chooses, never the
+ *    newer time; a replaced local state is kept as a local backup (the last
+ *    [StateLimits.KEEP_LOCAL_BACKUPS], plus the autosave backups) and can be put back with one tap;
  *  - a state is only ever used with the save it was taken with (the "pairing"), by the same
  *    core (the core folder is part of the path) and for the same game (save stem).
  *
@@ -770,7 +771,7 @@ internal data class StatePlan(val cloudOnly: Int, val deviceOnly: Int, val both:
             "(when both differ and go with your save you choose which to keep; a replaced state is kept)."
 }
 
-/** A newer cloud state for the game about to start. */
+/** A cloud state that changed only in the cloud (a PULL), for the game about to start. */
 internal data class StateOffer(val game: LibraryGame, val meta: StateMeta, val downloaded: Boolean)
 
 // ---------------------------------------------------------------------------------------------
@@ -937,7 +938,7 @@ internal class CloudStates(
     /**
      * Before a launch (on the game loader). Never downloads a state: a downloaded one waiting
      * from an earlier run is checked locally; with [mayAsk] network allowed, one stat and the
-     * sidecar within [deadlineNanos]. Returns an offer when the cloud state is newer, pairs with
+     * sidecar within [deadlineNanos]. Returns an offer when only the cloud state changed (a PULL), pairs with
      * this device's save and was not turned down; the glue asks "USE CLOUD STATE".
      */
     fun launchCheck(game: LibraryGame, network: Boolean, deadlineNanos: Long, automatic: Boolean = true): StateOffer? {
@@ -1019,7 +1020,7 @@ internal class CloudStates(
     }
 
     /**
-     * While a game plays (the launch did not wait): look for a newer cloud state and download
+     * While a game plays (the launch did not wait): look for a cloud state that changed only in the cloud (a PULL) and download
      * it, without putting it in place; the next launch offers it.
      */
     fun prefetch(game: LibraryGame, automatic: Boolean = true) {
@@ -1194,7 +1195,10 @@ internal class CloudStates(
                         }
                     }
                 }
-                StateAction.SKIP_SMALLER -> report.skipped.add("${game.title}: the newer state is much smaller than the one it would replace")
+                StateAction.SKIP_SMALLER -> report.skipped.add(
+                    if ((localSide?.size ?: 0L) < (remoteSide?.size ?: 0L)) "${game.title}: this device's state is much smaller than the cloud's (not uploaded over it)"
+                    else "${game.title}: the cloud's state is much smaller than this device's (not taken)",
+                )
             }
         } catch (e: Exception) {
             report.fail("${game.title}: ${e.javaClass.simpleName}")
@@ -1516,18 +1520,19 @@ internal class CloudStates(
             if (keepCloud) {
                 val meta = remote!!.meta!!
                 val file = download(game, meta, report) ?: return StateResolve.Failed(report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "download failed")
-                // N2: the download can take a while: the save must still be clean and the same.
-                holdNow()?.let {
-                    file.delete()
-                    return StateResolve.Failed("state question waits: $it")
-                }
-                if (localIo.call { local.saveSha(game) } != save) {
-                    file.delete()
-                    index.setQuestion(core, stem, null)
-                    return StateResolve.Stale
-                }
-                if (!install(game, file, meta, report, launching = false)) {
-                    return StateResolve.Failed(report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "not put in place")
+                try {
+                    // N2: the download can take a while: the save must still be clean and the same.
+                    holdNow()?.let { return StateResolve.Failed("state question waits: $it") }
+                    if (localIo.call { local.saveSha(game) } != save) {
+                        index.setQuestion(core, stem, null)
+                        return StateResolve.Stale
+                    }
+                    if (!install(game, file, meta, report, launching = false)) {
+                        return StateResolve.Failed(report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "not put in place")
+                    }
+                } finally {
+                    // the downloaded temp file never stays behind (a throwing save read included)
+                    if (file.exists()) file.delete()
                 }
             } else {
                 // M3 / S2 / N2: the save must still be clean and the one the decision was made with.
