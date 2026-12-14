@@ -384,4 +384,13 @@ class CloudUiLogicTest {
         assertTrue(CloudUiText.pullGuardText(listOf(ConflictReason.BLANK)).contains("looks blank"))
         assertTrue(CloudUiText.syncPausedQuestion("Zelda").contains("PAUSED"))
     }
+
+    @Test fun stateQuestionTexts() {
+        val q = fyi.slot.konkr.saves.cloud.StateIndex.Question("mGBA", "Zelda", "l", 2048, 5L, "r", "\"e\"", 4096, 7L, "Odin")
+        val (d, c) = CloudUiText.stateQuestionCards(q, "KPA") { "T$it" }
+        assertEquals(listOf("THIS DEVICE'S STATE (KPA)", "Made T5 · 2 KiB"), d)
+        assertEquals(listOf("CLOUD STATE (from Odin)", "Made T7 · 4 KiB"), c)
+        assertTrue(CloudUiText.stateResolved(fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Stale, "Zelda").contains("next sync"))
+        assertTrue(CloudUiText.stateAskedToast("Zelda").contains("CHOOSE SAVES"))
+    }
 }

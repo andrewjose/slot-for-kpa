@@ -289,8 +289,15 @@ internal enum class StateAction {
     /** Over [StateLimits.MAX_STATE_BYTES]. */
     SKIP_TOO_BIG,
 
-    /** Both changed and the times cannot say which is newer: both stay as they are. */
+    /** Neither state goes with this device's save: both stay as they are. */
     UNDECIDED,
+
+    /**
+     * 3.0.20 (S-ASK): both this device's eject state and the cloud's changed since this device last synced it (or it
+     * never did and they differ), and BOTH go with the save this device has: the player chooses. The newer time
+     * never decides.
+     */
+    ASK,
 
     /**
      * 3.0.18 (G1): the state that would win is tiny ([ShrinkGuard.stateShrinks]) and would
@@ -372,9 +379,16 @@ internal object StateDecide {
         if (local.sha == remote.sha) return StateAction.RECORD_BASE
         if (baseSha != null && local.sha == baseSha) return pull()
         if (baseSha != null && remote.sha == baseSha) return push(new = false)
-        if (clockSkewed) return StateAction.UNDECIDED // G4: the times cannot be compared
-        if (local.madeMs <= 0L || remote.madeMs <= 0L || local.madeMs == remote.madeMs) return StateAction.UNDECIDED
-        return if (local.madeMs > remote.madeMs) push(new = false) else pull()
+        // 3.0.20 (S-ASK): both changed (or never synced and different). Never newest-wins: when both go with this
+        // device's save the player chooses; when only one does, that one is the consistent pair; else both stay.
+        val localPaired = local.pairedSave != null && currentSave != null && local.pairedSave == currentSave
+        val remotePaired = remote.pairedSave != null && currentSave != null && remote.pairedSave == currentSave
+        return when {
+            localPaired && remotePaired -> StateAction.ASK
+            localPaired -> push(new = false)
+            remotePaired -> pull()
+            else -> StateAction.UNDECIDED
+        }
     }
 }
 
@@ -472,6 +486,33 @@ internal class StateIndex(private val file: File?, private val account: String) 
     private val pending = HashMap<String, Pending>()
     private val noRom = HashMap<String, LinkedHashSet<String>>()
 
+    /** 3.0.20 (S-ASK): an open eject-state question (persisted: it survives a restart). */
+    data class Question(
+        val core: String,
+        val stem: String,
+        val localSha: String,
+        val localSize: Long,
+        val localMadeMs: Long,
+        val remoteSha: String,
+        val remoteEtag: String,
+        val remoteSize: Long,
+        val remoteMadeMs: Long,
+        val remoteDevice: String,
+    )
+
+    private val questions = LinkedHashMap<String, Question>()
+
+    fun question(core: String, stem: String): Question? = synchronized(lock) { questions[id(core, stem)] }
+
+    fun questions(): List<Question> = synchronized(lock) { questions.values.toList() }
+
+    fun setQuestion(core: String, stem: String, q: Question?) {
+        if (q == null && question(core, stem) == null) return
+        update(core, stem, q?.let { it.remoteEtag + it.remoteDevice }.orEmpty()) {
+            if (q == null) questions.remove(id(core, stem)) else questions[id(core, stem)] = q
+        }
+    }
+
     init {
         load()
     }
@@ -526,6 +567,7 @@ internal class StateIndex(private val file: File?, private val account: String) 
         declined.remove(id(core, stem))
         pending.remove(id(core, stem))
         noRom.remove(id(core, stem))
+        questions.remove(id(core, stem))
     }
 
     fun setBase(core: String, stem: String, base: Base?) = update(core, stem, base?.etag.orEmpty()) {
@@ -574,6 +616,13 @@ internal class StateIndex(private val file: File?, private val account: String) 
                     pending[id(p[1], p[2])] = Pending(p[3], size, made, p[6], p[7])
                 }
                 p.size == 4 && p[0] == "D" -> declined[id(p[1], p[2])] = p[3]
+                p.size == 12 && p[0] == "Q" -> {
+                    val ls = p[4].toLongOrNull() ?: continue
+                    val lm = p[5].toLongOrNull() ?: continue
+                    val rs = p[8].toLongOrNull() ?: continue
+                    val rm = p[9].toLongOrNull() ?: continue
+                    questions[id(p[1], p[2])] = Question(p[1], p[2], p[3], ls, lm, p[6], p[7], rs, rm, p[10] + p[11])
+                }
                 p.size == 5 && p[0] == "M" -> p[4].toLongOrNull()?.let { known.getOrPut(id(p[1], p[2])) { LinkedHashMap() }[p[3]] = it }
             }
         }
@@ -590,6 +639,9 @@ internal class StateIndex(private val file: File?, private val account: String) 
                 .append(u.madeMs).append('\t').append(u.paired).append('\t').append(u.prevEtag).append('\n')
             for ((k, set) in noRom) for (sha in set) sb.append("N\t").append(k).append('\t').append(sha).append('\n')
             for ((k, d) in declined) sb.append("D\t").append(k).append('\t').append(d).append('\n')
+            for ((k, q) in questions) sb.append("Q\t").append(k).append('\t').append(q.localSha).append('\t').append(q.localSize).append('\t')
+                .append(q.localMadeMs).append('\t').append(q.remoteSha).append('\t').append(q.remoteEtag).append('\t')
+                .append(q.remoteSize).append('\t').append(q.remoteMadeMs).append('\t').append(q.remoteDevice).append("\t\n")
             for ((k, m) in known) for ((sha, at) in m) sb.append("M\t").append(k).append('\t').append(sha).append('\t').append(at).append('\n')
             val parent = f.parentFile
             if (parent != null && !parent.isDirectory) parent.mkdirs()
@@ -644,6 +696,9 @@ internal class StateReport {
         if (CancelScope.stopped() == null) errors.add(message) else problems++
     }
 
+    /** 3.0.20 (S-ASK): games whose eject state now waits for the player's choice (CHOOSE SAVES). */
+    val asked = ArrayList<String>()
+
     /** Cloud states downloaded while a game ran: offered at that game's next launch. */
     val waiting = ArrayList<String>()
 
@@ -660,6 +715,7 @@ internal class StateReport {
         append("save states: uploaded ${pushed.size + manualPushed.size}, downloaded ${pulled.size + manualPulled.size}")
         stopped?.let { append(if (it == CancelToken.Reason.TIMED_OUT) ", timed out" else ", cancelled").append(", $left left") }
         if (waiting.isNotEmpty()) append(", ${waiting.size} waiting")
+        if (asked.isNotEmpty()) append(", ${asked.size} to choose")
         if (skipped.isNotEmpty()) append(", ${skipped.size} left alone")
         if (paused.isNotEmpty()) append(", ${paused.size} paused")
         if (errors.isNotEmpty()) append(", ${errors.size} failed")
@@ -1016,6 +1072,8 @@ internal class CloudStates(
             var action = StateDecide.decide(localSide, remote != null, remoteSide, index.base(core, stem)?.sha, save, skewed())
             if (action == StateAction.PULL && remote?.meta?.sha256 == index.declined(core, stem)) action = StateAction.NOTHING
             if (pullOnly && action != StateAction.PULL) return
+            // S-ASK: a question that no longer applies (one side moved on, or both are the same now) is closed.
+            if (action != StateAction.ASK) index.setQuestion(core, stem, null)
             when (action) {
                 StateAction.NOTHING -> {}
                 StateAction.RECORD_BASE -> {
@@ -1057,10 +1115,25 @@ internal class CloudStates(
                 }
                 StateAction.SKIP_REMOTE_UNKNOWN -> report.skipped.add("${game.title}: the cloud state is being written or has no description")
                 StateAction.SKIP_TOO_BIG -> report.skipped.add("${game.title}: state over ${StateLimits.MAX_STATE_BYTES shr 20} MiB")
-                StateAction.UNDECIDED -> report.skipped.add(
-                    if (skewed()) "${game.title}: this device's clock is off, so the newer state cannot be told"
-                    else "${game.title}: cannot tell which state is newer",
-                )
+                StateAction.UNDECIDED -> report.skipped.add("${game.title}: neither state goes with this device's save")
+                StateAction.ASK -> {
+                    // S-ASK: while the save itself is not clean (a question, a fresh start, its push not done) the
+                    // state question waits: the save is answered first, then the state is looked at again.
+                    val hold = try {
+                        saveHold(game)
+                    } catch (e: Exception) {
+                        "its save could not be checked"
+                    }
+                    if (hold != null) {
+                        report.skipped.add("${game.title}: state question waits: $hold")
+                    } else {
+                        val m = remote!!.meta!!
+                        index.setQuestion(core, stem, StateIndex.Question(core, stem, localSide!!.sha, localSide.size, localSide.madeMs,
+                            m.sha256, remote.entry.etag.orEmpty(), m.size, m.madeMs, StateMeta.clean(m.device)))
+                        report.asked.add(game.title)
+                        log("cloud states: ${game.title}: both eject states changed; the player chooses")
+                    }
+                }
                 StateAction.SKIP_SMALLER -> report.skipped.add("${game.title}: the newer state is much smaller than the one it would replace")
             }
         } catch (e: Exception) {
@@ -1320,6 +1393,72 @@ internal class CloudStates(
         }
         log("cloud states: ${game.title}: the replaced cloud state is kept as ${to.substringAfterLast('/')}")
         return true
+    }
+
+    // -- 3.0.20 (S-ASK) questions ---------------------------------------------------------------
+
+    /** The open eject-state questions (persisted). */
+    fun questions(): List<StateIndex.Question> = index.questions()
+
+    sealed class StateResolve {
+        object Done : StateResolve()
+
+        /** One side changed since the question was asked; it was closed and the next sync looks again. */
+        object Stale : StateResolve()
+
+        data class Failed(val message: String) : StateResolve()
+    }
+
+    /**
+     * Applies the player's answer to [q] for [game]: [keepCloud] downloads and installs the cloud's eject state (this
+     * device's is kept in the autosave backups first, inside the install); otherwise this device's is uploaded (the
+     * cloud's is kept as the immutable `.a-<sha>` copy first). Both sides are looked at again first: anything that
+     * differs from the question closes it (Stale).
+     */
+    fun resolveQuestion(game: LibraryGame, q: StateIndex.Question, keepCloud: Boolean): StateResolve {
+        if (isPlaying()) return StateResolve.Failed("a game is running")
+        if (!tryLock(StateLimits.EXIT_LOCK_WAIT_MS)) return StateResolve.Failed("a state sync is running")
+        try {
+            val core = game.core
+            val stem = game.saveStem
+            val report = StateReport()
+            val (save, stat, sha) = localIo.call {
+                val sv = local.saveSha(game)
+                val st = local.stat(game)
+                Triple(sv, st, st?.let { localSha(game, it, report, forceRead = true) })
+            }
+            val localSide = if (stat != null && sha != null) side(game, stat, sha, save) else null
+            val remote = when (val r = remote(game, dav)) {
+                is Remote.Found -> r
+                is Remote.Failed -> return StateResolve.Failed(r.failure.toString())
+                Remote.Absent -> null
+            }
+            val remoteSide = remote?.meta?.let { StateSide(it.sha256, it.size, it.madeMs, it.save) }
+            val action = StateDecide.decide(localSide, remote != null, remoteSide, index.base(core, stem)?.sha, save, skewed())
+            if (action != StateAction.ASK || localSide?.sha != q.localSha || remoteSide?.sha != q.remoteSha) {
+                index.setQuestion(core, stem, null)
+                return StateResolve.Stale
+            }
+            if (keepCloud) {
+                val meta = remote!!.meta!!
+                val file = download(game, meta, report) ?: return StateResolve.Failed(report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "download failed")
+                if (!install(game, file, meta, report, launching = false)) {
+                    return StateResolve.Failed(report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "not put in place")
+                }
+            } else {
+                push(game, localSide!!, remote, report)
+                if (game.title !in report.pushed) {
+                    return StateResolve.Failed(report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "upload failed")
+                }
+            }
+            index.setQuestion(core, stem, null)
+            log("cloud states: ${game.title}: question answered (${if (keepCloud) "cloud" else "this device"})")
+            return StateResolve.Done
+        } catch (e: Exception) {
+            return StateResolve.Failed(e.javaClass.simpleName)
+        } finally {
+            lock.unlock()
+        }
     }
 
     /** 3.0.20 (H): best effort, create-only: the state's picture for the CHOOSE A SAVE cards of other devices. */

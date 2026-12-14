@@ -26,6 +26,8 @@ Delta review fixes, group 2: a cancel stops the save-state part too; a cloud sta
 
 Final review fixes: leftover autosave files from a kill or a full disk are cleaned up instead of blocking backups; Clean Up gives one clear instruction for a plain-name state without a save; a reused autosave keeps its "suspect" or "good" mark; a half-done rename is put back; a bad "missing since" time restarts the count; scrolling screens keep the focused row visible (section 11.8).
 
+**Eject states ask when both changed (approved by Andrew).** When this device's resume state and the cloud's both changed since this device last synced it, and both go with the save this device has, slot. asks in CHOOSE SAVES (cards with picture, time, size, device; KEEP CLOUD / KEEP THIS DEVICE / LATER) instead of taking the newer one; the loser is kept (cloud: `.a-<hash>.state` on the server; this device: autosave backups). The question survives a restart, nothing moves while it is open, and it waits until the game's save question is answered. Manual states are unchanged. 3.0.19 devices still decide by time: update all devices. See `docs/cloud-states.md` section 7.
+
 Stage 2/3, UI:
 - **CHOOSE A SAVE cards.** Each copy is a card with the picture of its paired resume state (when there is one), size, saved time, device and what is special about it; tap a card (touch) or select it to choose, with one confirmation. The old rows stay; the controller works as before. Eject state pictures go to the server as create-only `<stem>.p-<hash>.png`.
 - **SYNC THIS GAME** (Save Backups): one game, saves then states, in every Sync Mode once a server is set; a paused game only after "sync it this once".

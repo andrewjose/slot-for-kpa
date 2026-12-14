@@ -451,6 +451,7 @@ internal class CloudUi(
         gameLoader.execute {
             var first: Boolean? = null
             var conflicts: List<CloudConflict> = emptyList()
+            var stateQuestions = 0
             var hashedNames = 0
             try {
                 localIo.markCurrentThread()
@@ -462,18 +463,19 @@ internal class CloudUi(
                 } else if (prefs.url.isNotEmpty()) {
                     first = saves.index.all().none { it.cloudBaseSha != null }
                 }
+                stateQuestions = states.questionCount() // S-ASK: open eject-state questions count too
             } catch (e: Exception) {
                 Log.w(TAG, "Cloud saves status unavailable", e)
             }
-            ui { mainPage(first, conflicts, hashedNames) }
+            ui { mainPage(first, conflicts, hashedNames, stateQuestions) }
         }
     }
 
-    private fun mainPage(first: Boolean?, conflicts: List<CloudConflict>, hashedNames: Int = 0) {
+    private fun mainPage(first: Boolean?, conflicts: List<CloudConflict>, hashedNames: Int = 0, stateQuestions: Int = 0) {
         val paused = prefs.pausedCount
         val message = CloudUiText.page(
             prefs.url, prefs.user, prefs.deviceName, prefs.mode, prefs.waitBeforeLaunch,
-            redact(prefs.lastStatus), first, conflicts.size,
+            redact(prefs.lastStatus), first, conflicts.size + stateQuestions,
             preconditionsIgnored = prefs.preconditions == PreconditionProbe.IGNORED,
             launchCheck = prefs.lastLaunchCheck,
             warnings = CloudUiText.warningsLine(prefs.clockWarning, prefs.storageWarning) +
@@ -486,7 +488,8 @@ internal class CloudUi(
             go("TEST CONNECTION") { testConnection() }
             go("SERVER AND LOGIN") { accountPage() }
             go("OPTIONS") { optionsPage() }
-            if (conflicts.isNotEmpty()) go("CHOOSE SAVES (${conflicts.size})") { conflictsFlow(conflicts, 0) }
+            val total = conflicts.size + stateQuestions
+            if (total > 0) go("CHOOSE SAVES ($total)") { conflictsFlow(conflicts, 0) }
         }
     }
 
@@ -720,7 +723,7 @@ internal class CloudUi(
         val e = engine() ?: return
         checkStorageOnce(e.dav)
         val library = localIo.call { saves.library() }
-        val outcome = CloudStatusHub.machine.tracked({ e.sync.pendingConflicts().size }) {
+        val outcome = CloudStatusHub.machine.tracked({ pendingCount(e.sync) }) {
             e.sync.syncAll(library, confirmed)
         }
         val stoppedBy = CancelScope.stopped()
@@ -787,12 +790,14 @@ internal class CloudUi(
             prefs.lastStatus = CloudUiText.statusAfter(report, now()) +
                 (statesReport?.let { " | " + it.summary() } ?: "")
             val pending = sync.pendingConflicts()
-            CloudUiText.syncToast(report, interactive, pending.size, statesReport?.summary())?.let { toast(redact(it)) }
+            val stateQs = states.questionCount()
+            CloudUiText.syncToast(report, interactive, pending.size + stateQs, statesReport?.summary())?.let { toast(redact(it)) }
             if (interactive && clock.isNotEmpty()) toast(clock)
             when {
                 // G2: SYNC NOW replaced saves on this device: offer RESTORE PREVIOUS for each.
                 interactive && report.replaced.isNotEmpty() -> ui { reportPage(report.replaced.toList(), pending) }
                 interactive && pending.isNotEmpty() -> ui { conflictsFlow(pending, 0) }
+                interactive && stateQs > 0 -> stateQuestionsStart()
             }
         } catch (e: Exception) {
             Log.w(TAG, "Cloud saves: report failed", e)
@@ -924,7 +929,7 @@ internal class CloudUi(
                 return@network
             }
             runCapped {
-                val outcome = CloudStatusHub.machine.tracked({ e.sync.pendingConflicts().size }) { e.sync.syncGame(game, ignorePause = override) }
+                val outcome = CloudStatusHub.machine.tracked({ pendingCount(e.sync) }) { e.sync.syncGame(game, ignorePause = override) }
                 Log.i(TAG, redact("Cloud saves: SYNC THIS GAME ${game.title}: $outcome"))
                 when (outcome) {
                     is SyncOutcome.Done -> {
@@ -1085,7 +1090,11 @@ internal class CloudUi(
      * same as before, so the controller works unchanged.
      */
     private fun conflictsFlow(list: List<CloudConflict>, index: Int) {
-        if (index >= list.size) return
+        // S-ASK: after the save questions come the eject-state questions (asked only once their save was clean).
+        if (index >= list.size) {
+            stateQuestionsStart()
+            return
+        }
         val c = list[index]
         val (deviceLines, cloudLines) = CloudUiText.conflictCards(c, prefs.deviceName, null) { timeText(it) }
         screen("CHOOSE A SAVE", CloudUiText.conflictHeadline(c), scrollButtons = true) {
@@ -1159,6 +1168,78 @@ internal class CloudUi(
         null
     }
 
+    /** S-ASK: save questions plus open eject-state questions (the status bar's count). */
+    private fun pendingCount(sync: CloudSync): Int = sync.pendingConflicts().size + try {
+        states.questionCount()
+    } catch (e: Exception) {
+        0
+    }
+
+    /** S-ASK: the open eject-state questions, one screen each, cards like CHOOSE A SAVE. */
+    private fun stateQuestionsStart() {
+        try {
+            gameLoader.execute {
+                val list = try {
+                    localIo.markCurrentThread()
+                    states.stateQuestions()
+                } catch (e: Exception) {
+                    emptyList()
+                }
+                if (list.isNotEmpty()) ui { stateFlow(list, 0) }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud saves: state questions not shown", e)
+        }
+    }
+
+    private fun stateFlow(list: List<Pair<LibraryGame, fyi.slot.konkr.saves.cloud.StateIndex.Question>>, index: Int) {
+        if (index >= list.size) return
+        val (game, q) = list[index]
+        val (deviceLines, cloudLines) = CloudUiText.stateQuestionCards(q, prefs.deviceName) { timeText(it) }
+        screen("CHOOSE A SAVE STATE", CloudUiText.stateQuestionHeadline(game.title), scrollButtons = true) {
+            val deviceCard = dialog.addCard(deviceLines) { leave { resolveState(list, index, keepCloud = false) } }
+            val cloudCard = dialog.addCard(cloudLines) { leave { resolveState(list, index, keepCloud = true) } }
+            go("KEEP CLOUD") { resolveState(list, index, keepCloud = true) }
+            go("KEEP THIS DEVICE") { resolveState(list, index, keepCloud = false) }
+            go("LATER") {}
+            try {
+                gameLoader.execute {
+                    val png = try { states.devicePicture(game) } catch (e: Exception) { null }
+                    decode(png)?.let { bmp -> ui { deviceCard.setPicture(bmp) } }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Cloud saves: state picture skipped", e)
+            }
+            Thread({
+                val bmp = try {
+                    decode(states.statePicture(fyi.slot.konkr.saves.cloud.StateLayout.picture(game.core, game.saveStem, q.remoteSha)))
+                } catch (e: Exception) {
+                    null
+                }
+                if (bmp != null) ui { cloudCard.setPicture(bmp) }
+            }, "slot-cloud-state-picture").apply { isDaemon = true }.start()
+        }
+    }
+
+    private fun resolveState(list: List<Pair<LibraryGame, fyi.slot.konkr.saves.cloud.StateIndex.Question>>, index: Int, keepCloud: Boolean) {
+        val (game, q) = list[index]
+        if (isPlaying()) {
+            toast(CloudUiText.BLOCKED)
+            return
+        }
+        if (CloudRuns.control.exclusiveHeld) {
+            toast("Clean Up Save Names is working; answer again when it has finished.")
+            return
+        }
+        network("state choice") {
+            val r = runCapped { states.resolveStateQuestion(game, q, keepCloud) }
+            Log.i(TAG, redact("Cloud saves: state of ${game.title} -> ${if (keepCloud) "cloud" else "this device"}: $r"))
+            engine(anyMode = true)?.let { CloudStatusHub.machine.setPending(pendingCount(it.sync)) }
+            toast(redact(CloudUiText.stateResolved(r, game.title)))
+            ui { stateFlow(list, index + 1) }
+        }
+    }
+
     private fun confirmCard(list: List<CloudConflict>, index: Int, cloud: Boolean) {
         val c = list[index]
         screen("CHOOSE A SAVE", CloudUiText.cardConfirm(c, cloud), onExit = { conflictsFlow(list, index) }) {
@@ -1202,7 +1283,7 @@ internal class CloudUi(
             }
             // E5: inside a run (the read side of the Clean Up gate, SYNC TIMEOUT, CANCEL SYNC), in every Sync Mode.
             val r = runCapped { e.sync.resolve(c, resolution) }
-            CloudStatusHub.machine.setPending(e.sync.pendingConflicts().size)
+            CloudStatusHub.machine.setPending(pendingCount(e.sync))
             Log.i(TAG, redact("Cloud saves: ${c.game.title} ${c.key.ext} -> $resolution: $r"))
             toast(redact(CloudUiText.resolved(r, c.game.title)))
             ui { conflictsFlow(list, index + 1) }
@@ -1312,7 +1393,7 @@ internal class CloudUi(
                     offer(e.sync, game, check.candidate)
                 }
                 is LaunchCheck.Asks -> {
-                    CloudStatusHub.machine.setPending(e.sync.pendingConflicts().size)
+                    CloudStatusHub.machine.setPending(pendingCount(e.sync))
                     toast(CloudUiText.needsChoiceToast(game.title))
                     noteLaunch(game.title, null)
                 }
@@ -1416,7 +1497,7 @@ internal class CloudUi(
             is LaunchCheck.NotChecked -> toast("Couldn't get the cloud save. ${CloudUiText.notCheckedToast(check.why, prefs.launchBudgetMs)}")
             is LaunchCheck.Asks -> {
                 // Same as beforeLaunch: the player said yes, but the files now need a choice.
-                CloudStatusHub.machine.setPending(sync.pendingConflicts().size)
+                CloudStatusHub.machine.setPending(pendingCount(sync))
                 toast(CloudUiText.needsChoiceToast(game.title))
             }
             else -> {}

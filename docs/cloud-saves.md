@@ -551,3 +551,6 @@ The sync is a three-way merge per file (this device, the server, and the "base" 
 - **F5:** a "missing since" time in the future or before 2024 starts the count again; the marker write cannot stop the cap; aliases are followed through (A -> B -> C).
 - **F7:** a scrolling screen opens at its headline only when the focused row stays visible that way.
 - **F8:** the unknown-ROM question says "has no ROM identity to compare".
+
+### 11.9 Eject states ask too (S-ASK)
+CHOOSE SAVES also lists eject-state questions (both resume states changed and both go with this device's save); they come after the save questions and count in the status bar. See `docs/cloud-states.md` section 7.

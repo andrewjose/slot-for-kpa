@@ -348,6 +348,27 @@ internal object CloudUiText {
         return device to cloud
     }
 
+    // --- 3.0.20 (S-ASK) eject-state questions ---------------------------------------------------
+
+    fun stateQuestionHeadline(title: String): String =
+        "$title: both this device's resume state and the cloud's changed. Which moment should both devices resume from?"
+
+    fun stateQuestionCards(q: fyi.slot.konkr.saves.cloud.StateIndex.Question, deviceName: String, time: (Long) -> String): Pair<List<String>, List<String>> {
+        fun made(ms: Long) = if (ms > 0) "Made ${time(ms)}" else "Made: time unknown"
+        val device = listOf("THIS DEVICE'S STATE" + if (deviceName.isNotBlank()) " ($deviceName)" else "", "${made(q.localMadeMs)} · ${sizeText(q.localSize)}")
+        val cloud = listOf("CLOUD STATE" + if (q.remoteDevice.isNotBlank()) " (from ${q.remoteDevice})" else "", "${made(q.remoteMadeMs)} · ${sizeText(q.remoteSize)}")
+        return device to cloud
+    }
+
+    fun stateResolved(r: fyi.slot.konkr.saves.cloud.CloudStates.StateResolve, title: String): String = when (r) {
+        fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Done -> "Done: $title's save state."
+        fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Stale -> "$title's save state changed meanwhile; the next sync looks again."
+        is fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Failed -> "Couldn't apply the choice for $title's save state: ${r.message}"
+    }
+
+    fun stateAskedToast(title: String): String =
+        "The save state of $title changed here and in the cloud: choose one (Settings > Library > Cloud Saves > CHOOSE SAVES)."
+
     /** 3.0.20 (H/I): the confirmation after a card was tapped. */
     fun cardConfirm(c: CloudConflict, cloud: Boolean): String = if (cloud) {
         "Use the cloud copy of ${c.game.title}? This device's copy is backed up first (Save Backups, RESTORE PREVIOUS)."

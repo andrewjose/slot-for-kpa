@@ -596,6 +596,7 @@ internal class CloudStatesUi(
                 // The library as it is when this runs (a Clean Up may have renamed stems while it waited).
                 val current = try { localIo.call { saves.library() } } catch (x: Exception) { null } ?: return@background // never sync under a stale stem
                 report = tracked { e.syncAll(current, automatic = !interactive) }
+                report?.let { noteAsked(it) }
                 reportDone(report, interactive, toast = onDone == null)
             } finally {
                 onDone?.invoke(report?.takeIf { it.notRun == null })
@@ -623,6 +624,7 @@ internal class CloudStatesUi(
                 if (manualMode()) return@background // MANUAL: states move only on SYNC NOW
                 val current = try { localIo.call { saves.refreshed(game) } } catch (x: Exception) { null } ?: return@background // gone or unreadable: skip, never push under a stale stem
                 val report = tracked { e.pushAfterExit(current, stateWritten, automatic = true) }
+                noteAsked(report)
                 if (report.errors.isNotEmpty()) Log.w(TAG, "Cloud state of ${game.title}: ${report.errors}")
                 if (!report.isEmpty) prefs.lastStatus = prefs.lastStatus.substringBefore(" | ") + " | " + report.summary()
             }
@@ -837,6 +839,45 @@ internal class CloudStatesUi(
             }
         }
         if (!queued) onDone(null)
+    }
+
+    // --- 3.0.20 (S-ASK) eject-state questions ---------------------------------------------------
+
+    /** How many eject-state questions are open (any thread; a file read on first use). */
+    fun questionCount(): Int = try {
+        engine(anyMode = true)?.questions()?.size ?: 0
+    } catch (e: Exception) {
+        0
+    }
+
+    /** The open questions with their library games (game loader); questions of games not in the library are left out. */
+    fun stateQuestions(): List<kotlin.Pair<LibraryGame, StateIndex.Question>> {
+        val e = engine(anyMode = true) ?: return emptyList()
+        val games = saves.library().games
+        return e.questions().mapNotNull { q -> games.firstOrNull { it.core == q.core && it.saveStem == q.stem }?.let { it to q } }
+    }
+
+    /** The player's answer (network thread, inside a run). */
+    fun resolveStateQuestion(game: LibraryGame, q: StateIndex.Question, keepCloud: Boolean): CloudStates.StateResolve {
+        handRuns.incrementAndGet()
+        try {
+            val e = engine(anyMode = true) ?: return CloudStates.StateResolve.Failed("cloud save states are off")
+            return e.resolveQuestion(game, q, keepCloud)
+        } finally {
+            handRuns.decrementAndGet()
+        }
+    }
+
+    /** S-ASK: a background exit push that ended in a question says so once. */
+    private fun noteAsked(report: StateReport) {
+        if (report.asked.isNotEmpty()) toast(CloudUiText.stateAskedToast(report.asked.first()))
+        // the status bar's count: save questions plus open state questions
+        try {
+            val sync = backend(true)?.second ?: return
+            CloudStatusHub.machine.setPending(sync.pendingConflicts().size + questionCount())
+        } catch (e: Exception) {
+            // the count catches up at the next sync
+        }
     }
 
     /** CLOUD COPIES: the game's states on the server (network thread; read only). */
