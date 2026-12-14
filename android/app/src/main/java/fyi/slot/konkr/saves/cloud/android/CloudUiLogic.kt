@@ -408,7 +408,8 @@ internal object CloudUiText {
     fun autosaveWarning(core: String, rom: String, gameCore: String, gameRom: String, suspect: Boolean): String {
         val w = ArrayList<String>()
         if (core.isNotEmpty() && !core.equals(gameCore, ignoreCase = true)) w.add("it was made by another core ($core)")
-        if (rom.isNotEmpty() && rom != gameRom) w.add("it was made with another ROM file ($rom)")
+        // D10: [rom] / [gameRom] are sha-256 of the ROM file names; old backups have none (no warning then).
+        if (rom.isNotEmpty() && rom != gameRom) w.add("it was made with another ROM file")
         if (suspect) w.add("it was kept while the game had trouble loading its state")
         return if (w.isEmpty()) "" else "Careful: ${w.joinToString("; ")}. "
     }

@@ -221,6 +221,8 @@ internal class CloudUi(
             }
 
             override fun nameCleaned(game: LibraryGame, plain: String) {
+                // D4: the local autosave backups follow the rename whether or not cloud sync is set up.
+                states.renameAutosaves(SaveNameCleanup.familyFolders(game.core).let { if (game.core in it) it else it + game.core }, game.saveStem, plain)
                 if (prefs.url.isEmpty()) return
                 for (core in SaveNameCleanup.familyFolders(game.core).let { if (game.core in it) it else it + game.core }) {
                     // No base means the next sync of this name cannot silently upload or download: if the two
@@ -235,8 +237,6 @@ internal class CloudUi(
                     // What was recorded under the old hashed name (eject base, pending, rom=none uploads) is moot now.
                     states.forgetKey(core, game.saveStem)
                 }
-                // C6: the local autosave backups follow the new name (both sets kept when the plain one has its own).
-                states.renameAutosaves(SaveNameCleanup.familyFolders(game.core).let { if (game.core in it) it else it + game.core }, game.saveStem, plain)
                 Log.i(TAG, "Cloud saves: ${game.title} renamed to its plain save name, sync will ask")
             }
         }

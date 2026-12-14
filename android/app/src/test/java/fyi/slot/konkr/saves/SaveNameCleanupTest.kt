@@ -733,4 +733,46 @@ class SaveNameCleanupTest {
         val lastCreate = order.indexOfLast { it.contains("Game.state1") }
         assertTrue(order.toString(), lastCreate in 0 until firstOverwrite)
     }
+
+    // --- delta review D2: reverse Thor layouts ------------------------------------------------
+
+    @Test fun d2UseHashedIsRefusedWhenThePlainSaveWouldGetTheCodeNameState() {
+        put(saves, "mGBA/Game.srm", "PLAIN-SAVE")          // plain side: save, no state
+        put(states, "mGBA/$hashed.state.auto", "CODE-AUTO") // code-name side: state, no save
+        val c = cleanupLogged()
+        val item = c.preview(listOf(game)).needsChoice.single()
+        val r = c.choose(item, SaveNameCleanup.Choice.USE_HASHED) as SaveNameCleanup.ChoiceResult.Failed
+        assertTrue(r.why, r.why.contains("Game.srm"))
+        assertNull(text(states, "mGBA/Game.state.auto"))
+        assertEquals("PLAIN-SAVE", text(saves, "mGBA/Game.srm"))
+        assertTrue(applied.isEmpty())
+        // KEEP PLAIN: the plain save stays, the code-name state is not brought in
+        assertTrue(c.choose(item, SaveNameCleanup.Choice.KEEP_PLAIN) is SaveNameCleanup.ChoiceResult.Renamed)
+        assertNull(text(states, "mGBA/Game.state.auto"))
+    }
+
+    @Test fun d2KeepPlainBringsTheCodeNameSavesOwnStateWhenItCopiesThatSave() {
+        put(saves, "mGBA/$hashed.srm", "CODE-SAVE")
+        put(saves, "mGBA/$hashed.rtc", "CODE-RTC")
+        put(states, "mGBA/$hashed.state.auto", "CODE-AUTO")
+        put(states, "mGBA/$hashed.state1", "CODE-SLOT1")
+        put(states, "mGBA/Game.state1", "PLAIN-SLOT1") // the only clash: the plain side has no save
+        val c = cleanupLogged()
+        val item = c.preview(listOf(game)).needsChoice.single()
+        assertTrue(c.choose(item, SaveNameCleanup.Choice.KEEP_PLAIN) is SaveNameCleanup.ChoiceResult.Renamed)
+        assertEquals("CODE-SAVE", text(saves, "mGBA/Game.srm"))
+        assertEquals("CODE-AUTO", text(states, "mGBA/Game.state.auto")) // the pair stays together
+        assertEquals("CODE-RTC", text(saves, "mGBA/Game.rtc"))
+        assertEquals("PLAIN-SLOT1", text(states, "mGBA/Game.state1"))
+    }
+
+    @Test fun d2KeepPlainIsRefusedWhenThePlainSideHasAStateButNoSave() {
+        put(saves, "mGBA/$hashed.srm", "CODE-SAVE")
+        put(states, "mGBA/Game.state.auto", "PLAIN-AUTO")
+        val c = cleanupLogged()
+        val item = c.preview(listOf(game)).needsChoice.single()
+        val r = c.choose(item, SaveNameCleanup.Choice.KEEP_PLAIN) as SaveNameCleanup.ChoiceResult.Failed
+        assertTrue(r.why, r.why.contains("no save"))
+        assertNull(text(saves, "mGBA/Game.srm"))
+    }
 }

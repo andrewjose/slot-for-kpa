@@ -149,10 +149,20 @@ internal class AndroidLocalStates(private val context: Context, private val save
      * 3.0.20 (J): keeps the current autosave in the rolling set before it is replaced (game
      * loader). Cheap when unchanged (size + mtime, then a hash compare). Never throws.
      */
-    fun keepAutosave(game: LibraryGame, why: String, inLibrary: ((String, String) -> Boolean)? = null): AutosaveBackups.Result = try {
-        val origin = if (cloudMarker(game).isFile) "cloud" else "local"
+    /** D5: where the autosave came from and whether it is suspect, read NOW (before a launch removes the markers). */
+    fun autosaveFlags(game: LibraryGame): kotlin.Pair<String, Boolean> =
+        (if (cloudMarker(game).isFile) "cloud" else "local") to
+            (resumeFailedMarker(game).isFile || guard(game, "state-stale.once").exists() || guard(game, "skip-resume.once").exists())
+
+    fun keepAutosave(
+        game: LibraryGame,
+        why: String,
+        inLibrary: ((String, String) -> Boolean)? = null,
+        /** D5: flags read before the launch touched the markers (null: read them now). */
+        flags: kotlin.Pair<String, Boolean>? = null,
+    ): AutosaveBackups.Result = try {
         // C4: a state the core refused, or one older than its save, is never the pinned "last good" copy.
-        val suspect = resumeFailedMarker(game).isFile || guard(game, "state-stale.once").exists() || guard(game, "skip-resume.once").exists()
+        val (origin, suspect) = flags ?: autosaveFlags(game)
         val r = autosaves.backUp(game.core, game.saveStem, origin, why, stat(game), { f -> copyTo(game, f) }, { f -> copyPicture(game, f) },
             restat = { stat(game) }, suspect = suspect, rom = game.filename)
         if (r is AutosaveBackups.Result.Kept) autosaves.enforceLimits(inLibrary = inLibrary)
@@ -641,17 +651,20 @@ internal class CloudStatesUi(
         try {
             localIo.markCurrentThread()
             val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return
+            // D5: the autosave's origin and "suspect" flags are read before this launch removes or uses up the markers.
+            val autosaveFlags = try { local.autosaveFlags(game) } catch (e: Exception) { "local" to true }
             local.resumeFailedMarker(game).delete() // only this launch's note counts
             // 3.0.20 (J): this session's eject will replace the autosave: keep it first. Queued on the
             // game loader so it runs right after the launch, never in its way (with or without cloud).
             try {
                 gameLoader.execute {
+                    // D3: only a complete, non-empty library list may make a set "missing".
                     val present = try {
-                        saves.library().games.map { it.core to it.saveStem }.toSet()
+                        saves.library().games.map { it.core to it.saveStem }.toSet().takeIf { it.isNotEmpty() }
                     } catch (e: Exception) {
                         null
                     }
-                    val r = local.keepAutosave(game, "launch", present?.let { p -> { c: String, s: String -> (c to s) in p } })
+                    val r = local.keepAutosave(game, "launch", present?.let { p -> { c: String, s: String -> (c to s) in p } }, autosaveFlags)
                     if (r is AutosaveBackups.Result.Failed) Log.w(TAG, "Autosave backup of ${game.title}: ${r.message}")
                 }
             } catch (e: Exception) {
@@ -937,7 +950,7 @@ internal class CloudStatesUi(
     private fun confirmAutosave(game: LibraryGame, e: AutosaveBackups.Entry, back: () -> Unit) {
         var moving = false
         val d = SlotModalDialog(activity, "RESTORE AUTOSAVE",
-            CloudUiText.autosaveWarning(e.core, e.rom, game.core, game.filename, e.suspect) +
+            CloudUiText.autosaveWarning(e.core, e.rom, game.core, fyi.slot.konkr.saves.sha256Hex(game.filename.toByteArray(Charsets.UTF_8)), e.suspect) +
                 "Put back the ${e.origin} autosave of ${autosaveTime(e.madeMs)} as ${game.title}'s resume state? " +
                 "The current one is kept as a backup first.", messageLines = 8) { if (!moving) back() }
         d.addButton("RESTORE") {

@@ -1591,9 +1591,9 @@ internal class CloudSync(
                 var remoteSize = remoteFile?.bytes?.size?.toLong() ?: present.size
                 val pushing = action == FileAction.PUSH || action == FileAction.LOCAL_WINS
                 val localBlank = BlankGuard.looksBlank(local.bytes)
-                // S1: a pull of the main save is downloaded HERE (download() reuses it), so its blank/size question is
+                // S1/D1: a pull of any save file is downloaded HERE (download() reuses it), so its blank/size question is
                 // raised by the plan itself and a re-plan in resolve() sees the same ASK (never a Stale loop).
-                val pullingMain = !pushing && key.ext == SaveKinds.PRIMARY_EXT
+                val pullingMain = !pushing // D1: every pull that replaces a file here (the .srm and the core's extras)
                 if (remoteSize < 0L || remoteFile == null && ((pushing && localBlank) || pullingMain)) {
                     when (val g = run.dav.get(CloudLayout.file(key), SaveKinds.MAX_SAVE)) {
                         is DavOk -> {

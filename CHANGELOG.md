@@ -20,6 +20,8 @@ Review fixes, group 1 (data loss): a blank cloud save question can now be answer
 
 Review fixes, group 2 (UI): answers work in every Sync Mode; SYNC THIS GAME's states obey the time cap; safer picture decoding; a hand-pulled state needs the same ROM; Save Backups moves the cloud and autosave rows into a CLOUD AND AUTOSAVES submenu so CLOSE always fits, and CHOOSE A SAVE / CLOUD COPIES scroll their rows; a current cloud copy that changed since it was listed is not pulled; LATER is focused when the cloud has no copy. All devices must be on 3.0.20 for the new rules to protect everything (section 11.4).
 
+Delta review fixes, group 1: blank/size questions on extra save files (.nv/.mcr/.flash/.ngf) can be answered; Clean Up never pairs a resume state or clock with the wrong save; autosave backups of a temporarily missing game are kept 30 days from when it went missing, follow a Clean Up rename even without cloud, keep the state in use, the newest per game and the right "last good" flags, and survive concurrent use (section 11.6).
+
 Stage 2/3, UI:
 - **CHOOSE A SAVE cards.** Each copy is a card with the picture of its paired resume state (when there is one), size, saved time, device and what is special about it; tap a card (touch) or select it to choose, with one confirmation. The old rows stay; the controller works as before. Eject state pictures go to the server as create-only `<stem>.p-<hash>.png`.
 - **SYNC THIS GAME** (Save Backups): one game, saves then states, in every Sync Mode once a server is set; a paused game only after "sync it this once".

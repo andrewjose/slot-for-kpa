@@ -382,9 +382,24 @@ internal class SaveUi(
             return
         }
         work("looking for old save names") {
-            val cleanup = saves.nameCleanup(namesPlan, namesApply, isPlaying) { game, fix -> cloud?.nameCleaned(game, fix.plain) }
+            val cleanup = saves.nameCleanup(namesPlan, namesApply, isPlaying) { game, fix ->
+                val hook = cloud
+                if (hook != null) hook.nameCleaned(game, fix.plain) else renameAutosavesLocally(game, fix.plain)
+            }
             val preview = cleanup.preview(saves.library().games)
             cleanupHome(cleanup, preview)
+        }
+    }
+
+    /** D4: with no cloud hook, the autosave backups still follow a Clean Up rename (private storage only). */
+    private fun renameAutosavesLocally(game: LibraryGame, plain: String) {
+        try {
+            val backups = fyi.slot.konkr.saves.cloud.AutosaveBackups(java.io.File(activity.filesDir, "States/_autosave-backups"))
+            for (core in SaveNameCleanup.familyFolders(game.core).let { if (game.core in it) it else it + game.core }) {
+                backups.rename(core, game.saveStem, plain)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Autosave backups not renamed", e)
         }
     }
 

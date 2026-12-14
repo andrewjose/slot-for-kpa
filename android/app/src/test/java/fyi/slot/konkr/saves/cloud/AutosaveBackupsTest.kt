@@ -111,7 +111,7 @@ class AutosaveBackupsTest {
         assertTrue(list.map { it.file.readText() }.toString(), list.any { it.file.readText() == "GOOD" })
         assertTrue(list.single { it.file.readText() == "GOOD" }.good)
         assertTrue(list.filter { it.file.readText() != "GOOD" }.all { it.suspect })
-        assertEquals("Zelda.gba", list.first().rom)
+        assertEquals(fyi.slot.konkr.saves.sha256Hex("Zelda.gba".toByteArray()), list.first().rom)
         assertEquals("mGBA", list.first().core)
     }
 
@@ -131,9 +131,16 @@ class AutosaveBackupsTest {
         val left = b.list("mGBA", "Zelda")
         assertEquals(2, left.size)
         assertTrue(left.any { it.madeMs == 300L }) // the pinned (newest good local) stays
+        // D3: 30 days are counted from when the game was FIRST seen missing, and seeing it again resets that
         now = 100L + AutosaveBackups.STALE_MS + 1_000
-        b.enforceLimits(inLibrary = { _, _ -> true })
+        b.enforceLimits(inLibrary = { _, _ -> false }) // first seen missing now: marker only
         assertEquals(2, b.list("mGBA", "Zelda").size)
+        now += AutosaveBackups.STALE_MS / 2
+        b.enforceLimits(inLibrary = { _, _ -> true }) // back (the card was remounted): marker gone
+        now += AutosaveBackups.STALE_MS / 2 + 1
+        b.enforceLimits(inLibrary = { _, _ -> false })
+        assertEquals(2, b.list("mGBA", "Zelda").size)
+        now += AutosaveBackups.STALE_MS + 1
         b.enforceLimits(inLibrary = { _, _ -> false })
         assertTrue(b.list("mGBA", "Zelda").isEmpty())
     }
@@ -161,5 +168,42 @@ class AutosaveBackupsTest {
         b.rename("mGBA", "Other [99999999]", "Other")
         assertEquals(setOf("OTHER-PLAIN", "OTHER-HASHED"), b.list("mGBA", "Other").map { it.file.readText() }.toSet())
         assertEquals(1, b.list("mGBA", "Other [99999999]").size)
+    }
+
+    @Test fun d6ADedupeHitBecomesTheNewestAndIsNotEvictedNext() {
+        val b = backups()
+        state = "A".toByteArray(); mtime = 1; now = 100; keepX(b)
+        state = "B".toByteArray(); mtime = 2; now = 200; keepX(b)
+        state = "C".toByteArray(); mtime = 3; now = 300; keepX(b)
+        state = "A".toByteArray(); mtime = 4; now = 400 // A is used again
+        assertEquals(AutosaveBackups.Result.Identical, keepX(b))
+        state = "D".toByteArray(); mtime = 5; now = 500; keepX(b)
+        assertEquals(setOf("A", "C", "D"), b.list("mGBA", "Zelda").map { it.file.readText() }.toSet())
+    }
+
+    @Test fun d7TheNewestOfEachGameSurvivesTheCap() {
+        val b = backups()
+        state = ByteArray(1000) { 1 }; mtime = 1; now = 100; keepX(b, suspect = true)
+        b.backUp("mGBA", "Other", "cloud", "before-cloud", LocalStateStat(1000, 2), { f -> f.writeBytes(ByteArray(1000) { 2 }); true })
+        b.enforceLimits(maxBytes = 10)
+        assertEquals(1, b.list("mGBA", "Zelda").size)
+        assertEquals(1, b.list("mGBA", "Other").size)
+    }
+
+    @Test fun d9ASlotWithoutItsDescriptionIsNeverReused() {
+        val b = backups()
+        val dir = File(tmp.root, "bk/mGBA").apply { mkdirs() }
+        File(dir, "Zelda.1.state.auto").writeText("ORPHAN") // a cut write: state without meta
+        state = "NEW".toByteArray(); mtime = 1; keepX(b)
+        assertEquals("ORPHAN", File(dir, "Zelda.1.state.auto").readText())
+        assertEquals(listOf("NEW"), b.list("mGBA", "Zelda").map { it.file.readText() })
+    }
+
+    @Test fun d9ARenameThatCannotMoveListsTheOldNameInstead() {
+        val b = backups()
+        b.backUp("mGBA", "Zelda [1a2b3c4d]", "local", "launch", LocalStateStat(6, 1), { f -> f.writeText("HASHED"); true })
+        File(tmp.root, "bk/mGBA/Zelda.2.png").apply { parentFile.mkdirs(); writeText("junk") } // the plain name is not free
+        b.rename("mGBA", "Zelda [1a2b3c4d]", "Zelda")
+        assertEquals(listOf("HASHED"), b.list("mGBA", "Zelda").map { it.file.readText() })
     }
 }

@@ -291,9 +291,31 @@ internal class SaveNameCleanup(
                     "or move that file out of the folder by hand and try again")
             }
         }
+        val plainSrm = "${fix.plain}.${SaveKinds.PRIMARY_EXT}"
+        // D2: USE_HASHED with a save file that exists only under the plain name while the code-name side brings a
+        // resume state / picture / clock: that state would be resumed over the plain save (and its SRAM written over
+        // the plain .srm with no kept-aside copy). Refused with the reason.
+        if (choice == Choice.USE_HASHED) {
+            val plainOnlySaves = fresh.clashes.filter { it.twin == null && !it.place.states && !pairedWithSave(it.plain, fix.plain) }
+            val bringsState = fresh.copies.any { pairedWithSave(it.to, fix.plain) }
+            if (plainOnlySaves.isNotEmpty() && bringsState) {
+                return ChoiceResult.Failed(game, plainOnlySaves.joinToString(", ") { it.plain } +
+                    " exists only under the plain name, and the code-name side has a resume state or clock without that save; " +
+                    "choose KEEP BOTH, or move that file out of the folder by hand and try again")
+            }
+        }
         // C1: KEEP_PLAIN / KEEP_BOTH never copy the code-name side's resume state or clock into the plain name
-        // (KEEP_BOTH keeps them under the "(code ...)" name instead).
-        val held = if (choice == Choice.USE_HASHED) emptyList() else fresh.copies.filter { pairedWithSave(it.to, fix.plain) }
+        // (KEEP_BOTH keeps them under the "(code ...)" name instead) ... D2: unless the code-name .srm itself is copied
+        // in (the plain side had none): then its own resume state and clock come with it, so the pair stays together.
+        val srmComesIn = fresh.copies.any { it.to.equals(plainSrm, ignoreCase = true) }
+        if (choice != Choice.USE_HASHED && srmComesIn) {
+            val plainPaired = fresh.clashes.filter { pairedWithSave(it.plain, fix.plain) }
+            if (plainPaired.isNotEmpty()) {
+                return ChoiceResult.Failed(game, "the plain name has ${plainPaired.joinToString(", ") { it.plain }} but no save, so the " +
+                    "code-name save cannot be copied next to it; choose USE THE CODE-NAME COPY, or move that file out of the folder by hand")
+            }
+        }
+        val held = if (choice == Choice.USE_HASHED || srmComesIn) emptyList() else fresh.copies.filter { pairedWithSave(it.to, fix.plain) }
         val toCopy = Item(fresh.game, fix, fresh.copies - held.toSet(), fresh.blocked, fresh.plainKeys, fresh.clashes, fresh.unreadable, fresh.reasons)
         val kept = ArrayList<String>()
         val alternates = ArrayList<String>()

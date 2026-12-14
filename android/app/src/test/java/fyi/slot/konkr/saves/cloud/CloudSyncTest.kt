@@ -1884,4 +1884,25 @@ class CloudSyncTest {
         assertTrue(dev.sync.pendingConflicts().isEmpty())
         assertNull(dev.sync.stateHold(dev.game))
     }
+
+    // delta review fixes
+
+    @Test fun d1ABlankExtraSaveFilePullAsksAndBothAnswersResolve() {
+        for (keepCloud in listOf(true, false)) {
+            val dev = Device(FakeWebDav.EtagStyle.SHA256)
+            val ngp = dev.addGame("Sonic.ngp", "Beetle NeoPop")
+            dev.local(real(1), t0, g = ngp)
+            dev.local(real(5), t0, g = ngp, ext = "flash")
+            dev.done(dev.syncAll(confirmed = true))
+            val zeros = String(CharArray(256) { '\u0000' })
+            dev.remote(zeros, t0 + 10_000, g = ngp, ext = "flash")
+            val c = dev.done(dev.syncAll()).conflicts.single { it.game == ngp }
+            assertEquals("flash", c.key.ext)
+            assertEquals(ConflictReason.BLANK, c.reason)
+            assertEquals(ResolveResult.Done, dev.sync.resolve(c, if (keepCloud) Resolution.KeepCloud else Resolution.KeepDevice))
+            assertEquals(if (keepCloud) zeros else real(5), dev.localText(ngp, "flash"))
+            assertEquals(if (keepCloud) zeros else real(5), dev.remoteText(ngp, "flash"))
+            assertTrue(dev.sync.pendingConflicts().isEmpty())
+        }
+    }
 }
