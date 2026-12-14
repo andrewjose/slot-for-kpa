@@ -146,4 +146,24 @@ class CloudCancelTest {
         assertEquals(64, id!!.length)
         assertEquals(0, opens[0])
     }
+
+    @Test fun anExclusiveSectionExcludesRunsBothWays() {
+        val control = RunControl()
+        // a run in progress: the exclusive section does not start
+        control.run(0) { assertNull(control.exclusive { "ran" }) }
+        // inside the exclusive section a new run waits until it is over
+        val order = java.util.Collections.synchronizedList(ArrayList<String>())
+        val started = java.util.concurrent.CountDownLatch(1)
+        val t = Thread { started.await(); control.run(0) { order.add("run") } }
+        t.start()
+        val r = control.exclusive {
+            started.countDown()
+            Thread.sleep(150)
+            order.add("exclusive")
+            "ok"
+        }
+        t.join(5000)
+        assertEquals("ok", r)
+        assertEquals(listOf("exclusive", "run"), order.toList())
+    }
 }

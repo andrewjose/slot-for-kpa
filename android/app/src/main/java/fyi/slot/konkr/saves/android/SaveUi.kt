@@ -368,7 +368,12 @@ internal class SaveUi(
                             return@go
                         }
                         work("cleaning up save names") {
-                            val result = cleanup.execute(preview)
+                            // No cloud run may be in progress or start while the names are renamed (they wait).
+                            val result = CloudRuns.control.exclusive { cleanup.execute(preview) }
+                            if (result == null) {
+                                toast(SaveNameCleanupText.CLOUD_BUSY)
+                                return@work
+                            }
                             screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.result(result)) { go("OK") {} }
                         }
                     }

@@ -98,12 +98,34 @@ internal class RunControl(private val nano: () -> Long = System::nanoTime) {
      */
     fun <T> run(timeoutMs: Long, block: (CancelToken) -> T): T {
         CancelScope.current()?.let { return block(it) }
-        val token = CancelToken(timeoutMs, nano)
-        active.add(token)
+        // A new run waits while an exclusive section (Clean Up Save Names) is in progress; runs share the lock.
+        gate.readLock().lock()
         try {
-            return CancelScope.with(token) { block(token) }
+            val token = CancelToken(timeoutMs, nano)
+            active.add(token)
+            try {
+                return CancelScope.with(token) { block(token) }
+            } finally {
+                active.remove(token)
+            }
         } finally {
-            active.remove(token)
+            gate.readLock().unlock()
+        }
+    }
+
+    private val gate = java.util.concurrent.locks.ReentrantReadWriteLock()
+
+    /**
+     * Runs [block] with NO cloud run in progress and none able to start until it returns (they wait): the one
+     * lock Clean Up Save Names holds for its whole execute, because a sync reads the names it renames. Returns
+     * null without running [block] when a run is in progress right now.
+     */
+    fun <T : Any> exclusive(block: () -> T): T? {
+        if (!gate.writeLock().tryLock()) return null
+        try {
+            return block()
+        } finally {
+            gate.writeLock().unlock()
         }
     }
 
