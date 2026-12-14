@@ -11,6 +11,7 @@ import fyi.slot.konkr.saves.android.SafSaveStore
 import fyi.slot.konkr.saves.cloud.CloudStates
 import fyi.slot.konkr.saves.cloud.LocalManualStates
 import fyi.slot.konkr.saves.cloud.LocalSlot
+import fyi.slot.konkr.saves.cloud.RomIdentity
 import fyi.slot.konkr.saves.cloud.ManualSlotPick
 import fyi.slot.konkr.saves.cloud.StateLimits
 import java.io.File
@@ -88,7 +89,7 @@ internal class AndroidLocalManualStates(
         return true
     }
 
-    override fun install(game: LibraryGame, src: File, thumb: File?, sha: String, known: Set<String>): String? {
+    override fun install(game: LibraryGame, src: File, thumb: File?, sha: String, known: Set<String>, madeMs: Long): String? {
         if (src.length() !in 1L..StateLimits.MAX_STATE_BYTES) throw IOException("bad state size")
         // Only what the launch import can read (the same decode it will run).
         try {
@@ -108,6 +109,12 @@ internal class AndroidLocalManualStates(
         ) ?: return null
         val name = slotName(game, suffix)
         write(game, name, src)
+        // Stamp the file with when the state was really taken, so the Polaroid made from it sorts there and a
+        // pull never shows as the newest. Only slot.'s own folder allows it; SAF has no way to set a time.
+        if (madeMs > 0L) {
+            val priv = privateFile(game, name)
+            if (safStore(game) == null && priv.isFile) priv.setLastModified(madeMs)
+        }
         val back = File.createTempFile("manual-verify-", ".part", File(context.filesDir, "SaveCloud/states/tmp").apply { mkdirs() })
         try {
             if (!copyTo(game, suffix, back) || CloudStates.sha256Of(back) != sha) {
@@ -122,6 +129,54 @@ internal class AndroidLocalManualStates(
             Log.w(TAG, "Manual state picture not written", e) // the picture is optional
         }
         return suffix
+    }
+
+    override fun isUsable(src: File): Boolean {
+        if (src.length() !in 1L..StateLimits.MAX_STATE_BYTES) return false
+        return try {
+            RetroArchCompression.decode(src.readBytes())
+            true
+        } catch (e: RuntimeException) {
+            false
+        } catch (e: IOException) {
+            false
+        }
+    }
+
+    private val romIdentities = HashMap<String, String>()
+
+    override fun romIdentity(game: LibraryGame): String? {
+        romIdentities[game.uri]?.let { return it }
+        return try {
+            val uri = android.net.Uri.parse(game.uri)
+            val id = context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                FileInputStream(pfd.fileDescriptor).use { input ->
+                    val channel = input.channel
+                    val size = channel.size()
+                    if (size <= 0L) return@use null
+                    val head = ByteArray(minOf(size, RomIdentity.SAMPLE.toLong()).toInt())
+                    val tail = ByteArray(minOf(size, RomIdentity.SAMPLE.toLong()).toInt())
+                    readFully(channel, head, 0L)
+                    readFully(channel, tail, size - tail.size)
+                    RomIdentity.of(size, head, tail)
+                }
+            }
+            if (id != null) romIdentities[game.uri] = id
+            id
+        } catch (e: Exception) {
+            Log.w(TAG, "ROM identity not read for ${game.title}", e)
+            null
+        }
+    }
+
+    private fun readFully(channel: java.nio.channels.FileChannel, buf: ByteArray, position: Long) {
+        val bb = java.nio.ByteBuffer.wrap(buf)
+        var at = position
+        while (bb.hasRemaining()) {
+            val n = channel.read(bb, at)
+            if (n < 0) throw IOException("short read")
+            at += n
+        }
     }
 
     private fun slotSha(game: LibraryGame, suffix: String): String? {

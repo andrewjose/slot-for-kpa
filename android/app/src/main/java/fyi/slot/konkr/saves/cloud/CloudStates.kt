@@ -97,6 +97,8 @@ internal data class StateMeta(
     val core: String,
     /** The [StatePairing] hash of the save files the state was taken with, or [NO_SAVE]. */
     val save: String,
+    /** 3.0.19: [RomIdentity] of the ROM the state was taken with, or [RomIdentity.NONE] (sidecars before the fix, or unreadable ROM). */
+    val rom: String = RomIdentity.NONE,
 ) {
     fun format(): String = buildString {
         append(HEADER).append('\n')
@@ -108,6 +110,7 @@ internal data class StateMeta(
         append("app=").append(app).append('\n')
         append("core=").append(core).append('\n')
         append("save=").append(save).append('\n')
+        append("rom=").append(rom).append('\n')
     }
 
     companion object {
@@ -142,7 +145,8 @@ internal data class StateMeta(
             val made = map["made"]?.toLongOrNull()?.takeIf { it >= 0 } ?: return null
             val core = map["core"]?.takeIf { it.isNotEmpty() } ?: return null
             val save = map["save"]?.takeIf { it == NO_SAVE || isSha(it) } ?: return null
-            return StateMeta(sha, size, etag, made, map["device"].orEmpty(), map["app"].orEmpty(), core, save)
+            val rom = map["rom"]?.takeIf { it == RomIdentity.NONE || isSha(it) } ?: RomIdentity.NONE
+            return StateMeta(sha, size, etag, made, map["device"].orEmpty(), map["app"].orEmpty(), core, save, rom)
         }
     }
 }
@@ -630,13 +634,15 @@ internal class CloudStates(
     private val isPaused: (core: String, stem: String) -> Boolean = { _, _ -> false },
     /** 3.0.18 (G4): the device clock is more than 2 minutes off the server's (the saves engine's last check). */
     private val clockSkewed: () -> Boolean = { false },
+    /** 3.0.19: server time minus device time in ms from the saves engine's last clock check, null = unknown. */
+    private val clockSkewMs: () -> Long? = { null },
     /** 3.0.19: the manual save states (Polaroid slots) on this device; null = manual states are not synced. */
     manualLocal: LocalManualStates? = null,
 ) {
     private val lock = ReentrantLock()
 
     private val manual: ManualStateSync? = manualLocal?.let {
-        ManualStateSync(dav, index, it, localIo, workDir, deviceName, appVersion, clock, isPlaying, log)
+        ManualStateSync(dav, index, it, localIo, workDir, deviceName, appVersion, clock, isPlaying, log, clockSkewed, clockSkewMs)
     }
 
     /** See [StateIndex.forget]. */

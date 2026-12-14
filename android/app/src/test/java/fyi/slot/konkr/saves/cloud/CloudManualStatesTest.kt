@@ -23,6 +23,8 @@ internal class FakeManual : LocalManualStates {
     val linked = HashMap<String, String>()
     var failInstall = false
     var installs = 0
+    var rom: String? = sha256Hex("rom-A".toByteArray())
+    var usableCheck: (ByteArray) -> Boolean = { true }
 
     fun put(suffix: String, bytes: ByteArray, mtime: Long, link: Boolean = true, thumb: ByteArray? = null) {
         slots[suffix] = bytes
@@ -47,7 +49,11 @@ internal class FakeManual : LocalManualStates {
         return true
     }
 
-    override fun install(game: LibraryGame, src: File, thumb: File?, sha: String, known: Set<String>): String? {
+    override fun romIdentity(game: LibraryGame): String? = rom
+
+    override fun isUsable(src: File): Boolean = usableCheck(src.readBytes())
+
+    override fun install(game: LibraryGame, src: File, thumb: File?, sha: String, known: Set<String>, madeMs: Long): String? {
         if (failInstall) throw IOException("disk full")
         val present = slots.keys.toSet()
         val suffix = ManualSlotPick.pick(
@@ -57,7 +63,7 @@ internal class FakeManual : LocalManualStates {
             { s -> sha256Hex(slots.getValue(s)) in known },
         ) ?: return null
         slots[suffix] = src.readBytes()
-        mtimes[suffix] = 777L
+        mtimes[suffix] = if (madeMs > 0) madeMs else 777L
         thumbs.remove(suffix)
         if (thumb != null) thumbs[suffix] = thumb.readBytes()
         installs++
@@ -75,6 +81,8 @@ class CloudManualStatesTest {
     private var playing = false
     private var manualMode = false
     private var now = 50_000L
+    private var skewMs: Long? = null
+    private var skewed = false
 
     private fun rig(dav: StateFakeDav = StateFakeDav(), device: String = "A"): Rig {
         val dir = Files.createTempDirectory("mdev").toFile()
@@ -83,7 +91,7 @@ class CloudManualStatesTest {
         val index = StateIndex(File(dir, "states.tsv"), "acct")
         val states = CloudStates(dav, index, local, LocalIo.DIRECT, File(dir, "work"), { device }, "3.0.19",
             isPlaying = { playing }, enabled = { true }, manualMode = { manualMode }, savesFirstSync = { false },
-            clock = { now }, isPaused = { _, _ -> false }, clockSkewed = { false }, manualLocal = manual)
+            clock = { now }, isPaused = { _, _ -> false }, clockSkewed = { skewed }, clockSkewMs = { skewMs }, manualLocal = manual)
         return Rig(dav, manual, states, index)
     }
 
@@ -115,8 +123,10 @@ class CloudManualStatesTest {
         val local = (1..8).map { item("l$it", 100L + it) }
         val remote = (1..8).map { item("r$it", 200L + it) }
         val p = ManualDecide.plan(local, remote, emptySet(), 0)
-        // union of 16, newest 10: all 8 remote (200s) + the 2 newest local (108, 107)
-        assertEquals(setOf(item("l8", 108).sha, item("l7", 107).sha), p.push.map { it.sha }.toSet())
+        // union of 16, newest 10 are wanted (all 8 remote + the 2 newest local); EVERY local state the server lacks
+        // is uploaded, not only the window, and the 6 outside it are counted
+        assertEquals((1..8).map { item("l$it", 100L + it).sha }.toSet(), p.push.map { it.sha }.toSet())
+        assertEquals(6, p.outsideWindow)
         assertEquals(8, p.pull.size)
         assertTrue(p.overCap.isEmpty())
     }
@@ -320,5 +330,140 @@ class CloudManualStatesTest {
         val rep = r.states.syncAll(library, automatic = false)
         assertTrue(rep.manualPushed.isEmpty())
         assertTrue(rep.skipped.any { it.contains("_states/mGBA") })
+    }
+
+    // -- 3.0.19 review fixes ------------------------------------------------------------------------
+
+    @Test
+    fun ringEvictionNeverPushesOutAnUnsentLocalState() {
+        val local = (1..10).map { item("l$it", 100L + it) }
+        // 10 local states, none on the server: one more in would evict the oldest, which only this device has
+        assertTrue(ManualDecide.pullEvictsUnsent(local, 1, emptySet(), emptySet()))
+        // once they are on the server (or known) it is fine
+        assertFalse(ManualDecide.pullEvictsUnsent(local, 1, local.map { it.sha }.toSet(), emptySet()))
+        assertFalse(ManualDecide.pullEvictsUnsent(local, 1, emptySet(), local.map { it.sha }.toSet()))
+        // a ring with room evicts nothing
+        assertFalse(ManualDecide.pullEvictsUnsent(local.take(5), 3, emptySet(), emptySet()))
+        // only the OLDEST are evicted: an unsent newest state is not at risk
+        val mixed = local.map { it.sha }.toSet() - local.last().sha
+        assertFalse(ManualDecide.pullEvictsUnsent(local, 1, mixed, emptySet()))
+    }
+
+    @Test
+    fun localStatesOutsideTheWindowAreUploadedAndReported() {
+        val dav = StateFakeDav()
+        val a = rig(dav, "A")
+        // another device already has 10 newer states
+        val other = rig(dav, "O")
+        for (i in 0..9) other.manual.put(ManualSlotPick.SUFFIXES[i], bytes("o$i"), 9_000L + i)
+        other.states.syncAll(library, automatic = false)
+        // A holds 2 old ones: outside the newest 10, but they still go up
+        a.manual.put(".state", bytes("old1"), 100)
+        a.manual.put(".state1", bytes("old2"), 200)
+        val rep = a.states.syncAll(library, automatic = false)
+        assertEquals(2, rep.manualPushed.size)
+        assertTrue(dav.files.containsKey(obj(sha256Hex(bytes("old1")))))
+        assertTrue(dav.files.containsKey(obj(sha256Hex(bytes("old2")))))
+        assertTrue(rep.skipped.any { it.contains("older manual save state") })
+    }
+
+    @Test
+    fun aPullWaitsWhileItWouldEvictAnUnsentPolaroid() {
+        val dav = StateFakeDav()
+        rig(dav, "A").also { it.manual.put(".state", bytes("fromA"), 5_000); it.states.syncAll(library, automatic = false) }
+        // B's ring is full of states, and the server refuses its uploads (over the per-game cap)
+        dav.seed("slot-saves/_states/mGBA/Zelda.state.auto", ByteArray(63 shl 20))
+        val b = rig(dav, "B")
+        for ((i, s) in ManualSlotPick.SUFFIXES.withIndex()) b.manual.put(s, ByteArray(300 * 1024) { (i + 1).toByte() }, 100L + i)
+        val rep = b.states.syncAll(library, automatic = false)
+        assertTrue(rep.manualPulled.isEmpty())
+        assertTrue(rep.waiting.any { it.contains("pushed out") })
+        assertEquals(10, b.manual.slots.size)
+    }
+
+    @Test
+    fun aPulledStateIsStampedWithItsMadeTimeNotNow() {
+        val dav = StateFakeDav()
+        rig(dav, "A").also { it.manual.put(".state", bytes("m"), 12_345); it.states.syncAll(library, automatic = false) }
+        val b = rig(dav, "B")
+        b.states.syncAll(library, automatic = false)
+        assertEquals(12_345L, b.manual.mtimes[".state"])
+    }
+
+    @Test
+    fun aFutureMadeTimeIsClampedToTheServerClock() {
+        val dav = StateFakeDav()
+        val a = rig(dav, "A")
+        a.manual.put(".state", bytes("fut"), 900_000) // a device clock far ahead
+        skewMs = 0L
+        a.states.syncAll(library, automatic = false)
+        // pushed with a time no later than the server's (now = 50_000)
+        val meta = StateMeta.parse(dav.files[obj(sha256Hex(bytes("fut"))) + ".meta"]!!.bytes)!!
+        assertEquals(50_000L, meta.madeMs)
+        // a sidecar that already claims the future is clamped when read
+        val forged = StateMeta.parse(dav.files[obj(sha256Hex(bytes("fut"))) + ".meta"]!!.bytes)!!.copy(madeMs = 99_000_000)
+        dav.files[obj(sha256Hex(bytes("fut"))) + ".meta"] = StateFakeDav.Node(forged.format().toByteArray(), "m", 1)
+        val b = rig(dav, "B")
+        b.states.syncAll(library, automatic = false)
+        assertEquals(50_000L, b.manual.mtimes[".state"])
+    }
+
+    @Test
+    fun aSkewedClockPushesWithUnknownTimeAndPullsNothing() {
+        val dav = StateFakeDav()
+        rig(dav, "A").also { it.manual.put(".state", bytes("ok"), 1_000); it.states.syncAll(library, automatic = false) }
+        skewed = true
+        val b = rig(dav, "B")
+        b.manual.put(".state4", bytes("mine"), 2_000)
+        val rep = b.states.syncAll(library, automatic = false)
+        assertTrue(rep.manualPulled.isEmpty())
+        assertTrue(rep.skipped.any { it.contains("clock is off") })
+        assertEquals(0L, StateMeta.parse(dav.files[obj(sha256Hex(bytes("mine"))) + ".meta"]!!.bytes)!!.madeMs)
+    }
+
+    @Test
+    fun sameStemDifferentRomIsNotPulled() {
+        val dav = StateFakeDav()
+        val a = rig(dav, "A")
+        a.manual.put(".state", bytes("hackA"), 1_000)
+        a.states.syncAll(library, automatic = false)
+        val meta = StateMeta.parse(dav.files[obj(sha256Hex(bytes("hackA"))) + ".meta"]!!.bytes)!!
+        assertEquals(a.manual.rom, meta.rom)
+        val b = rig(dav, "B")
+        b.manual.rom = sha256Hex("rom-B".toByteArray()) // the same file name, another ROM
+        val rep = b.states.syncAll(library, automatic = false)
+        assertTrue(rep.manualPulled.isEmpty())
+        assertTrue(b.manual.slots.isEmpty())
+        assertTrue(rep.skipped.any { it.contains("another ROM") })
+        // an unreadable ROM never pulls either
+        val c = rig(dav, "C")
+        c.manual.rom = null
+        assertTrue(c.states.syncAll(library, automatic = false).manualPulled.isEmpty())
+        // the same ROM does
+        assertEquals(1, rig(dav, "D").states.syncAll(library, automatic = false).manualPulled.size)
+    }
+
+    @Test
+    fun anOldSidecarWithoutAnIdentityIsNotPulledForManualStates() {
+        val dav = StateFakeDav()
+        rig(dav, "A").also { it.manual.put(".state", bytes("old"), 1_000); it.states.syncAll(library, automatic = false) }
+        val key = obj(sha256Hex(bytes("old"))) + ".meta"
+        val text = String(dav.files[key]!!.bytes).lines().filter { !it.startsWith("rom=") }.joinToString("\n")
+        dav.files[key] = StateFakeDav.Node(text.toByteArray(), "m", 1)
+        assertEquals(StateMeta.parse(text.toByteArray())!!.rom, RomIdentity.NONE)
+        val rep = rig(dav, "B").states.syncAll(library, automatic = false)
+        assertTrue(rep.manualPulled.isEmpty())
+    }
+
+    @Test
+    fun aTruncatedSlotIsNeverUploaded() {
+        val r = rig()
+        r.manual.put(".state", bytes("truncated"), 1_000)
+        r.manual.put(".state1", bytes("good"), 2_000)
+        r.manual.usableCheck = { !String(it).contains("truncated") }
+        val rep = r.states.syncAll(library, automatic = false)
+        assertEquals(1, rep.manualPushed.size)
+        assertFalse(r.dav.files.containsKey(obj(sha256Hex(bytes("truncated")))))
+        assertTrue(rep.skipped.any { it.contains("not uploaded") })
     }
 }

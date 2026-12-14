@@ -23,8 +23,15 @@ import java.io.IOException
  * overwrites, deletes or moves anything (as before). Sync is a set union:
  *   - upload each local manual state the server does not have;
  *   - download each server one this device does not have and has never had;
- *   - both limited to the NEWEST [ManualLimits.WANTED] of the union (the Polaroid ring keeps 10
- *     per game, so older ones would be evicted at once);
+ *   - uploads are limited only by the per-game size cap (every local state the server lacks goes
+ *     up, newest first, so nothing outside the newest 10 is left unsent); downloads are limited to
+ *     the NEWEST [ManualLimits.WANTED] of the union (the Polaroid ring keeps 10 per game, so older
+ *     ones would be evicted at once);
+ *   - a download is skipped ("waiting") while importing it would push a local Polaroid that the
+ *     server does not have out of the ring ([ManualDecide.pullEvictsUnsent]);
+ *   - a download is only taken when the sidecar names THIS ROM ([RomIdentity]) and this core, and
+ *     the device clock is right (the "made" time orders the union; it is clamped to the server's
+ *     time so a state from a device with a wrong clock can never claim to be the newest);
  *   - a state this device once had (uploaded, downloaded, or seen on both sides: the index's
  *     "known" list) and no longer has was deleted or evicted here on purpose: it is not
  *     downloaded again, which is also how deleting a Polaroid "sticks" without a server DELETE.
@@ -115,6 +122,8 @@ internal data class ManualPlan(
     val forgotten: Int,
     /** Local or remote states over [StateLimits.MAX_STATE_BYTES]: left alone. */
     val tooBig: Int,
+    /** Local states older than the newest [ManualLimits.WANTED] of the union: uploaded (when the cap allows) but never pulled elsewhere. */
+    val outsideWindow: Int = 0,
 )
 
 internal object ManualDecide {
@@ -148,7 +157,9 @@ internal object ManualDecide {
         val overCap = ArrayList<ManualItem>()
         var bytes = serverBytes
         for (item in usable) {
-            if (item.sha !in wanted || item.sha !in localBySha || item.sha in remoteBySha) continue
+            // Every local state the server lacks goes up, not only the newest window: otherwise an older
+            // Polaroid that is later evicted from the ring would never have been saved anywhere.
+            if (item.sha !in localBySha || item.sha in remoteBySha) continue
             val mine = localBySha.getValue(item.sha)
             if (bytes + mine.size + ManualLimits.OVERHEAD_BYTES > ManualLimits.MAX_GAME_TOTAL_BYTES) {
                 overCap.add(mine)
@@ -160,7 +171,40 @@ internal object ManualDecide {
         val pull = usable.filter { it.sha in wanted && it.sha in remoteBySha && it.sha !in localBySha && it.sha !in known }
         val forgotten = usable.count { it.sha in wanted && it.sha in remoteBySha && it.sha !in localBySha && it.sha in known }
         val both = usable.filter { it.sha in localBySha && it.sha in remoteBySha }.map { localBySha.getValue(it.sha) }
-        return ManualPlan(push, pull, overCap, both, tooOld, forgotten, tooBig)
+        val outside = usable.count { it.sha !in wanted && it.sha in localBySha }
+        return ManualPlan(push, pull, overCap, both, tooOld, forgotten, tooBig, outside)
+    }
+
+    /**
+     * True when putting [pullCount] more states into the device's Polaroid ring ([ManualLimits.WANTED]
+     * per game) would evict a local state that the server does not hold: the oldest local states go
+     * first. [onServer] = contents the server has (a pushed state counts), [known] = contents this device
+     * has seen on the server. Evaluate AFTER the uploads of the same run.
+     */
+    fun pullEvictsUnsent(local: List<ManualItem>, pullCount: Int, onServer: Set<String>, known: Set<String>): Boolean {
+        val evicted = local.size + pullCount - ManualLimits.WANTED
+        if (evicted <= 0) return false
+        val oldestFirst = local.sortedWith(compareBy<ManualItem> { it.madeMs }.thenBy { it.sha })
+        return oldestFirst.take(evicted).any { it.sha !in onServer && it.sha !in known }
+    }
+}
+
+/**
+ * Which ROM a manual state belongs to: the same file name does not mean the same game (a hack, a
+ * translation, another region). The identity is the sha256 of the ROM's size plus its first and last
+ * [SAMPLE] bytes (the container headers: CHD/ISO/zip headers and footers carry content checksums), so
+ * it is cheap even for disc images. [NONE] = unknown.
+ */
+internal object RomIdentity {
+    const val NONE = "none"
+    const val SAMPLE = 256 * 1024
+
+    fun of(size: Long, head: ByteArray, tail: ByteArray): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        md.update("slot-rom 1|$size|".toByteArray(Charsets.UTF_8))
+        md.update(head)
+        md.update(tail)
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
 }
 
@@ -182,9 +226,20 @@ internal interface LocalManualStates {
      * Puts [src] (sha [sha]) into a manual slot and returns its suffix, or null when there is no
      * room: a free slot first, else the slot of the oldest Polaroid that is unchanged since it was
      * linked AND whose content is in [known] (so it is on the server, and the Polaroid itself stays
-     * in slot.'s own history). Throws [IOException] when writing fails.
+     * in slot.'s own history). The slot file gets [madeMs] as its modification time when that is
+     * known and the store allows it, so the Polaroid made from it sorts where the state was really
+     * taken and a pull never shows as the newest. Throws [IOException] when writing fails.
      */
-    fun install(game: LibraryGame, src: File, thumb: File?, sha: String, known: Set<String>): String?
+    fun install(game: LibraryGame, src: File, thumb: File?, sha: String, known: Set<String>, madeMs: Long = 0L): String?
+
+    /**
+     * The identity ([RomIdentity.of]) of the game's ROM file, or null when it cannot be read. A pulled state
+     * is only taken when its sidecar has the same one.
+     */
+    fun romIdentity(game: LibraryGame): String?
+
+    /** Whether [src] is a state this app can load (the container decodes): a truncated slot is never uploaded. */
+    fun isUsable(src: File): Boolean
 }
 
 /** Which manual slot a downloaded state goes into (pure, so JVM tests cover it). */

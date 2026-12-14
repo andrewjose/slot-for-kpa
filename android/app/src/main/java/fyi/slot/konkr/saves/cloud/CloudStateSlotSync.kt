@@ -20,6 +20,10 @@ internal class ManualStateSync(
     private val clock: () -> Long,
     private val isPlaying: () -> Boolean,
     private val log: (String) -> Unit,
+    /** The device clock is more than the allowed gap off the server's. */
+    private val clockSkewed: () -> Boolean = { false },
+    /** Server time minus device time (ms), null = unknown. */
+    private val clockSkewMs: () -> Long? = { null },
 ) {
     private val transfer: WebDavApi get() = dav.withTimeouts(StateLimits.TRANSFER)
 
@@ -57,27 +61,56 @@ internal class ManualStateSync(
             // --- this device
             val locals = hashLocals(game, report)
             // --- the server: every state object with a sidecar that describes it
+            val skewed = skewed()
+            val serverNow = serverNow()
             val remote = ArrayList<ManualItem>()
+            val remoteRom = HashMap<String, String>()
             for (e in mine) {
                 val prefix = ManualLayout.shaPrefixOf(stem, e.name) ?: continue
                 if (e.size <= 0L) continue
                 val metaEntry = byName[e.name + StateLayout.META_SUFFIX] ?: continue // being written: skipped until its sidecar is there
                 val meta = readMeta(game, e, metaEntry) ?: continue
                 if (!meta.sha256.startsWith(prefix)) continue
-                remote.add(ManualItem(meta.sha256, meta.size, meta.madeMs))
+                // A "made" time in the future (a device with a wrong clock) is clamped to the server's time; with
+                // this device's own clock off, no time can be trusted: 0 = unknown (never orders anything first).
+                val made = when {
+                    skewed -> 0L
+                    serverNow != null && meta.madeMs > serverNow -> serverNow
+                    else -> meta.madeMs
+                }
+                remote.add(ManualItem(meta.sha256, meta.size, made))
+                remoteRom[meta.sha256] = meta.rom
+            }
+            if (locals.isEmpty() && remote.isEmpty()) return
+
+            // Which ROM this is: a server state belongs to this game only when its sidecar names the same ROM
+            // (the same file name can be a hack, a translation or another region). Sidecars from before the
+            // identity existed, and an unreadable ROM, never pull.
+            val rom = localIo.call { local.romIdentity(game) }
+            val foreign = remote.filter { r -> val theirs = remoteRom[r.sha]; rom == null || theirs == null || theirs == RomIdentity.NONE || theirs != rom }
+            val comparable = remote - foreign.toSet()
+            if (foreign.isNotEmpty()) {
+                val unknownRom = rom == null
+                report.skipped.add(
+                    "${game.title}: ${foreign.size} cloud manual save state(s) not taken: " +
+                        if (unknownRom) "this ROM could not be read to compare it"
+                        else "taken with another ROM or an older slot. version (no ROM recorded)",
+                )
             }
             val plan = ManualDecide.plan(
                 locals.map { ManualItem(it.sha, it.slot.size, it.slot.mtime) },
-                remote,
+                comparable + foreign.filter { f -> locals.any { it.sha == f.sha } }, // a state we hold ourselves still counts as on the server
                 index.knownManual(core, stem),
                 serverBytes,
             )
-            if (locals.isEmpty() && remote.isEmpty()) return
 
             // Contents seen on both sides: remember them so that deleting one here sticks.
             for (b in plan.both) index.addKnownManual(core, stem, b.sha, clock())
 
-            for (item in plan.push) push(game, item, locals, remote.any { it.sha == item.sha }, report, saveSha)
+            val onServer = HashSet<String>(remote.map { it.sha })
+            for (item in plan.push) {
+                if (push(game, item, locals, item.sha in onServer, report, saveSha, rom, skewed, serverNow)) onServer.add(item.sha)
+            }
             if (plan.overCap.isNotEmpty()) {
                 report.skipped.add(
                     "${game.title}: ${plan.overCap.size} manual save state(s) not uploaded: the server already holds " +
@@ -86,10 +119,23 @@ internal class ManualStateSync(
                 )
             }
             if (plan.tooBig > 0) report.skipped.add("${game.title}: ${plan.tooBig} manual save state(s) over ${StateLimits.MAX_STATE_BYTES shr 20} MiB")
+            if (plan.outsideWindow > 0) {
+                report.skipped.add(
+                    "${game.title}: ${plan.outsideWindow} older manual save state(s) are outside the newest ${ManualLimits.WANTED}: " +
+                        "kept on the server, not copied to other devices",
+                )
+            }
 
             if (plan.pull.isNotEmpty()) {
-                if (!canPull || isPlaying()) {
+                val knownNow = index.knownManual(core, stem)
+                val items = locals.map { ManualItem(it.sha, it.slot.size, it.slot.mtime) }
+                if (skewed) {
+                    report.skipped.add("${game.title}: ${plan.pull.size} cloud manual save state(s) not taken: this device's clock is off")
+                } else if (!canPull || isPlaying()) {
                     report.waiting.add("${game.title} (${plan.pull.size} manual save state(s))")
+                } else if (ManualDecide.pullEvictsUnsent(items, plan.pull.size, onServer, knownNow)) {
+                    // Importing would push a Polaroid that only this device has out of the ring: upload it first.
+                    report.waiting.add("${game.title} (${plan.pull.size} manual save state(s): a state not on the server yet would be pushed out)")
                 } else {
                     for (item in plan.pull) pull(game, item, report)
                 }
@@ -133,6 +179,19 @@ internal class ManualStateSync(
 
     // -- server ---------------------------------------------------------------------------------
 
+    private fun skewed(): Boolean = try {
+        clockSkewed()
+    } catch (e: Exception) {
+        false
+    }
+
+    /** The server's clock now (device clock + the last measured skew), null when no skew was measured. */
+    private fun serverNow(): Long? = try {
+        clockSkewMs()?.let { clock() + it }
+    } catch (e: Exception) {
+        null
+    }
+
     private fun readMeta(game: LibraryGame, state: DavEntry, metaEntry: DavEntry): StateMeta? {
         val m = dav.get(StateLayout.coreDir(game.core) + "/" + metaEntry.name, StateLimits.MAX_META_BYTES)
         val meta = (m as? DavOk)?.value?.let { StateMeta.parse(it.bytes) } ?: return null
@@ -142,19 +201,28 @@ internal class ManualStateSync(
         return meta.takeIf { ok }
     }
 
-    private fun push(game: LibraryGame, item: ManualItem, locals: List<Local>, onServer: Boolean, report: StateReport, saveSha: String?) {
-        if (onServer) return
+    /** True when the state is on the server afterwards (uploaded now, or already there and recorded). */
+    private fun push(
+        game: LibraryGame, item: ManualItem, locals: List<Local>, onServer: Boolean, report: StateReport,
+        saveSha: String?, rom: String?, skewed: Boolean, serverNow: Long?,
+    ): Boolean {
+        if (onServer) return true
         val core = game.core
         val stem = game.saveStem
-        val mineLocal = locals.firstOrNull { it.sha == item.sha } ?: return
+        val mineLocal = locals.firstOrNull { it.sha == item.sha } ?: return false
         val tmp = tempFile("mup")
         val thumb = tempFile("mthumb")
         try {
-            if (!localIo.call { local.copyTo(game, mineLocal.slot.suffix, tmp) }) return
+            if (!localIo.call { local.copyTo(game, mineLocal.slot.suffix, tmp) }) return false
             val sha = CloudStates.sha256Of(tmp)
             if (sha != item.sha) {
                 report.skipped.add("${game.title}: manual save state ${mineLocal.slot.suffix} changed during the sync")
-                return
+                return false
+            }
+            // A truncated or foreign slot file must never reach the server (another device would install it).
+            if (!localIo.call { local.isUsable(tmp) }) {
+                report.skipped.add("${game.title}: manual save state ${mineLocal.slot.suffix} is not a state slot. can load (damaged?): not uploaded")
+                return false
             }
             val path = ManualLayout.path(core, stem, sha)
             val client = transfer
@@ -169,7 +237,7 @@ internal class ManualStateSync(
                 is DavFailure.PreconditionFailed -> {}
                 is DavFailure -> {
                     report.errors.add("${game.title}: manual save state upload failed ($put)")
-                    return
+                    return false
                 }
             }
             val putEtag = (put as? DavOk)?.value?.etag
@@ -177,17 +245,17 @@ internal class ManualStateSync(
                 is DavOk -> st.value
                 is DavFailure -> {
                     report.errors.add("${game.title}: the uploaded manual save state could not be checked ($st)")
-                    return
+                    return false
                 }
             }
             UploadCheck.stateProblem(sha, tmp.length(), putEtag, seen)?.let { why ->
                 report.errors.add("${game.title}: manual save state uploaded, but $why; not recorded")
-                return
+                return false
             }
             val etag = putEtag ?: seen.etag
             if (etag == null) {
                 report.errors.add("${game.title}: the server sent no ETag for the uploaded manual save state")
-                return
+                return false
             }
             // The picture is a nicety: best effort, never a reason to fail the state.
             try {
@@ -197,27 +265,34 @@ internal class ManualStateSync(
             } catch (e: Exception) {
                 log("manual state picture not uploaded: ${e.javaClass.simpleName}")
             }
-            val meta = StateMeta(sha, tmp.length(), etag, mineLocal.slot.mtime.takeIf { it > 0 } ?: clock(),
+            // "Made" time: the slot file's, never later than the server's clock; unknown (0) when this clock is off.
+            val made = when {
+                skewed -> 0L
+                else -> (mineLocal.slot.mtime.takeIf { it > 0 } ?: clock()).let { t -> if (serverNow != null && t > serverNow) serverNow else t }
+            }
+            val meta = StateMeta(sha, tmp.length(), etag, made,
                 StateMeta.clean(CloudLayout.safeDevice(safe { deviceName() })), StateMeta.clean(appVersion), core,
-                saveSha ?: StateMeta.NO_SAVE)
+                saveSha ?: StateMeta.NO_SAVE, rom ?: RomIdentity.NONE)
             val metaPath = ManualLayout.metaPath(core, stem, sha)
             val bytes = meta.format().toByteArray(Charsets.UTF_8)
             val metaPut = dav.put(metaPath, bytes, PutCondition.CreateOnly)
             // PreconditionFailed: another device wrote the same content's sidecar first: fine, it describes the same bytes.
             if (metaPut !is DavOk && metaPut !is DavFailure.PreconditionFailed) {
                 report.errors.add("${game.title}: the manual save state description was not written")
-                return
+                return false
             }
             val back = dav.get(metaPath, StateLimits.MAX_META_BYTES)
             val parsed = (back as? DavOk)?.value?.let { StateMeta.parse(it.bytes) }
             if (parsed == null || parsed.sha256 != sha || parsed.size != meta.size) {
                 report.errors.add("${game.title}: the manual save state description could not be read back; not recorded")
-                return
+                return false
             }
             index.addKnownManual(core, stem, sha, clock())
             report.manualPushed.add(game.title)
+            return true
         } catch (e: IOException) {
             report.errors.add("${game.title}: manual save state: ${e.javaClass.simpleName}")
+            return false
         } finally {
             tmp.delete()
             thumb.delete()
@@ -259,7 +334,7 @@ internal class ManualStateSync(
             }
             val known = index.knownManual(core, stem)
             val slot = localIo.call {
-                if (isPlaying()) null else local.install(game, tmp, if (hasThumb) thumb else null, item.sha, known)
+                if (isPlaying()) null else local.install(game, tmp, if (hasThumb) thumb else null, item.sha, known, item.madeMs)
             }
             if (slot == null) {
                 if (isPlaying()) report.waiting.add("${game.title} (manual save state)")
