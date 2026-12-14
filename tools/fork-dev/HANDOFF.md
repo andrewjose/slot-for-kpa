@@ -13,6 +13,7 @@ _Last updated 2026-12-12 15:22 PST by OpenCode (3.0.16 parity follow-up committe
 - Compile + JVM tests locally (cloud VM): `/tmp/kc/build319.sh` (kotlinc, from the 318 script), run JUnit from the repo root (fixtures are found relative to it). Expect 469 tests, 2 known `ImportPlanTest` stub failures. The Android glue (`CloudManualStatesUi.kt`) cannot be compiled locally: run the Checks workflow on a wip branch.
 - Release only on Andrew's go: bump `versionName`, then push `build/test-apk-v2.2.2`.
 
+- 2026-12-13 (later): independent-review fixes 1-10 for 3.0.19 and SYNC TIMEOUT / CANCEL SYNC (`CloudCancel.kt`; docs/cloud-saves.md section 8), see CHANGELOG. JVM 501 tests (2 known ImportPlanTest stub failures); Android glue (`CloudUi`, `CloudStatesUi`, `CloudManualStatesUi`, `AndroidSaves`, `SaveUi`) compiled by CI only.
 - 2026-12-13: added Library > Clean Up Save Names (Rust `save_names::plan/apply`, JNI, action 59, Kotlin `SaveNameCleanup` + `SaveUi.cleanUpSaveNames`, `docs/cloud-saves.md` section 7). Tests: slot-android 611 pass (`RUSTFLAGS="-L /tmp/egllib" cargo +stable test --lib --features runtime-tests`), JVM 469 (2 known stub failures).
 
 ### OPEN / PLAYTEST
