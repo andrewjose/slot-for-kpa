@@ -487,6 +487,23 @@ class CloudManualStatesTest {
     }
 
     @Test
+    fun aDeviceThatDidNotUploadTheStateNeverStampsItsRomIdentity() {
+        val dav = StateFakeDav()
+        val a = rig(dav, "A")
+        a.manual.put(".state", bytes("shared"), 1_000)
+        a.states.syncAll(library, automatic = false)
+        val key = obj(sha256Hex(bytes("shared"))) + ".meta"
+        val text = String(dav.files[key]!!.bytes).lines().filter { !it.startsWith("rom=") }.joinToString("\n")
+        dav.files[key] = StateFakeDav.Node(text.toByteArray(), "m", 1)
+        // device B holds the very same bytes (it got them some other way) but has another ROM (a hack)
+        val b = rig(dav, "B")
+        b.manual.rom = sha256Hex("hack".toByteArray())
+        b.manual.put(".state", bytes("shared"), 1_000)
+        b.states.syncAll(library, automatic = false)
+        assertEquals(RomIdentity.NONE, StateMeta.parse(dav.files[key]!!.bytes)!!.rom)
+    }
+
+    @Test
     fun aTruncatedSlotIsNeverUploaded() {
         val r = rig()
         r.manual.put(".state", bytes("truncated"), 1_000)

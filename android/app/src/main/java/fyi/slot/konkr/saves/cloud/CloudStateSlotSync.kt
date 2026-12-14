@@ -90,13 +90,16 @@ internal class ManualStateSync(
             // identity existed, and an unreadable ROM, never pull.
             // Hashing a ROM can take seconds: it runs here on the network thread (never on the game loader) and stops with the run.
             val rom = local.romIdentity(game)
-            // A sidecar without a ROM identity (written before it existed, or by a device that could not read the
-            // ROM) for a state THIS device holds: its bytes are known to be ours, so the sidecar is completed
-            // with this device's identity (a conditional replace of the sidecar only; the state is never touched).
+            // A sidecar without a ROM identity (written by this device when it could not read its ROM yet) for a state
+            // THIS device uploaded: completed with its identity (a conditional replace of the sidecar only; the
+            // state is never touched; a 412 means someone else changed it and it is left alone).
             if (rom != null && !skewed) {
                 for (l in locals) {
                     val (metaEntry, meta) = remoteMeta[l.sha] ?: continue
-                    if (meta.rom == RomIdentity.NONE && CancelScope.stopped() == null) completeSidecar(game, metaEntry, meta, rom, report)
+                    // Only the device that uploaded it stamps the identity: it computed it from its own ROM when it took
+                    // the state. A device that merely holds the same bytes may have another ROM (a hack).
+                    val mine = meta.device == StateMeta.clean(CloudLayout.safeDevice(safe { deviceName() }))
+                    if (mine && meta.rom == RomIdentity.NONE && CancelScope.stopped() == null) completeSidecar(game, metaEntry, meta, rom, report)
                 }
             }
             val foreign = remote.filter { r -> val theirs = remoteRom[r.sha]; rom == null || theirs == null || theirs == RomIdentity.NONE || theirs != rom }
@@ -157,7 +160,7 @@ internal class ManualStateSync(
                 }
             }
         } catch (e: Exception) {
-            if (CancelScope.stopped() == null) report.errors.add("${game.title}: manual save states: ${e.javaClass.simpleName}")
+            report.fail("${game.title}: manual save states: ${e.javaClass.simpleName}")
         }
     }
 
@@ -182,7 +185,7 @@ internal class ManualStateSync(
                     if (!localIo.call { local.copyTo(game, slot.suffix, tmp) }) continue
                     CloudStates.sha256Of(tmp).also { hashes[key] = Hashed(slot.size, slot.mtime, it) }
                 } catch (e: IOException) {
-                    report.errors.add("${game.title}: manual save state ${slot.suffix} could not be read")
+                    report.fail("${game.title}: manual save state ${slot.suffix} could not be read")
                     continue
                 } finally {
                     tmp.delete()
@@ -212,13 +215,14 @@ internal class ManualStateSync(
         false
     }
 
-    /** The server's clock now (device clock + the last measured skew), null when no skew was measured. */
+    /** The measured server-minus-device clock skew (ms), null when none was measured. */
     private fun skewMs(): Long? = try {
         clockSkewMs()
     } catch (e: Exception) {
         null
     }
 
+    /** The server's clock now (device clock + the last measured skew), null when no skew was measured. */
     private fun serverNow(): Long? = try {
         clockSkewMs()?.let { clock() + it }
     } catch (e: Exception) {
@@ -269,7 +273,7 @@ internal class ManualStateSync(
                 // The same content is already there (another device, or an earlier try): checked below.
                 is DavFailure.PreconditionFailed -> {}
                 is DavFailure -> {
-                    report.errors.add("${game.title}: manual save state upload failed ($put)")
+                    report.fail("${game.title}: manual save state upload failed ($put)")
                     return false
                 }
             }
@@ -277,17 +281,17 @@ internal class ManualStateSync(
             val seen = when (val st = client.stat(path)) {
                 is DavOk -> st.value
                 is DavFailure -> {
-                    report.errors.add("${game.title}: the uploaded manual save state could not be checked ($st)")
+                    report.fail("${game.title}: the uploaded manual save state could not be checked ($st)")
                     return false
                 }
             }
             UploadCheck.stateProblem(sha, tmp.length(), putEtag, seen)?.let { why ->
-                report.errors.add("${game.title}: manual save state uploaded, but $why; not recorded")
+                report.fail("${game.title}: manual save state uploaded, but $why; not recorded")
                 return false
             }
             val etag = putEtag ?: seen.etag
             if (etag == null) {
-                report.errors.add("${game.title}: the server sent no ETag for the uploaded manual save state")
+                report.fail("${game.title}: the server sent no ETag for the uploaded manual save state")
                 return false
             }
             // The picture is a nicety: best effort, never a reason to fail the state.
@@ -312,20 +316,20 @@ internal class ManualStateSync(
             val metaPut = dav.put(metaPath, bytes, PutCondition.CreateOnly)
             // PreconditionFailed: another device wrote the same content's sidecar first: fine, it describes the same bytes.
             if (metaPut !is DavOk && metaPut !is DavFailure.PreconditionFailed) {
-                report.errors.add("${game.title}: the manual save state description was not written")
+                report.fail("${game.title}: the manual save state description was not written")
                 return false
             }
             val back = dav.get(metaPath, StateLimits.MAX_META_BYTES)
             val parsed = (back as? DavOk)?.value?.let { StateMeta.parse(it.bytes) }
             if (parsed == null || parsed.sha256 != sha || parsed.size != meta.size) {
-                report.errors.add("${game.title}: the manual save state description could not be read back; not recorded")
+                report.fail("${game.title}: the manual save state description could not be read back; not recorded")
                 return false
             }
             index.addKnownManual(core, stem, sha, clock())
             report.manualPushed.add(game.title)
             return true
         } catch (e: IOException) {
-            report.errors.add("${game.title}: manual save state: ${e.javaClass.simpleName}")
+            report.fail("${game.title}: manual save state: ${e.javaClass.simpleName}")
             return false
         } finally {
             tmp.delete()
@@ -342,7 +346,7 @@ internal class ManualStateSync(
             val r = transfer.getToFile(ManualLayout.path(core, stem, item.sha), tmp, StateLimits.MAX_STATE_BYTES)
             when (r) {
                 is DavFailure -> {
-                    report.errors.add("${game.title}: manual save state download failed ($r)")
+                    report.fail("${game.title}: manual save state download failed ($r)")
                     return
                 }
                 is DavOk -> {}
@@ -380,7 +384,7 @@ internal class ManualStateSync(
             index.addKnownManual(core, stem, item.sha, clock())
             report.manualPulled.add(game.title)
         } catch (e: IOException) {
-            report.errors.add("${game.title}: manual save state not put in place (${e.javaClass.simpleName})")
+            report.fail("${game.title}: manual save state not put in place (${e.javaClass.simpleName})")
         } finally {
             tmp.delete()
             thumb.delete()

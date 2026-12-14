@@ -597,6 +597,14 @@ internal class StateReport {
     val skipped = ArrayList<String>()
     val errors = ArrayList<String>()
 
+    /** Failures that happened after a stop: counted (the game is not recorded as synced), never listed as errors. */
+    var problems = 0
+
+    /** A failure: listed as an error, or only counted when the run was stopped (a cut-off request is not news). */
+    fun fail(message: String) {
+        if (CancelScope.stopped() == null) errors.add(message) else problems++
+    }
+
     /** Cloud states downloaded while a game ran: offered at that game's next launch. */
     val waiting = ArrayList<String>()
 
@@ -616,6 +624,7 @@ internal class StateReport {
         if (skipped.isNotEmpty()) append(", ${skipped.size} left alone")
         if (paused.isNotEmpty()) append(", ${paused.size} paused")
         if (errors.isNotEmpty()) append(", ${errors.size} failed")
+        if (problems > 0) append(", $problems not finished")
     }
 }
 
@@ -727,7 +736,7 @@ internal class CloudStates(
                 manual?.let { m ->
                     if (ManualLayout.syncable(game)) {
                         val listing = listings.getOrPut(game.core) { m.list(game.core) }
-                        if (listing == null) report.errors.add("${game.title}: manual save states: the server listing failed")
+                        if (listing == null) report.fail("${game.title}: manual save states: the server listing failed")
                         else syncManual(game, listing, report, canPull = true)
                     }
                 }
@@ -774,7 +783,7 @@ internal class CloudStates(
             syncManualFor(game, report)
             if (!learned && !report.isEmpty) report.notRun = null
         } catch (e: Exception) {
-            report.errors.add("${game.title}: ${e.javaClass.simpleName}")
+            report.fail("${game.title}: ${e.javaClass.simpleName}")
         } finally {
             lock.unlock()
         }
@@ -920,7 +929,7 @@ internal class CloudStates(
         val m = manual ?: return
         if (!ManualLayout.syncable(game)) return
         val listing = m.list(game.core)
-        if (listing == null) report.errors.add("${game.title}: manual save states: the server listing failed")
+        if (listing == null) report.fail("${game.title}: manual save states: the server listing failed")
         else syncManual(game, listing, report, canPull = true)
     }
 
@@ -950,7 +959,7 @@ internal class CloudStates(
             val localSide = if (stat != null && sha != null) side(game, stat, sha, save) else null
             val first = when (val r = remote(game, dav)) {
                 is Remote.Failed -> {
-                    report.errors.add("${game.title}: ${r.failure}")
+                    report.fail("${game.title}: ${r.failure}")
                     return
                 }
                 is Remote.Found -> r
@@ -991,7 +1000,7 @@ internal class CloudStates(
                 StateAction.SKIP_SMALLER -> report.skipped.add("${game.title}: the newer state is much smaller than the one it would replace")
             }
         } catch (e: Exception) {
-            report.errors.add("${game.title}: ${e.javaClass.simpleName}")
+            report.fail("${game.title}: ${e.javaClass.simpleName}")
         }
     }
 
@@ -1030,7 +1039,7 @@ internal class CloudStates(
         val meta = StateMeta(p.sha, p.size, etag, p.madeMs, StateMeta.clean(CloudLayout.safeDevice(safe { deviceName() })),
             StateMeta.clean(appVersion), core, p.paired)
         if (!putMeta(game, meta, remote)) {
-            if (CancelScope.stopped() == null) report.errors.add("${game.title}: the state description was not written")
+            report.fail("${game.title}: the state description was not written")
             return null
         }
         index.setBase(core, stem, StateIndex.Base(p.sha, etag))
@@ -1075,7 +1084,7 @@ internal class CloudStates(
             index.setHash(game.core, game.saveStem, StateIndex.Hash(stat.size, stat.mtime, sha))
             return sha
         } catch (e: IOException) {
-            report.errors.add("${game.title}: this device's state could not be read")
+            report.fail("${game.title}: this device's state could not be read")
             return null
         } finally {
             tmp.delete()
@@ -1155,7 +1164,7 @@ internal class CloudStates(
                 is DavFailure -> {
                     // A cut-off request may still have reached the server: the pending record stays and the next
                     // run checks the server file against it (it never trusts it without comparing the content).
-                    if (CancelScope.stopped() == null) report.errors.add("${game.title}: upload failed ($put)")
+                    report.fail("${game.title}: upload failed ($put)")
                     return
                 }
             }
@@ -1165,66 +1174,52 @@ internal class CloudStates(
             val seen = when (val st = client.stat(StateLayout.file(core, stem))) {
                 is DavOk -> st.value
                 is DavFailure -> {
-                    report.errors.add("${game.title}: the uploaded state could not be checked ($st)")
+                    report.fail("${game.title}: the uploaded state could not be checked ($st)")
                     return
                 }
             }
             UploadCheck.stateProblem(sha, tmp.length(), putEtag, seen)?.let { why ->
-                report.errors.add("${game.title}: state uploaded, but $why; not recorded")
+                report.fail("${game.title}: state uploaded, but $why; not recorded")
                 return
             }
             val etag = putEtag ?: seen.etag
             if (etag == null) {
-                report.errors.add("${game.title}: the server sent no ETag for the uploaded state")
+                report.fail("${game.title}: the server sent no ETag for the uploaded state")
                 return
             }
             val meta = StateMeta(sha, tmp.length(), etag, madeMs,
                 StateMeta.clean(CloudLayout.safeDevice(safe { deviceName() })), StateMeta.clean(appVersion), core, paired)
             if (!putMeta(game, meta, remote)) {
                 // The state is up but the sidecar is not: other devices skip it until the next push.
-                report.errors.add("${game.title}: the state description was not written")
+                report.fail("${game.title}: the state description was not written")
                 return
             }
             // G3: the sidecar is small: read it back whole.
             val metaBack = dav.get(StateLayout.meta(core, stem), StateLimits.MAX_META_BYTES)
             if (metaBack !is DavOk || StateMeta.parse(metaBack.value.bytes) != meta) {
-                report.errors.add("${game.title}: the state description could not be read back as written; not recorded")
+                report.fail("${game.title}: the state description could not be read back as written; not recorded")
                 return
             }
             index.setBase(core, stem, StateIndex.Base(sha, etag))
             index.setPending(core, stem, null)
             report.pushed.add(game.title)
         } catch (e: IOException) {
-            report.errors.add("${game.title}: ${e.javaClass.simpleName}")
+            report.fail("${game.title}: ${e.javaClass.simpleName}")
         } finally {
             tmp.delete()
         }
     }
 
-    /** The sidecar: create-only when new, else If-Match on the one seen (re-read once on a race). */
+    /**
+     * The sidecar: create-only when new, else If-Match on the one seen. A 412 means someone else wrote it first:
+     * give up (the next run reads theirs); a newer sidecar is never overwritten.
+     */
     private fun putMeta(game: LibraryGame, meta: StateMeta, remote: Remote.Found?): Boolean {
         val path = StateLayout.meta(game.core, game.saveStem)
         val bytes = meta.format().toByteArray(Charsets.UTF_8)
-        var etag: String? = if (remote?.metaPresent == true) remote.metaEtag else null
-        var present = remote?.metaPresent == true
-        repeat(2) {
-            val condition = if (!present) PutCondition.CreateOnly else PutCondition.IfMatch(etag ?: return false)
-            when (dav.put(path, bytes, condition)) {
-                is DavOk -> return true
-                is DavFailure.PreconditionFailed -> {
-                    when (val s = dav.stat(path)) {
-                        is DavOk -> {
-                            etag = s.value.etag
-                            present = true
-                        }
-                        is DavFailure.NotFound -> present = false
-                        is DavFailure -> return false
-                    }
-                }
-                else -> return false
-            }
-        }
-        return false
+        val present = remote?.metaPresent == true
+        val condition = if (!present) PutCondition.CreateOnly else PutCondition.IfMatch(remote?.metaEtag ?: return false)
+        return dav.put(path, bytes, condition) is DavOk
     }
 
     /** Downloads the remote state into a temp file and checks it is what the sidecar says. */
@@ -1234,7 +1229,7 @@ internal class CloudStates(
         when (r) {
             is DavFailure -> {
                 tmp.delete()
-                report.errors.add("${game.title}: download failed ($r)")
+                report.fail("${game.title}: download failed ($r)")
                 return null
             }
             is DavOk -> {
@@ -1280,7 +1275,7 @@ internal class CloudStates(
             report.pulled.add(game.title)
             return true
         } catch (e: Exception) {
-            report.errors.add("${game.title}: the cloud state was not put in place (${e.javaClass.simpleName})")
+            report.fail("${game.title}: the cloud state was not put in place (${e.javaClass.simpleName})")
             return false
         } finally {
             file.delete()

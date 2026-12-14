@@ -31,6 +31,8 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
     var etagOnPut = true
     /** A stop (cancel/time cap) between the state PUT and its sidecar: every sidecar PUT fails like a cut request. */
     var failMetaPut = false
+    /** Called at the start of every PUT (a test makes another device write first). */
+    var beforePut: ((String) -> Unit)? = null
     val timeouts = ArrayList<DavTimeouts>()
     /** What the server really stores for a PUT (a broken server): identity by default. */
     var mangle: (path: String, bytes: ByteArray) -> ByteArray = { _, b -> b }
@@ -77,6 +79,7 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
 
     override fun put(path: String, bytes: ByteArray, condition: PutCondition): DavResult<DavPutResult> {
         log("PUT $path $condition")?.let { return it }
+        beforePut?.invoke(path)
         if (failMetaPut && path.endsWith(".meta")) return DavFailure.Network("cut")
         if (path.substringBeforeLast('/') !in dirs) return DavFailure.Conflict(path)
         val old = files[path]
@@ -313,6 +316,21 @@ class CloudStatesTest {
     }
 
     @Test
+    fun aRepairGivesUpWhenAnotherDeviceWroteTheSidecarFirst() {
+        val dav = StateFakeDav()
+        val r = rig(dav)
+        r.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
+        r.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
+        dav.failMetaPut = true
+        r.states.pushAfterExit(game, stateWritten = true)
+        dav.failMetaPut = false
+        dav.beforePut = { path -> if (path == metaPath) { dav.beforePut = null; dav.seed(metaPath, "OTHER DEVICE".toByteArray()) } }
+        r.states.syncAll(library, automatic = false)
+        assertEquals("OTHER DEVICE", dav.text(metaPath)) // never overwritten by the repair
+        assertTrue(dav.requests.none { it.startsWith("PUT $metaPath") && it.contains("IfMatch") }) // no retry with a newer etag
+    }
+
+    @Test
     fun aRepairNeverBlessesAFileThatIsNotTheRecordedContent() {
         val dav = StateFakeDav()
         val r = rig(dav)
@@ -326,6 +344,21 @@ class CloudStatesTest {
         assertTrue(rep.pushed.isEmpty())
         assertNull(dav.files[metaPath])
         assertNull(r.index.pending("mGBA", "Zelda"))
+    }
+
+    @Test
+    fun aFailureAfterAStopIsCountedNotListed() {
+        val dav = StateFakeDav()
+        val r = rig(dav)
+        r.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
+        r.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
+        dav.down = true
+        val control = RunControl()
+        val rep = control.run(0) { control.cancelAll(); r.states.pushAfterExit(game, stateWritten = true) }
+        assertTrue(rep.errors.isEmpty())
+        assertTrue(rep.problems > 0 || rep.pushed.isEmpty())
+        val rep2 = r.states.pushAfterExit(game, stateWritten = true) // not stopped: a failure is listed
+        assertTrue(rep2.errors.isNotEmpty())
     }
 
     @Test

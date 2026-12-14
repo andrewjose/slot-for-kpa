@@ -44,6 +44,9 @@ import java.util.concurrent.FutureTask
 
 /** Texts of the Cloud Saves page and its toasts. */
 internal object CloudUiText {
+    /** The saves part used up the time cap: the save states wait for the next run. */
+    const val STATES_SKIPPED = "Save states not synced: the time cap is used up. Press SYNC NOW to continue."
+
     /**
      * Do the save states follow the saves part of a SYNC NOW? Not after a cancel or a time cap (the toast says
      * "press SYNC NOW to continue"), and not when the cap is used up; the states get what is left of one cap.

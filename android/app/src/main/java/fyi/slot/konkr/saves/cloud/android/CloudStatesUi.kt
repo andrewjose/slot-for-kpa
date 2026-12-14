@@ -472,6 +472,7 @@ internal class CloudStatesUi(
         // never gets here: CloudUi.syncAll skips the states then), not a second full cap.
         val budget = CancelScope.current()?.remainingMs()
         if (budget != null && budget < 1_000L) {
+            toast(CloudUiText.STATES_SKIPPED)
             onDone?.invoke(null)
             return
         }
