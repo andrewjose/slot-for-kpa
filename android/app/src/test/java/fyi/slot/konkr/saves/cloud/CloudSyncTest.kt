@@ -1905,4 +1905,24 @@ class CloudSyncTest {
             assertTrue(dev.sync.pendingConflicts().isEmpty())
         }
     }
+
+    @Test fun e4EtagsAreComparedByTheirContentNotTheirSpelling() {
+        val sha = "a".repeat(64)
+        assertTrue(CloudLayout.sameEtag("\"sha256-$sha\"", "W/\"sha256-$sha\""))
+        assertTrue(CloudLayout.sameEtag("\"abc\"", "W/\"abc-gzip\""))
+        assertTrue(CloudLayout.sameEtag("\"abc-br\"", "abc"))
+        assertFalse(CloudLayout.sameEtag("\"abc\"", "\"abd\""))
+        assertFalse(CloudLayout.sameEtag("\"sha256-$sha\"", "\"sha256-${"b".repeat(64)}\""))
+    }
+
+    @Test fun e1ACancelAfterTheSavesPartKeepsTheStatesFromStarting() {
+        val rc = RunControl()
+        val follows = rc.run(0L) { token ->
+            token.cancel() // CANCEL SYNC right after the saves part reported "not stopped"
+            fyi.slot.konkr.saves.cloud.android.CloudUiText.statesFollow(null ?: CancelScope.stopped(), CancelScope.current()?.remainingMs())
+        }
+        assertFalse(follows)
+        val runs = rc.run(0L) { fyi.slot.konkr.saves.cloud.android.CloudUiText.statesFollow(null ?: CancelScope.stopped(), null) }
+        assertTrue(runs)
+    }
 }

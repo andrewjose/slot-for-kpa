@@ -22,6 +22,8 @@ Review fixes, group 2 (UI): answers work in every Sync Mode; SYNC THIS GAME's st
 
 Delta review fixes, group 1: blank/size questions on extra save files (.nv/.mcr/.flash/.ngf) can be answered; Clean Up never pairs a resume state or clock with the wrong save; autosave backups of a temporarily missing game are kept 30 days from when it went missing, follow a Clean Up rename even without cloud, keep the state in use, the newest per game and the right "last good" flags, and survive concurrent use (section 11.6).
 
+Delta review fixes, group 2: a cancel stops the save-state part too; a cloud state of a game whose version cannot be checked can be pulled after a second, plain confirmation; scrolling screens open at their headline; ETags from other WebDAV servers compare correctly; answers respect Clean Up and CANCEL SYNC; more messages are redacted; the prune script keeps the pictures of live and kept states (section 11.7).
+
 Stage 2/3, UI:
 - **CHOOSE A SAVE cards.** Each copy is a card with the picture of its paired resume state (when there is one), size, saved time, device and what is special about it; tap a card (touch) or select it to choose, with one confirmation. The old rows stay; the controller works as before. Eject state pictures go to the server as create-only `<stem>.p-<hash>.png`.
 - **SYNC THIS GAME** (Save Backups): one game, saves then states, in every Sync Mode once a server is set; a paused game only after "sync it this once".

@@ -847,11 +847,11 @@ internal class CloudStatesUi(
     }
 
     /** CLOUD COPIES: a listed state into a manual slot (network thread). The slot, or why not. */
-    fun pullStateCopy(game: LibraryGame, copy: StateCopy): Pair<String?, String?> {
+    fun pullStateCopy(game: LibraryGame, copy: StateCopy, allowUnknownRom: Boolean = false): Pair<String?, String?> {
         handRuns.incrementAndGet()
         try {
             val e = engine(anyMode = true) ?: return null to "cloud save states are off (OPTIONS > SYNC SAVE STATES)"
-            return e.pullStateCopy(game, copy)
+            return e.pullStateCopy(game, copy, allowUnknownRom)
         } catch (x: Exception) {
             return null to x.javaClass.simpleName
         } finally {

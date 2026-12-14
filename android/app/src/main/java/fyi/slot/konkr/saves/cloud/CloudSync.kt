@@ -96,6 +96,18 @@ internal object CloudLayout {
     fun shaFromEtag(etag: String?): String? =
         etag?.let { SHA_ETAG.matchEntire(it.trim())?.groupValues?.get(1)?.lowercase() }
 
+    /**
+     * E4: whether two ETags name the same content: the sha-256 when both carry one, else the opaque values without a
+     * weak prefix, quotes and the "-gzip" / "-br" suffix some servers add to a compressed answer.
+     */
+    fun sameEtag(a: String, b: String): Boolean {
+        val sa = shaFromEtag(a)
+        val sb = shaFromEtag(b)
+        if (sa != null && sb != null) return sa == sb
+        fun norm(e: String) = e.trim().removePrefix("W/").trim('"').removeSuffix("-gzip").removeSuffix("-br")
+        return norm(a) == norm(b)
+    }
+
     /** Keys that are synced: a real core folder (not "", not "_..."), safe parts. */
     fun syncable(key: SaveKey): Boolean =
         key.isSafe && key.core.isNotEmpty() && !key.core.startsWith("_")
@@ -979,7 +991,7 @@ internal class CloudSync(
             }
             if (f.bytes.isEmpty()) return PullCopyResult.Failed("the copy is empty")
             // U8: the current file changed since the list was shown: never pull something the player did not see.
-            if (copy.current && copy.etag != null && f.etag != null && f.etag != copy.etag) {
+            if (copy.current && copy.etag != null && f.etag != null && !CloudLayout.sameEtag(f.etag, copy.etag)) {
                 return PullCopyResult.Failed("it changed on the server since you looked; open CLOUD COPIES again")
             }
             if (etagMismatch(f)) return PullCopyResult.Failed("the download does not match the server's checksum")

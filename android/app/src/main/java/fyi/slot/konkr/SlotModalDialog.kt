@@ -152,6 +152,8 @@ internal class SlotModalDialog(
         val next = if (active < 0) 0
             else (active + delta + items.size) % items.size
         items[next].requestFocus()
+        // E3: back on the first row of a scrolling screen: show the headline above it again.
+        if (scrollButtons && next == 0) scroll.post { scroll.smoothScrollTo(0, 0) }
     }
 
     init {
@@ -334,6 +336,8 @@ internal class SlotModalDialog(
         // finish its layout. Start at the top after all inputs are measured.
         if (isRaLogin) scroll.post { scroll.scrollTo(0, 0) }
         (initialFocus ?: fields.firstOrNull() ?: buttons.firstOrNull())?.requestFocus()
+        // E3: a scrolling screen opens at its headline, even when the focused row is further down.
+        if (scrollButtons) scroll.post { scroll.scrollTo(0, 0) }
     }
 
     /** 3.0.20 (U10): the row focused when the dialog opens (default: the first field, else the first row). */

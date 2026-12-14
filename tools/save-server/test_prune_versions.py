@@ -87,6 +87,26 @@ class PruneTest(unittest.TestCase):
         self.assertEqual(prune_versions.run(self.root, 1, True, True, io.StringIO()), [old])
         self.assertTrue(os.path.exists(new))
 
+    def test_live_and_kept_state_pictures_are_never_pruned(self):
+        sdir = os.path.join(self.root, "slot-saves", "_states", "mGBA")
+        live = "a" * 24
+        kept = "b" * 24
+        write(os.path.join(sdir, "Zelda.state.auto"), b"S")
+        write(os.path.join(sdir, "Zelda.state.auto.meta"), ("slot-state-meta 1\nsha256=" + live + "c" * 40 + "\n").encode())
+        write(os.path.join(sdir, "Zelda.a-" + kept + ".state"), b"K", mtime=500)
+        p_live = os.path.join(sdir, "Zelda.p-" + live + ".png")
+        p_kept = os.path.join(sdir, "Zelda.p-" + kept + ".png")
+        p_old = os.path.join(sdir, "Zelda.p-" + "0" * 24 + ".png")
+        p_new = os.path.join(sdir, "Zelda.p-" + "1" * 24 + ".png")
+        write(p_live, b"l", mtime=100)
+        write(p_kept, b"k", mtime=200)
+        write(p_old, b"o", mtime=300)
+        write(p_new, b"n", mtime=400)
+        drop = prune_versions.run(self.root, 1, True, True, io.StringIO())
+        self.assertEqual(drop, [p_old])
+        for p in (p_live, p_kept, p_new):
+            self.assertTrue(os.path.exists(p))
+
     def test_keep_must_be_positive(self):
         with self.assertRaises(ValueError):
             prune_versions.run(self.root, 0, False, False, io.StringIO())

@@ -532,3 +532,13 @@ The sync is a three-way merge per file (this device, the server, and the "base" 
 - **D4:** the autosave backups follow a Clean Up rename even without a cloud server (CloudUi before its early return, and SaveUi when no cloud hook is set).
 - **D5:** the launch backup's origin and "suspect" flags are read in `beforeLaunch` before the launch deletes or uses up the markers, and passed to the queued backup.
 - **D6:** a content already kept is refreshed (newest time, this run's origin/why/suspect) so the state in use is not evicted next. **D7:** the newest backup of every game is protected from the 256 MiB cap. **D8:** backUp / restore / rename / enforceLimits share one lock. **D9:** a slot is free only when none of its files exist (a state without its description is never reused); a rename that cannot move everything lists the old name as an alias instead. **D10:** the ROM is stored as the sha-256 of its file name (any length or script); old backups without it show no ROM warning.
+
+### 11.7 Delta review fixes, group 2 (UI / robustness)
+- **E1:** SYNC NOW and SYNC THIS GAME check the run's token as well as the saves report before starting the states part, so a CANCEL that lands right after the saves part still stops the states.
+- **E2:** a hand pull of a cloud state whose game version cannot be checked (`.cue`/`.m3u`/`.gdi` games, large non-CHD images, a sidecar without a ROM identity) asks a second time ("slot. cannot check which version of the game this save state was made with ... PULL ANYWAY"); two known, different identities are still refused outright.
+- **E3:** CHOOSE A SAVE and CLOUD COPIES (scrolling rows) open at their headline, and going back to the first row scrolls the headline into view again.
+- **E4:** the CLOUD COPIES "changed since you looked" check compares ETags by their sha-256 when both carry one, else without `W/`, quotes and `-gzip` / `-br` (third-party WebDAV servers).
+- **E5:** a CHOOSE A SAVE answer runs inside a cloud run (Clean Up gate, SYNC TIMEOUT, CANCEL SYNC) in every Sync Mode and is refused while Clean Up works.
+- **E6:** the answer's log line and the "Couldn't sync" / "Couldn't read the cloud copies" toasts go through Redact.
+- **E7:** `prune_versions.py --states` never drops the picture of the live eject state (its `.meta` sha) or of a kept `.a-` state.
+- Device-only (compiled by CI, not unit-tested): D5 flag capture at launch, E3 scrolling, E5 refusal.

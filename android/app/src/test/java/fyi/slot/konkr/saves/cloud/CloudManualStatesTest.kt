@@ -590,11 +590,18 @@ class CloudManualStatesTest {
         a.states.syncAll(library, automatic = false)
         val b = rig(dav, "B")
         val m = (b.states.listStateCopies(game) as DavOk).value.single { it.manual }
+        // E2: an identity that cannot be known asks a second time (UNKNOWN_ROM), then goes in when confirmed
         b.manual.rom = null
-        assertTrue(b.states.pullStateCopy(game, m).second!!.contains("could not be read"))
+        assertEquals(ManualStateSync.UNKNOWN_ROM, b.states.pullStateCopy(game, m).second)
+        assertEquals(".state", b.states.pullStateCopy(game, m, allowUnknownRom = true).first)
         b.manual.rom = sha256Hex("rom-A".toByteArray())
+        b.manual.slots.remove(".state")
         val noRom = m.copy(meta = m.meta!!.copy(rom = RomIdentity.NONE))
-        assertTrue(b.states.pullStateCopy(game, noRom).second!!.contains("does not say"))
+        assertEquals(ManualStateSync.UNKNOWN_ROM, b.states.pullStateCopy(game, noRom).second)
+        // two known, different identities: refused even when confirmed
+        b.manual.rom = sha256Hex("rom-B".toByteArray())
+        assertTrue(b.states.pullStateCopy(game, m, allowUnknownRom = true).second!!.contains("another version"))
+        b.manual.rom = sha256Hex("rom-A".toByteArray())
         assertEquals(".state", b.states.pullStateCopy(game, m).first)
     }
 }

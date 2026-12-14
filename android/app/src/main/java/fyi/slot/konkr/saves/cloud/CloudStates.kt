@@ -1366,13 +1366,13 @@ internal class CloudStates(
     }
 
     /** 3.0.20 CLOUD COPIES: [copy] into a manual slot (see [ManualStateSync.pullByHand]); the slot, or why not. */
-    fun pullStateCopy(game: LibraryGame, copy: StateCopy): Pair<String?, String?> {
+    fun pullStateCopy(game: LibraryGame, copy: StateCopy, allowUnknownRom: Boolean = false): Pair<String?, String?> {
         val m = manual ?: return null to "manual save states are not set up on this device"
         val meta = copy.meta ?: return null to "it has no description on the server (still being uploaded?)"
         if (isPlaying()) return null to "a game is running"
         if (!tryLock(StateLimits.EXIT_LOCK_WAIT_MS)) return null to "a state sync is running"
         try {
-            return m.pullByHand(game, copy.path, meta, copy.picturePath)
+            return m.pullByHand(game, copy.path, meta, copy.picturePath, allowUnknownRom)
         } finally {
             lock.unlock()
         }

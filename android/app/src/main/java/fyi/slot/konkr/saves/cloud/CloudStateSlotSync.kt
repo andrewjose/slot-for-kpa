@@ -404,15 +404,16 @@ internal class ManualStateSync(
      * server and unchanged (an unsent one is never evicted). Same checks as a sync pull: the content must match the
      * sidecar, and a state made with another ROM is refused. Returns the slot suffix, or why it was not done.
      */
-    fun pullByHand(game: LibraryGame, path: String, meta: StateMeta, thumbPath: String?): Pair<String?, String?> {
+    fun pullByHand(game: LibraryGame, path: String, meta: StateMeta, thumbPath: String?, allowUnknownRom: Boolean = false): Pair<String?, String?> {
         val core = game.core
         val stem = game.saveStem
         if (meta.core != core) return null to "it was made by another core"
-        // U4: the same ROM rule as the automatic pull: an unknown ROM on either side is refused too.
+        // U4/E2: two known, different ROM identities are refused outright. An identity that cannot be known (.cue /
+        // .m3u / .gdi games, large non-CHD images, a sidecar without one) is refused only until the player confirms a
+        // second time (UNKNOWN_ROM): slot. then cannot check which version of the game the state belongs to.
         val rom = try { localIo.call { local.romIdentity(game) } } catch (e: Exception) { null }
-        if (rom == null) return null to "this game's ROM could not be read to compare it"
-        if (meta.rom == RomIdentity.NONE) return null to "the cloud state does not say which ROM it was made with"
-        if (rom != meta.rom) return null to "it was made with another version of the game (ROM)"
+        if (rom != null && meta.rom != RomIdentity.NONE && rom != meta.rom) return null to "it was made with another version of the game (ROM)"
+        if ((rom == null || meta.rom == RomIdentity.NONE) && !allowUnknownRom) return null to UNKNOWN_ROM
         val tmp = tempFile("hdown")
         val thumb = tempFile("hdownthumb")
         try {
@@ -448,6 +449,11 @@ internal class ManualStateSync(
             tmp.delete()
             thumb.delete()
         }
+    }
+
+    companion object {
+        /** E2: [pullByHand]'s answer when the ROM cannot be checked: ask once more, then call with allowUnknownRom. */
+        const val UNKNOWN_ROM = "UNKNOWN_ROM"
     }
 
     private fun tempFile(kind: String): File {

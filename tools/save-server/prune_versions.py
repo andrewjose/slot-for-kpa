@@ -102,6 +102,37 @@ def state_groups(root):
     return groups
 
 
+def picture_sha(path):
+    m = re.search(r"\.p-([0-9a-f]{24})\.png$", os.path.basename(path))
+    return m.group(1) if m else None
+
+
+def live_picture_shas(root):
+    """(core, stem, sha24) of the live eject state (from its .meta sha256=) and of every kept .a- state."""
+    out = set()
+    base = os.path.join(root, "slot-saves", "_states")
+    if not os.path.isdir(base):
+        return out
+    for core in os.listdir(base):
+        cdir = os.path.join(base, core)
+        if not os.path.isdir(cdir):
+            continue
+        for name in os.listdir(cdir):
+            m = KEPT_STATE_RE.match(name)
+            if m:
+                out.add((core, m.group("stem"), name[len(m.group("stem")) + 3:][:24]))
+            elif name.endswith(".state.auto.meta"):
+                stem = name[: -len(".state.auto.meta")]
+                try:
+                    with open(os.path.join(cdir, name), "r", encoding="utf-8", errors="replace") as fh:
+                        for line in fh:
+                            if line.startswith("sha256="):
+                                out.add((core, stem, line.strip()[7:31]))
+                except OSError:
+                    pass
+    return out
+
+
 def run(root, keep, states, apply, out=sys.stdout):
     if keep < 1:
         raise ValueError("--keep must be at least 1")
@@ -112,7 +143,11 @@ def run(root, keep, states, apply, out=sys.stdout):
             print("_versions/%s/%s (.%s): keep %d, prune %d" % (key[0], key[1], key[2], len(kept), len(drop)), file=out)
             to_drop += drop
     if states:
+        protected = live_picture_shas(root)
         for key, files in sorted(state_groups(root).items()):
+            if key[2] == "state pictures":
+                # E7: a picture of the live eject state or of a kept state is never pruned.
+                files = [f for f in files if (key[0], key[1], picture_sha(f[0])) not in protected]
             kept, drop = plan_group(files, keep)
             if drop:
                 print("_states/%s/%s %s: keep %d, prune %d" % (key[0], key[1], key[2], len(kept), len(drop)), file=out)

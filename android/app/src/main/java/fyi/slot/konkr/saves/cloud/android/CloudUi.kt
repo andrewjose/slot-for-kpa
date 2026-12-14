@@ -734,7 +734,8 @@ internal class CloudUi(
         CloudUiText.statusAfter(outcome, now())?.let { prefs.lastStatus = it }
         when (outcome) {
             // A cancelled or timed-out saves run takes the save states with it ("press SYNC NOW to continue").
-            is SyncOutcome.Done -> if (!CloudUiText.statesFollow(outcome.report.stopped, CancelScope.current()?.remainingMs())) {
+            // E1: a cancel that landed after the saves part finished still keeps the states from starting.
+            is SyncOutcome.Done -> if (!CloudUiText.statesFollow(outcome.report.stopped ?: CancelScope.stopped(), CancelScope.current()?.remainingMs())) {
                 finished(e.sync, outcome.report, interactive)
             } else if (interactive && states.enabled) {
                 // SYNC NOW: one report for saves and save states, once the states are done.
@@ -752,7 +753,7 @@ internal class CloudUi(
             SyncOutcome.GameRunning -> if (interactive) toast(CloudUiText.BLOCKED)
             SyncOutcome.AlreadyRunning -> if (interactive) toast("A cloud sync is already running.")
             SyncOutcome.NotStarted -> {}
-            is SyncOutcome.Unreachable -> if (interactive) toast("Couldn't sync: ${CloudUiText.describe(outcome.failure)}.")
+            is SyncOutcome.Unreachable -> if (interactive) toast(redact("Couldn't sync: ${CloudUiText.describe(outcome.failure)}."))
         }
     }
 
@@ -930,7 +931,7 @@ internal class CloudUi(
                         val report = outcome.report
                         // U2: the states get what is left of the same cap, and nothing when under 1 s is left.
                         val remaining = CancelScope.current()?.remainingMs()
-                        if (!CloudUiText.statesFollow(report.stopped, remaining)) {
+                        if (!CloudUiText.statesFollow(report.stopped ?: CancelScope.stopped(), remaining)) {
                             finished(e.sync, report, interactive = true)
                         } else {
                             states.syncThisGame(game, override, remaining?.coerceAtLeast(1L)) { statesReport ->
@@ -941,7 +942,7 @@ internal class CloudUi(
                     SyncOutcome.GameRunning -> toast(CloudUiText.BLOCKED)
                     SyncOutcome.AlreadyRunning -> toast("A cloud sync is already running.")
                     SyncOutcome.NotStarted -> toast(CloudUiText.FIRST_SYNC_FIRST)
-                    is SyncOutcome.Unreachable -> toast("Couldn't sync: ${CloudUiText.describe(outcome.failure)}.")
+                    is SyncOutcome.Unreachable -> toast(redact("Couldn't sync: ${CloudUiText.describe(outcome.failure)}."))
                     is SyncOutcome.NeedsFirstSyncConfirmation -> toast(CloudUiText.FIRST_SYNC_FIRST)
                 }
             }
@@ -980,7 +981,7 @@ internal class CloudUi(
             }
             when (val s = listed.first) {
                 is DavFailure -> {
-                    toast("Couldn't read the cloud copies: ${CloudUiText.describe(s)}.")
+                    toast(redact("Couldn't read the cloud copies: ${CloudUiText.describe(s)}."))
                     ui { back() }
                 }
                 is DavOk -> ui { copiesPage(game, s.value, listed.second, here?.takeIf { !it.isDir }?.let { it.size to it.mtime }, back) }
@@ -1052,16 +1053,21 @@ internal class CloudUi(
         }
     }
 
-    private fun confirmPullState(game: LibraryGame, copy: fyi.slot.konkr.saves.cloud.StateCopy, back: () -> Unit) {
-        screen("PULL THIS STATE", CloudUiText.pullStateQuestion(game.title, copy), onExit = back) {
-            go("PUT IN A STATE SLOT") {
+    private fun confirmPullState(game: LibraryGame, copy: fyi.slot.konkr.saves.cloud.StateCopy, back: () -> Unit, unknownRom: Boolean = false) {
+        val question = if (unknownRom) CloudUiText.UNKNOWN_ROM_QUESTION else CloudUiText.pullStateQuestion(game.title, copy)
+        screen("PULL THIS STATE", question, onExit = back) {
+            go(if (unknownRom) "PULL ANYWAY" else "PUT IN A STATE SLOT") {
                 if (isPlaying()) {
                     toast(CloudUiText.BLOCKED)
                     back()
                     return@go
                 }
                 network("pull a cloud state") {
-                    val (slot, why) = runCapped { states.pullStateCopy(game, copy) }
+                    val (slot, why) = runCapped { states.pullStateCopy(game, copy, allowUnknownRom = unknownRom) }
+                    if (slot == null && why == fyi.slot.konkr.saves.cloud.ManualStateSync.UNKNOWN_ROM) {
+                        ui { confirmPullState(game, copy, back, unknownRom = true) } // E2: the second, named confirmation
+                        return@network
+                    }
                     toast(if (slot != null) "The state is in slot ${CloudUiText.slotName(slot)} of ${game.title}." else redact("Couldn't pull it: $why."))
                     ui { back() }
                 }
@@ -1182,6 +1188,11 @@ internal class CloudUi(
             toast(CloudUiText.BLOCKED)
             return
         }
+        // E5: not while Clean Up Save Names works (it renames what the answer would write).
+        if (CloudRuns.control.exclusiveHeld) {
+            toast("Clean Up Save Names is working; answer again when it has finished.")
+            return
+        }
         network("conflict choice") {
             // U1: a question from SYNC THIS GAME can be answered in any Sync Mode (OFF included).
             val e = engine(anyMode = true)
@@ -1189,9 +1200,10 @@ internal class CloudUi(
                 toast("Cloud sync is off or not set up.")
                 return@network
             }
-            val r = e.sync.resolve(c, resolution)
+            // E5: inside a run (the read side of the Clean Up gate, SYNC TIMEOUT, CANCEL SYNC), in every Sync Mode.
+            val r = runCapped { e.sync.resolve(c, resolution) }
             CloudStatusHub.machine.setPending(e.sync.pendingConflicts().size)
-            Log.i(TAG, "Cloud saves: ${c.game.title} ${c.key.ext} -> $resolution: $r")
+            Log.i(TAG, redact("Cloud saves: ${c.game.title} ${c.key.ext} -> $resolution: $r"))
             toast(redact(CloudUiText.resolved(r, c.game.title)))
             ui { conflictsFlow(list, index + 1) }
         }

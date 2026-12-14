@@ -358,6 +358,11 @@ internal object CloudUiText {
 
     // --- 3.0.20: SYNC THIS GAME and CLOUD COPIES ---------------------------------------------------
 
+    /** E2: the second confirmation when a state's game version cannot be checked. */
+    const val UNKNOWN_ROM_QUESTION = "slot. cannot check which version of the game this save state was made with " +
+        "(this game's ROM, or the state's description, has no identity slot. can compare). A state from another version " +
+        "may not load or may behave wrongly. Pull it anyway?"
+
     const val FIRST_SYNC_FIRST = "Do the first cloud sync first: SYNC NOW on the Cloud Saves page shows its plan."
 
     fun syncPausedQuestion(title: String): String =
