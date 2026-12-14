@@ -481,7 +481,7 @@ internal class CloudStatesUi(
             try {
                 val e = engine() ?: return@background
                 // The library as it is when this runs (a Clean Up may have renamed stems while it waited).
-                val current = try { localIo.call { saves.library() } } catch (x: Exception) { library }
+                val current = try { localIo.call { saves.library() } } catch (x: Exception) { null } ?: return@background // never sync under a stale stem
                 report = tracked { e.syncAll(current, automatic = !interactive) }
                 reportDone(report, interactive, toast = onDone == null)
             } finally {
@@ -508,7 +508,7 @@ internal class CloudStatesUi(
             background("upload after eject") {
                 val e = engine() ?: return@background
                 if (manualMode()) return@background // MANUAL: states move only on SYNC NOW
-                val current = try { localIo.call { saves.refreshed(game) } } catch (x: Exception) { game } ?: return@background
+                val current = try { localIo.call { saves.refreshed(game) } } catch (x: Exception) { null } ?: return@background // gone or unreadable: skip, never push under a stale stem
                 val report = tracked { e.pushAfterExit(current, stateWritten, automatic = true) }
                 if (report.errors.isNotEmpty()) Log.w(TAG, "Cloud state of ${game.title}: ${report.errors}")
                 if (!report.isEmpty) prefs.lastStatus = prefs.lastStatus.substringBefore(" | ") + " | " + report.summary()

@@ -243,7 +243,7 @@ internal object RomIdentity {
         if (big && !ext.equals("chd", ignoreCase = true)) return null
         val stamp = if (mtime > 0L) mtime else fingerprint(size, readAt)
         if (cancelled()) return null
-        cache?.get(uri, size, stamp)?.let { return it }
+        (if (mtime > 0L) cache?.get(uri, size, stamp) else cache?.sessionGet(uri, size, stamp))?.let { return it }
         val md = java.security.MessageDigest.getInstance("SHA-256")
         if (!big) {
             md.update("slot-rom 2|full|$size|".toByteArray(Charsets.UTF_8))
@@ -269,11 +269,11 @@ internal object RomIdentity {
             }
         }
         val id = hex(md.digest())
-        cache?.put(uri, size, stamp, id)
+        if (mtime > 0L) cache?.put(uri, size, stamp, id) else cache?.sessionPut(uri, size, stamp, id)
         return id
     }
 
-    /** A cheap stand-in for an unknown mtime: 63 bits of sha-256 over the size, the first and last 64 KiB and 16 x 4 KiB spread across the file. */
+    /** A cheap stand-in for an unknown mtime (only valid for one app session): 63 bits of sha-256 over the size, the first and last 64 KiB and 16 x 4 KiB spread across the file. */
     private fun fingerprint(size: Long, readAt: (Long, Int) -> ByteArray): Long {
         val md = java.security.MessageDigest.getInstance("SHA-256")
         md.update("fp|$size|".toByteArray(Charsets.UTF_8))
@@ -312,6 +312,16 @@ internal class RomIdentityCache(private val file: File?) {
         } catch (e: IOException) {
             // recomputed when needed
         }
+    }
+
+    /** Identities of ROMs whose provider gives no mtime: kept in memory only (hashed once per app session, never persisted). */
+    private val session = HashMap<String, Entry>()
+
+    @Synchronized fun sessionGet(uri: String, size: Long, stamp: Long): String? =
+        session[uri]?.takeIf { it.size == size && it.mtime == stamp }?.id
+
+    @Synchronized fun sessionPut(uri: String, size: Long, stamp: Long, id: String) {
+        session[uri] = Entry(size, stamp, id)
     }
 
     @Synchronized fun get(uri: String, size: Long, mtime: Long): String? {

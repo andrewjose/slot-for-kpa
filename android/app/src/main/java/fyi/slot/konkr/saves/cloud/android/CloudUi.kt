@@ -211,6 +211,8 @@ internal class CloudUi(
                     }
                     marks.markStale(core, plain)
                     states.forgetKey(core, plain)
+                    // What was recorded under the old hashed name (eject base, pending, rom=none uploads) is moot now.
+                    states.forgetKey(core, game.saveStem)
                 }
                 Log.i(TAG, "Cloud saves: ${game.title} renamed to its plain save name, sync will ask")
             }

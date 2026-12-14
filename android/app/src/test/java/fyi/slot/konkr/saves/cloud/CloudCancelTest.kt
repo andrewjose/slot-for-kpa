@@ -142,10 +142,14 @@ class CloudCancelTest {
         val headPatched = data.copyOf().also { it[10] = 7 }
         ident(headPatched, mtime = 0, cache = cache, opens = opens)
         assertEquals(4, opens[0])
+        // ... but only for this app session: a new process (new cache object) hashes in full again
+        val before = opens[0]
+        ident(data, mtime = 0, cache = RomIdentityCache(f), opens = opens)
+        assertEquals(before + 1, opens[0])
         // a change at one of the 16 middle samples is seen too (not only the head and tail)
         val middlePatched = data.copyOf().also { it[data.size * 5 / 17 + 100] = 7 }
         ident(middlePatched, mtime = 0, cache = cache, opens = opens)
-        assertEquals(5, opens[0])
+        assertEquals(before + 2, opens[0])
         f.delete()
     }
 
@@ -217,5 +221,40 @@ class CloudCancelTest {
             "x"
         }
         assertEquals(CancelToken.Reason.CANCELLED, seenStopped.get())
+    }
+
+    @Test fun theWaitForAnExclusiveSectionDoesNotCountAgainstTheTimeCap() {
+        var ns = 0L
+        val control = RunControl { ns }
+        val stoppedInBlock = java.util.concurrent.atomic.AtomicReference<CancelToken.Reason?>(CancelToken.Reason.CANCELLED)
+        val done = java.util.concurrent.CountDownLatch(1)
+        control.exclusive {
+            val t = Thread { control.run(1_000) { stoppedInBlock.set(CancelScope.stopped()); done.countDown() } }
+            t.start()
+            while (!control.running) Thread.sleep(5)
+            ns += 60_000L * 1_000_000L // a minute passes while Clean Up holds the gate: far over the 1 s cap
+            "x"
+        }
+        assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        assertNull(stoppedInBlock.get()) // the cap started when the lock was taken
+    }
+
+    @Test fun anInterruptedWaitCountsAsCancelledAndKeepsTheInterruptFlag() {
+        val control = RunControl()
+        val flag = java.util.concurrent.atomic.AtomicBoolean(false)
+        val reason = java.util.concurrent.atomic.AtomicReference<CancelToken.Reason?>()
+        control.exclusive {
+            val t = Thread {
+                Thread.currentThread().interrupt()
+                control.run(0) { reason.set(CancelScope.stopped()) }
+                flag.set(Thread.currentThread().isInterrupted)
+            }
+            t.start()
+            t.join(5000)
+            "x"
+        }
+        assertEquals(CancelToken.Reason.CANCELLED, reason.get())
+        assertTrue(flag.get())
+        assertFalse(control.running)
     }
 }

@@ -501,6 +501,7 @@ internal class StateIndex(private val file: File?, private val account: String) 
         hashes.remove(id(core, stem))
         declined.remove(id(core, stem))
         pending.remove(id(core, stem))
+        noRom.remove(id(core, stem))
     }
 
     fun setBase(core: String, stem: String, base: Base?) = update(core, stem, base?.etag.orEmpty()) {

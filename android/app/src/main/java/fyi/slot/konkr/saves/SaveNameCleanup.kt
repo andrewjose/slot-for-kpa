@@ -153,8 +153,10 @@ internal class SaveNameCleanup(
         if (entry == null) return false
         return try {
             val cur = place.store.read(SaveStorePaths.join(place.dir, name), limitOf(place)) ?: return false
-            if (cur.size.toLong() == entry.size) return sha256Hex(cur) == entry.sha
-            if (cur.size.toLong() > entry.size || twin == null) return false
+            // The entry we were about to write, or (an overwrite that may not have happened) the one it replaces.
+            if (cur.size.toLong() == entry.size && sha256Hex(cur) == entry.sha) return true
+            entry.old?.let { o -> if (cur.size.toLong() == o.size && sha256Hex(cur) == o.sha) return true }
+            if (cur.size.toLong() >= entry.size || twin == null) return false
             val t = place.store.read(SaveStorePaths.join(place.dir, twin), limitOf(place)) ?: return false
             t.size.toLong() == entry.size && sha256Hex(t) == entry.sha && t.copyOfRange(0, cur.size).contentEquals(cur)
         } catch (e: Exception) {
@@ -255,11 +257,13 @@ internal class SaveNameCleanup(
                         journal.remove(listOf(key))
                         return false
                     }
-                    journal.put(key, entry)
+                    // Both entries stay accepted until the write is confirmed: a crash in between leaves either file.
+                    journal.put(key, entry.copy(old = oldEntry?.copy(old = null)))
                     if (!store.write(to, bytes, createOnly = false)) {
-                        cleanKey(copy.place, to, key, bytes, oldEntry, copy.from)
+                        cleanKey(copy.place, to, key, bytes, oldEntry, copy.from, allowPrefix = true)
                         return false
                     }
+                    journal.put(key, entry) // confirmed: collapse to the new entry
                 } else {
                     // Write the intent down first: a crash or a short SAF write after this still counts as ours.
                     journal.put(key, entry)
@@ -274,7 +278,7 @@ internal class SaveNameCleanup(
                 val mtime = store.stat(from)?.mtime ?: 0L
                 if (mtime > 0) store.setMtime(to, mtime)
             } catch (e: Exception) {
-                cleanKey(copy.place, SaveStorePaths.join(copy.place.dir, copy.to), key, bytes, oldEntry, copy.from)
+                cleanKey(copy.place, SaveStorePaths.join(copy.place.dir, copy.to), key, bytes, oldEntry, copy.from, allowPrefix = copy.overwrite)
                 return false
             }
         }
@@ -286,7 +290,7 @@ internal class SaveNameCleanup(
      * holds the old bytes (an overwrite that failed before touching it), the NEW entry when it holds the new bytes
      * or a strict prefix of them that the hashed twin ([from]) can still prove; otherwise no key.
      */
-    private fun cleanKey(place: Place, path: String, key: String, bytes: ByteArray?, old: JournalEntry?, from: String) {
+    private fun cleanKey(place: Place, path: String, key: String, bytes: ByteArray?, old: JournalEntry?, from: String, allowPrefix: Boolean) {
         try {
             val cur = place.store.read(path, limitOf(place))
             if (cur != null) {
@@ -294,7 +298,7 @@ internal class SaveNameCleanup(
                 if (bytes != null) {
                     val fresh = JournalEntry(bytes.size.toLong(), sha256Hex(bytes))
                     if (cur.contentEquals(bytes)) { journal.put(key, fresh); return }
-                    if (cur.size < bytes.size) {
+                    if (allowPrefix && cur.size < bytes.size) {
                         val twin = place.store.read(SaveStorePaths.join(place.dir, from), limitOf(place))
                         if (twin != null && twin.contentEquals(bytes) && bytes.copyOfRange(0, cur.size).contentEquals(cur)) { journal.put(key, fresh); return }
                     }
@@ -384,7 +388,7 @@ internal class SaveNameCleanup(
 }
 
 /** Size and sha-256 of the bytes a cleanup wrote to a plain-name file. */
-internal data class JournalEntry(val size: Long, val sha: String)
+internal data class JournalEntry(val size: Long, val sha: String, val old: JournalEntry? = null)
 
 /** The plain-name files a cleanup created and has not committed yet, by real store identity (see [SaveNameCleanup]). */
 internal interface CleanupJournal {
@@ -413,7 +417,10 @@ internal class FileCleanupJournal(private val file: File) : CleanupJournal {
             for (line in file.readLines(Charsets.UTF_8)) {
                 val p = line.split('\t')
                 val size = p.getOrNull(1)?.toLongOrNull()
-                if (p.size == 3 && p[0].isNotEmpty() && size != null) map[p[0]] = JournalEntry(size, p[2])
+                val oldSize = p.getOrNull(3)?.toLongOrNull()
+                if ((p.size == 3 || (p.size == 5 && oldSize != null)) && p[0].isNotEmpty() && size != null) {
+                    map[p[0]] = JournalEntry(size, p[2], if (p.size == 5) JournalEntry(oldSize!!, p[4]) else null)
+                }
             }
         } catch (e: IOException) {
             // an unreadable journal only means leftovers block until the player decides
@@ -439,7 +446,7 @@ internal class FileCleanupJournal(private val file: File) : CleanupJournal {
         try {
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(map.entries.joinToString("") { (k, v) -> "$k\t${v.size}\t${v.sha}\n" }, Charsets.UTF_8)
+            tmp.writeText(map.entries.joinToString("") { (k, v) -> "$k\t${v.size}\t${v.sha}" + (v.old?.let { "\t${it.size}\t${it.sha}" } ?: "") + "\n" }, Charsets.UTF_8)
             if (!tmp.renameTo(file)) { file.writeText(tmp.readText()); tmp.delete() }
         } catch (e: IOException) {
             // best effort

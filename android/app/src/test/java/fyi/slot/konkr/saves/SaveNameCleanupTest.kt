@@ -486,4 +486,44 @@ class SaveNameCleanupTest {
         assertEquals(listOf(game), c.execute(c.preview(listOf(game))).failed)
         assertEquals(listOf(game.uri), seen)
     }
+
+    @Test fun aCrashBetweenTheJournalAndTheOverwriteLeavesTheOldFileStillOurs() {
+        put(saves, "mGBA/$hashed.srm", "SRAM v1")
+        val journal = MemoryCleanupJournal()
+        val c1 = journalOver(false, journal, saves)
+        c1.execute(c1.preview(listOf(game)))
+        put(saves, "mGBA/$hashed.srm", "SRAM v2 after play")
+        // the process dies right after the journal got the new entry and before the file was replaced
+        val crashing = object : SaveStore by saves {
+            override fun write(path: String, bytes: ByteArray, createOnly: Boolean): Boolean = throw Error("process killed")
+        }
+        val c2 = journalOver(true, journal, crashing)
+        try { c2.execute(c2.preview(listOf(game))) } catch (e: Error) { /* the "crash" */ }
+        assertEquals("SRAM v1", text(saves, "mGBA/Game.srm"))
+        val c3 = journalOver(true, journal, saves)
+        assertEquals(1, c3.preview(listOf(game)).ready.size) // not stuck: the old file is still recognised
+        assertEquals(listOf(game), c3.execute(c3.preview(listOf(game))).renamed)
+        assertEquals("SRAM v2 after play", text(saves, "mGBA/Game.srm"))
+    }
+
+    @Test fun aFailedCreateOnlyWriteThatLeavesAShortFileKeepsNoKey() {
+        put(saves, "mGBA/$hashed.srm", "FULL SAVE CONTENT")
+        val journal = MemoryCleanupJournal()
+        val shortThenThrow = object : SaveStore by saves {
+            override fun write(path: String, bytes: ByteArray, createOnly: Boolean): Boolean {
+                saves.write(path, bytes.copyOf(4), createOnly)
+                throw java.io.IOException("cut")
+            }
+        }
+        val c = journalOver(true, journal, shortThenThrow)
+        assertEquals(listOf(game), c.execute(c.preview(listOf(game))).failed)
+        assertTrue(journal.load().isEmpty()) // only exact equality counts for a create-only copy
+        assertEquals(1, journalOver(true, journal, saves).preview(listOf(game)).needsChoice.size)
+    }
+
+    @Test fun theFileJournalKeepsTheFallbackEntryAcrossARestart() {
+        val f = tmp.newFile("journal2.txt")
+        FileCleanupJournal(f).put("k", JournalEntry(5, "new", JournalEntry(3, "old")))
+        assertEquals(JournalEntry(5, "new", JournalEntry(3, "old")), FileCleanupJournal(f).load()["k"])
+    }
 }

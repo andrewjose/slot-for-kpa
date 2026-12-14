@@ -20,7 +20,7 @@ internal class CancelToken(timeoutMs: Long, private val nano: () -> Long = Syste
     enum class Reason { CANCELLED, TIMED_OUT }
 
     val timeoutMs: Long = maxOf(0L, timeoutMs)
-    private val startNs = nano()
+    @Volatile private var startNs = nano()
 
     @Volatile private var cancelled = false
     private val live = CopyOnWriteArrayList<Closeable>()
@@ -36,10 +36,15 @@ internal class CancelToken(timeoutMs: Long, private val nano: () -> Long = Syste
         else -> null
     }
 
-    /** Nanoseconds left before the time cap (Long.MAX_VALUE with no cap, 0 once spent). */
+    /** Starts the time cap now: time spent waiting for an exclusive section does not count against it. */
+    fun restartClock() {
+        startNs = nano()
+    }
+
     /** What is left of the cap in ms; null when the run has no cap. */
     fun remainingMs(): Long? = if (timeoutMs <= 0) null else remainingNanos() / 1_000_000L
 
+    /** Nanoseconds left before the time cap (Long.MAX_VALUE with no cap, 0 once spent). */
     fun remainingNanos(): Long =
         if (timeoutMs <= 0) Long.MAX_VALUE else maxOf(0L, timeoutMs * 1_000_000L - (nano() - startNs))
 
@@ -104,9 +109,18 @@ internal class RunControl(private val nano: () -> Long = System::nanoTime) {
         active.add(token)
         var locked = false
         try {
-            while (!locked && token.reason() == null) {
-                locked = gate.readLock().tryLock(50, java.util.concurrent.TimeUnit.MILLISECONDS)
+            // The cap is not running while the run waits (it starts once the lock is held), but the wait itself can
+            // be cancelled; a run cancelled before it got the lock runs its block already stopped, which does nothing.
+            val waitingToken = token
+            while (!locked && waitingToken.reason() == null) {
+                try {
+                    locked = gate.readLock().tryLock(50, java.util.concurrent.TimeUnit.MILLISECONDS)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt() // keep the flag for the caller
+                    token.cancel() // an interrupted wait counts as cancelled
+                }
             }
+            if (locked) token.restartClock()
             return CancelScope.with(token) { block(token) }
         } finally {
             if (locked) gate.readLock().unlock()
