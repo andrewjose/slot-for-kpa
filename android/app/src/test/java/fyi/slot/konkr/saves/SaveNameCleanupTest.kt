@@ -2,6 +2,8 @@ package fyi.slot.konkr.saves
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -311,5 +313,11 @@ class SaveNameCleanupTest {
         assertEquals(setOf("k1", "k2"), FileCleanupJournal(f).load())
         a.remove(listOf("k1"))
         assertEquals(setOf("k2"), FileCleanupJournal(f).load())
+    }
+
+    @Test
+    fun cleanUpIsRefusedWhileACloudRunIsInProgress() {
+        assertNotNull(SaveNameCleanupText.refusal(true))
+        assertNull(SaveNameCleanupText.refusal(false))
     }
 }

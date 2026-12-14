@@ -40,6 +40,7 @@ import fyi.slot.konkr.saves.SiblingProposal
 import fyi.slot.konkr.saves.SiblingSavesFolder
 import fyi.slot.konkr.saves.SiblingSource
 import fyi.slot.konkr.saves.SyncRecords
+import fyi.slot.konkr.saves.cloud.CloudRuns
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -344,6 +345,10 @@ internal class SaveUi(
             toast(SaveUiText.BLOCKED_IMPORT)
             return
         }
+        SaveNameCleanupText.refusal(CloudRuns.control.running)?.let {
+            toast(it)
+            return
+        }
         work("looking for old save names") {
             val cleanup = saves.nameCleanup(namesPlan, namesApply, isPlaying) { game, fix -> cloud?.nameCleaned(game, fix.plain) }
             val preview = cleanup.preview(saves.library().games)
@@ -356,6 +361,10 @@ internal class SaveUi(
                     go("CLEAN UP") {
                         if (isPlaying()) {
                             toast(SaveUiText.BLOCKED_IMPORT)
+                            return@go
+                        }
+                        SaveNameCleanupText.refusal(CloudRuns.control.running)?.let {
+                            toast(it)
                             return@go
                         }
                         work("cleaning up save names") {
