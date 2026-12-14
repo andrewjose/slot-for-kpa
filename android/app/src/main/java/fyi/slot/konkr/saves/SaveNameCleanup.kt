@@ -2,6 +2,7 @@ package fyi.slot.konkr.saves
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 
 /**
@@ -35,13 +36,22 @@ internal class SaveNameCleanup(
     private val isPlaying: () -> Boolean = { false },
     /** Called on the loader thread with each game that really got its plain name (cloud bookkeeping). */
     private val onRenamed: (LibraryGame, Fix) -> Unit = { _, _ -> },
+    /**
+     * The plain-name files this tool created and has not yet committed with a rename. A file in it is ours
+     * whatever it holds now (a failed run may leave a short or stale copy, and the hashed file moves on when the
+     * game is played), so it never blocks the game and is refreshed from the hashed file instead.
+     */
+    private val journal: CleanupJournal = MemoryCleanupJournal(),
 ) {
     /**
      * A folder that can hold a game's files. [states] picks the state-file naming rule; [core] is
      * the save folder name of the core whose files live there (its extras, such as Geolith's .nv,
      * decide which save files count); null means the game's own core.
      */
-    class Place(val store: SaveStore, val dir: String, val states: Boolean, val core: String? = null)
+    class Place(val store: SaveStore, val dir: String, val states: Boolean, val core: String? = null, val label: String = "") {
+        /** The journal key of file [name] in this place. */
+        fun key(name: String) = "$label|$dir/$name"
+    }
 
     /** What the native planner returns for one game. */
     data class Fix(
@@ -53,7 +63,8 @@ internal class SaveNameCleanup(
         val stale: List<String>,
     )
 
-    class Copy(val place: Place, val from: String, val to: String)
+    /** [overwrite]: [to] is a leftover of ours from an earlier run (journal): replaced by a fresh copy. */
+    class Copy(val place: Place, val from: String, val to: String, val overwrite: Boolean = false)
 
     class Item(val game: LibraryGame, val fix: Fix, val copies: List<Copy>, val blocked: Boolean)
 
@@ -87,6 +98,7 @@ internal class SaveNameCleanup(
     private fun classify(game: LibraryGame, fix: Fix): Item {
         val copies = ArrayList<Copy>()
         var blocked = false
+        val mine = journal.load()
         for (place in places(game)) {
             val entries = try {
                 place.store.list(place.dir).filter { !it.isDir }
@@ -98,13 +110,23 @@ internal class SaveNameCleanup(
             val plainNames = entries.map { it.name }.filter { owns(place, game, fix.plain, it) }
             val hashedNames = entries.map { it.name }.filter { owns(place, game, fix.hashed, it) }
             val ourCopies = HashSet<String>()
+            val leftovers = HashSet<String>()
             for (name in plainNames) {
                 val twin = fix.hashed + name.substring(fix.plain.length)
-                if (twin in hashedNames && sameBytes(place, name, twin)) ourCopies.add(name.lowercase()) else blocked = true
+                if (twin in hashedNames && sameBytes(place, name, twin)) ourCopies.add(name.lowercase())
+                else if (place.key(name) in mine) leftovers.add(name.lowercase())
+                else blocked = true
             }
             for (name in hashedNames) {
                 val target = fix.plain + name.substring(fix.hashed.length)
-                if (target.lowercase() !in ourCopies) copies.add(Copy(place, name, target))
+                when {
+                    target.lowercase() in ourCopies -> {}
+                    target.lowercase() in leftovers -> {
+                        val actual = plainNames.first { it.lowercase() == target.lowercase() }
+                        copies.add(Copy(place, name, actual, overwrite = true))
+                    }
+                    else -> copies.add(Copy(place, name, target))
+                }
             }
         }
         return Item(game, fix, copies, blocked)
@@ -154,6 +176,7 @@ internal class SaveNameCleanup(
             for (item in fixed) {
                 if (item.game.uri in done) {
                     renamed.add(item.game)
+                    journal.remove(item.copies.map { it.place.key(it.to) })
                     try { onRenamed(item.game, item.fix) } catch (e: Exception) { /* bookkeeping only */ }
                 } else failed.add(item.game)
             }
@@ -168,16 +191,27 @@ internal class SaveNameCleanup(
     private fun copyAll(item: Item): Boolean {
         for (copy in item.copies) {
             try {
+                val store = copy.place.store
                 val from = SaveStorePaths.join(copy.place.dir, copy.from)
                 val to = SaveStorePaths.join(copy.place.dir, copy.to)
                 val limit = if (copy.place.states) SaveArchiveReader.MAX_STATE else SaveKinds.MAX_SAVE
-                val bytes = copy.place.store.read(from, limit) ?: return false
-                if (!copy.place.store.write(to, bytes, createOnly = true)) {
-                    // Someone else made the target meanwhile: fine only when it is the same content.
-                    if (copy.place.store.read(to, limit)?.contentEquals(bytes) != true) return false
+                val bytes = store.read(from, limit) ?: return false
+                if (copy.overwrite) {
+                    // A leftover of an earlier unfinished run (journal): provably ours, refreshed from the hashed file.
+                    if (!store.write(to, bytes, createOnly = false)) return false
+                } else {
+                    // Write the intent down first: a crash or a short SAF write after this still counts as ours.
+                    journal.add(copy.place.key(copy.to))
+                    if (!store.write(to, bytes, createOnly = true)) {
+                        // Someone else made the target meanwhile: not ours unless it is the same content.
+                        if (store.read(to, limit)?.contentEquals(bytes) != true) {
+                            journal.remove(listOf(copy.place.key(copy.to)))
+                            return false
+                        }
+                    }
                 }
-                val mtime = copy.place.store.stat(from)?.mtime ?: 0L
-                if (mtime > 0) copy.place.store.setMtime(to, mtime)
+                val mtime = store.stat(from)?.mtime ?: 0L
+                if (mtime > 0) store.setMtime(to, mtime)
             } catch (e: Exception) {
                 return false
             }
@@ -263,6 +297,60 @@ internal class SaveNameCleanup(
 }
 
 /** The dialog texts of Clean Up Save Names (pure, so a test can read them). */
+/** The plain-name files a cleanup created and has not committed yet (see [SaveNameCleanup]). */
+internal interface CleanupJournal {
+    fun load(): Set<String>
+    fun add(key: String)
+    fun remove(keys: Collection<String>)
+}
+
+internal class MemoryCleanupJournal : CleanupJournal {
+    private val keys = LinkedHashSet<String>()
+    override fun load(): Set<String> = synchronized(keys) { keys.toSet() }
+    override fun add(key: String) { synchronized(keys) { keys.add(key) } }
+    override fun remove(keys: Collection<String>) { synchronized(this.keys) { this.keys.removeAll(keys.toSet()) } }
+}
+
+/** One key per line in [file]; written whole through a temp file and a rename. Keys with a newline are not stored. */
+internal class FileCleanupJournal(private val file: File) : CleanupJournal {
+    private val keys = LinkedHashSet<String>()
+    private var loaded = false
+
+    private fun ensure() {
+        if (loaded) return
+        loaded = true
+        try {
+            if (file.isFile) file.readLines(Charsets.UTF_8).filter { it.isNotEmpty() }.forEach { keys.add(it) }
+        } catch (e: IOException) {
+            // an unreadable journal only means leftovers block until the player decides
+        }
+    }
+
+    @Synchronized override fun load(): Set<String> { ensure(); return keys.toSet() }
+
+    @Synchronized override fun add(key: String) {
+        ensure()
+        if (key.any { it == '\n' || it == '\r' }) return
+        if (keys.add(key)) persist()
+    }
+
+    @Synchronized override fun remove(keys: Collection<String>) {
+        ensure()
+        if (this.keys.removeAll(keys.toSet())) persist()
+    }
+
+    private fun persist() {
+        try {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(keys.joinToString("\n", postfix = if (keys.isEmpty()) "" else "\n"), Charsets.UTF_8)
+            if (!tmp.renameTo(file)) { file.writeText(tmp.readText()); tmp.delete() }
+        } catch (e: IOException) {
+            // best effort
+        }
+    }
+}
+
 internal object SaveNameCleanupText {
     const val NOTHING = "Nothing to clean up. Every game keeps the name its ROM file has, or shares it with a ROM that is still in your library."
 

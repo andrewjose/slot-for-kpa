@@ -16,6 +16,7 @@ import fyi.slot.konkr.saves.AdoptMarker
 import fyi.slot.konkr.saves.BackupSource
 import fyi.slot.konkr.saves.CompositeSaveEvents
 import fyi.slot.konkr.saves.ExitSnapshotEvents
+import fyi.slot.konkr.saves.FileCleanupJournal
 import fyi.slot.konkr.saves.FileSaveStore
 import fyi.slot.konkr.saves.LaunchRestoreEvents
 import fyi.slot.konkr.saves.LibraryGame
@@ -507,12 +508,12 @@ internal class AndroidSaves(
         val location = try { locator.locationStrict(game) } catch (e: Exception) { out.add(unreadable(game.core, false)); null }
         val states = try { locator.statesStoreStrict(game) } catch (e: Exception) { out.add(unreadable(game.core, true)); null }
         for (core in cores) {
-            if (location != null) out.add(SaveNameCleanup.Place(location.store, core, false, core))
+            if (location != null) out.add(SaveNameCleanup.Place(location.store, core, false, core, "saves-chosen"))
             if (location == null || location.kind != SaveLocationKind.PRIVATE_ONLY) {
-                out.add(SaveNameCleanup.Place(FileSaveStore(File(filesDir, "Saves")), core, false, core))
+                out.add(SaveNameCleanup.Place(FileSaveStore(File(filesDir, "Saves")), core, false, core, "saves-private"))
             }
-            out.add(SaveNameCleanup.Place(FileSaveStore(File(filesDir, "States")), core, true, core))
-            if (states != null) out.add(SaveNameCleanup.Place(states, core, true, core))
+            out.add(SaveNameCleanup.Place(FileSaveStore(File(filesDir, "States")), core, true, core, "states-private"))
+            if (states != null) out.add(SaveNameCleanup.Place(states, core, true, core, "states-chosen"))
         }
         return out
     }
@@ -530,7 +531,7 @@ internal class AndroidSaves(
     }
 
     fun nameCleanup(plan: (String) -> String, apply: (String) -> String, isPlaying: () -> Boolean = { false }, onRenamed: (LibraryGame, SaveNameCleanup.Fix) -> Unit = { _, _ -> }) =
-        SaveNameCleanup(::cleanupPlaces, plan, apply, isPlaying, onRenamed)
+        SaveNameCleanup(::cleanupPlaces, plan, apply, isPlaying, onRenamed, FileCleanupJournal(File(filesDir, "Saves/CleanupJournal.txt")))
 
     /** Save states of a game: slot.'s private States/<Core>/ first, then a chosen states folder. */
     fun stateProvider(): StateProvider = StateProvider { game ->

@@ -259,4 +259,57 @@ class SaveNameCleanupTest {
         c.execute(c.preview(listOf(game)))
         assertEquals(listOf("${game.uri}>Game"), seen)
     }
+
+    // --- round 2 ---
+
+    @Test fun aDeclinedApplyThenPlayingDoesNotLeaveTheGameStuck() {
+        put(saves, "mGBA/$hashed.srm", "SRAM v1")
+        put(states, "mGBA/$hashed.state1", "ONE")
+        val journal = MemoryCleanupJournal()
+        fun make(applyReturns: String?) = SaveNameCleanup(::places, { fixJson() }, { json ->
+            applied.add(json)
+            applyReturns ?: SaveNameCleanup.parseFixes(json).joinToString(",", "[", "]") { "\"${it.uri}\"" }
+        }, journal = journal)
+        val first = make("[]")
+        assertEquals(listOf(game), first.execute(first.preview(listOf(game))).failed) // apply declined
+        assertEquals("SRAM v1", text(saves, "mGBA/Game.srm"))
+        // the game is played under its hashed name: the leftovers no longer match their twins
+        put(saves, "mGBA/$hashed.srm", "SRAM v2 after play")
+        put(states, "mGBA/$hashed.state1", "ONE changed")
+        val second = make(null)
+        val preview = second.preview(listOf(game))
+        assertEquals(1, preview.ready.size)
+        assertTrue(preview.ready[0].copies.all { it.overwrite })
+        assertEquals(listOf(game), second.execute(preview).renamed)
+        assertEquals("SRAM v2 after play", text(saves, "mGBA/Game.srm")) // refreshed, never the stale copy
+        assertEquals("ONE changed", text(states, "mGBA/Game.state1"))
+        assertTrue(journal.load().isEmpty()) // committed: nothing left to track
+    }
+
+    @Test fun aShortHalfWrittenLeftoverIsOursAndGetsRefreshed() {
+        put(saves, "mGBA/$hashed.srm", "FULL SAVE CONTENT")
+        val journal = MemoryCleanupJournal()
+        journal.add("|mGBA/Game.srm") // intent written, then the write stopped short
+        put(saves, "mGBA/Game.srm", "FULL")
+        val c = SaveNameCleanup(::places, { fixJson() }, { json -> SaveNameCleanup.parseFixes(json).joinToString(",", "[", "]") { "\"${it.uri}\"" } }, journal = journal)
+        val preview = c.preview(listOf(game))
+        assertEquals(1, preview.ready.size)
+        c.execute(preview)
+        assertEquals("FULL SAVE CONTENT", text(saves, "mGBA/Game.srm"))
+    }
+
+    @Test fun aFileNotInTheJournalStillBlocks() {
+        put(saves, "mGBA/$hashed.srm", "MINE")
+        put(saves, "mGBA/Game.srm", "SOMEONE ELSE")
+        assertEquals(1, cleanup().preview(listOf(game)).needsChoice.size)
+    }
+
+    @Test fun theFileJournalSurvivesARestart() {
+        val f = tmp.newFile("journal.txt")
+        val a = FileCleanupJournal(f)
+        a.add("k1"); a.add("k2")
+        assertEquals(setOf("k1", "k2"), FileCleanupJournal(f).load())
+        a.remove(listOf("k1"))
+        assertEquals(setOf("k2"), FileCleanupJournal(f).load())
+    }
 }
