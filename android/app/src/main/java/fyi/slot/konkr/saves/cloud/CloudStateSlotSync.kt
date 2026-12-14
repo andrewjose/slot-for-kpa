@@ -65,6 +65,7 @@ internal class ManualStateSync(
             val serverNow = serverNow()
             val remote = ArrayList<ManualItem>()
             val remoteRom = HashMap<String, String>()
+            val remoteMeta = HashMap<String, Pair<DavEntry, StateMeta>>()
             for (e in mine) {
                 val prefix = ManualLayout.shaPrefixOf(stem, e.name) ?: continue
                 if (e.size <= 0L) continue
@@ -80,6 +81,7 @@ internal class ManualStateSync(
                 }
                 remote.add(ManualItem(meta.sha256, meta.size, made))
                 remoteRom[meta.sha256] = meta.rom
+                remoteMeta[meta.sha256] = metaEntry to meta
             }
             if (locals.isEmpty() && remote.isEmpty()) return
 
@@ -87,6 +89,15 @@ internal class ManualStateSync(
             // (the same file name can be a hack, a translation or another region). Sidecars from before the
             // identity existed, and an unreadable ROM, never pull.
             val rom = localIo.call { local.romIdentity(game) }
+            // A sidecar without a ROM identity (written before it existed, or by a device that could not read the
+            // ROM) for a state THIS device holds: its bytes are known to be ours, so the sidecar is completed
+            // with this device's identity (a conditional replace of the sidecar only; the state is never touched).
+            if (rom != null && !skewed) {
+                for (l in locals) {
+                    val (metaEntry, meta) = remoteMeta[l.sha] ?: continue
+                    if (meta.rom == RomIdentity.NONE && CancelScope.stopped() == null) completeSidecar(game, metaEntry, meta, rom, report)
+                }
+            }
             val foreign = remote.filter { r -> val theirs = remoteRom[r.sha]; rom == null || theirs == null || theirs == RomIdentity.NONE || theirs != rom }
             val comparable = remote - foreign.toSet()
             if (foreign.isNotEmpty()) {
@@ -145,7 +156,7 @@ internal class ManualStateSync(
                 }
             }
         } catch (e: Exception) {
-            report.errors.add("${game.title}: manual save states: ${e.javaClass.simpleName}")
+            if (CancelScope.stopped() == null) report.errors.add("${game.title}: manual save states: ${e.javaClass.simpleName}")
         }
     }
 
@@ -183,6 +194,17 @@ internal class ManualStateSync(
 
     // -- server ---------------------------------------------------------------------------------
 
+    private fun completeSidecar(game: LibraryGame, metaEntry: DavEntry, meta: StateMeta, rom: String, report: StateReport) {
+        val etag = metaEntry.etag ?: return
+        val path = StateLayout.coreDir(game.core) + "/" + metaEntry.name
+        val updated = meta.copy(rom = rom)
+        when (val r = dav.put(path, updated.format().toByteArray(Charsets.UTF_8), PutCondition.IfMatch(etag))) {
+            is DavOk -> log("manual state sidecar completed with the ROM identity: ${game.title}")
+            is DavFailure.PreconditionFailed -> {} // another device changed it first: seen next run
+            is DavFailure -> if (CancelScope.stopped() == null) log("manual state sidecar not completed: $r")
+        }
+    }
+
     private fun skewed(): Boolean = try {
         clockSkewed()
     } catch (e: Exception) {
@@ -190,6 +212,12 @@ internal class ManualStateSync(
     }
 
     /** The server's clock now (device clock + the last measured skew), null when no skew was measured. */
+    private fun skewMs(): Long? = try {
+        clockSkewMs()
+    } catch (e: Exception) {
+        null
+    }
+
     private fun serverNow(): Long? = try {
         clockSkewMs()?.let { clock() + it }
     } catch (e: Exception) {
@@ -271,7 +299,8 @@ internal class ManualStateSync(
             }
             // "Made" time: the slot file's, never later than the server's clock; unknown (0) when this clock is off.
             val made = when {
-                skewed -> 0L
+                // Device clock off: its file time is corrected by the measured skew; unknown skew = unknown time.
+                skewed -> skewMs()?.let { k -> mineLocal.slot.mtime.takeIf { it > 0 }?.let { t -> (t + k).coerceAtLeast(0L) } } ?: 0L
                 else -> (mineLocal.slot.mtime.takeIf { it > 0 } ?: clock()).let { t -> if (serverNow != null && t > serverNow) serverNow else t }
             }
             val meta = StateMeta(sha, tmp.length(), etag, made,

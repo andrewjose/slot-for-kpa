@@ -191,20 +191,120 @@ internal object ManualDecide {
 
 /**
  * Which ROM a manual state belongs to: the same file name does not mean the same game (a hack, a
- * translation, another region). The identity is the sha256 of the ROM's size plus its first and last
- * [SAMPLE] bytes (the container headers: CHD/ISO/zip headers and footers carry content checksums), so
- * it is cheap even for disc images. [NONE] = unknown.
+ * translation, another region, an in-place patch). The identity is a sha256 that is ["none"] when
+ * unknown:
+ *  - a cartridge ROM up to [FULL_LIMIT] (64 MiB): the FULL content, cached persistently by
+ *    uri + size + modification time ([RomIdentityCache]), so an in-place patch gets a new identity
+ *    and the file is only read again when it changed;
+ *  - anything bigger (disc images: CHD, ISO, PBP): its size plus the first and last [SAMPLE] bytes and
+ *    [MIDDLE_CHUNKS] chunks spread over the file (a CHD header carries the content hashes), same cache;
+ *  - a descriptor (.cue, .m3u, .gdi) names other files (the data tracks) that cannot be reached from
+ *    here: its identity is unknown (null), so such a game never pulls manual states.
  */
 internal object RomIdentity {
     const val NONE = "none"
     const val SAMPLE = 256 * 1024
+    const val FULL_LIMIT = 64L * 1024 * 1024
+    const val MIDDLE_CHUNKS = 16
+    const val MIDDLE_CHUNK_BYTES = 64 * 1024
 
+    private val DESCRIPTORS = setOf("cue", "m3u", "gdi")
+
+    fun isDescriptor(ext: String) = ext.lowercase() in DESCRIPTORS
+
+    /** The head/tail identity (kept for tests and CHD): sha256 of size + the first and last [SAMPLE] bytes. */
     fun of(size: Long, head: ByteArray, tail: ByteArray): String {
         val md = java.security.MessageDigest.getInstance("SHA-256")
         md.update("slot-rom 1|$size|".toByteArray(Charsets.UTF_8))
         md.update(head)
         md.update(tail)
-        return md.digest().joinToString("") { "%02x".format(it) }
+        return hex(md.digest())
+    }
+
+    private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
+
+    /**
+     * The identity of one ROM file, or null when it cannot be known. [open] streams the whole file, [readAt]
+     * reads a chunk (clamped to the file), [size] and [mtime] come from the file system (mtime 0 = unknown:
+     * the cache is then not used, since a change could not be seen).
+     */
+    fun identify(
+        uri: String, ext: String, size: Long, mtime: Long, cache: RomIdentityCache?,
+        open: () -> java.io.InputStream, readAt: (offset: Long, len: Int) -> ByteArray,
+    ): String? {
+        if (isDescriptor(ext) || size <= 0L) return null
+        if (mtime > 0L) cache?.get(uri, size, mtime)?.let { return it }
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        if (size <= FULL_LIMIT) {
+            md.update("slot-rom 2|full|$size|".toByteArray(Charsets.UTF_8))
+            open().use { input ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    md.update(buf, 0, n)
+                }
+                if (total != size) return null // the file changed while it was read
+            }
+        } else {
+            md.update("slot-rom 2|sampled|$size|".toByteArray(Charsets.UTF_8))
+            md.update(readAt(0, minOf(size, SAMPLE.toLong()).toInt()))
+            md.update(readAt(maxOf(0L, size - SAMPLE), minOf(size, SAMPLE.toLong()).toInt()))
+            for (i in 1..MIDDLE_CHUNKS) md.update(readAt(size * i / (MIDDLE_CHUNKS + 1), MIDDLE_CHUNK_BYTES))
+        }
+        val id = hex(md.digest())
+        if (mtime > 0L) cache?.put(uri, size, mtime, id)
+        return id
+    }
+}
+
+/** uri -> (size, mtime, identity), kept in [file] (tab separated, null = memory only): the identity is recomputed only when size or mtime changed. */
+internal class RomIdentityCache(private val file: File?) {
+    private class Entry(val size: Long, val mtime: Long, val id: String)
+
+    private val map = LinkedHashMap<String, Entry>()
+    private var loaded = false
+
+    private fun ensure() {
+        if (loaded) return
+        loaded = true
+        try {
+            if (file != null && file.isFile) {
+                for (line in file.readLines(Charsets.UTF_8)) {
+                    val p = line.split('\t')
+                    if (p.size == 4) {
+                        val size = p[1].toLongOrNull() ?: continue
+                        val mtime = p[2].toLongOrNull() ?: continue
+                        map[p[0]] = Entry(size, mtime, p[3])
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            // recomputed when needed
+        }
+    }
+
+    @Synchronized fun get(uri: String, size: Long, mtime: Long): String? {
+        ensure()
+        val e = map[uri] ?: return null
+        return e.id.takeIf { e.size == size && e.mtime == mtime }
+    }
+
+    @Synchronized fun put(uri: String, size: Long, mtime: Long, id: String) {
+        ensure()
+        if (uri.any { it == '\t' || it == '\n' || it == '\r' }) return
+        map[uri] = Entry(size, mtime, id)
+        if (file == null) return
+        try {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(map.entries.joinToString("\n", postfix = "\n") { (u, e) -> "$u\t${e.size}\t${e.mtime}\t${e.id}" }, Charsets.UTF_8)
+            if (!tmp.renameTo(file)) { file.writeText(tmp.readText()); tmp.delete() }
+        } catch (e: IOException) {
+            // memory still holds it
+        }
     }
 }
 

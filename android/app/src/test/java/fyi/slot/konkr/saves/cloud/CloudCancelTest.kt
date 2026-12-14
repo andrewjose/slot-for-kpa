@@ -92,4 +92,58 @@ class CloudCancelTest {
         assertFalse(a.exportableSettings().containsKey(CloudPrefs.K_PASSWORD))
         assertFalse(a.exportableSettings().containsKey(CloudPrefs.K_SYNC_TIMEOUT))
     }
+
+    // -- ROM identity (round 2) --------------------------------------------------------------
+
+    private fun ident(data: ByteArray, ext: String = "gba", mtime: Long = 5, cache: RomIdentityCache? = null, uri: String = "content://r/G.gba", opens: IntArray = IntArray(1)) =
+        RomIdentity.identify(uri, ext, data.size.toLong(), mtime, cache,
+            open = { opens[0]++; java.io.ByteArrayInputStream(data) },
+            readAt = { off, len -> data.copyOfRange(off.toInt(), minOf(data.size, off.toInt() + len)) })
+
+    @Test fun aSameSizePatchInTheMiddleChangesTheIdentity() {
+        val a = ByteArray(2 * 1024 * 1024) { (it % 251).toByte() }
+        val b = a.copyOf().also { it[1_000_000] = (it[1_000_000] + 1).toByte() } // far from head and tail
+        assertTrue(ident(a)!!.length == 64)
+        assertFalse(ident(a) == ident(b))
+        assertEquals(ident(a), ident(a.copyOf()))
+    }
+
+    @Test fun aCueSheetOrPlaylistHasNoIdentityAndNeverPulls() {
+        val text = "FILE \"a.bin\" BINARY\n  TRACK 01 MODE2/2352\n".toByteArray()
+        assertNull(ident(text, ext = "cue"))
+        assertNull(ident(text, ext = "m3u"))
+        assertNull(ident(text, ext = "GDI"))
+        assertNull(ident(ByteArray(0)))
+    }
+
+    @Test fun theCacheIsKeyedByUriSizeAndTimeAndSurvivesARestart() {
+        val f = java.io.File.createTempFile("romid", ".tsv")
+        val cache = RomIdentityCache(f)
+        val data = ByteArray(300_000) { it.toByte() }
+        val opens = IntArray(1)
+        val first = ident(data, mtime = 10, cache = cache, opens = opens)
+        assertEquals(1, opens[0])
+        assertEquals(first, ident(data, mtime = 10, cache = cache, opens = opens)) // cached: not read again
+        assertEquals(1, opens[0])
+        assertEquals(first, ident(data, mtime = 10, cache = RomIdentityCache(f), opens = opens)) // after a restart
+        assertEquals(1, opens[0])
+        // patched in place: the same size, a new time: read again, new identity
+        val patched = data.copyOf().also { it[150_000] = 9 }
+        val second = ident(patched, mtime = 11, cache = cache, opens = opens)
+        assertEquals(2, opens[0])
+        assertFalse(first == second)
+        // an unknown time is never cached (a change could not be seen)
+        ident(data, mtime = 0, cache = cache, opens = opens); ident(data, mtime = 0, cache = cache, opens = opens)
+        assertEquals(4, opens[0])
+        f.delete()
+    }
+
+    @Test fun aBigDiscImageIsSampledNotFullyRead() {
+        val size = (RomIdentity.FULL_LIMIT + 1_000_000).toInt()
+        val data = ByteArray(size)
+        val opens = IntArray(1)
+        val id = ident(data, ext = "chd", opens = opens)
+        assertEquals(64, id!!.length)
+        assertEquals(0, opens[0])
+    }
 }

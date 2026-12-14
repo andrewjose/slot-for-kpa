@@ -12,6 +12,7 @@ import fyi.slot.konkr.saves.cloud.CloudStates
 import fyi.slot.konkr.saves.cloud.LocalManualStates
 import fyi.slot.konkr.saves.cloud.LocalSlot
 import fyi.slot.konkr.saves.cloud.RomIdentity
+import fyi.slot.konkr.saves.cloud.RomIdentityCache
 import fyi.slot.konkr.saves.cloud.ManualSlotPick
 import fyi.slot.konkr.saves.cloud.StateLimits
 import java.io.File
@@ -143,29 +144,47 @@ internal class AndroidLocalManualStates(
         }
     }
 
-    private val romIdentities = HashMap<String, String>()
+    private val romCache by lazy { RomIdentityCache(File(context.filesDir, "SaveCloud/states/rom-identity.tsv")) }
 
     override fun romIdentity(game: LibraryGame): String? {
-        romIdentities[game.uri]?.let { return it }
         return try {
             val uri = android.net.Uri.parse(game.uri)
-            val id = context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                FileInputStream(pfd.fileDescriptor).use { input ->
-                    val channel = input.channel
-                    val size = channel.size()
-                    if (size <= 0L) return@use null
-                    val head = ByteArray(minOf(size, RomIdentity.SAMPLE.toLong()).toInt())
-                    val tail = ByteArray(minOf(size, RomIdentity.SAMPLE.toLong()).toInt())
-                    readFully(channel, head, 0L)
-                    readFully(channel, tail, size - tail.size)
-                    RomIdentity.of(size, head, tail)
+            var size = -1L
+            var mtime = 0L
+            context.contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.SIZE, android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+                null, null, null,
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    if (!c.isNull(0)) size = c.getLong(0)
+                    if (c.columnCount > 1 && !c.isNull(1)) mtime = c.getLong(1)
                 }
             }
-            if (id != null) romIdentities[game.uri] = id
-            id
+            if (size <= 0L) {
+                size = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: return null
+            }
+            RomIdentity.identify(
+                game.uri, game.romExt, size, mtime, romCache,
+                open = { context.contentResolver.openInputStream(uri) ?: throw IOException("cannot open the ROM") },
+                readAt = { offset, len -> readChunk(uri, offset, len) },
+            )
         } catch (e: Exception) {
             Log.w(TAG, "ROM identity not read for ${game.title}", e)
             null
+        }
+    }
+
+    private fun readChunk(uri: android.net.Uri, offset: Long, len: Int): ByteArray {
+        val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: throw IOException("cannot open the ROM")
+        pfd.use {
+            FileInputStream(it.fileDescriptor).use { input ->
+                val channel = input.channel
+                val want = minOf(len.toLong(), channel.size() - offset).toInt().coerceAtLeast(0)
+                val buf = ByteArray(want)
+                readFully(channel, buf, offset)
+                return buf
+            }
         }
     }
 
