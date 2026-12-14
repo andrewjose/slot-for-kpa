@@ -38,6 +38,9 @@ internal class SlotModalDialog(
     private val isRaSignOut = title.equals("SIGN OUT", ignoreCase = true)
     private var busy = false
     private val buttons = ArrayList<TextView>()
+
+    /** 3.0.20 (H/I): clickable cards in the scrolling body (a picture and a few lines); A or a tap runs them. */
+    private val cards = ArrayList<View>()
     private val secretFields = ArrayList<EditText>()
     private val fields = ArrayList<EditText>()
     private val dialog = object : Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
@@ -88,7 +91,8 @@ internal class SlotModalDialog(
                                 as? InputMethodManager
                             imm?.showSoftInput(focus, InputMethodManager.SHOW_IMPLICIT)
                         } else {
-                            (focus as? TextView)?.takeIf { it in buttons && it.isEnabled }
+                            if (focus != null && focus in cards && focus.isEnabled) focus.performClick()
+                            else (focus as? TextView)?.takeIf { it in buttons && it.isEnabled }
                                 ?.performClick()
                         }
                     }
@@ -134,7 +138,7 @@ internal class SlotModalDialog(
     }
 
     private fun focusTargets(): List<View> =
-        (fields + buttons).filter { it.isEnabled && it.visibility == View.VISIBLE }
+        (fields + cards + buttons).filter { it.isEnabled && it.visibility == View.VISIBLE }
 
     private fun moveFocus(delta: Int) {
         val items = focusTargets()
@@ -239,6 +243,59 @@ internal class SlotModalDialog(
         return button
     }
 
+    /**
+     * 3.0.20 (H/I): a card in the scrolling body: an optional picture on the left (hidden until
+     * [Card.setPicture]) and [lines] of text (the first one bright). Focusable like a row (D-pad, A)
+     * and clickable by touch: Android delivers the tap, nothing in the native menu system changes.
+     */
+    fun addCard(lines: List<String>, onClick: () -> Unit): Card {
+        val picture = android.widget.ImageView(activity).apply {
+            visibility = View.GONE
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
+        }
+        val text = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        val views = ArrayList<TextView>()
+        lines.forEachIndexed { i, line ->
+            val v = SlotUi.label(activity, line, if (i == 0) 15f else 13f,
+                if (i == 0) SlotUi.ink else SlotUi.muted, upper = false)
+            views.add(v)
+            text.addView(v)
+        }
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            isFocusable = true
+            isClickable = true
+            contentDescription = lines.firstOrNull().orEmpty()
+            addView(picture, LinearLayout.LayoutParams(dp(96), dp(72)).apply { rightMargin = dp(10) })
+            addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+            setOnFocusChangeListener { view, focused ->
+                view.setBackgroundColor(if (focused) SlotUi.selected else Color.TRANSPARENT)
+            }
+            setOnClickListener { if (!busy) onClick() }
+        }
+        body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        cards.add(card)
+        body.removeView(errorText)
+        body.addView(errorText)
+        return Card(picture, views)
+    }
+
+    /** A card's picture slot and text lines; call on the UI thread. */
+    class Card internal constructor(private val picture: android.widget.ImageView, private val lines: List<TextView>) {
+        fun setLine(index: Int, text: String) {
+            lines.getOrNull(index)?.text = text
+        }
+
+        fun setPicture(bitmap: android.graphics.Bitmap?) {
+            if (bitmap == null) return
+            picture.setImageBitmap(bitmap)
+            picture.visibility = View.VISIBLE
+        }
+    }
+
     fun setError(message: String) {
         errorText.text = message
         errorText.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
@@ -247,6 +304,7 @@ internal class SlotModalDialog(
     fun setBusy(value: Boolean) {
         busy = value
         buttons.forEach { it.isEnabled = !value; it.alpha = if (value) .52f else 1f }
+        cards.forEach { it.isEnabled = !value; it.alpha = if (value) .52f else 1f }
         dialog.setCancelable(!value)
     }
 

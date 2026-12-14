@@ -139,6 +139,11 @@ internal class FakeLocal(private val dir: File) : LocalStates {
 
     private fun k(g: LibraryGame) = "${g.core}/${g.saveStem}"
 
+    /** 3.0.20 (H): the autosave's picture per game. */
+    val pictures = HashMap<String, ByteArray>()
+
+    override fun picture(game: LibraryGame): ByteArray? = pictures[k(game)]
+
     override fun stat(game: LibraryGame): LocalStateStat? =
         states[k(game)]?.let { LocalStateStat(it.size.toLong(), mtimes[k(game)] ?: 0L) }
 
@@ -909,5 +914,25 @@ class CloudStatesTest {
         assertTrue(report.pushed.isEmpty() && report.pulled.isEmpty())
         assertTrue(report.skipped.toString(), report.skipped.single().contains("clock"))
         assertEquals("STATE-A", dav.text(statePath))
+    }
+
+    @Test
+    fun h1ThePictureGoesUpCreateOnlyAndPairsTheCloudCard() {
+        val r = rig()
+        r.local.states["mGBA/Zelda"] = "ONE".toByteArray()
+        r.local.saves["mGBA/Zelda"] = "SAVE-1".toByteArray()
+        r.local.pictures["mGBA/Zelda"] = "PNG1".toByteArray()
+        assertEquals(listOf("Zelda"), r.states.pushAfterExit(game, true).pushed)
+        val pic = StateLayout.picture("mGBA", "Zelda", sha256Hex("ONE".toByteArray()))
+        assertEquals("PNG1", r.dav.text(pic))
+        assertTrue(r.dav.requests.any { it == "PUT $pic CreateOnly" || it.startsWith("PUT $pic") && it.contains("CreateOnly") })
+        // the cloud card: the state goes with save SAVE-1, so its picture and device are shown
+        val info = r.states.cloudCopyInfo(game, sha256Hex("SAVE-1".toByteArray()))
+        assertEquals("A", info.device)
+        assertEquals("PNG1", String(info.picture!!))
+        // another save: no picture (it would show the wrong moment)
+        val other = r.states.cloudCopyInfo(game, sha256Hex("SAVE-2".toByteArray()))
+        assertNull(other.picture)
+        assertNull(other.device)
     }
 }

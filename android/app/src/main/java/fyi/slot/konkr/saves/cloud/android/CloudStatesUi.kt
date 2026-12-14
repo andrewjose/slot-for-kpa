@@ -105,6 +105,27 @@ internal class AndroidLocalStates(private val context: Context, private val save
         return true
     }
 
+    /** 3.0.20 (H): the autosave's picture, capped (null: none, unreadable or too big). */
+    override fun picture(game: LibraryGame): ByteArray? = try {
+        val f = File.createTempFile("pic-", ".part", File(files, "SaveCloud/states/tmp").apply { mkdirs() })
+        try {
+            if (copyPicture(game, f) && f.length() in 1L..StateLayout.MAX_PICTURE_BYTES.toLong()) f.readBytes() else null
+        } finally {
+            f.delete()
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * 3.0.20 (H): this device's picture for its CHOOSE A SAVE card: the autosave's, only when that state was made
+     * with the save the game has now (the same "not older than the save" rule as an upload). Game loader.
+     */
+    fun pairedPicture(game: LibraryGame): ByteArray? {
+        val st = stat(game) ?: return null
+        return if (stateMatchesSave(game, st)) picture(game) else null
+    }
+
     /**
      * 3.0.20 (J): keeps the current autosave in the rolling set before it is replaced (game
      * loader). Cheap when unchanged (size + mtime, then a hash compare). Never throws.
@@ -732,6 +753,23 @@ internal class CloudStatesUi(
             toast("Couldn't put the previous state back: ${e.message ?: e.javaClass.simpleName}")
         }
     }
+
+    // --- 3.0.20 (H): pictures for the CHOOSE A SAVE cards ------------------------------------------
+
+    /** This device's paired autosave picture (runs on the game loader; null when none). Never throws. */
+    fun devicePicture(game: LibraryGame): ByteArray? = try {
+        localIo.call { local.pairedPicture(game) }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** The cloud copy's uploader and picture (network; short limits). Works whenever a server is set. */
+    fun cloudCopyInfo(game: LibraryGame, remoteSaveSha: String?): CloudStates.CopyInfo =
+        try {
+            engine()?.cloudCopyInfo(game, remoteSaveSha) ?: CloudStates.CopyInfo(null, null)
+        } catch (e: Exception) {
+            CloudStates.CopyInfo(null, null)
+        }
 
     // --- 3.0.20 (J): RESTORE AUTOSAVE ------------------------------------------------------------
 

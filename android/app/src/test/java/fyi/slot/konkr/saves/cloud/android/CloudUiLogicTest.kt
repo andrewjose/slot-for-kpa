@@ -353,4 +353,21 @@ class CloudUiLogicTest {
         assertFalse(fyi.slot.konkr.saves.cloud.CloudPrefs.K_LAUNCH_BUDGET in prefs.exportableSettings().keys)
         assertFalse(fyi.slot.konkr.saves.cloud.CloudPrefs.K_LAUNCH_CHECK in prefs.exportableSettings().keys)
     }
+
+    @Test fun h0CardsShowBothCopiesWithTheirNotes() {
+        val g = testGame("Zelda.gba", "mGBA")
+        val c = CloudConflict(g, g.primaryKey, "l", 8192, 1L, "\"e1\"", "r", 32768, 2L, ConflictReason.CONCURRENT,
+            notes = setOf(ConflictReason.FRESH_START), localBlank = true, remoteBlank = false)
+        val (device, cloud) = CloudUiText.conflictCards(c, "Odin", "KPA") { "T$it" }
+        assertEquals("THIS DEVICE (Odin)", device[0])
+        assertEquals("Saved T1 · 8 KiB", device[1])
+        assertEquals("Looks blank, started without the synced save", device[2])
+        assertEquals("CLOUD (from KPA)", cloud[0])
+        assertEquals("Saved T2 · 32 KiB", cloud[1])
+        assertEquals("Changed by another device while you played", cloud[2])
+        val missing = c.copy(remoteMissing = true, reason = ConflictReason.FRESH_START, notes = emptySet())
+        assertEquals("No copy in the cloud", CloudUiText.conflictCards(missing, "", null) { "" }.second[1])
+        assertTrue(CloudUiText.cardConfirm(missing, cloud = false).contains("uploaded"))
+        assertTrue(CloudUiText.conflictHeadline(c).contains("Another device changed the cloud copy"))
+    }
 }

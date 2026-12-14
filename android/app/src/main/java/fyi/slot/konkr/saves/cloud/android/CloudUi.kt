@@ -873,15 +873,72 @@ internal class CloudUi(
 
     // --- Keep cloud / Keep this device / Keep both ---------------------------------------------
 
+    /**
+     * 3.0.20 (H/I): CHOOSE A SAVE shows the two copies as cards (picture of the paired eject state when there is
+     * one, size, saved time, device, what is special about it). The pictures load in the background and never
+     * hold the screen up. A tap on a card (touch) or A on it asks to confirm that copy; the rows below are the
+     * same as before, so the controller works unchanged.
+     */
     private fun conflictsFlow(list: List<CloudConflict>, index: Int) {
         if (index >= list.size) return
         val c = list[index]
-        screen("CHOOSE A SAVE", CloudUiText.conflict(c) { timeText(it) }) {
-            go("KEEP CLOUD") { resolve(list, index, Resolution.KeepCloud) }
+        val (deviceLines, cloudLines) = CloudUiText.conflictCards(c, prefs.deviceName, null) { timeText(it) }
+        screen("CHOOSE A SAVE", CloudUiText.conflictHeadline(c)) {
+            val deviceCard = dialog.addCard(deviceLines) { leave { confirmCard(list, index, cloud = false) } }
+            val cloudCard = dialog.addCard(cloudLines) {
+                if (c.remoteMissing) toast("The cloud has no copy of this save.") else leave { confirmCard(list, index, cloud = true) }
+            }
+            if (!c.remoteMissing) go("KEEP CLOUD") { resolve(list, index, Resolution.KeepCloud) }
             go("KEEP THIS DEVICE") { resolve(list, index, Resolution.KeepDevice) }
-            go("KEEP BOTH") { keepBoth(list, index) }
+            if (!c.remoteMissing) go("KEEP BOTH") { keepBoth(list, index) }
             go(CloudUiText.RESTORE_PREVIOUS) { restorePrevious(c.game, c.localSha) { conflictsFlow(list, index) } }
             go("LATER") {}
+            loadCardPictures(c, deviceCard, cloudCard)
+        }
+    }
+
+    /** Best effort, off the UI thread: never blocks or fails the screen. */
+    private fun loadCardPictures(c: CloudConflict, deviceCard: SlotModalDialog.Card, cloudCard: SlotModalDialog.Card) {
+        try {
+            gameLoader.execute {
+                val png = try {
+                    localIo.markCurrentThread()
+                    states.devicePicture(c.game)
+                } catch (e: Exception) {
+                    null
+                }
+                decode(png)?.let { bmp -> ui { deviceCard.setPicture(bmp) } }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud saves: device picture skipped", e)
+        }
+        if (c.remoteMissing) return
+        Thread({
+            try {
+                val info = states.cloudCopyInfo(c.game, c.remoteSha)
+                decode(info.picture)?.let { bmp -> ui { cloudCard.setPicture(bmp) } }
+                info.device?.let { d ->
+                    val line = CloudUiText.conflictCards(c, prefs.deviceName, d) { timeText(it) }.second.first()
+                    ui { cloudCard.setLine(0, line) }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Cloud saves: cloud picture skipped", e)
+            }
+        }, "slot-cloud-picture").apply { isDaemon = true }.start()
+    }
+
+    private fun decode(png: ByteArray?): android.graphics.Bitmap? = try {
+        png?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun confirmCard(list: List<CloudConflict>, index: Int, cloud: Boolean) {
+        val c = list[index]
+        screen("CHOOSE A SAVE", CloudUiText.cardConfirm(c, cloud), onExit = { conflictsFlow(list, index) }) {
+            if (cloud) go("USE THE CLOUD COPY") { resolve(list, index, Resolution.KeepCloud) }
+            else go("KEEP THIS DEVICE'S COPY") { resolve(list, index, Resolution.KeepDevice) }
+            go("BACK") { conflictsFlow(list, index) }
         }
     }
 

@@ -316,6 +316,46 @@ internal object CloudUiText {
         NotCheckedWhy.WAIT_OFF -> "in the background (wait off)"
     }
 
+    /** 3.0.20 (H): the short CHOOSE A SAVE message above the two cards. */
+    fun conflictHeadline(c: CloudConflict): String =
+        "${c.game.title} (${c.key.ext}): ${reasonText(c.reason)}${notesText(c)} Tap a copy or choose below; nothing is lost either way."
+
+    /**
+     * 3.0.20 (H): the two cards' lines (first line bright): this device's and the cloud's copy, with size, saved
+     * time, device name where known and what is special about that copy.
+     */
+    fun conflictCards(c: CloudConflict, deviceName: String, cloudDevice: String?, time: (Long) -> String): Pair<List<String>, List<String>> {
+        fun saved(mtime: Long) = if (mtime > 0) "Saved ${time(mtime)}" else "Saved: time unknown"
+        val device = ArrayList<String>()
+        device.add("THIS DEVICE" + if (deviceName.isNotBlank()) " ($deviceName)" else "")
+        device.add("${saved(c.localMtime)} · ${sizeText(c.localSize)}")
+        val dNotes = ArrayList<String>()
+        if (c.localBlank) dNotes.add("looks blank")
+        if (c.reason == ConflictReason.FRESH_START || ConflictReason.FRESH_START in c.notes) dNotes.add("started without the synced save")
+        if (dNotes.isNotEmpty()) device.add(dNotes.joinToString(", ").replaceFirstChar { it.uppercase() })
+        val cloud = ArrayList<String>()
+        if (c.remoteMissing) {
+            cloud.add("CLOUD")
+            cloud.add("No copy in the cloud")
+        } else {
+            cloud.add("CLOUD" + (cloudDevice?.takeIf { it.isNotBlank() }?.let { " (from $it)" } ?: ""))
+            cloud.add("${saved(c.remoteMtime)} · ${sizeText(c.remoteSize)}")
+            val cNotes = ArrayList<String>()
+            if (c.remoteBlank == true) cNotes.add("looks blank")
+            if (c.reason == ConflictReason.CONCURRENT || ConflictReason.CONCURRENT in c.notes) cNotes.add("changed by another device while you played")
+            if (cNotes.isNotEmpty()) cloud.add(cNotes.joinToString(", ").replaceFirstChar { it.uppercase() })
+        }
+        return device to cloud
+    }
+
+    /** 3.0.20 (H/I): the confirmation after a card was tapped. */
+    fun cardConfirm(c: CloudConflict, cloud: Boolean): String = if (cloud) {
+        "Use the cloud copy of ${c.game.title}? This device's copy is backed up first (Save Backups, RESTORE PREVIOUS)."
+    } else {
+        "Keep this device's copy of ${c.game.title}? " +
+            if (c.remoteMissing) "It is uploaded to the cloud." else "The cloud's copy is kept in the server's _versions folder."
+    }
+
     /** 3.0.20 (J): the RESTORE AUTOSAVE page text. */
     fun autosaveHelp(title: String, count: Int, playing: Boolean): String =
         "$count backup${if (count == 1) "" else "s"} of $title's automatic resume state, newest first (kept on this device only)." +

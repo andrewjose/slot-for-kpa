@@ -86,6 +86,15 @@ internal object StateLayout {
      */
     fun kept(core: String, stem: String, sha: String): String = "${coreDir(core)}/$stem$KEPT_MARK${sha.take(24)}.state"
 
+    /**
+     * 3.0.20 (H): the picture of eject state [stateSha] ("<stem>.p-<sha24>.png"), uploaded create-only next to it;
+     * immutable (the name carries the state's content), so it always shows the state it was taken with.
+     */
+    fun picture(core: String, stem: String, stateSha: String): String = "${coreDir(core)}/$stem.p-${stateSha.take(24)}.png"
+
+    /** Largest picture uploaded or fetched. */
+    const val MAX_PICTURE_BYTES = 512 * 1024
+
     /** A game whose state can be synced: a real core folder and safe names. */
     fun syncable(game: LibraryGame): Boolean =
         CloudLayout.syncable(game.primaryKey) && SaveKey(game.core, game.saveStem, EXT).isSafe &&
@@ -386,6 +395,9 @@ internal interface LocalStates {
 
     /** Copies the current resume state into [dest]; false when there is none. */
     fun copyTo(game: LibraryGame, dest: File): Boolean
+
+    /** 3.0.20 (H): the current resume state's picture ("<stem>.state.auto.png"), or null. */
+    fun picture(game: LibraryGame): ByteArray? = null
 
     /**
      * The [StatePairing] hash of the game's current save files (the .srm, plus the core's
@@ -1251,6 +1263,7 @@ internal class CloudStates(
             index.setBase(core, stem, StateIndex.Base(sha, etag))
             index.setPending(core, stem, null)
             report.pushed.add(game.title)
+            putPicture(game, sha)
         } catch (e: IOException) {
             report.fail("${game.title}: ${e.javaClass.simpleName}")
         } finally {
@@ -1301,6 +1314,44 @@ internal class CloudStates(
         }
         log("cloud states: ${game.title}: the replaced cloud state is kept as ${to.substringAfterLast('/')}")
         return true
+    }
+
+    /** 3.0.20 (H): best effort, create-only: the state's picture for the CHOOSE A SAVE cards of other devices. */
+    private fun putPicture(game: LibraryGame, stateSha: String) {
+        try {
+            val png = localIo.call { local.picture(game) } ?: return
+            if (png.isEmpty() || png.size > StateLayout.MAX_PICTURE_BYTES) return
+            when (val r = dav.put(StateLayout.picture(game.core, game.saveStem, stateSha), png, PutCondition.CreateOnly)) {
+                is DavOk, is DavFailure.PreconditionFailed -> {}
+                is DavFailure -> log("cloud states: picture of ${game.title} not uploaded: $r")
+            }
+        } catch (e: Exception) {
+            log("cloud states: picture of ${game.title} skipped: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** 3.0.20 (H): who made the cloud's eject state and its picture, when that state goes with [saveSha]. */
+    data class CopyInfo(val device: String?, val picture: ByteArray?)
+
+    /**
+     * 3.0.20 (H): for the CHOOSE A SAVE card of the cloud copy (main save sha [remoteSaveSha]): the cloud eject
+     * state's sidecar, and its picture when the state was taken with exactly that save (cores with only an .srm:
+     * the pairing hash is the .srm's sha). Read only, short time limits, never throws; null fields = unknown.
+     */
+    fun cloudCopyInfo(game: LibraryGame, remoteSaveSha: String?): CopyInfo {
+        return try {
+            if (!StateLayout.syncable(game)) return CopyInfo(null, null)
+            val quick = dav.withTimeouts(DavTimeouts(2_000, 2_000, 4_000L))
+            val meta = (quick.get(StateLayout.meta(game.core, game.saveStem), StateLimits.MAX_META_BYTES) as? DavOk)
+                ?.value?.bytes?.let { StateMeta.parse(it) } ?: return CopyInfo(null, null)
+            val paired = remoteSaveSha != null && StatePairing.exts(game.core).size == 1 && meta.save == remoteSaveSha
+            if (!paired) return CopyInfo(null, null)
+            val png = (quick.get(StateLayout.picture(game.core, game.saveStem, meta.sha256), StateLayout.MAX_PICTURE_BYTES) as? DavOk)
+                ?.value?.bytes?.takeIf { it.isNotEmpty() }
+            CopyInfo(meta.device.ifEmpty { null }, png)
+        } catch (e: Exception) {
+            CopyInfo(null, null)
+        }
     }
 
     /**
