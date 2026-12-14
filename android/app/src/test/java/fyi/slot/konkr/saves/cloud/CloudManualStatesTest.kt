@@ -466,4 +466,21 @@ class CloudManualStatesTest {
         assertFalse(r.dav.files.containsKey(obj(sha256Hex(bytes("truncated")))))
         assertTrue(rep.skipped.any { it.contains("not uploaded") })
     }
+
+    @Test
+    fun forgetDropsTheEjectBaseAndPairingOfAKeySoTheNextSyncAsks() {
+        val dir = Files.createTempDirectory("fg").toFile()
+        val f = File(dir, "i.tsv")
+        val idx = StateIndex(f, "acct")
+        idx.setBase(core, "Game", StateIndex.Base("aa", "\"e\""))
+        idx.setPair(core, "Game", StateIndex.Pair("bb", "cc", 5))
+        idx.setDeclined(core, "Game", "dd")
+        idx.setBase(core, "Other", StateIndex.Base("ee", null))
+        idx.forget(core, "Game")
+        val again = StateIndex(f, "acct")
+        assertNull(again.base(core, "Game"))
+        assertNull(again.pair(core, "Game"))
+        assertNull(again.declined(core, "Game"))
+        assertNotNull(again.base(core, "Other"))
+    }
 }

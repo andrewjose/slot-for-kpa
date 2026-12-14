@@ -135,6 +135,18 @@ internal object CloudUiText {
         "(SERVER AND LOGIN)."
 
     /** The page text: at most five lines, most important first (the dialog shows five). */
+    private val HASHED_NAME = Regex(" \\[[0-9a-f]{8}]$")
+
+    /** A save name with the " [1a2b3c4d]" code slot. adds when two ROMs share a file name. */
+    fun hasHashedSaveName(saveStem: String): Boolean = HASHED_NAME.containsMatchIn(saveStem)
+
+    /** The page note for games whose save name carries a code: it will not match the same game on another device. */
+    fun hashedNamesNote(count: Int): String =
+        if (count <= 0) ""
+        else " $count game${if (count == 1) " has" else "s have"} a code in its save name (like Game [1a2b3c4d]), so " +
+            "${if (count == 1) "its" else "their"} saves do not match the same game on another device. " +
+            "Library > Clean Up Save Names fixes this when the other ROM with that file name is gone."
+
     fun page(
         url: String,
         user: String,

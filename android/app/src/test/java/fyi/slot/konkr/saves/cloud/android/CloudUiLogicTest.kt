@@ -294,4 +294,13 @@ class CloudUiLogicTest {
         assertTrue(env.missing(g) is CloudMissingSave.Result.Unreachable)
         assertNull(env.localText(g))
     }
+
+    @Test fun hashedSaveNameNote() {
+        assertTrue(CloudUiText.hasHashedSaveName("Game [1a2b3c4d]"))
+        assertFalse(CloudUiText.hasHashedSaveName("Game [1a2b3c4]"))
+        assertFalse(CloudUiText.hasHashedSaveName("Game (USA)"))
+        assertEquals("", CloudUiText.hashedNamesNote(0))
+        assertTrue(CloudUiText.hashedNamesNote(1).contains("Clean Up Save Names"))
+        assertTrue(CloudUiText.hashedNamesNote(3).startsWith(" 3 games have"))
+    }
 }

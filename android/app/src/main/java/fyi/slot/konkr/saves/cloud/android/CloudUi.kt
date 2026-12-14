@@ -415,8 +415,10 @@ internal class CloudUi(
         gameLoader.execute {
             var first: Boolean? = null
             var conflicts: List<CloudConflict> = emptyList()
+            var hashedNames = 0
             try {
                 localIo.markCurrentThread()
+                hashedNames = saves.library().games.count { CloudUiText.hasHashedSaveName(it.saveStem) }
                 val e = engine()
                 if (e != null) {
                     first = e.sync.isFirstSync()
@@ -427,18 +429,19 @@ internal class CloudUi(
             } catch (e: Exception) {
                 Log.w(TAG, "Cloud saves status unavailable", e)
             }
-            ui { mainPage(first, conflicts) }
+            ui { mainPage(first, conflicts, hashedNames) }
         }
     }
 
-    private fun mainPage(first: Boolean?, conflicts: List<CloudConflict>) {
+    private fun mainPage(first: Boolean?, conflicts: List<CloudConflict>, hashedNames: Int = 0) {
         val paused = prefs.pausedCount
         val message = CloudUiText.page(
             prefs.url, prefs.user, prefs.deviceName, prefs.mode, prefs.waitBeforeLaunch,
             redact(prefs.lastStatus), first, conflicts.size,
             preconditionsIgnored = prefs.preconditions == PreconditionProbe.IGNORED,
             warnings = CloudUiText.warningsLine(prefs.clockWarning, prefs.storageWarning) +
-                if (paused > 0) " $paused game${if (paused == 1) "" else "s"} paused (Save Backups)." else "",
+                (if (paused > 0) " $paused game${if (paused == 1) "" else "s"} paused (Save Backups)." else "") +
+                CloudUiText.hashedNamesNote(hashedNames),
         )
         screen(CloudUiText.TITLE, message) {
             go("SYNC NOW") { syncNow() }
