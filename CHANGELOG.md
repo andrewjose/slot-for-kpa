@@ -2,7 +2,7 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
-## v3.0.20 (unreleased)
+## v3.0.20 (2026-12-14)
 
 Stage 1, safety (after an independent robustness review of 3.0.19). Not verified on device; Android glue compiled by CI only.
 - **Both changed always asks.** A save changed on this device AND in the cloud since they last matched is never decided by the newer time any more (Andrew's scenario: Odin and KPA both play after a passing check, the later exit silently replaced the other's progress). The question says when another device changed the cloud copy while you played here.
