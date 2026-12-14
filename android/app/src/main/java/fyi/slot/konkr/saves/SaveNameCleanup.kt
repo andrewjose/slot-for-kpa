@@ -42,6 +42,8 @@ internal class SaveNameCleanup(
      * prefix of them: a short write), so a file the game has written to since never counts as ours.
      */
     private val journal: CleanupJournal = MemoryCleanupJournal(),
+    /** 3.0.20 (K): log lines (folders read, each game's verdict, why it is blocked). No credentials ever reach here. */
+    private val log: (String) -> Unit = {},
 ) {
     /**
      * A folder that can hold a game's files. [states] picks the state-file naming rule; [core] is
@@ -66,8 +68,47 @@ internal class SaveNameCleanup(
     /** [overwrite]: [to] is a leftover of ours from an earlier run (journal): replaced by a fresh copy. */
     class Copy(val place: Place, val from: String, val to: String, val overwrite: Boolean = false)
 
-    /** [plainKeys]: the journal keys of every plain-name file of the game found or planned in any place. */
-    class Item(val game: LibraryGame, val fix: Fix, val copies: List<Copy>, val blocked: Boolean, val plainKeys: List<String> = emptyList())
+    /**
+     * 3.0.20 (K): a plain-name file that is not ours ([plain] in [place]) with its code-name twin [twin] (null when the
+     * game has no such file under the code name). Sizes and times for the choice screen (-1 / 0 unknown).
+     */
+    class Clash(
+        val place: Place,
+        val plain: String,
+        val twin: String?,
+        val plainSize: Long,
+        val plainMtime: Long,
+        val twinSize: Long,
+        val twinMtime: Long,
+    )
+
+    /** 3.0.20 (K): what the player chose for a "needs your choice" game. */
+    enum class Choice {
+        /** The code-name files win: each clashing plain file is kept aside (create-only `<name>.kept-<time>`), then replaced. */
+        USE_HASHED,
+
+        /** The plain files win: they stay as they are; only files the plain name lacks are copied; the name is switched. */
+        KEEP_PLAIN,
+
+        /** The plain files win, and each clashing code-name file is also copied to a visible `<plain> (code xxxx)` name. */
+        KEEP_BOTH,
+    }
+
+    /**
+     * [plainKeys]: the journal keys of every plain-name file of the game found or planned in any place.
+     * 3.0.20 (K): [clashes] (plain-name files that are not ours), [unreadable] (a folder could not be listed: no choice
+     * is possible until it can) and [reasons] (why it is blocked, for the screen and the log).
+     */
+    class Item(
+        val game: LibraryGame,
+        val fix: Fix,
+        val copies: List<Copy>,
+        val blocked: Boolean,
+        val plainKeys: List<String> = emptyList(),
+        val clashes: List<Clash> = emptyList(),
+        val unreadable: Boolean = false,
+        val reasons: List<String> = emptyList(),
+    )
 
     class Preview(val items: List<Item>) {
         val ready: List<Item> get() = items.filter { !it.blocked }
@@ -87,11 +128,21 @@ internal class SaveNameCleanup(
 
     fun preview(games: List<LibraryGame>): Preview {
         val fixes = parseFixes(plan(libraryJson(games)))
+        log("clean up: the planner found ${fixes.size} game(s) with a code in the save name only because of forgotten ROMs")
         val items = ArrayList<Item>()
         for (fix in fixes) {
-            val game = games.firstOrNull { it.uri == fix.uri } ?: continue
-            if (game.saveStem != fix.hashed) continue
-            items.add(classify(game, fix))
+            val game = games.firstOrNull { it.uri == fix.uri }
+            if (game == null || game.saveStem != fix.hashed) {
+                log("clean up: '${fix.hashed}' skipped (no library game uses that name now)")
+                continue
+            }
+            val item = classify(game, fix)
+            log("clean up: ${game.title}: " + when {
+                item.unreadable -> "blocked: ${item.reasons.joinToString("; ")}"
+                item.blocked -> "needs your choice: ${item.reasons.joinToString("; ")}"
+                else -> "ready, ${item.copies.size} file(s) to copy"
+            })
+            items.add(item)
         }
         return Preview(items)
     }
@@ -99,7 +150,10 @@ internal class SaveNameCleanup(
     private fun classify(game: LibraryGame, fix: Fix): Item {
         val copies = ArrayList<Copy>()
         val plainKeys = ArrayList<String>()
+        val clashes = ArrayList<Clash>()
+        val reasons = ArrayList<String>()
         var blocked = false
+        var unreadable = false
         val mine = journal.load()
         for (place in places(game)) {
             val entries = try {
@@ -107,8 +161,12 @@ internal class SaveNameCleanup(
             } catch (e: Exception) {
                 // Cannot see the folder (no permission, card not mounted): cannot prove the plain name is free.
                 blocked = true
+                unreadable = true
+                reasons.add("the folder ${placeName(place)} cannot be read (${e.javaClass.simpleName})")
                 continue
             }
+            log("clean up: read ${placeName(place)}: ${entries.size} file(s)")
+            val byName = entries.associateBy { it.name }
             val plainNames = entries.map { it.name }.filter { owns(place, game, fix.plain, it) }
             val hashedNames = entries.map { it.name }.filter { owns(place, game, fix.hashed, it) }
             val ourCopies = HashSet<String>()
@@ -118,7 +176,13 @@ internal class SaveNameCleanup(
                 val twin = fix.hashed + name.substring(fix.plain.length)
                 if (twin in hashedNames && sameBytes(place, name, twin)) ourCopies.add(name.lowercase())
                 else if (isLeftover(place, name, twin.takeIf { it in hashedNames }, mine[place.key(name)])) leftovers.add(name.lowercase())
-                else blocked = true
+                else {
+                    blocked = true
+                    val realTwin = hashedNames.firstOrNull { it.equals(twin, ignoreCase = true) }
+                    val p = byName[name]
+                    val t = realTwin?.let { byName[it] }
+                    clashes.add(Clash(place, name, realTwin, p?.size ?: -1L, p?.mtime ?: 0L, t?.size ?: -1L, t?.mtime ?: 0L))
+                }
             }
             for (name in hashedNames) {
                 val target = fix.plain + name.substring(fix.hashed.length)
@@ -135,12 +199,22 @@ internal class SaveNameCleanup(
                 }
             }
         }
-        return Item(game, fix, copies, blocked, plainKeys.distinct())
+        if (clashes.isNotEmpty()) {
+            reasons.add("files already exist under the plain name: " + clashes.joinToString(", ") { "${placeName(it.place)}/${it.plain}" })
+        }
+        // A clashing plain file is never also a copy target (the copy would fail create-only): left to the choice.
+        val clashTargets = clashes.map { it.place.key(it.plain).lowercase() }.toSet()
+        val planned = copies.filter { it.place.key(it.to).lowercase() !in clashTargets }
+        return Item(game, fix, planned, blocked, plainKeys.distinct(), clashes, unreadable, reasons)
     }
+
+    private fun placeName(place: Place): String = (place.label.ifEmpty { if (place.states) "states" else "saves" }) + "/" + place.dir
 
     /** What a preview item would do, to see whether it changed: every copy (place, from, to, overwrite) and the verdict. */
     private fun signature(item: Item): List<String> =
-        item.copies.map { "${it.place.key(it.from)}>${it.to}:${it.overwrite}" }.sorted() + "blocked=${item.blocked}"
+        item.copies.map { "${it.place.key(it.from)}>${it.to}:${it.overwrite}" }.sorted() + "blocked=${item.blocked}" +
+            item.clashes.map { "clash:${it.place.key(it.plain)}<${it.twin}:${it.plainSize}:${it.plainMtime}:${it.twinSize}:${it.twinMtime}" }.sorted() +
+            "unreadable=${item.unreadable}"
 
     private fun limitOf(place: Place) = if (place.states) SaveArchiveReader.MAX_STATE else SaveKinds.MAX_SAVE
 
@@ -182,6 +256,103 @@ internal class SaveNameCleanup(
                 name.substring(0, stem.length).equals(stem, ignoreCase = true)
         }
         return SaveKinds.extsFor(place.core ?: game.core).any { ext -> name.equals("$stem.$ext", ignoreCase = true) }
+    }
+
+    /** 3.0.20 (K): what [choose] did. */
+    sealed class ChoiceResult {
+        data class Renamed(val game: LibraryGame, val keptAside: List<String>, val alternates: List<String>) : ChoiceResult()
+
+        /** Nothing was renamed; [why] says what to do next. Files already copied stay (they are recognised next time). */
+        data class Failed(val game: LibraryGame, val why: String) : ChoiceResult()
+    }
+
+    /**
+     * 3.0.20 (K): resolves a "needs your choice" game with [choice]. Run it under the same exclusive gate as
+     * [execute]. The game is looked at again first and nothing happens unless it is exactly what the player saw.
+     * Every file written is create-only (kept-aside copies, alternates, and the plain copies through the journal),
+     * except the one USE_HASHED overwrite of a clashing plain file, which happens only after that file was kept
+     * aside and read back. Nothing is deleted.
+     */
+    fun choose(item: Item, choice: Choice, nowMs: Long = System.currentTimeMillis()): ChoiceResult {
+        val game = item.game
+        if (isPlaying()) return ChoiceResult.Failed(game, "a game is running; close it and try again")
+        val fresh = try { classify(game, item.fix) } catch (e: Exception) { null }
+            ?: return ChoiceResult.Failed(game, "its folders could not be read again")
+        if (fresh.unreadable) return ChoiceResult.Failed(game, fresh.reasons.joinToString("; "))
+        if (signature(fresh) != signature(item)) return ChoiceResult.Failed(game, "its files changed since you looked; open Clean Up again")
+        val kept = ArrayList<String>()
+        val alternates = ArrayList<String>()
+        for (clash in fresh.clashes) {
+            val twin = clash.twin ?: continue // a plain file with no code-name twin simply stays
+            val store = clash.place.store
+            val limit = limitOf(clash.place)
+            val plainPath = SaveStorePaths.join(clash.place.dir, clash.plain)
+            val twinBytes = try {
+                store.read(SaveStorePaths.join(clash.place.dir, twin), limit)
+            } catch (e: Exception) {
+                null
+            } ?: return ChoiceResult.Failed(game, "${clash.plain}: the code-name copy could not be read")
+            when (choice) {
+                Choice.KEEP_PLAIN -> {}
+                Choice.KEEP_BOTH -> {
+                    val alt = alternateName(item.fix, clash.plain)
+                    val altPath = SaveStorePaths.join(clash.place.dir, alt)
+                    val ok = try {
+                        store.write(altPath, twinBytes, createOnly = true) || store.read(altPath, limit)?.contentEquals(twinBytes) == true
+                    } catch (e: Exception) {
+                        false
+                    }
+                    if (!ok) return ChoiceResult.Failed(game, "${clash.plain}: could not keep the code-name copy as $alt")
+                    alternates.add("${placeName(clash.place)}/$alt")
+                }
+                Choice.USE_HASHED -> {
+                    val plainBytes = try {
+                        store.read(plainPath, limit)
+                    } catch (e: Exception) {
+                        null
+                    } ?: return ChoiceResult.Failed(game, "${clash.plain}: could not be read to keep it aside")
+                    val aside = keepAside(clash.place, clash.plain, plainBytes, nowMs)
+                        ?: return ChoiceResult.Failed(game, "${clash.plain}: could not be kept aside; nothing replaced")
+                    kept.add("${placeName(clash.place)}/$aside")
+                    val written = try {
+                        store.write(plainPath, twinBytes, createOnly = false) && store.read(plainPath, limit)?.contentEquals(twinBytes) == true
+                    } catch (e: Exception) {
+                        false
+                    }
+                    if (!written) return ChoiceResult.Failed(game, "${clash.plain}: the code-name copy could not be written (the plain one is kept as $aside)")
+                }
+            }
+        }
+        if (isPlaying()) return ChoiceResult.Failed(game, "a game started; close it and try again")
+        if (!copyAll(fresh)) return ChoiceResult.Failed(game, "a copy could not be made; run Clean Up again to continue")
+        val done = try {
+            parseUris(apply(fixesJson(listOf(fresh.fix))))
+        } catch (e: Exception) {
+            try { onRenamed(game, fresh.fix) } catch (x: Exception) { /* bookkeeping only */ }
+            return ChoiceResult.Failed(game, "the save name list could not be updated")
+        }
+        if (game.uri !in done) return ChoiceResult.Failed(game, "the save name list did not take the change")
+        journal.remove(fresh.plainKeys + fresh.copies.map { it.place.key(it.to) })
+        try { onRenamed(game, fresh.fix) } catch (e: Exception) { /* bookkeeping only */ }
+        log("clean up: ${game.title}: $choice done, ${kept.size} kept aside, ${alternates.size} alternate(s)")
+        return ChoiceResult.Renamed(game, kept, alternates)
+    }
+
+    /** Create-only `<name>.kept-<yyyyMMdd-HHmmss>` (next free second) holding [bytes], read back; its name, or null. */
+    private fun keepAside(place: Place, name: String, bytes: ByteArray, nowMs: Long): String? {
+        val fmt = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+        for (i in 0 until 10) {
+            val aside = "$name.kept-${fmt.format(java.util.Date(nowMs + i * 1000L))}"
+            val path = SaveStorePaths.join(place.dir, aside)
+            try {
+                if (place.store.write(path, bytes, createOnly = true)) {
+                    return aside.takeIf { place.store.read(path, limitOf(place))?.contentEquals(bytes) == true }
+                }
+            } catch (e: Exception) {
+                return null
+            }
+        }
+        return null
     }
 
     fun execute(preview: Preview): Result {
@@ -340,6 +511,12 @@ internal class SaveNameCleanup(
             else -> listOf(core)
         }
 
+        /** 3.0.20 (K): KEEP BOTH's visible name for a code-name file: "Game (code 1a2b3c4d).srm". */
+        fun alternateName(fix: Fix, plainName: String): String {
+            val code = Regex("\\[([0-9a-fA-F]{8})]\\s*$").find(fix.hashed)?.groupValues?.get(1) ?: "old"
+            return "${fix.plain} (code $code)" + plainName.substring(fix.plain.length)
+        }
+
         fun libraryJson(games: List<LibraryGame>): String {
             val array = JSONArray()
             for (game in games) {
@@ -490,6 +667,52 @@ internal object SaveNameCleanupText {
             text.append(titles(blocked.map { it.game }))
         }
         return text.toString()
+    }
+
+    /** 3.0.20 (K): why there is no CLEAN UP button (said on the screen, not only in a toast). */
+    fun noActionReason(preview: SaveNameCleanup.Preview): String? {
+        if (preview.ready.isNotEmpty()) return null
+        val unreadable = preview.needsChoice.count { it.unreadable }
+        return if (unreadable == preview.needsChoice.size) {
+            "Nothing can be cleaned up now: a save or states folder cannot be read. Check Settings > Library > Save Folder (and the states folder) and grant access again."
+        } else {
+            "Nothing can be cleaned up by itself: each game below already has files under the plain name. Choose a game to decide which copy to keep."
+        }
+    }
+
+    /** 3.0.20 (K): the short preview (the dialog shows a few lines; the games are buttons). */
+    fun shortPreview(preview: SaveNameCleanup.Preview): String {
+        val ready = preview.ready.size
+        val choice = preview.needsChoice.size
+        val parts = ArrayList<String>()
+        if (ready > 0) {
+            parts.add("$ready game${if (ready == 1) "" else "s"} can get the plain save name back (like Game instead of Game [1a2b3c4d]), " +
+                "so ${if (ready == 1) "it matches" else "they match"} your other devices. Files are copied, nothing is overwritten or deleted.")
+        }
+        if (choice > 0) parts.add("$choice need${if (choice == 1) "s" else ""} your choice (listed below).")
+        noActionReason(preview)?.let { parts.add(it) }
+        return parts.joinToString(" ")
+    }
+
+    /** 3.0.20 (K): the choice screen for one game. */
+    fun choiceText(item: SaveNameCleanup.Item, time: (Long) -> String): String {
+        if (item.unreadable) return "${item.game.title}: ${item.reasons.joinToString("; ")}. Grant access to that folder again (Settings > Library), then open Clean Up again."
+        fun side(size: Long, mtime: Long) = (if (size >= 0) "${size} B" else "size ?") + (if (mtime > 0) ", ${time(mtime)}" else "")
+        val shown = item.clashes.take(3).joinToString("; ") { c ->
+            "${c.plain}: plain ${side(c.plainSize, c.plainMtime)}" + (c.twin?.let { " / code ${side(c.twinSize, c.twinMtime)}" } ?: " (no code copy)")
+        }
+        val more = if (item.clashes.size > 3) " and ${item.clashes.size - 3} more" else ""
+        return "${item.game.title} has files under both names. $shown$more. Nothing is deleted whatever you pick: " +
+            "a replaced plain file is kept aside as <name>.kept-<time>."
+    }
+
+    fun choiceResult(r: SaveNameCleanup.ChoiceResult): String = when (r) {
+        is SaveNameCleanup.ChoiceResult.Renamed -> buildString {
+            append("${r.game.title} uses the plain save name now. Cloud Saves asks at the next SYNC NOW before it replaces anything.")
+            if (r.keptAside.isNotEmpty()) append(" Kept aside: ${r.keptAside.joinToString(", ")}.")
+            if (r.alternates.isNotEmpty()) append(" Also kept as: ${r.alternates.joinToString(", ")}.")
+        }
+        is SaveNameCleanup.ChoiceResult.Failed -> "${r.game.title} was not changed: ${r.why}."
     }
 
     fun result(result: SaveNameCleanup.Result): String {

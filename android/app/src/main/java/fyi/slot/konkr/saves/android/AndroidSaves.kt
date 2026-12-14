@@ -539,7 +539,8 @@ internal class AndroidSaves(
     }
 
     fun nameCleanup(plan: (String) -> String, apply: (String) -> String, isPlaying: () -> Boolean = { false }, onRenamed: (LibraryGame, SaveNameCleanup.Fix) -> Unit = { _, _ -> }) =
-        SaveNameCleanup(::cleanupPlaces, plan, apply, isPlaying, onRenamed, FileCleanupJournal(File(filesDir, "Saves/CleanupJournal.txt")))
+        SaveNameCleanup(::cleanupPlaces, plan, apply, isPlaying, onRenamed, FileCleanupJournal(File(filesDir, "Saves/CleanupJournal.txt")),
+            log = { Log.i(TAG, it) })
 
     /** Save states of a game: slot.'s private States/<Core>/ first, then a chosen states folder. */
     fun stateProvider(): StateProvider = StateProvider { game ->

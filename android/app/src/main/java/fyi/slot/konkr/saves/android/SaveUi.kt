@@ -236,9 +236,9 @@ internal class SaveUi(
     private fun timeText(ms: Long): String = synchronized(timeFormat) { timeFormat.format(Date(ms)) }
 
     /** One dialog. B (or any dismissal that is not a [go]) runs [onExit]. */
-    private inner class Screen(title: String, message: String, private val onExit: () -> Unit) {
+    private inner class Screen(title: String, message: String, private val onExit: () -> Unit, lines: Int = 5) {
         private var moving = false
-        val dialog = SlotModalDialog(activity, title, message) { if (!moving) onExit() }
+        val dialog = SlotModalDialog(activity, title, message, messageLines = lines) { if (!moving) onExit() }
 
         /** A button that closes this dialog, then runs [action] (usually opening the next one). */
         fun go(label: String, action: () -> Unit): TextView = dialog.addButton(label) {
@@ -260,11 +260,11 @@ internal class SaveUi(
         }
     }
 
-    private fun screen(title: String, message: String, onExit: () -> Unit = {}, build: Screen.() -> Unit) = ui {
+    private fun screen(title: String, message: String, onExit: () -> Unit = {}, lines: Int = 5, build: Screen.() -> Unit) = ui {
         if (!alive()) {
             onExit()
         } else {
-            val s = Screen(title, message, onExit)
+            val s = Screen(title, message, onExit, lines)
             s.build()
             s.show()
         }
@@ -355,46 +355,94 @@ internal class SaveUi(
 
     // --- Clean Up Save Names (action 59) ---------------------------------------------------------
 
-    /** Library > Clean Up Save Names: shows what it would do, then copies and edits SaveNames.tsv on confirm. */
+    /**
+     * Library > Clean Up Save Names: shows what it would do, then copies and edits SaveNames.tsv on confirm.
+     * 3.0.20 (K): every refusal is a screen with its reason (not only a toast), a game that "needs your choice"
+     * is a button with USE THE CODE-NAME COPY / KEEP THE PLAIN COPY / KEEP BOTH, and the screen says why there is
+     * no CLEAN UP button when there is none.
+     */
     fun cleanUpSaveNames() {
         if (isPlaying()) {
-            toast(SaveUiText.BLOCKED_IMPORT)
+            Log.i(TAG, "Clean up save names refused: a game is running")
+            screen("CLEAN UP SAVE NAMES", SaveUiText.BLOCKED_IMPORT) { go("OK") {} }
             return
         }
         SaveNameCleanupText.refusal(CloudRuns.control.running)?.let {
-            toast(it)
+            Log.i(TAG, "Clean up save names refused: a cloud sync is running")
+            screen("CLEAN UP SAVE NAMES", it) { go("OK") {} }
             return
         }
         work("looking for old save names") {
             val cleanup = saves.nameCleanup(namesPlan, namesApply, isPlaying) { game, fix -> cloud?.nameCleaned(game, fix.plain) }
             val preview = cleanup.preview(saves.library().games)
-            if (preview.items.isEmpty()) {
-                screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.NOTHING) { go("OK") {} }
+            cleanupHome(cleanup, preview)
+        }
+    }
+
+    private fun cleanupHome(cleanup: SaveNameCleanup, preview: SaveNameCleanup.Preview) {
+        if (preview.items.isEmpty()) {
+            screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.NOTHING) { go("OK") {} }
+            return
+        }
+        screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.shortPreview(preview), lines = 8) {
+            if (preview.ready.isNotEmpty()) {
+                go("CLEAN UP (${preview.ready.size})") { runCleanup(cleanup, preview) }
+            }
+            for (item in preview.needsChoice.take(MAX_CHOICE_ROWS)) {
+                go((if (item.unreadable) "CANNOT READ: " else "CHOOSE: ") + item.game.title) { cleanupChoice(cleanup, preview, item) }
+            }
+            go("CANCEL") {}
+        }
+    }
+
+    private fun gateRefusal(): String? = when {
+        isPlaying() -> SaveUiText.BLOCKED_IMPORT
+        else -> SaveNameCleanupText.refusal(CloudRuns.control.running)
+    }
+
+    private fun runCleanup(cleanup: SaveNameCleanup, preview: SaveNameCleanup.Preview) {
+        gateRefusal()?.let { why ->
+            Log.i(TAG, "Clean up save names refused: $why")
+            screen("CLEAN UP SAVE NAMES", why) { go("BACK") { cleanupHome(cleanup, preview) } }
+            return
+        }
+        work("cleaning up save names") {
+            // No cloud run may be in progress or start while the names are renamed (they wait).
+            val result = CloudRuns.control.exclusive { cleanup.execute(preview) }
+            if (result == null) {
+                screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.CLOUD_BUSY) { go("OK") {} }
                 return@work
             }
-            screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.preview(preview)) {
-                if (preview.ready.isNotEmpty()) {
-                    go("CLEAN UP") {
-                        if (isPlaying()) {
-                            toast(SaveUiText.BLOCKED_IMPORT)
-                            return@go
-                        }
-                        SaveNameCleanupText.refusal(CloudRuns.control.running)?.let {
-                            toast(it)
-                            return@go
-                        }
-                        work("cleaning up save names") {
-                            // No cloud run may be in progress or start while the names are renamed (they wait).
-                            val result = CloudRuns.control.exclusive { cleanup.execute(preview) }
-                            if (result == null) {
-                                toast(SaveNameCleanupText.CLOUD_BUSY)
-                                return@work
-                            }
-                            screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.result(result)) { go("OK") {} }
-                        }
-                    }
+            screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.result(result), lines = 8) { go("OK") {} }
+        }
+    }
+
+    private fun cleanupChoice(cleanup: SaveNameCleanup, preview: SaveNameCleanup.Preview, item: SaveNameCleanup.Item) {
+        screen("NEEDS YOUR CHOICE", SaveNameCleanupText.choiceText(item) { timeText(it) }, onExit = { cleanupHome(cleanup, preview) }, lines = 8) {
+            if (!item.unreadable) {
+                go("USE THE CODE-NAME COPY") { applyChoice(cleanup, preview, item, SaveNameCleanup.Choice.USE_HASHED) }
+                go("KEEP THE PLAIN COPY") { applyChoice(cleanup, preview, item, SaveNameCleanup.Choice.KEEP_PLAIN) }
+                go("KEEP BOTH") { applyChoice(cleanup, preview, item, SaveNameCleanup.Choice.KEEP_BOTH) }
+            }
+            go("BACK") { cleanupHome(cleanup, preview) }
+        }
+    }
+
+    private fun applyChoice(cleanup: SaveNameCleanup, preview: SaveNameCleanup.Preview, item: SaveNameCleanup.Item, choice: SaveNameCleanup.Choice) {
+        gateRefusal()?.let { why ->
+            Log.i(TAG, "Clean up choice refused: $why")
+            screen("NEEDS YOUR CHOICE", why) { go("BACK") { cleanupChoice(cleanup, preview, item) } }
+            return
+        }
+        work("the save name choice") {
+            val r = CloudRuns.control.exclusive { cleanup.choose(item, choice) }
+            val text = if (r == null) SaveNameCleanupText.CLOUD_BUSY else SaveNameCleanupText.choiceResult(r)
+            Log.i(TAG, "Clean up choice ${item.game.title} $choice: $text")
+            screen("CLEAN UP SAVE NAMES", text, lines = 8) {
+                go("OK") {
+                    // Look again: the game left the list, or still needs a choice.
+                    work("looking for old save names") { cleanupHome(cleanup, cleanup.preview(saves.library().games)) }
                 }
-                go("CANCEL") {}
             }
         }
     }
@@ -1059,6 +1107,9 @@ internal class SaveUi(
 
     companion object {
         private const val TAG = "SlotSaves"
+
+        /** 3.0.20 (K): "needs your choice" games listed as buttons on the Clean Up screen (the rest next time). */
+        private const val MAX_CHOICE_ROWS = 6
         const val EXPORT_REQUEST = 4760
         const val IMPORT_REQUEST = 4761
         const val PARENT_TREE_REQUEST = 4762

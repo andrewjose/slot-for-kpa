@@ -526,4 +526,115 @@ class SaveNameCleanupTest {
         FileCleanupJournal(f).put("k", JournalEntry(5, "new", JournalEntry(3, "old")))
         assertEquals(JournalEntry(5, "new", JournalEntry(3, "old")), FileCleanupJournal(f).load()["k"])
     }
+
+    // --- 3.0.20 (K): the Thor layout and the per-game choices ---------------------------------
+
+    /** Thor: hashed saves and states, the plain names already synced from the Odin, a second ROM with the same stem. */
+    private fun thorLayout() {
+        put(saves, "mGBA/$hashed.srm", "THOR-PROGRESS")
+        put(states, "mGBA/$hashed.state.auto", "THOR-AUTO")
+        put(states, "mGBA/$hashed.state1", "THOR-SLOT1")
+        put(saves, "mGBA/Game.srm", "ODIN-PROGRESS") // came from the cloud under the plain name
+        put(states, "mGBA/Game.state.auto", "ODIN-AUTO")
+    }
+
+    private val logs = ArrayList<String>()
+
+    private fun cleanupLogged() = SaveNameCleanup(::places, { fixJson() }, { json ->
+        applied.add(json)
+        SaveNameCleanup.parseFixes(json).joinToString(",", "[", "]") { "\"${it.uri}\"" }
+    }, log = { logs.add(it) })
+
+    @Test fun k1ThorLayoutOffersAChoiceAndSaysWhyThereIsNoCleanUpButton() {
+        thorLayout()
+        val dup = LibraryGame("content://rom2/Game.gba", "Game.gba", "gba", "GBA", "mGBA", "Game [99999999]")
+        val c = cleanupLogged()
+        val preview = c.preview(listOf(game, dup))
+        assertTrue(preview.ready.isEmpty())
+        val item = preview.needsChoice.single()
+        assertFalse(item.unreadable)
+        assertEquals(setOf("Game.srm", "Game.state.auto"), item.clashes.map { it.plain }.toSet())
+        assertTrue(item.clashes.all { it.twin != null })
+        // the slot-1 state has no plain twin: it is still copied whatever the choice
+        assertEquals(listOf("Game.state1"), item.copies.map { it.to })
+        val why = SaveNameCleanupText.noActionReason(preview)!!
+        assertTrue(why, why.contains("Choose a game"))
+        assertTrue(SaveNameCleanupText.choiceText(item) { "t" }.contains("Game.srm: plain"))
+        assertTrue(logs.toString(), logs.any { it.contains("needs your choice") })
+        assertTrue(logs.any { it.contains("read ") })
+        // execute (CLEAN UP) never touches it
+        c.execute(preview)
+        assertEquals("ODIN-PROGRESS", text(saves, "mGBA/Game.srm"))
+        assertTrue(applied.isEmpty())
+    }
+
+    @Test fun k2KeepPlainNeverOverwritesAndSwitchesTheName() {
+        thorLayout()
+        val c = cleanupLogged()
+        val item = c.preview(listOf(game)).needsChoice.single()
+        val r = c.choose(item, SaveNameCleanup.Choice.KEEP_PLAIN)
+        assertTrue(r is SaveNameCleanup.ChoiceResult.Renamed)
+        assertEquals("ODIN-PROGRESS", text(saves, "mGBA/Game.srm"))
+        assertEquals("ODIN-AUTO", text(states, "mGBA/Game.state.auto"))
+        assertEquals("THOR-SLOT1", text(states, "mGBA/Game.state1"))
+        assertEquals("THOR-PROGRESS", text(saves, "mGBA/$hashed.srm")) // nothing deleted
+        assertEquals(1, applied.size)
+    }
+
+    @Test fun k3UseHashedKeepsThePlainFileAsideFirst() {
+        thorLayout()
+        val c = cleanupLogged()
+        val item = c.preview(listOf(game)).needsChoice.single()
+        val r = c.choose(item, SaveNameCleanup.Choice.USE_HASHED, nowMs = 1_800_000_000_000L) as SaveNameCleanup.ChoiceResult.Renamed
+        assertEquals("THOR-PROGRESS", text(saves, "mGBA/Game.srm"))
+        assertEquals("THOR-AUTO", text(states, "mGBA/Game.state.auto"))
+        assertEquals(2, r.keptAside.size)
+        val aside = saves.list("mGBA").map { it.name }.single { it.startsWith("Game.srm.kept-") }
+        assertEquals("ODIN-PROGRESS", text(saves, "mGBA/$aside"))
+        assertTrue(states.list("mGBA").any { it.name.startsWith("Game.state.auto.kept-") })
+        assertEquals("THOR-PROGRESS", text(saves, "mGBA/$hashed.srm"))
+    }
+
+    @Test fun k4KeepBothCopiesTheCodeNameFilesUnderAVisibleName() {
+        thorLayout()
+        val c = cleanupLogged()
+        val item = c.preview(listOf(game)).needsChoice.single()
+        val r = c.choose(item, SaveNameCleanup.Choice.KEEP_BOTH) as SaveNameCleanup.ChoiceResult.Renamed
+        assertEquals("ODIN-PROGRESS", text(saves, "mGBA/Game.srm"))
+        assertEquals("THOR-PROGRESS", text(saves, "mGBA/Game (code 1a2b3c4d).srm"))
+        assertEquals("THOR-AUTO", text(states, "mGBA/Game (code 1a2b3c4d).state.auto"))
+        assertEquals(2, r.alternates.size)
+    }
+
+    @Test fun k5AChoiceIsRefusedWhenTheFilesChangedSinceThePreviewOrAGameRuns() {
+        thorLayout()
+        val c = cleanupLogged()
+        val item = c.preview(listOf(game)).needsChoice.single()
+        put(saves, "mGBA/Game.srm", "ODIN-NEWER-AND-LONGER") // synced again meanwhile
+        val r = c.choose(item, SaveNameCleanup.Choice.USE_HASHED)
+        assertTrue(r is SaveNameCleanup.ChoiceResult.Failed)
+        assertEquals("ODIN-NEWER-AND-LONGER", text(saves, "mGBA/Game.srm"))
+        assertTrue(applied.isEmpty())
+        var playing = true
+        val c2 = SaveNameCleanup(::places, { fixJson() }, { applied.add(it); "[]" }, isPlaying = { playing })
+        val item2 = c2.preview(listOf(game)).needsChoice.single()
+        assertTrue(c2.choose(item2, SaveNameCleanup.Choice.KEEP_PLAIN) is SaveNameCleanup.ChoiceResult.Failed)
+        assertTrue(applied.isEmpty())
+    }
+
+    @Test fun k6AnUnreadableFolderIsNamedAndNoChoiceRuns() {
+        put(saves, "mGBA/$hashed.srm", "MINE")
+        val broken = object : SaveStore by states {
+            override fun list(dir: String): List<SaveStore.Entry> = throw java.io.IOException("no permission")
+        }
+        val c = SaveNameCleanup({ listOf(SaveNameCleanup.Place(saves, it.core, false), SaveNameCleanup.Place(broken, it.core, true, label = "states")) },
+            { fixJson() }, { applied.add(it); "[]" })
+        val preview = c.preview(listOf(game))
+        val item = preview.needsChoice.single()
+        assertTrue(item.unreadable)
+        assertTrue(item.reasons.single().contains("cannot be read"))
+        assertTrue(SaveNameCleanupText.noActionReason(preview)!!.contains("cannot be read"))
+        assertTrue(c.choose(item, SaveNameCleanup.Choice.KEEP_PLAIN) is SaveNameCleanup.ChoiceResult.Failed)
+        assertTrue(applied.isEmpty())
+    }
 }

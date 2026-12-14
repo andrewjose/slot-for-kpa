@@ -30,6 +30,8 @@ internal class SlotModalDialog(
     private val activity: Activity,
     title: String,
     message: String,
+    /** 3.0.20: lines of the message shown (5 by default; a screen that must explain more asks for more). */
+    private val messageLines: Int = 5,
     private val onDismiss: () -> Unit = {},
 ) {
     private val isRaLogin = title.equals("RETROACHIEVEMENTS", ignoreCase = true)
@@ -152,7 +154,7 @@ internal class SlotModalDialog(
             body.addView(SlotUi.label(activity, message, 15f, SlotUi.muted,
                 upper = false).apply {
                 setPadding(0, 0, 0, dp(14))
-                maxLines = if (isRaLogin) 1 else 5
+                maxLines = if (isRaLogin) 1 else messageLines
             })
         }
         body.addView(errorText)
