@@ -109,10 +109,12 @@ internal class RunControl(private val nano: () -> Long = System::nanoTime) {
         active.add(token)
         var locked = false
         try {
-            // The cap is not running while the run waits (it starts once the lock is held), but the wait itself can
-            // be cancelled; a run cancelled before it got the lock runs its block already stopped, which does nothing.
-            val waitingToken = token
-            while (!locked && waitingToken.reason() == null) {
+            // The cap is not running while the run waits: the clock restarts on every pass and once more when the lock
+            // is taken. Only a cancel (or an interrupt) ends the wait early; the run then executes its block already
+            // stopped, which does nothing.
+            while (!locked) {
+                token.restartClock()
+                if (token.reason() == CancelToken.Reason.CANCELLED) break
                 try {
                     locked = gate.readLock().tryLock(50, java.util.concurrent.TimeUnit.MILLISECONDS)
                 } catch (e: InterruptedException) {

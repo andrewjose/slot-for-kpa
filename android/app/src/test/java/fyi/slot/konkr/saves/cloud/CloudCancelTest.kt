@@ -224,19 +224,23 @@ class CloudCancelTest {
     }
 
     @Test fun theWaitForAnExclusiveSectionDoesNotCountAgainstTheTimeCap() {
-        var ns = 0L
-        val control = RunControl { ns }
+        val ns = java.util.concurrent.atomic.AtomicLong(0L)
+        val control = RunControl { ns.get() }
         val stoppedInBlock = java.util.concurrent.atomic.AtomicReference<CancelToken.Reason?>(CancelToken.Reason.CANCELLED)
+        val leftInBlock = java.util.concurrent.atomic.AtomicReference<Long?>(null)
         val done = java.util.concurrent.CountDownLatch(1)
+        val t = Thread { control.run(1_000) { tok -> stoppedInBlock.set(CancelScope.stopped()); leftInBlock.set(tok.remainingMs()); done.countDown() } }
         control.exclusive {
-            val t = Thread { control.run(1_000) { stoppedInBlock.set(CancelScope.stopped()); done.countDown() } }
             t.start()
             while (!control.running) Thread.sleep(5)
-            ns += 60_000L * 1_000_000L // a minute passes while Clean Up holds the gate: far over the 1 s cap
+            ns.addAndGet(60_000L * 1_000_000L) // a minute passes: far over the 1 s cap...
+            Thread.sleep(300) // ...and the section is held for several polls (50 ms each)
             "x"
         }
         assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
-        assertNull(stoppedInBlock.get()) // the cap started when the lock was taken
+        t.join(5000)
+        assertNull(stoppedInBlock.get())          // never timed out while waiting
+        assertEquals(1_000L, leftInBlock.get())   // and the full cap is still ahead once the lock is taken
     }
 
     @Test fun anInterruptedWaitCountsAsCancelledAndKeepsTheInterruptFlag() {
