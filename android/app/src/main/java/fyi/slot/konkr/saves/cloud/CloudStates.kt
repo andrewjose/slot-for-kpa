@@ -324,10 +324,14 @@ internal object StateDecide {
      * | L     | R      | same content                           | RECORD_BASE          |
      * | L     | R      | L == base (only the cloud changed)     | PULL / SKIP_PAIRING  |
      * | L     | R      | R == base (only this device changed)   | PUSH / SKIP_UNPAIRED_LOCAL |
-     * | L     | R      | both changed / no base, times known    | newer wins (PUSH or PULL, same guards) |
-     * | L     | R      | both changed, a time unknown or equal  | UNDECIDED            |
-     * | L     | R      | both changed, device clock skewed (G4) | UNDECIDED            |
+     * | L     | R      | both changed / no base, both with this save | ASK (3.0.20: the player chooses) |
+     * | L     | R      | both changed / no base, only L with it | PUSH (the cloud's kept as .a- first) |
+     * | L     | R      | both changed / no base, only R with it | PULL                 |
+     * | L     | R      | both changed / no base, neither        | UNDECIDED            |
      * | L     | R      | the winner is tiny, the loser not (G1) | SKIP_SMALLER         |
+     *
+     * Times and [clockSkewed] decide nothing since 3.0.20 (the parameter is kept for the call sites): both changed
+     * and both paired asks even with a bad clock.
      *
      * "Pairing": a state carries the battery save it was taken with. A cloud state is only
      * taken when this device's save is exactly that save (so loading the state cannot roll the
@@ -517,7 +521,11 @@ internal class StateIndex(private val file: File?, private val account: String) 
             if (before != null) update(core, stem) { questions.remove(id(core, stem)) }
             return false
         }
-        if (!storable(core, stem, q.remoteEtag + q.remoteDevice)) return null
+        if (!storable(core, stem, q.remoteEtag + q.remoteDevice)) {
+            // N5: an older question for the game is not left answerable for content that moved on.
+            if (before != null) update(core, stem) { questions.remove(id(core, stem)) }
+            return null
+        }
         update(core, stem, q.remoteEtag + q.remoteDevice) { questions[id(core, stem)] = q }
         return before == null || before.localSha != q.localSha || before.remoteSha != q.remoteSha
     }
@@ -672,6 +680,26 @@ internal class StateIndex(private val file: File?, private val account: String) 
         /** The account a base belongs to: the server address and user (never the password). */
         fun accountKey(url: String, user: String): String =
             (url.trim().trimEnd('/') + "|" + user.trim()).filter { it != '\t' && it != '\n' && it != '\r' }
+    }
+}
+
+/**
+ * 3.0.20 (S-ASK, M5): which open questions CHOOSE SAVES can list (pure, so the JVM tests pin it): none while Sync
+ * save states is off; a question whose game is not in the library is closed when the library list is non-empty (a
+ * card being unmounted gives an empty list: nothing is closed then).
+ */
+internal object StateQuestionFilter {
+    data class Result(val listed: List<kotlin.Pair<LibraryGame, StateIndex.Question>>, val toClose: List<StateIndex.Question>)
+
+    fun filter(questions: List<StateIndex.Question>, games: List<LibraryGame>, syncStates: Boolean): Result {
+        if (!syncStates) return Result(emptyList(), emptyList())
+        val listed = ArrayList<kotlin.Pair<LibraryGame, StateIndex.Question>>()
+        val close = ArrayList<StateIndex.Question>()
+        for (q in questions) {
+            val g = games.firstOrNull { it.core == q.core && it.saveStem == q.stem }
+            if (g != null) listed.add(g to q) else if (games.isNotEmpty()) close.add(q)
+        }
+        return Result(listed, close)
     }
 }
 
@@ -1085,7 +1113,14 @@ internal class CloudStates(
             if (action == StateAction.PULL && remote?.meta?.sha256 == index.declined(core, stem)) action = StateAction.NOTHING
             // M1: the player already turned this cloud state down (launch offer or KEEP THIS DEVICE): that answer
             // stands, so it is this device's state that goes up (with the hold and S2 checks; the cloud's kept as .a-).
-            if (action == StateAction.ASK && remote?.meta?.sha256 == index.declined(core, stem)) action = StateAction.PUSH
+            if (action == StateAction.ASK && remote?.meta?.sha256 == index.declined(core, stem)) {
+                // N1: the same tiny-state guard (G1) as any push.
+                action = if (localSide != null && remoteSide != null && ShrinkGuard.stateShrinks(remoteSide.size, localSide.size)) {
+                    StateAction.SKIP_SMALLER
+                } else {
+                    StateAction.PUSH
+                }
+            }
             if (pullOnly && action != StateAction.PULL) return
             // S-ASK / L3: a question that no longer applies (one side moved on, both are the same now, or neither goes
             // with the save) is closed; a transient skip (sidecar being written, too big, smaller) leaves it as it is.
@@ -1222,7 +1257,7 @@ internal class CloudStates(
         return StateSide(sha, stat.size, stat.mtime, inferred)
     }
 
-    /** A cloud state worth offering at launch: newer by the decision table and not declined. */
+    /** A cloud state worth offering at launch: a PULL by the decision table (only the cloud changed) and not declined. */
     private fun offerable(localSide: StateSide?, meta: StateMeta, game: LibraryGame, save: String): Boolean {
         if (meta.core != game.core) return false
         if (index.declined(game.core, game.saveStem) == meta.sha256) return false
@@ -1447,15 +1482,17 @@ internal class CloudStates(
      */
     fun resolveQuestion(game: LibraryGame, q: StateIndex.Question, keepCloud: Boolean): StateResolve {
         if (isPlaying()) return StateResolve.Failed("a game is running")
-        // M3: never past the save's own question (or a fresh start / an exit push still running).
-        val hold = try {
+        // M3/N2: never past the save's own question (or a fresh start / an exit push still running): checked before
+        // the lock, again once it is taken, and again right before anything is written.
+        fun holdNow(): String? = try {
             saveHold(game)
         } catch (e: Exception) {
             "its save could not be checked"
         }
-        if (hold != null) return StateResolve.Failed("state question waits: $hold")
+        holdNow()?.let { return StateResolve.Failed("state question waits: $it") }
         if (!tryLock(StateLimits.EXIT_LOCK_WAIT_MS)) return StateResolve.Failed("a state sync is running")
         try {
+            holdNow()?.let { return StateResolve.Failed("state question waits: $it") }
             val core = game.core
             val stem = game.saveStem
             val report = StateReport()
@@ -1479,11 +1516,22 @@ internal class CloudStates(
             if (keepCloud) {
                 val meta = remote!!.meta!!
                 val file = download(game, meta, report) ?: return StateResolve.Failed(report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "download failed")
+                // N2: the download can take a while: the save must still be clean and the same.
+                holdNow()?.let {
+                    file.delete()
+                    return StateResolve.Failed("state question waits: $it")
+                }
+                if (localIo.call { local.saveSha(game) } != save) {
+                    file.delete()
+                    index.setQuestion(core, stem, null)
+                    return StateResolve.Stale
+                }
                 if (!install(game, file, meta, report, launching = false)) {
                     return StateResolve.Failed(report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "not put in place")
                 }
             } else {
-                // M3 / S2: the save must still be the one the decision was made with.
+                // M3 / S2 / N2: the save must still be clean and the one the decision was made with.
+                holdNow()?.let { return StateResolve.Failed("state question waits: $it") }
                 if (localIo.call { local.saveSha(game) } != save) {
                     index.setQuestion(core, stem, null)
                     return StateResolve.Stale

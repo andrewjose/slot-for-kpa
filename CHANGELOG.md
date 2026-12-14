@@ -30,6 +30,8 @@ Final review fixes: leftover autosave files from a kill or a full disk are clean
 
 S-ASK review fixes: a state you turned down is never asked about again; answering respects the save's own question; one toast per new question; LATER goes on to the next question and tapped cards confirm; the count matches what can be answered.
 
+S-ASK second review: the tiny-state guard also applies to a turned-down cloud state; an answer re-checks the save while it works; docs no longer describe time-based state decisions.
+
 Stage 2/3, UI:
 - **CHOOSE A SAVE cards.** Each copy is a card with the picture of its paired resume state (when there is one), size, saved time, device and what is special about it; tap a card (touch) or select it to choose, with one confirmation. The old rows stay; the controller works as before. Eject state pictures go to the server as create-only `<stem>.p-<hash>.png`.
 - **SYNC THIS GAME** (Save Backups): one game, saves then states, in every Sync Mode once a server is set; a paused game only after "sync it this once".

@@ -860,13 +860,9 @@ internal class CloudStatesUi(
     fun stateQuestions(): List<kotlin.Pair<LibraryGame, StateIndex.Question>> {
         if (!statePrefs.syncStates) return emptyList()
         val e = engine(anyMode = true) ?: return emptyList()
-        val games = saves.library().games
-        val out = ArrayList<kotlin.Pair<LibraryGame, StateIndex.Question>>()
-        for (q in e.questions()) {
-            val g = games.firstOrNull { it.core == q.core && it.saveStem == q.stem }
-            if (g != null) out.add(g to q) else if (games.isNotEmpty()) e.closeQuestion(q.core, q.stem)
-        }
-        return out
+        val r = fyi.slot.konkr.saves.cloud.StateQuestionFilter.filter(e.questions(), saves.library().games, statePrefs.syncStates)
+        for (q in r.toClose) e.closeQuestion(q.core, q.stem)
+        return r.listed
     }
 
     /** The player's answer (network thread, inside a run). */

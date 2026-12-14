@@ -1088,9 +1088,32 @@ class CloudStatesTest {
         kpa.local.states["mGBA/Zelda"] = "S_KPA".toByteArray()
         kpa.local.mtimes["mGBA/Zelda"] = 80_000L
         kpa.states.pushAfterExit(game, true)
+        val incoming = File(kpa.dir, "work/incoming/mGBA")
+        assertTrue(File(incoming, "Zelda.state.auto").isFile && File(incoming, "Zelda.state.auto.meta").isFile)
         assertEquals(CloudStates.StateResolve.Done, kpa.states.resolveQuestion(game, kpa.states.questions().single(), keepCloud = false))
+        assertFalse(File(incoming, "Zelda.state.auto").exists())
+        assertFalse(File(incoming, "Zelda.state.auto.meta").exists())
         assertNull(kpa.states.launchCheck(game, network = false, deadlineNanos = 0L))
         assertEquals(sha256Hex("S_ODIN".toByteArray()), kpa.index.declined("mGBA", "Zelda"))
+    }
+
+    @Test
+    fun m2bKeepCloudAlsoClearsTheIncomingCopy() {
+        val (_, _, kpa) = bothChanged()
+        kpa.local.states["mGBA/Zelda"] = "S0".toByteArray()
+        kpa.local.mtimes["mGBA/Zelda"] = 60_000L
+        playing = true
+        kpa.states.prefetch(game)
+        playing = false
+        kpa.local.states["mGBA/Zelda"] = "S_KPA".toByteArray()
+        kpa.local.mtimes["mGBA/Zelda"] = 80_000L
+        kpa.states.pushAfterExit(game, true)
+        val incoming = File(kpa.dir, "work/incoming/mGBA")
+        assertTrue(File(incoming, "Zelda.state.auto").isFile)
+        assertEquals(CloudStates.StateResolve.Done, kpa.states.resolveQuestion(game, kpa.states.questions().single(), keepCloud = true))
+        assertFalse(File(incoming, "Zelda.state.auto").exists())
+        assertFalse(File(incoming, "Zelda.state.auto.meta").exists())
+        assertArrayEquals("S_ODIN".toByteArray(), kpa.local.states["mGBA/Zelda"])
     }
 
     @Test
@@ -1122,7 +1145,7 @@ class CloudStatesTest {
     }
 
     @Test
-    fun m5TheRemoteMovingWhileAQuestionIsOpenMakesTheAnswerStale() {
+    fun staleWhenTheCloudStateMovesWhileTheQuestionIsOpen() {
         val (dav, odin, kpa) = bothChanged()
         kpa.states.pushAfterExit(game, true)
         val q = kpa.states.questions().single()
@@ -1144,5 +1167,57 @@ class CloudStatesTest {
         assertEquals(listOf("Zelda"), rep.pushed)
         assertTrue(rep.asked.isEmpty())
         assertEquals("OTHER-STATE", r.dav.text(StateLayout.kept("mGBA", "Zelda", sha256Hex("OTHER-STATE".toByteArray()))))
+    }
+
+    @Test
+    fun n1ADeclinedCloudStateIsStillNotReplacedByATinyOne() {
+        val (dav, _, kpa) = bothChanged()
+        // the cloud state is big, this device's tiny: even with the cloud state declined, the guard holds
+        kpa.local.states["mGBA/Zelda"] = "x".toByteArray()
+        val big = ByteArray(4096) { 7 }
+        val odinSave = sha256Hex("Y".toByteArray())
+        seedRemote(dav, big, odinSave, made = 99_000L)
+        kpa.index.setDeclined("mGBA", "Zelda", sha256Hex(big))
+        val r = kpa.states.pushAfterExit(game, true)
+        assertTrue(r.pushed.isEmpty())
+        assertTrue(r.skipped.toString(), r.skipped.any { it.contains("much smaller") })
+        assertArrayEquals(big, dav.files[statePath]!!.bytes)
+    }
+
+    @Test
+    fun n2AnAnswerIsRefusedWhenTheSaveGetsHeldAfterTheFirstCheck() {
+        val (dav, _, kpa) = bothChanged()
+        kpa.states.pushAfterExit(game, true)
+        val q = kpa.states.questions().single()
+        var calls = 0
+        holdAction = { calls++; if (calls >= 2) hold = "the save upload of this eject has not finished" }
+        val r = kpa.states.resolveQuestion(game, q, keepCloud = false)
+        assertTrue(r.toString(), r is CloudStates.StateResolve.Failed && (r as CloudStates.StateResolve.Failed).message.contains("waits"))
+        assertEquals("S_ODIN", dav.text(statePath))
+        holdAction = null
+        hold = null
+    }
+
+    @Test
+    fun n3TheQuestionFilterListsOnlyAnswerableQuestions() {
+        val q = StateIndex.Question("mGBA", "Zelda", "l", 1, 1, "r", "e", 1, 1, "")
+        val gone = q.copy(stem = "Gone")
+        val f = StateQuestionFilter.filter(listOf(q, gone), listOf(game), syncStates = true)
+        assertEquals(listOf(game to q), f.listed)
+        assertEquals(listOf(gone), f.toClose)
+        // states sync off: nothing listed or counted, nothing closed
+        assertEquals(StateQuestionFilter.Result(emptyList(), emptyList()), StateQuestionFilter.filter(listOf(q), listOf(game), syncStates = false))
+        // an empty library (a card not mounted): nothing closed
+        assertTrue(StateQuestionFilter.filter(listOf(q), emptyList(), syncStates = true).toClose.isEmpty())
+    }
+
+    @Test
+    fun n5AnUnstorableQuestionClosesTheOldOne() {
+        val idx = StateIndex(null, "acct")
+        val q = StateIndex.Question("mGBA", "Zelda", "l", 1, 1, "r", "e", 1, 1, "Odin")
+        assertEquals(true, idx.setQuestion("mGBA", "Zelda", q))
+        assertEquals(false, idx.setQuestion("mGBA", "Zelda", q))
+        assertNull(idx.setQuestion("mGBA", "Zelda", q.copy(remoteSha = "r2", remoteDevice = "bad\tname")))
+        assertNull(idx.question("mGBA", "Zelda"))
     }
 }
