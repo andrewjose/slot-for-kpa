@@ -142,6 +142,10 @@ class CloudCancelTest {
         val headPatched = data.copyOf().also { it[10] = 7 }
         ident(headPatched, mtime = 0, cache = cache, opens = opens)
         assertEquals(4, opens[0])
+        // a change at one of the 16 middle samples is seen too (not only the head and tail)
+        val middlePatched = data.copyOf().also { it[data.size * 5 / 17 + 100] = 7 }
+        ident(middlePatched, mtime = 0, cache = cache, opens = opens)
+        assertEquals(5, opens[0])
         f.delete()
     }
 
@@ -192,5 +196,26 @@ class CloudCancelTest {
         t.join(5000)
         assertEquals("ok", r)
         assertEquals(listOf("exclusive", "run"), order.toList())
+    }
+
+    @Test fun aRunWaitingForAnExclusiveSectionCanBeCancelled() {
+        val control = RunControl()
+        val seenStopped = java.util.concurrent.atomic.AtomicReference<CancelToken.Reason?>()
+        val waiting = java.util.concurrent.CountDownLatch(1)
+        val done = java.util.concurrent.CountDownLatch(1)
+        control.exclusive {
+            val t = Thread {
+                waiting.countDown()
+                control.run(0) { seenStopped.set(CancelScope.stopped()) }
+                done.countDown()
+            }
+            t.start()
+            waiting.await()
+            while (!control.running) Thread.sleep(5) // the run exists (and can be cancelled) while it waits
+            control.cancelAll()
+            assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS)) // it did not wait for the section to end
+            "x"
+        }
+        assertEquals(CancelToken.Reason.CANCELLED, seenStopped.get())
     }
 }

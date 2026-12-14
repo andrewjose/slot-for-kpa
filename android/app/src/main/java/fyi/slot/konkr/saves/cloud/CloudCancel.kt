@@ -98,18 +98,19 @@ internal class RunControl(private val nano: () -> Long = System::nanoTime) {
      */
     fun <T> run(timeoutMs: Long, block: (CancelToken) -> T): T {
         CancelScope.current()?.let { return block(it) }
-        // A new run waits while an exclusive section (Clean Up Save Names) is in progress; runs share the lock.
-        gate.readLock().lock()
+        // The token exists (and CANCEL SYNC can stop it) BEFORE the run waits for an exclusive section (Clean Up
+        // Save Names): a cancelled waiting run stops waiting and runs its block already stopped, which does nothing.
+        val token = CancelToken(timeoutMs, nano)
+        active.add(token)
+        var locked = false
         try {
-            val token = CancelToken(timeoutMs, nano)
-            active.add(token)
-            try {
-                return CancelScope.with(token) { block(token) }
-            } finally {
-                active.remove(token)
+            while (!locked && token.reason() == null) {
+                locked = gate.readLock().tryLock(50, java.util.concurrent.TimeUnit.MILLISECONDS)
             }
+            return CancelScope.with(token) { block(token) }
         } finally {
-            gate.readLock().unlock()
+            if (locked) gate.readLock().unlock()
+            active.remove(token)
         }
     }
 

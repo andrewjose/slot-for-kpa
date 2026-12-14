@@ -1852,11 +1852,17 @@ internal class CloudEvents(
     private val status: CloudStatusMachine? = null,
     /** G5: the game's cloud sync is paused (checked again when the queued push runs). */
     private val paused: (LibraryGame) -> Boolean = { false },
+    /**
+     * The game as it is NOW (its current save stem): a Clean Up between the eject and this queued push may have
+     * renamed it, and a push under the old hashed stem would upload the wrong name. Null = gone.
+     */
+    private val resolve: (LibraryGame) -> LibraryGame? = { it },
 ) : SaveEvents {
-    override fun gameExited(game: LibraryGame) {
+    override fun gameExited(queuedGame: LibraryGame) {
         try {
             if (!enabled()) return
             runAsync {
+                val game = try { resolve(queuedGame) } catch (e: Exception) { null } ?: return@runAsync
                 // The push may wait behind other work: a switch to MANUAL or OFF, or a pause,
                 // made since it was queued cancels it (SYNC NOW does not go through here).
                 if (!enabled() || paused(game)) return@runAsync

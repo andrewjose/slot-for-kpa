@@ -404,4 +404,86 @@ class SaveNameCleanupTest {
         val c = SaveNameCleanup(::places, { fixJson() }, { throw IllegalStateException("jni") })
         assertEquals(listOf(game), c.execute(c.preview(listOf(game))).failed)
     }
+
+    // --- round 4 ---
+
+    @Test fun aHashedFileThatAppearsAfterThePreviewFailsTheGameInsteadOfRenamingWithoutIt() {
+        put(saves, "mGBA/$hashed.srm", "SRAM")
+        val c = cleanup()
+        val preview = c.preview(listOf(game))
+        assertEquals(1, preview.ready.size)
+        put(states, "mGBA/$hashed.state1", "PULLED STATE") // a state pulled by a sync meanwhile
+        val result = c.execute(preview)
+        assertEquals(listOf(game), result.failed)
+        assertTrue(result.renamed.isEmpty())
+        assertTrue(applied.isEmpty())
+        // a second preview now includes it and the run goes through
+        val again = c.execute(c.preview(listOf(game)))
+        assertEquals(listOf(game), again.renamed)
+        assertEquals("PULLED STATE", text(states, "mGBA/Game.state1"))
+    }
+
+    @Test fun aHashedFileThatChangesAfterThePreviewDoesNotLetTheStalePlainCopyBeRenamed() {
+        put(saves, "mGBA/$hashed.srm", "SRAM")
+        put(saves, "mGBA/Game.srm", "SRAM") // an identical twin: "ours", nothing to copy
+        val c = cleanup()
+        val preview = c.preview(listOf(game))
+        assertTrue(preview.ready[0].copies.isEmpty())
+        put(saves, "mGBA/$hashed.srm", "SRAM played since") // newer than the plain one
+        val result = c.execute(preview)
+        assertEquals(listOf(game), result.failed)
+        assertTrue(applied.isEmpty())
+        assertEquals("SRAM", text(saves, "mGBA/Game.srm"))
+    }
+
+    private class FailingOverwrite(val inner: SaveStore, val partial: Boolean) : SaveStore by inner {
+        override fun write(path: String, bytes: ByteArray, createOnly: Boolean): Boolean {
+            if (createOnly) return inner.write(path, bytes, createOnly)
+            if (partial) inner.write(path, bytes.copyOf(bytes.size / 2), false)
+            return false
+        }
+    }
+
+    private fun journalOver(run1Applies: Boolean, journal: MemoryCleanupJournal, store: SaveStore) = SaveNameCleanup(
+        { g -> listOf(SaveNameCleanup.Place(store, g.core, false), SaveNameCleanup.Place(states, g.core, true)) },
+        { fixJson() }, { json -> if (run1Applies) applyAll(json) else "[]" }, journal = journal)
+
+    @Test fun anOverwriteThatFailsBeforeTouchingTheFileKeepsTheOldJournalEntry() {
+        put(saves, "mGBA/$hashed.srm", "SRAM v1")
+        val journal = MemoryCleanupJournal()
+        val c1 = journalOver(false, journal, saves)
+        c1.execute(c1.preview(listOf(game)))
+        put(saves, "mGBA/$hashed.srm", "SRAM v2 after play")
+        val c2 = journalOver(true, journal, FailingOverwrite(saves, partial = false))
+        assertEquals(listOf(game), c2.execute(c2.preview(listOf(game))).failed)
+        assertEquals("SRAM v1", text(saves, "mGBA/Game.srm"))
+        assertEquals(1, journal.load().size) // still ours: the next run refreshes it
+        val c3 = journalOver(true, journal, saves)
+        assertEquals(listOf(game), c3.execute(c3.preview(listOf(game))).renamed)
+        assertEquals("SRAM v2 after play", text(saves, "mGBA/Game.srm"))
+    }
+
+    @Test fun anOverwriteThatStopsShortKeepsTheNewEntryWhileTheTwinCanProveIt() {
+        put(saves, "mGBA/$hashed.srm", "SRAM v1")
+        val journal = MemoryCleanupJournal()
+        val c1 = journalOver(false, journal, saves)
+        c1.execute(c1.preview(listOf(game)))
+        put(saves, "mGBA/$hashed.srm", "SRAM v2 after play")
+        val c2 = journalOver(true, journal, FailingOverwrite(saves, partial = true))
+        assertEquals(listOf(game), c2.execute(c2.preview(listOf(game))).failed)
+        assertEquals(1, journal.load().size)
+        val c3 = journalOver(true, journal, saves)
+        assertEquals(1, c3.preview(listOf(game)).ready.size) // the short file is recognised, not blocking
+        assertEquals(listOf(game), c3.execute(c3.preview(listOf(game))).renamed)
+        assertEquals("SRAM v2 after play", text(saves, "mGBA/Game.srm"))
+    }
+
+    @Test fun anApplyThatThrowsStillTellsTheCloudBookkeepingAboutEveryFixedGame() {
+        put(saves, "mGBA/$hashed.srm", "SRAM")
+        val seen = ArrayList<String>()
+        val c = SaveNameCleanup(::places, { fixJson() }, { throw IllegalStateException("after the tsv was written") },
+            onRenamed = { g, _ -> seen.add(g.uri) })
+        assertEquals(listOf(game), c.execute(c.preview(listOf(game))).failed)
+        assertEquals(listOf(game.uri), seen)
+    }
 }

@@ -138,6 +138,10 @@ internal class SaveNameCleanup(
         return Item(game, fix, copies, blocked, plainKeys.distinct())
     }
 
+    /** What a preview item would do, to see whether it changed: every copy (place, from, to, overwrite) and the verdict. */
+    private fun signature(item: Item): List<String> =
+        item.copies.map { "${it.place.key(it.from)}>${it.to}:${it.overwrite}" }.sorted() + "blocked=${item.blocked}"
+
     private fun limitOf(place: Place) = if (place.states) SaveArchiveReader.MAX_STATE else SaveKinds.MAX_SAVE
 
     /**
@@ -190,18 +194,28 @@ internal class SaveNameCleanup(
             if (running || isPlaying()) {
                 running = true
                 failed.add(item.game)
-            } else if (copyAll(item)) {
-                fixes.add(item.fix)
-                fixed.add(item)
             } else {
-                failed.add(item.game)
+                // The preview may be stale (a state was pulled, a save written, a folder changed since): look again
+                // now, and only go on when nothing differs from what the player saw.
+                val fresh = try { classify(item.game, item.fix) } catch (e: Exception) { null }
+                if (fresh == null || fresh.blocked || signature(fresh) != signature(item)) {
+                    failed.add(item.game)
+                } else if (copyAll(fresh)) {
+                    fixes.add(fresh.fix)
+                    fixed.add(fresh)
+                } else {
+                    failed.add(item.game)
+                }
             }
         }
         if (fixes.isNotEmpty()) {
             val done = try {
                 parseUris(apply(fixesJson(fixes)))
             } catch (e: Exception) {
-                emptySet() // nothing is known to be renamed: the journal keeps the copies, which stay checked by content
+                // SaveNames.tsv may or may not have been written: the games count as failed, but each one may have
+                // been renamed, so the cloud bookkeeping runs for all of them (it only makes the next sync ask).
+                for (item in fixed) try { onRenamed(item.game, item.fix) } catch (x: Exception) { /* bookkeeping only */ }
+                emptySet()
             }
             for (item in fixed) {
                 if (item.game.uri in done) {
@@ -224,6 +238,7 @@ internal class SaveNameCleanup(
         for (copy in item.copies) {
             val key = copy.place.key(copy.to)
             var bytes: ByteArray? = null
+            var oldEntry: JournalEntry? = null
             try {
                 val store = copy.place.store
                 val from = SaveStorePaths.join(copy.place.dir, copy.from)
@@ -234,14 +249,15 @@ internal class SaveNameCleanup(
                 if (copy.overwrite) {
                     // A leftover of ours: replaced only while it STILL holds what we wrote (the game may have used it).
                     val twin = copy.from
-                    val old = journal.load()[key]
+                    oldEntry = journal.load()[key]
+                    val old = oldEntry
                     if (!isLeftover(copy.place, copy.to, twin, old)) {
                         journal.remove(listOf(key))
                         return false
                     }
                     journal.put(key, entry)
                     if (!store.write(to, bytes, createOnly = false)) {
-                        cleanKey(copy.place, to, key, bytes)
+                        cleanKey(copy.place, to, key, bytes, oldEntry, copy.from)
                         return false
                     }
                 } else {
@@ -258,21 +274,36 @@ internal class SaveNameCleanup(
                 val mtime = store.stat(from)?.mtime ?: 0L
                 if (mtime > 0) store.setMtime(to, mtime)
             } catch (e: Exception) {
-                cleanKey(copy.place, SaveStorePaths.join(copy.place.dir, copy.to), key, bytes)
+                cleanKey(copy.place, SaveStorePaths.join(copy.place.dir, copy.to), key, bytes, oldEntry, copy.from)
                 return false
             }
         }
         return true
     }
 
-    /** After a failed or thrown write: the key stays only when the file now holds exactly the bytes we meant to write. */
-    private fun cleanKey(place: Place, path: String, key: String, bytes: ByteArray?) {
-        val same = try {
-            bytes != null && place.store.read(path, limitOf(place))?.contentEquals(bytes) == true
+    /**
+     * After a failed or thrown write, the journal keeps what is still true of the file: the OLD entry when it still
+     * holds the old bytes (an overwrite that failed before touching it), the NEW entry when it holds the new bytes
+     * or a strict prefix of them that the hashed twin ([from]) can still prove; otherwise no key.
+     */
+    private fun cleanKey(place: Place, path: String, key: String, bytes: ByteArray?, old: JournalEntry?, from: String) {
+        try {
+            val cur = place.store.read(path, limitOf(place))
+            if (cur != null) {
+                if (old != null && cur.size.toLong() == old.size && sha256Hex(cur) == old.sha) { journal.put(key, old); return }
+                if (bytes != null) {
+                    val fresh = JournalEntry(bytes.size.toLong(), sha256Hex(bytes))
+                    if (cur.contentEquals(bytes)) { journal.put(key, fresh); return }
+                    if (cur.size < bytes.size) {
+                        val twin = place.store.read(SaveStorePaths.join(place.dir, from), limitOf(place))
+                        if (twin != null && twin.contentEquals(bytes) && bytes.copyOfRange(0, cur.size).contentEquals(cur)) { journal.put(key, fresh); return }
+                    }
+                }
+            }
         } catch (e: Exception) {
-            false
+            // unreadable: not provably ours
         }
-        if (!same) journal.remove(listOf(key))
+        journal.remove(listOf(key))
     }
 
     companion object {

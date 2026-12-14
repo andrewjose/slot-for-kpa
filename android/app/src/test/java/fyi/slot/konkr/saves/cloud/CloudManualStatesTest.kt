@@ -472,11 +472,13 @@ class CloudManualStatesTest {
     fun aDeviceThatHoldsAStateCompletesAnOldSidecarWithItsRomIdentity() {
         val dav = StateFakeDav()
         val a = rig(dav, "A")
+        val identity = a.manual.rom
+        a.manual.rom = null // the ROM could not be read when the state was uploaded: sidecar written with rom=none
         a.manual.put(".state", bytes("old"), 1_000)
         a.states.syncAll(library, automatic = false)
         val key = obj(sha256Hex(bytes("old"))) + ".meta"
-        val text = String(dav.files[key]!!.bytes).lines().filter { !it.startsWith("rom=") }.joinToString("\n")
-        dav.files[key] = StateFakeDav.Node(text.toByteArray(), "m", 1)
+        assertEquals(RomIdentity.NONE, StateMeta.parse(dav.files[key]!!.bytes)!!.rom)
+        a.manual.rom = identity
         // the next sync on the device that has the state (and the ROM) completes the sidecar; the state is untouched
         val before = dav.files[obj(sha256Hex(bytes("old")))]!!
         a.states.syncAll(library, automatic = false)
@@ -484,6 +486,22 @@ class CloudManualStatesTest {
         assertEquals(before, dav.files[obj(sha256Hex(bytes("old")))])
         // and now another device with the same ROM can pull it
         assertEquals(1, rig(dav, "B").states.syncAll(library, automatic = false).manualPulled.size)
+    }
+
+    @Test
+    fun twoInstallsWithTheSameDeviceNameNeverStampEachOthersSidecars() {
+        val dav = StateFakeDav()
+        val a = rig(dav, "Pixel") // uploads with an unreadable ROM
+        a.manual.rom = null
+        a.manual.put(".state", bytes("shared"), 1_000)
+        a.states.syncAll(library, automatic = false)
+        val key = obj(sha256Hex(bytes("shared"))) + ".meta"
+        // another install, the same device name (Build.MODEL), the same state bytes and another ROM
+        val b = rig(dav, "Pixel")
+        b.manual.rom = sha256Hex("hack".toByteArray())
+        b.manual.put(".state", bytes("shared"), 1_000)
+        b.states.syncAll(library, automatic = false)
+        assertEquals(RomIdentity.NONE, StateMeta.parse(dav.files[key]!!.bytes)!!.rom)
     }
 
     @Test

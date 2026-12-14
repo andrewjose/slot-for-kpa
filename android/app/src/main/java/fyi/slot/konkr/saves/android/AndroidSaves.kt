@@ -433,6 +433,12 @@ internal class AndroidSaves(
         return makeGame(known.uri, known.filename, known.romExt, known.platform, core)
     }
 
+    /** [game] as the library has it now (its save stem may have changed since it was queued); null when it is gone. */
+    fun refreshed(game: LibraryGame): LibraryGame? {
+        val known = library().byUri(game.uri) ?: return null
+        return if (known.core == game.core) known else makeGame(known.uri, known.filename, known.romExt, known.platform, game.core)
+    }
+
     private fun makeGame(uri: String, filename: String, ext: String, platform: String, core: String): LibraryGame? {
         val base = LibraryCache.baseStem(filename)
         if (!LibraryCache.validStem(base)) return null

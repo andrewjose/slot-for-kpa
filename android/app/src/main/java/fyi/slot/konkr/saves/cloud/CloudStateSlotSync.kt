@@ -96,9 +96,11 @@ internal class ManualStateSync(
             if (rom != null && !skewed) {
                 for (l in locals) {
                     val (metaEntry, meta) = remoteMeta[l.sha] ?: continue
-                    // Only the device that uploaded it stamps the identity: it computed it from its own ROM when it took
-                    // the state. A device that merely holds the same bytes may have another ROM (a hack).
-                    val mine = meta.device == StateMeta.clean(CloudLayout.safeDevice(safe { deviceName() }))
+                    // Only THIS install, for sidecars it wrote itself without an identity (recorded in the index when it
+                    // uploaded them), stamps the identity: it is then the identity of the ROM the state was taken with.
+                    // Not the device name (two phones of one model share it), and not a device that merely holds the
+                    // same bytes (it may have another ROM, a hack).
+                    val mine = l.sha in index.noRomUploads(core, stem)
                     if (mine && meta.rom == RomIdentity.NONE && CancelScope.stopped() == null) completeSidecar(game, metaEntry, meta, rom, report)
                 }
             }
@@ -203,7 +205,10 @@ internal class ManualStateSync(
         val path = StateLayout.coreDir(game.core) + "/" + metaEntry.name
         val updated = meta.copy(rom = rom)
         when (val r = dav.put(path, updated.format().toByteArray(Charsets.UTF_8), PutCondition.IfMatch(etag))) {
-            is DavOk -> log("manual state sidecar completed with the ROM identity: ${game.title}")
+            is DavOk -> {
+                index.removeNoRom(game.core, game.saveStem, meta.sha256)
+                log("manual state sidecar completed with the ROM identity: ${game.title}")
+            }
             is DavFailure.PreconditionFailed -> {} // another device changed it first: seen next run
             is DavFailure -> if (CancelScope.stopped() == null) log("manual state sidecar not completed: $r")
         }
@@ -325,6 +330,8 @@ internal class ManualStateSync(
                 report.fail("${game.title}: the manual save state description could not be read back; not recorded")
                 return false
             }
+            // THIS install wrote a sidecar without an identity: only these (never a lookalike device) are completed later.
+            if (metaPut is DavOk && (rom ?: RomIdentity.NONE) == RomIdentity.NONE) index.addNoRom(core, stem, sha)
             index.addKnownManual(core, stem, sha, clock())
             report.manualPushed.add(game.title)
             return true

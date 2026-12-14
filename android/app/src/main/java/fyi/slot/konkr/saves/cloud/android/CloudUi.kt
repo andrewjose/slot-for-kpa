@@ -282,6 +282,7 @@ internal class CloudUi(
             },
             status = CloudStatusHub.machine,
             paused = { g -> prefs.isPaused(g.core, g.saveStem) },
+            resolve = { g -> localIo.call { saves.refreshed(g) } },
         )
         return Engine(url, user, password, dav, sync, events).also { engine = it }
     }

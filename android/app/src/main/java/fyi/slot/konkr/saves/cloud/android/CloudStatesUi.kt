@@ -480,7 +480,9 @@ internal class CloudStatesUi(
             var report: StateReport? = null
             try {
                 val e = engine() ?: return@background
-                report = tracked { e.syncAll(library, automatic = !interactive) }
+                // The library as it is when this runs (a Clean Up may have renamed stems while it waited).
+                val current = try { localIo.call { saves.library() } } catch (x: Exception) { library }
+                report = tracked { e.syncAll(current, automatic = !interactive) }
                 reportDone(report, interactive, toast = onDone == null)
             } finally {
                 onDone?.invoke(report?.takeIf { it.notRun == null })
@@ -506,7 +508,8 @@ internal class CloudStatesUi(
             background("upload after eject") {
                 val e = engine() ?: return@background
                 if (manualMode()) return@background // MANUAL: states move only on SYNC NOW
-                val report = tracked { e.pushAfterExit(game, stateWritten, automatic = true) }
+                val current = try { localIo.call { saves.refreshed(game) } } catch (x: Exception) { game } ?: return@background
+                val report = tracked { e.pushAfterExit(current, stateWritten, automatic = true) }
                 if (report.errors.isNotEmpty()) Log.w(TAG, "Cloud state of ${game.title}: ${report.errors}")
                 if (!report.isEmpty) prefs.lastStatus = prefs.lastStatus.substringBefore(" | ") + " | " + report.summary()
             }

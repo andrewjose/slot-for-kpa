@@ -446,6 +446,7 @@ internal class StateIndex(private val file: File?, private val account: String) 
     private val declined = HashMap<String, String>()
     private val known = HashMap<String, LinkedHashMap<String, Long>>()
     private val pending = HashMap<String, Pending>()
+    private val noRom = HashMap<String, LinkedHashSet<String>>()
 
     init {
         load()
@@ -459,6 +460,17 @@ internal class StateIndex(private val file: File?, private val account: String) 
     fun pair(core: String, stem: String): Pair? = synchronized(lock) { pairs[id(core, stem)] }
     fun hash(core: String, stem: String): Hash? = synchronized(lock) { hashes[id(core, stem)] }
     fun declined(core: String, stem: String): String? = synchronized(lock) { declined[id(core, stem)] }
+    /** Contents of manual states whose sidecar THIS install uploaded without a ROM identity (only these may be completed). */
+    fun noRomUploads(core: String, stem: String): Set<String> = synchronized(lock) { noRom[id(core, stem)]?.toSet() ?: emptySet() }
+
+    fun addNoRom(core: String, stem: String, sha: String) = update(core, stem, sha) {
+        val set = noRom.getOrPut(id(core, stem)) { LinkedHashSet() }
+        set.add(sha)
+        while (set.size > ManualLimits.KNOWN_PER_GAME) set.remove(set.first())
+    }
+
+    fun removeNoRom(core: String, stem: String, sha: String) = update(core, stem, sha) { noRom[id(core, stem)]?.remove(sha) }
+
     fun pending(core: String, stem: String): Pending? = synchronized(lock) { pending[id(core, stem)] }
 
     fun setPending(core: String, stem: String, p: Pending?) = update(core, stem, (p?.prevEtag.orEmpty() + p?.paired.orEmpty())) {
@@ -530,6 +542,7 @@ internal class StateIndex(private val file: File?, private val account: String) 
                     val mtime = p[4].toLongOrNull() ?: continue
                     hashes[id(p[1], p[2])] = Hash(size, mtime, p[5])
                 }
+                p.size == 4 && p[0] == "N" -> noRom.getOrPut(id(p[1], p[2])) { LinkedHashSet() }.add(p[3])
                 p.size == 8 && p[0] == "U" -> {
                     val size = p[4].toLongOrNull() ?: continue
                     val made = p[5].toLongOrNull() ?: continue
@@ -550,6 +563,7 @@ internal class StateIndex(private val file: File?, private val account: String) 
             for ((k, h) in hashes) sb.append("H\t").append(k).append('\t').append(h.size).append('\t').append(h.mtime).append('\t').append(h.sha).append('\n')
             for ((k, u) in pending) sb.append("U\t").append(k).append('\t').append(u.sha).append('\t').append(u.size).append('\t')
                 .append(u.madeMs).append('\t').append(u.paired).append('\t').append(u.prevEtag).append('\n')
+            for ((k, set) in noRom) for (sha in set) sb.append("N\t").append(k).append('\t').append(sha).append('\n')
             for ((k, d) in declined) sb.append("D\t").append(k).append('\t').append(d).append('\n')
             for ((k, m) in known) for ((sha, at) in m) sb.append("M\t").append(k).append('\t').append(sha).append('\t').append(at).append('\n')
             val parent = f.parentFile

@@ -207,6 +207,8 @@ internal object RomIdentity {
     const val FULL_LIMIT = 64L * 1024 * 1024
     const val MIDDLE_CHUNKS = 16
     const val MIDDLE_CHUNK_BYTES = 64 * 1024
+    private const val FP_CHUNKS = 16
+    private const val FP_CHUNK_BYTES = 4 * 1024
 
     private val DESCRIPTORS = setOf("cue", "m3u", "gdi")
 
@@ -271,13 +273,14 @@ internal object RomIdentity {
         return id
     }
 
-    /** A cheap stand-in for an unknown mtime: 63 bits of sha-256 over the size and the first and last 64 KiB. */
+    /** A cheap stand-in for an unknown mtime: 63 bits of sha-256 over the size, the first and last 64 KiB and 16 x 4 KiB spread across the file. */
     private fun fingerprint(size: Long, readAt: (Long, Int) -> ByteArray): Long {
         val md = java.security.MessageDigest.getInstance("SHA-256")
         md.update("fp|$size|".toByteArray(Charsets.UTF_8))
         val n = minOf(size, 64L * 1024).toInt()
         md.update(readAt(0, n))
         md.update(readAt(maxOf(0L, size - n), n))
+        for (i in 1..FP_CHUNKS) md.update(readAt(size * i / (FP_CHUNKS + 1), FP_CHUNK_BYTES))
         val d = md.digest()
         var v = 0L
         for (i in 0 until 8) v = (v shl 8) or (d[i].toLong() and 0xff)
