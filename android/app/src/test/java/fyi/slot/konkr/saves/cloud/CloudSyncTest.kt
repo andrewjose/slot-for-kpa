@@ -1449,6 +1449,26 @@ class CloudSyncTest {
         for (g in gs) assertEquals("cloud-${g.saveStem}", d.localText(g))
     }
 
+    @Test fun aStopBetweenTheSrmAndItsRtcInstallsNeitherOfThePair() {
+        val d = Device()
+        d.remote("cloud-srm", t0)
+        d.remote("cloud-rtc", t0, ext = "rtc")
+        val control = RunControl()
+        var gets = 0
+        // the stop lands while the second file of the pair is downloading
+        d.dav.fail = { method, _ -> if (method == "GET" && ++gets == 2) { control.cancelAll(); DavFailure.Network("Socket closed") } else null }
+        val first = control.run(0) { d.done(d.syncAll(confirmed = true)) }
+        assertTrue(first.problems > 0) // the game is not counted as synced
+        assertNull(d.localText())          // no .srm without its .rtc
+        assertNull(d.localText(ext = "rtc"))
+        assertNull(d.base(d.game.primaryKey))
+        d.dav.fail = { _, _ -> null }
+        val second = control.run(0) { d.done(d.syncAll(confirmed = true)) }
+        assertNull(second.stopped)
+        assertEquals("cloud-srm", d.localText())
+        assertEquals("cloud-rtc", d.localText(ext = "rtc"))
+    }
+
     @Test fun aRequestCutOffByTheStopCountsAsAProblemButIsNotListedAsAnError() {
         val d = Device()
         fourGames(d)
@@ -1464,7 +1484,7 @@ class CloudSyncTest {
         assertNull(d.base(d.game.primaryKey))
     }
 
-    @Test fun launchAndEjectAreNeverBlockedByACancel() {
+    @Test fun noTokenOutsideARunAndCancelAllNeverBlocks() {
         // Outside a run (the launch check, an eject) there is no token: nothing is stopped.
         assertNull(CancelScope.stopped())
         val control = RunControl()

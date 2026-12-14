@@ -1399,7 +1399,12 @@ internal class CloudSync(
                 FileAction.ASK -> ask(conflictOf(game, k, k.reason), run)
             }
         }
-        if (pulls.isNotEmpty()) pull(plan, pulls, run)
+        val planned = plan.keys.count { it.action == FileAction.PULL_NEW || it.action == FileAction.PULL || it.action == FileAction.REMOTE_WINS }
+        if (pulls.isNotEmpty() && pulls.size < planned && CancelScope.stopped() != null) {
+            // A stop cut the downloads of this game short (the .srm without its .rtc, say): install none of it,
+            // so the game is never left with half of a pair; the next run downloads it all.
+            run.report.problems++
+        } else if (pulls.isNotEmpty()) pull(plan, pulls, run)
         if (raced.isNotEmpty()) {
             if (attempt == 0) {
                 // The cloud copy changed between the look and the upload: look again, once.
