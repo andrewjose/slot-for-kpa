@@ -1028,9 +1028,15 @@ internal class CloudStates(
                     } catch (e: Exception) {
                         "its save could not be checked"
                     }
+                    // S2: the hold may have waited for the save's exit push, which can change the save (a pull):
+                    // the decision above was made with the old one, so it is not acted on.
+                    val saveNow = if (hold == null) localIo.call { local.saveSha(game) } else null
                     if (hold != null) {
                         report.skipped.add("${game.title}: state not uploaded: $hold")
                         log("cloud states: ${game.title} held: $hold")
+                    } else if (saveNow != save) {
+                        report.skipped.add("${game.title}: state not uploaded: the save changed during this sync (the next one decides again)")
+                        log("cloud states: ${game.title}: save changed while the state waited; not uploaded")
                     } else {
                         push(game, localSide!!, remote, report)
                     }

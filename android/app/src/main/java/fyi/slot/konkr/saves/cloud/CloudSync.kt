@@ -844,7 +844,12 @@ internal class CloudSync(
         } catch (e: Exception) {
             return "the save could not be read"
         }
-        if (bytes != null && BlankGuard.looksBlank(bytes)) return "the save looks blank"
+        // S3: many real saves are mostly one byte value (a memory card with one save, a game played only through
+        // resume states): a blank-looking save holds the state only when it is NOT the synced one.
+        if (bytes != null && BlankGuard.looksBlank(bytes)) {
+            val base = index.get(game.primaryKey)?.cloudBaseSha
+            if (base == null || sha256Hex(bytes) != base) return "the save looks blank and is not the synced one"
+        }
         return null
     }
 
@@ -1575,7 +1580,10 @@ internal class CloudSync(
                 var remoteSize = remoteFile?.bytes?.size?.toLong() ?: present.size
                 val pushing = action == FileAction.PUSH || action == FileAction.LOCAL_WINS
                 val localBlank = BlankGuard.looksBlank(local.bytes)
-                if (remoteSize < 0L || (pushing && localBlank && remoteFile == null)) {
+                // S1: a pull of the main save is downloaded HERE (download() reuses it), so its blank/size question is
+                // raised by the plan itself and a re-plan in resolve() sees the same ASK (never a Stale loop).
+                val pullingMain = !pushing && key.ext == SaveKinds.PRIMARY_EXT
+                if (remoteSize < 0L || remoteFile == null && ((pushing && localBlank) || pullingMain)) {
                     when (val g = run.dav.get(CloudLayout.file(key), SaveKinds.MAX_SAVE)) {
                         is DavOk -> {
                             if (etagMismatch(g.value)) {

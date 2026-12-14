@@ -637,4 +637,100 @@ class SaveNameCleanupTest {
         assertTrue(c.choose(item, SaveNameCleanup.Choice.KEEP_PLAIN) is SaveNameCleanup.ChoiceResult.Failed)
         assertTrue(applied.isEmpty())
     }
+
+    // --- 3.0.20 review fixes C1-C3 -----------------------------------------------------------
+
+    /** Thor layout, but the resume state exists only under the code name. */
+    private fun thorHashedOnlyAuto() {
+        put(saves, "mGBA/$hashed.srm", "THOR-PROGRESS")
+        put(saves, "mGBA/$hashed.rtc", "THOR-RTC")
+        put(states, "mGBA/$hashed.state.auto", "THOR-AUTO")
+        put(states, "mGBA/$hashed.state.auto.png", "THOR-PNG")
+        put(saves, "mGBA/Game.srm", "ODIN-PROGRESS")
+    }
+
+    @Test fun c1KeepPlainNeverCopiesTheCodeNameResumeStateOrClock() {
+        thorHashedOnlyAuto()
+        val c = cleanupLogged()
+        val item = c.preview(listOf(game)).needsChoice.single()
+        assertTrue(c.choose(item, SaveNameCleanup.Choice.KEEP_PLAIN) is SaveNameCleanup.ChoiceResult.Renamed)
+        assertNull(text(states, "mGBA/Game.state.auto"))
+        assertNull(text(states, "mGBA/Game.state.auto.png"))
+        assertNull(text(saves, "mGBA/Game.rtc"))
+        assertEquals("ODIN-PROGRESS", text(saves, "mGBA/Game.srm"))
+    }
+
+    @Test fun c1KeepBothPutsTheResumeStateAndClockUnderTheCodeName() {
+        thorHashedOnlyAuto()
+        val c = cleanupLogged()
+        val item = c.preview(listOf(game)).needsChoice.single()
+        val r = c.choose(item, SaveNameCleanup.Choice.KEEP_BOTH) as SaveNameCleanup.ChoiceResult.Renamed
+        assertNull(text(states, "mGBA/Game.state.auto"))
+        assertEquals("THOR-AUTO", text(states, "mGBA/Game (code 1a2b3c4d).state.auto"))
+        assertEquals("THOR-PNG", text(states, "mGBA/Game (code 1a2b3c4d).state.auto.png"))
+        assertEquals("THOR-RTC", text(saves, "mGBA/Game (code 1a2b3c4d).rtc"))
+        assertEquals("THOR-PROGRESS", text(saves, "mGBA/Game (code 1a2b3c4d).srm"))
+        assertEquals(4, r.alternates.size)
+    }
+
+    @Test fun c1UseHashedIsRefusedWhileAPlainOnlyResumeStateOrClockExists() {
+        put(saves, "mGBA/$hashed.srm", "THOR-PROGRESS")
+        put(saves, "mGBA/Game.srm", "ODIN-PROGRESS")
+        put(saves, "mGBA/Game.rtc", "ODIN-RTC") // only under the plain name
+        val c = cleanupLogged()
+        val item = c.preview(listOf(game)).needsChoice.single()
+        assertTrue(SaveNameCleanupText.choiceText(item) { "" }.contains("not possible"))
+        val r = c.choose(item, SaveNameCleanup.Choice.USE_HASHED) as SaveNameCleanup.ChoiceResult.Failed
+        assertTrue(r.why, r.why.contains("Game.rtc"))
+        assertEquals("ODIN-PROGRESS", text(saves, "mGBA/Game.srm"))
+        assertTrue(applied.isEmpty())
+    }
+
+    @Test fun c2KeepBothNeverReusesAPartialCopyAndTakesTheNextName() {
+        thorLayout()
+        put(saves, "mGBA/Game (code 1a2b3c4d).srm", "THOR-PR") // a short copy from an earlier try
+        val c = cleanupLogged()
+        val item = c.preview(listOf(game)).needsChoice.single()
+        val r = c.choose(item, SaveNameCleanup.Choice.KEEP_BOTH) as SaveNameCleanup.ChoiceResult.Renamed
+        assertEquals("THOR-PR", text(saves, "mGBA/Game (code 1a2b3c4d).srm"))
+        assertEquals("THOR-PROGRESS", text(saves, "mGBA/Game (code 1a2b3c4d) 2.srm"))
+        assertTrue(r.alternates.any { it.endsWith("Game (code 1a2b3c4d) 2.srm") })
+    }
+
+    @Test fun c3KeepPlainDoesNotNeedToReadTheCodeNameCopy() {
+        thorLayout()
+        val unreadable = object : SaveStore by saves {
+            override fun read(path: String, limit: Int): ByteArray? =
+                if (path.endsWith("$hashed.srm")) throw java.io.IOException("bad sector") else saves.read(path, limit)
+        }
+        val c = SaveNameCleanup({ listOf(SaveNameCleanup.Place(unreadable, it.core, false), SaveNameCleanup.Place(states, it.core, true)) },
+            { fixJson() }, { json -> applied.add(json); SaveNameCleanup.parseFixes(json).joinToString(",", "[", "]") { "\"${it.uri}\"" } })
+        val item = c.preview(listOf(game)).needsChoice.single()
+        assertTrue(c.choose(item, SaveNameCleanup.Choice.KEEP_PLAIN) is SaveNameCleanup.ChoiceResult.Renamed)
+        assertEquals("ODIN-PROGRESS", text(saves, "mGBA/Game.srm"))
+    }
+
+    @Test fun c3UseHashedWritesNewPlainFilesBeforeItOverwritesAny() {
+        thorLayout()
+        val order = ArrayList<String>()
+        val watching = object : SaveStore by saves {
+            override fun write(path: String, bytes: ByteArray, createOnly: Boolean): Boolean {
+                order.add("$path:$createOnly")
+                return saves.write(path, bytes, createOnly)
+            }
+        }
+        val statesWatch = object : SaveStore by states {
+            override fun write(path: String, bytes: ByteArray, createOnly: Boolean): Boolean {
+                order.add("$path:$createOnly")
+                return states.write(path, bytes, createOnly)
+            }
+        }
+        val c = SaveNameCleanup({ listOf(SaveNameCleanup.Place(watching, it.core, false), SaveNameCleanup.Place(statesWatch, it.core, true)) },
+            { fixJson() }, { json -> applied.add(json); SaveNameCleanup.parseFixes(json).joinToString(",", "[", "]") { "\"${it.uri}\"" } })
+        val item = c.preview(listOf(game)).needsChoice.single()
+        assertTrue(c.choose(item, SaveNameCleanup.Choice.USE_HASHED, nowMs = 1_800_000_000_000L) is SaveNameCleanup.ChoiceResult.Renamed)
+        val firstOverwrite = order.indexOfFirst { it.endsWith(":false") }
+        val lastCreate = order.indexOfLast { it.contains("Game.state1") }
+        assertTrue(order.toString(), lastCreate in 0 until firstOverwrite)
+    }
 }

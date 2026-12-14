@@ -404,6 +404,15 @@ internal object CloudUiText {
         "$count backup${if (count == 1) "" else "s"} of $title's automatic resume state, newest first (kept on this device only)." +
             if (playing) " Save and Eject first to restore one." else " Choose one to put it back."
 
+    /** C4/C6: what RESTORE AUTOSAVE warns about before it puts a backup back ("" = nothing). */
+    fun autosaveWarning(core: String, rom: String, gameCore: String, gameRom: String, suspect: Boolean): String {
+        val w = ArrayList<String>()
+        if (core.isNotEmpty() && !core.equals(gameCore, ignoreCase = true)) w.add("it was made by another core ($core)")
+        if (rom.isNotEmpty() && rom != gameRom) w.add("it was made with another ROM file ($rom)")
+        if (suspect) w.add("it was kept while the game had trouble loading its state")
+        return if (w.isEmpty()) "" else "Careful: ${w.joinToString("; ")}. "
+    }
+
     /** 3.0.20 (J): one row: "2026-12-13 20:15 · LOCAL · launch · 512 KiB". */
     fun autosaveRow(time: String, origin: String, why: String, size: Long, picture: Boolean): String =
         "$time · ${origin.uppercase()} · $why · ${sizeText(size)}${if (picture) " · picture" else ""}"

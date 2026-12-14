@@ -280,62 +280,106 @@ internal class SaveNameCleanup(
             ?: return ChoiceResult.Failed(game, "its folders could not be read again")
         if (fresh.unreadable) return ChoiceResult.Failed(game, fresh.reasons.joinToString("; "))
         if (signature(fresh) != signature(item)) return ChoiceResult.Failed(game, "its files changed since you looked; open Clean Up again")
-        val kept = ArrayList<String>()
-        val alternates = ArrayList<String>()
-        for (clash in fresh.clashes) {
-            val twin = clash.twin ?: continue // a plain file with no code-name twin simply stays
-            val store = clash.place.store
-            val limit = limitOf(clash.place)
-            val plainPath = SaveStorePaths.join(clash.place.dir, clash.plain)
-            val twinBytes = try {
-                store.read(SaveStorePaths.join(clash.place.dir, twin), limit)
-            } catch (e: Exception) {
-                null
-            } ?: return ChoiceResult.Failed(game, "${clash.plain}: the code-name copy could not be read")
-            when (choice) {
-                Choice.KEEP_PLAIN -> {}
-                Choice.KEEP_BOTH -> {
-                    val alt = alternateName(item.fix, clash.plain)
-                    val altPath = SaveStorePaths.join(clash.place.dir, alt)
-                    val ok = try {
-                        store.write(altPath, twinBytes, createOnly = true) || store.read(altPath, limit)?.contentEquals(twinBytes) == true
-                    } catch (e: Exception) {
-                        false
-                    }
-                    if (!ok) return ChoiceResult.Failed(game, "${clash.plain}: could not keep the code-name copy as $alt")
-                    alternates.add("${placeName(clash.place)}/$alt")
-                }
-                Choice.USE_HASHED -> {
-                    val plainBytes = try {
-                        store.read(plainPath, limit)
-                    } catch (e: Exception) {
-                        null
-                    } ?: return ChoiceResult.Failed(game, "${clash.plain}: could not be read to keep it aside")
-                    val aside = keepAside(clash.place, clash.plain, plainBytes, nowMs)
-                        ?: return ChoiceResult.Failed(game, "${clash.plain}: could not be kept aside; nothing replaced")
-                    kept.add("${placeName(clash.place)}/$aside")
-                    val written = try {
-                        store.write(plainPath, twinBytes, createOnly = false) && store.read(plainPath, limit)?.contentEquals(twinBytes) == true
-                    } catch (e: Exception) {
-                        false
-                    }
-                    if (!written) return ChoiceResult.Failed(game, "${clash.plain}: the code-name copy could not be written (the plain one is kept as $aside)")
-                }
+        val fix = fresh.fix
+        // C1: a resume state (and its picture) or a real-time clock file belongs to ITS save. Under USE_HASHED a
+        // plain-only one would stay next to the code-name save it does not match: refused, with what to do.
+        if (choice == Choice.USE_HASHED) {
+            val plainOnly = fresh.clashes.filter { it.twin == null && pairedWithSave(it.plain, fix.plain) }
+            if (plainOnly.isNotEmpty()) {
+                return ChoiceResult.Failed(game, plainOnly.joinToString(", ") { it.plain } +
+                    " exists only under the plain name and would not match the code-name save; choose KEEP BOTH, " +
+                    "or move that file out of the folder by hand and try again")
             }
         }
-        if (isPlaying()) return ChoiceResult.Failed(game, "a game started; close it and try again")
-        if (!copyAll(fresh)) return ChoiceResult.Failed(game, "a copy could not be made; run Clean Up again to continue")
-        val done = try {
-            parseUris(apply(fixesJson(listOf(fresh.fix))))
-        } catch (e: Exception) {
-            try { onRenamed(game, fresh.fix) } catch (x: Exception) { /* bookkeeping only */ }
-            return ChoiceResult.Failed(game, "the save name list could not be updated")
+        // C1: KEEP_PLAIN / KEEP_BOTH never copy the code-name side's resume state or clock into the plain name
+        // (KEEP_BOTH keeps them under the "(code ...)" name instead).
+        val held = if (choice == Choice.USE_HASHED) emptyList() else fresh.copies.filter { pairedWithSave(it.to, fix.plain) }
+        val toCopy = Item(fresh.game, fix, fresh.copies - held.toSet(), fresh.blocked, fresh.plainKeys, fresh.clashes, fresh.unreadable, fresh.reasons)
+        val kept = ArrayList<String>()
+        val alternates = ArrayList<String>()
+        if (choice == Choice.KEEP_BOTH) {
+            val sources = fresh.clashes.mapNotNull { c -> c.twin?.let { Triple(c.place, it, c.plain) } } +
+                held.map { Triple(it.place, it.from, it.to) }
+            for ((place, from, plainName) in sources) {
+                val bytes = try {
+                    place.store.read(SaveStorePaths.join(place.dir, from), limitOf(place))
+                } catch (e: Exception) {
+                    null
+                } ?: return ChoiceResult.Failed(game, "$from could not be read to keep it")
+                val alt = writeAlternate(place, fix, plainName, bytes)
+                    ?: return ChoiceResult.Failed(game, "could not keep $from under a \"(code ...)\" name; free some space and try again " +
+                        "(a partial copy, if any, is never used and can be deleted by hand)")
+                alternates.add("${placeName(place)}/$alt")
+            }
         }
-        if (game.uri !in done) return ChoiceResult.Failed(game, "the save name list did not take the change")
-        journal.remove(fresh.plainKeys + fresh.copies.map { it.place.key(it.to) })
-        try { onRenamed(game, fresh.fix) } catch (e: Exception) { /* bookkeeping only */ }
-        log("clean up: ${game.title}: $choice done, ${kept.size} kept aside, ${alternates.size} alternate(s)")
+        // C3: the copies that create plain files come first; overwriting existing plain files (USE_HASHED) comes LAST.
+        if (isPlaying()) return ChoiceResult.Failed(game, "a game started; close it and try again")
+        if (!copyAll(toCopy)) return ChoiceResult.Failed(game, "a copy could not be made; run Clean Up again to continue")
+        if (choice == Choice.USE_HASHED) {
+            for (clash in fresh.clashes) {
+                val twin = clash.twin ?: continue
+                if (isPlaying()) {
+                    return ChoiceResult.Failed(game, "a game started; close it and try again" +
+                        if (kept.isEmpty()) "" else " (kept aside so far: ${kept.joinToString(", ")})")
+                }
+                val store = clash.place.store
+                val limit = limitOf(clash.place)
+                val plainPath = SaveStorePaths.join(clash.place.dir, clash.plain)
+                val twinBytes = try { store.read(SaveStorePaths.join(clash.place.dir, twin), limit) } catch (e: Exception) { null }
+                    ?: return ChoiceResult.Failed(game, "${clash.plain}: the code-name copy could not be read" + keptNote(kept))
+                val plainBytes = try { store.read(plainPath, limit) } catch (e: Exception) { null }
+                    ?: return ChoiceResult.Failed(game, "${clash.plain}: could not be read to keep it aside" + keptNote(kept))
+                val aside = keepAside(clash.place, clash.plain, plainBytes, nowMs)
+                    ?: return ChoiceResult.Failed(game, "${clash.plain}: could not be kept aside; nothing replaced" + keptNote(kept))
+                kept.add("${placeName(clash.place)}/$aside")
+                val written = try {
+                    store.write(plainPath, twinBytes, createOnly = false) && store.read(plainPath, limit)?.contentEquals(twinBytes) == true
+                } catch (e: Exception) {
+                    false
+                }
+                if (!written) return ChoiceResult.Failed(game, "${clash.plain}: the code-name copy could not be written" + keptNote(kept))
+            }
+        }
+        val done = try {
+            parseUris(apply(fixesJson(listOf(fix))))
+        } catch (e: Exception) {
+            try { onRenamed(game, fix) } catch (x: Exception) { /* bookkeeping only */ }
+            return ChoiceResult.Failed(game, "the save name list could not be updated" + keptNote(kept))
+        }
+        if (game.uri !in done) return ChoiceResult.Failed(game, "the save name list did not take the change" + keptNote(kept))
+        journal.remove(fresh.plainKeys + toCopy.copies.map { it.place.key(it.to) })
+        try { onRenamed(game, fix) } catch (e: Exception) { /* bookkeeping only */ }
+        log("clean up: ${game.title}: $choice done, ${kept.size} kept aside, ${alternates.size} alternate(s), ${held.size} resume/clock file(s) not copied")
         return ChoiceResult.Renamed(game, kept, alternates)
+    }
+
+    private fun keptNote(kept: List<String>) = if (kept.isEmpty()) "" else " (the plain files replaced so far are kept aside as ${kept.joinToString(", ")})"
+
+    /** C1: a file that only makes sense with its own save: the resume state, its picture, the real-time clock. */
+    private fun pairedWithSave(name: String, plain: String): Boolean {
+        if (name.length < plain.length) return false
+        val rest = name.substring(plain.length).lowercase()
+        return rest == ".state.auto" || rest == ".state.auto.png" || rest == ".rtc"
+    }
+
+    /**
+     * C2: KEEP BOTH's create-only copy under "<plain> (code x)<ext>", or "(code x) 2", "(code x) 3"... when that name
+     * holds something else (a partial copy of an earlier try is left alone, never reused). Read back; the name, or null.
+     */
+    private fun writeAlternate(place: Place, fix: Fix, plainName: String, bytes: ByteArray): String? {
+        val first = alternateName(fix, plainName)
+        for (n in 1..MAX_ALTERNATES) {
+            val alt = if (n == 1) first else alternateName(fix, plainName, n)
+            val path = SaveStorePaths.join(place.dir, alt)
+            try {
+                val wrote = place.store.write(path, bytes, createOnly = true)
+                if (place.store.read(path, limitOf(place))?.contentEquals(bytes) == true) return alt
+                if (wrote) log("clean up: $alt did not read back the same; trying another name")
+            } catch (e: Exception) {
+                log("clean up: $alt not written (${e.javaClass.simpleName}); trying another name")
+            }
+        }
+        return null
     }
 
     /** Create-only `<name>.kept-<yyyyMMdd-HHmmss>` (next free second) holding [bytes], read back; its name, or null. */
@@ -511,10 +555,13 @@ internal class SaveNameCleanup(
             else -> listOf(core)
         }
 
-        /** 3.0.20 (K): KEEP BOTH's visible name for a code-name file: "Game (code 1a2b3c4d).srm". */
-        fun alternateName(fix: Fix, plainName: String): String {
+        /** C2: KEEP BOTH tries at most this many "(code x) n" names. */
+        private const val MAX_ALTERNATES = 5
+
+        /** 3.0.20 (K): KEEP BOTH's visible name for a code-name file: "Game (code 1a2b3c4d).srm" (n > 1: "... 2"). */
+        fun alternateName(fix: Fix, plainName: String, n: Int = 1): String {
             val code = Regex("\\[([0-9a-fA-F]{8})]\\s*$").find(fix.hashed)?.groupValues?.get(1) ?: "old"
-            return "${fix.plain} (code $code)" + plainName.substring(fix.plain.length)
+            return "${fix.plain} (code $code)${if (n > 1) " $n" else ""}" + plainName.substring(fix.plain.length)
         }
 
         fun libraryJson(games: List<LibraryGame>): String {
@@ -702,8 +749,11 @@ internal object SaveNameCleanupText {
             "${c.plain}: plain ${side(c.plainSize, c.plainMtime)}" + (c.twin?.let { " / code ${side(c.twinSize, c.twinMtime)}" } ?: " (no code copy)")
         }
         val more = if (item.clashes.size > 3) " and ${item.clashes.size - 3} more" else ""
+        val plainOnly = item.clashes.filter { it.twin == null && it.plain.lowercase().let { n -> n.endsWith(".state.auto") || n.endsWith(".state.auto.png") || n.endsWith(".rtc") } }
+        val warn = if (plainOnly.isEmpty()) "" else
+            " USE THE CODE-NAME COPY is not possible while ${plainOnly.joinToString(", ") { it.plain }} exists only under the plain name."
         return "${item.game.title} has files under both names. $shown$more. Nothing is deleted whatever you pick: " +
-            "a replaced plain file is kept aside as <name>.kept-<time>."
+            "a replaced plain file is kept aside as <name>.kept-<time>. The resume state and clock of the code-name copy are only kept under its \"(code ...)\" name (KEEP BOTH).$warn"
     }
 
     fun choiceResult(r: SaveNameCleanup.ChoiceResult): String = when (r) {

@@ -1702,7 +1702,8 @@ class CloudSyncTest {
         assertTrue(f.sync.stateHold(f.game)!!.contains("without its synced save"))
         // a blank save
         val b = Device()
-        b.establish("S".repeat(256))
+        b.establish(real(1))
+        b.local("S".repeat(256), t0 + 10_000) // blank-looking and not the synced save
         assertTrue(b.sync.stateHold(b.game)!!.contains("blank"))
     }
 
@@ -1827,5 +1828,39 @@ class CloudSyncTest {
         assertEquals(zeros, dev.localText())
         dev.playing = true
         assertTrue(dev.sync.pullCopy(dev.game, v, confirmed = true) is CloudSync.PullCopyResult.Failed)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // 3.0.20 review fixes, group 1
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun s1WithSha256EtagsABlankPullAsksAndBothAnswersResolve() {
+        for (keepCloud in listOf(true, false)) {
+            val dev = Device(FakeWebDav.EtagStyle.SHA256)
+            dev.establish(real(1))
+            val zeros = String(CharArray(256) { '\u0000' })
+            dev.remote(zeros, t0 + 10_000)
+            val r = dev.done(dev.syncAll())
+            val c = r.conflicts.single()
+            assertEquals(ConflictReason.BLANK, c.reason)
+            assertEquals(true, c.remoteBlank)
+            assertEquals(real(1), dev.localText())
+            val res = dev.sync.resolve(c, if (keepCloud) Resolution.KeepCloud else Resolution.KeepDevice)
+            assertEquals(ResolveResult.Done, res)
+            assertEquals(if (keepCloud) zeros else real(1), dev.localText())
+            assertEquals(if (keepCloud) zeros else real(1), dev.remoteText())
+            assertTrue(dev.sync.pendingConflicts().isEmpty())
+            dev.dav.assertSafe()
+        }
+    }
+
+    @Test fun s3AMostlyEmptySaveThatIsTheSyncedOneDoesNotHoldTheState() {
+        val dev = Device()
+        val card = "S".repeat(300) + "abcde" // a memory card with one small save: >= 98% one byte
+        assertTrue(BlankGuard.looksBlank(card.toByteArray()))
+        dev.establish(card)
+        assertNull(dev.sync.stateHold(dev.game))
+        dev.local("T".repeat(305), t0 + 10_000) // a different blank-looking save, not synced yet
+        assertTrue(dev.sync.stateHold(dev.game)!!.contains("blank"))
     }
 }

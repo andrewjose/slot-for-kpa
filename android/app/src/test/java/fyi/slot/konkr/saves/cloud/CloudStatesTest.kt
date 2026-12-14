@@ -197,6 +197,7 @@ class CloudStatesTest {
     private var paused = false
     private var skewed = false
     private var hold: String? = null
+    private var holdAction: (() -> Unit)? = null
 
     private fun rig(dav: StateFakeDav = StateFakeDav(), device: String = "A", now: Long = 50_000L): Rig {
         val dir = Files.createTempDirectory("dev").toFile()
@@ -204,7 +205,7 @@ class CloudStatesTest {
         val index = StateIndex(File(dir, "states.tsv"), "acct")
         val states = CloudStates(dav, index, local, LocalIo.DIRECT, File(dir, "work"), { device }, "3.0.18",
             isPlaying = { playing }, enabled = { enabled }, manualMode = { manual }, savesFirstSync = { firstSync },
-            clock = { now }, isPaused = { _, _ -> paused }, clockSkewed = { skewed }, saveHold = { hold })
+            clock = { now }, isPaused = { _, _ -> paused }, clockSkewed = { skewed }, saveHold = { holdAction?.invoke(); hold })
         return Rig(dav, local, states, index)
     }
 
@@ -934,5 +935,24 @@ class CloudStatesTest {
         val other = r.states.cloudCopyInfo(game, sha256Hex("SAVE-2".toByteArray()))
         assertNull(other.picture)
         assertNull(other.device)
+    }
+
+    @Test
+    fun s2AStateDecidedWithAnOldSaveIsNotPushedWhenTheSavePushChangedIt() {
+        val dav = StateFakeDav()
+        // Odin: save Y with state S_O in the cloud
+        val odin = rig(dav, "Odin", now = 50_000L)
+        odin.local.states["mGBA/Zelda"] = "S_O".toByteArray()
+        odin.local.saves["mGBA/Zelda"] = "Y".toByteArray()
+        odin.states.pushAfterExit(game, true)
+        // KPA: its own newer state with save X; the save push (inside the hold) pulls Y
+        val kpa = rig(dav, "KPA", now = 90_000L)
+        kpa.local.states["mGBA/Zelda"] = "S_K".toByteArray()
+        kpa.local.saves["mGBA/Zelda"] = "X".toByteArray()
+        holdAction = { kpa.local.saves["mGBA/Zelda"] = "Y".toByteArray() }
+        val report = kpa.states.pushAfterExit(game, true)
+        assertTrue(report.pushed.isEmpty())
+        assertTrue(report.skipped.toString(), report.skipped.any { it.contains("the save changed during this sync") })
+        assertEquals("S_O", dav.text(statePath))
     }
 }

@@ -132,9 +132,14 @@ internal class AndroidLocalStates(private val context: Context, private val save
      * 3.0.20 (J): keeps the current autosave in the rolling set before it is replaced (game
      * loader). Cheap when unchanged (size + mtime, then a hash compare). Never throws.
      */
-    fun keepAutosave(game: LibraryGame, why: String): AutosaveBackups.Result = try {
+    fun keepAutosave(game: LibraryGame, why: String, inLibrary: ((String, String) -> Boolean)? = null): AutosaveBackups.Result = try {
         val origin = if (cloudMarker(game).isFile) "cloud" else "local"
-        autosaves.backUp(game.core, game.saveStem, origin, why, stat(game), { f -> copyTo(game, f) }, { f -> copyPicture(game, f) })
+        // C4: a state the core refused, or one older than its save, is never the pinned "last good" copy.
+        val suspect = resumeFailedMarker(game).isFile || guard(game, "state-stale.once").exists() || guard(game, "skip-resume.once").exists()
+        val r = autosaves.backUp(game.core, game.saveStem, origin, why, stat(game), { f -> copyTo(game, f) }, { f -> copyPicture(game, f) },
+            restat = { stat(game) }, suspect = suspect, rom = game.filename)
+        if (r is AutosaveBackups.Result.Kept) autosaves.enforceLimits(inLibrary = inLibrary)
+        r
     } catch (e: Exception) {
         Log.w(TAG, "Autosave backup skipped", e)
         AutosaveBackups.Result.Failed(e.javaClass.simpleName)
@@ -142,7 +147,18 @@ internal class AndroidLocalStates(private val context: Context, private val save
 
     /** 3.0.20 (J): puts backup [entry] back as the autosave (the current one is kept first). Game loader. */
     fun restoreAutosave(game: LibraryGame, entry: AutosaveBackups.Entry) {
-        autosaves.restore(entry, { keepAutosave(game, "before-restore") }) { copy -> write(game, copy) }
+        autosaves.restore(entry, { keepAutosave(game, "before-restore") }) { copy ->
+            write(game, copy)
+            // C5: read it back (SAF included) and compare before it counts as restored.
+            val back = File.createTempFile("autosave-verify-", ".part", File(files, "SaveCloud/states/tmp").apply { mkdirs() })
+            try {
+                if (!copyTo(game, back) || CloudStates.sha256Of(back) != entry.sha) {
+                    throw IOException("the restored autosave did not read back the same (the previous one is in the autosave backups)")
+                }
+            } finally {
+                back.delete()
+            }
+        }
         // This device's own state again: no cloud pairing marker, no "did not load" note.
         cloudMarker(game).delete()
         resumeFailedMarker(game).delete()
@@ -613,7 +629,12 @@ internal class CloudStatesUi(
             // game loader so it runs right after the launch, never in its way (with or without cloud).
             try {
                 gameLoader.execute {
-                    val r = local.keepAutosave(game, "launch")
+                    val present = try {
+                        saves.library().games.map { it.core to it.saveStem }.toSet()
+                    } catch (e: Exception) {
+                        null
+                    }
+                    val r = local.keepAutosave(game, "launch", present?.let { p -> { c: String, s: String -> (c to s) in p } })
                     if (r is AutosaveBackups.Result.Failed) Log.w(TAG, "Autosave backup of ${game.title}: ${r.message}")
                 }
             } catch (e: Exception) {
@@ -834,6 +855,15 @@ internal class CloudStatesUi(
 
     // --- 3.0.20 (J): RESTORE AUTOSAVE ------------------------------------------------------------
 
+    /** C6: Clean Up renamed [from] to [to] in these core folders: the autosave backups follow (game loader). */
+    fun renameAutosaves(cores: List<String>, from: String, to: String) {
+        for (core in cores) try {
+            local.autosaves.rename(core, from, to)
+        } catch (e: Exception) {
+            Log.w(TAG, "Autosave backups not renamed", e)
+        }
+    }
+
     /** How many autosave backups [game] has (game loader). */
     fun autosaveCount(game: LibraryGame): Int = try {
         local.autosaves.list(game.core, game.saveStem).size
@@ -890,8 +920,9 @@ internal class CloudStatesUi(
     private fun confirmAutosave(game: LibraryGame, e: AutosaveBackups.Entry, back: () -> Unit) {
         var moving = false
         val d = SlotModalDialog(activity, "RESTORE AUTOSAVE",
-            "Put back the ${e.origin} autosave of ${autosaveTime(e.madeMs)} as ${game.title}'s resume state? " +
-                "The current one is kept as a backup first.") { if (!moving) back() }
+            CloudUiText.autosaveWarning(e.core, e.rom, game.core, game.filename, e.suspect) +
+                "Put back the ${e.origin} autosave of ${autosaveTime(e.madeMs)} as ${game.title}'s resume state? " +
+                "The current one is kept as a backup first.", messageLines = 8) { if (!moving) back() }
         d.addButton("RESTORE") {
             moving = true
             d.dismiss()

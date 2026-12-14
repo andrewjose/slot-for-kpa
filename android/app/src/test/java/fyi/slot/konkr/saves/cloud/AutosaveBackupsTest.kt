@@ -92,4 +92,74 @@ class AutosaveBackupsTest {
         assertTrue(b.list("mGBA", "Zelda").isEmpty())
         assertNotNull(e)
     }
+
+    // --- review fixes C4-C6 ----------------------------------------------------------------------
+
+    private fun keepX(b: AutosaveBackups, why: String = "launch", origin: String = "local", suspect: Boolean = false,
+                      restat: (() -> LocalStateStat?)? = null): AutosaveBackups.Result {
+        val st = state?.let { LocalStateStat(it.size.toLong(), mtime) }
+        return b.backUp("mGBA", "Zelda", origin, why, st, { f -> state?.let { f.writeBytes(it); true } ?: false },
+            restat = restat ?: { st }, suspect = suspect, rom = "Zelda.gba")
+    }
+
+    @Test fun c4TheLastGoodLocalBackupSurvivesFailedSessions() {
+        val b = backups()
+        state = "GOOD".toByteArray(); mtime = 1; now = 100; keepX(b)
+        for (i in 2..6) { state = "BAD-$i".toByteArray(); mtime = i.toLong(); now = i * 100L; keepX(b, suspect = true) }
+        val list = b.list("mGBA", "Zelda")
+        assertEquals(3, list.size)
+        assertTrue(list.map { it.file.readText() }.toString(), list.any { it.file.readText() == "GOOD" })
+        assertTrue(list.single { it.file.readText() == "GOOD" }.good)
+        assertTrue(list.filter { it.file.readText() != "GOOD" }.all { it.suspect })
+        assertEquals("Zelda.gba", list.first().rom)
+        assertEquals("mGBA", list.first().core)
+    }
+
+    @Test fun c4AContentAlreadyKeptInAnySlotIsNotKeptAgain() {
+        val b = backups()
+        state = "A".toByteArray(); mtime = 1; keepX(b)
+        state = "B".toByteArray(); mtime = 2; keepX(b)
+        state = "A".toByteArray(); mtime = 3 // back to A (not the newest backup)
+        assertEquals(AutosaveBackups.Result.Identical, keepX(b))
+        assertEquals(2, b.list("mGBA", "Zelda").size)
+    }
+
+    @Test fun c4TheTotalCapEvictsOldestUnpinnedAndStaleGamesGo() {
+        val b = backups()
+        for (i in 1..3) { state = ByteArray(1000) { i.toByte() }; mtime = i.toLong(); now = i * 100L; keepX(b) }
+        b.enforceLimits(maxBytes = 2500)
+        val left = b.list("mGBA", "Zelda")
+        assertEquals(2, left.size)
+        assertTrue(left.any { it.madeMs == 300L }) // the pinned (newest good local) stays
+        now = 100L + AutosaveBackups.STALE_MS + 1_000
+        b.enforceLimits(inLibrary = { _, _ -> true })
+        assertEquals(2, b.list("mGBA", "Zelda").size)
+        b.enforceLimits(inLibrary = { _, _ -> false })
+        assertTrue(b.list("mGBA", "Zelda").isEmpty())
+    }
+
+    @Test fun c5ACopyTornByAWriteIsDropped() {
+        val b = backups()
+        state = "BEING-WRITTEN".toByteArray(); mtime = 5
+        val r = keepX(b, restat = { LocalStateStat(13, 6) })
+        assertTrue(r is AutosaveBackups.Result.Failed)
+        assertTrue(b.list("mGBA", "Zelda").isEmpty())
+    }
+
+    @Test fun c6ARenameMovesTheSetOrListsBothWithoutMerging() {
+        val b = backups()
+        fun keepAs(stem: String, text: String, m: Long) {
+            b.backUp("mGBA", stem, "local", "launch", LocalStateStat(text.length.toLong(), m), { f -> f.writeText(text); true })
+        }
+        keepAs("Zelda [1a2b3c4d]", "HASHED", 1)
+        b.rename("mGBA", "Zelda [1a2b3c4d]", "Zelda")
+        assertEquals(listOf("HASHED"), b.list("mGBA", "Zelda").map { it.file.readText() })
+        assertTrue(b.list("mGBA", "Zelda [1a2b3c4d]").isEmpty())
+        // the plain name already has its own: both listed, nothing merged or overwritten
+        keepAs("Other [99999999]", "OTHER-HASHED", 2)
+        keepAs("Other", "OTHER-PLAIN", 3)
+        b.rename("mGBA", "Other [99999999]", "Other")
+        assertEquals(setOf("OTHER-PLAIN", "OTHER-HASHED"), b.list("mGBA", "Other").map { it.file.readText() }.toSet())
+        assertEquals(1, b.list("mGBA", "Other [99999999]").size)
+    }
 }

@@ -16,6 +16,8 @@ Stage 1, safety (after an independent robustness review of 3.0.19). Not verified
 - **Server:** `tools/save-server/prune_versions.py` (dry run by default) keeps the newest N distinct copies plus the largest per save; `--states` for kept eject states. The size warning points at it.
 - Docs: `docs/cloud-saves.md` sections 7.4 and 9, `docs/cloud-states.md` section 6.
 
+Review fixes, group 1 (data loss): a blank cloud save question can now be answered with save_server.py (the save is downloaded while planning); a state decided with a save that the save push then replaced is not uploaded; a mostly-empty save that is the synced one no longer holds its state; Clean Up choices never copy a resume state or clock to a save it does not belong to, never reuse a partial "(code ...)" copy, and write new files before overwriting any; autosave backups keep the last good one, skip any content already kept, stay under 256 MiB, drop torn copies, verify restores and follow a Clean Up rename. See `docs/cloud-saves.md` section 11.
+
 Stage 2/3, UI:
 - **CHOOSE A SAVE cards.** Each copy is a card with the picture of its paired resume state (when there is one), size, saved time, device and what is special about it; tap a card (touch) or select it to choose, with one confirmation. The old rows stay; the controller works as before. Eject state pictures go to the server as create-only `<stem>.p-<hash>.png`.
 - **SYNC THIS GAME** (Save Backups): one game, saves then states, in every Sync Mode once a server is set; a paused game only after "sync it this once".
