@@ -28,6 +28,11 @@ import kotlin.math.abs
  *                     newest-wins never decides.
  *  G5 (pause)         lives in CloudPrefs (storage) and the engines (skips).
  *  G6 [StorageCheck]  RFC 4331 quota (or a listing sum) against named limits.
+ *
+ * 3.0.20 (stage 1 safety, after the 3.0.19 robustness review):
+ *  B  [BlankGuard]    a copy that is (almost) one byte value never replaces one that is not.
+ *  C  [SizeGuard]     any size change of the main save on a replace asks.
+ *  G  [LaunchBudget]  the launch check's time budget (OPTIONS > LAUNCH CHECK BUDGET).
  */
 
 // ---------------------------------------------------------------------------------------------
@@ -64,6 +69,88 @@ internal object ShrinkGuard {
     /** The save states' rule: a state under [STATE_TINY_BYTES] never replaces a bigger one. */
     fun stateShrinks(oldSize: Long, newSize: Long): Boolean =
         oldSize > 0L && newSize > 0L && newSize < STATE_TINY_BYTES && oldSize >= STATE_TINY_BYTES
+}
+
+// ---------------------------------------------------------------------------------------------
+// 3.0.20 B: blank guard
+// ---------------------------------------------------------------------------------------------
+
+internal object BlankGuard {
+    /** A copy "looks blank" when at least this percentage of its bytes are one value (0x00, 0xFF, ...). */
+    const val SAME_BYTE_PERCENT = 98L
+
+    /**
+     * Shorter copies are never called blank: a save of a few bytes says nothing (the shrink
+     * guard's "tiny" rule and the size guard cover those).
+     */
+    const val MIN_BYTES = 16
+
+    /** True when [bytes] is at least [MIN_BYTES] long and >= [SAME_BYTE_PERCENT]% one byte value. */
+    fun looksBlank(bytes: ByteArray): Boolean {
+        if (bytes.size < MIN_BYTES) return false
+        val counts = IntArray(256)
+        var top = 0
+        for (b in bytes) {
+            val c = ++counts[b.toInt() and 0xff]
+            if (c > top) top = c
+        }
+        return top.toLong() * 100L >= bytes.size.toLong() * SAME_BYTE_PERCENT
+    }
+
+    /**
+     * True when replacing [old] by [new] must be asked: the new copy looks blank and the old one
+     * does not (a fresh or wiped save would otherwise overwrite real progress).
+     */
+    fun blanks(old: ByteArray, new: ByteArray): Boolean = looksBlank(new) && !looksBlank(old)
+}
+
+// ---------------------------------------------------------------------------------------------
+// 3.0.20 C: size guard
+// ---------------------------------------------------------------------------------------------
+
+internal object SizeGuard {
+    /** The rule applies once the old copy has at least this many bytes (smaller ones: G1's tiny rule). */
+    const val MIN_OLD_BYTES = 16L
+
+    /**
+     * True when a replace of the MAIN save (.srm) of [oldSize] bytes by one of [newSize] bytes
+     * must be asked: a core writes its save at one fixed size, so any change means another core,
+     * another game revision, or a damaged file. Unknown sizes (< 0) never trigger it.
+     */
+    fun changes(oldSize: Long, newSize: Long): Boolean =
+        oldSize >= MIN_OLD_BYTES && newSize >= 0L && newSize != oldSize
+}
+
+// ---------------------------------------------------------------------------------------------
+// 3.0.20 G: launch check budget
+// ---------------------------------------------------------------------------------------------
+
+internal object LaunchBudget {
+    /** OPTIONS > LAUNCH CHECK BUDGET cycles these (ms). */
+    val CHOICES: List<Long> = listOf(2_000L, 5_000L, 10_000L, 20_000L)
+    const val DEFAULT: Long = 2_000L
+
+    fun next(current: Long): Long {
+        val i = CHOICES.indexOf(current)
+        return CHOICES[(i + 1) % CHOICES.size]
+    }
+
+    /** A stored value, or [DEFAULT] for anything that is not one of [CHOICES]. */
+    fun valid(ms: Long?): Long = ms?.takeIf { it in CHOICES } ?: DEFAULT
+
+    fun text(ms: Long): String = "${ms / 1000} s"
+
+    /**
+     * How long the launch check waits for a running sync: 15% of the budget (300 ms at the
+     * default 2 s, as before), never more than what is left.
+     */
+    fun lockWaitMs(budgetMs: Long): Long = budgetMs * 15L / 100L
+
+    /** Time limits of one request inside the budget: connect and read capped at [budgetMs], total [budgetMs]. */
+    fun timeouts(budgetMs: Long): DavTimeouts {
+        val ms = valid(budgetMs).toInt()
+        return DavTimeouts(connectMillis = ms, readMillis = ms, totalMillis = ms.toLong())
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -275,8 +362,8 @@ internal object StorageCheck {
             reasons.add("less than $AVAILABLE_MIN_PERCENT% of its space is free")
         }
         if (reasons.isEmpty()) return null
-        return "Save server: ${reasons.joinToString(", ")}. Prune old copies in slot-saves/_versions by hand " +
-            "on the server, or move its data folder to a bigger disk."
+        return "Save server: ${reasons.joinToString(", ")}. Prune old copies with " +
+            "tools/save-server/prune_versions.py on the server (dry run first), or move its data folder to a bigger disk."
     }
 
     /** "1.2 GiB", "480 MiB", "12 KiB". */

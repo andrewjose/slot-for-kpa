@@ -63,6 +63,8 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         const val K_CLOCK_SKEW = "clockSkewMs"
         const val K_STORAGE_WARNING = "storageWarning"
         const val K_SYNC_TIMEOUT = "syncTimeoutMs"
+        const val K_LAUNCH_BUDGET = "launchBudgetMs"
+        const val K_LAUNCH_CHECK = "lastLaunchCheck"
     }
 
     /** Server address, stored trimmed; trailing slashes are dropped. */
@@ -125,6 +127,19 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
     var syncTimeoutMs: Long
         get() = store.getString(K_SYNC_TIMEOUT)?.toLongOrNull()?.takeIf { it in SyncTimeouts.CHOICES } ?: SyncTimeouts.DEFAULT
         set(value) = store.putString(K_SYNC_TIMEOUT, (if (value in SyncTimeouts.CHOICES) value else SyncTimeouts.DEFAULT).toString())
+
+    /**
+     * 3.0.20 (G): the launch check's whole budget in ms (OPTIONS > LAUNCH CHECK BUDGET): only the
+     * values of [LaunchBudget.CHOICES] are accepted; default 2 s. Private, not exported.
+     */
+    var launchBudgetMs: Long
+        get() = LaunchBudget.valid(store.getString(K_LAUNCH_BUDGET)?.toLongOrNull())
+        set(value) = store.putString(K_LAUNCH_BUDGET, LaunchBudget.valid(value).toString())
+
+    /** 3.0.20 (G): the Cloud Saves page's "Last launch check ..." line ("" = none yet). */
+    var lastLaunchCheck: String
+        get() = store.getString(K_LAUNCH_CHECK).orEmpty()
+        set(value) = store.putString(K_LAUNCH_CHECK, value)
 
     /** One line for the Cloud Saves page ("Synced 12:30, 2 up, 1 down" or the last error). */
     var lastStatus: String

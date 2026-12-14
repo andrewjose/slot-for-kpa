@@ -74,6 +74,18 @@ internal object StateLayout {
     /** The local and remote file name: "<stem>.state.auto". */
     fun fileName(stem: String): String = "$stem.$EXT"
 
+    /** 3.0.20 (E ii): the mark of a kept (replaced) eject state: "<stem>.a-<sha24>.state". */
+    const val KEPT_MARK = ".a-"
+
+    /**
+     * 3.0.20 (E ii): before an eject state replaces the cloud's, the cloud's is copied (server-side
+     * COPY, create-only) to this immutable content-addressed name next to it, with its sidecar as
+     * `<name>.meta`. Never read back by the app (recover by hand, or prune with
+     * tools/save-server/prune_versions.py --states); its shape matches neither [stemOf] nor the
+     * manual states' `.m-` names, so no listing takes it for a live state.
+     */
+    fun kept(core: String, stem: String, sha: String): String = "${coreDir(core)}/$stem$KEPT_MARK${sha.take(24)}.state"
+
     /** A game whose state can be synced: a real core folder and safe names. */
     fun syncable(game: LibraryGame): Boolean =
         CloudLayout.syncable(game.primaryKey) && SaveKey(game.core, game.saveStem, EXT).isSafe &&
@@ -687,6 +699,13 @@ internal class CloudStates(
     private val clockSkewMs: () -> Long? = { null },
     /** 3.0.19: the manual save states (Polaroid slots) on this device; null = manual states are not synced. */
     manualLocal: LocalManualStates? = null,
+    /**
+     * 3.0.20 (E i/iii): why the game's eject state must not be uploaded now (its save has a
+     * question waiting, a fresh-start or unchecked mark, looks blank, or its exit push has not run
+     * yet), or null. The saves engine's [CloudSync.stateHold]. Manual states (create-only,
+     * content-addressed, never replace anything) are not held.
+     */
+    private val saveHold: (LibraryGame) -> String? = { null },
 ) {
     private val lock = ReentrantLock()
 
@@ -991,7 +1010,19 @@ internal class CloudStates(
                     index.setBase(core, stem, StateIndex.Base(sha!!, remote?.entry?.etag))
                     report.recorded.add(game.title)
                 }
-                StateAction.PUSH_NEW, StateAction.PUSH -> push(game, localSide!!, remote, report)
+                StateAction.PUSH_NEW, StateAction.PUSH -> {
+                    val hold = try {
+                        saveHold(game)
+                    } catch (e: Exception) {
+                        "its save could not be checked"
+                    }
+                    if (hold != null) {
+                        report.skipped.add("${game.title}: state not uploaded: $hold")
+                        log("cloud states: ${game.title} held: $hold")
+                    } else {
+                        push(game, localSide!!, remote, report)
+                    }
+                }
                 StateAction.PULL -> {
                     val meta = remote!!.meta!!
                     val file = download(game, meta, report) ?: return
@@ -1161,6 +1192,8 @@ internal class CloudStates(
                 return
             })
             val client = transfer
+            // E ii: the cloud's state is kept under an immutable name before it is replaced.
+            if (remote != null && !keepReplaced(game, remote, client, report)) return
             val madeMs = side.madeMs.takeIf { it > 0 } ?: clock()
             val paired = side.pairedSave ?: StateMeta.NO_SAVE
             index.setPending(core, stem, StateIndex.Pending(sha, tmp.length(), madeMs, paired, remote?.entry?.etag.orEmpty()))
@@ -1223,6 +1256,51 @@ internal class CloudStates(
         } finally {
             tmp.delete()
         }
+    }
+
+    /**
+     * 3.0.20 (E ii): server-side COPY (Overwrite: F) of the cloud's eject state and its sidecar to
+     * [StateLayout.kept]. The name carries the content's sha, so "already there" (412) means
+     * "already kept". The copy is then checked by one PROPFIND (its size, and the sha when the
+     * ETag carries one); anything else is a failure and the push does not happen. True when kept.
+     */
+    private fun keepReplaced(game: LibraryGame, remote: Remote.Found, client: WebDavApi, report: StateReport): Boolean {
+        val meta = remote.meta ?: run {
+            report.skipped.add("${game.title}: the cloud state has no description; not replaced")
+            return false
+        }
+        val from = StateLayout.file(game.core, game.saveStem)
+        val to = StateLayout.kept(game.core, game.saveStem, meta.sha256)
+        fun copy(src: String, dst: String): DavResult<Unit> {
+            var r = client.copy(src, dst, overwrite = false)
+            if (r is DavFailure.Conflict) {
+                client.mkdirs(StateLayout.coreDir(game.core))
+                r = client.copy(src, dst, overwrite = false)
+            }
+            return r
+        }
+        when (val r = copy(from, to)) {
+            is DavOk, is DavFailure.PreconditionFailed -> {}
+            is DavFailure.NotFound -> return true // gone meanwhile: the If-Match upload then fails on its own
+            is DavFailure -> {
+                report.fail("${game.title}: the cloud state could not be kept before replacing it ($r); not uploaded")
+                return false
+            }
+        }
+        val seen = client.stat(to).valueOrNull()
+        val shaInTag = CloudLayout.shaFromEtag(seen?.etag)
+        if (seen == null || seen.isDir || (seen.size >= 0 && seen.size != meta.size) || (shaInTag != null && shaInTag != meta.sha256)) {
+            report.fail("${game.title}: the kept copy of the cloud state does not match it; not uploaded")
+            return false
+        }
+        if (remote.metaPresent) {
+            when (val r = copy(StateLayout.meta(game.core, game.saveStem), to + StateLayout.META_SUFFIX)) {
+                is DavOk, is DavFailure.PreconditionFailed, is DavFailure.NotFound -> {}
+                is DavFailure -> log("cloud states: the kept state's description was not copied: $r")
+            }
+        }
+        log("cloud states: ${game.title}: the replaced cloud state is kept as ${to.substringAfterLast('/')}")
+        return true
     }
 
     /**

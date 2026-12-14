@@ -391,6 +391,8 @@ internal class CloudStatesUi(
             clockSkewed = { sync.clockSkewed() },
             clockSkewMs = { sync.clockSkewMs },
             manualLocal = localManual,
+            // 3.0.20 (E): the eject state waits for its save's exit push and is held while the save is not clean.
+            saveHold = { g -> sync.stateHold(g) },
         )
         engine = dav to states
         return states
@@ -543,7 +545,8 @@ internal class CloudStatesUi(
                 val e = engine()
                 if (e != null) {
                     val spent = android.os.SystemClock.elapsedRealtime() - cloudCheckStartedMs
-                    val leftMs = (StateLimits.LAUNCH_PROBE_MS - spent).coerceAtLeast(0L)
+                    // 3.0.20 (G): what is left of the same LAUNCH CHECK BUDGET (2 s by default).
+                    val leftMs = (prefs.launchBudgetMs - spent).coerceAtLeast(0L)
                     val offer = e.launchCheck(game, network = prefs.waitBeforeLaunch && leftMs > 0,
                         deadlineNanos = System.nanoTime() + leftMs * 1_000_000L)
                     if (offer != null) askOffer(e, offer)

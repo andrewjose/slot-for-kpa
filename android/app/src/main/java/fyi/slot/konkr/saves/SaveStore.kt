@@ -110,7 +110,11 @@ internal class FileSaveStore(private val root: File) : SaveStore {
     }
 
     override fun list(dir: String): List<SaveStore.Entry> {
-        val children = resolve(dir).listFiles() ?: return emptyList()
+        val folder = resolve(dir)
+        // 3.0.20 (F): a folder that exists but cannot be listed (permission lost, storage gone) is an
+        // error, not "empty": the cloud sync must report it unreadable instead of quietly using
+        // slot.'s private copy. A folder that does not exist yet is simply empty.
+        val children = folder.listFiles() ?: if (folder.isDirectory) throw IOException("cannot list $dir") else return emptyList()
         return children
             .filter { !it.name.endsWith(TMP_SUFFIX) }
             .map { SaveStore.Entry(it.name, it.isDirectory, if (it.isDirectory) 0L else it.length(), it.lastModified()) }

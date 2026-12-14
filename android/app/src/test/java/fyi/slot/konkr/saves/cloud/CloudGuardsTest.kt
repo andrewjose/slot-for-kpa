@@ -207,4 +207,34 @@ class CloudGuardsTest {
         assertTrue(page, page.lines().contains("This device's clock is 10 min behind the server's."))
         assertTrue(page.lines().size <= 5)
     }
+
+    @Test fun b0BlankGuardThresholds() {
+        assertFalse(BlankGuard.looksBlank(ByteArray(15))) // too short to say
+        assertTrue(BlankGuard.looksBlank(ByteArray(16)))
+        assertTrue(BlankGuard.looksBlank(ByteArray(8192) { 0xff.toByte() }))
+        val almost = ByteArray(1000) { 0 }.also { for (i in 0 until 20) it[i] = i.toByte() } // 98.1% zero
+        assertTrue(BlankGuard.looksBlank(almost))
+        val real = ByteArray(1000) { 0 }.also { for (i in 0 until 30) it[i] = (i + 1).toByte() } // 97% zero
+        assertFalse(BlankGuard.looksBlank(real))
+        assertTrue(BlankGuard.blanks(real, ByteArray(1000)))
+        assertFalse(BlankGuard.blanks(ByteArray(1000), ByteArray(1000)))
+        assertFalse(BlankGuard.blanks(ByteArray(1000), real))
+    }
+
+    @Test fun c0SizeGuard() {
+        assertTrue(SizeGuard.changes(8192, 32768))
+        assertTrue(SizeGuard.changes(16, 17))
+        assertFalse(SizeGuard.changes(15, 32)) // tiny old copy: G1's rule
+        assertFalse(SizeGuard.changes(8192, 8192))
+        assertFalse(SizeGuard.changes(8192, -1))
+    }
+
+    @Test fun g0LaunchBudgetChoices() {
+        assertEquals(2_000L, LaunchBudget.DEFAULT)
+        assertEquals(5_000L, LaunchBudget.next(2_000L))
+        assertEquals(2_000L, LaunchBudget.next(20_000L))
+        assertEquals(2_000L, LaunchBudget.valid(1234L))
+        assertEquals(300L, LaunchBudget.lockWaitMs(2_000L))
+        assertEquals(10_000L, LaunchBudget.timeouts(10_000L).totalMillis)
+    }
 }

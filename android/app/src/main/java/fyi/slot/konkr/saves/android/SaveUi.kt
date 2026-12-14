@@ -158,6 +158,16 @@ internal interface SaveBackupsCloud {
      * sync knew about that key in the game's save family, so the next sync asks before it replaces anything.
      */
     fun nameCleaned(game: LibraryGame, plain: String) {}
+
+    /**
+     * 3.0.20 (A): called at launch BEFORE the mirror/backup copy is offered for a game with no
+     * save here. When the game was synced before, the cloud copy is offered first; true when it
+     * was restored (the mirror/backup question is then skipped). Blocks like any launch question.
+     */
+    fun cloudFirstAtLaunch(game: LibraryGame): Boolean = false
+
+    /** 3.0.20 (A): the launch restored a mirror/backup copy (not the cloud's) for [game]. */
+    fun restoredLocalCopyAtLaunch(game: LibraryGame) {}
 }
 
 /**
@@ -719,9 +729,22 @@ internal class SaveUi(
             if (decision !is LaunchDecision.Offer) return
             val candidate = decision.candidate
             val source = LaunchRestore.sourceOf(candidate, saves.sources) ?: return
+            // 3.0.20 (A): a game synced before gets its cloud copy offered first.
+            val cloudFirst = try {
+                cloud?.cloudFirstAtLaunch(game) == true
+            } catch (e: Exception) {
+                Log.w(TAG, "Cloud-first offer skipped", e)
+                false
+            }
+            if (cloudFirst) return
             if (!askUseCopy(game, candidate)) return
             when (val result = saves.restore.restore(game, candidate, source)) {
                 is RestoreResult.Done -> {
+                    try {
+                        cloud?.restoredLocalCopyAtLaunch(game)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Cloud launch note skipped", e)
+                    }
                     Log.i(TAG, "Restored ${game.title} from ${candidate.label} at launch: ${result.keys.size} files")
                     toast("Restored your save for ${game.title}.")
                 }

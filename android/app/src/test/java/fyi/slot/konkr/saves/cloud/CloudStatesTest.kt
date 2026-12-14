@@ -106,7 +106,16 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
         return DavOk(Unit)
     }
 
-    override fun copy(from: String, to: String, overwrite: Boolean): DavResult<Unit> = throw AssertionError("states never COPY")
+    /** 3.0.20 (E ii): only the create-only server-side copy of a replaced eject state (never Overwrite: T). */
+    override fun copy(from: String, to: String, overwrite: Boolean): DavResult<Unit> {
+        log("COPY $from $to")?.let { return it }
+        if (overwrite) throw AssertionError("states never COPY with overwrite")
+        val n = files[from] ?: return DavFailure.NotFound(from)
+        if (to.substringBeforeLast('/') !in dirs) return DavFailure.Conflict(to)
+        if (files.containsKey(to)) return DavFailure.PreconditionFailed(to)
+        files[to] = Node(n.bytes.copyOf(), "\"e${++counter}\"", now)
+        return DavOk(Unit)
+    }
 
     override fun withTimeouts(timeouts: DavTimeouts): WebDavApi {
         this.timeouts.add(timeouts)
@@ -182,6 +191,7 @@ class CloudStatesTest {
     private var firstSync = false
     private var paused = false
     private var skewed = false
+    private var hold: String? = null
 
     private fun rig(dav: StateFakeDav = StateFakeDav(), device: String = "A", now: Long = 50_000L): Rig {
         val dir = Files.createTempDirectory("dev").toFile()
@@ -189,7 +199,7 @@ class CloudStatesTest {
         val index = StateIndex(File(dir, "states.tsv"), "acct")
         val states = CloudStates(dav, index, local, LocalIo.DIRECT, File(dir, "work"), { device }, "3.0.18",
             isPlaying = { playing }, enabled = { enabled }, manualMode = { manual }, savesFirstSync = { firstSync },
-            clock = { now }, isPaused = { _, _ -> paused }, clockSkewed = { skewed })
+            clock = { now }, isPaused = { _, _ -> paused }, clockSkewed = { skewed }, saveHold = { hold })
         return Rig(dav, local, states, index)
     }
 
@@ -380,6 +390,27 @@ class CloudStatesTest {
         assertEquals(listOf("Zelda"), r.states.pushAfterExit(game, true).pushed)
         assertTrue(r.dav.requests.any { it == "PUT $statePath IfMatch(etag=$first)" })
         assertTrue(r.dav.files.keys.none { it.contains("_versions") })
+        // 3.0.20 (E ii): the replaced cloud state is kept under its content name, with its sidecar
+        val kept = StateLayout.kept("mGBA", "Zelda", sha256Hex("ONE".toByteArray()))
+        assertEquals("ONE", r.dav.text(kept))
+        assertTrue(r.dav.files.containsKey(kept + StateLayout.META_SUFFIX))
+        assertEquals("TWO", r.dav.text(statePath))
+        // and the kept name is never taken for a live state
+        assertNull(StateLayout.stemOf(kept.substringAfterLast('/')))
+        assertNull(ManualLayout.shaPrefixOf("Zelda", kept.substringAfterLast('/')))
+    }
+
+    @Test
+    fun e1AHeldSaveKeepsTheEjectStateOnThisDevice() {
+        val r = rig()
+        r.local.states["mGBA/Zelda"] = "ONE".toByteArray()
+        hold = "the save needs your choice first (CHOOSE SAVES)"
+        val report = r.states.pushAfterExit(game, true)
+        assertTrue(report.pushed.isEmpty())
+        assertTrue(report.skipped.single().contains("state not uploaded"))
+        assertNull(r.dav.text(statePath))
+        hold = null
+        assertEquals(listOf("Zelda"), r.states.syncAll(library, automatic = false).pushed)
     }
 
     @Test

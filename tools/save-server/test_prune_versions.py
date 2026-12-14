@@ -1,0 +1,86 @@
+#!/usr/bin/env python3
+"""Tests for prune_versions.py. Run:  python3 -I test_prune_versions.py   (stdlib only, temp dirs)."""
+import io
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import prune_versions  # noqa: E402
+
+
+def write(path, data, mtime=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(data)
+    if mtime:
+        os.utime(path, (mtime, mtime))
+
+
+class PruneTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        self.vdir = os.path.join(self.root, "slot-saves", "_versions", "mGBA", "Zelda")
+        self.live = os.path.join(self.root, "slot-saves", "mGBA", "Zelda.srm")
+        write(self.live, b"LIVE")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def v(self, stamp, data, ext="srm"):
+        p = os.path.join(self.vdir, "%s-Odin.%s" % (stamp, ext))
+        write(p, data)
+        return p
+
+    def test_dry_run_changes_nothing_and_keeps_distinct_newest_plus_largest(self):
+        big = self.v("20260101-000000", b"B" * 100)        # oldest, largest
+        a1 = self.v("20260102-000000", b"a")
+        dup = self.v("20260103-000000", b"b")              # same content as a newer copy
+        b2 = self.v("20260104-000000", b"b")
+        c3 = self.v("20260105-000000", b"c")
+        out = io.StringIO()
+        drop = prune_versions.run(self.root, 2, False, False, out)
+        self.assertEqual(sorted(drop), sorted([a1, dup]))
+        for p in (big, a1, dup, b2, c3, self.live):
+            self.assertTrue(os.path.exists(p))       # dry run: nothing deleted
+        self.assertIn("would delete", out.getvalue())
+
+    def test_apply_deletes_only_the_listed_version_files(self):
+        self.v("20260101-000000", b"x")
+        self.v("20260102-000000", b"y")
+        keep = self.v("20260103-000000", b"z")
+        rtc = self.v("20260101-000000", b"r", ext="rtc")  # another group
+        prune_versions.run(self.root, 1, False, True, io.StringIO())
+        left = sorted(os.listdir(self.vdir))
+        self.assertIn(os.path.basename(keep), left)
+        self.assertIn(os.path.basename(rtc), left)
+        self.assertTrue(os.path.exists(self.live))
+        self.assertEqual(len(left), 2)  # z (newest; also the largest, ties go to the newest) and the .rtc group
+
+    def test_states_only_with_flag_and_meta_goes_with_its_state(self):
+        sdir = os.path.join(self.root, "slot-saves", "_states", "mGBA")
+        live = os.path.join(sdir, "Zelda.state.auto")
+        write(live, b"S" * 10)
+        old = os.path.join(sdir, "Zelda.a-" + "0" * 24 + ".state")
+        new = os.path.join(sdir, "Zelda.a-" + "1" * 24 + ".state")
+        write(old, b"o", mtime=1000)
+        write(old + ".meta", b"m", mtime=1000)
+        write(new, b"n", mtime=2000)
+        manual = os.path.join(sdir, "Zelda.m-" + "2" * 24 + ".state")
+        write(manual, b"m")
+        self.assertEqual(prune_versions.run(self.root, 1, False, True, io.StringIO()), [])
+        drop = prune_versions.run(self.root, 1, True, True, io.StringIO())
+        self.assertEqual(sorted(drop), sorted([old, old + ".meta"]))
+        for p in (live, new, manual):
+            self.assertTrue(os.path.exists(p))
+
+    def test_keep_must_be_positive(self):
+        with self.assertRaises(ValueError):
+            prune_versions.run(self.root, 0, False, False, io.StringIO())
+
+
+if __name__ == "__main__":
+    unittest.main()

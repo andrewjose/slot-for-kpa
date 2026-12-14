@@ -38,9 +38,11 @@ internal sealed class RemoteCheck {
  */
 internal class CloudSource(
     private val dav: WebDavApi,
+    /** 3.0.20 (G): the launch check's limits (OPTIONS > LAUNCH CHECK BUDGET, [LaunchBudget.timeouts]). */
+    launchTimeouts: DavTimeouts = DavTimeouts.LAUNCH_CHECK,
     private val enabled: () -> Boolean = { true },
 ) : SaveSource {
-    private val launchDav: WebDavApi = dav.withTimeouts(DavTimeouts.LAUNCH_CHECK)
+    private val launchDav: WebDavApi = dav.withTimeouts(launchTimeouts)
 
     override val name: String = NAME
 

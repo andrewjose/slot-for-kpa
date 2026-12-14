@@ -53,6 +53,7 @@ internal class FakeWebDav private constructor(
         val timeoutsSeen = ArrayList<DavTimeouts>()
         var serverDate: Long = 0L
         var mangle: (path: String, bytes: ByteArray) -> ByteArray = { _, b -> b }
+        var corruptGet: (path: String, bytes: ByteArray) -> ByteArray = { _, b -> b }
         var quota: DavQuota? = null
     }
 
@@ -90,6 +91,11 @@ internal class FakeWebDav private constructor(
     var mangle: (path: String, bytes: ByteArray) -> ByteArray
         get() = state.mangle
         set(value) { state.mangle = value }
+
+    /** What a GET hands back (a transfer damaged on the way): identity by default; the ETag is unchanged. */
+    var corruptGet: (path: String, bytes: ByteArray) -> ByteArray
+        get() = state.corruptGet
+        set(value) { state.corruptGet = value }
 
     /** RFC 4331 quota; null = "not supported" (the interface default, like rclone). */
     var quotaReport: DavQuota?
@@ -182,7 +188,7 @@ internal class FakeWebDav private constructor(
         gate("GET", p)?.let { return it }
         val node = state.files[p] ?: return if (p in state.dirs) DavFailure.NotAllowed(p) else DavFailure.NotFound(p)
         if (node.bytes.size > maxBytes) return DavFailure.TooLarge(0, "over $maxBytes")
-        return DavOk(DavFile(node.bytes.copyOf(), node.etag, node.mtime))
+        return DavOk(DavFile(state.corruptGet(p, node.bytes.copyOf()), node.etag, node.mtime))
     }
 
     override fun put(path: String, bytes: ByteArray, condition: PutCondition): DavResult<DavPutResult> {

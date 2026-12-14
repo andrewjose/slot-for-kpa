@@ -44,6 +44,11 @@ internal class MemorySaveStore(var now: Long = 1_000L) : SaveStore {
 
     fun bytes(path: String): ByteArray? = files[path]?.bytes?.copyOf()
 
+    /** Test only: the file is gone (a new device, a wiped folder). */
+    fun remove(path: String) {
+        files.remove(path)
+    }
+
     fun mtime(path: String): Long? = files[path]?.mtime
 
     fun paths(): List<String> = files.keys.toList()

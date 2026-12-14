@@ -17,6 +17,9 @@ import fyi.slot.konkr.saves.cloud.CloudConflict
 import fyi.slot.konkr.saves.cloud.ConflictReason
 import fyi.slot.konkr.saves.cloud.CloudLayout
 import fyi.slot.konkr.saves.cloud.CloudSource
+import fyi.slot.konkr.saves.cloud.CloudSync
+import fyi.slot.konkr.saves.cloud.LaunchBudget
+import fyi.slot.konkr.saves.cloud.NotCheckedWhy
 import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.LocalIo
@@ -124,7 +127,7 @@ internal object CloudUiText {
 
     const val OPTIONS_HELP = "Sync mode: OFF does nothing. MANUAL syncs only when you press SYNC NOW. " +
         "AUTOMATIC also checks the cloud before a launch and uploads when you eject. " +
-        "Wait for cloud check (AUTOMATIC only) makes a launch wait up to 2 seconds for the cloud. " +
+        "Wait for cloud check (AUTOMATIC only) makes a launch wait for the cloud, up to the LAUNCH CHECK BUDGET (2 s by default). " +
         "Sync save states also sends the state slot. makes when you eject (AUTOMATIC) or on SYNC NOW, " +
         "so another device can resume from that moment (with the save it goes with)."
 
@@ -179,6 +182,8 @@ internal object CloudUiText {
         conflicts: Int,
         preconditionsIgnored: Boolean = false,
         warnings: String = "",
+        /** 3.0.20 (G): "Last launch check ..." ("" = none yet). */
+        launchCheck: String = "",
     ): String {
         val lines = ArrayList<String>()
         if (url.isEmpty()) {
@@ -197,6 +202,7 @@ internal object CloudUiText {
             },
         )
         if (firstSyncPending == true && url.isNotEmpty()) state.append(" First sync pending: SYNC NOW shows its plan.")
+        if (launchCheck.isNotEmpty() && url.isNotEmpty()) state.append(' ').append(launchCheck).append('.')
         lines.add(state.toString())
         if (conflicts > 0) lines.add("$conflicts save${if (conflicts == 1) "" else "s"} need your choice.")
         if (warnings.isNotEmpty() && url.isNotEmpty()) lines.add(warnings)
@@ -229,10 +235,15 @@ internal object CloudUiText {
     }
 
     fun conflict(c: CloudConflict, time: (Long) -> String): String {
-        fun side(mtime: Long, size: Long) =
-            (if (mtime > 0) time(mtime) else "time unknown") + ", " + sizeText(size)
-        val copies = "this device's copy (${side(c.localMtime, c.localSize)}) and the " +
-            "cloud's (${side(c.remoteMtime, c.remoteSize)})"
+        fun side(mtime: Long, size: Long, blank: Boolean?) =
+            (if (mtime > 0) time(mtime) else "time unknown") + ", " + sizeText(size) + (if (blank == true) ", looks blank" else "")
+        if (c.remoteMissing) {
+            return "${c.game.title} (${c.key.ext}): ${reasonText(c.reason)} This device's copy " +
+                "(${side(c.localMtime, c.localSize, c.localBlank)}) would be uploaded; the cloud has no copy of it now." +
+                notesText(c) + " Upload it?"
+        }
+        val copies = "this device's copy (${side(c.localMtime, c.localSize, c.localBlank)}) and the " +
+            "cloud's (${side(c.remoteMtime, c.remoteSize, c.remoteBlank)})"
         val why = when (c.reason) {
             ConflictReason.NEVER_SYNCED -> "differ and were never synced."
             ConflictReason.CHANGED_BOTH ->
@@ -246,11 +257,70 @@ internal object CloudUiText {
                 "both changed since the last sync, and this device's clock is too far off the server's to tell which is newer."
             ConflictReason.MANUAL_MODE ->
                 "both changed since the last sync. Sync mode is Manual: choose which to keep."
+            ConflictReason.FRESH_START ->
+                "differ. This device started without its synced save, so its copy may be a fresh start."
+            ConflictReason.BLANK ->
+                "differ, and the copy that would replace the other looks blank, so nothing is replaced without you."
+            ConflictReason.SIZE_CHANGED ->
+                "differ in size (another core, game version or a damaged file?), so nothing is replaced without you."
+            ConflictReason.CONCURRENT ->
+                "both changed: the cloud copy was replaced by another device while you played here. Both hold new progress."
         }
         // MANUAL_MODE's wording already asks for the choice.
         val question = if (c.reason == ConflictReason.MANUAL_MODE) "" else " Which one should be kept?"
-        return "${c.game.title} (${c.key.ext}): $copies $why$question"
+        return "${c.game.title} (${c.key.ext}): $copies $why${notesText(c)}$question"
     }
+
+    /** 3.0.20: one short sentence per reason (the card's reason line and the notes). */
+    fun reasonText(reason: ConflictReason): String = when (reason) {
+        ConflictReason.NEVER_SYNCED -> "Never synced, and the copies differ."
+        ConflictReason.CHANGED_BOTH -> "Both changed since the last sync."
+        ConflictReason.UNCHECKED -> "Played without the cloud being checked first."
+        ConflictReason.SHRINKS -> "The new copy is much smaller."
+        ConflictReason.CLOCK_SKEW -> "This device's clock is off, so times cannot be compared."
+        ConflictReason.MANUAL_MODE -> "Both changed (Sync mode Manual)."
+        ConflictReason.FRESH_START -> "This device started without its synced save."
+        ConflictReason.BLANK -> "The new copy looks blank."
+        ConflictReason.SIZE_CHANGED -> "The save changed size."
+        ConflictReason.CONCURRENT -> "Another device changed the cloud copy while you played here."
+    }
+
+    private fun notesText(c: CloudConflict): String =
+        CloudSync.REASON_ORDER.filter { it in c.notes && it != c.reason }.joinToString("") { " Also: " + reasonText(it) }
+
+    /**
+     * 3.0.20 (G): the one-line toast when the launch check ended NotChecked. [budgetMs] is the
+     * LAUNCH CHECK BUDGET in use.
+     */
+    fun notCheckedToast(why: NotCheckedWhy, budgetMs: Long): String {
+        val cause = when (why) {
+            NotCheckedWhy.UNREACHABLE -> "server did not answer in ${LaunchBudget.text(budgetMs)}"
+            NotCheckedWhy.BUSY -> "another sync was running"
+            NotCheckedWhy.ERROR -> "the check failed"
+            NotCheckedWhy.MANUAL -> "sync mode is Manual"
+            NotCheckedWhy.WAIT_OFF -> "Wait for cloud check is off"
+        }
+        return "Cloud check skipped ($cause); your save is compared when you exit."
+    }
+
+    /** 3.0.20 (G): the Cloud Saves page's "last launch check" line (stored as [CloudPrefs.lastLaunchCheck]). */
+    fun launchCheckLine(time: String, title: String, result: String): String = "Last launch check $time, $title: $result"
+
+    /** 3.0.20 (G): the result part of [launchCheckLine]. */
+    fun launchResult(why: NotCheckedWhy?, budgetMs: Long): String = when (why) {
+        null -> "checked"
+        NotCheckedWhy.UNREACHABLE -> "skipped, server unreachable within ${LaunchBudget.text(budgetMs)}"
+        NotCheckedWhy.BUSY -> "skipped, busy (another sync was running)"
+        NotCheckedWhy.ERROR -> "skipped, error"
+        NotCheckedWhy.MANUAL -> "not run (MANUAL)"
+        NotCheckedWhy.WAIT_OFF -> "in the background (wait off)"
+    }
+
+    /** 3.0.20 (G): the OPTIONS row. */
+    fun budgetRow(ms: Long) = "LAUNCH CHECK BUDGET: ${LaunchBudget.text(ms)}"
+
+    fun budgetToast(ms: Long) =
+        "With Wait for cloud check on, a launch now waits up to ${LaunchBudget.text(ms)} for the cloud."
 
     /** The shown name of a server for the "retype the password" rule: lower-case host and port. */
     fun serverOf(url: String): String = try {
@@ -389,6 +459,8 @@ internal class ExecutorLocalIo(private val executor: Executor) : LocalIo {
 internal class CloudMissingSave(
     dav: WebDavApi,
     private val index: SaveIndex,
+    /** 3.0.20 (G): limits of the one stat (the launch check budget). */
+    launchTimeouts: fyi.slot.konkr.saves.cloud.DavTimeouts = fyi.slot.konkr.saves.cloud.DavTimeouts.LAUNCH_CHECK,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     sealed class Result {
@@ -409,7 +481,7 @@ internal class CloudMissingSave(
     private class Fetched(val bytes: ByteArray, val etag: String?)
 
     private val client = dav
-    private val check = CloudSource(dav)
+    private val check = CloudSource(dav, launchTimeouts = launchTimeouts)
     private val fetched = LinkedHashMap<String, Fetched>()
     private var lastCheck: RemoteCheck? = null
 
@@ -433,6 +505,9 @@ internal class CloudMissingSave(
                 val r = client.get(CloudLayout.file(candidate.key.withExt(ext)), SaveKinds.MAX_SAVE)
                 if (r is DavOk) {
                     val bytes = r.value.bytes
+                    // 3.0.20 (F): a "sha256-" ETag must match the bytes; a file that does not is not used.
+                    val want = CloudLayout.shaFromEtag(r.value.etag)
+                    if (want != null && want != sha256Hex(bytes)) continue
                     if (bytes.isNotEmpty() && bytes.size <= SaveKinds.MAX_SAVE) {
                         out[ext] = bytes
                         fetched[ext] = Fetched(bytes, r.value.etag)

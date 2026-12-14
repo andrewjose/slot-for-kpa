@@ -313,4 +313,44 @@ class CloudUiLogicTest {
         assertTrue(CloudUiText.hashedNamesNote(1).contains("Clean Up Save Names"))
         assertTrue(CloudUiText.hashedNamesNote(3).startsWith(" 3 games have"))
     }
+
+    @Test fun texts320ReasonsNotesAndTheSkippedCheck() {
+        val g = testGame("Zelda.gba", "mGBA")
+        val key = g.primaryKey
+        val fresh = CloudConflict(g, key, "l", 8192, 1L, "\"e1\"", "r", 8192, 2L, ConflictReason.FRESH_START,
+            notes = setOf(ConflictReason.CONCURRENT, ConflictReason.FRESH_START), localBlank = true)
+        val t = CloudUiText.conflict(fresh) { "T$it" }
+        assertTrue(t, t.contains("started without its synced save"))
+        assertTrue(t, t.contains("looks blank"))
+        assertTrue(t, t.contains("Also: Another device changed the cloud copy"))
+        assertEquals(1, Regex("started without").findAll(t).count()) // the reason is never repeated as a note
+        val missing = fresh.copy(remoteMissing = true, remoteEtag = null, remoteSha = null, notes = emptySet())
+        assertTrue(CloudUiText.conflict(missing) { "" }.contains("the cloud has no copy"))
+        for (r in ConflictReason.values()) {
+            assertTrue(CloudUiText.reasonText(r).isNotEmpty())
+            CloudUiText.conflict(fresh.copy(reason = r, notes = emptySet())) { "" } // every reason has wording
+        }
+        assertEquals(
+            "Cloud check skipped (server did not answer in 5 s); your save is compared when you exit.",
+            CloudUiText.notCheckedToast(fyi.slot.konkr.saves.cloud.NotCheckedWhy.UNREACHABLE, 5_000L),
+        )
+        assertTrue(CloudUiText.launchResult(fyi.slot.konkr.saves.cloud.NotCheckedWhy.MANUAL, 2_000L).contains("MANUAL"))
+        assertTrue(CloudUiText.launchResult(fyi.slot.konkr.saves.cloud.NotCheckedWhy.WAIT_OFF, 2_000L).contains("wait off"))
+        assertTrue(CloudUiText.launchResult(fyi.slot.konkr.saves.cloud.NotCheckedWhy.BUSY, 2_000L).contains("busy"))
+        val page = CloudUiText.page("https://pc.ts.net/", "a", "Odin", SyncMode.AUTOMATIC, true, "", false, 0,
+            launchCheck = CloudUiText.launchCheckLine("12:00", "Zelda", "checked"))
+        assertTrue(page, page.contains("Last launch check 12:00, Zelda: checked"))
+        assertEquals("LAUNCH CHECK BUDGET: 10 s", CloudUiText.budgetRow(10_000L))
+    }
+
+    @Test fun prefs320LaunchBudgetIsPrivateAndValidated() {
+        val prefs = fyi.slot.konkr.saves.cloud.CloudPrefs(fyi.slot.konkr.saves.cloud.MemoryKeyValueStore(), "dev")
+        assertEquals(2_000L, prefs.launchBudgetMs)
+        prefs.launchBudgetMs = 20_000L
+        assertEquals(20_000L, prefs.launchBudgetMs)
+        prefs.launchBudgetMs = 7L
+        assertEquals(2_000L, prefs.launchBudgetMs)
+        assertFalse(fyi.slot.konkr.saves.cloud.CloudPrefs.K_LAUNCH_BUDGET in prefs.exportableSettings().keys)
+        assertFalse(fyi.slot.konkr.saves.cloud.CloudPrefs.K_LAUNCH_CHECK in prefs.exportableSettings().keys)
+    }
 }

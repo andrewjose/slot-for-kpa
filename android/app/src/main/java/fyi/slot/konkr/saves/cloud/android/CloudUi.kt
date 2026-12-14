@@ -42,6 +42,8 @@ import fyi.slot.konkr.saves.cloud.FirstSyncPlan
 import fyi.slot.konkr.saves.cloud.KeyValueStore
 import fyi.slot.konkr.saves.cloud.CloudProbe
 import fyi.slot.konkr.saves.cloud.LaunchCheck
+import fyi.slot.konkr.saves.cloud.LaunchBudget
+import fyi.slot.konkr.saves.cloud.NotCheckedWhy
 import fyi.slot.konkr.saves.cloud.PreconditionProbe
 import fyi.slot.konkr.saves.cloud.Redact
 import fyi.slot.konkr.saves.cloud.Resolution
@@ -199,6 +201,12 @@ internal class CloudUi(
                 return CloudUiText.pauseRow(prefs.isPaused(game.core, game.saveStem))
             }
 
+            override fun cloudFirstAtLaunch(game: LibraryGame): Boolean = this@CloudUi.cloudFirstAtLaunch(game)
+
+            override fun restoredLocalCopyAtLaunch(game: LibraryGame) {
+                launchFlags.set(LaunchFlags(game.core, game.saveStem, restoredLocalCopy = true, declinedCloud = launchFlagsFor(game)?.declinedCloud == true))
+            }
+
             override fun nameCleaned(game: LibraryGame, plain: String) {
                 if (prefs.url.isEmpty()) return
                 for (core in SaveNameCleanup.familyFolders(game.core).let { if (game.core in it) it else it + game.core }) {
@@ -267,6 +275,7 @@ internal class CloudUi(
             // session's first sync still refuses newest-wins; every clock check updates it.
             initialClockSkewMs = prefs.clockSkewMs,
             onClockCheck = { prefs.rememberClockCheck(it) },
+            launchBudgetMs = { prefs.launchBudgetMs },
         )
         val events = CloudEvents(
             sync,
@@ -276,7 +285,12 @@ internal class CloudUi(
                 net.execute {
                     // Automatic-only work (the push after an eject): a mode change to MANUAL or
                     // OFF made while it waited in the queue cancels it. SYNC NOW never comes here.
-                    if (!prefs.autoConfigured) return@execute
+                    // The task itself still runs (it re-checks and skips) so it releases its
+                    // queue mark: the eject state waits for it (3.0.20 E).
+                    if (!prefs.autoConfigured) {
+                        task()
+                        return@execute
+                    }
                     runCapped { task() }
                     val report = sync.lastReport
                     if (report != null && report !== before) finished(sync, report, interactive = false)
@@ -445,6 +459,7 @@ internal class CloudUi(
             prefs.url, prefs.user, prefs.deviceName, prefs.mode, prefs.waitBeforeLaunch,
             redact(prefs.lastStatus), first, conflicts.size,
             preconditionsIgnored = prefs.preconditions == PreconditionProbe.IGNORED,
+            launchCheck = prefs.lastLaunchCheck,
             warnings = CloudUiText.warningsLine(prefs.clockWarning, prefs.storageWarning) +
                 (if (paused > 0) " $paused game${if (paused == 1) "" else "s"} paused (Save Backups)." else "") +
                 CloudUiText.hashedNamesNote(hashedNames),
@@ -585,6 +600,12 @@ internal class CloudUi(
             waitToggle = stay(CloudUiText.toggle("WAIT FOR CLOUD CHECK", prefs.waitBeforeLaunch)) {
                 prefs.waitBeforeLaunch = !prefs.waitBeforeLaunch
                 waitToggle?.text = CloudUiText.toggle("WAIT FOR CLOUD CHECK", prefs.waitBeforeLaunch)
+            }
+            var budgetRow: TextView? = null
+            budgetRow = stay(CloudUiText.budgetRow(prefs.launchBudgetMs)) {
+                prefs.launchBudgetMs = LaunchBudget.next(prefs.launchBudgetMs)
+                budgetRow?.text = CloudUiText.budgetRow(prefs.launchBudgetMs)
+                toast(CloudUiText.budgetToast(prefs.launchBudgetMs))
             }
             var timeoutRow: TextView? = null
             timeoutRow = stay(CloudUiText.timeoutRow(prefs.syncTimeoutMs)) {
@@ -913,61 +934,92 @@ internal class CloudUi(
         saveStem: String,
         shareGbaSaves: Boolean,
     ) {
+        val flags = launchFlags.getAndSet(null)
         try {
-            if (!prefs.autoConfigured) return
+            if (!prefs.autoConfigured) {
+                if (prefs.configured) noteLaunch(saveStem, NotCheckedWhy.MANUAL) // G: the page says why
+                return
+            }
             localIo.markCurrentThread()
             // Same limit as SaveUi: with Share GBA Saves the save may live under the other core.
             if (LaunchRestore.skipForSharedGba(romExt, shareGbaSaves)) return
             val e = engine() ?: return
             val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return
             if (prefs.isPaused(game.core, game.saveStem)) return // G5: no cloud at all for this game
+            val mine = flags?.takeIf { it.core == game.core && it.stem == game.saveStem }
             val wait = prefs.waitBeforeLaunch
             val first = e.sync.isFirstSync()
-            val missing = CloudMissingSave(e.dav, saves.index).run(
-                game,
-                saves.locator,
-                saves.sources,
-                saves.restore,
-                askNetwork = wait || e.sync.hasCloudSave(game),
-                recordBase = !first,
-            ) { candidate -> askMissing(game, candidate) }
+            val missing = if (mine?.cloudRestored == true) {
+                CloudMissingSave.Result.NotNeeded // the cloud copy was just restored (offered before the mirror)
+            } else {
+                CloudMissingSave(e.dav, saves.index, LaunchBudget.timeouts(prefs.launchBudgetMs)).run(
+                    game,
+                    saves.locator,
+                    saves.sources,
+                    saves.restore,
+                    askNetwork = wait || e.sync.hasCloudSave(game),
+                    recordBase = !first,
+                ) { candidate -> askMissing(game, candidate) }
+            }
+            // A (FRESH_START): every launch that did not just take the cloud copy says what it started from.
+            fun note(declined: Boolean) {
+                if (e.sync.noteLaunchStart(game, mine?.restoredLocalCopy == true, declined || mine?.declinedCloud == true)) {
+                    Log.i(TAG, "Cloud saves: ${game.title} started without its synced save; its upload will ask")
+                }
+            }
             when (missing) {
                 is CloudMissingSave.Result.Restored -> {
                     Log.i(TAG, "Cloud saves: restored ${game.title} at launch, ${missing.keys.size} files, " +
                         "base ${if (missing.baseRecorded) "recorded" else "not recorded"}")
                     toast("Restored the cloud save for ${game.title}.")
+                    noteLaunch(game.title, null)
                     return
                 }
                 is CloudMissingSave.Result.Failed -> {
                     Log.w(TAG, "Cloud saves: restore at launch failed: ${missing.message}")
                     toast("Couldn't restore the cloud save: ${missing.message}")
+                    note(declined = false)
+                    noteLaunch(game.title, NotCheckedWhy.ERROR)
                     return
                 }
-                CloudMissingSave.Result.Declined -> return
+                CloudMissingSave.Result.Declined -> {
+                    // A: the player starts without the synced save: marked fresh AND stale.
+                    note(declined = true)
+                    noteLaunch(game.title, null)
+                    return
+                }
                 is CloudMissingSave.Result.Unreachable -> {
                     Log.i(TAG, "Cloud saves: launch check for ${game.title} failed: ${missing.failure}")
                     // A base means this game was synced: a save made now must be asked about later.
                     if (saves.index.get(game.primaryKey)?.cloudBaseSha != null) marks.markStale(game.core, game.saveStem)
+                    note(declined = false)
                     CloudStatusHub.machine.checkFailed()
-                    toast(CloudUiText.NOT_CHECKED)
+                    toast(CloudUiText.notCheckedToast(NotCheckedWhy.UNREACHABLE, prefs.launchBudgetMs))
+                    noteLaunch(game.title, NotCheckedWhy.UNREACHABLE)
                     return
                 }
-                CloudMissingSave.Result.NotNeeded -> {}
+                CloudMissingSave.Result.NotNeeded -> if (mine?.cloudRestored != true) note(declined = false)
             }
             when (val check = e.sync.launchCheck(game, wait)) {
-                LaunchCheck.Proceed -> {}
-                LaunchCheck.NotChecked -> {
+                LaunchCheck.Proceed -> noteLaunch(game.title, if (wait) null else NotCheckedWhy.WAIT_OFF)
+                is LaunchCheck.NotChecked -> {
                     CloudStatusHub.machine.checkFailed()
-                    toast(CloudUiText.NOT_CHECKED)
+                    toast(CloudUiText.notCheckedToast(check.why, prefs.launchBudgetMs))
+                    noteLaunch(game.title, check.why)
                 }
                 is LaunchCheck.Pulled -> {
                     CloudStatusHub.machine.succeeded()
-                    toast("Using the newer cloud save for ${game.title}.")
+                    toast("Using the cloud save for ${game.title} (it changed on another device).")
+                    noteLaunch(game.title, null)
                 }
-                is LaunchCheck.Offer -> offer(e.sync, game, check.candidate)
+                is LaunchCheck.Offer -> {
+                    noteLaunch(game.title, NotCheckedWhy.WAIT_OFF)
+                    offer(e.sync, game, check.candidate)
+                }
                 is LaunchCheck.Asks -> {
                     CloudStatusHub.machine.setPending(e.sync.pendingConflicts().size)
                     toast(CloudUiText.needsChoiceToast(game.title))
+                    noteLaunch(game.title, null)
                 }
             }
             if (!wait) network("background check") {
@@ -976,6 +1028,70 @@ internal class CloudUi(
             }
         } catch (error: Exception) {
             Log.w(TAG, "Cloud check before launch skipped", error)
+        }
+    }
+
+    /** 3.0.20 (A): what the restore questions of the current launch did (SaveUi hook -> [beforeLaunch]). */
+    private data class LaunchFlags(
+        val core: String,
+        val stem: String,
+        val restoredLocalCopy: Boolean = false,
+        val declinedCloud: Boolean = false,
+        val cloudRestored: Boolean = false,
+    )
+
+    private val launchFlags = AtomicReference<LaunchFlags?>(null)
+
+    private fun launchFlagsFor(game: LibraryGame): LaunchFlags? =
+        launchFlags.get()?.takeIf { it.core == game.core && it.stem == game.saveStem }
+
+    /** 3.0.20 (G): keeps the "Last launch check" line of the Cloud Saves page ([why] null = checked). */
+    private fun noteLaunch(title: String, why: NotCheckedWhy?) {
+        try {
+            prefs.lastLaunchCheck = CloudUiText.launchCheckLine(now(), title, CloudUiText.launchResult(why, prefs.launchBudgetMs))
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud saves: launch note not kept", e)
+        }
+    }
+
+    /**
+     * 3.0.20 (A): SaveUi is about to offer a mirror/backup copy for a game with no save here. When
+     * the game was synced before (it has a base), the cloud copy is offered first; true when it was
+     * restored. A decline is remembered for [beforeLaunch] (the game then starts without its synced
+     * save). Runs on the game loader within the launch budget; never throws.
+     */
+    private fun cloudFirstAtLaunch(game: LibraryGame): Boolean {
+        try {
+            if (!prefs.autoConfigured || prefs.isPaused(game.core, game.saveStem)) return false
+            localIo.markCurrentThread()
+            val e = engine() ?: return false
+            if (e.sync.isFirstSync() || saves.index.get(game.primaryKey)?.cloudBaseSha == null) return false
+            val r = CloudMissingSave(e.dav, saves.index, LaunchBudget.timeouts(prefs.launchBudgetMs)).run(
+                game, saves.locator, emptyList(), saves.restore, askNetwork = true, recordBase = true,
+            ) { candidate ->
+                askBlocking(
+                    "YOUR SYNCED SAVE",
+                    "No save for ${game.title} on this device. The cloud has the save you synced (${candidate.label}): " +
+                        "use it? (slot.'s own older copy is offered next if you say no.)",
+                    "USE CLOUD SAVE",
+                    "NOT THIS ONE",
+                )
+            }
+            return when (r) {
+                is CloudMissingSave.Result.Restored -> {
+                    launchFlags.set(LaunchFlags(game.core, game.saveStem, cloudRestored = true))
+                    toast("Restored the cloud save for ${game.title}.")
+                    true
+                }
+                CloudMissingSave.Result.Declined -> {
+                    launchFlags.set(LaunchFlags(game.core, game.saveStem, declinedCloud = true))
+                    false
+                }
+                else -> false
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Cloud-first offer skipped", error)
+            return false
         }
     }
 
@@ -989,9 +1105,9 @@ internal class CloudUi(
     /** An offer from an earlier background check: asked once; no answer keeps this device's save. */
     private fun offer(sync: CloudSync, game: LibraryGame, candidate: Candidate) {
         val take = askBlocking(
-            "NEWER CLOUD SAVE",
-            "The cloud has a newer save for ${game.title} (${candidate.label}). Use it? " +
-                "This device's save is backed up first.",
+            "CLOUD SAVE CHANGED",
+            "The cloud save for ${game.title} changed on another device (${candidate.label}); this device's did not. " +
+                "Use the cloud one? This device's save is backed up first.",
             "USE CLOUD SAVE",
             "KEEP THIS DEVICE'S",
         )
@@ -1000,9 +1116,9 @@ internal class CloudUi(
             return
         }
         // The same download the "wait" check does (forLaunch: allowed inside the launch window).
-        when (sync.launchCheck(game, waitForCloud = true)) {
-            is LaunchCheck.Pulled -> toast("Using the newer cloud save for ${game.title}.")
-            LaunchCheck.NotChecked -> toast("Couldn't get the cloud save. ${CloudUiText.NOT_CHECKED}.")
+        when (val check = sync.launchCheck(game, waitForCloud = true)) {
+            is LaunchCheck.Pulled -> toast("Using the cloud save for ${game.title}.")
+            is LaunchCheck.NotChecked -> toast("Couldn't get the cloud save. ${CloudUiText.notCheckedToast(check.why, prefs.launchBudgetMs)}")
             is LaunchCheck.Asks -> {
                 // Same as beforeLaunch: the player said yes, but the files now need a choice.
                 CloudStatusHub.machine.setPending(sync.pendingConflicts().size)
