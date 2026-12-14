@@ -18,6 +18,7 @@ import fyi.slot.konkr.saves.android.AndroidSaves
 import fyi.slot.konkr.saves.android.SafSaveStore
 import fyi.slot.konkr.saves.android.SaveUi
 import fyi.slot.konkr.saves.cloud.CloudPrefs
+import fyi.slot.konkr.saves.cloud.CloudRuns
 import fyi.slot.konkr.saves.cloud.CloudStates
 import fyi.slot.konkr.saves.cloud.CloudStatusHub
 import fyi.slot.konkr.saves.cloud.CloudSync
@@ -438,7 +439,7 @@ internal class CloudStatesUi(
     private fun background(what: String, block: () -> Unit): Boolean = try {
         net.execute {
             try {
-                block()
+                CloudRuns.control.run(prefs.syncTimeoutMs) { block() }
             } catch (e: Exception) {
                 Log.w(TAG, "Cloud states: $what failed", e)
             }

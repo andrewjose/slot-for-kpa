@@ -124,12 +124,15 @@ internal class MiniHttp(
         if (request.body != null) throw HttpRefusedException("streaming request with an in-memory body")
         val target = checkRequest(request)
         val start = System.nanoTime()
-        val deadline = if (limits.totalMillis > 0) start + limits.totalMillis * 1_000_000L else Long.MAX_VALUE
+        val token = CancelScope.current()
+        if (token?.reason() != null) throw IOException("sync stopped")
+        val deadline = withTokenDeadline(if (limits.totalMillis > 0) start + limits.totalMillis * 1_000_000L else Long.MAX_VALUE, token)
         val length = upload?.length()
         if (upload != null && (!upload.isFile || length == null || length < 0)) throw HttpRefusedException("upload is not a file")
 
         val raw = Socket()
         var socket: Socket = raw
+        if (token != null && !token.register(raw)) throw IOException("sync stopped")
         // Writes have no socket timeout in Java: past the deadline a watchdog closes the socket,
         // which makes a write (or read) stuck on a stalled server fail at once.
         val watchdog = if (deadline == Long.MAX_VALUE) null else Thread({
@@ -183,6 +186,7 @@ internal class MiniHttp(
             }
             throw e
         } finally {
+            token?.unregister(raw)
             watchdog?.interrupt()
             try {
                 socket.close()
@@ -200,10 +204,13 @@ internal class MiniHttp(
     override fun execute(request: HttpRequest, limits: HttpLimits): HttpResponse {
         val target = checkRequest(request)
         val start = System.nanoTime()
-        val deadline = if (limits.totalMillis > 0) start + limits.totalMillis * 1_000_000L else Long.MAX_VALUE
+        val token = CancelScope.current()
+        if (token?.reason() != null) throw IOException("sync stopped")
+        val deadline = withTokenDeadline(if (limits.totalMillis > 0) start + limits.totalMillis * 1_000_000L else Long.MAX_VALUE, token)
 
         val raw = Socket()
         var socket: Socket = raw
+        if (token != null && !token.register(raw)) throw IOException("sync stopped")
         try {
             raw.tcpNoDelay = true
             val address = resolve(target.host, limits, deadline)
@@ -217,6 +224,7 @@ internal class MiniHttp(
             val input = BufferedInputStream(DeadlineInputStream(socket, limits.readMillis, deadline), 16 * 1024)
             return readResponse(input, request.method, limits.maxBody)
         } finally {
+            token?.unregister(raw)
             try {
                 socket.close()
             } catch (ignored: IOException) {
@@ -228,6 +236,14 @@ internal class MiniHttp(
                 }
             }
         }
+    }
+
+    /** The request's deadline, brought forward to the run's time cap (the cancellation token's) when that is sooner. */
+    private fun withTokenDeadline(deadline: Long, token: CancelToken?): Long {
+        if (token == null) return deadline
+        val left = token.remainingNanos()
+        if (left == Long.MAX_VALUE) return deadline
+        return minOf(deadline, System.nanoTime() + left)
     }
 
     /**

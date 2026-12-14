@@ -299,8 +299,18 @@ internal class SyncReport {
     /** Errors, conflicts and give-ups so far (decides whether a game is fully in sync). */
     internal var problems: Int = 0
 
+    /** 3.0.19: why the run stopped before it went through every game (cancel or time cap), null = it finished. */
+    var stopped: CancelToken.Reason? = null
+
+    /** Games not looked at because the run stopped. */
+    var left: Int = 0
+
+    /** The time cap this run had (ms, 0 = none), for the message. */
+    var timeoutMs: Long = 0L
+
     fun summary(): String = buildString {
         append("uploaded ${pushed.size}, downloaded ${pulled.size}")
+        stopped?.let { append(if (it == CancelToken.Reason.TIMED_OUT) ", timed out" else ", cancelled").append(", $left left") }
         if (conflicts.isNotEmpty()) append(", ${conflicts.size} to choose")
         if (skipped.isNotEmpty()) append(", ${skipped.size} skipped")
         if (paused.isNotEmpty()) append(", ${paused.size} paused")
@@ -1081,7 +1091,9 @@ internal class CloudSync(
         fun invalidateLocal() = listings.clear()
 
         fun error(message: String) {
-            report.errors.add(message)
+            // The request cut off by a cancel or the time cap is not a server problem: counted (so the game
+            // is not marked in sync and no base is written) but not listed.
+            if (CancelScope.stopped() == null) report.errors.add(message)
             report.problems++
         }
     }
@@ -1694,12 +1706,16 @@ internal class CloudSync(
             is DavFailure.NotFound -> emptySet<String>()
             is DavFailure -> return SyncOutcome.Unreachable(r)
         }
-        for ((core, games) in syncableGames(library).groupBy { it.core }) {
+        val groups = syncableGames(library).groupBy { it.core }
+        var remaining = groups.values.sumOf { it.size }
+        for ((core, games) in groups) {
+            CancelScope.stopped()?.let { return stopRun(run, it, remaining) }
             val listing: Map<String, DavEntry> = if (core in remoteCores) {
                 when (val l = listCore(run.dav, core)) {
                     is DavOk -> l.value
                     is DavFailure -> {
                         run.error("$core: $l")
+                        remaining -= games.size
                         continue
                     }
                 }
@@ -1713,6 +1729,8 @@ internal class CloudSync(
                 parsed != null && parsed.stem !in stems
             }
             for (game in games) {
+                CancelScope.stopped()?.let { return stopRun(run, it, remaining) }
+                remaining--
                 if (isPlaying()) {
                     run.error("a game started; the sync stopped")
                     return SyncOutcome.Done(run.report)
@@ -1729,6 +1747,14 @@ internal class CloudSync(
                 afterGame(game, run, before)
             }
         }
+        return SyncOutcome.Done(run.report)
+    }
+
+    /** The run was cancelled or hit its time cap: stop between games, report what is left (nothing half done). */
+    private fun stopRun(run: Run, reason: CancelToken.Reason, remaining: Int): SyncOutcome {
+        run.report.stopped = reason
+        run.report.left = remaining
+        run.report.timeoutMs = CancelScope.current()?.timeoutMs ?: 0L
         return SyncOutcome.Done(run.report)
     }
 

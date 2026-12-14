@@ -11,6 +11,8 @@ import fyi.slot.konkr.saves.SaveKinds
 import fyi.slot.konkr.saves.SaveLocator
 import fyi.slot.konkr.saves.SaveRestore
 import fyi.slot.konkr.saves.SaveSource
+import fyi.slot.konkr.saves.cloud.CancelToken
+import fyi.slot.konkr.saves.cloud.SyncTimeouts
 import fyi.slot.konkr.saves.cloud.CloudConflict
 import fyi.slot.konkr.saves.cloud.ConflictReason
 import fyi.slot.konkr.saves.cloud.CloudLayout
@@ -124,7 +126,16 @@ internal object CloudUiText {
         SyncOutcome.GameRunning, SyncOutcome.AlreadyRunning, SyncOutcome.NotStarted -> null
     }
 
+    fun timeoutRow(ms: Long) = "SYNC TIMEOUT: ${SyncTimeouts.text(ms)}"
+
+    fun timeoutToast(ms: Long) =
+        if (ms <= 0) "A sync may now run as long as it needs." else "A sync run stops after ${SyncTimeouts.text(ms)} and carries on at the next SYNC NOW."
+
     fun statusAfter(report: SyncReport, time: String): String {
+        report.stopped?.let { reason ->
+            val done = report.pushed.size + report.pulled.size + report.recorded.size
+            return SyncTimeouts.stoppedText(reason, report.timeoutMs, done, report.left)
+        }
         val sb = StringBuilder("Synced $time: ").append(report.summary()).append('.')
         report.errors.lastOrNull()?.let { sb.append(" Last error: ").append(it).append('.') }
         return sb.toString()
@@ -190,7 +201,12 @@ internal object CloudUiText {
     /** [states]: the save states' summary of the same SYNC NOW, or null when states did not run. */
     fun syncToast(report: SyncReport, interactive: Boolean, pendingConflicts: Int, states: String? = null): String? {
         val parts = ArrayList<String>()
-        if (interactive) parts.add("Cloud saves: ${report.summary()}.")
+        report.stopped?.let { reason ->
+            // A stop is always worth a message, in the background too.
+            val done = report.pushed.size + report.pulled.size + report.recorded.size
+            parts.add(SyncTimeouts.stoppedText(reason, report.timeoutMs, done, report.left))
+        }
+        if (interactive && report.stopped == null) parts.add("Cloud saves: ${report.summary()}.")
         if (interactive && states != null) parts.add(states.replaceFirstChar { it.uppercase() } + ".")
         report.notices.firstOrNull()?.let {
             parts.add(it + if (report.notices.size > 1) " (+${report.notices.size - 1} more)" else "")

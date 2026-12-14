@@ -1378,4 +1378,100 @@ class CloudSyncTest {
         assertEquals(1, dev.sync.pendingConflicts().size)
         dev.dav.assertSafe()
     }
+
+    // ---------------------------------------------------------------------------------------
+    // Sync timeout and CANCEL SYNC (3.0.19): one token, clean stop between games, resume next run
+    // ---------------------------------------------------------------------------------------
+
+    private fun fourGames(d: Device): List<LibraryGame> {
+        val gs = listOf(d.game) + (2..4).map { d.addGame("Game$it.gba", "mGBA") }
+        for (g in gs) d.local("save-${g.saveStem}", t0, g)
+        return gs
+    }
+
+    @Test fun timeoutStopsBetweenGamesReportsWhatIsLeftAndTheNextRunResumes() {
+        val d = Device()
+        val gs = fourGames(d)
+        var fakeNs = 0L
+        val control = RunControl { fakeNs }
+        d.dav.fail = { _, _ -> fakeNs += 2_000_000_000L; null } // every request takes 2 s
+        val first = control.run(40_000) { d.done(d.syncAll(confirmed = true)) }
+        assertEquals(CancelToken.Reason.TIMED_OUT, first.stopped)
+        assertTrue("some games left: ${first.left} pushed=${first.pushed.size}", first.left in 1..3)
+        assertTrue(first.pushed.isNotEmpty())
+        assertEquals(40_000L, first.timeoutMs)
+        // finished games have a base and a remote copy; unfinished ones have neither (no base for a half-done file)
+        val done = gs.filter { d.remoteText(it) != null }
+        val notDone = gs - done.toSet()
+        assertTrue(done.isNotEmpty() && notDone.isNotEmpty())
+        for (g in done) assertEquals(sha256Hex("save-${g.saveStem}".toByteArray()), d.base(g.primaryKey))
+        for (g in notDone) { assertNull(d.base(g.primaryKey)); assertNull(d.remoteText(g)) }
+        assertEquals(first.left, notDone.size)
+        assertTrue(first.errors.isEmpty())
+        assertTrue(SyncTimeouts.stoppedText(first.stopped!!, first.timeoutMs, first.pushed.size, first.left).startsWith("Timed out after"))
+        // the next run (no cap here) carries on with what is left
+        d.dav.fail = { _, _ -> null }
+        val second = control.run(0) { d.done(d.syncAll(confirmed = true)) }
+        assertNull(second.stopped)
+        for (g in gs) assertEquals("save-${g.saveStem}", d.remoteText(g))
+    }
+
+    @Test fun noneDisablesTheTimeout() {
+        val d = Device()
+        val gs = fourGames(d)
+        var fakeNs = 0L
+        val control = RunControl { fakeNs }
+        d.dav.fail = { _, _ -> fakeNs += 3_600_000_000_000L; null } // an hour per request
+        val report = control.run(0) { d.done(d.syncAll(confirmed = true)) }
+        assertNull(report.stopped)
+        for (g in gs) assertNotNull(d.remoteText(g))
+    }
+
+    @Test fun cancelMidRunLeavesNoPartialFileAndNoBaseAndResumes() {
+        val d = Device()
+        // the server has four saves, this device none: the run downloads them
+        val gs = listOf(d.game) + (2..4).map { d.addGame("Game$it.gba", "mGBA") }
+        for (g in gs) d.remote("cloud-${g.saveStem}", t0, g)
+        val control = RunControl()
+        var gets = 0
+        d.dav.fail = { method, _ -> if (method == "GET" && ++gets == 2) control.cancelAll(); null }
+        val first = control.run(0) { d.done(d.syncAll(confirmed = true)) }
+        assertEquals(CancelToken.Reason.CANCELLED, first.stopped)
+        val got = gs.filter { d.localText(it) != null }
+        val missing = gs - got.toSet()
+        assertTrue(got.isNotEmpty() && missing.isNotEmpty())
+        for (g in got) assertEquals("cloud-${g.saveStem}", d.localText(g)) // whole files only
+        for (g in missing) { assertNull(d.base(g.primaryKey)); assertNull(d.localText(g)) }
+        assertEquals(missing.size, first.left)
+        d.dav.fail = { _, _ -> null }
+        val second = control.run(0) { d.done(d.syncAll(confirmed = true)) }
+        assertNull(second.stopped)
+        for (g in gs) assertEquals("cloud-${g.saveStem}", d.localText(g))
+    }
+
+    @Test fun aRequestCutOffByTheStopCountsAsAProblemButIsNotListedAsAnError() {
+        val d = Device()
+        fourGames(d)
+        val control = RunControl()
+        var puts = 0
+        // the stop arrives while a request fails: the failure must not mark the game synced
+        d.dav.fail = { method, _ ->
+            if (method == "PUT" && ++puts == 1) { control.cancelAll(); DavFailure.Network("Socket closed") } else null
+        }
+        val report = control.run(0) { d.done(d.syncAll(confirmed = true)) }
+        assertEquals(CancelToken.Reason.CANCELLED, report.stopped)
+        assertTrue(report.errors.isEmpty())
+        assertNull(d.base(d.game.primaryKey))
+    }
+
+    @Test fun launchAndEjectAreNeverBlockedByACancel() {
+        // Outside a run (the launch check, an eject) there is no token: nothing is stopped.
+        assertNull(CancelScope.stopped())
+        val control = RunControl()
+        assertEquals(0, control.cancelAll())
+        assertFalse(control.running)
+        control.run(0) { assertTrue(control.running); assertEquals(1, control.cancelAll()); assertEquals(CancelToken.Reason.CANCELLED, CancelScope.stopped()) }
+        assertFalse(control.running)
+        assertNull(CancelScope.stopped())
+    }
 }

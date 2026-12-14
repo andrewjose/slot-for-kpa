@@ -109,6 +109,7 @@ internal class ManualStateSync(
 
             val onServer = HashSet<String>(remote.map { it.sha })
             for (item in plan.push) {
+                if (CancelScope.stopped() != null) break
                 if (push(game, item, locals, item.sha in onServer, report, saveSha, rom, skewed, serverNow)) onServer.add(item.sha)
             }
             if (plan.overCap.isNotEmpty()) {
@@ -137,7 +138,10 @@ internal class ManualStateSync(
                     // Importing would push a Polaroid that only this device has out of the ring: upload it first.
                     report.waiting.add("${game.title} (${plan.pull.size} manual save state(s): a state not on the server yet would be pushed out)")
                 } else {
-                    for (item in plan.pull) pull(game, item, report)
+                    for (item in plan.pull) {
+                        if (CancelScope.stopped() != null) break
+                        pull(game, item, report)
+                    }
                 }
             }
         } catch (e: Exception) {

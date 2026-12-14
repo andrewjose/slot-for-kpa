@@ -569,6 +569,10 @@ internal class StateReport {
     val manualPushed = ArrayList<String>()
     val manualPulled = ArrayList<String>()
 
+    /** 3.0.19: why the run stopped before every game was looked at (cancel or time cap), and how many were left. */
+    var stopped: CancelToken.Reason? = null
+    var left: Int = 0
+
     /** "<title>: why" for states left alone on purpose (pairing, size, unknown, undecided). */
     val skipped = ArrayList<String>()
     val errors = ArrayList<String>()
@@ -587,6 +591,7 @@ internal class StateReport {
 
     fun summary(): String = buildString {
         append("save states: uploaded ${pushed.size + manualPushed.size}, downloaded ${pulled.size + manualPulled.size}")
+        stopped?.let { append(if (it == CancelToken.Reason.TIMED_OUT) ", timed out" else ", cancelled").append(", $left left") }
         if (waiting.isNotEmpty()) append(", ${waiting.size} waiting")
         if (skipped.isNotEmpty()) append(", ${skipped.size} left alone")
         if (paused.isNotEmpty()) append(", ${paused.size} paused")
@@ -681,7 +686,14 @@ internal class CloudStates(
         if (!lock.tryLock()) return report.also { it.notRun = "a state sync is already running" }
         try {
             val listings = HashMap<String, ManualStateSync.Listing?>()
-            for (game in library.games) {
+            val games = library.games
+            for ((i, game) in games.withIndex()) {
+                CancelScope.stopped()?.let { reason ->
+                    report.stopped = reason
+                    report.left = games.size - i
+                    return@let
+                }
+                if (report.stopped != null) break
                 if (isPlaying()) {
                     report.notRun = "a game started"
                     break

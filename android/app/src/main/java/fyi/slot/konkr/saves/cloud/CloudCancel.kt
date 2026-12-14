@@ -1,0 +1,143 @@
+package fyi.slot.konkr.saves.cloud
+
+import java.io.Closeable
+import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * One cancellation token for a whole cloud run (3.0.19): the SYNC TIMEOUT of the options and the
+ * CANCEL SYNC button are the same thing, so the engines and the HTTP client only ever ask one
+ * question: "has this run been stopped?" ([reason]).
+ *
+ *  - [cancel] stops it at once and closes the sockets of requests in flight ([register]), so a
+ *    stalled transfer does not have to wait for its own timeout;
+ *  - a [timeoutMs] > 0 stops it by itself when that time has passed since the run began (0 = no cap);
+ *  - the engines look at [reason] BETWEEN files and games, and an interrupted request is just a
+ *    failed request (no base is written for it, the download was a temp file that is deleted, the
+ *    next sync starts again from the same state).
+ */
+internal class CancelToken(timeoutMs: Long, private val nano: () -> Long = System::nanoTime) {
+    enum class Reason { CANCELLED, TIMED_OUT }
+
+    val timeoutMs: Long = maxOf(0L, timeoutMs)
+    private val startNs = nano()
+
+    @Volatile private var cancelled = false
+    private val live = CopyOnWriteArrayList<Closeable>()
+
+    fun cancel() {
+        cancelled = true
+        for (c in live) closeQuietly(c)
+    }
+
+    fun reason(): Reason? = when {
+        cancelled -> Reason.CANCELLED
+        timeoutMs > 0 && nano() - startNs >= timeoutMs * 1_000_000L -> Reason.TIMED_OUT
+        else -> null
+    }
+
+    /** Nanoseconds left before the time cap (Long.MAX_VALUE with no cap, 0 once spent). */
+    fun remainingNanos(): Long =
+        if (timeoutMs <= 0) Long.MAX_VALUE else maxOf(0L, timeoutMs * 1_000_000L - (nano() - startNs))
+
+    /**
+     * Makes [c] (a socket) close when the run is cancelled. False (and [c] closed) when the run
+     * is already stopped: the request must not start.
+     */
+    fun register(c: Closeable): Boolean {
+        live.add(c)
+        if (reason() != null) {
+            live.remove(c)
+            closeQuietly(c)
+            return false
+        }
+        return true
+    }
+
+    fun unregister(c: Closeable) {
+        live.remove(c)
+    }
+
+    private fun closeQuietly(c: Closeable) {
+        try {
+            c.close()
+        } catch (ignored: IOException) {
+        }
+    }
+}
+
+/** The token of the run the current thread is part of (null: not inside a run, such as the launch check). */
+internal object CancelScope {
+    private val local = ThreadLocal<CancelToken?>()
+
+    fun current(): CancelToken? = local.get()
+
+    fun stopped(): CancelToken.Reason? = local.get()?.reason()
+
+    fun <T> with(token: CancelToken, block: () -> T): T {
+        val previous = local.get()
+        local.set(token)
+        try {
+            return block()
+        } finally {
+            local.set(previous)
+        }
+    }
+}
+
+/** The runs in progress: lets the Cloud Saves page ask "is something running?" and stop all of it. */
+internal class RunControl(private val nano: () -> Long = System::nanoTime) {
+    private val active = CopyOnWriteArrayList<CancelToken>()
+
+    /**
+     * Runs [block] as one cloud run with a time cap of [timeoutMs] (0 = none). Called inside a
+     * run it joins that run instead of starting another.
+     */
+    fun <T> run(timeoutMs: Long, block: (CancelToken) -> T): T {
+        CancelScope.current()?.let { return block(it) }
+        val token = CancelToken(timeoutMs, nano)
+        active.add(token)
+        try {
+            return CancelScope.with(token) { block(token) }
+        } finally {
+            active.remove(token)
+        }
+    }
+
+    val running: Boolean get() = active.isNotEmpty()
+
+    /** Stops every run in progress; returns how many there were. Never blocks. */
+    fun cancelAll(): Int {
+        val all = active.toList()
+        for (t in all) t.cancel()
+        return all.size
+    }
+}
+
+/** The one [RunControl] of the app (saves and states runs both register here). */
+internal object CloudRuns {
+    val control = RunControl()
+}
+
+/** The sync time caps of the options row (ms; 0 = NONE). */
+internal object SyncTimeouts {
+    val CHOICES: List<Long> = listOf(30_000L, 60_000L, 120_000L, 300_000L, 600_000L, 0L)
+    const val DEFAULT: Long = 120_000L
+
+    fun next(current: Long): Long {
+        val i = CHOICES.indexOf(current)
+        return CHOICES[(i + 1) % CHOICES.size]
+    }
+
+    fun text(ms: Long): String = when {
+        ms <= 0 -> "NONE"
+        ms < 60_000 -> "${ms / 1000} s"
+        else -> "${ms / 60_000} min"
+    }
+
+    /** "Timed out after 2 min: 5 saves synced, 12 left, press SYNC NOW to continue." */
+    fun stoppedText(reason: CancelToken.Reason, timeoutMs: Long, done: Int, left: Int, what: String = "saves"): String {
+        val head = if (reason == CancelToken.Reason.TIMED_OUT) "Timed out after ${text(timeoutMs)}" else "Cancelled"
+        return "$head: $done $what synced, $left left, press SYNC NOW to continue."
+    }
+}

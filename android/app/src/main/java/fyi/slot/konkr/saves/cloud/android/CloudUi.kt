@@ -32,6 +32,9 @@ import fyi.slot.konkr.saves.cloud.CloudMarks
 import fyi.slot.konkr.saves.cloud.CloudPreset
 import fyi.slot.konkr.saves.cloud.CloudPrefs
 import fyi.slot.konkr.saves.cloud.CloudStatusHub
+import fyi.slot.konkr.saves.cloud.CancelScope
+import fyi.slot.konkr.saves.cloud.CloudRuns
+import fyi.slot.konkr.saves.cloud.SyncTimeouts
 import fyi.slot.konkr.saves.cloud.CloudSync
 import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.DavOk
@@ -272,7 +275,7 @@ internal class CloudUi(
                     // Automatic-only work (the push after an eject): a mode change to MANUAL or
                     // OFF made while it waited in the queue cancels it. SYNC NOW never comes here.
                     if (!prefs.autoConfigured) return@execute
-                    task()
+                    runCapped { task() }
                     val report = sync.lastReport
                     if (report != null && report !== before) finished(sync, report, interactive = false)
                 }
@@ -444,6 +447,7 @@ internal class CloudUi(
                 CloudUiText.hashedNamesNote(hashedNames),
         )
         screen(CloudUiText.TITLE, message) {
+            if (CloudRuns.control.running) go("CANCEL SYNC") { cancelSync() }
             go("SYNC NOW") { syncNow() }
             go("TEST CONNECTION") { testConnection() }
             go("SERVER AND LOGIN") { accountPage() }
@@ -579,6 +583,12 @@ internal class CloudUi(
                 prefs.waitBeforeLaunch = !prefs.waitBeforeLaunch
                 waitToggle?.text = CloudUiText.toggle("WAIT FOR CLOUD CHECK", prefs.waitBeforeLaunch)
             }
+            var timeoutRow: TextView? = null
+            timeoutRow = stay(CloudUiText.timeoutRow(prefs.syncTimeoutMs)) {
+                prefs.syncTimeoutMs = SyncTimeouts.next(prefs.syncTimeoutMs)
+                timeoutRow?.text = CloudUiText.timeoutRow(prefs.syncTimeoutMs)
+                toast(CloudUiText.timeoutToast(prefs.syncTimeoutMs))
+            }
             var statesToggle: TextView? = null
             statesToggle = stay(states.toggleLabel()) { statesToggle?.text = states.toggle() }
             undoLabel?.let { label -> go(label) { states.undoLast() } }
@@ -646,10 +656,23 @@ internal class CloudUi(
             prefs.url.isEmpty() || prefs.user.isEmpty() -> toast("Set the server and login first.")
             CloudUiText.urlProblem(prefs.url) != null -> result(CloudUiText.TITLE, CloudUiText.urlProblem(prefs.url)!!)
             else -> {
-                toast("Syncing cloud saves...")
-                network("sync") { syncAll(confirmed = false, interactive = true) }
+                toast("Syncing cloud saves... (Cloud Saves page: CANCEL SYNC stops it)")
+                network("sync") { runCapped { syncAll(confirmed = false, interactive = true) } }
             }
         }
+    }
+
+    /**
+     * Runs one cloud run (on a network thread) under the SYNC TIMEOUT of the options and the CANCEL SYNC
+     * button: both stop the same token. A sync in the status bar's cloud icon area is stopped from the Cloud
+     * Saves page (the status bar takes no taps).
+     */
+    private fun <T> runCapped(block: () -> T): T = CloudRuns.control.run(prefs.syncTimeoutMs) { block() }
+
+    /** CANCEL SYNC: stops every cloud run in progress, in-flight requests included. Never blocks. */
+    private fun cancelSync() {
+        val n = CloudRuns.control.cancelAll()
+        toast(if (n > 0) "Cancelling the sync..." else "No sync is running.")
     }
 
     /** On the network thread. */
@@ -659,6 +682,14 @@ internal class CloudUi(
         val library = localIo.call { saves.library() }
         val outcome = CloudStatusHub.machine.tracked({ e.sync.pendingConflicts().size }) {
             e.sync.syncAll(library, confirmed)
+        }
+        val stoppedBy = CancelScope.stopped()
+        if (stoppedBy != null && outcome is SyncOutcome.Unreachable) {
+            // Cut off before it could list the server: nothing was changed.
+            val text = SyncTimeouts.stoppedText(stoppedBy, prefs.syncTimeoutMs, 0, 0).replace(": 0 saves synced, 0 left, press", ": press")
+            prefs.lastStatus = text
+            toast(text)
+            return
         }
         CloudUiText.statusAfter(outcome, now())?.let { prefs.lastStatus = it }
         when (outcome) {
@@ -802,7 +833,7 @@ internal class CloudUi(
         screen("FIRST CLOUD SYNC", plan.message() + statesLine) {
             go("SYNC") {
                 toast("Syncing cloud saves...")
-                network("first sync") { syncAll(confirmed = true, interactive = true) }
+                network("first sync") { runCapped { syncAll(confirmed = true, interactive = true) } }
             }
             go("NOT NOW") {}
         }
@@ -1006,7 +1037,7 @@ internal class CloudUi(
             val library = localIo.call { saves.library() }
             e.sync.refreshCloudFlags(library)
             if (e.sync.isFirstSync() || isPlaying()) return@network
-            syncAll(confirmed = false, interactive = false)
+            runCapped { syncAll(confirmed = false, interactive = false) }
         }
     }
 

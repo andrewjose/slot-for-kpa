@@ -62,6 +62,7 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         const val K_CLOCK_WARNING = "clockWarning"
         const val K_CLOCK_SKEW = "clockSkewMs"
         const val K_STORAGE_WARNING = "storageWarning"
+        const val K_SYNC_TIMEOUT = "syncTimeoutMs"
     }
 
     /** Server address, stored trimmed; trailing slashes are dropped. */
@@ -116,6 +117,14 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
     var waitBeforeLaunch: Boolean
         get() = store.getBoolean(K_WAIT, false)
         set(value) = store.putBoolean(K_WAIT, value)
+
+    /**
+     * The longest one sync run (SYNC NOW or a background sync, saves or states) may take, in ms;
+     * 0 = no cap. Only the values of [SyncTimeouts.CHOICES] are accepted; default 2 min.
+     */
+    var syncTimeoutMs: Long
+        get() = store.getString(K_SYNC_TIMEOUT)?.toLongOrNull()?.takeIf { it in SyncTimeouts.CHOICES } ?: SyncTimeouts.DEFAULT
+        set(value) = store.putString(K_SYNC_TIMEOUT, (if (value in SyncTimeouts.CHOICES) value else SyncTimeouts.DEFAULT).toString())
 
     /** One line for the Cloud Saves page ("Synced 12:30, 2 up, 1 down" or the last error). */
     var lastStatus: String
