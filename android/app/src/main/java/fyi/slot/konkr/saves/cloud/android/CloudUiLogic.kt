@@ -316,6 +316,15 @@ internal object CloudUiText {
         NotCheckedWhy.WAIT_OFF -> "in the background (wait off)"
     }
 
+    /** 3.0.20 (J): the RESTORE AUTOSAVE page text. */
+    fun autosaveHelp(title: String, count: Int, playing: Boolean): String =
+        "$count backup${if (count == 1) "" else "s"} of $title's automatic resume state, newest first (kept on this device only)." +
+            if (playing) " Save and Eject first to restore one." else " Choose one to put it back."
+
+    /** 3.0.20 (J): one row: "2026-12-13 20:15 · LOCAL · launch · 512 KiB". */
+    fun autosaveRow(time: String, origin: String, why: String, size: Long, picture: Boolean): String =
+        "$time · ${origin.uppercase()} · $why · ${sizeText(size)}${if (picture) " · picture" else ""}"
+
     /** 3.0.20 (G): the OPTIONS row. */
     fun budgetRow(ms: Long) = "LAUNCH CHECK BUDGET: ${LaunchBudget.text(ms)}"
 

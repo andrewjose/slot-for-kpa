@@ -168,6 +168,12 @@ internal interface SaveBackupsCloud {
 
     /** 3.0.20 (A): the launch restored a mirror/backup copy (not the cloud's) for [game]. */
     fun restoredLocalCopyAtLaunch(game: LibraryGame) {}
+
+    /** 3.0.20 (J): how many autosave backups [game] has (0 hides RESTORE AUTOSAVE). Game loader. */
+    fun autosaveCount(game: LibraryGame): Int = 0
+
+    /** 3.0.20 (J): opens RESTORE AUTOSAVE for [game]; [back] reopens the Save Backups menu. UI thread. */
+    fun openAutosaves(game: LibraryGame, playing: Boolean, back: () -> Unit) {}
 }
 
 /**
@@ -495,7 +501,16 @@ internal class SaveUi(
         val playing: Boolean,
         val list: List<BackupInfo>,
         val inSaveFolder: Boolean,
+        /** 3.0.20 (J): autosave backups of this game. */
+        val autosaves: Int = 0,
     )
+
+    /** 3.0.20 (J): through the cloud hook (CloudUi owns the states side); 0 when unavailable. */
+    private fun autosaveCount(game: LibraryGame): Int = try {
+        cloud?.autosaveCount(game) ?: 0
+    } catch (e: Exception) {
+        0
+    }
 
     /**
      * The per-game Save Backups menu. [payload] is `nativePollSaveMenu()`. [onClosed] runs on the UI
@@ -516,7 +531,8 @@ internal class SaveUi(
                 ui { onClosed() }
                 return@work
             }
-            val view = BackupsView(game, request.playing || isPlaying(), saves.backups.list(game), saves.backupsInSaveFolder())
+            val view = BackupsView(game, request.playing || isPlaying(), saves.backups.list(game), saves.backupsInSaveFolder(),
+                autosaves = autosaveCount(game))
             ui { backupsHome(view, onClosed) }
         }
     }
@@ -527,6 +543,7 @@ internal class SaveUi(
                 playing = view.playing || isPlaying(),
                 list = saves.backups.list(view.game),
                 inSaveFolder = saves.backupsInSaveFolder(),
+                autosaves = autosaveCount(view.game),
             )
             ui { backupsHome(fresh, onClosed) }
         }
@@ -542,6 +559,17 @@ internal class SaveUi(
         screen("SAVE BACKUPS", message.toString(), onExit = onClosed) {
             go("BACK UP NOW") { backUpNow(view, onClosed) }
             if (view.list.isNotEmpty()) go("BACKUPS (${view.list.size})") { backupsList(view, 0, onClosed) }
+            // 3.0.20 (J): the rolling local backups of the automatic resume state.
+            if (view.autosaves > 0) {
+                go("RESTORE AUTOSAVE (${view.autosaves})") {
+                    try {
+                        cloud?.openAutosaves(view.game, view.playing) { reloadHome(view, onClosed) }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Restore autosave unavailable", e)
+                        reloadHome(view, onClosed)
+                    }
+                }
+            }
             var exitButton: TextView? = null
             exitButton = stay(SaveUiText.exitLabel(saves.exitSnapshotEnabled())) {
                 saves.setExitSnapshot(!saves.exitSnapshotEnabled())

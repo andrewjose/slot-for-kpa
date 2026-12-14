@@ -17,6 +17,7 @@ import fyi.slot.konkr.saves.SaveKinds
 import fyi.slot.konkr.saves.android.AndroidSaves
 import fyi.slot.konkr.saves.android.SafSaveStore
 import fyi.slot.konkr.saves.android.SaveUi
+import fyi.slot.konkr.saves.cloud.AutosaveBackups
 import fyi.slot.konkr.saves.cloud.CancelScope
 import fyi.slot.konkr.saves.cloud.CloudPrefs
 import fyi.slot.konkr.saves.cloud.CloudRuns
@@ -86,6 +87,43 @@ internal class AndroidLocalStates(private val context: Context, private val save
     fun resumeFailedMarker(game: LibraryGame) = File(files, "Saves/${id(game)}.resume-failed.once")
 
     private fun guard(game: LibraryGame, kind: String) = File(files, "Saves/${id(game)}.$kind")
+
+    /** 3.0.20 (J): the rolling 3 local backups of each game's autosave (private, never synced or exported). */
+    val autosaves = AutosaveBackups(File(files, "States/_autosave-backups"))
+
+    /** The autosave's picture ("<stem>.state.auto.png"), copied into [dest]; false when there is none. */
+    private fun copyPicture(game: LibraryGame, dest: File): Boolean {
+        val name = "${statePath(game)}.png"
+        val saf = safStore(game)
+        val input = if (saf != null) {
+            val uri = saf.documentUri(name) ?: return false
+            context.contentResolver.openInputStream(uri)
+        } else {
+            File(files, "States/$name").takeIf { it.isFile }?.let { FileInputStream(it) }
+        } ?: return false
+        input.use { copyCapped(it, dest) }
+        return true
+    }
+
+    /**
+     * 3.0.20 (J): keeps the current autosave in the rolling set before it is replaced (game
+     * loader). Cheap when unchanged (size + mtime, then a hash compare). Never throws.
+     */
+    fun keepAutosave(game: LibraryGame, why: String): AutosaveBackups.Result = try {
+        val origin = if (cloudMarker(game).isFile) "cloud" else "local"
+        autosaves.backUp(game.core, game.saveStem, origin, why, stat(game), { f -> copyTo(game, f) }, { f -> copyPicture(game, f) })
+    } catch (e: Exception) {
+        Log.w(TAG, "Autosave backup skipped", e)
+        AutosaveBackups.Result.Failed(e.javaClass.simpleName)
+    }
+
+    /** 3.0.20 (J): puts backup [entry] back as the autosave (the current one is kept first). Game loader. */
+    fun restoreAutosave(game: LibraryGame, entry: AutosaveBackups.Entry) {
+        autosaves.restore(entry, { keepAutosave(game, "before-restore") }) { copy -> write(game, copy) }
+        // This device's own state again: no cloud pairing marker, no "did not load" note.
+        cloudMarker(game).delete()
+        resumeFailedMarker(game).delete()
+    }
 
     override fun stat(game: LibraryGame): LocalStateStat? {
         val saf = safStore(game)
@@ -161,6 +199,7 @@ internal class AndroidLocalStates(private val context: Context, private val save
             throw IOException("not a usable state: ${e.message}")
         }
         // 2. Undo: keep this device's current state first; without that copy nothing is replaced.
+        keepAutosave(game, "before-cloud") // J: also in the rolling autosave set (best effort)
         val backup = StateBackupRule.backUpOrAbort(stat(game)) { backUpCurrent(game, "before-cloud") }
         // 3. Write, then read back and compare.
         try {
@@ -279,6 +318,7 @@ internal class AndroidLocalStates(private val context: Context, private val save
         val copy = File.createTempFile("state-undo-", ".part", File(files, "SaveCloud/states/tmp").apply { mkdirs() })
         try {
             backup.inputStream().use { input -> copyCapped(input, copy) }
+            keepAutosave(game, "before-undo") // J
             StateBackupRule.backUpOrAbort(stat(game)) { backUpCurrent(game, "undone-cloud") }
             write(game, copy)
             cloudMarker(game).delete()
@@ -541,6 +581,16 @@ internal class CloudStatesUi(
             localIo.markCurrentThread()
             val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return
             local.resumeFailedMarker(game).delete() // only this launch's note counts
+            // 3.0.20 (J): this session's eject will replace the autosave: keep it first. Queued on the
+            // game loader so it runs right after the launch, never in its way (with or without cloud).
+            try {
+                gameLoader.execute {
+                    val r = local.keepAutosave(game, "launch")
+                    if (r is AutosaveBackups.Result.Failed) Log.w(TAG, "Autosave backup of ${game.title}: ${r.message}")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Autosave backup not queued", e)
+            }
             if (enabled && !LaunchRestore.skipForSharedGba(romExt, shareGbaSaves)) {
                 val e = engine()
                 if (e != null) {
@@ -680,6 +730,94 @@ internal class CloudStatesUi(
         } catch (e: Exception) {
             Log.w(TAG, "Cloud state undo failed", e)
             toast("Couldn't put the previous state back: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    // --- 3.0.20 (J): RESTORE AUTOSAVE ------------------------------------------------------------
+
+    /** How many autosave backups [game] has (game loader). */
+    fun autosaveCount(game: LibraryGame): Int = try {
+        local.autosaves.list(game.core, game.saveStem).size
+    } catch (e: Exception) {
+        0
+    }
+
+    /** RESTORE AUTOSAVE from the game's Save Backups menu (UI thread). [back] reopens that menu. */
+    fun openAutosaves(game: LibraryGame, playing: Boolean, back: () -> Unit) {
+        gameLoader.execute {
+            val list = try {
+                local.autosaves.list(game.core, game.saveStem)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            ui { autosavesPage(game, playing, list, back) }
+        }
+    }
+
+    private fun autosaveTime(ms: Long): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(ms))
+
+    /** A one-screen list: one row per backup, newest first. B or BACK returns to Save Backups. */
+    private fun autosavesPage(game: LibraryGame, playing: Boolean, list: List<AutosaveBackups.Entry>, back: () -> Unit) {
+        if (activity.isDestroyed || activity.isFinishing) return
+        var moving = false
+        val d = SlotModalDialog(activity, "RESTORE AUTOSAVE",
+            CloudUiText.autosaveHelp(game.title, list.size, playing)) { if (!moving) back() }
+        for (e in list) {
+            d.addButton(CloudUiText.autosaveRow(autosaveTime(e.madeMs), e.origin, e.why, e.size, e.picture != null)) {
+                moving = true
+                d.dismiss()
+                if (playing || isPlaying()) {
+                    toast("Save and Eject first, then restore an autosave.")
+                    back()
+                } else {
+                    confirmAutosave(game, e, back)
+                }
+            }
+        }
+        d.addButton("BACK") {
+            moving = true
+            d.dismiss()
+            back()
+        }
+        try {
+            d.show()
+        } catch (x: Exception) {
+            Log.e(TAG, "Cannot open RESTORE AUTOSAVE", x)
+            back()
+        }
+    }
+
+    private fun confirmAutosave(game: LibraryGame, e: AutosaveBackups.Entry, back: () -> Unit) {
+        var moving = false
+        val d = SlotModalDialog(activity, "RESTORE AUTOSAVE",
+            "Put back the ${e.origin} autosave of ${autosaveTime(e.madeMs)} as ${game.title}'s resume state? " +
+                "The current one is kept as a backup first.") { if (!moving) back() }
+        d.addButton("RESTORE") {
+            moving = true
+            d.dismiss()
+            gameLoader.execute {
+                try {
+                    if (isPlaying()) throw java.io.IOException("a game is running")
+                    localIo.markCurrentThread()
+                    local.restoreAutosave(game, e)
+                    toast("The autosave of ${autosaveTime(e.madeMs)} is back for ${game.title}.")
+                } catch (x: Exception) {
+                    Log.w(TAG, "Restore autosave failed", x)
+                    toast("Couldn't restore the autosave: ${x.message ?: x.javaClass.simpleName}")
+                }
+                ui { back() }
+            }
+        }
+        d.addButton("CANCEL") {
+            moving = true
+            d.dismiss()
+            back()
+        }
+        try {
+            d.show()
+        } catch (x: Exception) {
+            back()
         }
     }
 

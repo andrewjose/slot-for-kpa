@@ -203,6 +203,11 @@ internal class CloudUi(
 
             override fun cloudFirstAtLaunch(game: LibraryGame): Boolean = this@CloudUi.cloudFirstAtLaunch(game)
 
+            override fun autosaveCount(game: LibraryGame): Int = states.autosaveCount(game)
+
+            override fun openAutosaves(game: LibraryGame, playing: Boolean, back: () -> Unit) =
+                states.openAutosaves(game, playing, back)
+
             override fun restoredLocalCopyAtLaunch(game: LibraryGame) {
                 launchFlags.set(LaunchFlags(game.core, game.saveStem, restoredLocalCopy = true, declinedCloud = launchFlagsFor(game)?.declinedCloud == true))
             }
