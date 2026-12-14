@@ -229,7 +229,7 @@ pub fn plan(rows: &[Row], library: &[LibEntry]) -> Vec<Fix> {
         stale.sort();
         stale.dedup();
         fixes.push(Fix {
-            family: own.family.clone(), uri: entry.uri.clone(), stem: entry.stem.clone(),
+            family: family.clone(), uri: entry.uri.clone(), stem: entry.stem.clone(),
             hashed: own.assigned.clone(), plain: entry.stem.clone(), stale,
         });
     }
@@ -254,9 +254,10 @@ pub fn apply(storage: &Path, fixes: &[Fix]) -> Result<Vec<String>, String> {
     let mut done = Vec::new();
     for fix in fixes {
         let lower = fix.plain.to_lowercase();
-        let Some(own) = rows.iter().position(|r| r.uri == fix.uri && r.stem == fix.stem
-            && r.assigned == fix.hashed && r.family == fix.family) else { continue };
+        // `fix.family` is the game's family (not its row's column, which is empty in a 3-column row).
         let fam = family(&fix.family);
+        let Some(own) = rows.iter().position(|r| r.uri == fix.uri && r.stem == fix.stem
+            && r.assigned == fix.hashed && same_family(&r.family, &fam)) else { continue };
         let holders: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| r.uri != fix.uri
             && same_family(&r.family, &fam) && r.assigned.to_lowercase() == lower)
             .map(|(i, _)| i).collect();
@@ -527,5 +528,23 @@ mod tests {
         assert_eq!(apply(dir.path(), &fixes).unwrap().len(), 1);
         let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
         assert_eq!(parse(&text).len(), 1, "{text}");
+    }
+
+    #[test]
+    fn cleanup_apply_works_for_a_three_column_own_row_with_a_family_claimant() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Saves")).unwrap();
+        // The game's own row is the legacy 3-column format; the stale claimant has a family.
+        std::fs::write(dir.path().join(FILE),
+            "handheld\tcontent://old/Game.gba\tGame\tGame\ncontent://new/Game.gba\tGame\tGame [11223344]\n").unwrap();
+        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
+        let fixes = plan(&rows, &[lib("mGBA", "content://new/Game.gba", "Game")]);
+        assert_eq!(fixes.len(), 1);
+        assert_eq!(fixes[0].family, "handheld", "the fix carries the game's family");
+        assert_eq!(apply(dir.path(), &fixes).unwrap(), vec!["content://new/Game.gba".to_string()]);
+        let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+        let rows = parse(&text);
+        assert_eq!(rows.len(), 1, "{text}");
+        assert_eq!(rows[0].assigned, "Game");
     }
 }
