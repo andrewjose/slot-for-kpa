@@ -41,6 +41,7 @@ _Last updated 2026-12-13 by Claude (3.0.20 stage 1 committed on `wip/3.0.20`; st
 - Mixed fleet: every device must run 3.0.20 (section 11.4).
 
 ### PROGRESS
+- 2026-12-13: review fixes group 1 c99a67d (Checks 49230740887 green); groups 2+3 349f660 (Checks 49231490143 green). JVM 594 tests, 2 known ImportPlanTest stub failures; prune script 5 tests OK. Waiting for the final delta review.
 - 2026-12-13: stage 3 (SYNC THIS GAME, CLOUD COPIES) 8fad70f, Checks 49228314999 green. JVM 578 tests, 2 known ImportPlanTest stub failures; prune script 4 tests OK. No Rust changed. Last code commit 8fad70f; this HANDOFF line is the only later change.
 - 2026-12-13: stage 2 H/I a9d7420, Checks 49227160562 green. Stage 1 docs c6e6941, Checks 49226607515 green.
 - 2026-12-13: stage 1 A-G committed b4d6473 (Checks run 49224714165 green); J e41b101 (run 49225316010 green); K 2731593 (run 49225886401 green); docs + HANDOFF commit follows (stage 1 final).
