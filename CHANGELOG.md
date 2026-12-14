@@ -2,6 +2,20 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.20 (unreleased)
+
+Stage 1, safety (after an independent robustness review of 3.0.19). Not verified on device; Android glue compiled by CI only.
+- **Both changed always asks.** A save changed on this device AND in the cloud since they last matched is never decided by the newer time any more (Andrew's scenario: Odin and KPA both play after a passing check, the later exit silently replaced the other's progress). The question says when another device changed the cloud copy while you played here.
+- **Started without your synced save.** A synced game that starts with no save, with an older copy from slot.'s mirror or a backup, or after you declined the cloud copy is marked; its exit upload asks instead of replacing the cloud copy ("This device started without its synced save"). The launch check does not clear it; a decision, a download or matching copies do. When a game has no save but slot. has its own copy, the cloud copy is now offered first.
+- **Blank and resized saves ask.** A save that is 98% one byte value never replaces one that is not, and any size change of the main save on a replace asks (the 50% shrink guard stays).
+- **Save states wait for a clean save.** The eject state waits for the same eject's save upload and is not uploaded while that save has a question, a fresh-start or unchecked mark, or looks blank. Before a state replaces the cloud's, the cloud's is kept as `_states/<Core>/<stem>.a-<hash>.state` (create-only, never overwritten).
+- **RESTORE AUTOSAVE.** The last 3 automatic resume states of each game are kept on this device (at launch, before a cloud state or an undo replaces them; identical ones skipped; picture kept); Save Backups > RESTORE AUTOSAVE puts one back (the current one is kept first). Not synced, not exported.
+- **Launch check budget and notes.** OPTIONS > LAUNCH CHECK BUDGET (2 s default, 5, 10, 20 s); a skipped check gives one toast ("Cloud check skipped (server did not answer in 2 s); your save is compared when you exit") and the Cloud Saves page shows the last launch check and why (unreachable, busy, error, MANUAL, wait off).
+- **Downloads are checked** against a `sha256-` ETag (mismatch = error, nothing applied); a save folder that cannot be listed is reported instead of using slot.'s private copy; an upload that changes the cloud copy's size or blankness is told on the uploading device; toasts no longer claim "newer".
+- **Clean Up Save Names** (it could not be completed on the Thor): every refusal is shown on the screen with its reason, the screen says why there is no CLEAN UP button, and each "needs your choice" game offers USE THE CODE-NAME COPY (the plain file is kept aside first), KEEP THE PLAIN COPY or KEEP BOTH. Nothing is deleted. Log lines for what it read and why a game is blocked.
+- **Server:** `tools/save-server/prune_versions.py` (dry run by default) keeps the newest N distinct copies plus the largest per save; `--states` for kept eject states. The size warning points at it.
+- Docs: `docs/cloud-saves.md` sections 7.4 and 9, `docs/cloud-states.md` section 6.
+
 ## v3.0.19 — slot AJ (fork, 2026-12-13)
 
 - **Round 5 review fixes (3.0.19).** The SYNC TIMEOUT clock starts when a run gets past Clean Up's gate, not while it waits; an interrupted wait counts as cancelled. Clean Up's journal keeps the old entry as a fallback until an overwrite is confirmed, and a failed create-only write keeps a key only for an exact copy. Queued pushes skip instead of using a stale stem when the game cannot be re-resolved; a rename clears the old stem's records; ROMs with no mtime are hashed once per session instead of cached on disk.

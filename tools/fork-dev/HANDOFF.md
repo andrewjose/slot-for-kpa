@@ -1,6 +1,43 @@
 # slot. for KONKR / slot AJ (andrewjose/slot-for-kpa) — HANDOFF / status
 
-_Last updated 2026-12-12 15:22 PST by OpenCode (3.0.16 parity follow-up committed; awaiting final independent review)._ Written for a cold start in Claude or OpenCode. Standard: `E:\Projects\_RESUME-STANDARD.md` (`/mnt/e/Projects/_RESUME-STANDARD.md`). Detailed implementation and test log: repo `RESUME.md`.
+_Last updated 2026-12-13 by Claude (3.0.20 stage 1 committed on `wip/3.0.20`; stage 2 next)._ Written for a cold start in Claude or OpenCode. Standard: `E:\Projects\_RESUME-STANDARD.md` (`/mnt/e/Projects/_RESUME-STANDARD.md`). Detailed implementation and test log: repo `RESUME.md`.
+
+## 3.0.20 WORK IN PROGRESS: cloud safety (stage 1), UI (stage 2) — branch `claude/3.0.20`, pushed as `wip/3.0.20` — NOT RELEASED
+
+### STATE
+- Base: 84738bd (3.0.19 released). Worktree `/home/claude/wt-320` (cloud). Pushed to `wip/3.0.20` only; `build/test-apk-v2.2.2` untouched, versionName NOT bumped, no release.
+- Stage 1 (safety) A-G + J (autosave backups) + K (Clean Up choices): implemented, JVM-tested, Checks green per commit (see PROGRESS). Docs: `docs/cloud-saves.md` 7.4 + 9, `docs/cloud-states.md` 6, CHANGELOG `v3.0.20 (unreleased)`.
+- Stage 2 (UI): H (CHOOSE A SAVE cards), I (touch), SYNC THIS GAME, CLOUD COPIES: see NEXT.
+
+### HOW TO RESUME
+- `cd /home/claude/wt-319 && git worktree add /home/claude/wt-320 claude/3.0.20` (or `git fetch origin wip/3.0.20 && git switch -c claude/3.0.20 origin/wip/3.0.20`).
+- JVM: `/tmp/kc/build320.sh && /tmp/kc/run320.sh` (copies of the 319 scripts with `wt-320` / `out320`; kotlinc in /tmp/kc). Expect 2 known `ImportPlanTest` stub failures only. Android glue (CloudUi, CloudStatesUi, SaveUi, SlotModalDialog, AndroidSaves) compiles only in CI: `git push origin HEAD:refs/heads/wip/3.0.20` then `gh api -X POST repos/andrewjose/slot-for-kpa/actions/workflows/checks.yml/dispatches -f ref=wip/3.0.20` (GraphQL is blocked; use REST).
+- Server script tests: `cd tools/save-server && python3 -I test_prune_versions.py`.
+- No Rust was changed in stage 1.
+
+### RULES AND DECISIONS (3.0.20)
+- Never auto-overwrite progress: both-changed saves always ASK; create-only server writes except If-Match replaces with the old copy kept; no DELETE/MOVE from the client; no credentials in logs.
+- E(iii) decision: the eject state's upload is held while the game's save carries a stale (unchecked launch) or FRESH_START mark, has a pending question, or looks blank; it also waits up to 60 s for the same eject's save push. Marks clear only on a clean save sync or the player's decision. Manual states are not held (create-only, never replace).
+- I decision (touch): SlotModalDialog is a normal Android Dialog whose rows are clickable TextViews, so a tap already runs a row; stage 2 adds clickable card views to the same dialog (no change to the Rust menu system).
+- K: Clean Up choices never delete; USE THE CODE-NAME COPY keeps the plain file aside (`<name>.kept-<time>`, create-only, read back) before replacing it; KEEP BOTH writes `<plain> (code xxxxxxxx).<ext>` create-only.
+- Subagents: this session had no subagent tool, so all steps were done in one Opus session (noted for Andrew).
+
+### KNOWN ISSUES (3.0.20)
+- CONCURRENT wording is memory-only (after an app restart mid-session the question says CHANGED_BOTH; it still asks).
+- FRESH_START is per game and keyed on the main `.srm`; a game whose only progress is in an extra file (`.nv`, `.flash`) is protected by the both-changed rule only.
+- State hold waits at most 60 s for the save's exit push, then holds the state until the next sync.
+- Kept eject states (`.a-<hash>.state`) are never pruned by the app: use `prune_versions.py --states` on the server.
+- Autosave backup at launch runs right after the launch on the game loader; a game ejected within the copy time of a large state could have its new state backed up instead (harmless: the old one is the previous backup).
+- Device-unverified: everything in 3.0.20.
+- From 3.0.19 (still open): a short SAF leftover after a failed create-only write blocks Clean Up for that game until deleted by hand (now shown as CHOOSE: on screen with KEEP options).
+
+### NEXT
+1. Stage 2 H: CHOOSE A SAVE cards (picture from the paired eject state png, size, time, device, reason).
+2. Stage 2 I: tappable cards (SlotModalDialog clickable views).
+3. SYNC THIS GAME (Save Backups, every mode, paused override confirm) and CLOUD COPIES (read-only list of the cloud save, `_versions`, states; pull with local backup first).
+
+### PROGRESS
+- 2026-12-13: stage 1 A-G committed b4d6473 (Checks run 49224714165 green); J e41b101 (run 49225316010 green); K 2731593 (run 49225886401 green); docs + HANDOFF commit follows (stage 1 final).
 
 ## 3.0.19 WORK IN PROGRESS: cloud sync of manual save states (branch `claude/3.0.19`, 2026-12-13) — NOT RELEASED
 
