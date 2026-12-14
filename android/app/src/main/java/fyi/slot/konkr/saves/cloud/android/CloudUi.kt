@@ -693,7 +693,10 @@ internal class CloudUi(
         }
         CloudUiText.statusAfter(outcome, now())?.let { prefs.lastStatus = it }
         when (outcome) {
-            is SyncOutcome.Done -> if (interactive && states.enabled) {
+            // A cancelled or timed-out saves run takes the save states with it ("press SYNC NOW to continue").
+            is SyncOutcome.Done -> if (!CloudUiText.statesFollow(outcome.report.stopped, CancelScope.current()?.remainingMs())) {
+                finished(e.sync, outcome.report, interactive)
+            } else if (interactive && states.enabled) {
                 // SYNC NOW: one report for saves and save states, once the states are done.
                 states.afterSavesSync(library, interactive = true) { statesReport ->
                     finished(e.sync, outcome.report, interactive = true, statesReport = statesReport)

@@ -44,6 +44,13 @@ import java.util.concurrent.FutureTask
 
 /** Texts of the Cloud Saves page and its toasts. */
 internal object CloudUiText {
+    /**
+     * Do the save states follow the saves part of a SYNC NOW? Not after a cancel or a time cap (the toast says
+     * "press SYNC NOW to continue"), and not when the cap is used up; the states get what is left of one cap.
+     */
+    fun statesFollow(savesStopped: CancelToken.Reason?, remainingMs: Long?): Boolean =
+        savesStopped == null && (remainingMs == null || remainingMs >= 1_000L)
+
     const val TITLE = "CLOUD SAVES"
     const val NOT_CHECKED = "Cloud saves not checked"
 

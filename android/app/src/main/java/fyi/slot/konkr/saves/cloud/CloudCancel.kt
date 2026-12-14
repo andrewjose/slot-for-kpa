@@ -37,6 +37,9 @@ internal class CancelToken(timeoutMs: Long, private val nano: () -> Long = Syste
     }
 
     /** Nanoseconds left before the time cap (Long.MAX_VALUE with no cap, 0 once spent). */
+    /** What is left of the cap in ms; null when the run has no cap. */
+    fun remainingMs(): Long? = if (timeoutMs <= 0) null else remainingNanos() / 1_000_000L
+
     fun remainingNanos(): Long =
         if (timeoutMs <= 0) Long.MAX_VALUE else maxOf(0L, timeoutMs * 1_000_000L - (nano() - startNs))
 

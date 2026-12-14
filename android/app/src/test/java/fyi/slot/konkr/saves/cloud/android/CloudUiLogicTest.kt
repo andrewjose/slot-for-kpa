@@ -12,6 +12,7 @@ import fyi.slot.konkr.saves.SaveLocationKind
 import fyi.slot.konkr.saves.SaveMirror
 import fyi.slot.konkr.saves.SaveRestore
 import fyi.slot.konkr.saves.sha256Hex
+import fyi.slot.konkr.saves.cloud.CancelToken
 import fyi.slot.konkr.saves.cloud.CloudMarks
 import fyi.slot.konkr.saves.cloud.CloudConflict
 import fyi.slot.konkr.saves.cloud.ConflictReason
@@ -40,6 +41,15 @@ import java.util.concurrent.TimeUnit
 
 class CloudUiLogicTest {
     @get:Rule val tmp = TemporaryFolder()
+
+    @Test
+    fun saveStatesFollowOnlyAUnstoppedSavesRunWithTimeLeft() {
+        assertTrue(CloudUiText.statesFollow(null, null))
+        assertTrue(CloudUiText.statesFollow(null, 90_000L))
+        assertFalse(CloudUiText.statesFollow(CancelToken.Reason.CANCELLED, null))
+        assertFalse(CloudUiText.statesFollow(CancelToken.Reason.TIMED_OUT, 0L))
+        assertFalse(CloudUiText.statesFollow(null, 500L)) // the cap is used up: no second full cap
+    }
 
     private val t0 = 1_800_000_000_000L
 

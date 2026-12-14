@@ -17,6 +17,7 @@ import fyi.slot.konkr.saves.SaveKinds
 import fyi.slot.konkr.saves.android.AndroidSaves
 import fyi.slot.konkr.saves.android.SafSaveStore
 import fyi.slot.konkr.saves.android.SaveUi
+import fyi.slot.konkr.saves.cloud.CancelScope
 import fyi.slot.konkr.saves.cloud.CloudPrefs
 import fyi.slot.konkr.saves.cloud.CloudRuns
 import fyi.slot.konkr.saves.cloud.CloudStates
@@ -436,10 +437,10 @@ internal class CloudStatesUi(
     }
 
     /** Runs [block] on [net]; false when it could not be queued. */
-    private fun background(what: String, block: () -> Unit): Boolean = try {
+    private fun background(what: String, budgetMs: Long? = null, block: () -> Unit): Boolean = try {
         net.execute {
             try {
-                CloudRuns.control.run(prefs.syncTimeoutMs) { block() }
+                CloudRuns.control.run(budgetMs ?: prefs.syncTimeoutMs) { block() }
             } catch (e: Exception) {
                 Log.w(TAG, "Cloud states: $what failed", e)
             }
@@ -467,7 +468,14 @@ internal class CloudStatesUi(
             onDone?.invoke(null)
             return
         }
-        val queued = background("sync") {
+        // One time budget per sync: the states get what the saves part left of the cap (a run that was stopped
+        // never gets here: CloudUi.syncAll skips the states then), not a second full cap.
+        val budget = CancelScope.current()?.remainingMs()
+        if (budget != null && budget < 1_000L) {
+            onDone?.invoke(null)
+            return
+        }
+        val queued = background("sync", budget) {
             var report: StateReport? = null
             try {
                 val e = engine() ?: return@background
