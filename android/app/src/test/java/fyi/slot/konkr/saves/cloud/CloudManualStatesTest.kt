@@ -456,6 +456,37 @@ class CloudManualStatesTest {
     }
 
     @Test
+    fun aSkewedClockWithAKnownSkewUploadsTheCorrectedTime() {
+        skewed = true
+        skewMs = 3_600_000L
+        val dav = StateFakeDav()
+        val b = rig(dav, "B")
+        b.manual.put(".state4", bytes("mine"), 2_000)
+        b.states.syncAll(library, automatic = false)
+        assertEquals(2_000L + 3_600_000L, StateMeta.parse(dav.files[obj(sha256Hex(bytes("mine"))) + ".meta"]!!.bytes)!!.madeMs)
+        skewed = false
+        skewMs = null
+    }
+
+    @Test
+    fun aDeviceThatHoldsAStateCompletesAnOldSidecarWithItsRomIdentity() {
+        val dav = StateFakeDav()
+        val a = rig(dav, "A")
+        a.manual.put(".state", bytes("old"), 1_000)
+        a.states.syncAll(library, automatic = false)
+        val key = obj(sha256Hex(bytes("old"))) + ".meta"
+        val text = String(dav.files[key]!!.bytes).lines().filter { !it.startsWith("rom=") }.joinToString("\n")
+        dav.files[key] = StateFakeDav.Node(text.toByteArray(), "m", 1)
+        // the next sync on the device that has the state (and the ROM) completes the sidecar; the state is untouched
+        val before = dav.files[obj(sha256Hex(bytes("old")))]!!
+        a.states.syncAll(library, automatic = false)
+        assertEquals(a.manual.rom, StateMeta.parse(dav.files[key]!!.bytes)!!.rom)
+        assertEquals(before, dav.files[obj(sha256Hex(bytes("old")))])
+        // and now another device with the same ROM can pull it
+        assertEquals(1, rig(dav, "B").states.syncAll(library, automatic = false).manualPulled.size)
+    }
+
+    @Test
     fun aTruncatedSlotIsNeverUploaded() {
         val r = rig()
         r.manual.put(".state", bytes("truncated"), 1_000)
