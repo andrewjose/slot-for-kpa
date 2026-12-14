@@ -1197,11 +1197,12 @@ internal class CloudUi(
         val (game, q) = list[index]
         val (deviceLines, cloudLines) = CloudUiText.stateQuestionCards(q, prefs.deviceName) { timeText(it) }
         screen("CHOOSE A SAVE STATE", CloudUiText.stateQuestionHeadline(game.title), scrollButtons = true) {
-            val deviceCard = dialog.addCard(deviceLines) { leave { resolveState(list, index, keepCloud = false) } }
-            val cloudCard = dialog.addCard(cloudLines) { leave { resolveState(list, index, keepCloud = true) } }
+            // L2: a tap on a card asks once more, like the save cards.
+            val deviceCard = dialog.addCard(deviceLines) { leave { confirmStateCard(list, index, keepCloud = false) } }
+            val cloudCard = dialog.addCard(cloudLines) { leave { confirmStateCard(list, index, keepCloud = true) } }
             go("KEEP CLOUD") { resolveState(list, index, keepCloud = true) }
             go("KEEP THIS DEVICE") { resolveState(list, index, keepCloud = false) }
-            go("LATER") {}
+            go("LATER") { stateFlow(list, index + 1) } // L1: on to the next question
             try {
                 gameLoader.execute {
                     val png = try { states.devicePicture(game) } catch (e: Exception) { null }
@@ -1218,6 +1219,14 @@ internal class CloudUi(
                 }
                 if (bmp != null) ui { cloudCard.setPicture(bmp) }
             }, "slot-cloud-state-picture").apply { isDaemon = true }.start()
+        }
+    }
+
+    private fun confirmStateCard(list: List<Pair<LibraryGame, fyi.slot.konkr.saves.cloud.StateIndex.Question>>, index: Int, keepCloud: Boolean) {
+        val game = list[index].first
+        screen("CHOOSE A SAVE STATE", CloudUiText.stateCardConfirm(game.title, keepCloud), onExit = { stateFlow(list, index) }) {
+            go(if (keepCloud) "USE THE CLOUD STATE" else "KEEP THIS DEVICE'S STATE") { resolveState(list, index, keepCloud) }
+            go("BACK") { stateFlow(list, index) }
         }
     }
 

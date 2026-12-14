@@ -1060,4 +1060,89 @@ class CloudStatesTest {
         hold = null
         assertEquals(listOf("Zelda"), kpa.states.syncAll(library, automatic = false).asked)
     }
+
+    // -- S-ASK review fixes ------------------------------------------------------------------------
+
+    @Test
+    fun m1ADeclinedCloudStateIsNotAskedAboutAgainButThisDevicesGoesUp() {
+        val (dav, _, kpa) = bothChanged()
+        kpa.index.setDeclined("mGBA", "Zelda", sha256Hex("S_ODIN".toByteArray())) // turned down at the launch offer
+        val r = kpa.states.pushAfterExit(game, true)
+        assertTrue(r.asked.isEmpty())
+        assertEquals(listOf("Zelda"), r.pushed)
+        assertEquals("S_KPA", dav.text(statePath))
+        assertEquals("S_ODIN", dav.text(StateLayout.kept("mGBA", "Zelda", sha256Hex("S_ODIN".toByteArray()))))
+        assertTrue(kpa.states.questions().isEmpty())
+    }
+
+    @Test
+    fun m2KeepThisDeviceClearsAPrefetchedCloudStateAndItIsNotOfferedAgain() {
+        val (_, _, kpa) = bothChanged()
+        // before KPA's own new state: the cloud's was fetched while it played (a plain pull then)
+        kpa.local.states["mGBA/Zelda"] = "S0".toByteArray()
+        kpa.local.mtimes["mGBA/Zelda"] = 60_000L
+        playing = true
+        kpa.states.prefetch(game)
+        playing = false
+        assertNotNull(kpa.states.launchCheck(game, network = false, deadlineNanos = 0L)) // the waiting copy is offered
+        kpa.local.states["mGBA/Zelda"] = "S_KPA".toByteArray()
+        kpa.local.mtimes["mGBA/Zelda"] = 80_000L
+        kpa.states.pushAfterExit(game, true)
+        assertEquals(CloudStates.StateResolve.Done, kpa.states.resolveQuestion(game, kpa.states.questions().single(), keepCloud = false))
+        assertNull(kpa.states.launchCheck(game, network = false, deadlineNanos = 0L))
+        assertEquals(sha256Hex("S_ODIN".toByteArray()), kpa.index.declined("mGBA", "Zelda"))
+    }
+
+    @Test
+    fun m3AQuestionCannotBeAnsweredPastTheSavesHoldAndIsClosedByIt() {
+        val (dav, _, kpa) = bothChanged()
+        kpa.states.pushAfterExit(game, true)
+        val q = kpa.states.questions().single()
+        hold = "the save needs your choice first (CHOOSE SAVES)"
+        val r = kpa.states.resolveQuestion(game, q, keepCloud = false)
+        assertTrue(r is CloudStates.StateResolve.Failed && r.message.contains("waits"))
+        assertEquals("S_ODIN", dav.text(statePath))
+        kpa.states.syncAll(library, automatic = false)
+        assertTrue(kpa.states.questions().isEmpty())
+        hold = null
+        assertEquals(listOf("Zelda"), kpa.states.syncAll(library, automatic = false).asked)
+    }
+
+    @Test
+    fun m4ANewQuestionIsCountedOnceAndATransientSkipKeepsIt() {
+        val (dav, _, kpa) = bothChanged()
+        assertEquals(listOf("Zelda"), kpa.states.pushAfterExit(game, true).asked)
+        val again = kpa.states.syncAll(library, automatic = false)
+        assertTrue(again.asked.isEmpty())
+        assertEquals(1, again.open)
+        // L3: the cloud sidecar is being rewritten (unknown): the question stays
+        dav.files[metaPath] = dav.files[metaPath]!!.let { StateFakeDav.Node("junk".toByteArray(), it.etag, it.mtime) }
+        kpa.states.syncAll(library, automatic = false)
+        assertEquals(1, kpa.states.questions().size)
+    }
+
+    @Test
+    fun m5TheRemoteMovingWhileAQuestionIsOpenMakesTheAnswerStale() {
+        val (dav, odin, kpa) = bothChanged()
+        kpa.states.pushAfterExit(game, true)
+        val q = kpa.states.questions().single()
+        odin.local.states["mGBA/Zelda"] = "S_ODIN2".toByteArray()
+        odin.local.mtimes["mGBA/Zelda"] = 99_000L
+        odin.states.pushAfterExit(game, true)
+        assertEquals(CloudStates.StateResolve.Stale, kpa.states.resolveQuestion(game, q, keepCloud = true))
+        assertArrayEquals("S_KPA".toByteArray(), kpa.local.states["mGBA/Zelda"])
+        assertEquals("S_ODIN2", dav.text(statePath))
+    }
+
+    @Test
+    fun m6OnlyTheLocalStateGoesWithTheSaveItIsPushedAndTheCloudsKept() {
+        val r = rig()
+        r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
+        seedRemote(r.dav, "OTHER-STATE".toByteArray(), sha256Hex("OLD-SAVE".toByteArray()), made = 100)
+        r.local.states["mGBA/Zelda"] = "MINE".toByteArray()
+        val rep = r.states.syncAll(library, true)
+        assertEquals(listOf("Zelda"), rep.pushed)
+        assertTrue(rep.asked.isEmpty())
+        assertEquals("OTHER-STATE", r.dav.text(StateLayout.kept("mGBA", "Zelda", sha256Hex("OTHER-STATE".toByteArray()))))
+    }
 }

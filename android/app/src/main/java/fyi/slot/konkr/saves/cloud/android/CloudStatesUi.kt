@@ -843,18 +843,30 @@ internal class CloudStatesUi(
 
     // --- 3.0.20 (S-ASK) eject-state questions ---------------------------------------------------
 
-    /** How many eject-state questions are open (any thread; a file read on first use). */
+    /**
+     * M5: how many eject-state questions can be answered now: exactly what [stateQuestions] lists (none while Sync
+     * save states is off). Any thread (the library is read on the game loader).
+     */
     fun questionCount(): Int = try {
-        engine(anyMode = true)?.questions()?.size ?: 0
+        if (!statePrefs.syncStates) 0 else localIo.call { stateQuestions().size }
     } catch (e: Exception) {
         0
     }
 
-    /** The open questions with their library games (game loader); questions of games not in the library are left out. */
+    /**
+     * The open questions with their library games (game loader). M5: a question of a game that is no longer in a
+     * (non-empty) library is closed (the next sync asks again if it still applies); none while states sync is off.
+     */
     fun stateQuestions(): List<kotlin.Pair<LibraryGame, StateIndex.Question>> {
+        if (!statePrefs.syncStates) return emptyList()
         val e = engine(anyMode = true) ?: return emptyList()
         val games = saves.library().games
-        return e.questions().mapNotNull { q -> games.firstOrNull { it.core == q.core && it.saveStem == q.stem }?.let { it to q } }
+        val out = ArrayList<kotlin.Pair<LibraryGame, StateIndex.Question>>()
+        for (q in e.questions()) {
+            val g = games.firstOrNull { it.core == q.core && it.saveStem == q.stem }
+            if (g != null) out.add(g to q) else if (games.isNotEmpty()) e.closeQuestion(q.core, q.stem)
+        }
+        return out
     }
 
     /** The player's answer (network thread, inside a run). */

@@ -28,6 +28,8 @@ Final review fixes: leftover autosave files from a kill or a full disk are clean
 
 **Eject states ask when both changed (approved by Andrew).** When this device's resume state and the cloud's both changed since this device last synced it, and both go with the save this device has, slot. asks in CHOOSE SAVES (cards with picture, time, size, device; KEEP CLOUD / KEEP THIS DEVICE / LATER) instead of taking the newer one; the loser is kept (cloud: `.a-<hash>.state` on the server; this device: autosave backups). The question survives a restart, nothing moves while it is open, and it waits until the game's save question is answered. Manual states are unchanged. 3.0.19 devices still decide by time: update all devices. See `docs/cloud-states.md` section 7.
 
+S-ASK review fixes: a state you turned down is never asked about again; answering respects the save's own question; one toast per new question; LATER goes on to the next question and tapped cards confirm; the count matches what can be answered.
+
 Stage 2/3, UI:
 - **CHOOSE A SAVE cards.** Each copy is a card with the picture of its paired resume state (when there is one), size, saved time, device and what is special about it; tap a card (touch) or select it to choose, with one confirmation. The old rows stay; the controller works as before. Eject state pictures go to the server as create-only `<stem>.p-<hash>.png`.
 - **SYNC THIS GAME** (Save Backups): one game, saves then states, in every Sync Mode once a server is set; a paused game only after "sync it this once".

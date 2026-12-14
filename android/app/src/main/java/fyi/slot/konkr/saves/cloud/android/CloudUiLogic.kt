@@ -366,6 +366,13 @@ internal object CloudUiText {
         is fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Failed -> "Couldn't apply the choice for $title's save state: ${r.message}"
     }
 
+    /** L2: the confirmation after a state card was tapped. */
+    fun stateCardConfirm(title: String, keepCloud: Boolean): String = if (keepCloud) {
+        "Use the cloud's save state of $title on this device? This device's state is kept in the autosave backups (RESTORE AUTOSAVE)."
+    } else {
+        "Keep this device's save state of $title and upload it? The cloud's state is kept on the server as a copy that is never overwritten."
+    }
+
     fun stateAskedToast(title: String): String =
         "The save state of $title changed here and in the cloud: choose one (Settings > Library > Cloud Saves > CHOOSE SAVES)."
 

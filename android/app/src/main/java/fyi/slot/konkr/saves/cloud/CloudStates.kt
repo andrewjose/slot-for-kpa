@@ -506,11 +506,20 @@ internal class StateIndex(private val file: File?, private val account: String) 
 
     fun questions(): List<Question> = synchronized(lock) { questions.values.toList() }
 
-    fun setQuestion(core: String, stem: String, q: Question?) {
-        if (q == null && question(core, stem) == null) return
-        update(core, stem, q?.let { it.remoteEtag + it.remoteDevice }.orEmpty()) {
-            if (q == null) questions.remove(id(core, stem)) else questions[id(core, stem)] = q
+    /**
+     * Stores or closes a question. Returns true when [q] is NEW (no question before, or another pair of shas: M4, the
+     * player is told once per new question), false when it was already open with the same shas (or [q] is null), and
+     * null when it could not be stored (L4).
+     */
+    fun setQuestion(core: String, stem: String, q: Question?): Boolean? {
+        val before = question(core, stem)
+        if (q == null) {
+            if (before != null) update(core, stem) { questions.remove(id(core, stem)) }
+            return false
         }
+        if (!storable(core, stem, q.remoteEtag + q.remoteDevice)) return null
+        update(core, stem, q.remoteEtag + q.remoteDevice) { questions[id(core, stem)] = q }
+        return before == null || before.localSha != q.localSha || before.remoteSha != q.remoteSha
     }
 
     init {
@@ -696,8 +705,11 @@ internal class StateReport {
         if (CancelScope.stopped() == null) errors.add(message) else problems++
     }
 
-    /** 3.0.20 (S-ASK): games whose eject state now waits for the player's choice (CHOOSE SAVES). */
+    /** 3.0.20 (S-ASK): games whose eject state got a NEW question in this run (CHOOSE SAVES; one toast each). */
     val asked = ArrayList<String>()
+
+    /** M4: questions that were already open and still are (counted, never toasted again). */
+    var open: Int = 0
 
     /** Cloud states downloaded while a game ran: offered at that game's next launch. */
     val waiting = ArrayList<String>()
@@ -727,7 +739,7 @@ internal class StateReport {
 internal data class StatePlan(val cloudOnly: Int, val deviceOnly: Int, val both: Int) {
     fun message(): String = if (cloudOnly + deviceOnly + both == 0) "" else
         " Save states: $cloudOnly only on the server, $deviceOnly only on this device, $both on both " +
-            "(the newer one is used; a replaced state is kept on this device)."
+            "(when both differ and go with your save you choose which to keep; a replaced state is kept)."
 }
 
 /** A newer cloud state for the game about to start. */
@@ -1071,9 +1083,13 @@ internal class CloudStates(
             val remoteSide = remote?.meta?.let { StateSide(it.sha256, it.size, it.madeMs, it.save) }
             var action = StateDecide.decide(localSide, remote != null, remoteSide, index.base(core, stem)?.sha, save, skewed())
             if (action == StateAction.PULL && remote?.meta?.sha256 == index.declined(core, stem)) action = StateAction.NOTHING
+            // M1: the player already turned this cloud state down (launch offer or KEEP THIS DEVICE): that answer
+            // stands, so it is this device's state that goes up (with the hold and S2 checks; the cloud's kept as .a-).
+            if (action == StateAction.ASK && remote?.meta?.sha256 == index.declined(core, stem)) action = StateAction.PUSH
             if (pullOnly && action != StateAction.PULL) return
-            // S-ASK: a question that no longer applies (one side moved on, or both are the same now) is closed.
-            if (action != StateAction.ASK) index.setQuestion(core, stem, null)
+            // S-ASK / L3: a question that no longer applies (one side moved on, both are the same now, or neither goes
+            // with the save) is closed; a transient skip (sidecar being written, too big, smaller) leaves it as it is.
+            if (action in CLOSES_QUESTION) index.setQuestion(core, stem, null)
             when (action) {
                 StateAction.NOTHING -> {}
                 StateAction.RECORD_BASE -> {
@@ -1125,13 +1141,22 @@ internal class CloudStates(
                         "its save could not be checked"
                     }
                     if (hold != null) {
+                        // M3: an open question is closed while the save is not clean (it comes back once it is), so
+                        // it can never be answered past the save's own question.
+                        index.setQuestion(core, stem, null)
                         report.skipped.add("${game.title}: state question waits: $hold")
                     } else {
                         val m = remote!!.meta!!
-                        index.setQuestion(core, stem, StateIndex.Question(core, stem, localSide!!.sha, localSide.size, localSide.madeMs,
+                        val fresh = index.setQuestion(core, stem, StateIndex.Question(core, stem, localSide!!.sha, localSide.size, localSide.madeMs,
                             m.sha256, remote.entry.etag.orEmpty(), m.size, m.madeMs, StateMeta.clean(m.device)))
-                        report.asked.add(game.title)
-                        log("cloud states: ${game.title}: both eject states changed; the player chooses")
+                        when (fresh) {
+                            true -> {
+                                report.asked.add(game.title) // M4: told once per new question
+                                log("cloud states: ${game.title}: both eject states changed; the player chooses")
+                            }
+                            false -> report.open++
+                            null -> report.skipped.add("${game.title}: the state question could not be stored") // L4
+                        }
                     }
                 }
                 StateAction.SKIP_SMALLER -> report.skipped.add("${game.title}: the newer state is much smaller than the one it would replace")
@@ -1400,6 +1425,11 @@ internal class CloudStates(
     /** The open eject-state questions (persisted). */
     fun questions(): List<StateIndex.Question> = index.questions()
 
+    /** M5: closes a question (its game left the library); the next sync asks again if it still applies. */
+    fun closeQuestion(core: String, stem: String) {
+        index.setQuestion(core, stem, null)
+    }
+
     sealed class StateResolve {
         object Done : StateResolve()
 
@@ -1417,6 +1447,13 @@ internal class CloudStates(
      */
     fun resolveQuestion(game: LibraryGame, q: StateIndex.Question, keepCloud: Boolean): StateResolve {
         if (isPlaying()) return StateResolve.Failed("a game is running")
+        // M3: never past the save's own question (or a fresh start / an exit push still running).
+        val hold = try {
+            saveHold(game)
+        } catch (e: Exception) {
+            "its save could not be checked"
+        }
+        if (hold != null) return StateResolve.Failed("state question waits: $hold")
         if (!tryLock(StateLimits.EXIT_LOCK_WAIT_MS)) return StateResolve.Failed("a state sync is running")
         try {
             val core = game.core
@@ -1446,11 +1483,20 @@ internal class CloudStates(
                     return StateResolve.Failed(report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "not put in place")
                 }
             } else {
+                // M3 / S2: the save must still be the one the decision was made with.
+                if (localIo.call { local.saveSha(game) } != save) {
+                    index.setQuestion(core, stem, null)
+                    return StateResolve.Stale
+                }
                 push(game, localSide!!, remote, report)
                 if (game.title !in report.pushed) {
                     return StateResolve.Failed(report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "upload failed")
                 }
+                // M2: the cloud state the player turned down is not offered or asked about again.
+                index.setDeclined(core, stem, q.remoteSha)
             }
+            // M2: a cloud state downloaded earlier for the launch offer is moot now, whichever was chosen.
+            clearWaiting(game)
             index.setQuestion(core, stem, null)
             log("cloud states: ${game.title}: question answered (${if (keepCloud) "cloud" else "this device"})")
             return StateResolve.Done
@@ -1675,6 +1721,11 @@ internal class CloudStates(
     }
 
     companion object {
+        /** L3: the actions that close an open eject-state question (anything else is transient and leaves it). */
+        private val CLOSES_QUESTION = setOf(
+            StateAction.RECORD_BASE, StateAction.PUSH, StateAction.PUSH_NEW, StateAction.PULL, StateAction.NOTHING, StateAction.UNDECIDED,
+        )
+
         /** CLOUD COPIES lists at most this many states per game (the eject one and the newest manual ones). */
         const val MAX_LISTED_STATES = 12
 
