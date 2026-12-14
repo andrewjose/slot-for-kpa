@@ -41,6 +41,7 @@ _Last updated 2026-12-13 by Claude (3.0.20 stage 1 committed on `wip/3.0.20`; st
 - Mixed fleet: every device must run 3.0.20 (section 11.4).
 
 ### PROGRESS
+- 2026-12-14: S-ASK third review polish 2a54ff0, Checks 49354799740 green. JVM 626 tests, 2 known ImportPlanTest stub failures.
 - 2026-12-14: S-ASK second review fixes (N1-N6) a5519b0, Checks 49353038027 green. JVM 626 tests, 2 known ImportPlanTest stub failures.
 - 2026-12-14: S-ASK review fixes (M1-M5, L1-L5) 1f36168, Checks 49350800254 green. JVM 621 tests, 2 known ImportPlanTest stub failures.
 - 2026-12-14: S-ASK (eject state asks when both changed, persisted questions, pair waits for the save) 172d19e, Checks 49347018467 green on re-run (first attempt: slot-gfx context_recovery failed with no Rust change; flaky). JVM 615 tests, 2 known ImportPlanTest stub failures. See docs/cloud-states.md 7.
