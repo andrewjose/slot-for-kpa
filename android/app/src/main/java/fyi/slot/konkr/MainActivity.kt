@@ -2348,6 +2348,7 @@ open class MainActivity : Activity() {
             var awaitingFirstPcm = false
             var rate = 0
             var requestedSpeed = 0
+            var stretchUnsupported = false
             var observedUnderruns = 0
             var audioProbeAt = 0L
             var emptyAudioReads = 0
@@ -2451,7 +2452,8 @@ open class MainActivity : Activity() {
                     // playback parameters; Fast Forward recreates the track.
                     if (speed != requestedSpeed && !playerLowLatency) {
                         requestedSpeed = speed
-                        try {
+                        var stretched = false
+                        if (!stretchUnsupported) try {
                             // Android time-stretches at the selected speed while preserving
                             // the ORIGINAL sample pitch (not chipmunk audio).
                             // If the Audio HAL cannot stretch, mute rather
@@ -2461,15 +2463,30 @@ open class MainActivity : Activity() {
                                 .setPitch(1.0f)
                                 .setAudioFallbackMode(PlaybackParams.AUDIO_FALLBACK_MODE_MUTE)
                             player.playbackParams = params
+                            stretched = true
                             nativeFastAudioSupported(true)
                             Log.i(TAG, "FF audio: speed=${speed / 1000f}x, pitch=1.0x")
                         } catch (error: Exception) {
-                            Log.w(TAG, "Pitch-preserving FF unsupported; silent fallback", error)
-                            nativeFastAudioSupported(false)
-                            try {
-                                player.playbackParams = PlaybackParams()
-                                    .setSpeed(1.0f).setPitch(1.0f)
-                            } catch (_: Exception) { }
+                            // 3.0.21 (Andrew's Odin, 2026-12-15): some devices refuse the
+                            // stretch with "arguments out of range", which used to leave FF
+                            // silent while the setting read On. Do not retry it every speed.
+                            stretchUnsupported = true
+                            Log.w(TAG, "Pitch-preserving FF unsupported at ${speed / 1000f}x; " +
+                                "falling back to a raised pitch", error)
+                        }
+                        if (!stretched) {
+                            // The plain resampler works on every device: the sped-up PCM
+                            // plays at N times the rate, so it keeps up, with a raised pitch.
+                            val pitched = (rate.toLong() * speed / 1000).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                            val status = try { player.setPlaybackRate(pitched) } catch (_: Exception) { AudioTrack.ERROR }
+                            if (status == AudioTrack.SUCCESS) {
+                                nativeFastAudioSupported(true)
+                                Log.i(TAG, "FF audio: speed=${speed / 1000f}x, pitch raised (no stretch)")
+                            } else {
+                                Log.w(TAG, "FF audio: playback rate $pitched Hz refused ($status); silent fallback")
+                                nativeFastAudioSupported(false)
+                                try { player.setPlaybackRate(rate) } catch (_: Exception) { }
+                            }
                         }
                     }
                     val sampleCount = nativeReadAudioInto(samples)
