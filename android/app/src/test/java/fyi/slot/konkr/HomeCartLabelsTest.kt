@@ -122,6 +122,12 @@ class HomeCartLabelsTest {
     fun neoGeoPocketAndWonderSwanCartsHaveTheirOwnShellAndLabelRegions() {
         assertEquals(25, HomeCartLabels.systemId(Systems.NGP))
         assertEquals(45, HomeCartLabels.systemId(Systems.WS))
+        // Color carts are separate ScreenScraper systems (82, 46); the extension picks, the sibling backs up.
+        fun named(platform: String, file: String) = HomeCartLabels.Rom("content://x", platform, file, file, 1, 1, "", "")
+        assertEquals(listOf(82, 25), HomeCartLabels.systemIds(named(Systems.NGP, "Dive Alert.ngc")))
+        assertEquals(listOf(25, 82), HomeCartLabels.systemIds(named(Systems.NGP, "Dive Alert.ngp")))
+        assertEquals(listOf(46, 45), HomeCartLabels.systemIds(named(Systems.WS, "Gunpey.wsc")))
+        assertEquals(listOf(45, 46), HomeCartLabels.systemIds(named(Systems.WS, "Gunpey.ws")))
         assertEquals("ngp", HomeCartLabels.shell(rom(Systems.NGP, "Metal Slug 1st Mission (World)")))
         assertEquals("ws", HomeCartLabels.shell(rom(Systems.WS, "Gunpey (Japan)")))
         // One shape across regions: the cart's own region first.

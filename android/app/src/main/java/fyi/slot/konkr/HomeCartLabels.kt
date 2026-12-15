@@ -75,6 +75,20 @@ internal object HomeCartLabels {
         else -> null
     }
 
+    /** ScreenScraper keeps the Color systems apart from the mono ones, and a
+     *  lookup under the wrong id finds nothing (3.0.21: NGPC and WSC carts got
+     *  no label). The cart's extension picks the id to ask first; the sibling
+     *  is the fallback, as dumps are often misnamed (.ngp holding a Color game,
+     *  .ws holding a WonderSwan Color one). */
+    internal fun systemIds(rom: Rom): List<Int> {
+        val ext = rom.filename.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        return when (rom.platform) {
+            Systems.NGP -> if (ext == "ngc" || ext == "ngpc") listOf(82, 25) else listOf(25, 82)
+            Systems.WS -> if (ext == "wsc") listOf(46, 45) else listOf(45, 46)
+            else -> listOfNotNull(systemId(rom.platform))
+        }
+    }
+
     private fun credentials(): Triple<String, String, String>? {
         fun read(value: String) = try {
             String(Base64.decode(value, Base64.DEFAULT), Charsets.UTF_8)
@@ -379,10 +393,21 @@ internal object HomeCartLabels {
 
     private fun lookup(rom: Rom, crc: String, creds: Triple<String, String, String>,
                        shouldContinue: () -> Boolean): Http {
+        var reply: Http? = null
+        for (system in systemIds(rom)) {
+            reply = lookup(rom, crc, creds, system, shouldContinue)
+            if (reply.code != 404 || !shouldContinue()) break
+            Thread.sleep(150L)
+        }
+        return reply ?: Http(404, ByteArray(0))
+    }
+
+    private fun lookup(rom: Rom, crc: String, creds: Triple<String, String, String>, system: Int,
+                       shouldContinue: () -> Boolean): Http {
         fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
         val (id, password, soft) = creds
         val url = "$API?devid=${enc(id)}&devpassword=${enc(password)}&softname=${enc(soft)}" +
-            "&output=json&romtype=rom&systemeid=${systemId(rom.platform)}&crc=$crc" +
+            "&output=json&romtype=rom&systemeid=$system&crc=$crc" +
             "&romnom=${enc(rom.filename.ifBlank { rom.title })}" +
             (if (rom.size > 0) "&romtaille=${rom.size}" else "")
         return get(url, MAX_JSON, shouldContinue)
