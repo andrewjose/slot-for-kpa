@@ -130,7 +130,7 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
 
     /**
      * 3.0.20 (G): the launch check's whole budget in ms (OPTIONS > LAUNCH CHECK BUDGET): only the
-     * values of [LaunchBudget.CHOICES] are accepted; default 2 s. Private, not exported.
+     * values of [LaunchBudget.CHOICES] are accepted; default 10 s (2 s before 3.0.21). Private, not exported.
      */
     var launchBudgetMs: Long
         get() = LaunchBudget.valid(store.getString(K_LAUNCH_BUDGET)?.toLongOrNull())

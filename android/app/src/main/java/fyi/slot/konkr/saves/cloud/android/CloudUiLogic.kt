@@ -127,7 +127,7 @@ internal object CloudUiText {
 
     const val OPTIONS_HELP = "Sync mode: OFF does nothing. MANUAL syncs only when you press SYNC NOW. " +
         "AUTOMATIC also checks the cloud before a launch and uploads when you eject. " +
-        "Wait for cloud check (AUTOMATIC only) makes a launch wait for the cloud, up to the LAUNCH CHECK BUDGET (2 s by default). " +
+        "Wait for cloud check (AUTOMATIC only) makes a launch wait for the cloud, up to the LAUNCH CHECK BUDGET (10 s by default). " +
         "Sync save states also sends the state slot. makes when you eject (AUTOMATIC) or on SYNC NOW, " +
         "so another device can resume from that moment (with the save it goes with)."
 

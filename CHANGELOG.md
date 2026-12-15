@@ -7,6 +7,8 @@ This changelog covers the public releases of slot. for Android, an Android port 
 - **Screen Size no longer shows Integer while an LCD Effect is on.** Pixel Transparency and Sunlight Shimmer already ran at any size (since 2026-11-26); Settings > Systems > <system> > Screen Size still displayed Integer whenever the system had an effect on. It now shows the system's own Screen Size, so it can be read and changed with an effect on (Andrew, 2026-12-14). Not verified on a device.
 - **Game Boy and Game Boy Color fresh-install defaults:** Screen Size Original Ratio (was Integer), Dot Matrix (Color) / Dot Matrix with Pixel Transparency as before, and Color Correction now on for the original Game Boy too (it already was for the Color). Applies to a fresh install and Settings > Reset to Fresh Install only; existing choices are never changed (Andrew, 2026-12-14). Not verified on a device.
 
+- **Launch check waits up to 10 s by default (was 2 s)** for the cloud (OPTIONS > LAUNCH CHECK BUDGET; applies with Wait for cloud check on). A budget you already chose (2/5/10/20 s) is kept; an unset one now means 10 s. A dead server therefore delays a launch by up to 10 s, then the game starts with "Cloud saves not checked" as before (Andrew, 2026-12-14). Not verified on a device.
+
 ## v3.0.20 (2026-12-14)
 
 Stage 1, safety (after an independent robustness review of 3.0.19). Not verified on device; Android glue compiled by CI only.

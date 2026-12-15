@@ -230,11 +230,14 @@ class CloudGuardsTest {
     }
 
     @Test fun g0LaunchBudgetChoices() {
-        assertEquals(2_000L, LaunchBudget.DEFAULT)
+        assertEquals(10_000L, LaunchBudget.DEFAULT)
         assertEquals(5_000L, LaunchBudget.next(2_000L))
         assertEquals(2_000L, LaunchBudget.next(20_000L))
-        assertEquals(2_000L, LaunchBudget.valid(1234L))
+        assertEquals(10_000L, LaunchBudget.valid(1234L))
+        assertEquals(10_000L, LaunchBudget.valid(null))
+        assertEquals(2_000L, LaunchBudget.valid(2_000L)) // a stored 2 s choice is kept
         assertEquals(300L, LaunchBudget.lockWaitMs(2_000L))
+        assertEquals(1_500L, LaunchBudget.lockWaitMs(10_000L))
         assertEquals(10_000L, LaunchBudget.timeouts(10_000L).totalMillis)
     }
 }

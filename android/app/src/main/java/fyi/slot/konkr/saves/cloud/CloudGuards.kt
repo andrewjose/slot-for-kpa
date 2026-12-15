@@ -128,7 +128,8 @@ internal object SizeGuard {
 internal object LaunchBudget {
     /** OPTIONS > LAUNCH CHECK BUDGET cycles these (ms). */
     val CHOICES: List<Long> = listOf(2_000L, 5_000L, 10_000L, 20_000L)
-    const val DEFAULT: Long = 2_000L
+    /** 10 s since 3.0.21 (Andrew, 2026-12-14); 2 s before. A stored 2/5/10/20 s choice is kept. */
+    const val DEFAULT: Long = 10_000L
 
     fun next(current: Long): Long {
         val i = CHOICES.indexOf(current)
@@ -142,7 +143,7 @@ internal object LaunchBudget {
 
     /**
      * How long the launch check waits for a running sync: 15% of the budget (300 ms at the
-     * default 2 s, as before), never more than what is left.
+     * 2 s choice, 1.5 s at the 10 s default), never more than what is left.
      */
     fun lockWaitMs(budgetMs: Long): Long = budgetMs * 15L / 100L
 
