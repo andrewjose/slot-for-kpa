@@ -576,7 +576,7 @@ fn playstation_pages_and_its_rewind_default() {
 }
 
 #[test]
-fn an_lcd_effect_holds_games_at_integer() {
+fn an_lcd_effect_does_not_force_integer() {
     use crate::settings::LcdEffect;
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
@@ -614,16 +614,16 @@ fn an_lcd_effect_holds_games_at_integer() {
     assert!(!engine.lcd_effect_on(), "turned off for this game");
     engine.game_emulation = None;
 
-    // Settings > Systems: the size shows Integer and stays there.
+    // Settings > Systems: with an effect on, the row shows the system's own
+    // size, not Integer (Andrew, 2026-12-14).
     let at = Platform::Gbc as usize;
     engine.system_video_modes[at] = VideoMode::Stretch;
     engine.overlay = ShelfOverlay::ScreenSystemSettings { platform: Platform::Gbc, row: 0 };
-    assert_eq!(engine.setting_value(SCREEN_SIZE_KEY), Some(SCREEN_SIZE_VALUE));
-    engine.cycle_system_video_mode(Platform::Gbc, false);
-    assert_eq!(engine.system_video_modes[at], VideoMode::Stretch, "the choice is kept");
-    engine.settings.lcd_effect_gbc = LcdEffect::Off;
-    assert_eq!(engine.setting_value(SCREEN_SIZE_KEY), Some(SCREEN_SIZE_VALUE + 2),
-        "off again: the system's own size");
+    for effect in [LcdEffect::Transparency, LcdEffect::Sunlight, LcdEffect::Off] {
+        engine.settings.lcd_effect_gbc = effect;
+        assert_eq!(engine.setting_value(SCREEN_SIZE_KEY), Some(SCREEN_SIZE_VALUE + 2),
+            "{effect:?}: the system's own size");
+    }
 }
 
 #[test]
