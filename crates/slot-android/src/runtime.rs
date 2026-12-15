@@ -7100,10 +7100,8 @@ impl Engine {
             self.game_settings()
         } else { self.settings.clone() };
         let video = match self.overlay {
-            // An LCD Effect holds the system's games at Integer.
-            ShelfOverlay::ScreenSystemSettings { platform, .. }
-                if self.settings.lcd_effect_for(platform) != crate::settings::LcdEffect::Off =>
-                VideoMode::Actual,
+            // An LCD Effect no longer holds a size (Andrew, 2026-12-14): the
+            // row shows the system's own Screen Size.
             ShelfOverlay::ScreenSystemSettings { platform, .. } =>
                 self.system_video_modes[platform as usize],
             _ => self.video_mode,

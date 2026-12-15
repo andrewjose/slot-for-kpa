@@ -2,6 +2,10 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.21 (unreleased)
+
+- **Screen Size no longer shows Integer while an LCD Effect is on.** Pixel Transparency and Sunlight Shimmer already ran at any size (since 2026-11-26); Settings > Systems > <system> > Screen Size still displayed Integer whenever the system had an effect on. It now shows the system's own Screen Size, so it can be read and changed with an effect on (Andrew, 2026-12-14). Not verified on a device.
+
 ## v3.0.20 (2026-12-14)
 
 Stage 1, safety (after an independent robustness review of 3.0.19). Not verified on device; Android glue compiled by CI only.
