@@ -565,6 +565,9 @@ const GB_PALETTE_TWB64_GAME_COM: u8 = 48;
 /// Original Slot 1.8.1 (#123): 0 means Fast Forward Off.
 pub const SPEEDS: [u8; 5] = [0, 2, 3, 4, 6];
 const NAME: &str = "slot-konkr-settings.json";
+/// Written by the personal build's PersonalDefaults.kt next to the settings:
+/// "show the personal wallpaper once" on an install that already had settings.
+pub const PERSONAL_WALLPAPER_PENDING: &str = "personal-wallpaper.pending";
 
 /// A settings or controls file that couldn't be read whole, for the first
 /// message after start (review 2026-11-29: it used to fall back to the
@@ -1121,6 +1124,19 @@ impl Settings {
                         dir.join("Wallpapers/user.png").is_file() {
                         s.wallpaper=WallpaperPick::File("user.png".into());
                     }
+                    // The personal build (PersonalDefaults.kt) asks, once, for
+                    // its wallpaper on an install that already had settings.
+                    // The marker goes only after the choice is saved, so a
+                    // failed save is tried again on the next start.
+                    let pending=dir.join(PERSONAL_WALLPAPER_PENDING);
+                    if pending.is_file() {
+                        if dir.join("Wallpapers/user.png").is_file() {
+                            s.wallpaper=WallpaperPick::File("user.png".into());
+                            if s.save(dir).is_ok() { let _ = fs::remove_file(&pending); }
+                        } else {
+                            let _ = fs::remove_file(&pending);
+                        }
+                    }
                     s
                 })
             })
@@ -1630,6 +1646,33 @@ pub fn frame_debt_mgba_cable(prev: f64, elapsed: f64, period: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pending_personal_wallpaper_applies_once_on_an_updated_install() {
+        let root=std::env::temp_dir().join(format!("slot-pw-{}",std::process::id()));
+        let _=std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Wallpapers")).unwrap();
+        let mut old=Settings::first_install_defaults_for_device(Device::KONKR);
+        old.wallpaper=WallpaperPick::Black;
+        old.save(&root).unwrap();
+        // No marker: the saved choice stays.
+        assert_eq!(Settings::load(&root).wallpaper, WallpaperPick::Black);
+        std::fs::write(root.join("Wallpapers/user.png"),b"png").unwrap();
+        std::fs::write(root.join(PERSONAL_WALLPAPER_PENDING),b"").unwrap();
+        assert_eq!(Settings::load(&root).wallpaper, WallpaperPick::File("user.png".into()));
+        assert!(!root.join(PERSONAL_WALLPAPER_PENDING).exists());
+        // Chosen again later: the marker is gone, so it is not forced back.
+        let mut chosen=Settings::load(&root);
+        chosen.wallpaper=WallpaperPick::Random;
+        chosen.save(&root).unwrap();
+        assert_eq!(Settings::load(&root).wallpaper, WallpaperPick::Random);
+        // A marker with no picture is dropped without changing the choice.
+        std::fs::remove_file(root.join("Wallpapers/user.png")).unwrap();
+        std::fs::write(root.join(PERSONAL_WALLPAPER_PENDING),b"").unwrap();
+        assert_eq!(Settings::load(&root).wallpaper, WallpaperPick::Random);
+        assert!(!root.join(PERSONAL_WALLPAPER_PENDING).exists());
+        let _=std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn an_unknown_shader_resets_only_that_field_and_keeps_a_copy() {

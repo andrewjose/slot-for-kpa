@@ -3799,22 +3799,15 @@ open class MainActivity : Activity() {
         // does, so Swap Menu A/B applies to this destructive question too.
         if (isDestroyed || isFinishing) return
         val dialog = SlotModalDialog(this, "RESET TO FRESH INSTALL",
-            "Every setting goes back to how a fresh install starts: wallpaper, " +
-                "shaders, bezels, Run-Ahead, the status bar, each system's default core and " +
-                "Screen Size. Your games, saves, save states, labels, folders and " +
-                "per-game choices stay. slot. restarts to apply it.")
-        // Safe first choices: an accidental A changes nothing. Exporting the
-        // saves first is the default (3.0.17); this question comes back after.
-        dialog.addButton("EXPORT SAVES FIRST") {
-            dialog.dismiss()
-            try {
-                saveUi.exportSaves(then = { askResetSettings() })
-            } catch (error: Exception) {
-                Log.e(TAG, "Cannot open Export Saves", error)
-                askResetSettings()
-            }
-        }
-        dialog.addButton("CANCEL") { dialog.dismiss() }
+            "RESETS: every setting, back to how a fresh install starts. That is the " +
+                "wallpaper, shaders, bezels, Run-Ahead, the status bar, and each system's " +
+                "default core and Screen Size.\n\n" +
+                "KEEPS: your games, saves, save states, labels, folders, per-game choices, " +
+                "orientation and a wallpaper you imported.\n\n" +
+                "A backup of each game's save is made first. slot. then restarts.")
+        // RESET first (Andrew, 2026-12-15): it is the point of the screen, and
+        // the saves are backed up automatically before it runs. Exporting
+        // them first stays one button away; CANCEL is last.
         dialog.addButton("RESET") {
             dialog.dismiss()
             // An automatic "reset" backup of each game's save first, on the
@@ -3841,6 +3834,16 @@ open class MainActivity : Activity() {
                 nativeResetSettings()
             }
         }
+        dialog.addButton("EXPORT SAVES FIRST") {
+            dialog.dismiss()
+            try {
+                saveUi.exportSaves(then = { askResetSettings() })
+            } catch (error: Exception) {
+                Log.e(TAG, "Cannot open Export Saves", error)
+                askResetSettings()
+            }
+        }
+        dialog.addButton("CANCEL") { dialog.dismiss() }
         dialog.show()
     }
 
