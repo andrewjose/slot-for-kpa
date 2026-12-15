@@ -345,11 +345,13 @@ class CloudUiLogicTest {
 
     @Test fun prefs320LaunchBudgetIsPrivateAndValidated() {
         val prefs = fyi.slot.konkr.saves.cloud.CloudPrefs(fyi.slot.konkr.saves.cloud.MemoryKeyValueStore(), "dev")
-        assertEquals(2_000L, prefs.launchBudgetMs)
+        assertEquals(10_000L, prefs.launchBudgetMs) // 3.0.21 default
         prefs.launchBudgetMs = 20_000L
         assertEquals(20_000L, prefs.launchBudgetMs)
+        prefs.launchBudgetMs = 2_000L
+        assertEquals(2_000L, prefs.launchBudgetMs) // a chosen 2 s is kept
         prefs.launchBudgetMs = 7L
-        assertEquals(2_000L, prefs.launchBudgetMs)
+        assertEquals(10_000L, prefs.launchBudgetMs)
         assertFalse(fyi.slot.konkr.saves.cloud.CloudPrefs.K_LAUNCH_BUDGET in prefs.exportableSettings().keys)
         assertFalse(fyi.slot.konkr.saves.cloud.CloudPrefs.K_LAUNCH_CHECK in prefs.exportableSettings().keys)
     }
