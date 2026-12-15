@@ -159,3 +159,13 @@ jobs:
           name: slot-test-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      # TEST ONLY: a DRAFT prerelease (invisible to the in-app updater and the
+      # public) so the APK can be fetched with the API; deleted after use.
+      - name: Draft test release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp android/app/build/outputs/apk/debug/app-debug.apk slot-aj-test.apk
+          gh release create "testdraft-3.0.21-test1-r${SLOT_FORK_RUN}" slot-aj-test.apk --draft --prerelease \
+            --target "$GITHUB_SHA" --title "draft test ${SLOT_FORK_RUN}" --notes "test build, not for release"
