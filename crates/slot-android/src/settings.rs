@@ -1018,9 +1018,9 @@ impl Settings {
         // Andrew's fresh-install set (2026-11-27): OLED Black (or his own
         // wallpaper, seeded by the personal build), the clock and battery on
         // the bottom bar with Wi-Fi and Bluetooth shown, Grid v2 with GBA
-        // colour on the GBA, Dot Matrix (Color) with Pixel Transparency on
-        // the Game Boys, every system's bezel, Run-Ahead 1. The GB/GBC core
-        // (Gambatte) and Integer size live in their own files:
+        // colour on the GBA, Dot Matrix (Color) with Pixel Transparency, Color
+        // Correction and Original Ratio on the Game Boys, every system's bezel, Run-Ahead 1. The GB/GBC core
+        // (Gambatte) and Original Ratio size live in their own files:
         // seed_fresh_install.
         Self {
             wallpaper: WallpaperPick::Black,
@@ -1031,6 +1031,7 @@ impl Settings {
             shader_gbc: Shader::DotMatrixColor,
             shader_gb: Shader::DotMatrix,
             colour_correction_gbc: true,
+            colour_correction_gb: true,
             lcd_effect_gba: LcdEffect::Off,
             lcd_effect_gbc: LcdEffect::Transparency,
             lcd_effect_gb: LcdEffect::Transparency,
@@ -1203,7 +1204,7 @@ impl Settings {
     pub fn is_fresh(dir: &Path) -> bool { !dir.join(NAME).exists() }
 
     /// The fresh-install choices kept outside the settings file: the Game
-    /// Boys' default core (Gambatte) and Screen Size (Integer). Only where
+    /// Boys' default core (Gambatte) and Screen Size (Original Ratio). Only where
     /// nothing was chosen yet.
     pub fn seed_fresh_install(dir: &Path) {
         use slot_store::Platform;
@@ -1217,7 +1218,7 @@ impl Settings {
                 &crate::video_mode::system_key(platform)).is_some();
             if !size_set {
                 let _ = crate::video_mode::write_system_mode(dir, platform,
-                    crate::video_mode::VideoMode::Actual);
+                    crate::video_mode::VideoMode::Aspect);
             }
         }
     }
@@ -1967,11 +1968,11 @@ mod tests {
         assert!(!s.clock_on_top);
         assert!(s.show_wifi && s.show_bluetooth && !s.show_integrations);
         // SCREEN: Grid v2 + GBA colour; Dot Matrix (Color) with Pixel
-        // Transparency on the Game Boys, Color Correction on the GBC.
+        // Transparency on the Game Boys, Color Correction on both, Original Ratio.
         assert_eq!(s.shader_for(Gba),Shader::LcdGridV2Gba);
         assert_eq!(s.shader_for(Gbc),Shader::DotMatrixColor);
         assert_eq!(s.shader_for(Gb),Shader::DotMatrix);
-        assert!(!s.colour_for(Gba) && s.colour_for(Gbc) && !s.colour_for(Gb));
+        assert!(!s.colour_for(Gba) && s.colour_for(Gbc) && s.colour_for(Gb));
         assert_eq!(s.lcd_effect_for(Gba),LcdEffect::Off);
         assert_eq!(s.lcd_effect_for(Gbc),LcdEffect::Transparency);
         assert_eq!(s.lcd_effect_for(Gb),LcdEffect::Transparency);
@@ -2024,11 +2025,11 @@ mod tests {
         assert_eq!(slot_store::ini::value(&root, slot_store::DEFAULT_CORE_FILE,
             slot_store::default_key(Platform::Nes)), None);
         assert_eq!(crate::video_mode::system_mode(&root, Platform::Gb, (960, 640)),
-            crate::video_mode::VideoMode::Actual);
+            crate::video_mode::VideoMode::Aspect);
         let _=fs::remove_dir_all(&root);
     }
     #[test]
-    fn a_fresh_install_seeds_gambatte_and_integer_for_the_game_boys() {
+    fn a_fresh_install_seeds_gambatte_and_original_ratio_for_the_game_boys() {
         use slot_store::Platform;
         let root=std::env::temp_dir().join(format!("slot-fresh-seed-{}", std::process::id()));
         let _=fs::remove_dir_all(&root);
@@ -2042,7 +2043,7 @@ mod tests {
             assert_eq!(slot_store::default_core(&root, platform), slot_store::Core::Gambatte);
         }
         assert_eq!(crate::video_mode::system_mode(&root, Platform::Gbc, (960, 640)),
-            crate::video_mode::VideoMode::Actual);
+            crate::video_mode::VideoMode::Aspect);
         assert_eq!(crate::video_mode::system_mode(&root, Platform::Gb, (960, 640)),
             crate::video_mode::VideoMode::Stretch);
         // The personal build's seeded wallpaper is the one shown.

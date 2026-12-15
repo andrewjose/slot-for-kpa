@@ -5,6 +5,7 @@ This changelog covers the public releases of slot. for Android, an Android port 
 ## v3.0.21 (unreleased)
 
 - **Screen Size no longer shows Integer while an LCD Effect is on.** Pixel Transparency and Sunlight Shimmer already ran at any size (since 2026-11-26); Settings > Systems > <system> > Screen Size still displayed Integer whenever the system had an effect on. It now shows the system's own Screen Size, so it can be read and changed with an effect on (Andrew, 2026-12-14). Not verified on a device.
+- **Game Boy and Game Boy Color fresh-install defaults:** Screen Size Original Ratio (was Integer), Dot Matrix (Color) / Dot Matrix with Pixel Transparency as before, and Color Correction now on for the original Game Boy too (it already was for the Color). Applies to a fresh install and Settings > Reset to Fresh Install only; existing choices are never changed (Andrew, 2026-12-14). Not verified on a device.
 
 ## v3.0.20 (2026-12-14)
 
