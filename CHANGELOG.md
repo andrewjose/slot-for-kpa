@@ -5,6 +5,7 @@ This changelog covers the public releases of slot. for Android, an Android port 
 ## v3.0.21 (unreleased)
 
 - Docs only: shader loader, 3-slot stacking and koko-aio implementation spec (`docs/shader-loader-spec.md`) plus the slang converter scripts (`tooling/shader-survey/slang/`). Nothing implemented yet.
+- **Internal, no visible change: OpenGL ES 3 and a GPU info line.** The player now asks Android for an ES 3 context (falls back to ES 2 when the device has none; same on the Linux framebuffer build) and writes one `gl:` line (GL version, renderer, vendor, key extensions, limits) to the Debug Log when graphics start and after a graphics recovery. Prepares the shader loader (stage 0). Not verified on a device.
 
 - **Screen Size no longer shows Integer while an LCD Effect is on.** Pixel Transparency and Sunlight Shimmer already ran at any size (since 2026-11-26); Settings > Systems > <system> > Screen Size still displayed Integer whenever the system had an effect on. It now shows the system's own Screen Size, so it can be read and changed with an effect on (Andrew, 2026-12-14). Not verified on a device.
 - **Personal build: the wallpaper now also applies once on an install that already had settings** (it only did on a truly fresh install). It is skipped if you picked a wallpaper picture of your own; after the one time it is yours to change (Andrew, 2026-12-15). Not verified on a device.

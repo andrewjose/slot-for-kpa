@@ -81,6 +81,51 @@ impl TestEgl {
             result
         }
     }
+
+    /// OpenGL ES 3.x surfaceless context (for ES-only shader work). `new()` stays desktop GL 3.3.
+    pub fn new_es() -> Self {
+        unsafe {
+            let lib = Library::new("libEGL.so.1").expect("Mesa EGL must be installed");
+            let platform = lib
+                .get::<unsafe extern "C" fn(u32, Ptr, *const isize) -> Ptr>(
+                    b"eglGetPlatformDisplay\0",
+                )
+                .unwrap();
+            let display = platform(0x31dd, std::ptr::null_mut(), std::ptr::null());
+            let initialize = lib
+                .get::<unsafe extern "C" fn(Ptr, *mut i32, *mut i32) -> u32>(b"eglInitialize\0")
+                .unwrap();
+            assert_ne!(
+                initialize(display, std::ptr::null_mut(), std::ptr::null_mut()),
+                0
+            );
+            let bind = lib
+                .get::<unsafe extern "C" fn(u32) -> u32>(b"eglBindAPI\0")
+                .unwrap();
+            assert_ne!(bind(0x30a0), 0); // EGL_OPENGL_ES_API
+            let create = lib
+                .get::<unsafe extern "C" fn(Ptr, Ptr, Ptr, *const i32) -> Ptr>(
+                    b"eglCreateContext\0",
+                )
+                .unwrap();
+            // EGL_NO_CONFIG_KHR is (EGLConfig)0: config selection fails for ES on surfaceless Mesa.
+            let context = create(
+                display,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                [0x3098, 3, 0x3038].as_ptr(),
+            );
+            assert!(!context.is_null(), "no OpenGL ES 3 context");
+            let mut result = Self {
+                lib,
+                display,
+                surface: std::ptr::null_mut(),
+                context,
+            };
+            result.make_current().unwrap();
+            result
+        }
+    }
 }
 impl Surface for TestEgl {
     fn make_current(&mut self) -> Result<(), GfxError> {

@@ -1820,6 +1820,8 @@ impl Engine {
         gpu.set_colour_correction(false);
         FF_AUDIO_ENABLED.store(settings.ff_sound, Ordering::Release);
         crate::debug_log::set_enabled(settings.debug_log);
+        // One `gl:` line per context creation (GL version, vendor, extensions, limits).
+        crate::debug_log::log(crate::debug_log::Level::Info, "SlotKONKR", &slot_gfx::gl_info().line());
         crate::settings::CoreExtras::store(&settings);
         let visuals_root = PATHS.lock().unwrap_or_else(|e| e.into_inner())
             .as_ref().map(|(root, _)| root.clone());

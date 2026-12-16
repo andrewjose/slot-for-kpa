@@ -19,6 +19,7 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSurfaceCreated(
                 eprintln!("slot-konkr: graphics recovery failed; session retained: {error}");
                 return 0;
             }
+            crate::debug_log::log(crate::debug_log::Level::Info, "SlotKONKR", &slot_gfx::gl_info().line());
             if let Some(session) = engine.game.as_ref() { engine.gpu.upload_game(session.frame()); }
             engine.last = Instant::now();
             engine.game_accum = 0.0;
