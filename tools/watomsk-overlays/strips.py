@@ -26,9 +26,9 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 STRIP_H = 96        # height of every strip PNG, padding included
-LOGO_H = 62         # height of the logo inside it
+LOGO_H = 76         # height of the logo inside it
 PAD_X = 20          # room left and right of the logo
-FADE = 7            # edge fade into the band's colour, in strip pixels
+FADE = 6            # edge fade into the band's colour, in strip pixels
 THRESHOLD = 90      # a pixel this far above the band colour is the logo
 # Per band: a lower threshold where a dim part would be cut (the NES grey
 # logo's subtitle peaks at 83 of 255). The bands with glow or hatching
