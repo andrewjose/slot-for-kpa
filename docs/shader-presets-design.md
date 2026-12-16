@@ -3,6 +3,8 @@
 Status: design for review (Opus, 2026-12-08). Repo state read: `feature/neogeo-geolith` at 5125bba (includes 3.0.11). Shader snapshot: libretro/glsl-shaders a350698 (2026-11-12).
 Scope (Andrew, corrected 2026-12-08 15:20): the loader ships in **both** builds; the libretro shader **pack is injected into the personal build only** (like `add_bios.py`), never the public CI APK. Users can also drop presets into a `Shaders` folder. "Update shaders" and slang (phase 2) come later.
 
+**Superseded for implementation by `docs/shader-loader-spec.md` (2026-12-15; includes stacking and koko-aio). Divergences are listed in its section B.2.**
+
 Everything below marked *measured* was run in this session: a Python/ctypes harness on a surfaceless Mesa EGL context (OpenGL ES 3.2, llvmpipe) that compiles every pass exactly as RetroArch's GLSL driver does on GLES, and a prototype multipass renderer that ran all compile-clean presets at 1440x1080 from a 256x224 test frame. Scripts: `/tmp/survey/{gles.py,survey.py,fixups.py,render.py}`, outputs `/tmp/survey/{out.json,final.json,r_all.jsonl,r_retry.jsonl,rel.json,bundle-list.txt,fail-list.txt}`, 480x360 captures of every rendered preset in `/tmp/survey/png/`. **These are in the cloud workspace only; copy them to the PC/repo (suggested `tools/shaders/`) before this session ends.**
 
 ---
