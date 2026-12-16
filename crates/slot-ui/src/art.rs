@@ -22,6 +22,50 @@ pub fn fit_label(path: &Path, w: u32, h: u32) -> Option<Vec<u8>> {
 
 const LABEL_SQUEEZE: f32 = 1.45;
 
+/// A scan within this much of the well's shape is just fitted (the same
+/// small squeeze as every other box); beyond it `fit_label_contain_rgba`
+/// shows the whole picture instead.
+pub(crate) const CONTAIN_TOLERANCE: f32 = 0.08;
+
+/// Whether a scan of `sw` x `sh` is off its `w` x `h` well by more than
+/// `CONTAIN_TOLERANCE` either way.
+pub(crate) fn off_shape(sw: u32, sh: u32, w: u32, h: u32) -> bool {
+    if sw == 0 || sh == 0 || w == 0 || h == 0 {
+        return false;
+    }
+    let ratio = (sw as f32 / sh as f32) / (w as f32 / h as f32);
+    !(1.0 / (1.0 + CONTAIN_TOLERANCE)..=1.0 + CONTAIN_TOLERANCE).contains(&ratio)
+}
+
+/// The whole scan in a `w` x `h` well, never cut and never stretched: it is
+/// scaled to fit (a full box scan, front and spine and back, or a square
+/// Japanese cover in a tall case) and the rest of the well is `bg` (the
+/// case's own colour), opaque. Transparent parts of the scan show `bg` too.
+pub(crate) fn fit_label_contain_rgba(src: &[u8], sw: u32, sh: u32, w: u32, h: u32, bg: [u8; 3]) -> Option<Vec<u8>> {
+    if sw == 0 || sh == 0 || w == 0 || h == 0 || src.len() < (sw * sh * 4) as usize {
+        return None;
+    }
+    let k = (w as f32 / sw as f32).min(h as f32 / sh as f32);
+    let (iw, ih) = (((sw as f32 * k).round() as u32).clamp(1, w), ((sh as f32 * k).round() as u32).clamp(1, h));
+    let scaled = crate::native_assets::resample(src, sw, sh, iw, ih);
+    let (ox, oy) = ((w - iw) / 2, (h - ih) / 2);
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for _ in 0..w * h {
+        out.extend_from_slice(&[bg[0], bg[1], bg[2], 255]);
+    }
+    for y in 0..ih {
+        for x in 0..iw {
+            let s = ((y * iw + x) * 4) as usize;
+            let d = (((y + oy) * w + x + ox) * 4) as usize;
+            let a = scaled[s + 3] as u32;
+            for c in 0..3 {
+                out[d + c] = ((scaled[s + c] as u32 * a + bg[c] as u32 * (255 - a) + 127) / 255) as u8;
+            }
+        }
+    }
+    Some(out)
+}
+
 pub(crate) fn fit_label_rgba(src: &[u8], sw: u32, sh: u32, w: u32, h: u32) -> Option<Vec<u8>> {
     if sw == 0 || sh == 0 || w == 0 || h == 0 {
         return None;
@@ -238,6 +282,96 @@ fn unpremultiply(rgba: &mut [u8]) {
         for c in &mut px[..3] {
             *c = ((*c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8;
         }
+    }
+}
+
+#[cfg(test)]
+mod contain_tests {
+    use super::*;
+
+    /// A white scan with a red frame (a sixteenth of its long side wide), so
+    /// a cut edge is visible and the frame survives the down-scale.
+    fn framed(sw: u32, sh: u32) -> Vec<u8> {
+        let t = sw.max(sh) / 16;
+        let mut v = vec![255u8; (sw * sh * 4) as usize];
+        for y in 0..sh {
+            for x in 0..sw {
+                if x < t || y < t || x >= sw - t || y >= sh - t {
+                    let i = ((y * sw + x) * 4) as usize;
+                    v[i..i + 3].copy_from_slice(&[200, 0, 0]);
+                }
+            }
+        }
+        v
+    }
+
+    /// Whether the red frame reaches each well edge (top, bottom, left,
+    /// right): some strongly red pixel in the outer two rows / columns.
+    fn frame_edges(out: &[u8], w: u32, h: u32) -> [bool; 4] {
+        let red = |x: u32, y: u32| {
+            let p = &out[((y * w + x) * 4) as usize..][..3];
+            p[0] > 150 && p[1] < 80
+        };
+        // Middle stretch only: a frame's top rows would otherwise
+        // count as its sides in the corners.
+        let any_row = |y| (w / 4..w - w / 4).any(|x| red(x, y));
+        let any_col = |x| (h / 4..h - h / 4).any(|y| red(x, y));
+        [any_row(0) || any_row(1), any_row(h - 1) || any_row(h - 2),
+         any_col(0) || any_col(1), any_col(w - 1) || any_col(w - 2)]
+    }
+
+    /// The Saturn well is 240 x 405 (0.5926). Whatever shape the scan has,
+    /// all four edges of its frame survive; the bars are the case colour.
+    #[test]
+    fn the_whole_scan_shows_at_three_aspect_ratios() {
+        let (w, h) = (240u32, 405u32);
+        let bg = [34u8, 34, 38];
+        // Full box scan (front + spine + back, wide), a square Japanese
+        // cover, a very tall strip.
+        for (sw, sh) in [(1000u32, 600u32), (512, 512), (200, 700)] {
+            let out = fit_label_contain_rgba(&framed(sw, sh), sw, sh, w, h, bg).unwrap();
+            assert_eq!(out.len(), (w * h * 4) as usize);
+            assert!(out.chunks_exact(4).all(|p| p[3] == 255), "{sw}x{sh} opaque");
+            let wide = sw as f32 / sh as f32 > w as f32 / h as f32;
+            let e = frame_edges(&out, w, h);
+            if wide {
+                assert!(e[2] && e[3], "{sw}x{sh}: left and right edges kept {e:?}");
+                // Letterbox bars above and below, in the case colour.
+                assert_eq!(&out[0..3], &bg, "{sw}x{sh} top bar");
+                assert_eq!(&out[(((h - 1) * w) * 4) as usize..][..3], &bg, "{sw}x{sh} bottom bar");
+            } else {
+                assert!(e[0] && e[1], "{sw}x{sh}: top and bottom edges kept {e:?}");
+                assert_eq!(&out[((h / 2 * w) * 4) as usize..][..3], &bg, "{sw}x{sh} left bar");
+            }
+        }
+    }
+
+    /// The old fit cut the sides of the same wide scan; contain does not.
+    #[test]
+    fn the_old_fit_lost_what_contain_keeps() {
+        let (sw, sh) = (512u32, 512u32);
+        let old = fit_label_rgba(&framed(sw, sh), sw, sh, 240, 405).unwrap();
+        let old_edges = frame_edges(&old, 240, 405);
+        assert!(!old_edges[2] && !old_edges[3], "the old fit cut the square cover's sides: {old_edges:?}");
+        let new = fit_label_contain_rgba(&framed(sw, sh), sw, sh, 240, 405, [34, 34, 38]).unwrap();
+        let e = frame_edges(&new, 240, 405);
+        assert!(e[2] && e[3]);
+    }
+
+    #[test]
+    fn a_scan_of_the_wells_shape_is_left_to_the_plain_fit() {
+        assert!(!off_shape(512, 864, 240, 405));
+        assert!(!off_shape(512, 852, 240, 405));
+        assert!(off_shape(512, 512, 240, 405));
+        assert!(off_shape(1000, 600, 240, 405));
+        assert!(off_shape(300, 864, 240, 405));
+    }
+
+    #[test]
+    fn transparent_parts_of_a_scan_show_the_case_colour() {
+        let src = vec![0u8; 100 * 100 * 4];
+        let out = fit_label_contain_rgba(&src, 100, 100, 50, 80, [10, 20, 30]).unwrap();
+        assert!(out.chunks_exact(4).all(|p| p == [10, 20, 30, 255]));
     }
 }
 

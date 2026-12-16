@@ -316,10 +316,23 @@ fn plain_label_art(cart: &Cart, w: u32, h: u32) -> Option<Vec<u8>> {
         }),
         Body::Home(m) => {
             let (src, sw, sh) = art::decode(path)?;
-            label_fits(m, sw, sh).then(|| art::fit_label_rgba(&src, sw, sh, w, h)).flatten()
+            label_fits(m, sw, sh).then(|| fit_home_label(cart, m, &src, sw, sh, w, h)).flatten()
         }
         _ => art::cover(path, w, h),
     }
+}
+
+/// A home mould's label at its well's texels. The Saturn cases (the tall
+/// US one and the square Japanese one) are sold with scans of every shape
+/// (a full box with its back, a square cover in the tall case, a tall one
+/// in the square case): one off the well's shape by more than 8% is shown
+/// whole, letterboxed on the case's own colour, instead of squeezed and
+/// cut; the rest, and every other system, keep the front-cover fit.
+fn fit_home_label(cart: &Cart, m: HomeMould, src: &[u8], sw: u32, sh: u32, w: u32, h: u32) -> Option<Vec<u8>> {
+    if matches!(m, HomeMould::Saturn | HomeMould::BoxSq) && art::off_shape(sw, sh, w, h) {
+        return art::fit_label_contain_rgba(src, sw, sh, w, h, shell_for(cart).colour);
+    }
+    art::fit_label_rgba(src, sw, sh, w, h)
 }
 
 /// Whether a label picture has its well's shape near enough: a Neo Geo
@@ -465,7 +478,7 @@ pub fn label_art_from_rgba(cart: &Cart, src: &[u8], sw: u32, sh: u32) -> Option<
             mask_disc_face(&mut rgba, w, h);
             rgba
         }),
-        Body::Home(m) => label_fits(m, sw, sh).then(|| art::fit_label_rgba(src, sw, sh, w, h)).flatten(),
+        Body::Home(m) => label_fits(m, sw, sh).then(|| fit_home_label(cart, m, src, sw, sh, w, h)).flatten(),
         _ => art::cover_rgba(src, sw, sh, w, h),
     }
 }
@@ -1141,5 +1154,87 @@ mod disc_tests {
         let m = home::mask(HomeMould::Disc);
         assert_eq!(m[0], 0);
         assert!(m.iter().filter(|a| **a == 255).count() > 60_000);
+    }
+}
+
+#[cfg(test)]
+mod saturn_whole_box_tests {
+    use super::*;
+
+    fn cart(platform: Platform, stem: &str) -> Cart {
+        Cart {
+            platform,
+            stem: stem.into(),
+            rom: "game.chd".into(),
+            label: None,
+            title: String::new(),
+            code: String::new(),
+            shell: None,
+            battery: false,
+        }
+    }
+
+    /// White scan, red frame a sixteenth of the long side wide.
+    fn framed(sw: u32, sh: u32) -> Vec<u8> {
+        let t = sw.max(sh) / 16;
+        let mut v = vec![255u8; (sw * sh * 4) as usize];
+        for y in 0..sh {
+            for x in 0..sw {
+                if x < t || y < t || x >= sw - t || y >= sh - t {
+                    let i = ((y * sw + x) * 4) as usize;
+                    v[i..i + 3].copy_from_slice(&[200, 0, 0]);
+                }
+            }
+        }
+        v
+    }
+
+    fn red_at_edges(out: &[u8], w: u32, h: u32) -> (bool, bool, bool, bool) {
+        let red = |x: u32, y: u32| {
+            let p = &out[((y * w + x) * 4) as usize..][..3];
+            p[0] > 150 && p[1] < 80
+        };
+        let row = |y| (w / 4..w - w / 4).any(|x| red(x, y));
+        let col = |x| (h / 4..h - h / 4).any(|y| red(x, y));
+        (row(0) || row(1), row(h - 1) || row(h - 2), col(0) || col(1), col(w - 1) || col(w - 2))
+    }
+
+    /// Both Saturn cases show a scan of any shape whole: the tall US one and
+    /// the square Japanese one, at three aspect ratios each.
+    #[test]
+    fn saturn_cases_show_the_whole_scan() {
+        for (stem, mould) in [("Game (USA)", HomeMould::Saturn), ("Game (Japan)", HomeMould::BoxSq)] {
+            let mut c = cart(Platform::Saturn, stem);
+            c.shell = crate::home::home_shell(Platform::Saturn, stem, "", "");
+            assert_eq!(body_of(&c), Body::Home(mould), "{stem}");
+            let (lw, lh) = label_size(&c);
+            let (w, h) = (px(lw), px(lh));
+            for (sw, sh) in [(1000u32, 600u32), (512, 512), (300, 864)] {
+                let out = label_art_from_rgba(&c, &framed(sw, sh), sw, sh).unwrap();
+                assert_eq!(out.len(), (w * h * 4) as usize);
+                let (t, b, l, r) = red_at_edges(&out, w, h);
+                let on_well_x = !art::off_shape(sw, sh, w, h) || sw as f32 / sh as f32 > w as f32 / h as f32;
+                let on_well_y = !art::off_shape(sw, sh, w, h) || sw as f32 / sh as f32 <= w as f32 / h as f32;
+                // The frame reaches the edge the scan fills, and the scan is
+                // never cut on the other: the bars are the case's colour.
+                if on_well_x {
+                    assert!(l && r, "{stem} {sw}x{sh}: sides kept");
+                }
+                if on_well_y {
+                    assert!(t && b, "{stem} {sw}x{sh}: top and bottom kept");
+                }
+            }
+        }
+    }
+
+    /// Other systems keep the front-cover fit, byte for byte.
+    #[test]
+    fn other_systems_keep_the_front_cover_fit() {
+        let c = cart(Platform::Psx, "Game (USA)");
+        let (lw, lh) = label_size(&c);
+        let (w, h) = (px(lw), px(lh));
+        let src = framed(900, 700);
+        let got = label_art_from_rgba(&c, &src, 900, 700).unwrap();
+        assert_eq!(got, art::fit_label_rgba(&src, 900, 700, w, h).unwrap());
     }
 }
