@@ -106,6 +106,10 @@ pub enum Fit {
     Overscale(f32),
     /// The whole screen.
     Stretch,
+    /// `Aspect` within the top `frac` of the screen's height (the system's
+    /// logo strip takes the rest, 3.0.21): the picture is fitted into
+    /// `out.w x out.h * frac`; the caller puts it at the top (`set_top`).
+    Inset(f32, f32),
 }
 
 /// The texture window that shows a `tex`-sized frame at `fit` on an
@@ -119,6 +123,11 @@ pub fn fit_window(fit: Fit, tex: (u32, u32), out: (f32, f32)) -> [f32; 4] {
         Fit::Aspect(aspect) => {
             let a = picture(aspect);
             if oh * a <= ow { (oh * a, oh) } else { (ow, ow / a) }
+        }
+        Fit::Inset(aspect, frac) => {
+            let a = picture(aspect);
+            let room = oh * frac.clamp(0.05, 1.0);
+            if room * a <= ow { (room * a, room) } else { (ow, ow / a) }
         }
         Fit::Overscale(aspect) => {
             let a = picture(aspect);
@@ -489,7 +498,7 @@ impl GamePass {
         if self.top { window[1] = 0.0; }
         let v = koko_v(out, window);
         let aspect = match self.fit {
-            Fit::Aspect(a) | Fit::Integer(a) | Fit::Overscale(a) if a > 0.0 => a,
+            Fit::Aspect(a) | Fit::Integer(a) | Fit::Overscale(a) | Fit::Inset(a, _) if a > 0.0 => a,
             _ => self.size.0 as f32 / self.size.1.max(1) as f32,
         };
         let Some(tex) = self.koko.prepare_and_run(self.game, self.size, v, aspect, self.canvas_fbo, self.canvas_size) else {
@@ -714,6 +723,24 @@ mod tests {
         // A hi-res interlaced frame keeps the same picture size.
         let [_, _, _, h2] = fit_window(Fit::Integer(4.0 / 3.0), (512, 448), (960.0, 640.0));
         assert!((h - h2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_inset_picture_keeps_its_shape_in_the_room_above_the_strip() {
+        // 4:3 on a 1024x768 panel with 6.5% reserved: 718 high, 957 wide.
+        let frac = (768.0 - 50.0) / 768.0;
+        let [x, y, w, h] = fit_window(Fit::Inset(4.0 / 3.0, frac), (256, 224), (1024.0, 768.0));
+        let (pw, ph) = (1024.0 / w, 768.0 / h);
+        assert!((ph - 718.0).abs() < 0.01, "{ph}");
+        assert!((pw / ph - 4.0 / 3.0).abs() < 1e-4);
+        // Centred across; the caller moves it to the top.
+        assert!((x - (1.0 - w) / 2.0).abs() < 1e-6 && y < 0.0);
+        // frac 1.0 is the plain Aspect fit.
+        assert_eq!(fit_window(Fit::Inset(4.0 / 3.0, 1.0), (256, 224), (960.0, 640.0)),
+            fit_window(Fit::Aspect(4.0 / 3.0), (256, 224), (960.0, 640.0)));
+        // A short wide room is limited by its width instead.
+        let [_, _, w2, h2] = fit_window(Fit::Inset(4.0 / 3.0, 0.5), (256, 224), (400.0, 800.0));
+        assert!((400.0 / w2 - 400.0).abs() < 0.01 && (800.0 / h2 - 300.0).abs() < 0.01);
     }
 
     #[test]

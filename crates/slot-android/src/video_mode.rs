@@ -272,6 +272,11 @@ pub enum WatomskFit {
     /// slot.'s own overlay (Neo Geo Pocket, WonderSwan), drawn around the
     /// picture at this rect (at the top of the screen for a band).
     Own(Place, [f32; 4]),
+    /// A thin strip with the system's logo under the picture (3.0.21), on a
+    /// screen that is almost 4:3 where neither the side frame nor a whole
+    /// band fits: the picture shrinks a little (`StripFit::picture`, at the
+    /// top) and the strip takes the rows below it.
+    Strip(watomsk::StripFit),
 }
 
 /// Under 4% of the panel on each side (or under it) a frame would only
@@ -365,8 +370,7 @@ pub fn watomsk_fit(bezel: Bezel, platform: Platform, mode: VideoMode, panel: (u3
                 band(picture_rect(platform, mode, panel))
             }
         }
-        Platform::Nes | Platform::Snes | Platform::Md | Platform::Psx | Platform::Tgcd | Platform::NeoGeo
-        | Platform::Fds => {
+        Platform::Md => {
             if a > 4.0 / 3.0 * 1.01 {
                 side(fit_rect(slot_gfx::Fit::Aspect(4.0 / 3.0), home.1, panel, false))
             } else if a < 4.0 / 3.0 * 0.99 && watomsk::has_band(design) {
@@ -375,9 +379,38 @@ pub fn watomsk_fit(bezel: Bezel, platform: Platform, mode: VideoMode, panel: (u3
                 None
             }
         }
+        Platform::Nes | Platform::Snes | Platform::Psx | Platform::Tgcd | Platform::NeoGeo
+        | Platform::Fds => {
+            let existing = if a > 4.0 / 3.0 * 1.01 {
+                side(fit_rect(slot_gfx::Fit::Aspect(4.0 / 3.0), home.1, panel, false))
+            } else if a < 4.0 / 3.0 * 0.99 && watomsk::has_band(design) {
+                band(fit_rect(home_fit(platform, mode, home.0, home.1, panel), home.1, panel, true))
+            } else {
+                None
+            };
+            // Neither a side frame nor a band fits (an almost 4:3 screen):
+            // the thin logo strip under a slightly smaller picture.
+            existing.or_else(|| strip_fit(design, platform, mode, panel, home))
+        }
         // The Neo Geo Pocket's and WonderSwan's own overlays: above.
         Platform::Psp | Platform::N64 | Platform::Ps2 | Platform::Saturn | Platform::Dreamcast
         | Platform::Ngp | Platform::Ws => None,
+    }
+}
+
+/// The strip layout for a home console at Original Ratio, where
+/// `watomsk::narrow_plan` finds no room for a side frame or a band. Only the
+/// plain `Fit::Aspect` picture is planned (not Integer / Actual / Stretch,
+/// whose pictures are smaller or the whole screen): nothing there.
+fn strip_fit(design: watomsk::Design, platform: Platform, mode: VideoMode, panel: (u32, u32),
+    home: (f32, (u32, u32))) -> Option<WatomskFit>
+{
+    if mode != VideoMode::Aspect || !watomsk::has_strip(design) { return None; }
+    let slot_gfx::Fit::Aspect(aspect) = home_fit(platform, mode, home.0, home.1, panel)
+        else { return None };
+    match watomsk::narrow_plan(panel, aspect) {
+        watomsk::Narrow::Strip(fit) => Some(WatomskFit::Strip(fit)),
+        _ => None,
     }
 }
 
@@ -389,9 +422,9 @@ pub fn bezel_offered(platform: Platform, panel: (u32, u32)) -> bool {
             picture_rect(platform, VideoMode::Aspect, panel)[0] >= ROOM * panel.0 as f32,
         Platform::Gba | Platform::Md => !screen_fits(platform, panel),
         // Beside the 4:3 picture on wider screens, a band under it on
-        // narrower ones (every home console has a band logo).
-        Platform::Nes | Platform::Snes | Platform::Psx | Platform::Tgcd | Platform::NeoGeo | Platform::Fds =>
-            !(4.0 / 3.0 * 0.99..=4.0 / 3.0 * 1.01).contains(&a),
+        // narrower ones, a thin strip under it on an almost 4:3 screen
+        // (every home console has a band and a strip logo).
+        Platform::Nes | Platform::Snes | Platform::Psx | Platform::Tgcd | Platform::NeoGeo | Platform::Fds => true,
         // Where one of its shapes leaves room for slot.'s own overlay.
         Platform::Ngp | Platform::Ws => own_shapes(platform).iter().any(|&home|
             own_place(platform, VideoMode::Aspect, panel, home).is_some()),
@@ -559,15 +592,28 @@ mod tests {
         assert!(matches!(gb(Bezel::Nes, Platform::Nes, Aspect, (960, 640)),
             Some(Side(Shape::ThreeTwo, [x, 0.0, _, 640.0])) if (x - 53.33).abs() < 0.1));
         assert!(matches!(gb(Bezel::SnesAlt, Platform::Snes, Actual, (1920, 1080)), Some(Side(Shape::SixteenNine, _))));
-        assert_eq!(gb(Bezel::Nes, Platform::Nes, Aspect, (1024, 768)), None);
-        assert_eq!(gb(Bezel::Snes, Platform::Snes, Aspect, (1240, 1080)), None);
+        // ... where neither a frame nor a band fits (4:3, and a 1240x1080
+        // screen with the SNES's 8:7 pixels) the thin logo strip goes under a
+        // slightly smaller picture (3.0.21).
+        let Some(Strip(f)) = gb(Bezel::Nes, Platform::Nes, Aspect, (1024, 768)) else { panic!() };
+        assert_eq!(f.picture[1], 0.0);
+        assert!((f.picture[3] + f.strip[3] - 768.0).abs() < 0.01, "picture + strip fill the height");
+        assert!((f.picture[2] / f.picture[3] - 4.0 / 3.0).abs() < 1e-3);
+        assert!(matches!(gb(Bezel::Snes, Platform::Snes, Aspect, (1240, 1080)), Some(Strip(_))));
+        // Only at Original Ratio: Integer / Actual / Stretch pictures keep
+        // their old (no overlay) behaviour on a 4:3 screen.
+        assert_eq!(gb(Bezel::Nes, Platform::Nes, Stretch, (1024, 768)), None);
+        assert_eq!(gb(Bezel::Nes, Platform::Nes, Fit, (1024, 768)), None);
+        // Not for a system with no strip logo or a side frame that fits.
+        assert!(matches!(gb(Bezel::Nes, Platform::Nes, Aspect, (1920, 1080)), Some(Side(..))));
+        assert!(matches!(gb(Bezel::Nes, Platform::Nes, Aspect, (720, 720)), Some(Band(..))));
         // Mega Drive: and at the bottom of squares.
         let md = (4.0 / 3.0, (320, 224));
         assert_eq!(watomsk_fit(Bezel::GenesisClassic, Platform::Md, Aspect, (720, 720), md),
             Some(Band([0.0, 0.0, 720.0, 540.0])));
         assert_eq!(watomsk_fit(Bezel::MegaDrive, Platform::Md, Aspect, (1024, 768), md), None);
         assert!(bezel_offered(Platform::Md, (720, 720)) && bezel_offered(Platform::Snes, (720, 720)));
-        assert!(!bezel_offered(Platform::Snes, (1024, 768)));
+        assert!(bezel_offered(Platform::Snes, (1024, 768)), "the strip");
         assert!(!bezel_offered(Platform::Gba, (960, 640)) && bezel_offered(Platform::Nes, (960, 640)));
         assert!(!bezel_offered(Platform::Gb, (1240, 1080)));
     }
@@ -735,6 +781,10 @@ mod watomsk_preview {
                         }
                         WatomskFit::Own(place, pic) => (own_overlay::draw(
                             bezel.own(false).unwrap(), place, panel, pic).unwrap(), pic),
+                        WatomskFit::Strip(f) => {
+                            let strip = slot_ui::watomsk::strip(bezel.watomsk().unwrap()).unwrap();
+                            (slot_ui::watomsk::fit_strip(&strip, panel, &f, None), f.picture)
+                        }
                     };
                     let name = format!("{dir}/{:?}-{:?}-{}-{}x{}-pic{}_{}_{}_{}.rgba", platform, bezel,
                         mode.as_str(), panel.0, panel.1,

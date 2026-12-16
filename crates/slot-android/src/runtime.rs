@@ -1657,6 +1657,9 @@ struct Engine {
     /// The game picture sits at the top of the screen: a Watomsk logo is
     /// in the band under it.
     picture_top: bool,
+    /// A system logo strip under the picture (WatomskFit::Strip): the share of
+    /// the screen's height the picture may use. None: the usual fit.
+    picture_inset: Option<f32>,
     custom_wallpaper_present: bool,
     /// user.png's modified time, to tell a fresh import from any other reload.
     user_wallpaper_stamp: Option<std::time::SystemTime>,
@@ -2379,6 +2382,7 @@ impl Engine {
             gbc_bezel_tex,
             fitted_bezel: None,
             picture_top: false,
+            picture_inset: None,
             custom_wallpaper_present,
             user_wallpaper_stamp,
             screenshot_requested: false,
@@ -5530,8 +5534,12 @@ impl Engine {
             self.gpu.set_picture(slot_gfx::WHOLE_TEXTURE);
             self.gpu.set_game_source_rect(slot_gfx::WHOLE_TEXTURE);
             let frame = self.game.as_ref().map_or((256, 224), GameSession::frame_size);
-            self.gpu.set_game_fit(video_mode::home_fit(platform, self.video_mode, aspect,
-                frame, panel_size()));
+            let mut fit = video_mode::home_fit(platform, self.video_mode, aspect,
+                frame, panel_size());
+            if let (Some(frac), slot_gfx::Fit::Aspect(a)) = (self.picture_inset, fit) {
+                fit = slot_gfx::Fit::Inset(a, frac);
+            }
+            self.gpu.set_game_fit(fit);
             self.gpu.set_game_top(self.picture_top);
             self.apply_game_look();
             return;
@@ -6005,9 +6013,16 @@ impl Engine {
         let panel=panel_size();
         let fit=video_mode::watomsk_fit(bezel,platform,self.video_mode,panel,self.home_shape());
         let top=matches!(fit,Some(WatomskFit::Band(_)
+            |WatomskFit::Strip(_)
             |WatomskFit::Own(slot_ui::own_overlay::Place::Band,_)));
-        if top!=self.picture_top {
+        // The strip layout: the picture fits above the logo strip.
+        let inset=match fit {
+            Some(WatomskFit::Strip(f)) => Some(f.picture[3]/panel.1.max(1) as f32),
+            _ => None,
+        };
+        if top!=self.picture_top || inset!=self.picture_inset {
             self.picture_top=top;
+            self.picture_inset=inset;
             self.apply_video_geometry();
         }
         let whole=[0.0,0.0,slot_gfx::out_w() as f32,OUT_H as f32];
@@ -6033,6 +6048,7 @@ impl Engine {
             let fit=fit?;
             let key=(bezel,platform,panel,rect(match fit {
                 WatomskFit::Side(_,r)|WatomskFit::Band(r)|WatomskFit::Own(_,r)=>r,
+                WatomskFit::Strip(f)=>f.picture,
             }));
             // On the KONKR the 3:2 game frame is the whole panel.
             let area=if fitted_canvas() {whole} else {slot_gfx::default_area()};
@@ -6051,6 +6067,12 @@ impl Engine {
                 }
                 // slot.'s own: drawn for the panel around the picture.
                 WatomskFit::Own(place,pic)=>own_overlay::draw(bezel.own(colour)?,place,panel,pic)?,
+                // A thin logo strip under a slightly smaller picture (an almost
+                // 4:3 screen), in the chosen Band Colour.
+                WatomskFit::Strip(f)=>{
+                    let strip=watomsk::strip(bezel.watomsk()?)?;
+                    watomsk::fit_strip(&strip,panel,&f,self.settings.band_rgb())
+                }
             };
             let tex=self.bezel_texture(panel,&rgba);
             self.fitted_bezel=Some((tex,key));
@@ -7225,6 +7247,10 @@ impl Engine {
             self.slot_light_faces.0, self.slot_light_faces.1];
         for theme in &self.home_slot_themes { for (back, front) in theme { ids.extend([*back, *front]); } }
         let rgb = self.settings.band_rgb();
+        // The strip under a game's picture takes the colour too: its cached
+        // overlay no longer matches (panel (0,0) never does), so it is rebuilt
+        // into the same texture on the next frame.
+        if let Some((_, key)) = self.fitted_bezel.as_mut() { key.2 = (0, 0); }
         for (job, id) in StartJob::all().iter().take(BAND_PICTURES).zip(ids) {
             let StartPicture::Texture(mut rgba, w, h) =
                 slot_ui::density::with_scale(scale, || job.make_cached(cache.as_ref(), scale))
