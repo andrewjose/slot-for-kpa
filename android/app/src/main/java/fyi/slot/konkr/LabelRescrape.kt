@@ -88,6 +88,28 @@ internal object LabelRescrape {
     }
 
     /**
+     * Crash recovery (review M1, 3.0.21): a rescrape that was cut off (app killed or
+     * force-stopped between [stash] and [settle]) leaves its old label set aside. Put
+     * every such label back unless a new one was already saved for that game, then drop
+     * the stash. Call it before the worker takes its first request, so nothing is in flight.
+     */
+    fun recoverAll(filesDir: File): Int {
+        val dirs = File(filesDir, STASH).listFiles()?.filter { it.isDirectory } ?: return 0
+        val labels = File(filesDir, "Labels")
+        var back = 0
+        for (dir in dirs) {
+            val target = File(labels, dir.name + ".png")
+            if (!target.exists()) {
+                labels.mkdirs()
+                dir.listFiles()?.forEach { f -> f.renameTo(File(labels, f.name)) }
+                if (target.exists()) back++
+            }
+            dir.deleteRecursively()
+        }
+        return back
+    }
+
+    /**
      * After the targeted pass: true when a NEW label was saved (the set-aside
      * one is dropped), false when nothing was found and the old one is back.
      * A new label's sidecars are the new ones: the old sidecars are dropped

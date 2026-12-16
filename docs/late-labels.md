@@ -37,3 +37,8 @@ If the internet was down for a long time, games that had used up their tries now
 - A disc rescrape keeps `disc-covers/<key>.png` (Cart Studio's Real Label) until a new cover replaces it.
 - A queued rescrape starts a pass after 1 s instead of waiting for a retry backoff (up to 180 s).
 - Known, accepted: `refresh_cart_label` scans every shelf for each uri on the GL thread; Redo All Labels (hundreds of uris) may cost a few ms per frame while it drains.
+
+## Notes added after the 3.0.21 review
+- A rescrape sets the old label aside in `filesDir/label-rescrape/` while it scrapes. If the app is killed in that window, `LabelRescrape.recoverAll` puts the label back the next time the label worker starts (never over a newer label).
+- A successful rescrape drops that cart's "Names: On/Off" (file name band) choice, because the new label's passes decide it again.
+- The passes are deterministic: a rescrape usually fetches the same source and may report "Label updated." with the same picture. It helps after a source update or a wrong first guess.

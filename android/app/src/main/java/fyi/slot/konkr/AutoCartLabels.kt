@@ -482,6 +482,8 @@ internal object AutoCartLabels {
     fun runRescrapes(context: Context, shouldContinue: () -> Boolean,
                      onSaved: (String) -> Unit,
                      onDone: (uri: String, platform: String, saved: Boolean) -> Unit) {
+        val recovered = LabelRescrape.recoverAll(context.filesDir)
+        if (recovered > 0) Log.i(TAG, "Rescrape: put back $recovered label(s) from an interrupted run")
         while (shouldContinue()) {
             val request = LabelRescrape.poll() ?: return
             val (uri, platform) = request.uri to request.platform

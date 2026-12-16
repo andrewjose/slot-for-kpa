@@ -118,4 +118,25 @@ class LabelRescrapeTest {
         assertNull(LabelRescrape.poll())
         assertFalse(LabelRescrape.pending())
     }
+
+    @Test fun aRescrapeCutOffMidwayGetsItsLabelBackOnTheNextStart() {
+        val l = label("old")
+        side(l, "title").writeText("")
+        assertTrue(LabelRescrape.stash(root, uri))
+        assertFalse(l.exists()) // set aside, the app is now "killed"
+        assertEquals(1, LabelRescrape.recoverAll(root))
+        assertEquals("old", l.readText())
+        assertTrue(side(l, "title").exists())
+        assertFalse(File(File(root, "label-rescrape"), l.nameWithoutExtension).exists())
+        assertEquals(0, LabelRescrape.recoverAll(root)) // nothing left to do
+    }
+
+    @Test fun recoveryNeverOverwritesALabelSavedSince() {
+        val l = label("old")
+        assertTrue(LabelRescrape.stash(root, uri))
+        l.writeText("new") // a scrape finished before the kill
+        assertEquals(0, LabelRescrape.recoverAll(root))
+        assertEquals("new", l.readText())
+        assertFalse(File(File(root, "label-rescrape"), l.nameWithoutExtension).exists())
+    }
 }

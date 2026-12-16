@@ -3987,7 +3987,7 @@ open class MainActivity : Activity() {
     private fun toastRescrapeResult(saved: Boolean) {
         if (isDestroyed || isFinishing) return
         SlotToast.makeText(this,
-            if (saved) "Label updated." else "No new label found; the label is unchanged.",
+            if (saved) "Label updated." else "No new label found; the label was not changed.",
             Toast.LENGTH_LONG).show()
     }
 
