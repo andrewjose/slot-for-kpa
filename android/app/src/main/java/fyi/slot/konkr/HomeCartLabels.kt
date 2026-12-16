@@ -51,6 +51,26 @@ internal object HomeCartLabels {
 
     /** Redo All Labels: this session's finished and failed carts are tried again. */
     fun forgetTries() = retry.forgetAll()
+
+    internal fun rearmExhausted(nowMs: Long): Int = retry.rearmExhausted(nowMs)
+
+    /** A per-game rescrape: this cart is asked again (label worker only). The
+     *  miss record and the Studio "real label" mark for it go; its CRC-named
+     *  real-label copy stays (it is overwritten by the new scrape). */
+    internal fun forgetOne(context: Context, uri: String) {
+        retry.reset(uri)
+        try {
+            val state = state(context)
+            val real = realDone(context)
+            if (state.has(uri)) { state.remove(uri); saveState(context, state) }
+            if (real.has(uri)) {
+                real.remove(uri)
+                writeAtomic(File(context.filesDir, REAL_DONE), real.toString().toByteArray(Charsets.UTF_8))
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not forget the label state of one cart", error)
+        }
+    }
     /** Set when ScreenScraper refuses slot.'s credentials or closes its API. */
     @Volatile private var closedUntil = 0L
 
@@ -611,8 +631,9 @@ internal object HomeCartLabels {
     }
 
     /** The home carts still to label, out of all of them. */
-    private fun missingOf(context: Context, state: JSONObject, real: JSONObject): Pair<List<Rom>, List<Rom>> {
-        val all = games(context)
+    private fun missingOf(context: Context, state: JSONObject, real: JSONObject,
+                          only: String? = null): Pair<List<Rom>, List<Rom>> {
+        val all = games(context).filter { only == null || it.uri == only }
         // A cart is missing its label, or (scraped before Studio offered it)
         // the copy Cart Studio shows as its real label.
         val missing = all.filter {
@@ -668,7 +689,8 @@ internal object HomeCartLabels {
         return null
     }
 
-    fun fill(context: Context, shouldContinue: () -> Boolean, onSaved: (String) -> Unit): Boolean {
+    fun fill(context: Context, shouldContinue: () -> Boolean, onSaved: (String) -> Unit,
+             only: String? = null): Boolean {
         // Without ScreenScraper's keys (a fork's build) our own set and the
         // guesses still label the carts; only ScreenScraper is skipped.
         val creds = credentials()
@@ -676,7 +698,7 @@ internal object HomeCartLabels {
         if (now < closedUntil || !shouldContinue()) return false
         val state = state(context)
         val real = realDone(context)
-        val (all, missing) = missingOf(context, state, real)
+        val (all, missing) = missingOf(context, state, real, only)
         if (missing.isEmpty()) return false
         // The shelf's "LABELS n/total" counter, for the home carts' own pass.
         var checked = all.size - missing.size

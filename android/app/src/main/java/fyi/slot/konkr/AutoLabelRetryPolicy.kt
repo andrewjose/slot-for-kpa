@@ -13,11 +13,21 @@ internal class AutoLabelRetryPolicy {
     companion object {
         const val MAX_ATTEMPTS = 4
         private val BACKOFF_MS = longArrayOf(12_000L, 40_000L, 120_000L)
+        /** A label pass only starts on a validated network, so a cart that ran
+         *  out of attempts (a long outage, a slow server) gets a fresh budget
+         *  when a later pass starts: at most this many times per app process,
+         *  never closer together than MIN_REARM_GAP_MS (no storm). */
+        const val MAX_REARMS = 3
+        const val MIN_REARM_GAP_MS = 300_000L
     }
 
     private data class Failure(val attempts: Int, val dueAt: Long)
     private val complete = HashSet<String>()
     private val deferred = HashMap<String, Failure>()
+    /** Carts that ran out of transient attempts (not confirmed missing). */
+    private val exhausted = HashSet<String>()
+    private var rearms = 0
+    private var lastRearmMs = Long.MIN_VALUE
 
     fun pending(key: String): Boolean = key !in complete
 
@@ -27,18 +37,40 @@ internal class AutoLabelRetryPolicy {
     fun finished(key: String) {
         complete.add(key)
         deferred.remove(key)
+        exhausted.remove(key)
     }
 
     /** Redo All Labels: every cart is tried again. */
     fun forgetAll() {
         complete.clear()
         deferred.clear()
+        exhausted.clear()
+        rearms = 0
+        lastRearmMs = Long.MIN_VALUE
     }
 
-    /** A successful index fetch resets its temporary outage counter. */
+    /** A successful index fetch resets its temporary outage counter; a
+     *  per-game rescrape starts one cart afresh. */
     fun reset(key: String) {
         complete.remove(key)
         deferred.remove(key)
+        exhausted.remove(key)
+    }
+
+    /**
+     * Gives every cart that ran out of transient attempts a fresh budget.
+     * Confirmed-missing and saved carts are untouched. Returns how many were
+     * re-armed; 0 when there are none, when MAX_REARMS were used, or when the
+     * last re-arm was less than MIN_REARM_GAP_MS ago.
+     */
+    fun rearmExhausted(nowMs: Long): Int {
+        if (exhausted.isEmpty() || rearms >= MAX_REARMS) return 0
+        if (lastRearmMs != Long.MIN_VALUE && nowMs - lastRearmMs < MIN_REARM_GAP_MS) return 0
+        val keys = exhausted.toList()
+        keys.forEach(::reset)
+        rearms++
+        lastRearmMs = nowMs
+        return keys.size
     }
 
     /** True when retry is scheduled; false after bounded attempts exhausted. */
@@ -47,6 +79,7 @@ internal class AutoLabelRetryPolicy {
         val attempts = (deferred[key]?.attempts ?: 0) + 1
         if (attempts >= MAX_ATTEMPTS) {
             finished(key)
+            exhausted.add(key)
             return false
         }
         val delay = BACKOFF_MS[(attempts - 1).coerceIn(0, BACKOFF_MS.lastIndex)]

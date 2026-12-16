@@ -50,6 +50,25 @@ internal object DiscLabels {
     /** Redo All Labels: this session's finished and failed carts are tried again. */
     fun forgetTries() = retry.forgetAll()
 
+    internal fun rearmExhausted(nowMs: Long): Int = retry.rearmExhausted(nowMs)
+
+    /** A per-game rescrape: this disc is asked again (label worker only). Its
+     *  miss record and its cached cover go. */
+    internal fun forgetOne(context: Context, uri: String) {
+        retry.reset(uri)
+        try {
+            coverFile(context.filesDir, uri).delete()
+            val all = discs(context)
+            val state = state(context, all)
+            if (state.has(uri)) {
+                state.remove(uri)
+                writeAtomic(File(context.filesDir, STATE), state.toString().toByteArray(Charsets.UTF_8))
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not forget the disc label state of one cart", error)
+        }
+    }
+
     internal data class Disc(
         val uri: String, val platform: String, val title: String, val filename: String,
         val size: Long, val modified: Long,
@@ -323,7 +342,8 @@ internal object DiscLabels {
     }
 
     /** Returns true when more discs are waiting (another pass is wanted). */
-    fun fill(context: Context, shouldContinue: () -> Boolean, onSaved: (String) -> Unit): Boolean {
+    fun fill(context: Context, shouldContinue: () -> Boolean, onSaved: (String) -> Unit,
+             only: String? = null): Boolean {
         if (!shouldContinue()) return false
         val all = discs(context)
         if (all.isEmpty()) return false
@@ -338,7 +358,8 @@ internal object DiscLabels {
             dirty = recheckCartMisses(state, all, seen.any { it }) || dirty
         }
         val missing = all.filter {
-            !CartLabelPaths.file(context.filesDir, it.uri).exists() && !known(state, it) && retry.pending(it.uri)
+            !CartLabelPaths.file(context.filesDir, it.uri).exists() && !known(state, it) && retry.pending(it.uri) &&
+                (only == null || it.uri == only)
         }
         if (missing.isEmpty()) return false
         val now = android.os.SystemClock.elapsedRealtime()
