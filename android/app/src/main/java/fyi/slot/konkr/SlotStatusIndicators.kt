@@ -504,7 +504,8 @@ internal class SlotStatusIndicators(
     /**
      * The cloud-saves icon (CloudStatusHub, written by the sync code on its network thread).
      * Hidden while sync is OFF or no server is set; otherwise the result of the last sync:
-     * dots filling in while syncing, a check, a slash (server unreachable / errors) or an
+     * dots filling in while syncing, a check, a cross (errors or a refused login), a slashed cloud with a
+     * small gap (server unreachable) or an
      * exclamation mark (choices waiting in CHOOSE SAVES). Reads one volatile state: no IO.
      */
     private fun updateCloud(now: Long) {
@@ -516,6 +517,7 @@ internal class SlotStatusIndicators(
         cloud.glyph = when (state) {
             CloudIndicator.SYNCING -> StatusGlyph.CLOUD_SYNCING
             CloudIndicator.ERROR -> StatusGlyph.CLOUD_ERROR
+            CloudIndicator.UNREACHABLE -> StatusGlyph.CLOUD_UNREACHABLE
             CloudIndicator.ATTENTION -> StatusGlyph.CLOUD_ATTENTION
             else -> StatusGlyph.CLOUD_DONE
         }
@@ -673,9 +675,17 @@ internal class StatusGlyph(context: Context, glyph: Glyph) : View(context) {
             strokes = listOf(CLOUD to 0, "M8.9 15.2L11.2 17.5L15.4 12.9" to 0),
             fills = emptyList()
         )
-        /** Slashed: the server could not be reached, or the last sync had errors. */
+        /** Cross inside the cloud: the server answered but refused, or the last sync had errors. */
         val CLOUD_ERROR = Glyph(
-            strokes = listOf(CLOUD to 0, "M3 3L21 21" to 0),
+            strokes = listOf(CLOUD to 0, "M9.6 12.4L14.4 17.2M14.4 12.4L9.6 17.2" to 0),
+            fills = emptyList()
+        )
+        /** Feather's "cloud-off": the cloud broken by a slash, the server could not be reached. */
+        val CLOUD_UNREACHABLE = Glyph(
+            strokes = listOf(
+                "M22.61 16.95A5 5 0 0 0 18 10h-1.26a8 8 0 0 0-7.05-6M5 5a8 8 0 0 0 4 15h9a5 5 0 0 0 1.7-.3" to 0,
+                "M1 1L23 23" to 0
+            ),
             fills = emptyList()
         )
         /** Exclamation mark: cloud saves wait for a choice (Settings > Cloud Saves). */
