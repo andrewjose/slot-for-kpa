@@ -352,6 +352,10 @@ pub(crate) enum TexSrc {
 #[derive(Clone, Debug)]
 pub(crate) struct Checked {
     pub m: Manifest,
+    /// Texture units the chain needs: the most samplers any pass binds, or
+    /// `requires.texture_units` when that is larger (it is a hint; the
+    /// bindings are the truth).
+    pub units: u32,
     pub ubo: Vec<(Member, Src)>,
     pub push: Vec<(Member, Src)>,
     /// Per pass, per sampler (manifest order = texture unit).
@@ -403,10 +407,13 @@ fn resolve_src(m: &Manifest, owner: &str, mem: &Member, in_ubo: bool) -> Result<
         return Ok(Src::Param(i));
     }
     if let Some(c) = &s.constant {
-        if c.len() != ty.components() {
+        // A scalar takes the first value (the converter writes [0,0,0,0] for every unmapped member).
+        let fits = if ty.components() == 1 { !c.is_empty() } else { c.len() == ty.components() };
+        if !fits {
             return Err(bad(format!("{owner} member {}: constant has {} values, type needs {}", mem.name, c.len(), ty.components())));
         }
-        return Ok(Src::Constant(c.iter().map(|v| *v as f32).collect()));
+        let n = ty.components();
+        return Ok(Src::Constant(c.iter().take(n).map(|v| *v as f32).collect()));
     }
     let sem = s.semantic.as_deref().unwrap_or_default();
     let pass = |what: &str| -> Result<usize, KokoError> {
@@ -575,9 +582,6 @@ pub(crate) fn validate(m: Manifest) -> Result<Checked, KokoError> {
         most_units = most_units.max(srcs.len());
         binds.push(srcs);
     }
-    if m.requires.texture_units != 0 && (most_units as u32) > m.requires.texture_units {
-        return Err(bad(format!("a pass binds {most_units} samplers, requires.texture_units is {}", m.requires.texture_units)));
-    }
     // UBO.
     let ubo = m.ubo.as_ref().ok_or_else(|| bad("no ubo"))?;
     if ubo.block != "UBO" || ubo.binding != 0 {
@@ -673,7 +677,8 @@ pub(crate) fn validate(m: Manifest) -> Result<Checked, KokoError> {
         }
     }
     let _ = feedback_read;
-    Ok(Checked { m, ubo: ubo_r, push: push_r, binds })
+    let units = (most_units as u32).max(m.requires.texture_units);
+    Ok(Checked { m, units, ubo: ubo_r, push: push_r, binds })
 }
 
 // ------------------------------------------------------------- value logic
@@ -812,6 +817,20 @@ mod tests {
         assert_eq!(c.m.ubo.as_ref().unwrap().size, 128);
         assert_eq!(c.preset("mini-nofb"), Some(2));
         assert_eq!(c.m.files.len(), 6);
+    }
+
+    /// The real bundle validates (skipped unless KOKO_BUNDLE is set).
+    #[test]
+    fn validates_the_koko_bundle_when_given() {
+        let Ok(root) = std::env::var("KOKO_BUNDLE") else {
+            eprintln!("SKIP validates_the_koko_bundle_when_given: KOKO_BUNDLE not set");
+            return;
+        };
+        let c = validate(load(Path::new(&root)).unwrap()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(c.m.passes.len(), 17);
+        assert_eq!(c.m.ubo.as_ref().unwrap().size, 1204);
+        assert_eq!(c.m.passes.iter().filter(|p| p.feedback).count(), 5);
+        assert!(c.units <= 16, "ES 3.0 guarantees 16 units, the chain needs {}", c.units);
     }
 
     #[test]

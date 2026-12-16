@@ -394,7 +394,7 @@ impl KokoRunner {
         let caps = match self.caps {
             Some(c) => c,
             None => {
-                let c = KokoCaps::query(chk.m.requires.texture_units, self.force_float, self.force_timer)?;
+                let c = KokoCaps::query(chk.units, self.force_float, self.force_timer)?;
                 self.caps = Some(c);
                 c
             }
