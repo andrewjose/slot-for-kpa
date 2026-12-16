@@ -610,6 +610,24 @@ where T: serde::de::DeserializeOwned + Serialize {
     Some((serde_json::from_value(merged).ok()?, dropped))
 }
 
+/// True when a koko bundle with presets is installed (set by the runtime's
+/// nativeSetShaderRoot). Public builds never set it: Custom never appears.
+pub static KOKO_AVAILABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The key of a system in `Settings::koko_presets` (NES and FDS share one).
+pub fn koko_key(platform: slot_store::Platform) -> Option<&'static str> {
+    use slot_store::Platform as P;
+    match platform {
+        P::Nes | P::Fds => Some("nes"),
+        P::Snes => Some("snes"),
+        P::Md => Some("md"),
+        P::Psx => Some("psx"),
+        P::Tgcd => Some("tgcd"),
+        P::NeoGeo => Some("neogeo"),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Shader {
@@ -636,6 +654,10 @@ pub enum Shader {
     ShimmerlessCrt,
     Crt1tap,
     Crt2tap,
+    // koko-aio chain (personal builds only; Andrew 2026-12-15). Appended
+    // LAST so every older index and file stays valid. Never written into a
+    // per-game screen_shader (see emulation.rs screen_custom).
+    Custom,
 }
 impl Shader {
     // Exactly ten GBA RetroArch shaders plus Off, preserving the backward
@@ -666,11 +688,12 @@ impl Shader {
     ];
     /// NES / Super Nintendo / Mega Drive: Off, then Siham's CRT list with
     /// zfast-crt first (the default), fakelottes second, crt-aperture third.
-    pub const HOME: [Self; 15] = [
+    pub const HOME: [Self; 16] = [
         Self::Off, Self::ZfastCrt, Self::Fakelottes, Self::CrtAperture,
         Self::CrtGdvTrinitron, Self::CrtGeomDeluxe, Self::CrtPi,
         Self::CrtEasymode, Self::CrtHyllian, Self::ShimmerlessCrt, Self::Crt1tap,
         Self::Crt2tap, Self::Sabr, Self::SuperEagle, Self::XbrLv2,
+        Self::Custom,
     ];
     /// Neo Geo Pocket and WonderSwan LCDs: the Game Boys' LCD shaders
     /// without their own colours (upstream 3.0, Siham 2026-11-21).
@@ -709,6 +732,8 @@ impl Shader {
             Self::ShimmerlessCrt => ScreenEffect::ShimmerlessCrt,
             Self::Crt1tap => ScreenEffect::Crt1tap,
             Self::Crt2tap => ScreenEffect::Crt2tap,
+            // The koko chain draws the picture; slot.'s own pass is Pixel AA.
+            Self::Custom => ScreenEffect::None,
         }
     }
     /// The shaders the Curvature setting bends: the in-game Screen page
@@ -735,8 +760,13 @@ impl Shader {
     }
     fn step(self, values: &[Self], right: bool) -> Self {
         let at = values.iter().position(|v| *v == self).unwrap_or(0);
-        values[if right { (at + 1) % values.len() }
-               else { (at + values.len() - 1) % values.len() }]
+        let n = values.len();
+        let mut next = values[if right { (at + 1) % n } else { (at + n - 1) % n }];
+        // Custom is offered only where a koko bundle is installed.
+        if next == Self::Custom && !KOKO_AVAILABLE.load(std::sync::atomic::Ordering::Relaxed) {
+            next = values[if right { (at + 2) % n } else { (at + n - 2) % n }];
+        }
+        next
     }
 }
 
@@ -963,6 +993,10 @@ pub struct Settings {
     /// system's LCD Effect row).
     #[serde(default)]
     pub lcd_params: crate::lcd_params::LcdSettings,
+    /// The koko preset id of each home system (Custom shader), keyed by
+    /// `koko_key`. Missing or unknown: the bundle's first preset.
+    #[serde(default)]
+    pub koko_presets: std::collections::BTreeMap<String, String>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -1010,10 +1044,18 @@ impl Default for Settings {
             lcd_effect_ngp: LcdEffect::Off, lcd_effect_ws: LcdEffect::Off,
             ngp_language: 0, ws_palette: 0, ws_language: 0, ws_audio_filter: false,
             dither_blend_md: false,
-            lcd_params: crate::lcd_params::LcdSettings::default() }
+            lcd_params: crate::lcd_params::LcdSettings::default(),
+            koko_presets: std::collections::BTreeMap::new() }
     }
 }
 impl Settings {
+    /// The chosen koko preset id of a system, if any was stored.
+    pub fn koko_preset_for(&self, platform: slot_store::Platform) -> Option<&str> {
+        self.koko_presets.get(koko_key(platform)?).map(String::as_str)
+    }
+    pub fn set_koko_preset_for(&mut self, platform: slot_store::Platform, id: &str) {
+        if let Some(k) = koko_key(platform) { self.koko_presets.insert(k.to_string(), id.to_string()); }
+    }
     /// Defaults for a truly fresh KONKR install only. The serde Default above
     /// is intentionally the legacy baseline for existing, sometimes partial,
     /// settings JSON. Changing it would silently reset old users' choices.
@@ -1644,7 +1686,7 @@ pub fn frame_debt_mgba_cable(prev: f64, elapsed: f64, period: f64) -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -2214,6 +2256,80 @@ mod tests {
         assert!(!Shader::LcdGridV2Gba.core_colour(true));
         assert!(Shader::Dot.core_colour(true));
     }
+    /// Serialises the tests that flip the process-wide KOKO_AVAILABLE flag.
+    pub(crate) static KOKO_FLAG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(crate) fn with_koko_available<R>(on: bool, f: impl FnOnce() -> R) -> R {
+        let _g = KOKO_FLAG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let before = KOKO_AVAILABLE.swap(on, std::sync::atomic::Ordering::Relaxed);
+        let out = f();
+        KOKO_AVAILABLE.store(before, std::sync::atomic::Ordering::Relaxed);
+        out
+    }
+    #[test]
+    fn custom_is_last_in_home_and_round_trips() {
+        assert_eq!(Shader::HOME.last(), Some(&Shader::Custom));
+        for list in [&Shader::GBA[..], &Shader::GB[..], &Shader::GBC[..], &Shader::DMG[..], &Shader::LCD[..]] {
+            assert!(!list.contains(&Shader::Custom));
+        }
+        assert_eq!(Shader::Custom.effect(), ScreenEffect::None);
+        assert!(!Shader::Custom.bends() && !Shader::Custom.has_settings()
+            && !Shader::Custom.includes_gba_color());
+        assert_eq!(serde_json::to_string(&Shader::Custom).unwrap(), "\"custom\"");
+        let s = Settings { shader_snes: Shader::Custom, ..Settings::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.shader_snes, Shader::Custom);
+        // Every home shader key reaches Custom as the step after XbrLv2.
+        with_koko_available(true, || {
+            let mut s = Settings { shader_snes: Shader::XbrLv2, ..Settings::default() };
+            assert!(s.change(48, true));
+            assert_eq!(s.shader_snes, Shader::Custom);
+            assert!(s.change(48, true));
+            assert_eq!(s.shader_snes, Shader::Off);
+            assert!(s.change(48, false));
+            assert_eq!(s.shader_snes, Shader::Custom);
+        });
+    }
+    #[test]
+    fn custom_is_skipped_without_koko() {
+        with_koko_available(false, || {
+            for key in [47usize, 48, 49, 70, 73, 103] {
+                let mut s = Settings::default();
+                for _ in 0..40 {
+                    s.change(key, true);
+                    let v = match key { 47 => s.shader_nes, 48 => s.shader_snes, 49 => s.shader_md,
+                        70 => s.shader_psx, 73 => s.shader_tgcd, _ => s.shader_neogeo };
+                    assert_ne!(v, Shader::Custom, "key {key} right");
+                }
+                for _ in 0..40 {
+                    s.change(key, false);
+                    let v = match key { 47 => s.shader_nes, 48 => s.shader_snes, 49 => s.shader_md,
+                        70 => s.shader_psx, 73 => s.shader_tgcd, _ => s.shader_neogeo };
+                    assert_ne!(v, Shader::Custom, "key {key} left");
+                }
+            }
+        });
+    }
+    #[test]
+    fn koko_presets_round_trip() {
+        use slot_store::Platform as P;
+        let mut s = Settings::default();
+        assert_eq!(s.koko_preset_for(P::Snes), None);
+        s.set_koko_preset_for(P::Snes, "slotmask");
+        s.set_koko_preset_for(P::Fds, "bare");
+        assert_eq!(s.koko_preset_for(P::Nes), Some("bare"), "NES and FDS share one entry");
+        assert_eq!(koko_key(P::Gba), None);
+        s.set_koko_preset_for(P::Gba, "x");
+        assert!(!s.koko_presets.values().any(|v| v == "x"));
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.koko_preset_for(P::Snes), Some("slotmask"));
+        assert_eq!(back.koko_presets, s.koko_presets);
+    }
+    #[test]
+    fn an_older_settings_file_loads_without_koko_presets() {
+        let s: Settings = serde_json::from_str(r#"{"shader_snes":"crtpi","ff_speed":3}"#).unwrap();
+        assert!(s.koko_presets.is_empty());
+        assert_eq!(s.shader_snes, Shader::CrtPi);
+    }
     #[test]
     fn gba_simpletex_players_get_color_correction_once() {
         let dir=std::env::temp_dir().join(format!(
@@ -2246,7 +2362,7 @@ mod tests {
     }
     #[test]
     fn new_shaders_lcd_effects_and_dither_blending_roundtrip() {
-        assert_eq!(Shader::HOME.len(), 15);
+        assert_eq!(Shader::HOME.len(), 16);
         assert!(Shader::DMG.contains(&Shader::DotMatrix) && !Shader::GB.contains(&Shader::DotMatrix));
         assert!(Shader::GBC.contains(&Shader::DotMatrixColor) && !Shader::DMG.contains(&Shader::DotMatrixColor)
             && !Shader::GBA.contains(&Shader::DotMatrixColor));

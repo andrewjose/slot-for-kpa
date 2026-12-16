@@ -20,7 +20,7 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSurfaceCreated(
                 return 0;
             }
             crate::debug_log::log(crate::debug_log::Level::Info, "SlotKONKR", &slot_gfx::gl_info().line());
-            if let Some(session) = engine.game.as_ref() { engine.gpu.upload_game(session.frame()); }
+            if let Some(session) = engine.game.as_ref() { engine.gpu.upload_game_redraw(session.frame()); }
             engine.last = Instant::now();
             engine.game_accum = 0.0;
             engine.ra_clock.reset();
@@ -1324,4 +1324,20 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSetBundledBios(
     _env: *mut c_void, _this: *mut c_void, present: jboolean,
 ) {
     crate::game::set_bundled_bios(present != 0);
+}
+
+/// The folder of the installed koko-aio bundle (personal builds), or null:
+/// Custom shaders appear on the Shader rows only when it lists a preset.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSetShaderRoot(
+    mut env: JNIEnv<'_>, _this: JObject<'_>, path: JString<'_>,
+) {
+    let root = if path.is_null() { None } else {
+        env.get_string(&path).ok().map(|s| PathBuf::from(s.to_string_lossy().into_owned()))
+    };
+    let shown = root.as_ref().map(|r| r.display().to_string());
+    let available = set_koko_root(root);
+    crate::debug_log::log(crate::debug_log::Level::Info, "shader",
+        &format!("koko bundle: {} ({})", shown.as_deref().unwrap_or("none"),
+            if available { "Custom available" } else { "Custom hidden" }));
 }

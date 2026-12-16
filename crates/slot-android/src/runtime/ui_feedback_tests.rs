@@ -1401,3 +1401,134 @@ fn only_the_eject_event_says_exited() {
     assert!(paused.get("exited").is_none());
     assert_eq!(paused["mirrored_core"], "gpsp");
 }
+
+// ---- koko Custom shader (personal builds) ----
+
+const KOKO_FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../slot-gfx/tests/fixtures/koko-mini");
+
+/// Runs `f` with the three-preset fixture bundle installed as the koko
+/// root, alone (the root, KOKO_AVAILABLE and the message are process-wide).
+fn with_koko_fixture<R>(f: impl FnOnce() -> R) -> R {
+    let _guard = crate::settings::tests::KOKO_FLAG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let before = koko_root();
+    assert!(set_koko_root(Some(PathBuf::from(KOKO_FIXTURE))), "the fixture lists presets");
+    *MESSAGE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let out = f();
+    set_koko_root(before);
+    out
+}
+fn last_message() -> Option<String> {
+    MESSAGE.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+fn press(engine: &mut Engine, code: i32) {
+    engine.handle(Input::Key(code, true));
+    engine.handle(Input::Key(code, false));
+}
+fn koko_engine(platform: Platform) -> Engine {
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.active = 0;
+    engine.shelves[0].carts = vec![Cart {
+        platform, stem: "Test".into(), title: "Test".into(),
+        code: String::new(), rom: PathBuf::new(), label: None, shell: None, battery: false,
+    }];
+    engine.shelves[0].index = 0;
+    engine
+}
+
+#[test]
+fn custom_shader_shows_custom() {
+    use crate::settings::Shader;
+    assert_eq!(SETTING_VALUE_NAMES[26], "Custom");
+    let cores = Platform::ALL.map(Core::default_for);
+    for (platform, key) in [(Platform::Snes, 48), (Platform::Nes, 47), (Platform::Md, 49),
+        (Platform::Psx, 70), (Platform::Tgcd, 73), (Platform::NeoGeo, 103)] {
+        let mut s = crate::settings::Settings::default();
+        s.set_shader_for(platform, Shader::Custom);
+        let profile = EmulationProfile::from_settings(&s);
+        let face = setting_face(key, &s, &s, &profile, platform, VideoMode::Aspect, &cores).unwrap();
+        assert_eq!(SETTING_VALUE_NAMES[face], "Custom", "{platform:?}");
+    }
+}
+
+#[test]
+fn l1_r1_on_a_custom_shader_row_cycles_koko_presets() {
+    use crate::settings::Shader;
+    with_koko_fixture(|| {
+        let _surface = slot_gfx::TestEgl::new();
+        let mut engine = koko_engine(Platform::Snes);
+        engine.settings.shader_snes = Shader::Custom;
+        let ids = || -> Vec<String> {
+            slot_gfx::koko_presets(std::path::Path::new(KOKO_FIXTURE)).unwrap().into_iter().map(|p| p.id).collect()
+        };
+        let ids = ids();
+        assert!(ids.len() >= 3);
+        // Settings > Systems > Super Nintendo, on its Shader row.
+        let platform = Platform::Snes;
+        let row = Engine::system_page_keys(platform).iter().position(|k| *k == 48).unwrap();
+        engine.overlay = ShelfOverlay::ScreenSystemSettings { platform, row };
+        let size_before = engine.video_mode;
+        // R1 (103): the next preset, with its position in the message.
+        press(&mut engine, 103);
+        assert_eq!(engine.settings.koko_preset_for(platform), Some(ids[1].as_str()));
+        assert_eq!(last_message().as_deref(), Some(&*format!("Custom: koko Bare (2/{})", ids.len())));
+        press(&mut engine, 103);
+        assert_eq!(engine.settings.koko_preset_for(platform), Some(ids[2].as_str()));
+        // Wraps both ways.
+        press(&mut engine, 103);
+        assert_eq!(engine.settings.koko_preset_for(platform), Some(ids[0].as_str()));
+        press(&mut engine, 102);
+        assert_eq!(engine.settings.koko_preset_for(platform), Some(ids[ids.len() - 1].as_str()));
+        assert_eq!(engine.video_mode, size_before, "L1 / R1 did not touch the screen size");
+        assert_eq!(engine.settings.shader_snes, Shader::Custom);
+    });
+}
+
+#[test]
+fn l1_r1_elsewhere_still_steps_screen_size() {
+    use crate::settings::Shader;
+    with_koko_fixture(|| {
+        let _surface = slot_gfx::TestEgl::new();
+        let mut engine = koko_engine(Platform::Snes);
+        engine.settings.shader_snes = Shader::Custom;
+        let platform = Platform::Snes;
+        // A Custom shader, but a row that is not the Shader row: no cycling.
+        let keys = Engine::system_page_keys(platform);
+        let other = keys.iter().position(|k| *k != 48 && *k != usize::MAX).unwrap();
+        engine.overlay = ShelfOverlay::ScreenSystemSettings { platform, row: other };
+        press(&mut engine, 103);
+        assert_eq!(engine.settings.koko_preset_for(platform), None);
+        // A Shader row that is not Custom: no cycling either.
+        engine.settings.shader_snes = Shader::ZfastCrt;
+        let row = keys.iter().position(|k| *k == 48).unwrap();
+        engine.overlay = ShelfOverlay::ScreenSystemSettings { platform, row };
+        press(&mut engine, 103);
+        press(&mut engine, 102);
+        assert_eq!(engine.settings.koko_preset_for(platform), None);
+        assert_eq!(engine.settings.shader_snes, Shader::ZfastCrt);
+        // The pause Screen page on a non-Custom shader: L1 / R1 never cycle
+        // koko presets (they size the picture there, as before).
+        engine.overlay = ShelfOverlay::PauseScreenSettings { row: 0 };
+        press(&mut engine, 103);
+        press(&mut engine, 102);
+        assert_eq!(engine.settings.koko_preset_for(platform), None);
+    });
+}
+
+#[test]
+fn select_shortcut_on_custom_sets_a_message_not_a_toast() {
+    use crate::settings::Shader;
+    with_koko_fixture(|| {
+        let _surface = slot_gfx::TestEgl::new();
+        let mut engine = koko_engine(Platform::Snes);
+        engine.settings.shader_snes = Shader::XbrLv2;
+        let now = engine.born.elapsed().as_millis() as u64;
+        engine.shortcut(96);
+        assert_eq!(engine.settings.shader_snes, Shader::Custom);
+        assert_eq!(last_message().as_deref(), Some("Custom: koko Light"));
+        assert!(!engine.hud.toast_visible(now + 1), "Custom has no toast");
+        // Off the end it is a toast again.
+        engine.shortcut(96);
+        assert_eq!(engine.settings.shader_snes, Shader::Off);
+        assert!(engine.hud.toast_visible(engine.born.elapsed().as_millis() as u64));
+    });
+}
