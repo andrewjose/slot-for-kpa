@@ -755,6 +755,37 @@ class CloudSyncTest {
         assertTrue(dev.markers.isEmpty())
     }
 
+    @Test fun theRealOutcomesGiveTheRightIcon() {
+        val dev = Device()
+        dev.establish("A")
+        dev.local("B", t0 + 10_000)
+        var t = 10_000L
+        val status = CloudStatusMachine { t }
+
+        // no answer at all: the sync and the launch check both end UNREACHABLE
+        dev.dav.networkDown = true
+        val unreachable = dev.syncAll()
+        assertTrue(unreachable is SyncOutcome.Unreachable)
+        status.begin(); status.finish(unreachable, 0); t += 2_000
+        assertEquals(CloudIndicator.UNREACHABLE, status.indicator(true))
+        val down = dev.sync.launchCheck(dev.game, waitForCloud = true) as LaunchCheck.NotChecked
+        assertEquals(NotCheckedWhy.UNREACHABLE, down.why)
+        status.checkFailed(down.why)
+        assertEquals(CloudIndicator.UNREACHABLE, status.indicator(true))
+        dev.dav.networkDown = false
+
+        // the server answers but refuses the login: ERROR, not UNREACHABLE
+        dev.dav.fail = { _, _ -> DavFailure.Unauthorized("refused") }
+        val refused = dev.syncAll()
+        assertTrue(refused is SyncOutcome.Unreachable)
+        status.begin(); status.finish(refused, 0); t += 2_000
+        assertEquals(CloudIndicator.ERROR, status.indicator(true))
+        dev.dav.fail = { _, _ -> null }
+
+        status.begin(); status.finish(SyncOutcome.Done(SyncReport()), 0); t += 2_000
+        assertEquals(CloudIndicator.DONE, status.indicator(true))
+    }
+
     @Test fun aServerThatCannotBeReachedChangesNothing() {
         val dev = Device()
         dev.establish("A")

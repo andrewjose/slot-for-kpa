@@ -504,9 +504,9 @@ internal class SlotStatusIndicators(
     /**
      * The cloud-saves icon (CloudStatusHub, written by the sync code on its network thread).
      * Hidden while sync is OFF or no server is set; otherwise the result of the last sync:
-     * dots filling in while syncing, a check, a cross (errors or a refused login), a slashed cloud with a
-     * small gap (server unreachable) or an
-     * exclamation mark (choices waiting in CHOOSE SAVES). Reads one volatile state: no IO.
+     * dots filling in while syncing, a check, a cross (errors or a refused login), a cloud-off
+     * glyph, the cloud broken by a slash (server unreachable), or an exclamation mark (choices
+     * waiting in CHOOSE SAVES). Reads one volatile state: no IO.
      */
     private fun updateCloud(now: Long) {
         val state = CloudStatusHub.indicator()
@@ -677,7 +677,7 @@ internal class StatusGlyph(context: Context, glyph: Glyph) : View(context) {
         )
         /** Cross inside the cloud: the server answered but refused, or the last sync had errors. */
         val CLOUD_ERROR = Glyph(
-            strokes = listOf(CLOUD to 0, "M9.6 12.4L14.4 17.2M14.4 12.4L9.6 17.2" to 0),
+            strokes = listOf(CLOUD to 0, "M9.4 12.2L14.6 17.4M14.6 12.2L9.4 17.4" to 0),
             fills = emptyList()
         )
         /** Feather's "cloud-off": the cloud broken by a slash, the server could not be reached. */

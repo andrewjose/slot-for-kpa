@@ -260,4 +260,35 @@ class CloudStatusTest {
         m.succeeded()
         assertEquals(CloudIndicator.DONE, ind())
     }
+
+    @Test fun aStatePartAfterAnUnreachableSaveSyncKeepsUnreachable() {
+        m.begin(); m.finish(down(), 0); now += 2_000
+        part(states(errors = 1)); now += 2_000
+        assertEquals(CloudIndicator.UNREACHABLE, ind()) // same cause: not downgraded to ERROR
+        part(states()); now += 2_000
+        assertEquals(CloudIndicator.UNREACHABLE, ind()) // a working part never clears it
+        part(states(notRun = "a game is running"))
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+        m.begin(); m.finish(done(), 0); now += 2_000
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
+    @Test fun aStatePartErrorAfterAGoodOrErrorSaveSyncIsStillError() {
+        m.begin(); m.finish(done(), 0); now += 2_000
+        part(states(errors = 1)); now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind())
+        m.begin(); m.finish(down(), 0); now += 2_000
+        m.begin(); m.finish(fail(), 0); now += 2_000
+        part(states(errors = 1)); now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind())
+    }
+
+    @Test fun unreachableShowsSyncingFirstWhileAFollowUpPartRuns() {
+        m.begin(); m.finish(down(), 0); now += 2_000
+        var seen: CloudIndicator? = null
+        m.trackedPart({ true }, { false }) { seen = ind() }
+        assertEquals(CloudIndicator.SYNCING, seen)
+        now += 2_000
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+    }
 }
