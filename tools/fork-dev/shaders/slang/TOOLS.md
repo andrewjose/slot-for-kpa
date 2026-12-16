@@ -12,9 +12,9 @@ Reference renders were made on Mesa 25.2.8 llvmpipe (GLES 3.2). Python 3.13, num
 ## Commands
 
     # bundle (needs a clean clone of koko-aio-slang at the pinned commit)
-    python3 build_koko_bundle.py --koko /path/koko-aio-slang --out /path/koko-c175a679-conv2 --force
+    python3 build_koko_bundle.py --koko /path/koko-aio-slang --out /path/koko-c175a679-conv3 --force
     # ES 3.00 compile/link/UBO-layout check of all 34 programs
-    python3 compile_check.py /path/koko-c175a679-conv2
+    python3 compile_check.py /path/koko-c175a679-conv3
     # reference render (Mode S) + signature
     python3 render_ref.py --bundle B --preset slotmask --mode-s --vp 960 640 --png out.png --sig out.sig.json
     # tests (the koko ones skip without KOKO_SRC)

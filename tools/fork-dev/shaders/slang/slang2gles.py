@@ -92,12 +92,28 @@ def tool_versions():
     return gl, sc
 
 
-def fixups(t):
+def _highp_blocks(t):
+    """Give every float/vec/mat member of `struct Push` and `uniform UBO` an explicit highp.
+    The fragment stage already has them (spirv-cross emits highp there); the vertex stage had
+    none. Mesa treats both as the same precision, but Adreno (GLES 3.2, V@0800) refuses the link
+    with "Uniform params precision mismatch with other stage". Make the two stages textually equal."""
+    def fix(m):
+        body = re.sub(r"^(\s+)((?:mat\d(?:x\d)?|vec\d|float)\s)", r"\1highp \2", m.group(2), flags=re.M)
+        return m.group(1) + body + m.group(3)
+    t = re.sub(r"(struct Push\s*\{)(.*?)(\n\};)", fix, t, flags=re.S)
+    t = re.sub(r"(uniform UBO\s*\{)(.*?)(\n\};)", fix, t, flags=re.S)
+    return t
+
+
+def fixups(t, ext=None):
     # RetroArch sets SPVC ES_DEFAULT_FLOAT_PRECISION_HIGHP; the CLI of 2021 lacks the flag
     t = t.replace("precision mediump float;", "precision highp float;")
     # full-screen quad with w=1: noperspective == smooth; avoids GL_NV_shader_noperspective_interpolation
     t = t.replace("#extension GL_NV_shader_noperspective_interpolation : require\n", "")
     t = re.sub(r"\bnoperspective\s+", "", t)
+    t = _highp_blocks(t)
+    if ext == "vert" and "precision highp float;" not in t:
+        t = t.replace("#version 300 es\n", "#version 300 es\nprecision highp float;\nprecision highp int;\n", 1)
     return t
 
 
@@ -150,7 +166,7 @@ def convert_pass(slang, workdir, optional_text=None, ver=300):
         if code:
             res["errors"].append(f"{base} {stage} spirv-cross: {log.strip()[-800:]}")
             return res
-        res["glsl"][ext] = fixups(open(out).read())
+        res["glsl"][ext] = fixups(open(out).read(), ext)
     return res
 
 

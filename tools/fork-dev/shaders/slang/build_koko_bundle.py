@@ -275,7 +275,7 @@ def build(koko, out, expect, presets_file, force, jobs):
         nsrc += 1
     shutil.copyfile(os.path.join(koko, "LICENSE"), os.path.join(out, "LICENSE"))
     sc = slot_commit()
-    bundle_id = f"koko-{head[:8]}-conv2"  # conv2: requires.texture_units = 15
+    bundle_id = f"koko-{head[:8]}-conv3"  # conv3: highp on every Push/UBO member in both stages (Adreno link fix); conv2: texture_units = 15
     open(os.path.join(out, "NOTICE.txt"), "w").write(notice(head, sc, gl_v, sc_v, bundle_id))
     manifest = {
         "schema": km.SCHEMA, "bundle_id": bundle_id,
