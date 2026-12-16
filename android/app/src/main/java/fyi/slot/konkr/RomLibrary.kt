@@ -345,6 +345,23 @@ internal object RomLibrary {
                     else -> Systems.cartShelf(embeddedExtension)
                 }
             }
+            // The shelf mould's region (Saturn square case, N64 Japanese box, ...)
+            // when neither the file name nor a cart header gave one: read it from
+            // the disc or N64 cart itself. An index from before 3.0.21 has no
+            // "home_region_v" marker, so its empty region is read once more.
+            if (home && Systems.needsHeaderRegion(platform, embeddedExtension, homeHeader.region,
+                    old?.has("home_region_v") == true && reuse, zipped) &&
+                // A fresh N64 read already parsed its header above.
+                (platform != Systems.N64 || reuse) && !Thread.currentThread().isInterrupted) {
+                val found = if (platform == Systems.N64)
+                    Systems.n64Header(cartridgeHeader(context, fileUri,
+                        Systems.headerBytes(embeddedExtension)), "")
+                else null
+                val region = found?.region ?: DiscId.region(context, uriText, embeddedExtension, platform)
+                if (region.isNotEmpty())
+                    homeHeader = homeHeader.copy(region = region,
+                        title = homeHeader.title.ifEmpty { found?.title.orEmpty() })
+            }
             if (shelve != null) platform = shelve(platform, colorOnly) ?: continue
             val game = JSONObject()
                 .put("title", title)
@@ -361,6 +378,7 @@ internal object RomLibrary {
                 game.put("rom_ext", embeddedExtension)
                     .put("home_title", homeHeader.title)
                     .put("home_region", homeHeader.region)
+                    .put("home_region_v", Systems.HOME_REGION_VERSION)
                     .put("home_battery", homeHeader.battery)
                     .put("home_maker", homeHeader.maker)
             } else {

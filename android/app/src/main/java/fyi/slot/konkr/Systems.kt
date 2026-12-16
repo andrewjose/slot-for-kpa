@@ -431,6 +431,23 @@ internal object Systems {
         return HomeHeader(title, nameRegion.ifEmpty { n64Region(z[0x3E].toInt() and 0xff) }, false)
     }
 
+    /** Index entries from 3.0.21 on carry this marker: their region was read
+     *  from the disc or cart itself, so an empty one is final. */
+    const val HOME_REGION_VERSION = 2
+
+    /** Whether the scan should read a region from the disc or N64 cart itself:
+     *  only for those systems, only when the name and the header already read
+     *  gave none, and for a cached entry only once (no marker yet). */
+    internal fun needsHeaderRegion(platform: String, ext: String, region: String,
+                                   marked: Boolean, zipped: Boolean = false): Boolean {
+        if (region.isNotEmpty() || marked) return false
+        return when (platform) {
+            PSX, PS2, PSP, SATURN -> isDisc(ext) && !zipped
+            N64 -> lower(ext) in N64_EXT && !zipped
+            else -> false
+        }
+    }
+
     private fun nesHeader(header: ByteArray, region: String): HomeHeader {
         val ines = header.size >= 16 && header[0] == 'N'.code.toByte() &&
             header[1] == 'E'.code.toByte() && header[2] == 'S'.code.toByte() &&
