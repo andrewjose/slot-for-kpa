@@ -186,6 +186,42 @@ impl Compositor {
         self.game.upload_sized(xrgb8888, size);
     }
 
+    /// Same frame again (paused redraw, recovery): no FrameCount bump.
+    pub fn upload_game_redraw(&mut self, xrgb8888: &[u8]) {
+        self.game.upload_redraw(xrgb8888);
+    }
+
+    pub fn upload_game_sized_redraw(&mut self, xrgb8888: &[u8], size: (u32, u32)) {
+        self.game.upload_sized_redraw(xrgb8888, size);
+    }
+
+    /// Set (or clear) the koko-aio chain for the game picture.
+    pub fn set_koko(&mut self, spec: Option<crate::KokoSpec>) {
+        self.game.koko.set_spec(spec);
+    }
+
+    pub fn take_koko_events(&mut self) -> Vec<crate::KokoEvent> {
+        self.game.koko.take_events()
+    }
+
+    pub fn koko_active(&self) -> bool {
+        self.game.koko.is_active()
+    }
+
+    /// Final pass RGBA8, top row first (test only; the skeleton has none).
+    #[cfg(feature = "test-support")]
+    pub fn koko_output(&self) -> Option<(u32, u32, Vec<u8>)> {
+        None
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn koko_stats(&self) -> crate::KokoStats {
+        self.game.koko.stats()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn koko_force_caps(&mut self, _float_targets: bool) {}
+
     pub fn set_game_fit(&mut self, fit: crate::Fit) {
         self.game.set_fit(fit);
     }
@@ -391,6 +427,7 @@ impl Compositor {
     }
 
     pub fn begin_frame(&mut self) {
+        self.game.set_canvas_target(self.fbo, self.size);
         self.game.set_fbo_scale(
             self.size.0 as f32 / out_w() as f32,
             self.size.1 as f32 / OUT_H as f32,

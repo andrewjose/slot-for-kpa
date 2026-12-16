@@ -9,6 +9,7 @@ mod grade;
 mod headless;
 #[cfg(feature = "host")]
 mod host;
+mod koko;
 mod lcd3x;
 mod lcd_params;
 mod pipeline;
@@ -27,6 +28,9 @@ pub use grade::{blue_light_gain, BLUE_LIGHT_MAX};
 pub use headless::HeadlessSurface;
 #[cfg(feature = "host")]
 pub use host::HostSurface;
+pub use koko::{koko_presets, KokoError, KokoEvent, KokoPresetInfo, KokoSpec};
+#[cfg(feature = "test-support")]
+pub use koko::KokoStats;
 pub use lcd3x::{lcd3x_factors, lcd3x_mask, LcdEffect, ScreenEffect};
 pub use lcd_params::LcdParams;
 pub use pipeline::{fit_window, Fit, SCALE, SRC_H, SRC_W, WHOLE_TEXTURE, default_area};

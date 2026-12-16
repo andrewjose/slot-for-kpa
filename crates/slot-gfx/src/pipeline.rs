@@ -181,16 +181,28 @@ pub struct GamePass {
     top: bool,
     /// CRT curvature (0 flat), for the shaders that bend.
     curve: f32,
+    /// koko-aio chain runner (Mode S); idle unless a spec is set.
+    pub(crate) koko: crate::koko::KokoRunner,
+    /// The framebuffer the canvas is drawn into, and its size in pixels.
+    canvas_fbo: gl::types::GLuint,
+    canvas_size: (u32, u32),
 }
 
 impl GamePass {
     pub(crate) fn abandon_context(&mut self) {
         self.context_lost = true;
+        self.koko.abandon();
+    }
+
+    pub(crate) fn set_canvas_target(&mut self, fbo: gl::types::GLuint, size: (u32, u32)) {
+        self.canvas_fbo = fbo;
+        self.canvas_size = size;
     }
 
     pub(crate) fn recovery_bytes(&self) -> usize {
         self.paper_pixels.as_ref().map_or(0, |p| p.1.len())
             + self.dot_bg_pixels.as_ref().map_or(0, |p| p.1.len())
+            + self.koko.cpu_bytes()
     }
 
     pub(crate) fn restore_settings_into(&self, target: &mut Self) {
@@ -210,6 +222,7 @@ impl GamePass {
         target.src = self.src;
         target.area = self.area;
         target.fit = self.fit;
+        target.koko.restore_from(&self.koko);
         if let Some((size, rgba)) = &self.paper_pixels {
             target.set_paper(*size, rgba);
         }
@@ -253,6 +266,9 @@ impl GamePass {
             size: (SRC_W, SRC_H),
             fit: Fit::Canvas,
             top: false, curve: 0.0,
+            koko: crate::koko::KokoRunner::default(),
+            canvas_fbo: 0,
+            canvas_size: (out_w(), OUT_H),
         })
     }
 
@@ -386,7 +402,20 @@ impl GamePass {
         self.upload_sized(xrgb8888, (SRC_W, SRC_H));
     }
 
-    pub fn upload_sized(&mut self, xrgb8888: &[u8], (w, h): (u32, u32)) {
+    /// Re-upload the same frame (recovery, paused redraw): no FrameCount bump.
+    pub fn upload_redraw(&mut self, xrgb8888: &[u8]) {
+        self.upload_sized_redraw(xrgb8888, (SRC_W, SRC_H));
+    }
+
+    pub fn upload_sized(&mut self, xrgb8888: &[u8], size: (u32, u32)) {
+        self.upload_sized_inner(xrgb8888, size, true);
+    }
+
+    pub fn upload_sized_redraw(&mut self, xrgb8888: &[u8], size: (u32, u32)) {
+        self.upload_sized_inner(xrgb8888, size, false);
+    }
+
+    fn upload_sized_inner(&mut self, xrgb8888: &[u8], (w, h): (u32, u32), new_frame: bool) {
         if w == 0 || h == 0 || xrgb8888.len() < (w * h * 4) as usize {
             return;
         }
@@ -426,9 +455,13 @@ impl GamePass {
                 pixels as *const std::ffi::c_void,
             );
         }
+        self.koko.on_upload(new_frame);
     }
 
-    pub fn draw(&self, quad: &Quad) {
+    pub fn draw(&mut self, quad: &Quad) {
+        if self.fit != Fit::Canvas && self.koko.wants_draw() && self.draw_koko() {
+            return;
+        }
         if self.fit != Fit::Canvas {
             // A home console frame fills the whole canvas through its fit window.
             let canvas = [0.0, 0.0, out_w() as f32, OUT_H as f32];
@@ -443,6 +476,26 @@ impl GamePass {
             _ => self.src,
         };
         self.draw_source(self.game, quad, src, self.size, self.pic, self.area);
+    }
+
+    /// koko path. Skeleton (T0): asks the runner, which declines; T2 draws the result.
+    fn draw_koko(&mut self) -> bool {
+        let canvas = [0.0, 0.0, out_w() as f32, OUT_H as f32];
+        let out = (canvas[2] * self.fbo_scale[0], canvas[3] * self.fbo_scale[1]);
+        let mut window = fit_window(self.fit, self.size, out);
+        if self.top { window[1] = 0.0; }
+        let v = (
+            (out.0 / window[2]).round().max(1.0) as u32,
+            (out.1 / window[3]).round().max(1.0) as u32,
+        );
+        let aspect = match self.fit {
+            Fit::Aspect(a) | Fit::Integer(a) | Fit::Overscale(a) if a > 0.0 => a,
+            _ => self.size.0 as f32 / self.size.1 as f32,
+        };
+        self.koko
+            .prepare_and_run(self.game, self.size, v, aspect, self.canvas_fbo, self.canvas_size)
+            .is_some()
+        // T2: on Some(tex) draw it through the builtin Pixel AA program (plan 2.3 item 5).
     }
 
     pub fn draw_still(&self, tex: gl::types::GLuint, quad: &Quad) {

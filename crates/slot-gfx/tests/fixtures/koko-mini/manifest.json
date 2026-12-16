@@ -1,0 +1,327 @@
+{
+ "schema": 1,
+ "bundle_id": "koko-mini-fixture",
+ "source": {
+  "repo": "hand-written",
+  "commit": "none",
+  "licence": "fixture"
+ },
+ "generator": {
+  "script": "hand-written",
+  "slot_commit": "none",
+  "glslang": "none",
+  "spirv_cross": "none"
+ },
+ "glsl_version": "300 es",
+ "requires": {
+  "es_major": 3,
+  "float_targets": true,
+  "texture_units": 14
+ },
+ "glsl_sets": {
+  "std": {
+   "defines": []
+  }
+ },
+ "ubo": {
+  "block": "UBO",
+  "size": 128,
+  "binding": 0,
+  "members": [
+   {
+    "name": "MVP",
+    "type": "mat4",
+    "offset": 0,
+    "src": {
+     "semantic": "MVP"
+    }
+   },
+   {
+    "name": "FinalViewportSize",
+    "type": "vec4",
+    "offset": 64,
+    "src": {
+     "semantic": "FinalViewportSize"
+    }
+   },
+   {
+    "name": "p0Size",
+    "type": "vec4",
+    "offset": 80,
+    "src": {
+     "semantic": "AliasSize",
+     "pass": 0
+    }
+   },
+   {
+    "name": "p0FeedbackSize",
+    "type": "vec4",
+    "offset": 96,
+    "src": {
+     "semantic": "FeedbackSize",
+     "pass": 0
+    }
+   },
+   {
+    "name": "FrameTimeDelta",
+    "type": "uint",
+    "offset": 112,
+    "src": {
+     "semantic": "FrameTimeDelta"
+    }
+   },
+   {
+    "name": "PARAM_A",
+    "type": "float",
+    "offset": 116,
+    "src": {
+     "param": "PARAM_A"
+    }
+   }
+  ]
+ },
+ "push": {
+  "gl_prefix": "params.",
+  "members": [
+   {
+    "name": "SourceSize",
+    "type": "vec4",
+    "src": {
+     "semantic": "SourceSize"
+    }
+   },
+   {
+    "name": "OriginalSize",
+    "type": "vec4",
+    "src": {
+     "semantic": "OriginalSize"
+    }
+   },
+   {
+    "name": "OutputSize",
+    "type": "vec4",
+    "src": {
+     "semantic": "OutputSize"
+    }
+   },
+   {
+    "name": "FrameCount",
+    "type": "uint",
+    "src": {
+     "semantic": "FrameCount"
+    }
+   },
+   {
+    "name": "PARAM_B",
+    "type": "float",
+    "src": {
+     "param": "PARAM_B"
+    }
+   }
+  ]
+ },
+ "parameters": [
+  {
+   "id": "PARAM_A",
+   "label": "Param A",
+   "default": 0.5,
+   "min": 0.0,
+   "max": 1.0,
+   "step": 0.1,
+   "header": false
+  },
+  {
+   "id": "PARAM_B",
+   "label": "Param B",
+   "default": 1.0,
+   "min": 0.0,
+   "max": 2.0,
+   "step": 0.1,
+   "header": false
+  }
+ ],
+ "luts": [
+  {
+   "name": "lut1",
+   "file": null,
+   "upstream": "textures/lut1.png",
+   "filter": "linear",
+   "wrap": "clamp_to_edge",
+   "mipmap": false
+  }
+ ],
+ "passes": [
+  {
+   "index": 0,
+   "name": "accum",
+   "alias": "p0",
+   "vert": "accum.vert.glsl",
+   "frag": "accum.frag.glsl",
+   "scale": {
+    "x": {
+     "type": "source",
+     "factor": 1.0
+    },
+    "y": {
+     "type": "source",
+     "factor": 1.0
+    }
+   },
+   "format": "RGBA16F",
+   "feedback": true,
+   "mip_levels_output": true,
+   "samplers": [
+    {
+     "name": "Source",
+     "src": {
+      "kind": "Source"
+     },
+     "filter": "linear",
+     "wrap": "clamp_to_edge",
+     "mipmap": false
+    },
+    {
+     "name": "p0Feedback",
+     "src": {
+      "kind": "PassFeedback",
+      "pass": 0
+     },
+     "filter": "linear",
+     "wrap": "clamp_to_edge",
+     "mipmap": false
+    }
+   ]
+  },
+  {
+   "index": 1,
+   "name": "up2",
+   "alias": "p1",
+   "vert": "up2.vert.glsl",
+   "frag": "up2.frag.glsl",
+   "scale": {
+    "x": {
+     "type": "source",
+     "factor": 2.0
+    },
+    "y": {
+     "type": "source",
+     "factor": 2.0
+    }
+   },
+   "format": "RGBA16F",
+   "feedback": false,
+   "mip_levels_output": false,
+   "samplers": [
+    {
+     "name": "Source",
+     "src": {
+      "kind": "Source"
+     },
+     "filter": "linear",
+     "wrap": "mirrored_repeat",
+     "mipmap": true
+    },
+    {
+     "name": "p0",
+     "src": {
+      "kind": "PassOutput",
+      "pass": 0
+     },
+     "filter": "linear",
+     "wrap": "mirrored_repeat",
+     "mipmap": true
+    }
+   ]
+  },
+  {
+   "index": 2,
+   "name": "final",
+   "alias": "p2",
+   "vert": "final.vert.glsl",
+   "frag": "final.frag.glsl",
+   "scale": {
+    "x": {
+     "type": "viewport",
+     "factor": 1.0
+    },
+    "y": {
+     "type": "viewport",
+     "factor": 1.0
+    }
+   },
+   "format": "RGBA8",
+   "feedback": false,
+   "mip_levels_output": false,
+   "samplers": [
+    {
+     "name": "Source",
+     "src": {
+      "kind": "Source"
+     },
+     "filter": "linear",
+     "wrap": "clamp_to_edge",
+     "mipmap": false
+    },
+    {
+     "name": "p0",
+     "src": {
+      "kind": "PassOutput",
+      "pass": 0
+     },
+     "filter": "linear",
+     "wrap": "clamp_to_edge",
+     "mipmap": false
+    },
+    {
+     "name": "lut1",
+     "src": {
+      "kind": "Lut",
+      "lut": "lut1"
+     },
+     "filter": "linear",
+     "wrap": "clamp_to_edge",
+     "mipmap": false
+    }
+   ]
+  }
+ ],
+ "mode_s": {
+  "force": {
+   "DO_BEZEL": 0
+  },
+  "lut_policy": "blank"
+ },
+ "presets": [
+  {
+   "id": "light",
+   "title": "koko Light",
+   "upstream": "fixture",
+   "glsl_set": "std",
+   "pass_overrides": {},
+   "params": {
+    "PARAM_A": 0.25
+   },
+   "llvmpipe_x_crtpi_mode_s": 3.5
+  },
+  {
+   "id": "bare",
+   "title": "koko Bare",
+   "upstream": "fixture",
+   "glsl_set": "std",
+   "pass_overrides": {},
+   "params": {}
+  },
+  {
+   "id": "mini-nofb",
+   "title": "koko Mini (no feedback)",
+   "upstream": "fixture",
+   "glsl_set": "std",
+   "pass_overrides": {},
+   "params": {
+    "PARAM_B": 0.0
+   }
+  }
+ ],
+ "files": [],
+ "sha256": "placeholder-until-T2"
+}

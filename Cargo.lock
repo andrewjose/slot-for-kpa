@@ -1951,6 +1951,8 @@ dependencies = [
  "glutin-winit",
  "libloading",
  "raw-window-handle",
+ "serde",
+ "serde_json",
  "winit",
 ]
 
