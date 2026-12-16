@@ -25,10 +25,14 @@ const SYNC: [u8; 12] = [0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
 
 /// The 2048 user bytes of a 2352-byte CD frame. A raw sector starts with the
 /// sync pattern: then its mode byte (15) says Mode 1 (data at 16) or Mode 2
-/// (at 24). A frame with no sync is a cooked one (a CHD made from an ISO or
-/// MODE1/2048 track): the user bytes are at 0.
+/// (at 24). The `chd` crate's CD codecs hand back raw frames with the sync
+/// ZEROED (MAME regenerates it; the crate does not), so twelve zero bytes
+/// followed by a mode byte of 1 or 2 is a raw frame too (seen on real Saturn
+/// and PlayStation CHDs, 2026-12-16). Anything else is a cooked frame (a CHD
+/// made from an ISO or MODE1/2048 track): the user bytes are at 0.
 fn cd_user_data(frame: &[u8]) -> &[u8] {
-    if frame[..12] != SYNC {
+    let zeroed_sync = frame[..12].iter().all(|b| *b == 0) && matches!(frame[15], 1 | 2);
+    if frame[..12] != SYNC && !zeroed_sync {
         return &frame[..USER];
     }
     let start = if frame[15] == 1 { 16 } else { DATA };
@@ -471,6 +475,24 @@ mod tests {
     }
 
     #[test]
+    fn chd_crate_frames_with_zeroed_sync_are_raw() {
+        // What the chd crate returns for real Saturn/PS1 CHDs: sync all
+        // zero, then the MSF header and the mode byte (RSG_EX_SAT.chd).
+        let mut mode1 = vec![0u8; 2352];
+        mode1[12..16].copy_from_slice(&[0, 2, 0, 1]);
+        mode1[16..32].copy_from_slice(b"SEGA SEGASATURN ");
+        assert_eq!(&cd_user_data(&mode1)[..16], b"SEGA SEGASATURN ");
+        let mut mode2 = vec![0u8; 2352];
+        mode2[12..16].copy_from_slice(&[0, 2, 0x16, 2]);
+        mode2[24..30].copy_from_slice(b"\x01CD001");
+        assert_eq!(&cd_user_data(&mode2)[..6], b"\x01CD001");
+        // A cooked frame starting with data is still read at 0.
+        let mut cooked = vec![0u8; 2352];
+        cooked[..16].copy_from_slice(b"SEGA SEGASATURN ");
+        assert_eq!(&cd_user_data(&cooked)[..16], b"SEGA SEGASATURN ");
+    }
+
+    #[test]
     fn cooked_cd_frames_keep_user_data_at_zero() {
         // A CD CHD made from an ISO / MODE1/2048 cue: no sync, data at 0,
         // and byte 15 is data (1 here, which must not read as a Mode 1 flag).
@@ -613,6 +635,7 @@ mod tests {
         let Ok(path) = std::env::var("SLOT_TEST_CHD") else { return };
         for p in path.split('|') {
             println!("{p}: {:?}", chd_serial(File::open(p).unwrap()));
+            println!("  region SATURN: {:?} PSX: {:?}", region(File::open(p).unwrap(), "chd", "SATURN"), region(File::open(p).unwrap(), "chd", "PSX"));
         }
     }
 }

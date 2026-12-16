@@ -37,3 +37,16 @@ Files: `crates/slot-android/src/disc_serial.rs` (`region`, JNI `Java_fyi_slot_ko
 Tests: `disc_serial` (Saturn iso/Mode 1 bin, area strings, PS1 Mode 2 iso/bin, serial prefixes, PBP and UMD ISO), `home.rs` (`disc_and_cart_header_regions_pick_the_japanese_boxes`), Kotlin `N64HeaderTest`, `HeaderRegionScanTest`.
 
 CD CHDs: a frame with the CD sync pattern uses its mode byte (Mode 1 data at 16, Mode 2 at 24); a frame without sync is a cooked ISO/MODE1-2048 sector and its user bytes are at 0. Same rule for raw `.bin`. PS1 Japan `PBPX`/`PCPX` prefixes read as J; Asian codes (SLAJ, ULAS, UCAS) stay unknown.
+
+
+## Addendum 2026-12-16: real CHDs and the zeroed sync
+
+koko2's first device run showed no regions for the Saturn CHDs. Cause: the `chd` crate
+returns CD frames with the 12-byte sync ZEROED (MAME's own reader regenerates it). The
+review fix for cooked frames treated "no sync" as cooked and read the user data at 0, so
+every real CD CHD failed (this also broke PS1 CHD product codes for disc labels in koko2).
+`cd_user_data` now also treats twelve zero bytes followed by mode byte 1 or 2 as a raw
+frame. Verified on Andrew's files: RSG_EX_SAT.chd -> J, Castlevania SotN (Ultimate
+v1.1b)[PS1 Script].chd -> J, Strider 1 (Restorations).chd -> SLUS-01142 / U, Shin Megami
+Tensei (English v1.1).chd -> SLPS-03170 / J. The scan now logs
+`Header region <SYSTEM> <file>: <J|U|E|none>` for each disc or N64 cart it reads.

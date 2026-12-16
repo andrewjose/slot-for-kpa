@@ -1,5 +1,9 @@
 # RESUME: Neo Geo (Geolith libretro core only) in the slot AJ fork
 
+## KOKO: PARKED 2026-12-16 (works on Odin 3 in personal 3.0.21-koko2)
+- Andrew: koko Mode S is fine for now; rest parked. See `docs/koko-parked.md` (device timings, parked items with what each needs and risk, cost-rule caveat). Do not start parameter page / Mode K / handheld Custom / loader stages without his go.
+- Region-from-header: real CHDs return zeroed sync from the `chd` crate; fixed in `cd_user_data` (see docs/region-from-header.md addendum). Scan logs `Header region ...`.
+
 ## KOKO MODE S TEST BUILD (branch `shader-koko`, pushed as `wip/koko-s`, 2026-12-15) — awaiting review gate
 
 - STATE: branches s0/api/core/ui/apk/conv merged into `shader-koko`; T4 (this integration, CI wiring, docs) done. Not merged anywhere else; no release, no test-apk dispatch yet. Notes per task: `docs/koko-progress/*.md`; plan `docs/koko-runner-plan.md`; docs `docs/koko-mode-s.md`. Not device verified.

@@ -235,7 +235,11 @@ internal object RomLibrary {
                 (old.has("home_battery") && (old.optString("platform") == "GBA" ||
                     old.has("gb_cgb_flag") || old.has("home_maker"))) &&
                 // A .neo's header NAME (3.0.9) is read once for older indexes.
-                (extension != "neo" || old.has("home_title"))
+                (extension != "neo" || old.has("home_title")) &&
+                // A zipped N64 cart from an index before 3.0.21 has no rom_ext:
+                // reused, it would fall back to "gb" and never get its region.
+                // Read its ZIP once more.
+                !(extension == "zip" && old.optString("platform") == Systems.N64 && !old.has("rom_ext"))
             // ZIP archives remain a single shelf cartridge identified
             // by the ZIP's SAF URI and filename. Resolve the embedded
             // ROM header/extension only on cache misses.
@@ -367,6 +371,8 @@ internal object RomLibrary {
                         Systems.headerBytes(embeddedExtension)), "")
                 else null
                 val region = found?.region ?: DiscId.region(context, uriText, embeddedExtension, platform)
+                android.util.Log.i("SlotKonkr", "Header region ${platform} ${name.take(80)}: " +
+                    region.ifEmpty { "none" })
                 if (region.isNotEmpty())
                     homeHeader = homeHeader.copy(region = region,
                         title = homeHeader.title.ifEmpty { found?.title.orEmpty() })
