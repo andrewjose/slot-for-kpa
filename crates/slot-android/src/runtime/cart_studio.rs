@@ -970,7 +970,33 @@ impl Engine {
             return;
         }
         self.show_cart_change(&uri, None);
+        self.refresh_picker_hints();
         set_message(if on { "File name: Shown" } else { "File name: Hidden" }.into());
+    }
+
+    /// The SELECT menu's X hint shows the selected cart's file name band
+    /// state; redrawn when the menu opens and after each toggle.
+    pub(super) fn refresh_picker_hints(&mut self) {
+        let shelf = &self.shelves[self.active];
+        let on = shelf.carts.get(shelf.index)
+            .and_then(|c| c.label.as_deref())
+            .is_some_and(slot_ui::borrowed_label);
+        let [x, _, _] = picker_extra_hints(on);
+        let slot = &mut self.core_legend_extra[0];
+        self.gpu.update_face(slot.0, &x);
+        slot.1 = x.w;
+    }
+
+    /// R1 in the SELECT menu: Android rescrapes this game's label only (the
+    /// label worker, `AutoCartLabels.rescrapeOne`); a label he picked is
+    /// protected and Android's toast says so.
+    pub(super) fn request_label_rescrape(&mut self) {
+        let shelf = &self.shelves[self.active];
+        let Some(cart) = shelf.carts.get(shelf.index) else { return };
+        let uri = cart.rom.to_string_lossy().into_owned();
+        *RESCRAPE_REQUEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(
+            serde_json::json!({"uri": uri, "platform": cart.platform.dir_name()}).to_string());
+        UI_ACTION.lock().unwrap_or_else(|e| e.into_inner()).push_back(RESCRAPE_LABEL_ACTION);
     }
 
     /// Redraws a cart that Cart Studio changed, in place: no library reload.

@@ -208,6 +208,10 @@ open class MainActivity : Activity() {
     external fun nativePollCartLabelUri(): String?
     external fun nativeWallpaperTarget(): String?
     external fun nativeReloadCartLabel(uri: String)
+    /** An automatic label was saved: the shelf redraws that cart on its render workers (cheap, no GL-thread decode). */
+    external fun nativeLabelChanged(uri: String)
+    /** The SELECT menu's R1: the game whose label to rescrape, as JSON {"uri","platform"}, once. */
+    external fun nativePollRescrape(): String?
     external fun nativeStudioArt(uri: String, real: ByteArray?, logo: ByteArray?, kind: Int, name: String)
     external fun nativePollCartSfx(): Int
     external fun nativePollRumbleStrength(): Int
@@ -282,9 +286,10 @@ open class MainActivity : Activity() {
     @Volatile private var autoLabelsChainBase = -1
     /** Last pulse's game state: leaving a game resumes the label passes. */
     private var autoLabelsWasPlaying = false
-    // Paint fresh labels only when all moving carts and pending GPU uploads
-    // have settled. The renderer's manual reload path is synchronous.
-    private val autoLabelUpdates = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    // Fresh automatic labels, once per cart, handed to the shelf a few per UI
+    // pulse (nativeLabelChanged only marks the cart's face stale; the redraw
+    // happens on the render workers). See docs/late-labels.md.
+    private val autoLabelUpdates = LabelPublishQueue()
     private val activeTargets = ConcurrentHashMap<String, RetroArchStorage.Target>()
     /** elapsedRealtime of the last launch step (queued, then prepared) until the game is
      *  PLAYING, else 0. Import and restore wait while it is recent ([LaunchWindow]).
@@ -574,10 +579,13 @@ open class MainActivity : Activity() {
     }
 
     private fun publishAutoLabelsWhenIdle() {
-        if (nativeIsPlaying() || !nativeCarouselQuiet()) return
-        // One face per UI pulse, never a burst on the GL owner.
-        val uri = autoLabelUpdates.poll() ?: return
-        nativeReloadCartLabel(uri)
+        if (nativeIsPlaying()) return
+        // A few carts per UI pulse, whether or not the carousel is quiet: the
+        // native side does no decoding here (it re-renders on its workers),
+        // so a label no longer waits for 3.2 s without scrolling.
+        val batch = autoLabelUpdates.drain()
+        if (batch.isEmpty()) return
+        batch.forEach(::nativeLabelChanged)
         wakeCarouselRender()
     }
 
@@ -956,6 +964,10 @@ open class MainActivity : Activity() {
                     }
                 }
                 54 -> if (!nativeIsPlaying()) showPreviousVersions(false)
+                // SELECT menu R1: rescrape this game's label (3.0.21).
+                60 -> try { startLabelRescrape() } catch (error: Exception) {
+                    Log.e(TAG, "Cannot rescrape the label", error)
+                }
                 // Saves (3.0.17): Library > Export Saves / Import Saves, and a
                 // game's Save Backups (shelf Select menu Y, or the pause menu).
                 55 -> try { saveUi.exportSaves() } catch (error: Exception) {
@@ -2763,6 +2775,15 @@ open class MainActivity : Activity() {
                     // successful saved label for an idle carousel repaint.
                     // Status/UI snapshots are completely separate.
                     val keepGoing = { autoLabelsMayRun() }
+                    // The network is validated: carts that ran out of tries
+                    // during an earlier outage get a fresh (bounded) budget.
+                    val rearmed = AutoCartLabels.rearmExhausted()
+                    if (rearmed > 0) Log.i("SlotAutoLabels", "Retry budget renewed for $rearmed carts")
+                    // A game's "Rescrape label" (SELECT menu, R1): only that
+                    // game, before the library's passes.
+                    AutoCartLabels.runRescrapes(applicationContext, keepGoing,
+                        onSaved = { uri -> autoLabelUpdates.add(uri) },
+                        onDone = { _, _, saved -> uiHandler.post { toastRescrapeResult(saved) } })
                     HomeCartLabels.announce(applicationContext)
                     anotherBatch = AutoCartLabels.fill(applicationContext,
                         shouldContinue = keepGoing,
@@ -3926,13 +3947,46 @@ open class MainActivity : Activity() {
                     SlotToast.makeText(this, "Couldn't redo the labels.", Toast.LENGTH_LONG).show()
                     return@post
                 }
-                result.uris.forEach(::nativeReloadCartLabel)
+                // Redrawn on the render workers (hundreds of carts at once).
+                result.uris.forEach(::nativeLabelChanged)
                 SlotToast.makeText(this, "Redoing ${result.removed} labels" +
                     (if (result.kept > 0) ", keeping your ${result.kept}." else "."),
                     Toast.LENGTH_LONG).show()
                 startAutoCartLabels()
             }
         }
+    }
+
+    /** The SELECT menu's R1: rescrape the selected game's label only (3.0.21). */
+    private fun startLabelRescrape() {
+        val payload = nativePollRescrape() ?: return
+        val (uri, platform) = try {
+            val json = org.json.JSONObject(payload)
+            json.optString("uri") to json.optString("platform")
+        } catch (_: Exception) { return }
+        if (nativeIsPlaying()) return
+        fun say(text: String) = SlotToast.makeText(this, text, Toast.LENGTH_LONG).show()
+        when (LabelRescrape.refusal(filesDir, uri, platform, false)) {
+            LabelRescrape.Refusal.USER_PICK ->
+                say("You picked this label yourself, so it was kept.")
+            LabelRescrape.Refusal.UNSUPPORTED ->
+                say("This game's label can't be rescraped.")
+            null -> {
+                if (!hasValidatedInternet()) {
+                    say("No internet: the label can't be rescraped now.")
+                } else if (AutoCartLabels.rescrapeOne(applicationContext, uri, platform, false)) {
+                    say("Rescraping label\u2026")
+                    startAutoCartLabels()
+                } else say("Couldn't rescrape this label.")
+            }
+        }
+    }
+
+    private fun toastRescrapeResult(saved: Boolean) {
+        if (isDestroyed || isFinishing) return
+        SlotToast.makeText(this,
+            if (saved) "Label updated." else "No new label found; the label is unchanged.",
+            Toast.LENGTH_LONG).show()
     }
 
     private fun cartLabelFile(romUri: String): File =

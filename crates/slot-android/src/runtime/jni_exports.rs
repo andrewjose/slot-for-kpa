@@ -190,6 +190,33 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeReloadCartLabel(
     }
 }
 
+/// An automatic label was saved for this cart (3.0.21): its face is redrawn
+/// on the render workers (Engine::refresh_cart_label), never on the GL thread.
+/// Cheap, so Android may call it for several carts per UI pulse.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeLabelChanged(
+    mut env: JNIEnv<'_>, _this: JObject<'_>, uri: JString<'_>,
+) {
+    if let Ok(uri) = env.get_string(&uri) {
+        INPUT.lock().unwrap_or_else(|e| e.into_inner())
+            .push_back(Input::LabelChanged {
+                uri: uri.to_string_lossy().into_owned()
+            });
+    }
+}
+
+/// The game whose label the SELECT menu's R1 asked to rescrape (JSON
+/// {"uri","platform"}, see RESCRAPE_REQUEST), once.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePollRescrape(
+    env: JNIEnv<'_>, _this: JObject<'_>,
+) -> jstring {
+    let next = RESCRAPE_REQUEST.lock().unwrap_or_else(|e| e.into_inner()).take();
+    match next.and_then(|v| env.new_string(v).ok()) {
+        Some(v) => v.into_raw(), None => std::ptr::null_mut(),
+    }
+}
+
 /// A button of the Thor's lower-screen panel (see TOUCH_ACTIONS).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeTouchAction(
