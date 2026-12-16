@@ -232,6 +232,7 @@ pub fn chd_serial(file: File) -> Option<String> {
 /// A PBP's product code: DISC_ID in its PARAM.SFO ("SLUS00594").
 pub fn pbp_serial(mut file: File) -> Option<String> {
     let mut head = [0u8; 40];
+    file.seek(SeekFrom::Start(0)).ok()?;
     file.read_exact(&mut head).ok()?;
     if &head[0..4] != b"\0PBP" {
         return None;
@@ -273,6 +274,73 @@ pub fn serial(file: File, ext: &str) -> Option<String> {
         "chd" => chd_serial(file),
         "pbp" => pbp_serial(file),
         "iso" | "bin" => plain_serial(file),
+        _ => None,
+    }
+}
+
+/// J, U or E from a product code's four-letter prefix (PlayStation, PS2 and
+/// PSP codes); None for a prefix with no regional shell (Korea, Asia...).
+fn region_of_serial(serial: &str) -> Option<&'static str> {
+    match serial.get(..4)?.to_ascii_uppercase().as_str() {
+        "SLPS" | "SLPM" | "SCPS" | "SCPM" | "SIPS" | "SLPN" | "PAPX" | "SCAJ"
+        | "ULJM" | "ULJS" | "UCJS" | "NPJH" | "NPJG" => Some("J"),
+        "SLUS" | "SCUS" | "ULUS" | "UCUS" | "NPUH" | "NPUG" => Some("U"),
+        "SLES" | "SCES" | "SCED" | "ULES" | "UCES" | "NPEH" | "NPEG" => Some("E"),
+        _ => None,
+    }
+}
+
+/// A Saturn disc's region from the 16 area-code letters of its IP.BIN header
+/// (sector 0, "SEGA SEGASATURN " then the area codes at 0x40): J and T (Asia
+/// NTSC) alone is Japanese; a U is American; else an E is European.
+fn saturn_area(user: &[u8]) -> Option<&'static str> {
+    if user.get(..16)? != b"SEGA SEGASATURN " {
+        return None;
+    }
+    let codes = user.get(0x40..0x50)?;
+    let has = |c: u8| codes.contains(&c);
+    if has(b'U') {
+        Some("U")
+    } else if has(b'E') {
+        Some("E")
+    } else if has(b'J') || has(b'T') {
+        Some("J")
+    } else {
+        None
+    }
+}
+
+/// A PSP disc image's code from UMD_DATA.BIN ("ULJM-05238|0000|...").
+fn psp_disc_serial(disc: &mut impl Sectors) -> Option<String> {
+    let bin = root_file(disc, "UMD_DATA.BIN", 64)?;
+    serial_from_name(String::from_utf8_lossy(&bin).split('|').next()?.trim())
+}
+
+/// The disc's or cart image's region: "J", "U" or "E", read from the image
+/// itself; None when it has none or isn't known. `system` is the Kotlin
+/// platform ("SATURN", "PSX", "PS2", "PSP"); Dreamcast and TurboGrafx-CD
+/// have no regional shell here.
+pub fn region(file: File, ext: &str, system: &str) -> Option<&'static str> {
+    let ext = ext.to_ascii_lowercase();
+    match system.to_ascii_uppercase().as_str() {
+        "SATURN" => {
+            let user = match ext.as_str() {
+                "chd" => Chd::open(file)?.sector(0)?,
+                "iso" | "bin" => Plain::open(file)?.sector(0)?,
+                _ => return None,
+            };
+            saturn_area(&user)
+        }
+        "PSX" | "PS2" => region_of_serial(&serial(file, &ext)?),
+        "PSP" => {
+            let code = match ext.as_str() {
+                "pbp" => pbp_serial(file),
+                "chd" => psp_disc_serial(&mut Chd::open(file)?),
+                "iso" => psp_disc_serial(&mut Plain::open(file)?),
+                _ => None,
+            }?;
+            region_of_serial(&code)
+        }
         _ => None,
     }
 }
@@ -392,6 +460,126 @@ mod tests {
         assert_eq!(Layout::Cd.user_data(&frame), Some(vec![6u8; USER]));
     }
 
+    /// A Saturn IP.BIN sector: signature plus area codes.
+    fn saturn_ip(areas: &str) -> Vec<u8> {
+        let mut ip = vec![0u8; USER];
+        ip[..16].copy_from_slice(b"SEGA SEGASATURN ");
+        let mut codes = [b' '; 16];
+        codes[..areas.len()].copy_from_slice(areas.as_bytes());
+        ip[0x40..0x50].copy_from_slice(&codes);
+        ip
+    }
+
+    /// Saturn sectors as a 2048-byte ISO or raw Mode 1 frames (byte 15 = 1).
+    fn saturn_disc(areas: &str, raw: bool) -> Vec<u8> {
+        let mut sectors = vec![saturn_ip(areas), vec![0u8; USER], vec![0u8; USER]];
+        if !raw { return sectors.concat(); }
+        sectors.iter_mut().flat_map(|u| {
+            let mut f = vec![0u8; 2352];
+            f[..12].copy_from_slice(&[0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0]);
+            f[15] = 1;
+            f[16..16 + USER].copy_from_slice(u);
+            f
+        }).collect()
+    }
+
+    fn temp(bytes: &[u8]) -> File {
+        let mut tmp = tempfile::tempfile().unwrap();
+        std::io::Write::write_all(&mut tmp, bytes).unwrap();
+        tmp
+    }
+
+    #[test]
+    fn saturn_region_from_iso_and_mode1_bin() {
+        for (areas, want) in [("J", Some("J")), ("JT", Some("J")), ("T", Some("J")), ("U", Some("U")),
+            ("JTUBKAEL", Some("U")), ("E", Some("E")), ("JE", Some("E")), ("BKAL", None), ("", None)] {
+            for (raw, ext) in [(false, "iso"), (true, "bin")] {
+                assert_eq!(region(temp(&saturn_disc(areas, raw)), ext, "SATURN"), want, "{areas} {ext}");
+            }
+        }
+        // Not a Saturn disc, and a system with no regional shell.
+        assert_eq!(region(temp(&tiny_disc(false)), "iso", "SATURN"), None);
+        assert_eq!(region(temp(&saturn_disc("J", false)), "iso", "DREAMCAST"), None);
+        assert_eq!(region(temp(&saturn_disc("J", false)), "iso", "TGCD"), None);
+    }
+
+    #[test]
+    fn ps1_regions_keep_mode2_sectors() {
+        for raw in [false, true] {
+            // tiny_disc boots SLUS_005.94 from Mode 2 frames when raw.
+            assert_eq!(region(temp(&tiny_disc(raw)), if raw { "bin" } else { "iso" }, "PSX"), Some("U"));
+            assert_eq!(region(temp(&tiny_disc(raw)), if raw { "bin" } else { "iso" }, "PS2"), Some("U"));
+        }
+    }
+
+    #[test]
+    fn serial_prefixes_map_to_regions() {
+        for (code, want) in [("SLPS-01234", Some("J")), ("SLPM-65738", Some("J")), ("SCPS-15012", Some("J")),
+            ("SCPM-12345", Some("J")), ("SIPS-12345", Some("J")), ("SLPN-12345", Some("J")),
+            ("PAPX-12345", Some("J")), ("SCAJ-12345", Some("J")), ("SLUS-00594", Some("U")),
+            ("SCUS-94900", Some("U")), ("SLES-02105", Some("E")), ("SCES-02105", Some("E")),
+            ("SCED-12345", Some("E")), ("SLKA-12345", None), ("SCKA-12345", None),
+            ("ULJM-05238", Some("J")), ("ULJS-00001", Some("J")), ("UCJS-10001", Some("J")),
+            ("NPJH-50123", Some("J")), ("NPJG-00001", Some("J")), ("ULUS-10001", Some("U")),
+            ("UCUS-98601", Some("U")), ("NPUH-10001", Some("U")), ("NPUG-80001", Some("U")),
+            ("ULES-00001", Some("E")), ("UCES-00001", Some("E")), ("NPEH-00001", Some("E")),
+            ("NPEG-00001", Some("E")), ("ULKS-00001", None)] {
+            assert_eq!(region_of_serial(code), want, "{code}");
+        }
+    }
+
+    /// A PBP holding only a PARAM.SFO with DISC_ID.
+    fn pbp_with_disc_id(id: &str) -> Vec<u8> {
+        let key = b"DISC_ID\0";
+        let mut data = id.as_bytes().to_vec();
+        data.push(0);
+        let keys_at = 20 + 16;
+        let data_at = keys_at + key.len();
+        let mut sfo = Vec::new();
+        sfo.extend_from_slice(b"\0PSF");
+        sfo.extend_from_slice(&[1, 1, 0, 0]);
+        sfo.extend_from_slice(&(keys_at as u32).to_le_bytes());
+        sfo.extend_from_slice(&(data_at as u32).to_le_bytes());
+        sfo.extend_from_slice(&1u32.to_le_bytes());
+        sfo.extend_from_slice(&0u16.to_le_bytes()); // key offset
+        sfo.extend_from_slice(&[4, 2]); // fmt, pad
+        sfo.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        sfo.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        sfo.extend_from_slice(&0u32.to_le_bytes()); // data offset
+        sfo.extend_from_slice(key);
+        sfo.extend_from_slice(&data);
+        let mut pbp = vec![0u8; 40];
+        pbp[0..4].copy_from_slice(b"\0PBP");
+        pbp[8..12].copy_from_slice(&40u32.to_le_bytes());
+        pbp[12..16].copy_from_slice(&(40 + sfo.len() as u32).to_le_bytes());
+        pbp.extend_from_slice(&sfo);
+        pbp
+    }
+
+    #[test]
+    fn psp_regions_from_pbp_and_iso() {
+        assert_eq!(region(temp(&pbp_with_disc_id("ULJM05238")), "pbp", "PSP"), Some("J"));
+        assert_eq!(region(temp(&pbp_with_disc_id("UCUS98601")), "pbp", "PSP"), Some("U"));
+        assert_eq!(region(temp(&pbp_with_disc_id("NPEH00001")), "pbp", "PSP"), Some("E"));
+        // A UMD ISO: UMD_DATA.BIN in the root.
+        let iso = umd_iso(b"ULES-01234|0000|0001|G\r\n");
+        assert_eq!(region(temp(&iso), "iso", "PSP"), Some("E"));
+        assert_eq!(region(temp(&umd_iso(b"ULJM-05238|0000|0001|G")), "iso", "PSP"), Some("J"));
+    }
+
+    fn umd_iso(content: &[u8]) -> Vec<u8> {
+        let mut disc = tiny_disc(false);
+        // Rename the root record from SYSTEM.CNF to UMD_DATA.BIN.
+        let at = 20 * USER;
+        disc[at + 32] = 12;
+        disc[at + 33..at + 45].copy_from_slice(b"UMD_DATA.BIN");
+        disc[at + 10..at + 14].copy_from_slice(&(content.len() as u32).to_le_bytes());
+        let d = 21 * USER;
+        disc[d..d + USER].fill(0);
+        disc[d..d + content.len()].copy_from_slice(content);
+        disc
+    }
+
     /// SLOT_TEST_CHD=<file.chd> cargo test -p slot-android disc_serial -- --ignored
     #[test]
     #[ignore]
@@ -420,6 +608,29 @@ pub extern "system" fn Java_fyi_slot_konkr_DiscId_serialFromFd(
     let found = if own < 0 { None } else {
         let file = unsafe { File::from_raw_fd(own) };
         std::panic::catch_unwind(move || serial(file, &ext)).ok().flatten()
+    };
+    env.new_string(found.unwrap_or_default()).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
+/// DiscId.regionFromFd(fd, ext, system): "J", "U" or "E" for the disc open at
+/// `fd`, "" when unknown (the caller keeps and closes it; a duplicate is read).
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_DiscId_regionFromFd(
+    mut env: jni::JNIEnv<'_>,
+    _this: jni::objects::JObject<'_>,
+    fd: jni::sys::jint,
+    ext: jni::objects::JString<'_>,
+    system: jni::objects::JString<'_>,
+) -> jni::sys::jstring {
+    use std::os::fd::FromRawFd;
+    let ext: String = env.get_string(&ext).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let system: String = env.get_string(&system).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    // SAFETY: dup() gives this function its own descriptor, closed with the File.
+    let own = unsafe { libc::dup(fd) };
+    let found = if own < 0 { None } else {
+        let file = unsafe { File::from_raw_fd(own) };
+        std::panic::catch_unwind(move || region(file, &ext, &system)).ok().flatten()
     };
     env.new_string(found.unwrap_or_default()).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
