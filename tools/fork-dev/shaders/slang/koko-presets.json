@@ -1,0 +1,21 @@
+[
+ {"id": "light", "title": "koko Light",
+  "upstream": "Presets_HiresGames_Fast/Presets-ng/Monitor-Screen_Hmask-Screen_SlotMask.slangp", "glsl_set": "std",
+  "params": {"DO_BLOOM": 0, "DO_HALO": 0, "DO_IN_GLOW": 0}},
+ {"id": "bare", "title": "koko Bare", "upstream": "koko-aio-ng.slangp", "glsl_set": "std", "params": {}},
+ {"id": "slotmask", "title": "koko SlotMask", "upstream": "Presets-ng/Monitor-Screen_Hmask-Screen_SlotMask.slangp",
+  "glsl_set": "std", "params": {}},
+ {"id": "slotmask-fast", "title": "koko SlotMask Fast",
+  "upstream": "Presets_HiresGames_Fast/Presets-ng/Monitor-Screen_Hmask-Screen_SlotMask.slangp", "glsl_set": "std",
+  "params": {}},
+ {"id": "slotmask-nofb", "title": "koko SlotMask (no last feedback)",
+  "upstream": "Presets-ng/Monitor-Screen_Hmask-Screen_SlotMask.slangp", "glsl_set": "nolastfb", "params": {}},
+ {"id": "balanced", "title": "koko Balanced", "upstream": "Presets-ng/Monitor-Balanced.slangp", "glsl_set": "std",
+  "params": {}},
+ {"id": "lottes", "title": "koko Lottes", "upstream": "Presets-ng/Monitor-Lottes-ShadowMask.slangp", "glsl_set": "std",
+  "params": {}},
+ {"id": "tv-ntsc", "title": "koko TV NTSC", "upstream": "Presets-ng/TV/Tv-NTSC-Generic.slangp", "glsl_set": "std",
+  "params": {}},
+ {"id": "tv-ntsc-md", "title": "koko TV NTSC MD", "upstream": "Presets-ng/TV/Tv-NTSC-Megadrive-Genesis.slangp",
+  "glsl_set": "std", "params": {}}
+]
