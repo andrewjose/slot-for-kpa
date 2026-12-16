@@ -241,11 +241,12 @@ static ARTS: [MouldArt; 26] = [
     art!("saturn", 468, (36, 24, 240, 405),
         [(81.0, 286.0, 150.0, 34.0), (81.0, 286.0, 150.0, 34.0)],
         (91.0, 60.0, 130.0, 30.0), [34, 34, 38], None),
-    // Drawn by tools/home-art/dreamcast.py: a squarish case; the well (250 x
-    // 248 = 1.008) is the shape of a libretro Dreamcast boxart (~516 x 512).
-    art!("dreamcast", 300, (36, 24, 250, 248),
-        [(81.0, 190.0, 150.0, 34.0), (81.0, 190.0, 150.0, 34.0)],
-        (91.0, 28.0, 130.0, 30.0), [0xd8, 0xdb, 0xde], None),
+    // Drawn by tools/home-art/dreamcast.py (3.0.21): a thin white CD jewel
+    // case, 312 x 308, like the Saturn square case; the well (286 x 284 =
+    // 1.007) is the shape of a libretro Dreamcast boxart (~516 x 512).
+    art!("dreamcast", 308, (14, 12, 286, 284),
+        [(81.0, 180.0, 150.0, 34.0), (81.0, 180.0, 150.0, 34.0)],
+        (91.0, 30.0, 130.0, 30.0), [0xe6, 0xe8, 0xea], None),
     // Drawn by tools/home-art/tgcd.py: a jewel case with a wide black spine
     // (17% of the width), 312 x 248 (1.26); the cover well is square, 232 x 232.
     art!("tgcd", 248, (63, 8, 232, 232),
