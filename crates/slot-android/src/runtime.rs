@@ -323,6 +323,49 @@ fn queue_ra_notice(queue: &mut VecDeque<String>, payload: String) {
 }
 
 static PATHS: Mutex<Option<(PathBuf, PathBuf)>> = Mutex::new(None);
+/// The installed koko-aio bundle (personal builds): set by Kotlin's
+/// nativeSetShaderRoot, None on a public build.
+static KOKO_ROOT: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Stores the bundle's folder and tells Settings whether Custom may appear:
+/// only when the bundle lists at least one preset.
+pub(crate) fn set_koko_root(root: Option<PathBuf>) -> bool {
+    let available = root.as_deref()
+        .is_some_and(|r| slot_gfx::koko_presets(r).is_ok_and(|p| !p.is_empty()));
+    *KOKO_ROOT.lock().unwrap_or_else(|e| e.into_inner()) = root;
+    crate::settings::KOKO_AVAILABLE.store(available, Ordering::Relaxed);
+    available
+}
+fn koko_root() -> Option<PathBuf> {
+    KOKO_ROOT.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+/// The Shader rows of the home consoles (Systems and the pause Screen page).
+fn is_home_shader_key(key: usize) -> bool {
+    matches!(key, 47 | 48 | 49 | 70 | 73 | 103)
+}
+/// One line of the Debug Log for a koko event, with its level.
+fn koko_event_line(event: &slot_gfx::KokoEvent) -> (crate::debug_log::Level, String) {
+    use crate::debug_log::Level;
+    use slot_gfx::KokoEvent as E;
+    match event {
+        E::Applied { preset, compile_ms, build_ms, warm_ms, fbo_bytes, input, v } => (Level::Info,
+            format!("koko {preset} ready: compile {compile_ms} ms, build {build_ms} ms, warm {warm_ms} ms, \
+                {} KiB targets, input {}x{}, view {}x{}", fbo_bytes / 1024, input.0, input.1, v.0, v.1)),
+        E::Failed { preset, error } => (Level::Error, format!("koko {preset} failed: {error}")),
+        E::Timing { preset, v, input, gpu_ms_avg, gpu_ms_p95, samples, cpu_submit_us } => (Level::Info,
+            format!("koko {preset} {}x{} from {}x{}: gpu avg {gpu_ms_avg:.2} ms p95 {gpu_ms_p95:.2} ms \
+                ({samples} samples), cpu submit {cpu_submit_us} us", v.0, v.1, input.0, input.1)),
+        E::PassTiming { preset, v, ms } => (Level::Info,
+            format!("koko {preset} {}x{} per pass ms: {}", v.0, v.1,
+                ms.iter().map(|m| format!("{m:.2}")).collect::<Vec<_>>().join(" "))),
+        E::Baseline { v, crtpi_ms } => (Level::Info,
+            format!("koko baseline {}x{}: crt-pi {crtpi_ms:.2} ms", v.0, v.1)),
+        E::NoTimer => (Level::Warn, "koko: no GPU timer query on this device, CPU time only".into()),
+        E::Resized { input, v, fbo_bytes } => (Level::Info,
+            format!("koko resized: input {}x{}, view {}x{}, {} KiB targets", input.0, input.1, v.0, v.1,
+                fbo_bytes / 1024)),
+    }
+}
 
 /// The storage folder, cloned out so PATHS isn't held through file writes
 /// (an atomic write + fsync on the GL thread; review 2026-11-29).
@@ -1085,6 +1128,8 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
          Shader::SuperEagle => 109, Shader::XbrLv2 => 110,
          Shader::DotMatrixColor => 113,
          Shader::ShimmerlessCrt => 150, Shader::Crt1tap => 151, Shader::Crt2tap => 152,
+         // SETTING_VALUE_NAMES[26] is "Custom".
+         Shader::Custom => 26,
     };
     Some(match key {
         0 => shader(scoped.shader_gba),
@@ -1618,6 +1663,10 @@ struct Engine {
     lcd_page_hints: [(slot_gfx::TexId, u32); 3],
     lcd_preview: bool,
     lcd_dirty_since: Option<Instant>,
+    // The koko bundle's presets (manifest order) and the folder they came from.
+    koko_list: Vec<slot_gfx::KokoPresetInfo>,
+    koko_list_root: Option<PathBuf>,
+    koko_warned: bool,
     about_texture: Option<slot_gfx::TexId>,
     update_status: u8,
     update_auto: bool,
@@ -2316,6 +2365,9 @@ impl Engine {
             lcd_page_hints,
             lcd_preview: false,
             lcd_dirty_since: None,
+            koko_list: Vec::new(),
+            koko_list_root: None,
+            koko_warned: false,
             about_texture,
             update_status: 0,
             update_auto: true,
@@ -2732,7 +2784,7 @@ impl Engine {
                 } else { self.change_setting(key,code == 96); }
                 let shader = self.game_shader();
                 self.apply_game_look();
-                self.hud.toast(match shader {
+                let toast: Option<Toast> = Some(match shader {
                     crate::settings::Shader::Off => Toast::ShaderOff,
                     crate::settings::Shader::Lcd3x => Toast::ShaderLcd3x,
                     crate::settings::Shader::Grid => Toast::ShaderGrid,
@@ -2762,7 +2814,14 @@ impl Engine {
                      crate::settings::Shader::Crt1tap => Toast::ShaderCrt1tap,
                      crate::settings::Shader::Crt2tap => Toast::ShaderCrt2tap,
                      crate::settings::Shader::DotMatrixColor => Toast::ShaderDotMatrixColor,
-                }, time);
+                     // No toast: the preset name goes out as a message.
+                     crate::settings::Shader::Custom => {
+                         let title = self.koko_title(platform);
+                         set_message(format!("Custom: {title}"));
+                         return;
+                     }
+                });
+                if let Some(toast) = toast { self.hud.toast(toast, time); }
             }
             100 => {
                 let platform=self.current_cart_platform();
@@ -4407,6 +4466,9 @@ impl Engine {
                                 _ if self.screen_closing => {}
                                 // L1 / R1: the picture one size up / down, for
                                 // every system (the game doesn't get them here).
+                                102 | 103 if self.pause_screen_page_key(row).is_some_and(is_home_shader_key)
+                                    && self.game_shader() == crate::settings::Shader::Custom =>
+                                    self.cycle_koko(self.current_cart_platform(), code == 103),
                                 102 | 103 => if self.screen_page_sizes() {
                                     self.step_screen_size(code == 102);
                                 },
@@ -4765,6 +4827,10 @@ impl Engine {
                                 96 if Self::system_page_keys(platform).get(row).copied()
                                     .is_some_and(|key| self.adjust_key(key, false)) =>
                                     self.open_lcd(LcdFrom::Systems { platform, row }),
+                                102 | 103 if Self::system_page_keys(platform).get(row).copied()
+                                    .is_some_and(is_home_shader_key)
+                                    && self.settings.shader_for(platform) == crate::settings::Shader::Custom =>
+                                    self.cycle_koko(platform, code == 103),
                                 21 | 22 | 96 => if let Some(key)=Self::system_page_keys(platform).get(row).copied()
                                     .filter(|key| *key!=usize::MAX) {
                                     self.change_setting(key,code!=21);
@@ -5472,6 +5538,75 @@ impl Engine {
     fn game_shader(&self) -> crate::settings::Shader {
         self.game_settings().shader_for(self.current_cart_platform())
     }
+    /// Re-reads the bundle's preset list when its folder changed.
+    fn koko_refresh(&mut self) -> Option<PathBuf> {
+        let root = koko_root();
+        if root != self.koko_list_root {
+            self.koko_list = root.as_deref()
+                .and_then(|r| slot_gfx::koko_presets(r).ok()).unwrap_or_default();
+            self.koko_list_root = root.clone();
+        }
+        root
+    }
+    /// The system's chosen preset as an index into the list (the first one
+    /// when none was stored or the stored one is gone).
+    fn koko_index(&self, platform: Platform) -> usize {
+        self.settings.koko_preset_for(platform)
+            .and_then(|id| self.koko_list.iter().position(|p| p.id == id))
+            .unwrap_or(0)
+    }
+    fn koko_title(&mut self, platform: Platform) -> String {
+        self.koko_refresh();
+        self.koko_list.get(self.koko_index(platform)).map_or_else(|| "koko".to_string(), |p| p.title.clone())
+    }
+    /// Hands the system's koko preset to the compositor, or switches the
+    /// chain off (with one message per launch) when no bundle is installed.
+    fn apply_koko(&mut self) {
+        let platform = self.current_cart_platform();
+        let Some(root) = self.koko_refresh().filter(|_| !self.koko_list.is_empty()) else {
+            self.gpu.set_koko(None);
+            if !std::mem::replace(&mut self.koko_warned, true) {
+                set_message("Custom shaders aren't installed in this build.".into());
+            }
+            return;
+        };
+        let preset = self.koko_list[self.koko_index(platform)].id.clone();
+        let original_fps = self.game.as_ref().map_or(60.0, |g| g.fps as f32);
+        self.gpu.set_koko(Some(slot_gfx::KokoSpec { root, preset, params: vec![], original_fps }));
+    }
+    /// L1 / R1 on a Shader row set to Custom: the next or previous koko
+    /// preset of the system, wrapping.
+    fn cycle_koko(&mut self, platform: Platform, next: bool) {
+        self.koko_refresh();
+        let n = self.koko_list.len();
+        if n == 0 {
+            set_message("Custom shaders aren't installed in this build.".into());
+            return;
+        }
+        let at = self.koko_index(platform);
+        let to = if next { (at + 1) % n } else { (at + n - 1) % n };
+        let (id, title) = (self.koko_list[to].id.clone(), self.koko_list[to].title.clone());
+        self.settings.set_koko_preset_for(platform, &id);
+        self.persist_settings();
+        if self.game.is_some() {
+            self.apply_game_look();
+            self.redraw_paused_game();
+        }
+        set_message(format!("Custom: {title} ({}/{n})", to + 1));
+    }
+    /// Logs the chain runner's events and tells the player when a preset
+    /// could not be built.
+    fn pump_koko_events(&mut self) {
+        for event in self.gpu.take_koko_events() {
+            let (level, line) = koko_event_line(&event);
+            crate::debug_log::log(level, "shader", &line);
+            if let slot_gfx::KokoEvent::Failed { preset, .. } = &event {
+                let title = self.koko_list.iter().find(|p| &p.id == preset)
+                    .map_or(preset.as_str(), |p| p.title.as_str());
+                set_message(format!("Couldn't load {title}: showing the plain picture. Details in the Debug Log."));
+            }
+        }
+    }
     /// The game's shader and what it needs: Simpletex's paper, Dot
     /// Matrix's grain and the game's palette, the system's LCD Effect
     /// (with the accelerometer for Sunlight Shimmer).
@@ -5490,7 +5625,11 @@ impl Engine {
             self.gpu.set_dot_palette(dot_matrix_colours(&self.game_settings()));
         }
         self.gpu.set_screen_effect(effect);
-        let lcd = self.game_lcd_effect(self.current_cart_platform());
+        let custom = self.game_shader() == crate::settings::Shader::Custom;
+        if custom { self.apply_koko(); } else { self.gpu.set_koko(None); }
+        // The koko chain draws the CRT: no LCD Effect under it.
+        let lcd = if custom { crate::settings::LcdEffect::Off }
+            else { self.game_lcd_effect(self.current_cart_platform()) };
         self.gpu.set_lcd_effect(lcd.gpu());
         self.gpu.set_lcd_params(self.settings.lcd_params.shader());
         self.gpu.set_curvature(self.settings.curve());
@@ -6315,12 +6454,12 @@ impl Engine {
         if !session.redraw_paused() { return; }
         if session.frame_size() == (slot_retro::GBA_W, slot_retro::GBA_H)
             && session.display_aspect() <= 0.0 {
-            self.gpu.upload_game(session.frame());
+            self.gpu.upload_game_redraw(session.frame());
         } else {
             let size = session.frame_size();
             let picture = self.frame_blend.apply(session.slot_blending(), session.frame(), size);
             let picture = if dither { self.dither_blend.apply(picture, size) } else { picture };
-            self.gpu.upload_game_sized(picture, size);
+            self.gpu.upload_game_sized_redraw(picture, size);
         }
     }
 
@@ -8093,6 +8232,7 @@ impl Engine {
         LINK_ACTIVE.store(self.game.as_ref().is_some_and(|game| game.linked()), Ordering::Release);
         self.tick_menu_repeat();
         self.tick_lcd_params();
+        self.pump_koko_events();
         self.refresh_system_status();
         self.poll_shelf_wallpapers();
         // Poll the already-running achievement evaluator without blocking GL.

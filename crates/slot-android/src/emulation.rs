@@ -17,6 +17,11 @@ pub struct EmulationProfile {
     // U1 pause menus: all are optional and inherit the corresponding
     // global preference until this specific ROM+core is edited.
     pub screen_shader: Option<Shader>,
+    // The koko Custom shader chosen for this game. Kept apart from
+    // screen_shader so an older build, which cannot parse "custom", still
+    // reads the profile and shows the system's builtin shader instead.
+    // Some(false) clears a Custom the system default has.
+    pub screen_custom: Option<bool>,
     pub screen_bezel: Option<Bezel>,
     pub colour_correction_override: Option<bool>,
     pub gb_palettes_override: Option<bool>,
@@ -119,13 +124,21 @@ pub fn lux_luminance(lux: f32) -> u8 {
     (lux.max(0.0).cbrt() * 8.0).min(f32::from(MAX_LUMINANCE)) as u8
 }
 
+/// The shader a home system starts with (Settings::default).
+fn default_home_shader(platform: Platform) -> Shader {
+    match platform {
+        Platform::Nes | Platform::Fds | Platform::Snes | Platform::Md => Shader::ZfastCrt,
+        _ => Shader::Off,
+    }
+}
+
 impl EmulationProfile {
     pub fn from_settings(settings: &Settings) -> Self {
         Self { show_fps: settings.show_fps,
             show_fps_override: None,
             responsive_loop: settings.responsive_loop,
             run_ahead_frames: settings.run_ahead_frames,
-            screen_shader: None, screen_bezel: None,
+            screen_shader: None, screen_custom: None, screen_bezel: None,
             colour_correction_override: None,
             gb_palettes_override: None, ff_speed_override: None,
             ff_sound_override: None, rewind_override: None,
@@ -144,6 +157,17 @@ impl EmulationProfile {
                 Shader::LcdGridV2
             } else { shader };
             settings.set_shader_for(platform,shader);
+        }
+        if settings::koko_key(platform).is_some() {
+            match self.screen_custom {
+                Some(true) => settings.set_shader_for(platform,Shader::Custom),
+                // This game left Custom: without its own builtin it gets
+                // the system's default one.
+                Some(false) if self.screen_shader.is_none()
+                    && settings.shader_for(platform)==Shader::Custom =>
+                    settings.set_shader_for(platform,default_home_shader(platform)),
+                _ => {}
+            }
         }
         if let Some(value)=self.colour_correction_override {
             settings.set_colour_for(platform,value);
@@ -194,8 +218,18 @@ impl EmulationProfile {
             // The paused game's rows send each system's own key (21 GBC
             // shader, 22/23/24 corrections); 1 and 2 are the old shared ones.
             1|21|47..=49|70|73|103|settings::SHADER_NGP_KEY|settings::SHADER_WS_KEY
-                if platform!=Platform::Gba =>
-                self.screen_shader=Some(view.shader_for(platform)),
+                if platform!=Platform::Gba => {
+                let shader=view.shader_for(platform);
+                if shader==Shader::Custom {
+                    // Never written into screen_shader (older builds).
+                    self.screen_custom=Some(true);
+                } else {
+                    self.screen_shader=Some(shader);
+                    if settings::koko_key(platform).is_some() {
+                        self.screen_custom=Some(false);
+                    }
+                }
+            },
             2|22|23|24 => self.colour_correction_override=Some(view.colour_for(platform)),
             25..=27|44..=46|72|75|105|settings::BEZEL_NGP_KEY|settings::BEZEL_WS_KEY =>
                 self.screen_bezel=Some(view.bezel_for(platform)),
@@ -221,6 +255,10 @@ impl EmulationProfile {
     }
 
     pub fn sanitize(mut self) -> Self {
+        if self.screen_shader==Some(Shader::Custom) {
+            self.screen_shader=None;
+            self.screen_custom=Some(true);
+        }
         if self.run_ahead_frames > 2 { self.run_ahead_frames = 0; }
         if self.rewind_speed_override.is_some_and(|speed|
             !settings::REWIND_SPEEDS.contains(&speed)) {
@@ -642,6 +680,58 @@ mod tests {
             assert_ne!(scoped.shader_for(platform),global.shader_for(platform),"{platform:?}");
             assert_ne!(scoped.colour_for(platform),global.colour_for(platform),"{platform:?}");
         }
+    }
+
+    #[test]
+    fn custom_in_game_sets_screen_custom_not_screen_shader() {
+        settings::tests::with_koko_available(true, || {
+            let global=Settings { shader_snes: Shader::XbrLv2, ..Settings::default() };
+            let mut p=EmulationProfile::from_settings(&global);
+            assert!(p.change_visual_and_gameplay(&global,Platform::Snes,48,true));
+            assert_eq!(p.screen_custom,Some(true));
+            assert_eq!(p.screen_shader,None,"custom must never be written into screen_shader");
+            assert!(!serde_json::to_string(&p).unwrap().contains("\"custom\"")
+                || serde_json::to_string(&p).unwrap().contains("\"screen_custom\":true"));
+            assert!(!serde_json::to_string(&p).unwrap().contains("\"screen_shader\":\"custom\""));
+            let mut scoped=global.clone();
+            p.apply_visual_and_gameplay(&mut scoped,Platform::Snes);
+            assert_eq!(scoped.shader_snes,Shader::Custom);
+            assert_eq!(global.shader_snes,Shader::XbrLv2);
+            // Stepping on from Custom leaves it: a builtin, screen_custom off.
+            let mut view=global.clone();
+            p.apply_visual_and_gameplay(&mut view,Platform::Snes);
+            assert!(p.change_visual_and_gameplay(&view,Platform::Snes,48,true));
+            assert_eq!(p.screen_custom,Some(false));
+            assert_eq!(p.screen_shader,Some(Shader::Off));
+            // A hand-edited screen_shader Custom is moved into screen_custom.
+            let q=EmulationProfile { screen_shader: Some(Shader::Custom), ..Default::default() }.sanitize();
+            assert_eq!((q.screen_shader,q.screen_custom),(None,Some(true)));
+            // Some(false) on a system that has Custom gives back the default.
+            let on=Settings { shader_nes: Shader::Custom, ..Settings::default() };
+            let off=EmulationProfile { screen_custom: Some(false), ..Default::default() };
+            let mut s=on.clone();
+            off.apply_visual_and_gameplay(&mut s,Platform::Nes);
+            assert_eq!(s.shader_nes,Shader::ZfastCrt);
+        });
+    }
+
+    #[test]
+    fn an_older_build_reads_a_custom_profile_as_its_builtin() {
+        settings::tests::with_koko_available(true, || {
+            // XbrLv2 is the step before Custom: one press, no screen_shader.
+            let global=Settings { shader_snes: Shader::XbrLv2, ..Settings::default() };
+            let mut p=EmulationProfile::from_settings(&global);
+            assert!(p.change_visual_and_gameplay(&global,Platform::Snes,48,true));
+            assert_eq!(p.screen_custom,Some(true));
+            // An older build has no screen_custom field: drop it from the JSON.
+            let mut json: serde_json::Value=serde_json::to_value(p).unwrap();
+            json.as_object_mut().unwrap().remove("screen_custom");
+            let old: EmulationProfile=serde_json::from_value(json).unwrap();
+            assert_eq!(old.screen_shader,None);
+            let mut scoped=global.clone();
+            old.apply_visual_and_gameplay(&mut scoped,Platform::Snes);
+            assert_eq!(scoped.shader_snes,Shader::XbrLv2,"the system's builtin");
+        });
     }
 
     #[test]
