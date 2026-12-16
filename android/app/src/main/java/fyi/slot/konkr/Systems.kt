@@ -257,6 +257,7 @@ internal object Systems {
         // Both LoROM and HiROM headers, behind a possible 512-byte copier header.
         SNES -> 0x10200
         MD -> 0x200
+        // N64: the default (0x150) already covers the header's first 0x40 bytes.
         else -> RomSource.MIN_ROM_BYTES
     }
 
@@ -340,6 +341,7 @@ internal object Systems {
             NES -> nesHeader(header, fromName)
             SNES -> snesHeader(header, fromName)
             MD -> mdHeader(ext, header, fromName)
+            N64 -> n64Header(header, fromName)
             else -> HomeHeader("", fromName, false)
         }
     }
@@ -387,6 +389,46 @@ internal object Systems {
             }
         }
         return ""
+    }
+
+    /** The N64 header in big-endian (.z64) order: 80 37 12 40. A .v64 is
+     *  byte-swapped in pairs (37 80 40 12), an .n64 word-swapped (40 12 37 80);
+     *  the format comes from the first four bytes, not the extension. Returns
+     *  the first 0x40 bytes put in .z64 order, or null when it is none of
+     *  the three or the header is short. */
+    internal fun n64Normalized(header: ByteArray): ByteArray? {
+        if (header.size < 0x40) return null
+        fun at(i: Int) = header[i].toInt() and 0xff
+        val out = ByteArray(0x40)
+        when {
+            at(0) == 0x80 && at(1) == 0x37 && at(2) == 0x12 && at(3) == 0x40 ->
+                for (i in 0 until 0x40) out[i] = header[i]
+            at(0) == 0x37 && at(1) == 0x80 && at(2) == 0x40 && at(3) == 0x12 ->
+                for (i in 0 until 0x40) out[i] = header[i xor 1]
+            at(0) == 0x40 && at(1) == 0x12 && at(2) == 0x37 && at(3) == 0x80 ->
+                for (i in 0 until 0x40) out[i] = header[(i and 3.inv()) + 3 - (i and 3)]
+            else -> return null
+        }
+        return out
+    }
+
+    /** The N64 country byte (0x3E in .z64 order) as a shelf region: J for
+     *  Japan, U for North America (E, N), E for the PAL countries; "" when
+     *  unknown (a "7" Beta, "A" Asia/NTSC and others have no mould). */
+    internal fun n64Region(country: Int): String = when (country.toChar()) {
+        'J' -> "J"
+        'E', 'N' -> "U"
+        'P', 'D', 'F', 'I', 'S', 'U', 'W', 'X', 'Y', 'H' -> "E"
+        else -> ""
+    }
+
+    /** The internal title (20 bytes at 0x20, Shift-JIS/ASCII, space padded)
+     *  and region of an N64 cart; the name's region tag still wins. */
+    internal fun n64Header(header: ByteArray, nameRegion: String): HomeHeader {
+        val z = n64Normalized(header) ?: return HomeHeader("", nameRegion, false)
+        val title = String(z, 0x20, 20, Charsets.ISO_8859_1)
+            .map { if (it.code in 0x20..0x7e) it else ' ' }.joinToString("").trim()
+        return HomeHeader(title, nameRegion.ifEmpty { n64Region(z[0x3E].toInt() and 0xff) }, false)
     }
 
     private fun nesHeader(header: ByteArray, region: String): HomeHeader {
