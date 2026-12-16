@@ -658,9 +658,10 @@ fn region_prefix(stem: &str) -> Option<&'static str> {
 /// a publisher's own (Namco and Konami Famicom carts, Electronic Arts in the
 /// US) and the game's colour where it is known. The bool is a glitter finish.
 ///
-/// Region precedence: the file-name tag, else Japan for a fan translation,
-/// else `region` (the header's J, U, E or empty). `maker` is the Mega Drive
-/// copyright field.
+/// Region precedence: the file-name tag (deliberate: a "(USA)" name stays
+/// US), else `region` (J, U or E read from the cart or disc header, or empty
+/// when unknown), else Japan for a fan translation with no region anywhere.
+/// `maker` is the Mega Drive copyright field.
 pub fn home_pick(system: HomeSystem, stem: &str, region: &str, maker: &str) -> (HomeMould, [u8; 3], bool) {
     let translated = fan_translated(stem);
     let (japan_only, usa) = match explicit_region(stem) {
@@ -668,8 +669,10 @@ pub fn home_pick(system: HomeSystem, stem: &str, region: &str, maker: &str) -> (
         Some("J") => (true, false),
         Some("U") => (false, true),
         Some("E" | "OTHER") => (false, false),
-        // A fan translation counts as Japan before the ROM header is read.
-        None => (translated || region == "J", !translated && region == "U"),
+        // The header's region, then a fan translation counts as Japan when
+        // the ROM itself names none.
+        None if !region.is_empty() => (region == "J", region == "U"),
+        None => (translated, false),
         Some(_) => unreachable!(),
     };
     let key = if translated { translation_title_key(stem) } else { title_key(stem) };
