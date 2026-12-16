@@ -695,7 +695,7 @@ mod tests {
             assert!(!serde_json::to_string(&p).unwrap().contains("\"screen_shader\":\"custom\""));
             let mut scoped=global.clone();
             p.apply_visual_and_gameplay(&mut scoped,Platform::Snes);
-            assert_eq!(scoped.shader_snes,Shader::Custom);
+            assert_eq!(scoped.shader_for(Platform::Snes),Shader::Custom);
             assert_eq!(global.shader_snes,Shader::XbrLv2);
             // Stepping on from Custom leaves it: a builtin, screen_custom off.
             let mut view=global.clone();
@@ -707,11 +707,11 @@ mod tests {
             let q=EmulationProfile { screen_shader: Some(Shader::Custom), ..Default::default() }.sanitize();
             assert_eq!((q.screen_shader,q.screen_custom),(None,Some(true)));
             // Some(false) on a system that has Custom gives back the default.
-            let on=Settings { shader_nes: Shader::Custom, ..Settings::default() };
+            let mut on=Settings::default(); on.set_shader_for(Platform::Nes,Shader::Custom);
             let off=EmulationProfile { screen_custom: Some(false), ..Default::default() };
             let mut s=on.clone();
             off.apply_visual_and_gameplay(&mut s,Platform::Nes);
-            assert_eq!(s.shader_nes,Shader::ZfastCrt);
+            assert_eq!(s.shader_for(Platform::Nes),Shader::ZfastCrt);
         });
     }
 

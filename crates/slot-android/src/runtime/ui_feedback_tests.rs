@@ -1456,7 +1456,7 @@ fn l1_r1_on_a_custom_shader_row_cycles_koko_presets() {
     with_koko_fixture(|| {
         let _surface = slot_gfx::TestEgl::new();
         let mut engine = koko_engine(Platform::Snes);
-        engine.settings.shader_snes = Shader::Custom;
+        engine.settings.set_shader_for(Platform::Snes, Shader::Custom);
         let ids = || -> Vec<String> {
             slot_gfx::koko_presets(std::path::Path::new(KOKO_FIXTURE)).unwrap().into_iter().map(|p| p.id).collect()
         };
@@ -1479,7 +1479,7 @@ fn l1_r1_on_a_custom_shader_row_cycles_koko_presets() {
         press(&mut engine, 102);
         assert_eq!(engine.settings.koko_preset_for(platform), Some(ids[ids.len() - 1].as_str()));
         assert_eq!(engine.video_mode, size_before, "L1 / R1 did not touch the screen size");
-        assert_eq!(engine.settings.shader_snes, Shader::Custom);
+        assert_eq!(engine.settings.shader_for(Platform::Snes), Shader::Custom);
     });
 }
 
@@ -1489,7 +1489,7 @@ fn l1_r1_elsewhere_still_steps_screen_size() {
     with_koko_fixture(|| {
         let _surface = slot_gfx::TestEgl::new();
         let mut engine = koko_engine(Platform::Snes);
-        engine.settings.shader_snes = Shader::Custom;
+        engine.settings.set_shader_for(Platform::Snes, Shader::Custom);
         let platform = Platform::Snes;
         // A Custom shader, but a row that is not the Shader row: no cycling.
         let keys = Engine::system_page_keys(platform);
@@ -1498,13 +1498,13 @@ fn l1_r1_elsewhere_still_steps_screen_size() {
         press(&mut engine, 103);
         assert_eq!(engine.settings.koko_preset_for(platform), None);
         // A Shader row that is not Custom: no cycling either.
-        engine.settings.shader_snes = Shader::ZfastCrt;
+        engine.settings.set_shader_for(Platform::Snes, Shader::ZfastCrt);
         let row = keys.iter().position(|k| *k == 48).unwrap();
         engine.overlay = ShelfOverlay::ScreenSystemSettings { platform, row };
         press(&mut engine, 103);
         press(&mut engine, 102);
         assert_eq!(engine.settings.koko_preset_for(platform), None);
-        assert_eq!(engine.settings.shader_snes, Shader::ZfastCrt);
+        assert_eq!(engine.settings.shader_for(Platform::Snes), Shader::ZfastCrt);
         // The pause Screen page on a non-Custom shader: L1 / R1 never cycle
         // koko presets (they size the picture there, as before).
         engine.overlay = ShelfOverlay::PauseScreenSettings { row: 0 };
@@ -1520,10 +1520,10 @@ fn select_shortcut_on_custom_sets_a_message_not_a_toast() {
     with_koko_fixture(|| {
         let _surface = slot_gfx::TestEgl::new();
         let mut engine = koko_engine(Platform::Snes);
-        engine.settings.shader_snes = Shader::XbrLv2;
+        engine.settings.set_shader_for(Platform::Snes, Shader::XbrLv2);
         let now = engine.born.elapsed().as_millis() as u64;
         engine.shortcut(96);
-        assert_eq!(engine.settings.shader_snes, Shader::Custom);
+        assert_eq!(engine.settings.shader_for(Platform::Snes), Shader::Custom);
         assert_eq!(last_message().as_deref(), Some("Custom: koko Light"));
         assert!(!engine.hud.toast_visible(now + 1), "Custom has no toast");
         // Off the end it is a toast again.

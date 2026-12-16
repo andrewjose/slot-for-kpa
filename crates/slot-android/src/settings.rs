@@ -997,6 +997,12 @@ pub struct Settings {
     /// `koko_key`. Missing or unknown: the bundle's first preset.
     #[serde(default)]
     pub koko_presets: std::collections::BTreeMap<String, String>,
+    /// The `koko_key`s of the home systems that use the Custom shader. Custom
+    /// is never written into a `shader_<sys>` field (an older build would
+    /// drop the unknown value and warn): those keep the builtin shader, and
+    /// this set says Custom is on top. Left out of the file while empty.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub koko_custom: std::collections::BTreeSet<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -1045,7 +1051,8 @@ impl Default for Settings {
             ngp_language: 0, ws_palette: 0, ws_language: 0, ws_audio_filter: false,
             dither_blend_md: false,
             lcd_params: crate::lcd_params::LcdSettings::default(),
-            koko_presets: std::collections::BTreeMap::new() }
+            koko_presets: std::collections::BTreeMap::new(),
+            koko_custom: std::collections::BTreeSet::new() }
     }
 }
 impl Settings {
@@ -1184,6 +1191,7 @@ impl Settings {
             })
             .map(|mut s| {
                 if !SPEEDS.contains(&s.ff_speed) { s.ff_speed = 2; }
+                s.migrate_stray_custom();
                 if s.shader_gba == Shader::Grid { s.shader_gba = Shader::LcdGridV2; }
                 if !Shader::GBA.contains(&s.shader_gba) { s.shader_gba = Shader::Off; }
                 if !Shader::DMG.contains(&s.shader_gb) { s.shader_gb = Shader::Off; }
@@ -1307,12 +1315,17 @@ impl Settings {
     }
     pub fn save(&self, dir: &Path) -> io::Result<()> {
         fs::create_dir_all(dir)?;
-        let bytes = serde_json::to_vec_pretty(&self).map_err(io::Error::other)?;
+        let mut clean = self.clone();
+        clean.migrate_stray_custom();
+        let bytes = serde_json::to_vec_pretty(&clean).map_err(io::Error::other)?;
         // Durable like battery saves: a power cut must never leave an empty
         // Settings.json that silently resets every preference.
         slot_store::atomic_write(&dir.join(NAME), &bytes)
     }
     pub fn shader_for(&self, platform: slot_store::Platform)->Shader {
+        if koko_key(platform).is_some_and(|k| self.koko_custom.contains(k)) {
+            return Shader::Custom;
+        }
         match platform {
             slot_store::Platform::Gba=>self.shader_gba,
             slot_store::Platform::Gbc=>self.shader_gbc,
@@ -1329,7 +1342,13 @@ impl Settings {
             slot_store::Platform::Psp | slot_store::Platform::N64 | slot_store::Platform::Ps2 | slot_store::Platform::Saturn | slot_store::Platform::Dreamcast=>Shader::Off,
         }
     }
+    /// Custom sets only the koko_custom flag and leaves the builtin shader
+    /// field alone; any other value sets the field and clears the flag.
     pub fn set_shader_for(&mut self,platform:slot_store::Platform,shader:Shader) {
+        if let Some(k)=koko_key(platform) {
+            if shader==Shader::Custom { self.koko_custom.insert(k.to_string()); return; }
+            self.koko_custom.remove(k);
+        } else if shader==Shader::Custom { return; }
         match platform {
             slot_store::Platform::Gba=>self.shader_gba=shader,
             slot_store::Platform::Gbc=>self.shader_gbc=shader,
@@ -1522,6 +1541,29 @@ impl Settings {
     // 21 GBC shader, 22/23/24 independent corrections, 25/26/27 bezels.
     // Gameplay: keys 4..9.
     // Faithful to Slot quick_menu.rs except Date & Time (owned by Android).
+    fn step_home_shader(&mut self, platform: slot_store::Platform, right: bool) {
+        let next = self.shader_for(platform).step(&Shader::HOME, right);
+        self.set_shader_for(platform, next);
+    }
+    /// A stray "custom" in a `shader_<sys>` field (an earlier test build
+    /// wrote it) becomes the koko_custom flag over the system's default
+    /// builtin; the field itself never keeps Custom.
+    fn migrate_stray_custom(&mut self) {
+        use slot_store::Platform as P;
+        for (platform, fallback) in [(P::Nes, Shader::ZfastCrt), (P::Snes, Shader::ZfastCrt),
+            (P::Md, Shader::ZfastCrt), (P::Psx, Shader::Off), (P::Tgcd, Shader::Off),
+            (P::NeoGeo, Shader::Off)] {
+            let stored = match platform {
+                P::Nes => &mut self.shader_nes, P::Snes => &mut self.shader_snes,
+                P::Md => &mut self.shader_md, P::Psx => &mut self.shader_psx,
+                P::Tgcd => &mut self.shader_tgcd, _ => &mut self.shader_neogeo,
+            };
+            if *stored == Shader::Custom {
+                *stored = fallback;
+                if let Some(k) = koko_key(platform) { self.koko_custom.insert(k.to_string()); }
+            }
+        }
+    }
     pub fn change(&mut self, key: usize, right: bool) -> bool {
         let before = self.clone();
         match key {
@@ -1571,14 +1613,14 @@ impl Settings {
             105 => self.step_bezel(slot_store::Platform::NeoGeo,right),
             106 => self.neogeo_system=self.neogeo_system.step(right),
             107 => self.neogeo_region=self.neogeo_region.step(right),
-            47 => self.shader_nes=self.shader_nes.step(&Shader::HOME,right),
-            48 => self.shader_snes=self.shader_snes.step(&Shader::HOME,right),
-            49 => self.shader_md=self.shader_md.step(&Shader::HOME,right),
-            70 => self.shader_psx=self.shader_psx.step(&Shader::HOME,right),
+            47 => self.step_home_shader(slot_store::Platform::Nes,right),
+            48 => self.step_home_shader(slot_store::Platform::Snes,right),
+            49 => self.step_home_shader(slot_store::Platform::Md,right),
+            70 => self.step_home_shader(slot_store::Platform::Psx,right),
             71 => self.blending_psx = self.blending_psx.step(right),
-            73 => self.shader_tgcd=self.shader_tgcd.step(&Shader::HOME,right),
+            73 => self.step_home_shader(slot_store::Platform::Tgcd,right),
             74 => self.blending_tgcd = self.blending_tgcd.step(right),
-            103 => self.shader_neogeo=self.shader_neogeo.step(&Shader::HOME,right),
+            103 => self.step_home_shader(slot_store::Platform::NeoGeo,right),
             104 => self.blending_neogeo = self.blending_neogeo.step(right),
             3 => step_palette(&mut self.gb_palettes, &mut self.gb_palette, right),
             4 => {
@@ -2275,18 +2317,22 @@ pub(crate) mod tests {
         assert!(!Shader::Custom.bends() && !Shader::Custom.has_settings()
             && !Shader::Custom.includes_gba_color());
         assert_eq!(serde_json::to_string(&Shader::Custom).unwrap(), "\"custom\"");
-        let s = Settings { shader_snes: Shader::Custom, ..Settings::default() };
+        let mut s = Settings::default();
+        s.set_shader_for(slot_store::Platform::Snes, Shader::Custom);
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-        assert_eq!(back.shader_snes, Shader::Custom);
+        assert_eq!(back.shader_for(slot_store::Platform::Snes), Shader::Custom);
         // Every home shader key reaches Custom as the step after XbrLv2.
         with_koko_available(true, || {
+            let snes = slot_store::Platform::Snes;
             let mut s = Settings { shader_snes: Shader::XbrLv2, ..Settings::default() };
             assert!(s.change(48, true));
-            assert_eq!(s.shader_snes, Shader::Custom);
+            assert_eq!(s.shader_for(snes), Shader::Custom);
+            assert_eq!(s.shader_snes, Shader::XbrLv2, "the builtin stays under Custom");
             assert!(s.change(48, true));
-            assert_eq!(s.shader_snes, Shader::Off);
+            assert_eq!(s.shader_for(snes), Shader::Off);
+            assert!(s.koko_custom.is_empty());
             assert!(s.change(48, false));
-            assert_eq!(s.shader_snes, Shader::Custom);
+            assert_eq!(s.shader_for(snes), Shader::Custom);
         });
     }
     #[test]
@@ -2299,6 +2345,7 @@ pub(crate) mod tests {
                     let v = match key { 47 => s.shader_nes, 48 => s.shader_snes, 49 => s.shader_md,
                         70 => s.shader_psx, 73 => s.shader_tgcd, _ => s.shader_neogeo };
                     assert_ne!(v, Shader::Custom, "key {key} right");
+                    assert!(s.koko_custom.is_empty());
                 }
                 for _ in 0..40 {
                     s.change(key, false);
@@ -2323,6 +2370,82 @@ pub(crate) mod tests {
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.koko_preset_for(P::Snes), Some("slotmask"));
         assert_eq!(back.koko_presets, s.koko_presets);
+    }
+    const HOME_KEYS: [(slot_store::Platform, &str); 6] = {
+        use slot_store::Platform as P;
+        [(P::Nes, "shader_nes"), (P::Snes, "shader_snes"), (P::Md, "shader_md"),
+         (P::Psx, "shader_psx"), (P::Tgcd, "shader_tgcd"), (P::NeoGeo, "shader_neogeo")]
+    };
+    fn all_custom() -> Settings {
+        let mut s = Settings::default();
+        s.shader_snes = Shader::CrtPi;
+        for (p, _) in HOME_KEYS { s.set_shader_for(p, Shader::Custom); }
+        s
+    }
+    #[test]
+    fn custom_never_written_into_shader_fields() {
+        let s = all_custom();
+        let json: serde_json::Value = serde_json::to_value(&s).unwrap();
+        for (_, field) in HOME_KEYS {
+            assert_ne!(json[field], "custom", "{field}");
+        }
+        assert_eq!(json["shader_snes"], "crtpi", "the last builtin is kept");
+        assert_eq!(json["koko_custom"].as_array().unwrap().len(), 6);
+        assert!(!serde_json::to_string(&s).unwrap().contains("\"custom\""));
+        // save() writes the same, and the file round-trips with Custom on.
+        let dir = tempfile::tempdir().unwrap();
+        s.save(dir.path()).unwrap();
+        let text = fs::read_to_string(dir.path().join(NAME)).unwrap();
+        assert!(!text.contains("\"custom\""), "{text}");
+        let back = Settings::load(dir.path());
+        for (p, _) in HOME_KEYS { assert_eq!(back.shader_for(p), Shader::Custom); }
+        assert_eq!(back.shader_snes, Shader::CrtPi);
+        // Off Custom the file has no koko_custom at all.
+        assert!(serde_json::to_value(Settings::default()).unwrap().get("koko_custom").is_none());
+    }
+    #[test]
+    fn an_older_loader_reads_a_custom_settings_file() {
+        // The shader enum of a build before Custom: every shader_<sys> value
+        // must be one it knows (a variant list taken from the shared enum
+        // minus Custom).
+        let json: serde_json::Value = serde_json::to_value(all_custom()).unwrap();
+        for (_, field) in HOME_KEYS {
+            let v: Shader = serde_json::from_value(json[field].clone()).unwrap();
+            assert_ne!(v, Shader::Custom, "{field}");
+            assert!(Shader::HOME.contains(&v) && v != Shader::Custom);
+        }
+        // An older build also ignores the unknown koko_custom field and
+        // loads the file in full: no field is dropped.
+        let base = Settings::default();
+        let bytes = serde_json::to_vec(&json).unwrap();
+        let (_, dropped) = lenient_from_slice::<Settings>(&bytes, &base).unwrap();
+        assert!(dropped.is_empty(), "{dropped:?}");
+        // Simulate the old struct: strip the new field, still valid.
+        let mut old = json.clone();
+        old.as_object_mut().unwrap().remove("koko_custom");
+        let s: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(s.shader_snes, Shader::CrtPi);
+        assert!(s.koko_custom.is_empty());
+    }
+    #[test]
+    fn stray_custom_string_migrates() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(NAME),
+            r#"{"shader_snes":"custom","shader_psx":"custom","shader_md":"crt1tap","ff_speed":3}"#).unwrap();
+        let s = Settings::load(dir.path());
+        use slot_store::Platform as P;
+        assert_eq!(s.shader_for(P::Snes), Shader::Custom);
+        assert_eq!(s.shader_snes, Shader::ZfastCrt, "default builtin");
+        assert_eq!(s.shader_for(P::Psx), Shader::Custom);
+        assert_eq!(s.shader_psx, Shader::Off);
+        assert_eq!(s.shader_for(P::Md), Shader::Crt1tap);
+        assert_eq!(s.ff_speed, 3);
+        // Stepping off restores a builtin and clears the flag.
+        let mut s = s;
+        with_koko_available(true, || { s.change(48, true); });
+        assert_eq!(s.shader_for(P::Snes), Shader::Off);
+        s.save(dir.path()).unwrap();
+        assert!(!fs::read_to_string(dir.path().join(NAME)).unwrap().contains("\"custom\""));
     }
     #[test]
     fn an_older_settings_file_loads_without_koko_presets() {
