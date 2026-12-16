@@ -416,7 +416,6 @@ fn strip_fit(design: watomsk::Design, platform: Platform, mode: VideoMode, panel
 
 /// Whether a system's Bezel row means anything on this panel.
 pub fn bezel_offered(platform: Platform, panel: (u32, u32)) -> bool {
-    let a = panel_aspect(panel);
     match platform {
         Platform::Gb | Platform::Gbc =>
             picture_rect(platform, VideoMode::Aspect, panel)[0] >= ROOM * panel.0 as f32,

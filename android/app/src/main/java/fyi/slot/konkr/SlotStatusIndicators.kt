@@ -504,8 +504,8 @@ internal class SlotStatusIndicators(
     /**
      * The cloud-saves icon (CloudStatusHub, written by the sync code on its network thread).
      * Hidden while sync is OFF or no server is set; otherwise the result of the last sync:
-     * dots filling in while syncing, a check, a cross (errors or a refused login), a cloud-off
-     * glyph, the cloud broken by a slash (server unreachable), or an exclamation mark (choices
+     * dots filling in while syncing, a check, a cross (errors or a refused login), the cloud-off
+     * glyph (server unreachable: a cloud with a slash), or an exclamation mark (choices
      * waiting in CHOOSE SAVES). Reads one volatile state: no IO.
      */
     private fun updateCloud(now: Long) {

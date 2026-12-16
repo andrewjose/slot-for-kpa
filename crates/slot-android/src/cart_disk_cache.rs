@@ -53,6 +53,11 @@ impl DiskCache {
         if cart.label.as_deref().is_some_and(slot_ui::borrowed_label) {
             input.extend_from_slice(b":name-band");
         }
+        // 3.0.21: a Saturn face now shows its whole box (letterboxed), not the
+        // cropped picture: faces cached before that must not come back.
+        if cart.platform==slot_store::Platform::Saturn {
+            input.extend_from_slice(b":whole-box-v1");
+        }
         let hash=digest(&SHA256,&input);
         hash.as_ref().iter().map(|b|format!("{b:02x}")).collect()
     }

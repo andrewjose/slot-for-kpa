@@ -49,7 +49,14 @@ pub(crate) struct CartRender {
     wanted: Vec<Key>,
     // Recents/Favorites can reuse the same index for a different ROM.
     epochs: [u64; RACKS],
+    /// Bumped by `invalidate_cart`: a render started before a cart's label
+    /// changed carries the old stamp, so its result is never taken for the
+    /// request made after the change (stamp in the high 32 bits of the work's
+    /// epoch; the rack epoch lives in the low 32).
+    stamps: std::collections::HashMap<Key, u64>,
 }
+
+const EPOCH_MASK: u64 = 0xFFFF_FFFF;
 
 impl CartRender {
     pub(crate) fn start(cache_root: Option<&Path>) -> Result<Self, String> {
@@ -132,6 +139,7 @@ impl CartRender {
         }
         Ok(Self {
             work, finished, pending: HashSet::new(), wanted: Vec::new(), epochs: [0; RACKS],
+            stamps: std::collections::HashMap::new(),
         })
     }
 
@@ -141,12 +149,12 @@ impl CartRender {
 
     #[cfg(test)]
     pub(crate) fn queued(&self, key: Key) -> bool {
-        self.epochs.get(key.0).is_some_and(|epoch| self.pending.contains(&(key, *epoch)))
+        self.epochs.get(key.0).is_some_and(|epoch| self.pending.contains(&(key, self.tag(key, *epoch))))
     }
 
     pub(crate) fn invalidate_shelf(&mut self, shelf: usize) {
         if let Some(epoch) = self.epochs.get_mut(shelf) {
-            *epoch = epoch.wrapping_add(1);
+            *epoch = epoch.wrapping_add(1) & EPOCH_MASK;
             self.pending.retain(|(key, _)| key.0 != shelf);
             let (lock, _) = &*self.work;
             let mut q=lock.lock().unwrap_or_else(|e|e.into_inner());
@@ -154,11 +162,16 @@ impl CartRender {
         }
     }
 
+    fn tag(&self, key: Key, epoch: u64) -> u64 {
+        epoch | (self.stamps.get(&key).copied().unwrap_or(0) << 32)
+    }
+
     /// One cart's label changed on disk: a queued job for it carries a stale
     /// cart, and an in-flight one may have read the folder before the file
     /// existed. Forget both (an in-flight result is then discarded by
     /// `ready`); the next `request` for the key draws it afresh.
     pub(crate) fn invalidate_cart(&mut self, key: Key) {
+        *self.stamps.entry(key).or_insert(0) += 1;
         self.pending.retain(|(k, _)| *k != key);
         let (lock, _) = &*self.work;
         let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -191,7 +204,7 @@ impl CartRender {
 
     pub(crate) fn request(&mut self, key: Key, cart: &Cart, include_material: bool) {
         let Some(epoch) = self.epochs.get(key.0).copied() else { return };
-        let work = (key, epoch);
+        let work = (key, self.tag(key, epoch));
         if self.pending.len() >= 16 || self.pending.contains(&work) { return }
         let (lock, notify) = &*self.work;
         let mut queue=lock.lock().unwrap_or_else(|e|e.into_inner());
@@ -211,7 +224,7 @@ impl CartRender {
             match self.finished.try_recv() {
                 Ok(((key, epoch), face, layers))
                     if self.pending.remove(&(key, epoch)) &&
-                        self.epochs.get(key.0).copied() == Some(epoch) =>
+                        self.epochs.get(key.0).copied() == Some(epoch & EPOCH_MASK) =>
                     return Some((key, face, layers)),
                 Ok(_) => continue,
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => return None,
@@ -240,6 +253,7 @@ mod tests {
         let (completed, finished) = mpsc::channel();
         let mut renderer = CartRender {
             work:work.clone(), finished, pending: HashSet::new(), wanted: Vec::new(), epochs: [0; RACKS],
+            stamps: Default::default(),
         };
         // A fresh fifth rack must schedule work, rather than leaving
         // fallback label-colour rectangles visible forever.
@@ -275,7 +289,7 @@ mod tests {
         let (_complete,finished)=mpsc::channel::<ResultFace>();
         let mut renderer=CartRender {
             work:work.clone(), finished, pending:HashSet::new(),
-            wanted:Vec::new(),epochs:[0;RACKS],
+            wanted:Vec::new(),epochs:[0;RACKS],stamps:Default::default(),
         };
         let cart=slot_store::Cart {
             platform:slot_store::Platform::Gba, stem:"Tetris".into(),
@@ -311,6 +325,7 @@ mod tests {
         let (completed, finished) = mpsc::channel();
         let mut renderer = CartRender {
             work:work.clone(), finished, pending: HashSet::new(), wanted: Vec::new(), epochs: [0; RACKS],
+            stamps: Default::default(),
         };
         renderer.pending.insert(((3, 0), 0));
         renderer.invalidate_shelf(3);
@@ -331,6 +346,7 @@ mod tests {
         let (completed, finished) = mpsc::channel();
         let mut renderer = CartRender {
             work:work.clone(), finished, pending: HashSet::new(), wanted: Vec::new(), epochs: [0; RACKS],
+            stamps: Default::default(),
         };
         let cart = |uri: &str| slot_store::Cart {
             platform: slot_store::Platform::Snes,
@@ -351,9 +367,18 @@ mod tests {
         let face = || CartFace { rgba: vec![255; 4], w: 1, h: 1 };
         completed.send((((2, 0), epoch), face(), None)).unwrap();
         assert!(renderer.ready().is_none());
-        // ... and a new request for the same cart is accepted again.
+        // ... and a new request for the same cart is accepted again, even
+        // when the OLD render only finishes after the new request was made
+        // (the bug the first version had: it was taken for the new one).
         renderer.request((2, 0), &cart("content://a"), false);
         assert!(renderer.queued((2, 0)));
+        completed.send((((2, 0), epoch), face(), None)).unwrap();
+        assert!(renderer.ready().is_none(), "a stale render never answers the new request");
+        assert!(renderer.queued((2, 0)), "the new request is still waiting");
+        let ((_, fresh), _, _) = work.0.lock().unwrap().jobs.iter().find(|j| j.0.0 == (2, 0)).cloned().unwrap();
+        assert_ne!(fresh, epoch);
+        completed.send((((2, 0), fresh), face(), None)).unwrap();
+        assert_eq!(renderer.ready().map(|r| r.0), Some((2, 0)));
         // Another cart's work is untouched by an invalidation.
         renderer.request((2, 5), &cart("content://e"), false);
         renderer.invalidate_cart((2, 0));

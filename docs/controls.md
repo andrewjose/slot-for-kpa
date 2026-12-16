@@ -73,8 +73,8 @@ On a cart in the shelf, SELECT opens the board / core picker. Its keys (names ar
 | B (or SELECT) | close | Cancel |
 | Left / Right | move the chip between the two cores | Swap |
 | A | keep the chosen core | Choose |
-| X | file name band on/off for this cart | File names: On / Off |
+| X | file name band on/off for this cart | Names: On / Off |
 | Y | this game's Save Backups (not on launcher shelves) | Backups |
-| R1 | rescrape this game's label (new in 3.0.21; not Redo All Labels) | Rescrape label |
+| R1 | rescrape this game's label (new in 3.0.21; not Redo All Labels) | Rescrape |
 
 The second row of hints (X, Y, R1) is new; X and Y worked before but nothing said so. R1 was unused in this screen. Details and layout: `docs/select-screen-prompts.md`.

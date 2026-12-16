@@ -189,9 +189,10 @@ fn save_menu_payload(uri: &str, platform: Platform, core: &str, playing: bool) -
 /// Y (this game's Save Backups) and R1 (rescrape this game's label).
 pub(crate) fn picker_extra_hints(name_band_on: bool) -> [slot_ui::UndoFace; 3] {
     [
-        hint_face("X", if name_band_on { "File names: On" } else { "File names: Off" }),
+        // Short, so the row fits the board's width at full size.
+        hint_face("X", if name_band_on { "Names: On" } else { "Names: Off" }),
         hint_face("Y", "Backups"),
-        hint_face("R1", "Rescrape label"),
+        hint_face("R1", "Rescrape"),
     ]
 }
 
@@ -6937,8 +6938,10 @@ impl Engine {
     // Preserve cart textures/material across Recents or Favorites reorder.
     fn rekey_rack_visuals(&mut self, rack:usize, moves:&[(usize,usize)]) {
         let stale: Vec<_> = self.stale_faces.iter().filter(|k| k.0==rack).copied().collect();
+        // Remove every old key first, then insert the new ones: a shift like
+        // 2->3, 3->4 must not overwrite its own entries.
+        for key in &stale { self.stale_faces.remove(key); }
         for key in stale {
-            self.stale_faces.remove(&key);
             if let Some((_,new))=moves.iter().find(|(old,_)|*old==key.1) {
                 self.stale_faces.insert((rack,*new));
             }

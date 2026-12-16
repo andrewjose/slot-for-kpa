@@ -1627,3 +1627,14 @@ fn a_new_label_marks_the_carts_face_stale_and_drops_its_queued_render() {
     // An unknown cart is ignored.
     engine.handle(Input::LabelChanged { uri: "content://nope".into() });
 }
+
+#[test]
+fn a_rack_shift_keeps_every_stale_face_flag() {
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.stale_faces = [(RECENTS_RACK, 2), (RECENTS_RACK, 3), (0, 3), (RECENTS_RACK, 7)].into_iter().collect();
+    // Two carts moved down one place, one left the rack.
+    engine.rekey_rack_visuals(RECENTS_RACK, &[(2, 3), (3, 4)]);
+    let want: std::collections::HashSet<_> = [(RECENTS_RACK, 3), (RECENTS_RACK, 4), (0, 3)].into_iter().collect();
+    assert_eq!(engine.stale_faces, want);
+}

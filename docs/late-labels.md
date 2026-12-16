@@ -29,3 +29,11 @@ If the internet was down for a long time, games that had used up their tries now
 - Disk face cache: `DiskCache::key` hashes `{cart:?}` plus size+mtime of rom and label (+ `:name-band` for a borrowed label), so a re-saved label can never be served an old cached face; a label that appears later changes the key from "no file" to "file".
 - The stash directory is outside `Labels/` so `CartLabelReset.reset` (which deletes everything in `Labels/`) and `pickedCount` never see it.
 - Tests: `LabelRescrapeTest` (refusal, pick protection incl. a pick made after queueing, restore on nothing found, no sidecar leak, force takes the marker, interrupted stash, queue dedupe), `LabelPublishQueueTest`, `AutoLabelRetryPolicyTest` (re-arm spacing/cap/confirmed-missing excluded). Not verified: Kotlin compile (CI), device behaviour.
+
+## Review fixes (queue review)
+- `CartRender::invalidate_cart` now stamps the cart (`stamps`, high 32 bits of the work epoch): a render that was running when the label landed can no longer be taken for the render requested afterwards (test: the old result arrives after the new request).
+- `rekey_rack_visuals` removes all old stale keys before inserting the new ones (a 2->3, 3->4 shift lost entries).
+- The face cache key gets `:whole-box-v1` for Saturn carts (the letterboxed picture), so an already cached cropped Saturn face does not come back.
+- A disc rescrape keeps `disc-covers/<key>.png` (Cart Studio's Real Label) until a new cover replaces it.
+- A queued rescrape starts a pass after 1 s instead of waiting for a retry backoff (up to 180 s).
+- Known, accepted: `refresh_cart_label` scans every shelf for each uri on the GL thread; Redo All Labels (hundreds of uris) may cost a few ms per frame while it drains.

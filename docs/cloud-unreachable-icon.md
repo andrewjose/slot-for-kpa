@@ -8,7 +8,7 @@ The little cloud in the status bar used to show the same slashed cloud whether y
 
 Both stay until a later sync works, so you can still tell at a glance that your saves are not safely in the cloud, and now also roughly why. A waiting save choice (the exclamation mark) never hides either of them. Both turn black on a light status bar, like the other icons.
 
-One thing to know: when a game starts and the cloud check fails on its own (AUTOMATIC mode), the icon may still show the cross instead of the slashed cloud until the next sync or eject push. That is a small follow-up change in another file (see "Known gaps" below).
+At launch the automatic cloud check (AUTOMATIC mode) sets the icon the same way: a launch check that could not connect gives the slashed cloud, anything else the cross (`CloudUi.beforeLaunch` calls `checkFailed(missing.failure)` / `checkFailed(check.why)`, commit 178764c).
 
 ## Engineer
 `CloudStatusMachine` keeps the last result as an enum. It had NONE, DONE, ERROR; it now has UNREACHABLE too, and `CloudIndicator` gained `UNREACHABLE`. The rule is the same split an HTTP client makes between "no response" and "a non-2xx response":
@@ -26,7 +26,7 @@ Behaviour is otherwise as before: a failure persists until a success, a later fa
 
 Trade-off: no background probe, so the icon says "the last attempt could not connect", not "the server is down now". The glyph is Feather's `cloud-off` on the 24 grid (stroke only, so it uses the same shadow and dark-ink layers as the others). The ERROR glyph moved from the slash to a cross inside the cloud so the two cannot be mixed up at 20 px.
 
-Known gaps: `CloudUi.beforeLaunch` (not in this change) calls the argument-less `checkFailed()` for `CloudMissingSave.Result.Unreachable` and for `LaunchCheck.NotChecked`. Two one-line edits finish the feature: `checkFailed(missing.failure)` and `checkFailed(check.why)`. Until then a failed launch check shows the cross. `docs/cloud-states.md` and a comment in `CloudStatesUi.kt` still say "a slash if one failed".
+Known gaps: none in the code. `docs/cloud-states.md` says a cross (or the slashed cloud when the server could not be reached) for a failed state transfer.
 
 ## Deep
 - `CloudStatus.kt`: `CloudIndicator.UNREACHABLE` (between ERROR and ATTENTION in the enum; nothing depends on ordinals). `Last { NONE, DONE, ERROR, UNREACHABLE }`. `lastFor(DavFailure)` = Network/Tls -> UNREACHABLE else ERROR; `finish(Unreachable)` uses it. Overloads `checkFailed()`, `checkFailed(NotCheckedWhy)`, `checkFailed(DavFailure)`. `indicator()` order: `!enabled` HIDDEN; `running > 0` or inside the hold window SYNCING; ERROR; UNREACHABLE; NONE (ATTENTION if pending else HIDDEN); pending ATTENTION; DONE. `end()`, `abort()`, `failed()` and the hold window (`MIN_SYNCING_MS`) are unchanged. `trackedPart`'s `bad` branch ends with `if (last == UNREACHABLE) UNREACHABLE else ERROR`, under the machine lock (`end` re-enters it; JVM monitors are reentrant). A throwing part or sync (`tracked`, `trackedPart`, `failed()`) still ends ERROR: an exception is a bug, not a connectivity result. `SyncOutcome.Done` with network-caused file errors stays ERROR (errors are strings; the plan is not to parse them).

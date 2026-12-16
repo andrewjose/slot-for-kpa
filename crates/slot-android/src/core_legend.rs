@@ -4,8 +4,8 @@
 /// Where the two hint rows sit (the top of each 24 px band). The old single
 /// row was at 386; the tallest board ends at 370 and the slot's mouth starts
 /// at 422, so two rows fit between them (3.0.21: X File names / Y Backups /
-/// R1 Rescrape label under Cancel / Swap / Choose).
-pub const ROW_Y: [f32; 2] = [374.0, 399.0];
+/// R1 Rescrape under Cancel / Swap / Choose).
+pub const ROW_Y: [f32; 2] = [373.0, 397.0];
 
 /// A centred row of `widths` hint faces between `left` and `right`: each
 /// entry is (x, scale). Gap 12 px; the row shrinks uniformly (never grows)

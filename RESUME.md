@@ -1,5 +1,15 @@
 # RESUME: Neo Geo (Geolith libretro core only) in the slot AJ fork
 
+## 3.0.21 QUEUE (OpenCode, 2026-12-16): branch `wip/3.0.21-queue` (base wip/3.0.21 ac7a64c), NOT released, not on the build branch
+- Merged in order: q321-cloud, q321-prompt (= labels + prompt), q321-art, then the lead's strip wiring (4924d00). Pushed as `wip/q321-cloud`, `wip/q321-labels`, `wip/q321-prompt`, `wip/q321-art`, `wip/3.0.21-queue`. Checks run: see HANDOFF.md (PC) for the id and result.
+- 1 cloud: UNREACHABLE status icon (network/TLS failures only; auth/refused/server error stay the cross). `docs/cloud-unreachable-icon.md`.
+- 2 labels: `LabelPublishQueue` (8 labels per UI pulse), retry re-arm (3x, 5 min apart), `AutoCartLabels.rescrapeOne/runRescrapes` + `LabelRescrape` (stash/settle, `.picked` protected), `only` on the three fill() passes. `docs/late-labels.md`.
+- 3 prompt: SELECT screen second hint row (X File names On/Off, Y Backups, R1 Rescrape label; rows at y 374/399), `nativeLabelChanged` (async stale-face redraw, `CartRender::invalidate_cart`, `Engine::stale_faces`), UI_ACTION 60 + `nativePollRescrape`. `docs/select-screen-prompts.md`, `docs/controls.md`.
+- 4 art: Saturn whole box (letterbox when the scan is >8% off the well shape), narrow strips (`watomsk::narrow_plan/fit_strip`, `slot_gfx::Fit::Inset`, `WatomskFit::Strip`, Original Ratio only). `docs/saturn-whole-box.md`, `docs/narrow-strips.md`.
+- Tests (lead, queue head): slot-android runtime-tests --lib 637 pass + 1 EGL make-current flake (passes alone); slot-ui lib 87 + known toast failure; slot-store 3; slot-gfx lib 31. Kotlin only compiled by CI. Nothing device-verified.
+- Commands: `export PATH=$HOME/.cargo/bin:$PATH; CARGO_TARGET_DIR=/tmp/q321-target RUSTFLAGS="-L /tmp/egllib" cargo +stable test -q -p slot-android --features runtime-tests --lib` (/tmp/egllib = symlinks to /usr/lib/x86_64-linux-gnu/libEGL.so.1 and libGLESv2.so.2 named libEGL.so / libGLESv2.so). Checks workflow id 398811044: `gh api -X POST repos/andrewjose/slot-for-kpa/actions/workflows/398811044/dispatches -f ref=wip/3.0.21-queue`.
+- Next: reviewer verdict (`opencode-3.0.21/REVIEW.md` on the PC), Claude builds the personal APK (BIOS / cloud.json), Andrew playtests. No release without his go.
+
 ## KOKO: PARKED 2026-12-16 (works on Odin 3 in personal 3.0.21-koko2)
 - Andrew: koko Mode S is fine for now; rest parked. See `docs/koko-parked.md` (device timings, parked items with what each needs and risk, cost-rule caveat). Do not start parameter page / Mode K / handheld Custom / loader stages without his go.
 - Region-from-header: real CHDs return zeroed sync from the `chd` crate; fixed in `cd_user_data` (see docs/region-from-header.md addendum). Scan logs `Header region ...`.

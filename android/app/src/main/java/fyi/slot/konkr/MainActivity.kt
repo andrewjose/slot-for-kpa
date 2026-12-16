@@ -2835,8 +2835,10 @@ open class MainActivity : Activity() {
                         // Wait until the earliest bounded network/DAT
                         // retry is due. Fresh unchecked ROMs follow one
                         // second after the previous batch.
+                        // A queued "Rescrape label" doesn't wait for a retry backoff.
                         uiHandler.postDelayed({ startAutoCartLabels() },
-                            AutoCartLabels.nextBatchDelayMs())
+                            if (LabelRescrape.pending()) 1_000L
+                            else AutoCartLabels.nextBatchDelayMs())
                     }
                 }
             }

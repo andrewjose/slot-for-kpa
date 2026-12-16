@@ -53,11 +53,11 @@ internal object DiscLabels {
     internal fun rearmExhausted(nowMs: Long): Int = retry.rearmExhausted(nowMs)
 
     /** A per-game rescrape: this disc is asked again (label worker only). Its
-     *  miss record and its cached cover go. */
+     *  miss record goes; its cached cover (Cart Studio's Real Label) stays
+     *  until a new one is saved over it, so a failed rescrape loses nothing. */
     internal fun forgetOne(context: Context, uri: String) {
         retry.reset(uri)
         try {
-            coverFile(context.filesDir, uri).delete()
             val all = discs(context)
             val state = state(context, all)
             if (state.has(uri)) {
