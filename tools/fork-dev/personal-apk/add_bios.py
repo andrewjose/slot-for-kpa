@@ -5,12 +5,19 @@ Optionally also adds assets/personal/cloud.json (the Cloud Saves preset: server
 address, user and optional password: personal APK only, never published) from --cloud-json FILE. The file is checked
 first: https address (http only to loopback), a user; a password key is allowed.
 
-Usage: python3 add_bios.py [--cloud-json FILE] <in.apk> <out.apk> <bios file>...
+With --koko DIR it also packs a converted koko-aio shader bundle under
+assets/shaders/koko/ (see add_koko.py; an older set in the APK is replaced).
+Personal APK only.
+
+Usage: python3 add_bios.py [--cloud-json FILE] [--koko DIR] <in.apk> <out.apk> <bios file>...
 """
 import json
 import os
 import sys
 import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import add_koko  # noqa: E402
 
 
 def check_cloud_json(path):
@@ -31,11 +38,14 @@ def check_cloud_json(path):
     print("cloud.json ok for", url.split("//", 1)[-1].split("/", 1)[0])
 
 
-def main(src, dst, files, cloud_json=None):
+def main(src, dst, files, cloud_json=None, koko=None):
+    if koko:
+        add_koko.load_bundle(koko)  # validate before writing anything
     with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w") as zout:
         names = set()
         for info in zin.infolist():
-            if info.filename.startswith("assets/bios/") or (cloud_json and info.filename == "assets/personal/cloud.json"):
+            if info.filename.startswith("assets/bios/") or (cloud_json and info.filename == "assets/personal/cloud.json") \
+                    or (koko and info.filename.startswith(add_koko.PREFIX)):
                 continue
             data = zin.read(info)
             out = zipfile.ZipInfo(info.filename, info.date_time)
@@ -57,13 +67,24 @@ def main(src, dst, files, cloud_json=None):
             info.compress_type = zipfile.ZIP_DEFLATED
             zout.writestr(info, open(cloud_json, "rb").read(), compresslevel=9)
             print("added assets/personal/cloud.json")
+        if koko:
+            add_koko.inject(zout, names, koko)
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
     cloud = None
-    if args and args[0] == "--cloud-json":
-        cloud = args[1]
+    koko = None
+    while args and args[0] in ("--cloud-json", "--koko"):
+        if len(args) < 2:
+            sys.exit("%s needs a value" % args[0])
+        if args[0] == "--cloud-json":
+            cloud = args[1]
+            check_cloud_json(cloud)
+        else:
+            koko = args[1]
         args = args[2:]
-        check_cloud_json(cloud)
-    main(args[0], args[1], args[2:], cloud)
+    try:
+        main(args[0], args[1], args[2:], cloud, koko)
+    except add_koko.BundleError as e:
+        sys.exit("add_koko: " + str(e))

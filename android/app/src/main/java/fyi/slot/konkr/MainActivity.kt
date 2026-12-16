@@ -137,6 +137,8 @@ open class MainActivity : Activity() {
     /** Every controller connected now, as [{"id","name","fp"}]. */
     external fun nativeControllers(json: String)
     external fun nativeSetBundledBios(present: Boolean)
+    /** Directory of the bundled koko shader set (personal build), or null when there is none. */
+    external fun nativeSetShaderRoot(path: String?)
     external fun nativeResetInput()
     external fun nativeExternalReturn()
     external fun nativePerformanceStats(): String?
@@ -1455,6 +1457,8 @@ open class MainActivity : Activity() {
                 if (added.isNotEmpty()) Log.i(TAG, "Bundled BIOS installed: $added")
                 // A public build has none: a missing-BIOS error says where to get one.
                 nativeSetBundledBios(BiosLibrary.hasBundled(this))
+                // Koko shaders (personal build only); null = none bundled.
+                nativeSetShaderRoot(ShaderLibrary.seedKoko(this)?.absolutePath)
             } catch (error: Exception) {
                 Log.e(TAG, "Bundled BIOS failed", error)
             }
