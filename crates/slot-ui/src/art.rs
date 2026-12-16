@@ -289,29 +289,33 @@ fn unpremultiply(rgba: &mut [u8]) {
 mod contain_tests {
     use super::*;
 
-    /// A scan with a black frame one pixel wide, so a cut edge is visible.
+    /// A white scan with a red frame (a sixteenth of its long side wide), so
+    /// a cut edge is visible and the frame survives the down-scale.
     fn framed(sw: u32, sh: u32) -> Vec<u8> {
+        let t = sw.max(sh) / 16;
         let mut v = vec![255u8; (sw * sh * 4) as usize];
         for y in 0..sh {
             for x in 0..sw {
-                if x == 0 || y == 0 || x == sw - 1 || y == sh - 1 {
+                if x < t || y < t || x >= sw - t || y >= sh - t {
                     let i = ((y * sw + x) * 4) as usize;
-                    v[i..i + 3].copy_from_slice(&[0, 0, 0]);
+                    v[i..i + 3].copy_from_slice(&[200, 0, 0]);
                 }
             }
         }
         v
     }
 
-    /// Dark pixels per well edge (top, bottom, left, right), the frame.
-    fn frame_edges(out: &[u8], w: u32, h: u32, bg: [u8; 3]) -> [bool; 4] {
-        let dark = |x: u32, y: u32| {
+    /// Whether the red frame reaches each well edge (top, bottom, left,
+    /// right): some strongly red pixel in the outer two rows / columns.
+    fn frame_edges(out: &[u8], w: u32, h: u32) -> [bool; 4] {
+        let red = |x: u32, y: u32| {
             let p = &out[((y * w + x) * 4) as usize..][..3];
-            p[0] < 120 && p != bg
+            p[0] > 150 && p[1] < 80
         };
-        let any_row = |y| (0..w).any(|x| dark(x, y));
-        let any_col = |x| (0..h).any(|y| dark(x, y));
-        // The frame may sit one texel inside the well: look at the outer two.
+        // Middle stretch only: a frame's top rows would otherwise
+        // count as its sides in the corners.
+        let any_row = |y| (w / 4..w - w / 4).any(|x| red(x, y));
+        let any_col = |x| (h / 4..h - h / 4).any(|y| red(x, y));
         [any_row(0) || any_row(1), any_row(h - 1) || any_row(h - 2),
          any_col(0) || any_col(1), any_col(w - 1) || any_col(w - 2)]
     }
@@ -329,7 +333,7 @@ mod contain_tests {
             assert_eq!(out.len(), (w * h * 4) as usize);
             assert!(out.chunks_exact(4).all(|p| p[3] == 255), "{sw}x{sh} opaque");
             let wide = sw as f32 / sh as f32 > w as f32 / h as f32;
-            let e = frame_edges(&out, w, h, bg);
+            let e = frame_edges(&out, w, h);
             if wide {
                 assert!(e[2] && e[3], "{sw}x{sh}: left and right edges kept {e:?}");
                 // Letterbox bars above and below, in the case colour.
@@ -347,10 +351,10 @@ mod contain_tests {
     fn the_old_fit_lost_what_contain_keeps() {
         let (sw, sh) = (512u32, 512u32);
         let old = fit_label_rgba(&framed(sw, sh), sw, sh, 240, 405).unwrap();
-        let old_edges = frame_edges(&old, 240, 405, [0, 0, 0]);
+        let old_edges = frame_edges(&old, 240, 405);
         assert!(!old_edges[2] && !old_edges[3], "the old fit cut the square cover's sides: {old_edges:?}");
         let new = fit_label_contain_rgba(&framed(sw, sh), sw, sh, 240, 405, [34, 34, 38]).unwrap();
-        let e = frame_edges(&new, 240, 405, [34, 34, 38]);
+        let e = frame_edges(&new, 240, 405);
         assert!(e[2] && e[3]);
     }
 
