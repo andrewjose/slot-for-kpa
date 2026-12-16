@@ -126,7 +126,7 @@ class KokoBundle(unittest.TestCase):
         self.assertEqual(len(ps), 17)
         self.assertEqual([p["index"] for p in ps], list(range(17)))
         self.assertEqual([p["index"] for p in ps if p["feedback"]], [0, 7, 14, 15, 16])
-        self.assertEqual(self.m["requires"]["texture_units"], 14)
+        self.assertEqual(self.m["requires"]["texture_units"], 15)
 
     def test_ubo_and_push_identical_in_all_stages(self):
         ref = None

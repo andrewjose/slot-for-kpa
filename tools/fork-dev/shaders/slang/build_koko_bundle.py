@@ -160,7 +160,7 @@ def build(koko, out, expect, presets_file, force, jobs):
     names_std = [sampler_names(r) for r in conv["std"]]
     names_all = [list(n) + [x for x in sampler_names(conv["nolastfb"][i]) if x not in n] for i, n in enumerate(names_std)]
     binds, fbflag, mipout = km.build_binds(passes, luts, names_all)
-    units = 0
+    units = max(len(b) for b in binds)  # union of both sets: final_pass binds 15 samplers
     for s in conv:
         for i, r in enumerate(conv[s]):
             units = max(units, len(sampler_names(r)))
@@ -250,7 +250,7 @@ def build(koko, out, expect, presets_file, force, jobs):
         nsrc += 1
     shutil.copyfile(os.path.join(koko, "LICENSE"), os.path.join(out, "LICENSE"))
     sc = slot_commit()
-    bundle_id = f"koko-{head[:8]}-conv1"
+    bundle_id = f"koko-{head[:8]}-conv2"  # conv2: requires.texture_units = 15
     open(os.path.join(out, "NOTICE.txt"), "w").write(notice(head, sc, gl_v, sc_v, bundle_id))
     manifest = {
         "schema": km.SCHEMA, "bundle_id": bundle_id,
