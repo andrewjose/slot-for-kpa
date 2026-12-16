@@ -1,81 +1,36 @@
 # slot. for KONKR / slot AJ (andrewjose/slot-for-kpa) — HANDOFF / status
 
-_Last updated 2026-12-13 by Claude (3.0.20 stage 1 committed on `wip/3.0.20`; stage 2 next)._ Written for a cold start in Claude or OpenCode. Standard: `E:\Projects\_RESUME-STANDARD.md` (`/mnt/e/Projects/_RESUME-STANDARD.md`). Detailed implementation and test log: repo `RESUME.md`.
+_Last updated 2026-12-14 by Claude (3.0.20 released OTA)._ Written for a cold start in Claude or OpenCode. Standard: `E:\Projects\_RESUME-STANDARD.md` (`/mnt/e/Projects/_RESUME-STANDARD.md`). Detailed implementation and test log: repo `RESUME.md`.
 
-## 3.0.20 WORK IN PROGRESS: cloud safety (stage 1), UI (stage 2) — branch `claude/3.0.20`, pushed as `wip/3.0.20` — NOT RELEASED
+## 2026-12-16 OPENCODE QUEUE DONE: branch `wip/3.0.21-queue` (NOT released, not on the build branch)
+- Pushed: wip/3.0.21-queue (head 1ca2d69; base ac7a64c) = q321-cloud + q321-prompt (labels+prompt) + q321-art + strip wiring + review fixes; also wip/q321-cloud, wip/q321-labels, wip/q321-prompt, wip/q321-art. build/test-apk-v2.2.2 untouched (086f46b), no tags.
+- 1 cloud: separate "server unreachable" icon (cloud-off glyph; network/TLS only; cross for refused/auth/server errors; launch checks too). docs/cloud-unreachable-icon.md.
+- 2 labels: late-label stale window found and fixed (one label per pulse + 3.2 s quiet gate + in-flight face stayed label-less); LabelPublishQueue 8/pulse; retry re-arm 3x/5 min; per-game rescrape Kotlin half (AutoCartLabels.rescrapeOne(context, uri, platform, force): Boolean, runRescrapes, LabelRescrape stash/settle: picked labels protected, old label restored on failure). docs/late-labels.md.
+- 3 prompt: SELECT screen second hint row: X Names: On/Off, Y Backups, R1 Rescrape (rows at y 373/397); UI_ACTION 60 + nativePollRescrape; nativeLabelChanged (async stale-face redraw, CartRender stamps). docs/select-screen-prompts.md, docs/controls.md.
+- 4 art: Saturn box shown whole (letterboxed when the scan is >8% off the well; Saturn face-cache key bumped); narrow-screen logo strips (watomsk::narrow_plan/fit_strip, 17 strip PNGs via tools/watomsk-overlays/strips.py; wired by the lead: slot_gfx Fit::Inset, WatomskFit::Strip, Original Ratio only, Bezel row is the switch, Band Colour tints it). docs/saturn-whole-box.md, docs/narrow-strips.md, previews docs/img/*.png.
+- Review: independent @reviewer verdict NO-GO on first pass (3 MAJOR: stale in-flight render accepted for the new request, stale-flag rekey overwrite, Saturn face cache key) + minors: ALL fixed in 1ca2d69; report: opencode-3.0.21/REVIEW.md. Not re-reviewed after the fixes (small, tested).
+- Tests at 1ca2d69 (local): slot-android runtime-tests --lib 638+1 new pass, 0 fail; slot-ui lib 87 + known toast failure; slot-store 3; slot-gfx lib 31. CI Checks: run 49904894296 (pre-fix head) Kotlin compile + JVM tests green, Rust job 636/2 EGL test_egl.rs flakes; run 49907359033 on 1ca2d69: ALL GREEN (Kotlin compile + tests, Rust regression).
+- NOT verified: Kotlin on device, any of the screens on a device (hint rows, strip, Saturn whole box, unreachable icon), real network rescrapes.
+- Next: Claude reviews wip/3.0.21-queue and makes the personal APK (BIOS, koko, cloud.json); Andrew playtests (checklist in the OpenCode report). No release without his go.
 
-### STATE
-- Base: 84738bd (3.0.19 released). Worktree `/home/claude/wt-320` (cloud). Pushed to `wip/3.0.20` only; `build/test-apk-v2.2.2` untouched, versionName NOT bumped, no release.
-- Stage 1 (safety) A-G + J (autosave backups) + K (Clean Up choices): implemented, JVM-tested, Checks green per commit (see PROGRESS). Docs: `docs/cloud-saves.md` 7.4 + 9, `docs/cloud-states.md` 6, CHANGELOG `v3.0.20 (unreleased)`.
-- Stage 2 (UI): H (CHOOSE A SAVE cards with pictures) + I (tappable cards) committed a9d7420 (Checks 49227160562 green). Stage 3: SYNC THIS GAME + CLOUD COPIES (see `docs/cloud-saves.md` 10), droppable as one commit.
+## 3.0.21 IN PROGRESS (not released) — branch `wip/3.0.21` (from build commit 086f46b); latest Checks run 49473943582 green
+- Done (Andrew, 2026-12-14): Screen Size row no longer shows Integer while Pixel Transparency / Sunlight Shimmer is on (display remnant removed; test renamed `an_lcd_effect_does_not_force_integer`); Game Boy / Game Boy Color fresh-install defaults: Original Ratio, Dot Matrix (Color)/Dot Matrix + Pixel Transparency, Color Correction on for BOTH (existing installs keep their choices; applies to fresh install and Reset to Fresh Install). Launch check budget now defaults to 10 s (was 2 s; a chosen 2/5/10/20 s is kept; a dead server can delay a launch by up to 10 s with Wait for cloud check on). Checks 49473943582 green. Nothing device-verified.
+- To do (agreed): separate status-bar mark for "server unreachable"; manual save-state unification; personal wallpaper on updated installs (pending Andrew's yes; Odin fresh install did not get it, SlotPersonal log requested); RetroArch hand-off Saturn/Dreamcast; launcher-system save sync.
+- Note: the `slot-gfx context_recovery` Rust test is flaky (failed once on 3.0.20 S-ASK and once on 3.0.21; passes on rerun); Maven 429 can fail the Android job: rerun failed jobs.
 
-### HOW TO RESUME
-- `cd /home/claude/wt-319 && git worktree add /home/claude/wt-320 claude/3.0.20` (or `git fetch origin wip/3.0.20 && git switch -c claude/3.0.20 origin/wip/3.0.20`).
-- JVM: `/tmp/kc/build320.sh && /tmp/kc/run320.sh` (copies of the 319 scripts with `wt-320` / `out320`; kotlinc in /tmp/kc). Expect 2 known `ImportPlanTest` stub failures only. Android glue (CloudUi, CloudStatesUi, SaveUi, SlotModalDialog, AndroidSaves) compiles only in CI: `git push origin HEAD:refs/heads/wip/3.0.20` then `gh api -X POST repos/andrewjose/slot-for-kpa/actions/workflows/checks.yml/dispatches -f ref=wip/3.0.20` (GraphQL is blocked; use REST).
-- Server script tests: `cd tools/save-server && python3 -I test_prune_versions.py`.
-- No Rust was changed in stage 1.
+## 3.0.20 RELEASED OTA 2026-12-14 — read this first
+- **Release:** v3.0.20, build-branch commit `086f46b` (source `claude/3.0.20` / `wip/3.0.20`); asset `slot-aj-3.0.20-arm64.apk` sha256 3cfa399b...94a7. Independent Opus reviews: stage reviews A-C + 3 deltas + 3 S-ASK rounds, every finding fixed; no data-loss path found. Last Checks run 49355995375 green (JVM 626 run, 2 known ImportPlanTest stub failures). Nothing is device-verified (Android glue compiled by CI only).
+- **Personal APK:** `E:\Projects\slot-for-kpa\slot AJ 3.0.20 - Both-changed ask, autosave backups, Clean Up choices (personal)\slot-aj-3.0.20-arm64-personal.apk`, md5 61ab155652970369eafacdba52dbd7bf (cloud preset incl. password, BIOS, wallpaper; never publish). Copy in `_NEEDS-PLAYTEST\android` (make_needs_playtest.py --apply run; backup make_needs_playtest.backup-before-3020.py). 3.0.19 personal folder moved to `archived\`.
+- **What it adds:** both-changed saves ALWAYS ask (no newest-wins); the automatic resume (eject) state also asks when both changed (CHOOSE A SAVE STATE cards, KEEP CLOUD / KEEP THIS DEVICE / LATER; loser kept as `.a-` on server or in autosave backups); FRESH_START, blank (98% one byte) and size-change guards; eject state waits for its save's upload; sha256 ETag check; RESTORE AUTOSAVE (last 3 resume states, 256 MiB cap); Clean Up Save Names per-game choices + CLEAN UP button reason fix (Thor problem); CHOOSE A SAVE cards with pictures + touch; SYNC THIS GAME + CLOUD COPIES; OPTIONS > LAUNCH CHECK BUDGET; `tools/save-server/prune_versions.py`. Docs: `docs/cloud-saves.md` (7.4, 9-11), `docs/cloud-states.md` (6-7), `CHANGELOG.md`, repo `tools/fork-dev/HANDOFF.md`.
+- **FOR ANDREW:** (1) Update ALL devices (Odin, KPA, Thor) to 3.0.20: a 3.0.19 device still uses newest-wins and can push blanks. (2) Thor: remove the duplicate Classic ROM, run Library > Clean Up Save Names (choose per game), SYNC NOW, answer the prompts. (3) Run the desktop shortcut for `make_slot_dropin.py` (device shell cannot delete) and rerun "RGT picks to slot drop-in (KPA only)" for the chdman fix. (4) Reboot-test save-server autostart + 03:00 snapshot; `start-library.bat`. (5) Free the Cowork VM disk (Help > Troubleshooting > Free Up Cowork Disk Space).
+- **Parked for 3.0.21 (agreed):** status-bar cloud icon: separate mark for "server unreachable" vs "reached it but a sync had errors" (Andrew 2026-12-14; both show the slash today); personal-build wallpaper on updated installs (apply once unless Andrew picked his own; PENDING his yes) and the Odin 3 fresh install that did not get it (asked for the SlotPersonal log line); unify manual save states (slot number as metadata, same-slot pull, slot-level conflicts with the cards, per-slot history in Cloud Copies, choose slot on pull); RetroArch hand-off for Saturn/Dreamcast; launcher-system save sync; hash-based save matching fallback; minor: sibling system roots in Clean Up, queued-run cancel, DNS wait, shared launch deadline.
 
-### RULES AND DECISIONS (3.0.20)
-- Never auto-overwrite progress: both-changed saves always ASK; create-only server writes except If-Match replaces with the old copy kept; no DELETE/MOVE from the client; no credentials in logs.
-- E(iii) decision: the eject state's upload is held while the game's save carries a stale (unchecked launch) or FRESH_START mark, has a pending question, or looks blank; it also waits up to 60 s for the same eject's save push. Marks clear only on a clean save sync or the player's decision. Manual states are not held (create-only, never replace).
-- I decision (touch): SlotModalDialog is a normal Android Dialog whose rows are clickable TextViews, so a tap already runs a row; stage 2 adds clickable card views to the same dialog (no change to the Rust menu system).
-- K: Clean Up choices never delete; USE THE CODE-NAME COPY keeps the plain file aside (`<name>.kept-<time>`, create-only, read back) before replacing it; KEEP BOTH writes `<plain> (code xxxxxxxx).<ext>` create-only.
-- Subagents: this session had no subagent tool, so all steps were done in one Opus session (noted for Andrew).
-
-### KNOWN ISSUES (3.0.20)
-- CONCURRENT wording is memory-only (after an app restart mid-session the question says CHANGED_BOTH; it still asks).
-- FRESH_START is per game and keyed on the main `.srm`; a game whose only progress is in an extra file (`.nv`, `.flash`) is protected by the both-changed rule only.
-- State hold waits at most 60 s for the save's exit push, then holds the state until the next sync.
-- Kept eject states (`.a-<hash>.state`) are never pruned by the app: use `prune_versions.py --states` on the server.
-- Autosave backup at launch runs right after the launch on the game loader; a game ejected within the copy time of a large state could have its new state backed up instead (harmless: the old one is the previous backup).
-- Device-unverified: everything in 3.0.20.
-- From 3.0.19 (still open): a short SAF leftover after a failed create-only write blocks Clean Up for that game until deleted by hand (now shown as CHOOSE: on screen with KEEP options).
-
-### NEXT
-1. Andrew: device playtest (checklists `docs/cloud-saves.md` 9.4 and section 10.1; RESTORE AUTOSAVE; Clean Up on the Thor).
-2. Independent review of `84738bd..wip/3.0.20` before any release (release only on Andrew's go: bump versionName, push build branch).
-3. Not done (by decision, documented): slot choice for a pulled cloud state; cloud-card picture for cores with extra save files; pictures for `_versions` copies.
-
-### REVIEW FIXES (three reviews of d724f47, GO WITH FIXES)
-- Group 1 (S1-S3, C1-C6) and group 2 (U1-U10) + group 3 nits: see `docs/cloud-saves.md` section 11 (11.5 = known issues kept). Next: the coordinator's final delta review of d724f47..HEAD.
-- Mixed fleet: every device must run 3.0.20 (section 11.4).
-
-### PROGRESS
-- 2026-12-14: S-ASK third review polish 2a54ff0, Checks 49354799740 green. JVM 626 tests, 2 known ImportPlanTest stub failures.
-- 2026-12-14: S-ASK second review fixes (N1-N6) a5519b0, Checks 49353038027 green. JVM 626 tests, 2 known ImportPlanTest stub failures.
-- 2026-12-14: S-ASK review fixes (M1-M5, L1-L5) 1f36168, Checks 49350800254 green. JVM 621 tests, 2 known ImportPlanTest stub failures.
-- 2026-12-14: S-ASK (eject state asks when both changed, persisted questions, pair waits for the save) 172d19e, Checks 49347018467 green on re-run (first attempt: slot-gfx context_recovery failed with no Rust change; flaky). JVM 615 tests, 2 known ImportPlanTest stub failures. See docs/cloud-states.md 7.
-- 2026-12-13: final review fixes F1-F8 545e5e0 (Checks 49236631396 green). JVM 609 tests, 2 known ImportPlanTest stub failures.
-- 2026-12-13: delta review fixes group 1 586501c (Checks 49233712313 green), group 2 15761fb (Checks 49234374387 green). JVM 604 tests, 2 known ImportPlanTest stub failures; prune script 6 tests OK. Docs `docs/cloud-saves.md` 11.6-11.7. Waiting for the final delta review.
-- 2026-12-13: review fixes group 1 c99a67d (Checks 49230740887 green); groups 2+3 349f660 (Checks 49231490143 green). JVM 594 tests, 2 known ImportPlanTest stub failures; prune script 5 tests OK. Waiting for the final delta review.
-- 2026-12-13: stage 3 (SYNC THIS GAME, CLOUD COPIES) 8fad70f, Checks 49228314999 green. JVM 578 tests, 2 known ImportPlanTest stub failures; prune script 4 tests OK. No Rust changed. Last code commit 8fad70f; this HANDOFF line is the only later change.
-- 2026-12-13: stage 2 H/I a9d7420, Checks 49227160562 green. Stage 1 docs c6e6941, Checks 49226607515 green.
-- 2026-12-13: stage 1 A-G committed b4d6473 (Checks run 49224714165 green); J e41b101 (run 49225316010 green); K 2731593 (run 49225886401 green); docs + HANDOFF commit follows (stage 1 final).
-
-## 3.0.19 WORK IN PROGRESS: cloud sync of manual save states (branch `claude/3.0.19`, 2026-12-13) — NOT RELEASED
-
-### STATE
-- Committed on `claude/3.0.19` (from `claude/3.0.18` 104374b). Not pushed, not released, build branch untouched, versionName not bumped.
-- Manual slots (`.state`, `.state1`-`.state9` + `.png`) sync as content-addressed objects `<stem>.m-<sha24>.state` (+`.meta`, `.png`), newest 10 of the union, create-only, no server delete. Design and limits: `docs/cloud-states.md` section 5.
-- New: `CloudStateSlots.kt`, `CloudStateSlotSync.kt`, `cloud/android/CloudManualStatesUi.kt`, `CloudManualStatesTest.kt`; edited `CloudStates.kt`, `CloudStatesUi.kt` (one line wiring `manualLocal`).
-
-### HOW TO RESUME
-- Compile + JVM tests locally (cloud VM): `/tmp/kc/build319.sh` (kotlinc, from the 318 script), run JUnit from the repo root (fixtures are found relative to it). Expect 469 tests, 2 known `ImportPlanTest` stub failures. The Android glue (`CloudManualStatesUi.kt`) cannot be compiled locally: run the Checks workflow on a wip branch.
-- Release only on Andrew's go: bump `versionName`, then push `build/test-apk-v2.2.2`.
-
-- KNOWN ISSUE: a create-only SAF write that leaves a short plain file then throws leaves that game in "Left alone" until the file is deleted by hand (no journal key survives a failed create-only write unless the file equals our bytes).
-- 2026-12-13 (final): gate wait restarts the cap clock every poll and ends only on cancel; test made deterministic (clock jump + 300 ms hold).
-- 2026-12-13 (round 5): GO WITH FIXES, items 1-7 done (cap clock after the gate, journal fallback entry, create-only exact equality, skip on unresolved game, noRom cleared on rename, per-session hash for no-mtime ROMs, InterruptedException).
-- 2026-12-13 (round 4): re-review GO WITH FIXES, fixes 1-6 done (re-classify in execute, install-id (index record) for sidecar completion, fingerprint middle samples, cleanKey keeps old/new entries, onRenamed after a throwing apply, cancel before gate + re-resolved queued pushes).
-- 2026-12-13 (round 3): delta-review NO-GO fixed: cleanup journal by real identity + content check, `RunControl.exclusive` gate, ROM hash off the loader thread and cancellable, no identity for non-CHD images above 64 MiB, sidecar 412 give-up, uploader-only sidecar completion, skipped-states message, `StateReport.fail/problems`. Known limits added: no-mtime ROMs are keyed by a head/tail fingerprint; a short SAF leftover is only recognised while its hashed twin is unchanged; sidecars from earlier 3.0.19 test builds (`slot-rom 1`) never pull.
-- 2026-12-13 (round 2): re-review fixes 1-8 done on `claude/3.0.19` (journal for Clean Up leftovers, full-sha ROM identity + cache, eject-upload repair via `StateIndex.Pending`, cancel skips states / one shared cap, Clean Up refused during a run, skew-corrected made + sidecar completion, no half pairs after a stop, no error noise after a stop). JVM 516 (2 known ImportPlanTest stub failures).
-- KNOWN ISSUES (not fixed, by decision): Clean Up only looks at sibling cores of the same save family, not other system roots; CANCEL SYNC of a run that is only queued behind another is not possible (cancel stops running ones); a DNS lookup that hangs is not cut off until it returns; the status bar cloud icon takes no taps (cancel from the Cloud Saves page); SAF folders cannot set mtime, so pulled Polaroids in a chosen SAF states folder are stamped with the pull time; `.cue`/`.m3u`/`.gdi` games never pull manual states; a state error from a request cut by a stop is counted as a problem but not listed.
-- 2026-12-13 (later): independent-review fixes 1-10 for 3.0.19 and SYNC TIMEOUT / CANCEL SYNC (`CloudCancel.kt`; docs/cloud-saves.md section 8), see CHANGELOG. JVM 501 tests (2 known ImportPlanTest stub failures); Android glue (`CloudUi`, `CloudStatesUi`, `CloudManualStatesUi`, `AndroidSaves`, `SaveUi`) compiled by CI only.
-- 2026-12-13: added Library > Clean Up Save Names (Rust `save_names::plan/apply`, JNI, action 59, Kotlin `SaveNameCleanup` + `SaveUi.cleanUpSaveNames`, `docs/cloud-saves.md` section 7). Tests: slot-android 611 pass (`RUSTFLAGS="-L /tmp/egllib" cargo +stable test --lib --features runtime-tests`), JVM 469 (2 known stub failures).
-
-### OPEN / PLAYTEST
-- Device test: take a state on device A, SYNC NOW, start the game on device B, check the new Polaroid and picture; delete it on B and sync again (must not return); SAF and private states folders.
-- Open questions: Geolith `.nv`/`.mcr` is not in a state; PSX-size states vs the 64 MiB per-game total; pulled Polaroid stamp = pull time; server orphans need manual pruning.
+## 3.0.19 RELEASED OTA 2026-12-13
+- **Release:** v3.0.19, build-branch commit `1902adb` (+ docs commit `84738bd`, [skip ci]); source branch `claude/3.0.19` / `wip/3.0.19`. Asset `slot-aj-3.0.19-arm64.apk` sha256 cab69305...4f78. Independent Opus review: 6 rounds, last GO WITH FIXES fixed in `ead75fb`; no data-loss path found. Nothing is device-verified.
+- **Personal APK:** `E:\Projects\slot-for-kpa\slot AJ 3.0.19 - Manual state sync, Clean Up Save Names, sync timeout (personal)\slot-aj-3.0.19-arm64-personal.apk`, md5 ed9da40fda53727ee6a49dffa98096f1 (cloud preset incl. password, BIOS, wallpaper; never publish). Copy in `_NEEDS-PLAYTEST\android`; 3.0.18 and 3.0.15 personal APKs archived.
+- **What it adds (3.0.19):** manual save-state slots (.state, .state1-9 + pictures, newest 10 per game) sync via `slot-saves/_states/`, same-ROM only; Library > Clean Up Save Names (fixes games stuck with a `[hash]` name because SaveNames.tsv remembers every ROM URI); OPTIONS > SYNC TIMEOUT (default 2 min) + CANCEL SYNC; hashed-name note on Cloud Saves page. Docs: `docs/cloud-saves.md` 7-8, `docs/cloud-states.md` 5, `CHANGELOG.md`, repo `tools/fork-dev/HANDOFF.md` (KNOWN ISSUES).
+- **FOR ANDREW:** (1) Install the personal APK. (2) Thor: delete the duplicate Classic ROM, run Library > Clean Up Save Names, then SYNC NOW and answer the conflict prompts. (3) Run the desktop shortcut for `make_slot_dropin.py` (the cloud device shell cannot delete, so it was not run). (4) Rerun "RGT picks to slot drop-in (KPA only)" to test the chdman fix.
+- **Next:** device verification of 3.0.16-3.0.19; parked: launcher-system (PSP/PS2/Saturn/DC/N64) save syncing, hash-based save matching fallback, RetroArch hand-off.
 
 ## 3.0.16 WORK IN PROGRESS — READY FOR FINAL REVIEW
 - Branch `wip/3.0.16`; **review target `c6900e7`** (`Home: harden explicit region tag handling`). Base was `aedcc45` (3.0.15 + release docs). Everything is committed locally; the branch has **not** been pushed and no build/release was started.
@@ -500,3 +455,115 @@ Design/engine
 
 ## 2026-12-11 17:05 TASK F: private mirror CONFIRMED by Andrew (16:31); keep-data-on-uninstall
 - Add `android:hasFragileUserData="true"` to the <application> in AndroidManifest.xml (API 29+): Android then shows a "keep app data" choice when uninstalling. Reinstall with the same signing key reads the kept data (the fixed key is already used). Verify on device: uninstall with keep-data, reinstall, saves mirror still there. Apps without this flag get no such choice (data is wiped); Android 15 app archiving keeps data too. Not implemented.
+
+
+## 2026-12-13 01:10 CLAUDE REVIEW OF OPENCODE 3.0.16 (aedcc45..c80608e): GO WITH FIXES (nothing changed in the repo)
+- My own test runs on a clean copy of c80608e match OpenCode: slot-android 584/0/2, slot-ui 73 pass + known toast failure, slot-store lib 3 + only the known platform-extensions failure, slot-retro all pass. Kotlin uncompiled; device unverified.
+- Independent Opus reviewer findings (I spot-checked #1 and #2 in the code: both real): 
+  1 MEDIUM controls.rs:283-287: when the Port 2 pad presses in a menu, the old Port 1 pad is left on NO port (`ports[1].clear()`); should swap (old P1 -> P2). If the old owner is the built-in pad it plays dead in game (3.0.13 symptom). Fix: delete that branch, change test `a_port_two_pad_takes_port_one_without_swapping_the_old_owner_back` to expect on_port(1)==old.
+  2 MEDIUM controls_ui.rs:355-366 / controls_moment: following also fires on the Controls pages and the in-game pause menu (playing = overlay None). Port 2 cannot be set up from its own pad; a P2 press in a paused 2P game takes Port 1. Fix: add `game.is_none()` and not in ControlsSettings/ControlsPort/Hotkeys to the gate.
+  3 MEDIUM (needs a Thor test): one handheld listed as two controllers (Xbox + gpio BUILTIN) could swap Port 1 back and forth. Fix: do not follow while the current Port 1 owner pressed in the last ~3 s.
+  4 LOW built-in pad can't take Port 1 back when Android doesn't list it (connected_fps) ; docs line overstated.
+  5 MEDIUM case shape (Rust explicit_region) and fetched cover (ArtGuess.regionOf / LaunchBoxArt.pickRegion / CartGuess.preferredRegion) use different region rules: disagree on (Japan, USA), (Japan, Europe), (Asia), (Taiwan)[T-En], lowercase (ue)/(j). Fix: one shared helper built on HomeCartLabels.explicitRegion.
+  6 LOW comma-joined / prefixed tags differ Kotlin vs Rust ("(Korea, Taiwan) [T-En]", "(USA Beta) [T-En]").
+  7 LOW undocumented Neo Geo change ((World) -> US first, (Asia) -> JP first). 8 LOW colour-only Cart Studio edit pins the auto Japan case (save Outline::Auto when index 0). 9 LOW boxjp_shell.svg/boxsq_shell.svg have viewBox "0 0 None None" (pre-existing in box.py). 10 LOW docs overstate region alignment.
+- Verified OK: mould tables/ARTS/ALL order, art ratios and wells, PS2/PSX/DC/PSP/FDS unchanged, deliberate Cart Studio shapes kept, 12 aliases correct and collision-free, no test weakened (only the TG-CD well assertion changed, as decided), settings default ON on 3.0.15 files, no build/version/BIOS changes.
+- Next: Andrew decides who fixes 1,2,5 (+3,4,6,8): Claude on its own branch from wip/3.0.16, or back to OpenCode. Not pushed, not built.
+
+## 2026-12-13 — 3.0.16 REVIEW FIXES DONE (branch claude/3.0.16-fixes, NOT pushed)
+Cloud clone only (/home/claude/wt-3016): claude/3.0.16-fixes = OpenCode wip/3.0.16 (c80608e) + controller fixes + region fixes + 2nd-review fixes (14 commits).
+Tests: slot-android 593/0/2; slot-ui 74 + known toast failure; slot-store only known failure. Kotlin NOT compiled (CI Checks = first compile). Nothing device-tested.
+Second independent Opus review: GO with fixes; all 4 findings fixed (case-insensitive region_prefix = CI blocker; slot. key never follows; insert-hold counts as game loaded; deliberate Studio shape kept pinned).
+THOR CHECKLIST: menu press from each identity; slot. key after >3 s idle must not take Port 1; Port 2 press during cartridge insert must not change Port 1; handheld controls alive in game after a menu press.
+NEXT (needs Andrew's go): push branch, run Checks (manual dispatch) to compile Kotlin, bump versionName 3.0.16, push to build/test-apk-v2.2.2 for OTA. Then Tasks D, E, F.
+FOR CLAUDE / ANDREW: online sheet row 23 + Context docs slot-for-kpa-fork / project-tracker not yet updated.
+
+## 2026-12-13 STATE: 3.0.16 RELEASED OTA; 3.0.17 (E + F + G) on wip/3.0.17-saves, NOT released
+- 3.0.16 (A controller follows menu, B regional moulds, C translations count as Japan) released OTA 2026-12-13; needs Andrew's Thor playtest (menu press per controller identity; slot. key after >3 s idle must not take Port 1; Port 2 press during cartridge insert must not change Port 1; handheld controls alive after menu press).
+- 3.0.17 on branch wip/3.0.17-saves (cloud clone /home/claude/wt-saves): E two curvature steps (Faint/Very Light placeholder names, 0.2/0.35 unseen on a device), F save export/import + backups + private mirror + sibling saves folder, G WebDAV cloud sync (Settings > Library > Cloud Saves). Opus review (WG7) = GO with fixes; M1-M6, L1-L7 fixed (rclone precondition probe, one 2 s launch deadline, password retype on server change, MOVE refused by server). Docs: docs/cloud-saves.md, docs/saves-export-backups.md, docs/saves-decisions.md.
+- Server tooling delivered to tooling\save-server\ (README, start-save-server.bat, make-desktop-shortcut.ps1, RESUME.md).
+- D (RetroArch hand-off) PARKED. Release of 3.0.17 needs Andrew's go + versionName bump + push to build/test-apk-v2.2.2.
+- FOR ANDREW: decide cleartext http:// to ts.net (default: refused, use tailscale serve HTTPS); Faint/Very Light names; device checks in docs/cloud-saves.md section 4. rclone ETag/If-Match behaviour unverified.
+- FOR CLAUDE: online sheet row 23 + Context docs (claude/slot-for-kpa-fork.md, project-tracker.md, slot-aj-3.0.12.md, slot-aj-save-sync.md) still to update.
+
+## 2026-12-13 05:50 UPDATE: 3.0.17 RELEASED OTA (release v3.0.17, build-branch push 52e4a82, versionName 3.0.17)
+- Andrew approved all recommendations: plain http:// to ts.net stays REFUSED (HTTPS via tailscale serve), Faint/Very Light names kept, release 3.0.17 now.
+- Online sheet row 23 updated (rev 314). Context: claude/slot-aj-3.0.16-3.0.17.md (new, current state) and claude/slot-aj-save-sync.md (rewritten as implemented). claude/slot-for-kpa-fork.md and claude/project-tracker.md are stale mirrors (still show 3.0.15); the PC tracker and sheet are current.
+- NOT DONE: personal APKs (BIOS + wallpaper repack per tools/fork-dev/personal-apk) for 3.0.16 and 3.0.17 in E:\Projects\slot-for-kpa\, then make_needs_playtest.py --apply and make_slot_dropin.py --apply --no-zip. Andrew updates over the air meanwhile.
+- FOR CLAUDE: build personal APKs, run the two scripts, refresh the two stale Context mirrors.
+
+
+## 2026-12-13 11:10 STATE: 3.0.18 RELEASED OTA as v3.0.18 (3.0.17 was released earlier, see above)
+- Build branch commit 24f7c30, published 2026-12-13T18:55Z; Checks green on wip/3.0.18-fixes af77094.
+- Contents: Sync Mode OFF / MANUAL (new default) / AUTOMATIC; personal preset (assets/personal/cloud.json url/user/deviceName, optional password for the personal APK only); status-bar cloud icon (syncing/done/error); save-state sync on eject (states folder <Core>/<stem>.state.auto, pairing rule with all save files, undo, 64 MiB cap); server snapshots + RFC4331 quota (tools/save-server/snapshot.py); guardrails G1 shrink guard, G2 RESTORE PREVIOUS, G3 verify after upload, G4 clock check, G5 per-game pause, G6 server size warning.
+- Opus review GO WITH FIXES, 9 findings fixed (state pairing over all save files, Verified.Bad marks stale, persisted clock skew, state install aborts if no backup, MANUAL_MODE conflict reason, queued work re-checks mode).
+- Personal APK built: E:\Projects\slot-for-kpa\slot AJ 3.0.18 - Cloud Saves manual sync, save states and guardrails (personal)\ (md5 a8b3804cbdcef6e07798ba47d7212ec6, cert d14befdc matches CI, preset url/user only, NO password baked in because personal\cloud.json has a syntax error: missing comma after user, unquoted password value). 3.0.15 personal folder moved to archived\. _NEEDS-PLAYTEST updated.
+- Nothing is device-verified. Unverified: restore-on-launch marker, sibling folder picker, keep-data uninstall, SAF behaviours, dialog fit on KONKR, real WebDAV/TLS/rclone, status icon fit on the 551 px Retroid Pocket Classic, shared GBA saves.
+- FOR ANDREW: (a) fix personal\cloud.json, then ask for a rebuild of the personal APK; (b) run D:\slot-save-server\make-snapshot-task.ps1 and make-desktop-shortcut.ps1; (c) `tailscale serve` HTTPS for the save server; (d) set the user's server password (ajose) in D:\slot-save-server on first run.
+- Server tooling: D:\slot-save-server refreshed to 3.0.18 (snapshot.py/.bat, make-snapshot-task.ps1, quota in save_server.py; old files in _to_delete\pre-3.0.18\). The .ps1 files were never parse-tested. No local repo clone on the PC, so the repo copy tools/fork-dev/HANDOFF.md is not synced (cloud branch copy still to update).
+
+- 2026-12-13 11:20: personal 3.0.18 APK REBUILT with the password baked in from the fixed personal\cloud.json (md5 01e69cd806a2c78d900b33ebf2073313, replaces the md5 a8b3804c no-password build; same cert d14befdc). Personal use only, never share it.
+
+## 3.0.21-test1 PERSONAL TEST APK (2026-12-15) - not released
+- File: slot AJ 3.0.21-test1 - FF sound fallback, NGPC and WS labels (personal)\slot-aj-3.0.21-test1-arm64-personal.apk (md5 badce14a36efe5140daaf6d4dc37e618). Built from wip/3.0.21 @ b7dd8a6+0d5aa2a via a throwaway branch test/3.0.21-personal-1 (workflow edited to make no release); CI run 49672389422.
+- Includes: NGPC/WSC cart labels (Color ScreenScraper ids 82/46; run Redo All Labels), Fast Forward Sound raised-pitch fallback (Odin log: setSpeed "arguments out of range"; asked 3x), Integer-row fix, GB defaults, 10 s launch budget.
+- To test: FF at 2x and 3x; send slot log lines "FF audio:" / "Pitch-preserving FF unsupported at ...". If 2x keeps the pitch, the device caps the stretch near 2x.
+- CLEANUP FOR ANDREW (this session could not delete): GitHub draft release "testdraft-3.0.21-test1-r70" and branch test/3.0.21-personal-1 on andrewjose/slot-for-kpa.
+
+## 3.0.21 WORK QUEUE (cold-start spec, written 2026-12-15 15:40; branch wip/3.0.21, repo andrewjose/slot-for-kpa; no release without Andrew's go)
+How to resume: worktree = git worktree of the repo on branch claude/3.0.21, push as wip/3.0.21 (NOT the build branch), verify with the Checks workflow dispatch (id 398811044, ref wip/3.0.21; known flakes: slot-gfx context_recovery / test_egl panic -> rerun-failed-jobs; Maven 429). Personal test APK recipe: test-apk workflow (id 413060610) on a throwaway test/ branch with the publish step removed + a DRAFT prerelease carrying the APK (artifact storage host is blocked from the cloud session), then tools/fork-dev/personal-apk/add_bios.py + wallpaper + zipalign + v2sign (see the 3.0.21-test1 block above). GitHub deletes are blocked in cloud sessions: list leftovers for Andrew.
+APPROVED, NOT STARTED unless marked DONE below:
+1. DONE (e9e66dd, Checks 49675678226 green after an EGL-flake rerun; not device-verified) Personal wallpaper applies ONCE on updated installs (Andrew yes, 2026-12-15). Design: PersonalDefaults.kt (fresh path unchanged). Updated install = settings file exists. Add marker filesDir/personal-wallpaper-applied. If marker absent: skip (and mark) when settings "wallpaper" is {"file": <other than user.png>} or Wallpapers/user.png exists with different bytes than the asset (his own picture); otherwise write user.png (AtomicFile) and drop filesDir/personal-wallpaper.pending; Rust Settings::load_for_device: if pending exists and user.png is a file -> wallpaper = File("user.png"), save(), then remove pending (remove only after a successful save). Tests: Rust settings test (pending applies once, not twice, other file kept) + a Kotlin pure-logic test. Never in the public build (asset absent -> return).
+2. DONE (e9e66dd) Reset to Fresh Install dialog (MainActivity.askResetSettings): RESET becomes the first button; text lists RESETS vs KEEPS (kept: games, saves, states, labels, folders, per-game choices, orientation, a user.png wallpaper); keep EXPORT SAVES FIRST as optional; the automatic "reset" backup of each save stays.
+3. Cloud status icon: separate mark for "server unreachable" vs "reached but sync had errors" (today both are the crossed cloud; Andrew: "Yes, make a different mark for unreachable server").
+4. Unify manual save states: slot number as metadata, same-slot pull, slot-level conflicts with the cards, per-slot history in Cloud Copies, choose slot on pull.
+5. RetroArch hand-off for Saturn/Dreamcast; launcher-system save sync; hash-based save matching fallback.
+6. Small known issues: sibling system roots in Clean Up, queued-run cancel, DNS wait, shared launch deadline.
+7. Fast Forward audio: the raised-pitch fallback is in (test1 build). If Andrew's log shows 2x keeps normal pitch -> the device caps Android's stretch near 2x; the proper fix is an own time-stretch (WSOLA) in the Rust audio path, Opus-reviewed. Not started.
+DONE on wip/3.0.21: Integer-row removal, GB/GBC fresh-install defaults, 10 s launch budget, NGPC/WSC label ScreenScraper ids (82/46 by extension, sibling fallback; Redo All Labels needed once), FF raised-pitch fallback.
+
+NOTE 2026-12-15 16:05: items 1 and 2 are on wip/3.0.21 but NOT in the 3.0.21-test1 personal APK (it was built before them). The next personal test APK includes them.
+
+## SHADER LOADER + STACKING + koko-aio SPEC (2026-12-15) - NOT STARTED, wait for Andrew's "go"
+- Spec: repo docs/shader-loader-spec.md on wip/3.0.21 (commit 7c92e66); copy in this folder: shader-loader-spec.md. Stages 0-9 with Opus review gates, tests named; personal test APK after stage 4 (needs stage 7a bundle injection + interim L1/R1 selector).
+- koko-aio: converter scripts tooling/shader-survey/slang/ (needs apt glslang-tools spirv-cross). ES3 only. Needs a slang binding mode in the loader. Duimon art personal-only (CC BY-NC-ND).
+- Open decision: Q1 cost rule (default revert only if device ratio >10x AND >4 ms). Q2-Q6 defaults in spec I.2.
+
+## KOKO-AIO MODE S TEST BUILD (2026-12-15 evening)
+- Andrew chose koko-first: generic loader stages 1-4, the 18 picks and stacking are PARKED. Built: stage 0 (ES3 context, gl: log line), koko-only manifest-driven runner (crates/slot-gfx/src/koko), Custom on Shader row (L1/R1 cycles 9 presets), Kotlin ShaderLibrary + add_koko.py injection (personal APK only), converter tools/fork-dev/shaders/slang.
+- Branches: shader-koko -> wip/koko-s (be870c1). Docs: repo docs/koko-mode-s.md, docs/koko-runner-plan.md, docs/koko-progress/*, docs/shader-loader-spec.md. PC: koko-plan\ (plan, review), koko-bundle\koko-c175a679-conv2 (+ current).
+- Build route: throwaway branch test/koko-s1 (never merge; draft release testdraft-koko1-r* to delete), then add_bios.py --koko + wallpaper + sign (see 3.0.21-test1 recipe above).
+- Next: Andrew device run; then parameter page / Mode K / Duimon / 18 picks per spec.
+
+
+## 2026-12-16 koko1b (Adreno link fix)
+FIRST DEVICE LOG (Odin 3, Adreno 830, ES 3.2): all koko presets failed to link: 'Uniform params precision mismatch with other stage' (vertex Push/UBO members unqualified vs fragment highp). Fixed in converter (slang2gles.py _highp_blocks), bundle conv3, repo commit f17d96b on wip/koko-s. Personal APK koko1b md5 fdd5bd16c727d81693d2e4f7f2c05a9a = koko1 CI APK + conv3 bundle (app unchanged). Next: new Debug Log from Odin; watch for further Adreno errors behind this one.
+
+## 2026-12-16 koko2 (region from header + thin Dreamcast case)
+Personal APK 3.0.21-koko2 md5 af40561f4176d101c0f3f134202060ec, built from wip/koko-s fd1eed5 (CI test-apk run 49881609371 via throwaway branch test/koko-s2, draft testdraft-koko2-r73) + koko bundle conv3. Checks run 49879031071 green.
+- Region read from the game when the file name has none: Saturn IP area codes (CHD raw+cooked, cue/bin, iso), N64 country byte (z64/v64/n64), PS1/PS2/PSP product-code prefix. Kotlin DiscId.region -> Rust disc_serial::region (JNI regionFromFd). Index marker home_region_v:2 (counts in index equality so it is saved). Precedence unchanged: name tag -> translation=J -> header.
+- Dreamcast mould: thin white jewel case 312x308, well 286x284 (tools/home-art/dreamcast.py), DREAMCAST_GROW /308.
+- Reviews: Opus GO WITH FIXES (7 findings, all fixed in fd1eed5), Opus re-review GO.
+- Open LOW: zipped N64 entries from an OLD index (no rom_ext) never heal (fall back to ext 'gb'); fix: force one re-read when zip && platform N64 && !has(rom_ext). Nit: HEADER_REGION_DISC_EXT KDoc wording (cue is converted in Kotlin).
+- Docs: docs/region-from-header.md (3 levels), CHANGELOG 3.0.21.
+Cleanup for Andrew: drafts testdraft-koko1-r71/r72, testdraft-koko2-r73, testdraft-3.0.21-test1-r70; branches test/koko-s1, test/koko-s2, test/3.0.21-personal-1 (never merge).
+
+## 2026-12-16 koko3 (region fix for real CHDs) + KOKO PARKED
+Personal APK 3.0.21-koko3 md5 27f89e7e6d996acc911019c4ee533168, wip/koko-s 50d07a7 (test-apk run 49887494329, draft testdraft-koko3-r74) + bundle conv3.
+- koko2 read no region on device: the `chd` crate (features without want_raw_data_sector) returns CD frames with the sync zeroed; the cooked-frame fix then read user data at 0. cd_user_data now treats 12 zero bytes + mode 1/2 as raw. Verified on Andrew's CHDs (RSG_EX_SAT J, Saturn Castlevania J, Strider PS1 SLUS-01142 U, SMT PS1 SLPS-03170 J). koko2 also lost PS1 CHD serials for disc labels; fixed. Opus review GO; optional: add chd feature want_raw_data_sector.
+- Scan logs `Header region <SYSTEM> <file>: <region|none>`; zipped N64 from old index re-read once.
+- Checks run 49887463983: Kotlin job green; regression job SIGSEGV in slot-gfx context_recovery (flaky EGL, unrelated), rerun requested.
+- koko PARKED by Andrew (works on Odin 3: TV NTSC MD ~6.2 ms GPU at 1440x1080 vs crt-pi ~0.4 ms). Parked items, needs and risks: koko-plan\koko-parked.md (repo docs/koko-parked.md). Cost rule Q1 as written would wrongly revert TV NTSC MD on Odin 3: rethink before enabling.
+Cleanup for Andrew: drafts testdraft-koko1-r71/r72, testdraft-koko2-r73, testdraft-koko3-r74, testdraft-3.0.21-test1-r70; branches test/koko-s1, test/koko-s2, test/3.0.21-personal-1.
+
+## 2026-12-16 12:00 koko + region merged into the next-release line
+Andrew: "I am ok merging koko to main ... for next release. Also the region fix." wip/3.0.21 fast-forwarded to ac7a64c (= wip/koko-s: koko Mode S, ES3 stage 0, region from header incl. zeroed-sync CHD fix, thin Dreamcast case, merged with the koko-first doc commit). NOT pushed to build/test-apk-v2.2.2 (that publishes a release); release still needs his go + versionName bump. Public APK carries no koko bundle (Custom hidden), guard refuses assets/shaders/koko.
+
+## 2026-12-16 12:45 OPENCODE QUEUE (6 items for 3.0.21, handed to OpenCode Go)
+STATE: Andrew asked for these to run in OpenCode Go (WSL), not in the Claude cloud session. Base = origin/wip/3.0.21 ac7a64c (koko3 + region fix). Nothing released. Claude agents were stopped early:
+- cloud icon: partly done, pushed as origin/wip/q321-cloud (675875a; CloudStatus.kt, SlotStatusIndicators.kt, CloudStatusTest, docs; unreviewed, uncompiled).
+- art (Saturn whole box + narrow-screen logo strips): started, pushed as origin/wip/q321-art (310267c; cart.rs/art.rs ~145 lines; unreviewed).
+- labels (late scraped labels + per-game rescrape Kotlin half) and prompt (select-screen "X File names" hint + "rescrape this game's label" button): nothing written.
+HOW TO RESUME: paste E:\Projects\slot-for-kpa\opencode-3.0.21\OPENCODE-PROMPT-slot-3.0.21-queue.md into OpenCode (agent lead) in WSL ~/slot-for-kpa. Briefs: /mnt/e/Projects/slot-for-kpa/opencode-3.0.21/briefs/ (common.md + cloud/labels/prompt/art). Offline fallback: opencode-3.0.21/slot-321-queue.bundle.
+RULES: no release, no push to build/test-apk-v2.2.2, push only wip/*; personal APK is built by Claude afterwards (needs BIOS/koko/cloud.json).
+FOR CLAUDE / ANDREW: after OpenCode finishes, ask Claude to review wip/3.0.21-queue and make the personal build; online tracker row 23 and Context docs still need the 3.0.21 koko/region/queue lines.
