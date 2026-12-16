@@ -22,6 +22,7 @@ const EGL_CONTEXT_CLIENT_VERSION: i32 = 0x3098;
 const EGL_OPENGL_ES_API: u32 = 0x30A0;
 const EGL_WINDOW_BIT: i32 = 0x0004;
 const EGL_OPENGL_ES2_BIT: i32 = 0x0004;
+const EGL_OPENGL_ES3_BIT: i32 = 0x0040;
 
 type Ptr = *mut c_void;
 type GetDisplay = unsafe extern "C" fn(Ptr) -> Ptr;
@@ -156,30 +157,64 @@ impl FbdevSurface {
             if (egl.bind_api)(EGL_OPENGL_ES_API) == 0 {
                 return Err(egl.fail("eglBindAPI"));
             }
-            let attrs = [
-                EGL_SURFACE_TYPE,
-                EGL_WINDOW_BIT,
-                EGL_RED_SIZE,
-                8,
-                EGL_GREEN_SIZE,
-                8,
-                EGL_BLUE_SIZE,
-                8,
-                EGL_ALPHA_SIZE,
-                0,
-                EGL_RENDERABLE_TYPE,
-                EGL_OPENGL_ES2_BIT,
-                EGL_NONE,
-            ];
+            // OpenGL ES 3 first; ES 2 only when no ES 3 config or context exists.
+            let choose = |renderable: i32| {
+                let attrs = [
+                    EGL_SURFACE_TYPE,
+                    EGL_WINDOW_BIT,
+                    EGL_RED_SIZE,
+                    8,
+                    EGL_GREEN_SIZE,
+                    8,
+                    EGL_BLUE_SIZE,
+                    8,
+                    EGL_ALPHA_SIZE,
+                    0,
+                    EGL_RENDERABLE_TYPE,
+                    renderable,
+                    EGL_NONE,
+                ];
+                let mut config: Ptr = std::ptr::null_mut();
+                let mut found = 0;
+                let ok = (egl.choose_config)(display, attrs.as_ptr(), &mut config, 1, &mut found);
+                (ok, found, config)
+            };
             let mut config: Ptr = std::ptr::null_mut();
-            let mut found = 0;
-            if (egl.choose_config)(display, attrs.as_ptr(), &mut config, 1, &mut found) == 0 {
-                return Err(egl.fail("eglChooseConfig"));
+            let mut context: Ptr = std::ptr::null_mut();
+            let (ok3, found3, config3) = choose(EGL_OPENGL_ES3_BIT);
+            if ok3 != 0 && found3 > 0 {
+                let attrs3 = [EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE];
+                context = (egl.create_context)(
+                    display,
+                    config3,
+                    std::ptr::null_mut(),
+                    attrs3.as_ptr(),
+                );
+                if !context.is_null() {
+                    config = config3;
+                }
             }
-            if found == 0 {
-                return Err(GfxError::Context(
-                    "eglChooseConfig: no es2 window config with 8/8/8 colour".into(),
-                ));
+            if context.is_null() {
+                let (ok2, found2, config2) = choose(EGL_OPENGL_ES2_BIT);
+                if ok2 == 0 {
+                    return Err(egl.fail("eglChooseConfig"));
+                }
+                if found2 == 0 {
+                    return Err(GfxError::Context(
+                        "eglChooseConfig: no es2 window config with 8/8/8 colour".into(),
+                    ));
+                }
+                config = config2;
+                let attrs2 = [EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE];
+                context = (egl.create_context)(
+                    display,
+                    config,
+                    std::ptr::null_mut(),
+                    attrs2.as_ptr(),
+                );
+                if context.is_null() {
+                    return Err(egl.fail("eglCreateContext"));
+                }
             }
             let mut window = Box::new(FbdevWindow {
                 width: hint.0 as u16,
@@ -198,16 +233,6 @@ impl FbdevSurface {
             }
             if surface.is_null() {
                 return Err(egl.fail("eglCreateWindowSurface"));
-            }
-            let context_attrs = [EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE];
-            let context = (egl.create_context)(
-                display,
-                config,
-                std::ptr::null_mut(),
-                context_attrs.as_ptr(),
-            );
-            if context.is_null() {
-                return Err(egl.fail("eglCreateContext"));
             }
             if (egl.make_current)(display, surface, surface, context) == 0 {
                 return Err(egl.fail("eglMakeCurrent"));
