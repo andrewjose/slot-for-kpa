@@ -316,10 +316,23 @@ fn plain_label_art(cart: &Cart, w: u32, h: u32) -> Option<Vec<u8>> {
         }),
         Body::Home(m) => {
             let (src, sw, sh) = art::decode(path)?;
-            label_fits(m, sw, sh).then(|| art::fit_label_rgba(&src, sw, sh, w, h)).flatten()
+            label_fits(m, sw, sh).then(|| fit_home_label(cart, m, &src, sw, sh, w, h)).flatten()
         }
         _ => art::cover(path, w, h),
     }
+}
+
+/// A home mould's label at its well's texels. The Saturn cases (the tall
+/// US one and the square Japanese one) are sold with scans of every shape
+/// (a full box with its back, a square cover in the tall case, a tall one
+/// in the square case): one off the well's shape by more than 8% is shown
+/// whole, letterboxed on the case's own colour, instead of squeezed and
+/// cut; the rest, and every other system, keep the front-cover fit.
+fn fit_home_label(cart: &Cart, m: HomeMould, src: &[u8], sw: u32, sh: u32, w: u32, h: u32) -> Option<Vec<u8>> {
+    if matches!(m, HomeMould::Saturn | HomeMould::BoxSq) && art::off_shape(sw, sh, w, h) {
+        return art::fit_label_contain_rgba(src, sw, sh, w, h, shell_for(cart).colour);
+    }
+    art::fit_label_rgba(src, sw, sh, w, h)
 }
 
 /// Whether a label picture has its well's shape near enough: a Neo Geo
@@ -465,7 +478,7 @@ pub fn label_art_from_rgba(cart: &Cart, src: &[u8], sw: u32, sh: u32) -> Option<
             mask_disc_face(&mut rgba, w, h);
             rgba
         }),
-        Body::Home(m) => label_fits(m, sw, sh).then(|| art::fit_label_rgba(src, sw, sh, w, h)).flatten(),
+        Body::Home(m) => label_fits(m, sw, sh).then(|| fit_home_label(cart, m, src, sw, sh, w, h)).flatten(),
         _ => art::cover_rgba(src, sw, sh, w, h),
     }
 }
