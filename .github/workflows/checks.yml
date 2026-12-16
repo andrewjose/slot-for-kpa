@@ -21,7 +21,7 @@ jobs:
   regression:
     name: Session, Run-Ahead and presentation regression tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -32,7 +32,32 @@ jobs:
       - name: Test real EGL context destruction and graphics recovery
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
-        run: cargo test --locked -p slot-gfx --no-default-features --features test-support --test context_recovery --test lcd_effect --test es_fixture
+        run: cargo test --locked -p slot-gfx --no-default-features --features test-support --test context_recovery --test lcd_effect --test es_fixture --test koko_runner --test koko_golden
+      - name: koko bundle and goldens
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          KOKO_COMMIT: c175a679525d59c30685b0543ebf888c11367b8a
+        run: |
+          set -euo pipefail
+          # Everything koko-derived lives in $RUNNER_TEMP and is never uploaded or committed.
+          sudo apt-get install -y glslang-tools spirv-cross python3-numpy python3-pil libgles2
+          git init "$RUNNER_TEMP/k"
+          git -C "$RUNNER_TEMP/k" fetch --depth 1 https://github.com/kokoko3k/koko-aio-slang "$KOKO_COMMIT"
+          git -C "$RUNNER_TEMP/k" checkout FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/k" rev-parse HEAD)" = "$KOKO_COMMIT"
+          slang=tools/fork-dev/shaders/slang
+          python3 $slang/build_koko_bundle.py --koko "$RUNNER_TEMP/k" --out "$RUNNER_TEMP/kbundle" --force
+          python3 $slang/compile_check.py "$RUNNER_TEMP/kbundle"
+          KOKO_SRC="$RUNNER_TEMP/k" python3 -m unittest discover -s $slang -p 'test_*.py' -v
+          mkdir -p "$RUNNER_TEMP/sigs"
+          for preset in light slotmask tv-ntsc; do
+            python3 $slang/render_ref.py --bundle "$RUNNER_TEMP/kbundle" --preset "$preset" --mode-s --vp 960 640 \
+              --sig "$RUNNER_TEMP/sigs/$preset-960x640.sig.json"
+          done
+          KOKO_BUNDLE="$RUNNER_TEMP/kbundle" KOKO_SIGS="$RUNNER_TEMP/sigs" \
+            cargo test --locked -p slot-gfx --no-default-features --features test-support --test koko_golden -- --nocapture
+      - name: Test the personal APK injection tools
+        run: python3 -m unittest discover -s tools/fork-dev/personal-apk -p 'test_*.py' -v
       - name: Test the production session and runtime on Linux
         run: |
           set -euo pipefail
