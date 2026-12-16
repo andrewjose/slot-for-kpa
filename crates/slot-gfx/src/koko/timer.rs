@@ -104,10 +104,16 @@ impl GpuTimer {
     }
 
     pub fn begin_pass(&mut self, i: usize) {
-        unsafe { gl::BeginQuery(gl::TIME_ELAPSED, self.pass_queries[i]) };
+        // A timer sized for another pass count skips the pass instead of panicking.
+        if let Some(&q) = self.pass_queries.get(i) {
+            unsafe { gl::BeginQuery(gl::TIME_ELAPSED, q) };
+        }
     }
 
     pub fn end_pass(&mut self, i: usize) {
+        if i >= self.pass_queries.len() {
+            return;
+        }
         unsafe { gl::EndQuery(gl::TIME_ELAPSED) };
         if i + 1 == self.pass_queries.len() {
             self.pass_pending = true;

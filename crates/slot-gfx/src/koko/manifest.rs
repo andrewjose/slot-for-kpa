@@ -776,6 +776,16 @@ pub(crate) fn check_budget(bytes: usize) -> Result<(), KokoError> {
     if bytes > BUDGET_BYTES { Err(KokoError::TooMuchMemory(bytes)) } else { Ok(()) }
 }
 
+/// Build-then-swap (review F5): the chain being replaced (`held` bytes) stays
+/// alive until the new one is warmed up, so both must fit the budget together.
+pub(crate) fn check_budget_with(bytes: usize, held: usize) -> Result<(), KokoError> {
+    if bytes.saturating_add(held) > BUDGET_BYTES {
+        Err(KokoError::OverBudgetWithCurrent { new: bytes, current: held })
+    } else {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -955,5 +965,11 @@ mod tests {
         assert!(big > BUDGET_BYTES);
         assert_eq!(check_budget(big), Err(KokoError::TooMuchMemory(big)));
         assert!(check_budget(BUDGET_BYTES).is_ok());
+        // Old + new together (F5).
+        let half = BUDGET_BYTES / 2;
+        assert!(check_budget_with(half, half).is_ok());
+        assert!(check_budget_with(half + 1, 0).is_ok());
+        assert_eq!(check_budget_with(half + 1, half), Err(KokoError::OverBudgetWithCurrent { new: half + 1, current: half }));
+        assert!(check_budget_with(usize::MAX, 1).is_err(), "no overflow");
     }
 }
