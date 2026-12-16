@@ -26,7 +26,8 @@ def classify_constant(name, plugin_params):
     return "plugin" if name in plugin_params else "legacy"
 
 MODE_S_FORCE = {"DO_BEZEL": 0, "DO_BG_IMAGE": 0, "DO_AMBILIGHT": 0, "DO_BACKDROP": 0,
-                "DO_GLOBAL_SHZO": 0, "DO_GAME_GEOM_OVERRIDE": 0, "DO_TILT": 0}
+                "DO_GLOBAL_SHZO": 0, "DO_GAME_GEOM_OVERRIDE": 0, "DO_TILT": 0,
+                "ASPECT_X": -9}  # -9 = StretchedAspect: koko fills the viewport (0 would letterbox to 4:3)
 SIZES = {"mat4": 64, "vec4": 16, "float": 4, "uint": 4, "int": 4}
 ALIGN = {"mat4": 16, "vec4": 16, "float": 4, "uint": 4, "int": 4}
 GL_SETS = {"std": [], "nolastfb": ["DISABLE_LAST_FEEDBACK_PASS"]}
