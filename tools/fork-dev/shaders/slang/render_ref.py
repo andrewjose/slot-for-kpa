@@ -469,7 +469,9 @@ def time_chain(bundle, preset, v, inp=(256, 224), warmup=32, runs=8, perpass=Fal
 
 def time_crtpi(v, reps=3):
     import render as r  # tooling/shader-survey/render.py (RetroArch GLSL preset renderer)
-    root = os.path.join(os.environ.get("GLSL_SHADERS", os.path.join(os.path.dirname(gl_env.SURVEY), "..", "glsl-shaders")))
+    root = os.environ.get("GLSL_SHADERS")  # clone of libretro/glsl-shaders (crt/crt-pi.glslp)
+    if not root:
+        raise SystemExit("set GLSL_SHADERS to a libretro/glsl-shaders clone for the crt-pi baseline")
     frame = Image.fromarray(test_frame())
     t = []
     for _ in range(reps):

@@ -7,7 +7,7 @@ Ubuntu 24.04 (or WSL Ubuntu 24.04), exactly:
 
 `build_koko_bundle.py` records `glslangValidator --version` (15.1.0) and `spirv-cross --revision` (2021.01.15) in
 `manifest.json` (`generator`) and `NOTICE.txt`. Other versions change the GLSL text: re-record the goldens.
-Reference renders were made on Mesa 25.2.8 llvmpipe (GLES 3.2). Python 3.12, numpy 2.x, Pillow 13.
+Reference renders were made on Mesa 25.2.8 llvmpipe (GLES 3.2). Python 3.13, numpy 2.5, Pillow 13. `--time` also needs `GLSL_SHADERS=<libretro/glsl-shaders clone>` (crt-pi baseline).
 
 ## Commands
 
