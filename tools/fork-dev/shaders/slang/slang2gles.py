@@ -79,9 +79,17 @@ def tool_versions():
     code, log = run(["glslangValidator", "--version"])
     m = re.search(r"Glslang Version:\s*\S+:(\S+)", log)
     gl = m.group(1) if m else "unknown"
-    code, log = run(["spirv-cross", "--revision"])
-    m = re.search(r"(\d{4}\.\d{2}\.\d{2})", log)
-    return gl, (m.group(1) if m else "unknown")
+    sc = "unknown"
+    for cmd in (["spirv-cross", "--revision"], ["dpkg-query", "-W", "-f=${Version}", "spirv-cross"]):
+        try:
+            code, log = run(cmd)
+        except OSError:
+            continue
+        m = re.search(r"(\d{4}\.\d{2}\.\d{2})", log)  # the Debian build prints no revision: fall back to the package
+        if m:
+            sc = m.group(1)
+            break
+    return gl, sc
 
 
 def fixups(t):
