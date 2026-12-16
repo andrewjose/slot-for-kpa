@@ -1156,3 +1156,85 @@ mod disc_tests {
         assert!(m.iter().filter(|a| **a == 255).count() > 60_000);
     }
 }
+
+#[cfg(test)]
+mod saturn_whole_box_tests {
+    use super::*;
+
+    fn cart(platform: Platform, stem: &str) -> Cart {
+        Cart {
+            platform,
+            stem: stem.into(),
+            rom: "game.chd".into(),
+            label: None,
+            title: String::new(),
+            code: String::new(),
+            shell: None,
+            battery: false,
+        }
+    }
+
+    /// White scan, red frame a sixteenth of the long side wide.
+    fn framed(sw: u32, sh: u32) -> Vec<u8> {
+        let t = sw.max(sh) / 16;
+        let mut v = vec![255u8; (sw * sh * 4) as usize];
+        for y in 0..sh {
+            for x in 0..sw {
+                if x < t || y < t || x >= sw - t || y >= sh - t {
+                    let i = ((y * sw + x) * 4) as usize;
+                    v[i..i + 3].copy_from_slice(&[200, 0, 0]);
+                }
+            }
+        }
+        v
+    }
+
+    fn red_at_edges(out: &[u8], w: u32, h: u32) -> (bool, bool, bool, bool) {
+        let red = |x: u32, y: u32| {
+            let p = &out[((y * w + x) * 4) as usize..][..3];
+            p[0] > 150 && p[1] < 80
+        };
+        let row = |y| (w / 4..w - w / 4).any(|x| red(x, y));
+        let col = |x| (h / 4..h - h / 4).any(|y| red(x, y));
+        (row(0) || row(1), row(h - 1) || row(h - 2), col(0) || col(1), col(w - 1) || col(w - 2))
+    }
+
+    /// Both Saturn cases show a scan of any shape whole: the tall US one and
+    /// the square Japanese one, at three aspect ratios each.
+    #[test]
+    fn saturn_cases_show_the_whole_scan() {
+        for (stem, mould) in [("Game (USA)", HomeMould::Saturn), ("Game (Japan)", HomeMould::BoxSq)] {
+            let mut c = cart(Platform::Saturn, stem);
+            c.shell = crate::home::home_shell(Platform::Saturn, stem, "", "");
+            assert_eq!(body_of(&c), Body::Home(mould), "{stem}");
+            let (lw, lh) = label_size(&c);
+            let (w, h) = (px(lw), px(lh));
+            for (sw, sh) in [(1000u32, 600u32), (512, 512), (300, 864)] {
+                let out = label_art_from_rgba(&c, &framed(sw, sh), sw, sh).unwrap();
+                assert_eq!(out.len(), (w * h * 4) as usize);
+                let (t, b, l, r) = red_at_edges(&out, w, h);
+                let on_well_x = !art::off_shape(sw, sh, w, h) || sw as f32 / sh as f32 > w as f32 / h as f32;
+                let on_well_y = !art::off_shape(sw, sh, w, h) || sw as f32 / sh as f32 <= w as f32 / h as f32;
+                // The frame reaches the edge the scan fills, and the scan is
+                // never cut on the other: the bars are the case's colour.
+                if on_well_x {
+                    assert!(l && r, "{stem} {sw}x{sh}: sides kept");
+                }
+                if on_well_y {
+                    assert!(t && b, "{stem} {sw}x{sh}: top and bottom kept");
+                }
+            }
+        }
+    }
+
+    /// Other systems keep the front-cover fit, byte for byte.
+    #[test]
+    fn other_systems_keep_the_front_cover_fit() {
+        let c = cart(Platform::Psx, "Game (USA)");
+        let (lw, lh) = label_size(&c);
+        let (w, h) = (px(lw), px(lh));
+        let src = framed(900, 700);
+        let got = label_art_from_rgba(&c, &src, 900, 700).unwrap();
+        assert_eq!(got, art::fit_label_rgba(&src, 900, 700, w, h).unwrap());
+    }
+}
