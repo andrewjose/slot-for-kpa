@@ -8,12 +8,24 @@
 # before), which the in-app updater offers. ScreenScraper secrets are upstream's own, so this build
 # fetches no NES/SNES/Mega Drive labels. Commits that don't change the app
 # use [skip ci].
+#
+# A manual dispatch (workflow_dispatch) builds the APK and uploads it as the
+# artifact slot-test-debug-apk and does NOTHING else by default: input
+# publish=false (the default) skips the "tag v<versionName> already exists"
+# check, the release step and the rollbacks job. Only a push to the build
+# branches, or a dispatch with publish=true, publishes (job env PUBLISH and the
+# rollbacks `if:` carry the same condition).
 name: Test APK
 
 on:
   push:
     branches: ['build/test-apk', 'build/test-apk-v2.2.2']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the release and rollback APKs (default: build and upload the artifact only)'
+        type: boolean
+        default: false
 
 # One build per branch at a time: a second push waits rather than racing
 # the first one's release (never cancelled: each run is a release number).
@@ -35,6 +47,10 @@ jobs:
       # versionCode 3000000 + 1000 x run number (versionName comes from build.gradle.kts;
       # the codes in between are for rollback APKs, see rollback-apk.yml).
       SLOT_FORK_RUN: ${{ github.run_number }}
+      # 'true' for a push (as always) or a dispatch that asked for publish=true;
+      # 'false' for a dispatch with publish=false/unset. Anything unexpected
+      # (null, other strings) compares false: the safe side.
+      PUBLISH: ${{ github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish == true || github.event.inputs.publish == 'true')) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,7 +101,8 @@ jobs:
           test -n "$code" && test -n "$name"
           code=$((code + SLOT_FORK_RUN * 1000))
           # One release per version: bump versionName before building again.
-          if git rev-parse -q --verify "refs/tags/v$name" >/dev/null; then
+          # Only a run that will publish needs a free tag.
+          if [ "$PUBLISH" = true ] && git rev-parse -q --verify "refs/tags/v$name" >/dev/null; then
             echo "Tag v$name already exists: bump versionName in $gradle" >&2; exit 1; fi
           echo "VERSION_CODE=$code" >> "$GITHUB_ENV"
           echo "VERSION_NAME=$name" >> "$GITHUB_ENV"
@@ -169,10 +186,12 @@ jobs:
       # no BIOS: personal builds add theirs outside CI and are never published.
       # A commit that doesn't change the app says [skip ci] and makes none.
       - name: Publish the fork release
+        if: ${{ env.PUBLISH == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          [ "$PUBLISH" = true ] || { echo "publish gate closed: refusing to release" >&2; exit 1; }
           APK=android/app/build/outputs/apk/debug/app-debug.apk
           BADGING="$("$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt" dump badging "$APK" | head -1)"
           NAME="$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<<"$BADGING")"
@@ -203,6 +222,7 @@ jobs:
   # published.
   rollbacks:
     needs: debug-apk
+    if: ${{ success() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.publish == true || github.event.inputs.publish == 'true'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     continue-on-error: true
