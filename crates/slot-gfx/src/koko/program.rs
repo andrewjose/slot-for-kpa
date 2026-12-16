@@ -29,6 +29,8 @@ pub(crate) struct PassProgram {
     /// Per manifest sampler: active in this program (unit = manifest index).
     pub sampler_active: Vec<bool>,
     pub compile_ms: f32,
+    /// GL_UNIFORM_BLOCK_DATA_SIZE of the UBO (0 when the program does not use it).
+    pub ubo_bytes: u32,
 }
 
 pub(crate) struct ProgramSet {
@@ -96,7 +98,7 @@ impl ProgramSet {
             let prog = link(vs_src, fs_src, &pass.name)?;
             // Owned from here: a later error drops `ps`, which deletes it.
             ps.passes.push(PassProgram { prog, frame_count_loc: -1, frame_count_ty: MemberType::Uint, push: Vec::new(),
-                                         sampler_active: vec![false; pass.samplers.len()], compile_ms: 0.0 });
+                                         sampler_active: vec![false; pass.samplers.len()], compile_ms: 0.0, ubo_bytes: 0 });
             let pp = ps.passes.last_mut().unwrap();
             introspect(chk, i, pp)?;
             pp.compile_ms = t.elapsed().as_secs_f32() * 1000.0;
@@ -118,6 +120,12 @@ impl ProgramSet {
         }
     }
 
+    /// UBO buffer size: the manifest's, or GL's padded size when larger.
+    pub fn ubo_bytes(&self, manifest: u32) -> u32 {
+        self.passes.iter().map(|p| p.ubo_bytes).fold(manifest, u32::max)
+    }
+
+    #[cfg(feature = "test-support")]
     pub fn ids(&self) -> Vec<u32> {
         self.passes.iter().map(|p| p.prog).collect()
     }
@@ -184,9 +192,13 @@ fn introspect(chk: &Checked, i: usize, pp: &mut PassProgram) -> Result<(), KokoE
         if block != gl::INVALID_INDEX {
             let mut size = 0;
             gl::GetActiveUniformBlockiv(prog, block, gl::UNIFORM_BLOCK_DATA_SIZE, &mut size);
-            if size as u32 != ubo.size {
+            // GL may report the std140 size padded to a vec4 multiple (Mesa: 1204 -> 1216);
+            // the buffer must then be at least that big.
+            let padded = (ubo.size + 15) & !15;
+            if (size as u32) < ubo.size || size as u32 > padded {
                 return Err(layout(pname, "UBO", format!("block size {size}, manifest {}", ubo.size)));
             }
+            pp.ubo_bytes = size as u32;
             gl::UniformBlockBinding(prog, block, ubo.binding);
         }
         let mut count = 0;

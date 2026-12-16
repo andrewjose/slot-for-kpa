@@ -86,7 +86,7 @@ impl GpuTimer {
         if pass_due {
             return Mode::PerPass;
         }
-        if self.runs % EVERY_NTH_RUN == 0 {
+        if self.runs.is_multiple_of(EVERY_NTH_RUN) {
             if let Some(slot) = (0..RING).find(|k| !self.busy[*k]) {
                 return Mode::Whole(slot);
             }
@@ -157,6 +157,7 @@ impl GpuTimer {
     pub fn poll(&mut self, preset: &str, v: (u32, u32), input: (u32, u32), events: &mut Vec<KokoEvent>) {
         if self.enabled {
             let mut got = [None; RING];
+            #[allow(clippy::needless_range_loop)]
             for k in 0..RING {
                 if self.busy[k] {
                     if let Some(ns) = Self::ready(self.queries[k]) {

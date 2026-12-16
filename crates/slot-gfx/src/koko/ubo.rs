@@ -105,6 +105,7 @@ pub(crate) struct UboImage {
 }
 
 impl UboImage {
+    /// `size`: the buffer size (>= the manifest's block size).
     pub fn new(size: u32, members: &[(Member, Src)]) -> Self {
         let mut buf = 0;
         unsafe {

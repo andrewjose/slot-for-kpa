@@ -71,7 +71,7 @@ impl KokoChain {
         let ubo_def = chk.m.ubo.as_ref().expect("validated");
         let mut c = KokoChain {
             targets: Vec::with_capacity(passes.len()), blank: 0, samplers: SamplerCache::default(),
-            ubo: UboImage::new(ubo_def.size, &chk.ubo), vbo: 0, binds: Vec::with_capacity(passes.len()),
+            ubo: UboImage::new(s.progs.ubo_bytes(ubo_def.size), &chk.ubo), vbo: 0, binds: Vec::with_capacity(passes.len()),
             units_used: 0, parity: 0, input: s.input, v: s.v, aspect: s.aspect, fps: s.fps, sizes,
             preset: s.preset, values: s.values, fbo_bytes: 0, last: None, lost: false,
         };

@@ -342,7 +342,7 @@ impl KokoRunner {
         chain.run(progs, game, self.frame_count, self.canvas, timer)?;
         timer.add_cpu(started.elapsed().as_micros() as u64);
         self.runs += 1;
-        if !cfg!(any(debug_assertions, feature = "test-support")) && self.runs % OOM_CHECK_EVERY == 0 {
+        if !cfg!(any(debug_assertions, feature = "test-support")) && self.runs.is_multiple_of(OOM_CHECK_EVERY) {
             let e = unsafe { gl::GetError() };
             if e == gl::OUT_OF_MEMORY {
                 return Err(KokoError::GlError(e));
