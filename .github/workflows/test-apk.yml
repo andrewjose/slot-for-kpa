@@ -178,6 +178,14 @@ jobs:
           name: slot-test-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: Draft carrier for the cloud session (throwaway branch only)
+        if: ${{ env.PUBLISH != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp android/app/build/outputs/apk/debug/app-debug.apk koko-ci.apk
+          gh release create "testdraft-koko3-r${SLOT_FORK_RUN}" koko-ci.apk --draft --prerelease --target "$GITHUB_SHA" --title "throwaway koko3 carrier" --notes "Throwaway: draft carrier for the personal APK build. Delete."
       # The fork's release: what the in-app updater offers (SlotUpdater
       # reads andrewjose/slot-for-kpa, tag vX.Y.Z, APK
       # slot-aj-<version>-arm64.apk, SHA256SUMS.txt). The same APK also goes
