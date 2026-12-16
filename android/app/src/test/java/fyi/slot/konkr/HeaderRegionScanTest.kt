@@ -24,5 +24,21 @@ class HeaderRegionScanTest {
         assertFalse(Systems.needsHeaderRegion(Systems.TGCD, "chd", "", false))
     }
 
+    @Test fun onlyTheExtensionsRustReadsAreRead() {
+        assertFalse(Systems.needsHeaderRegion(Systems.PSX, "img", "", false))
+        assertFalse(Systems.needsHeaderRegion(Systems.PS2, "cso", "", false))
+        assertFalse(Systems.needsHeaderRegion(Systems.SATURN, "mdf", "", false))
+        assertTrue(Systems.needsHeaderRegion(Systems.PSX, "bin", "", false))
+    }
+
+    @Test fun firstMarkedScanCountsAsAChange() {
+        fun index(v: Int, region: String) = """[{"uri":"u1","title":"T","platform":"SATURN",""" +
+            """"home_region":"$region","home_region_v":$v}]"""
+        // Same entry, empty region, but now marked: must be saved.
+        assertFalse(RomLibrary.sameIndex(index(0, ""), index(2, "")))
+        assertFalse(RomLibrary.sameIndex(index(0, ""), index(2, "J")))
+        assertTrue(RomLibrary.sameIndex(index(2, ""), index(2, "")))
+    }
+
     @Test fun markerIsVersionTwo() = assertEquals(2, Systems.HOME_REGION_VERSION)
 }

@@ -435,6 +435,9 @@ internal object Systems {
      *  from the disc or cart itself, so an empty one is final. */
     const val HOME_REGION_VERSION = 2
 
+    /** The disc extensions DiscId / disc_serial.rs actually read. */
+    private val HEADER_REGION_DISC_EXT = setOf("chd", "iso", "bin", "cue", "pbp")
+
     /** Whether the scan should read a region from the disc or N64 cart itself:
      *  only for those systems, only when the name and the header already read
      *  gave none, and for a cached entry only once (no marker yet). */
@@ -442,7 +445,7 @@ internal object Systems {
                                    marked: Boolean, zipped: Boolean = false): Boolean {
         if (region.isNotEmpty() || marked) return false
         return when (platform) {
-            PSX, PS2, PSP, SATURN -> isDisc(ext) && !zipped
+            PSX, PS2, PSP, SATURN -> lower(ext) in HEADER_REGION_DISC_EXT && !zipped
             N64 -> lower(ext) in N64_EXT && !zipped
             else -> false
         }

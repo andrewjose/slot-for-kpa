@@ -36,7 +36,8 @@ internal object RomLibrary {
         val gbTitle: String = "", val gbCode: String = "",
         val gbJapan: Boolean = false, val gbCgbFlag: Int = -1,
         val homeTitle: String = "", val homeRegion: String = "",
-        val homeBattery: Boolean = false, val homeMaker: String = ""
+        val homeBattery: Boolean = false, val homeMaker: String = "",
+        val romExt: String = "", val homeRegionV: Int = 0
     )
     internal fun equivalentEntries(left: List<IndexEntry>, right: List<IndexEntry>): Boolean {
         if (left.size != right.size) return false
@@ -56,7 +57,8 @@ internal object RomLibrary {
                 obj.optString("gb_title"), obj.optString("gb_code"),
                 obj.optBoolean("gb_japan"), obj.optInt("gb_cgb_flag", -1),
                 obj.optString("home_title"), obj.optString("home_region"),
-                obj.optBoolean("home_battery"), obj.optString("home_maker"))
+                obj.optBoolean("home_battery"), obj.optString("home_maker"),
+                obj.optString("rom_ext"), obj.optInt("home_region_v", 0))
         }
     }
     internal fun sameIndex(before: String, after: String): Boolean =
@@ -351,10 +353,15 @@ internal object RomLibrary {
             // when neither the file name nor a cart header gave one: read it from
             // the disc or N64 cart itself. An index from before 3.0.21 has no
             // "home_region_v" marker, so its empty region is read once more.
+            var regionRead = true
             if ((home || n64) && Systems.needsHeaderRegion(platform, embeddedExtension, homeHeader.region,
                     old?.has("home_region_v") == true && reuse, zipped) &&
                 // A fresh N64 read already parsed its header above.
-                (platform != Systems.N64 || reuse) && !Thread.currentThread().isInterrupted) {
+                (platform != Systems.N64 || reuse)) {
+              if (Thread.currentThread().isInterrupted) {
+                // Skipped, not read: leave the marker off so the next scan retries.
+                regionRead = false
+              } else {
                 val found = if (platform == Systems.N64)
                     Systems.n64Header(cartridgeHeader(context, fileUri,
                         Systems.headerBytes(embeddedExtension)), "")
@@ -363,6 +370,7 @@ internal object RomLibrary {
                 if (region.isNotEmpty())
                     homeHeader = homeHeader.copy(region = region,
                         title = homeHeader.title.ifEmpty { found?.title.orEmpty() })
+              }
             }
             if (shelve != null) platform = shelve(platform, colorOnly) ?: continue
             val game = JSONObject()
@@ -380,7 +388,6 @@ internal object RomLibrary {
                 game.put("rom_ext", embeddedExtension)
                     .put("home_title", homeHeader.title)
                     .put("home_region", homeHeader.region)
-                    .put("home_region_v", Systems.HOME_REGION_VERSION)
                     .put("home_battery", homeHeader.battery)
                     .put("home_maker", homeHeader.maker)
             } else {
@@ -388,11 +395,14 @@ internal object RomLibrary {
                 // cart that keeps its save on one.
                 game.put("home_battery", homeHeader.battery)
                 // N64: the Japanese box (3.0.21 reads the cart's country byte).
-                if (n64) game.put("home_region", homeHeader.region)
-                    .put("home_region_v", Systems.HOME_REGION_VERSION)
+                // rom_ext keeps a reused zipped N64's platform and extension.
+                if (n64) game.put("rom_ext", embeddedExtension)
+                    .put("home_region", homeHeader.region)
                 // A .neo's header NAME: the shelf's title when no table has the set.
                 if (platform == Systems.NEOGEO) game.put("home_title", homeHeader.title)
             }
+            if ((home || n64) && regionRead)
+                game.put("home_region_v", Systems.HOME_REGION_VERSION)
             sets.discs[id]?.let { discs ->
                 game.put("discs", JSONArray(discs.map { it.first }))
                     .put("disc_names", JSONArray(discs.map { it.second }))

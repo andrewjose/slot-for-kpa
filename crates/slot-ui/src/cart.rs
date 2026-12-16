@@ -214,10 +214,10 @@ const UMD_GROW: f32 = 1.2 * 276.0 / 540.0;
 const DVD_GROW: f32 = 1.2 * 276.0 / 439.0;
 
 /// A jewel case's height (276 at 1.2x) over the Saturn case's (468), the
-/// Japanese N64 box's (425) and the Dreamcast case's (300).
+/// Japanese N64 box's (425) and the Dreamcast case's (308, the thin white case).
 const SATURN_GROW: f32 = 1.2 * 276.0 / 468.0;
 const BOXJP_GROW: f32 = 1.2 * 276.0 / 425.0;
-const DREAMCAST_GROW: f32 = 1.2 * 276.0 / 300.0;
+const DREAMCAST_GROW: f32 = 1.2 * 276.0 / 308.0;
 
 /// A bare disc (312 x 312) stands as tall as a jewel case (276 at 1.2x) on the
 /// shelf and in the slot, so a shelf that mixes discs and cases stays level.

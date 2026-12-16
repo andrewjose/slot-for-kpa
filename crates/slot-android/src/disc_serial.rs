@@ -21,6 +21,20 @@ const USER: usize = 2048;
 /// corrupt header (hunk_bytes is a u32: up to 4 GiB) is refused.
 const MAX_HUNK: usize = 16 * 1024 * 1024;
 
+const SYNC: [u8; 12] = [0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0];
+
+/// The 2048 user bytes of a 2352-byte CD frame. A raw sector starts with the
+/// sync pattern: then its mode byte (15) says Mode 1 (data at 16) or Mode 2
+/// (at 24). A frame with no sync is a cooked one (a CHD made from an ISO or
+/// MODE1/2048 track): the user bytes are at 0.
+fn cd_user_data(frame: &[u8]) -> &[u8] {
+    if frame[..12] != SYNC {
+        return &frame[..USER];
+    }
+    let start = if frame[15] == 1 { 16 } else { DATA };
+    &frame[start..start + USER]
+}
+
 /// Reads 2048-byte user data of CD sector `lba`.
 trait Sectors {
     fn sector(&mut self, lba: u32) -> Option<Vec<u8>>;
@@ -73,10 +87,7 @@ impl Layout {
         match self {
             Layout::Dvd => Some(unit.get(..USER)?.to_vec()),
             Layout::Cd => {
-                let frame = unit.get(..2352)?;
-                // Mode 2 (PlayStation) data at 24; a Mode 1 sector's at 16.
-                let start = if frame[15] == 1 { 16 } else { DATA };
-                Some(frame[start..start + USER].to_vec())
+                Some(cd_user_data(unit.get(..2352)?).to_vec())
             }
         }
     }
@@ -192,7 +203,6 @@ impl Plain {
         let mut head = [0u8; 12];
         file.seek(SeekFrom::Start(0)).ok()?;
         file.read_exact(&mut head).ok()?;
-        const SYNC: [u8; 12] = [0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0];
         let raw = head == SYNC || (len % 2352 == 0 && len % 2048 != 0);
         Some(Self { file, raw })
     }
@@ -205,8 +215,7 @@ impl Sectors for Plain {
             let mut frame = vec![0u8; 2352];
             self.file.seek(SeekFrom::Start(u64::from(lba) * 2352)).ok()?;
             self.file.read_exact(&mut frame).ok()?;
-            let start = if frame[15] == 1 { 16 } else { DATA };
-            out.copy_from_slice(&frame[start..start + USER]);
+            out.copy_from_slice(cd_user_data(&frame));
         } else {
             self.file.seek(SeekFrom::Start(u64::from(lba) * USER as u64)).ok()?;
             self.file.read_exact(&mut out).ok()?;
@@ -282,7 +291,7 @@ pub fn serial(file: File, ext: &str) -> Option<String> {
 /// PSP codes); None for a prefix with no regional shell (Korea, Asia...).
 fn region_of_serial(serial: &str) -> Option<&'static str> {
     match serial.get(..4)?.to_ascii_uppercase().as_str() {
-        "SLPS" | "SLPM" | "SCPS" | "SCPM" | "SIPS" | "SLPN" | "PAPX" | "SCAJ"
+        "SLPS" | "SLPM" | "SCPS" | "SCPM" | "SIPS" | "SLPN" | "PAPX" | "PBPX" | "PCPX" | "SCAJ"
         | "ULJM" | "ULJS" | "UCJS" | "NPJH" | "NPJG" => Some("J"),
         "SLUS" | "SCUS" | "ULUS" | "UCUS" | "NPUH" | "NPUG" => Some("U"),
         "SLES" | "SCES" | "SCED" | "ULES" | "UCES" | "NPEH" | "NPEG" => Some("E"),
@@ -452,12 +461,29 @@ mod tests {
         assert_eq!(Layout::Dvd.user_data(&dvd[1..2048]), None);
         // CD: Mode 2 data at 24, Mode 1 at 16, subcode ignored.
         let mut frame = vec![0u8; FRAME];
+        frame[..12].copy_from_slice(&SYNC);
         frame[15] = 2;
         frame[24..24 + USER].fill(5);
         assert_eq!(Layout::Cd.user_data(&frame), Some(vec![5u8; USER]));
         frame[15] = 1;
         frame[16..16 + USER].fill(6);
         assert_eq!(Layout::Cd.user_data(&frame), Some(vec![6u8; USER]));
+    }
+
+    #[test]
+    fn cooked_cd_frames_keep_user_data_at_zero() {
+        // A CD CHD made from an ISO / MODE1/2048 cue: no sync, data at 0,
+        // and byte 15 is data (1 here, which must not read as a Mode 1 flag).
+        let mut frame = vec![0u8; FRAME];
+        frame[..USER].fill(7);
+        frame[15] = 1;
+        assert_eq!(Layout::Cd.user_data(&frame), Some(frame[..USER].to_vec()));
+        frame[15] = 2;
+        assert_eq!(Layout::Cd.user_data(&frame), Some(frame[..USER].to_vec()));
+        // And a plain 2352-byte-unit image without sync.
+        let tmp = temp(&frame[..2352].repeat(2));
+        let mut plain = Plain::open(tmp).unwrap();
+        assert_eq!(plain.sector(1), Some(frame[..USER].to_vec()));
     }
 
     /// A Saturn IP.BIN sector: signature plus area codes.
@@ -516,7 +542,7 @@ mod tests {
     fn serial_prefixes_map_to_regions() {
         for (code, want) in [("SLPS-01234", Some("J")), ("SLPM-65738", Some("J")), ("SCPS-15012", Some("J")),
             ("SCPM-12345", Some("J")), ("SIPS-12345", Some("J")), ("SLPN-12345", Some("J")),
-            ("PAPX-12345", Some("J")), ("SCAJ-12345", Some("J")), ("SLUS-00594", Some("U")),
+            ("PAPX-12345", Some("J")), ("PBPX-95001", Some("J")), ("PCPX-96001", Some("J")), ("SCAJ-12345", Some("J")), ("SLUS-00594", Some("U")),
             ("SCUS-94900", Some("U")), ("SLES-02105", Some("E")), ("SCES-02105", Some("E")),
             ("SCED-12345", Some("E")), ("SLKA-12345", None), ("SCKA-12345", None),
             ("ULJM-05238", Some("J")), ("ULJS-00001", Some("J")), ("UCJS-10001", Some("J")),

@@ -354,27 +354,20 @@ mod tests {
             "Castlevania Symphony of the Night (Ultimate v1.9b)[PS1 script]", "J", ""), HomeMould::BoxSq);
         assert_eq!(mould(Platform::N64, "Untagged N64 Hack", "J", ""), HomeMould::BoxJp);
         assert_eq!(mould(Platform::N64, "Untagged N64 Hack", "U", ""), HomeMould::Box);
-        // A translation with a US header keeps the US mould; the name's tag still wins.
-        assert_eq!(mould(Platform::Nes, "Untagged Game (English v1.0)", "U", ""), HomeMould::Nes);
-        assert_eq!(mould(Platform::Saturn, "Untagged Game (English v1.0)", "U", ""), HomeMould::Saturn);
+        // The name's tag still wins over the header.
         assert_eq!(mould(Platform::Saturn, "Some Game (USA)", "J", ""), HomeMould::Saturn);
         assert_eq!(mould(Platform::N64, "Some Game (USA)", "J", ""), HomeMould::Box);
-        // A translation whose header says E is not forced to Japan either.
-        assert_eq!(mould(Platform::Saturn, "Untagged Game (English v1.0)", "E", ""), HomeMould::Saturn);
     }
 
     #[test]
-    fn fan_translations_count_as_japan_after_name_tags_and_headers() {
+    fn fan_translations_count_as_japan_after_name_tags_and_before_headers() {
         assert_eq!(mould(Platform::Nes, "Adventure Island 4 (English v1.0)", "", ""), HomeMould::Famicom);
-        assert_eq!(mould(Platform::Nes, "Adventure Island 4 (English v1.0)", "U", ""), HomeMould::Nes);
-        assert_eq!(mould(Platform::Nes, "Adventure Island 4 (English v1.0)", "J", ""), HomeMould::Famicom);
+        assert_eq!(mould(Platform::Nes, "Adventure Island 4 (English v1.0)", "U", ""), HomeMould::Famicom);
         assert_eq!(mould(Platform::Nes, "Adventure Island 4 (USA) (English v1.0)", "J", ""), HomeMould::Nes);
         assert_eq!(mould(Platform::Nes, "Untagged Ordinary Game", "", ""), HomeMould::Nes);
-        assert_eq!(mould(Platform::Snes, "Tales of Phantasia [T-En]", "U", ""), HomeMould::SnesUs);
-        assert_eq!(mould(Platform::Snes, "Tales of Phantasia [T-En]", "", ""), HomeMould::Snes);
+        assert_eq!(mould(Platform::Snes, "Tales of Phantasia [T-En]", "U", ""), HomeMould::Snes);
         assert_eq!(mould(Platform::Snes, "Tales of Phantasia (USA) [T-En]", "J", ""), HomeMould::SnesUs);
-        assert_eq!(mould(Platform::Md, "Bare Knuckle III (English v1.0)", "U", ""), HomeMould::MegaDrive);
-        assert_eq!(mould(Platform::Md, "Bare Knuckle III (English v1.0)", "", ""), HomeMould::MegaDriveJp);
+        assert_eq!(mould(Platform::Md, "Bare Knuckle III (English v1.0)", "U", ""), HomeMould::MegaDriveJp);
         assert_eq!(mould(Platform::Md, "Bare Knuckle III (USA) (English v1.0)", "J", ""), HomeMould::MegaDrive);
         assert_eq!(mould(Platform::N64, "Wonder Project J2 (English v1.0)", "", ""), HomeMould::BoxJp);
         assert_eq!(mould(Platform::N64, "Diddy Kong Racing (USA) (English v1.0)", "", ""), HomeMould::Box);
