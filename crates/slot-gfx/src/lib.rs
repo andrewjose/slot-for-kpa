@@ -3,6 +3,7 @@ mod draw;
 mod fbdev;
 mod fbo;
 mod gl;
+mod glinfo;
 mod grade;
 #[cfg(target_os = "macos")]
 mod headless;
@@ -20,6 +21,7 @@ pub use bezel::{framed, lifted_rect, screen_rect};
 pub use draw::{Draw, TexId};
 pub use fbdev::{egl_error, panel_mode, panel_size, FbdevSurface};
 pub use fbo::{canvas_size, Compositor, EndFrameCpuPhases, BACKDROP};
+pub use glinfo::{parse_extensions, query as gl_info, GlInfo, KEY_EXTENSIONS};
 pub use grade::{blue_light_gain, BLUE_LIGHT_MAX};
 #[cfg(target_os = "macos")]
 pub use headless::HeadlessSurface;
