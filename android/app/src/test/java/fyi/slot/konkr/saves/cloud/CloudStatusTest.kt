@@ -9,7 +9,8 @@ class CloudStatusTest {
     private val on = true
 
     private fun done(errors: Int = 0) = SyncOutcome.Done(SyncReport().also { r -> repeat(errors) { r.errors.add("e$it") } })
-    private fun fail() = SyncOutcome.Unreachable(DavFailure.Network("down"))
+    private fun fail() = SyncOutcome.Unreachable(DavFailure.Unauthorized("refused")) // answered, refused: ERROR
+    private fun down() = SyncOutcome.Unreachable(DavFailure.Network("down")) // no answer: UNREACHABLE
     private fun ind(enabled: Boolean = on) = m.indicator(enabled)
 
     @Test fun nothingShownBeforeTheFirstSync() {
@@ -182,5 +183,112 @@ class CloudStatusTest {
         }
         now += 2_000
         assertEquals(CloudIndicator.ERROR, ind())
+    }
+
+    @Test fun aNetworkFailureIsUnreachableNotError() {
+        m.begin(); m.finish(down(), 0); now += 2_000
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+        now += 3_600_000
+        assertEquals(CloudIndicator.UNREACHABLE, ind()) // persists
+    }
+
+    @Test fun tlsAndTimeoutFailuresAreUnreachable() {
+        m.begin(); m.finish(SyncOutcome.Unreachable(DavFailure.Tls("bad cert")), 0); now += 2_000
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+    }
+
+    @Test fun aServerThatAnsweredStaysError() {
+        for (f in listOf(DavFailure.Unauthorized(), DavFailure.Forbidden(), DavFailure.ServerError(503), DavFailure.Protocol(0, "x"), DavFailure.Refused("http"))) {
+            m.begin(); m.finish(SyncOutcome.Unreachable(f), 0); now += 2_000
+            assertEquals(f.toString(), CloudIndicator.ERROR, ind())
+        }
+    }
+
+    @Test fun unreachableIsShownAsSyncingWhileASyncRunsThenClearsOnSuccess() {
+        m.begin(); m.finish(down(), 0); now += 2_000
+        m.begin()
+        assertEquals(CloudIndicator.SYNCING, ind())
+        m.finish(down(), 0); now += 2_000
+        assertEquals(CloudIndicator.UNREACHABLE, ind()) // a failing retry keeps it
+        m.begin(); m.finish(done(), 0); now += 2_000
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
+    @Test fun anAbortedSyncDoesNotClearUnreachable() {
+        m.begin(); m.finish(down(), 0); now += 2_000
+        m.begin(); m.abort()
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+    }
+
+    @Test fun pendingConflictsNeverHideUnreachable() {
+        m.begin(); m.finish(down(), 3); now += 2_000
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+        m.setPending(2)
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+        m.begin(); m.finish(done(), 2); now += 2_000
+        assertEquals(CloudIndicator.ATTENTION, ind())
+    }
+
+    @Test fun unreachableAndErrorReplaceEachOther() {
+        m.begin(); m.finish(down(), 0); now += 2_000
+        m.begin(); m.finish(fail(), 0); now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind())
+        m.begin(); m.finish(down(), 0); now += 2_000
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+    }
+
+    @Test fun unreachableIsHiddenWhenSyncIsOffAndKept() {
+        m.begin(); m.finish(down(), 0); now += 2_000
+        assertEquals(CloudIndicator.HIDDEN, ind(enabled = false))
+        assertEquals(CloudIndicator.UNREACHABLE, ind(enabled = true))
+    }
+
+    @Test fun launchCheckWhyDecidesTheIcon() {
+        m.checkFailed(NotCheckedWhy.UNREACHABLE)
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+        m.checkFailed(NotCheckedWhy.BUSY)
+        assertEquals(CloudIndicator.ERROR, ind())
+        m.checkFailed(NotCheckedWhy.UNREACHABLE)
+        m.checkFailed(NotCheckedWhy.ERROR)
+        assertEquals(CloudIndicator.ERROR, ind())
+        m.checkFailed(DavFailure.Network("x"))
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+        m.checkFailed(DavFailure.Forbidden())
+        assertEquals(CloudIndicator.ERROR, ind())
+        m.checkFailed()
+        assertEquals(CloudIndicator.ERROR, ind())
+        m.succeeded()
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
+    @Test fun aStatePartAfterAnUnreachableSaveSyncKeepsUnreachable() {
+        m.begin(); m.finish(down(), 0); now += 2_000
+        part(states(errors = 1)); now += 2_000
+        assertEquals(CloudIndicator.UNREACHABLE, ind()) // same cause: not downgraded to ERROR
+        part(states()); now += 2_000
+        assertEquals(CloudIndicator.UNREACHABLE, ind()) // a working part never clears it
+        part(states(notRun = "a game is running"))
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+        m.begin(); m.finish(done(), 0); now += 2_000
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
+    @Test fun aStatePartErrorAfterAGoodOrErrorSaveSyncIsStillError() {
+        m.begin(); m.finish(done(), 0); now += 2_000
+        part(states(errors = 1)); now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind())
+        m.begin(); m.finish(down(), 0); now += 2_000
+        m.begin(); m.finish(fail(), 0); now += 2_000
+        part(states(errors = 1)); now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind())
+    }
+
+    @Test fun unreachableShowsSyncingFirstWhileAFollowUpPartRuns() {
+        m.begin(); m.finish(down(), 0); now += 2_000
+        var seen: CloudIndicator? = null
+        m.trackedPart({ true }, { false }) { seen = ind() }
+        assertEquals(CloudIndicator.SYNCING, seen)
+        now += 2_000
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
     }
 }
