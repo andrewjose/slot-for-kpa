@@ -260,6 +260,8 @@ internal object RomLibrary {
                 } else extension
             val gba = embeddedExtension == "gba"
             val home = Systems.isHome(embeddedExtension)
+            // An N64 cart is no HOME_PLATFORMS shelf, but its mould needs a region too.
+            val n64 = Systems.platformFor(embeddedExtension) == Systems.N64
             var homeHeader = Systems.HomeHeader("", "", false)
             var code: String
             var colorOnly: Boolean
@@ -296,7 +298,7 @@ internal object RomLibrary {
                 val discBin = embeddedExtension == "bin" && (dir.saturn || dir.dreamcast)
                 if (!discBin && !Systems.acceptsHeader(embeddedExtension, header)) continue
                 if (discBin) homeHeader = Systems.HomeHeader("", Systems.regionFromName(name), false)
-                else if (home) homeHeader = Systems.homeHeader(embeddedExtension, header, name)
+                else if (home || n64) homeHeader = Systems.homeHeader(embeddedExtension, header, name)
                 else if (!gba) homeHeader = Systems.HomeHeader(
                     if (embeddedExtension.lowercase(Locale.ROOT) in Systems.NEOGEO_EXT) Systems.neoName(header) else "",
                     "", Systems.gbBattery(header))
@@ -349,7 +351,7 @@ internal object RomLibrary {
             // when neither the file name nor a cart header gave one: read it from
             // the disc or N64 cart itself. An index from before 3.0.21 has no
             // "home_region_v" marker, so its empty region is read once more.
-            if (home && Systems.needsHeaderRegion(platform, embeddedExtension, homeHeader.region,
+            if ((home || n64) && Systems.needsHeaderRegion(platform, embeddedExtension, homeHeader.region,
                     old?.has("home_region_v") == true && reuse, zipped) &&
                 // A fresh N64 read already parsed its header above.
                 (platform != Systems.N64 || reuse) && !Thread.currentThread().isInterrupted) {
@@ -385,6 +387,9 @@ internal object RomLibrary {
                 // GB/GBC/GBA: the board shows a battery only for a
                 // cart that keeps its save on one.
                 game.put("home_battery", homeHeader.battery)
+                // N64: the Japanese box (3.0.21 reads the cart's country byte).
+                if (n64) game.put("home_region", homeHeader.region)
+                    .put("home_region_v", Systems.HOME_REGION_VERSION)
                 // A .neo's header NAME: the shelf's title when no table has the set.
                 if (platform == Systems.NEOGEO) game.put("home_title", homeHeader.title)
             }
