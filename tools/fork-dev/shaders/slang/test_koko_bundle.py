@@ -100,6 +100,43 @@ class UnitNoKoko(unittest.TestCase):
         self.assertFalse(sigmod.within(sigmod.compare(s, sigmod.sig(np.full((48, 64, 3), 90, np.uint8)))))
 
 
+class PrepareOut(unittest.TestCase):
+    def setUp(self):
+        import build_koko_bundle as b
+        self.b = b
+        self.tmp = tempfile.mkdtemp(prefix="koko-out-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_force_removes_only_a_previous_bundle(self):
+        out = os.path.join(self.tmp, "o")
+        os.makedirs(out)
+        open(os.path.join(out, "manifest.json"), "w").write("{}")
+        self.b.prepare_out(out, True)
+        self.assertEqual(os.listdir(out), [])
+
+    def test_force_refuses_a_foreign_directory(self):
+        out = os.path.join(self.tmp, "o")
+        os.makedirs(out)
+        open(os.path.join(out, "precious.txt"), "w").write("x")
+        with self.assertRaises(km.ManifestError):
+            self.b.prepare_out(out, True)
+        self.assertTrue(os.path.exists(os.path.join(out, "precious.txt")))
+
+    def test_nonempty_without_force_refused(self):
+        out = os.path.join(self.tmp, "o")
+        os.makedirs(out)
+        open(os.path.join(out, "manifest.json"), "w").write("{}")
+        with self.assertRaises(km.ManifestError):
+            self.b.prepare_out(out, False)
+
+    def test_inside_a_git_work_tree_refused(self):
+        subprocess.run(["git", "init", "-q", self.tmp], check=True)
+        for out in (os.path.join(self.tmp, "new"), os.path.join(self.tmp, "a", "b")):
+            with self.assertRaises(km.ManifestError):
+                self.b.prepare_out(out, True)
+            self.assertFalse(os.path.exists(out))
+
+
 @need_koko
 class KokoBundle(unittest.TestCase):
     @classmethod

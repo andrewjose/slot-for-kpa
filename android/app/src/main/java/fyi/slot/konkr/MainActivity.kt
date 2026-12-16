@@ -1457,14 +1457,14 @@ open class MainActivity : Activity() {
                 if (added.isNotEmpty()) Log.i(TAG, "Bundled BIOS installed: $added")
                 // A public build has none: a missing-BIOS error says where to get one.
                 nativeSetBundledBios(BiosLibrary.hasBundled(this))
-                // Koko shaders (personal build only); null = none bundled.
-                try {
-                    nativeSetShaderRoot(ShaderLibrary.seedKoko(this)?.absolutePath)
-                } catch (error: Throwable) { // incl. UnsatisfiedLinkError: never block startup
-                    Log.e(TAG, "Koko shader root failed", error)
-                }
             } catch (error: Exception) {
                 Log.e(TAG, "Bundled BIOS failed", error)
+            }
+            // Koko shaders (personal build only); own try so neither side hides the other.
+            try {
+                nativeSetShaderRoot(ShaderLibrary.seedKoko(this)?.absolutePath)
+            } catch (error: Throwable) { // incl. UnsatisfiedLinkError: never block startup
+                Log.e(TAG, "Koko shader root failed", error)
             }
         }
         getSharedPreferences(PREFS, MODE_PRIVATE).getString(BIOS_ROOT, null)

@@ -34,3 +34,9 @@ __pycache__/
 
 # Personal builds only: BIOS packed into the APK by hand, never committed.
 android/app/src/main/assets/bios/
+
+# koko-aio converted shaders are GPL-3.0 derived and personal-APK only: never committed.
+android/app/src/main/assets/shaders/
+koko-bundle/
+kbundle/
+koko-c175a679-*/

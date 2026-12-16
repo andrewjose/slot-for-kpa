@@ -98,6 +98,35 @@ def sampler_names(r):
     return [n for n, _ in sorted(seen.items(), key=lambda kv: (kv[1], kv[0]))]
 
 
+def inside_git_work_tree(path):
+    """True when path (or its nearest existing parent) is inside a git work tree."""
+    d = os.path.realpath(path)
+    while not os.path.isdir(d):
+        parent = os.path.dirname(d)
+        if parent == d:
+            return False
+        d = parent
+    r = subprocess.run(["git", "-C", d, "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True)
+    return r.returncode == 0 and r.stdout.strip() == "true"
+
+
+def prepare_out(out, force):
+    """Create an empty bundle dir. Never writes into a git work tree; --force only replaces a previous bundle
+    (a dir holding manifest.json), never an arbitrary directory."""
+    if inside_git_work_tree(out):
+        raise km.ManifestError(f"{out} is inside a git work tree: koko-derived files must never be committable")
+    if os.path.exists(out):
+        if not os.path.isdir(out):
+            raise km.ManifestError(f"{out} is not a directory")
+        if os.listdir(out):
+            if not force:
+                raise km.ManifestError(f"{out} not empty (use --force)")
+            if not os.path.isfile(os.path.join(out, "manifest.json")):
+                raise km.ManifestError(f"{out} is not empty and holds no manifest.json: not a previous bundle, refusing to delete")
+        shutil.rmtree(out)
+    os.makedirs(out)
+
+
 def build(koko, out, expect, presets_file, force, jobs):
     koko = os.path.realpath(koko)
     head = git(koko, "rev-parse", "HEAD")
@@ -106,11 +135,7 @@ def build(koko, out, expect, presets_file, force, jobs):
     if git(koko, "status", "--porcelain"):
         raise km.ManifestError("koko clone is dirty")
     gl_v, sc_v = slang2gles.tool_versions()
-    if os.path.exists(out):
-        if not force and os.listdir(out):
-            raise km.ManifestError(f"{out} not empty (use --force)")
-        shutil.rmtree(out)
-    os.makedirs(out)
+    prepare_out(out, force)
 
     # ---- root preset + parameters
     root = km.resolve_preset(os.path.join(koko, "koko-aio-ng.slangp"), set())
