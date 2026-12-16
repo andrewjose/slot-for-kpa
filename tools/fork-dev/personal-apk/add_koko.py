@@ -40,6 +40,11 @@ def _safe(path):
     return path
 
 
+def _read(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
 def _sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -60,7 +65,7 @@ def load_bundle(bundle_dir):
         if not os.path.isfile(os.path.join(bundle_dir, name)):
             raise BundleError("bundle is missing %s (licence files must ship with the shaders)" % name)
     try:
-        manifest = json.loads(open(mpath, "rb").read().decode("utf-8"))
+        manifest = json.loads(_read(mpath).decode("utf-8"))
     except ValueError as e:
         raise BundleError("manifest.json does not parse: %s" % e)
     if manifest.get("schema") != 1:
@@ -76,7 +81,7 @@ def load_bundle(bundle_dir):
         full = os.path.join(bundle_dir, *rel.split("/"))
         if os.path.islink(full) or not os.path.isfile(full):
             raise BundleError("listed file missing: %s" % rel)
-        data = open(full, "rb").read()
+        data = _read(full)
         if _sha(data) != f.get("sha256"):
             raise BundleError("sha256 mismatch: %s" % rel)
         if "bytes" in f and f["bytes"] != len(data):
@@ -87,7 +92,7 @@ def load_bundle(bundle_dir):
     if manifest.get("sha256") != top_sha(files):
         raise BundleError("manifest sha256 does not match files[]")
     for rel in REQUIRED:
-        out[rel] = open(os.path.join(bundle_dir, rel), "rb").read()
+        out[rel] = _read(os.path.join(bundle_dir, rel))
     src = os.path.join(bundle_dir, "src")
     if os.path.isdir(src):
         for root, dirs, names in os.walk(src):
@@ -98,7 +103,7 @@ def load_bundle(bundle_dir):
                 if os.path.islink(full):
                     raise BundleError("symlink in bundle: %s" % rel)
                 if rel not in out:
-                    out[rel] = open(full, "rb").read()
+                    out[rel] = _read(full)
     return manifest, sorted(out.items())
 
 
