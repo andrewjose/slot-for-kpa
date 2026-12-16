@@ -1532,3 +1532,98 @@ fn select_shortcut_on_custom_sets_a_message_not_a_toast() {
         assert!(engine.hud.toast_visible(engine.born.elapsed().as_millis() as u64));
     });
 }
+
+fn picker_test_cart(platform: Platform, uri: &str, label: Option<PathBuf>) -> Cart {
+    Cart {
+        platform, stem: "Game".into(), title: "Game".into(), code: String::new(),
+        rom: PathBuf::from(uri), label, shell: None, battery: false,
+    }
+}
+
+fn open_picker_on(engine: &mut Engine, cart: Cart) {
+    use slot_store::Core;
+    engine.active = 0;
+    engine.shelves[0].index = 0;
+    engine.shelves[0].carts = vec![cart];
+    let platform = engine.shelves[0].carts[0].platform;
+    engine.picker = Some(crate::core_picker::CorePicker::open_between(
+        Core::default_for(platform), Core::primary_for(platform), Core::alternate_for(platform), 0));
+    engine.overlay = ShelfOverlay::Core;
+}
+
+#[test]
+fn r1_on_the_select_menu_asks_android_to_rescrape_the_selected_games_label() {
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    open_picker_on(&mut engine, picker_test_cart(Platform::Snes, "content://roms/doc/Game.sfc", None));
+    RESCRAPE_REQUEST.lock().unwrap().take();
+    UI_ACTION.lock().unwrap().clear();
+    engine.handle(Input::Key(103, true));
+    engine.handle(Input::Key(103, false));
+    let payload = RESCRAPE_REQUEST.lock().unwrap().take().expect("payload set");
+    let json: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(json["uri"], "content://roms/doc/Game.sfc");
+    // Kotlin's Systems name, which AutoCartLabels.rescrapeOne takes.
+    assert_eq!(json["platform"], "SNES");
+    assert!(UI_ACTION.lock().unwrap().contains(&RESCRAPE_LABEL_ACTION));
+    // The menu stays open (the toast tells the outcome).
+    assert!(matches!(engine.overlay, ShelfOverlay::Core));
+
+    // A launcher shelf's game has a label too: R1 applies there as well.
+    open_picker_on(&mut engine, picker_test_cart(Platform::Psp, "content://roms/doc/Game.iso", None));
+    UI_ACTION.lock().unwrap().clear();
+    engine.handle(Input::Key(103, true));
+    let json: serde_json::Value = serde_json::from_str(
+        &RESCRAPE_REQUEST.lock().unwrap().take().expect("payload set")).unwrap();
+    assert_eq!(json["platform"], "PSP");
+    assert!(UI_ACTION.lock().unwrap().contains(&RESCRAPE_LABEL_ACTION));
+}
+
+#[test]
+fn the_x_hint_shows_whether_the_file_name_band_is_on() {
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    let dir = std::env::temp_dir().join(format!("slot-xhint-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let label = dir.join("0123456789abcdef.png");
+    open_picker_on(&mut engine, picker_test_cart(Platform::Gba, "content://roms/doc/Game.gba",
+        Some(label.clone())));
+    engine.refresh_picker_hints();
+    let off = engine.core_legend_extra[0].1;
+    assert_eq!(off, picker_extra_hints(false)[0].w);
+    std::fs::write(label.with_extension("title"), b"").unwrap();
+    engine.refresh_picker_hints();
+    let on = engine.core_legend_extra[0].1;
+    assert_eq!(on, picker_extra_hints(true)[0].w);
+    assert_ne!(on, off, "On and Off read differently");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_new_label_marks_the_carts_face_stale_and_drops_its_queued_render() {
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    let uri = "content://roms/doc/Late.gba";
+    engine.shelves[0] = Shelf::new(vec![
+        picker_test_cart(Platform::Gba, uri, None),
+        picker_test_cart(Platform::Gba, "content://roms/doc/Other.gba", None),
+    ]);
+    // Cart 0 has a drawn face; cart 1 only a render waiting on the workers.
+    let face = slot_ui::CartFace { rgba: vec![255; 4], w: 1, h: 1 };
+    let tex = engine.gpu.create_face(&face);
+    engine.shelves[0].set_face(0, tex);
+    engine.cart_render.request((0, 1), &engine.shelves[0].carts[1].clone(), false);
+    engine.cart_render.request((0, 0), &engine.shelves[0].carts[0].clone(), false);
+    assert!(engine.cart_render.queued((0, 0)));
+    engine.handle(Input::LabelChanged { uri: uri.into() });
+    assert!(engine.stale_faces.contains(&(0, 0)), "its drawn face is redrawn in place");
+    assert!(!engine.stale_faces.contains(&(0, 1)));
+    assert!(!engine.cart_render.queued((0, 0)), "an in-flight or queued render of the old state is dropped");
+    assert!(engine.cart_render.queued((0, 1)), "other carts are untouched");
+    // A cart with no drawn face is not marked: the next render reads the file.
+    engine.handle(Input::LabelChanged { uri: "content://roms/doc/Other.gba".into() });
+    assert!(!engine.stale_faces.contains(&(0, 1)));
+    assert!(!engine.cart_render.queued((0, 1)));
+    // An unknown cart is ignored.
+    engine.handle(Input::LabelChanged { uri: "content://nope".into() });
+}

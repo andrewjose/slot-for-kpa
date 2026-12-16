@@ -63,3 +63,18 @@ Not verified on a device: real Bluetooth reconnects, the Thor's two-identity beh
 Thor device checklist (Follow ON):
 - Xbox-mode pad on Port 1, wait more than 3 s, press the slot. key (it arrives from the gpio identity): Port 1 must stay on the Xbox pad, not go to the built-in controls.
 - Start a game from the Port 2 pad and press a Port 2 button while the cartridge goes in: Port 1 must not change.
+
+## 3.0.21: the SELECT screen's button hints
+
+On a cart in the shelf, SELECT opens the board / core picker. Its keys (names are the physical positions; with "swap A/B" A and B trade places):
+
+| Key | Does | Hint on screen |
+|---|---|---|
+| B (or SELECT) | close | Cancel |
+| Left / Right | move the chip between the two cores | Swap |
+| A | keep the chosen core | Choose |
+| X | file name band on/off for this cart | File names: On / Off |
+| Y | this game's Save Backups (not on launcher shelves) | Backups |
+| R1 | rescrape this game's label (new in 3.0.21; not Redo All Labels) | Rescrape label |
+
+The second row of hints (X, Y, R1) is new; X and Y worked before but nothing said so. R1 was unused in this screen. Details and layout: `docs/select-screen-prompts.md`.

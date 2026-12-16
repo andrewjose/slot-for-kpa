@@ -154,6 +154,17 @@ impl CartRender {
         }
     }
 
+    /// One cart's label changed on disk: a queued job for it carries a stale
+    /// cart, and an in-flight one may have read the folder before the file
+    /// existed. Forget both (an in-flight result is then discarded by
+    /// `ready`); the next `request` for the key draws it afresh.
+    pub(crate) fn invalidate_cart(&mut self, key: Key) {
+        self.pending.retain(|(k, _)| *k != key);
+        let (lock, _) = &*self.work;
+        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+        q.jobs.retain(|((k, _), _, _)| *k != key);
+    }
+
     /// Called every GL frame with the new navigation priorities.
     /// Only queued (not already decoding) artwork may be cancelled. This
     /// keeps the CPU/memory cap fixed while ensuring a freshly selected cart
@@ -312,5 +323,40 @@ mod tests {
         assert_eq!(accepted.0, (3, 0));
         assert!(renderer.ready().is_none());
         assert!(!renderer.queued((3, 0)));
+    }
+
+    #[test]
+    fn a_label_change_drops_queued_and_in_flight_work_for_that_cart_only() {
+        let work=Arc::new((Mutex::new(WorkQueue::default()),Condvar::new()));
+        let (completed, finished) = mpsc::channel();
+        let mut renderer = CartRender {
+            work:work.clone(), finished, pending: HashSet::new(), wanted: Vec::new(), epochs: [0; RACKS],
+        };
+        let cart = |uri: &str| slot_store::Cart {
+            platform: slot_store::Platform::Snes,
+            stem: "Game".into(), title: String::new(), code: String::new(),
+            rom: std::path::PathBuf::from(uri),
+            label: None, shell: None, battery: false,
+        };
+        renderer.request((2, 0), &cart("content://a"), false);
+        renderer.request((2, 1), &cart("content://b"), false);
+        // (2,0) is taken by a worker (in flight), (2,1) still waits.
+        let ((in_flight, epoch), _, _) = work.0.lock().unwrap().jobs.pop_front().unwrap();
+        assert_eq!(in_flight, (2, 0));
+        renderer.invalidate_cart((2, 0));
+        renderer.invalidate_cart((2, 1));
+        assert!(!renderer.queued((2, 0)) && !renderer.queued((2, 1)));
+        assert!(work.0.lock().unwrap().jobs.is_empty());
+        // The old in-flight result (label-less picture) is discarded ...
+        let face = || CartFace { rgba: vec![255; 4], w: 1, h: 1 };
+        completed.send((((2, 0), epoch), face(), None)).unwrap();
+        assert!(renderer.ready().is_none());
+        // ... and a new request for the same cart is accepted again.
+        renderer.request((2, 0), &cart("content://a"), false);
+        assert!(renderer.queued((2, 0)));
+        // Another cart's work is untouched by an invalidation.
+        renderer.request((2, 5), &cart("content://e"), false);
+        renderer.invalidate_cart((2, 0));
+        assert!(renderer.queued((2, 5)));
     }
 }

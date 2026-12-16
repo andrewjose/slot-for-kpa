@@ -41,6 +41,18 @@ internal object AutoCartLabels {
 
     /** Redo All Labels: this session's finished and failed carts are tried again. */
     fun forgetTries() = retry.forgetAll()
+
+    /** A per-game rescrape starts this cart afresh (label worker only). */
+    internal fun forgetOne(uri: String) = retry.reset(uri)
+
+    /** Carts that ran out of attempts get a fresh budget (bounded, no storm;
+     *  see AutoLabelRetryPolicy.rearmExhausted). Label worker only, called at
+     *  the start of a pass, which only runs on a validated network. */
+    fun rearmExhausted(): Int {
+        val now = android.os.SystemClock.elapsedRealtime()
+        return retry.rearmExhausted(now) + HomeCartLabels.rearmExhausted(now) +
+            DiscLabels.rearmExhausted(now)
+    }
     private const val INDEX_KEY = "@official-art-index"
     private var savedTotal = 0
     @Volatile private var batchDelayMs = NEXT_BATCH_MS
@@ -180,12 +192,16 @@ internal object AutoCartLabels {
     }
 
     /** Returns true if more bounded foreground work is pending, including retries. */
-    fun fill(context: Context, shouldContinue: () -> Boolean, onSaved: (String) -> Unit): Boolean {
+    fun fill(context: Context, shouldContinue: () -> Boolean, onSaved: (String) -> Unit,
+             only: String? = null): Boolean {
         if (!shouldContinue()) return false
         batchDelayMs = NEXT_BATCH_MS
         // The official GB/GBC/GBA art only: HomeCartLabels fetches the NES,
         // Super Nintendo and Mega Drive labels from ScreenScraper.
-        val games = CartStudioCatalog.games(context).filter { it.platform !in Systems.HOME_PLATFORMS }
+        // `only`: a per-game rescrape looks at that one cart.
+        val games = CartStudioCatalog.games(context).filter {
+            it.platform !in Systems.HOME_PLATFORMS && (only == null || it.uri == only)
+        }
         if (games.isEmpty()) {
             Log.i(TAG, "Deferred: cached ROM library not ready (zero indexed games)")
             return false
@@ -431,6 +447,73 @@ internal object AutoCartLabels {
         Log.i(TAG, "Art pass: attempted=$attempted, saved=$saved, fetched=$fetched, " +
             "no_official_match=$notFound, retryable_errors=$errors")
         return reschedule(pending, shouldContinue)
+    }
+
+    // ---------------------------------------------------------- rescrape ---
+
+    /**
+     * Per-game rescrape (select screen, 3.0.21). Queues a scrape of THIS game
+     * only and returns true once it is queued; false when refused: a label
+     * he picked himself is protected unless [force], and a platform no label
+     * pass knows is unsupported (ask [LabelRescrape.refusal] for which).
+     *
+     * Nothing is touched yet: the old label stays on the shelf until
+     * [runRescrapes] (on the label worker, via MainActivity.startAutoCartLabels)
+     * sets it aside and scrapes. Safe from any thread.
+     */
+    fun rescrapeOne(context: Context, uri: String, platform: String, force: Boolean): Boolean {
+        val refusal = LabelRescrape.refusal(context.filesDir, uri, platform, force)
+        if (refusal != null) {
+            Log.i(TAG, "Rescrape refused ($refusal) [$platform] ${uri.takeLast(60)}")
+            return false
+        }
+        val queued = LabelRescrape.enqueue(LabelRescrape.Request(uri, platform, force))
+        Log.i(TAG, "Rescrape ${if (queued) "queued" else "already queued"} [$platform] force=$force")
+        return true
+    }
+
+    /**
+     * Runs the queued rescrapes, one game at a time, on the label worker
+     * (the passes' retry state is single-threaded). Each one: set the old label
+     * aside, forget "already tried", run the platform's pass for that one
+     * game, then keep the new label or put the old one back. [onDone] gets
+     * (uri, platform, newLabelSaved); an interrupted run is queued again.
+     */
+    fun runRescrapes(context: Context, shouldContinue: () -> Boolean,
+                     onSaved: (String) -> Unit,
+                     onDone: (uri: String, platform: String, saved: Boolean) -> Unit) {
+        while (shouldContinue()) {
+            val request = LabelRescrape.poll() ?: return
+            val (uri, platform) = request.uri to request.platform
+            val pass = LabelRescrape.passFor(platform) ?: continue
+            try {
+                if (!LabelRescrape.stash(context.filesDir, uri, request.force)) {
+                    Log.w(TAG, "Rescrape: label could not be set aside [$platform]")
+                    onDone(uri, platform, false)
+                    continue
+                }
+                forgetOne(uri)
+                HomeCartLabels.forgetOne(context, uri)
+                DiscLabels.forgetOne(context, uri)
+                when (pass) {
+                    LabelRescrape.Pass.HANDHELD -> fill(context, shouldContinue, onSaved, uri)
+                    LabelRescrape.Pass.HOME -> HomeCartLabels.fill(context, shouldContinue, onSaved, uri)
+                    LabelRescrape.Pass.DISC -> DiscLabels.fill(context, shouldContinue, onSaved, uri)
+                }
+                val saved = LabelRescrape.settle(context.filesDir, uri)
+                if (!saved && !shouldContinue()) {
+                    // Interrupted (a game started): the old label is back, try again later.
+                    LabelRescrape.requeue(request)
+                    return
+                }
+                Log.i(TAG, "RESCRAPE_RESULT ${if (saved) "SAVED" else "NOT_SAVED"} [$platform]")
+                onDone(uri, platform, saved)
+            } catch (error: Exception) {
+                Log.w(TAG, "Rescrape failed [$platform]", error)
+                LabelRescrape.settle(context.filesDir, uri)
+                onDone(uri, platform, false)
+            }
+        }
     }
 
     /** Cart Studio's pictures for a Game Boy family cart: the real label as

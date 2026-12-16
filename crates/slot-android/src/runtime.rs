@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::{c_char, c_void, CString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
@@ -115,6 +115,9 @@ enum Input {
     AudioBack,
     ReloadVisuals,
     ReloadCartLabel { uri: String },
+    /// An automatic label was saved for this cart (nativeLabelChanged): its
+    /// face is redrawn on the render workers, never on the GL thread.
+    LabelChanged { uri: String },
     /// Settings > Reset to Fresh Install, confirmed: then slot. restarts.
     ResetSettings,
     /// A button of the Thor's lower-screen panel (LowerScreenPanel.kt), by
@@ -150,6 +153,11 @@ const CLOUD_SAVES_ACTION: i32 = 57;
 const SAVE_BACKUPS_ACTION: i32 = 58;
 /// Library > Clean Up Save Names (3.0.19).
 const CLEAN_SAVE_NAMES_ACTION: i32 = 59;
+/// The SELECT menu's R1: rescrape the selected game's label (3.0.21). The
+/// game is in RESCRAPE_REQUEST as JSON {"uri","platform"} (Kotlin's
+/// Systems name), taken by nativePollRescrape.
+const RESCRAPE_LABEL_ACTION: i32 = 60;
+pub(crate) static RESCRAPE_REQUEST: Mutex<Option<String>> = Mutex::new(None);
 
 /// The SAVE_SYNC event for a flushed save. `exited` is true only when the
 /// game was ejected (Android then updates the mirror and may snapshot).
@@ -175,6 +183,16 @@ fn save_menu_payload(uri: &str, platform: Platform, core: &str, playing: bool) -
         .map(|e| e.filename.clone()).unwrap_or_default();
     serde_json::json!({"uri": uri, "platform": platform.name(), "core": core,
         "file": file, "playing": playing}).to_string()
+}
+
+/// The SELECT menu's second hint row: X (the file name band, with its state),
+/// Y (this game's Save Backups) and R1 (rescrape this game's label).
+pub(crate) fn picker_extra_hints(name_band_on: bool) -> [slot_ui::UndoFace; 3] {
+    [
+        hint_face("X", if name_band_on { "File names: On" } else { "File names: Off" }),
+        hint_face("Y", "Backups"),
+        hint_face("R1", "Rescrape label"),
+    ]
 }
 
 /// The hand-off text for a launcher shelf's game: the shelf's directory name
@@ -1716,6 +1734,12 @@ struct Engine {
     home_chip_blanks: [slot_gfx::TexId; 6],
     chip_shadow: slot_gfx::TexId,
     core_legend_faces: [(slot_gfx::TexId, u32); 3],
+    /// The picker's second hint row: X File names (On/Off), Y Backups,
+    /// R1 Rescrape label (3.0.21).
+    core_legend_extra: [(slot_gfx::TexId, u32); 3],
+    /// Faces drawn before their cart's label changed: kept on screen until
+    /// the worker's new face replaces them in place (key = shelf, index).
+    stale_faces: HashSet<(usize, usize)>,
     a_down_at: Option<Instant>,
     home_launch_held: bool,
     fresh_launch: bool,
@@ -2180,6 +2204,11 @@ impl Engine {
             (texture, face.w)
         });
 
+        let core_legend_extra = picker_extra_hints(true).map(|face| {
+            let texture = gpu.create_face(&face);
+            (texture, face.w)
+        });
+
         // Use the original Slot toast faces and HUD, not Android text banners.
         let mut hud = Hud::new();
         let toasts = Toast::all().into_iter().map(|toast| {
@@ -2410,6 +2439,8 @@ impl Engine {
             home_chip_blanks,
             chip_shadow,
             core_legend_faces,
+            core_legend_extra,
+            stale_faces: HashSet::new(),
             a_down_at: None,
             home_launch_held: false,
             fresh_launch: false,
@@ -3816,6 +3847,7 @@ impl Engine {
             }
             Input::StudioArt { uri, real, logo, kind, name } => self.studio_art(uri, real, logo, kind, name),
             Input::ReloadCartLabel { uri } => self.reload_cart_label(&uri),
+            Input::LabelChanged { uri } => self.refresh_cart_label(&uri),
             Input::ResetSettings => self.reset_to_fresh_install(),
             Input::TouchAction { action, pressed } => {
                 // Only while a game runs: the panel shows only then, but a
@@ -4933,6 +4965,9 @@ impl Engine {
                                                 picker.press(Press::Back, now);
                                             }
                                         }
+                                        // R1: rescrape THIS game's label (Android's
+                                        // label worker; a label he picked stays).
+                                        103 => self.request_label_rescrape(),
                                         97 | 109 => { picker.press(Press::Back, now); }
                                         _ => {}
                                     }
@@ -4992,6 +5027,7 @@ impl Engine {
                             if self.picker_lid_ready() { picker.start(now); }
                             self.picker = Some(picker);
                             self.overlay = ShelfOverlay::Core;
+                            self.refresh_picker_hints();
                             return;
                         }
                         102 | 103 if !self.inserted => {
@@ -5154,6 +5190,35 @@ impl Engine {
         }
     }
 
+    /// An automatic label was saved for a cart (nativeLabelChanged). Cheap by
+    /// design: nothing is decoded here. Every face of the cart (system shelf,
+    /// Recents, Favorites) is marked stale and its queued or in-flight render
+    /// is dropped; `prepare_visible` requests a fresh one on the render
+    /// workers when the cart is wanted, and the result is uploaded into the
+    /// same texture. This also covers a cart whose first face was still being
+    /// drawn when the label landed (`reload_cart_label` skips a cart with no
+    /// texture, and the in-flight face then stayed label-less).
+    fn refresh_cart_label(&mut self, uri: &str) {
+        let mut keys = Vec::new();
+        for (sid, shelf) in self.shelves.iter_mut().enumerate() {
+            for index in 0..shelf.carts.len() {
+                if shelf.carts[index].rom.to_string_lossy() != uri { continue; }
+                // The label may be disc art where there was a box: the cart
+                // then changes shape (the redrawn face resizes its texture).
+                slot_ui::refresh_disc_shell(&mut shelf.carts[index]);
+                shelf.refresh_body(index);
+                keys.push((sid, index));
+            }
+        }
+        for key in keys {
+            self.cart_render.invalidate_cart(key);
+            if self.shelves[key.0].face(key.1).is_some() { self.stale_faces.insert(key); }
+            if let Some(material) = self.clear_material.as_mut() {
+                if material.key == key { material.key = (usize::MAX, usize::MAX); }
+            }
+        }
+    }
+
     fn prepare_visible(&mut self) {
         // During scrolling cap uploads to one per frame and never work on
         // background disk tasks on the OpenGL thread.
@@ -5174,7 +5239,14 @@ impl Engine {
                     self.upload_clear_material((shelf_id,index),layers);
                 }
             }
-            if self.shelves[shelf_id].face(index).is_some() {continue}
+            if let Some(existing) = self.shelves[shelf_id].face(index) {
+                // A face drawn before its label changed: the new one goes into
+                // the same texture, so the old picture stays until then.
+                if self.stale_faces.remove(&(shelf_id, index)) {
+                    self.gpu.update_face(existing, &face);
+                }
+                continue
+            }
             let texture = if self.texture_cache.len() >= CART_TEXTURE_CACHE_CAPACITY {
                 // Pin selected +/- one cart from each nonempty shelf (up to
                 // 15 across GBA/GB/GBC/Recents/Favorites). Preserve warm art
@@ -5188,6 +5260,7 @@ impl Engine {
                 if let Some(shelf) = self.shelves.get_mut(old_shelf) {
                     shelf.take_face(old_index);
                 }
+                self.stale_faces.remove(&(old_shelf, old_index));
                 self.gpu.update_face(tex, &face);
                 tex
             } else {
@@ -5275,7 +5348,7 @@ impl Engine {
                         self.texture_cache.push_back(entry);
                     }
                 }
-                if !wants_material {continue;}
+                if !wants_material && !self.stale_faces.contains(&(sid, index)) {continue;}
             }
             // A freshly configured AVD has no ROMs yet. Skip the empty
             // shelf instead of indexing carts[0] and aborting the GL thread.
@@ -6841,6 +6914,13 @@ impl Engine {
     }
     // Preserve cart textures/material across Recents or Favorites reorder.
     fn rekey_rack_visuals(&mut self, rack:usize, moves:&[(usize,usize)]) {
+        let stale: Vec<_> = self.stale_faces.iter().filter(|k| k.0==rack).copied().collect();
+        for key in stale {
+            self.stale_faces.remove(&key);
+            if let Some((_,new))=moves.iter().find(|(old,_)|*old==key.1) {
+                self.stale_faces.insert((rack,*new));
+            }
+        }
         for (shelf,index,_) in &mut self.texture_cache {
             if *shelf!=rack {continue;}
             if let Some((_,new))=moves.iter().find(|(old,_)|*old==*index) {
@@ -8104,7 +8184,25 @@ impl Engine {
             let height = HINT_H as f32 * scale;
             out.push(Draw::Tex {
                 x: x.round(),
-                y: 386.0 + (HINT_H as f32 - height) / 2.0,
+                y: crate::core_legend::ROW_Y[0] + (HINT_H as f32 - height) / 2.0,
+                w: w as f32 * scale,
+                h: height,
+                tex,
+                alpha: lift,
+            });
+        }
+        // Second row: X File names, Y Backups (not on a launcher shelf: no
+        // slot-managed saves), R1 Rescrape label.
+        let launcher = shelf.carts.get(shelf.index).is_some_and(|c| c.platform.external());
+        let shown: Vec<(slot_gfx::TexId, u32)> = self.core_legend_extra.iter().enumerate()
+            .filter(|(i, _)| !(launcher && *i == 1))
+            .map(|(_, f)| *f).collect();
+        let widths: Vec<u32> = shown.iter().map(|(_, w)| w.saturating_sub(HINT_EDGE)).collect();
+        for ((tex, w), (x, scale)) in shown.into_iter().zip(crate::core_legend::extra_row(&widths)) {
+            let height = HINT_H as f32 * scale;
+            out.push(Draw::Tex {
+                x: x.round(),
+                y: crate::core_legend::ROW_Y[1] + (HINT_H as f32 - height) / 2.0,
                 w: w as f32 * scale,
                 h: height,
                 tex,
