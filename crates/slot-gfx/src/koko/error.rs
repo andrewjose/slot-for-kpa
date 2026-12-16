@@ -18,6 +18,8 @@ pub enum KokoError {
     Fbo { pass: String, status: u32 },
     TooBig { w: u32, h: u32, max: u32 },
     TooMuchMemory(usize),
+    /// The new chain fits alone, but not next to the current one (build-then-swap).
+    OverBudgetWithCurrent { new: usize, current: usize },
     GlError(u32),
     BlackOutput,
 }
@@ -41,6 +43,12 @@ impl fmt::Display for KokoError {
             KokoError::Fbo { pass, status } => write!(f, "framebuffer {pass} incomplete (0x{status:x})"),
             KokoError::TooBig { w, h, max } => write!(f, "target {w}x{h} exceeds {max}"),
             KokoError::TooMuchMemory(b) => write!(f, "targets need {b} bytes, over the budget"),
+            KokoError::OverBudgetWithCurrent { new, current } => {
+                let mib = |b: usize| b as f64 / (1024.0 * 1024.0);
+                write!(f, "targets need {:.1} MiB while the current preset still holds {:.1} MiB: over the {} MiB budget \
+                           (keeping the current preset; switch to a builtin shader first, or lower the screen size)",
+                       mib(*new), mib(*current), super::manifest::BUDGET_BYTES >> 20)
+            }
             KokoError::GlError(e) => write!(f, "GL error 0x{e:x}"),
             KokoError::BlackOutput => write!(f, "chain output is black"),
         }

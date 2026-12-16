@@ -9,6 +9,7 @@ use super::manifest::{Checked, MemberType, Src};
 use super::ubo::{self, Ctx};
 use gl::types::{GLint, GLuint};
 use std::ffi::CString;
+use std::sync::Arc;
 use std::time::Instant;
 
 const SAMPLER_2D: u32 = 0x8B5E;
@@ -35,8 +36,9 @@ pub(crate) struct PassProgram {
 
 pub(crate) struct ProgramSet {
     pub set: String,
-    /// Identity of the library the programs came from (Arc pointer).
-    pub lib_id: usize,
+    /// The library the programs were built from. A chain is only ever built
+    /// from (and run with) programs of its own library (review F1).
+    pub lib: Arc<KokoLibrary>,
     pub passes: Vec<PassProgram>,
     pub compile_ms: u32,
     lost: bool,
@@ -87,10 +89,10 @@ fn layout(pass: &str, member: &str, msg: String) -> KokoError {
 }
 
 impl ProgramSet {
-    pub fn build(lib: &KokoLibrary, lib_id: usize, set: &str) -> Result<Self, KokoError> {
+    pub fn build(lib: &Arc<KokoLibrary>, set: &str) -> Result<Self, KokoError> {
         let chk = &lib.checked;
         let started = Instant::now();
-        let mut ps = ProgramSet { set: set.to_string(), lib_id, passes: Vec::with_capacity(chk.m.passes.len()), compile_ms: 0, lost: false };
+        let mut ps = ProgramSet { set: set.to_string(), lib: lib.clone(), passes: Vec::with_capacity(chk.m.passes.len()), compile_ms: 0, lost: false };
         for (i, pass) in chk.m.passes.iter().enumerate() {
             let (vs_src, fs_src) = lib.glsl.get(&(set.to_string(), i))
                 .ok_or_else(|| KokoError::Manifest(format!("no GLSL for set {set} pass {i}")))?;
@@ -107,9 +109,13 @@ impl ProgramSet {
         Ok(ps)
     }
 
+    /// True when these programs came from `lib` (same loaded bundle).
+    pub fn is_from(&self, lib: &Arc<KokoLibrary>) -> bool {
+        Arc::ptr_eq(&self.lib, lib)
+    }
+
     /// Program state that depends on sizes, params, aspect: every static push member.
-    pub fn apply_statics(&self, chk: &Checked, c: &Ctx) {
-        let _ = chk;
+    pub fn apply_statics(&self, c: &Ctx) {
         for (i, p) in self.passes.iter().enumerate() {
             unsafe {
                 gl::UseProgram(p.prog);

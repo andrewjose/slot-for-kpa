@@ -353,25 +353,30 @@ impl KokoRunner {
 
     /// Reallocate targets on an input size or V change; reapply statics on an aspect change.
     fn fit_to(&mut self, input: (u32, u32), v: (u32, u32), aspect: f32) -> Result<(), KokoError> {
-        let (Some(lib), Some(chain), Some(progs), Some(caps)) =
-            (self.lib.clone(), self.chain.as_ref(), self.programs.as_ref(), self.caps) else { return Ok(()) };
-        let chk = &lib.checked;
+        // The chain's own library, never `self.lib`: after a failed switch to
+        // another bundle `self.lib` is the new one while chain + programs are
+        // still the old ones (review F1).
+        let (Some(chain), Some(progs), Some(caps)) = (self.chain.as_mut(), self.programs.as_ref(), self.caps) else {
+            return Ok(());
+        };
+        if !progs.is_from(&chain.lib) {
+            return Err(KokoError::Manifest("internal: programs do not match the chain's bundle".into()));
+        }
         if chain.input == input && chain.v == v {
             if chain.aspect != aspect {
-                let c = self.chain.as_mut().expect("checked");
-                c.aspect = aspect;
-                c.apply_statics(chk, progs);
+                chain.aspect = aspect;
+                chain.apply_statics(progs)?;
                 self.dirty = true;
             }
             return Ok(());
         }
         check_v(v, caps.max_texture)?;
         let spec = ChainSpec { preset: chain.preset, values: chain.values.clone(), input, v, aspect, fps: chain.fps,
-                               max_texture: caps.max_texture, progs };
+                               max_texture: caps.max_texture, progs, held_bytes: 0 };
         // The old chain goes first: two full chains at once only during a preset switch.
         self.chain = None;
-        let mut fresh = KokoChain::new(chk, spec)?;
-        fresh.apply_statics(chk, progs);
+        let mut fresh = KokoChain::new(spec)?;
+        fresh.apply_statics(progs)?;
         check()?;
         let bytes = fresh.fbo_bytes;
         self.chain = Some(fresh);
@@ -387,7 +392,6 @@ impl KokoRunner {
     fn build(&mut self, game: gl::types::GLuint, input: (u32, u32), v: (u32, u32), aspect: f32) -> Result<(), KokoError> {
         drain_errors();
         let lib = self.lib.clone().ok_or_else(|| KokoError::Manifest("no bundle loaded".into()))?;
-        let lib_id = Arc::as_ptr(&lib) as usize;
         let chk = &lib.checked;
         let spec = self.spec.clone().ok_or_else(|| KokoError::Manifest("no spec".into()))?;
         let preset = chk.preset(&spec.preset).ok_or_else(|| KokoError::UnknownPreset(spec.preset.clone()))?;
@@ -401,12 +405,12 @@ impl KokoRunner {
         };
         check_v(v, caps.max_texture)?;
         let set = chk.m.presets[preset].glsl_set.clone();
-        let reuse = self.programs.as_ref().is_some_and(|p| p.set == set && p.lib_id == lib_id);
+        let reuse = self.programs.as_ref().is_some_and(|p| p.set == set && p.is_from(&lib));
         let started = Instant::now();
         let new_progs = if reuse {
             None
         } else {
-            let p = ProgramSet::build(&lib, lib_id, &set)?;
+            let p = ProgramSet::build(&lib, &set)?;
             self.programs_compiled += p.passes.len() as u32;
             Some(p)
         };
@@ -417,10 +421,13 @@ impl KokoRunner {
         };
         let built = Instant::now();
         let values = chk.resolve_values(preset, &spec.params);
-        let cs = ChainSpec { preset, values, input, v, aspect, fps: spec.original_fps, max_texture: caps.max_texture, progs };
+        // The current chain stays alive until the swap: old + new must fit the budget (review F5).
+        let held_bytes = self.chain.as_ref().map_or(0, |c| c.fbo_bytes);
+        let cs = ChainSpec { preset, values, input, v, aspect, fps: spec.original_fps, max_texture: caps.max_texture, progs,
+                             held_bytes };
         let attempt = (|| -> Result<(KokoChain, GpuTimer, u32, u32), KokoError> {
-            let mut chain = KokoChain::new(chk, cs)?;
-            chain.apply_statics(chk, progs);
+            let mut chain = KokoChain::new(cs)?;
+            chain.apply_statics(progs)?;
             check()?;
             let build_ms = built.elapsed().as_millis() as u32;
             let warm = Instant::now();
@@ -442,7 +449,8 @@ impl KokoRunner {
                 // Reused programs got the new statics: give them back to the old chain.
                 if reuse {
                     if let (Some(old), Some(p)) = (self.chain.as_mut(), self.programs.as_ref()) {
-                        old.apply_statics(chk, p);
+                        // Same library (reuse): cannot mismatch; an error would only skip the restore.
+                        let _ = old.apply_statics(p);
                     }
                 }
                 drop(new_progs);

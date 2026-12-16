@@ -361,6 +361,190 @@ fn preset_switch_reuses_programs() {
     assert_eq!(gl_error(), gl::NO_ERROR);
 }
 
+/// A second bundle, different from the fixture: one more pass (a copy of
+/// `final`, so 4 passes instead of 3) and, when `broken`, a fragment shader
+/// that does not compile. Written to a fresh temp dir.
+fn four_pass_copy(tag: &str, broken: bool) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("koko-mini-4pass-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("glsl/std")).unwrap();
+    for f in std::fs::read_dir(fixture().join("glsl/std")).unwrap().flatten() {
+        std::fs::copy(f.path(), dir.join("glsl/std").join(f.file_name())).unwrap();
+    }
+    for ext in ["vert", "frag"] {
+        std::fs::copy(dir.join(format!("glsl/std/final.{ext}.glsl")), dir.join(format!("glsl/std/final2.{ext}.glsl"))).unwrap();
+    }
+    if broken {
+        let frag = dir.join("glsl/std/final2.frag.glsl");
+        let text = std::fs::read_to_string(&frag).unwrap().replace("FragColor = vec4(clamp", "FragColor = vec4(clamp(");
+        std::fs::write(&frag, text).unwrap();
+    }
+    let mut m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(fixture().join("manifest.json")).unwrap()).unwrap();
+    let mut extra = m["passes"][2].clone();
+    extra["index"] = 3.into();
+    extra["name"] = "final2".into();
+    extra["alias"] = "p3".into();
+    extra["vert"] = "final2.vert.glsl".into();
+    extra["frag"] = "final2.frag.glsl".into();
+    m["passes"].as_array_mut().unwrap().push(extra);
+    m["bundle_id"] = format!("koko-mini-4pass-{tag}").into();
+    m["files"] = serde_json::json!([]);
+    std::fs::write(dir.join("manifest.json"), m.to_string()).unwrap();
+    dir
+}
+
+/// Review F1: a failed switch to a different bundle keeps the old chain, but
+/// the runner then held the new library. The next input size or V change
+/// rebuilt the chain from the new manifest with the old programs and panicked
+/// (chain.rs index out of bounds), which aborts the app from JNI.
+#[test]
+fn failed_switch_to_other_bundle_then_resize() {
+    let _g = lock();
+    let (surface, mut gpu) = es();
+    let px = flat_xrgb(W, H, [150, 120, 90]);
+    gpu.set_koko(Some(spec("light")));
+    frame(&mut gpu, Some(&px));
+    assert_eq!(applied(&gpu.take_koko_events()), 1);
+    let a = mean(&gpu.koko_output().unwrap().2);
+
+    // Bundle B: 4 passes, does not compile.
+    let root_b = four_pass_copy("broken", true);
+    gpu.set_koko(Some(KokoSpec { root: root_b.clone(), preset: "light".into(), params: vec![], original_fps: 60.0 }));
+    frame(&mut gpu, Some(&px));
+    let ev = gpu.take_koko_events();
+    assert!(matches!(&failed(&ev)[..], [KokoError::Compile { .. }]), "{ev:?}");
+    assert!(gpu.koko_active(), "A keeps drawing");
+
+    // Input size change: A is rebuilt from A's own manifest.
+    let tall = flat_xrgb(W, 240, [150, 120, 90]);
+    for _ in 0..2 {
+        gpu.upload_game_sized(&tall, (W, 240));
+        gpu.begin_frame();
+        gpu.draw_list(&[Draw::Game]);
+    }
+    let ev = gpu.take_koko_events();
+    assert!(ev.iter().any(|e| matches!(e, KokoEvent::Resized { input: (256, 240), v: (960, 640), .. })), "{ev:?}");
+    assert!(failed(&ev).is_empty(), "{ev:?}");
+    assert!(gpu.koko_active());
+    let (w, h, out) = gpu.koko_output().unwrap();
+    assert_eq!((w, h), (960, 640));
+    assert!(mean(&out) > 20.0);
+
+    // V change.
+    gpu.fit((800, 600));
+    // 40 runs: the feedback pass restarts from black after a resize and settles.
+    for _ in 0..40 {
+        gpu.upload_game_sized(&tall, (W, 240));
+        gpu.begin_frame();
+        gpu.draw_list(&[Draw::Game]);
+    }
+    let ev = gpu.take_koko_events();
+    let v2 = ev.iter().find_map(|e| match e { KokoEvent::Resized { v, .. } => Some(*v), _ => None });
+    let v2 = v2.unwrap_or_else(|| panic!("no Resized for the V change: {ev:?}"));
+    assert_eq!(v2.0, 800, "{ev:?}");
+    assert!(failed(&ev).is_empty(), "{ev:?}");
+    assert!(gpu.koko_active());
+    let (w, h, out) = gpu.koko_output().unwrap();
+    assert_eq!((w, h), v2);
+    assert_eq!(gpu.koko_stats().program_ids.len(), 3, "A's programs");
+    assert!(mean(&out) > 20.0 && a > 20.0);
+    let got = mean(&out);
+    assert_eq!(gl_error(), gl::NO_ERROR);
+
+    // A working bundle B with a different pass count still switches cleanly.
+    let root_ok = four_pass_copy("ok", false);
+    gpu.set_koko(Some(KokoSpec { root: root_ok.clone(), preset: "light".into(), params: vec![], original_fps: 60.0 }));
+    frame(&mut gpu, Some(&px));
+    let ev = gpu.take_koko_events();
+    assert_eq!(applied(&ev), 1, "{ev:?}");
+    assert_eq!(gpu.koko_stats().program_ids.len(), 4);
+    gpu.fit((960, 640));
+    frame(&mut gpu, Some(&px));
+    assert!(failed(&gpu.take_koko_events()).is_empty());
+    assert_eq!(gl_error(), gl::NO_ERROR);
+    let _ = std::fs::remove_dir_all(root_b);
+    let _ = std::fs::remove_dir_all(root_ok);
+    // GL is process global: the reference gets its own context after this one is gone.
+    drop(gpu);
+    drop(surface);
+    // The same frame sequence on A alone gives the same picture.
+    {
+        let (_s2, mut reference) = es();
+        reference.set_koko(Some(spec("light")));
+        frame(&mut reference, Some(&px));
+        frame(&mut reference, Some(&px));
+        for _ in 0..2 {
+            reference.upload_game_sized(&tall, (W, 240));
+            reference.begin_frame();
+            reference.draw_list(&[Draw::Game]);
+        }
+        reference.fit((800, 600));
+        for _ in 0..40 {
+            reference.upload_game_sized(&tall, (W, 240));
+            reference.begin_frame();
+            reference.draw_list(&[Draw::Game]);
+        }
+        let want = reference.koko_output().unwrap();
+        assert_eq!((want.0, want.1), v2);
+        let d = got - mean(&want.2);
+        assert!(d.abs() < 0.5, "still A's look: {got} vs {}", mean(&want.2));
+    }
+}
+
+/// Review F5: during build-then-swap the old chain is still alive, so old +
+/// new targets must fit the 256 MiB budget together. A new chain that fits
+/// alone but not next to the current one is refused and the current one kept.
+#[test]
+fn switch_refused_when_old_and_new_exceed_the_budget() {
+    const BUDGET: usize = 256 << 20;
+    let _g = lock();
+    let (_s, mut gpu) = es();
+    // A big input makes the mini fixture's source-scaled RGBA16F targets heavy.
+    let (bw, bh) = (1600, 1600);
+    let big = flat_xrgb(bw, bh, [150, 120, 90]);
+    let step = |gpu: &mut Compositor| {
+        gpu.upload_game_sized(&big, (bw, bh));
+        gpu.begin_frame();
+        gpu.draw_list(&[Draw::Game]);
+    };
+    gpu.set_koko(Some(spec("light")));
+    step(&mut gpu);
+    let ev = gpu.take_koko_events();
+    let held = ev.iter().find_map(|e| match e { KokoEvent::Applied { fbo_bytes, .. } => Some(*fbo_bytes), _ => None });
+    let held = held.unwrap_or_else(|| panic!("light not applied: {ev:?}"));
+    assert!(held <= BUDGET && 2 * held > BUDGET, "test needs one chain under and two over the budget: {held}");
+    let light = mean(&gpu.koko_output().unwrap().2);
+
+    // Same input, same targets: fits alone, not next to the current chain.
+    gpu.set_koko(Some(spec("mini-nofb")));
+    step(&mut gpu);
+    let ev = gpu.take_koko_events();
+    assert_eq!(applied(&ev), 0, "{ev:?}");
+    let errs = failed(&ev);
+    match &errs[..] {
+        [e @ KokoError::OverBudgetWithCurrent { new, current }] => {
+            assert_eq!(*current, held);
+            assert!(*new <= BUDGET && new + current > BUDGET);
+            let msg = e.to_string();
+            assert!(msg.contains("budget") && msg.contains("current preset"), "{msg}");
+        }
+        e => panic!("expected OverBudgetWithCurrent, got {e:?}"),
+    }
+    assert!(gpu.koko_active(), "the current chain is kept");
+    let kept = mean(&gpu.koko_output().unwrap().2);
+    // Odd FrameCount darkens bands (~7% of the mean); mini-nofb would be under 0.8x.
+    assert!(kept > light * 0.88 && kept < light * 1.12, "still the light look: {kept} vs {light}");
+    assert_eq!(gl_error(), gl::NO_ERROR);
+
+    // With nothing held, the same preset fits.
+    gpu.set_koko(None);
+    gpu.set_koko(Some(spec("mini-nofb")));
+    step(&mut gpu);
+    let ev = gpu.take_koko_events();
+    assert_eq!(applied(&ev), 1, "{ev:?}");
+    assert_eq!(gl_error(), gl::NO_ERROR);
+}
+
 #[test]
 fn real_context_loss_rebuilds_the_chain() {
     let _g = lock();

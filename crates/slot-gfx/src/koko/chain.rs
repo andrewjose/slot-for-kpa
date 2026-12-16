@@ -1,6 +1,7 @@
 //! One built chain: targets, samplers, UBO, quad; the per-frame run (plan 2.5).
 
 use super::error::KokoError;
+use super::library::KokoLibrary;
 use super::manifest::{self, Checked, TexSrc};
 use super::program::ProgramSet;
 use super::samplers::SamplerCache;
@@ -8,6 +9,7 @@ use super::targets::Target;
 use super::timer::{GpuTimer, Mode};
 use super::ubo::{Ctx, UboImage};
 use gl::types::GLuint;
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 struct RunBind {
@@ -20,6 +22,10 @@ struct RunBind {
 const QUAD: [f32; 8] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0];
 
 pub(crate) struct KokoChain {
+    /// The library this chain was built from (the same one as its programs).
+    /// Resizes rebuild from this one, never from the runner's current library,
+    /// which may already be a newer bundle that failed to build (review F1).
+    pub lib: Arc<KokoLibrary>,
     pub targets: Vec<Target>,
     blank: GLuint,
     samplers: SamplerCache,
@@ -52,13 +58,29 @@ pub(crate) struct ChainSpec<'a> {
     pub fps: f32,
     pub max_texture: u32,
     pub progs: &'a ProgramSet,
+    /// Target bytes another chain still holds while this one is built
+    /// (build-then-swap). Old + new must fit the budget together (review F5).
+    pub held_bytes: usize,
+}
+
+fn mismatch(what: &str) -> KokoError {
+    KokoError::Manifest(format!("internal: {what} do not match the chain's bundle"))
 }
 
 impl KokoChain {
     /// Allocate everything. Any error drops the partly built chain, which
     /// deletes every name it made.
-    pub fn new(chk: &Checked, s: ChainSpec) -> Result<Self, KokoError> {
+    /// The manifest is always the programs' own (`s.progs.lib`).
+    pub fn new(s: ChainSpec) -> Result<Self, KokoError> {
+        let lib = s.progs.lib.clone();
+        let chk: &Checked = &lib.checked;
         let passes = &chk.m.passes;
+        if passes.is_empty() || s.progs.passes.len() != passes.len() || chk.binds.len() != passes.len() {
+            return Err(mismatch("programs"));
+        }
+        if s.preset >= chk.m.presets.len() {
+            return Err(KokoError::Manifest(format!("preset index {} out of range", s.preset)));
+        }
         let sizes = manifest::pass_sizes(&chk.scales(s.preset), s.input, s.v);
         let max = s.max_texture.max(1);
         for &(w, h) in &sizes {
@@ -68,10 +90,12 @@ impl KokoChain {
         }
         let bytes = manifest::target_bytes(passes, &sizes);
         manifest::check_budget(bytes)?;
-        let ubo_def = chk.m.ubo.as_ref().expect("validated");
+        manifest::check_budget_with(bytes, s.held_bytes)?;
+        let ubo_def = chk.m.ubo.as_ref().ok_or_else(|| mismatch("UBO"))?;
+        let ubo = UboImage::new(s.progs.ubo_bytes(ubo_def.size), &chk.ubo);
         let mut c = KokoChain {
-            targets: Vec::with_capacity(passes.len()), blank: 0, samplers: SamplerCache::default(),
-            ubo: UboImage::new(s.progs.ubo_bytes(ubo_def.size), &chk.ubo), vbo: 0, binds: Vec::with_capacity(passes.len()),
+            lib: lib.clone(), targets: Vec::with_capacity(passes.len()), blank: 0, samplers: SamplerCache::default(),
+            ubo, vbo: 0, binds: Vec::with_capacity(passes.len()),
             units_used: 0, parity: 0, input: s.input, v: s.v, aspect: s.aspect, fps: s.fps, sizes,
             preset: s.preset, values: s.values, fbo_bytes: 0, last: None, lost: false,
         };
@@ -96,6 +120,9 @@ impl KokoChain {
         }
         for (i, p) in passes.iter().enumerate() {
             let prog = &s.progs.passes[i];
+            if prog.sampler_active.len() != p.samplers.len() || chk.binds[i].len() != p.samplers.len() {
+                return Err(mismatch("sampler lists"));
+            }
             let mut list = Vec::with_capacity(p.samplers.len());
             for (k, b) in p.samplers.iter().enumerate() {
                 if !prog.sampler_active[k] {
@@ -103,6 +130,13 @@ impl KokoChain {
                 }
                 // Mode S LUTs are 1x1 without mips: never a mipmap sampler for them.
                 let src = chk.binds[i][k];
+                let in_range = match src {
+                    TexSrc::Output(j) | TexSrc::Feedback(j) => j < passes.len(),
+                    _ => true,
+                };
+                if !in_range {
+                    return Err(mismatch("sampler sources"));
+                }
                 let mip = b.mipmap && !matches!(src, TexSrc::Lut(_));
                 let sampler = c.samplers.get(b.filter, b.wrap, mip);
                 list.push(RunBind { unit: k as u32, src, sampler });
@@ -115,16 +149,22 @@ impl KokoChain {
     }
 
     /// The UBO image and every program's static push members for this chain.
-    pub fn apply_statics(&mut self, chk: &Checked, progs: &ProgramSet) {
+    /// `progs` must be the programs the chain was built with.
+    pub fn apply_statics(&mut self, progs: &ProgramSet) -> Result<(), KokoError> {
+        if !progs.is_from(&self.lib) {
+            return Err(mismatch("programs"));
+        }
+        let lib = self.lib.clone();
         let sizes = std::mem::take(&mut self.sizes);
         let values = std::mem::take(&mut self.values);
         {
             let c = Ctx { sizes: &sizes, input: self.input, v: self.v, values: &values, aspect: self.aspect, fps: self.fps, frame_count: 0 };
-            self.ubo.fill(&chk.ubo, &c);
-            progs.apply_statics(chk, &c);
+            self.ubo.fill(&lib.checked.ubo, &c);
+            progs.apply_statics(&c);
         }
         self.sizes = sizes;
         self.values = values;
+        Ok(())
     }
 
     /// Texture written by the last run (the chain output).
@@ -141,13 +181,18 @@ impl KokoChain {
     /// UBO binding, the canvas framebuffer and viewport.
     pub fn run(&mut self, progs: &ProgramSet, game: GLuint, frame_count: u32, canvas: (GLuint, (u32, u32)),
                timer: &mut GpuTimer) -> Result<GLuint, KokoError> {
+        // Cheap guard (one pointer compare): programs of another bundle never
+        // index this chain's targets/bindings (review F1).
+        let n = self.targets.len();
+        if n == 0 || !progs.is_from(&self.lib) || progs.passes.len() != n || self.binds.len() != n {
+            return Err(mismatch("programs"));
+        }
         let debug_checks = cfg!(any(debug_assertions, feature = "test-support"));
         if debug_checks {
             // Errors left by other code must not be blamed on a koko pass.
             super::drain_errors();
         }
         let mode = timer.plan();
-        let n = self.targets.len();
         let parity = self.parity;
         let mut failure = None;
         unsafe {
