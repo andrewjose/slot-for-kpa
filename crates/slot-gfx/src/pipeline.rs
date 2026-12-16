@@ -459,7 +459,7 @@ impl GamePass {
     }
 
     pub fn draw(&mut self, quad: &Quad) {
-        if self.fit != Fit::Canvas && self.koko.wants_draw() && self.draw_koko() {
+        if self.fit != Fit::Canvas && self.koko.wants_draw() && self.draw_koko(quad) {
             return;
         }
         if self.fit != Fit::Canvas {
@@ -478,24 +478,65 @@ impl GamePass {
         self.draw_source(self.game, quad, src, self.size, self.pic, self.area);
     }
 
-    /// koko path. Skeleton (T0): asks the runner, which declines; T2 draws the result.
-    fn draw_koko(&mut self) -> bool {
+    /// koko path (plan 2.3 item 5): run the chain at V = the picture's size
+    /// in canvas pixels, then present its output through the builtin Pixel AA
+    /// program exactly like a game frame (fit window, `top`, power animation,
+    /// BFI gain). False: koko is off or failed, draw the builtin path.
+    fn draw_koko(&mut self, quad: &Quad) -> bool {
         let canvas = [0.0, 0.0, out_w() as f32, OUT_H as f32];
         let out = (canvas[2] * self.fbo_scale[0], canvas[3] * self.fbo_scale[1]);
         let mut window = fit_window(self.fit, self.size, out);
         if self.top { window[1] = 0.0; }
-        let v = (
-            (out.0 / window[2]).round().max(1.0) as u32,
-            (out.1 / window[3]).round().max(1.0) as u32,
-        );
+        let v = koko_v(out, window);
         let aspect = match self.fit {
             Fit::Aspect(a) | Fit::Integer(a) | Fit::Overscale(a) if a > 0.0 => a,
-            _ => self.size.0 as f32 / self.size.1 as f32,
+            _ => self.size.0 as f32 / self.size.1.max(1) as f32,
         };
-        self.koko
-            .prepare_and_run(self.game, self.size, v, aspect, self.canvas_fbo, self.canvas_size)
-            .is_some()
-        // T2: on Some(tex) draw it through the builtin Pixel AA program (plan 2.3 item 5).
+        let Some(tex) = self.koko.prepare_and_run(self.game, self.size, v, aspect, self.canvas_fbo, self.canvas_size) else {
+            return false;
+        };
+        if let Some(bv) = self.koko.take_baseline_request() {
+            self.crtpi_baseline(quad, bv);
+        }
+        if !self.build(ScreenEffect::None, LcdEffect::Off) {
+            return false;
+        }
+        let slot = program_slot(ScreenEffect::None, LcdEffect::Off);
+        self.draw_source_with(slot, tex, quad, window, v, WHOLE_TEXTURE, canvas);
+        true
+    }
+
+    /// Time the builtin CRT-Pi drawing the game frame into a V-sized RGBA8
+    /// target (plan 2.7 baseline): 8 draws inside one timer query, the
+    /// result arrives as a `Baseline` event on a later frame.
+    fn crtpi_baseline(&mut self, quad: &Quad, v: (u32, u32)) {
+        if !self.build(ScreenEffect::CrtPi, LcdEffect::Off) {
+            return;
+        }
+        let slot = program_slot(ScreenEffect::CrtPi, LcdEffect::Off);
+        let canvas = [0.0, 0.0, out_w() as f32, OUT_H as f32];
+        unsafe {
+            let (mut tex, mut fbo) = (0, 0);
+            gl::GenTextures(1, &mut tex);
+            gl::BindTexture(gl::TEXTURE_2D, tex);
+            gl::TexStorage2D(gl::TEXTURE_2D, 1, gl::RGBA8, v.0 as i32, v.1 as i32);
+            gl::GenFramebuffers(1, &mut fbo);
+            gl::BindFramebuffer(gl::FRAMEBUFFER, fbo);
+            gl::FramebufferTexture2D(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, gl::TEXTURE_2D, tex, 0);
+            if gl::CheckFramebufferStatus(gl::FRAMEBUFFER) == gl::FRAMEBUFFER_COMPLETE {
+                gl::Viewport(0, 0, v.0 as i32, v.1 as i32);
+                if self.koko.begin_baseline() {
+                    for _ in 0..8 {
+                        self.draw_source_with(slot, self.game, quad, WHOLE_TEXTURE, self.size, WHOLE_TEXTURE, canvas);
+                    }
+                    self.koko.end_baseline(v);
+                }
+            }
+            gl::BindFramebuffer(gl::FRAMEBUFFER, self.canvas_fbo);
+            gl::Viewport(0, 0, self.canvas_size.0 as i32, self.canvas_size.1 as i32);
+            gl::DeleteFramebuffers(1, &fbo);
+            gl::DeleteTextures(1, &tex);
+        }
     }
 
     pub fn draw_still(&self, tex: gl::types::GLuint, quad: &Quad) {
@@ -504,7 +545,15 @@ impl GamePass {
 
     fn draw_source(&self, tex: gl::types::GLuint, quad: &Quad, src: [f32; 4],
                    size: (u32, u32), pic: [f32; 4], area: [f32; 4]) {
-        let Some(p) = &self.programs[program_slot(self.effect, self.lcd)] else { return };
+        self.draw_source_with(program_slot(self.effect, self.lcd), tex, quad, src, size, pic, area);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_source_with(&self, slot: usize, tex: gl::types::GLuint, quad: &Quad, src: [f32; 4],
+                        size: (u32, u32), pic: [f32; 4], area: [f32; 4]) {
+        let Some(p) = &self.programs[slot] else { return };
+        // The present uses Pixel AA's own LCD settings only when it is the effect drawn.
+        let lcd = if slot == program_slot(self.effect, self.lcd) { self.lcd } else { LcdEffect::Off };
         let [bg, dots, light, dark] = self.dot_palette.map(rgb);
         let (x, y, w, h) = screen_rect_in(area, self.power);
         unsafe {
@@ -525,7 +574,7 @@ impl GamePass {
             for (at, v) in p.u_scan.iter().zip(self.lcd_params.scan_uniforms()) {
                 gl::Uniform4f(*at, v[0], v[1], v[2], v[3]);
             }
-            if self.lcd != LcdEffect::Off {
+            if lcd != LcdEffect::Off {
                 let [x, y] = self.lcd_params.shadow_offset;
                 gl::Uniform2f(p.u_shadow, x, y);
                 for (at, v) in p.u_pt.iter().zip(self.lcd_params.uniforms()) {
@@ -544,6 +593,14 @@ impl GamePass {
         }
         quad.draw();
     }
+}
+
+/// koko's V (plan 2.3 item 5): the picture's size in canvas pixels, the
+/// whole texture window mapped onto `out`; at least 1x1.
+pub(crate) fn koko_v(out: (f32, f32), window: [f32; 4]) -> (u32, u32) {
+    let w = (out.0 / window[2]).round();
+    let h = (out.1 / window[3]).round();
+    (if w.is_finite() { w.max(1.0) as u32 } else { 1 }, if h.is_finite() { h.max(1.0) as u32 } else { 1 })
 }
 
 /// The largest 3:2 rect centred on the canvas: the whole canvas on a 3:2

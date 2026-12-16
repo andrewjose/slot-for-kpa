@@ -208,10 +208,11 @@ impl Compositor {
         self.game.koko.is_active()
     }
 
-    /// Final pass RGBA8, top row first (test only; the skeleton has none).
+    /// Final pass of the last chain run as RGBA8, FBO row 0 first (koko
+    /// renders Vulkan style: row 0 is the picture's top). Test only.
     #[cfg(feature = "test-support")]
     pub fn koko_output(&self) -> Option<(u32, u32, Vec<u8>)> {
-        None
+        self.game.koko.read_output()
     }
 
     #[cfg(feature = "test-support")]
@@ -219,8 +220,17 @@ impl Compositor {
         self.game.koko.stats()
     }
 
+    /// Pretend the context has (or lacks) float render targets; the timer as detected.
     #[cfg(feature = "test-support")]
-    pub fn koko_force_caps(&mut self, _float_targets: bool) {}
+    pub fn koko_force_caps(&mut self, float_targets: bool) {
+        self.game.koko.force_caps(Some(float_targets), None);
+    }
+
+    /// Pretend EXT_disjoint_timer_query is absent (false) or follow the context (true).
+    #[cfg(feature = "test-support")]
+    pub fn koko_force_timer(&mut self, available: bool) {
+        self.game.koko.force_caps(None, if available { None } else { Some(false) });
+    }
 
     pub fn set_game_fit(&mut self, fit: crate::Fit) {
         self.game.set_fit(fit);

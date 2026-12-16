@@ -138,6 +138,69 @@
    "max": 2.0,
    "step": 0.1,
    "header": false
+  },
+  {
+   "id": "DO_BEZEL",
+   "label": "DO_BEZEL (fixture, unused)",
+   "default": 1.0,
+   "min": 0.0,
+   "max": 1.0,
+   "step": 1.0,
+   "header": false
+  },
+  {
+   "id": "DO_BG_IMAGE",
+   "label": "DO_BG_IMAGE (fixture, unused)",
+   "default": 1.0,
+   "min": 0.0,
+   "max": 1.0,
+   "step": 1.0,
+   "header": false
+  },
+  {
+   "id": "DO_AMBILIGHT",
+   "label": "DO_AMBILIGHT (fixture, unused)",
+   "default": 1.0,
+   "min": 0.0,
+   "max": 1.0,
+   "step": 1.0,
+   "header": false
+  },
+  {
+   "id": "DO_BACKDROP",
+   "label": "DO_BACKDROP (fixture, unused)",
+   "default": 1.0,
+   "min": 0.0,
+   "max": 1.0,
+   "step": 1.0,
+   "header": false
+  },
+  {
+   "id": "DO_GLOBAL_SHZO",
+   "label": "DO_GLOBAL_SHZO (fixture, unused)",
+   "default": 1.0,
+   "min": 0.0,
+   "max": 1.0,
+   "step": 1.0,
+   "header": false
+  },
+  {
+   "id": "DO_GAME_GEOM_OVERRIDE",
+   "label": "DO_GAME_GEOM_OVERRIDE (fixture, unused)",
+   "default": 1.0,
+   "min": 0.0,
+   "max": 1.0,
+   "step": 1.0,
+   "header": false
+  },
+  {
+   "id": "DO_TILT",
+   "label": "DO_TILT (fixture, unused)",
+   "default": 1.0,
+   "min": 0.0,
+   "max": 1.0,
+   "step": 1.0,
+   "header": false
   }
  ],
  "luts": [
@@ -287,7 +350,13 @@
  ],
  "mode_s": {
   "force": {
-   "DO_BEZEL": 0
+   "DO_BEZEL": 0,
+   "DO_BG_IMAGE": 0,
+   "DO_AMBILIGHT": 0,
+   "DO_BACKDROP": 0,
+   "DO_GLOBAL_SHZO": 0,
+   "DO_GAME_GEOM_OVERRIDE": 0,
+   "DO_TILT": 0
   },
   "lut_policy": "blank"
  },
@@ -318,10 +387,41 @@
    "glsl_set": "std",
    "pass_overrides": {},
    "params": {
-    "PARAM_B": 0.0
+    "PARAM_B": 0.5
    }
   }
  ],
- "files": [],
- "sha256": "placeholder-until-T2"
+ "files": [
+  {
+   "path": "glsl/std/accum.frag.glsl",
+   "bytes": 1087,
+   "sha256": "5be0f98ee20c9ad514c1000b03c0fe7d19c58f2f75b26c2976e2bd59006b123d"
+  },
+  {
+   "path": "glsl/std/accum.vert.glsl",
+   "bytes": 525,
+   "sha256": "089da28a489cff9b22c373183b06e493df10dea9051ee3aa0d3bf751edf97cde"
+  },
+  {
+   "path": "glsl/std/final.frag.glsl",
+   "bytes": 1247,
+   "sha256": "097c0eede12388b838691390181430939577a4619a359b9156296c9a7f652e12"
+  },
+  {
+   "path": "glsl/std/final.vert.glsl",
+   "bytes": 525,
+   "sha256": "089da28a489cff9b22c373183b06e493df10dea9051ee3aa0d3bf751edf97cde"
+  },
+  {
+   "path": "glsl/std/up2.frag.glsl",
+   "bytes": 1158,
+   "sha256": "f326f4e5426ff1ed32943b688b2370633bcfea76bcf1f32feca7a8ec7b787245"
+  },
+  {
+   "path": "glsl/std/up2.vert.glsl",
+   "bytes": 525,
+   "sha256": "089da28a489cff9b22c373183b06e493df10dea9051ee3aa0d3bf751edf97cde"
+  }
+ ],
+ "sha256": "6186c0ef4903e02283bdbba2f17dfea96d988b284f38adf95711d6612033a2ab"
 }
