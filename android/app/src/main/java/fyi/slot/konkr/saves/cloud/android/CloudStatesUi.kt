@@ -564,7 +564,7 @@ internal class CloudStatesUi(
         false
     }
 
-    /** A state transfer as part of the status bar's cloud icon: SYNCING while it runs, ERROR on errors. */
+    /** A state transfer as part of the status bar's cloud icon: SYNCING while it runs, ERROR (cross) on errors; a failure that was only unreachability keeps UNREACHABLE. */
     private fun tracked(block: () -> StateReport): StateReport =
         CloudStatusHub.machine.trackedPart({ it.errors.isNotEmpty() }, { it.notRun != null }, block)
 

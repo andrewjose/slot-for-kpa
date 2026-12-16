@@ -1378,7 +1378,7 @@ internal class CloudUi(
                     // A base means this game was synced: a save made now must be asked about later.
                     if (saves.index.get(game.primaryKey)?.cloudBaseSha != null) marks.markStale(game.core, game.saveStem)
                     note(declined = false)
-                    CloudStatusHub.machine.checkFailed()
+                    CloudStatusHub.machine.checkFailed(missing.failure)
                     toast(CloudUiText.notCheckedToast(NotCheckedWhy.UNREACHABLE, prefs.launchBudgetMs))
                     noteLaunch(game.title, NotCheckedWhy.UNREACHABLE)
                     return
@@ -1388,7 +1388,7 @@ internal class CloudUi(
             when (val check = e.sync.launchCheck(game, wait)) {
                 LaunchCheck.Proceed -> noteLaunch(game.title, if (wait) null else NotCheckedWhy.WAIT_OFF)
                 is LaunchCheck.NotChecked -> {
-                    CloudStatusHub.machine.checkFailed()
+                    CloudStatusHub.machine.checkFailed(check.why)
                     toast(CloudUiText.notCheckedToast(check.why, prefs.launchBudgetMs))
                     noteLaunch(game.title, check.why)
                 }

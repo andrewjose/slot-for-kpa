@@ -26,7 +26,7 @@ Status: **not verified on device.** The pure engine and the streaming HTTP are u
 
 **At launch.** Starting a game never waits longer than the usual cloud check (2 seconds, and only with "Wait for cloud check" on). If only the cloud's snapshot changed (this device's is the one last synced) and it was not downloaded yet, slot. asks **USE CLOUD STATE** / **KEEP THIS DEVICE'S** (USE downloads it now, which you chose). With the wait off, slot. looks in the background while you play and asks at the next launch.
 
-**The option.** **SYNC SAVE STATES** (on by default once Cloud Saves is set up) in Cloud Saves > OPTIONS. It follows SYNC MODE: in **AUTOMATIC** snapshots go up when you eject and come down on their own; in **MANUAL** they move only when you press SYNC NOW (together with the saves, and the SYNC NOW message counts both); with **OFF** nothing moves. The status bar's cloud icon covers snapshot transfers too: dots while one runs, a slash if one failed.
+**The option.** **SYNC SAVE STATES** (on by default once Cloud Saves is set up) in Cloud Saves > OPTIONS. It follows SYNC MODE: in **AUTOMATIC** snapshots go up when you eject and come down on their own; in **MANUAL** they move only when you press SYNC NOW (together with the saves, and the SYNC NOW message counts both); with **OFF** nothing moves. The status bar's cloud icon covers snapshot transfers too: dots while one runs, a cross if one failed (a slashed cloud if the server could not be reached).
 
 **Sizes.** Most snapshots are small (tens to hundreds of KB). PlayStation snapshots are the big ones (about 1-2.5 MB compressed). Anything over 64 MB is skipped. N64, Saturn, PS2, PSP and Dreamcast games run in other apps, so slot. has no snapshot of them to send.
 
