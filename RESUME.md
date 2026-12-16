@@ -1,5 +1,17 @@
 # RESUME: Neo Geo (Geolith libretro core only) in the slot AJ fork
 
+## KOKO MODE S TEST BUILD (branch `shader-koko`, pushed as `wip/koko-s`, 2026-12-15) — awaiting review gate
+
+- STATE: branches s0/api/core/ui/apk/conv merged into `shader-koko`; T4 (this integration, CI wiring, docs) done. Not merged anywhere else; no release, no test-apk dispatch yet. Notes per task: `docs/koko-progress/*.md`; plan `docs/koko-runner-plan.md`; docs `docs/koko-mode-s.md`. Not device verified.
+- Bundle (never committed): `/home/claude/kbundle/koko-c175a679-conv2` (conv2 = `requires.texture_units` 15); sigs `/home/claude/kbundle/sigs`; koko clone `/home/claude/ext/koko-aio-slang` @ c175a679525d59c30685b0543ebf888c11367b8a.
+- Rebuild: `KOKO_SRC=/home/claude/ext/koko-aio-slang; python3 tools/fork-dev/shaders/slang/build_koko_bundle.py --koko $KOKO_SRC --out /home/claude/kbundle/koko-c175a679-conv2 --force`
+- Python tests: `cd tools/fork-dev/shaders/slang && KOKO_SRC=$KOKO_SRC python3 -m unittest test_koko_bundle` and `python3 -m unittest discover -s tools/fork-dev/personal-apk -p 'test_*.py'`.
+- Rust: `KOKO_BUNDLE=/home/claude/kbundle/koko-c175a679-conv2 KOKO_SIGS=/home/claude/kbundle/sigs CARGO_TARGET_DIR=/tmp/slotgfx-target-int cargo +stable test --locked --offline -p slot-gfx --no-default-features --features test-support --lib --test koko_runner --test koko_golden --test context_recovery --test lcd_effect --test es_fixture`; slot-android: `RUSTFLAGS='-L /tmp/egllib' CARGO_TARGET_DIR=/tmp/slotandroid-target-int cargo +stable test --locked --offline -p slot-android --features runtime-tests --lib` (`/tmp/egllib` = symlinks to libEGL.so/libGLESv2.so).
+- CI: `git push origin shader-koko:wip/koko-s`, `gh api -X POST repos/andrewjose/slot-for-kpa/actions/workflows/398811044/dispatches -f ref=wip/koko-s`, `gh run list -R andrewjose/slot-for-kpa --workflow checks.yml --branch wip/koko-s -L 1`.
+- NEXT: Opus review gate (T5), then the personal APK: dispatch `test-apk.yml` with `inputs[publish]=false`, `make-personal-apk.sh run:<id> "<bios dir>" "<out.apk>"` (KOKO_BUNDLE = conv2 copy on the PC), record the md5, tracker + `_NEEDS-PLAYTEST`.
+
+---------------------------------------------------------------------------
+
 ## SLOT AJ 3.0.16 (branch `wip/3.0.16`, updated 2026-12-12) — awaiting final review
 
 ### STATE
