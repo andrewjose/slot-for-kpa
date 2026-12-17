@@ -1687,8 +1687,8 @@ impl Settings {
             94 => self.psx_card1 = self.psx_card1.step(right, false),
             95 => self.psx_card2 = self.psx_card2.step(right, true),
             96 => self.curvature = Self::curve_step(self.curvature, right),
-            KOKO_CURVE_KEY => self.koko_curve = if right { (self.koko_curve + 1) % 7 }
-                else { (self.koko_curve + 6) % 7 },
+            KOKO_CURVE_KEY => { let at = self.koko_curve.min(6);
+                self.koko_curve = if right { (at + 1) % 7 } else { (at + 6) % 7 }; }
             _ => return false,
         }
         *self != before

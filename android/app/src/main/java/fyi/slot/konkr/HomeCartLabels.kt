@@ -667,14 +667,17 @@ internal object HomeCartLabels {
      * `unavailable` when the official names couldn't be had (retry later).
      */
     private var guessUnavailable = false
+    /** The last thumbnail guess was the cart's own dump (its CRC is in the DAT entry). */
+    private var guessExact = false
     internal fun guessLabel(context: Context, rom: Rom, crcs: List<String>,
                             shouldContinue: () -> Boolean): Pair<Media, ByteArray>? {
         guessUnavailable = false
+        guessExact = false
         // No DAT names this shelf's games at all: a final miss, not an outage.
         if (!ArtCatalogs.hasCartCatalog(rom.platform)) return null
         val region = when (preferredRegion(rom)) { "U" -> "USA"; "E" -> "EUROPE"; "J" -> "JAPAN"; else -> null }
         if (rom.platform in ArtCatalogs.cartThumbRepos) {
-            return guessThumbnail(context, rom, region, shouldContinue)
+            return guessThumbnail(context, rom, region, crcs, shouldContinue)
         }
         val picks = try {
             CartGuess.candidates(context, rom.platform, rom.filename.ifBlank { rom.title }, null,
@@ -700,7 +703,7 @@ internal object HomeCartLabels {
      * snap screen when there is no box art). A network failure throws, which
      * fill() retries; a game with no picture anywhere is a plain miss.
      */
-    private fun guessThumbnail(context: Context, rom: Rom, region: String?,
+    private fun guessThumbnail(context: Context, rom: Rom, region: String?, crcs: List<String>,
                                shouldContinue: () -> Boolean): Pair<Media, ByteArray>? {
         val filename = rom.filename.ifBlank { rom.title }
         val picks = try {
@@ -711,15 +714,17 @@ internal object HomeCartLabels {
         }
         if (picks == null) { guessUnavailable = true; return null }
         val repos = ArtCatalogs.cartThumbRepoOrder(rom.platform, filename)
-        // Box art for every pick first, then the best pick's title and snap screens.
-        val tries = picks.flatMap { pick -> repos.map { Triple(it, "Named_Boxarts", pick.known.name) } } +
-            picks.take(1).flatMap { pick ->
-                listOf("Named_Titles", "Named_Snaps").flatMap { dir ->
-                    repos.map { Triple(it, dir, pick.known.name) }
-                }
+        // Pick by pick (the best three), so a game's own title screen beats another
+        // game's box art: box art, then title screen, then snap, in each repo.
+        val tries = picks.take(3).flatMap { pick ->
+            listOf("Named_Boxarts", "Named_Titles", "Named_Snaps").flatMap { dir ->
+                repos.map { Triple(it, dir, pick) }
             }
-        for ((repo, dir, name) in tries) {
+        }
+        for ((repo, dir, pick) in tries) {
             if (!shouldContinue()) return null
+            val name = pick.known.name
+            Thread.sleep(100L)
             val url = ArtCatalogs.cartThumbUrl(repo, dir, name)
             var reply = get(url, MAX_IMAGE, shouldContinue)
             if (reply.code == INTERRUPTED) return null
@@ -734,6 +739,7 @@ internal object HomeCartLabels {
             if (reply.code == 404) continue
             if (reply.code != 200) throw IllegalStateException("Thumbnail HTTP ${reply.code}")
             if (!isImage(reply.body)) continue
+            guessExact = pick.known.crc?.let { c -> crcs.any { it.equals(c, ignoreCase = true) } } == true
             return Media("box-art", "", url) to reply.body
         }
         return null
@@ -795,6 +801,7 @@ internal object HomeCartLabels {
                 var imageBytes: ByteArray? = own?.second
                 val sums = listOfNotNull(whole, bare).distinct()
                 if (own == null && creds == null) {
+                    asks++
                     val guess = guessLabel(context, rom, sums, shouldContinue)
                     if (guess == null) {
                         outcome = if (!shouldContinue()) "INTERRUPTED"
@@ -803,7 +810,7 @@ internal object HomeCartLabels {
                     }
                     media = guess.first
                     imageBytes = guess.second
-                    guessed = true
+                    guessed = !guessExact
                 } else if (own == null && creds != null) {
                     asks++
                     asked = true
@@ -826,7 +833,7 @@ internal object HomeCartLabels {
                         }
                         media = guess.first
                         imageBytes = guess.second
-                        guessed = true
+                        guessed = !guessExact
                     } else when (answer.code) {
                         200 -> {}
                         400, 401, 403, 423, 426 -> {

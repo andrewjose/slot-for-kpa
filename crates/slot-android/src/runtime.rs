@@ -1294,7 +1294,8 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         CURVE_KEY => curve_face(settings.curvature),
         crate::settings::KOKO_CURVE_KEY => match settings.koko_curve {
             0 => 195, 1 => 5, 2 => CURVE_FAINT_VALUE, 3 => CURVE_FAINT_VALUE + 1,
-            n => CURVE_VALUE + usize::from(n) - 4,
+            4..=6 => CURVE_VALUE + usize::from(settings.koko_curve) - 4,
+            _ => 195,
         },
         94 | 95 => {
             use crate::settings::PsxCard;

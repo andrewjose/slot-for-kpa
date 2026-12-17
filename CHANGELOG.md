@@ -2,8 +2,11 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
-## v3.0.22 (unreleased)
+## v3.0.22 (2026-12-16)
 
+- **Fast Forward sound starts Off on a fresh install** (it was On). Existing installs keep their setting. The time-stretch that would keep the pitch down is parked.
+- **Custom (koko) shaders start on koko TV NTSC** until you pick a preset (it was the first one, koko Light).
+- **Curvature row for Custom shaders.** In a paused game's Screen page, Custom now has a Curvature row: Preset (the preset's own), Off, Faint, Very Light, Light, Medium, Strong. It sets koko's curvature switch and its Warp X/Y. One setting for every system. Details: `docs/koko-parked.md`.
 - **WonderSwan and Neo Geo Pocket carts now get labels.** Their carts never did: no official-name list existed for either system, so every cart was logged as a "network error" and asked about again at each launch (60 carts in one log). The No-Intro lists for WonderSwan, WonderSwan Color, Neo Geo Pocket and Neo Geo Pocket Color are now used (a Color cart can match its mono sibling's list and back), and the guessed game's label is its libretro-thumbnails box art (title or snap screen when there is none). A system with no list at all is now a final "not found", not a retried network error; real network failures still retry. Kotlin is built by CI only; not verified on a device. Details: `docs/ws-ngp.md` (Labels).
 
 ## v3.0.21 (2026-12-16)
