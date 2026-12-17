@@ -48,3 +48,9 @@ plan `docs/koko-runner-plan.md`, spec `docs/shader-loader-spec.md`.
 - Cause: `ArtCatalogs.dats` has no NGP/WS (or Color) entries, so `cartCatalog` is null, `guessUnavailable` is logged as NETWORK_ERROR and retried forever. The art set (art.slot-android.app) has no WS/NGP index either, and ScreenScraper only runs in builds with dev keys (not public/fork CI builds).
 - Evidence: slot-log 2026-12-16 11:34, ART_SUMMARY network_error=60 = WS 52 + NGP 8.
 - Plan: add libretro no-intro DATs ("Bandai - WonderSwan", "... Color", "SNK - Neo Geo Pocket", "... Color"; all four return HTTP 200 on libretro-database master), map Color tags back to WS/NGP, use libretro-thumbnails (WS Color boxart verified; plain WS, NGP and NGPC paths 404'd on my probe, so verify repo and file names) as the image source, and report a missing DAT as NOT_FOUND, not NETWORK_ERROR. Note the image is box art, not the cart sticker.
+
+## Parked: fast-forward audio time-stretcher (2026-12-16)
+- Why: when Android refuses `PlaybackParams.setSpeed` with pitch 1.0 (Odin 3: "arguments out of range"), or the low-latency track is used, FF audio falls back to a raised-pitch `setPlaybackRate`. See MainActivity.kt ~2470-2500.
+- Idea: own WSOLA/overlap-add stretcher in Rust before `enqueue_pcm_bounded` (runtime.rs ~8982), only when fast and stretch is unsupported; play at 1x. Medium effort (~150-200 lines + tests); touches the audio queue and rate control; quality drops above ~3-4x; needs an on-device listen.
+- Interim: 3.0.22 fresh installs default Fast Forward sound to Off.
+- Also parked: a global default koko preset, and the preset name on the Shader row.
