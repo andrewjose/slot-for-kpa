@@ -994,7 +994,7 @@ pub struct Settings {
     #[serde(default)]
     pub lcd_params: crate::lcd_params::LcdSettings,
     /// The koko preset id of each home system (Custom shader), keyed by
-    /// `koko_key`. Missing or unknown: the bundle's first preset.
+    /// `koko_key`. Missing or unknown: koko TV NTSC, else the bundle's first preset.
     #[serde(default)]
     pub koko_presets: std::collections::BTreeMap<String, String>,
     /// The `koko_key`s of the home systems that use the Custom shader. Custom

@@ -465,6 +465,8 @@ static MGBA_CABLE_RECOVERY: AtomicBool = AtomicBool::new(true);
 // Expose the current transport speed separately from libretro's sample rate.
 static AUDIO_SPEED_PERMILLE: AtomicI32 = AtomicI32::new(1000);
 static FF_AUDIO_SUPPORTED: AtomicBool = AtomicBool::new(true);
+/// The koko preset a system starts on until the player picks one.
+const KOKO_DEFAULT_PRESET: &str = "tv-ntsc";
 static FF_AUDIO_ENABLED: AtomicBool = AtomicBool::new(true);
 static RUMBLE_STRENGTH: AtomicI32 = AtomicI32::new(0);
 // Updated once per second by the GL thread; read-only and optional on Android.
@@ -5635,6 +5637,8 @@ impl Engine {
     fn koko_index(&self, platform: Platform) -> usize {
         self.settings.koko_preset_for(platform)
             .and_then(|id| self.koko_list.iter().position(|p| p.id == id))
+            // Nothing picked yet: koko TV NTSC (Andrew, 2026-12-16), else the first.
+            .or_else(|| self.koko_list.iter().position(|p| p.id == KOKO_DEFAULT_PRESET))
             .unwrap_or(0)
     }
     fn koko_title(&mut self, platform: Platform) -> String {
