@@ -1099,6 +1099,9 @@ impl Settings {
             gb_palettes: true,
             gb_palette: GB_PALETTE_TWB64_GAME_COM,
             ff_speed: 3,
+            // Fast-forward sound off on a fresh install (Andrew, 2026-12-16): the
+            // stretch is refused on some devices and the fallback raises the pitch.
+            ff_sound: false,
             rewind_speed: 3,
             turbo: false,
             // Frame Pacing NATIVE: RetroArch's loop, smoother than RetroArch
@@ -2117,7 +2120,7 @@ pub(crate) mod tests {
         assert!(s.rewind);
         assert_eq!(s.rewind_speed,3);
         assert!(!s.turbo);
-        assert!(s.ff_sound && s.rumble && s.eject_save);
+        assert!(!s.ff_sound && s.rumble && s.eject_save);
         // TIME: 24 HR clock.
         assert_eq!(s.time_format,TimeFormat::TwentyFourHour);
         // EMULATION: Frame Pacing NATIVE.
