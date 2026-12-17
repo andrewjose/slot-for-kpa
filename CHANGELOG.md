@@ -2,6 +2,10 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.22 (unreleased)
+
+- **WonderSwan and Neo Geo Pocket carts now get labels.** Their carts never did: no official-name list existed for either system, so every cart was logged as a "network error" and asked about again at each launch (60 carts in one log). The No-Intro lists for WonderSwan, WonderSwan Color, Neo Geo Pocket and Neo Geo Pocket Color are now used (a Color cart can match its mono sibling's list and back), and the guessed game's label is its libretro-thumbnails box art (title or snap screen when there is none). A system with no list at all is now a final "not found", not a retried network error; real network failures still retry. Kotlin is built by CI only; not verified on a device. Details: `docs/ws-ngp.md` (Labels).
+
 ## v3.0.21 (2026-12-16)
 
 - **Cloud saves: a separate status-bar icon for "server unreachable".** The cloud in the status bar now shows a cloud-off glyph (the cloud broken by a slash) when the last sync could not reach the server at all (no answer, timeout, failed secure connection, or a launch check that timed out). The error icon is now a cloud with a cross: the server answered but refused the login, returned a 5xx, or some files failed. Both stay until a later sync works, are never hidden by waiting conflicts, and follow the light/dark bar ink; priority is syncing, then unreachable/error, then the exclamation mark, then the check. A save-state transfer that fails after an unreachable save sync keeps the unreachable icon. The automatic launch check sets the icon the same way. Kotlin is built by CI only; not verified on a device. Details: `docs/cloud-unreachable-icon.md`.

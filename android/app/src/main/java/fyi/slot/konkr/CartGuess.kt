@@ -102,7 +102,18 @@ internal object CartGuess {
         context: Context, platform: String, filename: String, head: ByteArray?,
         headerTitles: List<String> = emptyList(), region: String? = null,
         shouldContinue: () -> Boolean,
-    ): List<Pair<String, String>>? {
+    ): List<Pair<String, String>>? =
+        ranked(context, platform, filename, head, headerTitles, region, shouldContinue)
+            ?.filter { it.known.crc != null }
+            ?.map { (it.known.tag.ifBlank { platform }) to it.known.crc!! }
+
+    /** The best-scored games (with a CRC) for a cart, best first; null when
+     *  the official names can't be had yet. */
+    fun ranked(
+        context: Context, platform: String, filename: String, head: ByteArray?,
+        headerTitles: List<String> = emptyList(), region: String? = null,
+        shouldContinue: () -> Boolean,
+    ): List<ArtGuess.Pick>? {
         val known = ArtCatalogs.cartCatalog(context, platform, shouldContinue) ?: return null
         val clues = ArtGuess.Clues(
             filename = filename,
@@ -116,6 +127,6 @@ internal object CartGuess {
             Log.i(TAG, "GUESS [$platform] ${filename.take(80)} -> " +
                 picks.joinToString(" | ") { "${it.known.name} %.2f".format(it.score) })
         }
-        return picks.map { (it.known.tag.ifBlank { platform }) to it.known.crc!! }
+        return picks
     }
 }

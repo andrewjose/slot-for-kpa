@@ -39,7 +39,50 @@ internal object ArtCatalogs {
         Systems.MD to "no-intro/Sega - Mega Drive - Genesis.dat",
         Systems.PSX to "redump/Sony - PlayStation.dat",
         Systems.PS2 to "redump/Sony - PlayStation 2.dat",
+        Systems.WS to "no-intro/Bandai - WonderSwan.dat",
+        WSC to "no-intro/Bandai - WonderSwan Color.dat",
+        Systems.NGP to "no-intro/SNK - Neo Geo Pocket.dat",
+        NGPC to "no-intro/SNK - Neo Geo Pocket Color.dat",
     )
+
+    /** Catalog keys of the Color DATs: not shelves of their own, their games
+     *  are tagged with the shelf they play on (WS, NGP). */
+    const val WSC = "WSC"
+    const val NGPC = "NGPC"
+    private val datShelf = mapOf(WSC to Systems.WS, NGPC to Systems.NGP)
+
+    /** libretro-thumbnails repositories of the pocket carts, mono then Color.
+     *  They hold no slot. art set index, so a guessed game's label is its
+     *  box art from here (HomeCartLabels.guessLabel). */
+    val cartThumbRepos = mapOf(
+        Systems.WS to listOf("Bandai_-_WonderSwan", "Bandai_-_WonderSwan_Color"),
+        Systems.NGP to listOf("SNK_-_Neo_Geo_Pocket", "SNK_-_Neo_Geo_Pocket_Color"),
+    )
+
+    /** Whether any DAT names this shelf's games: without one nothing can be
+     *  guessed, and that is a final answer, not an outage. */
+    fun hasCartCatalog(platform: String): Boolean = dats.containsKey(platform)
+
+    /** A catalog key's DAT path under libretro-database's metadat/ (tests). */
+    internal fun datPath(key: String): String? = dats[key]
+
+    /** The shelf a catalog key's games are tagged with. */
+    internal fun datTag(key: String): String = datShelf[key] ?: key
+
+    /** The repositories to look in for a cart: its own generation's first
+     *  (.wsc, .ngc and .ngpc are the Color ones). */
+    fun cartThumbRepoOrder(platform: String, filename: String): List<String> {
+        val repos = cartThumbRepos[platform] ?: return emptyList()
+        val ext = filename.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+        return if (ext == "wsc" || ext == "ngc" || ext == "ngpc") repos.reversed() else repos
+    }
+
+    /** A pocket cart's picture in libretro-thumbnails: dir is Named_Boxarts,
+     *  Named_Titles or Named_Snaps. */
+    fun cartThumbUrl(repo: String, dir: String, name: String): String {
+        val file = java.net.URLEncoder.encode("${ArtGuess.thumbnailName(name)}.png", "UTF-8").replace("+", "%20")
+        return "$THUMBS_RAW$repo/master/$dir/$file"
+    }
 
     /** libretro-thumbnails repository of each disc system. */
     val thumbRepos = mapOf(
@@ -134,16 +177,20 @@ internal object ArtCatalogs {
             download(DB + path.replace(" ", "%20"), "text/plain", shouldContinue)
                 ?.takeIf { String(it, 0, minOf(12, it.size), Charsets.UTF_8) == "clrmamepro (" }
         } ?: return null
-        val known = ArtGuess.parseDat(String(bytes, Charsets.UTF_8)).map { it.copy(tag = platform) }
+        val known = ArtGuess.parseDat(String(bytes, Charsets.UTF_8)).map { it.copy(tag = datTag(platform)) }
         if (known.isEmpty()) return null
         parsed["dat:$platform"] = known
         return known
     }
 
-    /** The games a cart may be: a Game Boy hack may be a Color one's and back. */
+    /** The games a cart may be: a Game Boy hack may be a Color one's and back
+     *  (likewise WonderSwan and Neo Geo Pocket). */
     fun cartCatalog(context: Context, platform: String, shouldContinue: () -> Boolean): List<ArtGuess.Known>? {
         val group = when (platform) {
             Systems.GB, Systems.GBC -> listOf(platform, if (platform == Systems.GB) Systems.GBC else Systems.GB)
+            // One shelf, two DATs (tagged WS / NGP either way).
+            Systems.WS -> listOf(Systems.WS, WSC)
+            Systems.NGP -> listOf(Systems.NGP, NGPC)
             else -> listOf(platform)
         }
         val own = dat(context, group.first(), shouldContinue) ?: return null

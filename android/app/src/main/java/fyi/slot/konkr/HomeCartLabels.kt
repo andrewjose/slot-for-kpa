@@ -670,7 +670,12 @@ internal object HomeCartLabels {
     internal fun guessLabel(context: Context, rom: Rom, crcs: List<String>,
                             shouldContinue: () -> Boolean): Pair<Media, ByteArray>? {
         guessUnavailable = false
+        // No DAT names this shelf's games at all: a final miss, not an outage.
+        if (!ArtCatalogs.hasCartCatalog(rom.platform)) return null
         val region = when (preferredRegion(rom)) { "U" -> "USA"; "E" -> "EUROPE"; "J" -> "JAPAN"; else -> null }
+        if (rom.platform in ArtCatalogs.cartThumbRepos) {
+            return guessThumbnail(context, rom, region, shouldContinue)
+        }
         val picks = try {
             CartGuess.candidates(context, rom.platform, rom.filename.ifBlank { rom.title }, null,
                 listOf(rom.headerTitle), region, shouldContinue)
@@ -688,6 +693,55 @@ internal object HomeCartLabels {
         }
         return null
     }
+
+    /**
+     * WonderSwan and Neo Geo Pocket carts: no art set index holds them, so the
+     * guessed game's label is its libretro-thumbnails box art (its title or
+     * snap screen when there is no box art). A network failure throws, which
+     * fill() retries; a game with no picture anywhere is a plain miss.
+     */
+    private fun guessThumbnail(context: Context, rom: Rom, region: String?,
+                               shouldContinue: () -> Boolean): Pair<Media, ByteArray>? {
+        val filename = rom.filename.ifBlank { rom.title }
+        val picks = try {
+            CartGuess.ranked(context, rom.platform, filename, null,
+                listOf(rom.headerTitle), region, shouldContinue)
+        } catch (error: Exception) {
+            Log.w(TAG, "Guess unavailable for ${rom.title.take(60)}", error); null
+        }
+        if (picks == null) { guessUnavailable = true; return null }
+        val repos = ArtCatalogs.cartThumbRepoOrder(rom.platform, filename)
+        // Box art for every pick first, then the best pick's title and snap screens.
+        val tries = picks.flatMap { pick -> repos.map { Triple(it, "Named_Boxarts", pick.known.name) } } +
+            picks.take(1).flatMap { pick ->
+                listOf("Named_Titles", "Named_Snaps").flatMap { dir ->
+                    repos.map { Triple(it, dir, pick.known.name) }
+                }
+            }
+        for ((repo, dir, name) in tries) {
+            if (!shouldContinue()) return null
+            val url = ArtCatalogs.cartThumbUrl(repo, dir, name)
+            var reply = get(url, MAX_IMAGE, shouldContinue)
+            if (reply.code == INTERRUPTED) return null
+            // A git symlink: raw.githubusercontent serves the linked path as text.
+            if (reply.code == 200 && !isImage(reply.body) && reply.body.size < 400) {
+                val link = String(reply.body, Charsets.UTF_8).trim()
+                if (!link.endsWith(".png")) continue
+                reply = get(ArtCatalogs.cartThumbUrl(repo, dir, link.substringAfterLast('/').removeSuffix(".png")),
+                    MAX_IMAGE, shouldContinue)
+                if (reply.code == INTERRUPTED) return null
+            }
+            if (reply.code == 404) continue
+            if (reply.code != 200) throw IllegalStateException("Thumbnail HTTP ${reply.code}")
+            if (!isImage(reply.body)) continue
+            return Media("box-art", "", url) to reply.body
+        }
+        return null
+    }
+
+    private fun isImage(b: ByteArray) = b.size >= 8 &&
+        ((b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte()) ||
+            (b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte()))
 
     fun fill(context: Context, shouldContinue: () -> Boolean, onSaved: (String) -> Unit,
              only: String? = null): Boolean {
