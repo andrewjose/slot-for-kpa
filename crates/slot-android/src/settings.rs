@@ -251,6 +251,21 @@ impl Settings {
     pub fn curve(&self) -> f32 {
         Self::CURVE_AMOUNTS.get(usize::from(self.curvature)).copied().unwrap_or(0.0)
     }
+    /// The koko parameters a Custom Curvature level sets (none: the preset's
+    /// own). Warp X/Y scale koko's defaults, 0.28 and 0.32.
+    pub fn koko_curve_params(&self) -> Vec<(String, f32)> {
+        const AMOUNTS: [f32; 5] = [0.2, 0.35, 0.5, 1.0, 1.6];
+        match self.koko_curve {
+            0 => Vec::new(),
+            1 => vec![("DO_CURVATURE".to_string(), 0.0)],
+            n => {
+                let a = AMOUNTS[usize::from(n - 2).min(AMOUNTS.len() - 1)];
+                vec![("DO_CURVATURE".to_string(), 1.0),
+                     ("GEOM_WARP_X".to_string(), 0.28 * a),
+                     ("GEOM_WARP_Y".to_string(), 0.32 * a)]
+            }
+        }
+    }
     /// Curvature levels by saved value: 0 Off, 1 Light, 2 Medium, 3 Strong
     /// (the 3.0.16 values, unchanged), 4 Very Light, 5 Faint.
     pub const CURVE_AMOUNTS: [f32; 6] = [0.0, 0.5, 1.0, 1.6, 0.35, 0.2];
@@ -475,6 +490,8 @@ pub const WS_AUDIO_FILTER_KEY: usize = 121;
 /// Bezel rows of the Neo Geo Pocket and WonderSwan (slot.'s own overlays).
 pub const BEZEL_NGP_KEY: usize = 122;
 pub const BEZEL_WS_KEY: usize = 123;
+/// The Custom shader's Curvature row (Screen page of a paused game).
+pub const KOKO_CURVE_KEY: usize = 160;
 
 /// Beetle Cygne's palettes for black-and-white WonderSwan games: its own
 /// grey first, then the three consoles' screens (the core's own values;
@@ -1003,6 +1020,10 @@ pub struct Settings {
     /// this set says Custom is on top. Left out of the file while empty.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub koko_custom: std::collections::BTreeSet<String>,
+    /// Curvature of the Custom (koko) shader: 0 the preset's own, then Off,
+    /// Faint, Very Light, Light, Medium, Strong (Medium is koko's own warp).
+    #[serde(default)]
+    pub koko_curve: u8,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -1052,7 +1073,7 @@ impl Default for Settings {
             dither_blend_md: false,
             lcd_params: crate::lcd_params::LcdSettings::default(),
             koko_presets: std::collections::BTreeMap::new(),
-            koko_custom: std::collections::BTreeSet::new() }
+            koko_custom: std::collections::BTreeSet::new(), koko_curve: 0 }
     }
 }
 impl Settings {
@@ -1209,6 +1230,7 @@ impl Settings {
                 if !Shader::LCD.contains(&s.shader_ws) { s.shader_ws = Shader::Lcd3x; }
                 if usize::from(s.ws_palette) >= WS_PALETTES.len() { s.ws_palette = 0; }
                 if usize::from(s.curvature) >= Settings::CURVE_AMOUNTS.len() { s.curvature = 0; }
+                if s.koko_curve > 6 { s.koko_curve = 0; }
                 s.ngp_language = s.ngp_language.min(1);
                 s.ws_language = s.ws_language.min(1);
                 if s.gb_palette as usize >= GbPalette::COUNT { s.gb_palette = 1; }
@@ -1665,6 +1687,8 @@ impl Settings {
             94 => self.psx_card1 = self.psx_card1.step(right, false),
             95 => self.psx_card2 = self.psx_card2.step(right, true),
             96 => self.curvature = Self::curve_step(self.curvature, right),
+            KOKO_CURVE_KEY => self.koko_curve = if right { (self.koko_curve + 1) % 7 }
+                else { (self.koko_curve + 6) % 7 },
             _ => return false,
         }
         *self != before
@@ -2900,6 +2924,22 @@ pub(crate) mod tests {
             (Bezel::Pocket,Bezel::GbaSp,Bezel::MegaDrive,Bezel::SnesGrayLogoAlt));
     }
 
+    #[test]
+    fn custom_curvature_sets_koko_warp_and_steps_through_seven_levels() {
+        let mut s = Settings::default();
+        assert!(s.koko_curve_params().is_empty(), "0 leaves the preset's own curvature");
+        s.koko_curve = 1;
+        assert_eq!(s.koko_curve_params(), vec![("DO_CURVATURE".to_string(), 0.0)]);
+        s.koko_curve = 5;
+        let p = s.koko_curve_params();
+        assert_eq!(p[1], ("GEOM_WARP_X".to_string(), 0.28));
+        assert_eq!(p[2], ("GEOM_WARP_Y".to_string(), 0.32));
+        let mut t = Settings::default();
+        for _ in 0..7 { assert!(t.change(KOKO_CURVE_KEY, true)); }
+        assert_eq!(t.koko_curve, 0, "seven steps wrap");
+        assert!(t.change(KOKO_CURVE_KEY, false));
+        assert_eq!(t.koko_curve, 6);
+    }
     #[test]
     fn home_consoles_start_without_an_overlay_on_three_two_screens() {
         assert!(Device::is_three_two((960, 640)) && Device::is_three_two((1620, 1080)));

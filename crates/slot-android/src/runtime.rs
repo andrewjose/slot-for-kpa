@@ -999,7 +999,7 @@ const RECENTS_RACK: usize = Platform::ALL.len();
 const FAVORITES_RACK: usize = RECENTS_RACK + 1;
 
 /// Every Settings value face, by index: setting_face gives these indices.
-const SETTING_VALUE_NAMES: [&str; 195] = ["2×", "3×", "4×", "6×", "ON", "OFF",
+const SETTING_VALUE_NAMES: [&str; 196] = ["2×", "3×", "4×", "6×", "ON", "OFF",
                               "LCD3x", "Grid", "Dot", "Simpletex",
                               "STANDARD", "RESPONSIVE", "1 FRAME", "2 FRAMES",
                               "DISPLAY SYNC", "TURBO A/B", "A/B",
@@ -1075,7 +1075,9 @@ const SETTING_VALUE_NAMES: [&str; 195] = ["2×", "3×", "4×", "6×", "ON", "OFF
                                "NEO GEO POCKET", "NGP COLOR", "WONDERSWAN", "WONDERSWAN COLOR",
                                // 193: Curvature's two lighter steps (saved 5, 4);
                                // appended so no later index moves.
-                               "FAINT", "VERY LIGHT"];
+                               "FAINT", "VERY LIGHT",
+                               // 195: Custom Curvature left to the preset.
+                               "PRESET"];
 /// SETTING_VALUE_NAMES' Language values (English, Japanese).
 const LANGUAGE_VALUE: usize = 183;
 /// SETTING_VALUE_NAMES' own overlay names: Neo Geo Pocket, NGP Color,
@@ -1290,6 +1292,10 @@ fn setting_face(key: usize, settings: &Settings, scoped: &Settings,
         92 => PSX_VALUE + if settings.psx_dualshock { 0 } else { 1 },
         93 => if settings.psx_vibration { 4 } else { 5 },
         CURVE_KEY => curve_face(settings.curvature),
+        crate::settings::KOKO_CURVE_KEY => match settings.koko_curve {
+            0 => 195, 1 => 5, 2 => CURVE_FAINT_VALUE, 3 => CURVE_FAINT_VALUE + 1,
+            n => CURVE_VALUE + usize::from(n) - 4,
+        },
         94 | 95 => {
             use crate::settings::PsxCard;
             match if key == 94 { settings.psx_card1 } else { settings.psx_card2 } {
@@ -4517,8 +4523,10 @@ impl Engine {
                                 96 if self.pause_screen_page_key(row)
                                     .is_some_and(|key| self.adjust_key(key, true)) =>
                                     self.open_lcd(LcdFrom::Pause { row }),
-                                21 | 22 if self.pause_screen_page_key(row) == Some(CURVE_KEY) => {
-                                    self.change_setting(CURVE_KEY, code == 22);
+                                21 | 22 if matches!(self.pause_screen_page_key(row),
+                                    Some(CURVE_KEY | crate::settings::KOKO_CURVE_KEY)) => {
+                                    let key = self.pause_screen_page_key(row).unwrap_or(CURVE_KEY);
+                                    self.change_setting(key, code == 22);
                                     self.redraw_paused_game();
                                 },
                                 21 | 22 => if let Some(key)=self.pause_screen_page_key(row) {
@@ -5658,7 +5666,7 @@ impl Engine {
         };
         let preset = self.koko_list[self.koko_index(platform)].id.clone();
         let original_fps = self.game.as_ref().map_or(60.0, |g| g.fps as f32);
-        self.gpu.set_koko(Some(slot_gfx::KokoSpec { root, preset, params: vec![], original_fps }));
+        self.gpu.set_koko(Some(slot_gfx::KokoSpec { root, preset, params: self.settings.koko_curve_params(), original_fps }));
     }
     /// L1 / R1 on a Shader row set to Custom: the next or previous koko
     /// preset of the system, wrapping.
@@ -6214,21 +6222,27 @@ impl Engine {
     /// Blending, then Frame Blending.
     fn pause_screen_page_rows(&self) -> Vec<usize> {
         let mut rows = self.pause_screen_rows().to_vec();
-        if self.shader_bends() { rows.push(CURVE_ROW); }
+        if self.shader_bends() || self.custom_curves() { rows.push(CURVE_ROW); }
         rows.extend(Self::look_rows(self.current_cart_platform()).0);
         rows
     }
     fn pause_screen_page_key(&self, row: usize) -> Option<usize> {
         let own = self.pause_screen_rows().len();
-        let curve = usize::from(self.shader_bends());
+        let curve = usize::from(self.shader_bends() || self.custom_curves());
         if row < own { self.pause_screen_key(row) }
-        else if row < own + curve { Some(CURVE_KEY) }
+        else if row < own + curve {
+            Some(if self.custom_curves() { crate::settings::KOKO_CURVE_KEY } else { CURVE_KEY })
+        }
         else { Self::look_rows(self.current_cart_platform()).1.get(row - own - curve).copied() }
     }
     /// The game's shader bends the picture (Curvature): CRT-Pi, GDV
     /// Trinitron, CRT Geom Deluxe, Fakelottes, and the even-scanline
     /// shaders (Shimmerless CRT, crt-1tap, crt-2tap; fork.38 drew their
     /// curve but left the row out).
+    /// The Custom (koko) shader has its own Curvature row.
+    fn custom_curves(&self) -> bool {
+        self.game_shader() == crate::settings::Shader::Custom
+    }
     fn shader_bends(&self) -> bool {
         self.game_shader().bends()
     }
@@ -7308,7 +7322,7 @@ impl Engine {
             UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
                 .push_back(41 + self.settings.orientation as i32);
         }
-        if lcd_key(key) || key == CURVE_KEY {
+        if lcd_key(key) || key == CURVE_KEY || key == crate::settings::KOKO_CURVE_KEY {
             if self.game.is_some() { self.apply_game_look(); }
             self.keep_lcd_integer();
         }
