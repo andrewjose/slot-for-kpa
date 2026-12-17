@@ -43,3 +43,8 @@ Device data still wanted (Debug Log `koko` lines): KONKR, Retroid Pocket Classic
 Files: runner `crates/slot-gfx/src/koko/`, converter `tools/fork-dev/shaders/slang/`, bundle
 injection `tools/fork-dev/personal-apk/add_koko.py`, Mode S docs `docs/koko-mode-s.md`,
 plan `docs/koko-runner-plan.md`, spec `docs/shader-loader-spec.md`.
+
+## Parked for 3.0.22: WonderSwan / Neo Geo Pocket labels (2026-12-16)
+- Cause: `ArtCatalogs.dats` has no NGP/WS (or Color) entries, so `cartCatalog` is null, `guessUnavailable` is logged as NETWORK_ERROR and retried forever. The art set (art.slot-android.app) has no WS/NGP index either, and ScreenScraper only runs in builds with dev keys (not public/fork CI builds).
+- Evidence: slot-log 2026-12-16 11:34, ART_SUMMARY network_error=60 = WS 52 + NGP 8.
+- Plan: add libretro no-intro DATs ("Bandai - WonderSwan", "... Color", "SNK - Neo Geo Pocket", "... Color"; all four return HTTP 200 on libretro-database master), map Color tags back to WS/NGP, use libretro-thumbnails (WS Color boxart verified; plain WS, NGP and NGPC paths 404'd on my probe, so verify repo and file names) as the image source, and report a missing DAT as NOT_FOUND, not NETWORK_ERROR. Note the image is box art, not the cart sticker.
