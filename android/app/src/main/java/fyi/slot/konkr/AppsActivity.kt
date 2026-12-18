@@ -79,8 +79,16 @@ class AppsActivity : Activity() {
         }
     }
 
-    private data class Entry(val label: String, val packageName: String, val launch: Intent)
+    private data class Entry(val label: String, val packageName: String, val launch: Intent) {
+        /** The launcher component: what the drawer de-duplicates by and stars by. */
+        val key: String get() = launch.component?.flattenToString() ?: packageName
+    }
     private var entries: List<Entry> = lastEntries
+    // Starred apps (Y), keyed by Entry.key; loaded in onCreate.
+    private var favorites: Set<String> = emptySet()
+
+    private fun ordered(list: List<Entry>): List<Entry> =
+        AppFavorites.order(list, favorites, { it.key }, { it.label })
     private val appLoader = Executors.newSingleThreadExecutor { task ->
         Thread(task, "slot-app-list-and-icons").apply {
             priority = Thread.NORM_PRIORITY - 1
@@ -134,6 +142,8 @@ class AppsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        favorites = AppFavorites.load(this)
+        entries = ordered(entries)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = (
             View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
@@ -241,7 +251,12 @@ class AppsActivity : Activity() {
                 )
                 if (cached == null) requestIcon(entry.packageName)
                 tile.title.text = entry.label
-                root.contentDescription = entry.label
+                tile.title.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                    if (entry.key in favorites) StarDrawable(Color.rgb(240, 200, 80), dp(11)) else null,
+                    null, null, null)
+                tile.title.compoundDrawablePadding = dp(3)
+                root.contentDescription =
+                    if (entry.key in favorites) entry.label + ", starred" else entry.label
                 val selected = !homeSelected && position == selectedIndex
                 root.background = plate(
                     if (selected) Color.rgb(68, 66, 77) else Color.rgb(37, 36, 43),
@@ -276,7 +291,7 @@ class AppsActivity : Activity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 lastEntries = fresh
                 val current = entries.getOrNull(selectedIndex)?.launch?.component
-                entries = fresh
+                entries = ordered(fresh)
                 val retained = entries.indexOfFirst { it.launch.component == current }
                 selectedIndex = if (retained >= 0) retained
                     else selectedIndex.coerceIn(0, (entries.size - 1).coerceAtLeast(0))
@@ -385,6 +400,12 @@ class AppsActivity : Activity() {
                 view.layoutParams = lp
                 addView(view)
             }
+            // Y stars the selected app (it floats to the top), as on the shelf.
+            addView(SlotUi.hint(this@AppsActivity, "Y", "STAR").apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { leftMargin = spacing }
+            })
         }
     }
 
@@ -468,6 +489,22 @@ class AppsActivity : Activity() {
         }
     }
 
+    /** Y: star or un-star the selected app, re-sort, and keep the cursor on it. */
+    private fun toggleStar() {
+        val entry = entries.getOrNull(selectedIndex) ?: return
+        favorites = AppFavorites.toggled(favorites, entry.key)
+        try {
+            AppFavorites.save(this, favorites)
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "Unable to save the starred apps", error)
+            SlotToast.makeText(this, "Couldn't save this star.", Toast.LENGTH_SHORT).show()
+        }
+        entries = ordered(entries)
+        selectedIndex = entries.indexOfFirst { it.key == entry.key }.coerceAtLeast(0)
+        appsAdapter.notifyDataSetChanged()
+        updateSelection(null, homeSelected)
+    }
+
     private fun launchSelected() {
         if (selectedIndex !in entries.indices) return
         try {
@@ -536,7 +573,46 @@ class AppsActivity : Activity() {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) finish()
                 return true
             }
+            KeyEvent.KEYCODE_BUTTON_Y -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 && !homeSelected) toggleStar()
+                return true
+            }
         }
         return super.dispatchKeyEvent(event)
     }
+}
+
+/** A small five-point star, drawn from a path so no font has to carry one. */
+private class StarDrawable(tint: Int, private val size: Int) : Drawable() {
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = tint
+        style = android.graphics.Paint.Style.FILL
+    }
+    private val path = android.graphics.Path()
+
+    override fun getIntrinsicWidth() = size
+    override fun getIntrinsicHeight() = size
+
+    override fun draw(canvas: android.graphics.Canvas) {
+        val b = bounds
+        val cx = b.exactCenterX()
+        val cy = b.exactCenterY()
+        val outer = minOf(b.width(), b.height()) / 2f
+        val inner = outer * 0.4f
+        path.reset()
+        for (i in 0 until 10) {
+            val radius = if (i % 2 == 0) outer else inner
+            val angle = Math.PI / 5 * i - Math.PI / 2
+            val x = cx + (radius * Math.cos(angle)).toFloat()
+            val y = cy + (radius * Math.sin(angle)).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        canvas.drawPath(path, paint)
+    }
+
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+    override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
 }
