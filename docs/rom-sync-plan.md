@@ -1,5 +1,7 @@
 # ROM Sync: a built-in drop-in folder synced over the tailnet (PLAN, requested 2026-12-18, not started)
 
+> **Version plan (Andrew, 2026-12-18):** ROM Sync ships as **3.1**, after **3.0.23** (Refresh Library first in the Library menu; Y stars apps in the Apps drawer). Build branch `romsync`; no release without Andrew's explicit go.
+
 Status: design only. Builds on the Cloud Saves stack (`docs/cloud-saves.md`, `saves/cloud/CloudSync.kt`, `tools/save-server/save_server.py`). No release without Andrew's go.
 
 ## Andrew's decisions (2026-12-18)
