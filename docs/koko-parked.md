@@ -57,3 +57,6 @@ plan `docs/koko-runner-plan.md`, spec `docs/shader-loader-spec.md`.
 
 ## Done for 3.0.22: Curvature row for Custom (2026-12-16)
 Pause > Screen shows a Curvature row when the shader is Custom: Preset (the preset's own), Off, Faint, Very Light, Light, Medium, Strong. It sets koko `DO_CURVATURE` and `GEOM_WARP_X/Y` (0.28 and 0.32 times 0.2/0.35/0.5/1.0/1.6) through `KokoSpec.params`. Setting `koko_curve`, key 160 (`KOKO_CURVE_KEY`). Global, not per system. The full parameter page is still parked. Needs an Odin 3 look.
+
+## Deferred (2026-12-18): lighter NTSC look for the KPA
+Idea: a single-pass crt-pi + cheap NTSC (chroma smear, mild dot crawl, composite/S-video setting), roughly 2-3x crt-pi (unmeasured). GDV-Mini (guest.r, GLSL, one pass, composite/S-video modes) is the fallback port candidate. Needs a slot log from the KPA first (GL_RENDERER and the `shader` timing lines); the KPA's GPU is not recorded in the repo (spec guesses weak Mali). Maister ntsc 2-phase presets are heavier; GTU v50 and ntsc-adaptive are not candidates.
