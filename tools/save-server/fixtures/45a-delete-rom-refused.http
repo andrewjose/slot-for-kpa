@@ -1,0 +1,8 @@
+DELETE /slot-roms/neogeo/mslug3.zip HTTP/1.1
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+
+
+### EXPECT
+status: 405
+header: Allow

@@ -20,3 +20,4 @@
 
 ## WORK LOG
 - 2026-12-18: spec written and pushed (Claude).
+- 2026-12-18: WP-1 done on branch rs-wp1: slot-roms root, caps, write policy, hash/ETag, hash cache, background hashing; test_roms_server.py 24 tests green, test_save_server.py 30 green (Claude).

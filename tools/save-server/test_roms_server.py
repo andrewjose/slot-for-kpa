@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+"""Tests for the slot-roms root of save_server.py (WP-1). Run:  python3 -I test_roms_server.py
+stdlib only, temp dirs, loopback port. Large files are sparse (only the sampled blocks are written)."""
+import base64
+import hashlib
+import http.client
+import importlib.util
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import romsync_common  # noqa: E402
+import save_server  # noqa: E402
+
+AUTH = {"Authorization": "Basic " + base64.b64encode(b"test:secret").decode()}
+MIB = 1 << 20
+
+
+def find_spec_dir():
+    d = HERE
+    for _ in range(6):
+        cand = os.path.join(d, "docs", "rom-sync-spec")
+        if os.path.isdir(cand):
+            return cand
+        d = os.path.dirname(d)
+    return None
+
+
+def start(root, **kw):
+    users = {"test": hashlib.sha1(b"secret").digest()}
+    max_bytes = kw.pop("max_bytes", 1 << 20)
+    kw.setdefault("hash_workers", 0)
+    srv = save_server.SaveServer(("127.0.0.1", 0), root, users, max_bytes, **kw)
+    srv.quiet = True
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+    return srv
+
+
+def stop(srv):
+    srv.shutdown()
+    srv.server_close()
+
+
+def sha_etag(b):
+    return '"sha256-%s"' % hashlib.sha256(b).hexdigest()
+
+
+def pat(off, n):
+    return bytes((j % 251) for j in range(off, off + n))
+
+
+def write_sparse(path, size):
+    """A file of `size` bytes holding the vector pattern only in the 16 sampled blocks (rest is a hole)."""
+    with open(path, "wb") as fh:
+        for off in romsync_common.samp1_offsets(size):
+            fh.seek(off)
+            fh.write(pat(off, romsync_common.SAMPLE_BLOCK))
+        fh.truncate(size)
+
+
+def wr(path, data, mode="wb"):
+    with open(path, mode) as fh:
+        fh.write(data)
+
+
+def rd(path, mode="rb"):
+    with open(path, mode) as fh:
+        return fh.read()
+
+
+def wait_complete(srv, timeout=10):
+    end = time.time() + timeout
+    while time.time() < end:
+        if srv.rom_hash_state()["complete"]:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+class RomsBase(unittest.TestCase):
+    server_kw = {}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = os.path.join(self.tmp.name, "data")
+        self.roms = os.path.join(self.tmp.name, "roms")  # --roms-root elsewhere
+        os.makedirs(self.data)
+        os.makedirs(self.roms)
+        self.srv = start(self.data, roms_root=self.roms, **self.server_kw)
+        self.port = self.srv.server_address[1]
+
+    def tearDown(self):
+        stop(self.srv)
+        self.tmp.cleanup()
+
+    def req(self, method, path, body=None, headers=None, auth=True):
+        h = dict(AUTH) if auth else {}
+        h.update(headers or {})
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request(method, path, body=body, headers=h)
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r, data
+
+    def create(self, path, data, **h):
+        h.setdefault("If-None-Match", "*")
+        return self.req("PUT", path, data, h)
+
+    def mk(self, path):
+        r, _ = self.req("MKCOL", path)
+        self.assertEqual(r.status, 201, path)
+
+
+class Mapping(RomsBase):
+    def test_root_mapping_and_listing(self):
+        self.mk("/slot-roms/psx")
+        r, _ = self.create("/slot-roms/psx/a.bin", b"rom")
+        self.assertEqual(r.status, 201)
+        self.assertEqual(rd(os.path.join(self.roms, "psx", "a.bin")), b"rom")
+        self.assertEqual(os.listdir(self.data), [])  # nothing leaked into the data root
+        self.mk("/slot-saves")
+        self.assertEqual(self.req("PUT", "/slot-saves/a.srm", b"s")[0].status, 201)
+        self.assertTrue(os.path.isfile(os.path.join(self.data, "slot-saves", "a.srm")))
+        r, body = self.req("PROPFIND", "/", headers={"Depth": "1"})
+        self.assertEqual(r.status, 207)
+        self.assertIn(b"/slot-roms/", body)
+        self.assertIn(b"/slot-saves/", body)
+        r, body = self.req("GET", "/slot-roms/psx/a.bin")
+        self.assertEqual((r.status, body), (200, b"rom"))
+
+    def test_default_root_is_inside_data_dir(self):
+        d = tempfile.TemporaryDirectory()
+        os.mkdir(os.path.join(d.name, "slot-roms"))
+        srv = start(d.name)
+        try:
+            self.assertEqual(srv.roms_root, os.path.realpath(os.path.join(d.name, "slot-roms")))
+        finally:
+            stop(srv)
+            d.cleanup()
+
+    def test_no_roms_switches_the_root_off(self):
+        stop(self.srv)
+        os.makedirs(os.path.join(self.data, "slot-roms"))  # even a real folder is not served
+        self.srv = start(self.data, roms=False)
+        self.port = self.srv.server_address[1]
+        for m in ("GET", "PROPFIND", "MKCOL"):
+            self.assertEqual(self.req(m, "/slot-roms/x")[0].status, 404, m)
+        self.assertEqual(self.req("PUT", "/slot-roms/x", b"1", {"If-None-Match": "*"})[0].status, 404)
+        self.mk("/slot-saves")
+        self.assertEqual(self.req("PUT", "/slot-saves/a.srm", b"s")[0].status, 201)
+
+
+class Policy(RomsBase):
+    def test_slot_names_and_slotignore_are_403(self):
+        self.mk("/slot-roms/psx")
+        os.makedirs(os.path.join(self.roms, ".slot-server"))
+        wr(os.path.join(self.roms, ".slot-server", "hash-cache.json"), "{}", "w")
+        for m, p in (("GET", "/slot-roms/.slot-server/hash-cache.json"), ("PROPFIND", "/slot-roms/.slot-server"),
+                     ("PUT", "/slot-roms/psx/.slot-x"), ("MKCOL", "/slot-roms/psx/.slot-parts"),
+                     ("PUT", "/slot-roms/.slotignore"), ("MKCOL", "/slot-roms/.slotignore")):
+            r, _ = self.req(m, p, b"x" if m == "PUT" else None, {"If-None-Match": "*"} if m == "PUT" else None)
+            self.assertEqual(r.status, 403, m + " " + p)
+        self.assertFalse(os.path.exists(os.path.join(self.roms, ".slotignore")))
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "psx", ".slot-x")))
+        # the server's own state is hidden from a listing, and COPY cannot target it
+        r, body = self.req("PROPFIND", "/slot-roms", headers={"Depth": "1"})
+        self.assertEqual(r.status, 207)
+        self.assertNotIn(b".slot-server", body)
+        self.create("/slot-roms/psx/a", b"1")
+        r, _ = self.req("COPY", "/slot-roms/psx/a", headers={"Destination": "/slot-roms/.slotignore"})
+        self.assertEqual(r.status, 403)
+
+    def test_slotignore_is_readable(self):
+        wr(os.path.join(self.roms, ".slotignore"), "*.sav\n", "w")
+        r, body = self.req("GET", "/slot-roms/.slotignore")
+        self.assertEqual((r.status, body), (200, b"*.sav\n"))
+        r, _ = self.req("PROPFIND", "/slot-roms/.slotignore", headers={"Depth": "0"})
+        self.assertEqual(r.status, 207)
+
+    def test_delete_and_move_are_405(self):
+        self.mk("/slot-roms/psx")
+        self.create("/slot-roms/psx/a", b"1")
+        for m in ("DELETE", "MOVE"):
+            r, _ = self.req(m, "/slot-roms/psx/a", headers={"Destination": "/slot-roms/psx/b"})
+            self.assertEqual(r.status, 405, m)
+            self.assertNotIn(m, r.getheader("Allow"))
+        self.assertTrue(os.path.isfile(os.path.join(self.roms, "psx", "a")))
+
+    def test_put_without_if_none_match_is_428(self):
+        self.mk("/slot-roms/psx")
+        for h in ({}, {"If-Match": "*"}, {"If-Match": sha_etag(b"1")}, {"If-None-Match": sha_etag(b"1")}):
+            r, _ = self.req("PUT", "/slot-roms/psx/a", b"1", h)
+            self.assertEqual(r.status, 428, str(h))
+        self.assertEqual(os.listdir(os.path.join(self.roms, "psx")), [])  # nothing written, no temp files
+
+    def test_create_only_put_and_copy_onto_existing_are_412(self):
+        self.mk("/slot-roms/psx")
+        r, _ = self.create("/slot-roms/psx/a", b"one")
+        self.assertEqual((r.status, r.getheader("ETag")), (201, sha_etag(b"one")))
+        r, _ = self.create("/slot-roms/psx/a", b"two")
+        self.assertEqual(r.status, 412)
+        r, _ = self.req("PUT", "/slot-roms/psx/a", b"two", {"If-Match": sha_etag(b"one")})
+        self.assertEqual(r.status, 428)  # no replacing, even with a matching If-Match
+        self.assertEqual(self.req("GET", "/slot-roms/psx/a")[1], b"one")
+        self.create("/slot-roms/psx/b", b"bee")
+        for ov in ("F", "T"):
+            r, _ = self.req("COPY", "/slot-roms/psx/b", headers={"Destination": "/slot-roms/psx/a", "Overwrite": ov})
+            self.assertEqual(r.status, 412)
+        self.assertEqual(self.req("GET", "/slot-roms/psx/a")[1], b"one")
+        r, _ = self.req("COPY", "/slot-roms/psx/b", headers={"Destination": "/slot-roms/psx/c"})
+        self.assertEqual(r.status, 201)  # a copy to a new name is fine
+        r, _ = self.req("COPY", "/slot-roms/psx/b", headers={"Destination": "/slot-saves/b"})
+        self.assertEqual(r.status, 403)  # not across roots
+
+    def test_device_status_is_unconditional_and_capped(self):
+        self.mk("/slot-roms/_devices")
+        self.mk("/slot-roms/_devices/odin3")
+        p = "/slot-roms/_devices/odin3/roms-status.json"
+        self.assertEqual(self.req("PUT", p, b'{"a":1}')[0].status, 201)
+        self.assertEqual(self.req("PUT", p, b'{"a":2}')[0].status, 204)
+        self.assertEqual(self.req("GET", p)[1], b'{"a":2}')
+        r, _ = self.req("PUT", "/slot-roms/_devices/bad%20name/roms-status.json", b"{}")
+        self.assertEqual(r.status, 403)
+        r, _ = self.req("PUT", "/slot-roms/_devices/odin3/other.json", b"{}")
+        self.assertEqual(r.status, 403)
+        self.assertEqual(save_server.STATUS_MAX_BYTES, 1 << 20)
+        save_server.STATUS_MAX_BYTES = 1000  # a small cap: the server answers 413 without draining a 1 MiB body
+        try:
+            self.assertEqual(self.req("PUT", p, b"x" * 1001)[0].status, 413)
+            self.assertEqual(self.req("PUT", p, b"x" * 1000)[0].status, 204)
+        finally:
+            save_server.STATUS_MAX_BYTES = 1 << 20
+
+
+class Caps(RomsBase):
+    server_kw = {"max_bytes": 100, "chunk_max_bytes": 1000, "roms_max_bytes": 5000}
+
+    def test_per_root_caps(self):
+        self.mk("/slot-saves")
+        self.mk("/slot-roms/psx")
+        self.assertEqual(self.req("PUT", "/slot-saves/a", b"x" * 100)[0].status, 201)
+        self.assertEqual(self.req("PUT", "/slot-saves/b", b"x" * 101)[0].status, 413)  # saves keep their cap
+        self.assertEqual(self.create("/slot-roms/psx/a", b"x" * 1000)[0].status, 201)  # roms: far above 100
+        self.assertEqual(self.create("/slot-roms/psx/b", b"x" * 1001)[0].status, 413)  # one chunk cap
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "psx", "b")))
+        self.assertEqual(os.listdir(os.path.join(self.roms, "psx")), ["a"])
+
+    def test_roms_max_is_an_upper_bound_on_one_put(self):
+        stop(self.srv)
+        self.srv = start(self.data, roms_root=self.roms, chunk_max_bytes=10000, roms_max_bytes=300)
+        self.port = self.srv.server_address[1]
+        self.mk("/slot-roms/psx")
+        self.assertEqual(self.create("/slot-roms/psx/a", b"x" * 300)[0].status, 201)
+        self.assertEqual(self.create("/slot-roms/psx/b", b"x" * 301)[0].status, 413)
+
+
+class Disk(RomsBase):
+    def test_507_when_the_volume_is_nearly_full(self):
+        self.mk("/slot-roms/psx")
+        self.srv.roms_free = lambda: 1000 + self.srv.roms_margin - 1  # 1000-byte body needs 1000 + margin
+        r, _ = self.create("/slot-roms/psx/a", b"x" * 1000)
+        self.assertEqual(r.status, 507)
+        self.assertEqual(os.listdir(os.path.join(self.roms, "psx")), [])
+        self.srv.roms_free = lambda: 1000 + self.srv.roms_margin
+        self.assertEqual(self.create("/slot-roms/psx/a", b"x" * 1000)[0].status, 201)
+
+
+class Hashes(RomsBase):
+    def test_hash_vectors(self):
+        spec = find_spec_dir()
+        if not spec:
+            self.skipTest("docs/rom-sync-spec not found")
+        with open(os.path.join(spec, "vectors", "hash.json"), encoding="utf-8") as fh:
+            cases = json.load(fh)["cases"]
+        self.assertEqual(len(cases), 6)
+        for c in cases:
+            size = c["size"]
+            if c["offsets"]:
+                self.assertEqual(romsync_common.samp1_offsets(size), c["offsets"], size)
+            p = os.path.join(self.roms, "v%d" % size)
+            if size <= romsync_common.FULL_HASH_MAX + 1 and size > 1 << 20:
+                unit = pat(0, 251 * 4000)
+                with open(p, "wb") as fh:
+                    left = size
+                    while left:
+                        n = min(left, len(unit))
+                        fh.write(unit[:n])  # 251 * 4000 is a multiple of 251: the pattern restarts cleanly
+                        left -= n
+            elif size > romsync_common.FULL_HASH_MAX:
+                try:
+                    write_sparse(p, size)
+                except OSError as e:
+                    self.skipTest("no sparse files here: %s" % e)
+            else:
+                with open(p, "wb") as fh:
+                    fh.write(pat(0, size))
+            digest, got_size, _ = romsync_common.hash_file(p)
+            self.assertEqual((digest, got_size), (c["hash"], size), size)
+            os.unlink(p)
+            # the pure function over a virtual reader agrees too (no file at all)
+            if size > romsync_common.FULL_HASH_MAX:
+                self.assertEqual("samp1:" + romsync_common.samp1_hex(size, pat), c["hash"], size)
+
+    def test_hash_matches_reference_module(self):
+        spec = find_spec_dir()
+        ref = os.path.join(spec or "", "reference", "romsync_ref.py")
+        if not spec or not os.path.isfile(ref):
+            self.skipTest("reference not found")
+        s = importlib.util.spec_from_file_location("romsync_ref", ref)
+        m = importlib.util.module_from_spec(s)
+        s.loader.exec_module(m)
+        for size in (67108865, 734003200, 8547991552):
+            self.assertEqual(romsync_common.samp1_hex(size, pat), m.samp1_hex(size, pat))
+        self.assertEqual(romsync_common.FULL_HASH_MAX, m.FULL_HASH_MAX)
+
+    def test_small_file_etag_is_sha256_of_the_content(self):
+        self.mk("/slot-roms/psx")
+        data = bytes(range(256)) * 20
+        r, _ = self.create("/slot-roms/psx/a.bin", data)
+        self.assertEqual(r.getheader("ETag"), sha_etag(data))
+        for m in ("GET", "HEAD"):
+            r, _ = self.req(m, "/slot-roms/psx/a.bin")
+            self.assertEqual(r.getheader("ETag"), sha_etag(data), m)
+        r, body = self.req("PROPFIND", "/slot-roms/psx", headers={"Depth": "1"})
+        self.assertIn(sha_etag(data).replace('"', "").encode(), body)
+        r, _ = self.req("GET", "/slot-roms/psx/a.bin", headers={"If-None-Match": sha_etag(data)})
+        self.assertEqual(r.status, 304)
+
+    def test_saves_etag_unchanged(self):
+        self.mk("/slot-saves")
+        r, _ = self.req("PUT", "/slot-saves/a.srm", b"save")
+        self.assertEqual(r.getheader("ETag"), sha_etag(b"save"))
+
+    def test_large_file_etag_is_samp1_and_changes_with_mtime(self):
+        size = romsync_common.FULL_HASH_MAX + 1 + 4096
+        os.makedirs(os.path.join(self.roms, "ps2"))
+        p = os.path.join(self.roms, "ps2", "big.iso")
+        write_sparse(p, size)
+        r, _ = self.req("HEAD", "/slot-roms/ps2/big.iso")
+        e1 = r.getheader("ETag")
+        st = os.stat(p)
+        m = re.match(r'^"samp1-([0-9a-f]{64})-(\d+)-(\d+)"$', e1)
+        self.assertIsNotNone(m, e1)
+        self.assertEqual((int(m.group(2)), int(m.group(3))), (size, st.st_mtime_ns))
+        want = "samp1:" + romsync_common.samp1_hex(size, pat)
+        self.assertEqual("samp1:" + m.group(1), want)
+        self.assertEqual(self.srv.rom_hash_lookup(p), want)
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))  # a touch, same content
+        e2 = self.req("HEAD", "/slot-roms/ps2/big.iso")[0].getheader("ETag")
+        self.assertNotEqual(e1, e2)
+        self.assertEqual(e1.split("-")[1], e2.split("-")[1])  # the content hash itself did not change
+        # a GET with the old ETag is not a 304 any more (If-Range relies on this)
+        r, _ = self.req("GET", "/slot-roms/ps2/big.iso", headers={"If-None-Match": e1})
+        self.assertEqual(r.status, 200)
+
+    def test_put_of_a_file_over_the_threshold_gets_a_samp1_etag(self):
+        old = romsync_common.FULL_HASH_MAX
+        romsync_common.FULL_HASH_MAX = 1000  # small threshold so the test does not move 64 MiB
+        try:
+            os.makedirs(os.path.join(self.roms, "psx"))
+            data = pat(0, 100000)
+            r, _ = self.create("/slot-roms/psx/a", data)
+            self.assertRegex(r.getheader("ETag"), r'^"samp1-[0-9a-f]{64}-100000-\d+"$')
+            small = pat(0, 1000)
+            self.assertEqual(self.create("/slot-roms/psx/b", small)[0].getheader("ETag"), sha_etag(small))
+        finally:
+            romsync_common.FULL_HASH_MAX = old
+
+    def test_hash_cache_survives_restart(self):
+        os.makedirs(os.path.join(self.roms, "psx"))
+        a, b = os.path.join(self.roms, "psx", "a"), os.path.join(self.roms, "psx", "b")
+        wr(a, b"alpha")
+        wr(b, b"beta")
+        self.assertEqual(self.req("HEAD", "/slot-roms/psx/a")[0].getheader("ETag"), sha_etag(b"alpha"))
+        self.assertEqual(self.req("HEAD", "/slot-roms/psx/b")[0].getheader("ETag"), sha_etag(b"beta"))
+        stop(self.srv)  # shutdown flushes the cache
+        cache = os.path.join(self.roms, ".slot-server", "hash-cache.json")
+        doc = json.loads(rd(cache, "r"))
+        self.assertEqual(doc["version"], 1)
+        self.assertEqual(doc["entries"]["psx/a"][2], "sha256:" + hashlib.sha256(b"alpha").hexdigest())
+        self.assertEqual(doc["entries"]["psx/a"][0], 5)
+        # change b behind the server's back, restart with background hashing on
+        os.utime(b, ns=(1, 2))
+        orig = romsync_common.hash_file
+        calls = []
+        romsync_common.hash_file = lambda p: (calls.append(os.path.basename(p)), orig(p))[1]
+        try:
+            self.srv = start(self.data, roms_root=self.roms, hash_workers=1)
+            self.port = self.srv.server_address[1]
+            self.assertTrue(wait_complete(self.srv))
+            self.assertEqual(calls, ["b"])  # a came from the cache, only the changed file was hashed again
+            self.assertEqual(self.srv.rom_hash_lookup(a), "sha256:" + hashlib.sha256(b"alpha").hexdigest())
+            self.assertEqual(self.srv.rom_hash_lookup(b), "sha256:" + hashlib.sha256(b"beta").hexdigest())
+        finally:
+            romsync_common.hash_file = orig
+
+    def test_cache_is_written_while_running_and_corrupt_cache_is_ignored(self):
+        stop(self.srv)
+        os.makedirs(os.path.join(self.roms, ".slot-server"))
+        wr(os.path.join(self.roms, ".slot-server", "hash-cache.json"), "{not json", "w")
+        os.makedirs(os.path.join(self.roms, "psx"))
+        wr(os.path.join(self.roms, "psx", "a"), b"alpha")
+        self.srv = \
+            start(self.data, roms_root=self.roms, hash_flush_seconds=0.05)
+        self.port = self.srv.server_address[1]
+        self.req("HEAD", "/slot-roms/psx/a")
+        cache = os.path.join(self.roms, ".slot-server", "hash-cache.json")
+        end = time.time() + 5
+        doc = None
+        while time.time() < end and doc is None:
+            try:
+                doc = json.loads(rd(cache, "r"))
+            except ValueError:
+                time.sleep(0.05)
+        self.assertIn("psx/a", doc["entries"])  # flushed by the timer, not only at shutdown
+
+
+class Background(RomsBase):
+    def test_hash_is_null_and_incomplete_while_hashing(self):
+        stop(self.srv)
+        os.makedirs(os.path.join(self.roms, "psx"))
+        files = [os.path.join(self.roms, "psx", n) for n in ("a", "b")]
+        for f in files:
+            wr(f, os.path.basename(f).encode() * 100)
+        gate = threading.Event()
+        orig = romsync_common.hash_file
+
+        def gated(p):
+            gate.wait(10)
+            return orig(p)
+
+        romsync_common.hash_file = gated
+        try:
+            self.srv = start(self.data, roms_root=self.roms, hash_workers=1)
+            self.port = self.srv.server_address[1]
+            time.sleep(0.2)
+            state = self.srv.rom_hash_state()
+            self.assertFalse(state["complete"])
+            self.assertGreaterEqual(state["pending"], 1)
+            self.assertIsNone(self.srv.rom_hash_lookup(files[0]))  # listings say "hash": null
+            self.assertIsNone(self.srv.rom_hash_lookup(files[1]))
+            gate.set()
+            self.assertTrue(wait_complete(self.srv))
+            self.assertEqual(self.srv.rom_hash_state(), {"complete": True, "pending": 0})
+            for f in files:
+                self.assertEqual(self.srv.rom_hash_lookup(f), "sha256:" + hashlib.sha256(rd(f)).hexdigest())
+        finally:
+            gate.set()
+            romsync_common.hash_file = orig
+
+    def test_reserved_and_private_folders_are_not_hashed(self):
+        stop(self.srv)
+        for d in (".slot-server", "_devices", "_requests", "psx"):
+            os.makedirs(os.path.join(self.roms, d))
+            wr(os.path.join(self.roms, d, "x"), b"1")
+        wr(os.path.join(self.roms, "psx", ".upload-123"), b"1")
+        self.srv = start(self.data, roms_root=self.roms, hash_workers=1)
+        self.assertTrue(wait_complete(self.srv))
+        self.assertEqual(sorted(self.srv._hash_mem), ["psx/x"])
+
+    def test_on_demand_hash_works_with_workers_off(self):
+        os.makedirs(os.path.join(self.roms, "psx"))
+        wr(os.path.join(self.roms, "psx", "a"), b"abc")
+        self.assertEqual(self.req("GET", "/slot-roms/psx/a")[0].getheader("ETag"), sha_etag(b"abc"))
+
+    def test_quota_does_not_count_the_roms(self):
+        os.makedirs(os.path.join(self.roms, "psx"))
+        wr(os.path.join(self.roms, "psx", "a"), b"x" * 5000)
+        self.assertEqual(self.srv.quota_used(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

@@ -11,3 +11,6 @@ Content-Length is stated explicitly when there is a body. The Host header is 127
 Paths are already percent-encoded exactly as WebDavClient must send them.
 Layout notes: the version copy of a save goes to slot-saves/_versions/<Core>/<stem>/<yyyyMMdd-HHmmss>-<device>.<ext> (fixtures 15a, 16, 17, 17a, 18);
 COPY onto an existing file is 412 for Overwrite F and T (17, 17a); MOVE is 405 (22a, the client has no MOVE call).
+ROM library (WP-1, 10-server.md): fixtures 40-45a use /slot-roms. 40 creates the roms root, which exists on a real server (there MKCOL answers 405);
+it is here only because the fixture server starts on an empty data folder. 42 create-only PUT without If-None-Match: * -> 428; 43 with it -> 201 and a
+"sha256-..." ETag (files up to 64 MiB); 44 the same path again -> 412; 45 .slotignore is not writable (403); 45a DELETE -> 405.

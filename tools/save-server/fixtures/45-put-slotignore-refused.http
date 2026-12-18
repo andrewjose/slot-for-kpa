@@ -1,0 +1,11 @@
+PUT /slot-roms/.slotignore HTTP/1.1
+If-None-Match: *
+Content-Type: text/plain
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+Content-Length: 6
+
+*.sav
+
+### EXPECT
+status: 403

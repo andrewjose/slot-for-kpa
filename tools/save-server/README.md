@@ -118,6 +118,27 @@ Restore never writes into `data\`. Stop the server first for a whole-folder rest
 `python3 save_server.py DATA_DIR --htpasswd config/htpasswd` (flags: `--bind`, `--port` 8080, `--user/--password`,
 `--max-mb` 80 (constant `DEFAULT_MAX_MB`: room for a 64 MiB save state), `--no-auth` for tests only, `--make-htpasswd USER [--password P]`). Do not bind a non-loopback address without TLS in front.
 
+#### ROM library options (`/slot-roms`, ROM Sync WP-1)
+
+`save_server.py` also serves a second root, `/slot-roms/`, for the ROM library (docs/rom-sync-spec/10-server.md). It needs `romsync_common.py` next to `save_server.py`: copy both files when you update the live copy.
+Saves behave exactly as before. Stdlib only.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--roms-root DIR` | `<root>/slot-roms` | Real folder served at `/slot-roms` (for example `E:\ROMS`). Must exist; only the default folder is created at start. |
+| `--roms-max-gb N` | 64 | Largest file accepted under `/slot-roms`. |
+| `--chunk-max-mb N` | 256 | Largest body of one PUT under `/slot-roms` (a whole-file PUT is one chunk, so it is also bounded by `--roms-max-gb`). |
+| `--max-mb N` | 80 | Unchanged: cap for everything outside `/slot-roms`. |
+| `--no-roms` | off | Saves only: every `/slot-roms` path answers 404. |
+| `--hash-workers N` | 1 | Background hashing threads; 0 = hash on demand only. |
+
+Rules under `/slot-roms`: PUT of ROM content is create-only (needs `If-None-Match: *`, else 428; existing file 412; low disk 507 when the volume would keep less than 1 GiB free);
+any path segment starting `.slot-` is 403; `.slotignore` can be read but not written (403); `_devices/<device>/roms-status.json` takes unconditional PUTs (1 MiB cap); `_requests/` is not writable yet (WP-6);
+DELETE and MOVE stay 405; COPY onto an existing file 412 and never between `slot-saves` and `slot-roms`.
+ETag: files up to 64 MiB `"sha256-<hex>"`; larger files `"samp1-<hex>-<size>-<mtime_ns>"` (sha256 over 16 blocks of 64 KiB, so 1 MiB read per file).
+Hashes are cached in `<roms-root>/.slot-server/hash-cache.json` (written at most every 30 s and on shutdown) and filled in by background threads after a start; the ROM folder is not counted in the saves quota.
+Tests: `python3 -I test_roms_server.py`; fixtures 40-45a.
+
 ### Quota and clock check for the client
 
 - Quota: PROPFIND on the root `/` returns the RFC 4331 properties `quota-used-bytes` (total size of all files under the data folder, upload temp files excluded, cached for 60 s)

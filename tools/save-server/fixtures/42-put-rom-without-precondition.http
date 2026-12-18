@@ -1,0 +1,9 @@
+PUT /slot-roms/neogeo/mslug3.zip HTTP/1.1
+Content-Type: application/octet-stream
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+Content-Length: 7
+
+ROM-ONE
+### EXPECT
+status: 428

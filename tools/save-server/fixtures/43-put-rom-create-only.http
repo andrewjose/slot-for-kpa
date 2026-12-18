@@ -1,0 +1,11 @@
+PUT /slot-roms/neogeo/mslug3.zip HTTP/1.1
+If-None-Match: *
+Content-Type: application/octet-stream
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+Content-Length: 7
+
+ROM-ONE
+### EXPECT
+status: 201
+header: ETag = "sha256-96e9192ecf03cbd73c1f24167c444d2778bb5aa9cd7e87d3d815bcda5977ba92"

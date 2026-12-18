@@ -13,8 +13,11 @@ import argparse
 import base64
 import getpass
 import hashlib
+import heapq
 import hmac
+import json
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -24,6 +27,11 @@ from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlsplit
 from xml.sax.saxutils import escape
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:  # python -I / embedded launchers do not put the script folder on sys.path
+    sys.path.insert(0, HERE)
+import romsync_common  # noqa: E402  (hash part: docs/rom-sync-spec/10-server.md section 4)
 
 TMP_PREFIX = ".upload-"
 ALLOW = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY"
@@ -35,6 +43,17 @@ LOCK = threading.Lock()  # serialises every mutation so the conditional checks a
 # slot-saves/_states/) at most 64 MiB on the client (StateLimits.MAX_STATE_BYTES), so 80 MiB
 # leaves headroom. Bodies are streamed to a temp file, never held in memory.
 DEFAULT_MAX_MB = 80
+
+# ---- ROM library root (docs/rom-sync-spec/10-server.md) ----------------------------------------
+ROMS_URL = "/slot-roms"
+DEFAULT_ROMS_MAX_GB = 64      # largest file accepted under /slot-roms (D12)
+DEFAULT_CHUNK_MAX_MB = 256    # largest body of one PUT under /slot-roms (D12)
+ROMS_FREE_MARGIN = 1 << 30    # free space that must remain after an upload (10.3)
+STATUS_MAX_BYTES = 1 << 20    # cap for _devices/<device>/roms-status.json (10.2)
+HASH_FLUSH_SECONDS = 30       # hash-cache.json is written at most this often while dirty (10.4.3)
+SERVER_DIR = ".slot-server"   # server-private state under the roms root; never served
+RESERVED_TOP = ("_requests", "_devices")
+DEVICE_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 
 
 def make_htpasswd_line(user, password):
@@ -67,7 +86,9 @@ class SaveServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, addr, root, users, max_bytes):
+    def __init__(self, addr, root, users, max_bytes, roms_root=None, roms=True,
+                 roms_max_bytes=DEFAULT_ROMS_MAX_GB << 30, chunk_max_bytes=DEFAULT_CHUNK_MAX_MB << 20,
+                 hash_workers=1, hash_flush_seconds=HASH_FLUSH_SECONDS):
         super().__init__(addr, Handler)
         self.root = os.path.realpath(root)
         self.users = users          # {user: sha1 digest bytes}; empty dict + no_auth False means nobody gets in
@@ -78,6 +99,198 @@ class SaveServer(ThreadingHTTPServer):
         self._etag_lock = threading.Lock()
         self._quota = None          # (monotonic time, bytes)
         self._quota_lock = threading.Lock()
+        # ROM library root (slot-roms); everything below is inert when roms is False
+        self.roms_on = bool(roms)
+        self.roms_root = os.path.realpath(roms_root if roms_root else os.path.join(self.root, "slot-roms"))
+        self.roms_max_bytes = roms_max_bytes
+        self.chunk_max_bytes = chunk_max_bytes
+        self.roms_margin = ROMS_FREE_MARGIN
+        self.hash_flush_seconds = hash_flush_seconds
+        self._hash_mem = {}         # rel path -> (size, mtime_ns, "sha256:..."|"samp1:...")
+        self._hash_lock = threading.Lock()
+        self._hash_dirty = False
+        self._hash_last_flush = time.monotonic()
+        self._hash_cond = threading.Condition()
+        self._hash_heap = []        # (size, rel) waiting for a worker, small files first
+        self._hash_queued = set()
+        self._hash_inflight = 0
+        self._hash_scanning = False
+        self._hash_stop = threading.Event()
+        self._hash_threads = []
+        if self.roms_on:
+            self._hash_load()
+            if hash_workers > 0:
+                self._hash_scanning = True
+                self._spawn(self._hash_scan)
+                for _ in range(hash_workers):
+                    self._spawn(self._hash_worker)
+            self._spawn(self._hash_flusher)
+
+    def _spawn(self, fn):
+        t = threading.Thread(target=fn, daemon=True)
+        t.start()
+        self._hash_threads.append(t)
+
+    def server_close(self):
+        self._hash_stop.set()
+        with self._hash_cond:
+            self._hash_cond.notify_all()
+        for t in self._hash_threads:
+            t.join(timeout=5)
+        if self.roms_on:
+            self._hash_flush()  # only when something changed: never creates the folder for nothing
+        super().server_close()
+
+    # ---- ROM hash cache and background hashing (10.4) ----
+    def in_roms(self, fs):
+        return self.roms_on and (fs == self.roms_root or fs.startswith(self.roms_root + os.sep))
+
+    def _rel(self, fs):
+        return os.path.relpath(fs, self.roms_root).replace(os.sep, "/")
+
+    def _cache_path(self):
+        return os.path.join(self.roms_root, SERVER_DIR, "hash-cache.json")
+
+    def _hash_load(self):
+        try:
+            with open(self._cache_path(), "r", encoding="utf-8") as fh:
+                doc = json.load(fh)
+            entries = doc["entries"] if doc.get("version") == 1 else {}
+            for rel, v in entries.items():
+                if (isinstance(v, list) and len(v) == 3 and isinstance(v[0], int) and isinstance(v[1], int)
+                        and isinstance(v[2], str) and v[2].split(":", 1)[0] in ("sha256", "samp1")):
+                    self._hash_mem[rel] = (v[0], v[1], v[2])
+        except (OSError, ValueError, KeyError, AttributeError):
+            self._hash_mem = {}  # missing or corrupt cache: rebuilt by hashing again
+
+    def _hash_flush(self):
+        with self._hash_lock:
+            if not self._hash_dirty:
+                return
+            snap = {rel: list(v) for rel, v in self._hash_mem.items()}
+            self._hash_dirty = False
+        path = self._cache_path()
+        tmp = path + ".tmp"
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"version": 1, "entries": snap}, fh, separators=(",", ":"))
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+            self._hash_last_flush = time.monotonic()
+        except OSError as e:
+            with self._hash_lock:
+                self._hash_dirty = True
+            sys.stderr.write("hash cache not written: %r\n" % (e,))
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)  # our own temp file only
+
+    def _hash_flusher(self):
+        while not self._hash_stop.wait(min(0.5, max(self.hash_flush_seconds, 0.01))):
+            if self._hash_dirty and time.monotonic() - self._hash_last_flush >= self.hash_flush_seconds:
+                self._hash_flush()
+
+    def rom_entry(self, fs, st=None):
+        """(size, mtime_ns, hash) of a ROM file, from the cache when its key is current, else hashed now."""
+        st = st or os.stat(fs)
+        rel = self._rel(fs)
+        with self._hash_lock:
+            hit = self._hash_mem.get(rel)
+        if hit and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
+            return hit
+        digest, size, mtime_ns = romsync_common.hash_file(fs)
+        ent = (size, mtime_ns, digest)
+        with self._hash_lock:
+            self._hash_mem[rel] = ent
+            self._hash_dirty = True
+        return ent
+
+    def rom_hash_lookup(self, fs, st=None):
+        """The cached hash of a ROM file, or None while it is not hashed yet (listings report null)."""
+        st = st or os.stat(fs)
+        with self._hash_lock:
+            hit = self._hash_mem.get(self._rel(fs))
+        if hit and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
+            return hit[2]
+        return None
+
+    def rom_hash_state(self):
+        """{"complete": bool, "pending": int}: complete is False while the walk or the queue is running."""
+        with self._hash_cond:
+            pending = len(self._hash_heap) + self._hash_inflight
+            return {"complete": not self._hash_scanning and pending == 0, "pending": pending}
+
+    def _hash_skip_name(self, name):
+        return name.startswith(".slot-") or name.startswith(TMP_PREFIX)
+
+    def _hash_scan(self):
+        """Walk the roms root once and queue every file whose cached key is stale; then drop dead entries."""
+        seen = set()
+        ok = True
+        try:
+            stack = [self.roms_root]
+            while stack and not self._hash_stop.is_set():
+                d = stack.pop()
+                try:
+                    it = list(os.scandir(d))
+                except OSError:
+                    ok = False
+                    continue
+                for e in it:
+                    if self._hash_skip_name(e.name):
+                        continue
+                    try:
+                        if e.is_dir(follow_symlinks=False):
+                            if d == self.roms_root and e.name in RESERVED_TOP:
+                                continue
+                            stack.append(e.path)
+                        elif e.is_file(follow_symlinks=False):
+                            st = e.stat()
+                            rel = self._rel(e.path)
+                            seen.add(rel)
+                            with self._hash_lock:
+                                hit = self._hash_mem.get(rel)
+                            if hit and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
+                                continue
+                            with self._hash_cond:
+                                if rel not in self._hash_queued:
+                                    self._hash_queued.add(rel)
+                                    heapq.heappush(self._hash_heap, (st.st_size, rel))
+                                    self._hash_cond.notify()
+                    except OSError:
+                        ok = False
+            if ok and not self._hash_stop.is_set():
+                with self._hash_lock:
+                    dead = [r for r in self._hash_mem if r not in seen
+                            and r.split("/", 1)[0] not in RESERVED_TOP]
+                    for r in dead:
+                        del self._hash_mem[r]
+                    if dead:
+                        self._hash_dirty = True
+        finally:
+            with self._hash_cond:
+                self._hash_scanning = False
+
+    def _hash_worker(self):
+        while True:
+            with self._hash_cond:
+                while not self._hash_heap and not self._hash_stop.is_set():
+                    self._hash_cond.wait(0.2)
+                if self._hash_stop.is_set():
+                    return
+                _, rel = heapq.heappop(self._hash_heap)
+                self._hash_inflight += 1
+            try:
+                fs = os.path.join(self.roms_root, *rel.split("/"))
+                self.rom_entry(fs)
+            except OSError:
+                pass  # vanished or unreadable: it is simply not listed with a hash
+            finally:
+                with self._hash_cond:
+                    self._hash_inflight -= 1
+                    self._hash_queued.discard(rel)
 
     def quota_used(self):
         """Total bytes of regular files under the data root (upload temp files excluded), cached for QUOTA_TTL s."""
@@ -87,6 +300,8 @@ class SaveServer(ThreadingHTTPServer):
                 return self._quota[1]
         total = 0
         for dirpath, dirnames, filenames in os.walk(self.root):
+            if self.roms_on:  # the ROM library is not part of the saves quota (it may be TBs)
+                dirnames[:] = [d for d in dirnames if os.path.realpath(os.path.join(dirpath, d)) != self.roms_root]
             for f in filenames:
                 if f.startswith(TMP_PREFIX):
                     continue
@@ -102,8 +317,15 @@ class SaveServer(ThreadingHTTPServer):
         """Free bytes on the volume that holds the data root (what a new upload can still use)."""
         return shutil.disk_usage(self.root).free
 
+    def roms_free(self):
+        """Free bytes on the volume of the ROM library (a hook the tests replace)."""
+        return shutil.disk_usage(self.roms_root).free
+
     def etag_for(self, path):
         st = os.stat(path)
+        if self.in_roms(path):  # ROMs: sha256 up to 64 MiB, samp1 + size + mtime above (D1, D2)
+            size, mtime_ns, digest = self.rom_entry(path, st)
+            return romsync_common.rom_etag(digest, size, mtime_ns)
         key = (st.st_mtime_ns, st.st_size)
         with self._etag_lock:
             hit = self._etags.get(path)
@@ -200,15 +422,51 @@ class Handler(BaseHTTPRequestHandler):
                     or any(ord(c) < 32 for c in seg):
                 raise HttpError(400 if seg not in (".", "..") else 403, "refused path segment")
             parts.append(seg)
-        fs = os.path.join(self.server.root, *parts) if parts else self.server.root
+        base = self.server.root
+        if parts and parts[0] == ROMS_URL[1:]:
+            if not self.server.roms_on:
+                raise HttpError(404, "ROM library is switched off (--no-roms)")
+            if any(seg.startswith(".slot-") for seg in parts[1:]):
+                raise HttpError(403, "reserved name")
+            base = self.server.roms_root
+            fs = os.path.join(base, *parts[1:]) if len(parts) > 1 else base
+        else:
+            fs = os.path.join(base, *parts) if parts else base
         real = os.path.realpath(fs)
-        if real != self.server.root and not real.startswith(self.server.root + os.sep):
+        if real != base and not real.startswith(base + os.sep):
             raise HttpError(403, "outside root")
         return fs, "/" + "/".join(parts)
 
-    def _read_body(self, sink=None):
-        """Read the request body (Content-Length or chunked). Writes to `sink` or returns bytes. 413 over cap."""
-        cap = self.server.max_bytes
+    @staticmethod
+    def _rom_rel(url):
+        """Path segments below /slot-roms (a list, maybe empty), or None when `url` is not under it."""
+        parts = [p for p in url.split("/") if p]
+        if parts and parts[0] == ROMS_URL[1:]:
+            return parts[1:]
+        return None
+
+    def _rom_write_target(self, rel, what):
+        """403 for names clients may never write under /slot-roms; returns the kind of target:
+        'status' (_devices/<device>/roms-status.json), 'requests' (_requests/<device>.json) or 'content'."""
+        if rel == [".slotignore"]:
+            raise HttpError(403, "edit .slotignore on the PC")
+        if rel and rel[0] in RESERVED_TOP:
+            if rel[0] == "_devices" and len(rel) == 3 and DEVICE_RE.match(rel[1]) and rel[2] == "roms-status.json":
+                return "status"
+            if rel[0] == "_requests" and len(rel) == 2 and rel[1].endswith(".json") \
+                    and DEVICE_RE.match(rel[1][:-5] or "!"):
+                return "requests"
+            if what == "mkcol" and rel[0] == "_devices" and len(rel) == 2 and DEVICE_RE.match(rel[1]):
+                return "content"  # a device makes its own folder before writing its status
+            if what == "mkcol" and len(rel) == 1:
+                return "content"
+            raise HttpError(403, "reserved name")
+        return "content"
+
+    def _read_body(self, sink=None, cap=None):
+        """Read the request body (Content-Length or chunked). Writes to `sink` or returns bytes. 413 over cap.
+        `cap` is the per-target limit (10.3); the default is --max-mb (saves)."""
+        cap = self.server.max_bytes if cap is None else cap
         total = 0
         out = bytearray()
 
@@ -333,11 +591,18 @@ class Handler(BaseHTTPRequestHandler):
         quota = os.path.isdir(fs) and (b"quota-" in body or (depth == "0" and url == "/slot-saves"))
         out = [self._prop_entry(fs, url, quota and url in QUOTA_URLS)]
         if depth == "1" and os.path.isdir(fs):
-            for name in sorted(os.listdir(fs)):
+            names = os.listdir(fs)
+            if url == "/" and self.server.roms_on and "slot-roms" not in names:
+                names.append("slot-roms")  # a --roms-root elsewhere still shows up beside slot-saves
+            for name in sorted(names):
                 if name.startswith(TMP_PREFIX):
                     continue
+                if self.server.in_roms(fs) and name.startswith(".slot-"):
+                    continue  # server-private state
                 child = os.path.join(fs, name)
                 try:
+                    if url == "/" and name == "slot-roms":
+                        child = self.server.roms_root
                     out.append(self._prop_entry(child, url.rstrip("/") + "/" + name))
                 except OSError:
                     continue
@@ -389,16 +654,43 @@ class Handler(BaseHTTPRequestHandler):
         fs, url = self._resolve(self.path)
         if url == "/":
             raise HttpError(405, "cannot PUT the root", {"Allow": ALLOW})
+        rel = self._rom_rel(url)
+        cap = None          # default: --max-mb
+        create_only = False
+        if rel is not None:
+            if not rel:
+                raise HttpError(405, "is a collection", {"Allow": ALLOW})
+            kind = self._rom_write_target(rel, "put")
+            if kind == "status":
+                cap = STATUS_MAX_BYTES
+            elif kind == "requests":
+                raise HttpError(403, "the request queue is changed through POST (not available yet)")
+            else:
+                # ROM content is create-only: the PC is the master (A1, 10.2)
+                inm = self.headers.get("If-None-Match")
+                if inm is None or parse_etags(inm)[0] != "*":
+                    raise HttpError(428, "ROMs are create-only; the PC is the master (send If-None-Match: *)")
+                create_only = True
+                cap = min(self.server.chunk_max_bytes, self.server.roms_max_bytes)
         parent = os.path.dirname(fs)
         if not os.path.isdir(parent):
             raise HttpError(409, "parent collection missing")
         if os.path.isdir(fs):
             raise HttpError(405, "is a collection", {"Allow": ALLOW})
-        # cheap early check so a failing precondition does not make the client upload for nothing
+        if create_only:
+            if os.path.exists(fs):  # cheap early check: do not make the client upload for nothing
+                raise HttpError(412, "already exists; ROMs are create-only")
+            cl = self.headers.get("Content-Length")
+            if cl is not None and cl.isdigit():
+                n = int(cl)
+                if n > cap:
+                    raise HttpError(413, "body too large")
+                if self.server.roms_free() < n + self.server.roms_margin:
+                    raise HttpError(507, "not enough free disk space")
         tmp = os.path.join(parent, TMP_PREFIX + secrets.token_hex(8))
         try:
             with open(tmp, "wb") as sink:
-                self._read_body(sink)
+                self._read_body(sink, cap)
             with LOCK:
                 self._check_preconditions(fs)
                 existed = os.path.isfile(fs)
@@ -414,6 +706,9 @@ class Handler(BaseHTTPRequestHandler):
         if body:
             raise HttpError(415, "MKCOL body not supported")
         fs, url = self._resolve(self.path)
+        rel = self._rom_rel(url)
+        if rel:
+            self._rom_write_target(rel, "mkcol")
         with LOCK:
             if os.path.exists(fs):
                 raise HttpError(405, "already exists", {"Allow": ALLOW})
@@ -441,6 +736,14 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(403, "source equals destination")
         if durl.startswith(surl + "/"):
             raise HttpError(403, "destination inside source")
+        srel, drel = self._rom_rel(surl), self._rom_rel(durl)
+        if (srel is None) != (drel is None):
+            raise HttpError(403, "COPY between slot-saves and slot-roms is not allowed")
+        if drel is not None:
+            if not drel:
+                raise HttpError(403, "root")
+            if self._rom_write_target(drel, "copy") != "content":
+                raise HttpError(403, "reserved name")
         with LOCK:
             if not os.path.exists(src):
                 raise HttpError(404, "source not found")
@@ -472,6 +775,15 @@ def main(argv=None):
     ap.add_argument("--no-auth", action="store_true", help="testing only: accept anyone")
     ap.add_argument("--max-mb", type=int, default=DEFAULT_MAX_MB,
                     help="largest accepted upload in MiB (default %d: 64 MiB save states + headroom)" % DEFAULT_MAX_MB)
+    ap.add_argument("--roms-root", metavar="DIR",
+                    help="folder served at /slot-roms (default: <root>/slot-roms, created at start if missing)")
+    ap.add_argument("--roms-max-gb", type=int, default=DEFAULT_ROMS_MAX_GB,
+                    help="largest file accepted under /slot-roms in GiB (default %d)" % DEFAULT_ROMS_MAX_GB)
+    ap.add_argument("--chunk-max-mb", type=int, default=DEFAULT_CHUNK_MAX_MB,
+                    help="largest body of one PUT under /slot-roms in MiB (default %d)" % DEFAULT_CHUNK_MAX_MB)
+    ap.add_argument("--no-roms", action="store_true", help="serve saves only (no /slot-roms)")
+    ap.add_argument("--hash-workers", type=int, default=1,
+                    help="background hashing threads for the ROM library (default 1; 0 = hash on demand only)")
     ap.add_argument("--make-htpasswd", metavar="USER", help="print an htpasswd {SHA} line for USER and exit")
     a = ap.parse_args(argv)
     if a.make_htpasswd:
@@ -490,7 +802,13 @@ def main(argv=None):
     if not users and not a.no_auth:
         ap.error("no users: give --htpasswd, --user/--password, or --no-auth")
     os.makedirs(a.root, exist_ok=True)
-    srv = SaveServer((a.bind, a.port), a.root, users, a.max_mb << 20)
+    if a.roms_root and not a.no_roms and not os.path.isdir(a.roms_root):
+        ap.error("--roms-root %s is not an existing folder" % a.roms_root)
+    if not a.roms_root and not a.no_roms:
+        os.makedirs(os.path.join(a.root, "slot-roms"), exist_ok=True)  # the default ROM folder (10.1)
+    srv = SaveServer((a.bind, a.port), a.root, users, a.max_mb << 20, roms_root=a.roms_root, roms=not a.no_roms,
+                     roms_max_bytes=a.roms_max_gb << 30, chunk_max_bytes=a.chunk_max_mb << 20,
+                     hash_workers=max(0, a.hash_workers))
     srv.no_auth = a.no_auth
     if a.bind not in ("127.0.0.1", "::1", "localhost"):
         sys.stderr.write("WARNING: listening on %s without TLS. Prefer 127.0.0.1 + tailscale serve.\n" % a.bind)
@@ -499,6 +817,8 @@ def main(argv=None):
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        srv.server_close()  # flushes the hash cache
     return 0
 
 
