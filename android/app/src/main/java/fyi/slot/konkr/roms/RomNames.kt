@@ -20,7 +20,7 @@ internal object RomNames {
 
     private val ARTICLE = Regex(
         "^(.*?),[$WS]*(the|a|an)(?![\\p{L}\\p{N}_])(.*)$",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.UNICODE_CASE))
+        setOf(RegexOption.IGNORE_CASE))
     private val ARTICLE_REST = Regex("^[$WS]*(?:[-:(\\[]|$)")
     private val TAGS = Regex("[$WS]*[(\\[][^)\\]]*[)\\]]")
 

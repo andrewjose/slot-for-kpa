@@ -27,7 +27,7 @@ internal data class RomUnit(
 internal object RomUnits {
     private val WS = RomNames.WS
     private val DISC_TAG = Regex("[$WS]*[(\\[][$WS]*(?:Disc|Disk|CD)[$WS]*([0-9]+)(?:[$WS]*of[$WS]*[0-9]+)?[$WS]*[)\\]]",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.UNICODE_CASE))
+        setOf(RegexOption.IGNORE_CASE))
     private val CUE_QUOTED = Regex("^[$WS]*FILE[$WS]+\"([^\"]+)\"", RegexOption.IGNORE_CASE)
     private val CUE_BARE = Regex("^[$WS]*FILE[$WS]+([^$WS]+)", RegexOption.IGNORE_CASE)
     private val GDI_TRACK = Regex("^[$WS]*[0-9]+[$WS]+[0-9]+[$WS]+[0-9]+[$WS]+[0-9]+[$WS]+(?:\"([^\"]+)\"|([^$WS]+))")
