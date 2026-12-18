@@ -42,6 +42,7 @@ If anything in another file of this folder disagrees with this page, this page w
 - **D13** The CLI does not push by default (`--push` opts in): an agent's scratch folder must not upload its contents. The CLI does not keep a removed-here list by default (`track_removed = false`).
 - **D14** No new Android dependencies (no WorkManager): `JobScheduler` plus a plain foreground `Service`; targetSdk stays 32, so no foreground-service type or notification permission changes are needed (see 40 section 6).
 - **D15** Unit grouping is computed by the server for `index.json`; the device groups its own local files with the same rules (`DiscGroups` plus sheets) only for uploads and for the on-device markers.
+- **D16** A15's "Library > Clean Up" is a new Library row, **Clean Up ROMs** (slot has no shared Clean Up page; the existing row is Clean Up Save Names). Its only list is "No longer on the server".
 
 ## Process rules (from `docs/saves-decisions.md`, still in force)
 - Commit as `git -c user.name=andrewjose -c user.email=9953619+andrewjose@users.noreply.github.com`. Never push a release or touch `versionName` without Andrew's go.

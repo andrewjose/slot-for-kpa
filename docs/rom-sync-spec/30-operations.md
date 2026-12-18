@@ -76,7 +76,7 @@ Contract: `vectors/match.json` (20 cases); reference `match_units`.
 3. Query title key == a unit's title key.
 4. A unit's title key starts with the query title key followed by a space.
 5. Every query token is a prefix of a different title-key token (any order), or the query title key with spaces removed (4+ characters) is a substring of the title key with spaces removed (`megaman zero 2` finds `Mega Man Zero 2`).
-6. Fuzzy: every query token matches some title token: tokens under 4 characters by prefix; 4-7 characters by prefix or Damerau-Levenshtein distance <= 1; 8+ characters by prefix or distance <= 2.
+6. Fuzzy: every query token matches some title token: tokens under 4 characters by prefix; 4-7 characters by prefix or Damerau-Levenshtein (optimal string alignment) distance <= 1; 8+ characters by prefix or distance <= 2.
 - One unit at the best tier: that is the match. Several: **ambiguous**. The app shows them as a pick list; the CLI prints them numbered and exits 3 (use a longer query, the exact path, `--pick N` or `--all`). Nothing is ever guessed (A12).
 - `--all` (CLI) and multi-select (app) take every unit at the best tier on purpose.
 
@@ -131,7 +131,7 @@ This prevents a device's existing library (for example, translations that only l
 ```json
 {"version": 1, "paths": {"neogeo/mslug.neo": {"path": "neogeo/mslug.neo", "size": 12582912, "hash": "sha256:…", "removed": "2026-12-18T17:20:00Z", "how": "detected"}}}
 ```
-- **Recorded** when: (a) the app removes a ROM itself (Clean Up, or any future in-app delete) -> `how: "app"`; (b) a sync run finds a file with a base missing locally -> `how: "detected"`, **only if** its local root is mounted, readable and still holds at least half of the files the index knew there (a missing SD card or an unmounted folder must never be read as "Andrew deleted everything"; if the guard trips, the run reports "ROM folder for PSX looks unavailable; nothing recorded" and skips that system).
+- **Recorded** when: (a) the app removes a ROM itself (a future in-app delete of a game the server still has; Clean Up ROMs records nothing, 8.2) -> `how: "app"`; (b) a sync run finds a file with a base missing locally -> `how: "detected"`, **only if** its local root is mounted, readable and still holds at least half of the files the index knew there (a missing SD card or an unmounted folder must never be read as "Andrew deleted everything"; if the guard trips, the run reports "ROM folder for PSX looks unavailable; nothing recorded" and skips that system).
 - **Effect**: REMOVED_HERE files are skipped by `sync`, by automatic runs and by `missing` (which lists them separately, "removed on this device: 3", and `--include-removed` adds them).
 - **Explicit get wins**: `get` (Server Library Get, or a queued `get`) of a removed path downloads it and deletes its `removed-here` entry, saying so in the result ("Fetched mslug.neo, which you removed on this device before").
 - Settings > ROM Sync > **Removed on This Device** lists entries with **Forget** (the next sync downloads it again).
@@ -139,7 +139,7 @@ This prevents a device's existing library (for example, translations that only l
 - A changed server copy of a removed path is still skipped (D7).
 
 ### 8.2 No longer on the server
-GONE_FROM_SERVER files (a base exists, the server path is gone, the listing was complete) appear in Library > Clean Up > **No Longer on the Server**, grouped by unit with sizes. Andrew ticks what to remove; removing deletes the local files of that unit (the only place ROM Sync deletes anything on a device) and their sync index entries. Nothing is recorded in `removed-here` (the server no longer has them). Untick-and-leave keeps them; they stay listed until removed or until the server has them again. Never re-uploaded (D6).
+GONE_FROM_SERVER files (a base exists, the server path is gone, the listing was complete) appear in Library > **Clean Up ROMs** (the "No longer on the server" list, `40-app.md` 5), grouped by unit with sizes. Andrew ticks what to remove; removing deletes the local files of that unit (the only place ROM Sync deletes anything on a device) and their sync index entries. Nothing is recorded in `removed-here` (the server no longer has them). Untick-and-leave keeps them; they stay listed until removed or until the server has them again. Never re-uploaded (D6).
 
 ## 9. The operations
 Every operation takes `--dry-run`. App equivalents in parentheses.

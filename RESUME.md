@@ -1,5 +1,9 @@
 # RESUME: Neo Geo (Geolith libretro core only) in the slot AJ fork
 
+## ROM SYNC SPEC (Claude, 2026-12-18): branch `spec/rom-sync` (base wip/3.0.21-queue da86e02), docs only
+- Build-ready spec for ROM Sync + Server Library in `docs/rom-sync-spec/` (extends `docs/rom-sync-plan.md`). 16 WPs (`60-work-packages.md`), 135+ named tests, shared vectors (ignore 38, hash 6, units 7, match 20) checked by `python3 -I docs/rom-sync-spec/reference/check_vectors.py`.
+- Next: Andrew reviews `70-open-choices.md`; then WP rounds 1-6 (round 1: WP-1, WP-4, WP-7, WP-8). No code written yet.
+
 ## 3.0.21 QUEUE (OpenCode, 2026-12-16): branch `wip/3.0.21-queue` (base wip/3.0.21 ac7a64c), NOT released, not on the build branch
 - Merged in order: q321-cloud, q321-prompt (= labels + prompt), q321-art, then the lead's strip wiring (4924d00). Pushed as `wip/q321-cloud`, `wip/q321-labels`, `wip/q321-prompt`, `wip/q321-art`, `wip/3.0.21-queue`. Checks run: see HANDOFF.md (PC) for the id and result.
 - 1 cloud: UNREACHABLE status icon (network/TLS failures only; auth/refused/server error stay the cross). `docs/cloud-unreachable-icon.md`.

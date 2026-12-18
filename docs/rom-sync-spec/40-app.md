@@ -20,6 +20,9 @@ New Kotlin lives in `fyi.slot.konkr.roms` (pure, JVM-testable) and `fyi.slot.kon
 
 Not configured (no Cloud Saves server): every ROM page shows "Set up Cloud Saves first; ROM Sync uses the same server." with a button that opens the Cloud Saves page (action 57).
 
+## 2a. Status icon
+`SlotStatusIndicators` gains a `roms` `StatusGlyph` beside `cloud`, fed by a `RomStatusHub` (same pattern as `CloudStatusHub`, written by the transfer thread): hidden when idle, a down arrow with a filling bar while downloading, an up arrow while uploading, a pause bar when paused (by Andrew, for a game, or waiting for Wi-Fi or charging), a cross after a failure until the Transfers page is opened. It follows the same dark-ink rule as the other glyphs. New glyph drawings go in `StatusGlyph` (no new image assets).
+
 ## 3. Settings > Library > ROM Sync (action 61)
 A `SlotModalDialog` page, like Cloud Saves:
 1. **Status line**: "Idle. Last check 5 min ago." / "Downloading Fear Effect (Disc 2), 312 of 584 MiB" / "Waiting for Wi-Fi" / "Paused while you play". A **Pause** / **Resume** button and **Check Now** (runs an automatic pass now, ignoring Wi-Fi-only and charging-only once).

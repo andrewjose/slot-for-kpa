@@ -46,3 +46,6 @@ Large: roughly a normal 3.0.x release on its own (server + engine + client + UI)
 - Disk space: check free space before each download; stop with a clear message.
 - Two devices adding the same ROM name: handled as a conflict (keep both).
 - The sampled-hash ETag can miss a same-size edit that changes no sampled region: acceptable for ROMs, documented.
+
+## Build spec (2026-12-18)
+The build-ready spec that extends this plan is in `docs/rom-sync-spec/` (start with its `README.md`; `01-decisions.md` lists every decision above as A1-A16 plus the defaults it picked). 16 work packages, shared test vectors, a reference checker, and the choices Andrew may still change in `70-open-choices.md`. Docs only; nothing built.
