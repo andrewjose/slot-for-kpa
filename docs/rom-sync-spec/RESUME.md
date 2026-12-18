@@ -20,3 +20,4 @@
 
 ## WORK LOG
 - 2026-12-18: spec written and pushed (Claude).
+- 2026-12-18: WP-7 IgnoreRules.kt + IgnoreRulesTest.kt written on branch rs-wp7 (Kotlin not compiled locally; logic cross-checked against the 38 vectors with a Python port; CI compile pending).
