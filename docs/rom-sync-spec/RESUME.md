@@ -20,3 +20,4 @@
 
 ## WORK LOG
 - 2026-12-18: spec written and pushed (Claude).
+- 2026-12-18: WP-8 (RomHash, RomNames, RomUnits + 3 tests) on branch rs-wp8 (Claude). Not compiled locally; vectors cross-checked via a line-by-line Python port.
