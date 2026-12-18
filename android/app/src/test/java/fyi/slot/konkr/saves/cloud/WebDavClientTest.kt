@@ -362,6 +362,14 @@ internal class DavFixture(
         fun all(): List<DavFixture> = dir().listFiles { f -> f.name.endsWith(".http") }!!
             .sortedBy { it.name }
             .map { parse(it.name, it.readText(Charsets.UTF_8)) }
+
+        /**
+         * The saves fixtures (numbers below 40). Fixtures 40 and up are the ROM library's
+         * (`/slot-roms`, WP-1): the Kotlin fake server and client get steps for them in WP-9.
+         */
+        fun saves(): List<DavFixture> = all().filter {
+            (it.name.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0) < 40
+        }
     }
 }
 
@@ -416,7 +424,7 @@ class WebDavClientTest {
     @Test
     fun fakeServerHonoursEveryFixture() {
         val server = fake()
-        val fixtures = DavFixture.all()
+        val fixtures = DavFixture.saves()
         assertTrue("expected the save-server fixtures", fixtures.size >= 26)
         for (f in fixtures) {
             val headers = f.headers.filter { !it.first.equals("Host", true) && !it.first.equals("Content-Length", true) }
@@ -509,7 +517,7 @@ class WebDavClientTest {
         // 22 (DELETE) and 22a (MOVE) have no client method at all; 23 (traversal) is refused before sending.
         val clientNeverSends = setOf("22", "22a", "23")
 
-        for (f in DavFixture.all()) {
+        for (f in DavFixture.saves()) {
             val id = f.name.substringBefore('-')
             if (id in clientNeverSends) {
                 val before = server.requests.size
