@@ -1,0 +1,53 @@
+{
+  "about": "Unit grouping vectors (30-operations.md section 4). 'files' is a server or device tree (paths relative to slot-roms/), 'sheets' gives the text of every .m3u/.cue/.gdi in it. 'units' is the expected result: one entry per unit, primary file, kind, title and member files (sorted), plus members a sheet names that are absent. Unit ids are not listed here (they are a hash; see 30-operations.md 4.4).",
+  "cases": [
+    {
+      "name": "cue/bin set",
+      "files": ["psx/Crash (USA).cue", "psx/Crash (USA) (Track 1).bin", "psx/Crash (USA) (Track 2).bin"],
+      "sheets": {"psx/Crash (USA).cue": "FILE \"Crash (USA) (Track 1).bin\" BINARY\n  TRACK 01 MODE2/2352\nFILE \"Crash (USA) (Track 2).bin\" BINARY\n  TRACK 02 AUDIO\n"},
+      "units": [{"primary": "psx/Crash (USA).cue", "kind": "cue", "title": "Crash (USA)", "files": ["psx/Crash (USA) (Track 1).bin", "psx/Crash (USA) (Track 2).bin", "psx/Crash (USA).cue"], "missing": []}]
+    },
+    {
+      "name": "m3u with discs in a hidden folder, each disc a cue/bin",
+      "files": ["psx/Fear Effect (USA).m3u", "psx/.discs/FE1.cue", "psx/.discs/FE1.bin", "psx/.discs/FE2.cue", "psx/.discs/FE2.bin"],
+      "sheets": {"psx/Fear Effect (USA).m3u": "#EXTM3U\n.discs/FE1.cue\n.discs/FE2.cue\n", "psx/.discs/FE1.cue": "FILE \"FE1.bin\" BINARY\n", "psx/.discs/FE2.cue": "FILE \"FE2.bin\" BINARY\n"},
+      "units": [{"primary": "psx/Fear Effect (USA).m3u", "kind": "m3u", "title": "Fear Effect (USA)", "files": ["psx/.discs/FE1.bin", "psx/.discs/FE1.cue", "psx/.discs/FE2.bin", "psx/.discs/FE2.cue", "psx/Fear Effect (USA).m3u"], "missing": []}]
+    },
+    {
+      "name": "(Disc N) siblings without a playlist",
+      "files": ["psx/Parasite Eve (USA) (Disc 2).chd", "psx/Parasite Eve (USA) (Disc 1).chd", "psx/Vagrant Story (USA).chd"],
+      "sheets": {},
+      "units": [
+        {"primary": "psx/Parasite Eve (USA) (Disc 1).chd", "kind": "discs", "title": "Parasite Eve (USA)", "files": ["psx/Parasite Eve (USA) (Disc 1).chd", "psx/Parasite Eve (USA) (Disc 2).chd"], "missing": []},
+        {"primary": "psx/Vagrant Story (USA).chd", "kind": "single", "title": "Vagrant Story (USA)", "files": ["psx/Vagrant Story (USA).chd"], "missing": []}
+      ]
+    },
+    {
+      "name": "cue naming a missing bin",
+      "files": ["saturn/Game.cue", "saturn/Game (Track 1).bin"],
+      "sheets": {"saturn/Game.cue": "FILE \"Game (Track 1).bin\" BINARY\nFILE \"Game (Track 2).bin\" BINARY\n"},
+      "units": [{"primary": "saturn/Game.cue", "kind": "cue", "title": "Game", "files": ["saturn/Game (Track 1).bin", "saturn/Game.cue"], "missing": ["saturn/Game (Track 2).bin"]}]
+    },
+    {
+      "name": "gdi with tracks",
+      "files": ["dreamcast/Shenmue/disc.gdi", "dreamcast/Shenmue/track01.bin", "dreamcast/Shenmue/track02.raw", "dreamcast/Shenmue/track03.bin"],
+      "sheets": {"dreamcast/Shenmue/disc.gdi": "3\n1 0 4 2352 track01.bin 0\n2 450 0 2352 track02.raw 0\n3 45000 4 2352 track03.bin 0\n"},
+      "units": [{"primary": "dreamcast/Shenmue/disc.gdi", "kind": "gdi", "title": "disc", "files": ["dreamcast/Shenmue/disc.gdi", "dreamcast/Shenmue/track01.bin", "dreamcast/Shenmue/track02.raw", "dreamcast/Shenmue/track03.bin"], "missing": []}]
+    },
+    {
+      "name": "sheet path escaping the folder is ignored",
+      "files": ["psx/Bad.cue", "Bad.bin"],
+      "sheets": {"psx/Bad.cue": "FILE \"../Bad.bin\" BINARY\n"},
+      "units": [
+        {"primary": "Bad.bin", "kind": "single", "title": "Bad", "files": ["Bad.bin"], "missing": []},
+        {"primary": "psx/Bad.cue", "kind": "cue", "title": "Bad", "files": ["psx/Bad.cue"], "missing": []}
+      ]
+    },
+    {
+      "name": "a lone (Disc 1) is a single",
+      "files": ["psx/Demo (Disc 1).chd"],
+      "sheets": {},
+      "units": [{"primary": "psx/Demo (Disc 1).chd", "kind": "single", "title": "Demo (Disc 1)", "files": ["psx/Demo (Disc 1).chd"], "missing": []}]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "about": "Name matching vectors (30-operations.md section 3). 'library' lists units as {id, system, title, files}. Each case gives a query and the expected best tier (1 exact path .. 6 fuzzy, 0 none) and the unit ids at that tier. More than one id means 'ambiguous: list them, do not guess'.",
+  "systems": ["psx", "snes", "neogeo", "gba", "nes"],
+  "library": [
+    {"id": "fe", "system": "psx", "title": "Fear Effect (USA)", "files": ["psx/Fear Effect (USA).m3u"]},
+    {"id": "fe2", "system": "psx", "title": "Fear Effect 2 - Retro Helix (USA)", "files": ["psx/Fear Effect 2 - Retro Helix (USA).m3u"]},
+    {"id": "z3u", "system": "snes", "title": "Legend of Zelda, The - A Link to the Past (USA)", "files": ["snes/Legend of Zelda, The - A Link to the Past (USA).sfc"]},
+    {"id": "z3e", "system": "snes", "title": "Legend of Zelda, The - A Link to the Past (Europe)", "files": ["snes/Legend of Zelda, The - A Link to the Past (Europe).sfc"]},
+    {"id": "ms", "system": "neogeo", "title": "mslug", "files": ["neogeo/mslug.neo"]},
+    {"id": "ms3", "system": "neogeo", "title": "Metal Slug 3", "files": ["neogeo/Metal Slug 3.neo"]},
+    {"id": "pkm", "system": "gba", "title": "Pokémon - Emerald Version (USA)", "files": ["gba/Pokémon - Emerald Version (USA).gba"]},
+    {"id": "smb", "system": "nes", "title": "Super Mario Bros. (World)", "files": ["nes/Super Mario Bros. (World).nes"]},
+    {"id": "smb3", "system": "nes", "title": "Super Mario Bros. 3 (USA)", "files": ["nes/Super Mario Bros. 3 (USA).nes"]},
+    {"id": "mmz", "system": "gba", "title": "Mega Man Zero (USA)", "files": ["gba/Mega Man Zero (USA).gba"]},
+    {"id": "mmz2", "system": "gba", "title": "Mega Man Zero 2 (USA)", "files": ["gba/Mega Man Zero 2 (USA).gba"]}
+  ],
+  "cases": [
+    {"query": "psx/Fear Effect (USA).m3u", "tier": 1, "ids": ["fe"]},
+    {"query": "psx/fear effect (usa)", "tier": 1, "ids": ["fe"]},
+    {"query": "Fear Effect (USA)", "tier": 2, "ids": ["fe"]},
+    {"query": "fear effect", "tier": 3, "ids": ["fe"]},
+    {"query": "fear effect 2", "tier": 4, "ids": ["fe2"]},
+    {"query": "retro helix", "tier": 5, "ids": ["fe2"]},
+    {"query": "zelda link past", "tier": 5, "ids": ["z3e", "z3u"]},
+    {"query": "snes/The Legend of Zelda - A Link to the Past (USA)", "tier": 2, "ids": ["z3u"]},
+    {"query": "the legend of zelda a link to the past", "tier": 3, "ids": ["z3e", "z3u"]},
+    {"query": "neogeo/mslug", "tier": 1, "ids": ["ms"]},
+    {"query": "metal slug", "tier": 4, "ids": ["ms3"]},
+    {"query": "pokemon emerald", "tier": 4, "ids": ["pkm"]},
+    {"query": "POKÉMON - EMERALD VERSION", "tier": 3, "ids": ["pkm"]},
+    {"query": "super mario bros", "tier": 3, "ids": ["smb"]},
+    {"query": "super mario bros 3", "tier": 3, "ids": ["smb3"]},
+    {"query": "mega man zero", "tier": 3, "ids": ["mmz"]},
+    {"query": "megaman zero 2", "tier": 5, "ids": ["mmz2"]},
+    {"query": "mega man zreo 2", "tier": 6, "ids": ["mmz2"]},
+    {"query": "nes/super mario", "tier": 4, "ids": ["smb", "smb3"]},
+    {"query": "castlevania", "tier": 0, "ids": []}
+  ]
+}

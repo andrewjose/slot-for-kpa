@@ -1,0 +1,87 @@
+{
+ "about": "Content hash vectors (10-server.md section 4). The file content is generated: byte at offset j is (j mod 251). Files of at most 67108864 bytes hash as 'sha256:<hex of the whole file>'; larger files as 'samp1:<hex>' over the tag 'slot-samp1\\\\0', the size as 8 bytes big-endian and the 16 blocks of 65536 bytes at 'offsets'. Tests may synthesise the content instead of writing multi-GB files.",
+ "generator": "byte(j) = j % 251",
+ "cases": [
+  {
+   "size": 0,
+   "hash": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "offsets": null
+  },
+  {
+   "size": 1000,
+   "hash": "sha256:4e4c294b331f7a2099a379bec34b9f9fc03dc46ab465d998f4d683da53487e6d",
+   "offsets": null
+  },
+  {
+   "size": 67108864,
+   "hash": "sha256:98dc891b284e4d84ac25b0c0a24fdbe39a7f0dbd643ad5e8aa06e02fc6258254",
+   "offsets": null
+  },
+  {
+   "size": 67108865,
+   "hash": "samp1:3dc41e0fa0d4877b622503f341a9829c0be02fe6339987a037dbb5f86e5e9b63",
+   "offsets": [
+    0,
+    4469555,
+    8939110,
+    13408665,
+    17878221,
+    22347776,
+    26817331,
+    31286886,
+    35756442,
+    40225997,
+    44695552,
+    49165107,
+    53634663,
+    58104218,
+    62573773,
+    67043329
+   ]
+  },
+  {
+   "size": 734003200,
+   "hash": "samp1:a18f235a85686103126a0baedfdb42285a9aa191a8cbedfb7a4c104df724f3a0",
+   "offsets": [
+    0,
+    48929177,
+    97858355,
+    146787532,
+    195716710,
+    244645888,
+    293575065,
+    342504243,
+    391433420,
+    440362598,
+    489291776,
+    538220953,
+    587150131,
+    636079308,
+    685008486,
+    733937664
+   ]
+  },
+  {
+   "size": 8547991552,
+   "hash": "samp1:c8a523224319102b5242f82334a3605fa2912f41ed3b903e1d0bc1ef280b4142",
+   "offsets": [
+    0,
+    569861734,
+    1139723468,
+    1709585203,
+    2279446937,
+    2849308672,
+    3419170406,
+    3989032140,
+    4558893875,
+    5128755609,
+    5698617344,
+    6268479078,
+    6838340812,
+    7408202547,
+    7978064281,
+    8547926016
+   ]
+  }
+ ]
+}
