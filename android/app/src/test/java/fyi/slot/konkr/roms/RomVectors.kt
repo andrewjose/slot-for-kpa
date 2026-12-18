@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** Loads docs/rom-sync-spec/vectors/*.json in place by walking up from the working directory. */
+/** Loads the JSON files in docs/rom-sync-spec/vectors, in place by walking up from the working directory. */
 internal object RomVectors {
     private fun root(): File {
         var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
