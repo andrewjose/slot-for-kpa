@@ -20,3 +20,4 @@
 
 ## WORK LOG
 - 2026-12-18: spec written and pushed (Claude).
+- 2026-12-18: WP-4 ignore engine (romsync_common.py ignore section, test_slotignore.py) done on branch rs-wp4 (Claude).
