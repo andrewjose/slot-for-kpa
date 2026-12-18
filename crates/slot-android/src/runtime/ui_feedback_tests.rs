@@ -1300,7 +1300,7 @@ fn library_save_rows_push_their_actions_and_older_rows_keep_theirs() {
     assert_eq!(&LIBRARY_ROWS[7..], &[170, 171, 173, 174]);
     // Refresh Library is the first row; Share Saves is LIBRARY_SHARE_ROW.
     assert_eq!(MENU_TEXT[LIBRARY_ROWS[0]], "Refresh Library");
-    assert_eq!(MENU_TEXT[LIBRARY_ROWS[LIBRARY_SHARE_ROW]], "Share Saves");
+    assert_eq!(MENU_TEXT[LIBRARY_ROWS[LIBRARY_SHARE_ROW]], "Share Core Saves");
     // Share Saves toggles in place and keeps its overlay; the others close it.
     let expected = [(0, 2), (1, 1), (2, 4), (3, 5), (4, 6), (6, 50), (7, 55), (8, 56), (9, 57), (10, 59)];
     for (row, action) in expected {
