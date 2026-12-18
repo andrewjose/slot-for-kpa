@@ -1098,10 +1098,12 @@ const BAND_CUSTOM_VALUE: usize = 179;
 const BAND_PICTURES: usize = 4 + 3 * slot_ui::bitmaps::CONSOLE_SLOTS * 2;
 /// SETTING_VALUE_NAMES' Integer (No Crop), then 4:3.
 const SCREEN_FIT_VALUE: usize = 148;
-/// Library's rows (MENU_TEXT): ROM, BIOS, save and state folders, Share
-/// Saves, Refresh Library, Redo All Labels, Export Saves, Import Saves,
-/// Cloud Saves, Clean Up Save Names.
-const LIBRARY_ROWS: [usize; 11] = [6, 24, 7, 8, 79, 9, 150, 170, 171, 173, 174];
+/// Library's rows (MENU_TEXT): Refresh Library (first since 3.0.23), ROM,
+/// BIOS, save and state folders, Share Saves, Redo All Labels, Export
+/// Saves, Import Saves, Cloud Saves, Clean Up Save Names.
+const LIBRARY_ROWS: [usize; 11] = [9, 6, 24, 7, 8, 79, 150, 170, 171, 173, 174];
+/// LIBRARY_ROWS' Share Saves row (it toggles in place).
+const LIBRARY_SHARE_ROW: usize = 5;
 /// SETTING_VALUE_NAMES' first Curvature value: Light, Medium, Strong.
 const CURVE_VALUE: usize = 145;
 /// SETTING_VALUE_NAMES' Faint and Very Light (saved Curvature 5 and 4).
@@ -4765,21 +4767,21 @@ impl Engine {
                                 }
                                 // Identical left/right + A toggle to Settings.
                                 // Keep the selected row and refresh value in place.
-                                21 | 22 | 96 if row == 4 => {
+                                21 | 22 | 96 if row == LIBRARY_SHARE_ROW => {
                                     UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
                                         .push_back(17);
                                 }
                                 96 => if row < LIBRARY_ROWS.len() {
-                                    // ROM, BIOS, SRAM root, State root,
-                                    // Share Saves OFF/ON, Refresh, Redo All
+                                    // Refresh, ROM, BIOS, SRAM root, State
+                                    // root, Share Saves OFF/ON, Redo All
                                     // Labels (Android asks about his picks).
                                     let action = match row {
-                                        0 => 1,
-                                        1 => 4,
-                                        2 => 5,
-                                        3 => 6,
-                                        4 => 17,
-                                        5 => 2,
+                                        0 => 2,
+                                        1 => 1,
+                                        2 => 4,
+                                        3 => 5,
+                                        4 => 6,
+                                        5 => 17,
                                         6 => 50,
                                         7 => EXPORT_SAVES_ACTION,
                                         8 => IMPORT_SAVES_ACTION,
@@ -7379,18 +7381,18 @@ impl Engine {
             self.current_cart_platform(), video, &self.default_cores)
     }
 
-    /// Exact Settings ON/OFF texture and carets on Library row 4.
+    /// Exact Settings ON/OFF texture and carets on Library's Share Saves row.
     fn draw_library_share_value(&self, row: usize, out: &mut Vec<Draw>) {
         let which = if SHARE_SAVES_ENABLED.load(Ordering::Acquire) { 4 } else { 5 };
         let (tex, width, height) = self.setting_values[which];
-        // Row 4 of a page that scrolls by one once Redo All Labels (row 6)
-        // is selected.
+        // The Share Saves row of a page that scrolls by one once Redo All
+        // Labels (row 6) is selected.
         let offset = crate::controls::scroll_offset(row, LIBRARY_ROWS.len());
-        let y = settings_row_top(6) + (4 - offset) as f32 * QUICK_PITCH + 8.0;
+        let y = settings_row_top(6) + (LIBRARY_SHARE_ROW - offset) as f32 * QUICK_PITCH + 8.0;
         let scale = 0.79f32;
         let w = width as f32 * scale;
         let right = out_w() as f32 - 34.0;
-        let selected = row == 4;
+        let selected = row == LIBRARY_SHARE_ROW;
         let x = right - w - if selected { 22.0 } else { 0.0 };
         out.push(Draw::Tex { x, y, w, h: height as f32 * scale, tex,
             alpha: if selected { 1.0 } else { 0.62 } });

@@ -2,6 +2,10 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## Unreleased (3.0.23)
+
+- **Refresh Library is the first row of the Library menu** (it was sixth, between Share Saves and Redo All Labels). The rows below it are otherwise unchanged.
+
 ## v3.0.22 (2026-12-16)
 
 - **Fast Forward sound starts Off on a fresh install** (it was On). Existing installs keep their setting. The time-stretch that would keep the pitch down is parked.
