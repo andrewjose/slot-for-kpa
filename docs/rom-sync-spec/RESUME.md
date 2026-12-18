@@ -23,3 +23,4 @@
 - 2026-12-18: WP-1 done on branch rs-wp1: slot-roms root, caps, write policy, hash/ETag, hash cache, background hashing; test_roms_server.py 24 tests green, test_save_server.py 30 green (Claude).
 - 2026-12-18: WP-4 ignore engine (romsync_common.py ignore section, test_slotignore.py) done on branch rs-wp4 (Claude).
 - 2026-12-18: WP-7 IgnoreRules.kt + IgnoreRulesTest.kt written on branch rs-wp7 (Kotlin not compiled locally; logic cross-checked against the 38 vectors with a Python port; CI compile pending).
+- 2026-12-18: WP-8 (RomHash, RomNames, RomUnits + 3 tests) on branch rs-wp8 (Claude). Not compiled locally; vectors cross-checked via a line-by-line Python port.
