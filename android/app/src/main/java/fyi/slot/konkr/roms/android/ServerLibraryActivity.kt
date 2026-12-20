@@ -322,8 +322,22 @@ class ServerLibraryActivity : Activity() {
             refreshButtons()
         }
         button({ "Cancel" }, { true }, { stripActive() }, stripRow) {
-            RomRuntime.cancelCurrent()
-            toast("Cancelled this file. Its part is kept for 7 days, so a later Get resumes.")
+            val ctx = applicationContext
+            if (RomRuntime.cancelCurrent(ctx)) {
+                toast("Cancelled this file. Its part is kept for 7 days, so a later Get resumes.")
+            } else {
+                // Nothing is transferring right now (no engine): drop the file the strip names from the queue instead.
+                val path = RomRuntime.live.get().path
+                val q = RomRuntime.queue(ctx)
+                val waiting = q.snapshot().firstOrNull { it.path == path && it.state != fyi.slot.konkr.roms.RomQState.DONE && it.state != fyi.slot.konkr.roms.RomQState.FAILED }
+                    ?: q.next()
+                if (waiting != null && RomRuntime.cancelItem(ctx, waiting.id)) {
+                    toast("Removed ${waiting.path.substringAfterLast('/')} from the queue.")
+                } else {
+                    toast("Nothing is transferring right now.")
+                }
+            }
+            refreshButtons()
         }
         button({ "Cancel All" }, { true }, { stripActive() }, stripRow) {
             RomRuntime.cancelAll(applicationContext)

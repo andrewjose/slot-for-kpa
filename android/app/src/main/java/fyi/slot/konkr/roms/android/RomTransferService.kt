@@ -51,7 +51,7 @@ class RomTransferService : Service() {
          * the queue itself, test4 7d), so they also reach a job's fallback runner when the service is not running.
          */
         fun send(ctx: Context, action: String) {
-            if (action == ACTION_CANCEL) { RomRuntime.cancelCurrent(); return }
+            if (action == ACTION_CANCEL) { RomRuntime.cancelCurrent(ctx); return }
             if (action == ACTION_CANCEL_ALL) { RomRuntime.cancelAll(ctx); return }
             if (!running.get()) {
                 if (action == ACTION_PAUSE) RomRuntime.userPaused = true
@@ -89,7 +89,7 @@ class RomTransferService : Service() {
             ACTION_PAUSE -> RomRuntime.userPaused = true
             ACTION_RESUME -> RomRuntime.userPaused = false
             // From the notification's Cancel button (the UI calls RomRuntime directly).
-            ACTION_CANCEL -> RomRuntime.cancelCurrent()
+            ACTION_CANCEL -> RomRuntime.cancelCurrent(this)
             ACTION_CANCEL_ALL -> RomRuntime.cancelAll(this)
             else -> {
                 if (intent?.getBooleanExtra(EXTRA_MANUAL, false) == true) RomRuntime.manualRun = true

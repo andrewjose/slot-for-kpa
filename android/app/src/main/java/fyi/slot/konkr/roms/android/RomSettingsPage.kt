@@ -262,8 +262,7 @@ internal class RomSettingsPage(
         }
         if (i.state == RomQState.QUEUED || i.state == RomQState.PAUSED || i.state == RomQState.RUNNING) {
             d.addButton("CANCEL") {
-                if (i.state == RomQState.RUNNING) RomRuntime.cancelItem(i.id)
-                else queue.remove(i.id)
+                RomRuntime.cancelItem(c, i.id)
                 again()
             }
         }

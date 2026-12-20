@@ -57,17 +57,35 @@ internal object RomRuntime {
      * Cancel the file being transferred now (test4, 7d): a shared flag the runner's engine reads between pieces, so it
      * works whether the service or a job's fallback runner holds the queue. The part file stays. Never throws.
      */
-    fun cancelCurrent() {
-        activeEngine?.currentId?.let { fyi.slot.konkr.roms.RomCancelFlags.request(it) }
+    fun cancelCurrent(ctx: Context): Boolean {
+        val id = activeEngine?.currentId ?: return false
+        cancelItem(ctx, id)
+        return true
     }
 
-    /** Cancel one queue item that is running ([id]). */
-    fun cancelItem(id: String) = fyi.slot.konkr.roms.RomCancelFlags.request(id)
+    /**
+     * Cancel one queue item ([id]). Running: the shared flag stops it between pieces (its part stays). Not running
+     * (queued, for example after it stepped aside for smaller files, or paused): it leaves the queue at once, so the
+     * flag can never be dropped as stale when it starts again (review fix 2). Returns true when something was cancelled.
+     */
+    fun cancelItem(ctx: Context, id: String): Boolean {
+        fyi.slot.konkr.roms.RomCancelFlags.request(id)
+        val q = queue(ctx)
+        val cur = q.get(id) ?: return false
+        if (cur.state == fyi.slot.konkr.roms.RomQState.RUNNING) return true
+        // A finished item is not touched; anything waiting is dropped (the engine also stops if it just picked it).
+        if (cur.state == fyi.slot.konkr.roms.RomQState.DONE || cur.state == fyi.slot.konkr.roms.RomQState.FAILED) {
+            fyi.slot.konkr.roms.RomCancelFlags.consume(id)
+            return false
+        }
+        q.remove(id)
+        return true
+    }
 
     /** Cancel All (test4, 7d): clears the queue here and now, cancels the running file, and stops a pending re-plan. */
     fun cancelAll(ctx: Context): Int {
         fyi.slot.konkr.roms.RomCancelFlags.cancelAll()
-        cancelCurrent()
+        cancelCurrent(ctx)
         return queue(ctx).clearUnfinished()
     }
 
