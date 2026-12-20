@@ -3,11 +3,18 @@
 Stdlib only, Python 3.8+, offline. Each work package keeps to its own delimited section:
   # ---- hash ----    WP-1: content hash (sha256 / samp1), 10-server.md section 4.1
   # ---- ignore ----  WP-4: the ignore engine, 20-ignore.md (vectors/ignore.json)
+  # ---- names ----   WP-5: name normalisation and matching, 30-operations.md section 3
+  # ---- units ----   WP-5: unit grouping, 30-operations.md section 4
+  # ---- index ----   WP-5: /roms/index.json builder and the Depth: infinity walk, 10-server.md 7
 """
 import hashlib
+import json
 import os
 import re
 import threading
+import time
+import unicodedata
+from urllib.parse import parse_qs
 
 # ---- hash ----------------------------------------------------------------------------------
 FULL_HASH_MAX = 64 * 1024 * 1024  # files of at most this many bytes get a full sha256 (D1)
@@ -359,3 +366,542 @@ class ServerRules(object):
             d["errors"] = list(self.errors)
         return d
 # ---- end ignore ----
+
+
+# ---- names ----
+# Name normalisation and matching (30-operations.md section 3). Port of romsync_ref.py; the
+# vectors in vectors/match.json are the test of truth. Unicode: NFKD + drop combining marks.
+_ARTICLE = re.compile(r"^(.*?),\s*(the|a|an)\b(.*)$", re.IGNORECASE)
+_TAGS = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]")
+
+
+def fold(s):
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = s.lower().replace("&", " and ")
+    s = re.sub(r"['\u2019`]", "", s)
+    s = re.sub(r"[^0-9a-z]+", " ", s)
+    return " ".join(s.split())
+
+
+def move_article(stem):
+    """'Legend of Zelda, The - X (USA)' -> 'The Legend of Zelda - X (USA)'."""
+    m = _ARTICLE.match(stem)
+    if not m:
+        return stem
+    head, art, rest = m.group(1), m.group(2), m.group(3)
+    if rest and not re.match(r"^\s*(?:[-:(\[]|$)", rest):
+        return stem
+    return "%s %s%s" % (art, head, rest)
+
+
+def stem_of(name):
+    base = name.rsplit("/", 1)[-1]
+    return base.rsplit(".", 1)[0] if "." in base[1:] else base
+
+
+def full_key(name):
+    return fold(move_article(stem_of(name)))
+
+
+def title_key(name):
+    return fold(_TAGS.sub(" ", move_article(stem_of(name))))
+
+
+def _edit_distance(a, b, limit):
+    """Damerau-Levenshtein (optimal string alignment), early exit above limit."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    prev2 = None
+    prev = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        cur = [i] + [0] * len(b)
+        for j in range(1, len(b) + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            if prev2 is not None and i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                cur[j] = min(cur[j], prev2[j - 2] + 1)
+        prev2, prev = prev, cur
+    return prev[-1]
+
+
+def _fuzzy_token(q, tokens):
+    if len(q) < 4:
+        return any(t.startswith(q) for t in tokens)
+    limit = 1 if len(q) < 8 else 2
+    return any(t.startswith(q) or _edit_distance(q, t, limit) <= limit for t in tokens)
+
+
+def _prefix_tokens(qt, tt):
+    """Each query token is a prefix of a distinct title token (any order)."""
+    used = set()
+    for q in qt:
+        hit = next((i for i, t in enumerate(tt) if i not in used and t.startswith(q)), None)
+        if hit is None:
+            return False
+        used.add(hit)
+    return True
+
+
+def unit_tiers(units, query, systems):
+    """{unit id: tier} for every unit that matches `query` at any tier (1 exact path .. 6 fuzzy).
+
+    units: [{'id','system','title','files':[paths]}]; systems: system folder names (to recognise a
+    'system/' prefix). The best tier of the result is what match_units returns."""
+    q = query.strip().replace("\\", "/").strip("/")
+    scope = None
+    exact_ids = set()
+    if "/" in q:
+        first, rest = q.split("/", 1)
+        if first.lower() in {x.lower() for x in systems}:
+            scope = first.lower()
+            ql = q.lower()
+            exact_ids = set(u["id"] for u in units if any(
+                f.lower() == ql or f.lower().rsplit(".", 1)[0] == ql for f in u["files"]))
+            if exact_ids:
+                return dict((i, 1) for i in exact_ids)
+            q = rest
+    cands = [u for u in units if scope is None or u["system"].lower() == scope]
+    if not q:
+        return {}
+    qf, qt = full_key(q + ".x"), title_key(q + ".x")
+    qtok = qt.split()
+    qc = qt.replace(" ", "")
+
+    def tier_of(u):
+        names = [u["title"]] + [stem_of(f) for f in u["files"]]
+        fk = [full_key(n + ".x") for n in names]
+        tk = [title_key(n + ".x") for n in names]
+        if qf and qf in fk:
+            return 2
+        if qt and qt in tk:
+            return 3
+        if qt and any(t == qt or t.startswith(qt + " ") for t in tk):
+            return 4
+        if qtok and any(_prefix_tokens(qtok, t.split()) for t in tk):
+            return 5
+        if len(qc) >= 4 and any(qc in t.replace(" ", "") for t in tk):
+            return 5
+        if qtok and any(all(_fuzzy_token(x, t.split()) for x in qtok) for t in tk):
+            return 6
+        return 0
+
+    out = {}
+    for u in cands:
+        t = tier_of(u)
+        if t:
+            out[u["id"]] = t
+    return out
+
+
+def match_units(units, query, systems):
+    """(best tier, sorted unit ids at that tier); (0, []) for no match."""
+    tiers = unit_tiers(units, query, systems)
+    if not tiers:
+        return 0, []
+    best = min(tiers.values())
+    return best, sorted(i for i, t in tiers.items() if t == best)
+# ---- end names ----
+
+
+# ---- units ----
+# Unit grouping (30-operations.md section 4); port of romsync_ref.py group_units.
+_DISC_TAG = re.compile(r"\s*[(\[]\s*(?:Disc|Disk|CD)\s*(\d+)(?:\s*of\s*\d+)?\s*[)\]]", re.IGNORECASE)
+SHEET_EXTS = ("m3u", "cue", "gdi", "ccd", "mds")
+SHEET_READ_EXTS = ("m3u", "cue", "gdi")   # sheets whose text the server reads
+SHEET_MAX_BYTES = 256 * 1024
+M3U_MAX_ENTRIES = 16
+
+
+def disc_number(name):
+    m = _DISC_TAG.search(name)
+    return int(m.group(1)) if m else None
+
+
+def disc_game_name(name):
+    s = _DISC_TAG.sub(" ", stem_of(name))
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
+def _ext(p):
+    b = p.rsplit("/", 1)[-1]
+    return b.rsplit(".", 1)[1].lower() if "." in b[1:] else ""
+
+
+def _dir(p):
+    return p.rsplit("/", 1)[0] if "/" in p else ""
+
+
+def _join(d, rel):
+    rel = rel.replace("\\", "/")
+    parts = [x for x in rel.split("/") if x and x != "."]
+    if not parts or ".." in parts or rel.startswith("/"):
+        return None
+    return "/".join(([d] if d else []) + parts)
+
+
+def sheet_members(path, text):
+    """Files a sheet names, joined to the sheet's folder (refused names dropped)."""
+    ext, d, out = _ext(path), _dir(path), []
+    if ext == "m3u":
+        for line in text.splitlines():
+            line = line.strip().lstrip("\ufeff")
+            if line and not line.startswith("#"):
+                out.append(_join(d, line))
+        out = out[:M3U_MAX_ENTRIES]
+    elif ext == "cue":
+        for line in text.splitlines():
+            m = re.match(r'\s*FILE\s+"([^"]+)"', line, re.IGNORECASE) or \
+                re.match(r"\s*FILE\s+(\S+)", line, re.IGNORECASE)
+            if m:
+                out.append(_join(d, m.group(1)))
+    elif ext == "gdi":
+        for line in text.splitlines()[1:]:
+            m = re.match(r'\s*\d+\s+\d+\s+\d+\s+\d+\s+(?:"([^"]+)"|(\S+))', line)
+            if m:
+                out.append(_join(d, m.group(1) or m.group(2)))
+    elif ext in ("ccd", "mds"):
+        stem = path.rsplit(".", 1)[0]
+        out = [stem + ".img", stem + ".sub"] if ext == "ccd" else [stem + ".mdf"]
+    return [p for p in out if p]
+
+
+def unit_id(system, primary):
+    return hashlib.sha256((system.lower() + "\n" + primary.lower()).encode("utf-8")).hexdigest()[:12]
+
+
+def group_units(files, sheets):
+    """files: iterable of paths (first segment = system); sheets: {path: text}. -> list of unit dicts
+    {id, system, title, kind, primary, files (sorted), missing}. Claim order: m3u, other sheets,
+    '(Disc N)' siblings, singles; a file belongs to exactly one unit."""
+    files = set(files)
+    lower = {f.lower(): f for f in files}
+    claimed, units = set(), []
+
+    def take(primary, kind, title, members):
+        present, missing = [], []
+        for m in members:
+            real = lower.get(m.lower())
+            if real is None:
+                missing.append(m)
+            elif real not in claimed and real != primary:
+                present.append(real)
+        allf = [primary] + present
+        claimed.update(allf)
+        system = primary.split("/", 1)[0]
+        units.append({"id": unit_id(system, primary), "system": system, "title": title, "kind": kind,
+                      "primary": primary, "files": sorted(allf), "missing": missing})
+
+    for p in sorted(files):
+        if _ext(p) == "m3u" and p not in claimed:
+            members = []
+            for m in sheet_members(p, sheets.get(p, "")):
+                members.append(m)
+                real = lower.get(m.lower())
+                if real and _ext(real) in SHEET_EXTS:
+                    members += sheet_members(real, sheets.get(real, ""))
+            take(p, "m3u", stem_of(p), members)
+    for p in sorted(files):
+        if _ext(p) in ("cue", "gdi", "ccd", "mds") and p not in claimed:
+            take(p, _ext(p), stem_of(p), sheet_members(p, sheets.get(p, "")))
+    groups = {}
+    for p in sorted(files):
+        if p in claimed or disc_number(p) is None:
+            continue
+        groups.setdefault((_dir(p).lower(), disc_game_name(p).lower()), []).append(p)
+    for (_, _), ps in sorted(groups.items()):
+        if len(ps) < 2:
+            continue
+        ps.sort(key=lambda x: (disc_number(x), x))
+        take(ps[0], "discs", disc_game_name(ps[0]), ps[1:])
+    for p in sorted(files):
+        if p not in claimed:
+            take(p, "single", stem_of(p), [])
+    return units
+# ---- end units ----
+
+
+# ---- index ----
+# GET /roms/index.json (10-server.md 7.2) and the PROPFIND Depth: infinity walk (7.1).
+# The logic lives here so save_server.py only needs a route and a few hook lines.
+INDEX_VERSION = 1
+INDEX_MAX_BYTES = 64 * 1024 * 1024   # body size guard: over this the server answers 413 (7.2)
+INFINITY_MAX_ENTRIES = 100000        # PROPFIND Depth: infinity entry limit (7.1)
+TREE_INTERVAL = 5.0                  # seconds between directory-mtime checks (7.2)
+_RACY_NS = 2 * 10 ** 9               # a directory changed this recently is rescanned next time
+_INDEX_CACHE_MAX = 64
+_TMP_PREFIX = ".upload-"
+
+
+def _private_name(name):
+    return name.startswith(".slot-") or name.startswith(_TMP_PREFIX)
+
+
+class RomTree(object):
+    """In-memory list of the files under the roms root, refreshed when any directory's mtime changed
+    (checked at most every `min_interval` seconds). Skips the reserved top folders, `.slot-*`,
+    `.upload-*` and the top-level `.slotignore` (served as server_rules instead)."""
+
+    def __init__(self, root, min_interval=TREE_INTERVAL):
+        self.root = root
+        self.min_interval = min_interval
+        self._lock = threading.Lock()
+        self._dirs = {}          # abs dir -> mtime_ns at scan time
+        self._files = []         # sorted rel paths
+        self._last = None        # monotonic time of the last check
+        self._scan_ns = 0
+        self.version = 0         # bumped on every rescan
+        self._sheets = {}        # rel -> (size, mtime_ns, text)
+
+    def _scan(self):
+        dirs, files = {}, []
+        stack = [self.root]
+        while stack:
+            d = stack.pop()
+            try:
+                dirs[d] = os.stat(d).st_mtime_ns
+                entries = list(os.scandir(d))
+            except OSError:
+                continue
+            for e in entries:
+                if _private_name(e.name):
+                    continue
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        if d == self.root and e.name in RESERVED_TOP:
+                            continue
+                        stack.append(e.path)
+                    elif e.is_file(follow_symlinks=False):
+                        if d == self.root and e.name == ".slotignore":
+                            continue
+                        files.append(os.path.relpath(e.path, self.root).replace(os.sep, "/"))
+                except OSError:
+                    continue
+        files.sort()
+        return dirs, files
+
+    def _stale(self):
+        if self._last is None:
+            return True
+        for d, m in self._dirs.items():
+            try:
+                cur = os.stat(d).st_mtime_ns
+            except OSError:
+                return True
+            if cur != m or m >= self._scan_ns - _RACY_NS:
+                return True
+        return False
+
+    def refresh(self):
+        """Returns the current sorted list of rel paths."""
+        with self._lock:
+            now = time.monotonic()
+            if self._last is not None and self.min_interval and now - self._last < self.min_interval:
+                return self._files
+            if self._stale():
+                self._scan_ns = time.time_ns()
+                self._dirs, self._files = self._scan()
+                self.version += 1
+            self._last = now
+            return self._files
+
+    def sheet_text(self, rel, size, mtime_ns):
+        """Text of a sheet file (cached by size and mtime); '' when unreadable or over 256 KiB."""
+        if size > SHEET_MAX_BYTES:
+            return ""
+        hit = self._sheets.get(rel)
+        if hit and hit[0] == size and hit[1] == mtime_ns:
+            return hit[2]
+        try:
+            with open(os.path.join(self.root, *rel.split("/")), "rb") as fh:
+                text = fh.read(SHEET_MAX_BYTES).decode("utf-8", "replace")
+        except OSError:
+            text = ""
+        if len(self._sheets) > 20000:
+            self._sheets = {}
+        self._sheets[rel] = (size, mtime_ns, text)
+        return text
+
+
+class IndexState(object):
+    """Per-server state of the index: the tree, the .slotignore rules, the per-query 'generated' stamps."""
+
+    def __init__(self, server):
+        root = server.roms_root
+        self.tree = RomTree(root, getattr(server, "roms_index_interval", TREE_INTERVAL))
+        self.rules = ServerRules(os.path.join(root, ".slotignore"),
+                                 min_interval=getattr(server, "roms_index_interval", TREE_INTERVAL))
+        self.stamps = {}         # canonical query -> (content digest, generated)
+        self.lock = threading.Lock()
+
+
+def index_state(server):
+    st = getattr(server, "_romsync_index", None)
+    if st is None:
+        st = server._romsync_index = IndexState(server)
+    return st
+
+
+def _iso(ts):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+
+
+def _truthy(v):
+    return v is not None and v.strip().lower() in ("1", "true", "yes", "on")
+
+
+def build_index(server, query):
+    """The index document for `query` (a dict of lists as parse_qs gives it), as a dict whose
+    'generated' is '' (the caller stamps it)."""
+    st = index_state(server)
+    systems_q = None
+    if query.get("system"):
+        systems_q = set(s.strip().lower() for v in query["system"] for s in v.split(",") if s.strip())
+    q = (query.get("q") or [""])[0].strip()
+    include_ignored = _truthy((query.get("include_ignored") or [None])[0])
+    want_units = (query.get("units") or ["1"])[0].strip() != "0"
+    minimal = (query.get("fields") or [""])[0].strip().lower() == "min"
+
+    st.rules.refresh()
+    rules = st.rules.rules
+    memo = {}
+    entries = []                    # dicts for every listed file (ignored ones only with include_ignored)
+    for rel in st.tree.refresh():
+        system = rel.split("/", 1)[0] if "/" in rel else ""
+        if systems_q is not None and system.lower() not in systems_q:
+            continue
+        res = ignore_check(rules, rel, False, memo)
+        if res.reserved or (res.ignored and not include_ignored):
+            continue
+        fs = os.path.join(server.roms_root, *rel.split("/"))
+        try:
+            stt = os.stat(fs)
+        except OSError:
+            continue
+        digest = server.rom_hash_lookup(fs, stt)
+        entries.append({"path": rel, "system": system, "size": stt.st_size, "mtime_ns": stt.st_mtime_ns,
+                        "hash": digest, "ignored": res.rule.label() if res.ignored and res.rule else
+                        ("reserved" if res.ignored else None)})
+    # units: from kept (not ignored) files of real system folders only
+    kept = [e for e in entries if not e["ignored"] and e["system"] != ""]
+    sheets = {}
+    for e in kept:
+        if _ext(e["path"]) in SHEET_READ_EXTS:
+            sheets[e["path"]] = st.tree.sheet_text(e["path"], e["size"], e["mtime_ns"])
+    units = group_units([e["path"] for e in kept], sheets)
+    by_path = dict((e["path"], e) for e in entries)
+    for u in units:
+        for f in u["files"]:
+            by_path[f]["unit"] = u["id"]
+        u["size"] = sum(by_path[f]["size"] for f in u["files"])
+    order = None
+    if q:
+        sysnames = sorted(set(e["system"] for e in kept))
+        tiers = unit_tiers(units, q, sysnames)
+        units = [u for u in units if u["id"] in tiers]
+        units.sort(key=lambda u: (tiers[u["id"]], u["title"].lower(), u["id"]))
+        keep = set(f for u in units for f in u["files"])
+        rank = {}
+        for i, u in enumerate(units):
+            for f in u["files"]:
+                rank[f] = i
+        entries = [e for e in entries if e["path"] in keep]
+        entries.sort(key=lambda e: (rank[e["path"]], e["path"]))
+        order = True
+    systems = {}
+    for e in entries:
+        if e["ignored"] or e["system"] == "":
+            continue
+        s = systems.setdefault(e["system"], {"name": e["system"], "files": 0, "units": 0, "bytes": 0})
+        s["files"] += 1
+        s["bytes"] += e["size"]
+    for u in units:
+        if u["system"] in systems:
+            systems[u["system"]]["units"] += 1
+    complete = bool(server.rom_hash_state()["complete"]) and all(e["hash"] is not None for e in entries)
+    files_out = []
+    for e in entries:
+        if minimal:
+            files_out.append({"path": e["path"], "size": e["size"], "hash": e["hash"]})
+            continue
+        etag = rom_etag(e["hash"], e["size"], e["mtime_ns"]) if e["hash"] else None
+        files_out.append({"path": e["path"], "system": e["system"], "size": e["size"],
+                          "mtime": _iso(e["mtime_ns"] // 10 ** 9), "mtime_ns": e["mtime_ns"],
+                          "hash": e["hash"], "etag": etag, "unit": e.get("unit"), "ignored": e["ignored"]})
+    doc = {"version": INDEX_VERSION, "generated": "", "complete": complete,
+           "server_rules": st.rules.as_index_dict(),
+           "systems": sorted(systems.values(), key=lambda s: s["name"].lower()),
+           "files": files_out}
+    if want_units:
+        doc["units"] = [{"id": u["id"], "system": u["system"], "title": u["title"], "kind": u["kind"],
+                         "primary": u["primary"], "files": u["files"], "size": u["size"],
+                         "missing": u["missing"]} for u in (units if order else sorted(
+                             units, key=lambda u: (u["system"].lower(), u["title"].lower(), u["id"])))]
+    return doc
+
+
+def index_response(server, rawquery):
+    """-> (status, headers, body, ctype). 200 with ETag "idx-<16 hex>", or 413 over the size guard.
+    `generated` only moves when the content changed, so an unchanged library keeps its ETag (304)."""
+    query = parse_qs(rawquery or "", keep_blank_values=True)
+    doc = build_index(server, query)
+    st = index_state(server)
+    canon = "&".join(sorted("%s=%s" % (k, ",".join(v)) for k, v in query.items()))
+    digest = hashlib.sha256(json.dumps(doc, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    with st.lock:
+        hit = st.stamps.get(canon)
+        if hit and hit[0] == digest:
+            generated = hit[1]
+        else:
+            generated = _iso(time.time())
+            if len(st.stamps) >= _INDEX_CACHE_MAX:
+                st.stamps.clear()
+            st.stamps[canon] = (digest, generated)
+    doc["generated"] = generated
+    body = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    limit = getattr(server, "roms_index_max_bytes", INDEX_MAX_BYTES)
+    if len(body) > limit:
+        return 413, {}, b"listing too large; ask per system with ?system=psx\n", "text/plain; charset=utf-8"
+    etag = '"idx-%s"' % hashlib.sha256(body).hexdigest()[:16]
+    return 200, {"ETag": etag, "Cache-Control": "no-cache"}, body, "application/json; charset=utf-8"
+
+
+def walk_infinity(server, fs_dir):
+    """Entries below `fs_dir` (a folder under the roms root) for PROPFIND Depth: infinity, as
+    [(abs path, rel path below fs_dir)], dirs before their children. Skips reserved top folders,
+    `.slot-*`, `.upload-*` and paths the server ignore rules ignore. Raises OverflowError past the
+    entry limit (7.1)."""
+    limit = getattr(server, "propfind_infinity_limit", INFINITY_MAX_ENTRIES)
+    root = server.roms_root
+    st = index_state(server)
+    st.rules.refresh()
+    rules = st.rules.rules
+    memo = {}
+    out = []
+    base_rel = os.path.relpath(fs_dir, root).replace(os.sep, "/")
+    base_rel = "" if base_rel == "." else base_rel
+    if base_rel.split("/", 1)[0] in RESERVED_TOP:
+        return out
+
+    def rec(d, rel):
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            return
+        for name in names:
+            if _private_name(name) or (rel == "" and name in RESERVED_TOP) or (rel == "" and name == ".slotignore"):
+                continue
+            child = os.path.join(d, name)
+            crel = (rel + "/" + name) if rel else name
+            is_dir = os.path.isdir(child)
+            if ignore_check(rules, crel, is_dir, memo).ignored:
+                continue
+            out.append((child, crel[len(base_rel) + 1:] if base_rel else crel))
+            if len(out) > limit:
+                raise OverflowError("too many entries")
+            if is_dir:
+                rec(child, crel)
+
+    rec(fs_dir, base_rel)
+    return out
+# ---- end index ----

@@ -753,5 +753,219 @@ class Background(RomsBase):
         self.assertEqual(self.srv.quota_used(), 0)
 
 
+class Index(RomsBase):
+    """WP-5: GET /roms/index.json and PROPFIND Depth: infinity."""
+
+    def setUp(self):
+        super().setUp()
+        self.srv.roms_index_interval = 0  # re-check directory mtimes on every request (tests)
+
+    def put_file(self, rel, data=b"rom"):
+        p = os.path.join(self.roms, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        wr(p, data)
+        return p
+
+    def hash_all(self):
+        for d, _, fns in os.walk(self.roms):
+            for f in fns:
+                if ".slot-" not in d:
+                    self.srv.rom_entry(os.path.join(d, f))
+
+    def index(self, query="", headers=None):
+        r, body = self.req("GET", "/roms/index.json" + query, headers=headers)
+        doc = json.loads(body) if r.status == 200 else None
+        return r, doc
+
+    def sample(self):
+        self.put_file("psx/Fear Effect (USA) (Disc 1).chd", b"d1")
+        self.put_file("psx/Fear Effect (USA) (Disc 2).chd", b"d22")
+        self.put_file("snes/Legend of Zelda, The - A Link to the Past (USA).sfc", b"z" * 10)
+        self.put_file("snes/Super Metroid (USA).sfc", b"m" * 20)
+        self.put_file("gba/Game.gba", b"g")
+        self.put_file("gba/Game.sav", b"s")
+        self.put_file("top.txt", b"t")
+
+    def test_schema_fields_and_auth(self):
+        self.sample()
+        r, _ = self.req("GET", "/roms/index.json", auth=False)
+        self.assertEqual(r.status, 401)
+        r, doc = self.index()
+        self.assertEqual(r.status, 200)
+        self.assertTrue(r.getheader("Content-Type").startswith("application/json"))
+        self.assertRegex(r.getheader("ETag"), r'^"idx-[0-9a-f]{16}"$')
+        self.assertEqual(doc["version"], 1)
+        self.assertRegex(doc["generated"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(sorted(doc["server_rules"]), ["path", "sha256", "text"])
+        self.assertEqual(doc["server_rules"]["path"], "slot-roms/.slotignore")
+        self.assertFalse(doc["complete"])  # nothing hashed yet (hash workers off)
+        f = next(x for x in doc["files"] if x["path"] == "psx/Fear Effect (USA) (Disc 1).chd")
+        self.assertEqual(sorted(f), ["etag", "hash", "ignored", "mtime", "mtime_ns", "path", "size", "system", "unit"])
+        self.assertIsNone(f["hash"])
+        self.assertEqual((f["system"], f["size"], f["ignored"]), ("psx", 2, None))
+        self.assertEqual(f["mtime_ns"], os.stat(os.path.join(self.roms, "psx", "Fear Effect (USA) (Disc 1).chd")).st_mtime_ns)
+        self.hash_all()
+        r, doc = self.index()
+        self.assertTrue(doc["complete"])
+        f = next(x for x in doc["files"] if x["path"] == "psx/Fear Effect (USA) (Disc 1).chd")
+        self.assertEqual(f["hash"], "sha256:" + hashlib.sha256(b"d1").hexdigest())
+        self.assertEqual(f["etag"], sha_etag(b"d1"))
+        paths = [x["path"] for x in doc["files"]]
+        self.assertIn("top.txt", paths)
+        self.assertEqual(next(x for x in doc["files"] if x["path"] == "top.txt")["system"], "")
+        self.assertEqual([s["name"] for s in doc["systems"]], ["gba", "psx", "snes"])
+        psx = next(s for s in doc["systems"] if s["name"] == "psx")
+        self.assertEqual((psx["files"], psx["units"], psx["bytes"]), (2, 1, 5))
+        u = next(x for x in doc["units"] if x["system"] == "psx")
+        self.assertEqual(sorted(u), ["files", "id", "kind", "missing", "primary", "size", "system", "title"])
+        self.assertEqual((u["kind"], u["title"], u["size"], u["missing"]), ("discs", "Fear Effect (USA)", 5, []))
+        self.assertEqual(u["id"], romsync_common.unit_id("psx", u["primary"]))
+        self.assertEqual(f["unit"], u["id"])
+
+    def test_system_filter(self):
+        self.sample()
+        _, doc = self.index("?system=PSX,gba")
+        self.assertEqual(sorted(set(x["system"] for x in doc["files"])), ["gba", "psx"])
+        self.assertEqual([s["name"] for s in doc["systems"]], ["gba", "psx"])
+        _, doc = self.index("?system=nes")
+        self.assertEqual((doc["files"], doc["systems"], doc["units"]), ([], [], []))
+
+    def test_q_filter_keeps_tier_order(self):
+        self.sample()
+        self.put_file("snes/Metroid Fusion Fan Hack.sfc", b"x")
+        _, doc = self.index("?q=super%20metroid")
+        self.assertEqual([u["title"] for u in doc["units"]], ["Super Metroid (USA)"])
+        self.assertEqual([x["path"] for x in doc["files"]], ["snes/Super Metroid (USA).sfc"])
+        _, doc = self.index("?q=metroid")
+        self.assertEqual(sorted(u["title"] for u in doc["units"]),
+                         ["Metroid Fusion Fan Hack", "Super Metroid (USA)"])
+        # tier 4 (title starts with the query) comes before tier 5 (token inside the title)
+        self.assertEqual(doc["units"][0]["title"], "Metroid Fusion Fan Hack")
+        _, doc = self.index("?q=zelda%20link%20past&system=snes")
+        self.assertEqual([u["title"] for u in doc["units"]], ["Legend of Zelda, The - A Link to the Past (USA)"])
+        _, doc = self.index("?q=zzzzqqqq")
+        self.assertEqual((doc["files"], doc["units"]), ([], []))
+
+    def test_ignored_files_are_excluded_unless_asked(self):
+        self.sample()
+        self.put_file("psx/junk.tmp", b"j")
+        self.put_file(".slotignore", b"*.sav\n/snes/\n")
+        _, doc = self.index()
+        paths = [x["path"] for x in doc["files"]]
+        self.assertNotIn("gba/Game.sav", paths)
+        self.assertNotIn("psx/junk.tmp", paths)
+        self.assertFalse([p for p in paths if p.startswith("snes/")])
+        self.assertNotIn(".slotignore", paths)
+        self.assertIn("*.sav", doc["server_rules"]["text"])
+        self.assertEqual([s["name"] for s in doc["systems"]], ["gba", "psx"])
+        _, doc = self.index("?include_ignored=1")
+        by = dict((x["path"], x) for x in doc["files"])
+        self.assertEqual(by["gba/Game.sav"]["ignored"], "server:1 *.sav")
+        self.assertEqual(by["psx/junk.tmp"]["ignored"], "built-in:8 *.tmp")
+        self.assertEqual(by["snes/Super Metroid (USA).sfc"]["ignored"], "server:2 /snes/")
+        self.assertIsNone(by["gba/Game.sav"]["unit"])
+        self.assertIsNone(by["gba/Game.gba"]["ignored"])
+        self.assertNotIn("snes", [s["name"] for s in doc["systems"]])  # ignored files are not counted
+        # reserved folders and server-private state never show, whatever the flags
+        self.put_file("_requests/odin3.json", b"{}")
+        self.put_file(".slot-server/parts/x", b"p")
+        _, doc = self.index("?include_ignored=1")
+        self.assertFalse([x for x in doc["files"] if x["path"].startswith(("_requests", ".slot-"))])
+
+    def test_units_and_fields_options(self):
+        self.sample()
+        _, doc = self.index("?units=0")
+        self.assertNotIn("units", doc)
+        self.assertIn("unit", doc["files"][0])
+        _, doc = self.index("?fields=min&system=gba")
+        self.assertEqual([sorted(x) for x in doc["files"]], [["hash", "path", "size"]] * 2)
+        self.assertIn("units", doc)
+
+    def test_etag_and_304(self):
+        self.sample()
+        r, doc = self.index()
+        etag = r.getheader("ETag")
+        r2, body = self.req("GET", "/roms/index.json", headers={"If-None-Match": etag})
+        self.assertEqual((r2.status, body), (304, b""))
+        self.assertEqual(r2.getheader("ETag"), etag)
+        time.sleep(1.1)  # a rebuild must not move `generated` while nothing changed
+        r3, doc3 = self.index()
+        self.assertEqual(r3.getheader("ETag"), etag)
+        self.assertEqual(doc3["generated"], doc["generated"])
+        r4, _ = self.req("GET", "/roms/index.json?system=gba", headers={"If-None-Match": etag})
+        self.assertEqual(r4.status, 200)  # another query has another ETag
+        self.put_file("gba/New.gba", b"n")
+        r5, body = self.req("GET", "/roms/index.json", headers={"If-None-Match": etag})
+        self.assertEqual(r5.status, 200)
+        self.assertNotEqual(r5.getheader("ETag"), etag)
+        self.assertIn(b"gba/New.gba", body)
+        self.hash_all()
+        r6, _ = self.req("GET", "/roms/index.json", headers={"If-None-Match": r5.getheader("ETag")})
+        self.assertEqual(r6.status, 200)  # hashes arriving change the content
+
+    def test_over_size_listing_is_413(self):
+        self.sample()
+        self.srv.roms_index_max_bytes = 3000
+        for i in range(30):
+            self.put_file("psx/Filler Game %02d.chd" % i, b"f")
+        r, body = self.req("GET", "/roms/index.json")
+        self.assertEqual(r.status, 413)
+        self.assertIn(b"system=", body)
+        r, doc = self.index("?system=gba&fields=min&units=0")
+        self.assertEqual(r.status, 200)
+        self.assertEqual(len(doc["files"]), 2)
+
+    def test_incomplete_unit_reports_missing(self):
+        self.put_file("psx/Crash (USA).cue",
+                      b'FILE "Crash (USA) (Track 1).bin" BINARY\nFILE "Crash (USA) (Track 2).bin" BINARY\n')
+        self.put_file("psx/Crash (USA) (Track 1).bin", b"1")
+        self.put_file("psx/Pair (Disc 1).chd", b"a")
+        _, doc = self.index()
+        u = next(x for x in doc["units"] if x["title"] == "Crash (USA)")
+        self.assertEqual(u["kind"], "cue")
+        self.assertEqual(u["missing"], ["psx/Crash (USA) (Track 2).bin"])
+        self.assertEqual(u["files"], ["psx/Crash (USA) (Track 1).bin", "psx/Crash (USA).cue"])
+        lone = next(x for x in doc["units"] if x["title"].startswith("Pair"))
+        self.assertEqual((lone["kind"], lone["missing"]), ("single", []))
+
+    def test_depth_infinity_only_under_slot_roms(self):
+        self.mk("/slot-saves")
+        r, _ = self.req("PROPFIND", "/slot-saves", headers={"Depth": "infinity"})
+        self.assertEqual(r.status, 403)
+        r, _ = self.req("PROPFIND", "/", headers={"Depth": "infinity"})
+        self.assertEqual(r.status, 403)
+        self.put_file("psx/sub/Deep.chd", b"deep")
+        self.put_file("psx/skip.tmp", b"x")
+        self.put_file("_requests/a.json", b"{}")
+        self.put_file(".slot-server/parts/p", b"p")
+        self.put_file(".slotignore", b"*.sav\n")
+        self.put_file("gba/a.sav", b"s")
+        r, body = self.req("PROPFIND", "/slot-roms", headers={"Depth": "infinity"})
+        self.assertEqual(r.status, 207)
+        text = body.decode()
+        self.assertIn("/slot-roms/psx/sub/Deep.chd", text)
+        self.assertIn(sha_etag(b"deep").replace('"', ""), text)
+        for hidden in ("skip.tmp", "_requests", ".slot-server", "a.sav", ".slotignore"):
+            self.assertNotIn(hidden, text)
+        r, body = self.req("PROPFIND", "/slot-roms/psx", headers={"Depth": "infinity"})
+        self.assertEqual(r.status, 207)
+        self.assertIn(b"/slot-roms/psx/sub/Deep.chd", body)
+        self.assertNotIn(b"/slot-roms/gba", body)
+        # Depth 0 and 1 still show everything the plain file view shows (ignored files included)
+        r, body = self.req("PROPFIND", "/slot-roms/gba", headers={"Depth": "1"})
+        self.assertIn(b"a.sav", body)
+
+    def test_depth_infinity_entry_limit_is_403(self):
+        for i in range(6):
+            self.put_file("psx/G%d.chd" % i, b"x")
+        self.srv.propfind_infinity_limit = 5
+        r, body = self.req("PROPFIND", "/slot-roms", headers={"Depth": "infinity"})
+        self.assertEqual(r.status, 403)
+        self.assertIn(b"/roms/index.json", body)
+        self.srv.propfind_infinity_limit = 7  # psx + 6 files
+        r, _ = self.req("PROPFIND", "/slot-roms", headers={"Depth": "infinity"})
+        self.assertEqual(r.status, 207)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
