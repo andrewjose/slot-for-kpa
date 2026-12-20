@@ -37,7 +37,7 @@ import romsync_common  # noqa: E402  (hash part: docs/rom-sync-spec/10-server.md
 TMP_PREFIX = ".upload-"
 ALLOW = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY"
 REALM = "slot-saves"
-STALE_UPLOAD_SECONDS = 120  # an upload session of a path idle this long is replaced by a new upload id of that path
+STALE_UPLOAD_SECONDS = 45  # an upload session of a path idle this long is replaced by a new upload id of that path
 HASH_RESCAN_SECONDS = 60  # seconds between walks that queue newly added ROMs for hashing
 QUOTA_TTL = 60  # seconds the data-dir size is cached (walking a big tree on every PROPFIND would be wasteful)
 QUOTA_URLS = ("/", "/slot-saves")

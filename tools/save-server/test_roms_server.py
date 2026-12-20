@@ -719,7 +719,7 @@ class Upload(RomsBase):
     def test_idle_session_of_a_path_is_replaced_by_a_new_upload_id(self):
         self.chunk(0, 999)
         with self.srv._parts_lock:
-            self.srv._parts[self.ID]["touched"] = time.time() - 600  # cancelled or abandoned long ago
+            self.srv._parts[self.ID]["touched"] = time.time() - 600  # cancelled or abandoned long ago (well past STALE_UPLOAD_SECONDS)
         r, _ = self.chunk(0, 999, uid="up-newid-0123456789abc")
         self.assertIn(r.status, (200, 201, 202, 204))
         self.assertNotIn(self.ID, self.srv._parts)
