@@ -18,3 +18,5 @@ Range (WP-2, 10-server.md 5): 46 Range bytes=0-2 -> 206 "ROM" with Content-Range
 48 bytes=7- on a 7-byte file -> 416 with Content-Range: bytes */7.
 Resumable PUT (WP-3, 10-server.md 6): 49 HEAD with Slot-Upload-Id -> Slot-Upload-Offset 0; 50 first chunk bytes 0-3/8 -> 202 offset 4; 51 chunk at a wrong
 offset (2-5/8) -> 409 with the held offset 4, nothing written; 52 last chunk 4-7/8 -> 201 with the sha256 ETag of "ABCDEFGH" (atomic rename).
+Request queue + page (WP-6, 10-server.md 8 and 10): 53 POST a get request to _requests/odin3.json -> 201 with an ETag and {"id": "r-..."}; 54 unknown op -> 400;
+55 PUT of the queue without If-Match -> 428; 56 GET /roms/ -> 200 HTML with the Content-Security-Policy header.

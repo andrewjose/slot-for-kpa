@@ -15,6 +15,7 @@ import getpass
 import hashlib
 import heapq
 import hmac
+import html
 import json
 import os
 import re
@@ -25,7 +26,7 @@ import threading
 import time
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.sax.saxutils import escape
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -54,6 +55,12 @@ HASH_FLUSH_SECONDS = 30       # hash-cache.json is written at most this often wh
 SERVER_DIR = ".slot-server"   # server-private state under the roms root; never served
 RESERVED_TOP = ("_requests", "_devices")
 DEVICE_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
+# request queue (10.8) and HTML page (10.10)
+REQUESTS_MAX = 200            # queued requests per device (else 507)
+REQUEST_BODY_MAX = 16 * 1024  # one POST body
+REQUESTS_FILE_MAX = 1 << 20   # a device's PUT that clears entries
+REQUEST_OPS = ("get", "missing", "sync")
+PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'"
 # resumable PUT (10.6)
 UPLOAD_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 CONTENT_RANGE_RE = re.compile(r"^\s*bytes\s+(\d+)-(\d+)/(\d+)\s*$", re.I)
@@ -641,7 +648,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(405, "this server never moves or removes anything", {"Allow": ALLOW})
             handler = {
                 "OPTIONS": self.h_options, "PROPFIND": self.h_propfind, "GET": self.h_get, "HEAD": self.h_get,
-                "PUT": self.h_put, "MKCOL": self.h_mkcol, "COPY": self.h_copy,
+                "PUT": self.h_put, "MKCOL": self.h_mkcol, "COPY": self.h_copy, "POST": self.h_post,
             }.get(self.command)
             if handler is None:
                 raise HttpError(405, "method not allowed", {"Allow": ALLOW})
@@ -731,6 +738,8 @@ class Handler(BaseHTTPRequestHandler):
         self._read_body()
         if self.server.roms_on and self.path.split("?", 1)[0] == "/roms/index.json":
             return self._roms_index()
+        if self.server.roms_on and self.path.split("?", 1)[0] in ("/roms", "/roms/"):
+            return self._roms_page()
         fs, url = self._resolve(self.path)
         if self.command == "HEAD" and self.headers.get("Slot-Upload-Id") is not None \
                 and self._rom_rel(url) is not None:
@@ -833,7 +842,8 @@ class Handler(BaseHTTPRequestHandler):
             if kind == "status":
                 cap = STATUS_MAX_BYTES
             elif kind == "requests":
-                raise HttpError(403, "the request queue is changed through POST (not available yet)")
+                self._requests_put(fs)  # 10.8: the device clears its own entries
+                return
             else:
                 # ROM content is create-only: the PC is the master (A1, 10.2)
                 inm = self.headers.get("If-None-Match")
@@ -1078,6 +1088,339 @@ def _roms_index(self):
 
 
 Handler._roms_index = _roms_index
+
+
+# ---- request queue (10.8) and read-only HTML page (10.10) ---------------------------------------
+def _auth_user(self):
+    """The Basic-auth user name of this (already authorised) request; 'anonymous' with --no-auth."""
+    h = self.headers.get("Authorization", "")
+    try:
+        return base64.b64decode(h[6:].strip(), validate=True).decode("utf-8").partition(":")[0] or "anonymous"
+    except (ValueError, UnicodeDecodeError):
+        return "anonymous"
+
+
+def _queue_etag(raw):
+    return '"sha256-%s"' % hashlib.sha256(raw).hexdigest()
+
+
+def _queue_read(fs):
+    """-> (raw bytes, parsed dict) of an existing queue file; (None, None) when it does not exist."""
+    try:
+        with open(fs, "rb") as fh:
+            raw = fh.read(REQUESTS_FILE_MAX + 1)
+    except FileNotFoundError:
+        return None, None
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise HttpError(500, "the queue file is not valid JSON; fix or remove it on the PC")
+    if not isinstance(doc, dict) or not isinstance(doc.get("requests"), list):
+        raise HttpError(500, "the queue file has no requests list; fix or remove it on the PC")
+    return raw, doc
+
+
+def _queue_write(fs, doc):
+    """Atomic write (temp + os.replace in the same folder); returns the new bytes."""
+    raw = json.dumps(doc, ensure_ascii=False, indent=1).encode("utf-8") + b"\n"
+    tmp = os.path.join(os.path.dirname(fs), TMP_PREFIX + secrets.token_hex(8))
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(raw)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, fs)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)  # our own temp file only
+    return raw
+
+
+def _clean_request(obj, default_from):
+    """Validate one POSTed request object (10.8) -> the stored fields (without id and at)."""
+    if not isinstance(obj, dict):
+        raise HttpError(400, "the body must be one JSON object")
+    op = obj.get("op")
+    if op not in REQUEST_OPS:
+        raise HttpError(400, "unknown op (use get, missing or sync)")
+    args = obj.get("args", {})
+    if not isinstance(args, dict):
+        raise HttpError(400, "args must be an object")
+    if op == "get":
+        q = args.get("query")
+        if not isinstance(q, str) or not q.strip() or len(q) > 500:
+            raise HttpError(400, "get needs args.query (1 to 500 characters)")
+        if not isinstance(args.get("all", False), bool):
+            raise HttpError(400, "args.all must be true or false")
+        clean = {"query": q, "all": bool(args.get("all", False))}
+    elif op == "sync":
+        sysname = args.get("system")
+        if not isinstance(sysname, str) or not sysname.strip() or len(sysname) > 200:
+            raise HttpError(400, "sync needs args.system")
+        clean = {"system": sysname}
+    else:
+        sysname = args.get("system")
+        if sysname is not None and (not isinstance(sysname, str) or len(sysname) > 200):
+            raise HttpError(400, "args.system must be a string or null")
+        clean = {"system": sysname if sysname else None}
+    for key in ("yes", "dry_run"):
+        if not isinstance(obj.get(key, False), bool):
+            raise HttpError(400, "%s must be true or false" % key)
+    frm = obj.get("from", default_from)
+    note = obj.get("note", "")
+    if not isinstance(frm, str) or not isinstance(note, str) or len(frm) > 100 or len(note) > 500:
+        raise HttpError(400, "from and note must be short strings")
+    return {"op": op, "args": clean, "yes": bool(obj.get("yes", False)), "dry_run": bool(obj.get("dry_run", False)),
+            "from": frm or default_from, "note": note}
+
+
+def h_post(self):
+    """POST /slot-roms/_requests/<device>.json appends one request (10.8). Every other POST is 405."""
+    fs, url = self._resolve(self.path)
+    rel = self._rom_rel(url) if self.server.roms_on else None
+    kind = None
+    if rel is not None and rel and rel[0] == "_requests":
+        try:
+            kind = self._rom_write_target(rel, "post")
+        except HttpError:
+            kind = None
+    if kind != "requests":
+        raise HttpError(405, "method not allowed", {"Allow": ALLOW})
+    body = self._read_body(cap=REQUEST_BODY_MAX)
+    try:
+        obj = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise HttpError(400, "the body is not valid JSON")
+    entry = _clean_request(obj, self._auth_user())
+    device = rel[1][:-5]
+    with LOCK:
+        raw, doc = _queue_read(fs)
+        if doc is None:
+            doc = {"version": 1, "device": device, "requests": []}
+        if len(doc["requests"]) >= REQUESTS_MAX:
+            raise HttpError(507, "the queue already holds %d requests" % REQUESTS_MAX)
+        now = time.time()
+        rid = "r-%s-%s" % (time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now)), secrets.token_hex(2))
+        item = {"id": rid, "op": entry["op"], "args": entry["args"], "yes": entry["yes"],
+                "dry_run": entry["dry_run"], "from": entry["from"],
+                "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "note": entry["note"]}
+        doc["requests"].append(item)
+        os.makedirs(os.path.dirname(fs), exist_ok=True)
+        new_raw = _queue_write(fs, doc)
+    out = json.dumps({"id": rid}).encode("utf-8")
+    self._send(201, out, {"ETag": _queue_etag(new_raw)}, "application/json; charset=utf-8")
+
+
+def _requests_put(self, fs):
+    """PUT /slot-roms/_requests/<device>.json: the device clears entries; it may only remove (10.8)."""
+    im = self.headers.get("If-Match")
+    if im is None:
+        raise HttpError(428, "send If-Match with the queue's ETag")
+    body = self._read_body(cap=REQUESTS_FILE_MAX)
+    try:
+        new = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise HttpError(400, "the body is not valid JSON")
+    with LOCK:
+        raw, old = _queue_read(fs)
+        if raw is None:
+            raise HttpError(412, "there is no queue to change")
+        kind, tags = parse_etags(im)
+        if not (kind == "*" or _queue_etag(raw) in tags):
+            raise HttpError(412, "stale ETag; read the queue again", {"ETag": _queue_etag(raw)})
+        ok = isinstance(new, dict) and isinstance(new.get("requests"), list)
+        if ok:
+            for key in set(old) | set(new):
+                if key != "requests" and old.get(key) != new.get(key):
+                    ok = False
+        if ok:  # the new list must be the old list with some entries removed: same order, unchanged
+            i = 0
+            for item in new["requests"]:
+                while i < len(old["requests"]) and old["requests"][i] != item:
+                    i += 1
+                if i == len(old["requests"]):
+                    ok = False
+                    break
+                i += 1
+        if not ok:
+            raise HttpError(409, "the queue may only lose entries")
+        new_raw = _queue_write(fs, new)
+    self._send(204, headers={"ETag": _queue_etag(new_raw)})
+
+
+Handler._auth_user = _auth_user
+Handler.h_post = h_post
+Handler._requests_put = _requests_put
+
+
+_PAGE_CSS = """body{font:14px/1.45 system-ui,sans-serif;margin:0;padding:1rem 1.5rem;background:#fafafa;color:#222}
+h1{font-size:1.4rem;margin:.2rem 0}h2{font-size:1.1rem;margin:1.4rem 0 .4rem;border-bottom:1px solid #ccc}
+details{margin:.15rem 0}summary{cursor:pointer}ul{margin:.2rem 0 .4rem 1.2rem;padding:0}
+.meta,.ign{color:#777}.ign a{color:#777}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.2rem .5rem;text-align:left}
+pre{background:#eee;padding:.5rem;overflow:auto}input[type=search]{padding:.3rem;width:20rem;max-width:90%}
+@media(prefers-color-scheme:dark){body{background:#181818;color:#ddd}h2,td,th{border-color:#444}pre{background:#262626}a{color:#8ab4ff}}"""
+
+_PAGE_JS = """(function(){var box=document.getElementById('q');if(!box)return;
+var rows=document.querySelectorAll('details.unit');var secs=document.querySelectorAll('section.sys');
+function run(){var t=box.value.toLowerCase().trim();
+for(var i=0;i<rows.length;i++){rows[i].hidden=t!==''&&rows[i].getAttribute('data-q').indexOf(t)<0;}
+for(var j=0;j<secs.length;j++){var any=false,r=secs[j].querySelectorAll('details.unit');
+for(var k=0;k<r.length;k++){if(!r[k].hidden){any=true;break;}}secs[j].hidden=!any&&t!=='';}}
+box.addEventListener('input',run);run();})();"""
+
+
+def _human_bytes(n):
+    n = float(n)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if n < 1024 or unit == "TiB":
+            return ("%d %s" % (n, unit)) if unit == "B" else ("%.1f %s" % (n, unit))
+        n /= 1024.0
+
+
+def _e(v):
+    return html.escape(str(v), quote=True)
+
+
+def _read_json_file(path):
+    try:
+        if os.path.getsize(path) > REQUESTS_FILE_MAX:
+            return None
+        with open(path, "rb") as fh:
+            return json.loads(fh.read().decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+
+
+def _devices_html(roms_root):
+    """The Devices table (state from _devices/*/roms-status.json) and each device's queued requests."""
+    names = set()
+    for sub, suffix in (("_devices", ""), ("_requests", ".json")):
+        try:
+            for n in os.listdir(os.path.join(roms_root, sub)):
+                n = n[:-len(suffix)] if suffix and n.endswith(suffix) else n
+                if DEVICE_RE.match(n):
+                    names.add(n)
+        except OSError:
+            pass
+    if not names:
+        return "<p class=meta>No device has reported yet.</p>"
+    rows = []
+    for dev in sorted(names, key=str.lower):
+        st = _read_json_file(os.path.join(roms_root, "_devices", dev, "roms-status.json"))
+        st = st if isinstance(st, dict) else {}
+        q = _read_json_file(os.path.join(roms_root, "_requests", dev + ".json"))
+        reqs = q.get("requests") if isinstance(q, dict) and isinstance(q.get("requests"), list) else []
+        cur = st.get("current") if isinstance(st.get("current"), dict) else None
+        cur_txt = ""
+        if cur:
+            done, total = cur.get("bytes_done"), cur.get("bytes_total")
+            pct = ""
+            if isinstance(done, (int, float)) and isinstance(total, (int, float)) and total > 0:
+                pct = " (%d%%)" % max(0, min(100, int(done * 100 / total)))
+            cur_txt = "%s%s" % (cur.get("path", ""), pct)
+        state = st.get("state", "")
+        if st.get("reason"):
+            state = "%s: %s" % (state, st.get("reason"))
+        queued = st.get("queued") if isinstance(st.get("queued"), list) else []
+        pending = []
+        for r in reqs:
+            if isinstance(r, dict):
+                a = r.get("args") if isinstance(r.get("args"), dict) else {}
+                pending.append("%s %s%s" % (r.get("op", "?"), a.get("query") or a.get("system") or "",
+                                            " (yes)" if r.get("yes") else ""))
+        rows.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%d</td><td>%s</td><td>%s</td></tr>" % (
+            _e(dev), _e(state), _e(cur_txt), len(queued), _e("; ".join(pending)), _e(st.get("updated", ""))))
+    return ("<table><tr><th>Device</th><th>State</th><th>Now</th><th>Queued</th><th>Requests waiting</th>"
+            "<th>Updated</th></tr>%s</table>" % "".join(rows))
+
+
+def render_roms_page(server, rawquery):
+    """The whole /roms/ page as a str. Built from the same index objects as /roms/index.json."""
+    qs = parse_qs(rawquery or "", keep_blank_values=True)
+    text = (qs.get("q") or [""])[0].strip()
+    show_ign = (qs.get("ignored") or [""])[0].strip().lower() in ("1", "true", "yes", "on")
+    query = {}
+    if text:
+        query["q"] = [text]
+    if qs.get("system"):
+        query["system"] = qs["system"]
+    if show_ign:
+        query["include_ignored"] = ["1"]
+    doc = romsync_common.build_index(server, query)
+    size_of = dict((f["path"], f["size"]) for f in doc["files"])
+    by_sys = {}
+    for u in doc["units"]:
+        by_sys.setdefault(u["system"], []).append(u)
+    out = []
+    sys_filter = (qs.get("system") or [""])[0]
+    out.append("<h1>slot-roms library</h1>")
+    out.append('<form method="get" action="/roms/"><input type="search" id="q" name="q" value="%s" '
+               'placeholder="Search games" autofocus> ' % _e(text))
+    if sys_filter:
+        out.append('<input type="hidden" name="system" value="%s">' % _e(sys_filter))
+    if show_ign:
+        out.append('<input type="hidden" name="ignored" value="1">')
+    out.append('<button type="submit">Search</button> <a href="/roms/%s">all systems</a> '
+               '<a href="/roms/?ignored=%d%s">%s ignored files</a></form>' % (
+                   "" if not text else "?q=" + quote(text), 0 if show_ign else 1,
+                   ("&amp;q=" + _e(quote(text))) if text else "", "hide" if show_ign else "show"))
+    if not doc["complete"]:
+        out.append("<p class=meta>Hashing is still in progress; listings are complete but hashes are not.</p>")
+    for s in doc["systems"]:
+        name = s["name"]
+        out.append('<section class="sys"><h2><a href="/roms/?system=%s">%s</a> <span class=meta>%d files, %d games, %s</span></h2>' % (
+            _e(quote(name)), _e(name), s["files"], s["units"], _e(_human_bytes(s["bytes"]))))
+        for u in by_sys.get(name, []):
+            files = u["files"]
+            keys = " ".join([u["title"]] + [f.rsplit("/", 1)[-1] for f in files]).lower()
+            out.append('<details class="unit" data-q="%s"><summary>%s <span class=meta>%s, %s, %d file%s%s</span></summary><ul>' % (
+                _e(keys), _e(u["title"]), _e(u["kind"]), _e(_human_bytes(u["size"])), len(files),
+                "" if len(files) == 1 else "s",
+                (", incomplete: missing " + ", ".join(u["missing"])) if u["missing"] else ""))
+            for f in files:
+                out.append('<li><a href="/slot-roms/%s">%s</a> <span class=meta>%s</span></li>' % (
+                    _e(quote(f, safe="/")), _e(f), _e(_human_bytes(size_of.get(f, 0)))))
+            out.append("</ul></details>")
+        out.append("</section>")
+    top = [f for f in doc["files"] if f["system"] == "" and not f["ignored"]]
+    if top:
+        out.append("<h2>Top level</h2><ul>")
+        for f in top:
+            out.append('<li><a href="/slot-roms/%s">%s</a> <span class=meta>%s</span></li>' % (
+                _e(quote(f["path"], safe="/")), _e(f["path"]), _e(_human_bytes(f["size"]))))
+        out.append("</ul>")
+    if show_ign:
+        ign = [f for f in doc["files"] if f["ignored"]]
+        out.append("<h2>Ignored files</h2>")
+        if ign:
+            out.append("<ul class=ign>")
+            for f in ign:
+                out.append('<li><a href="/slot-roms/%s">%s</a> %s</li>' % (
+                    _e(quote(f["path"], safe="/")), _e(f["path"]), _e(f["ignored"])))
+            out.append("</ul>")
+        else:
+            out.append("<p class=meta>None.</p>")
+    rules = doc["server_rules"]
+    out.append("<h2>Server rules <span class=meta>(%s, read-only)</span></h2><pre>%s</pre>" % (
+        _e(rules["path"]), _e(rules["text"] or "(empty: built-in rules only)")))
+    if rules.get("errors"):
+        out.append("<ul>%s</ul>" % "".join("<li>%s</li>" % _e(x) for x in rules["errors"]))
+    out.append("<h2>Devices</h2>")
+    out.append(_devices_html(server.roms_root))
+    body = "".join(out)
+    return ("<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<title>slot-roms library</title><style>%s</style></head><body>%s<script>%s</script></body></html>"
+            % (_PAGE_CSS, body, _PAGE_JS))
+
+
+def _roms_page(self):
+    """GET /roms/ (10.10): read-only HTML, same auth, CSP header, every name escaped."""
+    page = render_roms_page(self.server, self.path.split("?", 1)[1] if "?" in self.path else "")
+    self._send(200, page.encode("utf-8"), {"Content-Security-Policy": PAGE_CSP, "X-Content-Type-Options": "nosniff",
+                                           "Cache-Control": "no-cache"}, "text/html; charset=utf-8")
+
+
+Handler._roms_page = _roms_page
 
 
 def main(argv=None):
