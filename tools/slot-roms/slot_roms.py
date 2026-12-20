@@ -667,7 +667,8 @@ class Engine(object):
             return CONFLICT, None
         if lfile and not sfile:
             if self.base_of(path):
-                return GONE, None
+                # a partial listing cannot say the file is gone (30 section 2.1)
+                return (GONE, None) if getattr(self, "index_complete", True) else (LOCAL_ONLY, None)
             if key in self.state.local_only:
                 return LOCAL_ONLY, None
             return NEW_HERE, None
@@ -682,7 +683,9 @@ class Engine(object):
             if want is None or f.get("system", "").lower() in want:
                 sfiles[f["path"].lower()] = f
         locs = scan_local(self.dest, systems if local_systems is None else local_systems)
-        model = {"files": {}, "units": [], "sfiles": sfiles, "locals": locs, "index": index}
+        self.index_complete = bool(index.get("complete", True))
+        model = {"files": {}, "units": [], "sfiles": sfiles, "locals": locs, "index": index,
+                 "complete": self.index_complete}
         for key in sorted(set(sfiles) | set(locs)):
             sf, lf = sfiles.get(key), locs.get(key)
             path = sf["path"] if sf else lf["path"]
@@ -754,14 +757,20 @@ class Engine(object):
         if not self.cfg["track_removed"]:
             return
         changed = False
+        self.unavailable = set()
         for system in systems:
             known = [e for e in self.state.entries.values() if e["path"].split("/")[0].lower() == system.lower()]
             if not known:
                 continue
             present = [e for e in known if e["path"].lower() in model["locals"]]
             root_ok = any(n.lower() == system.lower() for n in _listdir(self.dest))
-            if not root_ok or len(present) * 2 < len(known):
-                self.out.say("ROM folder for %s looks unavailable; nothing recorded" % system.upper())
+            if not root_ok:
+                self.out.say("ROM folder for %s looks unavailable; skipping this system" % system.upper())
+                self.unavailable.add(system.lower())
+                continue
+            if len(present) * 2 < len(known):
+                # fewer than half present: do not RECORD removals, but the system still syncs
+                self.out.say("Most %s files known here are missing; not recording removals" % system.upper())
                 continue
             for e in known:
                 k = e["path"].lower()
@@ -844,8 +853,11 @@ class Engine(object):
                     m = model["files"].get(f.lower())
                     if m:
                         files.append((u, m))
+        unavailable = getattr(self, "unavailable", set())
         for u, m in files:
             cls, path, sf = m["cls"], m["path"], m["s"]
+            if unavailable and mode != "get" and path.split("/")[0].lower() in unavailable:
+                continue
             uid = u["id"] if u else (sf or {}).get("unit")
             base = {"path": path, "unit": uid, "size": sf["size"] if sf else (m["l"]["size"] if m["l"] else 0)}
             if cls == MISSING:
@@ -858,10 +870,13 @@ class Engine(object):
                 else:
                     acts.append(dict(base, op="skip", reason="removed on this device"))
             elif cls == UPDATED and mode in ("get", "sync"):
-                acts.append(dict(base, op="update", reason="server copy changed"))
+                acts.append(dict(base, op="update", reason="server copy changed", base_hash=self.base_of(path)))
             elif cls in (CONFLICT, CHANGED_HERE) and mode in ("get", "sync"):
                 key = m["path"].lower()
                 if key in handled:
+                    continue
+                if not model.get("complete", True):
+                    acts.append(dict(base, op="skip", reason="deferred: the server listing is still incomplete"))
                     continue
                 cr = self.conflict_rename(model, path)
                 if "needs_you" in cr:
@@ -955,8 +970,10 @@ class Engine(object):
         base = os.path.join(self.parts_dir(), h)
         return base + ".part", base + ".json"
 
-    def download(self, sf, target_fs):
-        """Fetch one server file to target_fs with resume, verification and an atomic finish."""
+    def download(self, sf, target_fs, create_only=False):
+        """Fetch one server file to target_fs with resume, verification and an atomic finish.
+        create_only: never replace a file that is there at the end (raises LateLocal and keeps the
+        verified .part so a second call finishes without downloading again)."""
         path, total = sf["path"], sf["size"]
         part, meta_p = self.part_names(path)
         os.makedirs(self.parts_dir(), exist_ok=True)
@@ -993,6 +1010,11 @@ class Engine(object):
                         continue
                     if resp.status not in (200, 206):
                         raise FileFail("HTTP %d" % resp.status)
+                    if resp.status == 206:
+                        got_tag = resp.getheader("ETag")
+                        if got_tag and got_tag != meta.get("etag"):
+                            self._drop_part(part, meta_p)       # the file changed under us: start clean
+                            continue
                     start = have
                     if resp.status == 200:
                         start = 0
@@ -1055,7 +1077,7 @@ class Engine(object):
                         self.out.err("hash mismatch for %s; retrying once from 0" % path)
                         continue
                     raise FileFail("downloaded copy did not match the server")
-            self._finish(part, target_fs)
+            self._finish(part, target_fs, create_only)
             try:
                 os.remove(meta_p)
             except OSError:
@@ -1080,8 +1102,24 @@ class Engine(object):
                 pass
 
     @staticmethod
-    def _finish(part, target):
+    def _finish(part, target, create_only=False):
         d, n = os.path.split(target)
+        if create_only:
+            # link() fails when the name exists, so a file that appeared meanwhile is never replaced
+            try:
+                os.link(part, target)
+            except FileExistsError:
+                raise LateLocal()
+            except OSError:
+                if os.path.lexists(target):
+                    raise LateLocal()
+                os.replace(part, target)      # no hard links on this volume (FAT/exFAT)
+                return
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+            return
         if os.path.exists(target):
             old = os.path.join(d, "." + n + ".slot-old")
             os.replace(target, old)
@@ -1197,14 +1235,58 @@ def record_downloaded(eng, sf, fs, hash_):
     eng.state.save()
 
 
-def do_get(eng, a, model, results, stats):
+class LateLocal(Exception):
+    """A local file exists at the target that the plan did not know about."""
+
+
+def local_matches_base(fs, base):
+    if not base:
+        return False
+    try:
+        return rc.hash_file(fs)[0] == base
+    except OSError:
+        return False
+
+
+def late_local(eng, a, model, results, stats, pending, sf):
+    """The planned download found a local file it must not replace: keep both (30 section 6)."""
+    path, key = a["path"], a["path"].lower()
+    lf = local_info(eng, path)
+    h = eng.local_hash(lf)
+    if sf.get("hash") and h == sf["hash"]:
+        record_downloaded(eng, sf, lf["fs"], h)       # the same file arrived by other means
+        results.append({"path": path, "op": a["op"], "ok": True, "error": None})
+        return
+    model["locals"][key] = lf
+    model["files"][key]["l"] = lf
+    cr = eng.conflict_rename(model, path)
+    if "needs_you" in cr:
+        raise FileFail("NEEDS_YOU: " + cr["needs_you"])
+    eng.out.say("%s appeared here after planning; keeping both" % path)
+    do_conflict(eng, dict(a, op="conflict", moves=cr["moves"], kind=cr["kind"]), model, results, stats, pending)
+
+
+def do_get(eng, a, model, results, stats, pending=None):
     key = a["path"].lower()
     sf = model["sfiles"][key]
     m = model["files"][key]
     fs = m["l"]["fs"] if m["l"] else resolve_local(eng.dest, sf["path"])
+    pending = pending if pending is not None else []
+    if a["op"] == "update":
+        # replace only when the local copy still equals the base we planned from
+        if os.path.exists(fs) and not local_matches_base(fs, a.get("base_hash")):
+            return late_local(eng, a, model, results, stats, pending, sf)
+        create_only = False
+    else:
+        if os.path.lexists(fs):
+            return late_local(eng, a, model, results, stats, pending, sf)
+        create_only = True
     if a["reason"].startswith("removed"):
         eng.out.say("Fetching %s, which you removed on this device before" % sf["path"])
-    h = eng.download(sf, fs)
+    try:
+        h = eng.download(sf, fs, create_only)
+    except LateLocal:
+        return late_local(eng, a, model, results, stats, pending, sf)
     record_downloaded(eng, sf, fs, h)
     if key in eng.state.removed:
         eng.state.removed.pop(key, None)
@@ -1319,7 +1401,7 @@ def execute(eng, acts, model, push_ok):
             continue
         try:
             if op in ("get", "update"):
-                do_get(eng, a, model, results, stats)
+                do_get(eng, a, model, results, stats, pending if push_ok else [])
             elif op == "conflict":
                 do_conflict(eng, a, model, results, stats, pending if push_ok else [])
         except FileFail as e:

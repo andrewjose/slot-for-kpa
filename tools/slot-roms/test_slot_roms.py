@@ -217,9 +217,9 @@ class T04M3u(Base):
         order = []
         orig = slot_roms.Engine.download
 
-        def spy(eng, sf, fs):
+        def spy(eng, sf, fs, *rest):
             order.append(sf["path"])
-            return orig(eng, sf, fs)
+            return orig(eng, sf, fs, *rest)
         slot_roms.Engine.download = spy
         self.addCleanup(setattr, slot_roms.Engine, "download", orig)
         code, _, _ = self.run_cli("get", "psx/Multi")
@@ -550,13 +550,28 @@ class T11Ignore(Base):
 
 
 class T12Common(unittest.TestCase):
-    def test_12_romsync_common_is_the_save_server_module(self):
-        # 50-cli.md asks for a byte-identical copy; the WP-15 brief says import the sibling instead
-        # (one module, nothing to drift). So: the loaded module is tools/save-server/romsync_common.py
-        # and there is no second copy in this folder.
-        loaded = os.path.realpath(slot_roms.rc.__file__)
-        self.assertEqual(loaded, os.path.realpath(os.path.join(SAVE_DIR, "romsync_common.py")))
-        self.assertFalse(os.path.exists(os.path.join(HERE, "romsync_common.py")))
+    def test_12_romsync_common_copy_is_byte_identical(self):
+        # 50-cli.md section 1: the CLI folder carries a byte-identical copy of the server module,
+        # so a tool folder copied on its own works and drift is caught here.
+        with open(os.path.join(HERE, "romsync_common.py"), "rb") as a, \
+                open(os.path.join(SAVE_DIR, "romsync_common.py"), "rb") as b:
+            self.assertEqual(a.read(), b.read(), "tools/slot-roms/romsync_common.py differs from "
+                             "tools/save-server/romsync_common.py; copy it again")
+
+    def test_12b_tool_folder_works_on_its_own(self):
+        # copy only the CLI folder files somewhere else: it must start without ../save-server
+        import subprocess
+        tmp = tempfile.mkdtemp(prefix="slotroms-alone-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for n in ("slot_roms.py", "romsync_common.py"):
+            shutil.copy(os.path.join(HERE, n), os.path.join(tmp, n))
+        r = subprocess.run([sys.executable, "-I", os.path.join(tmp, "slot_roms.py"), "--help"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace"))
+        os.remove(os.path.join(tmp, "romsync_common.py"))      # and fails clearly without it
+        r = subprocess.run([sys.executable, "-I", os.path.join(tmp, "slot_roms.py"), "--help"],
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        self.assertEqual(r.returncode, 2)
 
 
 class T13Dest(Base):
@@ -575,6 +590,177 @@ class T13Dest(Base):
         code, out, err = self.run_cli("--to", self.roms, "missing", "--yes")
         self.assertEqual(code, 2)
         self.assertEqual(os.listdir(os.path.join(self.roms, "psx")), ["G.chd"])
+
+
+class T15Round2(Base):
+    """FIX-CLI: late local files, partial listings, removed-here guard, ETag resume."""
+
+    def patch(self, owner, name, fn):
+        raw = owner.__dict__[name]            # keeps staticmethod wrappers intact
+        orig = getattr(owner, name)
+        setattr(owner, name, fn(orig))
+        self.addCleanup(setattr, owner, name, raw)
+
+    def test_15a_missing_download_never_replaces_a_file_that_appeared_late(self):
+        self.seed("nes/Late.nes", b"SERVER-COPY")
+
+        def wrap(orig):
+            def dl(eng, sf, fs, create_only=False):
+                self.local("nes/Late.nes", b"MINE-APPEARED")     # appears after planning, before the finish
+                return orig(eng, sf, fs, create_only)
+            return dl
+        self.patch(slot_roms.Engine, "download", wrap)
+        self.assertEqual(self.run_cli("missing", "nes", "--yes")[0], 0)
+        names = sorted(n for n in os.listdir(os.path.join(self.dest, "nes")))
+        self.assertEqual(names, ["Late (from pc).nes", "Late.nes"])
+        self.assertEqual(self.read(self.local("nes/Late (from pc).nes")), b"MINE-APPEARED")
+        self.assertEqual(self.read(self.local("nes/Late.nes")), b"SERVER-COPY")
+
+    def test_15b_missing_download_checks_before_starting_too(self):
+        self.seed("nes/Early.nes", b"SERVER-COPY")
+
+        def wrap(orig):
+            def order(acts):
+                self.local("nes/Early.nes", b"MINE-EARLY")      # after the plan was made
+                return orig(acts)
+            return order
+        self.patch(slot_roms.Engine, "order_actions", lambda orig: staticmethod(wrap(orig)))
+        self.assertEqual(self.run_cli("missing", "nes", "--yes")[0], 0)
+        self.assertEqual(self.read(self.local("nes/Early (from pc).nes")), b"MINE-EARLY")
+        self.assertEqual(self.read(self.local("nes/Early.nes")), b"SERVER-COPY")
+
+    def test_15c_update_rechecks_the_local_hash_against_the_base(self):
+        self.seed("nes/Up.nes", b"V1-SERVER")
+        self.assertEqual(self.run_cli("missing", "nes", "--yes")[0], 0)
+        self.seed("nes/Up.nes", b"V2-SERVER-LONGER")
+        # untouched local copy: a plain update
+        self.assertEqual(self.run_cli("get", "Up")[0], 0)
+        self.assertEqual(self.read(self.local("nes/Up.nes")), b"V2-SERVER-LONGER")
+        self.assertFalse(os.path.exists(self.local("nes/Up (from pc).nes")))
+        # the server changes again; the local file is edited after planning
+        self.seed("nes/Up.nes", b"V3-SERVER-EVEN-LONGER")
+
+        def wrap(orig):
+            def order(acts):
+                self.local("nes/Up.nes", b"MY-EDIT")
+                return orig(acts)
+            return order
+        self.patch(slot_roms.Engine, "order_actions", lambda orig: staticmethod(wrap(orig)))
+        self.assertEqual(self.run_cli("get", "Up")[0], 0)
+        self.assertEqual(self.read(self.local("nes/Up (from pc).nes")), b"MY-EDIT")
+        self.assertEqual(self.read(self.local("nes/Up.nes")), b"V3-SERVER-EVEN-LONGER")
+
+    def partial_index(self):
+        def wrap(orig):
+            def fetch(eng, *a, **k):
+                doc = orig(eng, *a, **k)
+                doc["complete"] = False
+                return doc
+            return fetch
+        self.patch(slot_roms.Engine, "fetch_index", wrap)
+
+    def test_15d_partial_listing_defers_conflicts_and_gone_but_fetches_missing(self):
+        self.seed("nes/Clash.nes", b"SERVER-CLASH")
+        self.local("nes/Clash.nes", b"LOCAL-CLASH")
+        self.seed("nes/Fresh.nes", b"FRESH")
+        # a file we synced once that the server (partial listing) does not show
+        self.local("nes/Old.nes", b"OLD")
+        self.partial_index()
+        code, out, _ = self.run_cli("sync", "nes")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read(self.local("nes/Clash.nes")), b"LOCAL-CLASH")       # nothing renamed
+        self.assertFalse(os.path.exists(self.local("nes/Clash (from pc).nes")))
+        self.assertIn("deferred", out)
+        self.assertEqual(self.read(self.local("nes/Fresh.nes")), b"FRESH")              # MISSING still runs
+        self.assertNotIn("no longer on the server", out)
+
+    def test_15e_partial_listing_never_calls_a_known_file_gone(self):
+        self.seed("nes/Keep.nes", b"KEEP")
+        self.assertEqual(self.run_cli("missing", "nes", "--yes")[0], 0)
+        os.remove(os.path.join(self.roms, "nes", "Keep.nes"))
+        self.seed("nes/Other.nes", b"OTHER")
+        code, out, _ = self.run_cli("sync", "nes")
+        self.assertIn("no longer on the server", out)             # complete listing: said
+        self.partial_index()
+        code, out, _ = self.run_cli("sync", "nes")
+        self.assertNotIn("no longer on the server", out)          # partial listing: not said
+        self.assertEqual(self.read(self.local("nes/Keep.nes")), b"KEEP")
+
+    def known_system(self, n=4):
+        self.write_config(extra_local="track_removed = true")
+        for i in range(n):
+            self.seed("nes/G%d.nes" % i, blob(500 + i, i))
+        self.assertEqual(self.run_cli("missing", "nes", "--yes")[0], 0)
+
+    def test_15f_fewer_than_half_present_records_nothing_but_still_syncs(self):
+        self.known_system(4)
+        for i in range(3):
+            os.remove(self.local("nes/G%d.nes" % i))
+        self.seed("nes/New.nes", b"NEW-ON-SERVER")
+        code, out, _ = self.run_cli("sync", "nes")
+        self.assertEqual(code, 0, out)
+        removed = slot_roms.read_json(os.path.join(self.dest, ".slot-roms", "removed-here.json"), {})
+        self.assertFalse(removed.get("files") if isinstance(removed, dict) else removed, removed)
+        self.assertEqual(self.read(self.local("nes/New.nes")), b"NEW-ON-SERVER")        # system not skipped
+        for i in range(3):
+            self.assertTrue(os.path.exists(self.local("nes/G%d.nes" % i)))             # missing ones come back
+
+    def test_15g_unmounted_root_skips_the_system(self):
+        self.known_system(3)
+        shutil.rmtree(os.path.join(self.dest, "nes"))
+        code, out, _ = self.run_cli("sync", "nes")
+        self.assertEqual(code, 0, out)
+        self.assertIn("unavailable", out)
+        self.assertFalse(os.path.exists(os.path.join(self.dest, "nes")))                # nothing fetched
+
+    def test_15h_resume_stores_the_get_etag_when_the_index_has_none(self):
+        data = blob(3 * MIB, 21)
+        self.seed("snes/Big.sfc", data)
+
+        def wrap(orig):
+            def fetch(eng, *a, **k):
+                doc = orig(eng, *a, **k)
+                for f in doc["files"]:
+                    f["hash"] = None
+                    f["etag"] = None
+                return doc
+            return fetch
+        self.patch(slot_roms.Engine, "fetch_index", wrap)
+        log = []
+        orig_open = slot_roms.Http.open
+
+        def spy(h, method, path, headers=None, body=None, query="", check_auth=True):
+            conn, resp = orig_open(h, method, path, headers, body, query, check_auth)
+            if method == "GET" and "/slot-roms/" in path:
+                log.append((dict(headers or {}), resp.status))
+            return conn, resp
+        slot_roms.Http.open = spy
+        self.addCleanup(setattr, slot_roms.Http, "open", orig_open)
+        slot_roms.HOOKS["after_bytes"] = (MIB, Killed())
+        with self.assertRaises(Killed):
+            self.run_cli("get", "snes/Big.sfc")
+        slot_roms.HOOKS.clear()
+        parts = os.path.join(self.dest, ".slot-roms", "parts")
+        meta = [n for n in os.listdir(parts) if n.endswith(".json")]
+        etag = slot_roms.read_json(os.path.join(parts, meta[0]), {}).get("etag")
+        self.assertTrue(etag and etag.startswith('"'), etag)
+        del log[:]
+        self.assertEqual(self.run_cli("get", "snes/Big.sfc")[0], 0)
+        self.assertEqual(log[0][0].get("If-Range"), etag)
+        self.assertEqual(log[0][1], 206)
+        self.assertEqual(self.read(self.local("snes/Big.sfc")), data)
+        # changed file: interrupt, change, resume -> clean restart with the new content
+        os.remove(self.local("snes/Big.sfc"))
+        slot_roms.HOOKS["after_bytes"] = (MIB, Killed())
+        with self.assertRaises(Killed):
+            self.run_cli("get", "snes/Big.sfc")
+        slot_roms.HOOKS.clear()
+        new = blob(3 * MIB, 22)
+        self.seed("snes/Big.sfc", new)
+        del log[:]
+        self.assertEqual(self.run_cli("get", "snes/Big.sfc")[0], 0)
+        self.assertEqual(log[0][1], 200)
+        self.assertEqual(self.read(self.local("snes/Big.sfc")), new)
 
 
 class T14Syntax(unittest.TestCase):
