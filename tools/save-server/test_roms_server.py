@@ -967,5 +967,291 @@ class Index(RomsBase):
         self.assertEqual(r.status, 207)
 
 
+class Requests(RomsBase):
+    """WP-6: the per-device request queue (10.8) and _devices (10.9)."""
+    P = "/slot-roms/_requests/odin3.json"
+
+    def post(self, obj, path=None, raw=None, **h):
+        body = raw if raw is not None else json.dumps(obj).encode()
+        h.setdefault("Content-Type", "application/json")
+        return self.req("POST", path or self.P, body, h)
+
+    def queue(self):
+        return json.loads(rd(os.path.join(self.roms, "_requests", "odin3.json")))
+
+    def seed(self, n=3):
+        etag = None
+        for i in range(n):
+            r, _ = self.post({"op": "get", "args": {"query": "neogeo/Game %d" % i}})
+            self.assertEqual(r.status, 201)
+            etag = r.getheader("ETag")
+        return etag
+
+    def test_post_appends_with_id_and_201(self):
+        r, body = self.post({"op": "get", "args": {"query": "neogeo/Metal Slug 3"}, "note": "hi"})
+        self.assertEqual(r.status, 201)
+        rid = json.loads(body)["id"]
+        self.assertRegex(rid, r"^r-\d{8}T\d{6}Z-[0-9a-f]{4}$")
+        etag = r.getheader("ETag")
+        self.assertEqual(r.getheader("Content-Type").split(";")[0], "application/json")
+        r2, body2 = self.post({"op": "sync", "args": {"system": "psx"}, "yes": True, "from": "pc-cli",
+                               "id": "forged", "at": "1999"})
+        self.assertEqual(r2.status, 201)
+        self.assertNotEqual(r2.getheader("ETag"), etag)
+        q = self.queue()
+        self.assertEqual((q["version"], q["device"]), (1, "odin3"))
+        self.assertEqual([x["op"] for x in q["requests"]], ["get", "sync"])
+        first, second = q["requests"]
+        self.assertEqual(first["id"], rid)
+        self.assertEqual(first["from"], "test")          # defaults to the auth user
+        self.assertEqual((first["yes"], first["dry_run"], first["note"]), (False, False, "hi"))
+        self.assertEqual(first["args"], {"query": "neogeo/Metal Slug 3", "all": False})
+        self.assertEqual((second["from"], second["yes"]), ("pc-cli", True))
+        self.assertEqual(second["id"], json.loads(body2)["id"])
+        self.assertNotEqual(second["id"], "forged")
+        self.assertRegex(second["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        # the ETag handed back is the one GET reports, and nothing else was left in the folder
+        self.assertEqual(self.req("GET", self.P)[0].getheader("ETag"), r2.getheader("ETag"))
+        self.assertEqual(os.listdir(os.path.join(self.roms, "_requests")), ["odin3.json"])
+
+    def test_limits_200_requests_and_16_kib(self):
+        os.makedirs(os.path.join(self.roms, "_requests"))
+        seed = {"version": 1, "device": "odin3", "requests": [
+            {"id": "r-%d" % i, "op": "get", "args": {"query": "x"}, "yes": False, "dry_run": False,
+             "from": "t", "at": "2026-12-19T00:00:00Z", "note": ""} for i in range(199)]}
+        wr(os.path.join(self.roms, "_requests", "odin3.json"), json.dumps(seed), "w")
+        self.assertEqual(self.post({"op": "missing", "args": {}})[0].status, 201)  # the 200th
+        r, _ = self.post({"op": "missing", "args": {}})
+        self.assertEqual(r.status, 507)
+        self.assertEqual(len(self.queue()["requests"]), 200)
+        big = {"op": "get", "args": {"query": "x"}, "note": "n" * (16 * 1024)}
+        self.assertEqual(self.post(big, path="/slot-roms/_requests/pad.json")[0].status, 413)
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "_requests", "pad.json")))
+        ok = {"op": "get", "args": {"query": "x"}, "note": "n" * 400}
+        self.assertEqual(self.post(ok, path="/slot-roms/_requests/pad.json")[0].status, 201)
+
+    def test_unknown_op_and_bad_bodies_are_400(self):
+        for bad in ({"op": "delete", "args": {}}, {"args": {}}, {"op": "get", "args": {}},
+                    {"op": "get", "args": {"query": ""}}, {"op": "sync", "args": {}},
+                    {"op": "missing", "args": {"system": 5}}, {"op": "get", "args": {"query": "a"}, "yes": "yes"},
+                    [1, 2], "get"):
+            self.assertEqual(self.post(bad)[0].status, 400, str(bad))
+        self.assertEqual(self.post(None, raw=b"{nope")[0].status, 400)
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "_requests")))  # nothing created
+
+    def test_post_only_on_request_files(self):
+        for p in ("/slot-roms/psx/a.json", "/slot-roms/_requests", "/slot-roms/_requests/bad%20name.json",
+                  "/slot-roms/_requests/x.txt", "/slot-roms/_devices/odin3/roms-status.json",
+                  "/slot-saves/a.srm", "/", "/roms/index.json"):
+            r, _ = self.post({"op": "get", "args": {"query": "a"}}, path=p)
+            self.assertEqual(r.status, 405, p)
+        self.assertEqual(self.post({"op": "get", "args": {"query": "a"}}, path=None)[0].status, 201)
+        r, _ = self.req("POST", self.P, b"{}", auth=False)
+        self.assertEqual(r.status, 401)
+
+    def test_put_that_only_removes_entries_is_204(self):
+        etag = self.seed(3)
+        q = self.queue()
+        keep = {"version": 1, "device": "odin3", "requests": [q["requests"][0], q["requests"][2]]}
+        r, _ = self.req("PUT", self.P, json.dumps(keep).encode(), {"If-Match": etag})
+        self.assertEqual(r.status, 204)
+        self.assertEqual([x["id"] for x in self.queue()["requests"]], [q["requests"][0]["id"], q["requests"][2]["id"]])
+        etag2 = r.getheader("ETag")
+        self.assertEqual(self.req("GET", self.P)[0].getheader("ETag"), etag2)
+        empty = {"version": 1, "device": "odin3", "requests": []}
+        r, _ = self.req("PUT", self.P, json.dumps(empty).encode(), {"If-Match": etag2})
+        self.assertEqual(r.status, 204)
+        self.assertEqual(self.queue()["requests"], [])
+
+    def test_put_that_adds_edits_or_reorders_is_409(self):
+        etag = self.seed(3)
+        before = rd(os.path.join(self.roms, "_requests", "odin3.json"))
+        q = self.queue()
+        r0, r1, r2 = q["requests"]
+        edited = dict(r1, note="changed")
+        added = {"id": "r-new", "op": "get", "args": {"query": "z"}, "yes": True, "dry_run": False,
+                 "from": "x", "at": "2026-12-19T00:00:00Z", "note": ""}
+        for name, reqs, extra in (("edit", [r0, edited, r2], {}), ("add", [r0, r1, r2, added], {}),
+                                  ("reorder", [r1, r0, r2], {}), ("dup", [r0, r0], {}),
+                                  ("device", [r0], {"device": "other"})):
+            doc = {"version": 1, "device": "odin3", "requests": reqs}
+            doc.update(extra)
+            r, _ = self.req("PUT", self.P, json.dumps(doc).encode(), {"If-Match": etag})
+            self.assertEqual(r.status, 409, name)
+        for bad in (b"[]", b'{"version":1,"device":"odin3"}'):
+            self.assertEqual(self.req("PUT", self.P, bad, {"If-Match": etag})[0].status, 409)
+        self.assertEqual(self.req("PUT", self.P, b"{nope", {"If-Match": etag})[0].status, 400)
+        self.assertEqual(rd(os.path.join(self.roms, "_requests", "odin3.json")), before)
+
+    def test_stale_or_missing_if_match(self):
+        etag = self.seed(2)
+        q = self.queue()
+        keep = json.dumps({"version": 1, "device": "odin3", "requests": q["requests"][:1]}).encode()
+        r, _ = self.req("PUT", self.P, keep, {"If-Match": '"sha256-' + "0" * 64 + '"'})
+        self.assertEqual(r.status, 412)
+        self.assertEqual(r.getheader("ETag"), etag)  # the fresh ETag rides along on the 412
+        self.assertEqual(self.req("PUT", self.P, keep)[0].status, 428)           # If-Match is required
+        self.assertEqual(self.req("PUT", self.P, keep, {"If-None-Match": "*"})[0].status, 428)
+        self.assertEqual(len(self.queue()["requests"]), 2)
+        # a queue that does not exist cannot be changed
+        r, _ = self.req("PUT", "/slot-roms/_requests/ghost.json", keep, {"If-Match": etag})
+        self.assertEqual(r.status, 412)
+        self.assertEqual(self.req("PUT", "/slot-roms/_requests/bad%20name.json", keep, {"If-Match": etag})[0].status, 403)
+        # a device that read the queue, then lost a race with a POST, gets 412 and retries
+        self.assertEqual(self.post({"op": "missing", "args": {}})[0].status, 201)
+        self.assertEqual(self.req("PUT", self.P, keep, {"If-Match": etag})[0].status, 412)
+
+    def test_concurrent_posts_all_land(self):
+        results = []
+
+        def go(i):
+            r, _ = self.post({"op": "get", "args": {"query": "g%d" % i}})
+            results.append(r.status)
+        ts = [threading.Thread(target=go, args=(i,)) for i in range(12)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual(results, [201] * 12)
+        ids = [x["id"] for x in self.queue()["requests"]]
+        self.assertEqual((len(ids), len(set(ids))), (12, 12))
+
+    def test_devices_status_put_is_unconditional(self):
+        self.mk("/slot-roms/_devices")
+        self.mk("/slot-roms/_devices/odin3")
+        p = "/slot-roms/_devices/odin3/roms-status.json"
+        self.assertEqual(self.req("PUT", p, b'{"state":"idle"}')[0].status, 201)
+        self.assertEqual(self.req("PUT", p, b'{"state":"running"}')[0].status, 204)
+        self.assertEqual(self.req("PUT", p, b'{"state":"done"}')[0].status, 204)
+        self.assertEqual(self.req("GET", p)[1], b'{"state":"done"}')
+
+
+class Page(RomsBase):
+    """WP-6: GET /roms/ read-only HTML page (10.10)."""
+
+    def setUp(self):
+        super().setUp()
+        self.srv.roms_index_interval = 0
+
+    def put_file(self, rel, data=b"rom"):
+        p = os.path.join(self.roms, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        wr(p, data)
+
+    def page(self, query="", **kw):
+        r, body = self.req("GET", "/roms/" + query, **kw)
+        return r, body.decode("utf-8")
+
+    def sample(self):
+        self.put_file("psx/Fear Effect (USA) (Disc 1).chd", b"d1")
+        self.put_file("psx/Fear Effect (USA) (Disc 2).chd", b"d22")
+        self.put_file("snes/Super Metroid (USA).sfc", b"m" * 20)
+        self.put_file("snes/Mario & Wario (USA).sfc", b"w" * 5)
+
+    def test_page_needs_auth(self):
+        self.sample()
+        for p in ("/roms/", "/roms", "/roms/?q=metroid"):
+            r, _ = self.req("GET", p, auth=False)
+            self.assertEqual(r.status, 401, p)
+        r, html_ = self.page()
+        self.assertEqual(r.status, 200)
+        self.assertTrue(r.getheader("Content-Type").startswith("text/html"))
+        self.assertIn("<h1>slot-roms library</h1>", html_)
+        self.assertEqual(self.req("GET", "/roms")[0].status, 200)
+        self.assertEqual(self.req("HEAD", "/roms/")[0].status, 200)
+
+    def test_csp_header_and_no_forms_posting(self):
+        self.sample()
+        r, html_ = self.page()
+        self.assertEqual(r.getheader("Content-Security-Policy"),
+                         "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'")
+        self.assertNotIn("http://", html_)   # no external assets
+        self.assertNotIn("https://", html_)
+        self.assertNotRegex(html_, r"(?i)method=.?post")
+        self.assertEqual(self.req("POST", "/roms/", b"x")[0].status, 405)
+
+    def test_search_filters_server_side(self):
+        self.sample()
+        _, all_ = self.page()
+        for t in ("Fear Effect (USA)", "Super Metroid (USA)", "Mario &amp; Wario (USA)"):
+            self.assertIn(t, all_)
+        _, one = self.page("?q=metroid")
+        self.assertIn("Super Metroid (USA)", one)
+        self.assertNotIn("Fear Effect", one)
+        self.assertNotIn("Wario", one)
+        self.assertIn('value="metroid"', one)
+        _, none = self.page("?q=zzzznothing")
+        self.assertNotIn("Super Metroid (USA)", none)
+        _, sysonly = self.page("?system=psx")
+        self.assertIn("Fear Effect (USA)", sysonly)
+        self.assertNotIn("Super Metroid (USA)", sysonly)
+        self.assertIn('id="q"', all_)       # the live filter box and its script are there
+        self.assertIn("addEventListener('input'", all_)
+
+    def test_download_links_carry_the_path_and_support_range(self):
+        self.sample()
+        _, html_ = self.page()
+        self.assertIn('href="/slot-roms/psx/Fear%20Effect%20%28USA%29%20%28Disc%201%29.chd"', html_)
+        self.assertIn('href="/slot-roms/snes/Mario%20%26%20Wario%20%28USA%29.sfc"', html_)
+        link = re.search(r'href="(/slot-roms/snes/Super[^"]+)"', html_).group(1)
+        from urllib.parse import unquote
+        self.assertEqual(unquote(link), "/slot-roms/snes/Super Metroid (USA).sfc")
+        r, body = self.req("GET", link, headers={"Range": "bytes=2-4"})
+        self.assertEqual((r.status, body), (206, b"mmm"))
+        self.assertEqual(r.getheader("Content-Range"), "bytes 2-4/20")
+        r, body = self.req("GET", link)
+        self.assertEqual((r.status, len(body)), (200, 20))
+
+    def test_names_are_html_escaped(self):
+        evil = "<script>alert(1)</script>"
+        self.put_file("snes/%s.sfc" % evil, b"x")
+        self.put_file("snes/Quote \"x\" & 'y'.sfc", b"y")
+        self.put_file("<b>sys</b>/Game.gb", b"z")
+        os.makedirs(os.path.join(self.roms, "_devices", "<i>dev"), exist_ok=True)
+        os.makedirs(os.path.join(self.roms, "_devices", "odin3"))
+        wr(os.path.join(self.roms, "_devices", "odin3", "roms-status.json"),
+           json.dumps({"state": "<script>x</script>", "reason": "<img src=x onerror=1>",
+                       "current": {"path": "<script>y</script>", "bytes_done": 5, "bytes_total": 10},
+                       "queued": [1, 2], "updated": "<u>now</u>"}), "w")
+        wr(os.path.join(self.roms, ".slotignore"), "# <script>rule</script>\n", "w")
+        _, html_ = self.page()
+        self.assertNotIn("<script>alert", html_)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html_)
+        self.assertNotIn("<b>sys", html_)
+        self.assertIn("&lt;b&gt;sys&lt;/b&gt;", html_)
+        self.assertIn("Quote &quot;x&quot; &amp; &#x27;y&#x27;", html_)
+        self.assertNotIn("<img", html_)
+        self.assertNotIn("<script>x<", html_)
+        self.assertNotIn("<script>y<", html_)
+        self.assertNotIn("<script>rule", html_)
+        self.assertIn("&lt;script&gt;rule&lt;/script&gt;", html_)
+        self.assertEqual(html_.count("<script"), 1)  # only the page's own inline script
+        self.assertIn("50%", html_)                   # progress rendered from the status file
+
+    def test_devices_table_ignored_and_rules(self):
+        self.sample()
+        self.put_file("gba/Game.gba", b"g")
+        self.put_file("gba/Game.sav", b"s")
+        wr(os.path.join(self.roms, ".slotignore"), "*.sav\n", "w")
+        os.makedirs(os.path.join(self.roms, "_devices", "odin3"))
+        wr(os.path.join(self.roms, "_devices", "odin3", "roms-status.json"),
+           json.dumps({"state": "running", "current": {"path": "psx/a.chd", "bytes_done": 25, "bytes_total": 100},
+                       "queued": [{}, {}], "updated": "2026-12-19T10:00:00Z"}), "w")
+        r, _ = self.req("POST", "/slot-roms/_requests/odin3.json",
+                        json.dumps({"op": "get", "args": {"query": "neogeo/Metal Slug 3"}}).encode())
+        self.assertEqual(r.status, 201)
+        _, html_ = self.page()
+        self.assertIn("Game.gba", html_)
+        self.assertNotIn("Game.sav", html_)            # ignored files are hidden by default
+        self.assertIn("*.sav", html_)                  # the server rules are shown
+        for t in ("odin3", "running", "psx/a.chd (25%)", "get neogeo/Metal Slug 3", "2026-12-19T10:00:00Z"):
+            self.assertIn(t, html_)
+        _, ign = self.page("?ignored=1")
+        self.assertIn("Game.sav", ign)
+        self.assertIn("class=ign", ign)
+        self.assertNotIn("_devices", html_)            # reserved folders are never listed as content
+        self.assertNotIn("roms-status.json", html_)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

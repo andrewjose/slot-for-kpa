@@ -1,0 +1,9 @@
+GET /roms/ HTTP/1.1
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+
+
+### EXPECT
+status: 200
+header: Content-Security-Policy = default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'
+body-contains: <h1>slot-roms library</h1>

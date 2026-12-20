@@ -1,0 +1,9 @@
+POST /slot-roms/_requests/odin3.json HTTP/1.1
+Content-Type: application/json
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+Content-Length: 25
+
+{"op":"delete","args":{}}
+### EXPECT
+status: 400

@@ -133,13 +133,15 @@ Saves behave exactly as before. Stdlib only.
 | `--hash-workers N` | 1 | Background hashing threads; 0 = hash on demand only. |
 
 Rules under `/slot-roms`: PUT of ROM content is create-only (needs `If-None-Match: *`, else 428; existing file 412; low disk 507 when the volume would keep less than 1 GiB free);
-any path segment starting `.slot-` is 403; `.slotignore` can be read but not written (403); `_devices/<device>/roms-status.json` takes unconditional PUTs (1 MiB cap); `_requests/` is not writable yet (WP-6);
+any path segment starting `.slot-` is 403; `.slotignore` can be read but not written (403); `_devices/<device>/roms-status.json` takes unconditional PUTs (1 MiB cap); `_requests/<device>.json` is the request queue (below);
 DELETE and MOVE stay 405; COPY onto an existing file 412 and never between `slot-saves` and `slot-roms`.
 ETag: files up to 64 MiB `"sha256-<hex>"`; larger files `"samp1-<hex>-<size>-<mtime_ns>"` (sha256 over 16 blocks of 64 KiB, so 1 MiB read per file).
 Hashes are cached in `<roms-root>/.slot-server/hash-cache.json` (written at most every 30 s and on shutdown) and filled in by background threads after a start; the ROM folder is not counted in the saves quota.
 Range: every GET/HEAD (both roots) sends `Accept-Ranges: bytes`; one `Range` (a-b, a-, -n) answers 206, unsatisfiable 416 with `Content-Range: bytes */size`, a multi-range or an `If-Range` that does not match (ETag or exact Last-Modified) answers the whole file (200).
 Resumable PUT (large ROMs): HEAD with `Slot-Upload-Id` returns `Slot-Upload-Offset`; each chunk is a create-only PUT with `Slot-Upload-Id`, `Content-Range: bytes a-b/total` and `If-None-Match: *` (202 + new offset; a wrong offset is 409 with the held one; the last chunk answers 201 with the ETag, optional `Slot-Content-Hash` mismatch 422). Parts live in `<roms-root>/.slot-server/parts/`, sessions in `parts.json`; sessions untouched for 7 days are swept at start and hourly.
-Tests: `python3 -I test_roms_server.py`; fixtures 40-52.
+Request queue (WP-6): `POST /slot-roms/_requests/<device>.json` with one JSON object `{"op": "get|missing|sync", "args": {...}, "yes": false, "dry_run": false, "from": "...", "note": ""}` appends it (the server sets `id` and `at`; `from` defaults to the auth user) and answers 201 `{"id": "..."}` plus the file's ETag. Limits: body 16 KiB (413), 200 queued requests per device (507), unknown `op` or bad args 400. Every other POST is 405. The device clears entries with `PUT` of the whole file and `If-Match: <etag>` (428 without it, 412 when stale or the queue does not exist); the new list must be the old one with entries removed, same order, unchanged, else 409; invalid JSON 400. Queue files are written atomically under the server lock; the ETag is `"sha256-<hex>"` of the file.
+HTML page (WP-6): `GET /roms/` (same auth) is a read-only page with a live search box (`?q=` does the same without JavaScript), `?system=psx`, `?ignored=1` for greyed ignored files, per-system headings, one expandable row per game with direct links to `/slot-roms/<path>` (Range works there), the server rules and a Devices table from `_devices/*/roms-status.json` plus each device's waiting requests. No external assets; `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'`; every name and every value read from device files is HTML-escaped.
+Tests: `python3 -I test_roms_server.py`; fixtures 40-56.
 
 ### Quota and clock check for the client
 
