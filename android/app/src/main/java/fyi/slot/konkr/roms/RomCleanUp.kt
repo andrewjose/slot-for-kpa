@@ -1,0 +1,152 @@
+package fyi.slot.konkr.roms
+
+import java.time.Instant
+
+/** One game (unit) the server no longer has: its local files from the sync index. */
+internal data class RomCleanUpItem(
+    val unitId: String,
+    val system: String,
+    val title: String,
+    val files: List<RomIndexEntry>,
+    val bytes: Long,
+    /** The most recent `synced` stamp of its files (ISO text), or null. */
+    val lastSynced: String?,
+)
+
+/** What the Clean Up ROMs page shows. Only [Ready] ever lists anything to remove. */
+internal sealed class RomCleanUpResult {
+    /** [items] empty means "Everything ... is still on the server". [cache] is the listing used (the caller saves it when [refreshed]). */
+    class Ready(val items: List<RomCleanUpItem>, val cache: RomServerIndexCache, val refreshed: Boolean) : RomCleanUpResult()
+
+    /** Nothing to remove, with the reason to show (offline, listing incomplete, ...). Never remove on this. */
+    class Unavailable(val reason: String) : RomCleanUpResult()
+}
+
+/** What a removal did. */
+internal class RomRemoveReport(val removedUnits: Int, val removedFiles: Int, val freedBytes: Long, val failedPaths: List<String>)
+
+/**
+ * Library > Clean Up ROMs, "No longer on the server" (40-app.md 5, 30-operations.md 8.2). Pure logic:
+ * the caller supplies the cached listing, the clock, a refresh function and a delete function.
+ *
+ * Rules: the list is built only from a complete listing no older than 24 h (an older one is refreshed
+ * first); with no server reachable nothing is offered; removal deletes the local files and their
+ * index entries and records NOTHING in removed-here (the server no longer has them).
+ */
+internal object RomCleanUp {
+    const val STALE_MS: Long = 24L * 60 * 60 * 1000
+    const val EMPTY_TEXT = "Everything on this device that came from the server is still on the server."
+    const val OFFLINE_TEXT = "The server can't be reached, so there is nothing to remove right now."
+
+    /** True when [fetched] (ISO-8601 UTC text) is more than 24 h before [nowMs] or cannot be read. */
+    fun isStale(fetched: String, nowMs: Long): Boolean {
+        val t = try { Instant.parse(fetched).toEpochMilli() } catch (e: Exception) { return true }
+        return nowMs - t > STALE_MS
+    }
+
+    /**
+     * Builds the list. [cache] is the last stored listing (null when none), [refresh] fetches a fresh complete
+     * one (null when the server cannot be reached), [isIgnored] says whether a path matches the ignore rules
+     * (such a file is still on the server, only hidden), [sheets] is optional sheet text for unit grouping.
+     */
+    fun load(
+        index: RomSyncIndex,
+        cache: RomServerIndexCache?,
+        nowMs: Long,
+        refresh: () -> RomServerIndexCache?,
+        isIgnored: (String) -> Boolean = { false },
+        sheets: Map<String, String> = emptyMap(),
+    ): RomCleanUpResult {
+        var use = cache
+        var refreshed = false
+        if (use == null || isStale(use.fetched, nowMs)) {
+            use = try { refresh() } catch (e: Exception) { null }
+            if (use == null) return RomCleanUpResult.Unavailable(OFFLINE_TEXT)
+            refreshed = true
+        }
+        val data = try { use.data() } catch (e: Exception) {
+            return RomCleanUpResult.Unavailable("The server's list could not be read, so nothing can be removed.")
+        }
+        if (!data.complete) {
+            return RomCleanUpResult.Unavailable("The server is still building its list. Try again in a few minutes; nothing is removed on a partial list.")
+        }
+        val candidates = candidates(index)
+        if (data.files.isEmpty() && candidates.isNotEmpty()) {
+            // A complete but empty listing while this device knows synced files is far more likely a wrong or empty root than a purge.
+            return RomCleanUpResult.Unavailable("The server listed no ROMs at all, so nothing will be removed.")
+        }
+        val onServer = HashSet<String>()
+        for (f in data.files) onServer.add(romKey(f.path))
+        val gone = candidates.filter { !onServer.contains(romKey(it.path)) && !isIgnored(it.path) }
+        return RomCleanUpResult.Ready(group(gone, sheets), use, refreshed)
+    }
+
+    /** Index entries this device synced (a base exists) that still have a local file. */
+    private fun candidates(index: RomSyncIndex): List<RomIndexEntry> =
+        index.entries.values.filter { it.base != null && it.local != null }
+
+    private fun group(gone: List<RomIndexEntry>, sheets: Map<String, String>): List<RomCleanUpItem> {
+        if (gone.isEmpty()) return emptyList()
+        val byKey = LinkedHashMap<String, RomIndexEntry>()
+        for (e in gone) byKey[romKey(e.path)] = e
+        val units = RomUnits.group(gone.map { it.path }, sheets)
+        val used = HashSet<String>()
+        val out = ArrayList<RomCleanUpItem>()
+        for (u in units) {
+            val files = ArrayList<RomIndexEntry>()
+            for (p in u.files) {
+                val e = byKey[romKey(p)] ?: continue
+                if (used.add(romKey(p))) files.add(e)
+            }
+            if (files.isNotEmpty()) out.add(item(u.id, u.system, u.title, files))
+        }
+        for ((k, e) in byKey) if (!used.contains(k)) {
+            out.add(item("file:$k", e.path.substringBefore('/', ""), e.path.substringAfterLast('/'), listOf(e)))
+        }
+        return out.sortedWith(compareBy({ it.system.lowercase() }, { it.title.lowercase() }))
+    }
+
+    private fun item(id: String, system: String, title: String, files: List<RomIndexEntry>) =
+        RomCleanUpItem(id, system, title, files, files.sumOf { it.size }, files.mapNotNull { it.synced }.maxOrNull())
+
+    /** The one question before removing (40-app.md 5). */
+    fun confirmText(items: List<RomCleanUpItem>): String {
+        val n = items.size
+        val bytes = items.sumOf { it.bytes }
+        return "Remove $n ${if (n == 1) "game" else "games"} (${RomSyncPlan.fmt(bytes)}) from this device? The server no longer has them."
+    }
+
+    /**
+     * Deletes the local files of [items] through [delete] (true = deleted or already absent) and drops
+     * their entries from [index]. A file that fails to delete keeps its index entry. When [store] is
+     * given the index is saved. Nothing is added to removed-here: this function has no access to it.
+     */
+    fun remove(
+        items: List<RomCleanUpItem>,
+        index: RomSyncIndex,
+        store: RomSyncStore?,
+        delete: (RomIndexEntry) -> Boolean,
+    ): RomRemoveReport {
+        var units = 0
+        var files = 0
+        var bytes = 0L
+        val failed = ArrayList<String>()
+        for (g in items) {
+            var allOk = true
+            for (e in g.files) {
+                val ok = try { delete(e) } catch (x: Exception) { false }
+                if (ok) {
+                    index.remove(e.path)
+                    files++
+                    bytes += e.size
+                } else {
+                    allOk = false
+                    failed.add(e.path)
+                }
+            }
+            if (allOk) units++
+        }
+        if (store != null && files > 0) store.saveIndex(index)
+        return RomRemoveReport(units, files, bytes, failed)
+    }
+}
