@@ -6,7 +6,9 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.net.NetworkCapabilities
 import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.roms.RomJobSpec
 import fyi.slot.konkr.roms.RomTransferGate
 
 /**
@@ -84,10 +86,20 @@ internal object RomSyncJobs {
     const val PERIOD_MS = 6L * 60 * 60 * 1000
     const val FLEX_MS = 60L * 60 * 1000
 
-    /** (Re)schedules the job with the current Wi-Fi-only and charging-only choices. Call it at every app start. */
+    /**
+     * (Re)schedules the job with the current Wi-Fi-only and charging-only choices. Call it at every app start: it
+     * leaves a pending job alone when it already has these settings (test4, 7c), so the 6-hour period is not restarted.
+     */
     fun schedule(ctx: Context) {
         try {
             val js = ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+            val wanted = RomJobSpec(PERIOD_MS, FLEX_MS, RomRuntime.wifiOnly(ctx), RomRuntime.chargingOnly(ctx))
+            val pending = try { js.getPendingJob(JOB_ID) } catch (e: Exception) { null }
+            val have = pending?.takeIf { it.service?.className == RomSyncJobService::class.java.name && it.isPeriodic }?.let {
+                val unmetered = it.requiredNetwork?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
+                RomJobSpec(it.intervalMillis, it.flexMillis, unmetered, it.isRequireCharging)
+            }
+            if (!RomJobSpec.needsSchedule(have, wanted)) return
             val info = JobInfo.Builder(JOB_ID, ComponentName(ctx, RomSyncJobService::class.java))
                 .setPeriodic(PERIOD_MS, FLEX_MS)
                 .setRequiredNetworkType(if (RomRuntime.wifiOnly(ctx)) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY)

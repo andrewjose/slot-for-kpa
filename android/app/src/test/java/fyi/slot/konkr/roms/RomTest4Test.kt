@@ -81,4 +81,13 @@ class RomTest4Test {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun theJobIsScheduledAgainOnlyWhenMissingOrDifferent() {
+        val want = RomJobSpec(6L * 3600_000, 3600_000, unmetered = true, charging = false)
+        assertTrue(RomJobSpec.needsSchedule(null, want))
+        assertFalse(RomJobSpec.needsSchedule(want.copy(), want))
+        assertTrue(RomJobSpec.needsSchedule(want.copy(unmetered = false), want))
+        assertTrue(RomJobSpec.needsSchedule(want.copy(charging = true), want))
+        assertTrue(RomJobSpec.needsSchedule(want.copy(periodMs = 1), want))
+    }
 }
