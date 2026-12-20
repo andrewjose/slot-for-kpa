@@ -122,4 +122,72 @@ class RomTest4Test {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun anItemThatLeftTheQueueIsSkippedOrStoppedKeepingItsPart() {
+        val dir = java.nio.file.Files.createTempDirectory("rs-t4r").toFile()
+        try {
+            val dav = FakeDav()
+            val data = romBytes(3 * 1024 * 1024, seed = 11)
+            dav.setFile("slot-roms/psx/Big.chd", data)
+            val q = RomQueue(java.io.File(dir, "queue.json")) { 1L }
+            val t = java.io.File(dir, "roms/Big.chd")
+            // removed (Cancel All) between next() and the start: skipped, nothing fetched
+            val id0 = q.add(qItem("psx/Big.chd", t.path, data.size.toLong(), romHash(data), dav.etagOf("slot-roms/psx/Big.chd")))
+            val skip = object : RomTransferListener {
+                override fun onState(state: RomRunState, reason: String?) { if (state == RomRunState.RUNNING) q.remove(id0) }
+            }
+            assertEquals(RomRunResult.IDLE, RomTransferEngine(dav, FileRomFiles(), q, skip, sleep = {}).run())
+            assertTrue(dav.rangeCalls.isEmpty())
+            // removed while running: stops at the next piece, part kept, counted as cancelled
+            val id = q.add(qItem("psx/Big.chd", t.path, data.size.toLong(), romHash(data), dav.etagOf("slot-roms/psx/Big.chd")))
+            val failed = ArrayList<String>()
+            val mid = object : RomTransferListener {
+                override fun onProgress(item: RomQueueItem, done: Long, total: Long) { if (done >= 1024 * 1024) q.remove(id) }
+                override fun onItemFailed(item: RomQueueItem, error: String) { failed.add(error) }
+            }
+            assertEquals(RomRunResult.IDLE, RomTransferEngine(dav, FileRomFiles(), q, mid, sleep = {}).run())
+            assertEquals(listOf("Cancelled"), failed)
+            val part = java.io.File(t.parentFile, ".Big.chd.slot-part")
+            assertTrue(part.isFile && part.length() in 1 until data.size.toLong())
+            assertFalse(t.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun aCancelThatArrivesAsTheFileStepsAsideIsNotLost() {
+        val dir = java.nio.file.Files.createTempDirectory("rs-t4y").toFile()
+        try {
+            val dav = FakeDav()
+            val big = romBytes(3 * 1024 * 1024, seed = 12)
+            val small = romBytes(1000, seed = 13)
+            dav.setFile("slot-roms/psx/Big.chd", big)
+            dav.setFile("slot-roms/gba/S.gba", small)
+            val q = RomQueue(java.io.File(dir, "queue.json")) { 1L }
+            val bigId = q.add(qItem("psx/Big.chd", java.io.File(dir, "r/Big.chd").path, big.size.toLong(), romHash(big), dav.etagOf("slot-roms/psx/Big.chd")))
+            var engine: RomTransferEngine? = null
+            var added = false
+            val listener = object : RomTransferListener {
+                override fun onProgress(item: RomQueueItem, done: Long, total: Long) {
+                    if (item.id == bigId && !added && done >= 1024 * 1024) {
+                        added = true
+                        q.add(qItem("gba/S.gba", java.io.File(dir, "r/S.gba").path, small.size.toLong(), romHash(small), dav.etagOf("slot-roms/gba/S.gba")))
+                    }
+                }
+            }
+            var callsAfterAdd = 0
+            // The cancel arrives just after interrupt() looked and the engine decided to yield (the race the fix closes):
+            // the 1st check after the small file was added is interrupt()'s, the 2nd is the one after the yield.
+            val e = RomTransferEngine(dav, FileRomFiles(), q, listener, sleep = {}, yieldBig = 2L * 1024 * 1024, yieldSmall = 2L * 1024 * 1024,
+                cancelRequested = { id -> id == bigId && added && ++callsAfterAdd == 2 })
+            engine = e
+            assertEquals(RomRunResult.IDLE, e.run())
+            assertEquals(RomQState.FAILED, q.get(bigId)!!.state)
+            assertEquals("Cancelled", q.get(bigId)!!.error)
+            assertEquals(1, dav.rangeCalls.count { it.path == "slot-roms/psx/Big.chd" })      // never started again
+            assertTrue(engine != null)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

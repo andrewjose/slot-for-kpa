@@ -175,8 +175,12 @@ internal class RomTransferEngine(
             currentId = item.id
             cancelCurrent = false
             cancelRequested(item.id) // a request left from an earlier turn of this item (it had already ended) is stale
-            queue.setState(item.id, RomQState.RUNNING)
-            val step = try {
+            if (queue.setState(item.id, RomQState.RUNNING) == null) {
+                // Cancel All (or a Cancel) removed it between next() and now: skip it.
+                currentId = null
+                continue
+            }
+            val step0 = try {
                 if (item.isPush) upload(queue.get(item.id) ?: item) else download(queue.get(item.id) ?: item)
             } catch (e: IOException) {
                 Step.Failed("cannot access the file: " + e.javaClass.simpleName)
@@ -184,6 +188,9 @@ internal class RomTransferEngine(
                 Step.Failed("internal error: " + e.javaClass.simpleName)
             }
             currentId = null
+            // A cancel that arrived while the file stepped aside or was interrupted is not lost: the item ends Cancelled
+            // instead of going back to the queue (review fix 2).
+            val step = if ((step0 is Step.Yielded || step0 is Step.Interrupted) && (cancelCurrent || cancelRequested(item.id))) Step.Cancelled else step0
             when (step) {
                 is Step.Yielded -> {
                     queue.setState(item.id, RomQState.QUEUED, YIELD_TEXT)
@@ -257,6 +264,8 @@ internal class RomTransferEngine(
         if (cancelCurrent) return Step.Cancelled
         val cur = currentId
         if (cur != null && cancelRequested(cur)) return Step.Cancelled
+        // The item left the queue (Cancel All, or a Cancel that removed it): stop, keeping the part file.
+        if (cur != null && queue.get(cur) == null) return Step.Cancelled
         if (stopRequested()) return Step.Interrupted(null)
         val w = waitReason()
         if (w != null) return Step.Interrupted(w)
