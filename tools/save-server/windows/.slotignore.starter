@@ -1,0 +1,16 @@
+# Starter rules for the ROM library the slot server shares. Copy to <ROM folder>\.slotignore and edit.
+# Same syntax as .gitignore, case-insensitive. A line starting with ! re-includes.
+# Folders that are not games, and housekeeping files:
+bios/
+_*
+*.tsv
+*.txt
+*.md
+# Systems the handheld cannot run: remove the # in front of a line to keep them off the handheld.
+#ps4/
+#psvita/
+#switch/
+#switch2/
+#xbox360/
+#wii/
+#gc/

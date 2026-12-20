@@ -26,7 +26,50 @@ internal object PersonalDefaults {
     /** Written once the question has been settled, so it is asked only once. */
     const val DONE_FILE = "personal-wallpaper-applied"
 
+    /** Written once Fast Forward Sound has been forced Off (Andrew, 2026-12-20: "force it to off on update"). */
+    const val FF_SOUND_DONE_FILE = "personal-ff-sound-off-applied"
+
     enum class Once { SKIP, WRITE_AND_PENDING, PENDING_ONLY }
+
+    /** The settings JSON with the Fast Forward Sound switch set to Off; null when it already is, or is unreadable.
+     *  Pure, for the JVM tests. */
+    fun withFfSoundOff(settingsJson: String): String? {
+        val obj = try { JSONObject(settingsJson) } catch (_: Exception) { return null }
+        if (obj.has("ff_sound") && !obj.optBoolean("ff_sound", true)) return null
+        obj.put("ff_sound", false)
+        return obj.toString()
+    }
+
+    /** Personal build only (it carries the wallpaper asset): once per install, turn Fast Forward Sound Off in the
+     *  saved settings before slot. reads them. A later switch back On by hand is kept (the marker stops a repeat). */
+    private fun forceFfSoundOff(context: Context, root: File) {
+        val done = File(root, FF_SOUND_DONE_FILE)
+        if (done.exists()) return
+        try {
+            context.assets.open(WALLPAPER_ASSET).use { it.read() } // present only in the personal build
+        } catch (_: Exception) {
+            return
+        }
+        try {
+            val settings = File(root, SlotOrientation.SETTINGS_FILE)
+            val updated = withFfSoundOff(settings.readText(Charsets.UTF_8))
+            if (updated != null) {
+                val file = AtomicFile(settings)
+                val out = file.startWrite()
+                try {
+                    out.write(updated.toByteArray(Charsets.UTF_8))
+                    file.finishWrite(out)
+                } catch (error: Exception) {
+                    file.failWrite(out)
+                    throw error
+                }
+            }
+            done.writeText("1")
+            Log.i(TAG, "Updated install: Fast Forward Sound forced Off")
+        } catch (error: Exception) {
+            Log.w(TAG, "Fast Forward Sound not changed on this update", error)
+        }
+    }
 
     /** What an updated install gets. Pure, for the JVM tests: [settingsJson] is
      *  the settings file, [existing] the bytes of Wallpapers/user.png if any. */
@@ -44,6 +87,7 @@ internal object PersonalDefaults {
         val root = context.filesDir
         val target = File(root, "Wallpapers/user.png")
         if (File(root, SlotOrientation.SETTINGS_FILE).exists()) {
+            forceFfSoundOff(context, root)
             updatedInstall(context, root, target)
             return
         }

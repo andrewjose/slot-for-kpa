@@ -50,7 +50,7 @@ MIB = 1 << 20
 SPACE_MARGIN = 256 * MIB          # free space needed beyond the file itself (30 section 2.5)
 CHUNK = 64 * MIB                  # resumable upload chunk (D12)
 BACKOFF = (30, 120, 600)          # network retry waits in seconds (30 section 10); tests shorten it
-REQ_DEVICE_RE = __import__("re").compile(r"^[A-Za-z0-9._-]{1,40}$")
+REQ_DEVICE_RE = __import__("re").compile(r"^[A-Za-z0-9._-](?:[A-Za-z0-9._ -]{0,38}[A-Za-z0-9._-])?$")
 HOOKS = {}                        # test hooks: after_bytes=(n, exc), before_push=fn(path)
 SHEET_EXTS = ("m3u", "cue", "gdi", "ccd", "mds")
 
