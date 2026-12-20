@@ -8,7 +8,19 @@ import java.util.Locale
  * first-push answers. They live in SharedPreferences file `slot-roms` (not in SettingsBackup, like `slot-cloud`).
  * The account is NOT here: ROM Sync uses the Cloud Saves account.
  */
-internal class RomSyncPrefs(private val store: KeyValueStore) {
+/** A string-set store (SharedPreferences `getStringSet`), because the Server Library reads `push_answered` as a set. */
+internal interface RomSetStore {
+    fun getSet(key: String): Set<String>
+    fun putSet(key: String, value: Set<String>)
+}
+
+internal class MemoryRomSetStore : RomSetStore {
+    private val map = HashMap<String, Set<String>>()
+    override fun getSet(key: String): Set<String> = map[key] ?: emptySet()
+    override fun putSet(key: String, value: Set<String>) { map[key] = HashSet(value) }
+}
+
+internal class RomSyncPrefs(private val store: KeyValueStore, private val sets: RomSetStore = MemoryRomSetStore()) {
     companion object {
         /** The same names as `RomRuntime.K_WIFI_ONLY` / `K_CHARGING_ONLY` (the transfer side reads them directly). */
         const val K_WIFI_ONLY = "wifi_only"
@@ -16,7 +28,21 @@ internal class RomSyncPrefs(private val store: KeyValueStore) {
         const val K_DEVICE_RULES = "device_rules"
         const val K_LAST_CHECK = "last_check_ms"
         const val K_PUSH_ANSWERED = "push_answered"
-        private const val K_MODE = "mode."
+        internal const val K_MODE = "mode_"
+
+        /** The values the Server Library reads: auto, on-demand, off. */
+        fun prefValue(m: RomMode): String = when (m) {
+            RomMode.AUTO -> "auto"
+            RomMode.ON_DEMAND -> "on-demand"
+            RomMode.OFF -> "off"
+        }
+
+        fun parsePref(s: String?): RomMode? = when (s) {
+            "auto" -> RomMode.AUTO
+            "on-demand" -> RomMode.ON_DEMAND
+            "off" -> RomMode.OFF
+            else -> null
+        }
     }
 
     /** D10: Wi-Fi only defaults ON. */
@@ -42,11 +68,11 @@ internal class RomSyncPrefs(private val store: KeyValueStore) {
     /** The mode of [dir] (any case): the stored one, else the D3 default. */
     fun mode(dir: String): RomMode {
         val d = dir.lowercase(Locale.ROOT)
-        return RomUiText.parseMode(store.getString(K_MODE + d)) ?: RomUiText.defaultMode(d)
+        return parsePref(store.getString(K_MODE + d)) ?: RomUiText.defaultMode(d)
     }
 
     fun setMode(dir: String, mode: RomMode) {
-        store.putString(K_MODE + dir.lowercase(Locale.ROOT), RomUiText.modeWire(mode))
+        store.putString(K_MODE + dir.lowercase(Locale.ROOT), prefValue(mode))
     }
 
     /** Cycles the card of [dir] and returns the new mode. */
@@ -56,11 +82,10 @@ internal class RomSyncPrefs(private val store: KeyValueStore) {
         return next
     }
 
-    /** Systems whose first-push question was answered with Upload or Keep on this device only. */
-    fun pushAnswered(): Set<String> =
-        store.getString(K_PUSH_ANSWERED).orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    /** Systems whose first-push question was answered with Upload or Keep on this device only (string set, lower case). */
+    fun pushAnswered(): Set<String> = sets.getSet(K_PUSH_ANSWERED).map { it.lowercase(Locale.ROOT) }.toSet()
 
     fun setPushAnswered(systems: Set<String>) {
-        store.putString(K_PUSH_ANSWERED, systems.map { it.lowercase(Locale.ROOT) }.sorted().joinToString(","))
+        sets.putSet(K_PUSH_ANSWERED, systems.map { it.lowercase(Locale.ROOT) }.toSet())
     }
 }

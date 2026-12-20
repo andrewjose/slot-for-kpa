@@ -143,21 +143,8 @@ internal class RomCleanUpPage(
     /** True when the file is gone afterwards (deleted now or already absent). Never throws. */
     private fun deleteLocal(e: RomIndexEntry): Boolean {
         val ref = e.local ?: return true
-        return try {
-            if (ref.startsWith("content://")) {
-                try {
-                    DocumentsContract.deleteDocument(activity.contentResolver, Uri.parse(ref))
-                } catch (x: java.io.FileNotFoundException) {
-                    true
-                }
-            } else {
-                val f = File(ref)
-                !f.exists() || f.delete()
-            }
-        } catch (x: Exception) {
-            Log.e(TAG, "Cannot delete a ROM file", x)
-            false
-        }
+        // The index stores target strings (a real path, or tree uri + newline + relative path), see RomTargets.
+        return RomLocal.delete(activity, ref)
     }
 
     private companion object {

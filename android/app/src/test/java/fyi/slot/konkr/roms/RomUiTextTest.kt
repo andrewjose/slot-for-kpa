@@ -50,6 +50,21 @@ class RomUiTextTest {
         assertEquals(RomMode.AUTO, prefs.mode("psx"))
     }
 
+    @Test fun prefKeysMatchTheServerLibrary() {
+        val kv = MemoryKeyValueStore()
+        val prefs = RomSyncPrefs(kv)
+        prefs.setMode("PSX", RomMode.AUTO)
+        assertEquals("auto", kv.getString("mode_psx"))
+        prefs.setMode("gba", RomMode.ON_DEMAND)
+        assertEquals("on-demand", kv.getString("mode_gba"))
+        prefs.setMode("gba", RomMode.OFF)
+        assertEquals("off", kv.getString("mode_gba"))
+        prefs.deviceRules = "*.sav"
+        assertEquals("*.sav", kv.getString("device_rules"))
+        prefs.wifiOnly = false
+        assertFalse(kv.getBoolean("wifi_only", true))
+    }
+
     @Test fun notConfiguredMessageAndPrefDefaults() {
         assertEquals("Set up Cloud Saves first; ROM Sync uses the same server.", RomUiText.NOT_CONFIGURED)
         val prefs = RomSyncPrefs(MemoryKeyValueStore())
