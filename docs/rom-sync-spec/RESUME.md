@@ -28,3 +28,4 @@
 - 2026-12-19: WP-3 (resumable PUT, parts folder, parts.json, 7-day sweep) on branch rs-wp23; fixtures 49-52, Upload class 11 tests; full suite 100 green (Claude).
 - 2026-12-19: WP-5 step 1 (names/units/match in romsync_common.py + test_romsync_common.py, 27 vectors green) on branch rs-wp5 (Claude).
 - 2026-12-19: WP-5 done on branch rs-wp5: /roms/index.json (filters, ETag/304, 413), PROPFIND Depth infinity under slot-roms, units+match in romsync_common; test_roms_server.py Index 10 tests, test_romsync_common.py 27 vectors (5 tests), all server tests + check_vectors green (Claude).
+- 2026-12-19: WP-9 done on branch rs-wp9: WebDavApi/WebDavClient/MiniHttp additions (getRange+If-Range, resumable upload client, index/getIfChanged 304, post, romPut, 5 DavFailure cases) + RomDavTest.kt 9 tests; compiled and run locally with Gradle's bundled kotlinc 2.0.21 + JUnit (RomDavTest 9, WebDavClientTest 28, MiniHttpTest 24, RedactTest 18 all OK) (Claude).

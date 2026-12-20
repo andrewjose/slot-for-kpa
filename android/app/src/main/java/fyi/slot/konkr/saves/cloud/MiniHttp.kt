@@ -98,6 +98,24 @@ internal interface StreamingTransport {
     ): HttpResponse
 }
 
+/**
+ * A transport that can stream a ranged download (ROM Sync, WP-9). Unlike [StreamingTransport] it
+ * streams a 206 as well as a 200, and the caller chooses the destination only after seeing the
+ * status line and headers: [pickSink] gets (status, headers) of a 200 or 206 answer and returns
+ * where the body goes (it may throw [IOException], for example [HttpProtocolException], to
+ * refuse the answer); null reads the body into memory as usual. Every other answer, and any
+ * answer to HEAD, is read into memory capped by [HttpLimits.maxBody]. At most [maxDownload] bytes
+ * are streamed ([HttpBodyTooLargeException] otherwise). A streamed answer has an empty body.
+ */
+internal interface RangeTransport {
+    fun executeRange(
+        request: HttpRequest,
+        pickSink: (Int, List<Pair<String, String>>) -> OutputStream?,
+        maxDownload: Long,
+        limits: HttpLimits,
+    ): HttpResponse
+}
+
 /** Refused before anything was sent (insecure scheme/host, malformed request). */
 internal class HttpRefusedException(message: String) : IOException(message)
 
@@ -112,7 +130,7 @@ internal class MiniHttp(
     private val hostnameVerifier: () -> HostnameVerifier = { HttpsURLConnection.getDefaultHostnameVerifier() },
     private val cleartextAllowed: (String) -> Boolean = { host -> MiniHttp.isLoopbackHost(host) },
     private val resolver: (String) -> InetAddress = { host -> InetAddress.getByName(host) },
-) : HttpTransport, StreamingTransport {
+) : HttpTransport, StreamingTransport, RangeTransport {
 
     override fun executeStreaming(
         request: HttpRequest,
@@ -188,6 +206,48 @@ internal class MiniHttp(
         } finally {
             token?.unregister(raw)
             watchdog?.interrupt()
+            try {
+                socket.close()
+            } catch (ignored: IOException) {
+            }
+            if (socket !== raw) {
+                try {
+                    raw.close()
+                } catch (ignored: IOException) {
+                }
+            }
+        }
+    }
+
+    override fun executeRange(
+        request: HttpRequest,
+        pickSink: (Int, List<Pair<String, String>>) -> OutputStream?,
+        maxDownload: Long,
+        limits: HttpLimits,
+    ): HttpResponse {
+        if (request.body != null) throw HttpRefusedException("range request with a body")
+        val target = checkRequest(request)
+        val start = System.nanoTime()
+        val token = CancelScope.current()
+        if (token?.reason() != null) throw IOException("sync stopped")
+        val deadline = withTokenDeadline(if (limits.totalMillis > 0) start + limits.totalMillis * 1_000_000L else Long.MAX_VALUE, token)
+
+        val raw = Socket()
+        var socket: Socket = raw
+        if (token != null && !token.register(raw)) throw IOException("sync stopped")
+        try {
+            raw.tcpNoDelay = true
+            val address = resolve(target.host, limits, deadline)
+            raw.connect(InetSocketAddress(address, target.port), stepTimeout(limits.connectMillis, deadline))
+            if (target.tls) socket = startTls(raw, target, limits, deadline)
+            val out = BufferedOutputStream(socket.getOutputStream(), 16 * 1024)
+            socket.soTimeout = stepTimeout(limits.readMillis, deadline)
+            out.write(requestHead(request, target))
+            out.flush()
+            val input = BufferedInputStream(DeadlineInputStream(socket, limits.readMillis, deadline), 64 * 1024)
+            return readResponseRange(input, request.method, limits.maxBody, pickSink, maxDownload)
+        } finally {
+            token?.unregister(raw)
             try {
                 socket.close()
             } catch (ignored: IOException) {
@@ -388,6 +448,28 @@ internal class MiniHttp(
         ): HttpResponse {
             val head = readHead(input)
             if (sink == null || head.status != 200 || method == "HEAD") {
+                return HttpResponse(head.status, head.reason, head.headers, readBody(input, method, head.status, head.headers, maxBody))
+            }
+            streamBody(input, head.headers, sink, maxStream)
+            return HttpResponse(head.status, head.reason, head.headers, ByteArray(0))
+        }
+
+        /**
+         * [readResponse], but a 200 or 206 answer to anything but HEAD has its body copied to the
+         * stream [pickSink] returns (at most [maxStream] bytes) instead of read into memory. A
+         * null from [pickSink] reads the body as usual. Other answers are read as usual.
+         */
+        internal fun readResponseRange(
+            input: InputStream,
+            method: String,
+            maxBody: Int,
+            pickSink: (Int, List<Pair<String, String>>) -> OutputStream?,
+            maxStream: Long,
+        ): HttpResponse {
+            val head = readHead(input)
+            val streamable = method != "HEAD" && (head.status == 200 || head.status == 206)
+            val sink = if (streamable) pickSink(head.status, head.headers) else null
+            if (sink == null) {
                 return HttpResponse(head.status, head.reason, head.headers, readBody(input, method, head.status, head.headers, maxBody))
             }
             streamBody(input, head.headers, sink, maxStream)
