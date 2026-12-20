@@ -618,22 +618,67 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(405, "is a collection", {"Allow": ALLOW})
         etag = self.server.etag_for(fs)
         st = os.stat(fs)
-        hdrs = {"ETag": etag, "Last-Modified": rfc1123(st.st_mtime)}
+        hdrs = {"ETag": etag, "Last-Modified": rfc1123(st.st_mtime), "Accept-Ranges": "bytes"}
         inm = self.headers.get("If-None-Match")
         if inm:
             kind, tags = parse_etags(inm)
             if kind == "*" or etag in tags:
                 self._send(304, headers=hdrs)
                 return
-        self.send_response(200)
+        first, last = 0, st.st_size - 1
+        status = 200
+        rng = self._range_for(st.st_size, etag, hdrs["Last-Modified"])
+        if rng == "unsatisfiable":
+            raise HttpError(416, "range not satisfiable", {"Content-Range": "bytes */%d" % st.st_size})
+        if rng is not None:
+            first, last = rng
+            status = 206
+            hdrs["Content-Range"] = "bytes %d-%d/%d" % (first, last, st.st_size)
+        length = last - first + 1 if st.st_size else 0
+        self.send_response(status)
         for k, v in hdrs.items():
             self.send_header(k, v)
         self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(st.st_size))
+        self.send_header("Content-Length", str(length))
         self.end_headers()
-        if self.command != "HEAD":
+        if self.command != "HEAD" and length:
             with open(fs, "rb") as fh:
-                shutil.copyfileobj(fh, self.wfile, 1 << 16)
+                fh.seek(first)
+                left = length
+                while left > 0:  # 64 KiB at a time, never the whole file in memory
+                    chunk = fh.read(min(1 << 16, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+
+    def _range_for(self, size, etag, last_modified):
+        """Range / If-Range (10.5). None -> send the whole file (no Range, a multi-range or malformed
+        header, or an If-Range that does not match); "unsatisfiable" -> 416; else (first, last)."""
+        value = self.headers.get("Range")
+        if not value:
+            return None
+        ir = self.headers.get("If-Range")
+        if ir is not None:
+            ir = ir.strip()
+            if ir != etag and ir != last_modified:  # strong ETag compare (a W/ tag never matches) or exact date
+                return None
+        m = re.match(r"^\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$", value, re.I)
+        if not m or (m.group(1) == "" and m.group(2) == ""):
+            return None  # one range only; a list (comma) or anything odd gets the whole file (RFC 9110 14.2)
+        a, b = m.group(1), m.group(2)
+        if a == "":  # suffix: the last n bytes
+            n = int(b)
+            if n == 0 or size == 0:
+                return "unsatisfiable"
+            return max(0, size - n), size - 1
+        first = int(a)
+        if b != "" and int(b) < first:
+            return None  # first > last is invalid syntax: ignore the header
+        if first >= size:
+            return "unsatisfiable"
+        last = size - 1 if b == "" else min(int(b), size - 1)
+        return first, last
 
     def _check_preconditions(self, fs):
         """If-Match / If-None-Match against the current state of `fs` (caller holds LOCK). Raises 412."""

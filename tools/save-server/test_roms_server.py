@@ -423,6 +423,86 @@ class Hashes(RomsBase):
         self.assertIn("psx/a", doc["entries"])  # flushed by the timer, not only at shutdown
 
 
+class Range(RomsBase):
+    """GET/HEAD Range and If-Range (10-server.md 5), on both roots."""
+    DATA = bytes(range(256)) * 4  # 1024 bytes
+
+    def setUp(self):
+        super().setUp()
+        self.mk("/slot-roms/psx")
+        self.assertEqual(self.create("/slot-roms/psx/r.bin", self.DATA)[0].status, 201)
+        self.etag = sha_etag(self.DATA)
+
+    def get(self, rng, **h):
+        h["Range"] = rng
+        return self.req("GET", "/slot-roms/psx/r.bin", headers=h)
+
+    def test_single_range_is_206(self):
+        r, body = self.get("bytes=10-19")
+        self.assertEqual(r.status, 206)
+        self.assertEqual(body, self.DATA[10:20])
+        self.assertEqual(r.getheader("Content-Range"), "bytes 10-19/1024")
+        self.assertEqual(r.getheader("Content-Length"), "10")
+        self.assertEqual(r.getheader("ETag"), self.etag)
+        self.assertIsNotNone(r.getheader("Last-Modified"))
+        r, body = self.get("bytes=1000-5000")  # last is clamped to the end
+        self.assertEqual((r.status, body, r.getheader("Content-Range")), (206, self.DATA[1000:], "bytes 1000-1023/1024"))
+        r, body = self.get("bytes=0-1,5-6")  # multi-range: whole file
+        self.assertEqual((r.status, len(body)), (200, 1024))
+
+    def test_suffix_range(self):
+        r, body = self.get("bytes=-100")
+        self.assertEqual((r.status, body, r.getheader("Content-Range")), (206, self.DATA[-100:], "bytes 924-1023/1024"))
+        r, body = self.get("bytes=-5000")  # longer than the file: all of it
+        self.assertEqual((r.status, len(body), r.getheader("Content-Range")), (206, 1024, "bytes 0-1023/1024"))
+
+    def test_open_range(self):
+        r, body = self.get("bytes=1000-")
+        self.assertEqual((r.status, body, r.getheader("Content-Range")), (206, self.DATA[1000:], "bytes 1000-1023/1024"))
+        r, body = self.get("bytes=0-")
+        self.assertEqual((r.status, len(body)), (206, 1024))
+
+    def test_unsatisfiable_is_416(self):
+        for rng in ("bytes=1024-", "bytes=5000-6000", "bytes=-0"):
+            r, _ = self.get(rng)
+            self.assertEqual(r.status, 416, rng)
+            self.assertEqual(r.getheader("Content-Range"), "bytes */1024", rng)
+        wr(os.path.join(self.roms, "psx", "empty.bin"), b"")
+        r, _ = self.req("GET", "/slot-roms/psx/empty.bin", headers={"Range": "bytes=0-"})
+        self.assertEqual((r.status, r.getheader("Content-Range")), (416, "bytes */0"))
+
+    def test_if_range_match_gives_206(self):
+        r, body = self.get("bytes=0-3", **{"If-Range": self.etag})
+        self.assertEqual((r.status, body), (206, self.DATA[:4]))
+        lm = self.req("HEAD", "/slot-roms/psx/r.bin")[0].getheader("Last-Modified")
+        r, body = self.get("bytes=0-3", **{"If-Range": lm})
+        self.assertEqual((r.status, body), (206, self.DATA[:4]))
+
+    def test_if_range_mismatch_gives_full_200(self):
+        r, body = self.get("bytes=0-3", **{"If-Range": '"sha256-' + "0" * 64 + '"'})
+        self.assertEqual((r.status, body), (200, self.DATA))
+        self.assertIsNone(r.getheader("Content-Range"))
+        r, body = self.get("bytes=0-3", **{"If-Range": "Mon, 01 Jan 1990 00:00:00 GMT"})
+        self.assertEqual((r.status, len(body)), (200, 1024))
+        r, body = self.get("bytes=0-3", **{"If-Range": "W/" + self.etag})  # weak tags never match
+        self.assertEqual((r.status, len(body)), (200, 1024))
+
+    def test_head_and_saves_advertise_accept_ranges(self):
+        r, body = self.req("HEAD", "/slot-roms/psx/r.bin")
+        self.assertEqual((r.status, r.getheader("Accept-Ranges"), r.getheader("Content-Length")), (200, "bytes", "1024"))
+        self.assertEqual(body, b"")
+        r, _ = self.req("HEAD", "/slot-roms/psx/r.bin", headers={"Range": "bytes=0-9"})
+        self.assertEqual((r.status, r.getheader("Content-Range"), r.getheader("Content-Length")), (206, "bytes 0-9/1024", "10"))
+        self.mk("/slot-saves")
+        self.assertEqual(self.req("PUT", "/slot-saves/a.srm", b"0123456789")[0].status, 201)
+        r, _ = self.req("HEAD", "/slot-saves/a.srm")
+        self.assertEqual(r.getheader("Accept-Ranges"), "bytes")
+        r, body = self.req("GET", "/slot-saves/a.srm", headers={"Range": "bytes=2-4"})
+        self.assertEqual((r.status, body), (206, b"234"))
+        r, _ = self.req("GET", "/slot-roms/psx/r.bin", headers={"Range": "bytes=0-1", "If-None-Match": self.etag})
+        self.assertEqual(r.status, 304)  # If-None-Match is evaluated before Range
+
+
 class Background(RomsBase):
     def test_hash_is_null_and_incomplete_while_hashing(self):
         stop(self.srv)
