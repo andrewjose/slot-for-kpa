@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -1251,6 +1252,153 @@ class Page(RomsBase):
         self.assertIn("class=ign", ign)
         self.assertNotIn("_devices", html_)            # reserved folders are never listed as content
         self.assertNotIn("roms-status.json", html_)
+
+
+class FixRound2(unittest.TestCase):
+    """Round 2 fixes: path aliasing under a roms root inside the data root; wedged finish; no search form."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = os.path.join(self.tmp.name, "data")
+        self.roms = os.path.join(self.data, "ROMS")  # roms root INSIDE the data root, not called slot-roms
+        os.makedirs(os.path.join(self.roms, "psx"))
+        wr(os.path.join(self.roms, "psx", "game.bin"), b"original")
+        self.srv = start(self.data, roms_root=self.roms)
+        self.port = self.srv.server_address[1]
+
+    def tearDown(self):
+        stop(self.srv)
+        self.tmp.cleanup()
+
+    def req(self, method, path, body=None, headers=None):
+        h = dict(AUTH)
+        h.update(headers or {})
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request(method, path, body=body, headers=h)
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r, data
+
+    def test_roms_root_not_reachable_outside_slot_roms(self):
+        for m, extra in (("PUT", {}), ("GET", {}), ("MKCOL", {}), ("COPY", {"Destination": "/ROMS/psx/x.bin"})):
+            r, _ = self.req(m, "/ROMS/psx/game.bin", b"evil" if m == "PUT" else None, extra)
+            self.assertEqual(r.status, 403, m)
+        r, _ = self.req("PUT", "/ROMS/psx/new.bin", b"evil")
+        self.assertEqual(r.status, 403)
+        self.assertEqual(rd(os.path.join(self.roms, "psx", "game.bin")), b"original")
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "psx", "new.bin")))
+
+    def test_case_variants_get_rom_rules(self):
+        r, _ = self.req("PUT", "/SLOT-ROMS/psx/game.bin", b"evil")
+        self.assertEqual(r.status, 428)  # create-only rules, not saves rules
+        r, _ = self.req("PUT", "/Slot-Roms/psx/game.bin", b"evil", {"If-None-Match": "*"})
+        self.assertEqual(r.status, 412)
+        self.assertEqual(rd(os.path.join(self.roms, "psx", "game.bin")), b"original")
+        r, _ = self.req("PUT", "/slot-roms/.SLOT-SERVER/x", b"x", {"If-None-Match": "*"})
+        self.assertEqual(r.status, 403)
+        r, _ = self.req("GET", "/SLOT-ROMS/.Slot-Server/parts.json")
+        self.assertEqual(r.status, 403)
+        r, _ = self.req("PUT", "/slot-roms/_REQUESTS/x.json", b"{}")
+        self.assertEqual(r.status, 428)  # canonicalised to _requests: the queue's If-Match rule, not content rules
+        r, _ = self.req("PUT", "/slot-roms/_Devices/odin/roms-status.json", b"{}")
+        self.assertEqual(r.status, 409)  # canonicalised to _devices; the device folder is missing
+
+    def test_trailing_dot_and_space_refused(self):
+        for p in ("/slot-roms./psx/a.bin", "/slot-roms/psx./a.bin", "/slot-roms/psx/a.bin.", "/slot-roms/psx/a.bin%20",
+                  "/slot-saves/x."):
+            r, _ = self.req("PUT", p, b"x", {"If-None-Match": "*"})
+            self.assertEqual(r.status, 403, p)
+
+    # ---- wedged finish ----
+    ID = "up-0123456789abcdef"
+    URL = "/slot-roms/psx/big.bin"
+    DATA = pat(0, 3000)
+
+    def chunk(self, a, b, uid=None, url=None, **h):
+        h.setdefault("If-None-Match", "*")
+        h["Slot-Upload-Id"] = uid or self.ID
+        h["Content-Range"] = "bytes %d-%d/%d" % (a, b, len(self.DATA))
+        return self.req("PUT", url or self.URL, self.DATA[a:b + 1], h)
+
+    def fail_replace_once(self, times=1):
+        real = os.replace
+        left = [times]
+
+        def fake(src, dst):
+            if left[0] > 0 and os.path.basename(dst) == "big.bin":
+                left[0] -= 1
+                raise OSError("simulated")
+            return real(src, dst)
+        return mock.patch("os.replace", fake)
+
+    def test_finish_failure_recovered_by_head(self):
+        self.chunk(0, 1499)
+        with self.fail_replace_once():
+            r, _ = self.chunk(1500, 2999)
+            self.assertEqual(r.status, 500)
+            self.assertEqual(r.getheader("Slot-Upload-Offset"), "3000")
+            dest = os.path.join(self.roms, "psx", "big.bin")
+            self.assertFalse(os.path.exists(dest))
+            r, _ = self.req("HEAD", self.URL, headers={"Slot-Upload-Id": self.ID})
+            self.assertEqual(r.status, 201)
+        self.assertEqual(rd(dest), self.DATA)
+        self.assertEqual(r.getheader("ETag"), sha_etag(self.DATA))
+        self.assertEqual(self.req("HEAD", self.URL)[0].getheader("ETag"), sha_etag(self.DATA))
+        self.assertEqual(self.srv._parts, {})
+
+    def test_finish_failure_recovered_by_zero_length_put(self):
+        self.chunk(0, 1499)
+        with self.fail_replace_once():
+            self.assertEqual(self.chunk(1500, 2999)[0].status, 500)
+        r, _ = self.req("PUT", self.URL, b"", {"If-None-Match": "*", "Slot-Upload-Id": self.ID,
+                                               "Content-Range": "bytes */3000"})
+        self.assertEqual(r.status, 201)
+        self.assertEqual(rd(os.path.join(self.roms, "psx", "big.bin")), self.DATA)
+
+    def test_resend_of_final_chunk_retries_finish(self):
+        self.chunk(0, 1499)
+        with self.fail_replace_once():
+            self.assertEqual(self.chunk(1500, 2999)[0].status, 500)
+        r, _ = self.chunk(1500, 2999)  # the client did not see the failure and resends
+        self.assertEqual(r.status, 201)
+        self.assertEqual(rd(os.path.join(self.roms, "psx", "big.bin")), self.DATA)
+
+    def test_failed_finish_keeps_retrying_head_not_wedged(self):
+        self.chunk(0, 1499)
+        with self.fail_replace_once(times=3):
+            self.assertEqual(self.chunk(1500, 2999)[0].status, 500)
+            r, _ = self.req("HEAD", self.URL, headers={"Slot-Upload-Id": self.ID})
+            self.assertEqual((r.status, r.getheader("Slot-Upload-Offset")), (200, "3000"))
+            # a new upload id for the same path is not blocked: the stuck session is dropped
+            r, _ = self.chunk(0, 1499, uid="up-other-0123456789ab")
+            self.assertEqual(r.status, 202)
+        self.assertNotIn(self.ID, self.srv._parts)
+
+    def test_new_id_after_old_finished(self):
+        self.chunk(0, 1499)
+        with self.fail_replace_once():
+            self.chunk(1500, 2999)
+        r, _ = self.chunk(0, 1499, uid="up-other-0123456789ab")
+        self.assertEqual(r.status, 412)  # old session published meanwhile; ROMs are create-only, not 409
+        self.assertEqual(rd(os.path.join(self.roms, "psx", "big.bin")), self.DATA)
+
+    def test_hash_checked_on_retry(self):
+        good = hashlib.sha256(self.DATA).hexdigest()
+        self.chunk(0, 1499)
+        with self.fail_replace_once():
+            r, _ = self.chunk(1500, 2999, **{"Slot-Content-Hash": "sha256:" + good})
+            self.assertEqual(r.status, 500)
+        r, _ = self.req("HEAD", self.URL, headers={"Slot-Upload-Id": self.ID})
+        self.assertEqual(r.status, 201)
+
+    def test_page_has_no_form(self):
+        r, body = self.req("GET", "/roms/?q=abc")
+        self.assertEqual(r.status, 200)
+        t = body.decode("utf-8")
+        self.assertNotIn("<form", t)
+        self.assertIn('id="q"', t)
+        self.assertIn("abc", t)
 
 
 if __name__ == "__main__":
