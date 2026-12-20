@@ -1,0 +1,166 @@
+package fyi.slot.konkr.roms.android
+
+import android.app.Activity
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.provider.DocumentsContract
+import android.widget.Toast
+import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.SlotModalDialog
+import fyi.slot.konkr.SlotToast
+import fyi.slot.konkr.roms.RomCleanUp
+import fyi.slot.konkr.roms.RomCleanUpItem
+import fyi.slot.konkr.roms.RomCleanUpResult
+import fyi.slot.konkr.roms.RomIndexEntry
+import fyi.slot.konkr.roms.RomSyncPlan
+import fyi.slot.konkr.roms.RomSyncStore
+import fyi.slot.konkr.roms.RomServerIndexCache
+import java.io.File
+import java.util.concurrent.Executor
+
+/**
+ * Library > Clean Up ROMs (action 63, 40-app.md 5): a thin SlotModalDialog wrapper over [RomCleanUp].
+ * All decisions live in [RomCleanUp]; this class only fetches, shows cards and deletes files.
+ *
+ * Wiring (done by RomUi, WP-12): [store] is the `files/rom-sync/` state folder, [serverKey] the
+ * server base URL recorded in the sync index, [fetchListing] returns a fresh complete
+ * `/roms/index.json?include_ignored=1` as a cache object (null when the server cannot be reached),
+ * [isIgnored] applies the layered ignore rules, [rescan] triggers the library rescan.
+ * CI-unverified: this Android class is not compiled or run locally.
+ */
+internal class RomCleanUpPage(
+    private val activity: Activity,
+    private val gameLoader: Executor,
+    private val uiHandler: Handler,
+    private val store: RomSyncStore,
+    private val serverKey: () -> String,
+    private val fetchListing: () -> RomServerIndexCache?,
+    private val isIgnored: (String) -> Boolean,
+    private val rescan: () -> Unit,
+) {
+    private fun ui(block: () -> Unit) {
+        if (Looper.myLooper() === Looper.getMainLooper()) block() else uiHandler.post { block() }
+    }
+
+    private fun alive(): Boolean = !activity.isDestroyed && !activity.isFinishing
+
+    private fun toast(text: String) = ui {
+        if (alive()) SlotToast.makeText(activity, text, Toast.LENGTH_LONG).show()
+    }
+
+    /** Opens the page: checks the listing on the loader thread, then shows the dialog on the UI thread. */
+    fun show(then: () -> Unit = {}) {
+        toast("Checking the server...")
+        gameLoader.execute {
+            val result: RomCleanUpResult
+            try {
+                val index = store.loadIndex(serverKey()).value
+                val cache = store.loadServerIndex().value
+                result = RomCleanUp.load(index, cache, System.currentTimeMillis(), fetchListing, isIgnored)
+                if (result is RomCleanUpResult.Ready && result.refreshed) store.saveServerIndex(result.cache)
+            } catch (e: Exception) {
+                Log.e(TAG, "Clean Up ROMs check failed", e)
+                toast("Something went wrong checking the server. Nothing was removed.")
+                ui { then() }
+                return@execute
+            }
+            ui { if (alive()) present(result, then) else then() }
+        }
+    }
+
+    private fun present(result: RomCleanUpResult, then: () -> Unit) {
+        when (result) {
+            is RomCleanUpResult.Unavailable -> message("CLEAN UP ROMS", result.reason, then)
+            is RomCleanUpResult.Ready ->
+                if (result.items.isEmpty()) message("CLEAN UP ROMS", RomCleanUp.EMPTY_TEXT, then)
+                else list(result.items, then)
+        }
+    }
+
+    private fun message(title: String, text: String, then: () -> Unit) {
+        val d = SlotModalDialog(activity, title, text, onDismiss = then)
+        d.addButton("OK") { d.dismiss() }
+        d.show()
+    }
+
+    private fun list(items: List<RomCleanUpItem>, then: () -> Unit) {
+        val selected = BooleanArray(items.size)
+        val d = SlotModalDialog(activity, "NO LONGER ON THE SERVER",
+            "These games came from the server and it no longer has them. Tick what to remove from this device.",
+            messageLines = 3, scrollButtons = true, onDismiss = then)
+        val cards = ArrayList<SlotModalDialog.Card>()
+        items.forEachIndexed { i, item ->
+            val card = d.addCard(cardLines(item, false)) {
+                selected[i] = !selected[i]
+                cards[i].setLine(0, cardLines(item, selected[i])[0])
+            }
+            cards.add(card)
+        }
+        d.addButton("REMOVE SELECTED") {
+            val chosen = items.filterIndexed { i, _ -> selected[i] }
+            if (chosen.isEmpty()) d.setError("Tick at least one game first.") else {
+                d.setError("")
+                confirm(chosen, d)
+            }
+        }
+        d.addButton("KEEP ALL") { d.dismiss() }
+        d.show()
+    }
+
+    private fun cardLines(item: RomCleanUpItem, ticked: Boolean): List<String> {
+        val synced = item.lastSynced?.substringBefore('T') ?: "unknown"
+        return listOf(
+            (if (ticked) "[x] " else "[ ] ") + item.title,
+            "${item.system.uppercase()} \u00b7 ${RomSyncPlan.fmt(item.bytes)} \u00b7 ${item.files.size} file(s) \u00b7 last synced $synced")
+    }
+
+    private fun confirm(chosen: List<RomCleanUpItem>, parent: SlotModalDialog) {
+        val c = SlotModalDialog(activity, "REMOVE FROM THIS DEVICE", RomCleanUp.confirmText(chosen))
+        // The safe action comes first.
+        c.addButton("CANCEL") { c.dismiss() }
+        c.addButton("REMOVE") {
+            c.setBusy(true)
+            gameLoader.execute {
+                try {
+                    val index = store.loadIndex(serverKey()).value
+                    val report = RomCleanUp.remove(chosen, index, store) { deleteLocal(it) }
+                    val text = if (report.failedPaths.isEmpty())
+                        "Removed ${report.removedFiles} file(s), freed ${RomSyncPlan.fmt(report.freedBytes)}."
+                    else "Removed ${report.removedFiles} file(s); ${report.failedPaths.size} could not be deleted and stay listed."
+                    toast(text)
+                    rescan()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Clean Up ROMs removal failed", e)
+                    toast("Something went wrong. Some files may not have been removed.")
+                }
+                ui { c.setBusy(false); c.dismiss(); parent.dismiss() }
+            }
+        }
+        c.show()
+    }
+
+    /** True when the file is gone afterwards (deleted now or already absent). Never throws. */
+    private fun deleteLocal(e: RomIndexEntry): Boolean {
+        val ref = e.local ?: return true
+        return try {
+            if (ref.startsWith("content://")) {
+                try {
+                    DocumentsContract.deleteDocument(activity.contentResolver, Uri.parse(ref))
+                } catch (x: java.io.FileNotFoundException) {
+                    true
+                }
+            } else {
+                val f = File(ref)
+                !f.exists() || f.delete()
+            }
+        } catch (x: Exception) {
+            Log.e(TAG, "Cannot delete a ROM file", x)
+            false
+        }
+    }
+
+    private companion object {
+        const val TAG = "RomCleanUp"
+    }
+}
