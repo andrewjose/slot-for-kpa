@@ -1295,14 +1295,18 @@ fn library_save_rows_push_their_actions_and_older_rows_keep_theirs() {
     assert_eq!(MENU_TEXT[172], "Save Backups");
     assert_eq!(MENU_TEXT[173], "Cloud Saves");
     assert_eq!(MENU_TEXT[174], "Clean Up Save Names");
-    assert_eq!(MENU_TEXT.len(), 175);
-    assert_eq!(LIBRARY_ROWS.len(), 11);
-    assert_eq!(&LIBRARY_ROWS[7..], &[170, 171, 173, 174]);
+    assert_eq!(MENU_TEXT[175], "ROM Sync");
+    assert_eq!(MENU_TEXT[176], "Server Library");
+    assert_eq!(MENU_TEXT[177], "Clean Up ROMs");
+    assert_eq!(MENU_TEXT.len(), 178);
+    assert_eq!(LIBRARY_ROWS.len(), 14);
+    assert_eq!(&LIBRARY_ROWS[7..], &[170, 171, 173, 174, 175, 176, 177]);
     // Refresh Library is the first row; Share Saves is LIBRARY_SHARE_ROW.
     assert_eq!(MENU_TEXT[LIBRARY_ROWS[0]], "Refresh Library");
     assert_eq!(MENU_TEXT[LIBRARY_ROWS[LIBRARY_SHARE_ROW]], "Share Core Saves");
     // Share Saves toggles in place and keeps its overlay; the others close it.
-    let expected = [(0, 2), (1, 1), (2, 4), (3, 5), (4, 6), (6, 50), (7, 55), (8, 56), (9, 57), (10, 59)];
+    let expected = [(0, 2), (1, 1), (2, 4), (3, 5), (4, 6), (6, 50), (7, 55), (8, 56), (9, 57), (10, 59),
+        (11, 61), (12, 62), (13, 63)];
     for (row, action) in expected {
         engine.overlay = ShelfOverlay::Library { row };
         UI_ACTION.lock().unwrap().clear();
@@ -1317,13 +1321,27 @@ fn library_save_rows_push_their_actions_and_older_rows_keep_theirs() {
     engine.handle(Input::Key(96, true));
     assert!(UI_ACTION.lock().unwrap().contains(&17));
     // The longer list scrolls: moving down from the last row wraps to the first.
-    engine.overlay = ShelfOverlay::Library { row: 10 };
-    assert_eq!(engine.menu_cursor(), (2, 10, 11));
+    engine.overlay = ShelfOverlay::Library { row: 13 };
+    assert_eq!(engine.menu_cursor(), (2, 13, 14));
     engine.handle(Input::Key(20, true));
     engine.handle(Input::Key(20, false));
     assert_eq!(engine.overlay, ShelfOverlay::Library { row: 0 });
-    assert_eq!(crate::controls::scroll_offset(10, LIBRARY_ROWS.len()),
-        crate::controls::scroll_offset(10, 11));
+    assert_eq!(crate::controls::scroll_offset(13, LIBRARY_ROWS.len()),
+        crate::controls::scroll_offset(13, 14));
+}
+
+#[test]
+fn library_rom_sync_rows_map_to_actions_61_to_63() {
+    assert_eq!(MENU_TEXT.len(), 178);
+    assert_eq!(LIBRARY_ROWS.len(), 14);
+    assert_eq!((ROM_SYNC_ACTION, SERVER_LIBRARY_ACTION, CLEAN_UP_ROMS_ACTION), (61, 62, 63));
+    // Existing rows keep their place and the new ones come last.
+    assert_eq!(MENU_TEXT[LIBRARY_ROWS[0]], "Refresh Library");
+    assert_eq!(MENU_TEXT[LIBRARY_ROWS[LIBRARY_SHARE_ROW]], "Share Core Saves");
+    assert_eq!(MENU_TEXT[LIBRARY_ROWS[10]], "Clean Up Save Names");
+    assert_eq!(MENU_TEXT[LIBRARY_ROWS[11]], "ROM Sync");
+    assert_eq!(MENU_TEXT[LIBRARY_ROWS[12]], "Server Library");
+    assert_eq!(MENU_TEXT[LIBRARY_ROWS[13]], "Clean Up ROMs");
 }
 
 #[test]
