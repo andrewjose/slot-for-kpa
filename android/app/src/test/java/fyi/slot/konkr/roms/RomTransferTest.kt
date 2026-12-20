@@ -8,6 +8,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -285,6 +286,40 @@ class RomTransferTest {
         engine(q).run()
         assertEquals(listOf("slot-roms/newsys/sub"), dav.mkdirsCalls)
         assertEquals(RomQState.DONE, q.get(id)!!.state)
+    }
+
+    @Test fun theSameFileQueuedAgainContinuesTheServersPartUnderTheSameUploadId() {
+        val data = romBytes(3 * 1024 * 1024 + 10)
+        val src = target("Again.gba")
+        src.parentFile.mkdirs()
+        src.writeBytes(data)
+        val sid = RomTransferEngine.stableUploadId("gba/Again.gba", data.size.toLong(), src.lastModified())
+        assertTrue(Regex("^[A-Za-z0-9_-]{16,64}$").matches(sid))
+        assertEquals(sid, RomTransferEngine.stableUploadId("gba/Again.gba", data.size.toLong(), src.lastModified()))
+        assertNotEquals(sid, RomTransferEngine.stableUploadId("gba/Again.gba", data.size.toLong(), src.lastModified() + 1))
+        dav.held[sid] = java.io.ByteArrayOutputStream().also { it.write(data, 0, 2 * 1024 * 1024) }  // an earlier, cancelled queue entry left this
+        val q = queue()
+        val id = q.add(RomQueueItem("", "push", "gba/Again.gba", null, data.size.toLong(), null, romHash(data), src.path))  // a new entry: no stored id
+        assertEquals(RomRunResult.IDLE, engine(q).run())
+        assertEquals(RomQState.DONE, q.get(id)!!.state)
+        assertEquals(2L * 1024 * 1024, dav.chunks[0].second)
+        assertArrayEquals(data, dav.files["slot-roms/gba/Again.gba"]!!.bytes)
+    }
+
+    @Test fun a409WithoutAnOffsetIsRetriedAsBusyNotAsANetworkProblem() {
+        val data = romBytes(500)
+        val src = target("Busy.gba")
+        src.parentFile.mkdirs()
+        src.writeBytes(data)
+        dav.chunkScript.add(DavFailure.Conflict("another upload of this path is in progress"))
+        dav.chunkScript.add(DavFailure.Conflict("another upload of this path is in progress"))
+        val q = queue()
+        val id = q.add(RomQueueItem("", "push", "gba/Busy.gba", null, 500, null, null, src.path))
+        assertEquals(RomRunResult.IDLE, engine(q).run())
+        assertEquals(listOf(30_000L), sleeps)                        // one backoff, then the retry went through
+        assertEquals(RomQState.DONE, q.get(id)!!.state)
+        assertTrue(RomRunState.ERROR in listener.states)             // shown as busy, not as unreachable
+        assertFalse(RomRunState.OFFLINE in listener.states)
     }
 
     @Test fun cancelCurrentFileKeepsItsPartAndMarksItCancelled() {
