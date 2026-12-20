@@ -6,6 +6,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.net.URI
 import java.net.URISyntaxException
 import java.time.ZonedDateTime
@@ -264,6 +265,225 @@ internal class WebDavClient(
     }
 
     // ---------------------------------------------------------------------------------------------
+    // ROM Sync calls (WP-9; 10-server.md 5 to 8). Failures use [romFailureFor].
+    // ---------------------------------------------------------------------------------------------
+
+    override fun getRange(path: String, offset: Long, ifRange: String?, maxBytes: Long, sink: DavSink): DavResult<DavRangeResult> {
+        if (offset < 0 || maxBytes < 0) return DavFailure.Refused("negative offset or size cap")
+        val segments = segmentsOf(path) ?: return refusedPath(path)
+        if (segments.isEmpty()) return refusedPath(path)
+        val url = urlFor(segments, collection = false) ?: return refusedPath(path)
+        val headers = ArrayList<Pair<String, String>>(2)
+        if (offset > 0) {
+            headers += "Range" to "bytes=$offset-"
+            if (ifRange != null) {
+                val tag = ifRange.trim()
+                if (tag.isEmpty() || tag.any { it.code < 0x20 || it.code > 0x7e }) return DavFailure.Refused("bad If-Range value")
+                headers += "If-Range" to tag
+            }
+        }
+        val stream = SinkStream(sink)
+        var started: DavRangeStart? = null
+        val pick: (Int, List<Pair<String, String>>) -> OutputStream? = { status, hs ->
+            val st = rangeStart(status, hs, offset)
+            started = st
+            sink.begin(st)
+            stream
+        }
+        val all = if (user.isEmpty() && password.isEmpty()) headers else listOf("Authorization" to authorization()) + headers
+        val limits = HttpLimits(timeouts.connectMillis, timeouts.readMillis, timeouts.totalMillis, DAV_MAX_BODY)
+        val result: DavResult<DavRangeResult> = guarded {
+            val request = HttpRequest("GET", url, all, null)
+            val rangeTransport = transport as? RangeTransport
+            val response: HttpResponse
+            if (rangeTransport != null) {
+                response = rangeTransport.executeRange(request, pick, maxBytes, limits)
+            } else {
+                // A transport that cannot stream: buffered, capped to what fits in an array.
+                val cap = minOf(maxBytes, Int.MAX_VALUE.toLong() - 16).toInt()
+                val buffered = transport.execute(request, HttpLimits(timeouts.connectMillis, timeouts.readMillis, timeouts.totalMillis, cap))
+                if ((buffered.status == 200 || buffered.status == 206) && pick(buffered.status, buffered.headers) != null) {
+                    stream.write(buffered.body, 0, buffered.body.size)
+                }
+                response = buffered
+            }
+            val st = started
+            if (st != null && (response.status == 200 || response.status == 206)) {
+                DavOk(DavRangeResult(st.restart, st.firstByte, stream.count, st.totalBytes, st.etag, st.mtime))
+            } else {
+                romFailureFor(response)
+            }
+        }
+        val sinkError = stream.error
+        if (sinkError != null) {
+            val text = sinkError.message.orEmpty()
+            return if (text.contains("No space left", ignoreCase = true) || text.contains("ENOSPC")) {
+                DavFailure.NoSpace("no space left on this device")
+            } else {
+                DavFailure.Refused("cannot write the download: ${sinkError.javaClass.simpleName}")
+            }
+        }
+        return result
+    }
+
+    /** What a 200 or 206 answer to [getRange] means; throws [HttpProtocolException] for a 206 that is not the asked range. */
+    private fun rangeStart(status: Int, headers: List<Pair<String, String>>, offset: Long): DavRangeStart {
+        fun header(name: String): String? = headers.firstOrNull { it.first.equals(name, ignoreCase = true) }?.second
+        val etag = header("ETag")
+        val mtime = DavXml.parseHttpDate(header("Last-Modified"))
+        if (status == 206) {
+            val cr = parseContentRange(header("Content-Range"))
+                ?: throw HttpProtocolException("206 without a usable Content-Range")
+            if (cr.first != offset) throw HttpProtocolException("206 starts at ${cr.first}, not at $offset")
+            return DavRangeStart(restart = false, firstByte = cr.first, totalBytes = cr.third, etag = etag, mtime = mtime)
+        }
+        val length = header("Content-Length")?.trim()?.toLongOrNull() ?: -1L
+        return DavRangeStart(restart = offset > 0, firstByte = 0L, totalBytes = length, etag = etag, mtime = mtime)
+    }
+
+    /** Hands what the transport streams to a [DavSink]; remembers the first write failure and rethrows it. */
+    private class SinkStream(private val sink: DavSink) : OutputStream() {
+        var count = 0L
+        var error: IOException? = null
+
+        override fun write(b: Int) {
+            write(byteArrayOf(b.toByte()), 0, 1)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            try {
+                sink.write(b, off, len)
+            } catch (e: IOException) {
+                error = e
+                throw e
+            }
+            count += len
+        }
+    }
+
+    override fun uploadOffset(path: String, uploadId: String): DavResult<DavUploadOffset> {
+        if (!validUploadId(uploadId)) return DavFailure.Refused("bad upload id")
+        val segments = segmentsOf(path) ?: return refusedPath(path)
+        if (segments.isEmpty()) return refusedPath(path)
+        val url = urlFor(segments, collection = false) ?: return refusedPath(path)
+        return call("HEAD", url, listOf("Slot-Upload-Id" to uploadId), null, DAV_MAX_BODY) { r ->
+            if (r.status == 200) {
+                val held = r.header("Slot-Upload-Offset")?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
+                if (held == null) {
+                    DavFailure.Protocol(200, "no Slot-Upload-Offset in the answer")
+                } else {
+                    DavOk(DavUploadOffset(held, DavXml.parseHttpDate(r.header("Slot-Upload-Expires"))))
+                }
+            } else {
+                romFailureFor(r)
+            }
+        }
+    }
+
+    override fun uploadChunk(
+        path: String,
+        uploadId: String,
+        first: Long,
+        bytes: ByteArray,
+        total: Long,
+        hash: String?,
+    ): DavResult<DavChunkResult> {
+        if (!validUploadId(uploadId)) return DavFailure.Refused("bad upload id")
+        if (first < 0 || bytes.isEmpty() || first + bytes.size > total) return DavFailure.Refused("bad chunk range")
+        val segments = segmentsOf(path) ?: return refusedPath(path)
+        if (segments.isEmpty()) return refusedPath(path)
+        val url = urlFor(segments, collection = false) ?: return refusedPath(path)
+        val last = first + bytes.size - 1
+        val headers = ArrayList<Pair<String, String>>(6)
+        headers += "Slot-Upload-Id" to uploadId
+        headers += "Content-Range" to "bytes $first-$last/$total"
+        headers += "If-None-Match" to "*"
+        if (last + 1 == total && hash != null) {
+            if (!VALID_HASH.matches(hash)) return DavFailure.Refused("bad content hash")
+            headers += "Slot-Content-Hash" to hash
+        }
+        headers += "Content-Type" to "application/octet-stream"
+        return call("PUT", url, headers, bytes, DAV_MAX_BODY) { r ->
+            when (r.status) {
+                202 -> {
+                    val held = r.header("Slot-Upload-Offset")?.trim()?.toLongOrNull()?.takeIf { it >= 0 } ?: (first + bytes.size)
+                    DavOk(DavChunkResult(held, finished = false, etag = null))
+                }
+                200, 201, 204 -> DavOk(DavChunkResult(total, finished = true, etag = r.header("ETag")))
+                else -> romFailureFor(r)
+            }
+        }
+    }
+
+    override fun romPut(path: String, bytes: ByteArray, condition: PutCondition): DavResult<DavPutResult> {
+        if (bytes.size > DAV_MAX_BODY) return DavFailure.TooLarge(0, "upload of ${bytes.size} bytes is over the cap")
+        val segments = segmentsOf(path) ?: return refusedPath(path)
+        if (segments.isEmpty()) return refusedPath(path)
+        val url = urlFor(segments, collection = false) ?: return refusedPath(path)
+        val headers = ArrayList<Pair<String, String>>(3)
+        when (condition) {
+            is PutCondition.Unconditional -> Unit
+            is PutCondition.CreateOnly -> headers += "If-None-Match" to "*"
+            is PutCondition.IfMatch -> {
+                val tag = condition.etag.trim()
+                if (tag.isEmpty() || tag.any { it.code < 0x20 || it.code > 0x7e }) return DavFailure.Refused("bad etag")
+                headers += "If-Match" to tag
+            }
+        }
+        headers += "Content-Type" to "application/octet-stream"
+        return call("PUT", url, headers, bytes, DAV_MAX_BODY) { r ->
+            when (r.status) {
+                200, 201, 204 -> DavOk(DavPutResult(r.header("ETag"), created = r.status == 201))
+                else -> romFailureFor(r)
+            }
+        }
+    }
+
+    override fun getIfChanged(path: String, query: String?, ifNoneMatch: String?, maxBytes: Int): DavResult<DavFetched> {
+        if (maxBytes < 0) return DavFailure.Refused("negative size cap")
+        val segments = segmentsOf(path) ?: return refusedPath(path)
+        if (segments.isEmpty()) return refusedPath(path)
+        val plain = urlFor(segments, collection = false) ?: return refusedPath(path)
+        val url = if (query.isNullOrEmpty()) {
+            plain
+        } else {
+            try {
+                URI(plain.toString() + "?" + query)
+            } catch (e: URISyntaxException) {
+                return DavFailure.Refused("bad query")
+            }
+        }
+        val headers = ArrayList<Pair<String, String>>(1)
+        if (ifNoneMatch != null) {
+            val tag = ifNoneMatch.trim()
+            if (tag.isEmpty() || tag.any { it.code < 0x20 || it.code > 0x7e }) return DavFailure.Refused("bad etag")
+            headers += "If-None-Match" to tag
+        }
+        return call("GET", url, headers, null, maxBytes) { r ->
+            when (r.status) {
+                304 -> DavOk(DavFetched.NotModified)
+                200 -> DavOk(DavFetched.Changed(r.body, r.header("ETag"), DavXml.parseHttpDate(r.header("Last-Modified"))))
+                else -> romFailureFor(r)
+            }
+        }
+    }
+
+    override fun post(path: String, json: ByteArray): DavResult<DavPostResult> {
+        if (json.size > DAV_POST_MAX) return DavFailure.TooLarge(0, "request of ${json.size} bytes is over the 16 KiB cap")
+        val segments = segmentsOf(path) ?: return refusedPath(path)
+        if (segments.isEmpty()) return refusedPath(path)
+        val url = urlFor(segments, collection = false) ?: return refusedPath(path)
+        return call("POST", url, listOf("Content-Type" to "application/json"), json, DAV_MAX_BODY) { r ->
+            if (r.status == 201 || r.status == 200) {
+                val id = POST_ID.find(String(r.body, Charsets.UTF_8))?.groupValues?.get(1)
+                if (id.isNullOrEmpty()) DavFailure.Protocol(r.status, "no id in the answer") else DavOk(DavPostResult(id, r.header("ETag")))
+            } else {
+                romFailureFor(r)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // Plumbing
     // ---------------------------------------------------------------------------------------------
 
@@ -325,6 +545,25 @@ internal class WebDavClient(
             return DavFailure.Network(clean(e))
         }
         return onResponse(response)
+    }
+
+    /** Runs one new-style call, mapping transport exceptions like [call] does. */
+    private fun <T> guarded(block: () -> DavResult<T>): DavResult<T> {
+        return try {
+            block()
+        } catch (e: HttpRefusedException) {
+            DavFailure.Refused(clean(e))
+        } catch (e: HttpBodyTooLargeException) {
+            DavFailure.TooLarge(0, clean(e))
+        } catch (e: HttpProtocolException) {
+            DavFailure.Protocol(0, clean(e))
+        } catch (e: SSLException) {
+            DavFailure.Tls(clean(e))
+        } catch (e: IOException) {
+            DavFailure.Network(clean(e))
+        } catch (e: RuntimeException) {
+            DavFailure.Network(clean(e))
+        }
     }
 
     private fun authorization(): String =
@@ -481,6 +720,42 @@ internal class WebDavClient(
             s.map { if (it.code < 0x20 || it.code == 0x7f) '?' else it }.joinToString("").take(200)
 
         private val HEX = "0123456789ABCDEF".toCharArray()
+
+        private val VALID_UPLOAD_ID = Regex("^[A-Za-z0-9_-]{16,64}$")
+        private val VALID_HASH = Regex("^(sha256|samp1):[0-9a-f]{64}$")
+        private val POST_ID = Regex("\"id\"\\s*:\\s*\"([^\"\\\\]*)\"")
+        private val CONTENT_RANGE = Regex("^bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)$")
+
+        internal fun validUploadId(id: String): Boolean = VALID_UPLOAD_ID.matches(id)
+
+        /** (first, last, total) of `bytes a-b/total`; total -1 for `*`. Null when unusable. */
+        internal fun parseContentRange(value: String?): Triple<Long, Long, Long>? {
+            val m = CONTENT_RANGE.find(value?.trim() ?: return null) ?: return null
+            val first = m.groupValues[1].toLongOrNull() ?: return null
+            val last = m.groupValues[2].toLongOrNull() ?: return null
+            val total = if (m.groupValues[3] == "*") -1L else (m.groupValues[3].toLongOrNull() ?: return null)
+            if (last < first || (total >= 0 && last >= total)) return null
+            return Triple(first, last, total)
+        }
+
+        /**
+         * [failureFor] plus the ROM statuses: 409 with Slot-Upload-Offset is [DavFailure.OffsetMismatch],
+         * 422 [DavFailure.HashMismatch], 428 [DavFailure.PreconditionRequired], 507 [DavFailure.NoSpace].
+         * Used only by the ROM Sync calls; the older calls keep [failureFor].
+         */
+        internal fun romFailureFor(r: HttpResponse): DavFailure {
+            val detail = "HTTP ${r.status}${if (r.reason.isEmpty()) "" else " ${r.reason}"}"
+            return when (r.status) {
+                409 -> {
+                    val held = r.header("Slot-Upload-Offset")?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
+                    if (held != null) DavFailure.OffsetMismatch(held, detail) else DavFailure.Conflict(detail)
+                }
+                422 -> DavFailure.HashMismatch(detail)
+                428 -> DavFailure.PreconditionRequired(detail)
+                507 -> DavFailure.NoSpace(detail)
+                else -> failureFor(r)
+            }
+        }
 
         /** Maps a non-success status to its [DavFailure]. */
         internal fun failureFor(r: HttpResponse): DavFailure {

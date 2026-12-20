@@ -24,3 +24,4 @@
 - 2026-12-18: WP-4 ignore engine (romsync_common.py ignore section, test_slotignore.py) done on branch rs-wp4 (Claude).
 - 2026-12-18: WP-7 IgnoreRules.kt + IgnoreRulesTest.kt written on branch rs-wp7 (Kotlin not compiled locally; logic cross-checked against the 38 vectors with a Python port; CI compile pending).
 - 2026-12-18: WP-8 (RomHash, RomNames, RomUnits + 3 tests) on branch rs-wp8 (Claude). Not compiled locally; vectors cross-checked via a line-by-line Python port.
+- 2026-12-19: WP-9 done on branch rs-wp9: WebDavApi/WebDavClient/MiniHttp additions (getRange+If-Range, resumable upload client, index/getIfChanged 304, post, romPut, 5 DavFailure cases) + RomDavTest.kt 9 tests; compiled and run locally with Gradle's bundled kotlinc 2.0.21 + JUnit (RomDavTest 9, WebDavClientTest 28, MiniHttpTest 24, RedactTest 18 all OK) (Claude).

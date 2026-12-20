@@ -1,6 +1,8 @@
 package fyi.slot.konkr.saves.cloud
 
 import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
 
 /*
  * The WebDAV calls cloud save sync needs, and nothing more (task G, WG1).
@@ -114,6 +116,223 @@ internal interface WebDavApi {
      * (fakes, other clients) is [DavFailure.Refused]: "not supported", nothing sent.
      */
     fun quota(): DavResult<DavQuota> = DavFailure.Refused("quota is not supported by this client")
+
+    // ---------------------------------------------------------------------------------------------
+    // ROM Sync additions (WP-9). Every member below has a default that sends nothing, so fakes and
+    // older clients keep compiling; [WebDavClient] overrides them. They speak the protocol of
+    // docs/rom-sync-spec/10-server.md sections 5, 6, 7 and 8. Their failures use the ROM mapping
+    // (428, 422, 507 and 409 with Slot-Upload-Offset have their own [DavFailure] cases); the calls
+    // above keep their old mapping.
+    // ---------------------------------------------------------------------------------------------
+
+    /**
+     * GET [path] from byte [offset] on (Range: bytes=offset-, with If-Range: [ifRange] when given)
+     * straight into [sink], never holding the file in memory (the client hands over at most 64 KiB
+     * per [DavSink.write]). [sink].begin runs once before the first byte. At most [maxBytes] are
+     * accepted ([DavFailure.TooLarge] otherwise). With [offset] 0 no Range header is sent.
+     *
+     * The server answers 206 (continue at [offset]) or, when the If-Range validator no longer
+     * matches or Range was ignored, 200 with the whole file: then [DavRangeStart.restart] is true
+     * and the sink must discard what it holds and start from byte 0. 416 (the held part is longer
+     * than the file) is [DavFailure.Unexpected] with status 416: the caller restarts from 0.
+     */
+    fun getRange(path: String, offset: Long, ifRange: String?, maxBytes: Long, sink: DavSink): DavResult<DavRangeResult> =
+        DavFailure.Refused("range downloads are not supported by this client")
+
+    /**
+     * HEAD [path] with `Slot-Upload-Id`: how many bytes of that upload the server holds (0 for an
+     * unknown id). 412 ([DavFailure.PreconditionFailed]): the destination already exists.
+     */
+    fun uploadOffset(path: String, uploadId: String): DavResult<DavUploadOffset> =
+        DavFailure.Refused("resumable uploads are not supported by this client")
+
+    /**
+     * PUT one chunk [bytes] of a resumable upload: it covers bytes first until first + size of
+     * [total]. [hash] (`sha256:...` or `samp1:...` of the whole file) is sent only with the last
+     * chunk. 202 gives [DavChunkResult] with finished false; the chunk that completes the file
+     * gives finished true and the new ETag. A chunk that does not start where the server stopped
+     * is [DavFailure.OffsetMismatch]; a hash that differs after assembly is [DavFailure.HashMismatch].
+     */
+    fun uploadChunk(path: String, uploadId: String, first: Long, bytes: ByteArray, total: Long, hash: String?): DavResult<DavChunkResult> =
+        DavFailure.Refused("resumable uploads are not supported by this client")
+
+    /**
+     * Uploads [src] to [path] (create-only) as a resumable upload with the client-chosen
+     * [uploadId] (16 to 64 characters of A-Z a-z 0-9 _ -): asks the server's offset first, so a
+     * second call with the same id continues where the first stopped, then sends [chunkBytes] at a
+     * time. A 409 with a different offset is recovered by asking again with HEAD (at most
+     * [MAX_OFFSET_RECOVERIES] times), then the loop continues from the server's offset.
+     * [progress] gets (bytes the server holds, total) before each chunk; returning false stops
+     * with [DavFailure.Refused] "upload cancelled" (the server keeps the part). An empty file is
+     * one plain create-only PUT. Only [chunkBytes] of the file are in memory at a time.
+     */
+    fun uploadFile(
+        path: String,
+        src: File,
+        uploadId: String,
+        hash: String?,
+        chunkBytes: Int = DAV_ROM_CHUNK,
+        progress: ((Long, Long) -> Boolean)? = null,
+    ): DavResult<DavPutResult> {
+        if (!src.isFile) return DavFailure.Refused("upload is not a file")
+        if (chunkBytes < 1) return DavFailure.Refused("bad chunk size")
+        val total = src.length()
+        if (total == 0L) return romPut(path, ByteArray(0), PutCondition.CreateOnly)
+        var offset = when (val r = uploadOffset(path, uploadId)) {
+            is DavOk -> r.value.held
+            is DavFailure -> return r
+        }
+        if (offset > total) return DavFailure.OffsetMismatch(offset, "the server holds more than this file")
+        var recoveries = 0
+        try {
+            RandomAccessFile(src, "r").use { raf ->
+                while (true) {
+                    if (progress != null && !progress(offset, total)) return DavFailure.Refused("upload cancelled")
+                    val n = minOf(chunkBytes.toLong(), total - offset).toInt()
+                    val buf = ByteArray(n)
+                    raf.seek(offset)
+                    raf.readFully(buf)
+                    when (val r = uploadChunk(path, uploadId, offset, buf, total, hash)) {
+                        is DavOk -> {
+                            if (r.value.finished) return DavOk(DavPutResult(r.value.etag, created = true))
+                            val held = r.value.held
+                            if (held <= offset || held >= total) return DavFailure.Protocol(202, "unexpected upload offset $held")
+                            offset = held
+                        }
+                        is DavFailure.OffsetMismatch -> {
+                            if (++recoveries > MAX_OFFSET_RECOVERIES) return r
+                            when (val h = uploadOffset(path, uploadId)) {
+                                is DavOk -> {
+                                    if (h.value.held > total) return r
+                                    offset = h.value.held
+                                }
+                                is DavFailure -> return h
+                            }
+                        }
+                        is DavFailure -> return r
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            return DavFailure.Refused("cannot read the upload: ${e.javaClass.simpleName}")
+        }
+        return DavFailure.Refused("upload stopped")
+    }
+
+    /**
+     * PUT [bytes] with the ROM failure mapping (428 [DavFailure.PreconditionRequired], 507
+     * [DavFailure.NoSpace], 422 [DavFailure.HashMismatch]). For the small control files under
+     * slot-roms: the status file (unconditional) and the request queue (If-Match).
+     */
+    fun romPut(path: String, bytes: ByteArray, condition: PutCondition): DavResult<DavPutResult> =
+        DavFailure.Refused("ROM requests are not supported by this client")
+
+    /**
+     * GET [path] (with [query], already percent-encoded, no leading "?") sending
+     * `If-None-Match: [ifNoneMatch]` when given. 304 is [DavFetched.NotModified]: the caller keeps
+     * its cached copy. 200 is [DavFetched.Changed]. At most [maxBytes] are read.
+     */
+    fun getIfChanged(path: String, query: String?, ifNoneMatch: String?, maxBytes: Int = DAV_MAX_BODY): DavResult<DavFetched> =
+        DavFailure.Refused("conditional reads are not supported by this client")
+
+    /**
+     * GET `roms/index.json` (10-server.md 7.2) with the filters in [query] and `If-None-Match:
+     * [ifNoneMatch]`. 304 keeps the cache; 413 (the full index is over 64 MiB) is
+     * [DavFailure.TooLarge] and means "ask per system".
+     */
+    fun index(query: DavIndexQuery = DavIndexQuery(), ifNoneMatch: String? = null): DavResult<DavFetched> =
+        getIfChanged("roms/index.json", query.encode(), ifNoneMatch, DAV_ROM_INDEX_MAX)
+
+    /**
+     * POST one JSON request object (at most 16 KiB) to [path] (`slot-roms/_requests/<device>.json`)
+     * and return the id the server gave it (201 `{"id": "..."}`) and the file's new ETag.
+     */
+    fun post(path: String, json: ByteArray): DavResult<DavPostResult> =
+        DavFailure.Refused("ROM requests are not supported by this client")
+}
+
+/** Largest body read for `roms/index.json` (the server answers 413 beyond 64 MiB). */
+internal const val DAV_ROM_INDEX_MAX: Int = 64 * 1024 * 1024
+
+/** Size of one chunk of a resumable upload (the server accepts up to 256 MiB per request). */
+internal const val DAV_ROM_CHUNK: Int = 8 * 1024 * 1024
+
+/** How often [WebDavApi.uploadFile] re-asks the server's offset after a 409 before giving up. */
+internal const val MAX_OFFSET_RECOVERIES: Int = 3
+
+/** Largest request body the server accepts for a POST to the request queue. */
+internal const val DAV_POST_MAX: Int = 16 * 1024
+
+/** Where a ranged download goes. [write] gets at most 64 KiB at a time; it may throw IOException. */
+internal interface DavSink {
+    /**
+     * Called once, before the first byte, with what the server answered. When [DavRangeStart.restart]
+     * is true the whole file follows from byte 0: discard what was written before.
+     */
+    fun begin(start: DavRangeStart)
+
+    fun write(buf: ByteArray, off: Int, len: Int)
+}
+
+/**
+ * The answer to a ranged GET before its body: [restart] (the server sent 200 for a request that
+ * asked to continue at an offset above 0), the first byte that follows ([firstByte]), the whole
+ * file size ([totalBytes], -1 when unknown), and the validators.
+ */
+internal data class DavRangeStart(
+    val restart: Boolean,
+    val firstByte: Long,
+    val totalBytes: Long,
+    val etag: String?,
+    val mtime: Long,
+)
+
+/** A finished ranged GET: how many bytes were delivered to the sink, plus the answer's validators. */
+internal data class DavRangeResult(
+    val restart: Boolean,
+    val firstByte: Long,
+    val bytes: Long,
+    val totalBytes: Long,
+    val etag: String?,
+    val mtime: Long,
+)
+
+/** What `HEAD` with `Slot-Upload-Id` said: [held] bytes kept, [expiresMs] from Slot-Upload-Expires (0 when absent). */
+internal data class DavUploadOffset(val held: Long, val expiresMs: Long)
+
+/** One accepted chunk: [held] bytes now on the server; [finished] true (with [etag]) for the last one. */
+internal data class DavChunkResult(val held: Long, val finished: Boolean, val etag: String?)
+
+/** The outcome of a conditional GET: the cache is current, or a new body. */
+internal sealed class DavFetched {
+    /** 304: keep the cached copy. */
+    object NotModified : DavFetched()
+
+    /** 200: [bytes] with the validators; remember [etag] for the next If-None-Match. */
+    class Changed(val bytes: ByteArray, val etag: String?, val mtime: Long) : DavFetched()
+}
+
+/** The id the server gave a POSTed request and the request file's new ETag. */
+internal data class DavPostResult(val id: String, val etag: String?)
+
+/** Filters for `roms/index.json` (10-server.md 7.2). */
+internal data class DavIndexQuery(
+    val systems: List<String> = emptyList(),
+    val q: String? = null,
+    val includeIgnored: Boolean = false,
+    val units: Boolean = true,
+    val minFields: Boolean = false,
+) {
+    /** The query string without "?", every value percent-encoded; empty parts are left out. */
+    fun encode(): String {
+        val parts = ArrayList<String>()
+        if (systems.isNotEmpty()) parts += "system=" + systems.joinToString("%2C") { WebDavClient.encodeSegment(it) }
+        if (!q.isNullOrEmpty()) parts += "q=" + WebDavClient.encodeSegment(q)
+        if (includeIgnored) parts += "include_ignored=1"
+        parts += if (units) "units=1" else "units=0"
+        if (minFields) parts += "fields=min"
+        return parts.joinToString("&")
+    }
 }
 
 /**
@@ -218,6 +437,18 @@ internal sealed class DavFailure(val status: Int, val detail: String) : DavResul
 
     /** 413 from the server, or (status 0) a body over the client's size cap. */
     class TooLarge(status: Int, detail: String = "") : DavFailure(status, detail)
+
+    /** 428 (ROM calls only): the server wants a create-only PUT (`If-None-Match: *`); ROMs are never replaced. */
+    class PreconditionRequired(detail: String = "") : DavFailure(428, detail)
+
+    /** 409 with `Slot-Upload-Offset` (ROM uploads only): the server holds [held] bytes, not where this chunk starts. */
+    class OffsetMismatch(val held: Long, detail: String = "") : DavFailure(409, detail)
+
+    /** 422 (ROM uploads only): the whole-file hash does not match what the server assembled; nothing was kept. */
+    class HashMismatch(detail: String = "") : DavFailure(422, detail)
+
+    /** 507 (ROM calls only): no room on the server, or its request queue is full. Not retried by itself. */
+    class NoSpace(detail: String = "") : DavFailure(507, detail)
 
     /** 5xx. */
     class ServerError(status: Int, detail: String = "") : DavFailure(status, detail) {
