@@ -50,6 +50,27 @@ internal object RomRuntime {
 
     @Volatile var userPaused: Boolean = false
 
+    /** The engine of whoever runs the queue now (service worker or job fallback), or null. Set by [RomQueueRunner]. */
+    @Volatile var activeEngine: fyi.slot.konkr.roms.RomTransferEngine? = null
+
+    /**
+     * Cancel the file being transferred now (test4, 7d): a shared flag the runner's engine reads between pieces, so it
+     * works whether the service or a job's fallback runner holds the queue. The part file stays. Never throws.
+     */
+    fun cancelCurrent() {
+        activeEngine?.currentId?.let { fyi.slot.konkr.roms.RomCancelFlags.request(it) }
+    }
+
+    /** Cancel one queue item that is running ([id]). */
+    fun cancelItem(id: String) = fyi.slot.konkr.roms.RomCancelFlags.request(id)
+
+    /** Cancel All (test4, 7d): clears the queue here and now, cancels the running file, and stops a pending re-plan. */
+    fun cancelAll(ctx: Context): Int {
+        fyi.slot.konkr.roms.RomCancelFlags.cancelAll()
+        cancelCurrent()
+        return queue(ctx).clearUnfinished()
+    }
+
     /** True for a run Andrew started himself (Wi-Fi-only and charging-only do not apply to it). */
     @Volatile var manualRun: Boolean = false
 

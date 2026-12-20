@@ -322,12 +322,13 @@ class ServerLibraryActivity : Activity() {
             refreshButtons()
         }
         button({ "Cancel" }, { true }, { stripActive() }, stripRow) {
-            RomTransferService.send(applicationContext, RomTransferService.ACTION_CANCEL)
+            RomRuntime.cancelCurrent()
             toast("Cancelled this file. Its part is kept for 7 days, so a later Get resumes.")
         }
         button({ "Cancel All" }, { true }, { stripActive() }, stripRow) {
-            RomTransferService.send(applicationContext, RomTransferService.ACTION_CANCEL_ALL)
+            RomRuntime.cancelAll(applicationContext)
             toast("Cleared the transfer queue.")
+            refreshButtons()
         }
     }
 

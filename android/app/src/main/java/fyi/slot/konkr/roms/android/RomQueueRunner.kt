@@ -2,6 +2,7 @@ package fyi.slot.konkr.roms.android
 
 import android.content.Context
 import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.roms.RomCancelFlags
 import fyi.slot.konkr.roms.RomCurrent
 import fyi.slot.konkr.roms.RomIndexRecorder
 import fyi.slot.konkr.roms.RomQueueItem
@@ -36,9 +37,12 @@ internal class RomQueueRunner(
     fun run(): RomRunResult? {
         if (!RomRuntime.queueGate.compareAndSet(false, true)) return null
         try {
+            val cancelGen = RomCancelFlags.allGeneration()
             var result = runOnce()
             // The re-plan scans and hashes: never while a game runs (test4, 7b); the next pass picks those files up.
-            if (result.first == RomRunResult.IDLE && result.second && !stopRequested() && !RomTransferGate.playing) {
+            // Nor after Cancel All during this run (test4, 7d): the re-plan would queue the cancelled files again.
+            if (result.first == RomRunResult.IDLE && result.second && !stopRequested() && !RomTransferGate.playing &&
+                RomCancelFlags.allGeneration() == cancelGen) {
                 try {
                     RomRuntime.core(ctx).pass(manual = false, start = false)
                 } catch (e: Exception) {
@@ -49,6 +53,7 @@ internal class RomQueueRunner(
             return result.first
         } finally {
             onEngine(null)
+            RomRuntime.activeEngine = null
             RomRuntime.queueGate.set(false)
         }
     }
@@ -113,7 +118,8 @@ internal class RomQueueRunner(
 
             override fun onItemFailed(item: RomQueueItem, error: String) {
                 finished++
-                RomRuntime.live.update { it.copy(failedSinceOpened = true) }
+                // A cancel is Andrew's own choice, not a failure: no cross on the status bar for it.
+                if (error != "Cancelled") RomRuntime.live.update { it.copy(failedSinceOpened = true) }
                 processor.onQueue(queue.snapshot())
             }
 
@@ -140,11 +146,14 @@ internal class RomQueueRunner(
             waitReason = { RomRuntime.waitReason(ctx) },
             stopRequested = stopRequested,
             baseOf = { path -> try { store.loadIndex(serverKey).value.get(path)?.base } catch (ex: Exception) { null } },
+            cancelRequested = { id -> RomCancelFlags.consume(id) },
         )
         engineRef = e
+        RomRuntime.activeEngine = e
         onEngine(e)
         val result = e.run()
         engineRef = null
+        RomRuntime.activeEngine = null
         onEngine(null)
         val state = when (result) {
             RomRunResult.AUTH -> RomRunState.ERROR

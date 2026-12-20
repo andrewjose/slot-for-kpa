@@ -90,4 +90,36 @@ class RomTest4Test {
         assertTrue(RomJobSpec.needsSchedule(want.copy(charging = true), want))
         assertTrue(RomJobSpec.needsSchedule(want.copy(periodMs = 1), want))
     }
+
+    @Test fun theSharedCancelFlagStopsTheRunningFileAndAStaleOneIsDropped() {
+        val dir = java.nio.file.Files.createTempDirectory("rs-t4c").toFile()
+        try {
+            val dav = FakeDav()
+            val data = romBytes(3 * 1024 * 1024, seed = 9)
+            dav.setFile("slot-roms/psx/Big.chd", data)
+            val q = RomQueue(java.io.File(dir, "queue.json")) { 1L }
+            val t = java.io.File(dir, "roms/Big.chd")
+            val id = q.add(qItem("psx/Big.chd", t.path, data.size.toLong(), romHash(data), dav.etagOf("slot-roms/psx/Big.chd")))
+            RomCancelFlags.request(id)                                   // stale: left from before this item started
+            var asked = false
+            val listener = object : RomTransferListener {
+                override fun onProgress(item: RomQueueItem, done: Long, total: Long) {
+                    if (!asked && done >= 1024 * 1024) { asked = true; RomCancelFlags.request(item.id) }
+                }
+            }
+            val e = RomTransferEngine(dav, FileRomFiles(), q, listener, sleep = {}, cancelRequested = { RomCancelFlags.consume(it) })
+            assertEquals(RomRunResult.IDLE, e.run())
+            assertTrue(asked)                                            // the stale request did not cancel it at once
+            assertEquals(RomQState.FAILED, q.get(id)!!.state)
+            assertEquals("Cancelled", q.get(id)!!.error)
+            val part = java.io.File(t.parentFile, ".Big.chd.slot-part")
+            assertTrue(part.isFile && part.length() in 1 until data.size.toLong())
+            assertFalse(RomCancelFlags.consume(id))                      // used up
+            val g = RomCancelFlags.allGeneration()
+            RomCancelFlags.cancelAll()
+            assertEquals(g + 1, RomCancelFlags.allGeneration())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

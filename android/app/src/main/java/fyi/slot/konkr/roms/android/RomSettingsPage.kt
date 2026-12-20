@@ -236,8 +236,7 @@ internal class RomSettingsPage(
         }
         d.addButton("CLEAR FINISHED") { queue.clearFinished(); d.dismiss(); transfersPage() }
         d.addButton("CANCEL ALL") {
-            queue.clearUnfinished()
-            RomTransferService.send(c, RomTransferService.ACTION_CANCEL_ALL)
+            RomRuntime.cancelAll(c)
             d.dismiss(); transfersPage()
         }
         d.addButton("BACK") { d.dismiss(); show() }
@@ -263,7 +262,7 @@ internal class RomSettingsPage(
         }
         if (i.state == RomQState.QUEUED || i.state == RomQState.PAUSED || i.state == RomQState.RUNNING) {
             d.addButton("CANCEL") {
-                if (i.state == RomQState.RUNNING) RomTransferService.send(c, RomTransferService.ACTION_CANCEL)
+                if (i.state == RomQState.RUNNING) RomRuntime.cancelItem(i.id)
                 else queue.remove(i.id)
                 again()
             }

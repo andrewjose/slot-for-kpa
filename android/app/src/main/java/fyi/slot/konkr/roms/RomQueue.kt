@@ -302,6 +302,26 @@ internal object RomWaitPolicy {
     }
 }
 
+/**
+ * Cancel requests shared by everything that can run the queue (test4, review 7d): the foreground service's worker and
+ * a job's fallback runner. Cancel and Cancel All work the same whether or not the service is running: the UI sets
+ * these flags (and clears the queue itself for Cancel All) instead of sending an intent a stopped service never sees.
+ */
+internal object RomCancelFlags {
+    private val ids = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val all = java.util.concurrent.atomic.AtomicLong(0L)
+
+    /** Cancel the transfer of queue item [id] (its part file stays). */
+    fun request(id: String) { ids.add(id) }
+
+    /** True once for a requested item (the request is used up). */
+    fun consume(id: String): Boolean = ids.remove(id)
+
+    /** Counts Cancel All presses; a runner that saw another value at its start must not re-plan afterwards. */
+    fun cancelAll() { all.incrementAndGet() }
+    fun allGeneration(): Long = all.get()
+}
+
 /** The flag `MainActivity` sets on game launch and exit (40-app.md 6.2). */
 internal object RomTransferGate {
     @Volatile var playing: Boolean = false

@@ -46,8 +46,13 @@ class RomTransferService : Service() {
             ctx.startForegroundService(Intent(ctx, RomTransferService::class.java).setAction(ACTION_START).putExtra(EXTRA_MANUAL, manual))
         }
 
-        /** Pause, Resume or Cancel from the UI. Does nothing when the service is not running. */
+        /**
+         * Pause, Resume or Cancel from the UI. Cancel and Cancel All act at once through [RomRuntime] (shared flags and
+         * the queue itself, test4 7d), so they also reach a job's fallback runner when the service is not running.
+         */
         fun send(ctx: Context, action: String) {
+            if (action == ACTION_CANCEL) { RomRuntime.cancelCurrent(); return }
+            if (action == ACTION_CANCEL_ALL) { RomRuntime.cancelAll(ctx); return }
             if (!running.get()) {
                 if (action == ACTION_PAUSE) RomRuntime.userPaused = true
                 if (action == ACTION_RESUME) RomRuntime.userPaused = false
@@ -83,11 +88,9 @@ class RomTransferService : Service() {
         when (intent?.action) {
             ACTION_PAUSE -> RomRuntime.userPaused = true
             ACTION_RESUME -> RomRuntime.userPaused = false
-            ACTION_CANCEL -> engine?.cancelCurrent()
-            ACTION_CANCEL_ALL -> {
-                RomRuntime.queue(this).clearUnfinished()
-                engine?.cancelCurrent()
-            }
+            // From the notification's Cancel button (the UI calls RomRuntime directly).
+            ACTION_CANCEL -> RomRuntime.cancelCurrent()
+            ACTION_CANCEL_ALL -> RomRuntime.cancelAll(this)
             else -> {
                 if (intent?.getBooleanExtra(EXTRA_MANUAL, false) == true) RomRuntime.manualRun = true
             }

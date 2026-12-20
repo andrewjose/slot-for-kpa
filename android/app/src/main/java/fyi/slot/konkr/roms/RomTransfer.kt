@@ -82,6 +82,8 @@ internal class RomTransferEngine(
     private val yieldBig: Long = YIELD_BIG,
     /** Waiting files smaller than this make a big transfer step aside. */
     private val yieldSmall: Long = YIELD_SMALL,
+    /** A cancel of this queue item id requested from outside ([RomCancelFlags.consume]); true once per request. */
+    private val cancelRequested: (String) -> Boolean = { false },
 ) {
     companion object {
         val BACKOFF_MS: LongArray = longArrayOf(30_000L, 120_000L, 600_000L)
@@ -172,6 +174,7 @@ internal class RomTransferEngine(
             listener.onState(RomRunState.RUNNING, null)
             currentId = item.id
             cancelCurrent = false
+            cancelRequested(item.id) // a request left from an earlier turn of this item (it had already ended) is stale
             queue.setState(item.id, RomQState.RUNNING)
             val step = try {
                 if (item.isPush) upload(queue.get(item.id) ?: item) else download(queue.get(item.id) ?: item)
@@ -252,6 +255,8 @@ internal class RomTransferEngine(
 
     private fun interrupt(): Step? {
         if (cancelCurrent) return Step.Cancelled
+        val cur = currentId
+        if (cur != null && cancelRequested(cur)) return Step.Cancelled
         if (stopRequested()) return Step.Interrupted(null)
         val w = waitReason()
         if (w != null) return Step.Interrupted(w)
