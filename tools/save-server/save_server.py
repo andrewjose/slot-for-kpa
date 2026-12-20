@@ -582,7 +582,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_body()  # body (allprop/prop) is otherwise ignored: the fixed property set is always returned
         fs, url = self._resolve(self.path)
         depth = self.headers.get("Depth", "infinity").strip().lower()
-        if depth not in ("0", "1"):
+        infinity = depth == "infinity" and self.server.in_roms(fs)  # 10.7.1: only under /slot-roms
+        if depth not in ("0", "1") and not infinity:
             raise HttpError(403, "Depth must be 0 or 1")
         if not os.path.exists(fs):
             raise HttpError(404, "not found")
@@ -606,11 +607,23 @@ class Handler(BaseHTTPRequestHandler):
                     out.append(self._prop_entry(child, url.rstrip("/") + "/" + name))
                 except OSError:
                     continue
+        if infinity and os.path.isdir(fs):
+            try:
+                kids = romsync_common.walk_infinity(self.server, fs)
+            except OverflowError:
+                raise HttpError(403, "too many entries; use /roms/index.json")
+            for child, rel in kids:
+                try:
+                    out.append(self._prop_entry(child, url.rstrip("/") + "/" + rel))
+                except OSError:
+                    continue
         xml = '<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">%s</D:multistatus>' % "".join(out)
         self._send(207, xml.encode("utf-8"), ctype='application/xml; charset="utf-8"')
 
     def h_get(self):
         self._read_body()
+        if self.server.roms_on and self.path.split("?", 1)[0] == "/roms/index.json":
+            return self._roms_index()
         fs, _ = self._resolve(self.path)
         if not os.path.exists(fs):
             raise HttpError(404, "not found")
@@ -762,6 +775,20 @@ class Handler(BaseHTTPRequestHandler):
                 if os.path.exists(tmp):
                     os.unlink(tmp)
         self._send(201)
+
+
+def _roms_index(self):
+    """GET /roms/index.json (10.7.2): the listing is built in romsync_common; ETag + 304 handled here."""
+    status, hdrs, body, ctype = romsync_common.index_response(
+        self.server, self.path.split("?", 1)[1] if "?" in self.path else "")
+    if status == 200:
+        kind, tags = parse_etags(self.headers.get("If-None-Match") or "")
+        if kind == "*" or hdrs["ETag"] in tags:
+            return self._send(304, headers=hdrs)
+    self._send(status, body, hdrs, ctype)
+
+
+Handler._roms_index = _roms_index
 
 
 def main(argv=None):

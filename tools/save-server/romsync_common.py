@@ -619,3 +619,289 @@ def group_units(files, sheets):
             take(p, "single", stem_of(p), [])
     return units
 # ---- end units ----
+
+
+# ---- index ----
+# GET /roms/index.json (10-server.md 7.2) and the PROPFIND Depth: infinity walk (7.1).
+# The logic lives here so save_server.py only needs a route and a few hook lines.
+INDEX_VERSION = 1
+INDEX_MAX_BYTES = 64 * 1024 * 1024   # body size guard: over this the server answers 413 (7.2)
+INFINITY_MAX_ENTRIES = 100000        # PROPFIND Depth: infinity entry limit (7.1)
+TREE_INTERVAL = 5.0                  # seconds between directory-mtime checks (7.2)
+_RACY_NS = 2 * 10 ** 9               # a directory changed this recently is rescanned next time
+_INDEX_CACHE_MAX = 64
+_TMP_PREFIX = ".upload-"
+
+
+def _private_name(name):
+    return name.startswith(".slot-") or name.startswith(_TMP_PREFIX)
+
+
+class RomTree(object):
+    """In-memory list of the files under the roms root, refreshed when any directory's mtime changed
+    (checked at most every `min_interval` seconds). Skips the reserved top folders, `.slot-*`,
+    `.upload-*` and the top-level `.slotignore` (served as server_rules instead)."""
+
+    def __init__(self, root, min_interval=TREE_INTERVAL):
+        self.root = root
+        self.min_interval = min_interval
+        self._lock = threading.Lock()
+        self._dirs = {}          # abs dir -> mtime_ns at scan time
+        self._files = []         # sorted rel paths
+        self._last = None        # monotonic time of the last check
+        self._scan_ns = 0
+        self.version = 0         # bumped on every rescan
+        self._sheets = {}        # rel -> (size, mtime_ns, text)
+
+    def _scan(self):
+        dirs, files = {}, []
+        stack = [self.root]
+        while stack:
+            d = stack.pop()
+            try:
+                dirs[d] = os.stat(d).st_mtime_ns
+                entries = list(os.scandir(d))
+            except OSError:
+                continue
+            for e in entries:
+                if _private_name(e.name):
+                    continue
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        if d == self.root and e.name in RESERVED_TOP:
+                            continue
+                        stack.append(e.path)
+                    elif e.is_file(follow_symlinks=False):
+                        if d == self.root and e.name == ".slotignore":
+                            continue
+                        files.append(os.path.relpath(e.path, self.root).replace(os.sep, "/"))
+                except OSError:
+                    continue
+        files.sort()
+        return dirs, files
+
+    def _stale(self):
+        if self._last is None:
+            return True
+        for d, m in self._dirs.items():
+            try:
+                cur = os.stat(d).st_mtime_ns
+            except OSError:
+                return True
+            if cur != m or m >= self._scan_ns - _RACY_NS:
+                return True
+        return False
+
+    def refresh(self):
+        """Returns the current sorted list of rel paths."""
+        with self._lock:
+            now = time.monotonic()
+            if self._last is not None and self.min_interval and now - self._last < self.min_interval:
+                return self._files
+            if self._stale():
+                self._scan_ns = time.time_ns()
+                self._dirs, self._files = self._scan()
+                self.version += 1
+            self._last = now
+            return self._files
+
+    def sheet_text(self, rel, size, mtime_ns):
+        """Text of a sheet file (cached by size and mtime); '' when unreadable or over 256 KiB."""
+        if size > SHEET_MAX_BYTES:
+            return ""
+        hit = self._sheets.get(rel)
+        if hit and hit[0] == size and hit[1] == mtime_ns:
+            return hit[2]
+        try:
+            with open(os.path.join(self.root, *rel.split("/")), "rb") as fh:
+                text = fh.read(SHEET_MAX_BYTES).decode("utf-8", "replace")
+        except OSError:
+            text = ""
+        if len(self._sheets) > 20000:
+            self._sheets = {}
+        self._sheets[rel] = (size, mtime_ns, text)
+        return text
+
+
+class IndexState(object):
+    """Per-server state of the index: the tree, the .slotignore rules, the per-query 'generated' stamps."""
+
+    def __init__(self, server):
+        root = server.roms_root
+        self.tree = RomTree(root, getattr(server, "roms_index_interval", TREE_INTERVAL))
+        self.rules = ServerRules(os.path.join(root, ".slotignore"),
+                                 min_interval=getattr(server, "roms_index_interval", TREE_INTERVAL))
+        self.stamps = {}         # canonical query -> (content digest, generated)
+        self.lock = threading.Lock()
+
+
+def index_state(server):
+    st = getattr(server, "_romsync_index", None)
+    if st is None:
+        st = server._romsync_index = IndexState(server)
+    return st
+
+
+def _iso(ts):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+
+
+def _truthy(v):
+    return v is not None and v.strip().lower() in ("1", "true", "yes", "on")
+
+
+def build_index(server, query):
+    """The index document for `query` (a dict of lists as parse_qs gives it), as a dict whose
+    'generated' is '' (the caller stamps it)."""
+    st = index_state(server)
+    systems_q = None
+    if query.get("system"):
+        systems_q = set(s.strip().lower() for v in query["system"] for s in v.split(",") if s.strip())
+    q = (query.get("q") or [""])[0].strip()
+    include_ignored = _truthy((query.get("include_ignored") or [None])[0])
+    want_units = (query.get("units") or ["1"])[0].strip() != "0"
+    minimal = (query.get("fields") or [""])[0].strip().lower() == "min"
+
+    st.rules.refresh()
+    rules = st.rules.rules
+    memo = {}
+    entries = []                    # dicts for every listed file (ignored ones only with include_ignored)
+    for rel in st.tree.refresh():
+        system = rel.split("/", 1)[0] if "/" in rel else ""
+        if systems_q is not None and system.lower() not in systems_q:
+            continue
+        res = ignore_check(rules, rel, False, memo)
+        if res.reserved or (res.ignored and not include_ignored):
+            continue
+        fs = os.path.join(server.roms_root, *rel.split("/"))
+        try:
+            stt = os.stat(fs)
+        except OSError:
+            continue
+        digest = server.rom_hash_lookup(fs, stt)
+        entries.append({"path": rel, "system": system, "size": stt.st_size, "mtime_ns": stt.st_mtime_ns,
+                        "hash": digest, "ignored": res.rule.label() if res.ignored and res.rule else
+                        ("reserved" if res.ignored else None)})
+    # units: from kept (not ignored) files of real system folders only
+    kept = [e for e in entries if not e["ignored"] and e["system"] != ""]
+    sheets = {}
+    for e in kept:
+        if _ext(e["path"]) in SHEET_READ_EXTS:
+            sheets[e["path"]] = st.tree.sheet_text(e["path"], e["size"], e["mtime_ns"])
+    units = group_units([e["path"] for e in kept], sheets)
+    by_path = dict((e["path"], e) for e in entries)
+    for u in units:
+        for f in u["files"]:
+            by_path[f]["unit"] = u["id"]
+        u["size"] = sum(by_path[f]["size"] for f in u["files"])
+    order = None
+    if q:
+        sysnames = sorted(set(e["system"] for e in kept))
+        tiers = unit_tiers(units, q, sysnames)
+        units = [u for u in units if u["id"] in tiers]
+        units.sort(key=lambda u: (tiers[u["id"]], u["title"].lower(), u["id"]))
+        keep = set(f for u in units for f in u["files"])
+        rank = {}
+        for i, u in enumerate(units):
+            for f in u["files"]:
+                rank[f] = i
+        entries = [e for e in entries if e["path"] in keep]
+        entries.sort(key=lambda e: (rank[e["path"]], e["path"]))
+        order = True
+    systems = {}
+    for e in entries:
+        if e["ignored"] or e["system"] == "":
+            continue
+        s = systems.setdefault(e["system"], {"name": e["system"], "files": 0, "units": 0, "bytes": 0})
+        s["files"] += 1
+        s["bytes"] += e["size"]
+    for u in units:
+        if u["system"] in systems:
+            systems[u["system"]]["units"] += 1
+    complete = bool(server.rom_hash_state()["complete"]) and all(e["hash"] is not None for e in entries)
+    files_out = []
+    for e in entries:
+        if minimal:
+            files_out.append({"path": e["path"], "size": e["size"], "hash": e["hash"]})
+            continue
+        etag = rom_etag(e["hash"], e["size"], e["mtime_ns"]) if e["hash"] else None
+        files_out.append({"path": e["path"], "system": e["system"], "size": e["size"],
+                          "mtime": _iso(e["mtime_ns"] // 10 ** 9), "mtime_ns": e["mtime_ns"],
+                          "hash": e["hash"], "etag": etag, "unit": e.get("unit"), "ignored": e["ignored"]})
+    doc = {"version": INDEX_VERSION, "generated": "", "complete": complete,
+           "server_rules": st.rules.as_index_dict(),
+           "systems": sorted(systems.values(), key=lambda s: s["name"].lower()),
+           "files": files_out}
+    if want_units:
+        doc["units"] = [{"id": u["id"], "system": u["system"], "title": u["title"], "kind": u["kind"],
+                         "primary": u["primary"], "files": u["files"], "size": u["size"],
+                         "missing": u["missing"]} for u in (units if order else sorted(
+                             units, key=lambda u: (u["system"].lower(), u["title"].lower(), u["id"])))]
+    return doc
+
+
+def index_response(server, rawquery):
+    """-> (status, headers, body, ctype). 200 with ETag "idx-<16 hex>", or 413 over the size guard.
+    `generated` only moves when the content changed, so an unchanged library keeps its ETag (304)."""
+    query = parse_qs(rawquery or "", keep_blank_values=True)
+    doc = build_index(server, query)
+    st = index_state(server)
+    canon = "&".join(sorted("%s=%s" % (k, ",".join(v)) for k, v in query.items()))
+    digest = hashlib.sha256(json.dumps(doc, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    with st.lock:
+        hit = st.stamps.get(canon)
+        if hit and hit[0] == digest:
+            generated = hit[1]
+        else:
+            generated = _iso(time.time())
+            if len(st.stamps) >= _INDEX_CACHE_MAX:
+                st.stamps.clear()
+            st.stamps[canon] = (digest, generated)
+    doc["generated"] = generated
+    body = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    limit = getattr(server, "roms_index_max_bytes", INDEX_MAX_BYTES)
+    if len(body) > limit:
+        return 413, {}, b"listing too large; ask per system with ?system=psx\n", "text/plain; charset=utf-8"
+    etag = '"idx-%s"' % hashlib.sha256(body).hexdigest()[:16]
+    return 200, {"ETag": etag, "Cache-Control": "no-cache"}, body, "application/json; charset=utf-8"
+
+
+def walk_infinity(server, fs_dir):
+    """Entries below `fs_dir` (a folder under the roms root) for PROPFIND Depth: infinity, as
+    [(abs path, rel path below fs_dir)], dirs before their children. Skips reserved top folders,
+    `.slot-*`, `.upload-*` and paths the server ignore rules ignore. Raises OverflowError past the
+    entry limit (7.1)."""
+    limit = getattr(server, "propfind_infinity_limit", INFINITY_MAX_ENTRIES)
+    root = server.roms_root
+    st = index_state(server)
+    st.rules.refresh()
+    rules = st.rules.rules
+    memo = {}
+    out = []
+    base_rel = os.path.relpath(fs_dir, root).replace(os.sep, "/")
+    base_rel = "" if base_rel == "." else base_rel
+    if base_rel.split("/", 1)[0] in RESERVED_TOP:
+        return out
+
+    def rec(d, rel):
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            return
+        for name in names:
+            if _private_name(name) or (rel == "" and name in RESERVED_TOP) or (rel == "" and name == ".slotignore"):
+                continue
+            child = os.path.join(d, name)
+            crel = (rel + "/" + name) if rel else name
+            is_dir = os.path.isdir(child)
+            if ignore_check(rules, crel, is_dir, memo).ignored:
+                continue
+            out.append((child, crel[len(base_rel) + 1:] if base_rel else crel))
+            if len(out) > limit:
+                raise OverflowError("too many entries")
+            if is_dir:
+                rec(child, crel)
+
+    rec(fs_dir, base_rel)
+    return out
+# ---- end index ----
