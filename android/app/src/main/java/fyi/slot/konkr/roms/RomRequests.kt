@@ -1,0 +1,378 @@
+package fyi.slot.konkr.roms
+
+import fyi.slot.konkr.saves.cloud.DavFailure
+import fyi.slot.konkr.saves.cloud.DavFetched
+import fyi.slot.konkr.saves.cloud.DavOk
+import fyi.slot.konkr.saves.cloud.PutCondition
+import fyi.slot.konkr.saves.cloud.WebDavApi
+import java.io.File
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+/** One entry of `slot-roms/_requests/<device>.json` (10-server.md 8). */
+internal data class RomRequest(
+    val id: String,
+    val op: String,
+    val query: String,
+    val all: Boolean,
+    val system: String?,
+    val yes: Boolean,
+    val dryRun: Boolean,
+    val from: String,
+    val at: String,
+    val note: String,
+) {
+    companion object {
+        fun fromJson(v: Any?): RomRequest {
+            val o = RomJson.obj(v, "request")
+            @Suppress("UNCHECKED_CAST")
+            val args = (o["args"] as? Map<String, Any?>) ?: emptyMap()
+            return RomRequest(
+                id = RomJson.str(o["id"], "id"),
+                op = RomJson.strOrNull(o["op"]) ?: "",
+                query = RomJson.strOrNull(args["query"]) ?: "",
+                all = args["all"] == true,
+                system = RomJson.strOrNull(args["system"])?.takeIf { it.isNotBlank() },
+                yes = o["yes"] == true,
+                dryRun = o["dry_run"] == true,
+                from = RomJson.strOrNull(o["from"]) ?: "",
+                at = RomJson.strOrNull(o["at"]) ?: "",
+                note = RomJson.strOrNull(o["note"]) ?: "",
+            )
+        }
+    }
+}
+
+/** States of a request on the device (`requests` in the status file). */
+internal enum class RomReqState(val wire: String) {
+    QUEUED("queued"), RUNNING("running"), DONE("done"), FAILED("failed"), WAITING("waiting");
+
+    val terminal: Boolean get() = this == DONE || this == FAILED
+
+    companion object {
+        fun fromWire(s: String?): RomReqState = values().firstOrNull { it.wire == s } ?: QUEUED
+    }
+}
+
+/**
+ * What the device did with one request. [needsConfirm]: a `missing` or `sync` posted without `yes` waits for Do It or
+ * Dismiss. [expected] is how many queue items the request created. [cleared]: its entry was removed from the server file.
+ */
+internal data class RomReqEntry(
+    val id: String,
+    val state: RomReqState,
+    val summary: String,
+    val needsConfirm: Boolean = false,
+    val expected: Int = 0,
+    val cleared: Boolean = false,
+)
+
+/**
+ * The device's memory of requests it has already handled (`files/rom-sync/requests.json`), so a request that stays on
+ * the server until it is answered is matched and queued exactly once. Corrupt files start empty.
+ */
+internal class RomRequestTracker(private val file: File? = null) {
+    private val lock = Any()
+    private val entries = LinkedHashMap<String, RomReqEntry>()
+
+    init {
+        val f = file
+        if (f != null && f.isFile) {
+            try {
+                val o = RomJson.obj(RomJson.parse(f.readText(Charsets.UTF_8)), "requests")
+                for (x in RomJson.list(o["entries"], "entries")) {
+                    val e = RomJson.obj(x, "entry")
+                    val en = RomReqEntry(
+                        RomJson.str(e["id"], "id"), RomReqState.fromWire(RomJson.strOrNull(e["state"])),
+                        RomJson.strOrNull(e["summary"]) ?: "", e["needs_confirm"] == true,
+                        (e["expected"] as? Number)?.toInt() ?: 0, e["cleared"] == true)
+                    entries[en.id] = en
+                }
+            } catch (ex: Exception) {
+                entries.clear()
+                try { f.renameTo(File(f.parentFile, f.name + ".corrupt")) } catch (_: Exception) {}
+            }
+        }
+    }
+
+    fun get(id: String): RomReqEntry? = synchronized(lock) { entries[id] }
+
+    fun all(): List<RomReqEntry> = synchronized(lock) { ArrayList(entries.values) }
+
+    fun put(e: RomReqEntry) {
+        synchronized(lock) {
+            entries[e.id] = e
+            // Keep the memory small: at most 40 entries, oldest cleared ones first.
+            while (entries.size > 40) {
+                val victim = entries.values.firstOrNull { it.cleared } ?: break
+                entries.remove(victim.id)
+            }
+            save()
+        }
+    }
+
+    private fun save() {
+        val f = file ?: return
+        val arr = ArrayList<Any?>()
+        for (e in entries.values) {
+            arr.add(linkedMapOf<String, Any?>("id" to e.id, "state" to e.state.wire, "summary" to e.summary,
+                "needs_confirm" to e.needsConfirm, "expected" to e.expected.toLong(), "cleared" to e.cleared))
+        }
+        f.parentFile?.mkdirs()
+        val tmp = File(f.parentFile, "." + f.name + ".tmp")
+        tmp.writeText(RomJson.write(linkedMapOf<String, Any?>("version" to 1L, "entries" to arr)) + "\n", Charsets.UTF_8)
+        try {
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: AtomicMoveNotSupportedException) {
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: IOException) {
+            // A tracker that cannot be saved only costs a repeated match later; never fail a sync for it.
+        }
+    }
+
+    /** Rows for `requests` in the status file. */
+    fun statusRows(): List<RomRequestStatus> = all().filter { !it.cleared }.map { RomRequestStatus(it.id, it.state.wire, it.summary) }
+}
+
+/** What the app's planner did for a request (implemented by the Android glue / RomUi; a fake in tests). */
+internal class RomHostResult(val items: Int, val bytes: Long, val error: String? = null)
+
+internal interface RomRequestHost {
+    /** The server's units (from the cached index) for matching. */
+    fun units(): List<RomUnit>
+
+    /** Plans and enqueues the units (queue items carry [requestId]); [dryRun]: only count. */
+    fun getUnits(unitIds: Set<String>, requestId: String, dryRun: Boolean): RomHostResult
+
+    /** `missing` or `sync` for [system] (null = every non-off system); [dryRun]: only count. An off system is an [RomHostResult.error]. */
+    fun bulk(op: String, system: String?, requestId: String, dryRun: Boolean): RomHostResult
+}
+
+/** One pass over the request queue: what changed. */
+internal class RomRefreshReport(val seen: Int, val started: Int, val error: String?, val unauthorized: Boolean = false)
+
+/**
+ * Reads this device's request queue, acts on new requests (40-app.md 7, D9) and removes finished ones with the
+ * conditional PUT of 10-server.md 8. Pure: the server is a [WebDavApi], planning goes through [host], and Wi-Fi and
+ * charging gates through [gate].
+ */
+internal class RomRequestProcessor(
+    private val api: WebDavApi,
+    device: String,
+    private val tracker: RomRequestTracker,
+    private val host: RomRequestHost,
+    private val gate: () -> RomWait? = { null },
+) {
+    private val dev = RomSyncPlan.sanitizeDevice(device)
+    val path: String get() = "slot-roms/_requests/$dev.json"
+
+    private var etag: String? = null
+    private var raw: Map<String, Any?>? = null
+    private var requests: List<RomRequest> = emptyList()
+
+    /** The requests on the server as of the last read. */
+    fun current(): List<RomRequest> = requests
+
+    private fun load(conditional: Boolean): DavFailure? {
+        return when (val r = api.getIfChanged(path, null, if (conditional) etag else null)) {
+            is DavOk -> when (val v = r.value) {
+                is DavFetched.NotModified -> null
+                is DavFetched.Changed -> {
+                    try {
+                        val o = RomJson.obj(RomJson.parse(String(v.bytes, Charsets.UTF_8)), "requests")
+                        val list = ArrayList<RomRequest>()
+                        for (x in RomJson.list(o["requests"], "requests")) {
+                            try { list.add(RomRequest.fromJson(x)) } catch (_: IllegalArgumentException) { /* skip a malformed entry */ }
+                        }
+                        raw = o
+                        requests = list
+                        etag = v.etag
+                        null
+                    } catch (e: Exception) {
+                        DavFailure.Protocol(200, "unreadable request file")
+                    }
+                }
+            }
+            is DavFailure.NotFound -> { raw = null; requests = emptyList(); etag = null; null }
+            is DavFailure -> r
+        }
+    }
+
+    /** Reads the queue and starts every request not handled before. */
+    fun refresh(): RomRefreshReport {
+        val f = load(true)
+        if (f != null) return RomRefreshReport(0, 0, f.javaClass.simpleName + (if (f.status > 0) " (" + f.status + ")" else ""), f is DavFailure.Unauthorized)
+        var started = 0
+        for (req in requests) {
+            val e = tracker.get(req.id)
+            if (e != null && !(e.state == RomReqState.WAITING && !e.needsConfirm)) continue
+            if (handle(req, confirmed = false)) started++
+        }
+        return RomRefreshReport(requests.size, started, null)
+    }
+
+    private fun set(req: RomRequest, state: RomReqState, summary: String, needsConfirm: Boolean = false, expected: Int = 0) {
+        tracker.put(RomReqEntry(req.id, state, summary, needsConfirm, expected, tracker.get(req.id)?.cleared ?: false))
+    }
+
+    private fun describe(req: RomRequest): String = when (req.op) {
+        "get" -> "get " + req.query
+        "missing" -> "missing " + (req.system ?: "all systems")
+        "sync" -> "sync " + (req.system ?: "")
+        else -> req.op
+    }.trim()
+
+    /** True when the request now has work queued (or waits for confirmation). */
+    private fun handle(req: RomRequest, confirmed: Boolean): Boolean {
+        val label = describe(req)
+        if (req.op != "get" && req.op != "missing" && req.op != "sync") {
+            set(req, RomReqState.FAILED, "unknown request: " + req.op)
+            return false
+        }
+        if (!req.dryRun) {
+            val w = gate()
+            if (w == RomWait.WIFI || w == RomWait.CHARGING) {
+                set(req, RomReqState.WAITING, label + ": waiting for " + (if (w == RomWait.WIFI) "Wi-Fi" else "charging"))
+                return false
+            }
+        }
+        return when (req.op) {
+            "get" -> handleGet(req, label)
+            else -> handleBulk(req, label, confirmed)
+        }
+    }
+
+    private fun handleGet(req: RomRequest, label: String): Boolean {
+        val units = host.units()
+        val systems = units.map { it.system }.distinct()
+        val m = RomNames.match(units.map { it.toCandidate() }, req.query, systems)
+        if (m.ids.isEmpty()) {
+            set(req, RomReqState.FAILED, label + ": no match")
+            return false
+        }
+        if (m.ids.size > 1 && !req.all) {
+            val byId = units.associateBy { it.id }
+            val names = m.ids.take(8).map { id -> byId[id]?.let { it.system + "/" + it.title } ?: id }
+            val more = if (m.ids.size > 8) " and " + (m.ids.size - 8) + " more" else ""
+            set(req, RomReqState.FAILED, label + ": ambiguous, " + m.ids.size + " matches: " + names.joinToString("; ") + more)
+            return false
+        }
+        val res = host.getUnits(m.ids.toSet(), req.id, req.dryRun)
+        return finishPlan(req, label, res)
+    }
+
+    private fun handleBulk(req: RomRequest, label: String, confirmed: Boolean): Boolean {
+        if (req.op == "sync" && req.system == null) {
+            set(req, RomReqState.FAILED, "sync needs a system")
+            return false
+        }
+        if (req.dryRun) return finishPlan(req, label, host.bulk(req.op, req.system, req.id, true))
+        if (!req.yes && !confirmed) {
+            val p = host.bulk(req.op, req.system, req.id, true)
+            if (p.error != null) { set(req, RomReqState.FAILED, label + ": " + p.error); return false }
+            val who = req.from.ifEmpty { "A request" }
+            val what = if (req.op == "missing") "fetch missing " + (req.system ?: "") + " games" else "sync " + req.system
+            set(req, RomReqState.WAITING, "$who asked: ${what.replace("  ", " ")} (${p.items}, ${RomSyncPlan.fmt(p.bytes)})", needsConfirm = true)
+            return true
+        }
+        return finishPlan(req, label, host.bulk(req.op, req.system, req.id, false))
+    }
+
+    private fun finishPlan(req: RomRequest, label: String, res: RomHostResult): Boolean {
+        if (res.error != null) {
+            set(req, RomReqState.FAILED, label + ": " + res.error)
+            return false
+        }
+        if (req.dryRun) {
+            set(req, RomReqState.DONE, "dry run, " + label + ": " + res.items + " files (" + RomSyncPlan.fmt(res.bytes) + ")")
+            return false
+        }
+        if (res.items == 0) {
+            set(req, RomReqState.DONE, label + ": nothing to fetch, already on this device")
+            return false
+        }
+        set(req, RomReqState.QUEUED, label + ": " + res.items + (if (res.items == 1) " file" else " files"), expected = res.items)
+        return true
+    }
+
+    /** "Do It" on a request that waited for confirmation. */
+    fun confirm(id: String): Boolean {
+        val e = tracker.get(id) ?: return false
+        val req = requests.firstOrNull { it.id == id } ?: return false
+        if (!e.needsConfirm) return false
+        return handle(req, confirmed = true)
+    }
+
+    /** "Dismiss": the request is finished without doing anything. */
+    fun dismiss(id: String) {
+        val e = tracker.get(id) ?: return
+        tracker.put(e.copy(state = RomReqState.DONE, summary = e.summary + " (dismissed)", needsConfirm = false))
+    }
+
+    /** Requests that wait for Do It or Dismiss. */
+    fun pendingConfirmations(): List<RomReqEntry> = tracker.all().filter { it.needsConfirm && !it.state.terminal }
+
+    /** Moves running requests along from the queue (items carry the request id). */
+    fun onQueue(items: List<RomQueueItem>) {
+        for (e in tracker.all()) {
+            if (e.state != RomReqState.QUEUED && e.state != RomReqState.RUNNING) continue
+            val mine = items.filter { it.requestId == e.id }
+            if (mine.isEmpty()) continue
+            val failed = mine.firstOrNull { it.state == RomQState.FAILED }
+            val open = mine.any { it.state == RomQState.QUEUED || it.state == RomQState.RUNNING || it.state == RomQState.PAUSED }
+            val label = e.summary.substringBefore(": ")
+            when {
+                open && mine.any { it.state == RomQState.RUNNING } -> if (e.state != RomReqState.RUNNING) tracker.put(e.copy(state = RomReqState.RUNNING))
+                open -> Unit
+                failed != null -> tracker.put(e.copy(state = RomReqState.FAILED, summary = label + ": " + mine.count { it.state == RomQState.FAILED } + " failed, " + (failed.error ?: "error")))
+                mine.size < e.expected -> tracker.put(e.copy(state = RomReqState.FAILED, summary = label + ": " + (e.expected - mine.size) + " of " + e.expected + " files are no longer on the server"))
+                else -> tracker.put(e.copy(state = RomReqState.DONE, summary = label + ": done, " + mine.size + (if (mine.size == 1) " file" else " files")))
+            }
+        }
+    }
+
+    /** A request whose queue items are all gone (dropped on 404) finishes as failed. */
+    fun onItemsDropped(requestId: String, reason: String) {
+        val e = tracker.get(requestId) ?: return
+        if (e.state.terminal) return
+        tracker.put(e.copy(state = RomReqState.FAILED, summary = e.summary.substringBefore(": ") + ": " + reason))
+    }
+
+    /**
+     * Removes every finished request (done or failed) from the server file with a conditional PUT that only drops
+     * entries (10-server.md 8). A stale ETag (412) re-reads and retries up to three times. Returns how many were removed.
+     */
+    fun clearFinished(): Int {
+        for (attempt in 0 until 3) {
+            if (attempt > 0 || raw == null) { if (load(false) != null) return 0 }
+            val base = raw ?: return 0
+            val onServer = requests.map { it.id }.toSet()
+            val finished = tracker.all().filter { it.state.terminal && !it.needsConfirm && it.id in onServer }.map { it.id }.toSet()
+            if (finished.isEmpty()) return 0
+            val tag = etag ?: return 0
+            val kept = ArrayList<Any?>()
+            for (x in RomJson.list(base["requests"], "requests")) {
+                val id = (x as? Map<*, *>)?.get("id") as? String
+                if (id == null || id !in finished) kept.add(x)
+            }
+            val out = LinkedHashMap<String, Any?>(base)
+            out["requests"] = kept
+            val body = (RomJson.write(out) + "\n").toByteArray(Charsets.UTF_8)
+            when (val r = api.romPut(path, body, PutCondition.IfMatch(tag))) {
+                is DavOk -> {
+                    for (id in finished) tracker.get(id)?.let { tracker.put(it.copy(cleared = true)) }
+                    requests = requests.filter { it.id !in finished }
+                    raw = out
+                    etag = r.value.etag
+                    if (etag == null) raw = null
+                    return finished.size
+                }
+                is DavFailure.PreconditionFailed -> { raw = null; etag = null }
+                is DavFailure -> return 0
+            }
+        }
+        return 0
+    }
+}
