@@ -63,6 +63,7 @@ REQUEST_OPS = ("get", "missing", "sync")
 PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'"
 # resumable PUT (10.6)
 UPLOAD_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+FINISH_RANGE_RE = re.compile(r"^\s*bytes\s+\*/(\d+)\s*$", re.I)
 CONTENT_RANGE_RE = re.compile(r"^\s*bytes\s+(\d+)-(\d+)/(\d+)\s*$", re.I)
 PARTS_MAX_AGE = 7 * 86400     # untouched upload sessions are swept after this long (D11)
 PARTS_SWEEP_SECONDS = 3600    # sweep interval (also once at start)
@@ -340,6 +341,8 @@ class SaveServer(ThreadingHTTPServer):
                         and isinstance(v.get("total"), int) and isinstance(v.get("offset"), int)
                         and isinstance(v.get("started"), (int, float)) and isinstance(v.get("touched"), (int, float))):
                     self._parts[uid] = {k: v[k] for k in ("path", "total", "offset", "started", "touched")}
+                    if isinstance(v.get("hash"), str):
+                        self._parts[uid]["hash"] = v["hash"]
         except (OSError, ValueError, KeyError, AttributeError):
             self._parts = {}  # missing or corrupt: unknown parts are swept by age, clients restart from 0
 
@@ -369,6 +372,46 @@ class SaveServer(ThreadingHTTPServer):
                 os.unlink(self.part_path(upload_id))  # our own part file only
             except OSError:
                 pass
+
+    def finish_session(self, uid):
+        """Publish a complete upload session (10.6 step 3). Safe to call again after a failure.
+        Returns (state, message): 'done', 'exists' (target appeared meanwhile; part kept until it expires),
+        'bad' (size or hash wrong; session dropped), 'retry' (could not publish; part and session kept,
+        the next HEAD or chunk request tries again), 'busy' or 'gone'."""
+        with self._parts_lock:
+            sess = self._parts.get(uid)
+            if sess is None:
+                return "gone", "no such upload"
+            if uid in self._parts_busy:
+                return "busy", "a chunk of this upload is being received"
+            total, want, hashed = sess["total"], sess.get("hash", ""), sess.get("hash_ok", False)
+            fs = os.path.join(self.roms_root, *sess["path"].split("/"))
+        part = self.part_path(uid)
+        if self.part_size(uid) != total:
+            self.drop_session(uid)
+            return "bad", "assembled size does not match the announced total"
+        if want and not hashed:
+            try:
+                digest, _, _ = romsync_common.hash_file(part)
+            except OSError as e:
+                sys.stderr.write("upload hash failed: %r\n" % (e,))
+                return "retry", "could not read the assembled upload; retry"
+            if digest.lower() != want:
+                self.drop_session(uid)
+                return "bad", "content hash mismatch; upload discarded"
+            with self._parts_lock:
+                if uid in self._parts:
+                    self._parts[uid]["hash_ok"] = True
+        try:
+            with LOCK:
+                if os.path.exists(fs):
+                    return "exists", "already exists; ROMs are create-only"
+                os.replace(part, fs)  # same volume as the destination: atomic
+        except OSError as e:
+            sys.stderr.write("upload publish failed (will retry): %r\n" % (e,))
+            return "retry", "could not publish the upload; retry"
+        self.drop_session(uid, remove_part=False)
+        return "done", ""
 
     def sweep_parts(self, now=None):
         """Remove upload sessions untouched for parts_max_age, and orphan part files older than that
@@ -535,13 +578,19 @@ class Handler(BaseHTTPRequestHandler):
             if seg in (".", "..") or "/" in seg or "\\" in seg or "\x00" in seg or seg.startswith(TMP_PREFIX) \
                     or any(ord(c) < 32 for c in seg):
                 raise HttpError(400 if seg not in (".", "..") else 403, "refused path segment")
+            if seg[-1] in ". ":
+                raise HttpError(403, "names ending in a dot or space are refused")  # NTFS aliases them
             parts.append(seg)
         base = self.server.root
-        if parts and parts[0] == ROMS_URL[1:]:
+        in_roms = bool(parts) and parts[0].lower() == ROMS_URL[1:]  # NTFS is case-insensitive
+        if in_roms:
             if not self.server.roms_on:
                 raise HttpError(404, "ROM library is switched off (--no-roms)")
-            if any(seg.startswith(".slot-") for seg in parts[1:]):
+            parts[0] = ROMS_URL[1:]  # canonical spelling for every later comparison
+            if any(seg.lower().startswith(".slot-") for seg in parts[1:]):
                 raise HttpError(403, "reserved name")
+            if len(parts) > 1 and parts[1].lower() in RESERVED_TOP:
+                parts[1] = parts[1].lower()
             base = self.server.roms_root
             fs = os.path.join(base, *parts[1:]) if len(parts) > 1 else base
         else:
@@ -549,13 +598,18 @@ class Handler(BaseHTTPRequestHandler):
         real = os.path.realpath(fs)
         if real != base and not real.startswith(base + os.sep):
             raise HttpError(403, "outside root")
+        if not in_roms and self.server.roms_on:
+            rr = self.server.roms_root
+            if real == rr or real.startswith(rr + os.sep) \
+                    or os.path.normcase(real).startswith(os.path.normcase(rr) + os.sep):
+                raise HttpError(403, "the ROM library is only reachable under /slot-roms")
         return fs, "/" + "/".join(parts)
 
     @staticmethod
     def _rom_rel(url):
         """Path segments below /slot-roms (a list, maybe empty), or None when `url` is not under it."""
         parts = [p for p in url.split("/") if p]
-        if parts and parts[0] == ROMS_URL[1:]:
+        if parts and parts[0].lower() == ROMS_URL[1:]:
             return parts[1:]
         return None
 
@@ -905,6 +959,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(409, "upload id belongs to another file")
             touched = sess["touched"] if sess is not None else time.time()
         held = self.server.part_size(uid) if sess is not None else 0
+        if sess is not None and held == sess["total"]:
+            # a complete session whose publish failed earlier: retry it now (never leave it wedged)
+            state, msg = self.server.finish_session(uid)
+            if state == "done":
+                self._send(201, headers={"ETag": self.server.etag_for(fs), "Slot-Upload-Offset": str(held)})
+                return
+            if state == "exists":
+                raise HttpError(412, msg)
+            if state == "bad":
+                held = 0
         self._send(200, headers={"Slot-Upload-Offset": str(held), "Slot-Upload-Expires": self._expires(touched)})
 
     def _resumable_put(self, fs, rel):
@@ -912,7 +976,12 @@ class Handler(BaseHTTPRequestHandler):
         the target is ROM content and that If-None-Match: * is present."""
         srv = self.server
         uid = self._upload_id()
-        m = CONTENT_RANGE_RE.match(self.headers.get("Content-Range") or "")
+        crh = self.headers.get("Content-Range") or ""
+        mz = FINISH_RANGE_RE.match(crh)
+        if mz:  # zero-length final PUT "bytes */total": only (re)tries the publish of a complete session
+            self._finish_only(uid, fs, rel, int(mz.group(1)))
+            return
+        m = CONTENT_RANGE_RE.match(crh)
         if not m:
             raise HttpError(400, "Content-Range: bytes first-last/total required with Slot-Upload-Id")
         first, last, total = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -934,15 +1003,40 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(412, "already exists; ROMs are create-only")
         rel_s = "/".join(rel)
         now = time.time()
+        stale = []
         with srv._parts_lock:
             sess = srv._parts.get(uid)
             if sess is not None:
                 if sess["path"].lower() != rel_s.lower() or sess["total"] != total:
                     raise HttpError(409, "upload id belongs to another file or size")
             else:
-                for other in srv._parts.values():
-                    if other["path"].lower() == rel_s.lower():
-                        raise HttpError(409, "another upload of this path is in progress")
+                stale = [u for u, o in srv._parts.items() if o["path"].lower() == rel_s.lower()]
+        if sess is None and stale:
+            # a finished-but-unpublished session of this path must not block a new id forever
+            for u in stale:
+                if srv.part_size(u) == srv._parts.get(u, {}).get("total", -1):
+                    srv.finish_session(u)
+                    with srv._parts_lock:
+                        still = u in srv._parts
+                    if still and not os.path.exists(fs):
+                        srv.drop_session(u)  # could not publish: the new upload replaces it
+            if os.path.exists(fs):
+                raise HttpError(412, "already exists; ROMs are create-only")
+            with srv._parts_lock:
+                if any(o["path"].lower() == rel_s.lower() for o in srv._parts.values()):
+                    raise HttpError(409, "another upload of this path is in progress")
+        with srv._parts_lock:
+            sess = srv._parts.get(uid)
+            held = srv.part_size(uid) if sess is not None else 0
+            if sess is not None and held == sess["total"] and uid not in srv._parts_busy:
+                complete = True
+            else:
+                complete = False
+        if complete:
+            self._finish_upload(uid, fs, total)  # the final chunk was already received: retry the publish
+            return
+        with srv._parts_lock:
+            sess = srv._parts.get(uid)
             held = srv.part_size(uid) if sess is not None else 0
             hdrs = {"Slot-Upload-Offset": str(held)}
             if uid in srv._parts_busy:
@@ -977,6 +1071,9 @@ class Handler(BaseHTTPRequestHandler):
             with srv._parts_lock:
                 sess["offset"] = last + 1
                 sess["touched"] = time.time()
+                if last + 1 == total:
+                    sess["hash"] = (self.headers.get("Slot-Content-Hash") or "").strip().lower()
+                    sess.pop("hash_ok", None)
                 srv.parts_save()
                 touched = sess["touched"]
         finally:
@@ -987,6 +1084,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._finish_upload(uid, fs, total)
 
+    def _finish_only(self, uid, fs, rel, total):
+        """Zero-length final PUT (Content-Range: bytes */total): retry the publish of a complete session."""
+        cl = self.headers.get("Content-Length")
+        if (cl is not None and cl != "0") or self.headers.get("Transfer-Encoding"):
+            raise HttpError(400, "a bytes */total request has no body")
+        rel_s = "/".join(rel).lower()
+        if os.path.exists(fs):
+            raise HttpError(412, "already exists; ROMs are create-only")
+        with self.server._parts_lock:
+            sess = self.server._parts.get(uid)
+            if sess is None or sess["path"].lower() != rel_s or sess["total"] != total:
+                raise HttpError(409, "no such upload for this file and size", {"Slot-Upload-Offset": "0"})
+        held = self.server.part_size(uid)
+        if held != total:
+            raise HttpError(409, "upload is not complete", {"Slot-Upload-Offset": str(held)})
+        self._finish_upload(uid, fs, total)
+
     def _read_chunk(self, sink, expect):
         """Stream the request body into `sink`; returns the byte count. 413 if it exceeds `expect`."""
         before = sink.tell()
@@ -994,24 +1108,20 @@ class Handler(BaseHTTPRequestHandler):
         return sink.tell() - before
 
     def _finish_upload(self, uid, fs, total):
-        """The chunk with last + 1 == total arrived: verify, then atomically publish (10.6 step 3)."""
+        """The chunk with last + 1 == total arrived (or a retry): verify, then atomically publish (10.6 step 3)."""
         srv = self.server
-        part = srv.part_path(uid)
-        if srv.part_size(uid) != total:
-            srv.drop_session(uid)
-            raise HttpError(422, "assembled size does not match the announced total")
-        want = (self.headers.get("Slot-Content-Hash") or "").strip().lower()
-        if want:
-            digest, _, _ = romsync_common.hash_file(part)
-            if digest.lower() != want:
-                srv.drop_session(uid)
-                raise HttpError(422, "content hash mismatch; upload discarded")
-        with LOCK:
-            if os.path.exists(fs):  # another device created it meanwhile: keep the part until it expires
-                raise HttpError(412, "already exists; ROMs are create-only")
-            os.replace(part, fs)  # same volume as the destination: atomic
-        srv.drop_session(uid, remove_part=False)
-        self._send(201, headers={"ETag": srv.etag_for(fs)})
+        state, msg = srv.finish_session(uid)
+        if state == "done":
+            self._send(201, headers={"ETag": srv.etag_for(fs), "Slot-Upload-Offset": str(total)})
+        elif state == "exists":
+            raise HttpError(412, msg)
+        elif state == "bad":
+            raise HttpError(422, msg)
+        elif state == "busy":
+            raise HttpError(409, msg, {"Slot-Upload-Offset": str(total)})
+        else:  # retry / gone: the session stays complete; HEAD or any chunk request tries again
+            raise HttpError(500, msg + " (HEAD this upload or resend the final request)",
+                            {"Slot-Upload-Offset": str(total)})
 
     def h_mkcol(self):
         body = self._read_body()
@@ -1266,7 +1376,14 @@ function run(){var t=box.value.toLowerCase().trim();
 for(var i=0;i<rows.length;i++){rows[i].hidden=t!==''&&rows[i].getAttribute('data-q').indexOf(t)<0;}
 for(var j=0;j<secs.length;j++){var any=false,r=secs[j].querySelectorAll('details.unit');
 for(var k=0;k<r.length;k++){if(!r[k].hidden){any=true;break;}}secs[j].hidden=!any&&t!=='';}}
-box.addEventListener('input',run);run();})();"""
+box.addEventListener('input',run);run();
+function go(){var u=[],t=box.value.trim(),f=document.getElementById('sf');
+if(t)u.push('q='+encodeURIComponent(t));
+if(f&&f.getAttribute('data-system'))u.push('system='+encodeURIComponent(f.getAttribute('data-system')));
+if(f&&f.getAttribute('data-ignored')==='1')u.push('ignored=1');
+location.href='/roms/'+(u.length?'?'+u.join('&'):'');}
+box.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();go();}});
+var b=document.getElementById('go');if(b)b.addEventListener('click',go);})();"""
 
 
 def _human_bytes(n):
@@ -1354,14 +1471,11 @@ def render_roms_page(server, rawquery):
     out = []
     sys_filter = (qs.get("system") or [""])[0]
     out.append("<h1>slot-roms library</h1>")
-    out.append('<form method="get" action="/roms/"><input type="search" id="q" name="q" value="%s" '
-               'placeholder="Search games" autofocus> ' % _e(text))
-    if sys_filter:
-        out.append('<input type="hidden" name="system" value="%s">' % _e(sys_filter))
-    if show_ign:
-        out.append('<input type="hidden" name="ignored" value="1">')
-    out.append('<button type="submit">Search</button> <a href="/roms/%s">all systems</a> '
-               '<a href="/roms/?ignored=%d%s">%s ignored files</a></form>' % (
+    out.append('<div id="sf" data-system="%s" data-ignored="%d"><input type="search" id="q" value="%s" '
+               'placeholder="Search games (Enter searches the server)" autofocus> ' % (
+                   _e(sys_filter), 1 if show_ign else 0, _e(text)))
+    out.append('<button type="button" id="go">Search</button> <a href="/roms/%s">all systems</a> '
+               '<a href="/roms/?ignored=%d%s">%s ignored files</a></div>' % (
                    "" if not text else "?q=" + quote(text), 0 if show_ign else 1,
                    ("&amp;q=" + _e(quote(text))) if text else "", "hide" if show_ign else "show"))
     if not doc["complete"]:
