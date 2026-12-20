@@ -27,6 +27,7 @@ import fyi.slot.konkr.roms.RomRootStatus
 import fyi.slot.konkr.roms.RomRun
 import fyi.slot.konkr.roms.RomServerFile
 import fyi.slot.konkr.roms.RomServerIndexCache
+import fyi.slot.konkr.roms.serverShelfDirs
 import fyi.slot.konkr.roms.RomSetStore
 import fyi.slot.konkr.roms.RomSyncPlan
 import fyi.slot.konkr.roms.RomSyncPrefs

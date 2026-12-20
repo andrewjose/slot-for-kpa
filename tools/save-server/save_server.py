@@ -1042,11 +1042,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise HttpError(412, "already exists; ROMs are create-only")
             # a cancelled or abandoned upload of this path (idle, no chunk in flight) must not block a new id
             for u in stale:
-                with srv._parts_lock:
+                with srv._parts_lock:  # check and remove in one step: a chunk cannot start in between
                     o = srv._parts.get(u)
                     idle = o is not None and u not in srv._parts_busy and now - o["touched"] > STALE_UPLOAD_SECONDS
+                    if idle:
+                        srv._parts.pop(u, None)
+                        srv.parts_save()
                 if idle:
-                    srv.drop_session(u)
+                    srv.drop_session(u)  # the session is already gone: this only removes the part file
             with srv._parts_lock:
                 if any(o["path"].lower() == rel_s.lower() for o in srv._parts.values()):
                     raise HttpError(409, "another upload of this path is in progress")
