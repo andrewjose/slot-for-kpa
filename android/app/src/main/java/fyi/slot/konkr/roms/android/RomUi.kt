@@ -42,7 +42,8 @@ import java.util.concurrent.Executors
  */
 internal class RomUi(
     private val activity: Activity,
-    private val gameLoader: Executor,
+    /** Not used by ROM Sync any more (test4, 7f: Clean Up runs on "slot-rom-ui"); kept so MainActivity's call stays. */
+    @Suppress("unused") private val gameLoader: Executor,
     private val uiHandler: Handler,
     private val isPlaying: () -> Boolean,
     private val cloudPrefs: CloudPrefs,
@@ -65,8 +66,9 @@ internal class RomUi(
     }
 
     private val cleanUp: RomCleanUpPage by lazy {
+        // Its server fetch and deletes run on ROM Sync's own thread, never on the game loader (test4, 7f).
         RomCleanUpPage(
-            activity, gameLoader, uiHandler, store,
+            activity, net, uiHandler, store,
             { cloudPrefs.url },
             { core.fetchListing() },
             { path -> ignoreSet().check(path, false).ignored },

@@ -31,7 +31,8 @@ import java.util.concurrent.Executor
  */
 internal class RomCleanUpPage(
     private val activity: Activity,
-    private val gameLoader: Executor,
+    /** The background thread for the server fetch and the deletes ("slot-rom-ui", RomUi's own executor). */
+    private val worker: Executor,
     private val uiHandler: Handler,
     private val store: RomSyncStore,
     private val serverKey: () -> String,
@@ -49,10 +50,10 @@ internal class RomCleanUpPage(
         if (alive()) SlotToast.makeText(activity, text, Toast.LENGTH_LONG).show()
     }
 
-    /** Opens the page: checks the listing on the loader thread, then shows the dialog on the UI thread. */
+    /** Opens the page: checks the listing on [worker], then shows the dialog on the UI thread. */
     fun show(then: () -> Unit = {}) {
         toast("Checking the server...")
-        gameLoader.execute {
+        worker.execute {
             val result: RomCleanUpResult
             try {
                 val index = store.loadIndex(serverKey()).value
@@ -121,7 +122,7 @@ internal class RomCleanUpPage(
         c.addButton("CANCEL") { c.dismiss() }
         c.addButton("REMOVE") {
             c.setBusy(true)
-            gameLoader.execute {
+            worker.execute {
                 try {
                     val index = store.loadIndex(serverKey()).value
                     val report = RomCleanUp.remove(chosen, index, store) { deleteLocal(it) }
