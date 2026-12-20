@@ -8,6 +8,7 @@ on:
       - 'crates/slot-gfx/**'
       - '.github/workflows/checks.yml'
       - 'tools/**'
+      - 'docs/rom-sync-spec/**'
   workflow_dispatch:
 
 permissions:
