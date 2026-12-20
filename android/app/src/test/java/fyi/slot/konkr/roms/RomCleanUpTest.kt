@@ -85,6 +85,7 @@ class RomCleanUpTest {
         assertEquals(30L, fear.bytes)
         assertEquals("2026-12-01T10:00:00Z", fear.lastSynced)
         val store = RomSyncStore(tmp.newFolder("state"))
+        store.saveIndex(idx)                         // the page loads the index from the store (test4: only removed entries are written back)
         val rep = RomCleanUp.remove(listOf(fear), idx, store) { File(it.local!!).delete() }
         assertEquals(1, rep.removedUnits)
         assertEquals(2, rep.removedFiles)

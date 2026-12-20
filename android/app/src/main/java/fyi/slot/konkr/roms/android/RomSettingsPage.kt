@@ -194,7 +194,7 @@ internal class RomSettingsPage(
         for (e in removed.paths.values.toList()) {
             d.addCard(listOf(e.path, RomSyncPlan.fmt(e.size) + " \u00b7 removed " + e.removed.substringBefore('T'))) {
                 removed.forget(e.path)
-                romUi.store.saveRemoved(removed)
+                romUi.store.editRemoved { it.forget(e.path) }
                 romUi.toast("Forgot " + e.path.substringAfterLast('/') + ".")
                 d.dismiss(); removedPage()
             }
@@ -212,7 +212,7 @@ internal class RomSettingsPage(
         for (p in lo.paths.values.toList()) {
             d.addCard(listOf(p, "Tap to allow upload")) {
                 lo.remove(p)
-                romUi.store.saveLocalOnly(lo)
+                romUi.store.editLocalOnly { it.remove(p) }
                 d.dismiss(); localOnlyPage()
             }
         }

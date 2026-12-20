@@ -136,12 +136,14 @@ internal object RomCleanUp {
         var files = 0
         var bytes = 0L
         val failed = ArrayList<String>()
+        val gone = ArrayList<String>()
         for (g in items) {
             var allOk = true
             for (e in g.files) {
                 val ok = try { delete(e) } catch (x: Exception) { false }
                 if (ok) {
                     index.remove(e.path)
+                    gone.add(e.path)
                     files++
                     bytes += e.size
                 } else {
@@ -151,7 +153,8 @@ internal object RomCleanUp {
             }
             if (allOk) units++
         }
-        if (store != null && files > 0) store.saveIndex(index)
+        // Only the removed entries leave the current index file (test4, 7a): never a save of a stale copy.
+        if (store != null && gone.isNotEmpty()) store.editIndex(index.server.ifEmpty { null }) { cur -> var any = false; for (p in gone) if (cur.remove(p) != null) any = true; any }
         return RomRemoveReport(units, files, bytes, failed)
     }
 }

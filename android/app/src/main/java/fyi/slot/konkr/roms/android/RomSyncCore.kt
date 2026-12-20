@@ -260,31 +260,39 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
         RomPlanned(plan, input, folders, data)
     }
 
-    /** Records what the plan learned: bases of identical files, cached hashes, files found removed. */
+    /**
+     * Records what the plan learned: bases of identical files, cached hashes, files found removed. Each change is
+     * applied to the current state file under the store's lock (test4, 7a), never by saving the plan's own copy,
+     * which may be minutes old by now (a transfer may have recorded entries meanwhile).
+     */
     private fun applyPlanState(plan: RomPlan, input: RomPlanInput) {
         try {
-            val idx = input.state
-            var changed = false
             val localByKey = HashMap<String, RomLocalFile>()
             for (f in input.local) localByKey[romKey(f.path)] = f
-            for (b in plan.newBases) {
-                val l = localByKey[romKey(b.path)] ?: continue
-                val cur = idx.get(b.path)
-                idx.put(RomIndexEntry(b.path, l.ref, l.size, l.mtime, b.hash, b.hash, cur?.origin ?: "matched", cur?.synced))
-                changed = true
+            if (plan.newBases.isNotEmpty() || plan.hashNotes.isNotEmpty()) {
+                store.editIndex(cloudPrefs.url) { idx ->
+                    var changed = false
+                    for (b in plan.newBases) {
+                        val l = localByKey[romKey(b.path)] ?: continue
+                        val cur = idx.get(b.path)
+                        idx.put(RomIndexEntry(b.path, l.ref, l.size, l.mtime, b.hash, b.hash, cur?.origin ?: "matched", cur?.synced))
+                        changed = true
+                    }
+                    for (n in plan.hashNotes) {
+                        val cur = idx.get(n.path) ?: continue
+                        if (cur.base == null) continue
+                        idx.put(cur.copy(hash = n.hash, size = n.size, mtime = n.mtime, local = localByKey[romKey(n.path)]?.ref ?: cur.local))
+                        changed = true
+                    }
+                    changed
+                }
             }
-            for (n in plan.hashNotes) {
-                val cur = idx.get(n.path) ?: continue
-                if (cur.base == null) continue
-                idx.put(cur.copy(hash = n.hash, size = n.size, mtime = n.mtime, local = localByKey[romKey(n.path)]?.ref ?: cur.local))
-                changed = true
-            }
-            if (changed) store.saveIndex(idx)
             if (plan.newlyRemoved.isNotEmpty()) {
-                val removed = input.removedHere
                 val stamp = nowIso()
-                for (e in plan.newlyRemoved) removed.record(e.copy(removed = stamp))
-                store.saveRemoved(removed)
+                store.editRemoved { removed ->
+                    for (e in plan.newlyRemoved) removed.record(e.copy(removed = stamp))
+                    true
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "plan state not saved: " + e.javaClass.simpleName)
@@ -339,7 +347,8 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
                 if (RomLocal.move(ctx, f.ref, toTarget)) {
                     movedTo[romKey(to)] = toTarget
                     try {
-                        if (p.input.state.remove(from) != null) store.saveIndex(p.input.state)
+                        p.input.state.remove(from)
+                        store.editIndex(cloudPrefs.url) { it.remove(from) != null }
                     } catch (e: Exception) {
                         // the index is rebuilt by the next pass
                     }
@@ -414,10 +423,11 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
 
     /** Applies a first-push answer (30-operations.md 7.3) to local-only and the prefs. */
     fun answerFirstPush(a: RomFirstPush, ans: RomSyncPlan.FirstPushAnswer) = synchronized(lock) {
-        val lo = store.loadLocalOnly().value
         val answered = prefs.pushAnswered().toMutableSet()
-        RomSyncPlan.applyFirstPush(a, ans, lo, answered)
-        store.saveLocalOnly(lo)
+        store.editLocalOnly { lo ->
+            RomSyncPlan.applyFirstPush(a, ans, lo, answered)
+            ans == RomSyncPlan.FirstPushAnswer.KEEP_LOCAL
+        }
         prefs.setPushAnswered(answered)
     }
 

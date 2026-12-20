@@ -398,7 +398,17 @@ internal class RomSyncStore(private val dir: File) {
         const val REMOVED = "removed-here.json"
         const val LOCAL_ONLY = "local-only.json"
         const val SERVER_INDEX = "server-index.json"
+
+        /** One lock per state folder for the whole process: every RomSyncStore of the same folder shares it. */
+        private val LOCKS = java.util.concurrent.ConcurrentHashMap<String, Any>()
     }
+
+    /**
+     * Serialises every read-modify-write of index.json, removed-here.json and local-only.json (test4, review 7a): the
+     * transfer thread, the planner, the Server Library and the pages each build their own RomSyncStore, so the lock
+     * is per folder, not per object.
+     */
+    private val lock: Any = LOCKS.computeIfAbsent(dir.absoluteFile.path) { Any() }
 
     private fun <T> load(name: String, empty: () -> T, parse: (Any?) -> T): RomLoaded<T> {
         val f = File(dir, name)
@@ -435,17 +445,41 @@ internal class RomSyncStore(private val dir: File) {
     }
 
     /** Loads the index for [server]; a different recorded server clears every base (and is saved). */
-    fun loadIndex(server: String): RomLoaded<RomSyncIndex> {
+    fun loadIndex(server: String): RomLoaded<RomSyncIndex> = synchronized(lock) {
         val r = load(INDEX, { RomSyncIndex(server) }, { RomSyncIndex.fromJson(it) })
         if (r.value.useServer(server)) saveIndex(r.value)
-        return r
+        r
     }
 
-    fun saveIndex(i: RomSyncIndex) = save(INDEX, i.toJson())
+    fun saveIndex(i: RomSyncIndex) = synchronized(lock) { save(INDEX, i.toJson()) }
     fun loadRemoved(): RomLoaded<RomRemovedHere> = load(REMOVED, { RomRemovedHere() }, { RomRemovedHere.fromJson(it) })
-    fun saveRemoved(r: RomRemovedHere) = save(REMOVED, r.toJson())
+    fun saveRemoved(r: RomRemovedHere) = synchronized(lock) { save(REMOVED, r.toJson()) }
     fun loadLocalOnly(): RomLoaded<RomLocalOnly> = load(LOCAL_ONLY, { RomLocalOnly() }, { RomLocalOnly.fromJson(it) })
-    fun saveLocalOnly(l: RomLocalOnly) = save(LOCAL_ONLY, l.toJson())
+    fun saveLocalOnly(l: RomLocalOnly) = synchronized(lock) { save(LOCAL_ONLY, l.toJson()) }
+
+    /**
+     * Read-modify-write of the index under the folder's lock: loads the current file, applies [change] (true when it
+     * changed something) and saves only then. Callers change just their own entries on the fresh copy, so a writer
+     * never puts back a stale copy over another writer's entries. [server] null keeps the recorded server (no base
+     * is cleared). Returns whether it saved.
+     */
+    fun editIndex(server: String?, change: (RomSyncIndex) -> Boolean): Boolean = synchronized(lock) {
+        val idx = if (server != null) loadIndex(server).value
+            else load(INDEX, { RomSyncIndex("") }, { RomSyncIndex.fromJson(it) }).value
+        if (change(idx)) { save(INDEX, idx.toJson()); true } else false
+    }
+
+    /** [editIndex] for removed-here.json. */
+    fun editRemoved(change: (RomRemovedHere) -> Boolean): Boolean = synchronized(lock) {
+        val r = loadRemoved().value
+        if (change(r)) { save(REMOVED, r.toJson()); true } else false
+    }
+
+    /** [editIndex] for local-only.json. */
+    fun editLocalOnly(change: (RomLocalOnly) -> Boolean): Boolean = synchronized(lock) {
+        val l = loadLocalOnly().value
+        if (change(l)) { save(LOCAL_ONLY, l.toJson()); true } else false
+    }
     fun loadServerIndex(): RomLoaded<RomServerIndexCache?> = load(SERVER_INDEX, { null }, { RomServerIndexCache.fromJson(it) })
     fun saveServerIndex(c: RomServerIndexCache) = save(SERVER_INDEX, c.toJson())
 }

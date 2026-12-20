@@ -870,10 +870,12 @@ class ServerLibraryActivity : Activity() {
         fun answer(a: RomSyncPlan.FirstPushAnswer) {
             d.dismiss()
             loader.execute {
-                val localOnly = store.loadLocalOnly().value
                 val answered = HashSet(answeredSystems())
-                val pushNow = RomSyncPlan.applyFirstPush(ask, a, localOnly, answered)
-                if (a == RomSyncPlan.FirstPushAnswer.KEEP_LOCAL) store.saveLocalOnly(localOnly)
+                var pushNow = false
+                store.editLocalOnly { localOnly ->
+                    pushNow = RomSyncPlan.applyFirstPush(ask, a, localOnly, answered)
+                    a == RomSyncPlan.FirstPushAnswer.KEEP_LOCAL
+                }
                 if (a != RomSyncPlan.FirstPushAnswer.NOT_NOW) setAnswered(answered)
                 ui.post { if (alive()) { if (pushNow || a == RomSyncPlan.FirstPushAnswer.KEEP_LOCAL) prepareSync(sys) } }
             }
@@ -910,19 +912,24 @@ class ServerLibraryActivity : Activity() {
                 val queue = RomRuntime.queue(applicationContext)
                 for (item in items) queue.add(item)
                 if (bookkeeping) {
-                    val removed = store.loadRemoved().value
-                    for (e in plan.newlyRemoved) removed.record(e)
-                    if (plan.newlyRemoved.isNotEmpty()) store.saveRemoved(removed)
+                    // Only the plan's own findings go into the current state files, under the store's lock (test4, 7a).
+                    if (plan.newlyRemoved.isNotEmpty()) store.editRemoved { removed ->
+                        for (e in plan.newlyRemoved) removed.record(e)
+                        true
+                    }
                     if (plan.newBases.isNotEmpty()) {
-                        val st = store.loadIndex(serverKey).value
                         val byKey = HashMap<String, RomLocalFile>()
                         for (f in local) byKey[romKey(f.path)] = f
                         val stamp = RomTime.iso(System.currentTimeMillis())
-                        for (b in plan.newBases) {
-                            val f = byKey[romKey(b.path)] ?: continue
-                            st.put(RomIndexEntry(b.path, f.ref, f.size, f.mtime, b.hash, b.hash, "matched", stamp))
+                        store.editIndex(serverKey) { st ->
+                            var changed = false
+                            for (b in plan.newBases) {
+                                val f = byKey[romKey(b.path)] ?: continue
+                                st.put(RomIndexEntry(b.path, f.ref, f.size, f.mtime, b.hash, b.hash, "matched", stamp))
+                                changed = true
+                            }
+                            changed
                         }
-                        store.saveIndex(st)
                     }
                 }
                 if (items.isEmpty()) { toast("Nothing to transfer."); return@execute }

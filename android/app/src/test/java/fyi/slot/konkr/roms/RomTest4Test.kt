@@ -49,4 +49,36 @@ class RomTest4Test {
         assertEquals("PSX is On demand again.", RomUiText.modeRestored("psx", before))
         assertFalse(RomUiText.modeChanged("gba", RomMode.OFF, RomMode.AUTO).contains("skip"))
     }
+
+    @Test fun stateEditsAreSerialisedAndNeverPutBackAStaleCopy() {
+        val dir = java.nio.file.Files.createTempDirectory("rs-t4").toFile()
+        try {
+            val a = RomSyncStore(dir)
+            val b = RomSyncStore(dir)                                   // another object on the same folder shares the lock
+            val stale = a.loadIndex("https://pc").value                 // a planner's copy from before
+            RomIndexRecorder(b, "https://pc") { 0L }.record(
+                RomQueueItem("q1", "get", "psx/Done.chd", null, 5, "\"e\"", "sha256:aa", "/x/Done.chd", state = RomQState.DONE), 1L)
+            stale.put(RomIndexEntry("gba/Mine.gba", null, 1, 1, "sha256:bb", "sha256:bb", "matched", null))
+            a.editIndex("https://pc") { it.put(stale.get("gba/Mine.gba")!!); true }   // only the changed entry goes in
+            val now = a.loadIndex("https://pc").value
+            assertTrue(now.get("psx/Done.chd") != null)                // the recorder's entry survived
+            assertTrue(now.get("gba/Mine.gba") != null)
+            // many writers at once: every entry lands
+            val threads = (0 until 8).map { t ->
+                Thread {
+                    val s = RomSyncStore(dir)
+                    for (k in 0 until 40) s.editIndex("https://pc") { it.put(RomIndexEntry("nes/t$t-$k.nes", null, 1, 1, null, "sha256:cc", "matched", null)); true }
+                    for (k in 0 until 10) s.editRemoved { it.record(RomRemovedEntry("snes/r$t-$k.sfc", 1, null, "x", "app")); true }
+                }
+            }
+            threads.forEach { it.start() }
+            threads.forEach { it.join() }
+            assertEquals(2 + 8 * 40, a.loadIndex("https://pc").value.entries.size)
+            assertEquals(8 * 10, a.loadRemoved().value.paths.size)
+            assertFalse(a.editLocalOnly { false })                      // no change: no write
+            assertFalse(java.io.File(dir, RomSyncStore.LOCAL_ONLY).exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
