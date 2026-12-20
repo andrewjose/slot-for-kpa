@@ -61,6 +61,8 @@ import android.os.Bundle
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.saves.LaunchWindow
 import fyi.slot.konkr.saves.android.SaveUi
+import fyi.slot.konkr.roms.RomTransferGate
+import fyi.slot.konkr.roms.android.RomUi
 import fyi.slot.konkr.saves.cloud.android.CloudUi
 import android.hardware.input.InputManager
 import android.view.InputDevice
@@ -311,6 +313,16 @@ open class MainActivity : Activity() {
         CloudUi(this, gameLoader, uiHandler,
             { LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime()) },
             saveUi)
+    }
+
+    /** ROM Sync (WP-12): the settings page, the Server Library entry, Clean Up ROMs, the hooks and the status icon. */
+    private val romUi by lazy {
+        RomUi(this, gameLoader, uiHandler,
+            { LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime()) },
+            cloudUi.prefs,
+            { romRoots() },
+            { scanLibrary(romRoots(), quiet = true) },
+            { cloudUi.showPage() })
     }
 
     // Audio focus while a game is in (review 2026-11-29): a call, another
@@ -812,6 +824,7 @@ open class MainActivity : Activity() {
             // Changed ROM indexes are applied only when the GL engine is
             // back on its idle carousel, never during a game or its launch.
             publishPendingLibraryIfIdle()
+            RomTransferGate.playing = LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime())
             pollSystemStatus()
             if (::shelfStatus.isInitialized) {
                 val flags = nativeShelfIndicatorFlags()
@@ -979,6 +992,16 @@ open class MainActivity : Activity() {
                 }
                 56 -> try { saveUi.importSaves() } catch (error: Exception) {
                     Log.e(TAG, "Cannot open Import Saves", error)
+                }
+                // Library > ROM Sync, Server Library, Clean Up ROMs (WP-12).
+                61 -> try { romUi.showSettings() } catch (error: Exception) {
+                    Log.e(TAG, "Cannot open ROM Sync", error)
+                }
+                62 -> try { romUi.showServerLibrary() } catch (error: Exception) {
+                    Log.e(TAG, "Cannot open the Server Library", error)
+                }
+                63 -> try { romUi.showCleanUp() } catch (error: Exception) {
+                    Log.e(TAG, "Cannot open Clean Up ROMs", error)
                 }
                 // Library > Cloud Saves (3.0.17 G).
                 57 -> try { cloudUi.showPage() } catch (error: Exception) {
@@ -1424,6 +1447,8 @@ open class MainActivity : Activity() {
         val frame = FrameLayout(this)
         frame.addView(view.surfaceView, FrameLayout.LayoutParams(-1, -1))
         shelfStatus = SlotStatusIndicators(this, frame)
+        // ROM Sync: hooks, the 6 h job and a quick request check, once the window is up.
+        uiHandler.post { try { romUi.start() } catch (error: Exception) { Log.w(TAG, "ROM Sync start failed", error) } }
         taskIndicators = SlotShelfTaskIndicators(this, frame)
         libraryRefreshIndicator = taskIndicators.library
         autoLabelIndicator = taskIndicators.labels

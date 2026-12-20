@@ -28,6 +28,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.core.graphics.PathParser
 import fyi.slot.konkr.saves.cloud.CloudIndicator
+import fyi.slot.konkr.roms.RomIndicator
+import fyi.slot.konkr.roms.RomStatusHub
 import fyi.slot.konkr.saves.cloud.CloudStatusHub
 import java.net.HttpURLConnection
 import java.net.URL
@@ -81,6 +83,7 @@ internal class SlotStatusIndicators(
     private val syncthing = StatusGlyph(host, StatusGlyph.SYNCTHING)
     private val ra = StatusGlyph(host, StatusGlyph.TROPHY)
     private val cloud = StatusGlyph(host, StatusGlyph.CLOUD_DONE)
+    private val roms = StatusGlyph(host, StatusGlyph.ROM_DOWN)
     private val wifi = StatusGlyph(host, StatusGlyph.WIFI)
     private val bluetooth = StatusGlyph(host, StatusGlyph.BLUETOOTH)
     private val worker = Executors.newSingleThreadExecutor { task ->
@@ -142,6 +145,7 @@ internal class SlotStatusIndicators(
         add(left, basicsync)
         add(left, syncthing)
         add(left, ra)
+        add(right, roms)
         add(right, cloud)
         add(right, wifi)
         add(right, bluetooth)
@@ -440,7 +444,7 @@ internal class SlotStatusIndicators(
         val runningOnly = flags and 128 != 0
         place(flags and 32 != 0, flags and 64 != 0, (flags shr 10) and 0xff, (flags shr 18) and 0xff)
         val darkInk = flags and 256 != 0
-        for (glyph in listOf(sleep, basicsync, syncthing, ra, cloud, wifi, bluetooth)) glyph.darkInk = darkInk
+        for (glyph in listOf(sleep, basicsync, syncthing, ra, roms, cloud, wifi, bluetooth)) glyph.darkInk = darkInk
         val radios = flags and 6 != 0
         val now = SystemClock.elapsedRealtime()
         if (now - lastStatePoll >= 3000L || lastStatePoll == 0L) {
@@ -495,6 +499,7 @@ internal class SlotStatusIndicators(
             bluetooth.visibility = View.GONE
         }
         updateCloud(now)
+        updateRoms()
         for (group in listOf(left, right)) {
             group.visibility = if ((0 until group.childCount)
                     .any { group.getChildAt(it).visibility == View.VISIBLE }) View.VISIBLE else View.GONE
@@ -525,6 +530,27 @@ internal class SlotStatusIndicators(
         cloud.level = if (state == CloudIndicator.SYNCING) ((now / 250L) % 4L).toInt()
             else StatusGlyph.MAX_LEVEL
         cloud.visibility = View.VISIBLE
+    }
+
+    /**
+     * The ROM Sync icon (RomStatusHub, written by the transfer thread): hidden when idle, a down arrow with a
+     * filling bar while downloading, an up arrow while uploading, a pause bar while paused or waiting, a cross
+     * after a failure until the Transfers page is opened. Reads one volatile copy: no IO.
+     */
+    private fun updateRoms() {
+        val state = RomStatusHub.indicator()
+        if (state == RomIndicator.HIDDEN) {
+            roms.visibility = View.GONE
+            return
+        }
+        roms.glyph = when (state) {
+            RomIndicator.UPLOADING -> StatusGlyph.ROM_UP
+            RomIndicator.PAUSED -> StatusGlyph.ROM_PAUSED
+            RomIndicator.FAILED -> StatusGlyph.ROM_FAILED
+            else -> StatusGlyph.ROM_DOWN
+        }
+        roms.level = if (state == RomIndicator.DOWNLOADING) RomStatusHub.barLevel() else StatusGlyph.MAX_LEVEL
+        roms.visibility = View.VISIBLE
     }
 
     private companion object {
@@ -663,6 +689,27 @@ internal class StatusGlyph(context: Context, glyph: Glyph) : View(context) {
                 dot(12f, 5.4f, 2.1f) to 0, dot(17.7f, 15.3f, 2.1f) to 0,
                 dot(6.3f, 15.3f, 2.1f) to 0, dot(12f, 12f, 1.5f) to 0
             )
+        )
+        // ROM Sync icons (WP-12). The download arrow sits over a four-segment bar that fills with the file's
+        // progress (levels 1..4; unlit segments are drawn faint like the Wi-Fi arcs).
+        val ROM_DOWN = Glyph(
+            strokes = listOf(
+                "M12 3.5V13.5M7.5 9.2L12 13.7L16.5 9.2" to 0,
+                "M4.5 19.5H7.7" to 1, "M8.7 19.5H11.7" to 2, "M12.7 19.5H15.7" to 3, "M16.7 19.5H19.5" to 4
+            ),
+            fills = emptyList()
+        )
+        val ROM_UP = Glyph(
+            strokes = listOf("M12 20.5V10.5M7.5 14.8L12 10.3L16.5 14.8" to 0, "M4.5 4.5H19.5" to 0),
+            fills = emptyList()
+        )
+        val ROM_PAUSED = Glyph(
+            strokes = listOf("M9 5.5V18.5M15 5.5V18.5" to 0),
+            fills = emptyList()
+        )
+        val ROM_FAILED = Glyph(
+            strokes = listOf("M6.5 6.5L17.5 17.5M17.5 6.5L6.5 17.5" to 0),
+            fills = emptyList()
         )
         // Cloud-saves icon (Feather's cloud outline on the 24 grid) with one mark inside.
         private const val CLOUD = "M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"

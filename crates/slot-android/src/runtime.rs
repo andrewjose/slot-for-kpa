@@ -157,6 +157,10 @@ const CLEAN_SAVE_NAMES_ACTION: i32 = 59;
 /// game is in RESCRAPE_REQUEST as JSON {"uri","platform"} (Kotlin's
 /// Systems name), taken by nativePollRescrape.
 const RESCRAPE_LABEL_ACTION: i32 = 60;
+/// Library > ROM Sync, Server Library, Clean Up ROMs (ROM Sync, WP-12).
+const ROM_SYNC_ACTION: i32 = 61;
+const SERVER_LIBRARY_ACTION: i32 = 62;
+const CLEAN_UP_ROMS_ACTION: i32 = 63;
 pub(crate) static RESCRAPE_REQUEST: Mutex<Option<String>> = Mutex::new(None);
 
 /// The SAVE_SYNC event for a flushed save. `exited` is true only when the
@@ -734,7 +738,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 175] = [
+const MENU_TEXT: [&str; 178] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -910,6 +914,9 @@ const MENU_TEXT: [&str; 175] = [
     "Save Backups",                       // 172, pause menu (and the shelf's Select menu, Y)
     "Cloud Saves",                        // 173, Library
     "Clean Up Save Names",                // 174, Library
+    "ROM Sync",                           // 175, Library
+    "Server Library",                     // 176, Library
+    "Clean Up ROMs",                      // 177, Library
 ];
 /// MENU_TEXT's Neo Geo Pocket / WonderSwan option rows.
 const LANGUAGE_TEXT: usize = 167;
@@ -1100,8 +1107,9 @@ const BAND_PICTURES: usize = 4 + 3 * slot_ui::bitmaps::CONSOLE_SLOTS * 2;
 const SCREEN_FIT_VALUE: usize = 148;
 /// Library's rows (MENU_TEXT): Refresh Library (first since 3.0.23), ROM,
 /// BIOS, save and state folders, Share Saves, Redo All Labels, Export
-/// Saves, Import Saves, Cloud Saves, Clean Up Save Names.
-const LIBRARY_ROWS: [usize; 11] = [9, 6, 24, 7, 8, 79, 150, 170, 171, 173, 174];
+/// Saves, Import Saves, Cloud Saves, Clean Up Save Names, ROM Sync, Server
+/// Library, Clean Up ROMs.
+const LIBRARY_ROWS: [usize; 14] = [9, 6, 24, 7, 8, 79, 150, 170, 171, 173, 174, 175, 176, 177];
 /// LIBRARY_ROWS' Share Saves row (it toggles in place).
 const LIBRARY_SHARE_ROW: usize = 5;
 /// SETTING_VALUE_NAMES' first Curvature value: Light, Medium, Strong.
@@ -4787,6 +4795,9 @@ impl Engine {
                                         8 => IMPORT_SAVES_ACTION,
                                         9 => CLOUD_SAVES_ACTION,
                                         10 => CLEAN_SAVE_NAMES_ACTION,
+                                        11 => ROM_SYNC_ACTION,
+                                        12 => SERVER_LIBRARY_ACTION,
+                                        13 => CLEAN_UP_ROMS_ACTION,
                                         _ => unreachable!("row < LIBRARY_ROWS.len()"),
                                     };
                                     UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
