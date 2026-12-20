@@ -283,4 +283,22 @@ class RomTransferTest {
         assertEquals(listOf("slot-roms/newsys/sub"), dav.mkdirsCalls)
         assertEquals(RomQState.DONE, q.get(id)!!.state)
     }
+
+    @Test fun cancelCurrentFileKeepsItsPartAndMarksItCancelled() {
+        val data = romBytes(4 * 1024 * 1024)
+        serve("psx/Big.chd", data)
+        val q = queue()
+        val id = add(q, "psx/Big.chd", data)
+        var holder: RomTransferEngine? = null
+        var polls = 0
+        val e = RomTransferEngine(dav, FileRomFiles(), q, listener, sleep = { sleeps.add(it) },
+            waitReason = { polls++; if (polls == 2) holder!!.cancelCurrent(); null })
+        holder = e
+        assertEquals(RomRunResult.IDLE, e.run())
+        assertEquals(RomQState.FAILED, q.get(id)!!.state)
+        assertEquals("Cancelled", q.get(id)!!.error)
+        val part = File(target("Big.chd").parentFile, ".Big.chd.slot-part")
+        assertTrue(part.isFile && part.length() in 1 until data.size.toLong())          // kept, so a later Get resumes it
+        assertFalse(target("Big.chd").exists())
+    }
 }

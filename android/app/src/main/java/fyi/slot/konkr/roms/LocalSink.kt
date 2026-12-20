@@ -84,6 +84,9 @@ internal interface LocalSink {
 /** Hands out the sink for a target folder and read access to a source file for uploads. */
 internal interface RomFiles {
     fun sinkFor(target: String): LocalSink
+
+    /** The file's last-modified time in ms for the sync index, or 0 when unknown. */
+    fun mtimeOf(target: String): Long = 0L
 }
 
 /** The File backend: plain paths (the app holds All files access). */
@@ -161,4 +164,6 @@ internal class FileRomFiles : RomFiles {
         require(!t.saf) { "SAF target needs the Android sink" }
         return FileLocalSink(File(t.root))
     }
+
+    override fun mtimeOf(target: String): Long = if (target.startsWith("content://")) 0L else File(target).lastModified()
 }

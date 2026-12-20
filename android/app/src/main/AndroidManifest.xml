@@ -14,6 +14,9 @@
     <!-- PlayStation / TurboGrafx-CD discs: the cores open the disc file by
          path, which Android 11+ allows only with All files access. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <!-- ROM Sync downloads run in a plain foreground service (RomTransferService);
+         a normal permission, no service type needed at targetSdk 32 (D14). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <queries>
         <!-- Only the explicitly supported optional status integrations. -->
         <package android:name="com.med.sleepmanager" />
@@ -112,5 +115,12 @@
         <activity android:name=".AppsActivity"
             android:exported="false"
             android:screenOrientation="behind" />
+        <!-- ROM Sync (docs/rom-sync-spec/40-app.md 6): the transfer service and the
+             periodic JobScheduler job that starts it. Neither is reachable from other apps. -->
+        <service android:name=".roms.android.RomTransferService"
+            android:exported="false" />
+        <service android:name=".roms.android.RomSyncJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>
