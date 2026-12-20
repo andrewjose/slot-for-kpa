@@ -330,7 +330,6 @@ class ServerLibraryActivity : Activity() {
                 val path = RomRuntime.live.get().path
                 val q = RomRuntime.queue(ctx)
                 val waiting = q.snapshot().firstOrNull { it.path == path && it.state != fyi.slot.konkr.roms.RomQState.DONE && it.state != fyi.slot.konkr.roms.RomQState.FAILED }
-                    ?: q.next()
                 if (waiting != null && RomRuntime.cancelItem(ctx, waiting.id)) {
                     toast("Removed ${waiting.path.substringAfterLast('/')} from the queue.")
                 } else {

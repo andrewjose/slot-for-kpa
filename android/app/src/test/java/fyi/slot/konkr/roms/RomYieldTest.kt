@@ -205,10 +205,15 @@ class RomYieldTest {
         assertFalse(q.smallerWaiting(q.get(bin)!!, 50))
         q.add(RomQueueItem("", "get", "nes/Small.nes", "u8", 10, null, null, "/x/5"))
         assertTrue(q.smallerWaiting(q.get(bin)!!, 50))
-        // uploads (no unit): nothing of the same folder counts either
+        // uploads (no unit): a different game in the same folder does count; the running game's own siblings do not
         val up = q.add(RomQueueItem("", "push", "gba/Big.gba", null, 1000, null, null, "/x/6"))
         q.add(RomQueueItem("", "push", "gba/Small.gba", null, 5, null, null, "/x/7"))
         for (i in q.snapshot()) if (!i.isPush) q.setState(i.id, RomQState.DONE)
-        assertFalse(q.smallerWaiting(q.get(up)!!, 50))
+        assertTrue(q.smallerWaiting(q.get(up)!!, 50))
+        q.add(RomQueueItem("", "push", "gba/Big (Disc 2).gba", null, 3, null, null, "/x/8"))
+        val up2 = q.add(RomQueueItem("", "push", "snes/Big (Disc 1).sfc", null, 1000, null, null, "/x/9"))
+        q.add(RomQueueItem("", "push", "snes/Big (Disc 2).sfc", null, 3, null, null, "/x/10"))
+        for (i in q.snapshot()) if (i.path.startsWith("gba/") || i.path.startsWith("nes/")) q.setState(i.id, RomQState.DONE)
+        assertFalse(q.smallerWaiting(q.get(up2)!!, 50))  // its own other disc is not a reason to step aside
     }
 }

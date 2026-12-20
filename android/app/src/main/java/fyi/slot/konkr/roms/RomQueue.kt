@@ -303,11 +303,10 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
         }
         val curTotal = total[(if (current.isPush) "p:" else "d:") + romUnitKey(current)] ?: current.size
         val curUnit = romUnitKey(current)
-        val curFolder = romSheetKey(current)
         items.any {
             if (it.id == current.id || it.state != RomQState.QUEUED || romIsSheet(it.path)) return@any false
             if (!current.isPush && it.isPush) return@any false
-            if (romUnitKey(it) == curUnit || romSheetKey(it) == curFolder) return@any false
+            if (romUnitKey(it) == curUnit) return@any false  // its own game (sibling bins); sheets are skipped above
             val t = total[(if (it.isPush) "p:" else "d:") + romUnitKey(it)] ?: it.size
             t < limit && t < curTotal
         }
