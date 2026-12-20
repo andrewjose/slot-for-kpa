@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import fyi.slot.konkr.RomFolders
+import fyi.slot.konkr.roms.ROM_SLOT_SYSTEMS
 import fyi.slot.konkr.roms.RomHash
 import fyi.slot.konkr.roms.RomLocalFile
 import fyi.slot.konkr.roms.RomTargets
@@ -61,6 +62,38 @@ internal class ServerLibraryDevice(private val ctx: Context) {
             out.add(Root(t, "$name/"))
         }
         return out
+    }
+
+    /**
+     * The slot systems whose folder on this device holds at least one file or folder (hidden names aside): a system's
+     * own ROM folder, else its sub-folder of an All Systems folder. The Server Library lists these even when the
+     * server has nothing for them yet (test4), so Sync This System can upload them. Never throws.
+     */
+    fun deviceSystems(): List<String> {
+        val out = java.util.TreeSet<String>()
+        val trees = allTrees()
+        val tops = HashMap<String, List<Child>>()
+        for (sys in ROM_SLOT_SYSTEMS) {
+            try {
+                val own = ownTree(sys)
+                if (own != null) {
+                    val u = Uri.parse(own)
+                    if (children(u, DocumentsContract.getTreeDocumentId(u)).any { !it.name.startsWith(".") }) out.add(sys)
+                    continue
+                }
+                for (t in trees) {
+                    val u = Uri.parse(t)
+                    val top = tops.getOrPut(t) {
+                        try { children(u, DocumentsContract.getTreeDocumentId(u)) } catch (e: Exception) { emptyList() }
+                    }
+                    val dir = top.firstOrNull { it.dir && it.name.equals(sys, ignoreCase = true) } ?: continue
+                    if (children(u, dir.id).any { !it.name.startsWith(".") }) { out.add(sys); break }
+                }
+            } catch (e: Exception) {
+                fyi.slot.konkr.SlotLog.w(RomRuntime.TAG, "Server Library: cannot look at the $sys folder: " + e.javaClass.simpleName)
+            }
+        }
+        return out.toList()
     }
 
     /** True when some ROM folder is chosen for [sys] (own or All Systems). */

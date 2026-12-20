@@ -121,10 +121,14 @@ internal object ServerLibraryModel {
         rows.filter { showHidden || it.marker != RomMarker.HIDDEN }
             .sortedWith(Comparator { a, b -> RomNames.CP_ORDER.compare(a.sortKey, b.sortKey).let { if (it != 0) it else RomNames.CP_ORDER.compare(a.id, b.id) } })
 
-    /** The left column: systems with their counts, by name. */
-    fun systems(rows: List<LibRow>): List<LibSystem> {
+    /**
+     * The left column: systems with their counts, by name. [deviceSystems] are system folders that hold files on this
+     * device; one the server does not have yet is listed with 0 games, so Sync This System can upload it (test4).
+     */
+    fun systems(rows: List<LibRow>, deviceSystems: Collection<String> = emptyList()): List<LibSystem> {
         val counts = java.util.TreeMap<String, Int>(String.CASE_INSENSITIVE_ORDER)
         for (r in rows) counts[r.system] = (counts[r.system] ?: 0) + 1
+        for (d in deviceSystems) if (d.isNotBlank() && !counts.containsKey(d)) counts[d.lowercase(Locale.ROOT)] = 0
         return counts.map { LibSystem(it.key, it.value) }
     }
 

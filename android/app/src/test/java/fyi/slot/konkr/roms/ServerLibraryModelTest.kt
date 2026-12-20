@@ -97,6 +97,12 @@ class ServerLibraryModelTest {
         assertEquals(listOf("c", "b", "a"), order) // Adventure, Metroid, The Legend (article moved to the front)
         val sys = ServerLibraryModel.systems(markers().values.toList() + ServerLibraryModel.rows(idx, null))
         assertEquals(listOf(LibSystem("nes", 3), LibSystem("psx", 8)), sys)
+        // test4: a system that only exists on this device is listed with 0 games (Sync This System can upload it)
+        val withDevice = ServerLibraryModel.systems(markers().values.toList() + ServerLibraryModel.rows(idx, null), listOf("ps2", "PSX", "nes"))
+        assertEquals(listOf(LibSystem("nes", 3), LibSystem("ps2", 0), LibSystem("psx", 8)), withDevice)
+        assertEquals(listOf(LibSystem("ps2", 0)), ServerLibraryModel.systems(emptyList(), listOf("ps2")))
+        val ps2 = ServerLibraryModel.buttons(0, "ps2", RomMode.ON_DEMAND)
+        assertTrue(ps2.sync)
     }
 
     @Test fun liveSearchUsesTheMatchTiers() {

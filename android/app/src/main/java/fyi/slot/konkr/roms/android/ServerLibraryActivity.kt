@@ -98,6 +98,8 @@ class ServerLibraryActivity : Activity() {
     private var rows: List<LibRow> = emptyList()
     private var shown: List<LibRow> = emptyList()
     private var systems: List<LibSystem> = emptyList()
+    /** Systems with files on this device (listed even when the server has none of them yet). */
+    private var deviceSystems: List<String> = emptyList()
     private var selectedSystem: String? = null
     private var query = ""
     private var showHidden = false
@@ -444,7 +446,7 @@ class ServerLibraryActivity : Activity() {
     private fun navButtons(): List<Btn> = buttons.filter { it.visible() && it.enabled() }
 
     private fun refreshSystemsAndFilter() {
-        systems = ServerLibraryModel.systems(ServerLibraryModel.visible(rows, showHidden))
+        systems = ServerLibraryModel.systems(ServerLibraryModel.visible(rows, showHidden), deviceSystems)
         if (selectedSystem != null && systems.none { it.name.equals(selectedSystem, ignoreCase = true) }) { selectedSystem = null; systemCursor = 0 }
         applyFilter()
         refreshAll()
@@ -537,9 +539,11 @@ class ServerLibraryActivity : Activity() {
                 val plan = RomSyncPlan.plan(makeInput(RomRun.SYNC, sysAll, data, local, -1L, sysAll.toSet(), emptyMap(), false))
                 val newRows = ServerLibraryModel.rows(data, plan)
                 val free = computeFree(newRows)
+                val onDevice = try { device.deviceSystems() } catch (e: Exception) { emptyList() }
                 ui.post {
                     if (!alive()) return@post
                     rows = newRows
+                    deviceSystems = onDevice
                     checking = false
                     freeBytes = free
                     headerNote = note
