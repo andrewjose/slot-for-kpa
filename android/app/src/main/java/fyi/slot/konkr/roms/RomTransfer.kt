@@ -13,7 +13,10 @@ import java.io.OutputStream
 /** What `roms-status.json` calls `state` (40-app.md 9). */
 internal enum class RomRunState(val wire: String) {
     RUNNING("running"), IDLE("idle"), PAUSED("paused"), PLAYING("playing"),
-    WAITING_WIFI("waiting-wifi"), WAITING_CHARGE("waiting-charge"), OFFLINE("offline"), ERROR("error");
+    WAITING_WIFI("waiting-wifi"), WAITING_CHARGE("waiting-charge"), OFFLINE("offline"), ERROR("error"),
+
+    /** test4: the server answered 409 busy (an earlier upload of the file still holds it); a retry is coming. Not a failure. */
+    WAITING_SERVER("waiting-server");
 
     companion object {
         fun of(w: RomWait): RomRunState = when (w) {
@@ -227,7 +230,7 @@ internal class RomTransferEngine(
                             // 409 without an offset: the server answered, but another upload of this file or a missing
                             // folder blocks this one. Not a network problem.
                             queue.setState(item.id, RomQState.QUEUED, BUSY_TEXT)
-                            listener.onState(RomRunState.ERROR, BUSY_TEXT)
+                            listener.onState(RomRunState.WAITING_SERVER, BUSY_TEXT)
                         } else {
                             queue.setState(item.id, RomQState.QUEUED, "Network problem; trying again")
                             listener.onState(RomRunState.OFFLINE, step.failure.detail.ifEmpty { "network" })

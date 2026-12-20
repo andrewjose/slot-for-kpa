@@ -109,7 +109,7 @@ Written as `10-server.md` 9 says (unconditional PUT at every state change and at
  "free_bytes": 24055279616,
  "systems": {"PSX": {"mode": "on-demand", "on_server": 212, "here": 180, "new_here": 3, "removed_here": 1}}}
 ```
-- `state`: `running`, `idle`, `paused` (by Andrew), `playing` (paused for a game), `waiting-wifi`, `waiting-charge`, `offline`, `error` (with `reason`, e.g. "sign-in failed").
+- `state`: `running`, `idle`, `paused` (by Andrew), `playing` (paused for a game), `waiting-wifi`, `waiting-charge`, `offline`, `waiting-server` (409 busy, a retry is coming; test4), `error` (with `reason`, e.g. "sign-in failed").
 - `queued` lists at most 100 items; `done` and `failed` the last 50.
 
 ## 10. Tests (JVM, no Android)

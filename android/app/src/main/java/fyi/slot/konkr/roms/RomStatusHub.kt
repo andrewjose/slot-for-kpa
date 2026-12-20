@@ -8,7 +8,7 @@ internal enum class RomIndicator { HIDDEN, DOWNLOADING, UPLOADING, PAUSED, FAILE
  * [RomLiveState]; the 100 ms status pulse reads one volatile copy, so nothing here does I/O.
  *
  * Rules: running -> a down arrow (download) or an up arrow (upload); paused by Andrew, for a game, or waiting for
- * Wi-Fi or the charger (or for the server) -> a pause bar; idle -> hidden; a failure since the Transfers page was last
+ * Wi-Fi or the charger, or for the server (unreachable, or busy with a 409 retry) -> a pause bar, never the cross; idle -> hidden; a failure since the Transfers page was last
  * opened -> a cross whenever nothing is running. Hidden while no server is set up.
  */
 internal object RomStatusHub {
@@ -21,7 +21,7 @@ internal object RomStatusHub {
     fun indicatorOf(live: RomLive): RomIndicator = when (live.state) {
         RomRunState.RUNNING -> if (live.op == "push") RomIndicator.UPLOADING else RomIndicator.DOWNLOADING
         RomRunState.PAUSED, RomRunState.PLAYING, RomRunState.WAITING_WIFI, RomRunState.WAITING_CHARGE,
-        RomRunState.OFFLINE ->
+        RomRunState.OFFLINE, RomRunState.WAITING_SERVER ->
             if (live.failedSinceOpened) RomIndicator.FAILED else RomIndicator.PAUSED
         RomRunState.ERROR -> RomIndicator.FAILED
         RomRunState.IDLE -> if (live.failedSinceOpened) RomIndicator.FAILED else RomIndicator.HIDDEN

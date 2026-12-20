@@ -35,6 +35,7 @@ internal object RomLiveText {
             RomRunState.WAITING_WIFI -> "Waiting for Wi-Fi"
             RomRunState.WAITING_CHARGE -> "Waiting for the charger"
             RomRunState.OFFLINE -> "Server unreachable, trying again"
+            RomRunState.WAITING_SERVER -> "Server busy, trying again"
             RomRunState.ERROR -> l.reason ?: "Stopped"
             RomRunState.IDLE -> "Done"
             RomRunState.RUNNING -> (if (l.op == "push") "Uploading" else "Downloading") + (if (l.count > 0) " ${l.index} of ${l.count}" else "")

@@ -318,8 +318,9 @@ class RomTransferTest {
         assertEquals(RomRunResult.IDLE, engine(q).run())
         assertEquals(listOf(30_000L), sleeps)                        // one backoff, then the retry went through
         assertEquals(RomQState.DONE, q.get(id)!!.state)
-        assertTrue(RomRunState.ERROR in listener.states)             // shown as busy, not as unreachable
-        assertFalse(RomRunState.OFFLINE in listener.states)
+        assertTrue(RomRunState.WAITING_SERVER in listener.states)    // shown as waiting for the server (test4)
+        assertFalse(RomRunState.ERROR in listener.states)            // never as a failure
+        assertFalse(RomRunState.OFFLINE in listener.states)          // nor as unreachable
     }
 
     @Test fun cancelCurrentFileKeepsItsPartAndMarksItCancelled() {

@@ -85,6 +85,7 @@ internal object RomUiText {
         RomRunState.WAITING_WIFI -> "Waiting for Wi-Fi"
         RomRunState.WAITING_CHARGE -> "Waiting for the charger"
         RomRunState.OFFLINE -> "Server unreachable, trying again"
+        RomRunState.WAITING_SERVER -> "Waiting for the server (busy with an earlier upload), trying again"
         RomRunState.ERROR -> live.reason ?: "Stopped"
         RomRunState.IDLE ->
             if (lastCheckMs == null) "Idle. Not checked yet." else "Idle. Last check " + ago(nowMs, lastCheckMs) + "."

@@ -56,7 +56,7 @@ class RomStatusTest {
     @Test fun idleWithNoCurrentWritesNullAndEveryStateNameMatchesTheSpec() {
         val j = parse(snap(RomRunState.IDLE))
         assertNull(j["current"])
-        assertEquals(listOf("running", "idle", "paused", "playing", "waiting-wifi", "waiting-charge", "offline", "error"),
+        assertEquals(listOf("running", "idle", "paused", "playing", "waiting-wifi", "waiting-charge", "offline", "error", "waiting-server"),
             RomRunState.values().map { it.wire })
     }
 

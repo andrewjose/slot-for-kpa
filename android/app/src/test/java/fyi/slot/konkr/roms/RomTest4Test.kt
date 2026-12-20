@@ -25,4 +25,13 @@ class RomTest4Test {
         assertTrue(dev.explain("gba/Game.srm").contains("device default rule"))
         assertTrue(IgnoreRules.parse(IgnoreRules.DEVICE_DEFAULTS, "x").errors.isEmpty())
     }
+
+    @Test fun aBusyRetryShowsANeutralWaitingStateNotTheFailedCross() {
+        val busy = RomLive(state = RomRunState.WAITING_SERVER, reason = RomTransferEngine.BUSY_TEXT, path = "gba/A.gba", op = "push")
+        assertEquals(RomIndicator.PAUSED, RomStatusHub.indicatorOf(busy))
+        assertEquals("Server busy, trying again · A", RomLiveText.notification(busy))
+        assertTrue(RomUiText.statusLine(busy, null, 0L).startsWith("Waiting for the server"))
+        assertEquals("waiting-server", RomRunState.WAITING_SERVER.wire)
+        assertEquals(RomIndicator.FAILED, RomStatusHub.indicatorOf(RomLive(state = RomRunState.ERROR)))
+    }
 }
