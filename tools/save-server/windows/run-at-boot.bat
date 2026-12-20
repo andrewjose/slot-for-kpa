@@ -10,9 +10,10 @@ if exist "config\python-path.txt" set /p PY=<"config\python-path.txt"
 set "ROMS="
 set "ROMARGS="
 if exist "config\roms-root.txt" set /p ROMS=<"config\roms-root.txt"
+if defined ROMS if "%ROMS:~-1%"=="\" set "ROMS=%ROMS:~0,-1%"
 if defined ROMS set ROMARGS=--roms-root "%ROMS%"
 :loop
-echo %date% %time% starting (roms root: %ROMS%) >> "logs\server.log"
+echo %date% %time% starting (roms root: "%ROMS%") >> "logs\server.log"
 "%PY%" save_server.py data --htpasswd config\htpasswd --port 8080 %ROMARGS% >> "logs\server.log" 2>&1
 echo %date% %time% exited, restarting in 10 s >> "logs\server.log"
 ping -n 11 127.0.0.1 >nul

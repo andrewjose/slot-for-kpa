@@ -492,7 +492,7 @@ def resolve_local(dest, server_path):
     """The path on disk for a server path, reusing existing folders/files that differ only in case."""
     cur = dest
     for seg in server_path.split("/"):
-        if seg in ("", ".", "..") or "\\" in seg or "\x00" in seg or (len(seg) == 2 and seg[1] == ":"):
+        if seg in ("", ".", "..") or "\\" in seg or "\x00" in seg or ":" in seg or seg[-1] in ". ":
             raise FileFail("unsafe path from server: %r" % server_path)
         hit = None
         try:
@@ -1171,6 +1171,7 @@ class Engine(object):
                 if r.status != 200:
                     raise FileFail(err_text(r))
                 off = int(r.h("slot-upload-offset", "0") or 0)
+                busy_tries = 0
                 with open(lf["fs"], "rb") as fh:
                     while off < size:
                         n = min(CHUNK, size - off)
@@ -1180,7 +1181,16 @@ class Engine(object):
                                            "Content-Type": "application/octet-stream"})
                         r = self.http.call("PUT", "/slot-roms/" + path, ch, body=_Slice(fh, n))
                         if r.status == 409 and r.h("slot-upload-offset"):
-                            off = int(r.h("slot-upload-offset"))
+                            new_off = int(r.h("slot-upload-offset"))
+                            if new_off == off:
+                                # the server did not move (a chunk of this upload is still being received): wait, do not spin
+                                busy_tries += 1
+                                if busy_tries > 20:
+                                    raise FileFail("the server keeps answering that this upload is busy")
+                                time.sleep(min(2 * busy_tries, 15))
+                            else:
+                                busy_tries = 0
+                            off = new_off
                             fh.seek(off)
                             continue
                         if r.status in (201, 202):

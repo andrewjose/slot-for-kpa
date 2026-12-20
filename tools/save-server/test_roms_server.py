@@ -177,7 +177,11 @@ class Policy(RomsBase):
         self.assertNotIn(b".slot-server", body)
         self.create("/slot-roms/psx/a", b"1")
         r, _ = self.req("COPY", "/slot-roms/psx/a", headers={"Destination": "/slot-roms/.slotignore"})
-        self.assertEqual(r.status, 403)
+        self.assertEqual(r.status, 405)
+        r, _ = self.req("PUT", "/slot-roms/.SlotIgnore", b"*", {"If-None-Match": "*"})
+        self.assertEqual(r.status, 403)  # any spelling of the rules file
+        r, _ = self.req("PUT", "/slot-roms/psx/a.gba:stream", b"x", {"If-None-Match": "*"})
+        self.assertEqual(r.status, 403)  # NTFS alternate data streams and directory aliases
 
     def test_slotignore_is_readable(self):
         wr(os.path.join(self.roms, ".slotignore"), "*.sav\n", "w")
@@ -214,12 +218,13 @@ class Policy(RomsBase):
         self.create("/slot-roms/psx/b", b"bee")
         for ov in ("F", "T"):
             r, _ = self.req("COPY", "/slot-roms/psx/b", headers={"Destination": "/slot-roms/psx/a", "Overwrite": ov})
-            self.assertEqual(r.status, 412)
+            self.assertEqual(r.status, 405)  # COPY is not available under slot-roms at all
         self.assertEqual(self.req("GET", "/slot-roms/psx/a")[1], b"one")
         r, _ = self.req("COPY", "/slot-roms/psx/b", headers={"Destination": "/slot-roms/psx/c"})
-        self.assertEqual(r.status, 201)  # a copy to a new name is fine
+        self.assertEqual(r.status, 405)
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "psx", "c")))
         r, _ = self.req("COPY", "/slot-roms/psx/b", headers={"Destination": "/slot-saves/b"})
-        self.assertEqual(r.status, 403)  # not across roots
+        self.assertEqual(r.status, 405)  # COPY is refused under slot-roms, in either direction
 
     def test_device_status_is_unconditional_and_capped(self):
         self.mk("/slot-roms/_devices")
@@ -1268,8 +1273,12 @@ class Page(RomsBase):
            json.dumps({"state": "running", "current": {"path": "psx/a.chd", "bytes_done": 25, "bytes_total": 100},
                        "queued": [{}, {}], "updated": "2026-12-19T10:00:00Z"}), "w")
         r, _ = self.req("POST", "/slot-roms/_requests/odin3.json",
-                        json.dumps({"op": "get", "args": {"query": "neogeo/Metal Slug 3"}}).encode())
+                        json.dumps({"op": "get", "args": {"query": "neogeo/Metal Slug 3"}}).encode(),
+                        {"Content-Type": "application/json"})
         self.assertEqual(r.status, 201)
+        r, _ = self.req("POST", "/slot-roms/_requests/odin3.json", b'{"op":"get","args":{"query":"x"}}',
+                        {"Content-Type": "text/plain"})
+        self.assertEqual(r.status, 415)  # a cross-site form post cannot send JSON
         _, html_ = self.page()
         self.assertIn("Game.gba", html_)
         self.assertNotIn("Game.sav", html_)            # ignored files are hidden by default
@@ -1392,6 +1401,21 @@ class FixRound2(unittest.TestCase):
         r, _ = self.chunk(1500, 2999)  # the client did not see the failure and resends
         self.assertEqual(r.status, 201)
         self.assertEqual(rd(os.path.join(self.roms, "psx", "big.bin")), self.DATA)
+
+    def test_stalled_chunk_times_out_and_frees_the_session(self):
+        import socket
+        self.assertGreaterEqual(save_server.Handler.timeout, 30)  # the shipped default is set
+        with mock.patch.object(save_server.Handler, "timeout", 1):
+            s = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+            hdr = ("PUT %s HTTP/1.1\r\nHost: x\r\nAuthorization: %s\r\nIf-None-Match: *\r\nSlot-Upload-Id: %s\r\n"
+                   "Content-Range: bytes 0-1499/3000\r\nContent-Length: 1500\r\n\r\n" % (self.URL, AUTH["Authorization"], self.ID))
+            s.sendall(hdr.encode() + self.DATA[:500])  # then go quiet without closing
+            time.sleep(2.5)
+            r, _ = self.req("HEAD", self.URL, headers={"Slot-Upload-Id": self.ID})
+            self.assertNotEqual(r.status, 409)
+            r, _ = self.chunk(0, 1499)
+            self.assertEqual(r.status, 202)
+            s.close()
 
     def test_failed_finish_keeps_retrying_head_not_wedged(self):
         self.chunk(0, 1499)

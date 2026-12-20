@@ -537,6 +537,9 @@ def parse_etags(value):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # A client that goes quiet mid-body (sleep, Wi-Fi switch, half-open link) must not hold a worker
+    # and an upload session forever: the read times out and the finally-blocks release the session.
+    timeout = 120
     server_version = "slot-save-server/1"
 
     # ---- plumbing -------------------------------------------------------------------------
@@ -601,6 +604,8 @@ class Handler(BaseHTTPRequestHandler):
             parts[0] = ROMS_URL[1:]  # canonical spelling for every later comparison
             if any(seg.lower().startswith(".slot-") for seg in parts[1:]):
                 raise HttpError(403, "reserved name")
+            if any(":" in seg for seg in parts[1:]):
+                raise HttpError(403, "names with a colon are refused")  # NTFS alternate streams and directory aliases
             if len(parts) > 1 and parts[1].lower() in RESERVED_TOP:
                 parts[1] = parts[1].lower()
             base = self.server.roms_root
@@ -628,7 +633,7 @@ class Handler(BaseHTTPRequestHandler):
     def _rom_write_target(self, rel, what):
         """403 for names clients may never write under /slot-roms; returns the kind of target:
         'status' (_devices/<device>/roms-status.json), 'requests' (_requests/<device>.json) or 'content'."""
-        if rel == [".slotignore"]:
+        if len(rel) == 1 and rel[0].lower() == ".slotignore":
             raise HttpError(403, "edit .slotignore on the PC")
         if rel and rel[0] in RESERVED_TOP:
             if rel[0] == "_devices" and len(rel) == 3 and DEVICE_RE.match(rel[1]) and rel[2] == "roms-status.json":
@@ -1187,6 +1192,8 @@ class Handler(BaseHTTPRequestHandler):
         if durl.startswith(surl + "/"):
             raise HttpError(403, "destination inside source")
         srel, drel = self._rom_rel(surl), self._rom_rel(durl)
+        if srel is not None or drel is not None:
+            raise HttpError(405, "COPY is not available under slot-roms")  # ROM Sync never copies on the server
         if (srel is None) != (drel is None):
             raise HttpError(403, "COPY between slot-saves and slot-roms is not allowed")
         if drel is not None:
@@ -1324,6 +1331,8 @@ def h_post(self):
             kind = None
     if kind != "requests":
         raise HttpError(405, "method not allowed", {"Allow": ALLOW})
+    if not (self.headers.get("Content-Type") or "").lower().startswith("application/json"):
+        raise HttpError(415, "send application/json")  # a browser form cannot: no cross-site request forgery
     body = self._read_body(cap=REQUEST_BODY_MAX)
     try:
         obj = json.loads(body.decode("utf-8"))
