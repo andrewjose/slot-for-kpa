@@ -1,0 +1,591 @@
+#!/usr/bin/env python3
+"""Tests for slot-roms (WP-15, docs/rom-sync-spec/50-cli.md section 7). Run:
+    python3 -I -m unittest discover -s tools/slot-roms -p 'test_*.py'
+Starts the real tools/save-server/save_server.py on 127.0.0.1 (HTTP, temp dirs) and runs the CLI's main()
+in-process. stdlib only."""
+import base64
+import hashlib
+import http.server
+import io
+import json
+import os
+import py_compile
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+from contextlib import redirect_stderr, redirect_stdout
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SAVE_DIR = os.path.abspath(os.path.join(HERE, "..", "save-server"))
+sys.path.insert(0, HERE)
+sys.path.insert(0, SAVE_DIR)
+import save_server  # noqa: E402
+import slot_roms  # noqa: E402
+
+PW = "s3cr3t-pw-Z9"
+MIB = 1 << 20
+
+
+class Killed(BaseException):
+    pass
+
+
+def blob(n, seed=1):
+    out = bytearray()
+    h = hashlib.sha256(str(seed).encode()).digest()
+    while len(out) < n:
+        h = hashlib.sha256(h).digest()
+        out += h
+    return bytes(out[:n])
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="slotroms-test-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = os.path.join(self.tmp, "srv")
+        self.roms = os.path.join(self.root, "slot-roms")
+        os.makedirs(self.roms)
+        users = {"andrew": hashlib.sha1(PW.encode()).digest()}
+        self.srv = save_server.SaveServer(("127.0.0.1", 0), self.root, users, 1 << 20, hash_workers=0)
+        self.srv.quiet = True
+        self.srv.handle_error = lambda *a: None
+        self.srv.roms_index_interval = 0          # the index sees new files at once
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+        self.addCleanup(self._stop)
+        self.url = "http://127.0.0.1:%d" % self.srv.server_address[1]
+        self.dest = os.path.join(self.tmp, "dest")
+        self.cfgfile = os.path.join(self.tmp, "config.ini")
+        self.write_config()
+        slot_roms.BACKOFF = (0,)
+        slot_roms.HOOKS.clear()
+        self.addCleanup(slot_roms.HOOKS.clear)
+
+    def _stop(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def write_config(self, extra_server="", extra_local="", url=None):
+        with open(self.cfgfile, "w") as fh:
+            fh.write("[server]\nurl = %s\nuser = andrew\npassword = %s\n%s\n[local]\ndest = %s\ndevice_name = pc\n%s\n" % (
+                url or self.url, PW, extra_server, self.dest, extra_local))
+
+    def seed(self, rel, data):
+        p = os.path.join(self.roms, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as fh:
+            fh.write(data)
+        if not os.path.basename(p).startswith("."):
+            self.srv.rom_entry(p, os.stat(p))    # hash now (no background workers in tests)
+        return p
+
+    def local(self, rel, data=None):
+        p = os.path.join(self.dest, *rel.split("/"))
+        if data is not None:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as fh:
+                fh.write(data)
+        return p
+
+    def read(self, p):
+        with open(p, "rb") as fh:
+            return fh.read()
+
+    def run_cli(self, *argv, env=None):
+        full = ["--config", self.cfgfile] + list(argv)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = slot_roms.main(full, env=dict(env or {}))
+        return code, out.getvalue(), err.getvalue()
+
+    def jrun(self, *argv, env=None):
+        code, out, err = self.run_cli("--json", *argv, env=env)
+        try:
+            doc = json.loads(out) if out.strip() else None
+        except ValueError:
+            self.fail("not JSON: %r" % out[:300])
+        return code, doc, err
+
+
+class T01Config(Base):
+    def test_01_config_precedence_and_redaction(self):
+        # file has a dead address; env a second dead one; the flag wins over both
+        self.write_config(url="http://127.0.0.1:1")
+        env = {"SLOT_ROMS_URL": "http://127.0.0.1:2"}
+        code, _, _ = self.run_cli("status", env=env)
+        self.assertEqual(code, 6)                      # env beats file (both dead)
+        code, _, _ = self.run_cli("--url", self.url, "status", env=env)
+        self.assertEqual(code, 0)                      # flag beats env and file
+        # file only
+        self.write_config()
+        self.assertEqual(self.run_cli("status")[0], 0)
+        # env beats file for the password
+        self.write_config()
+        with open(self.cfgfile) as fh:
+            text = fh.read().replace(PW, "wrong-password-1")
+        with open(self.cfgfile, "w") as fh:
+            fh.write(text)
+        self.assertEqual(self.run_cli("status")[0], 5)
+        self.assertEqual(self.run_cli("status", env={"SLOT_ROMS_PASSWORD": PW})[0], 0)
+        # the password never shows, also with -v and on a 401
+        for pw in (PW, "wrong-password-1"):
+            code, out, err = self.run_cli("-v", "status", env={"SLOT_ROMS_PASSWORD": pw})
+            self.assertNotIn(pw, out + err)
+            self.assertIn("password=(set)", err)
+        code, out, err = self.run_cli("--json", "-v", "list", env={"SLOT_ROMS_PASSWORD": PW})
+        self.assertNotIn(PW, out + err)
+        self.assertNotIn(base64.b64encode(("andrew:" + PW).encode()).decode(), out + err)
+
+
+class T02List(Base):
+    def test_02_list_markers(self):
+        self.seed(".slotignore", b"*.sav\n")
+        self.seed("gba/Have.gba", blob(2000, 1))
+        self.seed("psx/Fear (Disc 1).chd", blob(3000, 2))
+        self.seed("psx/Fear (Disc 2).chd", blob(3100, 3))
+        self.seed("snes/Upd.sfc", blob(4000, 4))
+        self.seed("nes/Conf.nes", blob(1000, 5))
+        self.seed("gb/Missing.gb", blob(500, 6))
+        self.seed("gb/Hidden.sav", blob(500, 7))
+        self.local("gba/Have.gba", blob(2000, 1))
+        self.local("psx/Fear (Disc 1).chd", blob(3000, 2))
+        self.local("nes/Conf.nes", blob(1000, 99))        # differs, never synced -> conflict
+        self.assertEqual(self.run_cli("get", "snes/Upd.sfc")[0], 0)
+        self.seed("snes/Upd.sfc", blob(4100, 44))           # server changes after our sync -> update
+        code, doc, _ = self.jrun("list")
+        self.assertEqual(code, 0)
+        marks = dict((u["title"], u["local"]) for u in doc["units"])
+        self.assertEqual(marks["Have"], "have")
+        self.assertEqual(marks["Fear"], "partial")
+        self.assertEqual(marks["Upd"], "update")
+        self.assertEqual(marks["Conf"], "conflict")
+        self.assertIsNone(marks["Missing"])
+        self.assertNotIn("Hidden", marks)
+        code, doc, _ = self.jrun("list", "--hidden")
+        self.assertEqual(dict((u["title"], u["local"]) for u in doc["units"])["Hidden"], "hidden")
+        code, doc, _ = self.jrun("list", "gba")
+        self.assertEqual([u["title"] for u in doc["units"]], ["Have"])
+        self.assertEqual(self.run_cli("list", "nosuch")[0], 4)
+        # --local: what is here and whether the server has it
+        self.local("gba/OnlyHere.gba", blob(100, 8))
+        code, doc, _ = self.jrun("list", "--local")
+        lm = dict((u["title"], u["server"]) for u in doc["units"])
+        self.assertEqual(lm["Have"], "on server")
+        self.assertEqual(lm["OnlyHere"], "new")
+        self.assertEqual(lm["Conf"], "conflict")
+        code, out, _ = self.run_cli("list", "--files")
+        self.assertIn("Fear (Disc 1).chd", out)
+
+
+class T03Get(Base):
+    def test_03_get_match_tiers(self):
+        self.seed("gba/Zelda Minish.gba", blob(1500, 1))
+        self.seed("snes/Super Mario World.sfc", blob(1500, 2))
+        self.seed("nes/Super Mario Bros.nes", blob(1500, 3))
+        code, out, _ = self.run_cli("get", "gba/Zelda Minish.gba")          # exact path
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read(self.local("gba/Zelda Minish.gba")), blob(1500, 1))
+        code, out, _ = self.run_cli("get", "snes/super mario world")        # title key, scoped
+        self.assertEqual(code, 0)
+        self.assertTrue(os.path.exists(self.local("snes/Super Mario World.sfc")))
+        # ambiguous: two Mario units, nothing guessed, nothing fetched
+        os.remove(self.local("snes/Super Mario World.sfc"))
+        code, doc, _ = self.jrun("get", "mario")
+        self.assertEqual(code, 3)
+        self.assertEqual(sorted(c["title"] for c in doc["ambiguous"]), ["Super Mario Bros", "Super Mario World"])
+        self.assertFalse(os.path.exists(self.local("snes/Super Mario World.sfc")))
+        self.assertFalse(os.path.exists(self.local("nes/Super Mario Bros.nes")))
+        code, _, _ = self.run_cli("get", "mario", "--pick", "1")
+        self.assertEqual(code, 0)
+        code, _, _ = self.run_cli("get", "mario", "--all")
+        self.assertEqual(code, 0)
+        self.assertTrue(os.path.exists(self.local("snes/Super Mario World.sfc")))
+        self.assertEqual(self.run_cli("get", "no such game anywhere")[0], 4)
+        self.assertEqual(self.run_cli("get", "mario", "--pick", "9")[0], 2)
+
+
+class T04M3u(Base):
+    def test_04_m3u_unit_sheet_last(self):
+        cue = 'FILE "%s" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n'
+        self.seed("psx/Multi/Multi.m3u", b"Multi (Disc 1).cue\nMulti (Disc 2).cue\n")
+        for n in (1, 2):
+            self.seed("psx/Multi/Multi (Disc %d).cue" % n, (cue % ("Multi (Disc %d).bin" % n)).encode())
+            self.seed("psx/Multi/Multi (Disc %d).bin" % n, blob(5000 + n, n))
+        order = []
+        orig = slot_roms.Engine.download
+
+        def spy(eng, sf, fs):
+            order.append(sf["path"])
+            return orig(eng, sf, fs)
+        slot_roms.Engine.download = spy
+        self.addCleanup(setattr, slot_roms.Engine, "download", orig)
+        code, _, _ = self.run_cli("get", "psx/Multi")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(order), 5)
+        self.assertEqual(order[-1], "psx/Multi/Multi.m3u")
+        self.assertEqual(set(order[:2]), set(["psx/Multi/Multi (Disc 1).bin", "psx/Multi/Multi (Disc 2).bin"]))
+        self.assertEqual(set(order[2:4]), set(["psx/Multi/Multi (Disc 1).cue", "psx/Multi/Multi (Disc 2).cue"]))
+        self.assertEqual(self.read(self.local("psx/Multi/Multi (Disc 2).bin")), blob(5002, 2))
+
+
+class T05Resume(Base):
+    def spy_http(self):
+        log = []
+        orig = slot_roms.Http.open
+
+        def spy(h, method, path, headers=None, body=None, query="", check_auth=True):
+            conn, resp = orig(h, method, path, headers, body, query, check_auth)
+            if method == "GET" and "/slot-roms/" in path:
+                log.append((dict(headers or {}), resp.status))
+            return conn, resp
+        slot_roms.Http.open = spy
+        self.addCleanup(setattr, slot_roms.Http, "open", orig)
+        return log
+
+    def test_05_resume_with_range_and_restart_on_change(self):
+        data = blob(3 * MIB, 11)
+        self.seed("snes/Big.sfc", data)
+        log = self.spy_http()
+        slot_roms.HOOKS["after_bytes"] = (MIB, Killed())
+        with self.assertRaises(Killed):
+            self.run_cli("get", "snes/Big.sfc")
+        slot_roms.HOOKS.clear()
+        parts = os.path.join(self.dest, ".slot-roms", "parts")
+        pf = [n for n in os.listdir(parts) if n.endswith(".part")]
+        self.assertEqual(len(pf), 1)
+        held = os.path.getsize(os.path.join(parts, pf[0]))
+        self.assertTrue(MIB <= held < 3 * MIB)
+        self.assertFalse(os.path.exists(self.local("snes/Big.sfc")))
+        del log[:]
+        self.assertEqual(self.run_cli("get", "snes/Big.sfc")[0], 0)
+        self.assertEqual(log[0][0].get("Range"), "bytes=%d-" % held)
+        self.assertIn("If-Range", log[0][0])
+        self.assertEqual(log[0][1], 206)
+        self.assertEqual(self.read(self.local("snes/Big.sfc")), data)
+        self.assertEqual(os.listdir(parts), [])
+        # interrupt again, then the server file changes: If-Range fails -> 200 -> restart from 0
+        os.remove(self.local("snes/Big.sfc"))
+        self.local("x")  # no-op
+        slot_roms.HOOKS["after_bytes"] = (MIB, Killed())
+        with self.assertRaises(Killed):
+            self.run_cli("get", "snes/Big.sfc")
+        slot_roms.HOOKS.clear()
+        new = blob(3 * MIB, 12)
+        self.seed("snes/Big.sfc", new)
+        del log[:]
+        self.assertEqual(self.run_cli("get", "snes/Big.sfc")[0], 0)
+        self.assertIn("If-Range", log[0][0])
+        self.assertEqual(log[0][1], 200)
+        self.assertEqual(self.read(self.local("snes/Big.sfc")), new)
+
+
+class T06Hash(Base):
+    def test_06_hash_mismatch_retry_then_fail(self):
+        self.seed("gba/H.gba", blob(4000, 5))
+        cfg = slot_roms.load_config(self._args(), {}, slot_roms.Out())
+        cfg["dest"] = self.dest
+        out = slot_roms.Out()
+        out.quiet = True
+        eng = slot_roms.Engine(cfg, out, slot_roms.Http(cfg, out), self.dest)
+        os.makedirs(self.dest)
+        sf = [f for f in eng.fetch_index()["files"] if f["path"] == "gba/H.gba"][0]
+        sf = dict(sf, hash="sha256:" + "0" * 64)
+        gets = []
+        orig = slot_roms.Http.open
+
+        def spy(h, method, path, *a, **k):
+            if method == "GET" and "/slot-roms/" in path:
+                gets.append(path)
+            return orig(h, method, path, *a, **k)
+        slot_roms.Http.open = spy
+        self.addCleanup(setattr, slot_roms.Http, "open", orig)
+        target = os.path.join(self.dest, "gba", "H.gba")
+        with self.assertRaises(slot_roms.FileFail) as cm:
+            eng.download(sf, target)
+        self.assertIn("did not match", str(cm.exception))
+        self.assertEqual(len(gets), 2)                       # one retry from 0
+        self.assertFalse(os.path.exists(target))
+        self.assertEqual(os.listdir(os.path.join(self.dest, ".slot-roms", "parts")), [])
+
+    def _args(self):
+        return slot_roms.build_parser().parse_args(["--config", self.cfgfile, "list"])
+
+
+class T07Missing(Base):
+    def test_07_missing_dry_run_and_no_tty(self):
+        self.seed("gba/A.gba", blob(1000, 1))
+        self.seed("gba/B.gba", blob(1100, 2))
+        code, out, _ = self.run_cli("--dry-run", "missing")
+        self.assertEqual(code, 0)
+        self.assertIn("A", out)
+        self.assertFalse(os.path.exists(self.dest))              # nothing created
+        code, out, _ = self.run_cli("missing")                   # no TTY, no --yes: list only
+        self.assertEqual(code, 0)
+        self.assertIn("not fetching", out)
+        self.assertFalse(os.path.exists(self.local("gba/A.gba")))
+        code, out, _ = self.run_cli("missing", "--yes")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read(self.local("gba/B.gba")), blob(1100, 2))
+        self.assertIn("Fetched 2 files", out)
+        code, out, _ = self.run_cli("--dry-run", "sync", "gba")
+        self.assertEqual(code, 0)
+        self.assertIn("Nothing to do", out)
+
+
+class T08Sync(Base):
+    def test_08_push_only_with_flag_and_412_race(self):
+        self.seed("gba/Srv.gba", blob(1000, 1))
+        self.local("gba/New.gba", blob(800, 2))
+        self.assertEqual(self.run_cli("sync", "gba")[0], 0)
+        self.assertEqual(self.read(self.local("gba/Srv.gba")), blob(1000, 1))
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "gba", "New.gba")))   # no --push: nothing up
+        code, out, _ = self.run_cli("--dry-run", "sync", "gba", "--push")
+        self.assertIn("PUSH", out)
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "gba", "New.gba")))
+        code, out, _ = self.run_cli("sync", "gba", "--push")                    # no TTY, no --yes: no first push
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "gba", "New.gba")))
+        self.assertIn("not pushing", out)
+        self.assertEqual(self.run_cli("sync", "gba", "--push", "--yes")[0], 0)
+        self.assertEqual(self.read(os.path.join(self.roms, "gba", "New.gba")), blob(800, 2))
+        self.assertEqual(self.run_cli("sync", "gba", "--push", "--yes")[0], 0)  # create-only: second run is a no-op
+        # 412 race: the same path appears on the server between the plan and the upload
+        self.local("gba/Race.gba", blob(700, 3))
+        raced = []
+
+        def before(path):
+            if path == "gba/Race.gba" and not raced:
+                raced.append(1)
+                self.seed("gba/Race.gba", blob(710, 4))
+        slot_roms.HOOKS["before_push"] = before
+        code, out, _ = self.run_cli("sync", "gba", "--push", "--yes")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read(self.local("gba/Race.gba")), blob(710, 4))              # server copy here
+        self.assertEqual(self.read(self.local("gba/Race (from pc).gba")), blob(700, 3))    # ours kept
+        self.assertEqual(self.read(os.path.join(self.roms, "gba", "Race (from pc).gba")), blob(700, 3))
+        self.assertEqual(self.read(os.path.join(self.roms, "gba", "Race.gba")), blob(710, 4))
+
+    def test_08b_push_large_file_resumable(self):
+        size = 65 * MIB + 5
+        p = self.local("ps2/Huge.iso", b"")
+        with open(p, "wb") as fh:
+            fh.truncate(size)
+            fh.seek(12345)
+            fh.write(b"hello")
+        self.assertEqual(self.run_cli("sync", "nosuch", "--push", "--yes")[0], 4)   # on neither side
+        code, out, _ = self.run_cli("sync", "ps2", "--push", "--yes")
+        self.assertEqual(code, 0, out)
+        sp = os.path.join(self.roms, "ps2", "Huge.iso")
+        self.assertEqual(os.path.getsize(sp), size)
+        with open(sp, "rb") as fh:
+            fh.seek(12345)
+            self.assertEqual(fh.read(5), b"hello")
+
+
+class T09Conflicts(Base):
+    def test_09_conflict_names_single_and_set(self):
+        self.seed("nes/Zelda (USA).nes", b"SERVER")
+        self.local("nes/Zelda (USA).nes", b"LOCAL1")
+        self.assertEqual(self.run_cli("sync", "nes")[0], 0)
+        self.assertEqual(self.read(self.local("nes/Zelda (USA).nes")), b"SERVER")
+        self.assertEqual(self.read(self.local("nes/Zelda (USA) (from pc).nes")), b"LOCAL1")
+        # the name is taken: (from pc 2)
+        self.seed("nes/Zelda (USA).nes", b"SERVER-v2-longer")
+        self.local("nes/Zelda (USA).nes", b"LOCAL2")      # never synced as such (base differs) -> conflict
+        code, out, _ = self.run_cli("--dry-run", "sync", "nes")
+        self.assertIn("CONFLICT", out)
+        self.assertIn("(from pc 2).nes", out)
+        # cue/bin set: the whole local set moves into a folder
+        cue = 'FILE "Game.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n'
+        self.seed("psx/Game/Game.cue", cue.encode())
+        self.seed("psx/Game/Game.bin", blob(3000, 1))
+        self.local("psx/Game/Game.cue", (cue + "REM mine\n").encode())
+        self.local("psx/Game/Game.bin", blob(3000, 2))
+        code, out, _ = self.run_cli("sync", "psx")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.read(self.local("psx/Game/Game.bin")), blob(3000, 1))
+        self.assertEqual(self.read(self.local("psx/Game/Game.cue")), cue.encode())
+        self.assertEqual(self.read(self.local("psx/Game/Game (from pc)/Game.bin")), blob(3000, 2))
+        self.assertEqual(self.read(self.local("psx/Game/Game (from pc)/Game.cue")), (cue + "REM mine\n").encode())
+
+
+class FakeServer(object):
+    """Just enough of the server for the request commands (the real queue is WP-6)."""
+
+    def __init__(self):
+        self.posts = []
+        self.queue = {}
+        outer = self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code, body=b"", ctype="application/json"):
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                path = self.path.split("?")[0]
+                if path == "/roms/index.json":
+                    names = [("psx", "Metal Slug.chd"), ("psx", "Super Mario Kart.chd"), ("psx", "Super Mario Bros.chd")]
+                    files = [{"path": "%s/%s" % (s, n), "system": s, "size": 1000 + i, "hash": None, "etag": None,
+                              "unit": "u%d" % i, "ignored": None} for i, (s, n) in enumerate(names)]
+                    units = [{"id": "u%d" % i, "system": s, "title": n[:-4], "kind": "single",
+                              "primary": "%s/%s" % (s, n), "files": ["%s/%s" % (s, n)], "size": 1000 + i, "missing": []}
+                             for i, (s, n) in enumerate(names)]
+                    doc = {"version": 1, "complete": True, "server_rules": {"text": ""},
+                           "systems": [{"name": "psx", "files": 3, "units": 3, "bytes": 3003}],
+                           "files": files, "units": units}
+                    return self._send(200, json.dumps(doc).encode())
+                if path.startswith("/slot-roms/_requests/"):
+                    dev = path.rsplit("/", 1)[1][:-5]
+                    reqs = outer.queue.get(dev)
+                    if reqs is None:
+                        return self._send(404)
+                    return self._send(200, json.dumps({"version": 1, "device": dev, "requests": reqs}).encode())
+                self._send(404)
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n))
+                dev = self.path.rsplit("/", 1)[1][:-5]
+                rid = "r-test-%d" % (len(outer.posts) + 1)
+                outer.posts.append((dev, body))
+                outer.queue.setdefault(dev, []).append(dict(body, id=rid, at="2026-12-19T10:00:00Z"))
+                self._send(201, json.dumps({"id": rid}).encode())
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+        self.url = "http://127.0.0.1:%d" % self.httpd.server_address[1]
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class T10Request(Base):
+    def test_10_request_posts_requests_shows_ambiguous_posts_nothing(self):
+        fake = FakeServer()
+        self.addCleanup(fake.close)
+        self.write_config(url=fake.url)
+        code, doc, _ = self.jrun("request", "odin3", "get", "metal slug")
+        self.assertEqual(code, 0)
+        self.assertTrue(doc["id"].startswith("r-"))
+        dev, body = fake.posts[0]
+        self.assertEqual(dev, "odin3")
+        self.assertEqual(body["op"], "get")
+        self.assertEqual(body["args"]["query"], "psx/Metal Slug.chd")      # one exact unit path
+        self.assertFalse(body["yes"])
+        n = len(fake.posts)
+        code, doc, _ = self.jrun("request", "odin3", "get", "mario")       # ambiguous: nothing posted
+        self.assertEqual(code, 3)
+        self.assertEqual(len(doc["ambiguous"]), 2)
+        self.assertEqual(len(fake.posts), n)
+        self.assertEqual(self.run_cli("request", "odin3", "get", "zzzz nothing")[0], 4)
+        code, doc, _ = self.jrun("request", "odin3", "missing", "psx", "--yes")
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.posts[-1][1]["args"], {"system": "psx"})
+        self.assertTrue(fake.posts[-1][1]["yes"])
+        self.assertEqual(self.run_cli("request", "odin3", "sync", "nosuch")[0], 4)
+        self.assertEqual(self.run_cli("request", "bad device!", "missing")[0], 2)
+        self.assertEqual(self.run_cli("--dry-run", "request", "odin3", "sync", "psx")[0], 0)
+        code, doc, _ = self.jrun("requests", "odin3")
+        self.assertEqual(code, 0)
+        self.assertEqual([r["op"] for r in doc["pending"]], ["get", "missing"])
+        code, out, _ = self.run_cli("requests", "odin3")
+        self.assertIn("2 pending", out)
+
+    def test_10b_request_against_real_server(self):
+        """Needs the WP-6 request queue on the server; skipped while POST is not accepted there."""
+        req = urllib.request.Request(self.url + "/slot-roms/_requests/probe1.json", data=b'{"op":"missing","args":{"system":null}}',
+                                     method="POST", headers={
+                                         "Authorization": "Basic " + base64.b64encode(("andrew:%s" % PW).encode()).decode(),
+                                         "Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(req, timeout=5)
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 405, 501):
+                self.skipTest("server has no request queue yet (WP-6)")
+        self.seed("gba/A.gba", blob(100, 1))
+        self.assertEqual(self.run_cli("request", "odin3", "sync", "gba", "--yes")[0], 0)
+        code, doc, _ = self.jrun("requests", "odin3")
+        self.assertEqual(len(doc["pending"]), 1)
+
+
+class T11Ignore(Base):
+    def test_11_ignore_test_reports_deciding_rule_per_layer(self):
+        self.seed(".slotignore", b"*.sav\n/ps2/\n")
+        self.seed("gba/x.gba", b"1")                      # makes the roms root non-empty; rules come with the index
+        self.write_config(extra_local="ignore = *.bak;!keep.sav")
+        code, out, _ = self.run_cli("ignore", "test", "gba\\Thumbs.db")
+        self.assertIn("built-in rule line 2 (Thumbs.db)", out)
+        code, out, _ = self.run_cli("ignore", "test", "slot-roms/psx/Game.sav")
+        self.assertIn("psx/Game.sav: skipped by server rule line 1 (*.sav)", out)
+        code, out, _ = self.run_cli("ignore", "test", "gba/x.bak")
+        self.assertIn("skipped by device rule line 1 (*.bak)", out)
+        code, out, _ = self.run_cli("ignore", "test", "psx/keep.sav")
+        self.assertIn("kept: device rule line 2 (!keep.sav) brings it back", out)
+        code, out, _ = self.run_cli("ignore", "test", "ps2/keep.iso")
+        self.assertIn("skipped because folder ps2 is skipped by server rule line 2 (/ps2/)", out)
+        self.assertIn("use ps2/* instead", out)
+        code, out, _ = self.run_cli("ignore", "test", "gba/Game.gba")
+        self.assertIn("gba/Game.gba: kept (no rule matches)", out)
+        code, out, _ = self.run_cli("ignore", "test", "_devices/x")
+        self.assertIn("reserved for slot", out)
+        code, doc, _ = self.jrun("ignore", "test", "psx/Game.sav")
+        self.assertTrue(doc["ignored"])
+        self.assertEqual(doc["rule"], "server:1 *.sav")
+        code, doc, _ = self.jrun("ignore", "show")
+        layers = dict((d["layer"], d) for d in doc["layers"])
+        self.assertEqual(layers["server"]["rules"][0], {"line": 1, "text": "*.sav"})
+        self.assertEqual(layers["device"]["rules"][1]["text"], "!keep.sav")
+        code, out, _ = self.run_cli("ignore", "show")
+        self.assertIn("[server]", out)
+
+
+class T12Common(unittest.TestCase):
+    def test_12_romsync_common_is_the_save_server_module(self):
+        # 50-cli.md asks for a byte-identical copy; the WP-15 brief says import the sibling instead
+        # (one module, nothing to drift). So: the loaded module is tools/save-server/romsync_common.py
+        # and there is no second copy in this folder.
+        loaded = os.path.realpath(slot_roms.rc.__file__)
+        self.assertEqual(loaded, os.path.realpath(os.path.join(SAVE_DIR, "romsync_common.py")))
+        self.assertFalse(os.path.exists(os.path.join(HERE, "romsync_common.py")))
+
+
+class T13Dest(Base):
+    def test_13_dest_inside_server_root_refused(self):
+        self.seed("psx/G.chd", b"x")
+        inside = os.path.join(self.roms, "psx")
+        self.write_config(extra_server="roms_root = %s" % self.roms)
+        code, out, err = self.run_cli("--to", inside, "get", "G")
+        self.assertEqual(code, 2)
+        self.assertIn("server's own ROM folder", err)
+        code, out, err = self.run_cli("--to", self.roms, "missing", "--yes")
+        self.assertEqual(code, 2)
+        # without a configured root the .slot-server folder gives it away
+        self.write_config()
+        os.makedirs(os.path.join(self.roms, ".slot-server"), exist_ok=True)
+        code, out, err = self.run_cli("--to", self.roms, "missing", "--yes")
+        self.assertEqual(code, 2)
+        self.assertEqual(os.listdir(os.path.join(self.roms, "psx")), ["G.chd"])
+
+
+class T14Syntax(unittest.TestCase):
+    def test_14_py_compile_every_script(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        names = [n for n in os.listdir(HERE) if n.endswith(".py")]
+        self.assertIn("slot_roms.py", names)
+        for n in names:
+            py_compile.compile(os.path.join(HERE, n), cfile=os.path.join(tmp, n + "c"), doraise=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

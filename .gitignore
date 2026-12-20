@@ -40,3 +40,7 @@ android/app/src/main/assets/shaders/
 koko-bundle/
 kbundle/
 koko-c175a679-*/
+
+# slot-roms CLI: credentials and local config (WP-15)
+tools/slot-roms/config.ini
+tools/slot-roms/*.password
