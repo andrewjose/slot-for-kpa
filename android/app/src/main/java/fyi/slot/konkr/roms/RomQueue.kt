@@ -239,9 +239,25 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
 
     fun resumeItem(id: String): Boolean = update(id) { if (it.state == RomQState.PAUSED) it.copy(state = RomQState.QUEUED, error = null) else it } != null
 
-    /** The next queued item: downloads first (in queue order), then pushes (30-operations.md 2.5). */
+    /**
+     * The next queued item: downloads first, then pushes (30-operations.md 2.5); inside each group the smallest file
+     * first (test4), queue order breaking ties. Small files finish quickly instead of waiting behind a big disc image.
+     */
     fun next(): RomQueueItem? = synchronized(lock) {
-        items.firstOrNull { it.state == RomQState.QUEUED && !it.isPush } ?: items.firstOrNull { it.state == RomQState.QUEUED && it.isPush }
+        items.filter { it.state == RomQState.QUEUED && !it.isPush }.minByOrNull { it.size }
+            ?: items.filter { it.state == RomQState.QUEUED && it.isPush }.minByOrNull { it.size }
+    }
+
+    /**
+     * True when a queued item smaller than [limit] would run before [current] once [current] steps aside: for a
+     * running download only a waiting download counts (downloads run first anyway), for a running upload any waiting
+     * item does. The engine asks this between chunks of a big transfer (test4 yield).
+     */
+    fun smallerWaiting(current: RomQueueItem, limit: Long): Boolean = synchronized(lock) {
+        items.any {
+            it.id != current.id && it.state == RomQState.QUEUED && it.size < limit && it.size < current.size &&
+                (current.isPush || !it.isPush)
+        }
     }
 
     fun pending(): Int = synchronized(lock) { items.count { it.state == RomQState.QUEUED || it.state == RomQState.RUNNING } }

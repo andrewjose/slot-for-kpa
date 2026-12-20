@@ -75,6 +75,10 @@ internal class RomTransferEngine(
      * file. Null (tests without an index): the re-check of the local copy is skipped.
      */
     private val baseOf: ((String) -> String?)? = null,
+    /** A transfer bigger than this may step aside for smaller waiting files (test4). */
+    private val yieldBig: Long = YIELD_BIG,
+    /** Waiting files smaller than this make a big transfer step aside. */
+    private val yieldSmall: Long = YIELD_SMALL,
 ) {
     companion object {
         val BACKOFF_MS: LongArray = longArrayOf(30_000L, 120_000L, 600_000L)
@@ -83,6 +87,14 @@ internal class RomTransferEngine(
         const val POLL_MS: Long = 1_000L
         const val ROOT = "slot-roms/"
         const val BUSY_TEXT = "The server is busy with an earlier upload of this file, trying again"
+
+        /** Big transfers (above [YIELD_BIG]) step aside between 1 MiB pieces for waiting files below [YIELD_SMALL]. */
+        const val YIELD_BIG: Long = 64L * 1024 * 1024
+        const val YIELD_SMALL: Long = 64L * 1024 * 1024
+
+        /** At most this many yields in a row; the count starts again after [YIELD_BIG] bytes of progress. */
+        const val MAX_YIELDS: Int = 3
+        const val YIELD_TEXT = "Paused for smaller files"
 
         /** `slot-f-` plus 32 hex digits of SHA-256 over path, size and mtime: same file, same id. */
         internal fun stableUploadId(path: String, size: Long, mtime: Long): String {
@@ -104,6 +116,23 @@ internal class RomTransferEngine(
 
     private val retries = HashMap<String, Int>()
     private val verifyRetries = HashMap<String, Int>()
+    private val yieldStreak = HashMap<String, Int>()
+
+    /**
+     * Whether the big transfer [item] ([total] bytes) steps aside now: only when a smaller file waits, only after it
+     * moved some bytes in this turn ([moved]), and at most [MAX_YIELDS] times in a row (the streak resets once the
+     * item moved [yieldBig] bytes in one turn); never once every byte is there ([done]). Its part file (download) or
+     * held upload and upload id stay.
+     */
+    private fun shouldYield(item: RomQueueItem, total: Long, done: Long, moved: Long): Boolean {
+        if (total <= yieldBig || moved <= 0L || done >= total) return false
+        var streak = yieldStreak[item.id] ?: 0
+        if (streak > 0 && moved >= yieldBig) { yieldStreak.remove(item.id); streak = 0 }
+        if (streak >= MAX_YIELDS) return false
+        if (!queue.smallerWaiting(item.copy(size = total), yieldSmall)) return false
+        yieldStreak[item.id] = streak + 1
+        return true
+    }
 
     private sealed class Step {
         object Done : Step()
@@ -115,6 +144,9 @@ internal class RomTransferEngine(
         class Replan(val error: String) : Step()
         class Transient(val failure: DavFailure) : Step()
         object Cancelled : Step()
+
+        /** A big transfer stepped aside for smaller waiting files; it stays queued with its part. */
+        object Yielded : Step()
     }
 
     /** Runs until the queue has nothing runnable. See [RomRunResult]. */
@@ -147,8 +179,12 @@ internal class RomTransferEngine(
             }
             currentId = null
             when (step) {
+                is Step.Yielded -> {
+                    queue.setState(item.id, RomQState.QUEUED, YIELD_TEXT)
+                }
                 is Step.Done -> {
                     retries.remove(item.id)
+                    yieldStreak.remove(item.id)
                     val done = queue.setState(item.id, RomQState.DONE) ?: item
                     listener.onItemDone(done)
                 }
@@ -322,6 +358,7 @@ internal class RomTransferEngine(
         var sinceCheck = 0L
         var stop: Step? = null
         var badStart = false
+        var moved = 0L
         val dav = object : DavSink {
             override fun begin(start: DavRangeStart) {
                 val tag = start.etag
@@ -350,12 +387,13 @@ internal class RomTransferEngine(
             override fun write(buf: ByteArray, off: Int, len: Int) {
                 out!!.write(buf, off, len)
                 written += len
+                moved += len
                 sinceCheck += len
                 if (sinceCheck >= CHECK_STEP) {
                     sinceCheck = 0L
                     queue.noteProgress(item.id, written)
                     listener.onProgress(item, written, item.size)
-                    val i = interrupt()
+                    val i = interrupt() ?: (if (shouldYield(item, queue.get(item.id)?.size ?: item.size, written, moved)) Step.Yielded else null)
                     if (i != null) {
                         stop = i
                         throw Stop()
@@ -429,11 +467,13 @@ internal class RomTransferEngine(
                 }
             }
             if (held > total) return Step.Failed("The server holds more than this file")
+            val heldAtStart = held
             var recoveries = 0
             var finishTries = 0
             while (true) {
                 val i = interrupt()
                 if (i != null) return i
+                if (held < total && shouldYield(item, total, held, held - heldAtStart)) return Step.Yielded
                 if (held >= total) {
                     // Every byte is on the server but nothing confirmed the publish: retry the finish by sending the
                     // last byte again (the server then only re-tries the publish). Never "done" without a 201.
