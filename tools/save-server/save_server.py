@@ -55,7 +55,7 @@ STATUS_MAX_BYTES = 1 << 20    # cap for _devices/<device>/roms-status.json (10.2
 HASH_FLUSH_SECONDS = 30       # hash-cache.json is written at most this often while dirty (10.4.3)
 SERVER_DIR = ".slot-server"   # server-private state under the roms root; never served
 RESERVED_TOP = ("_requests", "_devices")
-DEVICE_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
+DEVICE_RE = re.compile(r"^[A-Za-z0-9._-](?:[A-Za-z0-9._ -]{0,38}[A-Za-z0-9._-])?$")  # spaces inside are fine ("Odin3 Portal")
 # request queue (10.8) and HTML page (10.10)
 REQUESTS_MAX = 200            # queued requests per device (else 507)
 REQUEST_BODY_MAX = 16 * 1024  # one POST body
@@ -921,7 +921,10 @@ class Handler(BaseHTTPRequestHandler):
                     return
         parent = os.path.dirname(fs)
         if not os.path.isdir(parent):
-            raise HttpError(409, "parent collection missing")
+            if rel is not None and len(rel) >= 2 and rel[0] not in RESERVED_TOP:
+                os.makedirs(parent, exist_ok=True)  # a new system folder: the first upload creates it
+            else:
+                raise HttpError(409, "parent collection missing")
         if os.path.isdir(fs):
             raise HttpError(405, "is a collection", {"Allow": ALLOW})
         if create_only:
@@ -1007,7 +1010,10 @@ class Handler(BaseHTTPRequestHandler):
         if cl is not None and (not cl.isdigit() or int(cl) != n):
             raise HttpError(400, "Content-Length does not match Content-Range")
         if not os.path.isdir(os.path.dirname(fs)):
-            raise HttpError(409, "parent collection missing")
+            if rel is not None and len(rel) >= 2 and rel[0] not in RESERVED_TOP:
+                os.makedirs(os.path.dirname(fs), exist_ok=True)  # a new system folder: the first upload creates it
+            else:
+                raise HttpError(409, "parent collection missing")
         if os.path.isdir(fs):
             raise HttpError(405, "is a collection", {"Allow": ALLOW})
         if os.path.exists(fs):

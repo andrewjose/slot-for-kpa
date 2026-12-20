@@ -228,7 +228,7 @@ class Policy(RomsBase):
         self.assertEqual(self.req("PUT", p, b'{"a":1}')[0].status, 201)
         self.assertEqual(self.req("PUT", p, b'{"a":2}')[0].status, 204)
         self.assertEqual(self.req("GET", p)[1], b'{"a":2}')
-        r, _ = self.req("PUT", "/slot-roms/_devices/bad%20name/roms-status.json", b"{}")
+        r, _ = self.req("PUT", "/slot-roms/_devices/bad%3Bname/roms-status.json", b"{}")
         self.assertEqual(r.status, 403)
         r, _ = self.req("PUT", "/slot-roms/_devices/odin3/other.json", b"{}")
         self.assertEqual(r.status, 403)
@@ -684,6 +684,23 @@ class Upload(RomsBase):
         self.assertEqual(r.status, 201)
         self.assertEqual(rd(os.path.join(self.roms, "psx", "big.bin")), self.DATA)
 
+    def test_first_upload_creates_a_missing_system_folder(self):
+        url = "/slot-roms/dreamcast/new.chd"
+        r, _ = self.chunk(0, 999, url=url, uid="up-newfolder-0123456789")
+        self.assertIn(r.status, (200, 201, 202, 204))
+        r, _ = self.chunk(1000, 2999, url=url, uid="up-newfolder-0123456789")
+        self.assertEqual(r.status, 201)
+        self.assertTrue(os.path.isfile(os.path.join(self.roms, "dreamcast", "new.chd")))
+        r, _ = self.req("PUT", "/slot-roms/ps2/plain.bin", b"abc", {"If-None-Match": "*"})
+        self.assertEqual(r.status, 201)
+
+    def test_device_name_with_a_space_can_make_its_status_folder(self):
+        self.req("MKCOL", "/slot-roms/_devices/")
+        r, _ = self.req("MKCOL", "/slot-roms/_devices/Odin3%20Portal/")
+        self.assertEqual(r.status, 201)
+        r, _ = self.req("PUT", "/slot-roms/_devices/Odin3%20Portal/roms-status.json", b"{}")
+        self.assertIn(r.status, (200, 201, 204))
+
     def test_two_sessions_for_one_path_second_refused(self):
         self.chunk(0, 999)
         r, _ = self.chunk(0, 999, uid="up-other-0123456789ab")
@@ -1041,7 +1058,7 @@ class Requests(RomsBase):
         self.assertFalse(os.path.exists(os.path.join(self.roms, "_requests")))  # nothing created
 
     def test_post_only_on_request_files(self):
-        for p in ("/slot-roms/psx/a.json", "/slot-roms/_requests", "/slot-roms/_requests/bad%20name.json",
+        for p in ("/slot-roms/psx/a.json", "/slot-roms/_requests", "/slot-roms/_requests/bad%3Bname.json",
                   "/slot-roms/_requests/x.txt", "/slot-roms/_devices/odin3/roms-status.json",
                   "/slot-saves/a.srm", "/", "/roms/index.json"):
             r, _ = self.post({"op": "get", "args": {"query": "a"}}, path=p)
@@ -1097,7 +1114,7 @@ class Requests(RomsBase):
         # a queue that does not exist cannot be changed
         r, _ = self.req("PUT", "/slot-roms/_requests/ghost.json", keep, {"If-Match": etag})
         self.assertEqual(r.status, 412)
-        self.assertEqual(self.req("PUT", "/slot-roms/_requests/bad%20name.json", keep, {"If-Match": etag})[0].status, 403)
+        self.assertEqual(self.req("PUT", "/slot-roms/_requests/bad%3Bname.json", keep, {"If-Match": etag})[0].status, 403)
         # a device that read the queue, then lost a race with a POST, gets 412 and retries
         self.assertEqual(self.post({"op": "missing", "args": {}})[0].status, 201)
         self.assertEqual(self.req("PUT", self.P, keep, {"If-Match": etag})[0].status, 412)
