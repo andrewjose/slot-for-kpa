@@ -1,0 +1,10 @@
+HEAD /slot-roms/neogeo/mslug4.zip HTTP/1.1
+Slot-Upload-Id: fixture-upload-0001
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+
+
+### EXPECT
+status: 200
+header: Slot-Upload-Offset = 0
+header: Slot-Upload-Expires

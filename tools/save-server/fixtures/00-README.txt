@@ -16,3 +16,5 @@ it is here only because the fixture server starts on an empty data folder. 42 cr
 "sha256-..." ETag (files up to 64 MiB); 44 the same path again -> 412; 45 .slotignore is not writable (403); 45a DELETE -> 405.
 Range (WP-2, 10-server.md 5): 46 Range bytes=0-2 -> 206 "ROM" with Content-Range bytes 0-2/7 and Accept-Ranges: bytes; 47 suffix bytes=-3 -> 206 "ONE";
 48 bytes=7- on a 7-byte file -> 416 with Content-Range: bytes */7.
+Resumable PUT (WP-3, 10-server.md 6): 49 HEAD with Slot-Upload-Id -> Slot-Upload-Offset 0; 50 first chunk bytes 0-3/8 -> 202 offset 4; 51 chunk at a wrong
+offset (2-5/8) -> 409 with the held offset 4, nothing written; 52 last chunk 4-7/8 -> 201 with the sha256 ETag of "ABCDEFGH" (atomic rename).

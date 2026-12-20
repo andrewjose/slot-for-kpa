@@ -54,6 +54,11 @@ HASH_FLUSH_SECONDS = 30       # hash-cache.json is written at most this often wh
 SERVER_DIR = ".slot-server"   # server-private state under the roms root; never served
 RESERVED_TOP = ("_requests", "_devices")
 DEVICE_RE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
+# resumable PUT (10.6)
+UPLOAD_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+CONTENT_RANGE_RE = re.compile(r"^\s*bytes\s+(\d+)-(\d+)/(\d+)\s*$", re.I)
+PARTS_MAX_AGE = 7 * 86400     # untouched upload sessions are swept after this long (D11)
+PARTS_SWEEP_SECONDS = 3600    # sweep interval (also once at start)
 
 
 def make_htpasswd_line(user, password):
@@ -88,7 +93,8 @@ class SaveServer(ThreadingHTTPServer):
 
     def __init__(self, addr, root, users, max_bytes, roms_root=None, roms=True,
                  roms_max_bytes=DEFAULT_ROMS_MAX_GB << 30, chunk_max_bytes=DEFAULT_CHUNK_MAX_MB << 20,
-                 hash_workers=1, hash_flush_seconds=HASH_FLUSH_SECONDS):
+                 hash_workers=1, hash_flush_seconds=HASH_FLUSH_SECONDS,
+                 parts_max_age=PARTS_MAX_AGE, parts_sweep_seconds=PARTS_SWEEP_SECONDS):
         super().__init__(addr, Handler)
         self.root = os.path.realpath(root)
         self.users = users          # {user: sha1 digest bytes}; empty dict + no_auth False means nobody gets in
@@ -117,7 +123,16 @@ class SaveServer(ThreadingHTTPServer):
         self._hash_scanning = False
         self._hash_stop = threading.Event()
         self._hash_threads = []
+        # resumable uploads (10.6): sessions persisted in .slot-server/parts.json
+        self.parts_max_age = parts_max_age
+        self.parts_sweep_seconds = parts_sweep_seconds
+        self._parts_lock = threading.Lock()
+        self._parts = {}            # upload id -> {path, total, offset, started, touched}
+        self._parts_busy = set()    # ids with a chunk being received right now
         if self.roms_on:
+            self._parts_load()
+            self.sweep_parts()
+            self._spawn(self._parts_sweeper)
             self._hash_load()
             if hash_workers > 0:
                 self._hash_scanning = True
@@ -291,6 +306,98 @@ class SaveServer(ThreadingHTTPServer):
                 with self._hash_cond:
                     self._hash_inflight -= 1
                     self._hash_queued.discard(rel)
+
+    # ---- resumable upload sessions and parts folder (10.6) ----
+    def _parts_dir(self):
+        return os.path.join(self.roms_root, SERVER_DIR, "parts")
+
+    def part_path(self, upload_id):
+        return os.path.join(self._parts_dir(), upload_id)
+
+    def part_size(self, upload_id):
+        try:
+            return os.stat(self.part_path(upload_id)).st_size
+        except OSError:
+            return 0
+
+    def _parts_json(self):
+        return os.path.join(self.roms_root, SERVER_DIR, "parts.json")
+
+    def _parts_load(self):
+        try:
+            with open(self._parts_json(), "r", encoding="utf-8") as fh:
+                doc = json.load(fh)
+            sessions = doc["sessions"] if doc.get("version") == 1 else {}
+            for uid, v in sessions.items():
+                if (UPLOAD_ID_RE.match(uid) and isinstance(v, dict) and isinstance(v.get("path"), str)
+                        and isinstance(v.get("total"), int) and isinstance(v.get("offset"), int)
+                        and isinstance(v.get("started"), (int, float)) and isinstance(v.get("touched"), (int, float))):
+                    self._parts[uid] = {k: v[k] for k in ("path", "total", "offset", "started", "touched")}
+        except (OSError, ValueError, KeyError, AttributeError):
+            self._parts = {}  # missing or corrupt: unknown parts are swept by age, clients restart from 0
+
+    def parts_save(self):
+        """Write parts.json atomically (caller holds _parts_lock)."""
+        path = self._parts_json()
+        tmp = path + ".tmp"
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump({"version": 1, "sessions": self._parts}, fh, separators=(",", ":"))
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+        except OSError as e:
+            sys.stderr.write("parts.json not written: %r\n" % (e,))
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)  # our own temp file only
+
+    def drop_session(self, upload_id, remove_part=True):
+        with self._parts_lock:
+            if self._parts.pop(upload_id, None) is not None:
+                self.parts_save()
+        if remove_part:
+            try:
+                os.unlink(self.part_path(upload_id))  # our own part file only
+            except OSError:
+                pass
+
+    def sweep_parts(self, now=None):
+        """Remove upload sessions untouched for parts_max_age, and orphan part files older than that
+        (the server's own files under .slot-server/parts only). Returns the number of items removed."""
+        now = time.time() if now is None else now
+        removed = 0
+        with self._parts_lock:
+            dead = [u for u, v in self._parts.items()
+                    if now - v["touched"] > self.parts_max_age and u not in self._parts_busy]
+            for u in dead:
+                del self._parts[u]
+                try:
+                    os.unlink(self.part_path(u))
+                except OSError:
+                    pass
+                removed += 1
+            if dead:
+                self.parts_save()
+            try:
+                names = os.listdir(self._parts_dir())
+            except OSError:
+                names = []
+            for n in names:
+                if n in self._parts or n in self._parts_busy or not UPLOAD_ID_RE.match(n):
+                    continue
+                try:
+                    if now - os.stat(os.path.join(self._parts_dir(), n)).st_mtime > self.parts_max_age:
+                        os.unlink(os.path.join(self._parts_dir(), n))
+                        removed += 1
+                except OSError:
+                    pass
+        return removed
+
+    def _parts_sweeper(self):
+        while not self._hash_stop.wait(max(self.parts_sweep_seconds, 0.05)):
+            self.sweep_parts()
 
     def quota_used(self):
         """Total bytes of regular files under the data root (upload temp files excluded), cached for QUOTA_TTL s."""
@@ -611,7 +718,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def h_get(self):
         self._read_body()
-        fs, _ = self._resolve(self.path)
+        fs, url = self._resolve(self.path)
+        if self.command == "HEAD" and self.headers.get("Slot-Upload-Id") is not None \
+                and self._rom_rel(url) is not None:
+            self._upload_head(fs, url)
+            return
         if not os.path.exists(fs):
             raise HttpError(404, "not found")
         if os.path.isdir(fs):
@@ -717,6 +828,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise HttpError(428, "ROMs are create-only; the PC is the master (send If-None-Match: *)")
                 create_only = True
                 cap = min(self.server.chunk_max_bytes, self.server.roms_max_bytes)
+                if self.headers.get("Slot-Upload-Id") is not None or self.headers.get("Content-Range") is not None:
+                    self._resumable_put(fs, rel)  # 10.6
+                    return
         parent = os.path.dirname(fs)
         if not os.path.isdir(parent):
             raise HttpError(409, "parent collection missing")
@@ -745,6 +859,136 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)  # our own temp file only
+
+    # ---- resumable PUT (10.6) ----
+    def _upload_id(self):
+        uid = (self.headers.get("Slot-Upload-Id") or "").strip()
+        if not UPLOAD_ID_RE.match(uid):
+            raise HttpError(400, "Slot-Upload-Id must be 16 to 64 characters of A-Z a-z 0-9 _ -")
+        return uid
+
+    def _expires(self, touched):
+        return rfc1123(touched + self.server.parts_max_age)
+
+    def _upload_head(self, fs, url):
+        """HEAD with Slot-Upload-Id: how many bytes of this upload the server holds (10.6 step 1)."""
+        uid = self._upload_id()
+        rel = "/".join(self._rom_rel(url)).lower()
+        if os.path.exists(fs):
+            raise HttpError(412, "already exists; nothing to resume")
+        with self.server._parts_lock:
+            sess = self.server._parts.get(uid)
+            if sess is not None and sess["path"].lower() != rel:
+                raise HttpError(409, "upload id belongs to another file")
+            touched = sess["touched"] if sess is not None else time.time()
+        held = self.server.part_size(uid) if sess is not None else 0
+        self._send(200, headers={"Slot-Upload-Offset": str(held), "Slot-Upload-Expires": self._expires(touched)})
+
+    def _resumable_put(self, fs, rel):
+        """One chunk of a resumable create-only upload (10.6 steps 2 and 3). The caller already checked
+        the target is ROM content and that If-None-Match: * is present."""
+        srv = self.server
+        uid = self._upload_id()
+        m = CONTENT_RANGE_RE.match(self.headers.get("Content-Range") or "")
+        if not m:
+            raise HttpError(400, "Content-Range: bytes first-last/total required with Slot-Upload-Id")
+        first, last, total = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if first > last or last >= total:
+            raise HttpError(400, "bad Content-Range")
+        n = last - first + 1
+        if total > srv.roms_max_bytes:
+            raise HttpError(413, "file larger than --roms-max-gb")
+        if n > srv.chunk_max_bytes:
+            raise HttpError(413, "chunk larger than --chunk-max-mb")
+        cl = self.headers.get("Content-Length")
+        if cl is not None and (not cl.isdigit() or int(cl) != n):
+            raise HttpError(400, "Content-Length does not match Content-Range")
+        if not os.path.isdir(os.path.dirname(fs)):
+            raise HttpError(409, "parent collection missing")
+        if os.path.isdir(fs):
+            raise HttpError(405, "is a collection", {"Allow": ALLOW})
+        if os.path.exists(fs):
+            raise HttpError(412, "already exists; ROMs are create-only")
+        rel_s = "/".join(rel)
+        now = time.time()
+        with srv._parts_lock:
+            sess = srv._parts.get(uid)
+            if sess is not None:
+                if sess["path"].lower() != rel_s.lower() or sess["total"] != total:
+                    raise HttpError(409, "upload id belongs to another file or size")
+            else:
+                for other in srv._parts.values():
+                    if other["path"].lower() == rel_s.lower():
+                        raise HttpError(409, "another upload of this path is in progress")
+            held = srv.part_size(uid) if sess is not None else 0
+            hdrs = {"Slot-Upload-Offset": str(held)}
+            if uid in srv._parts_busy:
+                raise HttpError(409, "a chunk of this upload is being received", hdrs)
+            if first != held:
+                raise HttpError(409, "offset mismatch; continue at Slot-Upload-Offset", hdrs)
+            if sess is None:
+                if srv.roms_free() < total + srv.roms_margin:
+                    raise HttpError(507, "not enough free disk space")
+                sess = srv._parts[uid] = {"path": rel_s, "total": total, "offset": 0, "started": now, "touched": now}
+            srv._parts_busy.add(uid)
+        part = srv.part_path(uid)
+        try:
+            os.makedirs(os.path.dirname(part), exist_ok=True)
+            try:
+                with open(part, "ab") as sink:
+                    try:
+                        got = self._read_chunk(sink, n)
+                        sink.flush()
+                        os.fsync(sink.fileno())
+                    except HttpError:
+                        sink.truncate(held)  # nothing of a refused chunk stays
+                        raise
+                if got != n:
+                    with open(part, "ab") as sink:
+                        sink.truncate(held)
+                    raise HttpError(400, "body length does not match Content-Range")
+            except HttpError:
+                if held == 0:
+                    srv.drop_session(uid)
+                raise
+            with srv._parts_lock:
+                sess["offset"] = last + 1
+                sess["touched"] = time.time()
+                srv.parts_save()
+                touched = sess["touched"]
+        finally:
+            with srv._parts_lock:
+                srv._parts_busy.discard(uid)
+        if last + 1 < total:
+            self._send(202, headers={"Slot-Upload-Offset": str(last + 1), "Slot-Upload-Expires": self._expires(touched)})
+            return
+        self._finish_upload(uid, fs, total)
+
+    def _read_chunk(self, sink, expect):
+        """Stream the request body into `sink`; returns the byte count. 413 if it exceeds `expect`."""
+        before = sink.tell()
+        self._read_body(sink, expect)
+        return sink.tell() - before
+
+    def _finish_upload(self, uid, fs, total):
+        """The chunk with last + 1 == total arrived: verify, then atomically publish (10.6 step 3)."""
+        srv = self.server
+        part = srv.part_path(uid)
+        if srv.part_size(uid) != total:
+            srv.drop_session(uid)
+            raise HttpError(422, "assembled size does not match the announced total")
+        want = (self.headers.get("Slot-Content-Hash") or "").strip().lower()
+        if want:
+            digest, _, _ = romsync_common.hash_file(part)
+            if digest.lower() != want:
+                srv.drop_session(uid)
+                raise HttpError(422, "content hash mismatch; upload discarded")
+        with LOCK:
+            if os.path.exists(fs):  # another device created it meanwhile: keep the part until it expires
+                raise HttpError(412, "already exists; ROMs are create-only")
+            os.replace(part, fs)  # same volume as the destination: atomic
+        srv.drop_session(uid, remove_part=False)
+        self._send(201, headers={"ETag": srv.etag_for(fs)})
 
     def h_mkcol(self):
         body = self._read_body()
