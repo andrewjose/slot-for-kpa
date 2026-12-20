@@ -170,6 +170,11 @@ class ServerLibraryActivity : Activity() {
 
     private fun deviceRules(): String = ServerLibraryHooks.deviceRules?.invoke() ?: (romPrefs().getString("device_rules", "") ?: "")
 
+    private fun setDeviceRules(text: String) {
+        val hook = ServerLibraryHooks.setDeviceRules
+        if (hook != null) hook(text) else romPrefs().edit().putString("device_rules", text).apply()
+    }
+
     private fun answeredSystems(): Set<String> =
         ServerLibraryHooks.pushAnswered?.invoke() ?: (romPrefs().getStringSet("push_answered", emptySet()) ?: emptySet())
 
@@ -330,6 +335,7 @@ class ServerLibraryActivity : Activity() {
 
     private fun addFooterButtons() {
         button({ "Get" }, { buttonStates().get }, { true }, buttonRow) { onGet() }
+        button({ "Ignore" }, { buttonStates().ignore }, { true }, buttonRow) { onIgnore() }
         button({ "Fetch Missing" }, { buttonStates().fetchMissing }, { true }, buttonRow) { onFetchMissing() }
         button({ "Sync This System" }, { buttonStates().sync }, { true }, buttonRow) { onSync() }
         button({ "Show Hidden: " + (if (showHidden) "ON" else "OFF") }, { true }, { true }, buttonRow) {
@@ -751,6 +757,33 @@ class ServerLibraryActivity : Activity() {
         prepareGet(HashSet(selected), false, "GET")
     }
 
+    /**
+     * Ignore (test4): one exact device rule per server path of every selected game (all discs and sheets of a
+     * multi-file game), after a confirmation. The games stop syncing on this device and show as HIDDEN.
+     */
+    private fun onIgnore() {
+        if (selected.isEmpty()) return
+        val sel = HashSet(selected)
+        val all = rows
+        val add = ServerLibraryModel.ignoreRules(all, sel, deviceRules())
+        if (add.isEmpty()) { toast("Those games are already ignored on this device."); return }
+        val games = all.count { it.id in sel }
+        val msg = "$games game(s), ${add.size} rule(s):\n" + add.take(10).joinToString("\n") +
+            (if (add.size > 10) "\n... and ${add.size - 10} more" else "") +
+            "\n\nThey stop syncing on this device and are hidden here (Show Hidden lists them). " +
+            "Remove a rule in Settings > Library > ROM Sync > Ignore Rules."
+        confirm("IGNORE ON THIS DEVICE", msg, "Ignore", true, true) {
+            val now = ServerLibraryModel.ignoreRules(all, sel, deviceRules())
+            if (now.isNotEmpty()) setDeviceRules(ServerLibraryModel.withRules(deviceRules(), now))
+            selected.clear()
+            rowAdapter.notifyDataSetChanged()
+            refreshFooter()
+            refreshButtons()
+            toast("Ignored $games game(s) on this device.")
+            loadAll(false)
+        }
+    }
+
     private fun onFetchMissing() {
         val sys = selectedSystem ?: return
         if (modeOf(sys) == RomMode.OFF) return
@@ -949,6 +982,7 @@ class ServerLibraryActivity : Activity() {
 internal object ServerLibraryHooks {
     @Volatile var modeOf: ((String) -> RomMode)? = null
     @Volatile var deviceRules: (() -> String)? = null
+    @Volatile var setDeviceRules: ((String) -> Unit)? = null
     @Volatile var pushAnswered: (() -> Set<String>)? = null
     @Volatile var setPushAnswered: ((Set<String>) -> Unit)? = null
 

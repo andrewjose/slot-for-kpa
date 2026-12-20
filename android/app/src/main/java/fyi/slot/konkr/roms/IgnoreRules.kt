@@ -255,6 +255,21 @@ object IgnoreRules {
         out.append(c)
     }
 
+    /**
+     * A device rule that matches exactly the file [path] (relative to slot-roms/, any case) and nothing else: anchored
+     * with a leading `/`, glob characters and a trailing space escaped (test4, Server Library Ignore).
+     */
+    fun exactRule(path: String): String {
+        val p = path.trim('/')
+        val sb = StringBuilder("/")
+        for (c in p) {
+            if (c == '*' || c == '?' || c == '[' || c == ']' || c == '\\') sb.append('\\')
+            sb.append(c)
+        }
+        if (sb.isNotEmpty() && sb.last().isWhitespace()) sb.insert(sb.length - 1, '\\')
+        return sb.toString()
+    }
+
     /** Turns text typed in the pattern-test row into a path relative to slot-roms/ and a folder flag. */
     fun normalizeTestPath(input: String, isDir: Boolean = false): Pair<String, Boolean> {
         var p = input.trim().replace('\\', '/')

@@ -42,7 +42,10 @@ internal data class LibButtons(
     val sync: Boolean,
     /** Why Fetch Missing / Sync are disabled, or null. */
     val note: String?,
-)
+) {
+    /** Ignore (test4) needs a selection, like Get. */
+    val ignore: Boolean get() = get
+}
 
 /** What Get does with its plan (40-app.md 4.2). */
 internal enum class GetDecision { NOTHING, START, CONFIRM, BLOCKED }
@@ -192,6 +195,30 @@ internal object ServerLibraryModel {
             active.all { it.op == RomOp.GET || it.op == RomOp.UPDATE } &&
             plan.clearsRemoved.isEmpty() && plan.notes.isEmpty() && plan.freeBytes >= 0
         return if (plain) GetDecision.START else GetDecision.CONFIRM
+    }
+
+    /**
+     * The device rules Ignore adds for the selected rows (test4): one exact rule per server path, every member of a
+     * multi-file game (discs, sheets) included, so the whole game stops syncing here. Rules already in [existing] (the
+     * device rules text) are not added again. In the order of [rows], then the unit's files.
+     */
+    fun ignoreRules(rows: List<LibRow>, selected: Set<String>, existing: String): List<String> {
+        val have = existing.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.toHashSet()
+        val out = LinkedHashSet<String>()
+        for (r in rows) {
+            if (r.id !in selected) continue
+            for (f in r.unit.files) {
+                val rule = IgnoreRules.exactRule(f)
+                if (rule !in have) out.add(rule)
+            }
+        }
+        return out.toList()
+    }
+
+    /** The device rules text with [add] appended (one per line). */
+    fun withRules(existing: String, add: List<String>): String {
+        val lines = existing.split('\n').map { it.trimEnd('\r') }.filter { it.isNotBlank() }
+        return (lines + add).joinToString("\n")
     }
 
     /** Units Fetch Missing asks for in [system]: rolled up MISSING or INCOMPLETE (removed here, hidden and complete ones are not). */

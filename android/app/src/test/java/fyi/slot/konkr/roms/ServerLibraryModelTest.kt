@@ -216,4 +216,30 @@ class ServerLibraryModelTest {
         assertTrue(items.none { it.isPush }) // an explicit Get never uploads; the renamed copy is pushed by the next pass
         assertTrue(plan.actions.any { it.op == RomOp.CONFLICT && it.moves.isNotEmpty() })
     }
+
+    @Test fun ignoreAddsOneExactDeviceRulePerPathWholeUnitForMultiFileGames() {
+        val ff = unit("ff", "psx", "Final Fantasy VII", listOf("psx/FF7 [!] (Disc 1).chd", "psx/FF7 [!] (Disc 2).chd", "psx/FF7.m3u"), kind = "m3u")
+        val one = unit("one", "nes", "Star*Game?", listOf("nes/Star*Game?.nes"))
+        val other = unit("other", "nes", "Other", listOf("nes/Other.nes"))
+        val idx = RomIndexData(true, "", listOf(sf("psx/FF7 [!] (Disc 1).chd", 1), sf("psx/FF7 [!] (Disc 2).chd", 1), sf("psx/FF7.m3u", 1),
+            sf("nes/Star*Game?.nes", 1), sf("nes/Other.nes", 1)), listOf(ff, one, other))
+        val rows = ServerLibraryModel.rows(idx, null)
+        val existing = "*.sav\n" + IgnoreRules.exactRule("psx/FF7.m3u")
+        val add = ServerLibraryModel.ignoreRules(rows, setOf("ff", "one"), existing)
+        assertEquals(3, add.size)                                        // 2 discs + the game, the m3u rule already there
+        val text = ServerLibraryModel.withRules(existing, add)
+        assertEquals(5, text.split('\n').size)
+        assertTrue(IgnoreRules.parse(text, "device").errors.isEmpty())
+        val set = IgnoreRules.layered("", text)
+        for (p in ff.files + one.files) assertTrue(p, set.check(p, false).ignored)
+        assertTrue(set.check("PSX/ff7 [!] (disc 1).CHD", false).ignored)              // any case
+        assertFalse(set.check("psx/FF7 [b] (Disc 1).chd", false).ignored)             // brackets are literal
+        assertFalse(set.check("nes/StarXGameY.nes", false).ignored)                    // * and ? are literal
+        assertFalse(set.check("nes/Other.nes", false).ignored)
+        assertFalse(set.check("snes/FF7.m3u", false).ignored)                          // anchored to its folder
+        assertEquals("/gba/a\\ ", IgnoreRules.exactRule("gba/a "))                    // a trailing space survives
+        assertTrue(IgnoreRules.layered("", IgnoreRules.exactRule("gba/a ")).check("gba/a ", false).ignored)
+        assertTrue(ServerLibraryModel.buttons(2, null, null).ignore)
+        assertFalse(ServerLibraryModel.buttons(0, "nes", RomMode.AUTO).ignore)
+    }
 }
