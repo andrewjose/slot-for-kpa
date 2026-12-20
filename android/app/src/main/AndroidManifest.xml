@@ -115,6 +115,12 @@
         <activity android:name=".AppsActivity"
             android:exported="false"
             android:screenOrientation="behind" />
+        <!-- ROM Sync Server Library (docs/rom-sync-spec/40-app.md 4): full-screen browse, search and Get;
+             started by name from MainActivity (action 62). Not reachable from other apps. -->
+        <activity android:name=".roms.android.ServerLibraryActivity"
+            android:exported="false"
+            android:screenOrientation="behind"
+            android:windowSoftInputMode="stateHidden|adjustResize" />
         <!-- ROM Sync (docs/rom-sync-spec/40-app.md 6): the transfer service and the
              periodic JobScheduler job that starts it. Neither is reachable from other apps. -->
         <service android:name=".roms.android.RomTransferService"
