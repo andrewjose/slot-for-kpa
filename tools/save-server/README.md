@@ -9,7 +9,7 @@ slot's Settings > Library > Cloud Saves talks to it. Two ways to run it, same be
 | Needs | Docker Desktop (WSL) now, Unraid later | Python 3.8+, nothing to install |
 | Start | `docker compose up -d` | `start-save-server.bat` (desktop shortcut) |
 
-Files here: `docker-compose.yml`, `save_server.py`, `test_save_server.py`, `fixtures/*.http`, `start-save-server.bat`,
+Files here: `docker-compose.yml`, `save_server.py`, `romsync_common.py` (ROM Sync helpers, imported by `save_server.py` and by `tools/slot-roms`), `test_save_server.py`, `test_roms_server.py`, `test_romsync_common.py`, `test_slotignore.py`, `test_prune_versions.py`, `prune_versions.py`, `setup_server.py`, `fixtures/*.http`, `start-save-server.bat`,
 `make-desktop-shortcut.ps1`, `snapshot.py`, `snapshot.bat`, `make-snapshot-task.ps1`, `test_snapshot.py`, `RESUME.md`, `AGENTS.md`.
 
 ## Level 1: plain language
@@ -120,7 +120,7 @@ Restore never writes into `data\`. Stop the server first for a whole-folder rest
 
 #### ROM library options (`/slot-roms`, ROM Sync WP-1)
 
-`save_server.py` also serves a second root, `/slot-roms/`, for the ROM library (docs/rom-sync-spec/10-server.md). It needs `romsync_common.py` next to `save_server.py`: copy both files when you update the live copy.
+`save_server.py` also serves a second root, `/slot-roms/`, for the ROM library (docs/rom-sync-spec/10-server.md). It needs `romsync_common.py` next to `save_server.py`: **when you update the live copy (for example `D:\slot-save-server\`), copy `save_server.py` AND `romsync_common.py`, then restart the server.** Copying only `save_server.py` makes the server fail to start with an import error. The overview for all three levels is `docs/rom-sync.md`; the device test list is `docs/rom-sync-spec/device-checklist.md`.
 Saves behave exactly as before. Stdlib only.
 
 | Option | Default | Meaning |
@@ -141,7 +141,16 @@ Range: every GET/HEAD (both roots) sends `Accept-Ranges: bytes`; one `Range` (a-
 Resumable PUT (large ROMs): HEAD with `Slot-Upload-Id` returns `Slot-Upload-Offset`; each chunk is a create-only PUT with `Slot-Upload-Id`, `Content-Range: bytes a-b/total` and `If-None-Match: *` (202 + new offset; a wrong offset is 409 with the held one; the last chunk answers 201 with the ETag, optional `Slot-Content-Hash` mismatch 422). Parts live in `<roms-root>/.slot-server/parts/`, sessions in `parts.json`; sessions untouched for 7 days are swept at start and hourly.
 Request queue (WP-6): `POST /slot-roms/_requests/<device>.json` with one JSON object `{"op": "get|missing|sync", "args": {...}, "yes": false, "dry_run": false, "from": "...", "note": ""}` appends it (the server sets `id` and `at`; `from` defaults to the auth user) and answers 201 `{"id": "..."}` plus the file's ETag. Limits: body 16 KiB (413), 200 queued requests per device (507), unknown `op` or bad args 400. Every other POST is 405. The device clears entries with `PUT` of the whole file and `If-Match: <etag>` (428 without it, 412 when stale or the queue does not exist); the new list must be the old one with entries removed, same order, unchanged, else 409; invalid JSON 400. Queue files are written atomically under the server lock; the ETag is `"sha256-<hex>"` of the file.
 HTML page (WP-6): `GET /roms/` (same auth) is a read-only page with a live search box (`?q=` does the same without JavaScript), `?system=psx`, `?ignored=1` for greyed ignored files, per-system headings, one expandable row per game with direct links to `/slot-roms/<path>` (Range works there), the server rules and a Devices table from `_devices/*/roms-status.json` plus each device's waiting requests. No external assets; `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'`; every name and every value read from device files is HTML-escaped.
-Tests: `python3 -I test_roms_server.py`; fixtures 40-56.
+Index (WP-5): `GET /roms/index.json` (same auth) lists files and units. Query: `system=psx,neogeo`, `q=text` (same matcher as the app), `include_ignored=1`, `units=0`, `fields=min`. Answers 200 with `ETag: "idx-<16 hex>"` (`If-None-Match` -> 304) or 413 over 64 MiB (ask per system). `"complete": false` and `"hash": null` mean the background hashing is still running. `PROPFIND` with `Depth: infinity` works under `/slot-roms/` only (skips `_requests/`, `_devices/`, `.slot-*`; more than 100,000 entries -> 403).
+Ignore rules (WP-4): put `slot-roms/.slotignore` in the ROM folder (gitignore-style, case-insensitive; reloaded within 5 s when it changes; at most 64 KiB / 2,000 rules; bad lines are skipped and listed in `server_rules.errors`). It hides files from `index.json`, the HTML page and `Depth: infinity` but not from a direct GET. Starter file:
+```
+# slot-roms/.slotignore: rules for every device (one pattern per line)
+*.sav
+*.srm
+```
+Status files (devices write them): `slot-roms/_devices/<device>/roms-status.json` (unconditional PUT, 1 MiB cap); the HTML page and `slot-roms status` read them.
+Files and state the server keeps in `<roms-root>/.slot-server/`: `parts/`, `parts.json`, `hash-cache.json`. Never edit them while the server runs; deleting `hash-cache.json` only costs a rehash.
+Tests: see "Tests" below (ROM tests are `test_roms_server.py`, 67 tests; fixtures 40-56).
 
 ### Quota and clock check for the client
 
@@ -160,8 +169,8 @@ Tests: `python3 -I test_roms_server.py`; fixtures 40-56.
 |---|---|
 | any, no/invalid Basic | 401 + `WWW-Authenticate: Basic realm="slot-saves"` (constant-time compare, unknown user costs the same) |
 | OPTIONS | 200, `DAV: 1`, `Allow: OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY` |
-| PROPFIND | `Depth: 0` or `1` -> 207 multistatus with `getlastmodified`, `resourcetype`, and for files `getcontentlength`, `getetag`; the root (when the body names `quota-`) and `slot-saves/` at Depth 0 also get `quota-used-bytes` and `quota-available-bytes` (RFC 4331; see "Quota and clock check"). Missing -> 404, `infinity`/absent Depth -> 403. Request body ignored (fixed property set). Hrefs percent-encoded, collections end in `/`. In-flight `.upload-*` temp files hidden. |
-| GET / HEAD | 200 with `ETag`, `Last-Modified`; `If-None-Match` match -> 304; collection -> 405; missing -> 404. No Range support. |
+| PROPFIND | `Depth: 0` or `1` -> 207 multistatus with `getlastmodified`, `resourcetype`, and for files `getcontentlength`, `getetag`; the root (when the body names `quota-`) and `slot-saves/` at Depth 0 also get `quota-used-bytes` and `quota-available-bytes` (RFC 4331; see "Quota and clock check"). Missing -> 404, `infinity`/absent Depth -> 403 (`infinity` is accepted under `/slot-roms/` only). Request body ignored (fixed property set). Hrefs percent-encoded, collections end in `/`. In-flight `.upload-*` temp files hidden. |
+| GET / HEAD | 200 with `ETag`, `Last-Modified`, `Accept-Ranges: bytes`; `If-None-Match` match -> 304; one `Range` -> 206 (416 when unsatisfiable), `If-Range` mismatch -> 200 whole file; collection -> 405; missing -> 404. |
 | PUT | 201 new / 204 replaced, `ETag` of the stored bytes in the response. Missing parent -> 409, target is a collection -> 405, `If-Match` fail (or file missing) -> 412, `If-None-Match` hit -> 412, no length -> 411, over `--max-mb` -> 413. Content-Length and chunked bodies both work. |
 | MKCOL | 201; exists -> 405; missing parent -> 409; body -> 415 |
 | COPY | `Destination` absolute URL or path; destination exists -> 412 (with `Overwrite: F`, `T` or no header: COPY never replaces a file); 201 for a new copy; missing source 404, missing destination parent 409, same path or into itself 403. |
@@ -204,5 +213,7 @@ restart it after manual edits.
 chunked upload, temp-file cleanup, traversal (including encoded and symlink), 413, keep-alive after an error, htpasswd round trip and a known `{SHA}` vector, fixture replay, quota properties and the Date header, a 9 MiB state PUT/GET round trip under the default cap.
 `python3 -I test_snapshot.py` (14 tests): snapshot copy, unchanged skip, change/force, temp files ignored, dry run, hard links and independence, retention (newest N + first of month), prune never leaves
 the snapshots folder (links, odd names, other folders untouched), data/dest nesting refused, stale work folder cleanup, custom `--dest`, restore of one file and of the whole snapshot, restore refusals, CLI.
-`python3 -m py_compile save_server.py test_save_server.py snapshot.py test_snapshot.py`. `snapshot.bat` and the two `.ps1` scripts were reviewed by hand only (no Windows here); run
+ROM Sync: `python3 -I test_roms_server.py` (67 tests: root mapping and caps, write policy, hash and ETag, hash cache, Range, resumable PUT, index, request queue, HTML page, fixtures 40-56), `python3 -I test_romsync_common.py` (the 27 hash/units/match vectors), `python3 -I test_slotignore.py` (ignore engine, 38 vectors plus reload, caps, CRLF/BOM).
+Everything at once, from the repository root (this is what CI runs): `python3 -m unittest discover -s tools/save-server -p 'test_*.py'` (130 tests when written), then `python3 -m unittest discover -s tools/slot-roms -p 'test_*.py'` (16) and `python3 -I -W error docs/rom-sync-spec/reference/check_vectors.py`.
+`python3 -m py_compile save_server.py romsync_common.py test_save_server.py test_roms_server.py snapshot.py test_snapshot.py`. `snapshot.bat` and the two `.ps1` scripts were reviewed by hand only (no Windows here); run
 `snapshot.bat --dry-run` once before relying on the task.

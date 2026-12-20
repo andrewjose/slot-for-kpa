@@ -6,6 +6,8 @@ Status: **not verified on device.** The Kotlin is never compiled where it was wr
 
 **3.0.18 changes** (Sync Mode, personal preset): the sections below describe the 3.0.17 behaviour as **AUTOMATIC** mode; section 1.1 (plain), 2.1 (engineer) and 3.11 (deep) say what MANUAL and the preset change, and section 4.5 has the extra checklist. **Safeguards** (3.0.18, G1-G6: shrink guard, RESTORE PREVIOUS, verify after upload, clock check, per-game pause, server size warning) are in section 6 at all three levels, with their checklist in 4.7.
 
+**ROM Sync (unreleased)** reuses this server address and account to sync your ROM library as well (`/slot-roms/` beside `/slot-saves/`). See [rom-sync.md](rom-sync.md). The server needs `romsync_common.py` copied next to `save_server.py`.
+
 ---
 
 ## 1. Plain-language overview

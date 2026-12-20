@@ -80,6 +80,12 @@ jobs:
           bash -n tools/retroarch-parity/capture_pair.sh
           python3 -m unittest discover -s tools/emulation-lab -p 'test_*.py' -v
           python3 -m unittest discover -s tools/retroarch-parity -p 'test_*.py' -v
+      - name: Test ROM Sync server, CLI and shared vectors
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tools/save-server -p 'test_*.py'
+          python3 -m unittest discover -s tools/slot-roms -p 'test_*.py'
+          python3 -I -W error docs/rom-sync-spec/reference/check_vectors.py
 
   android-compile:
     name: Compile Android ARM64 JNI and run Kotlin tests (no APK)
