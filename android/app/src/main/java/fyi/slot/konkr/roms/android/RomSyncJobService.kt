@@ -7,6 +7,7 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.roms.RomTransferGate
 
 /**
  * The automatic pass (40-app.md 6.1): fetch the server's requests, plan every non-off system and enqueue its
@@ -52,6 +53,11 @@ class RomSyncJobService : JobService() {
     private fun pass(ctx: Context): Boolean {
         val core = RomRuntime.core(ctx)
         if (!core.configured()) return false
+        // A game is running: no scan, no hashing, no planning now (test4, 7b). Ask for a retry later (job backoff).
+        if (RomTransferGate.playing) {
+            Log.i(tag, "a game is running; the automatic pass waits")
+            return true
+        }
         try { core.refreshRequests(start = false) } catch (e: Exception) { Log.w(tag, "requests not read: " + e.javaClass.simpleName) }
         core.pass(manual = false, start = false)
         val queue = RomRuntime.queue(ctx)

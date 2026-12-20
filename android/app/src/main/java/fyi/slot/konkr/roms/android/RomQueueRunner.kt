@@ -12,6 +12,7 @@ import fyi.slot.konkr.roms.RomStatus
 import fyi.slot.konkr.roms.RomStatusWriter
 import fyi.slot.konkr.roms.RomSyncStore
 import fyi.slot.konkr.roms.RomTransferEngine
+import fyi.slot.konkr.roms.RomTransferGate
 import fyi.slot.konkr.roms.RomTransferListener
 
 /**
@@ -36,7 +37,8 @@ internal class RomQueueRunner(
         if (!RomRuntime.queueGate.compareAndSet(false, true)) return null
         try {
             var result = runOnce()
-            if (result.first == RomRunResult.IDLE && result.second && !stopRequested()) {
+            // The re-plan scans and hashes: never while a game runs (test4, 7b); the next pass picks those files up.
+            if (result.first == RomRunResult.IDLE && result.second && !stopRequested() && !RomTransferGate.playing) {
                 try {
                     RomRuntime.core(ctx).pass(manual = false, start = false)
                 } catch (e: Exception) {
