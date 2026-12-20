@@ -25,4 +25,18 @@ class PersonalDefaultsTest {
         assertEquals(PersonalDefaults.Once.PENDING_ONLY,
             PersonalDefaults.onceDecision("{\"wallpaper\":\"black\"}", asset, asset))
     }
+
+    @Test
+    fun fastForwardSoundIsForcedOffOnUpdateWithoutTouchingOtherSettings() {
+        val out = PersonalDefaults.withFfSoundOff("{\"ff_speed\":4,\"ff_sound\":true,\"rumble\":false}")!!
+        val obj = org.json.JSONObject(out)
+        assertEquals(false, obj.getBoolean("ff_sound"))
+        assertEquals(4, obj.getInt("ff_speed"))
+        assertEquals(false, obj.getBoolean("rumble"))
+        // The key missing means the default (On): written Off.
+        assertEquals(false, org.json.JSONObject(PersonalDefaults.withFfSoundOff("{}")!!).getBoolean("ff_sound"))
+        // Already Off, or not JSON: nothing to write.
+        assertEquals(null, PersonalDefaults.withFfSoundOff("{\"ff_sound\":false}"))
+        assertEquals(null, PersonalDefaults.withFfSoundOff("not json"))
+    }
 }
