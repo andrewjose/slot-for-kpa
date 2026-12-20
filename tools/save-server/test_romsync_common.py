@@ -69,5 +69,29 @@ class MatchVectors(unittest.TestCase):
         self.assertEqual(rc.stem_of("a/b/.hidden"), ".hidden")
 
 
+class TreeFullRescan(unittest.TestCase):
+    def test_file_added_with_preserved_directory_mtime_is_found(self):
+        import tempfile
+        import time
+        with tempfile.TemporaryDirectory() as root:
+            d = os.path.join(root, "nes")
+            os.mkdir(d)
+            open(os.path.join(d, "a.nes"), "wb").close()
+            old = time.time() - 3600
+            os.utime(d, (old, old))
+            os.utime(root, (old, old))
+            tree = rc.RomTree(root, 0)
+            self.assertEqual(tree.refresh(), ["nes/a.nes"])
+            open(os.path.join(d, "b.zip"), "wb").close()
+            os.utime(d, (old, old))  # a copy tool that keeps the directory time
+            self.assertEqual(tree.refresh(), ["nes/a.nes"])  # the mtime shortcut alone misses it
+            saved = rc.TREE_FULL_RESCAN
+            rc.TREE_FULL_RESCAN = 0
+            try:
+                self.assertEqual(tree.refresh(), ["nes/a.nes", "nes/b.zip"])
+            finally:
+                rc.TREE_FULL_RESCAN = saved
+
+
 if __name__ == "__main__":
     unittest.main()

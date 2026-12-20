@@ -37,6 +37,7 @@ import romsync_common  # noqa: E402  (hash part: docs/rom-sync-spec/10-server.md
 TMP_PREFIX = ".upload-"
 ALLOW = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY"
 REALM = "slot-saves"
+HASH_RESCAN_SECONDS = 60  # seconds between walks that queue newly added ROMs for hashing
 QUOTA_TTL = 60  # seconds the data-dir size is cached (walking a big tree on every PROPFIND would be wasteful)
 QUOTA_URLS = ("/", "/slot-saves")
 LOCK = threading.Lock()  # serialises every mutation so the conditional checks are atomic
@@ -147,6 +148,7 @@ class SaveServer(ThreadingHTTPServer):
                 self._spawn(self._hash_scan)
                 for _ in range(hash_workers):
                     self._spawn(self._hash_worker)
+                self._spawn(self._hash_rescanner)
             self._spawn(self._hash_flusher)
 
     def _spawn(self, fn):
@@ -295,6 +297,15 @@ class SaveServer(ThreadingHTTPServer):
         finally:
             with self._hash_cond:
                 self._hash_scanning = False
+
+    def _hash_rescanner(self):
+        """Files added after start-up are queued by a periodic walk (and gone ones dropped)."""
+        while not self._hash_stop.wait(HASH_RESCAN_SECONDS):
+            with self._hash_cond:
+                if self._hash_scanning:
+                    continue
+                self._hash_scanning = True
+            self._hash_scan()
 
     def _hash_worker(self):
         while True:

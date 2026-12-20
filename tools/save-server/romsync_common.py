@@ -627,6 +627,7 @@ def group_units(files, sheets):
 INDEX_VERSION = 1
 INDEX_MAX_BYTES = 64 * 1024 * 1024   # body size guard: over this the server answers 413 (7.2)
 INFINITY_MAX_ENTRIES = 100000        # PROPFIND Depth: infinity entry limit (7.1)
+TREE_FULL_RESCAN = 60.0              # seconds: rescan anyway (tools that keep directory mtimes, e.g. robocopy /DCOPY:T)
 TREE_INTERVAL = 5.0                  # seconds between directory-mtime checks (7.2)
 _RACY_NS = 2 * 10 ** 9               # a directory changed this recently is rescanned next time
 _INDEX_CACHE_MAX = 64
@@ -649,6 +650,7 @@ class RomTree(object):
         self._dirs = {}          # abs dir -> mtime_ns at scan time
         self._files = []         # sorted rel paths
         self._last = None        # monotonic time of the last check
+        self._scanned = None     # monotonic time of the last full scan
         self._scan_ns = 0
         self.version = 0         # bumped on every rescan
         self._sheets = {}        # rel -> (size, mtime_ns, text)
@@ -698,7 +700,8 @@ class RomTree(object):
             now = time.monotonic()
             if self._last is not None and self.min_interval and now - self._last < self.min_interval:
                 return self._files
-            if self._stale():
+            if self._stale() or self._scanned is None or now - self._scanned >= TREE_FULL_RESCAN:
+                self._scanned = now
                 self._scan_ns = time.time_ns()
                 self._dirs, self._files = self._scan()
                 self.version += 1
