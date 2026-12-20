@@ -1,5 +1,14 @@
 # RESUME: tools/save-server
 
+## UPDATE 2026-12-19 (ROM Sync, branch rs-wp16, not pushed)
+- `save_server.py` now also serves `/slot-roms/` (ROM library) and `/roms/` (index.json, HTML page); new helper module `romsync_common.py` (hash, ignore, names, units, index). New options: `--roms-root --roms-max-gb --chunk-max-mb --no-roms --hash-workers` (README table). Endpoints: Range/If-Range GET, resumable PUT (`Slot-Upload-Id`, `Content-Range`), `GET /roms/index.json`, `PROPFIND Depth: infinity` under slot-roms, `POST /slot-roms/_requests/<device>.json`, `_devices/<device>/roms-status.json`, `GET /roms/`.
+- **DEPLOY: copy `save_server.py` AND `romsync_common.py`** to the live folder (`D:\slot-save-server\`) and restart; the CLI `tools/slot-roms` also imports `romsync_common.py` from `../save-server/`.
+- Tests: `python3 -m unittest discover -s tools/save-server -p 'test_*.py'` = 130 OK; `tools/slot-roms` = 16 OK; `python3 -I -W error docs/rom-sync-spec/reference/check_vectors.py` = ignore 38, hash 6, units 7, match 20, failures 0. CI runs all three (`checks.yml`, step "Test ROM Sync server, CLI and shared vectors").
+- Docs: `docs/rom-sync.md` (plain / engineer / deep), `docs/rom-sync-spec/` (spec, `RESUME.md`, `device-checklist.md`).
+- Not verified: the Android side on a device; the server against Andrew's real ROM folder over `tailscale serve`.
+- FOR CLAUDE / ANDREW: tracker row + dated Change log line for ROM Sync (docs, CI step) and the online sheet: not reachable from this worktree.
+
+
 ## UPDATE 2026-12-13 (branch claude/3.0.18-snap, from claude/3.0.18-manual, not pushed)
 - Added `snapshot.py` / `snapshot.bat` / `make-snapshot-task.ps1` / `test_snapshot.py` (nightly snapshot of data\ into snapshots\ beside it, `--dest` for another drive, keep newest 14 + first of each of 12 months, restore helper; README "Snapshots" + "Restoring from a snapshot").
 - `save_server.py`: RFC 4331 `quota-used-bytes` (cached 60 s) / `quota-available-bytes` on root when requested and on `slot-saves/` Depth 0; fixture `10b-propfind-quota-root.http`; tests for quota and the RFC 7231 `Date` header (28 tests). The client uses quota (falls back to summing listed sizes) and `Date` for the clock-skew check.
@@ -16,11 +25,11 @@
 ## HOW TO RESUME
 - Repo path: `E:\Projects\slot-for-kpa\tooling\save-server\` (`/mnt/e/Projects/slot-for-kpa/tooling/save-server/`); in the repo `tools/save-server/`.
 - Setup: Python 3.8+ only.
-- Test: `python3 -I test_save_server.py`, `python3 -I test_snapshot.py`, and `python3 -m py_compile *.py`.
+- Test: `python3 -I test_save_server.py`, `python3 -I test_snapshot.py`, `python3 -I test_roms_server.py`, `python3 -I test_romsync_common.py`, `python3 -I test_slotignore.py`, or everything: `python3 -m unittest discover -s tools/save-server -p 'test_*.py'` from the repo root; then `python3 -m py_compile *.py`.
 - Snapshot: `snapshot.bat` (desktop shortcut "slot Save Server - Snapshot now"), nightly task via `make-snapshot-task.ps1`.
 - Run: `python3 save_server.py data --htpasswd config/htpasswd` or `start-save-server.bat`; Docker: `docker compose up -d`.
 - HTTPS: `tailscale serve --bg --https=443 http://127.0.0.1:8080`.
-- Deliver: copy the folder (without `data/`, `config/`) to the E: path above when told.
+- Deliver: copy the folder (without `data/`, `config/`) to the E: path above when told. Live copy: copy `save_server.py` AND `romsync_common.py` (and restart).
 
 ## RULES AND DECISIONS
 - Never deletes or moves (DELETE and MOVE 405), never overwrites by COPY (412). ETag = `"sha256-hex"`. Conditional PUT atomic. Binds 127.0.0.1. Basic auth, `{SHA}` htpasswd.
@@ -34,7 +43,7 @@
 
 ## KNOWN ISSUES / DEAD ENDS
 - rclone behaviours above unverified; check with the commands in README "rclone details".
-- Python server: no Range, no LOCK/PROPPATCH (the app does not need them); ETag cache keyed on (mtime_ns, size).
+- Python server: no LOCK/PROPPATCH (the app does not need them); Range is supported since ROM Sync (WP-2); ETag cache keyed on (mtime_ns, size). The rclone/Docker variant has none of the ROM Sync features.
 - MOVE answers 405 and COPY onto an existing file answers 412 (review fix M6, 2026-12-13); the app never calls MOVE and only COPYs to new names.
 
 ## CLAUDE-ONLY ITEMS

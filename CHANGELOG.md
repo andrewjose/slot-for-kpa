@@ -2,6 +2,15 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.1.0 (unreleased)
+
+Nothing here is released: no tag, no version bump (`versionName` is unchanged). Kotlin is built by CI only; the Android parts have not been run on a device. Overview at three levels: `docs/rom-sync.md`; device test list: `docs/rom-sync-spec/device-checklist.md`.
+
+- **ROM Sync (new).** Keep your ROM library on the PC and let slot browse it, fetch from it and send new games back, using the Cloud Saves server and account. The PC is the master and the server never deletes. New Library rows **ROM Sync** (per-system Auto-sync / On demand / Off, Wi-Fi only, charging only, ignore rules, removed-here and keep-here lists), **Server Library** (browse by system, search, Get, Fetch Missing, Sync This System, size and free-space check, pause/resume/cancel) and **Clean Up ROMs** ("No longer on the server"); a status-bar icon while transferring. Downloads resume, pause while a game runs, and keep both copies on a conflict.
+- **Server (`tools/save-server`).** Serves `/slot-roms/` beside `/slot-saves/`: Range/If-Range, resumable create-only uploads, content-hash ETags (`samp1` for files over 64 MiB), `/roms/index.json`, `.slotignore`, a per-device request queue, device status files and a read-only `/roms/` page. New helper module `romsync_common.py`: **copy it together with `save_server.py` when updating a running server.**
+- **PC tool `slot-roms` (`tools/slot-roms`).** List, get, missing, sync and `request` (ask a handheld to fetch a game); offline, stdlib only.
+- **CI.** The Checks workflow now runs the server, CLI and shared-vector tests.
+
 ## v3.0.23 (2026-12-18)
 
 - **Refresh Library is the first row of the Library menu** (it was sixth, between Share Saves and Redo All Labels). The rows below it are otherwise unchanged.
