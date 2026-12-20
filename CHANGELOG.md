@@ -2,6 +2,11 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.0.23 (2026-12-18)
+
+- **Refresh Library is the first row of the Library menu** (it was sixth, between Share Saves and Redo All Labels). The rows below it are otherwise unchanged.
+- **Star apps in the Apps drawer.** Press Y (the button that stars a game) on an app to star it. Starred apps show a small star and sit at the top of the list, A to Z, above the other apps, which stay A to Z. Press Y again to un-star. Stars are kept on this device only. Kotlin is built by CI only; not verified on a device.
+
 ## v3.0.22 (2026-12-16)
 
 - **Fast Forward sound starts Off on a fresh install** (it was On). Existing installs keep their setting. The time-stretch that would keep the pitch down is parked.

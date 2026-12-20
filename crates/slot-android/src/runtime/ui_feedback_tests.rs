@@ -1298,8 +1298,11 @@ fn library_save_rows_push_their_actions_and_older_rows_keep_theirs() {
     assert_eq!(MENU_TEXT.len(), 175);
     assert_eq!(LIBRARY_ROWS.len(), 11);
     assert_eq!(&LIBRARY_ROWS[7..], &[170, 171, 173, 174]);
-    // Row 4 (Share Saves) toggles in place and keeps its overlay; the others close it.
-    let expected = [(0, 1), (1, 4), (2, 5), (3, 6), (5, 2), (6, 50), (7, 55), (8, 56), (9, 57), (10, 59)];
+    // Refresh Library is the first row; Share Saves is LIBRARY_SHARE_ROW.
+    assert_eq!(MENU_TEXT[LIBRARY_ROWS[0]], "Refresh Library");
+    assert_eq!(MENU_TEXT[LIBRARY_ROWS[LIBRARY_SHARE_ROW]], "Share Core Saves");
+    // Share Saves toggles in place and keeps its overlay; the others close it.
+    let expected = [(0, 2), (1, 1), (2, 4), (3, 5), (4, 6), (6, 50), (7, 55), (8, 56), (9, 57), (10, 59)];
     for (row, action) in expected {
         engine.overlay = ShelfOverlay::Library { row };
         UI_ACTION.lock().unwrap().clear();
@@ -1309,7 +1312,7 @@ fn library_save_rows_push_their_actions_and_older_rows_keep_theirs() {
         assert!(pushed.contains(&action), "row {row} pushes {action}, got {pushed:?}");
         assert_eq!(engine.overlay, ShelfOverlay::None);
     }
-    engine.overlay = ShelfOverlay::Library { row: 4 };
+    engine.overlay = ShelfOverlay::Library { row: LIBRARY_SHARE_ROW };
     UI_ACTION.lock().unwrap().clear();
     engine.handle(Input::Key(96, true));
     assert!(UI_ACTION.lock().unwrap().contains(&17));
