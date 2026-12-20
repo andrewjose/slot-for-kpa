@@ -210,6 +210,17 @@ internal class ServerLibraryDevice(private val ctx: Context) {
         return cur to parent
     }
 
+    /** True when something already sits at [relPath] under [tree], matched in any case (like RomLocal.move's check). */
+    private fun existsAnyCase(tree: Uri, relPath: String): Boolean {
+        var cur = DocumentsContract.getTreeDocumentId(tree)
+        for (seg in relPath.split('/').filter { it.isNotEmpty() }) {
+            val list = children(tree, cur)
+            val hit = list.firstOrNull { it.name == seg } ?: list.firstOrNull { it.name.equals(seg, ignoreCase = true) } ?: return false
+            cur = hit.id
+        }
+        return true
+    }
+
     private fun ensureDir(tree: Uri, relDir: String): String {
         var cur = DocumentsContract.getTreeDocumentId(tree)
         for (seg in relDir.split('/').filter { it.isNotEmpty() }) {
@@ -226,7 +237,8 @@ internal class ServerLibraryDevice(private val ctx: Context) {
 
     /**
      * Moves the device's file at server path [from] to [to] (a rename in place, or a move into a new folder).
-     * Returns true when it is done; false leaves the file where it was (the caller then skips that conflict).
+     * Returns true when it is done; false leaves the file where it was (the caller then skips that conflict). Refuses
+     * when anything already exists at [to] (any case): a rename never replaces or merges with another file (test4, 7e).
      */
     fun rename(from: String, to: String): Boolean {
         return try {
@@ -234,6 +246,7 @@ internal class ServerLibraryDevice(private val ctx: Context) {
             val b = spotFor(to) ?: return false
             if (a.tree != b.tree) return false
             val tree = Uri.parse(a.tree)
+            if (existsAnyCase(tree, b.rel)) return false
             val (docId, parentId) = findDoc(tree, a.rel) ?: return false
             val dstDir = b.rel.substringBeforeLast('/', "")
             val srcDir = a.rel.substringBeforeLast('/', "")
