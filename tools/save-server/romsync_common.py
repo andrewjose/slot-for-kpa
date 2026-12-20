@@ -3,11 +3,18 @@
 Stdlib only, Python 3.8+, offline. Each work package keeps to its own delimited section:
   # ---- hash ----    WP-1: content hash (sha256 / samp1), 10-server.md section 4.1
   # ---- ignore ----  WP-4: the ignore engine, 20-ignore.md (vectors/ignore.json)
+  # ---- names ----   WP-5: name normalisation and matching, 30-operations.md section 3
+  # ---- units ----   WP-5: unit grouping, 30-operations.md section 4
+  # ---- index ----   WP-5: /roms/index.json builder and the Depth: infinity walk, 10-server.md 7
 """
 import hashlib
+import json
 import os
 import re
 import threading
+import time
+import unicodedata
+from urllib.parse import parse_qs
 
 # ---- hash ----------------------------------------------------------------------------------
 FULL_HASH_MAX = 64 * 1024 * 1024  # files of at most this many bytes get a full sha256 (D1)
@@ -359,3 +366,256 @@ class ServerRules(object):
             d["errors"] = list(self.errors)
         return d
 # ---- end ignore ----
+
+
+# ---- names ----
+# Name normalisation and matching (30-operations.md section 3). Port of romsync_ref.py; the
+# vectors in vectors/match.json are the test of truth. Unicode: NFKD + drop combining marks.
+_ARTICLE = re.compile(r"^(.*?),\s*(the|a|an)\b(.*)$", re.IGNORECASE)
+_TAGS = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]")
+
+
+def fold(s):
+    s = unicodedata.normalize("NFKD", s)
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    s = s.lower().replace("&", " and ")
+    s = re.sub(r"['\u2019`]", "", s)
+    s = re.sub(r"[^0-9a-z]+", " ", s)
+    return " ".join(s.split())
+
+
+def move_article(stem):
+    """'Legend of Zelda, The - X (USA)' -> 'The Legend of Zelda - X (USA)'."""
+    m = _ARTICLE.match(stem)
+    if not m:
+        return stem
+    head, art, rest = m.group(1), m.group(2), m.group(3)
+    if rest and not re.match(r"^\s*(?:[-:(\[]|$)", rest):
+        return stem
+    return "%s %s%s" % (art, head, rest)
+
+
+def stem_of(name):
+    base = name.rsplit("/", 1)[-1]
+    return base.rsplit(".", 1)[0] if "." in base[1:] else base
+
+
+def full_key(name):
+    return fold(move_article(stem_of(name)))
+
+
+def title_key(name):
+    return fold(_TAGS.sub(" ", move_article(stem_of(name))))
+
+
+def _edit_distance(a, b, limit):
+    """Damerau-Levenshtein (optimal string alignment), early exit above limit."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    prev2 = None
+    prev = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        cur = [i] + [0] * len(b)
+        for j in range(1, len(b) + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            if prev2 is not None and i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                cur[j] = min(cur[j], prev2[j - 2] + 1)
+        prev2, prev = prev, cur
+    return prev[-1]
+
+
+def _fuzzy_token(q, tokens):
+    if len(q) < 4:
+        return any(t.startswith(q) for t in tokens)
+    limit = 1 if len(q) < 8 else 2
+    return any(t.startswith(q) or _edit_distance(q, t, limit) <= limit for t in tokens)
+
+
+def _prefix_tokens(qt, tt):
+    """Each query token is a prefix of a distinct title token (any order)."""
+    used = set()
+    for q in qt:
+        hit = next((i for i, t in enumerate(tt) if i not in used and t.startswith(q)), None)
+        if hit is None:
+            return False
+        used.add(hit)
+    return True
+
+
+def unit_tiers(units, query, systems):
+    """{unit id: tier} for every unit that matches `query` at any tier (1 exact path .. 6 fuzzy).
+
+    units: [{'id','system','title','files':[paths]}]; systems: system folder names (to recognise a
+    'system/' prefix). The best tier of the result is what match_units returns."""
+    q = query.strip().replace("\\", "/").strip("/")
+    scope = None
+    exact_ids = set()
+    if "/" in q:
+        first, rest = q.split("/", 1)
+        if first.lower() in {x.lower() for x in systems}:
+            scope = first.lower()
+            ql = q.lower()
+            exact_ids = set(u["id"] for u in units if any(
+                f.lower() == ql or f.lower().rsplit(".", 1)[0] == ql for f in u["files"]))
+            if exact_ids:
+                return dict((i, 1) for i in exact_ids)
+            q = rest
+    cands = [u for u in units if scope is None or u["system"].lower() == scope]
+    if not q:
+        return {}
+    qf, qt = full_key(q + ".x"), title_key(q + ".x")
+    qtok = qt.split()
+    qc = qt.replace(" ", "")
+
+    def tier_of(u):
+        names = [u["title"]] + [stem_of(f) for f in u["files"]]
+        fk = [full_key(n + ".x") for n in names]
+        tk = [title_key(n + ".x") for n in names]
+        if qf and qf in fk:
+            return 2
+        if qt and qt in tk:
+            return 3
+        if qt and any(t == qt or t.startswith(qt + " ") for t in tk):
+            return 4
+        if qtok and any(_prefix_tokens(qtok, t.split()) for t in tk):
+            return 5
+        if len(qc) >= 4 and any(qc in t.replace(" ", "") for t in tk):
+            return 5
+        if qtok and any(all(_fuzzy_token(x, t.split()) for x in qtok) for t in tk):
+            return 6
+        return 0
+
+    out = {}
+    for u in cands:
+        t = tier_of(u)
+        if t:
+            out[u["id"]] = t
+    return out
+
+
+def match_units(units, query, systems):
+    """(best tier, sorted unit ids at that tier); (0, []) for no match."""
+    tiers = unit_tiers(units, query, systems)
+    if not tiers:
+        return 0, []
+    best = min(tiers.values())
+    return best, sorted(i for i, t in tiers.items() if t == best)
+# ---- end names ----
+
+
+# ---- units ----
+# Unit grouping (30-operations.md section 4); port of romsync_ref.py group_units.
+_DISC_TAG = re.compile(r"\s*[(\[]\s*(?:Disc|Disk|CD)\s*(\d+)(?:\s*of\s*\d+)?\s*[)\]]", re.IGNORECASE)
+SHEET_EXTS = ("m3u", "cue", "gdi", "ccd", "mds")
+SHEET_READ_EXTS = ("m3u", "cue", "gdi")   # sheets whose text the server reads
+SHEET_MAX_BYTES = 256 * 1024
+M3U_MAX_ENTRIES = 16
+
+
+def disc_number(name):
+    m = _DISC_TAG.search(name)
+    return int(m.group(1)) if m else None
+
+
+def disc_game_name(name):
+    s = _DISC_TAG.sub(" ", stem_of(name))
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
+def _ext(p):
+    b = p.rsplit("/", 1)[-1]
+    return b.rsplit(".", 1)[1].lower() if "." in b[1:] else ""
+
+
+def _dir(p):
+    return p.rsplit("/", 1)[0] if "/" in p else ""
+
+
+def _join(d, rel):
+    rel = rel.replace("\\", "/")
+    parts = [x for x in rel.split("/") if x and x != "."]
+    if not parts or ".." in parts or rel.startswith("/"):
+        return None
+    return "/".join(([d] if d else []) + parts)
+
+
+def sheet_members(path, text):
+    """Files a sheet names, joined to the sheet's folder (refused names dropped)."""
+    ext, d, out = _ext(path), _dir(path), []
+    if ext == "m3u":
+        for line in text.splitlines():
+            line = line.strip().lstrip("\ufeff")
+            if line and not line.startswith("#"):
+                out.append(_join(d, line))
+        out = out[:M3U_MAX_ENTRIES]
+    elif ext == "cue":
+        for line in text.splitlines():
+            m = re.match(r'\s*FILE\s+"([^"]+)"', line, re.IGNORECASE) or \
+                re.match(r"\s*FILE\s+(\S+)", line, re.IGNORECASE)
+            if m:
+                out.append(_join(d, m.group(1)))
+    elif ext == "gdi":
+        for line in text.splitlines()[1:]:
+            m = re.match(r'\s*\d+\s+\d+\s+\d+\s+\d+\s+(?:"([^"]+)"|(\S+))', line)
+            if m:
+                out.append(_join(d, m.group(1) or m.group(2)))
+    elif ext in ("ccd", "mds"):
+        stem = path.rsplit(".", 1)[0]
+        out = [stem + ".img", stem + ".sub"] if ext == "ccd" else [stem + ".mdf"]
+    return [p for p in out if p]
+
+
+def unit_id(system, primary):
+    return hashlib.sha256((system.lower() + "\n" + primary.lower()).encode("utf-8")).hexdigest()[:12]
+
+
+def group_units(files, sheets):
+    """files: iterable of paths (first segment = system); sheets: {path: text}. -> list of unit dicts
+    {id, system, title, kind, primary, files (sorted), missing}. Claim order: m3u, other sheets,
+    '(Disc N)' siblings, singles; a file belongs to exactly one unit."""
+    files = set(files)
+    lower = {f.lower(): f for f in files}
+    claimed, units = set(), []
+
+    def take(primary, kind, title, members):
+        present, missing = [], []
+        for m in members:
+            real = lower.get(m.lower())
+            if real is None:
+                missing.append(m)
+            elif real not in claimed and real != primary:
+                present.append(real)
+        allf = [primary] + present
+        claimed.update(allf)
+        system = primary.split("/", 1)[0]
+        units.append({"id": unit_id(system, primary), "system": system, "title": title, "kind": kind,
+                      "primary": primary, "files": sorted(allf), "missing": missing})
+
+    for p in sorted(files):
+        if _ext(p) == "m3u" and p not in claimed:
+            members = []
+            for m in sheet_members(p, sheets.get(p, "")):
+                members.append(m)
+                real = lower.get(m.lower())
+                if real and _ext(real) in SHEET_EXTS:
+                    members += sheet_members(real, sheets.get(real, ""))
+            take(p, "m3u", stem_of(p), members)
+    for p in sorted(files):
+        if _ext(p) in ("cue", "gdi", "ccd", "mds") and p not in claimed:
+            take(p, _ext(p), stem_of(p), sheet_members(p, sheets.get(p, "")))
+    groups = {}
+    for p in sorted(files):
+        if p in claimed or disc_number(p) is None:
+            continue
+        groups.setdefault((_dir(p).lower(), disc_game_name(p).lower()), []).append(p)
+    for (_, _), ps in sorted(groups.items()):
+        if len(ps) < 2:
+            continue
+        ps.sort(key=lambda x: (disc_number(x), x))
+        take(ps[0], "discs", disc_game_name(ps[0]), ps[1:])
+    for p in sorted(files):
+        if p not in claimed:
+            take(p, "single", stem_of(p), [])
+    return units
+# ---- end units ----
