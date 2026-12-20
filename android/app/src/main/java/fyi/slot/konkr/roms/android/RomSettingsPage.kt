@@ -3,6 +3,8 @@ package fyi.slot.konkr.roms.android
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
+import android.view.View
+import android.widget.TextView
 import fyi.slot.konkr.SlotModalDialog
 import fyi.slot.konkr.roms.IgnoreRules
 import fyi.slot.konkr.roms.RomLive
@@ -53,6 +55,10 @@ internal class RomSettingsPage(
         for (p in data.pending) {
             d.addCard(listOf("Request: " + p.summary, "Tap to answer")) { romUi.askPendingRequest() }
         }
+        // test4: a tap on a system card changes its mode at once; the toast says so and UNDO (just below the systems)
+        // puts back the mode from before the last tap until the page closes.
+        lateinit var undo: TextView
+        var undoFn: (() -> Unit)? = null
         for (row in data.rows) {
             var cur = row
             lateinit var card: SlotModalDialog.Card
@@ -60,12 +66,30 @@ internal class RomSettingsPage(
                 if (!cur.known) {
                     romUi.toast(RomUiText.NO_SHELF + ".")
                 } else {
-                    val next = romUi.prefs.cycle(cur.dir)
+                    val dir = cur.dir
+                    val before = romUi.prefs.mode(dir)
+                    val next = romUi.prefs.cycle(dir)
                     cur = cur.copy(mode = next)
                     card.setLine(0, RomUiText.systemCard(cur))
-                    if (next == fyi.slot.konkr.roms.RomMode.OFF) romUi.toast(cur.dir.uppercase() + " is off: automatic passes skip it.")
+                    undoFn = {
+                        romUi.prefs.setMode(dir, before)
+                        cur = cur.copy(mode = before)
+                        card.setLine(0, RomUiText.systemCard(cur))
+                        romUi.toast(RomUiText.modeRestored(dir, before))
+                    }
+                    undo.text = RomUiText.undoLabel(dir, before)
+                    undo.visibility = View.VISIBLE
+                    romUi.toast(RomUiText.modeChanged(dir, before, next))
                 }
             }
+        }
+        undo = d.addButton("UNDO") {}
+        undo.visibility = View.GONE
+        undo.setOnClickListener {
+            val f = undoFn
+            undoFn = null
+            undo.visibility = View.GONE
+            f?.invoke()
         }
         val pause = d.addButton(RomUiText.pauseLabel(RomRuntime.userPaused)) {}
         pause.setOnClickListener {

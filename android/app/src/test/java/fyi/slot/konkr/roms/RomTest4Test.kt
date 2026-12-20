@@ -34,4 +34,19 @@ class RomTest4Test {
         assertEquals("waiting-server", RomRunState.WAITING_SERVER.wire)
         assertEquals(RomIndicator.FAILED, RomStatusHub.indicatorOf(RomLive(state = RomRunState.ERROR)))
     }
+
+    @Test fun modeChangeToastAndUndoPutTheOldModeBack() {
+        val prefs = RomSyncPrefs(fyi.slot.konkr.saves.cloud.MemoryKeyValueStore())
+        val before = prefs.mode("psx")
+        val next = prefs.cycle("psx")
+        assertEquals(RomMode.ON_DEMAND, before)
+        assertEquals(RomMode.OFF, next)
+        val t = RomUiText.modeChanged("psx", before, next)
+        assertEquals("PSX: On demand -> Off. Automatic passes skip it. Tap UNDO below the systems to change it back.", t)
+        assertEquals("UNDO: PSX BACK TO ON DEMAND", RomUiText.undoLabel("psx", before))
+        prefs.setMode("psx", before)                                   // what UNDO does
+        assertEquals(RomMode.ON_DEMAND, prefs.mode("psx"))
+        assertEquals("PSX is On demand again.", RomUiText.modeRestored("psx", before))
+        assertFalse(RomUiText.modeChanged("gba", RomMode.OFF, RomMode.AUTO).contains("skip"))
+    }
 }

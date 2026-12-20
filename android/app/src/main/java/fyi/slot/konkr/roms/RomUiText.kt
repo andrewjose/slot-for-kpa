@@ -50,6 +50,20 @@ internal object RomUiText {
         RomMode.OFF -> RomMode.AUTO
     }
 
+    /** The toast after a tap on a system card (test4): what changed, and where UNDO is. */
+    fun modeChanged(dir: String, from: RomMode, to: RomMode): String {
+        val name = dir.uppercase(Locale.ROOT)
+        val off = if (to == RomMode.OFF) " Automatic passes skip it." else ""
+        return name + ": " + modeLabel(from) + " -> " + modeLabel(to) + "." + off + " Tap UNDO below the systems to change it back."
+    }
+
+    /** The UNDO button after a mode change. */
+    fun undoLabel(dir: String, from: RomMode): String =
+        "UNDO: " + dir.uppercase(Locale.ROOT) + " BACK TO " + modeLabel(from).uppercase(Locale.ROOT)
+
+    /** The toast after UNDO. */
+    fun modeRestored(dir: String, mode: RomMode): String = dir.uppercase(Locale.ROOT) + " is " + modeLabel(mode) + " again."
+
     /** D3 / P4: on demand for a folder slot has a shelf for, off for an unknown server folder. */
     fun defaultMode(dir: String): RomMode =
         if (dir.lowercase(Locale.ROOT) in ROM_SLOT_SYSTEMS) RomMode.ON_DEMAND else RomMode.OFF
