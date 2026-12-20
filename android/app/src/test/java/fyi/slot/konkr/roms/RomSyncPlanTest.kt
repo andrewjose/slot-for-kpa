@@ -1,0 +1,271 @@
+package fyi.slot.konkr.roms
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RomSyncPlanTest {
+    private fun sf(path: String, size: Long, hash: String? = "sha256:s", unit: String? = null) =
+        RomServerFile(path, size, hash, null, 0L, unit, null)
+
+    private fun lf(path: String, size: Long, mtime: Long = 1L) = RomLocalFile(path, size, mtime)
+
+    private fun idx(vararg f: RomServerFile, complete: Boolean = true) = RomIndexData(complete, "", f.toList(), emptyList())
+
+    private fun entry(path: String, size: Long, base: String?, origin: String = "downloaded", hash: String? = null) =
+        RomIndexEntry(path, null, size, 0L, hash, base, origin, null)
+
+    private fun state(vararg e: RomIndexEntry): RomSyncIndex {
+        val s = RomSyncIndex("https://pc")
+        for (x in e) s.put(x)
+        return s
+    }
+
+    private fun input(
+        systems: List<String>,
+        index: RomIndexData?,
+        local: List<RomLocalFile> = emptyList(),
+        state: RomSyncIndex = RomSyncIndex("https://pc"),
+        run: RomRun = RomRun.SYNC,
+        removed: RomRemovedHere = RomRemovedHere(),
+        localOnly: RomLocalOnly = RomLocalOnly(),
+        answered: Set<String> = setOf("nes", "psx", "gba"),
+        hashes: Map<String, String> = emptyMap(),
+        sheets: Map<String, String> = emptyMap(),
+        free: Long = -1L,
+        listingOk: Boolean = true,
+        roots: Map<String, RomRootStatus> = emptyMap(),
+        units: List<RomUnit>? = null,
+        ignore: IgnoreSet = IgnoreRules.layered("*.sav\n", ""),
+    ) = RomPlanInput(
+        run = run, systems = systems, index = index, listingOk = listingOk, local = local, localSheets = sheets,
+        state = state, removedHere = removed, localOnly = localOnly, pushAnswered = answered, ignore = ignore,
+        rootStatus = roots, localUnits = units, device = "odin3", freeBytes = free, localHash = { hashes[it.path] },
+    )
+
+    @Test fun everyRowOfTheClassificationTable() {
+        val removed = RomRemovedHere()
+        removed.record(RomRemovedEntry("nes/a.nes", 1, null, "t", "app"))
+        val only = RomLocalOnly().also { it.add("nes/i.nes") }
+        val server = idx(
+            sf("nes/a.nes", 5), sf("nes/b.nes", 5), sf("nes/c.nes", 5, "sha256:c"), sf("nes/d.nes", 5, null),
+            sf("nes/e.nes", 10, "sha256:new"), sf("nes/f.nes", 10, "sha256:new"), sf("nes/g.nes", 10, "sha256:s"),
+            sf("nes/k.sav", 3))
+        val local = listOf(
+            lf("nes/c.nes", 5), lf("nes/d.nes", 5), lf("nes/e.nes", 20), lf("nes/f.nes", 12), lf("nes/g.nes", 12),
+            lf("nes/h.nes", 7), lf("nes/i.nes", 7), lf("nes/j.nes", 7), lf("nes/k.sav", 3))
+        val st = state(entry("nes/e.nes", 20, "sha256:old"), entry("nes/f.nes", 12, "sha256:new"), entry("nes/h.nes", 7, "sha256:h"))
+        val plan = RomSyncPlan.plan(input(listOf("nes"), server, local, st, removed = removed, localOnly = only,
+            hashes = mapOf("nes/c.nes" to "sha256:c", "nes/d.nes" to "sha256:d", "nes/e.nes" to "sha256:old",
+                "nes/f.nes" to "sha256:mine", "nes/g.nes" to "sha256:x")))
+        fun c(p: String) = plan.classOf(p)
+        assertEquals(RomClass.REMOVED_HERE, c("nes/a.nes"))
+        assertEquals(RomClass.MISSING, c("nes/b.nes"))
+        assertEquals(RomClass.SAME, c("nes/c.nes"))
+        assertEquals(RomClass.SAME_UNVERIFIED, c("nes/d.nes"))
+        assertEquals(RomClass.UPDATED_ON_SERVER, c("nes/e.nes"))
+        assertEquals(RomClass.CHANGED_HERE, c("nes/f.nes"))
+        assertEquals(RomClass.CONFLICT, c("nes/g.nes"))
+        assertEquals(RomClass.GONE_FROM_SERVER, c("nes/h.nes"))
+        assertEquals(RomClass.LOCAL_ONLY, c("nes/i.nes"))
+        assertEquals(RomClass.NEW_HERE, c("nes/j.nes"))
+        assertEquals(RomClass.IGNORED, c("nes/k.sav"))
+        assertEquals(listOf("nes/h.nes"), plan.goneFromServer)
+        assertEquals(listOf("nes/c.nes"), plan.newBases.map { it.path })
+        fun ops(op: RomOp) = plan.actions.filter { it.op == op }.map { it.path }.sorted()
+        assertEquals(listOf("nes/b.nes"), ops(RomOp.GET).filter { it == "nes/b.nes" })
+        assertEquals(listOf("nes/e.nes"), ops(RomOp.UPDATE))
+        assertEquals(listOf("nes/f.nes", "nes/g.nes"), ops(RomOp.CONFLICT))
+        assertTrue(ops(RomOp.PUSH).containsAll(listOf("nes/j.nes", "nes/f (from odin3).nes", "nes/g (from odin3).nes")))
+        assertEquals(listOf("nes/a.nes", "nes/k.sav"), ops(RomOp.SKIP))
+        assertFalse(ops(RomOp.PUSH).contains("nes/i.nes"))
+        assertFalse(ops(RomOp.PUSH).contains("nes/h.nes"))
+        assertTrue(plan.actions.first { it.path == "nes/k.sav" }.reason.startsWith("ignored by server:1"))
+    }
+
+    @Test fun unitRollUp() {
+        val server = idx(
+            sf("psx/A (Disc 1).chd", 10), sf("psx/A (Disc 2).chd", 10),
+            sf("psx/B (Disc 1).chd", 10), sf("psx/B (Disc 2).chd", 10),
+            sf("psx/C (Disc 1).chd", 10), sf("psx/C (Disc 2).chd", 10))
+        val local = listOf(lf("psx/B (Disc 1).chd", 10), lf("psx/C (Disc 1).chd", 10), lf("psx/C (Disc 2).chd", 10))
+        val plan = RomSyncPlan.plan(input(listOf("psx"), server, local, hashes = mapOf(
+            "psx/B (Disc 1).chd" to "sha256:s", "psx/C (Disc 1).chd" to "sha256:s", "psx/C (Disc 2).chd" to "sha256:s")))
+        val byTitle = server.units.associate { it.title to plan.unitRoll[it.id] }
+        assertEquals(RomUnitRoll.MISSING, byTitle["A"])
+        assertEquals(RomUnitRoll.INCOMPLETE, byTitle["B"])
+        assertEquals(RomUnitRoll.SAME, byTitle["C"])
+    }
+
+    @Test fun incompleteOrFailedListingPlansNothingDestructive() {
+        val server = idx(sf("nes/m.nes", 5, null), sf("nes/x.nes", 9, null), complete = false)
+        val local = listOf(lf("nes/x.nes", 4), lf("nes/n.nes", 3), lf("nes/old.nes", 3))
+        val st = state(entry("nes/old.nes", 3, "sha256:o"))
+        val plan = RomSyncPlan.plan(input(listOf("nes"), server, local, st))
+        assertEquals(RomClass.MISSING, plan.classOf("nes/m.nes"))
+        assertEquals(RomClass.DEFERRED, plan.classOf("nes/x.nes"))
+        assertEquals(RomClass.DEFERRED, plan.classOf("nes/old.nes"))
+        assertEquals(RomClass.DEFERRED, plan.classOf("nes/n.nes"))
+        assertEquals(listOf("nes/m.nes"), plan.actions.filter { it.op == RomOp.GET }.map { it.path })
+        assertEquals(0, plan.count(RomOp.CONFLICT) + plan.count(RomOp.PUSH) + plan.count(RomOp.UPDATE))
+        assertTrue(plan.goneFromServer.isEmpty())
+        val failed = RomSyncPlan.plan(input(listOf("nes"), null, local, st))
+        assertTrue(failed.actions.isEmpty())
+        assertTrue(failed.notes.isNotEmpty())
+    }
+
+    @Test fun removedHereDetectionGuard() {
+        val names = (1..4).map { "psx/G$it.chd" }
+        val server = idx(*names.map { sf(it, 10) }.toTypedArray())
+        val st = state(*names.map { entry(it, 10, "sha256:s") }.toTypedArray())
+        // Only 1 of 4 files left: the folder looks unmounted, nothing is recorded, the system is skipped.
+        val tripped = RomSyncPlan.plan(input(listOf("psx"), server, listOf(lf("psx/G1.chd", 10)), st, hashes = mapOf("psx/G1.chd" to "sha256:s")))
+        assertTrue(tripped.newlyRemoved.isEmpty())
+        assertTrue(tripped.actions.isEmpty())
+        assertTrue(tripped.notes.single().contains("looks unavailable; nothing recorded"))
+        // An unreadable root records nothing either.
+        val unreadable = RomSyncPlan.plan(input(listOf("psx"), server, emptyList(), st, roots = mapOf("psx" to RomRootStatus(false))))
+        assertTrue(unreadable.newlyRemoved.isEmpty() && unreadable.actions.isEmpty())
+        // 3 of 4 present: the missing one is a real removal.
+        val local = names.take(3).map { lf(it, 10) }
+        val ok = RomSyncPlan.plan(input(listOf("psx"), server, local, st, hashes = names.associateWith { "sha256:s" }))
+        assertEquals(listOf("psx/G4.chd"), ok.newlyRemoved.map { it.path })
+        assertEquals("detected", ok.newlyRemoved[0].how)
+        assertEquals(RomClass.REMOVED_HERE, ok.classOf("psx/G4.chd"))
+        assertEquals(0, ok.count(RomOp.GET))
+    }
+
+    @Test fun explicitGetClearsRemovedHere() {
+        val removed = RomRemovedHere()
+        removed.record(RomRemovedEntry("neogeo/mslug.neo", 12, null, "t", "detected"))
+        val server = idx(sf("neogeo/mslug.neo", 12))
+        val sync = RomSyncPlan.plan(input(listOf("neogeo"), server, removed = removed))
+        assertEquals(0, sync.count(RomOp.GET))
+        val unitId = server.units.single().id
+        val get = RomSyncPlan.planGet(input(listOf("neogeo"), server, removed = removed), setOf(unitId))
+        assertEquals(listOf("neogeo/mslug.neo"), get.actions.filter { it.op == RomOp.GET }.map { it.path })
+        assertEquals(listOf("neogeo/mslug.neo"), get.clearsRemoved)
+        assertTrue(get.actions.single().reason.contains("removed on this device before"))
+        // off mode does not stop an explicit get
+        val off = RomPlanInput(RomRun.SYNC, listOf("neogeo"), server, local = emptyList(), removedHere = removed,
+            modes = mapOf("neogeo" to RomMode.OFF))
+        assertEquals(1, RomSyncPlan.planGet(off, setOf(unitId)).count(RomOp.GET))
+        assertEquals(0, RomSyncPlan.plan(off).actions.size)
+        assertTrue(RomSyncPlan.plan(off).notes.single().contains("off for NEOGEO"))
+    }
+
+    @Test fun conflictNamesForSingleFiles() {
+        assertEquals("snes/Zelda (USA) (from odin3).sfc", RomSyncPlan.conflictName("snes/Zelda (USA).sfc", "odin3", emptySet()))
+        assertEquals("snes/Zelda (USA) (from odin3 2).sfc",
+            RomSyncPlan.conflictName("snes/Zelda (USA).sfc", "odin3", setOf("snes/zelda (usa) (from odin3).sfc")))
+        assertEquals("snes/Z (from odin3 3).sfc", RomSyncPlan.conflictName("snes/Z.sfc", "odin3",
+            setOf("snes/z (from odin3).sfc", "snes/z (from odin3 2).sfc")))
+        assertEquals("Odin 3.x", RomSyncPlan.sanitizeDevice("Odin 3.x/<>"))
+        assertEquals(24, RomSyncPlan.sanitizeDevice("a".repeat(40)).length)
+        // the (Disc N) tag stays put, so the renamed disc still groups
+        val renamed = RomSyncPlan.conflictName("psx/Game (Disc 1).chd", "odin3", emptySet())
+        assertEquals("psx/Game (Disc 1) (from odin3).chd", renamed)
+        assertEquals("Game (from odin3)", RomUnits.discGameName(renamed.substringAfterLast('/')))
+        // in a plan: the device copy is renamed (and pushed), the server copy is fetched, a taken name gets " 2"
+        val server = idx(sf("psx/Game (Disc 1).chd", 10, "sha256:srv"))
+        val local = listOf(lf("psx/Game (Disc 1).chd", 12), lf("psx/Game (Disc 1) (from odin3).chd", 5))
+        val plan = RomSyncPlan.plan(input(listOf("psx"), server, local, hashes = mapOf("psx/Game (Disc 1).chd" to "sha256:mine")))
+        val c = plan.actions.single { it.op == RomOp.CONFLICT }
+        assertEquals(listOf("psx/Game (Disc 1).chd" to "psx/Game (Disc 1) (from odin3 2).chd"), c.moves)
+        assertTrue(plan.actions.any { it.op == RomOp.GET && it.path == "psx/Game (Disc 1).chd" })
+        assertTrue(plan.actions.any { it.op == RomOp.PUSH && it.path == "psx/Game (Disc 1) (from odin3 2).chd" })
+    }
+
+    @Test fun conflictMovesACueBinSetIntoAFolder() {
+        val sheets = mapOf("psx/Crash/Crash.cue" to "FILE \"Crash.bin\" BINARY\n  TRACK 01 MODE2/2352\n")
+        val server = idx(sf("psx/Crash/Crash.cue", 50, "sha256:cue"), sf("psx/Crash/Crash.bin", 900, "sha256:srvbin"))
+        val local = listOf(lf("psx/Crash/Crash.cue", 50), lf("psx/Crash/Crash.bin", 800))
+        val plan = RomSyncPlan.plan(input(listOf("psx"), server, local, sheets = sheets,
+            hashes = mapOf("psx/Crash/Crash.cue" to "sha256:cue", "psx/Crash/Crash.bin" to "sha256:mine")))
+        val c = plan.actions.single { it.op == RomOp.CONFLICT }
+        assertEquals(setOf(
+            "psx/Crash/Crash.bin" to "psx/Crash/Crash (from odin3)/Crash.bin",
+            "psx/Crash/Crash.cue" to "psx/Crash/Crash (from odin3)/Crash.cue"), c.moves.toSet())
+        assertEquals(setOf("psx/Crash/Crash.bin", "psx/Crash/Crash.cue"),
+            plan.actions.filter { it.op == RomOp.GET }.map { it.path }.toSet())
+        // the moved set is pushed bin first, sheet last
+        assertEquals(listOf("psx/Crash/Crash (from odin3)/Crash.bin", "psx/Crash/Crash (from odin3)/Crash.cue").toSet(),
+            plan.actions.filter { it.op == RomOp.PUSH }.map { it.path }.toSet())
+        assertEquals(0, plan.count(RomOp.NEEDS_YOU))
+    }
+
+    @Test fun memberOutsideTheSheetFolderNeedsYou() {
+        val server = idx(sf("psx/Crash/Crash.cue", 50, "sha256:srv"), sf("psx/Other/Crash.bin", 900, "sha256:b"))
+        val local = listOf(lf("psx/Crash/Crash.cue", 51), lf("psx/Other/Crash.bin", 900))
+        val unit = RomUnit("u1", "psx", "Crash", "cue", "psx/Crash/Crash.cue",
+            listOf("psx/Crash/Crash.cue", "psx/Other/Crash.bin"), emptyList())
+        val plan = RomSyncPlan.plan(input(listOf("psx"), server, local, units = listOf(unit),
+            hashes = mapOf("psx/Crash/Crash.cue" to "sha256:mine", "psx/Other/Crash.bin" to "sha256:b")))
+        val n = plan.actions.single { it.op == RomOp.NEEDS_YOU }
+        assertEquals("psx/Crash/Crash.cue", n.path)
+        assertTrue(n.reason.contains("by hand"))
+        assertEquals(0, plan.count(RomOp.CONFLICT))
+        assertEquals(0, plan.count(RomOp.GET))
+    }
+
+    @Test fun firstPushAsksAndLocalOnlyNeverPushes() {
+        val local = listOf(lf("gba/Mine.gba", 100), lf("gba/Tr.gba", 50))
+        val first = RomSyncPlan.plan(input(listOf("gba"), idx(), local, answered = emptySet()))
+        assertEquals(0, first.count(RomOp.PUSH))
+        val ask = first.askFirstPush.single()
+        assertEquals("gba", ask.system)
+        assertEquals(150L, ask.bytes)
+        assertEquals(setOf("gba/Mine.gba", "gba/Tr.gba"), ask.files.toSet())
+        // Not now: nothing changes, asked again
+        val answered = HashSet<String>()
+        val lo = RomLocalOnly()
+        assertFalse(RomSyncPlan.applyFirstPush(ask, RomSyncPlan.FirstPushAnswer.NOT_NOW, lo, answered))
+        assertTrue(answered.isEmpty())
+        // Keep on this device only: never pushed; a file added later pushes normally
+        assertFalse(RomSyncPlan.applyFirstPush(ask, RomSyncPlan.FirstPushAnswer.KEEP_LOCAL, lo, answered))
+        assertEquals(setOf("gba"), answered)
+        val later = RomSyncPlan.plan(input(listOf("gba"), idx(), local + lf("gba/New.gba", 10), localOnly = lo, answered = answered))
+        assertEquals(listOf("gba/New.gba"), later.actions.filter { it.op == RomOp.PUSH }.map { it.path })
+        assertEquals(RomClass.LOCAL_ONLY, later.classOf("gba/Mine.gba"))
+        assertTrue(later.askFirstPush.isEmpty())
+        // Upload them: pushed
+        assertTrue(RomSyncPlan.applyFirstPush(ask, RomSyncPlan.FirstPushAnswer.UPLOAD, RomLocalOnly(), HashSet()))
+        // an automatic pass in on-demand mode pushes but does not download
+        val auto = RomSyncPlan.plan(input(listOf("gba"), idx(sf("gba/Srv.gba", 5)), local, run = RomRun.AUTO))
+        assertEquals(2, auto.count(RomOp.PUSH))
+        assertEquals(0, auto.count(RomOp.GET))
+    }
+
+    @Test fun smallestUnitFirstAndSheetLastOnUpload() {
+        val server = idx(sf("psx/Big (Disc 1).chd", 900), sf("psx/Big (Disc 2).chd", 900), sf("psx/Tiny.chd", 5), sf("psx/Mid.chd", 100))
+        val down = RomSyncPlan.plan(input(listOf("psx"), server))
+        assertEquals(listOf("psx/Tiny.chd", "psx/Mid.chd", "psx/Big (Disc 1).chd", "psx/Big (Disc 2).chd"),
+            down.actions.filter { it.op == RomOp.GET }.map { it.path })
+        val sheets = mapOf("psx/Big/Game.m3u" to "Game.cue\n", "psx/Big/Game.cue" to "FILE \"Game.bin\" BINARY\n")
+        val local = listOf(lf("psx/Big/Game.m3u", 9), lf("psx/Big/Game.cue", 40), lf("psx/Big/Game.bin", 500), lf("psx/Small.chd", 10))
+        val up = RomSyncPlan.plan(input(listOf("psx"), idx(), local, sheets = sheets))
+        assertEquals(listOf("psx/Small.chd", "psx/Big/Game.bin", "psx/Big/Game.cue", "psx/Big/Game.m3u"),
+            up.actions.filter { it.op == RomOp.PUSH }.map { it.path })
+        // uploads come after downloads
+        val both = RomSyncPlan.plan(input(listOf("psx"), idx(sf("psx/Srv.chd", 5)), local, sheets = sheets))
+        assertEquals(RomOp.GET, both.actions.first().op)
+        assertEquals(RomOp.PUSH, both.actions.last().op)
+    }
+
+    @Test fun spaceCheckStopsThePlan() {
+        val mib = 1024L * 1024
+        val server = idx(sf("psx/Small.chd", 10 * mib), sf("psx/Large.chd", 50 * mib))
+        val plan = RomSyncPlan.plan(input(listOf("psx"), server, free = 300 * mib))
+        assertEquals(listOf("psx/Small.chd"), plan.actions.filter { it.op == RomOp.GET }.map { it.path })
+        assertNotNull(plan.blocked)
+        assertTrue(plan.blocked!!.startsWith("Not enough space for Large.chd (needs 306.0 MiB, 290.0 MiB free)"))
+        assertEquals(listOf("psx/Large.chd"), plan.deferredDownloads.map { it.path })
+        assertEquals(10 * mib, plan.neededBytes)
+        val roomy = RomSyncPlan.plan(input(listOf("psx"), server, free = 1000 * mib))
+        assertEquals(null, roomy.blocked)
+        assertEquals(2, roomy.count(RomOp.GET))
+        assertTrue(roomy.toText().contains("2 to download"))
+    }
+}
