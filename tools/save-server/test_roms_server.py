@@ -716,6 +716,18 @@ class Upload(RomsBase):
         r, _ = self.chunk(100, 199, uid="up-third-0123456789ab", url="/slot-roms/psx/c.bin", total=600)
         self.assertEqual(r.status, 409)
 
+    def test_idle_session_of_a_path_is_replaced_by_a_new_upload_id(self):
+        self.chunk(0, 999)
+        with self.srv._parts_lock:
+            self.srv._parts[self.ID]["touched"] = time.time() - 600  # cancelled or abandoned long ago (well past STALE_UPLOAD_SECONDS)
+        r, _ = self.chunk(0, 999, uid="up-newid-0123456789abc")
+        self.assertIn(r.status, (200, 201, 202, 204))
+        self.assertNotIn(self.ID, self.srv._parts)
+        self.assertFalse(os.path.exists(os.path.join(self.parts(), self.ID)))
+        r, _ = self.chunk(1000, 2999, uid="up-newid-0123456789abc")
+        self.assertEqual(r.status, 201)
+        self.assertEqual(rd(os.path.join(self.roms, "psx", "big.bin")), self.DATA)
+
 
 class Background(RomsBase):
     def test_hash_is_null_and_incomplete_while_hashing(self):

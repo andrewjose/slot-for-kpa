@@ -176,6 +176,14 @@ internal class RomPlan(
     }
 }
 
+/**
+ * The folders of the server listing that count as systems: those holding at least one listed file the server does not
+ * ignore. A top-level file (`.dropin-manifest.json`) or an ignored folder (`_apks`, `bios`) is not a shelf.
+ */
+internal fun serverShelfDirs(files: List<RomServerFile>): Set<String> =
+    files.filter { it.ignored == null && it.path.contains('/') }
+        .map { it.path.substringBefore('/').lowercase(Locale.ROOT) }.toSet()
+
 /** The Platform::dir_name list: the folders a device has a shelf for (30-operations.md 1). */
 internal val ROM_SLOT_SYSTEMS: Set<String> = setOf(
     "gba", "gb", "gbc", "nes", "snes", "md", "psx", "tgcd", "psp", "n64", "ps2", "neogeo", "fds", "saturn", "dreamcast", "ngp", "ws")

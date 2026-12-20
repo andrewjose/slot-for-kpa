@@ -37,6 +37,7 @@ import romsync_common  # noqa: E402  (hash part: docs/rom-sync-spec/10-server.md
 TMP_PREFIX = ".upload-"
 ALLOW = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY"
 REALM = "slot-saves"
+STALE_UPLOAD_SECONDS = 45  # an upload session of a path idle this long is replaced by a new upload id of that path
 HASH_RESCAN_SECONDS = 60  # seconds between walks that queue newly added ROMs for hashing
 QUOTA_TTL = 60  # seconds the data-dir size is cached (walking a big tree on every PROPFIND would be wasteful)
 QUOTA_URLS = ("/", "/slot-saves")
@@ -1039,6 +1040,13 @@ class Handler(BaseHTTPRequestHandler):
                         srv.drop_session(u)  # could not publish: the new upload replaces it
             if os.path.exists(fs):
                 raise HttpError(412, "already exists; ROMs are create-only")
+            # a cancelled or abandoned upload of this path (idle, no chunk in flight) must not block a new id
+            for u in stale:
+                with srv._parts_lock:
+                    o = srv._parts.get(u)
+                    idle = o is not None and u not in srv._parts_busy and now - o["touched"] > STALE_UPLOAD_SECONDS
+                if idle:
+                    srv.drop_session(u)
             with srv._parts_lock:
                 if any(o["path"].lower() == rel_s.lower() for o in srv._parts.values()):
                     raise HttpError(409, "another upload of this path is in progress")

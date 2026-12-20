@@ -82,6 +82,15 @@ internal class RomTransferEngine(
         const val CHECK_STEP: Long = 1024L * 1024
         const val POLL_MS: Long = 1_000L
         const val ROOT = "slot-roms/"
+        const val BUSY_TEXT = "The server is busy with an earlier upload of this file, trying again"
+
+        /** `slot-f-` plus 32 hex digits of SHA-256 over path, size and mtime: same file, same id. */
+        internal fun stableUploadId(path: String, size: Long, mtime: Long): String {
+            val d = java.security.MessageDigest.getInstance("SHA-256").digest("$path\n$size\n$mtime".toByteArray(Charsets.UTF_8))
+            val sb = StringBuilder("slot-f-")
+            for (i in 0 until 16) sb.append(String.format(java.util.Locale.ROOT, "%02x", d[i].toInt() and 0xff))
+            return sb.toString()
+        }
     }
 
     @Volatile private var cancelCurrent = false
@@ -178,12 +187,20 @@ internal class RomTransferEngine(
                     val n = retries[item.id] ?: 0
                     if (n < BACKOFF_MS.size) {
                         retries[item.id] = n + 1
-                        queue.setState(item.id, RomQState.QUEUED, "Network problem; trying again")
-                        listener.onState(RomRunState.OFFLINE, step.failure.detail.ifEmpty { "network" })
+                        if (step.failure is DavFailure.Conflict) {
+                            // 409 without an offset: the server answered, but another upload of this file or a missing
+                            // folder blocks this one. Not a network problem.
+                            queue.setState(item.id, RomQState.QUEUED, BUSY_TEXT)
+                            listener.onState(RomRunState.ERROR, BUSY_TEXT)
+                        } else {
+                            queue.setState(item.id, RomQState.QUEUED, "Network problem; trying again")
+                            listener.onState(RomRunState.OFFLINE, step.failure.detail.ifEmpty { "network" })
+                        }
                         sleep(BACKOFF_MS[n])
                     } else {
                         retries.remove(item.id)
-                        val msg = "Network problem: " + describe(step.failure)
+                        val msg = if (step.failure is DavFailure.Conflict) BUSY_TEXT.replace(", trying again", "")
+                            else "Network problem: " + describe(step.failure)
                         val f = queue.setState(item.id, RomQState.FAILED, msg) ?: item
                         listener.onItemFailed(f, msg)
                     }
@@ -370,9 +387,14 @@ internal class RomTransferEngine(
 
     // ------------------------------------------------------------------------------------------- uploads
 
-    /** An upload id of 16 to 64 characters of [A-Za-z0-9_-] derived from the queue id. */
-    private fun uploadIdFor(item: RomQueueItem): String {
-        val s = (item.uploadId ?: ("slot-" + item.id)).map { if (it.isLetterOrDigit() && it.code < 128 || it == '_' || it == '-') it else '-' }.joinToString("")
+    /**
+     * An upload id of 16 to 64 characters of [A-Za-z0-9_-]. A stored id is kept. Otherwise it comes from the file
+     * (path, size, last-modified), not from the queue id, so the same file queued again (after a cancel or a retry)
+     * continues the server's held part instead of opening a second session the server must refuse.
+     */
+    private fun uploadIdFor(item: RomQueueItem, size: Long): String {
+        val raw = item.uploadId ?: stableUploadId(item.path, size, files.mtimeOf(item.target))
+        val s = raw.map { if (it.isLetterOrDigit() && it.code < 128 || it == '_' || it == '-') it else '-' }.joinToString("")
         return (if (s.length < 16) s.padEnd(16, '0') else s).take(64)
     }
 
@@ -383,7 +405,7 @@ internal class RomTransferEngine(
         val handle = sink.openRead(t.name) ?: return Step.Failed("The file is not on this device any more")
         handle.use { src ->
             val total = src.size
-            val id = uploadIdFor(item)
+            val id = uploadIdFor(item, total)
             if (item.uploadId != id) { queue.update(item.id) { it.copy(uploadId = id) }; item = queue.get(item.id) ?: item }
             val hash = item.hash ?: RomHash.contentHash(src)
             if (item.hash == null) { queue.update(item.id) { it.copy(hash = hash) }; item = queue.get(item.id) ?: item }
@@ -509,6 +531,9 @@ internal class RomTransferEngine(
     private fun uploadFailure(r: DavFailure, item: RomQueueItem): Step = when {
         r is DavFailure.Unauthorized -> Step.Auth(r.detail)
         r is DavFailure.PreconditionFailed -> Step.Replan("The server has this file now; checking again")
+        // 409 with no upload offset: the folder was just created or another session of this file is still open on the
+        // server (it replaces an idle one after a short while). Worth retrying, and not a network problem.
+        r is DavFailure.Conflict -> Step.Transient(r)
         r.transient -> Step.Transient(r)
         else -> Step.Failed(describe(r))
     }
