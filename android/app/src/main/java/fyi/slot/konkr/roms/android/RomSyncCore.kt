@@ -212,6 +212,284 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
         val data = try { cache?.data() } catch (e: Exception) { null }
         val folders = RomLocal.folders(ctx, RomRuntime.romRoots(ctx))
         val serverDirs = serverShelfDirs(data?.files ?: emptyList())
+        val all = LinkedHashSet<String>()
+        all.addAll(folders.keys)
+        all.addAll(serverDirs)
+        val wanted: List<String> = if (unitIds != null && data != null) {
+            data.units.filter { it.id in unitIds }.map { it.system.lowercase(Locale.ROOT) }.distinct()
+        } else {
+            systems?.map { it.lowercase(Locale.ROOT) } ?: all.toList()
+        }
+        val modes = HashMap<String, RomMode>()
+        for (d in all) modes[d] = prefs.mode(d)
+        val explicit = unitIds != null
+        val local = ArrayList<RomLocalFile>()
+        val roots = HashMap<String, RomRootStatus>()
+        var free = -1L
+        for (d in wanted) {
+            val f = folders[d] ?: continue
+            if (!explicit && modes[d] == RomMode.OFF) continue
+            roots[d] = RomRootStatus(RomLocal.canRead(ctx, f.tree))
+            try { local.addAll(RomLocal.scan(ctx, f)) } catch (e: Exception) { roots[d] = RomRootStatus(false) }
+            val fb = try { RomRuntime.files(ctx).sinkFor(f.target("x")).freeBytes() } catch (e: Exception) { -1L }
+            if (fb >= 0 && (free < 0 || fb < free)) free = fb
+        }
+        val input = RomPlanInput(
+            run = run,
+            systems = wanted,
+            index = data,
+            listingOk = listingOk,
+            local = local,
+            localSheets = sheetTexts(local),
+            state = store.loadIndex(cloudPrefs.url).value,
+            removedHere = store.loadRemoved().value,
+            localOnly = store.loadLocalOnly().value,
+            pushAnswered = prefs.pushAnswered(),
+            ignore = IgnoreRules.layered(data?.serverRules ?: "", prefs.deviceRules),
+            modes = modes,
+            rootStatus = roots,
+            device = cloudPrefs.deviceName,
+            freeBytes = free,
+            localHash = { f -> localHash(f) },
+            listingFetched = cache?.fetched,
+        )
+        val plan = if (unitIds != null) RomSyncPlan.planGet(input, unitIds) else RomSyncPlan.plan(input)
+        applyPlanState(plan, input)
+        updateStats(input, plan, data)
+        RomPlanned(plan, input, folders, data)
+    }
+
+    /** Records what the plan learned: bases of identical files, cached hashes, files found removed. */
+    private fun applyPlanState(plan: RomPlan, input: RomPlanInput) {
+        try {
+            val idx = input.state
+            var changed = false
+            val localByKey = HashMap<String, RomLocalFile>()
+            for (f in input.local) localByKey[romKey(f.path)] = f
+            for (b in plan.newBases) {
+                val l = localByKey[romKey(b.path)] ?: continue
+                val cur = idx.get(b.path)
+                idx.put(RomIndexEntry(b.path, l.ref, l.size, l.mtime, b.hash, b.hash, cur?.origin ?: "matched", cur?.synced))
+                changed = true
+            }
+            for (n in plan.hashNotes) {
+                val cur = idx.get(n.path) ?: continue
+                if (cur.base == null) continue
+                idx.put(cur.copy(hash = n.hash, size = n.size, mtime = n.mtime, local = localByKey[romKey(n.path)]?.ref ?: cur.local))
+                changed = true
+            }
+            if (changed) store.saveIndex(idx)
+            if (plan.newlyRemoved.isNotEmpty()) {
+                val removed = input.removedHere
+                val stamp = nowIso()
+                for (e in plan.newlyRemoved) removed.record(e.copy(removed = stamp))
+                store.saveRemoved(removed)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "plan state not saved: " + e.javaClass.simpleName)
+        }
+    }
+
+    private fun updateStats(input: RomPlanInput, plan: RomPlan, data: RomIndexData?) {
+        try {
+            val out = LinkedHashMap<String, RomSystemStatus>()
+            for (d in input.systems) {
+                val units = data?.units?.count { it.system.equals(d, true) } ?: 0
+                val paths = input.local.filter { it.path.substringBefore('/').equals(d, true) }.map { it.path }
+                val here = RomUnits.group(paths, input.localSheets).size
+                val newPaths = plan.classes.filter { it.cls == RomClass.NEW_HERE && it.path.substringBefore('/').equals(d, true) }.map { it.path }
+                val newHere = RomUnits.group(newPaths, emptyMap()).size
+                val removed = input.removedHere.paths.values.count { it.path.substringBefore('/').equals(d, true) }
+                out[d.uppercase(Locale.ROOT)] = RomSystemStatus(RomUiText.modeWire(input.modes[d] ?: RomMode.ON_DEMAND), units, here, newHere, removed)
+            }
+            stats = out
+        } catch (e: Exception) {
+            Log.w(TAG, "stats not updated")
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------ enqueue
+
+    /**
+     * Turns a plan into queue items (40-app.md 6.3). Conflict renames happen first; a rename that fails leaves that
+     * file alone and nothing is queued for it (never download over a copy that could not be moved). Returns the
+     * number of items queued.
+     */
+    fun enqueue(p: RomPlanned, requestId: String?, filter: (RomAction) -> Boolean = { true }): Int = synchronized(lock) {
+        val plan = p.plan
+        val queue = RomRuntime.queue(ctx)
+        val serverFiles = HashMap<String, RomServerFile>()
+        p.server?.files?.forEach { serverFiles[romKey(it.path)] = it }
+        val localByKey = HashMap<String, RomLocalFile>()
+        for (f in p.input.local) localByKey[romKey(f.path)] = f
+        val blockedGets = HashSet<String>()
+        val blockedPushes = HashSet<String>()
+        val movedTo = HashMap<String, String>()
+        for (a in plan.actions) {
+            if (a.op != RomOp.CONFLICT) continue
+            for ((from, to) in a.moves) {
+                val f = localByKey[romKey(from)] ?: continue
+                val folder = p.folders[from.substringBefore('/').lowercase(Locale.ROOT)]
+                if (folder == null || !RomSyncPlan.safePath(to)) {
+                    blockedGets.add(romKey(from)); blockedPushes.add(romKey(to))
+                    continue
+                }
+                val toTarget = folder.target(to.substringAfter('/'))
+                if (RomLocal.move(ctx, f.ref, toTarget)) {
+                    movedTo[romKey(to)] = toTarget
+                    try {
+                        if (p.input.state.remove(from) != null) store.saveIndex(p.input.state)
+                    } catch (e: Exception) {
+                        // the index is rebuilt by the next pass
+                    }
+                } else {
+                    blockedGets.add(romKey(from)); blockedPushes.add(romKey(to))
+                    message("Couldn't move " + from.substringAfterLast('/') + " aside; it was left alone.")
+                }
+            }
+        }
+        var n = 0
+        val added = nowIso()
+        for (a in plan.actions) {
+            if (!filter(a)) continue
+            val folder = p.folders[a.path.substringBefore('/').lowercase(Locale.ROOT)]
+            if (a.op == RomOp.GET || a.op == RomOp.UPDATE) {
+                if (romKey(a.path) in blockedGets || folder == null || !RomSyncPlan.safePath(a.path)) continue
+                val s = serverFiles[romKey(a.path)]
+                queue.add(RomQueueItem("", if (a.op == RomOp.GET) "get" else "update", a.path, a.unit, a.size,
+                    s?.etag, s?.hash, folder.target(a.path.substringAfter('/')), requestId = requestId, added = added))
+                n++
+            } else if (a.op == RomOp.PUSH) {
+                if (romKey(a.path) in blockedPushes) continue
+                val target = movedTo[romKey(a.path)] ?: localByKey[romKey(a.path)]?.ref ?: continue
+                queue.add(RomQueueItem("", "push", a.path, null, a.size, null, null, target, requestId = requestId, added = added))
+                n++
+            }
+        }
+        n
+    }
+
+    /** Starts the transfer service for what was queued (from an Activity or the service itself; see [RomSyncJobService] for jobs). */
+    fun startTransfers(manual: Boolean) {
+        try {
+            if (RomRuntime.queue(ctx).pending() > 0) RomTransferService.start(ctx, manual)
+        } catch (e: Exception) {
+            Log.w(TAG, "cannot start the transfer service: " + e.javaClass.simpleName)
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------ passes
+
+    /**
+     * The automatic pass (40-app.md 6.1): fetch the listing, plan every non-off system, enqueue, sweep old part
+     * files. [start]: start the transfer service afterwards (false when the caller runs the queue itself).
+     */
+    fun pass(manual: Boolean, start: Boolean): RomPassResult {
+        if (!configured()) return RomPassResult(0, false, false, emptyList())
+        val (cache, ok) = listing()
+        if (cache == null) return RomPassResult(0, false, false, emptyList())
+        val p = plan(RomRun.AUTO, null, null, cache, ok)
+        val n = enqueue(p, null)
+        prefs.lastCheckMs = System.currentTimeMillis()
+        sweepParts(p.folders.values)
+        if (start) startTransfers(manual)
+        return RomPassResult(n, true, ok, p.plan.askFirstPush)
+    }
+
+    /** At most once a day: removes part files older than 7 days that no queued item will resume (I). */
+    private fun sweepParts(folders: Collection<RomSystemFolder>) {
+        val now = System.currentTimeMillis()
+        if (now - lastSweepMs < 24L * 3600_000L) return
+        lastSweepMs = now
+        try {
+            val keep = RomPartSweep.keepOf(RomRuntime.queue(ctx).snapshot())
+            var n = 0
+            for (f in folders) n += RomLocal.sweepParts(ctx, f, now, keep)
+            if (n > 0) Log.i(TAG, "removed $n old part file(s)")
+        } catch (e: Exception) {
+            Log.w(TAG, "part sweep skipped: " + e.javaClass.simpleName)
+        }
+    }
+
+    /** Applies a first-push answer (30-operations.md 7.3) to local-only and the prefs. */
+    fun answerFirstPush(a: RomFirstPush, ans: RomSyncPlan.FirstPushAnswer) = synchronized(lock) {
+        val lo = store.loadLocalOnly().value
+        val answered = prefs.pushAnswered().toMutableSet()
+        RomSyncPlan.applyFirstPush(a, ans, lo, answered)
+        store.saveLocalOnly(lo)
+        prefs.setPushAnswered(answered)
+    }
+
+    // ------------------------------------------------------------------------------------------ requests (RomRequestHost)
+
+    /** One processor for the process's lifetime (it remembers the request file's ETag). */
+    @Synchronized fun processor(): RomRequestProcessor? {
+        processorObj?.let { return it }
+        val api = RomRuntime.api(ctx) ?: return null
+        val p = RomRequestProcessor(api, cloudPrefs.deviceName, RomRuntime.tracker(ctx), this) { RomRuntime.waitReason(ctx) }
+        processorObj = p
+        return p
+    }
+
+    /** Reads this device's request queue and starts what is new (40-app.md 7). [start]: start the service for it. */
+    fun refreshRequests(start: Boolean = true) {
+        val p = processor() ?: return
+        val report = p.refresh()
+        if (report.started > 0 && start) startTransfers(false)
+        p.clearFinished()
+    }
+
+    private fun cachedData(): RomIndexData? = try { store.loadServerIndex().value?.data() } catch (e: Exception) { null }
+
+    override fun units(): List<RomUnit> = cachedData()?.units ?: emptyList()
+
+    override fun getUnits(unitIds: Set<String>, requestId: String, dryRun: Boolean): RomHostResult {
+        try {
+            val (cache, ok) = recentListing()
+            if (cache == null) return RomHostResult(0, 0, "the server list is not available")
+            val p = plan(RomRun.SYNC, null, unitIds, cache, ok)
+            val acts = p.plan.actions.filter { it.op == RomOp.GET || it.op == RomOp.UPDATE }
+            if (dryRun) return RomHostResult(acts.size, acts.sumOf { it.size })
+            val n = enqueue(p, requestId) { it.op == RomOp.GET || it.op == RomOp.UPDATE }
+            return RomHostResult(n, acts.sumOf { it.size })
+        } catch (e: Exception) {
+            Log.w(TAG, "request get failed: " + e.javaClass.simpleName)
+            return RomHostResult(0, 0, "could not plan on this device")
+        }
+    }
+
+    override fun bulk(op: String, system: String?, requestId: String, dryRun: Boolean): RomHostResult {
+        try {
+            if (system != null && prefs.mode(system) == RomMode.OFF) {
+                return RomHostResult(0, 0, "ROM Sync is off for " + system.uppercase(Locale.ROOT) +
+                    " on this device. Turn it on in Settings > Library > ROM Sync.")
+            }
+            val (cache, ok) = recentListing()
+            if (cache == null) return RomHostResult(0, 0, "the server list is not available")
+            val p = plan(RomRun.SYNC, system?.let { listOf(it) }, null, cache, ok)
+            val keep: (RomAction) -> Boolean = if (op == "missing") {
+                { a -> a.op == RomOp.GET && p.plan.classOf(a.path) == RomClass.MISSING }
+            } else {
+                { a -> a.op == RomOp.GET || a.op == RomOp.UPDATE || a.op == RomOp.PUSH }
+            }
+            val acts = p.plan.actions.filter(keep)
+            if (dryRun) return RomHostResult(acts.size, acts.sumOf { it.size })
+            val n = enqueue(p, requestId, keep)
+            return RomHostResult(n, acts.sumOf { it.size })
+        } catch (e: Exception) {
+            Log.w(TAG, "request bulk failed: " + e.javaClass.simpleName)
+            return RomHostResult(0, 0, "could not plan on this device")
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------ data for the page
+
+    /** The ROM Sync page's data. Scans the ROM folders: call it off the UI thread. */
+    fun pageData(): RomPageData {
+        val cache = try { store.loadServerIndex().value } catch (e: Exception) { null }
+        val data = try { cache?.data() } catch (e: Exception) { null }
+        val folders = try { RomLocal.folders(ctx, RomRuntime.romRoots(ctx)) } catch (e: Exception) { emptyMap<String, RomSystemFolder>() }
+        val serverDirs = serverShelfDirs(data?.files ?: emptyList())
         val removed = store.loadRemoved().value
         val localOnly = store.loadLocalOnly().value
         val state = store.loadIndex(cloudPrefs.url).value
