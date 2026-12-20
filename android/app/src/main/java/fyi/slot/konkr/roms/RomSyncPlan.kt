@@ -1,0 +1,588 @@
+package fyi.slot.konkr.roms
+
+import java.util.Locale
+
+/** Per-system mode on a device (30-operations.md 9, 40-app.md 3). */
+internal enum class RomMode { AUTO, ON_DEMAND, OFF }
+
+/** The per-file classes of 30-operations.md 2.2. [DEFERRED]: the server listing was not trustworthy enough to decide. */
+internal enum class RomClass {
+    IGNORED, REMOVED_HERE, MISSING, SAME, SAME_UNVERIFIED, UPDATED_ON_SERVER, CHANGED_HERE, CONFLICT,
+    GONE_FROM_SERVER, LOCAL_ONLY, NEW_HERE, DEFERRED
+}
+
+internal enum class RomOp(val wire: String) {
+    GET("get"), UPDATE("update"), PUSH("push"), CONFLICT("conflict"), SKIP("skip"), NEEDS_YOU("needs_you")
+}
+
+/** [SYNC]: Sync this system (everything). [AUTO]: an automatic pass (downloads only in auto-sync mode, pushes in auto and on-demand). */
+internal enum class RomRun { SYNC, AUTO }
+
+/** One file of `/roms/index.json` (10-server.md 7.2). [ignored] is the rule text the server reported, or null. */
+internal data class RomServerFile(
+    val path: String,
+    val size: Long,
+    val hash: String?,
+    val etag: String?,
+    val mtime: Long,
+    val unit: String?,
+    val ignored: String?,
+)
+
+/** The listing: [complete] is false while the server still hashes (hashes may be null). */
+internal class RomIndexData(
+    val complete: Boolean,
+    val serverRules: String,
+    val files: List<RomServerFile>,
+    unitsIn: List<RomUnit>,
+) {
+    /** The server's units, or ours when the listing had none (`units=0`). */
+    val units: List<RomUnit> = if (unitsIn.isNotEmpty() || files.isEmpty()) unitsIn
+    else RomUnits.group(files.map { it.path }, emptyMap())
+
+    companion object {
+        fun fromJson(v: Any?): RomIndexData {
+            val o = RomJson.obj(v, "index")
+            val files = ArrayList<RomServerFile>()
+            for (fv in RomJson.list(o["files"], "files")) {
+                val f = RomJson.obj(fv, "file")
+                files.add(RomServerFile(
+                    RomJson.str(f["path"], "path"), RomJson.long(f["size"], "size"), RomJson.strOrNull(f["hash"]),
+                    RomJson.strOrNull(f["etag"]), (f["mtime_ns"] as? Number)?.toLong()?.div(1_000_000L) ?: 0L,
+                    RomJson.strOrNull(f["unit"]), RomJson.strOrNull(f["ignored"])))
+            }
+            val units = ArrayList<RomUnit>()
+            val uv = o["units"]
+            if (uv is List<*>) for (x in uv) {
+                val u = RomJson.obj(x, "unit")
+                units.add(RomUnit(
+                    RomJson.str(u["id"], "id"), RomJson.str(u["system"], "system"), RomJson.str(u["title"], "title"),
+                    RomJson.str(u["kind"], "kind"), RomJson.str(u["primary"], "primary"),
+                    RomJson.list(u["files"], "files").map { RomJson.str(it, "file") },
+                    (u["missing"] as? List<*>)?.map { it.toString() } ?: emptyList()))
+            }
+            val rules = (o["server_rules"] as? Map<*, *>)?.get("text") as? String ?: ""
+            return RomIndexData(o["complete"] == true, rules, files, units)
+        }
+    }
+}
+
+/** A device file: [path] is its server path (`<system folder>/<rest>`), [ref] the caller's handle (file path or SAF uri). */
+internal data class RomLocalFile(val path: String, val size: Long, val mtime: Long, val ref: String = path, val readOnly: Boolean = false)
+
+/** The guard input for the removed-here detection (30-operations.md 8.1). */
+internal data class RomRootStatus(val readable: Boolean = true)
+
+internal class RomPlanInput(
+    val run: RomRun,
+    /** System folders in scope (any case). */
+    val systems: List<String>,
+    /** Null when the listing failed. */
+    val index: RomIndexData?,
+    /** False when the listing is stale or came from a failed refresh. */
+    val listingOk: Boolean = true,
+    val local: List<RomLocalFile>,
+    /** Text of local sheet files (.m3u .cue .gdi), by path, for grouping local files into units. */
+    val localSheets: Map<String, String> = emptyMap(),
+    val state: RomSyncIndex = RomSyncIndex(),
+    val removedHere: RomRemovedHere = RomRemovedHere(),
+    val localOnly: RomLocalOnly = RomLocalOnly(),
+    /** Systems whose first-push question has been answered with anything but Not now. */
+    val pushAnswered: Set<String> = emptySet(),
+    val ignore: IgnoreSet = IgnoreRules.layered("", ""),
+    /** By lower-case system; missing means on demand. */
+    val modes: Map<String, RomMode> = emptyMap(),
+    val rootStatus: Map<String, RomRootStatus> = emptyMap(),
+    /** The device's own grouping of its files into units, when the caller has one; else computed from [local] and [localSheets]. */
+    val localUnits: List<RomUnit>? = null,
+    val device: String = "device",
+    /** Free bytes on the device, negative when unknown (no space check). */
+    val freeBytes: Long = -1L,
+    /** The local hash of a file, called lazily; null when it cannot be read. */
+    val localHash: (RomLocalFile) -> String? = { null },
+)
+
+internal data class RomAction(
+    val op: RomOp,
+    val path: String,
+    val unit: String?,
+    val size: Long,
+    val reason: String,
+    /** CONFLICT: local renames, old server-form path to new. */
+    val moves: List<Pair<String, String>> = emptyList(),
+)
+
+internal data class RomFirstPush(val system: String, val files: List<String>, val bytes: Long)
+
+internal data class RomFileClass(val path: String, val cls: RomClass, val reason: String?)
+
+internal enum class RomUnitRoll { MISSING, INCOMPLETE, SAME, REMOVED_HERE, OTHER }
+
+internal data class RomNewBase(val path: String, val hash: String)
+internal data class RomHashNote(val path: String, val size: Long, val mtime: Long, val hash: String)
+
+internal class RomPlan(
+    val actions: List<RomAction>,
+    val classes: List<RomFileClass>,
+    val unitRoll: Map<String, RomUnitRoll>,
+    /** Files this device synced before that the server no longer has (Clean Up, 8.2). */
+    val goneFromServer: List<String>,
+    /** Removals found by this run, for `removed-here.json` (how = detected). */
+    val newlyRemoved: List<RomRemovedEntry>,
+    /** Bases to record for files found identical. */
+    val newBases: List<RomNewBase>,
+    /** Local hashes computed during the plan, to cache in the index. */
+    val hashNotes: List<RomHashNote>,
+    /** Systems waiting for the first-push answer. */
+    val askFirstPush: List<RomFirstPush>,
+    /** Removed-here paths an explicit get will clear. */
+    val clearsRemoved: List<String>,
+    /** Free-text lines: refusals, guards, space. */
+    val notes: List<String>,
+    /** Set when the space check stopped the plan; downloads from that file on are in [deferredDownloads]. */
+    val blocked: String?,
+    val deferredDownloads: List<RomAction>,
+    val freeBytes: Long,
+    val neededBytes: Long,
+) {
+    fun count(op: RomOp): Int = actions.count { it.op == op }
+    fun bytes(op: RomOp): Long = actions.filter { it.op == op }.sumOf { it.size }
+    fun classOf(path: String): RomClass? = classes.firstOrNull { romKey(it.path) == romKey(path) }?.cls
+
+    /** The plain text form of 30-operations.md 2.4. */
+    fun toText(): String {
+        val sb = StringBuilder()
+        for (a in actions) {
+            val verb = when (a.op) {
+                RomOp.GET -> "GET"; RomOp.UPDATE -> "UPDATE"; RomOp.PUSH -> "PUSH"
+                RomOp.CONFLICT -> "CONFLICT"; RomOp.SKIP -> "SKIP"; RomOp.NEEDS_YOU -> "NEEDS_YOU"
+            }
+            sb.append(verb.padEnd(9)).append(a.path)
+            if (a.size > 0) sb.append("  ").append(RomSyncPlan.fmt(a.size))
+            if (a.reason.isNotEmpty()) sb.append("  (").append(a.reason).append(')')
+            sb.append('\n')
+        }
+        sb.append("--\n")
+        sb.append("${count(RomOp.GET) + count(RomOp.UPDATE)} to download (${RomSyncPlan.fmt(bytes(RomOp.GET) + bytes(RomOp.UPDATE))}), ")
+        sb.append("${count(RomOp.PUSH)} to upload (${RomSyncPlan.fmt(bytes(RomOp.PUSH))}), ${count(RomOp.CONFLICT)} conflict(s).")
+        if (freeBytes >= 0) sb.append(" Free on device: ${RomSyncPlan.fmt(freeBytes)} after: ${RomSyncPlan.fmt(freeBytes - neededBytes)}.")
+        if (blocked != null) sb.append('\n').append(blocked)
+        return sb.toString()
+    }
+}
+
+/** The Platform::dir_name list: the folders a device has a shelf for (30-operations.md 1). */
+internal val ROM_SLOT_SYSTEMS: Set<String> = setOf(
+    "gba", "gb", "gbc", "nes", "snes", "md", "psx", "tgcd", "psp", "n64", "ps2", "neogeo", "fds", "saturn", "dreamcast", "ngp", "ws")
+
+/**
+ * The pure planner (30-operations.md section 2): no I/O, no clock. It takes the server index, the
+ * local tree, the sync index, removed-here, local-only, the ignore set and the modes, and returns
+ * a [RomPlan]. Transfers execute the plan.
+ */
+internal object RomSyncPlan {
+    const val SPACE_MARGIN: Long = 256L * 1024 * 1024
+    private val SHEET_KINDS = setOf("m3u", "cue", "gdi", "ccd", "mds")
+
+    fun fmt(bytes: Long): String {
+        val gib = 1024.0 * 1024 * 1024
+        val mib = 1024.0 * 1024
+        return when {
+            bytes >= gib -> String.format(Locale.ROOT, "%.1f GiB", bytes / gib)
+            bytes >= mib -> String.format(Locale.ROOT, "%.1f MiB", bytes / mib)
+            bytes >= 1024 -> String.format(Locale.ROOT, "%.1f KiB", bytes / 1024.0)
+            else -> "$bytes B"
+        }
+    }
+
+    private fun sysOf(path: String): String = path.substringBefore('/', "")
+    private fun dirOf(path: String): String = if (path.contains('/')) path.substringBeforeLast('/') else ""
+    private fun extOf(path: String): String {
+        val b = path.substringAfterLast('/')
+        return if (b.indexOf('.', 1) >= 0) b.substring(b.lastIndexOf('.') + 1).lowercase(Locale.ROOT) else ""
+    }
+
+    /** `Game (Disc 1).chd` -> `Game (Disc 1) (from odin3).chd`; ` 2`, ` 3`... while [taken] (lower-case paths). */
+    fun conflictName(path: String, device: String, taken: Set<String>): String {
+        val dev = sanitizeDevice(device)
+        val dir = dirOf(path)
+        val base = path.substringAfterLast('/')
+        val hasExt = base.indexOf('.', 1) >= 0
+        val stem = if (hasExt) base.substring(0, base.lastIndexOf('.')) else base
+        val ext = if (hasExt) base.substring(base.lastIndexOf('.')) else ""
+        var n = 1
+        while (true) {
+            val tag = if (n == 1) "(from $dev)" else "(from $dev $n)"
+            val candidate = (if (dir.isEmpty()) "" else "$dir/") + "$stem $tag$ext"
+            if (romKey(candidate) !in taken) return candidate
+            n++
+        }
+    }
+
+    /** The folder a conflicting sheet unit moves into, `<folder>/<title> (from <device>)`, with ` 2` suffixes. */
+    fun conflictFolder(dir: String, title: String, device: String, taken: Set<String>): String {
+        val dev = sanitizeDevice(device)
+        var n = 1
+        while (true) {
+            val tag = if (n == 1) "(from $dev)" else "(from $dev $n)"
+            val candidate = (if (dir.isEmpty()) "" else "$dir/") + "$title $tag"
+            val prefix = romKey(candidate) + "/"
+            if (taken.none { it.startsWith(prefix) }) return candidate
+            n++
+        }
+    }
+
+    /** `[A-Za-z0-9 ._-]`, at most 24 characters. */
+    fun sanitizeDevice(name: String): String {
+        val s = name.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == ' ' || it == '.' || it == '_' || it == '-' }.trim()
+        return (if (s.isEmpty()) "device" else s).take(24)
+    }
+
+    /** The unit roll-up of 30-operations.md 2.3 over [units] given each file's class. */
+    fun rollUp(units: List<RomUnit>, classOf: (String) -> RomClass?): Map<String, RomUnitRoll> {
+        val out = LinkedHashMap<String, RomUnitRoll>()
+        for (u in units) {
+            val cs = u.files.map { classOf(it) }
+            val missing = cs.count { it == RomClass.MISSING }
+            out[u.id] = when {
+                cs.isNotEmpty() && missing == cs.size -> RomUnitRoll.MISSING
+                missing > 0 -> RomUnitRoll.INCOMPLETE
+                cs.isNotEmpty() && cs.all { it == RomClass.SAME || it == RomClass.SAME_UNVERIFIED } -> RomUnitRoll.SAME
+                cs.isNotEmpty() && cs.all { it == RomClass.REMOVED_HERE } -> RomUnitRoll.REMOVED_HERE
+                else -> RomUnitRoll.OTHER
+            }
+        }
+        return out
+    }
+
+    /** `sync` and automatic passes. */
+    fun plan(inp: RomPlanInput): RomPlan = Planner(inp, null).run()
+
+    /**
+     * `get` of whole units by id (an explicit request): works in every mode, fetches MISSING, INCOMPLETE and
+     * UPDATED_ON_SERVER files, resolves conflicts, never pushes, and clears removed-here for what it fetches.
+     */
+    fun planGet(inp: RomPlanInput, unitIds: Set<String>): RomPlan = Planner(inp, unitIds).run()
+
+    /** What to store after the first-push answer: [uploadNow] pushes, [keep] adds the files to local-only. */
+    enum class FirstPushAnswer { UPLOAD, NOT_NOW, KEEP_LOCAL }
+
+    /** Applies the answer; returns the systems now answered (add to prefs) and mutates [localOnly]. True when pushes are allowed now. */
+    fun applyFirstPush(ask: RomFirstPush, answer: FirstPushAnswer, localOnly: RomLocalOnly, answered: MutableSet<String>): Boolean {
+        return when (answer) {
+            FirstPushAnswer.UPLOAD -> { answered.add(ask.system.lowercase(Locale.ROOT)); true }
+            FirstPushAnswer.NOT_NOW -> false
+            FirstPushAnswer.KEEP_LOCAL -> {
+                for (f in ask.files) localOnly.add(f)
+                answered.add(ask.system.lowercase(Locale.ROOT))
+                false
+            }
+        }
+    }
+
+    private class Planner(val inp: RomPlanInput, val getUnits: Set<String>?) {
+        val explicit = getUnits != null
+        val sess = inp.ignore.session()
+        val actions = ArrayList<RomAction>()
+        val classes = ArrayList<RomFileClass>()
+        val gone = ArrayList<String>()
+        val newlyRemoved = ArrayList<RomRemovedEntry>()
+        val newBases = ArrayList<RomNewBase>()
+        val hashNotes = ArrayList<RomHashNote>()
+        val asks = ArrayList<RomFirstPush>()
+        val clears = ArrayList<String>()
+        val notes = ArrayList<String>()
+        val classByKey = HashMap<String, RomClass>()
+        val skips = ArrayList<RomAction>()
+        val renames = ArrayList<RomAction>()
+        val downloads = ArrayList<RomAction>()
+        val pushes = ArrayList<RomAction>()
+        val listingOk = inp.listingOk && (inp.index?.complete ?: false)
+
+        fun record(path: String, cls: RomClass, reason: String? = null) {
+            classes.add(RomFileClass(path, cls, reason))
+            classByKey[romKey(path)] = cls
+        }
+
+        fun lhash(l: RomLocalFile): String? {
+            val e = inp.state.get(l.path)
+            if (e != null && e.hash != null && e.size == l.size && e.mtime == l.mtime) return e.hash
+            val h = inp.localHash(l)
+            if (h != null) hashNotes.add(RomHashNote(l.path, l.size, l.mtime, h))
+            return h
+        }
+
+        fun ignoreReason(path: String, s: RomServerFile?): String? {
+            val r = sess.check(path, false)
+            if (r.ignored) return "ignored by " + (r.rule?.label() ?: (if (r.reserved) "reserved path" else r.via ?: "rule"))
+            if (s?.ignored != null) return "ignored by server:" + s.ignored
+            return null
+        }
+
+        fun run(): RomPlan {
+            val index = inp.index
+            if (index == null) {
+                notes.add("The server listing is unavailable; nothing planned.")
+                return finish(emptyList())
+            }
+            val wanted: Set<String>? = getUnits?.let { ids ->
+                index.units.filter { it.id in ids }.flatMap { it.files }.map { romKey(it) }.toSet()
+            }
+            val seenSystems = LinkedHashSet<String>()
+            for (s in inp.systems) seenSystems.add(s.lowercase(Locale.ROOT))
+            for (sys in seenSystems) planSystem(sys, index, wanted)
+            return finish(index.units)
+        }
+
+        fun planSystem(sys: String, index: RomIndexData, wanted: Set<String>?) {
+            val mode = inp.modes[sys] ?: RomMode.ON_DEMAND
+            if (!explicit) {
+                if (mode == RomMode.OFF) {
+                    if (inp.run == RomRun.SYNC) notes.add("ROM Sync is off for ${sys.uppercase(Locale.ROOT)} on this device")
+                    return
+                }
+            } else if (sys !in ROM_SLOT_SYSTEMS) {
+                notes.add("slot has no shelf for the folder $sys")
+                return
+            }
+            val allowDown = explicit || inp.run == RomRun.SYNC || mode == RomMode.AUTO
+            val allowPush = !explicit && mode != RomMode.OFF
+            val S = LinkedHashMap<String, RomServerFile>()
+            for (f in index.files) if (sysOf(f.path).lowercase(Locale.ROOT) == sys && (wanted == null || romKey(f.path) in wanted)) S[romKey(f.path)] = f
+            val L = LinkedHashMap<String, RomLocalFile>()
+            for (f in inp.local) {
+                val name = f.path.substringAfterLast('/')
+                if (name.startsWith(".") && (name.endsWith(".slot-part") || name.endsWith(".slot-old"))) continue
+                if (sysOf(f.path).lowercase(Locale.ROOT) != sys) continue
+                if (wanted != null && romKey(f.path) !in wanted) continue
+                L[romKey(f.path)] = f
+            }
+
+            // Removed-here detection guard (8.1): never read an unavailable folder as "deleted everything".
+            if (inp.rootStatus[sys]?.readable == false) {
+                notes.add("ROM folder for ${sys.uppercase(Locale.ROOT)} looks unavailable; nothing recorded")
+                return
+            }
+            if (!explicit) {
+                val known = inp.state.ofSystem(sys)
+                val candidates = known.count { it.base != null && romKey(it.path) in S && romKey(it.path) !in L && !inp.removedHere.has(it.path) }
+                if (candidates > 0) {
+                    val present = known.count { romKey(it.path) in L }
+                    if (present * 2 < known.size) {
+                        notes.add("ROM folder for ${sys.uppercase(Locale.ROOT)} looks unavailable; nothing recorded")
+                        return
+                    }
+                }
+            }
+
+            val conflicts = ArrayList<Pair<RomServerFile, RomLocalFile>>()
+            val pushCandidates = ArrayList<RomLocalFile>()
+            val keys = LinkedHashSet<String>()
+            keys.addAll(S.keys); keys.addAll(L.keys)
+            for (key in keys.sortedWith(RomNames.CP_ORDER)) {
+                val s = S[key]
+                val l = L[key]
+                val shown = s?.path ?: l!!.path
+                val why = ignoreReason(shown, s)
+                if (why != null) {
+                    record(shown, RomClass.IGNORED, why)
+                    skips.add(RomAction(RomOp.SKIP, shown, s?.unit, s?.size ?: l!!.size, why))
+                    continue
+                }
+                val b = inp.state.get(shown)?.base
+                if (s != null && l == null) {
+                    val removed = inp.removedHere.has(shown)
+                    if (removed && !explicit) {
+                        record(shown, RomClass.REMOVED_HERE)
+                        skips.add(RomAction(RomOp.SKIP, shown, s.unit, s.size, "removed on this device"))
+                    } else if (!removed && !explicit && b != null) {
+                        if (!listingOk) { deferred(shown, s.unit, s.size); continue }
+                        val e = inp.state.get(shown)!!
+                        newlyRemoved.add(RomRemovedEntry(shown, e.size, e.hash ?: b, "", "detected"))
+                        record(shown, RomClass.REMOVED_HERE)
+                        skips.add(RomAction(RomOp.SKIP, shown, s.unit, s.size, "removed on this device"))
+                    } else {
+                        record(shown, RomClass.MISSING)
+                        if (removed) clears.add(shown)
+                        if (allowDown) downloads.add(RomAction(RomOp.GET, s.path, s.unit, s.size,
+                            if (removed) "fetched, which you removed on this device before" else ""))
+                    }
+                } else if (s != null && l != null) {
+                    var cls: RomClass
+                    if (s.size == l.size) {
+                        val lh = lhash(l)
+                        cls = when {
+                            s.hash == null || lh == null -> RomClass.SAME_UNVERIFIED
+                            lh == s.hash -> RomClass.SAME
+                            else -> differ(s, l, b)
+                        }
+                        if (cls == RomClass.SAME && b == null && lh != null) newBases.add(RomNewBase(shown, lh))
+                    } else {
+                        cls = differ(s, l, b)
+                    }
+                    if (!listingOk && (cls == RomClass.UPDATED_ON_SERVER || cls == RomClass.CHANGED_HERE || cls == RomClass.CONFLICT)) {
+                        deferred(shown, s.unit, s.size); continue
+                    }
+                    record(shown, cls)
+                    when (cls) {
+                        RomClass.UPDATED_ON_SERVER ->
+                            if (allowDown) downloads.add(RomAction(RomOp.UPDATE, s.path, s.unit, s.size, "server copy changed"))
+                        RomClass.CHANGED_HERE, RomClass.CONFLICT -> if (allowDown) conflicts.add(s to l)
+                        else -> {}
+                    }
+                } else {
+                    // server file absent
+                    val lf = l!!
+                    val cls = when {
+                        b != null -> RomClass.GONE_FROM_SERVER
+                        inp.localOnly.has(shown) -> RomClass.LOCAL_ONLY
+                        else -> RomClass.NEW_HERE
+                    }
+                    if (!listingOk && (cls == RomClass.GONE_FROM_SERVER || cls == RomClass.NEW_HERE)) {
+                        deferred(shown, null, lf.size); continue
+                    }
+                    record(shown, cls)
+                    if (cls == RomClass.GONE_FROM_SERVER) gone.add(shown)
+                    if (cls == RomClass.NEW_HERE && allowPush) pushCandidates.add(lf)
+                }
+            }
+            resolveConflicts(sys, conflicts, S, L, allowPush)
+            planPushes(sys, pushCandidates, allowPush)
+        }
+
+        fun deferred(path: String, unit: String?, size: Long) {
+            record(path, RomClass.DEFERRED, "server listing incomplete")
+            skips.add(RomAction(RomOp.SKIP, path, unit, size, "server listing incomplete"))
+        }
+
+        /** The differ branch of 2.2 (sizes differ, or equal with different hashes). */
+        fun differ(s: RomServerFile, l: RomLocalFile, b: String?): RomClass {
+            if (b != null) {
+                if (lhash(l) == b) return RomClass.UPDATED_ON_SERVER
+                if (s.hash == b) return RomClass.CHANGED_HERE
+            }
+            return RomClass.CONFLICT
+        }
+
+        fun resolveConflicts(sys: String, conflicts: List<Pair<RomServerFile, RomLocalFile>>,
+                             S: Map<String, RomServerFile>, L: Map<String, RomLocalFile>, allowPush: Boolean) {
+            if (conflicts.isEmpty()) return
+            val sheetTexts = inp.localSheets
+            val localUnits = inp.localUnits?.filter { it.system.lowercase(Locale.ROOT) == sys }
+                ?: RomUnits.group(inp.local.filter { sysOf(it.path).lowercase(Locale.ROOT) == sys }.map { it.path }, sheetTexts)
+            val unitOf = HashMap<String, RomUnit>()
+            for (u in localUnits) for (f in u.files) unitOf[romKey(f)] = u
+            val taken = HashSet<String>()
+            for (f in inp.local) taken.add(romKey(f.path))
+            for (f in inp.index?.files ?: emptyList()) taken.add(romKey(f.path))
+            val doneUnits = HashSet<String>()
+            val actioned = HashSet<String>()
+            for ((s, l) in conflicts) {
+                val u = unitOf[romKey(l.path)]
+                if (u == null || u.kind == "single" || u.kind == "discs") {
+                    val to = conflictName(l.path, inp.device, taken)
+                    taken.add(romKey(to))
+                    renames.add(RomAction(RomOp.CONFLICT, l.path, s.unit, l.size, "keep both: server copy here, this device's copy as \"${to.substringAfterLast('/')}\"", listOf(l.path to to)))
+                    downloads.add(RomAction(RomOp.GET, s.path, s.unit, s.size, "conflict: server copy"))
+                    if (allowPush) pushes.add(RomAction(RomOp.PUSH, to, null, l.size, "renamed copy of ${l.path.substringAfterLast('/')}"))
+                    actioned.add(romKey(s.path))
+                    continue
+                }
+                if (!doneUnits.add(u.id)) continue
+                val dir = dirOf(u.primary)
+                val outside = u.files.any { dir.isNotEmpty() && !romKey(it).startsWith(romKey(dir) + "/") }
+                if (outside) {
+                    skips.add(RomAction(RomOp.NEEDS_YOU, u.primary, s.unit, 0, "move or rename this game's files by hand"))
+                    for (f in u.files) actioned.add(romKey(f))
+                    continue
+                }
+                val folder = conflictFolder(dir, u.title, inp.device, taken)
+                val moves = ArrayList<Pair<String, String>>()
+                var total = 0L
+                for (f in u.files) {
+                    val rel = if (dir.isEmpty()) f else f.substring(dir.length + 1)
+                    val to = "$folder/$rel"
+                    moves.add(f to to)
+                    taken.add(romKey(to))
+                    total += L[romKey(f)]?.size ?: 0L
+                }
+                renames.add(RomAction(RomOp.CONFLICT, u.primary, s.unit, total, "keep both: server copy here, this device's copy in \"${folder.substringAfterLast('/')}/\"", moves))
+                for ((from, to) in moves) {
+                    val sv = S[romKey(from)]
+                    if (sv != null && actioned.add(romKey(from))) downloads.add(RomAction(RomOp.GET, sv.path, sv.unit, sv.size, "conflict: server copy"))
+                    val lf = L[romKey(from)]
+                    if (lf != null && allowPush) pushes.add(RomAction(RomOp.PUSH, to, null, lf.size, "moved copy of ${from.substringAfterLast('/')}"))
+                }
+            }
+        }
+
+        fun planPushes(sys: String, cands: List<RomLocalFile>, allowPush: Boolean) {
+            if (cands.isEmpty() || !allowPush) return
+            val answered = sys in inp.pushAnswered ||
+                inp.state.ofSystem(sys).any { it.origin == "uploaded" } ||
+                inp.pushAnswered.any { it.equals(sys, true) }
+            if (!answered) {
+                asks.add(RomFirstPush(sys, cands.map { it.path }, cands.sumOf { it.size }))
+                return
+            }
+            val sizeOf = cands.associateBy { romKey(it.path) }
+            val units = inp.localUnits?.filter { it.system.lowercase(Locale.ROOT) == sys }
+                ?: RomUnits.group(inp.local.filter { sysOf(it.path).lowercase(Locale.ROOT) == sys }.map { it.path }, inp.localSheets)
+            val groups = ArrayList<List<RomLocalFile>>()
+            val used = HashSet<String>()
+            for (u in units) {
+                val mem = u.files.mapNotNull { sizeOf[romKey(it)] }
+                if (mem.isEmpty()) continue
+                used.addAll(mem.map { romKey(it.path) })
+                groups.add(mem.sortedWith(compareBy<RomLocalFile>({ pushRank(it.path) }).thenComparator { a, b -> RomNames.CP_ORDER.compare(a.path, b.path) }))
+            }
+            for (c in cands) if (romKey(c.path) !in used) groups.add(listOf(c))
+            for (g in groups.sortedWith(compareBy<List<RomLocalFile>>({ it.sumOf { f -> f.size } }).thenComparator { a, b -> RomNames.CP_ORDER.compare(a[0].path, b[0].path) })) {
+                for (f in g) pushes.add(RomAction(RomOp.PUSH, f.path, null, f.size, "new on this device"))
+            }
+        }
+
+        /** Data files first, then .cue/.gdi/.ccd/.mds, then .m3u (the sheet last, 2.3). */
+        fun pushRank(path: String): Int = when (extOf(path)) {
+            "m3u" -> 2
+            "cue", "gdi", "ccd", "mds" -> 1
+            else -> 0
+        }
+
+        fun finish(units: List<RomUnit>): RomPlan {
+            // Downloads: smallest unit first, units kept together.
+            val unitSize = HashMap<String, Long>()
+            for (d in downloads) unitSize[d.unit ?: d.path] = (unitSize[d.unit ?: d.path] ?: 0L) + d.size
+            val ordered = downloads.sortedWith(
+                compareBy<RomAction>({ unitSize[it.unit ?: it.path] ?: 0L })
+                    .thenBy { it.unit ?: it.path }
+                    .thenComparator { a, b -> RomNames.CP_ORDER.compare(a.path, b.path) })
+            // Space check (2.5).
+            val kept = ArrayList<RomAction>()
+            val deferredDownloads = ArrayList<RomAction>()
+            var remaining = inp.freeBytes
+            var blocked: String? = null
+            var needed = 0L
+            for (d in ordered) {
+                if (blocked != null) { deferredDownloads.add(d); continue }
+                if (inp.freeBytes >= 0 && d.size + SPACE_MARGIN > remaining) {
+                    blocked = "Not enough space for ${d.path.substringAfterLast('/')} (needs ${fmt(d.size + SPACE_MARGIN)}, ${fmt(maxOf(remaining, 0L))} free)"
+                    deferredDownloads.add(d)
+                    continue
+                }
+                remaining -= d.size
+                needed += d.size
+                kept.add(d)
+            }
+            val all = ArrayList<RomAction>()
+            all.addAll(renames)
+            all.addAll(skips.filter { it.op == RomOp.NEEDS_YOU })
+            all.addAll(kept)
+            all.addAll(pushes)
+            all.addAll(skips.filter { it.op != RomOp.NEEDS_YOU })
+            val roll = rollUp(units) { classByKey[romKey(it)] }
+            return RomPlan(all, classes, roll, gone, newlyRemoved, newBases, hashNotes, asks, clears,
+                notes, blocked, deferredDownloads, inp.freeBytes, needed)
+        }
+    }
+}
