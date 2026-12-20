@@ -100,6 +100,11 @@ internal class RomPlanInput(
     val freeBytes: Long = -1L,
     /** The local hash of a file, called lazily; null when it cannot be read. */
     val localHash: (RomLocalFile) -> String? = { null },
+    /**
+     * When the listing in [index] was fetched (ISO-8601 UTC), or null when unknown. A file this device synced after
+     * that moment can be missing from the listing only because the listing is older, so it is never GONE_FROM_SERVER.
+     */
+    val listingFetched: String? = null,
 )
 
 internal data class RomAction(
@@ -183,6 +188,25 @@ internal val ROM_SLOT_SYSTEMS: Set<String> = setOf(
 internal object RomSyncPlan {
     const val SPACE_MARGIN: Long = 256L * 1024 * 1024
     private val SHEET_KINDS = setOf("m3u", "cue", "gdi", "ccd", "mds")
+
+    /**
+     * True when a server path may be used as a local path: relative, `/`-separated, no empty, `.` or `..` segment, no
+     * backslash or control character. The planner drops any other path (a broken or hostile listing must not write
+     * outside the ROM folder).
+     */
+    fun safePath(path: String): Boolean {
+        if (path.isEmpty() || path.startsWith("/") || path.endsWith("/")) return false
+        if (path.any { it == '\\' || it.code < 0x20 || it.code == 0x7f }) return false
+        if (path.length >= 2 && path[1] == ':') return false
+        for (seg in path.split('/')) if (seg.isEmpty() || seg == "." || seg == "..") return false
+        return true
+    }
+
+    /** True when ISO-8601 text [a] is strictly later than [b]; false when either cannot be read. */
+    fun isoAfter(a: String?, b: String?): Boolean {
+        if (a == null || b == null) return false
+        return try { java.time.Instant.parse(a).isAfter(java.time.Instant.parse(b)) } catch (e: Exception) { false }
+    }
 
     fun fmt(bytes: Long): String {
         val gib = 1024.0 * 1024 * 1024
@@ -312,10 +336,19 @@ internal object RomSyncPlan {
             return h
         }
 
+        /**
+         * The layered ignore set (built-in, server rules from the listing, device rules) decides, so a device `!` rule
+         * re-includes what the server ignores (D8). The listing's own `ignored` field is only a fallback for a listing
+         * that carried no rule text, and never overrides a device re-include.
+         */
         fun ignoreReason(path: String, s: RomServerFile?): String? {
             val r = sess.check(path, false)
             if (r.ignored) return "ignored by " + (r.rule?.label() ?: (if (r.reserved) "reserved path" else r.via ?: "rule"))
-            if (s?.ignored != null) return "ignored by server:" + s.ignored
+            val reincluded = r.rule?.negate == true
+            if (s?.ignored != null && !reincluded && inp.index?.serverRules.isNullOrBlank()) {
+                val t = s.ignored
+                return "ignored by " + (if (t.startsWith("server:")) t else "server:$t")
+            }
             return null
         }
 
@@ -348,7 +381,11 @@ internal object RomSyncPlan {
             val allowDown = explicit || inp.run == RomRun.SYNC || mode == RomMode.AUTO
             val allowPush = !explicit && mode != RomMode.OFF
             val S = LinkedHashMap<String, RomServerFile>()
-            for (f in index.files) if (sysOf(f.path).lowercase(Locale.ROOT) == sys && (wanted == null || romKey(f.path) in wanted)) S[romKey(f.path)] = f
+            for (f in index.files) {
+                if (sysOf(f.path).lowercase(Locale.ROOT) != sys || (wanted != null && romKey(f.path) !in wanted)) continue
+                if (!safePath(f.path)) { notes.add("Skipped a server path that is not a plain relative path"); continue }
+                S[romKey(f.path)] = f
+            }
             val L = LinkedHashMap<String, RomLocalFile>()
             for (f in inp.local) {
                 val name = f.path.substringAfterLast('/')
@@ -363,14 +400,17 @@ internal object RomSyncPlan {
                 notes.add("ROM folder for ${sys.uppercase(Locale.ROOT)} looks unavailable; nothing recorded")
                 return
             }
+            // Fewer than half of the files known here are present: do not RECORD removals (a half-mounted card must
+            // not turn into "removed on this device"), but the system still syncs (same rule as tools/slot-roms).
+            var recordRemovals = true
             if (!explicit) {
                 val known = inp.state.ofSystem(sys)
                 val candidates = known.count { it.base != null && romKey(it.path) in S && romKey(it.path) !in L && !inp.removedHere.has(it.path) }
                 if (candidates > 0) {
                     val present = known.count { romKey(it.path) in L }
                     if (present * 2 < known.size) {
-                        notes.add("ROM folder for ${sys.uppercase(Locale.ROOT)} looks unavailable; nothing recorded")
-                        return
+                        notes.add("Most ${sys.uppercase(Locale.ROOT)} files known here are missing; not recording removals")
+                        recordRemovals = false
                     }
                 }
             }
@@ -395,7 +435,7 @@ internal object RomSyncPlan {
                     if (removed && !explicit) {
                         record(shown, RomClass.REMOVED_HERE)
                         skips.add(RomAction(RomOp.SKIP, shown, s.unit, s.size, "removed on this device"))
-                    } else if (!removed && !explicit && b != null) {
+                    } else if (!removed && !explicit && b != null && recordRemovals) {
                         if (!listingOk) { deferred(shown, s.unit, s.size); continue }
                         val e = inp.state.get(shown)!!
                         newlyRemoved.add(RomRemovedEntry(shown, e.size, e.hash ?: b, "", "detected"))
@@ -433,6 +473,10 @@ internal object RomSyncPlan {
                 } else {
                     // server file absent
                     val lf = l!!
+                    if (b != null && isoAfter(inp.state.get(shown)?.synced, inp.listingFetched)) {
+                        // synced after this listing was fetched (e.g. just pushed): the listing is older, not the server
+                        deferred(shown, null, lf.size, "synced after the server list was fetched"); continue
+                    }
                     val cls = when {
                         b != null -> RomClass.GONE_FROM_SERVER
                         inp.localOnly.has(shown) -> RomClass.LOCAL_ONLY
@@ -450,9 +494,9 @@ internal object RomSyncPlan {
             planPushes(sys, pushCandidates, allowPush)
         }
 
-        fun deferred(path: String, unit: String?, size: Long) {
-            record(path, RomClass.DEFERRED, "server listing incomplete")
-            skips.add(RomAction(RomOp.SKIP, path, unit, size, "server listing incomplete"))
+        fun deferred(path: String, unit: String?, size: Long, why: String = "server listing incomplete") {
+            record(path, RomClass.DEFERRED, why)
+            skips.add(RomAction(RomOp.SKIP, path, unit, size, why))
         }
 
         /** The differ branch of 2.2 (sizes differ, or equal with different hashes). */
@@ -518,9 +562,9 @@ internal object RomSyncPlan {
 
         fun planPushes(sys: String, cands: List<RomLocalFile>, allowPush: Boolean) {
             if (cands.isEmpty() || !allowPush) return
-            val answered = sys in inp.pushAnswered ||
-                inp.state.ofSystem(sys).any { it.origin == "uploaded" } ||
-                inp.pushAnswered.any { it.equals(sys, true) }
+            // Only the stored answer counts (prefs `push_answered`): an earlier upload (for example a conflict copy)
+            // is not an answer to "upload new ROMs of this system?".
+            val answered = inp.pushAnswered.any { it.equals(sys, true) }
             if (!answered) {
                 asks.add(RomFirstPush(sys, cands.map { it.path }, cands.sumOf { it.size }))
                 return

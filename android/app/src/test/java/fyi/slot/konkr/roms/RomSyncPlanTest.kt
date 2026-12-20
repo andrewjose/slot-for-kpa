@@ -120,11 +120,17 @@ class RomSyncPlanTest {
         val names = (1..4).map { "psx/G$it.chd" }
         val server = idx(*names.map { sf(it, 10) }.toTypedArray())
         val st = state(*names.map { entry(it, 10, "sha256:s") }.toTypedArray())
-        // Only 1 of 4 files left: the folder looks unmounted, nothing is recorded, the system is skipped.
+        // Only 1 of 4 files left: no removal is RECORDED, but the system still syncs (the missing ones come back).
         val tripped = RomSyncPlan.plan(input(listOf("psx"), server, listOf(lf("psx/G1.chd", 10)), st, hashes = mapOf("psx/G1.chd" to "sha256:s")))
         assertTrue(tripped.newlyRemoved.isEmpty())
-        assertTrue(tripped.actions.isEmpty())
-        assertTrue(tripped.notes.single().contains("looks unavailable; nothing recorded"))
+        assertEquals(listOf("psx/G2.chd", "psx/G3.chd", "psx/G4.chd"), tripped.actions.filter { it.op == RomOp.GET }.map { it.path }.sorted())
+        assertEquals(RomClass.MISSING, tripped.classOf("psx/G2.chd"))
+        assertTrue(tripped.notes.single().contains("not recording removals"))
+        // ...and pushes still happen for that system
+        val withNew = RomSyncPlan.plan(input(listOf("psx"), server, listOf(lf("psx/G1.chd", 10), lf("psx/New.chd", 3)), st,
+            run = RomRun.AUTO, hashes = mapOf("psx/G1.chd" to "sha256:s")))
+        assertEquals(listOf("psx/New.chd"), withNew.actions.filter { it.op == RomOp.PUSH }.map { it.path })
+        assertTrue(withNew.newlyRemoved.isEmpty())
         // An unreadable root records nothing either.
         val unreadable = RomSyncPlan.plan(input(listOf("psx"), server, emptyList(), st, roots = mapOf("psx" to RomRootStatus(false))))
         assertTrue(unreadable.newlyRemoved.isEmpty() && unreadable.actions.isEmpty())
@@ -267,5 +273,57 @@ class RomSyncPlanTest {
         assertEquals(null, roomy.blocked)
         assertEquals(2, roomy.count(RomOp.GET))
         assertTrue(roomy.toText().contains("2 to download"))
+    }
+
+    // ---------------------------------------------------------------- FIX-KOTLIN D, G, H
+
+    @Test fun firstPushAnswerComesOnlyFromThePrefsNotFromAnEarlierUpload() {
+        val st = state(entry("gba/Conflict (from odin3).gba", 5, "sha256:c", origin = "uploaded"))
+        val local = listOf(lf("gba/Conflict (from odin3).gba", 5), lf("gba/New.gba", 9))
+        val plan = RomSyncPlan.plan(input(listOf("gba"), idx(sf("gba/Conflict (from odin3).gba", 5, "sha256:c")), local, st,
+            answered = emptySet(), hashes = mapOf("gba/Conflict (from odin3).gba" to "sha256:c")))
+        assertEquals(0, plan.count(RomOp.PUSH))
+        assertEquals(listOf("gba/New.gba"), plan.askFirstPush.single().files)
+        // answered in the prefs (any case): pushes
+        val ok = RomSyncPlan.plan(input(listOf("gba"), idx(), listOf(lf("gba/New.gba", 9)), answered = setOf("GBA")))
+        assertEquals(1, ok.count(RomOp.PUSH))
+    }
+
+    @Test fun aDeviceReincludeRuleBeatsTheServersIgnoredField() {
+        // the server ignores *.sav and says so in the listing's `ignored` field; the device re-includes one file
+        val srvRules = "*.sav\n"
+        val server = RomIndexData(true, srvRules, listOf(
+            RomServerFile("gba/Keep.sav", 3, "sha256:k", null, 0L, null, "server:1 *.sav"),
+            RomServerFile("gba/Other.sav", 3, "sha256:o", null, 0L, null, "server:1 *.sav")), emptyList())
+        val ign = IgnoreRules.layered(srvRules, "!/gba/Keep.sav\n")
+        val plan = RomSyncPlan.plan(input(listOf("gba"), server, ignore = ign))
+        assertEquals(RomClass.MISSING, plan.classOf("gba/Keep.sav"))
+        assertEquals(RomClass.IGNORED, plan.classOf("gba/Other.sav"))
+        // a listing with no rule text: its `ignored` field still counts
+        val bare = RomIndexData(true, "", listOf(RomServerFile("gba/X.sav", 3, "sha256:x", null, 0L, null, "server:1 *.sav")), emptyList())
+        val p2 = RomSyncPlan.plan(input(listOf("gba"), bare, ignore = IgnoreRules.layered("", "")))
+        assertEquals(RomClass.IGNORED, p2.classOf("gba/X.sav"))
+    }
+
+    @Test fun serverPathsThatAreNotPlainRelativePathsAreDropped() {
+        for (bad in listOf("gba/../x.gba", "gba//x.gba", "gba/./x.gba", "/gba/x.gba", "gba/x\\..\\y.gba", "gba/x.gba/", "", "c:/x"))
+            assertFalse(bad, RomSyncPlan.safePath(bad))
+        assertTrue(RomSyncPlan.safePath("gba/Sub Dir/Game (USA) [!].gba"))
+        val server = idx(sf("gba/../../etc/x.gba", 5), sf("gba/ok.gba", 5))
+        val plan = RomSyncPlan.plan(input(listOf("gba"), server))
+        assertEquals(listOf("gba/ok.gba"), plan.actions.filter { it.op == RomOp.GET }.map { it.path })
+        assertTrue(plan.notes.any { it.contains("not a plain relative path") })
+    }
+
+    @Test fun aFileSyncedAfterTheListingWasFetchedIsNeverGoneFromServer() {
+        val st = RomSyncIndex("https://pc")
+        st.put(RomIndexEntry("gba/Pushed.gba", null, 5, 1L, "sha256:p", "sha256:p", "uploaded", "2026-12-19T11:30:00Z"))
+        st.put(RomIndexEntry("gba/Old.gba", null, 5, 1L, "sha256:o", "sha256:o", "downloaded", "2026-12-01T00:00:00Z"))
+        val local = listOf(lf("gba/Pushed.gba", 5), lf("gba/Old.gba", 5))
+        val inp = RomPlanInput(run = RomRun.SYNC, systems = listOf("gba"), index = idx(sf("gba/x.gba", 1)), local = local, state = st,
+            pushAnswered = setOf("gba"), listingFetched = "2026-12-19T11:00:00Z")
+        val plan = RomSyncPlan.plan(inp)
+        assertEquals(RomClass.DEFERRED, plan.classOf("gba/Pushed.gba"))
+        assertEquals(listOf("gba/Old.gba"), plan.goneFromServer)
     }
 }

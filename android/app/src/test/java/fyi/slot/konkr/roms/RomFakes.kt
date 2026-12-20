@@ -58,8 +58,14 @@ internal class FakeDav : WebDavApi {
     var failPut: DavFailure? = null
     var failMkdirs: DavFailure? = null
 
+    /** When true, ETags look like the ROM server's (`"sha256-<hex>"`), so they prove the content hash. */
+    var hashEtags = false
+    val heads = ArrayList<String>()
+    var headScript = ArrayList<DavResult<DavEntry>?>()
+
     fun setFile(path: String, bytes: ByteArray) {
-        files[path] = Stored(bytes, "\"e-" + (ver++) + "\"")
+        val tag = if (hashEtags) "\"" + romHash(bytes).replace(':', '-') + "\"" else "\"e-" + (ver++) + "\""
+        files[path] = Stored(bytes, tag)
     }
 
     fun etagOf(path: String): String? = files[path]?.etag
@@ -68,7 +74,16 @@ internal class FakeDav : WebDavApi {
     override fun options(): DavResult<DavServerInfo> = DavFailure.Refused("fake")
     override fun propfind(path: String, depth: Int): DavResult<List<DavEntry>> = DavFailure.Refused("fake")
     override fun stat(path: String): DavResult<DavEntry> = DavFailure.Refused("fake")
-    override fun head(path: String): DavResult<DavEntry> = DavFailure.Refused("fake")
+    override fun head(path: String): DavResult<DavEntry> {
+        calls.add("head $path")
+        heads.add(path)
+        if (headScript.isNotEmpty()) {
+            val s = headScript.removeAt(0)
+            if (s != null) return s
+        }
+        val f = files[path] ?: return DavFailure.NotFound("none")
+        return DavOk(DavEntry(path, false, f.bytes.size.toLong(), f.etag, 0L))
+    }
     override fun get(path: String, maxBytes: Int): DavResult<DavFile> = DavFailure.Refused("fake")
     override fun put(path: String, bytes: ByteArray, condition: PutCondition): DavResult<DavPutResult> = DavFailure.Refused("fake")
     override fun mkcol(path: String): DavResult<Unit> = DavFailure.Refused("fake")

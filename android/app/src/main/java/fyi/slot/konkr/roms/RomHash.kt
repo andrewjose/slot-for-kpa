@@ -104,3 +104,31 @@ internal object RomHash {
         return sb.toString()
     }
 }
+
+/**
+ * The server's ROM ETags (10-server.md 4.2) carry the content hash: `"sha256-<hex>"` for small files and
+ * `"samp1-<hex>-<size>-<mtime_ns>"` for large ones. [hashOf] turns one back into the hash form of 4.1
+ * (`sha256:<hex>` / `samp1:<hex>`), or null for any other ETag (then it proves nothing about the content).
+ */
+internal object RomEtag {
+    private val HEX64 = Regex("^[0-9a-fA-F]{64}$")
+
+    fun hashOf(etag: String?): String? {
+        if (etag == null) return null
+        var t = etag.trim()
+        if (t.startsWith("W/")) return null
+        if (t.length >= 2 && t.startsWith("\"") && t.endsWith("\"")) t = t.substring(1, t.length - 1)
+        val parts = t.split('-')
+        return when {
+            parts.size == 2 && parts[0] == "sha256" && HEX64.matches(parts[1]) -> "sha256:" + parts[1].lowercase()
+            parts.size == 4 && parts[0] == "samp1" && HEX64.matches(parts[1]) -> "samp1:" + parts[1].lowercase()
+            else -> null
+        }
+    }
+
+    /** True only when [etag] names exactly the content [hash] (case-insensitive hex). */
+    fun proves(etag: String?, hash: String?): Boolean {
+        val h = hashOf(etag) ?: return false
+        return hash != null && h.equals(hash.trim(), ignoreCase = true)
+    }
+}

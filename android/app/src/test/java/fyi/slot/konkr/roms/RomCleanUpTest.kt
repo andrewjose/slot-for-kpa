@@ -28,21 +28,22 @@ class RomCleanUpTest {
         return i
     }
 
-    private val noRefresh: () -> RomServerIndexCache? = { throw AssertionError("must not refresh") }
+    /** The page always asks the server: [l] is what the refresh returns. */
+    private fun fixed(l: RomServerIndexCache): () -> RomServerIndexCache? = { l }
 
     @Test fun listBuiltOnlyFromCompleteListing() {
         val idx = index(entry("psx/Gone (USA).chd"), entry("psx/Kept (USA).chd"), entry("psx/Never Synced.chd", base = null))
-        val ok = RomCleanUp.load(idx, listing(listOf("psx/Kept (USA).chd", "snes/x.sfc")), now, noRefresh) as RomCleanUpResult.Ready
+        val ok = RomCleanUp.load(idx, null, now, fixed(listing(listOf("psx/Kept (USA).chd", "snes/x.sfc")))) as RomCleanUpResult.Ready
         assertEquals(listOf("Gone (USA)"), ok.items.map { it.title }.map { it.substringBefore(".") }.map { it.trim() })
         assertEquals(1, ok.items.size)
-        assertFalse(ok.refreshed)
+        assertTrue(ok.refreshed)
         // an incomplete listing offers nothing
-        val partial = RomCleanUp.load(idx, listing(listOf("psx/Kept (USA).chd"), complete = false), now, noRefresh)
+        val partial = RomCleanUp.load(idx, null, now, fixed(listing(listOf("psx/Kept (USA).chd"), complete = false)))
         assertTrue(partial is RomCleanUpResult.Unavailable)
         // a complete but empty listing offers nothing either
-        assertTrue(RomCleanUp.load(idx, listing(emptyList()), now, noRefresh) is RomCleanUpResult.Unavailable)
+        assertTrue(RomCleanUp.load(idx, null, now, fixed(listing(emptyList()))) is RomCleanUpResult.Unavailable)
         // a server-ignored file is still on the server
-        val ign = RomCleanUp.load(idx, listing(listOf("snes/x.sfc")), now, noRefresh, isIgnored = { it.contains("Kept") || it.contains("Gone") }) as RomCleanUpResult.Ready
+        val ign = RomCleanUp.load(idx, null, now, fixed(listing(listOf("snes/x.sfc"))), isIgnored = { it.contains("Kept") || it.contains("Gone") }) as RomCleanUpResult.Ready
         assertTrue(ign.items.isEmpty())
     }
 
@@ -77,7 +78,7 @@ class RomCleanUpTest {
             entry("psx/Fear Effect (USA) (Disc 1).chd", local = d1.path, size = 10L),
             entry("psx/Fear Effect (USA) (Disc 2).chd", local = d2.path, size = 20L),
             entry("psx/Other.chd", local = other.path, size = 5L))
-        val r = RomCleanUp.load(idx, listing(listOf("snes/x.sfc")), now, noRefresh) as RomCleanUpResult.Ready
+        val r = RomCleanUp.load(idx, null, now, fixed(listing(listOf("snes/x.sfc")))) as RomCleanUpResult.Ready
         assertEquals(2, r.items.size)
         val fear = r.items.first { it.title.contains("Fear") }
         assertEquals(2, fear.files.size)
@@ -113,12 +114,27 @@ class RomCleanUpTest {
         val before = File(state, RomSyncStore.REMOVED).readText()
         val idx = index(entry("psx/Gone.chd", local = f.path))
         store.saveIndex(idx)
-        val r = RomCleanUp.load(idx, listing(listOf("snes/x.sfc")), now, noRefresh) as RomCleanUpResult.Ready
+        val r = RomCleanUp.load(idx, null, now, fixed(listing(listOf("snes/x.sfc")))) as RomCleanUpResult.Ready
         RomCleanUp.remove(r.items, idx, store) { File(it.local!!).delete() }
         assertEquals(before, File(state, RomSyncStore.REMOVED).readText())
         val after = store.loadRemoved().value
         assertFalse(after.has("psx/Gone.chd"))
         assertTrue(after.has("psx/Earlier.chd"))
         assertEquals(1, after.paths.size)
+    }
+
+    @Test fun alwaysRefreshesAndNeverOffersAFileSyncedAfterTheListing() {
+        // a recent stored listing is still not trusted: the page asks the server every time
+        val idx = index(
+            entry("psx/Gone.chd"),
+            entry("psx/Pushed.chd", synced = "2026-12-19T11:30:00Z"))                 // pushed after the listing below
+        val stored = listing(listOf("psx/Gone.chd", "psx/Pushed.chd"), fetched = "2026-12-19T11:59:00Z")
+        var calls = 0
+        val fresh = listing(listOf("snes/x.sfc"), fetched = "2026-12-19T11:00:00Z")
+        val r = RomCleanUp.load(idx, stored, now, { calls++; fresh }) as RomCleanUpResult.Ready
+        assertEquals(1, calls)
+        assertEquals(listOf("psx/Gone.chd"), r.items.flatMap { it.files }.map { it.path })
+        // offline with a recent stored listing: still nothing
+        assertTrue(RomCleanUp.load(idx, stored, now, { null }) is RomCleanUpResult.Unavailable)
     }
 }

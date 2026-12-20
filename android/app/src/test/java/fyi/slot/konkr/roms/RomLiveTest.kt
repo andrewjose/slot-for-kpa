@@ -3,6 +3,7 @@ package fyi.slot.konkr.roms
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -25,7 +26,7 @@ class RomLiveTest {
         removed.record(RomRemovedEntry("neogeo/mslug.neo", 5, null, "2026-12-01T00:00:00Z", "detected"))
         store.saveRemoved(removed)
         val rec = RomIndexRecorder(store, "https://pc.ts.net") { 1_766_000_000_000L }
-        val item = RomQueueItem("q1", "get", "neogeo/mslug.neo", null, 5, null, "sha256:abc", "/r/mslug.neo")
+        val item = RomQueueItem("q1", "get", "neogeo/mslug.neo", null, 5, null, "sha256:abc", "/r/mslug.neo", state = RomQState.DONE)
         rec.record(item, 1234L)
         val e = store.loadIndex("https://pc.ts.net").value.get("neogeo/mslug.neo")!!
         assertEquals("sha256:abc", e.base)
@@ -34,6 +35,17 @@ class RomLiveTest {
         assertFalse(store.loadRemoved().value.has("neogeo/mslug.neo"))
         rec.record(item.copy(path = "gba/Mine.gba", op = "push"), 5L)
         assertEquals("uploaded", store.loadIndex("https://pc.ts.net").value.get("gba/Mine.gba")!!.origin)
+    }
+
+    @Test fun recorderNeverRecordsAnUnfinishedItemOrAPushWithoutAHash() {
+        val store = RomSyncStore(tmp.newFolder("s2"))
+        val rec = RomIndexRecorder(store, "https://pc.ts.net") { 1_766_000_000_000L }
+        val push = RomQueueItem("q1", "push", "gba/A.gba", null, 5, null, null, "/r/A.gba", state = RomQState.DONE)
+        rec.record(push, 1L)                                                   // no hash: no base, nothing recorded
+        rec.record(push.copy(path = "gba/B.gba", hash = "sha256:b", state = RomQState.FAILED), 1L)
+        val idx = store.loadIndex("https://pc.ts.net").value
+        assertNull(idx.get("gba/A.gba"))
+        assertNull(idx.get("gba/B.gba"))
     }
 
     @Test fun liveStateHolderUpdates() {
