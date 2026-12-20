@@ -1,0 +1,4 @@
+#!/bin/sh
+# POSIX wrapper: slot-roms list | get "game" | missing | sync <system> ...
+d=$(dirname "$0")
+exec python3 "$d/slot_roms.py" "$@"
