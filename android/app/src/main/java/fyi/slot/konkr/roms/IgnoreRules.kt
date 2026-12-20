@@ -107,6 +107,18 @@ object IgnoreRules {
         "_to_delete/",
     ).joinToString("\n") + "\n"
 
+    /**
+     * Device-side default rules (test4): save files, save states and slot's own backup copies never sync as ROMs.
+     * Only the app uses them ([deviceLayered]); the server, the CLI and the shared vectors do not. A server or device
+     * `!` rule can still bring a file back.
+     */
+    val DEVICE_DEFAULTS: String = listOf(
+        "# slot ROM Sync device defaults (saves and states are not ROMs)",
+        "*.srm",
+        "*.state*",
+        "*.before-slot",
+    ).joinToString("\n") + "\n"
+
     /** Top-level folders of slot-roms/ that are never content and cannot be overridden. */
     internal val RESERVED_TOP = setOf("_requests", "_devices")
 
@@ -177,6 +189,16 @@ object IgnoreRules {
     fun layered(server: String, device: String, builtIn: Boolean = true): IgnoreSet {
         val all = ArrayList<IgnoreRule>()
         if (builtIn) all.addAll(parse(BUILT_IN, "built-in").rules)
+        all.addAll(parse(server, "server").rules)
+        all.addAll(parse(device, "device").rules)
+        return IgnoreSet(all)
+    }
+
+    /** The app's rule set: built-in, then [DEVICE_DEFAULTS], then server, then device rules. */
+    fun deviceLayered(server: String, device: String): IgnoreSet {
+        val all = ArrayList<IgnoreRule>()
+        all.addAll(parse(BUILT_IN, "built-in").rules)
+        all.addAll(parse(DEVICE_DEFAULTS, "device-default").rules)
         all.addAll(parse(server, "server").rules)
         all.addAll(parse(device, "device").rules)
         return IgnoreSet(all)
@@ -396,7 +418,11 @@ class IgnoreSet(val rules: List<IgnoreRule>) {
     }
 
     private fun describe(r: IgnoreRule): String {
-        val who = if (r.source == "built-in") "built-in rule" else "${r.source} rule"
+        val who = when (r.source) {
+            "built-in" -> "built-in rule"
+            "device-default" -> "device default rule"
+            else -> "${r.source} rule"
+        }
         return "$who line ${r.line} (${r.text})"
     }
 }

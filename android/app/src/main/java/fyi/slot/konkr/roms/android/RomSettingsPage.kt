@@ -154,7 +154,7 @@ internal class RomSettingsPage(
             val s = romUi.serverRules()
             message("SERVER IGNORE LIST", if (s.isBlank()) "No server list loaded yet, or the server's .slotignore is empty. It is edited on the PC only." else s, 8)
         }
-        d.addButton("BUILT-IN LIST") { message("BUILT-IN RULES", IgnoreRules.BUILT_IN, 8) }
+        d.addButton("BUILT-IN LIST") { message("BUILT-IN RULES", IgnoreRules.BUILT_IN + IgnoreRules.DEVICE_DEFAULTS, 8) }
         d.addButton("BACK") { d.dismiss(); show() }
         d.show()
     }

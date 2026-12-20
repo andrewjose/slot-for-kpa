@@ -124,7 +124,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
 
     private fun nowIso(): String = RomTime.iso(System.currentTimeMillis())
 
-    fun ignoreSet(): IgnoreSet = IgnoreRules.layered(serverRules(), prefs.deviceRules)
+    fun ignoreSet(): IgnoreSet = IgnoreRules.deviceLayered(serverRules(), prefs.deviceRules)
 
     fun serverRules(): String = try {
         store.loadServerIndex().value?.data()?.serverRules.orEmpty()
@@ -246,7 +246,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             removedHere = store.loadRemoved().value,
             localOnly = store.loadLocalOnly().value,
             pushAnswered = prefs.pushAnswered(),
-            ignore = IgnoreRules.layered(data?.serverRules ?: "", prefs.deviceRules),
+            ignore = IgnoreRules.deviceLayered(data?.serverRules ?: "", prefs.deviceRules),
             modes = modes,
             rootStatus = roots,
             device = cloudPrefs.deviceName,
