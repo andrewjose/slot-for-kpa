@@ -137,7 +137,9 @@ any path segment starting `.slot-` is 403; `.slotignore` can be read but not wri
 DELETE and MOVE stay 405; COPY onto an existing file 412 and never between `slot-saves` and `slot-roms`.
 ETag: files up to 64 MiB `"sha256-<hex>"`; larger files `"samp1-<hex>-<size>-<mtime_ns>"` (sha256 over 16 blocks of 64 KiB, so 1 MiB read per file).
 Hashes are cached in `<roms-root>/.slot-server/hash-cache.json` (written at most every 30 s and on shutdown) and filled in by background threads after a start; the ROM folder is not counted in the saves quota.
-Tests: `python3 -I test_roms_server.py`; fixtures 40-45a.
+Range: every GET/HEAD (both roots) sends `Accept-Ranges: bytes`; one `Range` (a-b, a-, -n) answers 206, unsatisfiable 416 with `Content-Range: bytes */size`, a multi-range or an `If-Range` that does not match (ETag or exact Last-Modified) answers the whole file (200).
+Resumable PUT (large ROMs): HEAD with `Slot-Upload-Id` returns `Slot-Upload-Offset`; each chunk is a create-only PUT with `Slot-Upload-Id`, `Content-Range: bytes a-b/total` and `If-None-Match: *` (202 + new offset; a wrong offset is 409 with the held one; the last chunk answers 201 with the ETag, optional `Slot-Content-Hash` mismatch 422). Parts live in `<roms-root>/.slot-server/parts/`, sessions in `parts.json`; sessions untouched for 7 days are swept at start and hourly.
+Tests: `python3 -I test_roms_server.py`; fixtures 40-52.
 
 ### Quota and clock check for the client
 

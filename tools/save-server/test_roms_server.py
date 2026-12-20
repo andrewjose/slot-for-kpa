@@ -423,6 +423,282 @@ class Hashes(RomsBase):
         self.assertIn("psx/a", doc["entries"])  # flushed by the timer, not only at shutdown
 
 
+class Range(RomsBase):
+    """GET/HEAD Range and If-Range (10-server.md 5), on both roots."""
+    DATA = bytes(range(256)) * 4  # 1024 bytes
+
+    def setUp(self):
+        super().setUp()
+        self.mk("/slot-roms/psx")
+        self.assertEqual(self.create("/slot-roms/psx/r.bin", self.DATA)[0].status, 201)
+        self.etag = sha_etag(self.DATA)
+
+    def get(self, rng, **h):
+        h["Range"] = rng
+        return self.req("GET", "/slot-roms/psx/r.bin", headers=h)
+
+    def test_single_range_is_206(self):
+        r, body = self.get("bytes=10-19")
+        self.assertEqual(r.status, 206)
+        self.assertEqual(body, self.DATA[10:20])
+        self.assertEqual(r.getheader("Content-Range"), "bytes 10-19/1024")
+        self.assertEqual(r.getheader("Content-Length"), "10")
+        self.assertEqual(r.getheader("ETag"), self.etag)
+        self.assertIsNotNone(r.getheader("Last-Modified"))
+        r, body = self.get("bytes=1000-5000")  # last is clamped to the end
+        self.assertEqual((r.status, body, r.getheader("Content-Range")), (206, self.DATA[1000:], "bytes 1000-1023/1024"))
+        r, body = self.get("bytes=0-1,5-6")  # multi-range: whole file
+        self.assertEqual((r.status, len(body)), (200, 1024))
+
+    def test_suffix_range(self):
+        r, body = self.get("bytes=-100")
+        self.assertEqual((r.status, body, r.getheader("Content-Range")), (206, self.DATA[-100:], "bytes 924-1023/1024"))
+        r, body = self.get("bytes=-5000")  # longer than the file: all of it
+        self.assertEqual((r.status, len(body), r.getheader("Content-Range")), (206, 1024, "bytes 0-1023/1024"))
+
+    def test_open_range(self):
+        r, body = self.get("bytes=1000-")
+        self.assertEqual((r.status, body, r.getheader("Content-Range")), (206, self.DATA[1000:], "bytes 1000-1023/1024"))
+        r, body = self.get("bytes=0-")
+        self.assertEqual((r.status, len(body)), (206, 1024))
+
+    def test_unsatisfiable_is_416(self):
+        for rng in ("bytes=1024-", "bytes=5000-6000", "bytes=-0"):
+            r, _ = self.get(rng)
+            self.assertEqual(r.status, 416, rng)
+            self.assertEqual(r.getheader("Content-Range"), "bytes */1024", rng)
+        wr(os.path.join(self.roms, "psx", "empty.bin"), b"")
+        r, _ = self.req("GET", "/slot-roms/psx/empty.bin", headers={"Range": "bytes=0-"})
+        self.assertEqual((r.status, r.getheader("Content-Range")), (416, "bytes */0"))
+
+    def test_if_range_match_gives_206(self):
+        r, body = self.get("bytes=0-3", **{"If-Range": self.etag})
+        self.assertEqual((r.status, body), (206, self.DATA[:4]))
+        lm = self.req("HEAD", "/slot-roms/psx/r.bin")[0].getheader("Last-Modified")
+        r, body = self.get("bytes=0-3", **{"If-Range": lm})
+        self.assertEqual((r.status, body), (206, self.DATA[:4]))
+
+    def test_if_range_mismatch_gives_full_200(self):
+        r, body = self.get("bytes=0-3", **{"If-Range": '"sha256-' + "0" * 64 + '"'})
+        self.assertEqual((r.status, body), (200, self.DATA))
+        self.assertIsNone(r.getheader("Content-Range"))
+        r, body = self.get("bytes=0-3", **{"If-Range": "Mon, 01 Jan 1990 00:00:00 GMT"})
+        self.assertEqual((r.status, len(body)), (200, 1024))
+        r, body = self.get("bytes=0-3", **{"If-Range": "W/" + self.etag})  # weak tags never match
+        self.assertEqual((r.status, len(body)), (200, 1024))
+
+    def test_head_and_saves_advertise_accept_ranges(self):
+        r, body = self.req("HEAD", "/slot-roms/psx/r.bin")
+        self.assertEqual((r.status, r.getheader("Accept-Ranges"), r.getheader("Content-Length")), (200, "bytes", "1024"))
+        self.assertEqual(body, b"")
+        r, _ = self.req("HEAD", "/slot-roms/psx/r.bin", headers={"Range": "bytes=0-9"})
+        self.assertEqual((r.status, r.getheader("Content-Range"), r.getheader("Content-Length")), (206, "bytes 0-9/1024", "10"))
+        self.mk("/slot-saves")
+        self.assertEqual(self.req("PUT", "/slot-saves/a.srm", b"0123456789")[0].status, 201)
+        r, _ = self.req("HEAD", "/slot-saves/a.srm")
+        self.assertEqual(r.getheader("Accept-Ranges"), "bytes")
+        r, body = self.req("GET", "/slot-saves/a.srm", headers={"Range": "bytes=2-4"})
+        self.assertEqual((r.status, body), (206, b"234"))
+        r, _ = self.req("GET", "/slot-roms/psx/r.bin", headers={"Range": "bytes=0-1", "If-None-Match": self.etag})
+        self.assertEqual(r.status, 304)  # If-None-Match is evaluated before Range
+
+
+class Upload(RomsBase):
+    """Resumable PUT, parts folder and sweep (10-server.md 6)."""
+    ID = "up-0123456789abcdef"
+    URL = "/slot-roms/psx/big.bin"
+    DATA = pat(0, 3000)
+
+    def setUp(self):
+        super().setUp()
+        self.mk("/slot-roms/psx")
+
+    def parts(self):
+        return os.path.join(self.roms, ".slot-server", "parts")
+
+    def chunk(self, a, b, total=None, uid=None, url=None, **h):
+        total = len(self.DATA) if total is None else total
+        h.setdefault("If-None-Match", "*")
+        h["Slot-Upload-Id"] = uid or self.ID
+        h["Content-Range"] = "bytes %d-%d/%d" % (a, b, total)
+        return self.req("PUT", url or self.URL, self.DATA[a:b + 1], h)
+
+    def restart(self, **kw):
+        stop(self.srv)
+        self.srv = start(self.data, roms_root=self.roms, **kw)
+        self.port = self.srv.server_address[1]
+
+    def test_session_start(self):
+        r, _ = self.chunk(0, 999)
+        self.assertEqual((r.status, r.getheader("Slot-Upload-Offset")), (202, "1000"))
+        self.assertIsNotNone(r.getheader("Slot-Upload-Expires"))
+        self.assertEqual(rd(os.path.join(self.parts(), self.ID)), self.DATA[:1000])
+        doc = json.loads(rd(os.path.join(self.roms, ".slot-server", "parts.json"), "r"))
+        sess = doc["sessions"][self.ID]
+        self.assertEqual((sess["path"], sess["total"], sess["offset"]), ("psx/big.bin", 3000, 1000))
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "psx", "big.bin")))  # nothing visible yet
+        r, _ = self.req("PUT", self.URL, b"x", {"Slot-Upload-Id": self.ID, "Content-Range": "bytes 0-0/1"})
+        self.assertEqual(r.status, 428)  # still create-only: If-None-Match: * is required
+        r, _ = self.req("PUT", self.URL, b"x", {"Slot-Upload-Id": "short", "Content-Range": "bytes 0-0/1",
+                                                  "If-None-Match": "*"})
+        self.assertEqual(r.status, 400)
+        r, _ = self.req("PUT", self.URL, b"x", {"Slot-Upload-Id": self.ID, "If-None-Match": "*"})
+        self.assertEqual(r.status, 400)  # an id needs its Content-Range
+
+    def test_chunk_returns_202_and_offset(self):
+        self.assertEqual(self.chunk(0, 999)[0].getheader("Slot-Upload-Offset"), "1000")
+        r, _ = self.chunk(1000, 1999)
+        self.assertEqual((r.status, r.getheader("Slot-Upload-Offset")), (202, "2000"))
+        self.assertEqual(rd(os.path.join(self.parts(), self.ID)), self.DATA[:2000])
+
+    def test_wrong_offset_is_409_with_held_offset(self):
+        self.chunk(0, 999)
+        r, _ = self.chunk(2000, 2999)
+        self.assertEqual((r.status, r.getheader("Slot-Upload-Offset")), (409, "1000"))
+        r, _ = self.chunk(500, 1499)  # overlapping resend is refused too
+        self.assertEqual((r.status, r.getheader("Slot-Upload-Offset")), (409, "1000"))
+        self.assertEqual(rd(os.path.join(self.parts(), self.ID)), self.DATA[:1000])  # nothing written
+        r, _ = self.chunk(1000, 3000)  # last must be < total
+        self.assertEqual(r.status, 400)
+        r, _ = self.chunk(1, 10)  # a new session must start at 0
+        self.assertEqual(r.status, 409)
+
+    def test_head_returns_offset(self):
+        h = {"Slot-Upload-Id": self.ID}
+        r, _ = self.req("HEAD", self.URL, headers=h)
+        self.assertEqual((r.status, r.getheader("Slot-Upload-Offset")), (200, "0"))
+        self.assertIsNotNone(r.getheader("Slot-Upload-Expires"))
+        self.chunk(0, 1499)
+        r, _ = self.req("HEAD", self.URL, headers=h)
+        self.assertEqual((r.status, r.getheader("Slot-Upload-Offset")), (200, "1500"))
+        r, _ = self.req("HEAD", "/slot-roms/psx/other.bin", headers=h)  # one id is one path
+        self.assertEqual(r.status, 409)
+        r, _ = self.req("HEAD", self.URL, headers={"Slot-Upload-Id": "bad"})
+        self.assertEqual(r.status, 400)
+        self.create("/slot-roms/psx/there.bin", b"x")
+        r, _ = self.req("HEAD", "/slot-roms/psx/there.bin", headers={"Slot-Upload-Id": "up-fedcba9876543210"})
+        self.assertEqual(r.status, 412)
+
+    def test_finish_is_201_and_atomic(self):
+        self.chunk(0, 1999)
+        r, _ = self.chunk(2000, 2999, **{"Slot-Content-Hash": "sha256:" + hashlib.sha256(self.DATA).hexdigest()})
+        self.assertEqual(r.status, 201)
+        self.assertEqual(r.getheader("ETag"), sha_etag(self.DATA))
+        self.assertEqual(rd(os.path.join(self.roms, "psx", "big.bin")), self.DATA)
+        self.assertEqual(os.listdir(self.parts()), [])  # renamed away, not copied
+        self.assertEqual([n for n in os.listdir(os.path.join(self.roms, "psx")) if n.startswith(".")], [])
+        doc = json.loads(rd(os.path.join(self.roms, ".slot-server", "parts.json"), "r"))
+        self.assertEqual(doc["sessions"], {})
+        r, body = self.req("GET", self.URL)
+        self.assertEqual((r.status, body), (200, self.DATA))
+        # a whole small file as a single chunk
+        small = b"tiny-rom"
+        r, _ = self.req("PUT", "/slot-roms/psx/small.bin", small, {
+            "Slot-Upload-Id": "up-single-chunk-0001", "Content-Range": "bytes 0-7/8", "If-None-Match": "*"})
+        self.assertEqual((r.status, r.getheader("ETag")), (201, sha_etag(small)))
+
+    def test_hash_mismatch_is_422_and_nothing_visible(self):
+        self.chunk(0, 1999)
+        r, _ = self.chunk(2000, 2999, **{"Slot-Content-Hash": "sha256:" + "0" * 64})
+        self.assertEqual(r.status, 422)
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "psx", "big.bin")))
+        self.assertEqual(os.listdir(self.parts()), [])  # the part is removed
+        r, _ = self.req("HEAD", self.URL, headers={"Slot-Upload-Id": self.ID})
+        self.assertEqual(r.getheader("Slot-Upload-Offset"), "0")  # the session is gone: start over
+
+    def test_destination_appeared_is_412_and_part_kept(self):
+        self.chunk(0, 1999)
+        wr(os.path.join(self.roms, "psx", "big.bin"), b"other device")
+        r, _ = self.chunk(2000, 2999)
+        self.assertEqual(r.status, 412)
+        self.assertEqual(rd(os.path.join(self.roms, "psx", "big.bin")), b"other device")  # never replaced
+        self.assertTrue(os.path.exists(os.path.join(self.parts(), self.ID)))  # kept until it expires
+        r, _ = self.req("HEAD", self.URL, headers={"Slot-Upload-Id": self.ID})
+        self.assertEqual(r.status, 412)
+        # the destination appears between the last check and the finish: the finish itself answers 412
+        self.chunk(0, 1999, uid="up-race-0123456789ab", url="/slot-roms/psx/race.bin")
+        real = self.srv.part_size
+
+        def sneaky(uid):
+            wr(os.path.join(self.roms, "psx", "race.bin"), b"x")
+            return real(uid)
+        self.srv.part_size = sneaky
+        try:
+            r, _ = self.chunk(2000, 2999, uid="up-race-0123456789ab", url="/slot-roms/psx/race.bin")
+        finally:
+            self.srv.part_size = real
+        self.assertEqual(r.status, 412)
+        self.assertEqual(rd(os.path.join(self.roms, "psx", "race.bin")), b"x")
+
+    def test_total_over_cap_is_413(self):
+        self.restart(roms_max_bytes=2000, chunk_max_bytes=1500)
+        self.mk("/slot-roms/psx") if not os.path.isdir(os.path.join(self.roms, "psx")) else None
+        r, _ = self.chunk(0, 999, total=2001)
+        self.assertEqual(r.status, 413)
+        self.assertFalse(os.path.exists(self.parts()) and os.listdir(self.parts()))
+        r, _ = self.chunk(0, 1999, total=4000)  # chunk over --chunk-max-mb
+        self.assertEqual(r.status, 413)
+        self.srv.roms_free = lambda: 100  # the free-space check at session start
+        r, _ = self.chunk(0, 999, total=1800)
+        self.assertEqual(r.status, 507)
+
+    def test_parts_older_than_7_days_are_swept(self):
+        self.chunk(0, 999)
+        self.chunk(0, 999, uid="up-second-0123456789", url="/slot-roms/psx/two.bin")
+        orphan = os.path.join(self.parts(), "orphan-0123456789abcdef")
+        wr(orphan, b"junk")
+        keep = os.path.join(self.parts(), "recent-0123456789abcdef")
+        wr(keep, b"recent")
+        old = time.time() - 8 * 86400
+        os.utime(orphan, (old, old))
+        with self.srv._parts_lock:
+            self.srv._parts[self.ID]["touched"] = old
+        self.assertEqual(self.srv.sweep_parts(), 2)  # the old session and the old orphan
+        self.assertFalse(os.path.exists(os.path.join(self.parts(), self.ID)))
+        self.assertFalse(os.path.exists(orphan))
+        self.assertTrue(os.path.exists(keep))  # a young unknown file is not ours to guess about
+        self.assertTrue(os.path.exists(os.path.join(self.parts(), "up-second-0123456789")))
+        r, _ = self.req("HEAD", self.URL, headers={"Slot-Upload-Id": self.ID})
+        self.assertEqual(r.getheader("Slot-Upload-Offset"), "0")
+        # the sweep also runs at start
+        with self.srv._parts_lock:
+            self.srv._parts["up-second-0123456789"]["touched"] = old
+            self.srv.parts_save()
+        self.restart()
+        self.assertFalse(os.path.exists(os.path.join(self.parts(), "up-second-0123456789")))
+        # and hourly: a short interval proves the thread runs
+        self.restart(parts_sweep_seconds=0.1, parts_max_age=0.2)
+        self.chunk(0, 999)
+        end = time.time() + 5
+        while time.time() < end and os.path.exists(os.path.join(self.parts(), self.ID)):
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(os.path.join(self.parts(), self.ID)))
+
+    def test_parts_json_survives_restart(self):
+        self.chunk(0, 1499)
+        self.restart()
+        r, _ = self.req("HEAD", self.URL, headers={"Slot-Upload-Id": self.ID})
+        self.assertEqual((r.status, r.getheader("Slot-Upload-Offset")), (200, "1500"))
+        r, _ = self.chunk(1500, 2999, **{"Slot-Content-Hash": "sha256:" + hashlib.sha256(self.DATA).hexdigest()})
+        self.assertEqual(r.status, 201)
+        self.assertEqual(rd(os.path.join(self.roms, "psx", "big.bin")), self.DATA)
+
+    def test_two_sessions_for_one_path_second_refused(self):
+        self.chunk(0, 999)
+        r, _ = self.chunk(0, 999, uid="up-other-0123456789ab")
+        self.assertEqual(r.status, 409)
+        self.assertFalse(os.path.exists(os.path.join(self.parts(), "up-other-0123456789ab")))
+        # the first session is untouched and can finish
+        r, _ = self.chunk(1000, 2999)
+        self.assertEqual(r.status, 201)
+        # the same id for another path or another total is refused as well
+        self.chunk(0, 99, uid="up-third-0123456789ab", url="/slot-roms/psx/c.bin", total=500)
+        r, _ = self.chunk(100, 199, uid="up-third-0123456789ab", url="/slot-roms/psx/d.bin", total=500)
+        self.assertEqual(r.status, 409)
+        r, _ = self.chunk(100, 199, uid="up-third-0123456789ab", url="/slot-roms/psx/c.bin", total=600)
+        self.assertEqual(r.status, 409)
+
+
 class Background(RomsBase):
     def test_hash_is_null_and_incomplete_while_hashing(self):
         stop(self.srv)

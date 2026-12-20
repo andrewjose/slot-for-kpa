@@ -24,3 +24,5 @@
 - 2026-12-18: WP-4 ignore engine (romsync_common.py ignore section, test_slotignore.py) done on branch rs-wp4 (Claude).
 - 2026-12-18: WP-7 IgnoreRules.kt + IgnoreRulesTest.kt written on branch rs-wp7 (Kotlin not compiled locally; logic cross-checked against the 38 vectors with a Python port; CI compile pending).
 - 2026-12-18: WP-8 (RomHash, RomNames, RomUnits + 3 tests) on branch rs-wp8 (Claude). Not compiled locally; vectors cross-checked via a line-by-line Python port.
+- 2026-12-19: WP-2 (Range/If-Range GET+HEAD, all roots) on branch rs-wp23; fixtures 46-48, Range class 7 tests; full suite 89 green (Claude).
+- 2026-12-19: WP-3 (resumable PUT, parts folder, parts.json, 7-day sweep) on branch rs-wp23; fixtures 49-52, Upload class 11 tests; full suite 100 green (Claude).

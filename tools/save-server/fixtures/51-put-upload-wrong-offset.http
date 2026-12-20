@@ -1,0 +1,13 @@
+PUT /slot-roms/neogeo/mslug4.zip HTTP/1.1
+Slot-Upload-Id: fixture-upload-0001
+Content-Range: bytes 2-5/8
+If-None-Match: *
+Content-Type: application/octet-stream
+Authorization: Basic dGVzdDpzZWNyZXQ=
+Host: 127.0.0.1
+Content-Length: 4
+
+CDEF
+### EXPECT
+status: 409
+header: Slot-Upload-Offset = 4
