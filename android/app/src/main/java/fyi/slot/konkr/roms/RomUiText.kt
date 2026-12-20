@@ -18,7 +18,7 @@ internal data class RomSystemRow(
  */
 internal object RomUiText {
     const val TITLE = "ROM SYNC"
-    const val NOT_CONFIGURED = "Set up Cloud Saves first; ROM Sync uses the same server."
+    const val NOT_CONFIGURED = "Set up Cloud Saves and turn it on first; ROM Sync uses the same server."
     const val NO_SHELF = "slot has no shelf for this folder"
     private const val DOT = " \u00b7 "
 

@@ -78,8 +78,8 @@ internal class RomUi(
 
     private val settings: RomSettingsPage by lazy { RomSettingsPage(activity, this) }
 
-    /** True when a Cloud Saves server is set up (ROM Sync has no server of its own). */
-    fun configured(): Boolean = cloudPrefs.url.isNotBlank() && cloudPrefs.user.isNotBlank()
+    /** True when a Cloud Saves server is set up and Cloud Saves is not Off (one rule: [RomSyncCore.configured]). */
+    fun configured(): Boolean = core.configured()
 
     // ------------------------------------------------------------------------------------------ app start
 
@@ -176,7 +176,7 @@ internal class RomUi(
         cleanUp.show()
     }
 
-    /** The shared "Set up Cloud Saves first" message with a button to the Cloud Saves page (action 57). */
+    /** The shared "Set up Cloud Saves and turn it on first" message with a button to the Cloud Saves page (action 57). */
     fun notConfigured() = ui {
         if (alive()) {
             val d = SlotModalDialog(activity, RomUiText.TITLE, RomUiText.NOT_CONFIGURED)

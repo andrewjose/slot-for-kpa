@@ -66,7 +66,7 @@ class RomUiTextTest {
     }
 
     @Test fun notConfiguredMessageAndPrefDefaults() {
-        assertEquals("Set up Cloud Saves first; ROM Sync uses the same server.", RomUiText.NOT_CONFIGURED)
+        assertEquals("Set up Cloud Saves and turn it on first; ROM Sync uses the same server.", RomUiText.NOT_CONFIGURED)
         val prefs = RomSyncPrefs(MemoryKeyValueStore())
         assertTrue(prefs.wifiOnly)
         assertFalse(prefs.chargingOnly)

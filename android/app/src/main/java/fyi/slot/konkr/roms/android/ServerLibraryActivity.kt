@@ -496,8 +496,8 @@ class ServerLibraryActivity : Activity() {
             try {
                 ServerLibraryHooks.onOpened?.let { try { it(applicationContext) } catch (e: Exception) { Log.w(TAG, "request check failed: " + e.javaClass.simpleName) } }
                 val prefs = RomRuntime.cloudPrefs(applicationContext)
-                if (prefs.url.isBlank()) {
-                    ui.post { if (alive()) { checking = false; headerNote = "Set up Cloud Saves first; ROM Sync uses the same server."; refreshAll() } }
+                if (!RomRuntime.core(applicationContext).configured()) {
+                    ui.post { if (alive()) { checking = false; headerNote = fyi.slot.konkr.roms.RomUiText.NOT_CONFIGURED; refreshAll() } }
                     return@execute
                 }
                 serverKey = prefs.url

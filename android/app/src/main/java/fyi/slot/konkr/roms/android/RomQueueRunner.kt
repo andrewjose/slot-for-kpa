@@ -61,8 +61,9 @@ internal class RomQueueRunner(
     /** One engine run. Returns (result, some item asked for a re-plan). */
     private fun runOnce(): Pair<RomRunResult, Boolean> {
         val api = RomRuntime.api(ctx)
-        if (api == null) {
-            RomRuntime.live.update { it.copy(state = RomRunState.ERROR, reason = "no server set up") }
+        if (api == null || !RomRuntime.core(ctx).configured()) {
+            // No server, or Cloud Saves is Off (test4, 7g): nothing talks to the server; the queue keeps its items.
+            RomRuntime.live.update { it.copy(state = RomRunState.ERROR, reason = if (api == null) "no server set up" else "Cloud Saves is off") }
             return Pair(RomRunResult.STOPPED, false)
         }
         val prefs = RomRuntime.cloudPrefs(ctx)

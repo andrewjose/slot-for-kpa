@@ -111,10 +111,13 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
     /** The Cloud Saves account, read fresh each time (the page may have just changed it). */
     val cloudPrefs: CloudPrefs get() = RomRuntime.cloudPrefs(ctx)
 
-    /** True when a Cloud Saves server is set up (ROM Sync has no server of its own). */
+    /**
+     * True when a Cloud Saves server is set up AND Cloud Saves is not Off (ROM Sync has no server of its own; Off means
+     * the app does not talk to the server at all, test4 7g).
+     */
     fun configured(): Boolean {
         val p = cloudPrefs
-        return p.url.isNotBlank() && p.user.isNotBlank()
+        return p.configured && p.url.isNotBlank() && p.user.isNotBlank()
     }
 
     private fun message(text: String) {
@@ -444,6 +447,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
 
     /** Reads this device's request queue and starts what is new (40-app.md 7). [start]: start the service for it. */
     fun refreshRequests(start: Boolean = true) {
+        if (!configured()) return // Cloud Saves Off: no request check either (test4, 7g)
         val p = processor() ?: return
         val report = p.refresh()
         if (report.started > 0 && start) startTransfers(false)
