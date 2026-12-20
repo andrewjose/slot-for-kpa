@@ -5,12 +5,12 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
+import fyi.slot.konkr.RomFolders
+import fyi.slot.konkr.saves.android.AndroidSaves
 import fyi.slot.konkr.roms.RomFiles
 import fyi.slot.konkr.roms.RomLiveState
 import fyi.slot.konkr.roms.RomQueue
-import fyi.slot.konkr.roms.RomRequestHost
 import fyi.slot.konkr.roms.RomRequestTracker
-import fyi.slot.konkr.roms.RomSystemStatus
 import fyi.slot.konkr.roms.RomWait
 import fyi.slot.konkr.roms.RomWaitPolicy
 import fyi.slot.konkr.roms.RomTransferGate
@@ -19,22 +19,15 @@ import fyi.slot.konkr.saves.cloud.WebDavApi
 import fyi.slot.konkr.saves.cloud.WebDavClient
 import fyi.slot.konkr.saves.cloud.android.SharedPrefsStore
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Hooks the UI layer (WP-12 `RomUi`) sets at app start. Until it does, the service and the job still run what is in
- * the queue; they just plan nothing new and answer no requests. All are called on background threads.
+ * The one hook only the UI can serve: a batch finished, rescan the library. Planning, requests and the status numbers
+ * come from [RomRuntime.core] (application context only), so the job and the service work in a cold process with no
+ * Activity (FIX-KOTLIN E). [RomUi] sets this through a weak reference, so a destroyed Activity is never kept alive.
  */
 internal object RomSyncHooks {
-    /** Plans every non-off system and enqueues its transfers (an automatic pass); runs on the job thread. */
-    @Volatile var automaticPass: ((Context) -> Unit)? = null
-
-    /** Matches and enqueues for requests from other machines (40-app.md 7). */
-    @Volatile var requestHost: RomRequestHost? = null
-
-    /** Per-system numbers for `systems` in the status file. */
-    @Volatile var systemStatus: (() -> Map<String, RomSystemStatus>)? = null
-
-    /** A batch finished: these system folders got new files (rescan them). */
+    /** A batch finished: these system folders got new files (rescan them). Called on a background thread. */
     @Volatile var batchFinished: ((Set<String>) -> Unit)? = null
 }
 
@@ -48,6 +41,10 @@ internal object RomRuntime {
     const val K_CHARGING_ONLY = "charging_only"
 
     private var queueObj: RomQueue? = null
+    private var coreObj: RomSyncCore? = null
+
+    /** Held by whoever runs the queue (the service's worker or a job's fallback runner): never two engines at once. */
+    val queueGate = AtomicBoolean(false)
     private var trackerObj: RomRequestTracker? = null
     val live = RomLiveState()
 
@@ -60,6 +57,25 @@ internal object RomRuntime {
 
     @Synchronized fun queue(ctx: Context): RomQueue =
         queueObj ?: RomQueue(File(stateDir(ctx), "queue.json")).also { queueObj = it }
+
+    /** The planning side, built from the application context on first use (any process state, no Activity). */
+    @Synchronized fun core(ctx: Context): RomSyncCore =
+        coreObj ?: RomSyncCore(ctx.applicationContext).also { coreObj = it }
+
+    /**
+     * Every ROM folder the library scans, read from the library's own preferences exactly like
+     * `MainActivity.romRoots()` (file [AndroidSaves.PREFS], key [RomFolders.ALL], one key per system, and the more
+     * All Systems folders), so a cold process sees the same folders without an Activity.
+     */
+    fun romRoots(ctx: Context): List<RomFolders.Root> {
+        val p = ctx.getSharedPreferences(AndroidSaves.PREFS, Context.MODE_PRIVATE)
+        val own = HashMap<RomFolders.System, String>()
+        for (system in RomFolders.System.values()) {
+            val v = p.getString(RomFolders.key(system), null)
+            if (v != null) own[system] = v
+        }
+        return RomFolders.roots(p.getString(RomFolders.ALL, null), own, RomFolders.parseMore(p.getString(RomFolders.MORE, null)))
+    }
 
     @Synchronized fun tracker(ctx: Context): RomRequestTracker =
         trackerObj ?: RomRequestTracker(File(stateDir(ctx), "requests.json")).also { trackerObj = it }

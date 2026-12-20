@@ -44,15 +44,23 @@ internal class SafLocalSink(
             DocumentsContract.Document.COLUMN_SIZE,
         )
         val c = resolver.query(children, cols, null, null, null) ?: return null
+        // Case-insensitive like the planner (romKey): an exact name wins, else the first that differs only in case,
+        // so an UPDATE of Game.chd replaces a local game.chd instead of creating a second file.
+        var loose: Pair<Uri, Long>? = null
         c.use {
             while (it.moveToNext()) {
-                if (it.getString(1) == name) {
+                val n = it.getString(1) ?: continue
+                if (n == name) {
                     val size = if (it.isNull(2)) -1L else it.getLong(2)
                     return DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0)) to size
                 }
+                if (loose == null && n.equals(name, ignoreCase = true)) {
+                    val size = if (it.isNull(2)) -1L else it.getLong(2)
+                    loose = DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0)) to size
+                }
             }
         }
-        return null
+        return loose
     }
 
     /** The target folder, walking [dirs] from the tree root; created when [create] is true. */
@@ -190,7 +198,8 @@ internal class AndroidRomFiles(private val context: Context) : RomFiles {
         return try {
             val tree = Uri.parse(t.root)
             var cur = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-            for (seg in t.rel.split('/').filter { it.isNotEmpty() }) {
+            val segs = t.rel.split('/').filter { it.isNotEmpty() }
+            for ((i, seg) in segs.withIndex()) {
                 val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(cur))
                 val cols = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                     DocumentsContract.Document.COLUMN_LAST_MODIFIED)
@@ -198,15 +207,17 @@ internal class AndroidRomFiles(private val context: Context) : RomFiles {
                 var mtime = 0L
                 context.contentResolver.query(children, cols, null, null, null)?.use {
                     while (it.moveToNext()) {
-                        if (it.getString(1) == seg) {
+                        val n = it.getString(1) ?: continue
+                        val exact = n == seg
+                        if (exact || (next == null && n.equals(seg, ignoreCase = true))) {
                             next = DocumentsContract.buildDocumentUriUsingTree(tree, it.getString(0))
                             mtime = if (it.isNull(2)) 0L else it.getLong(2)
-                            break
+                            if (exact) break
                         }
                     }
                 }
                 cur = next ?: return 0L
-                if (seg == t.name) return mtime
+                if (i == segs.size - 1) return mtime
             }
             0L
         } catch (e: Exception) {

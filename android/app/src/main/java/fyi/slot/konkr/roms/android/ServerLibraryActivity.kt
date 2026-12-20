@@ -592,6 +592,8 @@ class ServerLibraryActivity : Activity() {
             state = store.loadIndex(serverKey).value, removedHere = store.loadRemoved().value, localOnly = store.loadLocalOnly().value,
             pushAnswered = answered, ignore = IgnoreRules.layered(idx.serverRules, deviceRules()), modes = modes,
             device = RomRuntime.cloudPrefs(applicationContext).deviceName, freeBytes = free, localHash = { device.hashOf(it) },
+            // the listing [idx] came from: a file synced after it is never "gone from the server" (FIX-KOTLIN C)
+            listingFetched = try { store.loadServerIndex().value?.fetched } catch (e: Exception) { null },
         )
     }
 

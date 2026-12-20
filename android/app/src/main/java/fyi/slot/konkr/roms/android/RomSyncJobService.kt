@@ -7,25 +7,34 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import fyi.slot.konkr.SlotLog as Log
-import fyi.slot.konkr.roms.RomRequestProcessor
 
 /**
  * The automatic pass (40-app.md 6.1): fetch the server's requests, plan every non-off system and enqueue its
- * transfers (through [RomSyncHooks.automaticPass], which `RomUi` sets), then hand the queue to [RomTransferService]
- * and finish the job at once. The pass runs on its own thread; the job never waits for the transfers.
+ * transfers, then hand the queue to [RomTransferService]. Everything comes from [RomRuntime.core] (application
+ * context only), so the job works in a cold process with no Activity (FIX-KOTLIN E).
+ *
+ * Android 12+ may refuse `startForegroundService` from a background job (ForegroundServiceStartNotAllowedException,
+ * an IllegalStateException). Then the job runs the queue itself on its own thread with [RomQueueRunner] and calls
+ * [jobFinished] when the queue is done; [onStopJob] stops that run (the queue and part files keep their state) and
+ * asks for a reschedule while work is left.
+ *
+ * CI-unverified: this Android class is not compiled or run locally (type-checked against hand-written stubs only).
  */
 class RomSyncJobService : JobService() {
     private val tag = "RomSyncJobService"
+    @Volatile private var stop = false
 
     override fun onStartJob(params: JobParameters): Boolean {
         val ctx = applicationContext
+        stop = false
         val t = Thread({
+            var reschedule = false
             try {
-                pass(ctx)
+                reschedule = pass(ctx)
             } catch (e: Throwable) {
                 Log.w(tag, "automatic pass failed: " + e.javaClass.simpleName)
             } finally {
-                jobFinished(params, false)
+                jobFinished(params, reschedule && !stop)
             }
         }, "slot-rom-pass")
         t.priority = Thread.MIN_PRIORITY
@@ -33,19 +42,32 @@ class RomSyncJobService : JobService() {
         return true
     }
 
-    /** Android is stopping the job (constraints no longer met): nothing to roll back, the queue keeps its state. */
-    override fun onStopJob(params: JobParameters): Boolean = false
+    /** Android is stopping the job (constraints no longer met, or its time is up): stop a fallback run; reschedule if work is left. */
+    override fun onStopJob(params: JobParameters): Boolean {
+        stop = true
+        return try { RomRuntime.queue(applicationContext).pending() > 0 } catch (e: Exception) { false }
+    }
 
-    private fun pass(ctx: Context) {
-        val api = RomRuntime.api(ctx) ?: return
-        val prefs = RomRuntime.cloudPrefs(ctx)
-        val host = RomSyncHooks.requestHost
-        if (host != null) {
-            val p = RomRequestProcessor(api, prefs.deviceName, RomRuntime.tracker(ctx), host) { RomRuntime.waitReason(ctx) }
-            p.refresh()
+    /** Returns true when work is left that a reschedule should pick up. */
+    private fun pass(ctx: Context): Boolean {
+        val core = RomRuntime.core(ctx)
+        if (!core.configured()) return false
+        try { core.refreshRequests(start = false) } catch (e: Exception) { Log.w(tag, "requests not read: " + e.javaClass.simpleName) }
+        core.pass(manual = false, start = false)
+        val queue = RomRuntime.queue(ctx)
+        if (queue.pending() == 0 || stop) return false
+        try {
+            RomTransferService.start(ctx, false)
+            return false
+        } catch (e: IllegalStateException) {
+            // ForegroundServiceStartNotAllowedException (Android 12+): run the queue inside this job instead.
+            Log.w(tag, "foreground service not allowed from the background; running the queue in the job")
+        } catch (e: SecurityException) {
+            Log.w(tag, "foreground service refused; running the queue in the job")
         }
-        RomSyncHooks.automaticPass?.invoke(ctx)
-        if (RomRuntime.queue(ctx).pending() > 0) RomTransferService.start(ctx, false)
+        val result = RomQueueRunner(ctx, stopRequested = { stop }).run()
+        if (result == null) return false // the service already runs the queue
+        return stop && queue.pending() > 0
     }
 }
 

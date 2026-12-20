@@ -14,7 +14,7 @@ Transfer side of ROM Sync. Pure (JVM-tested) code in `roms/`, thin Android glue 
 | `roms/android/*` | `RomTransferService`, `RomSyncJobService` + `RomSyncJobs`, `SafLocalSink`/`AndroidRomFiles` (`LocalSink.kt`), `RomRuntime` (singletons, prefs gates), `RomSyncHooks` |
 
 ## What WP-12 must do
-- Call `RomSyncJobs.schedule(ctx)` at app start; set `RomSyncHooks.automaticPass`, `.requestHost`, `.systemStatus`, `.batchFinished`.
+- Call `RomSyncJobs.schedule(ctx)` at app start; set `RomSyncHooks.batchFinished` (through a weak reference). Since FIX-KOTLIN the planning side is `RomSyncCore` (`RomRuntime.core(ctx)`, application context only): the job and the service build it themselves in a cold process, and the queue run is `RomQueueRunner` (shared by the service worker and the job's fallback when Android 12+ refuses a foreground service from the background).
 - `RomSyncPrefs` must use SharedPreferences file `slot-roms` with keys `wifi_only` (default true) and `charging_only` (default false) (`RomRuntime.K_*`).
 - `MainActivity`: `RomTransferGate.playing = true/false` on launch/exit.
 - Build queue items from a `RomPlan`: `RomQueueItem(id="", op=action.op.wire, path, unit, size, etag, hash, target)`; add with `RomRuntime.queue(ctx).add(item)`, then `RomTransferService.start(ctx, manual = true)` for Andrew's own Get/Fetch/Sync.

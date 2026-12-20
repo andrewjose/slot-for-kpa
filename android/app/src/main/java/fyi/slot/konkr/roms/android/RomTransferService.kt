@@ -11,27 +11,20 @@ import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.PowerManager
 import fyi.slot.konkr.SlotLog as Log
-import fyi.slot.konkr.roms.RomCurrent
-import fyi.slot.konkr.roms.RomIndexRecorder
 import fyi.slot.konkr.roms.RomLive
 import fyi.slot.konkr.roms.RomLiveText
-import fyi.slot.konkr.roms.RomQueueItem
-import fyi.slot.konkr.roms.RomRequestProcessor
 import fyi.slot.konkr.roms.RomRunResult
 import fyi.slot.konkr.roms.RomRunState
-import fyi.slot.konkr.roms.RomStatus
-import fyi.slot.konkr.roms.RomStatusWriter
-import fyi.slot.konkr.roms.RomSyncStore
 import fyi.slot.konkr.roms.RomTransferEngine
-import fyi.slot.konkr.roms.RomTransferListener
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The transfer service (40-app.md 6.2): a plain foreground service (targetSdk 32: no service type), channel
  * `rom_sync`, one worker thread "slot-rom-sync". Thin: everything that decides anything is [RomTransferEngine]
  * (pure, unit-tested); this class owns the notification, the Wi-Fi and wake locks and the thread. It stops itself
- * when the queue has nothing left to run. If Android kills it, the queue file and the part files stay; the next app
- * start or job resumes.
+ * when the queue has nothing left to run (stopSelfResult with the last start id, so a START that arrives as a run
+ * ends is never lost). The run itself is [RomQueueRunner] (shared with the job's fallback). If Android kills it, the
+ * queue file and the part files stay; the next app start or job resumes.
  *
  * Actions (intent action strings below): START (with [EXTRA_MANUAL]), PAUSE, RESUME, CANCEL (current file),
  * CANCEL_ALL.
@@ -68,6 +61,8 @@ class RomTransferService : Service() {
 
     @Volatile private var engine: RomTransferEngine? = null
     @Volatile private var stopRequested = false
+    /** The newest start id; the worker stops the service only with [stopSelfResult] of the id it has seen. */
+    @Volatile private var lastStartId = 0
     private var worker: Thread? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -84,6 +79,7 @@ class RomTransferService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // A foreground service must call startForeground within seconds of startForegroundService.
         startForeground(NOTIFICATION_ID, buildNotification(RomRuntime.live.get()))
+        lastStartId = startId
         when (intent?.action) {
             ACTION_PAUSE -> RomRuntime.userPaused = true
             ACTION_RESUME -> RomRuntime.userPaused = false
@@ -108,106 +104,49 @@ class RomTransferService : Service() {
     }
 
     override fun onDestroy() {
-        stopRequested = true
+        stopRequested = true // the engine requeues the current file (its part stays); not a Cancel
         releaseLocks()
+        // Only here: until the service is really gone a new START must not spawn a second worker.
         running.set(false)
         super.onDestroy()
     }
 
     // ------------------------------------------------------------------------------------ worker thread
 
+    /**
+     * Runs the queue until it is empty and no newer start arrived. The service stops itself with
+     * [stopSelfResult] of the last start id the worker has seen: a START that came in meanwhile makes it false, and
+     * the worker runs again instead of leaving that work behind. [running] is cleared only in [onDestroy].
+     */
     private fun work() {
+        val ctx = applicationContext
+        val runner = RomQueueRunner(
+            ctx,
+            stopRequested = { stopRequested },
+            onState = { state ->
+                if (state == RomRunState.RUNNING) acquireLocks() else releaseLocks()
+                notifyNow()
+            },
+            onProgress = { notifyThrottled() },
+            onEngine = { e -> engine = e },
+        )
+        var stopped = false
         try {
-            val api = RomRuntime.api(this)
-            if (api == null) {
-                RomRuntime.live.update { it.copy(state = RomRunState.ERROR, reason = "no server set up") }
-                return
-            }
-            val prefs = RomRuntime.cloudPrefs(this)
-            val queue = RomRuntime.queue(this)
-            val files = RomRuntime.files(this)
-            val tracker = RomRuntime.tracker(this)
-            val store = RomSyncStore(RomRuntime.stateDir(this))
-            val recorder = RomIndexRecorder(store, prefs.url) { System.currentTimeMillis() }
-            val writer = RomStatusWriter(api, prefs.deviceName, { System.currentTimeMillis() })
-            val host = RomSyncHooks.requestHost
-            val processor = host?.let { RomRequestProcessor(api, prefs.deviceName, tracker, it) { RomRuntime.waitReason(this) } }
-            val touched = LinkedHashSet<String>()
-            var batchTotal = queue.pending()
-            var finished = 0
-
-            fun publish(state: RomRunState, reason: String?, force: Boolean) {
-                try {
-                    val l = RomRuntime.live.get()
-                    val cur = engine?.currentId?.let { id -> queue.get(id) }
-                    val current = cur?.let { RomCurrent(it.path, it.op, l.done, l.total, it.requestId) }
-                    val free = cur?.let { try { files.sinkFor(it.target).freeBytes() } catch (e: Exception) { -1L } } ?: -1L
-                    val systems = try { RomSyncHooks.systemStatus?.invoke() ?: emptyMap() } catch (e: Exception) { emptyMap() }
-                    val snap = RomStatus.snapshot(prefs.deviceName, RomRuntime.appVersion(this), System.currentTimeMillis(), state, reason,
-                        queue.snapshot(), current, cur?.id, tracker.statusRows(), free, systems)
-                    writer.publish(snap, force)
-                } catch (e: Exception) {
-                    Log.w(TAG, "status write skipped: " + e.javaClass.simpleName)
+            while (!stopRequested) {
+                val seen = lastStartId
+                val result = runner.run()
+                if (stopRequested) break
+                if (result == null) {
+                    // A job's fallback runner holds the queue; it runs what is queued. Nothing for us to do.
+                    if (stopSelfResult(seen)) { stopped = true; break }
+                    sleepQuietly(1_000L)
+                    continue
                 }
-            }
-
-            val listener = object : RomTransferListener {
-                override fun onState(state: RomRunState, reason: String?) {
-                    RomRuntime.live.update { it.copy(state = state, reason = reason, count = batchTotal, index = (finished + 1).coerceAtMost(batchTotal.coerceAtLeast(1))) }
-                    if (state == RomRunState.RUNNING) acquireLocks() else releaseLocks()
-                    notifyNow()
-                    publish(state, reason, false)
-                }
-
-                override fun onProgress(item: RomQueueItem, done: Long, total: Long) {
-                    RomRuntime.live.update { it.copy(path = item.path, op = item.op, done = done, total = total) }
-                    notifyThrottled()
-                    publish(RomRunState.RUNNING, null, false)
-                }
-
-                override fun onItemDone(item: RomQueueItem) {
-                    finished++
-                    touched.add(item.path.substringBefore('/'))
-                    try { recorder.record(item, files.mtimeOf(item.target)) } catch (e: Exception) { Log.w(TAG, "index not updated: " + e.javaClass.simpleName) }
-                    processor?.onQueue(queue.snapshot())
-                }
-
-                override fun onItemFailed(item: RomQueueItem, error: String) {
-                    finished++
-                    RomRuntime.live.update { it.copy(failedSinceOpened = true) }
-                    processor?.onQueue(queue.snapshot())
-                }
-
-                override fun onItemDropped(item: RomQueueItem, reason: String) {
-                    finished++
-                    item.requestId?.let { processor?.onItemsDropped(it, reason) }
-                }
-            }
-
-            queue.recover()
-            processor?.let { p ->
-                try { p.refresh(); batchTotal = queue.pending() } catch (e: Exception) { Log.w(TAG, "requests not read: " + e.javaClass.simpleName) }
-            }
-            val e = RomTransferEngine(
-                api, files, queue, listener,
-                sleep = { ms -> sleepInterruptibly(ms) },
-                waitReason = { RomRuntime.waitReason(this) },
-                stopRequested = { stopRequested },
-            )
-            engine = e
-            val result = e.run()
-            val state = when (result) {
-                RomRunResult.AUTH -> RomRunState.ERROR
-                RomRunResult.NO_SPACE -> RomRunState.ERROR
-                RomRunResult.WAITING -> RomRuntime.live.get().state
-                else -> RomRunState.IDLE
-            }
-            RomRuntime.live.update { it.copy(state = state, path = null, done = 0, total = 0) }
-            processor?.onQueue(queue.snapshot())
-            try { processor?.clearFinished() } catch (ex: Exception) { Log.w(TAG, "requests not cleared: " + ex.javaClass.simpleName) }
-            publish(state, RomRuntime.live.get().reason, true)
-            if (touched.isNotEmpty()) {
-                try { RomSyncHooks.batchFinished?.invoke(touched) } catch (ex: Exception) { Log.w(TAG, "rescan hook failed: " + ex.javaClass.simpleName) }
+                RomRuntime.manualRun = false
+                if (result == RomRunResult.IDLE && RomRuntime.queue(ctx).pending() > 0) continue
+                releaseLocks()
+                if (stopSelfResult(seen)) { stopped = true; break }
+                // a START arrived while this run ended: run again
             }
         } catch (t: Throwable) {
             Log.w(TAG, "transfer thread stopped: " + t.javaClass.simpleName)
@@ -215,19 +154,16 @@ class RomTransferService : Service() {
             engine = null
             RomRuntime.manualRun = false
             releaseLocks()
-            running.set(false)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            if (!stopped) {
+                // An error or a stop from outside: never leave a foreground service without a worker.
+                try { stopSelf() } catch (_: Exception) {}
+            }
+            try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
         }
     }
 
-    private fun sleepInterruptibly(ms: Long) {
-        var left = ms
-        while (left > 0 && !stopRequested) {
-            val step = minOf(left, 1_000L)
-            try { Thread.sleep(step) } catch (e: InterruptedException) { return }
-            left -= step
-        }
+    private fun sleepQuietly(ms: Long) {
+        try { Thread.sleep(ms) } catch (_: InterruptedException) {}
     }
 
     // ------------------------------------------------------------------------------------------ locks
