@@ -2,6 +2,7 @@ package fyi.slot.konkr.roms
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -25,11 +26,11 @@ class RomYieldTest {
     private fun get(q: RomQueue, path: String, bytes: ByteArray): String =
         q.add(qItem(path, target(path.substringAfterLast('/')).path, bytes.size.toLong(), romHash(bytes), dav.etagOf("slot-roms/$path")))
 
-    private fun push(q: RomQueue, name: String, bytes: ByteArray, uploadId: String? = null): String {
+    private fun push(q: RomQueue, name: String, bytes: ByteArray, uploadId: String? = null, folder: String = "gba"): String {
         val src = target(name)
         src.parentFile.mkdirs()
         src.writeBytes(bytes)
-        return q.add(RomQueueItem("", "push", "gba/$name", null, bytes.size.toLong(), null, null, src.path, uploadId = uploadId))
+        return q.add(RomQueueItem("", "push", "$folder/$name", null, bytes.size.toLong(), null, null, src.path, uploadId = uploadId))
     }
 
     private fun engine(q: RomQueue, listener: RomTransferListener) = RomTransferEngine(
@@ -58,7 +59,7 @@ class RomYieldTest {
         assertEquals(false, q.smallerWaiting(d, 50))           // not below the limit
         q.add(qItem("gba/u.gba", "/x/u.gba", 20, null, null))
         assertEquals(true, q.smallerWaiting(d, 50))
-        val bigUp = q.add(qItem("gba/bu.gba", "/x/bu.gba", 100, null, null, op = "push"))
+        val bigUp = q.add(qItem("psx/bu.bin", "/x/bu.bin", 100, null, null, op = "push"))
         assertEquals(true, q.smallerWaiting(q.get(bigUp)!!, 50))
     }
 
@@ -104,7 +105,7 @@ class RomYieldTest {
         var smallId: String? = null
         val listener = object : RomTransferListener {
             override fun onProgress(item: RomQueueItem, done: Long, total: Long) {
-                if (item.id == bigId && smallId == null && done >= MiB) smallId = push(q, "Small.gba", small)
+                if (item.id == bigId && smallId == null && done >= MiB) smallId = push(q, "Small.nes", small, folder = "nes")
             }
         }
         assertEquals(RomRunResult.IDLE, engine(q, listener).run())
@@ -112,13 +113,13 @@ class RomYieldTest {
         assertEquals(RomQState.DONE, q.get(smallId!!)!!.state)
         assertEquals("slot-up-big-0123456", q.get(bigId)!!.uploadId)
         assertArrayEquals(big, dav.files["slot-roms/gba/Big.gba"]!!.bytes)
-        assertArrayEquals(small, dav.files["slot-roms/gba/Small.gba"]!!.bytes)
+        assertArrayEquals(small, dav.files["slot-roms/nes/Small.nes"]!!.bytes)
         // the big upload never started over: its chunk offsets only go up, and the small one ran in between
         val bigChunks = dav.chunks.filter { it.first == "slot-roms/gba/Big.gba" }.map { it.second }
         assertEquals(bigChunks.sorted(), bigChunks)
         assertEquals(bigChunks.distinct(), bigChunks)
         val order = dav.chunks.map { it.first.substringAfterLast('/') }
-        val smallAt = order.indexOf("Small.gba")
+        val smallAt = order.indexOf("Small.nes")
         assertTrue(smallAt in 1 until order.size - 1)
     }
 
@@ -158,5 +159,56 @@ class RomYieldTest {
         }
         engine(q, listener).run()
         assertEquals(1, dav.rangeCalls.count { it.path == "slot-roms/psx/A.chd" })
+    }
+
+    private fun drain(q: RomQueue): List<String> {
+        val out = ArrayList<String>()
+        while (true) {
+            val n = q.next() ?: break
+            out.add(n.path)
+            q.setState(n.id, RomQState.DONE)
+        }
+        return out
+    }
+
+    @Test fun downloadsRankByUnitSizeAndACueNeverGoesBeforeItsBins() {
+        val q = RomQueue(null) { 1L }
+        fun dl(path: String, size: Long, unit: String?) = q.add(RomQueueItem("", "get", path, unit, size, null, null, "/x/" + path.substringAfterLast('/')))
+        dl("psx/Game.cue", 1, "u1")                                    // queued first, still goes last in its game
+        dl("psx/Game (Track 1).bin", 100, "u1")
+        dl("psx/Game (Track 2).bin", 50, "u1")                         // smaller, but its game's queue order wins
+        dl("psx/Other.chd", 150, "u2")                                 // 150 < 151: the smaller game goes first
+        dl("gba/Tiny.gba", 500, null)
+        assertEquals(listOf("psx/Other.chd", "psx/Game (Track 1).bin", "psx/Game (Track 2).bin", "psx/Game.cue", "gba/Tiny.gba"), drain(q))
+    }
+
+    @Test fun uploadsKeepPlannerOrderInsideAGameAndTheCueWaitsForEveryBinOfItsFolder() {
+        val q = RomQueue(null) { 1L }
+        fun up(path: String, size: Long) = q.add(RomQueueItem("", "push", path, null, size, null, null, "/x/" + path.substringAfterLast('/')))
+        up("psx/Game.cue", 10)
+        up("psx/Game (Track 1).bin", 500)
+        up("psx/Game (Track 2).bin", 400)
+        up("psx/Other.chd", 950)
+        up("gba/A.gba", 2000)
+        // Game (910) before Other (950) before A (2000); bins in queue order; the cue after every psx data file
+        assertEquals(listOf("psx/Game (Track 1).bin", "psx/Game (Track 2).bin", "psx/Other.chd", "psx/Game.cue", "gba/A.gba"), drain(q))
+    }
+
+    @Test fun aRunningBinNeverYieldsToItsOwnGamesCueOrSiblings() {
+        val q = RomQueue(null) { 1L }
+        val bin = q.add(RomQueueItem("", "get", "psx/G (Track 1).bin", "u1", 1000, null, null, "/x/1"))
+        q.add(RomQueueItem("", "get", "psx/G (Track 2).bin", "u1", 5, null, null, "/x/2"))
+        q.add(RomQueueItem("", "get", "psx/G.cue", "u1", 1, null, null, "/x/3"))
+        q.setState(bin, RomQState.RUNNING)
+        assertFalse(q.smallerWaiting(q.get(bin)!!, 50))
+        q.add(RomQueueItem("", "get", "nes/Other.cue", "u9", 1, null, null, "/x/4"))  // a lone sheet never counts
+        assertFalse(q.smallerWaiting(q.get(bin)!!, 50))
+        q.add(RomQueueItem("", "get", "nes/Small.nes", "u8", 10, null, null, "/x/5"))
+        assertTrue(q.smallerWaiting(q.get(bin)!!, 50))
+        // uploads (no unit): nothing of the same folder counts either
+        val up = q.add(RomQueueItem("", "push", "gba/Big.gba", null, 1000, null, null, "/x/6"))
+        q.add(RomQueueItem("", "push", "gba/Small.gba", null, 5, null, null, "/x/7"))
+        for (i in q.snapshot()) if (!i.isPush) q.setState(i.id, RomQState.DONE)
+        assertFalse(q.smallerWaiting(q.get(up)!!, 50))
     }
 }

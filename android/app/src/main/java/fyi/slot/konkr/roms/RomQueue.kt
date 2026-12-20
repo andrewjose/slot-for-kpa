@@ -78,6 +78,27 @@ internal data class RomQueueItem(
     }
 }
 
+private val ROM_SHEET_EXTS = setOf("cue", "gdi", "m3u", "ccd", "mds")
+private val ROM_TRACK_DISC = Regex("""\s*\((?:track|disc|disk|cd)\s*\d+[^)]*\)""", RegexOption.IGNORE_CASE)
+
+/** A sheet file (names the data files of a disc game). */
+internal fun romIsSheet(path: String): Boolean = path.substringAfterLast('/').substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in ROM_SHEET_EXTS
+
+/**
+ * The game an item belongs to for ordering: its planner unit id, else (uploads have none) the folder plus the file name
+ * without extension and without `(Track N)` / `(Disc N)`, so `Game.cue` and `Game (Track 1).bin` group together.
+ */
+internal fun romUnitKey(it: RomQueueItem): String {
+    it.unit?.let { u -> return "u:" + romKey(u) }
+    val name = it.path.substringAfterLast('/')
+    val stem = name.substringBeforeLast('.', name).replace(ROM_TRACK_DISC, "").trim()
+    return "s:" + romKey(it.path.substringBeforeLast('/', "") + "/" + stem)
+}
+
+/** What a sheet must wait for: its unit when known, else every data file of its folder. */
+internal fun romSheetKey(it: RomQueueItem): String =
+    it.unit?.let { "u:" + romKey(it) } ?: ("f:" + romKey(it.path.substringBeforeLast('/', "")))
+
 /** Time as the state files write it: `2026-12-18T17:10:00Z`. */
 internal object RomTime {
     fun iso(ms: Long): String {
@@ -240,23 +261,55 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
     fun resumeItem(id: String): Boolean = update(id) { if (it.state == RomQState.PAUSED) it.copy(state = RomQState.QUEUED, error = null) else it } != null
 
     /**
-     * The next queued item: downloads first, then pushes (30-operations.md 2.5); inside each group the smallest file
-     * first (test4), queue order breaking ties. Small files finish quickly instead of waiting behind a big disc image.
+     * The next queued item (test4): downloads first, then pushes (30-operations.md 2.5). Inside each direction the
+     * smallest GAME first: items rank by the summed size of their unit's queued and running members ([romUnitKey]), ties
+     * by the unit's first position in the queue, and a unit's own items keep queue order. A sheet (`.cue`, `.gdi`,
+     * `.m3u`, `.ccd`, `.mds`) is never picked while a data file of the same unit or folder ([romSheetKey]) still waits or
+     * runs, so a cue never arrives (or goes up) before its bins.
      */
     fun next(): RomQueueItem? = synchronized(lock) {
-        items.filter { it.state == RomQState.QUEUED && !it.isPush }.minByOrNull { it.size }
-            ?: items.filter { it.state == RomQState.QUEUED && it.isPush }.minByOrNull { it.size }
+        pick(false) ?: pick(true)
+    }
+
+    private fun pick(push: Boolean): RomQueueItem? {
+        val active = items.withIndex().filter { (_, it) -> it.isPush == push && (it.state == RomQState.QUEUED || it.state == RomQState.RUNNING) }
+        if (active.isEmpty()) return null
+        val total = HashMap<String, Long>()
+        val first = HashMap<String, Int>()
+        val dataWaiting = HashSet<String>()
+        for ((i, it) in active) {
+            val k = romUnitKey(it)
+            total[k] = (total[k] ?: 0L) + it.size.coerceAtLeast(0L)
+            if (!first.containsKey(k)) first[k] = i
+            if (!romIsSheet(it.path)) dataWaiting.add(romSheetKey(it))
+        }
+        return active.filter { (_, it) -> it.state == RomQState.QUEUED && !(romIsSheet(it.path) && romSheetKey(it) in dataWaiting) }
+            .minWithOrNull(compareBy<IndexedValue<RomQueueItem>>({ total[romUnitKey(it.value)] ?: 0L }, { first[romUnitKey(it.value)] ?: 0 }, { it.index }))
+            ?.value
     }
 
     /**
-     * True when a queued item smaller than [limit] would run before [current] once [current] steps aside: for a
-     * running download only a waiting download counts (downloads run first anyway), for a running upload any waiting
-     * item does. The engine asks this between chunks of a big transfer (test4 yield).
+     * True when a queued item of ANOTHER game, whose game is smaller than [limit] and than [current]'s game, would run
+     * before [current] once it steps aside (test4 yield): for a running download only waiting downloads count, for a
+     * running upload any waiting item does. Items of [current]'s own unit or folder and sheets never count.
      */
     fun smallerWaiting(current: RomQueueItem, limit: Long): Boolean = synchronized(lock) {
+        val total = HashMap<String, Long>()
+        for (it in items) {
+            if (it.state != RomQState.QUEUED && it.state != RomQState.RUNNING && it.id != current.id) continue
+            val size = if (it.id == current.id) current.size else it.size
+            val k = (if (it.isPush) "p:" else "d:") + romUnitKey(it)
+            total[k] = (total[k] ?: 0L) + size.coerceAtLeast(0L)
+        }
+        val curTotal = total[(if (current.isPush) "p:" else "d:") + romUnitKey(current)] ?: current.size
+        val curUnit = romUnitKey(current)
+        val curFolder = romSheetKey(current)
         items.any {
-            it.id != current.id && it.state == RomQState.QUEUED && it.size < limit && it.size < current.size &&
-                (current.isPush || !it.isPush)
+            if (it.id == current.id || it.state != RomQState.QUEUED || romIsSheet(it.path)) return@any false
+            if (!current.isPush && it.isPush) return@any false
+            if (romUnitKey(it) == curUnit || romSheetKey(it) == curFolder) return@any false
+            val t = total[(if (it.isPush) "p:" else "d:") + romUnitKey(it)] ?: it.size
+            t < limit && t < curTotal
         }
     }
 
