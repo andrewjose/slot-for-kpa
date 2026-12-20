@@ -13,8 +13,10 @@ exact); `slot-roms missing` fetches everything the folder lacks; `slot-roms requ
 a handheld to download it. It never deletes anything, on the server or locally (except its own part files).
 
 ## Setup
-1. Python 3.8+ on the PC. It imports `romsync_common.py` from `../save-server/` (the repository layout; no copy is kept
-   here). Outside the repo set `SLOT_ROMS_COMMON_DIR` to the folder holding it.
+1. Python 3.8+ on the PC. This folder carries `romsync_common.py`, a byte-identical copy of
+   `../save-server/romsync_common.py`, and imports it first, so the folder works when copied on its own. After changing the
+   server module run `cp ../save-server/romsync_common.py romsync_common.py` (test 12 fails on drift). `SLOT_ROMS_COMMON_DIR`
+   still overrides.
 2. Copy `config.example.ini` to `config.ini` (gitignored) and fill in `url`, `user`, and a `password_file`
    (`slot-roms.password`, one line, gitignored) or set `SLOT_ROMS_PASSWORD`. With nothing configured and a terminal, it asks.
 3. `slot-roms.bat status` (Windows) or `./slot-roms status`. `make-shortcut.ps1` puts a desktop shortcut (run it yourself once).
