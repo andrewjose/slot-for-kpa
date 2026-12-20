@@ -77,4 +77,44 @@ class LocalSinkTest {
         sink.delete(".x")
         assertFalse(sink.exists(".x"))
     }
+
+    @Test fun namesMatchCaseInsensitivelySoAnUpdateReplacesInsteadOfDuplicating() {
+        val dir = tmp.newFolder("cs")
+        File(dir, "game.chd").writeBytes(byteArrayOf(9))
+        val sink = FileLocalSink(dir)
+        assertTrue(sink.exists("Game.chd"))
+        assertEquals(1L, sink.size("GAME.CHD"))
+        val part = RomTargets.partName("Game.chd")
+        sink.openAppend(part).use { it.write(byteArrayOf(1, 2)) }
+        sink.finish(part, "Game.chd", true)
+        assertEquals(listOf("Game.chd"), dir.list()!!.toList())                         // one file, the server's name
+        assertArrayEquals(byteArrayOf(1, 2), File(dir, "Game.chd").readBytes())
+    }
+
+    @Test fun partSweepRemovesOnlyOldPartsOfItemsNotInTheQueue() {
+        val dir = tmp.newFolder("sw")
+        val sub = File(dir, "psx/sub").apply { mkdirs() }
+        val now = 2_000_000_000_000L
+        val old = now - RomPartSweep.MAX_AGE_MS - 1000
+        val a = File(sub, ".A.chd.slot-part").apply { writeText("a"); setLastModified(old) }
+        val b = File(sub, ".B.chd.slot-part").apply { writeText("b"); setLastModified(old) }   // still queued
+        val c = File(sub, ".C.chd.slot-part").apply { writeText("c"); setLastModified(now - 1000) }  // recent
+        val d = File(sub, "D.chd").apply { writeText("d"); setLastModified(old) }               // not a part
+        val q = listOf(
+            RomQueueItem("1", "get", "psx/sub/B.chd", null, 1, null, null, File(sub, "B.chd").path),
+            RomQueueItem("2", "get", "psx/sub/A.chd", null, 1, null, null, File(sub, "A.chd").path, state = RomQState.FAILED))
+        assertEquals(1, RomPartSweep.sweepDir(dir, now, RomPartSweep.keepOf(q)))
+        assertFalse(a.exists())
+        assertTrue(b.exists() && c.exists() && d.exists())
+        assertEquals("Game.chd", RomPartSweep.finalNameOf(".Game.chd.slot-part"))
+        assertEquals(null, RomPartSweep.finalNameOf("Game.chd"))
+    }
+
+    @Test fun targetsThatCouldLeaveTheirFolderAreRefused() {
+        for (bad in listOf("content://t\npsx/../x.chd", "content://t\n../x.chd", "content://t\npsx//x.chd", "/sd/psx/../../x.chd", "/sd/./x.chd", "relative/x.chd")) {
+            try { RomTargets.parse(bad); fail(bad) } catch (e: IllegalArgumentException) { }
+        }
+        assertEquals("x.chd", RomTargets.parse("content://t\npsx/x.chd").name)
+        assertEquals("x.chd", RomTargets.parse("/sd/psx/x.chd").name)
+    }
 }

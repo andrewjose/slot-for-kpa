@@ -50,7 +50,16 @@ internal interface RomTransferListener {
  *   with [sleep]) and the download resumes from the part file; WIFI and CHARGING make [run] return WAITING.
  * - Network failures back off [BACKOFF_MS] then fail the file for this run; 401 stops the run; 404 on a download drops
  *   the item; 413 and 507 fail it with the server's reason; 412 on a push asks for a re-plan.
- * - A download resumes from the part file's real size (`Range` + `If-Range`); a 200 answer restarts it.
+ * - A download resumes from the part file's real size (`Range` + `If-Range`); a 200 answer restarts it. A part with no
+ *   known ETag to send as `If-Range` is never continued (it could splice two versions): it starts again from 0. The
+ *   first answer's ETag is stored at once; when it differs from the planned one the expected hash and size are taken
+ *   from that answer (the ETag carries the hash), so a server copy that changed restarts cleanly instead of failing.
+ * - Just before a download becomes visible the local file is checked again: `get` and `conflict` are create-only (a
+ *   file that appeared since the plan is never replaced) and `update` replaces only a copy whose hash is still the
+ *   base. Otherwise the item asks for a re-plan.
+ * - An upload is done only when the server confirmed it: a 201 for the final chunk (or for a finish retry), or a HEAD
+ *   whose ETag proves this file's hash. A server that holds every byte without a 201 gets a finish retry (HEAD with
+ *   the upload id, then the last byte again); anything else fails or retries the item and never records a base.
  */
 internal class RomTransferEngine(
     private val api: WebDavApi,
@@ -61,6 +70,11 @@ internal class RomTransferEngine(
     private val waitReason: () -> RomWait? = { null },
     private val stopRequested: () -> Boolean = { false },
     private val chunkBytes: Int = DAV_ROM_CHUNK,
+    /**
+     * The sync index's base hash of a server path (30-operations.md 5), read just before an `update` replaces a local
+     * file. Null (tests without an index): the re-check of the local copy is skipped.
+     */
+    private val baseOf: ((String) -> String?)? = null,
 ) {
     companion object {
         val BACKOFF_MS: LongArray = longArrayOf(30_000L, 120_000L, 600_000L)
@@ -202,6 +216,8 @@ internal class RomTransferEngine(
             var have = sink.size(part)
             if (have < 0) have = 0
             if (item.size > 0 && have > item.size) { sink.delete(part); have = 0 }
+            // No validator for If-Range: continuing could splice an old part onto a changed file. Start over.
+            if (have > 0 && item.etag == null) { sink.delete(part); have = 0 }
             if (item.size > 0 && have < item.size) {
                 val need = item.size - have + SPACE_MARGIN
                 val free = sink.freeBytes()
@@ -223,11 +239,11 @@ internal class RomTransferEngine(
                     is Fetched.Ok -> {
                         if (result.restarted) {
                             queue.update(item.id) { it.copy(error = "Server copy changed while downloading; starting over", etag = result.etag ?: it.etag, size = if (result.total >= 0) result.total else it.size) }
-                            item = queue.get(item.id) ?: item
                         } else if (result.total >= 0 && item.size != result.total) {
                             queue.update(item.id) { it.copy(size = result.total) }
-                            item = queue.get(item.id) ?: item
                         }
+                        // begin() may have refreshed the etag, hash and size from the server's answer.
+                        item = queue.get(item.id) ?: item
                     }
                 }
             }
@@ -251,7 +267,24 @@ internal class RomTransferEngine(
                 return Step.Failed("The downloaded copy did not match the server")
             }
             verifyRetries.remove(item.id)
-            sink.finish(part, finalName, sink.exists(finalName))
+            // Re-check the local side just before the file becomes visible (the plan may be minutes old).
+            val exists = sink.exists(finalName)
+            if (exists) {
+                if (item.op != "update") {
+                    return Step.Replan(finalName + " appeared on this device since the plan, so it was not replaced; checking again")
+                }
+                val baseLookup = baseOf
+                if (baseLookup != null) {
+                    val base = baseLookup(item.path)
+                    val lh = sink.openRead(finalName)?.use { RomHash.contentHash(it) }
+                    val unchanged = lh != null && ((base != null && lh.equals(base, ignoreCase = true)) ||
+                        (item.hash != null && lh.equals(item.hash, ignoreCase = true)))
+                    if (!unchanged) {
+                        return Step.Replan(finalName + " changed on this device since the plan, so it was not replaced; checking again")
+                    }
+                }
+            }
+            sink.finish(part, finalName, exists)
             queue.update(item.id) { it.copy(offset = got) }
             listener.onProgress(item, got, got)
             return Step.Done
@@ -274,6 +307,19 @@ internal class RomTransferEngine(
         var badStart = false
         val dav = object : DavSink {
             override fun begin(start: DavRangeStart) {
+                val tag = start.etag
+                if (tag != null && tag != item.etag) {
+                    // First validator for this item, or the server copy changed since the plan: remember it now (so a
+                    // resume after a kill sends it as If-Range) and expect the hash and size this answer stands for.
+                    val first = item.etag == null
+                    queue.update(item.id) {
+                        it.copy(
+                            etag = tag,
+                            hash = RomEtag.hashOf(tag) ?: (if (first) it.hash else null),
+                            size = if (start.totalBytes >= 0) start.totalBytes else it.size,
+                        )
+                    }
+                }
                 if (start.restart) {
                     sink.delete(part)
                     written = 0L
@@ -340,34 +386,56 @@ internal class RomTransferEngine(
             val id = uploadIdFor(item)
             if (item.uploadId != id) { queue.update(item.id) { it.copy(uploadId = id) }; item = queue.get(item.id) ?: item }
             val hash = item.hash ?: RomHash.contentHash(src)
+            if (item.hash == null) { queue.update(item.id) { it.copy(hash = hash) }; item = queue.get(item.id) ?: item }
             val path = ROOT + item.path
             if (total == 0L) {
                 return when (val r = api.romPut(path, ByteArray(0), PutCondition.CreateOnly)) {
-                    is DavOk -> Step.Done
-                    is DavFailure -> uploadFailure(r, item)
+                    is DavOk -> uploaded(item, total, hash, r.value.etag)
+                    is DavFailure ->
+                        if (r is DavFailure.PreconditionFailed) confirmOrReplan(item, path, total, hash) else uploadFailure(r, item)
                 }
             }
             var held = when (val r = api.uploadOffset(path, id)) {
                 is DavOk -> r.value.held
-                is DavFailure -> {
-                    if (r is DavFailure.Conflict && ensureParent(item.path)) 0L else return uploadFailure(r, item)
+                is DavFailure -> when {
+                    // 201 to HEAD: the server held the whole file and has just published it (finish retry).
+                    r.status == 201 -> return confirmPublished(item, path, total, hash)
+                    // 412: the path exists. Maybe it is this very upload, finished before its answer was lost.
+                    r is DavFailure.PreconditionFailed -> return confirmOrReplan(item, path, total, hash)
+                    r is DavFailure.Conflict && ensureParent(item.path) -> 0L
+                    else -> return uploadFailure(r, item)
                 }
             }
             if (held > total) return Step.Failed("The server holds more than this file")
             var recoveries = 0
-            while (held < total) {
+            var finishTries = 0
+            while (true) {
                 val i = interrupt()
                 if (i != null) return i
+                if (held >= total) {
+                    // Every byte is on the server but nothing confirmed the publish: retry the finish by sending the
+                    // last byte again (the server then only re-tries the publish). Never "done" without a 201.
+                    if (finishTries++ >= 2) return confirmOrFail(item, path, total, hash, null)
+                    when (val r = api.uploadChunk(path, id, total - 1, src.readAt(total - 1, 1), total, hash)) {
+                        is DavOk -> return if (r.value.finished) uploaded(item, total, hash, r.value.etag)
+                        else Step.Failed("Unexpected answer from the server")
+                        is DavFailure.OffsetMismatch -> {
+                            if (r.held > total) return Step.Failed("The server holds more than this file")
+                            held = r.held
+                            if (held < total) queue.noteProgress(item.id, held)
+                        }
+                        is DavFailure.PreconditionFailed -> return confirmOrReplan(item, path, total, hash)
+                        is DavFailure -> return confirmOrFail(item, path, total, hash, r)
+                    }
+                    continue
+                }
                 val n = minOf(chunkBytes.toLong(), total - held).toInt()
                 val bytes = src.readAt(held, n)
                 val last = held + n >= total
                 listener.onProgress(item, held, total)
                 when (val r = api.uploadChunk(path, id, held, bytes, total, if (last) hash else null)) {
                     is DavOk -> {
-                        if (r.value.finished) {
-                            queue.update(item.id) { it.copy(offset = total) }
-                            return Step.Done
-                        }
+                        if (r.value.finished) return uploaded(item, total, hash, r.value.etag)
                         if (r.value.held <= held || r.value.held >= total) return Step.Failed("Unexpected answer from the server")
                         held = r.value.held
                         queue.noteProgress(item.id, held)
@@ -376,7 +444,11 @@ internal class RomTransferEngine(
                         if (++recoveries > 3) return Step.Failed("The server keeps a different upload position")
                         when (val h = api.uploadOffset(path, id)) {
                             is DavOk -> held = h.value.held
-                            is DavFailure -> return uploadFailure(h, item)
+                            is DavFailure -> return when {
+                                h.status == 201 -> confirmPublished(item, path, total, hash)
+                                h is DavFailure.PreconditionFailed -> confirmOrReplan(item, path, total, hash)
+                                else -> uploadFailure(h, item)
+                            }
                         }
                         if (held > total) return Step.Failed("The server holds more than this file")
                     }
@@ -384,11 +456,49 @@ internal class RomTransferEngine(
                         if (recoveries++ == 0 && ensureParent(item.path)) continue
                         return uploadFailure(r, item)
                     }
-                    is DavFailure -> return uploadFailure(r, item)
+                    is DavFailure.PreconditionFailed -> return confirmOrReplan(item, path, total, hash)
+                    is DavFailure -> {
+                        // A final chunk whose answer failed may still have been published: look before retrying.
+                        return if (last) confirmOrFail(item, path, total, hash, r) else uploadFailure(r, item)
+                    }
                 }
             }
-            return Step.Done
         }
+    }
+
+    /** The upload is confirmed (201, or a HEAD whose ETag proves [hash]): store what the index records as the base. */
+    private fun uploaded(item: RomQueueItem, total: Long, hash: String, etag: String?): Step {
+        queue.update(item.id) { it.copy(offset = total, hash = hash, etag = etag ?: it.etag, error = null) }
+        return Step.Done
+    }
+
+    /** HEAD answered 201 (published by the finish retry): done once the file's ETag proves the hash. */
+    private fun confirmPublished(item: RomQueueItem, path: String, total: Long, hash: String): Step {
+        val h = api.head(path)
+        if (h is DavOk && (h.value.size < 0 || h.value.size == total) && RomEtag.proves(h.value.etag, hash)) {
+            return uploaded(item, total, hash, h.value.etag)
+        }
+        if (h is DavFailure && h.transient) return Step.Transient(h)
+        return Step.Failed("The server published the upload but it could not be confirmed; it will be checked again")
+    }
+
+    /** 412: the path exists. Our own earlier upload (same hash) counts as done; anything else asks for a re-plan. */
+    private fun confirmOrReplan(item: RomQueueItem, path: String, total: Long, hash: String): Step =
+        when (val h = api.head(path)) {
+            is DavOk ->
+                if ((h.value.size < 0 || h.value.size == total) && RomEtag.proves(h.value.etag, hash)) uploaded(item, total, hash, h.value.etag)
+                else Step.Replan("The server has this file now; checking again")
+            is DavFailure -> if (h.transient) Step.Transient(h) else Step.Replan("The server has this file now; checking again")
+        }
+
+    /** The finish was not confirmed ([r] null: retries used up): done only if the server copy proves the hash. */
+    private fun confirmOrFail(item: RomQueueItem, path: String, total: Long, hash: String, r: DavFailure?): Step {
+        val h = api.head(path)
+        if (h is DavOk && (h.value.size < 0 || h.value.size == total) && RomEtag.proves(h.value.etag, hash)) {
+            return uploaded(item, total, hash, h.value.etag)
+        }
+        if (r != null) return uploadFailure(r, item)
+        return Step.Failed("The server holds the whole file but did not confirm it; try again later")
     }
 
     private fun ensureParent(path: String): Boolean {

@@ -7,6 +7,8 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import fyi.slot.konkr.RomFolders
 import fyi.slot.konkr.roms.RomLocalFile
+import fyi.slot.konkr.roms.RomPartSweep
+import fyi.slot.konkr.roms.RomSyncPlan
 import fyi.slot.konkr.roms.RomTargets
 import fyi.slot.konkr.roms.ROM_SLOT_SYSTEMS
 import java.io.File
@@ -21,6 +23,8 @@ import java.util.Locale
 internal class RomSystemFolder(val dir: String, val tree: String, val prefix: String, val filePath: File?) {
     /** The target string ([RomTargets]) of the file [rest] (the server path without its first segment). */
     fun target(rest: String): String {
+        // Server paths become local paths here: never one that could leave the folder (FIX-KOTLIN G).
+        require(RomSyncPlan.safePath(rest)) { "unsafe path" }
         val fp = filePath
         if (fp != null) return RomTargets.file(File(fp, rest).path)
         val rel = if (prefix.isEmpty()) rest else "$prefix/$rest"
@@ -58,6 +62,12 @@ internal object RomLocal {
 
     /** (document id, display name, is directory, size, last modified ms) of the children of [parentId]. */
     private class Child(val id: String, val name: String, val dir: Boolean, val size: Long, val mtime: Long)
+
+    /** The child called [name]: an exact match wins, else one that differs only in case (the planner's romKey rule). */
+    private fun pick(list: List<Child>, name: String, dirOnly: Boolean = false): Child? {
+        val c = if (dirOnly) list.filter { it.dir } else list
+        return c.firstOrNull { it.name == name } ?: c.firstOrNull { it.name.equals(name, ignoreCase = true) }
+    }
 
     private fun children(ctx: Context, tree: Uri, parentId: String): List<Child> {
         val out = ArrayList<Child>()
@@ -132,7 +142,7 @@ internal object RomLocal {
         var id = DocumentsContract.getTreeDocumentId(tree)
         if (f.prefix.isNotEmpty()) {
             for (seg in f.prefix.split('/').filter { it.isNotEmpty() }) {
-                val next = children(ctx, tree, id).firstOrNull { it.dir && it.name == seg } ?: return out
+                val next = pick(children(ctx, tree, id), seg, dirOnly = true) ?: return out
                 id = next.id
             }
         }
@@ -155,7 +165,11 @@ internal object RomLocal {
             if (c.name.startsWith(".")) continue
             val r = if (rel.isEmpty()) c.name else rel + "/" + c.name
             if (c.dir) walkDocs(ctx, tree, c.id, f, r, out)
-            else out.add(RomLocalFile(f.dir + "/" + r, c.size, c.mtime, f.target(r)))
+            else {
+                // a name that is not a plain path segment (control characters, backslash) is left out of sync
+                val t = try { f.target(r) } catch (e: IllegalArgumentException) { null }
+                if (t != null) out.add(RomLocalFile(f.dir + "/" + r, c.size, c.mtime, t))
+            }
         }
     }
 
@@ -163,7 +177,7 @@ internal object RomLocal {
     private fun resolve(ctx: Context, tree: Uri, rel: String): Uri? {
         var id = DocumentsContract.getTreeDocumentId(tree)
         for (seg in rel.split('/').filter { it.isNotEmpty() }) {
-            val next = children(ctx, tree, id).firstOrNull { it.name == seg } ?: return null
+            val next = pick(children(ctx, tree, id), seg) ?: return null
             id = next.id
         }
         return DocumentsContract.buildDocumentUriUsingTree(tree, id)
@@ -173,7 +187,7 @@ internal object RomLocal {
     private fun ensureDir(ctx: Context, tree: Uri, rel: String): Uri? {
         var cur = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
         for (seg in rel.split('/').filter { it.isNotEmpty() }) {
-            val hit = children(ctx, tree, DocumentsContract.getDocumentId(cur)).firstOrNull { it.dir && it.name == seg }
+            val hit = pick(children(ctx, tree, DocumentsContract.getDocumentId(cur)), seg, dirOnly = true)
             cur = if (hit != null) DocumentsContract.buildDocumentUriUsingTree(tree, hit.id)
             else DocumentsContract.createDocument(ctx.contentResolver, cur, DocumentsContract.Document.MIME_TYPE_DIR, seg) ?: return null
         }
@@ -213,6 +227,48 @@ internal object RomLocal {
         } catch (e: Exception) {
             false
         }
+    }
+
+    /**
+     * Deletes part files (`.<name>.slot-part`) older than 7 days under the system folder [f] whose final file no
+     * queued item will resume ([keep], lower-case targets; see [RomPartSweep]). Returns how many went. Never throws.
+     */
+    fun sweepParts(ctx: Context, f: RomSystemFolder, nowMs: Long, keep: Set<String>): Int {
+        return try {
+            val fp = f.filePath
+            if (fp != null) return RomPartSweep.sweepDir(fp, nowMs, keep)
+            val tree = Uri.parse(f.tree)
+            var id = DocumentsContract.getTreeDocumentId(tree)
+            if (f.prefix.isNotEmpty()) {
+                for (seg in f.prefix.split('/').filter { it.isNotEmpty() }) {
+                    id = pick(children(ctx, tree, id), seg, dirOnly = true)?.id ?: return 0
+                }
+            }
+            sweepDocs(ctx, tree, id, f, "", nowMs, keep, 0)
+        } catch (e: Exception) {
+            0
+        }
+    }
+
+    private fun sweepDocs(ctx: Context, tree: Uri, id: String, f: RomSystemFolder, rel: String, nowMs: Long, keep: Set<String>, depth: Int): Int {
+        if (depth > 8) return 0
+        var n = 0
+        for (c in children(ctx, tree, id)) {
+            if (c.dir) {
+                if (!c.name.startsWith(".")) n += sweepDocs(ctx, tree, c.id, f, if (rel.isEmpty()) c.name else rel + "/" + c.name, nowMs, keep, depth + 1)
+                continue
+            }
+            val fin = RomPartSweep.finalNameOf(c.name) ?: continue
+            val finalRel = if (rel.isEmpty()) fin else "$rel/$fin"
+            val key = try { f.target(finalRel) } catch (e: IllegalArgumentException) { continue }
+            if (!RomPartSweep.stale(c.name, c.mtime, nowMs, key, keep)) continue
+            try {
+                if (DocumentsContract.deleteDocument(ctx.contentResolver, DocumentsContract.buildDocumentUriUsingTree(tree, c.id))) n++
+            } catch (e: Exception) {
+                // left for the next sweep
+            }
+        }
+        return n
     }
 
     /** True when the file is gone afterwards (deleted now or already absent). Never throws. */

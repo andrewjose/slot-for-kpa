@@ -28,12 +28,16 @@ internal object RomTargets {
 
     fun saf(treeUri: String, relativePath: String): String = treeUri + SEP + relativePath.trim('/')
 
+    /** Throws [IllegalArgumentException] for a target that could leave its folder (`..`, `.`, empty segments). */
     fun parse(target: String): RomTarget {
         if (target.startsWith("content://")) {
             val i = target.indexOf(SEP)
             require(i > 0) { "bad SAF target" }
-            return RomTarget(true, target.substring(0, i), target.substring(i + 1))
+            val rel = target.substring(i + 1)
+            require(RomSyncPlan.safePath(rel)) { "unsafe SAF target path" }
+            return RomTarget(true, target.substring(0, i), rel)
         }
+        require(target.startsWith("/") && target.split('/').drop(1).none { it.isEmpty() || it == "." || it == ".." }) { "unsafe target path" }
         val f = File(target)
         val parent = f.parent ?: throw IllegalArgumentException("target has no folder")
         return RomTarget(false, parent, f.name)
@@ -89,9 +93,18 @@ internal interface RomFiles {
     fun mtimeOf(target: String): Long = 0L
 }
 
-/** The File backend: plain paths (the app holds All files access). */
+/**
+ * The File backend: plain paths (the app holds All files access). Names match case-insensitively like the planner
+ * (romKey): an exact name wins, else the first name that differs only in case, so an UPDATE of `Game.chd` replaces a
+ * local `game.chd` instead of creating a second file beside it.
+ */
 internal class FileLocalSink(private val dir: File) : LocalSink {
-    private fun f(name: String) = File(dir, name)
+    private fun f(name: String): File {
+        val exact = File(dir, name)
+        if (exact.exists()) return exact
+        val hit = dir.listFiles()?.firstOrNull { it.name.equals(name, ignoreCase = true) }
+        return hit ?: exact
+    }
 
     override fun exists(name: String): Boolean = f(name).exists()
 
@@ -120,17 +133,18 @@ internal class FileLocalSink(private val dir: File) : LocalSink {
 
     override fun finish(partName: String, finalName: String, replace: Boolean) {
         val part = f(partName)
-        val target = f(finalName)
+        val target = f(finalName)                 // the existing copy, whatever its case
+        val dest = File(dir, finalName)           // the server's name
         if (!part.isFile) throw IOException("the part file is missing")
         if (!target.exists()) {
-            if (!part.renameTo(target)) throw IOException("cannot move the part file into place")
+            if (!part.renameTo(dest)) throw IOException("cannot move the part file into place")
             return
         }
         if (!replace) throw IOException("the target already exists")
         val old = f(RomTargets.oldName(finalName))
         if (old.exists()) old.delete()
         if (!target.renameTo(old)) throw IOException("cannot move the old copy aside")
-        if (!part.renameTo(target)) {
+        if (!part.renameTo(dest)) {
             old.renameTo(target)
             throw IOException("cannot move the part file into place")
         }
@@ -166,4 +180,44 @@ internal class FileRomFiles : RomFiles {
     }
 
     override fun mtimeOf(target: String): Long = if (target.startsWith("content://")) 0L else File(target).lastModified()
+}
+
+/**
+ * Part files left behind (a Cancel keeps the part so a later Get resumes; 40-app.md 6.5) are removed after 7 days,
+ * like the server's own parts (D11). Parts of items still in the queue (queued, running or paused) are kept.
+ */
+internal object RomPartSweep {
+    const val MAX_AGE_MS: Long = 7L * 24 * 60 * 60 * 1000
+    private const val SUFFIX = ".slot-part"
+
+    /** `.Game.chd.slot-part` -> `Game.chd`, or null when [name] is not a part file. */
+    fun finalNameOf(name: String): String? =
+        if (name.length > SUFFIX.length + 1 && name.startsWith(".") && name.endsWith(SUFFIX)) name.substring(1, name.length - SUFFIX.length) else null
+
+    /** True when the part [name] last written at [mtime] may go: old enough and its final file not in [keep] (lower-case keys). */
+    fun stale(name: String, mtime: Long, nowMs: Long, finalKey: String, keep: Set<String>): Boolean {
+        if (finalNameOf(name) == null) return false
+        if (mtime <= 0L || nowMs - mtime <= MAX_AGE_MS) return false
+        return romKey(finalKey) !in keep
+    }
+
+    /** The keep set for [items]: the targets (lower-case) of every unfinished item. */
+    fun keepOf(items: List<RomQueueItem>): Set<String> =
+        items.filter { it.state != RomQState.DONE && it.state != RomQState.FAILED }.map { romKey(it.target) }.toSet()
+
+    /** The File backend: walks [root] (at most [maxDepth] folders deep) and deletes stale parts. Returns how many went. */
+    fun sweepDir(root: File, nowMs: Long, keep: Set<String>, maxDepth: Int = 8): Int {
+        if (maxDepth < 0) return 0
+        val list = root.listFiles() ?: return 0
+        var n = 0
+        for (x in list) {
+            if (x.isDirectory) {
+                if (!x.name.startsWith(".")) n += sweepDir(x, nowMs, keep, maxDepth - 1)
+                continue
+            }
+            val fin = finalNameOf(x.name) ?: continue
+            if (stale(x.name, x.lastModified(), nowMs, File(root, fin).path, keep) && x.delete()) n++
+        }
+        return n
+    }
 }

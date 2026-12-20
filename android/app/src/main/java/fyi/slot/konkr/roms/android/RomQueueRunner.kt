@@ -1,0 +1,175 @@
+package fyi.slot.konkr.roms.android
+
+import android.content.Context
+import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.roms.RomCurrent
+import fyi.slot.konkr.roms.RomIndexRecorder
+import fyi.slot.konkr.roms.RomQueueItem
+import fyi.slot.konkr.roms.RomRequestProcessor
+import fyi.slot.konkr.roms.RomRunResult
+import fyi.slot.konkr.roms.RomRunState
+import fyi.slot.konkr.roms.RomStatus
+import fyi.slot.konkr.roms.RomStatusWriter
+import fyi.slot.konkr.roms.RomSyncStore
+import fyi.slot.konkr.roms.RomTransferEngine
+import fyi.slot.konkr.roms.RomTransferListener
+
+/**
+ * Runs the transfer queue once to the end (FIX-KOTLIN E): the body the foreground service's worker runs, shared with
+ * [RomSyncJobService]'s fallback when Android refuses to start a foreground service from the background. Everything
+ * it needs comes from the application context ([RomRuntime]), so it works in a cold process.
+ *
+ * Only one runner at a time ([RomRuntime.queueGate]); [run] returns null at once when another one holds the queue.
+ * After a run in which items asked for a re-plan (a file appeared or changed on the device, or the server has the
+ * path now), one automatic pass re-plans them and the queue runs once more.
+ */
+internal class RomQueueRunner(
+    private val ctx: Context,
+    private val stopRequested: () -> Boolean,
+    /** Locks and the notification (the service); the job passes nothing. */
+    private val onState: (RomRunState) -> Unit = {},
+    private val onProgress: () -> Unit = {},
+    /** The engine while it runs (null after), so Cancel can reach it. */
+    private val onEngine: (RomTransferEngine?) -> Unit = {},
+) {
+    fun run(): RomRunResult? {
+        if (!RomRuntime.queueGate.compareAndSet(false, true)) return null
+        try {
+            var result = runOnce()
+            if (result.first == RomRunResult.IDLE && result.second && !stopRequested()) {
+                try {
+                    RomRuntime.core(ctx).pass(manual = false, start = false)
+                } catch (e: Exception) {
+                    Log.w(TAG, "re-plan failed: " + e.javaClass.simpleName)
+                }
+                if (RomRuntime.queue(ctx).pending() > 0 && !stopRequested()) result = runOnce()
+            }
+            return result.first
+        } finally {
+            onEngine(null)
+            RomRuntime.queueGate.set(false)
+        }
+    }
+
+    /** One engine run. Returns (result, some item asked for a re-plan). */
+    private fun runOnce(): Pair<RomRunResult, Boolean> {
+        val api = RomRuntime.api(ctx)
+        if (api == null) {
+            RomRuntime.live.update { it.copy(state = RomRunState.ERROR, reason = "no server set up") }
+            return Pair(RomRunResult.STOPPED, false)
+        }
+        val prefs = RomRuntime.cloudPrefs(ctx)
+        val queue = RomRuntime.queue(ctx)
+        val files = RomRuntime.files(ctx)
+        val tracker = RomRuntime.tracker(ctx)
+        val core = RomRuntime.core(ctx)
+        val store = RomSyncStore(RomRuntime.stateDir(ctx))
+        val serverKey = prefs.url
+        val recorder = RomIndexRecorder(store, serverKey) { System.currentTimeMillis() }
+        val writer = RomStatusWriter(api, prefs.deviceName, { System.currentTimeMillis() })
+        val processor = RomRequestProcessor(api, prefs.deviceName, tracker, core) { RomRuntime.waitReason(ctx) }
+        val touched = LinkedHashSet<String>()
+        var batchTotal = queue.pending()
+        var finished = 0
+        var replans = false
+        var engineRef: RomTransferEngine? = null
+
+        fun publish(state: RomRunState, reason: String?, force: Boolean) {
+            try {
+                val l = RomRuntime.live.get()
+                val cur = engineRef?.currentId?.let { id -> queue.get(id) }
+                val current = cur?.let { RomCurrent(it.path, it.op, l.done, l.total, it.requestId) }
+                val free = cur?.let { try { files.sinkFor(it.target).freeBytes() } catch (e: Exception) { -1L } } ?: -1L
+                val systems = try { core.stats } catch (e: Exception) { emptyMap() }
+                val snap = RomStatus.snapshot(prefs.deviceName, RomRuntime.appVersion(ctx), System.currentTimeMillis(), state, reason,
+                    queue.snapshot(), current, cur?.id, tracker.statusRows(), free, systems)
+                writer.publish(snap, force)
+            } catch (e: Exception) {
+                Log.w(TAG, "status write skipped: " + e.javaClass.simpleName)
+            }
+        }
+
+        val listener = object : RomTransferListener {
+            override fun onState(state: RomRunState, reason: String?) {
+                RomRuntime.live.update { it.copy(state = state, reason = reason, count = batchTotal, index = (finished + 1).coerceAtMost(batchTotal.coerceAtLeast(1))) }
+                try { this@RomQueueRunner.onState(state) } catch (e: Exception) { Log.w(TAG, "state hook failed") }
+                publish(state, reason, false)
+            }
+
+            override fun onProgress(item: RomQueueItem, done: Long, total: Long) {
+                RomRuntime.live.update { it.copy(path = item.path, op = item.op, done = done, total = total) }
+                try { this@RomQueueRunner.onProgress() } catch (e: Exception) { Log.w(TAG, "progress hook failed") }
+                publish(RomRunState.RUNNING, null, false)
+            }
+
+            override fun onItemDone(item: RomQueueItem) {
+                finished++
+                touched.add(item.path.substringBefore('/'))
+                try { recorder.record(item, files.mtimeOf(item.target)) } catch (e: Exception) { Log.w(TAG, "index not updated: " + e.javaClass.simpleName) }
+                processor.onQueue(queue.snapshot())
+            }
+
+            override fun onItemFailed(item: RomQueueItem, error: String) {
+                finished++
+                RomRuntime.live.update { it.copy(failedSinceOpened = true) }
+                processor.onQueue(queue.snapshot())
+            }
+
+            override fun onItemDropped(item: RomQueueItem, reason: String) {
+                finished++
+                item.requestId?.let { processor.onItemsDropped(it, reason) }
+            }
+
+            override fun onReplan(item: RomQueueItem) {
+                replans = true
+            }
+        }
+
+        queue.recover()
+        try {
+            processor.refresh()
+            batchTotal = queue.pending()
+        } catch (e: Exception) {
+            Log.w(TAG, "requests not read: " + e.javaClass.simpleName)
+        }
+        val e = RomTransferEngine(
+            api, files, queue, listener,
+            sleep = { ms -> sleepInterruptibly(ms) },
+            waitReason = { RomRuntime.waitReason(ctx) },
+            stopRequested = stopRequested,
+            baseOf = { path -> try { store.loadIndex(serverKey).value.get(path)?.base } catch (ex: Exception) { null } },
+        )
+        engineRef = e
+        onEngine(e)
+        val result = e.run()
+        engineRef = null
+        onEngine(null)
+        val state = when (result) {
+            RomRunResult.AUTH -> RomRunState.ERROR
+            RomRunResult.NO_SPACE -> RomRunState.ERROR
+            RomRunResult.WAITING -> RomRuntime.live.get().state
+            else -> RomRunState.IDLE
+        }
+        RomRuntime.live.update { it.copy(state = state, path = null, done = 0, total = 0) }
+        processor.onQueue(queue.snapshot())
+        try { processor.clearFinished() } catch (ex: Exception) { Log.w(TAG, "requests not cleared: " + ex.javaClass.simpleName) }
+        publish(state, RomRuntime.live.get().reason, true)
+        if (touched.isNotEmpty()) {
+            try { RomSyncHooks.batchFinished?.invoke(touched) } catch (ex: Exception) { Log.w(TAG, "rescan hook failed: " + ex.javaClass.simpleName) }
+        }
+        return Pair(result, replans)
+    }
+
+    private fun sleepInterruptibly(ms: Long) {
+        var left = ms
+        while (left > 0 && !stopRequested()) {
+            val step = minOf(left, 1_000L)
+            try { Thread.sleep(step) } catch (e: InterruptedException) { return }
+            left -= step
+        }
+    }
+
+    private companion object {
+        const val TAG = "RomQueueRunner"
+    }
+}

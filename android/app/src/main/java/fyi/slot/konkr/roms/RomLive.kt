@@ -47,10 +47,14 @@ internal object RomLiveText {
 /**
  * Keeps the local sync index (30-operations.md 5) and removed-here (8.1) in step with finished transfers: a finished
  * download or upload records its hash as the base, so the next plan sees the file as SAME and never as a conflict. An
- * explicit get of a removed path forgets the removal ("Explicit get wins").
+ * explicit get of a removed path forgets the removal ("Explicit get wins"). Only items the engine finished are
+ * recorded (an upload is finished only after the server confirmed it); a push without a hash is never recorded,
+ * since a base that is not the server's content would make the file look "no longer on the server" later.
  */
 internal class RomIndexRecorder(private val store: RomSyncStore, private val server: String, private val now: () -> Long) {
     fun record(item: RomQueueItem, mtime: Long) {
+        if (item.state != RomQState.DONE) return
+        if (item.isPush && item.hash == null) return
         val idx = store.loadIndex(server).value
         val origin = if (item.isPush) "uploaded" else "downloaded"
         idx.put(RomIndexEntry(item.path, item.target, item.size, mtime, item.hash, item.hash, origin, RomTime.iso(now())))

@@ -29,9 +29,11 @@ internal class RomRemoveReport(val removedUnits: Int, val removedFiles: Int, val
  * Library > Clean Up ROMs, "No longer on the server" (40-app.md 5, 30-operations.md 8.2). Pure logic:
  * the caller supplies the cached listing, the clock, a refresh function and a delete function.
  *
- * Rules: the list is built only from a complete listing no older than 24 h (an older one is refreshed
- * first); with no server reachable nothing is offered; removal deletes the local files and their
- * index entries and records NOTHING in removed-here (the server no longer has them).
+ * Rules: the list is built only from a FRESH complete listing (always fetched when the page opens; a stored
+ * copy is never trusted, since a file pushed after it was fetched would look gone); with no server reachable
+ * nothing is offered; a file whose index entry was synced after the listing was fetched is never offered;
+ * removal deletes the local files and their index entries and records NOTHING in removed-here (the server no
+ * longer has them).
  */
 internal object RomCleanUp {
     const val STALE_MS: Long = 24L * 60 * 60 * 1000
@@ -45,9 +47,11 @@ internal object RomCleanUp {
     }
 
     /**
-     * Builds the list. [cache] is the last stored listing (null when none), [refresh] fetches a fresh complete
-     * one (null when the server cannot be reached), [isIgnored] says whether a path matches the ignore rules
-     * (such a file is still on the server, only hidden), [sheets] is optional sheet text for unit grouping.
+     * Builds the list. [cache] is the last stored listing (kept for the caller's signature; it is not used to
+     * decide anything), [refresh] fetches a fresh complete one (null when the server cannot be reached; then
+     * nothing is offered), [isIgnored] says whether a path matches the ignore rules (such a file is still on the
+     * server, only hidden), [sheets] is optional sheet text for unit grouping. The result's `refreshed` is true
+     * whenever a listing came back (the caller stores it).
      */
     fun load(
         index: RomSyncIndex,
@@ -57,13 +61,10 @@ internal object RomCleanUp {
         isIgnored: (String) -> Boolean = { false },
         sheets: Map<String, String> = emptyMap(),
     ): RomCleanUpResult {
-        var use = cache
-        var refreshed = false
-        if (use == null || isStale(use.fetched, nowMs)) {
-            use = try { refresh() } catch (e: Exception) { null }
-            if (use == null) return RomCleanUpResult.Unavailable(OFFLINE_TEXT)
-            refreshed = true
-        }
+        @Suppress("UNUSED_VARIABLE") val unused = cache
+        val use = (try { refresh() } catch (e: Exception) { null }) ?: return RomCleanUpResult.Unavailable(OFFLINE_TEXT)
+        val refreshed = true
+        if (isStale(use.fetched, nowMs)) return RomCleanUpResult.Unavailable(OFFLINE_TEXT)
         val data = try { use.data() } catch (e: Exception) {
             return RomCleanUpResult.Unavailable("The server's list could not be read, so nothing can be removed.")
         }
@@ -77,7 +78,11 @@ internal object RomCleanUp {
         }
         val onServer = HashSet<String>()
         for (f in data.files) onServer.add(romKey(f.path))
-        val gone = candidates.filter { !onServer.contains(romKey(it.path)) && !isIgnored(it.path) }
+        val gone = candidates.filter {
+            !onServer.contains(romKey(it.path)) && !isIgnored(it.path) &&
+                // synced (pushed or fetched) after this listing was made: the listing is older than the file
+                !RomSyncPlan.isoAfter(it.synced, use.fetched)
+        }
         return RomCleanUpResult.Ready(group(gone, sheets), use, refreshed)
     }
 
