@@ -356,10 +356,11 @@ internal object RomLibrary {
             // The shelf mould's region (Saturn square case, N64 Japanese box, ...)
             // when neither the file name nor a cart header gave one: read it from
             // the disc or N64 cart itself. An index from before 3.0.21 has no
-            // "home_region_v" marker, so its empty region is read once more.
+            // "home_region_v" marker, and one from an older reader has a smaller one,
+            // so its empty region is read once more.
             var regionRead = true
             if ((home || n64) && Systems.needsHeaderRegion(platform, embeddedExtension, homeHeader.region,
-                    old?.has("home_region_v") == true && reuse, zipped) &&
+                    Systems.regionMarkCurrent(old?.optInt("home_region_v", 0) ?: 0) && reuse, zipped) &&
                 // A fresh N64 read already parsed its header above.
                 (platform != Systems.N64 || reuse)) {
               if (Thread.currentThread().isInterrupted) {

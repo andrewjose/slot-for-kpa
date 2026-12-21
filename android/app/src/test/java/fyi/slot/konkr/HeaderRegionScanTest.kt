@@ -40,5 +40,16 @@ class HeaderRegionScanTest {
         assertTrue(RomLibrary.sameIndex(index(2, ""), index(2, "")))
     }
 
-    @Test fun markerIsVersionTwo() = assertEquals(2, Systems.HOME_REGION_VERSION)
+    @Test fun markerIsVersionThree() = assertEquals(3, Systems.HOME_REGION_VERSION)
+
+    // A Saturn or PS1 CHD scanned by the reader before 3.1 was stamped version 2
+    // with an empty region; it must be read again, not trusted for good.
+    @Test fun anEmptyRegionFromAnOlderReaderIsReadAgain() {
+        assertFalse(Systems.regionMarkCurrent(0))
+        assertFalse(Systems.regionMarkCurrent(2))
+        assertTrue(Systems.regionMarkCurrent(Systems.HOME_REGION_VERSION))
+        assertTrue(Systems.regionMarkCurrent(Systems.HOME_REGION_VERSION + 1))
+        assertTrue(Systems.needsHeaderRegion(Systems.SATURN, "chd", "", Systems.regionMarkCurrent(2)))
+        assertFalse(Systems.needsHeaderRegion(Systems.SATURN, "chd", "", Systems.regionMarkCurrent(3)))
+    }
 }

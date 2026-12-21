@@ -431,9 +431,15 @@ internal object Systems {
         return HomeHeader(title, nameRegion.ifEmpty { n64Region(z[0x3E].toInt() and 0xff) }, false)
     }
 
-    /** Index entries from 3.0.21 on carry this marker: their region was read
-     *  from the disc or cart itself, so an empty one is final. */
-    const val HOME_REGION_VERSION = 2
+    /** Index entries carry this marker: their region was read from the disc
+     *  or cart itself, so an empty one is final, but only for a reader of
+     *  this version or newer. 3: the CHD reader of 3.1 (a Saturn or PS1 CHD
+     *  scanned by the earlier reader kept an empty region for good). */
+    const val HOME_REGION_VERSION = 3
+
+    /** Whether an index entry's "home_region_v" (0 when absent) was written by
+     *  a reader as good as this one, so its empty region need not be read again. */
+    internal fun regionMarkCurrent(version: Int): Boolean = version >= HOME_REGION_VERSION
 
     /** The disc extensions DiscId / disc_serial.rs actually read. */
     private val HEADER_REGION_DISC_EXT = setOf("chd", "iso", "bin", "cue", "pbp")
