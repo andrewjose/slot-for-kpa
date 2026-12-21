@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -1576,6 +1577,53 @@ class Test5Index(RomsBase):
         self.assertTrue(doc["complete"])  # readable again: complete again
         self.assertNotIn("unreadable", doc)
 
+    def age_dirs(self):
+        old = time.time() - 3600
+        for d, _, _ in os.walk(self.roms):
+            os.utime(d, (old, old))
+
+    def test_ignored_unreadable_folder_keeps_index_complete(self):
+        self.sample()
+        self.hash_all()
+        svi = os.path.join(self.roms, "System Volume Information")
+        os.makedirs(svi)
+        self.age_dirs()
+        with self.unreadable(svi):
+            r, doc = self.index()
+            self.assertTrue(doc["complete"])
+            self.assertNotIn("unreadable", doc)
+            tree = romsync_common.index_state(self.srv).tree
+            self.assertFalse(tree._stale())
+            v = tree.version
+            self.index()
+            self.index()
+            self.assertEqual(tree.version, v)  # no repeated rescans
+
+    def test_slotignore_ignored_unreadable_folder_keeps_index_complete(self):
+        self.sample()
+        self.hash_all()
+        with open(os.path.join(self.roms, ".slotignore"), "w") as fh:
+            fh.write("snes/private/\n")
+        bad = os.path.join(self.roms, "snes", "private")
+        os.makedirs(bad)
+        self.age_dirs()
+        with self.unreadable(bad):
+            r, doc = self.index()
+            self.assertTrue(doc["complete"])
+            self.assertFalse(romsync_common.index_state(self.srv).tree._stale())
+
+    def test_non_ignored_unreadable_folder_still_incomplete(self):
+        self.sample()
+        self.hash_all()
+        bad = os.path.join(self.roms, "snes", "sub")
+        os.makedirs(bad)
+        self.age_dirs()
+        with self.unreadable(bad):
+            r, doc = self.index()
+            self.assertFalse(doc["complete"])
+            self.assertEqual(doc.get("unreadable"), ["snes/sub"])
+            self.assertTrue(romsync_common.index_state(self.srv).tree._stale())
+
     def test_unreadable_roms_root_is_not_an_empty_library(self):
         self.sample()
         self.hash_all()
@@ -1722,6 +1770,60 @@ class Test5MissingRomsRoot(unittest.TestCase):
         self.assertEqual(self.req("MKCOL", "/slot-roms/psx")[0].status, 201)
         r, body = self.req("GET", "/roms/index.json")
         self.assertEqual(r.status, 200)
+
+    def test_nit_missing_root_warns_repeatedly(self):
+        err = __import__("io").StringIO()
+        with mock.patch("sys.stderr", err):
+            self.srv = start(self.data, roms_root=self.roms, roms_wait_seconds=0.02)
+            self.srv.roms_warn_seconds = 0.1
+            time.sleep(0.6)
+        self.assertGreaterEqual(err.getvalue().count("not available"), 3)
+
+    def test_nit_symlink_root_missing_at_start_resolves_when_it_appears(self):
+        target = os.path.join(self.tmp.name, "real-drive")
+        link = os.path.join(self.tmp.name, "link-root")
+        # the link itself does not exist yet (junction on an unplugged drive)
+        self.srv = start(self.data, roms_root=link, roms_wait_seconds=0.05)
+        self.port = self.srv.server_address[1]
+        self.assertEqual(self.req("GET", "/roms/index.json")[0].status, 503)
+        os.makedirs(os.path.join(target, "psx"))
+        os.symlink(target, link)
+        end = time.time() + 5
+        while time.time() < end and self.srv.roms_missing:
+            time.sleep(0.02)
+        self.assertFalse(self.srv.roms_missing)
+        r, _ = self.req("GET", "/slot-roms/psx/")
+        self.assertNotEqual(r.status, 403)
+        self.assertEqual(self.req("PUT", "/slot-roms/psx/a.bin", b"x", {"If-None-Match": "*"})[0].status, 201)
+
+    def test_roms_root_vanishing_at_runtime_is_503_and_not_recreated(self):
+        os.makedirs(self.roms)
+        self.srv = start(self.data, roms_root=self.roms, roms_wait_seconds=0.05)
+        self.port = self.srv.server_address[1]
+        self.assertEqual(self.req("MKCOL", "/slot-roms/psx")[0].status, 201)
+        self.assertEqual(self.req("PUT", "/slot-roms/psx/a.bin", b"x", {"If-None-Match": "*"})[0].status, 201)
+        shutil.rmtree(self.roms)  # the mountpoint went away
+        for m, path, body in (("GET", "/roms/index.json", None), ("GET", "/slot-roms/psx/a.bin", None),
+                              ("PROPFIND", "/slot-roms/", None), ("MKCOL", "/slot-roms/snes", None),
+                              ("PUT", "/slot-roms/snes/a.bin", b"x")):
+            r, _ = self.req(m, path, body, {"Depth": "1", "If-None-Match": "*"})
+            self.assertEqual(r.status, 503, (m, path))
+            self.assertIsNotNone(r.getheader("Retry-After"))
+        with self.srv._hash_lock:
+            self.srv._hash_mem["psx/a.bin"] = (1, 1, "sha256:" + "0" * 64)
+            self.srv._hash_dirty = True
+        self.srv._hash_flush()
+        with self.srv._parts_lock:
+            self.srv.parts_save()
+        self.assertFalse(os.path.exists(self.roms))
+        self.assertEqual(self.req("MKCOL", "/slot-saves")[0].status, 201)
+        self.assertEqual(self.req("PUT", "/slot-saves/a.srm", b"s")[0].status, 201)  # saves unaffected
+
+    def test_nit_ntfs_stream_alias_of_slot_roms_is_403(self):
+        for p in ("/slot-roms::$INDEX_ALLOCATION/x.bin", "/Slot-ROMS:x/y"):
+            self.srv = self.srv or start(self.data, roms_root=self.roms, roms_wait_seconds=0.05)
+            self.port = self.srv.server_address[1]
+            self.assertEqual(self.req("PUT", p, b"x")[0].status, 403, p)
 
 
 class Test5Copy(RomsBase):
