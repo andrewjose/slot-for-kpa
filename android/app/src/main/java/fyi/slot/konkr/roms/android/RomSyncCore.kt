@@ -40,6 +40,7 @@ import fyi.slot.konkr.roms.RomUiText
 import fyi.slot.konkr.roms.RomUnit
 import fyi.slot.konkr.roms.RomUnits
 import fyi.slot.konkr.roms.romKey
+import fyi.slot.konkr.roms.romApplyHashNote
 import fyi.slot.konkr.saves.cloud.CloudPrefs
 import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.DavFetched
@@ -284,7 +285,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
                     for (n in plan.hashNotes) {
                         val cur = idx.get(n.path) ?: continue
                         if (cur.base == null) continue
-                        idx.put(cur.copy(hash = n.hash, size = n.size, mtime = n.mtime, local = localByKey[romKey(n.path)]?.ref ?: cur.local))
+                        idx.put(romApplyHashNote(cur, n, localByKey[romKey(n.path)]?.ref))
                         changed = true
                     }
                     changed

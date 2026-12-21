@@ -109,3 +109,6 @@ Review fixes, one commit each, all `[skip ci]`, nothing released:
 6. Retry reset only past the best offset ever reached, on an attempt that kept its bytes.
 
 Tests: `RomTest6Test` (9 tests); pure JVM total 146 OK (script `/home/claude/wp13-build/run-t6.sh`); type-check `tc-t6.sh` 0 errors. Known limit: `hashNotes` can record a patched big file's new mtime with an unchanged `samp1` (see D11).
+
+## test5 round 3 (2026-12-20)
+Reviewer residual: after a sync pass the index held the patched mtime next to the unchanged `samp1` hash, which re-opened B1. `romApplyHashNote` (RomSyncPlan.kt) keeps the old size/mtime for a moved file whose sampled hash equals the sampled base; used by RomSyncCore.applyPlanState. 2 tests in RomTest6Test; pure-JVM total 148 OK; type-check 0 errors.

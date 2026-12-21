@@ -210,4 +210,31 @@ class RomTest6Test {
         assertEquals(RomQState.FAILED, q.get(id)!!.state)
         assertEquals(RomTransferEngine.BACKOFF_MS.toList(), sleeps)        // 30 s, 2 min, 10 min, then failed: no endless reset
     }
+
+    // ------------------------------------------------------------ a sync pass must not launder a patched big file's mtime
+
+    @Test fun aHashNoteForAPatchedBigFileKeepsTheOldMtimeSoCleanUpStaysCautious() {
+        val cur = synced("ps2/Game.iso", size = big, mtime = 5L, base = "samp1:base")
+        val noted = romApplyHashNote(cur, RomHashNote("ps2/Game.iso", big, 9L, "samp1:base"), "/sd/ps2/Game.iso")
+        assertEquals(5L, noted.mtime)
+        assertEquals(big, noted.size)
+        val idx = RomSyncIndex("https://pc")
+        idx.put(noted)
+        val r = RomCleanUp.load(idx, null, cleanNow, { cleanListing(listOf("snes/x.sfc")) }, localNow = { RomLocalNow(big, 9L) { "samp1:base" } }) as RomCleanUpResult.Ready
+        assertTrue(r.items.isEmpty())
+        assertEquals(1, r.kept.size)
+    }
+
+    @Test fun aHashNoteForOrdinaryFilesStillRecordsTheNewMtimeAndAChangedSampleIsRecorded() {
+        val plain = synced("snes/a.sfc", size = 100, mtime = 5L, base = "sha256:base")
+        val a = romApplyHashNote(plain, RomHashNote("snes/a.sfc", 100, 9L, "sha256:base"), null)
+        assertEquals(9L, a.mtime)
+        val big1 = synced("ps2/Game.iso", size = big, mtime = 5L, base = "samp1:base")
+        val b = romApplyHashNote(big1, RomHashNote("ps2/Game.iso", big, 9L, "samp1:other"), null)
+        assertEquals(9L, b.mtime)
+        assertEquals("samp1:other", b.hash)
+        // untouched file: nothing moves
+        val c = romApplyHashNote(big1, RomHashNote("ps2/Game.iso", big, 5L, "samp1:base"), null)
+        assertEquals(big1, c)
+    }
 }

@@ -126,6 +126,20 @@ internal enum class RomUnitRoll { MISSING, INCOMPLETE, SAME, REMOVED_HERE, OTHER
 internal data class RomNewBase(val path: String, val hash: String)
 internal data class RomHashNote(val path: String, val size: Long, val mtime: Long, val hash: String)
 
+/**
+ * Applies a freshly computed local hash to an index entry. A sampled (`samp1:`) hash reads only a few blocks, so it
+ * cannot tell that a big file was patched in place: when the file's size or mtime moved but the sampled hash still
+ * equals the sampled base, the entry keeps its OLD size and mtime. Clean Up trusts a `samp1:` base only while size and
+ * mtime still match the entry, so recording the patched mtime here would make a patched game look unchanged again
+ * (test5 round 2). The cost is one cheap sampled re-hash per pass for such a file.
+ */
+internal fun romApplyHashNote(cur: RomIndexEntry, n: RomHashNote, localRef: String?): RomIndexEntry {
+    val sampled = cur.base?.startsWith("samp1:") == true && n.hash.startsWith("samp1:")
+    val moved = n.size != cur.size || n.mtime != cur.mtime
+    if (sampled && moved && n.hash == cur.base) return cur.copy(local = localRef ?: cur.local)
+    return cur.copy(hash = n.hash, size = n.size, mtime = n.mtime, local = localRef ?: cur.local)
+}
+
 internal class RomPlan(
     val actions: List<RomAction>,
     val classes: List<RomFileClass>,
