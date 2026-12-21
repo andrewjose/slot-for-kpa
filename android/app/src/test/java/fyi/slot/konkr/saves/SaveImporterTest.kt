@@ -53,11 +53,11 @@ class SaveImporterTest {
         val a = testGame("A.gba", "mGBA")
         val f = testGame("Fight.neo", "Geolith", platform = "NEOGEO")
         val src = MemorySaveStore()
-        src.put("mGBA/A.srm", b(1, 2000), mtime = 100)
-        src.put("mGBA/A.rtc", b(2, 16), mtime = 100)
-        src.put("Geolith/Fight.srm", b(3, 800), mtime = 100)
-        src.put("Geolith/Fight.nv", b(4, 2048), mtime = 100)
-        src.put("Geolith/Fight.mcr", b(5, 2048), mtime = 100)
+        src.put("mGBA/A.srm", b(1, 2000), mtime = 100_000)
+        src.put("mGBA/A.rtc", b(2, 16), mtime = 100_000)
+        src.put("Geolith/Fight.srm", b(3, 800), mtime = 100_000)
+        src.put("Geolith/Fight.nv", b(4, 2048), mtime = 100_000)
+        src.put("Geolith/Fight.mcr", b(5, 2048), mtime = 100_000)
         at(a, src)
         at(f, src)
         val games = listOf(a, f)
@@ -107,9 +107,9 @@ class SaveImporterTest {
     @Test fun automaticBackupIsTakenBeforeEachOverwrite() {
         val g = testGame("A.gba", "mGBA")
         val s = MemorySaveStore()
-        s.put("mGBA/A.srm", b(1), mtime = 100)
+        s.put("mGBA/A.srm", b(1), mtime = 100_000)
         at(g, s)
-        val zip = zipOf(Triple(SaveKey("mGBA", "A", "srm"), b(9), 500L))
+        val zip = zipOf(Triple(SaveKey("mGBA", "A", "srm"), b(9), 500_000L))
         val bk = backups()
         val imp = importer(bk)
         val result = imp.apply(opener(zip), imp.plan(opener(zip), LibraryIndex(listOf(g))), ConflictPolicy.OVERWRITE_OLDER)
@@ -142,13 +142,13 @@ class SaveImporterTest {
         val g = testGame("A.gba", "mGBA")
         val h = testGame("B.gba", "mGBA")
         val s = MemorySaveStore()
-        s.put("mGBA/A.srm", b(1), mtime = 100)
-        s.put("mGBA/B.srm", b(2), mtime = 100)
+        s.put("mGBA/A.srm", b(1), mtime = 100_000)
+        s.put("mGBA/B.srm", b(2), mtime = 100_000)
         at(g, s)
         at(h, s)
         val zip = zipOf(
-            Triple(SaveKey("mGBA", "A", "srm"), b(7), 500L),
-            Triple(SaveKey("mGBA", "B", "srm"), b(8), 500L),
+            Triple(SaveKey("mGBA", "A", "srm"), b(7), 500_000L),
+            Triple(SaveKey("mGBA", "B", "srm"), b(8), 500_000L),
         )
         val bk = backups()
         bk.outcome = { game -> if (game.uri == g.uri) BackupOutcome.Failed("disk full") else BackupOutcome.Created(BackupId("mGBA", "B", "x")) }
@@ -181,12 +181,12 @@ class SaveImporterTest {
     @Test fun neverDeletesAnything() {
         val g = testGame("Fight.neo", "Geolith", platform = "NEOGEO")
         val s = MemorySaveStore()
-        s.put("Geolith/Fight.srm", b(1), mtime = 100)
-        s.put("Geolith/Fight.nv", b(2), mtime = 100) // not in the zip: must survive
-        s.put("Geolith/Fight.state1", b(3), mtime = 100)
+        s.put("Geolith/Fight.srm", b(1), mtime = 100_000)
+        s.put("Geolith/Fight.nv", b(2), mtime = 100_000) // not in the zip: must survive
+        s.put("Geolith/Fight.state1", b(3), mtime = 100_000)
         s.put("_backups/Geolith/Fight/20261201-101010-manual/Fight.srm", b(4))
         at(g, s)
-        val zip = zipOf(Triple(SaveKey("Geolith", "Fight", "srm"), b(9), 500L))
+        val zip = zipOf(Triple(SaveKey("Geolith", "Fight", "srm"), b(9), 500_000L))
         val imp = importer(backups())
         imp.apply(opener(zip), imp.plan(opener(zip), LibraryIndex(listOf(g))), ConflictPolicy.OVERWRITE_ALL)
         assertTrue(s.deleted.isEmpty())
@@ -220,20 +220,20 @@ class SaveImporterTest {
         val gNewer = testGame("Newer.gba", "mGBA")
         val gOlder = testGame("Older.gba", "mGBA")
         val s = MemorySaveStore()
-        s.put("mGBA/Newer.srm", b(1), mtime = 100)
-        s.put("mGBA/Older.srm", b(2), mtime = 900)
+        s.put("mGBA/Newer.srm", b(1), mtime = 100_000)
+        s.put("mGBA/Older.srm", b(2), mtime = 900_000)
         listOf(gNew, gNewer, gOlder).forEach { at(it, s) }
         val zip = zipOf(
-            Triple(SaveKey("mGBA", "New", "srm"), b(11), 500L),
-            Triple(SaveKey("mGBA", "Newer", "srm"), b(12), 500L),
-            Triple(SaveKey("mGBA", "Older", "srm"), b(13), 500L),
+            Triple(SaveKey("mGBA", "New", "srm"), b(11), 500_000L),
+            Triple(SaveKey("mGBA", "Newer", "srm"), b(12), 500_000L),
+            Triple(SaveKey("mGBA", "Older", "srm"), b(13), 500_000L),
         )
         val games = LibraryIndex(listOf(gNew, gNewer, gOlder))
 
         fun written(policy: ConflictPolicy): Set<String> {
             val store = MemorySaveStore()
-            store.put("mGBA/Newer.srm", b(1), mtime = 100)
-            store.put("mGBA/Older.srm", b(2), mtime = 900)
+            store.put("mGBA/Newer.srm", b(1), mtime = 100_000)
+            store.put("mGBA/Older.srm", b(2), mtime = 900_000)
             listOf(gNew, gNewer, gOlder).forEach { at(it, store) }
             val imp = importer(backups())
             imp.apply(opener(zip), imp.plan(opener(zip), games), policy)
@@ -242,6 +242,25 @@ class SaveImporterTest {
         assertEquals(setOf("mGBA/New.srm"), written(ConflictPolicy.SKIP))
         assertEquals(setOf("mGBA/New.srm", "mGBA/Newer.srm"), written(ConflictPolicy.OVERWRITE_OLDER))
         assertEquals(setOf("mGBA/New.srm", "mGBA/Newer.srm", "mGBA/Older.srm"), written(ConflictPolicy.OVERWRITE_ALL))
+    }
+
+    @Test fun aDifferentSaveIsOnlyReplacedByOverwriteAllAndAfterItsBackup() {
+        val g = testGame("A.gba", "mGBA")
+        val s = MemorySaveStore()
+        at(g, s)
+        s.put("mGBA/A.srm", b(1), mtime = 500_000)
+        val zip = zipOf(Triple(SaveKey("mGBA", "A", "srm"), b(9), 500_000L)) // same time: not trusted
+        val bk = backups()
+        val imp = importer(bk)
+        val plan = imp.plan(opener(zip), LibraryIndex(listOf(g)))
+        assertEquals(ImportClass.DIFFERENT, plan.items.single().cls)
+        for (policy in listOf(ConflictPolicy.SKIP, ConflictPolicy.OVERWRITE_OLDER)) {
+            assertEquals(0, imp.apply(opener(zip), plan, policy).filesWritten)
+        }
+        assertArrayEquals(b(1), s.bytes("mGBA/A.srm"))
+        assertEquals(1, imp.apply(opener(zip), plan, ConflictPolicy.OVERWRITE_ALL).filesWritten)
+        assertArrayEquals("backup saw the OLD save", b(1), bk.seenAtCall[g.uri])
+        assertArrayEquals(b(9), s.bytes("mGBA/A.srm"))
     }
 
     @Test fun adoptMarkerAndEventFollowTheWrites() {
@@ -317,7 +336,7 @@ class SaveImporterTest {
         s.put("mGBA/A.srm", old, mtime = 1)
         var cuts = 0
         s.cutWrites = { cuts++ == 0 } // the import's write is cut, the put-back goes through
-        val zip = zipOf(Triple(SaveKey("mGBA", "A", "srm"), b(1, 64), 500L))
+        val zip = zipOf(Triple(SaveKey("mGBA", "A", "srm"), b(1, 64), 500_000L))
         val imp = importer(backups())
         val result = imp.apply(opener(zip), imp.plan(opener(zip), LibraryIndex(listOf(g))), ConflictPolicy.DEFAULT)
         val r = result.games.single()
@@ -340,7 +359,7 @@ class SaveImporterTest {
         java.io.File(priv, "A.srm").writeBytes(live)
         var cuts = 0
         s.cutWrites = { cuts++ == 0 }
-        val zip = zipOf(Triple(SaveKey("mGBA", "A", "srm"), b(1, 64), 500L))
+        val zip = zipOf(Triple(SaveKey("mGBA", "A", "srm"), b(1, 64), 500_000L))
         val imp = importer(backups())
         val plan = imp.plan(opener(zip), LibraryIndex(listOf(g)))
         val result = imp.apply(opener(zip), plan, ConflictPolicy.OVERWRITE_ALL)
@@ -354,7 +373,7 @@ class SaveImporterTest {
         at(g, s)
         s.put("mGBA/A.srm", b(7, 64), mtime = 1)
         s.cutWrites = { true }
-        val zip = zipOf(Triple(SaveKey("mGBA", "A", "srm"), b(1, 64), 500L))
+        val zip = zipOf(Triple(SaveKey("mGBA", "A", "srm"), b(1, 64), 500_000L))
         val imp = importer(backups())
         val r = imp.apply(opener(zip), imp.plan(opener(zip), LibraryIndex(listOf(g))), ConflictPolicy.DEFAULT)
             .games.single()
@@ -483,12 +502,12 @@ class SaveImporterTest {
         val dest = MemorySaveStore()
         at(tetris, dest)
         at(zelda, dest)
-        dest.put("mGBA/Tetris.srm", b(1), mtime = 100)
+        dest.put("mGBA/Tetris.srm", b(1), mtime = 100_000)
         val roms = MemorySaveStore()
-        roms.put("GBA/Tetris.srm", b(2), mtime = 500) // newer than the save folder's
+        roms.put("GBA/Tetris.srm", b(2), mtime = 500_000) // newer than the save folder's
         roms.put("GBA/Tetris.gba", b(9)) // the ROM itself
-        roms.put("GB/Zelda.srm", b(3), mtime = 50) // ROM stem; the game's save stem has a suffix
-        roms.put("GB/Zelda.rtc", b(4), mtime = 50)
+        roms.put("GB/Zelda.srm", b(3), mtime = 50_000) // ROM stem; the game's save stem has a suffix
+        roms.put("GB/Zelda.rtc", b(4), mtime = 50_000)
         roms.put("GB/Nobody.srm", b(5)) // no such game
         val index = LibraryIndex(listOf(tetris, zelda))
         val scan = LooseSaves.scan(index, listOf(LooseFolder(roms, "GBA", setOf(tetris.uri)), LooseFolder(roms, "GB", setOf(zelda.uri))), { 0L })

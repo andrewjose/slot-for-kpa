@@ -56,17 +56,17 @@ class ImportPlanTest {
         val games = listOf(gNew, gSame, gNewer, gOlder)
         games.forEach { place(it) }
         val sameBytes = ByteArray(32) { (it + 2).toByte() }
-        store.put("mGBA/Same.srm", sameBytes, mtime = 9_999)
-        store.put("mGBA/Newer.srm", ByteArray(32) { 77 }, mtime = 100)
-        store.put("mGBA/Older.srm", ByteArray(32) { 88 }, mtime = 900)
+        store.put("mGBA/Same.srm", sameBytes, mtime = 9_999_000)
+        store.put("mGBA/Newer.srm", ByteArray(32) { 77 }, mtime = 100_000)
+        store.put("mGBA/Older.srm", ByteArray(32) { 88 }, mtime = 900_000)
 
         val zip = archive(
             listOf(
-                spec("mGBA", "New", "srm", 1, 500),
-                spec("mGBA", "Same", "srm", 2, 500),
-                spec("mGBA", "Newer", "srm", 3, 500),
-                spec("mGBA", "Older", "srm", 4, 500),
-                spec("mGBA", "Nobody", "srm", 5, 500),
+                spec("mGBA", "New", "srm", 1, 500_000),
+                spec("mGBA", "Same", "srm", 2, 500_000),
+                spec("mGBA", "Newer", "srm", 3, 500_000),
+                spec("mGBA", "Older", "srm", 4, 500_000),
+                spec("mGBA", "Nobody", "srm", 5, 500_000),
             ),
         )
         val p = plan(zip, games)
@@ -90,16 +90,89 @@ class ImportPlanTest {
         }
     }
 
-    @Test fun unknownAgeCountsAsOlderAndEqualAgeToo() {
-        val g = testGame("A.gba", "mGBA")
-        val h = testGame("B.gba", "mGBA")
+    // 2b: a date alone never replaces a save.
+
+    private val hour = 3_600_000L
+    private val base = 1_800_000_000_000L
+
+    private fun save(seed: Int, size: Int = 2_048) = ByteArray(size) { (it * 7 + seed).toByte() }
+
+    /** One game whose save is [old] at [oldTime]; the archive brings [new] at [newTime]. */
+    private fun compare(old: ByteArray, oldTime: Long, new: ByteArray, newTime: Long, ext: String = "srm"): ImportPlan {
+        val g = testGame("G.gba", "mGBA")
         place(g)
-        place(h)
-        store.put("mGBA/A.srm", ByteArray(32) { 1 }, mtime = 100)
-        store.put("mGBA/B.srm", ByteArray(32) { 1 }, mtime = 500)
-        val p = plan(archive(listOf(spec("mGBA", "A", "srm", 9, 0), spec("mGBA", "B", "srm", 9, 500))), listOf(g, h))
-        assertEquals(ImportClass.OLDER, p.items.first { it.entry.stem == "A" }.cls)
-        assertEquals(ImportClass.OLDER, p.items.first { it.entry.stem == "B" }.cls)
+        store.put("mGBA/G.$ext", old, mtime = oldTime)
+        return plan(archive(listOf(Spec("mGBA", "G", ext, new, newTime))), listOf(g))
+    }
+
+    private fun assertKept(p: ImportPlan, note: String) {
+        val item = p.items.single()
+        assertEquals(ImportClass.DIFFERENT, item.cls)
+        assertEquals(note, item.note)
+        assertTrue(p.itemsToWrite(ConflictPolicy.SKIP).isEmpty())
+        assertTrue(p.itemsToWrite(ConflictPolicy.OVERWRITE_OLDER).isEmpty())
+        assertEquals(1, p.itemsToWrite(ConflictPolicy.OVERWRITE_ALL).size)
+    }
+
+    @Test fun aCleanCopyAnHourNewerIsNewer() {
+        assertEquals(ImportClass.NEWER, compare(save(1), base, save(2), base + hour).items.single().cls)
+    }
+
+    @Test fun exactlyTheMarginIsEnough() {
+        assertEquals(ImportClass.NEWER, compare(save(1), base, save(2), base + 120_000).items.single().cls)
+    }
+
+    @Test fun justUnderTheMarginIsDifferent() {
+        assertKept(compare(save(1), base, save(2), base + 119_999), "dates too close")
+    }
+
+    @Test fun equalTimesAreDifferent() {
+        assertKept(compare(save(1), base, save(2), base), "dates too close")
+    }
+
+    @Test fun aLittleOlderIsDifferentAndMuchOlderIsOlder() {
+        assertKept(compare(save(1), base, save(2), base - 60_000), "dates too close")
+        assertEquals(ImportClass.OLDER, compare(save(1), base, save(2), base - hour).items.single().cls)
+    }
+
+    @Test fun anArchiveWithoutADateIsDifferent() {
+        assertKept(compare(save(1), base, save(2), 0), "date unknown")
+    }
+
+    @Test fun aSaveWithoutADateIsDifferent() {
+        assertKept(compare(save(1), 0, save(2), base), "date unknown")
+    }
+
+    @Test fun aBlankCopyIsDifferent() {
+        assertKept(compare(save(1), base, ByteArray(2_048) { -1 }, base + hour), "file looks blank")
+    }
+
+    @Test fun aShrunkenCopyIsDifferent() {
+        assertKept(compare(save(1), base, save(2, 512), base + hour, "rtc"), "file is much smaller")
+    }
+
+    @Test fun aSizeChangeOfTheMainSaveIsDifferent() {
+        assertKept(compare(save(1), base, save(2, 4_096), base + hour), "size differs")
+    }
+
+    @Test fun aSaveThatCannotBeReadIsDifferent() {
+        val g = testGame("G.gba", "mGBA")
+        val priv = tmp.newFolder()
+        locator.map[g.uri] = SaveLocation(store, "mGBA", priv, SaveLocationKind.FOLDER)
+        File(priv, "G.srm").apply {
+            writeBytes(ByteArray(SaveKinds.MAX_SAVE + 1))
+            setLastModified(base)
+        }
+        assertKept(plan(archive(listOf(Spec("mGBA", "G", "srm", save(2), base + hour))), listOf(g)), "current save cannot be read")
+    }
+
+    @Test fun differentFilesAreNamedWithBothSizesAndDates() {
+        val p = compare(save(1), base, save(2, 4_096), base + hour)
+        assertTrue(p.summary().endsWith("1 different (kept; choose Overwrite all to replace)"))
+        assertEquals(
+            listOf("G (.srm, size differs): file 4096 B 2027-01-15 09:00, here 2048 B 2027-01-15 08:00"),
+            p.differentLines(java.util.TimeZone.getTimeZone("UTC")),
+        )
     }
 
     @Test fun suffixedStemMapsBackThroughSaveNamesTsv() {
@@ -267,8 +340,8 @@ class ImportPlanTest {
     @Test fun destinationIsTheCurrentLocationNotTheExportersFolder() {
         val g = testGame("Game.gba", "mGBA")
         place(g, coreDir = "GBA/mGBA", kind = SaveLocationKind.WITH_ROMS)
-        store.put("GBA/mGBA/Game.srm", ByteArray(32) { 1 }, mtime = 50)
-        val p = plan(archive(listOf(spec("mGBA", "Game", "srm", 9, 500))), listOf(g))
+        store.put("GBA/mGBA/Game.srm", ByteArray(32) { 1 }, mtime = 50_000)
+        val p = plan(archive(listOf(spec("mGBA", "Game", "srm", 9, 500_000))), listOf(g))
         assertEquals(ImportClass.NEWER, p.items.single().cls)
     }
 
@@ -278,7 +351,7 @@ class ImportPlanTest {
         locator.map[g.uri] = SaveLocation(store, "mGBA", priv, SaveLocationKind.FOLDER)
         val bytes = ByteArray(32) { (it + 9).toByte() }
         File(priv, "Game.srm").writeBytes(bytes)
-        val p = plan(archive(listOf(spec("mGBA", "Game", "srm", 9, 500))), listOf(g))
+        val p = plan(archive(listOf(spec("mGBA", "Game", "srm", 9, 500_000))), listOf(g))
         assertEquals(ImportClass.SAME, p.items.single().cls)
     }
 
