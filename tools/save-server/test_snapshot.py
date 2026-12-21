@@ -80,6 +80,23 @@ class Snap(unittest.TestCase):
         write(os.path.join(self.data, "slot-saves", ".upload-abc"), b"partial")
         self.assertEqual(self.snap()[0], "unchanged")
 
+    def test_the_rom_library_inside_the_data_folder_is_never_snapshotted(self):
+        # the default ROM folder is data/slot-roms: ROMs, half-finished upload parts and the server's own folder
+        write(os.path.join(self.data, "slot-roms", "gba", "Big.gba"), b"r" * 4096)
+        write(os.path.join(self.data, "slot-roms", ".slot-server", "parts", "u1.part"), b"half")
+        write(os.path.join(self.data, "slot-roms", "_devices", "odin3", "roms-status.json"), b"{}")
+        st, name = self.snap()
+        self.assertEqual(st, "created")
+        snap_tree = tree(os.path.join(self.dest, name))
+        self.assertFalse([p for p in snap_tree if p.startswith("slot-roms")], snap_tree.keys())
+        self.assertIn("slot-saves/GBA/Game.srm", snap_tree)
+        # a ROM change alone does not make a new snapshot
+        write(os.path.join(self.data, "slot-roms", "gba", "Big.gba"), b"r" * 8192)
+        self.assertEqual(self.snap()[0], "unchanged")
+        # the saves tree still triggers one
+        write(os.path.join(self.data, "slot-saves", "GBA", "Game.srm"), b"save-2", 1_700_000_100)
+        self.assertEqual(self.snap()[0], "created")
+
     def test_dry_run_changes_nothing(self):
         st, _ = snapshot.snapshot(self.data, self.dest, now=self.t, dry_run=True)
         self.assertEqual(st, "dry-run")

@@ -1,6 +1,7 @@
 package fyi.slot.konkr.roms
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -236,5 +237,29 @@ class RomTest6Test {
         // untouched file: nothing moves
         val c = romApplyHashNote(big1, RomHashNote("ps2/Game.iso", big, 5L, "samp1:base"), null)
         assertEquals(big1, c)
+    }
+
+    // ------------------------------------------------------------ save sync review: every save type stays out of ROM Sync
+
+    @Test fun everySaveTypeAndSlotsSaveCopiesNeverSyncAsRoms() {
+        val dev = IgnoreRules.deviceLayered("", "")
+        // mirror of SaveKinds.SAVE_EXTS (srm, rtc, nv, mcr, flash, ngf): saves sit beside the ROMs in <system>/<Core>/
+        for (ext in listOf("srm", "rtc", "nv", "mcr", "flash", "ngf", "MCR", "Flash")) {
+            assertTrue(ext, dev.check("neogeo/Geolith/mslug.$ext", false).ignored)
+            assertTrue(ext, dev.check("ngpc/Game.$ext", false).ignored)
+        }
+        // the copies slot. keeps beside and under the saves
+        for (p in listOf("neogeo/Geolith/mslug.mcr.kept-20261220-101500", "gba/Game.srm.kept-20261220-101500",
+            "gba/mGBA/_replaced/Game.srm", "gba/mGBA/_backups/Game.srm", "gba/_versions/Game.srm", "gba/Game.sync-conflict-20261220.srm")) {
+            assertTrue(p, dev.check(p, false).ignored)
+        }
+        // ROMs with similar names still sync
+        for (p in listOf("neogeo/mslug.zip", "ngpc/Game.ngc", "gb/Flash Man.gb", "snes/Nvidia Demo.sfc", "psx/Memory Card Tool.chd")) {
+            assertFalse(p, dev.check(p, false).ignored)
+        }
+        // a device '!' rule still brings one back; the server side (layered) has no device defaults
+        assertFalse(IgnoreRules.deviceLayered("", "!/neogeo/Keep.mcr").check("neogeo/Keep.mcr", false).ignored)
+        assertFalse(IgnoreRules.layered("", "").check("neogeo/Geolith/mslug.mcr", false).ignored)
+        assertTrue(IgnoreRules.parse(IgnoreRules.DEVICE_DEFAULTS, "x").errors.isEmpty())
     }
 }

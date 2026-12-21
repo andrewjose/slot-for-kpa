@@ -42,11 +42,17 @@ def _inside(child, parent):
     return child == parent or child.startswith(parent.rstrip(os.sep) + os.sep)
 
 
+SKIP_TOP = ("slot-roms",)
+
+
 def walk_files(data):
     """Sorted [(relpath with '/', size, mtime_ns)] of regular files under data, skipping upload temp files."""
     out = []
     for dirpath, dirnames, filenames in os.walk(data):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith(TMP_PREFIX))
+        # the ROM library (the server's default ROM folder, data/slot-roms) is not saves: never copied, never counted
+        top = os.path.normcase(dirpath) == os.path.normcase(data)
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(TMP_PREFIX)
+                             and not (top and d.lower() in SKIP_TOP))
         for f in sorted(filenames):
             if f.startswith(TMP_PREFIX):
                 continue

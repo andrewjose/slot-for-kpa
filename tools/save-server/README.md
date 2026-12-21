@@ -27,7 +27,7 @@ Quick start (Windows, no Docker):
 5. In slot: Settings > Library > Cloud Saves. Server address `https://<pc>.<tailnet>.ts.net/`, your user, password, a device name. Sync Mode (Options) starts on MANUAL: press SYNC NOW to sync; switch to AUTOMATIC for sync on eject and launch checks.
 
 Backups: every night at 03:00 the server's data folder is copied to a `snapshots` folder next to it (only if something changed). The newest 14 copies
-are kept, plus the first one of each month. To get an old save back, see "Restoring from a snapshot" below.
+are kept, plus the first one of each month. The ROM library is never part of a snapshot: the `slot-roms` folder directly inside `data\\` (the default ROM folder) is skipped, so ROMs and their half-finished upload parts are not copied (a ROM folder you point somewhere else is not under `data\\` at all). To get an old save back, see "Restoring from a snapshot" below.
 The server also tells slot how much space the saves use and how much is free on the drive, and slot compares the PC's clock with your phone's (since slot AJ 3.0.20 nothing is decided by time: a save or save state changed on two devices is always asked about).
 
 ## Level 2: for software engineers

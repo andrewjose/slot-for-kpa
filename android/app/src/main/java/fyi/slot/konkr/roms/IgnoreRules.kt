@@ -114,9 +114,21 @@ object IgnoreRules {
      */
     val DEVICE_DEFAULTS: String = listOf(
         "# slot ROM Sync device defaults (saves and states are not ROMs)",
+        // every save extension the save sync knows (SaveKinds.SAVE_EXTS): saves sit beside the ROMs in <system>/<Core>/
         "*.srm",
+        "*.rtc",
+        "*.nv",
+        "*.mcr",
+        "*.flash",
+        "*.ngf",
         "*.state*",
         "*.before-slot",
+        // the copies slot. keeps of saves (kept-aside, replaced, backed up, versions, conflicts)
+        "*.kept-*",
+        "*.sync-conflict*",
+        "_replaced/",
+        "_backups/",
+        "_versions/",
     ).joinToString("\n") + "\n"
 
     /** Top-level folders of slot-roms/ that are never content and cannot be overridden. */
