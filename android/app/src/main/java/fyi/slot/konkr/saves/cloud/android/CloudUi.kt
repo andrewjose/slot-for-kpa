@@ -42,6 +42,7 @@ import fyi.slot.konkr.saves.cloud.FirstSyncPlan
 import fyi.slot.konkr.saves.cloud.KeyValueStore
 import fyi.slot.konkr.saves.cloud.CloudProbe
 import fyi.slot.konkr.saves.cloud.LaunchCheck
+import fyi.slot.konkr.saves.cloud.LaunchMeter
 import fyi.slot.konkr.saves.cloud.LaunchBudget
 import fyi.slot.konkr.saves.cloud.NotCheckedWhy
 import fyi.slot.konkr.saves.cloud.PreconditionProbe
@@ -1320,6 +1321,10 @@ internal class CloudUi(
         shareGbaSaves: Boolean,
     ) {
         val flags = launchFlags.getAndSet(null)
+        // 5d: one budget for every check of this launch, the cloud-first offer's included.
+        val meter = pendingMeter ?: LaunchMeter()
+        pendingMeter = null
+        lastMeter = meter
         try {
             if (!prefs.autoConfigured) {
                 if (prefs.configured) noteLaunch(saveStem, NotCheckedWhy.MANUAL) // G: the page says why
@@ -1337,14 +1342,20 @@ internal class CloudUi(
             val missing = if (mine?.cloudRestored == true) {
                 CloudMissingSave.Result.NotNeeded // the cloud copy was just restored (offered before the mirror)
             } else {
-                CloudMissingSave(e.dav, saves.index, LaunchBudget.timeouts(prefs.launchBudgetMs)).run(
-                    game,
-                    saves.locator,
-                    saves.sources,
-                    saves.restore,
-                    askNetwork = wait || e.sync.hasCloudSave(game),
-                    recordBase = !first,
-                ) { candidate -> askMissing(game, candidate) }
+                val askNetwork = wait || e.sync.hasCloudSave(game)
+                meter.charge { stop ->
+                    CloudMissingSave(e.dav, saves.index, LaunchBudget.timeoutsLeft(meter.leftMs(prefs.launchBudgetMs))).run(
+                        game,
+                        saves.locator,
+                        saves.sources,
+                        saves.restore,
+                        askNetwork = askNetwork,
+                        recordBase = !first,
+                    ) { candidate ->
+                        stop()
+                        askMissing(game, candidate)
+                    }
+                }
             }
             // A (FRESH_START): every launch that did not just take the cloud copy says what it started from.
             fun note(declined: Boolean) {
@@ -1385,7 +1396,8 @@ internal class CloudUi(
                 }
                 CloudMissingSave.Result.NotNeeded -> if (mine?.cloudRestored != true) note(declined = false)
             }
-            when (val check = e.sync.launchCheck(game, wait)) {
+            val checked = meter.charge { e.sync.launchCheck(game, wait, meter.leftMs(prefs.launchBudgetMs)) }
+            when (val check = checked) {
                 LaunchCheck.Proceed -> noteLaunch(game.title, if (wait) null else NotCheckedWhy.WAIT_OFF)
                 is LaunchCheck.NotChecked -> {
                     CloudStatusHub.machine.checkFailed(check.why)
@@ -1427,6 +1439,13 @@ internal class CloudUi(
 
     private val launchFlags = AtomicReference<LaunchFlags?>(null)
 
+    /** 5d: [cloudFirstAtLaunch]'s meter, waiting for [beforeLaunch]; and the launch's, for the state check. Game loader only. */
+    private var pendingMeter: LaunchMeter? = null
+    private var lastMeter: LaunchMeter? = null
+
+    /** 5d: what the save checks of the current launch spent of the budget, for the state check that follows. */
+    fun launchSpentMs(): Long = lastMeter?.spentMs ?: 0L
+
     private fun launchFlagsFor(game: LibraryGame): LaunchFlags? =
         launchFlags.get()?.takeIf { it.core == game.core && it.stem == game.saveStem }
 
@@ -1451,16 +1470,21 @@ internal class CloudUi(
             localIo.markCurrentThread()
             val e = engine() ?: return false
             if (e.sync.isFirstSync() || saves.index.get(game.primaryKey)?.cloudBaseSha == null) return false
-            val r = CloudMissingSave(e.dav, saves.index, LaunchBudget.timeouts(prefs.launchBudgetMs)).run(
-                game, saves.locator, emptyList(), saves.restore, askNetwork = true, recordBase = true,
-            ) { candidate ->
-                askBlocking(
-                    "YOUR SYNCED SAVE",
-                    "No save for ${game.title} on this device. The cloud has the save you synced (${candidate.label}): " +
-                        "use it? (slot.'s own older copy is offered next if you say no.)",
-                    "USE CLOUD SAVE",
-                    "NOT THIS ONE",
-                )
+            val meter = LaunchMeter()
+            pendingMeter = meter
+            val r = meter.charge { stop ->
+                CloudMissingSave(e.dav, saves.index, LaunchBudget.timeoutsLeft(prefs.launchBudgetMs)).run(
+                    game, saves.locator, emptyList(), saves.restore, askNetwork = true, recordBase = true,
+                ) { candidate ->
+                    stop()
+                    askBlocking(
+                        "YOUR SYNCED SAVE",
+                        "No save for ${game.title} on this device. The cloud has the save you synced (${candidate.label}): " +
+                            "use it? (slot.'s own older copy is offered next if you say no.)",
+                        "USE CLOUD SAVE",
+                        "NOT THIS ONE",
+                    )
+                }
             }
             return when (r) {
                 is CloudMissingSave.Result.Restored -> {

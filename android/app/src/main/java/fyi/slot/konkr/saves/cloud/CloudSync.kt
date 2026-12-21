@@ -1137,7 +1137,7 @@ internal class CloudSync(
      * device's save is unchanged since the base), else Proceed. The glue then runs
      * [backgroundCheck] off the game thread; it never interrupts play.
      */
-    fun launchCheck(game: LibraryGame, waitForCloud: Boolean): LaunchCheck {
+    fun launchCheck(game: LibraryGame, waitForCloud: Boolean, budgetLeftMs: Long? = null): LaunchCheck {
         try {
             val key = game.primaryKey
             if (retired || !CloudLayout.syncable(key) || isFirstSync() || paused(game)) return LaunchCheck.Proceed
@@ -1145,7 +1145,8 @@ internal class CloudSync(
             // One deadline (OPTIONS > LAUNCH CHECK BUDGET, 2 s by default) for everything below
             // (stat, GET, the lock wait): every request gets the time that is left, and host
             // lookups inside it are bounded by the same budget.
-            val budgetMs = LaunchBudget.valid(launchBudgetMs())
+            // 5d: at a launch, what its earlier checks left of it (0: fails at once, as unreachable).
+            val budgetMs = budgetLeftMs ?: LaunchBudget.valid(launchBudgetMs())
             val budget = BudgetedDav(dav, budgetMs, nanoClock)
             val base: SaveIndexEntry? = index.get(key)
             val entry = when (val r = statLookup(budget, key)) {

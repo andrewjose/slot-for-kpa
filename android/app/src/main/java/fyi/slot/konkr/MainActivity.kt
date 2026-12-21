@@ -2153,17 +2153,16 @@ open class MainActivity : Activity() {
                     Log.w(TAG, "Restore on launch skipped", error)
                 }
                 // Cloud Saves (3.0.17 G): a newer or missing save from the
-                // cloud, within the 2 s check. Never stops a launch.
-                val cloudCheckAt = SystemClock.elapsedRealtime()
+                // cloud, within the LAUNCH CHECK BUDGET. Never stops a launch.
                 try {
                     cloudUi.beforeLaunch(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves)
                 } catch (error: Exception) {
                     Log.w(TAG, "Cloud check before launch skipped", error)
                 }
-                // Cloud save states (3.0.18): within what is left of the same 2 s.
+                // Cloud save states (3.0.18): within what is left of the same budget.
                 try {
                     cloudUi.states.beforeLaunch(rawUri, name, ext, core, shared.stem,
-                        shared.shareGbaSaves, cloudCheckAt)
+                        shared.shareGbaSaves, SystemClock.elapsedRealtime() - cloudUi.launchSpentMs())
                 } catch (error: Exception) {
                     Log.w(TAG, "Cloud state check before launch skipped", error)
                 }
