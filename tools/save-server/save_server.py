@@ -1542,7 +1542,7 @@ def render_roms_page(server, rawquery):
                    _e(sys_filter), 1 if show_ign else 0, _e(text)))
     out.append('<button type="button" id="go">Search</button> <a href="/roms/%s">all systems</a> '
                '<a href="/roms/?ignored=%d%s">%s ignored files</a></div>' % (
-                   "" if not text else "?q=" + quote(text), 0 if show_ign else 1,
+                   "" if not text else "?q=" + _e(quote(text)), 0 if show_ign else 1,
                    ("&amp;q=" + _e(quote(text))) if text else "", "hide" if show_ign else "show"))
     if not doc["complete"]:
         out.append("<p class=meta>Hashing is still in progress; listings are complete but hashes are not.</p>")
@@ -1556,7 +1556,7 @@ def render_roms_page(server, rawquery):
             out.append('<details class="unit" data-q="%s"><summary>%s <span class=meta>%s, %s, %d file%s%s</span></summary><ul>' % (
                 _e(keys), _e(u["title"]), _e(u["kind"]), _e(_human_bytes(u["size"])), len(files),
                 "" if len(files) == 1 else "s",
-                (", incomplete: missing " + ", ".join(u["missing"])) if u["missing"] else ""))
+                _e(", incomplete: missing " + ", ".join(u["missing"])) if u["missing"] else ""))
             for f in files:
                 out.append('<li><a href="/slot-roms/%s">%s</a> <span class=meta>%s</span></li>' % (
                     _e(quote(f, safe="/")), _e(f), _e(_human_bytes(size_of.get(f, 0)))))

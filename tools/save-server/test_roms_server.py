@@ -1524,5 +1524,19 @@ class Test5Upload(RomsBase):
         self.assertEqual(r.getheader("Slot-Upload-Offset"), "1000")
 
 
+class Test5Page(Page):
+    """test5 review: names read from cue/m3u/gdi contents reach the page escaped."""
+
+    def test_missing_names_from_cue_are_escaped(self):
+        evil = 'x<script>alert("1")</script>\'.bin'
+        self.put_file("psx/Evil (USA).cue", ('FILE "%s" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n' % evil).encode())
+        self.put_file("psx/Evil (USA).m3u", ("%s\n" % evil.replace(".bin", ".chd")).encode())
+        r, html_ = self.page()
+        self.assertEqual(r.status, 200)
+        self.assertNotIn("<script>alert", html_)
+        self.assertNotIn('"1")', html_)
+        self.assertIn("&lt;script&gt;alert(&quot;1&quot;)", html_)  # still shown, as text
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
