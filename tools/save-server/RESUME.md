@@ -1,5 +1,11 @@
 # RESUME: tools/save-server
 
+## UPDATE 2026-12-21 (next round WP PY, branch wp/py, not pushed, not deployed)
+- Done: 2e replace retry, 2f prune by server time, 3c alias backstop, 2d 428 for bare save PUTs, 3a ROM root sentinel (`--roms-init`, `--roms-adopt`), 3f listings do not hash. Details: `docs/next-round-spec/changes/PY.md`.
+- Tests: `cd tools/save-server && python3 -m unittest` = 186 OK; `cd tools/slot-roms && python3 -m unittest` = 27 OK.
+- Next: review; deploy `save_server.py`, `romsync_common.py`, `prune_versions.py`, `snapshot.py`; check on the PC (2e, 3c, one sync with 3.1.0); Kotlin follow-up (fixtures/steps 19 and 21).
+- FOR CLAUDE / ANDREW: tracker row + Change log line and the online sheet: not reachable from this worktree.
+
 ## UPDATE 2026-12-19 (ROM Sync, branch rs-wp16, not pushed)
 - `save_server.py` now also serves `/slot-roms/` (ROM library) and `/roms/` (index.json, HTML page); new helper module `romsync_common.py` (hash, ignore, names, units, index). New options: `--roms-root --roms-max-gb --chunk-max-mb --no-roms --hash-workers` (README table). Endpoints: Range/If-Range GET, resumable PUT (`Slot-Upload-Id`, `Content-Range`), `GET /roms/index.json`, `PROPFIND Depth: infinity` under slot-roms, `POST /slot-roms/_requests/<device>.json`, `_devices/<device>/roms-status.json`, `GET /roms/`.
 - **DEPLOY: copy `save_server.py` AND `romsync_common.py`** to the live folder (`D:\slot-save-server\`) and restart; the CLI `tools/slot-roms` also imports `romsync_common.py` from `../save-server/`.
