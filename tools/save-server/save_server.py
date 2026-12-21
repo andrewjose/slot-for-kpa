@@ -71,6 +71,19 @@ PARTS_MAX_AGE = 7 * 86400     # untouched upload sessions are swept after this l
 ROMS_WARN_SECONDS = 300         # a still-missing --roms-root is warned about this often
 ROMS_WAIT_SECONDS = 30          # how often a missing --roms-root is looked for again
 PARTS_SWEEP_SECONDS = 3600    # sweep interval (also once at start)
+REPLACE_RETRIES = 10          # Windows: os.replace fails while another handle has the destination open
+REPLACE_RETRY_SECONDS = 0.05
+
+
+def _replace(src, dst):
+    """os.replace, retried on PermissionError (Windows WinError 5/32: a GET streaming the destination,
+    the snapshot, antivirus or the indexer). The last error is raised after 0.5 s."""
+    for _ in range(REPLACE_RETRIES):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            time.sleep(REPLACE_RETRY_SECONDS)
+    return os.replace(src, dst)
 
 
 def make_htpasswd_line(user, password):
@@ -267,7 +280,7 @@ class SaveServer(ThreadingHTTPServer):
                 json.dump({"version": 1, "entries": snap}, fh, separators=(",", ":"))
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.replace(tmp, path)
+            _replace(tmp, path)
             self._hash_last_flush = time.monotonic()
         except OSError as e:
             with self._hash_lock:
@@ -459,7 +472,7 @@ class SaveServer(ThreadingHTTPServer):
                 json.dump({"version": 1, "sessions": self._parts}, fh, separators=(",", ":"))
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.replace(tmp, path)
+            _replace(tmp, path)
         except OSError as e:
             sys.stderr.write("parts.json not written: %r\n" % (e,))
         finally:
@@ -509,7 +522,7 @@ class SaveServer(ThreadingHTTPServer):
             with LOCK:
                 if os.path.exists(fs):
                     return "exists", "already exists; ROMs are create-only"
-                os.replace(part, fs)  # same volume as the destination: atomic
+                _replace(part, fs)  # same volume as the destination: atomic
         except OSError as e:
             sys.stderr.write("upload publish failed (will retry): %r\n" % (e,))
             return "retry", "could not publish the upload; retry"
@@ -1062,7 +1075,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 self._check_preconditions(fs)
                 existed = os.path.isfile(fs)
-                os.replace(tmp, fs)
+                _replace(tmp, fs)
             etag = self.server.etag_for(fs)
             self._send(204 if existed else 201, headers={"ETag": etag})
         finally:
@@ -1331,7 +1344,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     shutil.copyfile(src, tmp)
                     _fsync_path(tmp)
-                    os.replace(tmp, dst)  # dst did not exist (checked under LOCK): nothing is replaced
+                    _replace(tmp, dst)  # dst did not exist (checked under LOCK): nothing is replaced
             finally:
                 if os.path.exists(tmp):
                     os.unlink(tmp)
@@ -1397,7 +1410,7 @@ def _queue_write(fs, doc):
             fh.write(raw)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, fs)
+        _replace(tmp, fs)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)  # our own temp file only

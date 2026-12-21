@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import sys
+import time
 
 TMP_PREFIX = ".upload-"      # save_server's in-flight upload temp files: never snapshotted
 NAME_RE = re.compile(r"^data-(\d{8})-(\d{6})$")
@@ -183,7 +184,14 @@ def snapshot(data, dest, keep=14, keep_months=12, now=None, force=False, dry_run
     os.mkdir(work)
     try:
         _copy_tree(data, files, work, os.path.join(dest, prev) if prev else None)
-        os.rename(work, os.path.join(dest, name))
+        for attempt in range(11):  # Windows: antivirus or the indexer may still hold a file in `work`
+            try:
+                os.rename(work, os.path.join(dest, name))
+                break
+            except PermissionError:
+                if attempt == 10:
+                    raise
+                time.sleep(0.05)
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
         raise

@@ -4,6 +4,7 @@ import base64
 import email.utils
 import hashlib
 import http.client
+import io
 import os
 import re
 import sys
@@ -12,6 +13,7 @@ import threading
 import time
 import unittest
 import xml.etree.ElementTree as ET
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -372,6 +374,40 @@ class Methods(Base):
         r.read()
         self.assertEqual(r.status, 201)
         c.close()
+
+
+class ReplaceRetry(Base):
+    """2e: on Windows os.replace raises PermissionError while the destination is open elsewhere."""
+
+    def flaky(self, failures):
+        real, calls = os.replace, []
+
+        def fake(src, dst):
+            calls.append(dst)
+            if len(calls) <= failures:
+                raise PermissionError(13, "in use")
+            return real(src, dst)
+        return calls, mock.patch.object(save_server.os, "replace", fake)
+
+    def test_put_and_copy_succeed_after_retries(self):
+        calls, patch = self.flaky(3)
+        with patch:
+            self.assertEqual(self.put("/a.srm", b"one")[0].status, 201)
+        self.assertEqual(len(calls), 4)
+        calls, patch = self.flaky(save_server.REPLACE_RETRIES)
+        with patch:
+            self.assertEqual(self.req("COPY", "/a.srm", headers={"Destination": "/b.srm"})[0].status, 201)
+        self.assertEqual(len(calls), save_server.REPLACE_RETRIES + 1)
+        self.assertEqual(self.req("GET", "/b.srm")[1], b"one")
+
+    def test_error_surfaces_and_temp_is_removed(self):
+        self.put("/a.srm", b"old")
+        calls, patch = self.flaky(10 ** 6)
+        with patch, mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(self.put("/a.srm", b"new")[0].status, 500)
+        self.assertEqual(len(calls), save_server.REPLACE_RETRIES + 1)
+        self.assertEqual(os.listdir(self.tmp.name), ["a.srm"])
+        self.assertEqual(self.req("GET", "/a.srm")[1], b"old")
 
 
 class Htpasswd(unittest.TestCase):
