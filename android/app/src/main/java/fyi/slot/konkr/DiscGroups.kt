@@ -32,7 +32,7 @@ internal object DiscGroups {
 
     /** The disc paths an .m3u lists, in order: blank and # lines skipped. */
     fun parseM3u(text: String): List<String> = text.lineSequence()
-        .map { it.trim().trimStart('﻿') }
+        .map { it.trim().trimStart('\uFEFF') }
         .filter { it.isNotEmpty() && !it.startsWith("#") }
         .take(16)
         .toList()

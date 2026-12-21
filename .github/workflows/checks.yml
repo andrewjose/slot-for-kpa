@@ -132,3 +132,16 @@ jobs:
           test -s target/aarch64-linux-android/debug/libslot_android.so
       - name: Compile Android app sources and run debug/release JVM tests
         run: gradle --no-daemon -p android :app:testDebugUnitTest :app:testReleaseUnitTest
+      # Android Lint, as a report to read: it does not fail Checks yet (from upstream 3.4.0).
+      - name: Android Lint (report)
+        continue-on-error: true
+        run: |
+          gradle --no-daemon -p android :app:lintDebug
+          cat android/app/build/reports/lint-results-debug.txt || true
+      - name: Keep the Lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint
+          path: android/app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
