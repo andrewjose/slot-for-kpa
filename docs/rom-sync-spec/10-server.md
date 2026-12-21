@@ -115,6 +115,7 @@ Response `200 application/json`, with `ETag: "idx-<sha256 of body, 16 hex>"` and
 - `path` is relative to `slot-roms/`, `/`-joined, not percent-encoded; first segment = system folder as spelled on disk.
 - Files at the top level of `slot-roms/` (no system folder) are listed with `"system": ""` and never synced by devices (the CLI can still `get` them).
 - `hash` may be `null` while `complete` is false (4.3).
+- A folder the server cannot list (drive dropped, no permission; the roms root itself counts) makes `complete` false and is named in an optional `"unreadable": ["snes"]` array (`""` = the roms root). Its files are unknown, not gone: clients must not treat anything under it as removed from the server. PROPFIND `Depth: infinity` answers **503** in the same case instead of a listing that silently lacks the folder.
 - Units follow `30-operations.md` section 4; the server reads sheet files (`.m3u .cue .gdi`, at most 256 KiB each) to group. Unit `id` = first 12 hex of sha256(`lower(system) + "\n" + lower(primary path)`).
 - The whole index is built from an in-memory tree refreshed when any directory's mtime changed (checked at most every 5 s); a 50,000-file library answers in well under a second once hashed.
 - Size guard: when the body would exceed 64 MiB, the server answers 413 and asks for `system=` (devices always ask per system when a full index is that large).

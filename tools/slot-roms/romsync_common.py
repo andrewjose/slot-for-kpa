@@ -654,17 +654,23 @@ class RomTree(object):
         self._scan_ns = 0
         self.version = 0         # bumped on every rescan
         self._sheets = {}        # rel -> (size, mtime_ns, text)
+        self.unreadable = []     # rel dirs ("" = the root) that could not be listed in the last scan
 
     def _scan(self):
-        dirs, files = {}, []
+        dirs, files, bad = {}, [], []
         stack = [self.root]
         while stack:
             d = stack.pop()
             try:
-                dirs[d] = os.stat(d).st_mtime_ns
+                m = os.stat(d).st_mtime_ns
                 entries = list(os.scandir(d))
             except OSError:
+                # a folder that cannot be listed (drive dropped, no permission) is not an empty folder:
+                # remember it so the index says complete: false instead of showing an empty shelf
+                rel = os.path.relpath(d, self.root).replace(os.sep, "/")
+                bad.append("" if rel == "." else rel)
                 continue
+            dirs[d] = m
             for e in entries:
                 if _private_name(e.name):
                     continue
@@ -680,10 +686,11 @@ class RomTree(object):
                 except OSError:
                     continue
         files.sort()
-        return dirs, files
+        bad.sort()
+        return dirs, files, bad
 
     def _stale(self):
-        if self._last is None:
+        if self._last is None or self.unreadable:
             return True
         for d, m in self._dirs.items():
             try:
@@ -703,7 +710,7 @@ class RomTree(object):
             if self._stale() or self._scanned is None or now - self._scanned >= TREE_FULL_RESCAN:
                 self._scanned = now
                 self._scan_ns = time.time_ns()
-                self._dirs, self._files = self._scan()
+                self._dirs, self._files, self.unreadable = self._scan()
                 self.version += 1
             self._last = now
             return self._files
@@ -821,7 +828,11 @@ def build_index(server, query):
     for u in units:
         if u["system"] in systems:
             systems[u["system"]]["units"] += 1
-    complete = bool(server.rom_hash_state()["complete"]) and all(e["hash"] is not None for e in entries)
+    unreadable = list(st.tree.unreadable)
+    if systems_q is not None:
+        unreadable = [d for d in unreadable if d == "" or d.split("/", 1)[0].lower() in systems_q]
+    complete = (bool(server.rom_hash_state()["complete"]) and all(e["hash"] is not None for e in entries)
+                and not unreadable)
     files_out = []
     for e in entries:
         if minimal:
@@ -835,6 +846,8 @@ def build_index(server, query):
            "server_rules": st.rules.as_index_dict(),
            "systems": sorted(systems.values(), key=lambda s: s["name"].lower()),
            "files": files_out}
+    if unreadable:
+        doc["unreadable"] = unreadable  # folders that could not be listed: their files are unknown, not gone
     if want_units:
         doc["units"] = [{"id": u["id"], "system": u["system"], "title": u["title"], "kind": u["kind"],
                          "primary": u["primary"], "files": u["files"], "size": u["size"],
@@ -873,7 +886,7 @@ def walk_infinity(server, fs_dir):
     """Entries below `fs_dir` (a folder under the roms root) for PROPFIND Depth: infinity, as
     [(abs path, rel path below fs_dir)], dirs before their children. Skips reserved top folders,
     `.slot-*`, `.upload-*` and paths the server ignore rules ignore. Raises OverflowError past the
-    entry limit (7.1)."""
+    entry limit (7.1), OSError when a folder cannot be listed."""
     limit = getattr(server, "propfind_infinity_limit", INFINITY_MAX_ENTRIES)
     root = server.roms_root
     st = index_state(server)
@@ -887,10 +900,7 @@ def walk_infinity(server, fs_dir):
         return out
 
     def rec(d, rel):
-        try:
-            names = sorted(os.listdir(d))
-        except OSError:
-            return
+        names = sorted(os.listdir(d))  # OSError propagates: an unreadable folder is not an empty one
         for name in names:
             if _private_name(name) or (rel == "" and name in RESERVED_TOP) or (rel == "" and name == ".slotignore"):
                 continue

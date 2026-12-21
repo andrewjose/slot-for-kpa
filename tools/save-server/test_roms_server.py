@@ -1524,8 +1524,13 @@ class Test5Upload(RomsBase):
         self.assertEqual(r.getheader("Slot-Upload-Offset"), "1000")
 
 
-class Test5Page(Page):
+class Test5Page(RomsBase):
     """test5 review: names read from cue/m3u/gdi contents reach the page escaped."""
+    put_file, page = Page.put_file, Page.page
+
+    def setUp(self):
+        RomsBase.setUp(self)
+        self.srv.roms_index_interval = 0
 
     def test_missing_names_from_cue_are_escaped(self):
         evil = 'x<script>alert("1")</script>\'.bin'
@@ -1536,6 +1541,63 @@ class Test5Page(Page):
         self.assertNotIn("<script>alert", html_)
         self.assertNotIn('"1")', html_)
         self.assertIn("&lt;script&gt;alert(&quot;1&quot;)", html_)  # still shown, as text
+
+
+class Test5Index(RomsBase):
+    """test5 review: a folder that cannot be read must make the index incomplete, never an empty shelf."""
+    put_file, hash_all, index, sample = Index.put_file, Index.hash_all, Index.index, Index.sample
+
+    def setUp(self):
+        RomsBase.setUp(self)
+        self.srv.roms_index_interval = 0
+
+    def unreadable(self, bad):
+        real = os.scandir
+
+        def fake(path="."):
+            if os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(bad)):
+                raise PermissionError(13, "simulated: drive dropped", path)
+            return real(path)
+        return mock.patch("os.scandir", fake)
+
+    def test_unreadable_system_folder_marks_index_incomplete(self):
+        self.sample()
+        self.hash_all()
+        r, doc = self.index()
+        self.assertTrue(doc["complete"])
+        with self.unreadable(os.path.join(self.roms, "snes")):
+            r, doc = self.index()
+            self.assertEqual(r.status, 200)
+            self.assertFalse(doc["complete"])
+            self.assertEqual(doc.get("unreadable"), ["snes"])
+            _, page = self.req("GET", "/roms/")
+            self.assertIn("could not be read", page.decode("utf-8"))
+        r, doc = self.index()
+        self.assertTrue(doc["complete"])  # readable again: complete again
+        self.assertNotIn("unreadable", doc)
+
+    def test_unreadable_roms_root_is_not_an_empty_library(self):
+        self.sample()
+        self.hash_all()
+        with self.unreadable(self.roms):
+            r, doc = self.index()
+            self.assertFalse(doc["complete"])
+            self.assertEqual(doc.get("unreadable"), [""])
+
+    def test_unreadable_folder_fails_propfind_infinity(self):
+        self.sample()
+        real = os.listdir
+        bad = os.path.join(self.roms, "snes")
+
+        def fake(path="."):
+            if os.path.abspath(path) == bad:
+                raise PermissionError(13, "simulated", path)
+            return real(path)
+        with mock.patch("os.listdir", fake):
+            r, _ = self.req("PROPFIND", "/slot-roms/", headers={"Depth": "infinity"})
+        self.assertEqual(r.status, 503)  # never a listing that silently lacks a folder
+        r, _ = self.req("PROPFIND", "/slot-roms/", headers={"Depth": "infinity"})
+        self.assertEqual(r.status, 207)
 
 
 if __name__ == "__main__":

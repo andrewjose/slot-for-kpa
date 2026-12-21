@@ -822,6 +822,8 @@ class Handler(BaseHTTPRequestHandler):
                 kids = romsync_common.walk_infinity(self.server, fs)
             except OverflowError:
                 raise HttpError(403, "too many entries; use /roms/index.json")
+            except OSError:
+                raise HttpError(503, "a folder could not be read; listing would be incomplete")
             for child, rel in kids:
                 try:
                     out.append(self._prop_entry(child, url.rstrip("/") + "/" + rel))
@@ -1544,7 +1546,10 @@ def render_roms_page(server, rawquery):
                '<a href="/roms/?ignored=%d%s">%s ignored files</a></div>' % (
                    "" if not text else "?q=" + _e(quote(text)), 0 if show_ign else 1,
                    ("&amp;q=" + _e(quote(text))) if text else "", "hide" if show_ign else "show"))
-    if not doc["complete"]:
+    if doc.get("unreadable"):
+        out.append("<p class=meta>Some folders could not be read (drive missing or no permission), so this "
+                   "listing is incomplete: %s</p>" % _e(", ".join(d or "(the ROM folder itself)" for d in doc["unreadable"])))
+    elif not doc["complete"]:
         out.append("<p class=meta>Hashing is still in progress; listings are complete but hashes are not.</p>")
     for s in doc["systems"]:
         name = s["name"]
