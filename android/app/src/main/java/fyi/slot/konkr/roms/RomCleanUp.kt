@@ -13,10 +13,21 @@ internal data class RomCleanUpItem(
     val lastSynced: String?,
 )
 
+/**
+ * The device copy of an index entry as it is now (test5): [size] in bytes (-1: no file), [mtime] in ms (0: unknown)
+ * and its content hash, computed only when asked ([hash] returns null when the file cannot be read).
+ */
+internal class RomLocalNow(val size: Long, val mtime: Long, val hash: () -> String?)
+
 /** What the Clean Up ROMs page shows. Only [Ready] ever lists anything to remove. */
 internal sealed class RomCleanUpResult {
-    /** [items] empty means "Everything ... is still on the server". [cache] is the listing used (the caller saves it when [refreshed]). */
-    class Ready(val items: List<RomCleanUpItem>, val cache: RomServerIndexCache, val refreshed: Boolean) : RomCleanUpResult()
+    /**
+     * [items] empty means "Everything ... is still on the server". [cache] is the listing used (the caller saves it when
+     * [refreshed]). [kept]: games the server no longer has but whose copy here changed since its sync (test5); they are
+     * shown for information only and can never be removed by Clean Up.
+     */
+    class Ready(val items: List<RomCleanUpItem>, val cache: RomServerIndexCache, val refreshed: Boolean,
+                val kept: List<RomCleanUpItem> = emptyList()) : RomCleanUpResult()
 
     /** Nothing to remove, with the reason to show (offline, listing incomplete, ...). Never remove on this. */
     class Unavailable(val reason: String) : RomCleanUpResult()
@@ -33,12 +44,29 @@ internal class RomRemoveReport(val removedUnits: Int, val removedFiles: Int, val
  * copy is never trusted, since a file pushed after it was fetched would look gone); with no server reachable
  * nothing is offered; a file whose index entry was synced after the listing was fetched is never offered;
  * removal deletes the local files and their index entries and records NOTHING in removed-here (the server no
- * longer has them).
+ * longer has them). test5: a game is offered only when every file of it is still the copy that was synced (same
+ * content hash as its index base); a game patched or otherwise changed here is listed as kept and is never deleted,
+ * and [remove] checks each file again just before deleting it.
  */
 internal object RomCleanUp {
     const val STALE_MS: Long = 24L * 60 * 60 * 1000
     const val EMPTY_TEXT = "Everything on this device that came from the server is still on the server."
     const val OFFLINE_TEXT = "The server can't be reached, so there is nothing to remove right now."
+    const val KEPT_TEXT = "Changed on this device since it was synced, so it is kept"
+
+    /**
+     * True when the device copy of [e] is still the synced one: no file at all (nothing to lose), or the same content
+     * hash as the index base. The cached [RomIndexEntry.hash] is used when size and mtime are unchanged; otherwise
+     * the file is hashed. A size that differs from the entry's, an unreadable file, or no base: changed.
+     */
+    fun unchangedSinceSync(e: RomIndexEntry, now: RomLocalNow?): Boolean {
+        if (now == null || now.size < 0L) return true
+        val base = e.base ?: return false
+        if (now.size != e.size) return false
+        val cached = e.hash
+        val h = if (cached != null && now.mtime > 0L && now.mtime == e.mtime) cached else (try { now.hash() } catch (x: Exception) { null })
+        return h != null && h.equals(base, ignoreCase = true)
+    }
 
     /** True when [fetched] (ISO-8601 UTC text) is more than 24 h before [nowMs] or cannot be read. */
     fun isStale(fetched: String, nowMs: Long): Boolean {
@@ -60,6 +88,8 @@ internal object RomCleanUp {
         refresh: () -> RomServerIndexCache?,
         isIgnored: (String) -> Boolean = { false },
         sheets: Map<String, String> = emptyMap(),
+        /** The device copy of an entry now (test5); null function: no check (tests of the listing rules only). */
+        localNow: ((RomIndexEntry) -> RomLocalNow?)? = null,
     ): RomCleanUpResult {
         @Suppress("UNUSED_VARIABLE") val unused = cache
         val use = (try { refresh() } catch (e: Exception) { null }) ?: return RomCleanUpResult.Unavailable(OFFLINE_TEXT)
@@ -83,7 +113,10 @@ internal object RomCleanUp {
                 // synced (pushed or fetched) after this listing was made: the listing is older than the file
                 !RomSyncPlan.isoAfter(it.synced, use.fetched)
         }
-        return RomCleanUpResult.Ready(group(gone, sheets), use, refreshed)
+        val all = group(gone, sheets)
+        if (localNow == null) return RomCleanUpResult.Ready(all, use, refreshed)
+        val (offer, kept) = all.partition { g -> g.files.all { unchangedSinceSync(it, try { localNow(it) } catch (x: Exception) { RomLocalNow(0L, 0L) { null } }) } }
+        return RomCleanUpResult.Ready(offer, use, refreshed, kept)
     }
 
     /** Index entries this device synced (a base exists) that still have a local file. */
@@ -130,6 +163,8 @@ internal object RomCleanUp {
         items: List<RomCleanUpItem>,
         index: RomSyncIndex,
         store: RomSyncStore?,
+        /** test5: the device copy now; a file that changed since its sync is not deleted (it stays, listed as failed). */
+        localNow: ((RomIndexEntry) -> RomLocalNow?)? = null,
         delete: (RomIndexEntry) -> Boolean,
     ): RomRemoveReport {
         var units = 0
@@ -140,7 +175,10 @@ internal object RomCleanUp {
         for (g in items) {
             var allOk = true
             for (e in g.files) {
-                val ok = try { delete(e) } catch (x: Exception) { false }
+                val now = if (localNow == null) null else (try { localNow(e) } catch (x: Exception) { RomLocalNow(0L, 0L) { null } })
+                // No file there now: only the index entry goes (nothing is deleted on a file that could not be checked).
+                val ok = if (now != null && now.size < 0L) true
+                    else (localNow == null || unchangedSinceSync(e, now)) && try { delete(e) } catch (x: Exception) { false }
                 if (ok) {
                     index.remove(e.path)
                     gone.add(e.path)

@@ -148,4 +148,56 @@ class RomTest5Test {
         assertTrue(dav.rangeCalls.none { it.path.endsWith("G.cue") })
         assertNotNull(q.get(c))
     }
+
+    // ------------------------------------------------------------ 2. Clean Up never deletes a copy changed on this device
+
+    private val cleanNow = java.time.Instant.parse("2026-12-19T12:00:00Z").toEpochMilli()
+
+    private fun cleanListing(paths: List<String>): RomServerIndexCache {
+        val files = paths.joinToString(",") { """{"path":"$it","size":100,"hash":"samp1:aa","etag":"\"e\"","mtime_ns":1,"unit":null,"ignored":null}""" }
+        return RomServerIndexCache.fromBody("\"x\"", "2026-12-19T11:00:00Z", """{"complete":true,"files":[$files]}""")
+    }
+
+    private fun synced(path: String, size: Long = 100, mtime: Long = 5L, base: String = "sha256:base") =
+        RomIndexEntry(path, "/sd/$path", size, mtime, base, base, "downloaded", "2026-12-01T10:00:00Z")
+
+    @Test fun cleanUpNeverOffersAGameChangedOnThisDeviceSinceItsSync() {
+        val idx = RomSyncIndex("https://pc")
+        for (p in listOf("psx/Patched.chd", "psx/Same.chd", "psx/Bigger.chd", "psx/Disc/G.cue", "psx/Disc/G.bin")) idx.put(synced(p))
+        var hashed = ArrayList<String>()
+        val now = mapOf(
+            "psx/Patched.chd" to RomLocalNow(100, 9L) { hashed.add("Patched"); "sha256:patched" },   // same size, new content
+            "psx/Same.chd" to RomLocalNow(100, 5L) { hashed.add("Same"); "sha256:base" },            // untouched: cached hash
+            "psx/Bigger.chd" to RomLocalNow(150, 9L) { hashed.add("Bigger"); "sha256:x" },           // size differs: no hash needed
+            "psx/Disc/G.cue" to RomLocalNow(100, 5L) { "sha256:base" },
+            "psx/Disc/G.bin" to RomLocalNow(100, 7L) { "sha256:patchedbin" },                       // one changed file keeps the whole game
+        )
+        val sheets = mapOf("psx/Disc/G.cue" to "FILE \"G.bin\" BINARY\n")
+        val r = RomCleanUp.load(idx, null, cleanNow, { cleanListing(listOf("snes/x.sfc")) }, sheets = sheets, localNow = { now[it.path] }) as RomCleanUpResult.Ready
+        assertEquals(listOf("psx/Same.chd"), r.items.flatMap { it.files }.map { it.path })
+        assertEquals(setOf("psx/Patched.chd", "psx/Bigger.chd", "psx/Disc/G.cue", "psx/Disc/G.bin"), r.kept.flatMap { it.files }.map { it.path }.toSet())
+        assertFalse(hashed.contains("Same"))                     // size and mtime unchanged: the cached hash decides
+        assertFalse(hashed.contains("Bigger"))
+        // A file unreadable now is kept, never offered
+        val r2 = RomCleanUp.load(idx, null, cleanNow, { cleanListing(listOf("snes/x.sfc")) }, localNow = { e -> if (e.path == "psx/Same.chd") RomLocalNow(100, 6L) { null } else now[e.path] }) as RomCleanUpResult.Ready
+        assertTrue(r2.items.none { it.files.any { f -> f.path == "psx/Same.chd" } })
+    }
+
+    @Test fun cleanUpRemoveChecksTheCopyAgainJustBeforeDeleting() {
+        val idx = RomSyncIndex("https://pc")
+        idx.put(synced("psx/A.chd"))
+        val r = RomCleanUp.load(idx, null, cleanNow, { cleanListing(listOf("snes/x.sfc")) }, localNow = { RomLocalNow(100, 5L) { "sha256:base" } }) as RomCleanUpResult.Ready
+        assertEquals(1, r.items.size)
+        val deleted = ArrayList<String>()
+        // patched between the list and REMOVE
+        val rep = RomCleanUp.remove(r.items, idx, null, localNow = { RomLocalNow(100, 8L) { "sha256:new" } }) { deleted.add(it.path); true }
+        assertTrue(deleted.isEmpty())
+        assertEquals(listOf("psx/A.chd"), rep.failedPaths)
+        assertNotNull(idx.get("psx/A.chd"))
+        // gone from the device meanwhile: only the index entry goes, no delete is attempted
+        val rep2 = RomCleanUp.remove(r.items, idx, null, localNow = { RomLocalNow(-1, 0L) { null } }) { deleted.add(it.path); true }
+        assertTrue(deleted.isEmpty())
+        assertEquals(1, rep2.removedFiles)
+        assertNull(idx.get("psx/A.chd"))
+    }
 }
