@@ -165,7 +165,7 @@ Source: `docs/rom-sync-spec/RESUME.md` (round 3b "open from the re-review"), `CH
 ### Design
 Keep the URI-named file as the only thing the shelf reads (no Rust change, no risk to drawing) and add an **identity index** that lets a label follow its game:
 1. **Identity** of a cart = `platform | file name, case-folded | size in bytes` (all three are already in `rom-library-cache-v1.json`: `K/HomeCartLabels.kt:286-301`). Cheap for discs (no hashing of a 4 GB image), exact for a move or a re-added folder. A renamed file is a new identity (it refetches, as today). Open decision D5 offers the looser title-key variant.
-2. **Index** `Labels/index-v1.tsv`: `identity <TAB> key <TAB> uri` (written with the fsynced atomic writer of 2a). Rebuilt on the label worker before the passes run (`MainActivity.startAutoCartLabels`): every current cart that has a label file records its identity.
+2. **Index** `Labels/index-v1.tsv`: `identity <TAB> key <TAB> uri` (written with the `AtomicFile` writer the label code already uses, `K/HomeCartLabels.kt:361-372`; no dependency on 2a). Rebuilt on the label worker before the passes run (`MainActivity.startAutoCartLabels`): every current cart that has a label file records its identity.
 3. **Adopt**: a current cart with no label file whose identity is in the index under another key that still has a file: if no current cart uses that old key, **rename** the png and its `.title/.kind/.picked` sidecars and the `disc-covers/` file to the new key; if another current cart still uses it (the same ROM in two folders), **copy** them. Then each pass carries its state from the old URI to the new one (`HomeCartLabels` state + `home-real-labels/done.json`, `DiscLabels` state, the handheld pass's tried list) through a small `adopt(oldUri, newUri)` each, so nothing is looked up again. Adopted URIs are published with `nativeLabelChanged`.
 4. **One-time salvage of existing orphans** (best effort): for URIs that the passes' state files still list but the library no longer holds, derive the file name from the URI's last path segment and adopt when exactly one current cart of that platform has that name and no label.
 5. Pure planner `LabelAdopt.plan(index, carts, existingKeys) -> List<Move>`; the Android part only renames/copies.
@@ -203,3 +203,143 @@ The entry is in the handoff's 3.0.22 release block ("Approved queue not started:
 | 5d | Shared launch deadline | At launch the "cloud first" check (`K/saves/cloud/android/CloudUi.kt:1340`) and the launch check (`K/saves/cloud/CloudSync.kt:1156`) each get the whole LAUNCH CHECK BUDGET, so a dead server can hold a launch for about twice the budget; the state check already subtracts time spent (`K/saves/cloud/android/CloudStatesUi.kt:680`). | verified that each takes the full budget; that they run back to back for one launch is **not traced** | One deadline object created in `beforeLaunch` and passed to all three. | sonnet |
 
 Files (all four): `K/saves/SaveNameCleanup.kt`, `K/saves/cloud/CloudCancel.kt`, `K/saves/cloud/MiniHttp.kt`, `K/saves/cloud/CloudSync.kt` (launch budget parameter only), `K/saves/cloud/android/CloudUi.kt`, their tests. Risk: low each; 5d touches the launch path (never block a launch: on any doubt, proceed). On-device: dead-server launch timed with a stopwatch (5d), CANCEL SYNC with the server unplugged (5b, 5c).
+
+---
+
+## 6. Unified manual save states
+
+### What was agreed
+One line, repeated in the handoff (3.0.20 block, 3.0.21 queue item 4): **"Unify manual save states: slot number as metadata, same-slot pull, slot-level conflicts with the cards, per-slot history in Cloud Copies, choose slot on pull."** No longer text exists in the repo or the handoff; the owner's fuller decisions may be in the Project doc `claude/slot-aj-save-sync.md`, which this session could not read (no Projects tool). The design below implements those five clauses and nothing more; D7 lists what the owner must confirm.
+
+### Current behaviour (verified, `docs/cloud-states.md` section 5)
+- A manual state is an immutable object `slot-saves/_states/<Core>/<stem>.m-<sha24>.state` + `.meta` + `.png`, create-only (`K/saves/cloud/CloudStateSlots.kt:18`, `StateMeta` `K/saves/cloud/CloudStates.kt:110-136`: no slot field).
+- Sync is a set union of the newest 10 (`ManualDecide.plan`); a pulled state goes into the first free RetroArch slot, else the oldest unchanged imported one (`ManualSlotPick.pick`). Slot numbers are deliberately ignored ("a per-device accident", section 5.2). There are no conflicts and no questions; a local delete sticks through the `known` list.
+- Result: slot 3 on the Odin and slot 3 on the Thor are unrelated states, and overwriting a slot on one device leaves the old content on the other as an extra Polaroid.
+
+### Design
+Objects stay immutable and content-addressed (no server change, no DELETE/MOVE). A small mutable **slot table** per game adds the numbering:
+1. **Slot number as metadata.** `slot-saves/_states/<Core>/<stem>.slots`: header `slot-state-slots 1`, then lines `slot <TAB> sha24 <TAB> made <TAB> device <TAB> set-at` , newest first per slot, at most 10 lines per slot (0..9). The first line of a slot is its **head**; the rest is its history. Written create-only the first time, afterwards only with `If-Match` (compare-and-swap; 412 = re-read and re-plan once). New sidecars also carry `slot=<n>` (informational).
+2. **Three-way per slot.** The state index gains `S <TAB> core <TAB> stem <TAB> slot <TAB> sha` (the base: what both sides held in that slot at the last sync). Pure `SlotDecide.decide(local, base, head)`:
+
+   | Local slot | Cloud head | Action |
+   |---|---|---|
+   | = head | | record base |
+   | = base, head differs | | **same-slot pull**: the head's object replaces this slot (the old content is on the server and is also kept in the local state backups first) |
+   | differs from base, head = base | | push the object (if missing), then CAS the head |
+   | both differ, not equal | | **ASK** with the CHOOSE A SAVE STATE cards (pictures, time, device): KEEP CLOUD / KEEP THIS DEVICE / KEEP BOTH (only when a slot is free on both sides) / LATER |
+   | empty, base set (deleted here) | any | nothing: deletes never propagate; the slot is marked "forgotten" until the head changes again |
+   | set, no base, head empty | | push + CAS (a new state) |
+   | empty, no base, head set | | pull into the same slot |
+3. **Per-slot history in Cloud Copies.** The Cloud Copies page groups manual states by slot from the table (head + history, with pictures from the existing `.png`); objects no table mentions (uploaded by 3.1.0 or older) are listed under "Other states".
+4. **Choose slot on pull.** Restoring any copy from Cloud Copies asks for the destination slot (default: its own). A replaced local state is backed up first, as every install does today. The restored slot becomes a local change and is pushed as the new head by the normal rule.
+5. **First unified sync of a game (migration).** No table on the server: this device creates it from its own slots (CAS create-only). Table exists and this device has no bases: match by content first (same sha in the same slot = base; same sha in another slot = this device moves its slot file to the cloud's number when that number is free here, otherwise leaves it and treats it as a new local state in a free slot); remaining local-only states take free cloud slots; a clash with no free slot is the ASK above. Nothing is asked when a free slot exists.
+6. **Mixed fleet.** A 3.1.0 device keeps doing the union and never writes the table: its uploads appear as "Other states" and are placed by the first updated device that pulls them (free slot, then table). Document "update every device" as in `docs/cloud-saves.md` 11.4.
+7. Guards kept: same ROM (`rom=`), same core, never during play, clock-skew rule, 64 MiB per-game cap, ring guard, MANUAL mode and per-game pause. `prune_versions.py --states` must keep every object a `.slots` table names.
+
+### Files
+`K/saves/cloud/CloudStateSlots.kt` (table format, `SlotDecide`, plan), `K/saves/cloud/CloudStateSlotSync.kt` (push/pull/CAS), `K/saves/cloud/CloudStates.kt` (index `S` records, report, the ask queue), `K/saves/cloud/CloudCopies.kt`, `K/saves/cloud/android/CloudManualStatesUi.kt` (slot move, backup before replace), `K/saves/cloud/android/CloudStatesUi.kt` (cards), `K/saves/cloud/android/CloudUi.kt` + `CloudUiLogic.kt` (Cloud Copies page, slot picker), `K/ManualStateLinks.kt` (link follows a moved slot), `tools/save-server/prune_versions.py` + test, fixtures, `docs/cloud-states.md` (new section 8, three levels), `CHANGELOG.md`. No Rust change (the launch import already turns slot files into Polaroids).
+
+### Tests (JVM, fake WebDAV)
+`SlotDecide` table; table parse/format/cap/torn file; CAS race (two devices set one head: second re-plans and asks); same-slot pull replaces only an unchanged slot; both-changed asks and each answer resolves (stale answers re-ask); KEEP BOTH; local delete never clears the head and is not pulled back; migration by content incl. the move; old-client objects; ring guard and cap still hold; Cloud Copies grouping; restore to a chosen slot. Python: prune keeps table-named objects.
+
+### On-device checks
+Two devices: save in slot 2 on A, sync, B shows it in slot 2; overwrite slot 2 on B, sync, A's slot 2 follows and the old one is in Cloud Copies > slot 2 history; overwrite on both, get the cards; delete on A, B keeps it and A does not get it back; restore an old copy into slot 5.
+
+### Risk and migration
+**High**: user-visible save states are replaced automatically for the first time (same-slot pull). Mitigations: only an unchanged-since-sync slot is ever replaced; a local backup is taken before every replace; objects on the server are never removed. Migration is lazy per game and never asks while a free slot exists.
+
+### Model
+**opus** designs the final table and decision code and implements the engine; sonnet may do the Cloud Copies page and texts after the engine is reviewed. Two Opus reviews (engine, then UI). Size: large.
+
+---
+
+## 7. Fast-forward audio time-stretching
+
+### Current behaviour (verified)
+- While fast-forwarding, the core's PCM for every emulated frame is queued (`R/runtime.rs:9014-9040`) and the Java writer plays it faster: Android's own stretch first (`PlaybackParams.setSpeed`, pitch 1.0, `K/MainActivity.kt:2509-2521`); when the device refuses it (Odin 3: "arguments out of range") it falls back to a raised sample rate, which raises the pitch (`:2530-2543`); if that is refused too, FF is silent. A low-latency track never takes playback parameters, so FF recreates the track (`:2439`, `:2504-2506`).
+- 3.0.22 made Fast Forward Sound default to Off on fresh installs because of the raised pitch (`docs/koko-parked.md`).
+
+### Design
+1. New `R/audio_stretch.rs`: a streaming **WSOLA** time compressor for interleaved stereo `i16`. Window about 20 ms, 50 % overlap (Hann), similarity search of +/-5 ms on a mono, 4x-decimated copy; input hop = output hop x speed; speed 1.25 to 6.0, changeable between calls; `process(&[i16], speed, &mut Vec<i16>)`, `reset()`. No allocation after start (fixed ring buffers). About 200 lines.
+2. Mode flag from Kotlin: `nativeFastAudioMode(mode)` replaces the boolean `nativeFastAudioSupported` (kept as a wrapper): 0 muted, 1 Android stretch, 2 raised pitch, 3 **slot stretch**. When Android refuses the stretch, Kotlin selects mode 3, leaves the track at 1x (no `setPlaybackRate`), and reports the track's sample rate.
+3. In mode 3 the runtime runs the committed PCM through the stretcher before `enqueue_pcm_bounded` (same place, same FIFO limit); when FF ends it calls `reset()` and the normal path continues. Mode 2 stays as the fallback if the stretcher reports an overrun (output late by more than the FIFO limit twice in a second).
+4. Phase 2 (optional, same package if cheap): with mode 3 a low-latency track does not need to be recreated for FF.
+
+### Files
+New `R/audio_stretch.rs`; `R/lib.rs` (mod), `R/runtime.rs` (the queue block only), `R/runtime/jni_exports.rs` (mode export), `K/MainActivity.kt` (the FF audio block only), `docs/` (short three-level note, new `docs/ff-audio-stretch.md`), `CHANGELOG.md`.
+
+### Tests (Rust, no device)
+Output length = input / speed within one window for 1.5, 2, 3, 4, 6x; a 440 Hz sine keeps its frequency within 1 % (zero-crossing count) at each speed; no click: largest sample-to-sample step on a sine stays below a bound; stereo stays aligned (identical L/R in, identical out); chunking invariance (feeding 137-sample pieces gives the same output as one call); silence in, silence out; speed change mid-stream keeps continuity; `reset()` clears the tail.
+
+### On-device checks
+Odin 3 (the device that refuses Android's stretch): FF at 2x, 3x, 4x, 6x in a GBA and a SNES game with music: pitch normal, no crackle, no growing delay after 60 s; Debug Log line `FF audio: speed=..., slot stretch`. One device where Android's stretch works: unchanged (mode 1).
+
+### Risk
+Medium: real-time audio path; a bug is heard at once but touches nothing persistent. Quality falls above about 4x (documented). No migration; the Fast Forward Sound default stays Off (D8).
+
+### Model
+sonnet implements, **Opus reviews** (the handoff asked for an Opus review of this one). Size: medium.
+
+---
+
+## 8. koko parameter page
+
+### Current behaviour (verified)
+- A koko preset's values are resolved as pragma default -> preset -> user -> forced (`crates/slot-gfx/src/koko/manifest.rs:700-706`); the "user" list is `KokoSpec.params` (`crates/slot-gfx/src/koko/mod.rs:43-48`). The only source of user values today is the Curvature row (`Settings::koko_curve_params`, `R/settings.rs:254-258`, key 160), one setting for every system (`R/runtime.rs:5683`).
+- The manifest already carries each parameter's default, min, max and step (`manifest.rs:162-166`). There is no page to change any other parameter.
+
+### Design (from `docs/koko-parked.md`, "Parameter page")
+- Pause > Screen, shader Custom: a row **Shader Settings** opens a page with a curated list: DO_VIGNETTE, V_SIZE, DO_SPOT, S_POWER, the PIXELGRID mask strength, HALO power, BLOOM power, GAMMA_OUT, TEMPERATURE, SATURATION, NTSC_MIX (exact ids taken from the bundle's manifest; a name the installed bundle lacks is not shown). Curvature (DO_CURVATURE, GEOM_WARP_X/Y) stays on its existing row (D9).
+- Each row: value "Preset" (no override) or a number; left/right steps by the manifest step within min..max; a **Reset to Preset** row clears the page. Changes apply live (`apply_koko`; the runner keeps its programs and rewrites uniforms).
+- Storage: `Settings.koko_params: BTreeMap<koko_key, BTreeMap<param id, f32>>` (`#[serde(default)]`), plus a per-game override beside `screen_custom` in `R/emulation.rs`. Order handed to the runner: Curvature row values, then the page's (the page wins when both name one id; with D9's default they never overlap).
+- Values are stored by parameter id, so a newer bundle that drops an id simply ignores it (`resolve_values` already skips unknown ids).
+
+### Files
+`R/settings.rs`, `R/emulation.rs`, `R/runtime.rs` (+ a new `R/runtime/koko_page.rs` for the page, to keep `runtime.rs` edits small), `R/runtime/ui_feedback_tests.rs`, `crates/slot-gfx/src/koko/mod.rs` only if the preset list must expose parameter metadata to the UI (a read-only accessor), `docs/koko-mode-s.md`, `CHANGELOG.md`.
+
+### Tests (Rust)
+Settings round trip and old-file load; step and clamp per manifest; "Preset" removes the entry; per-game override beats per-system; unknown id ignored; the spec handed to the runner contains the merged list in order; page rows only for ids the fixture manifest has; the row is absent without a bundle (public build).
+
+### On-device checks
+Personal build, SNES game, Custom: change Saturation and Vignette, see it live; Reset to Preset; set a per-game value and confirm another game keeps the system's; frame time in the Debug Log `koko` lines unchanged.
+
+### Risk
+Low (personal builds only: the public APK has no bundle and never shows Custom). Model: **sonnet**. Size: medium.
+
+---
+
+## 9. Global default shader preset
+
+### Current behaviour (verified)
+A system with no stored koko preset uses the constant `KOKO_DEFAULT_PRESET = "tv-ntsc"`, else the bundle's first preset (`R/runtime.rs:473`, `:5659-5665`); presets are stored per system (`Settings.koko_presets`, `R/settings.rs:1013-1016`). The player cannot choose the fallback.
+
+### Design
+- `Settings.koko_default: Option<String>` (`#[serde(default)]`). `koko_index` order: the system's own pick -> `koko_default` -> `tv-ntsc` -> first.
+- Set it from the Shader row while it shows Custom: **Y = Use for all systems** (hint text on the row; message "Default Custom preset: <title>"). It sets only the fallback; a system that has its own pick keeps it (D10).
+- `cycle_koko` keeps writing the per-system pick as today.
+
+### Files
+`R/settings.rs`, `R/runtime.rs` (`koko_index`, the Y handler on the Shader row), `R/runtime/ui_feedback_tests.rs`, `docs/koko-mode-s.md`. Tests: order of the four fallbacks; a default that the bundle no longer has falls through; old settings file loads; Y sets it and the message reads right.
+
+### On-device checks
+Set a default on SNES, open a Mega Drive game that never had a pick: it uses the default; a system with its own pick is unchanged.
+
+### Risk: low. Model: **sonnet** (small; same lane as item 10).
+
+---
+
+## 10. Preset name on the Shader row
+
+### Current behaviour (verified)
+The Shader row's value is an index into the static `SETTING_VALUE_NAMES`; for the koko chain it is always the word "Custom" (`R/runtime.rs:1014`, `:1164-1165`). The preset's name is shown only as a passing message when the row is changed or cycled (`:2874-2875`, `:5703`).
+
+### Design
+The row shows `Custom: <preset title>` (the title without a leading "koko ", upper-cased like the other values, shortened with an ellipsis to the row's width). Needs a dynamic value text for one row: add `setting_value_text(key) -> Option<String>` consulted before the static table by the row painter (check `slot_ui`'s menu API takes an owned string; if it only takes `&'static str`, add the owned variant there). L1/R1 cycling updates it at once; the message stays.
+
+### Files
+`R/runtime.rs` (value text), `crates/slot-ui/src/` menu row drawing only if the owned variant is missing, `R/runtime/ui_feedback_tests.rs`. Tests: row text for a stored preset, for the default, after cycling, without a bundle ("Custom" is not offered), a long title is shortened; the two existing tests that assert `SETTING_VALUE_NAMES[26] == "Custom"` keep passing.
+
+### On-device checks
+Pause > Screen on the 551 px Retroid Pocket Classic and the KONKR: the text fits; L1/R1 changes it.
+
+### Risk: low. Model: **sonnet** (small).
