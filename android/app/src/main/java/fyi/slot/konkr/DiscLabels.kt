@@ -69,6 +69,22 @@ internal object DiscLabels {
         }
     }
 
+    /** Labels moved or copied to another URI ([LabelAdopt]): a recorded miss
+     *  goes with them (label worker only). Before the first current state file
+     *  there is nothing to carry. */
+    internal fun adopt(context: Context, moves: List<LabelAdopt.Move>) {
+        val file = File(context.filesDir, STATE)
+        val state = readState(file) ?: return
+        var changed = false
+        for (move in moves) {
+            val old = state.optJSONObject(move.oldUri) ?: continue
+            state.put(move.newUri, JSONObject(old.toString()).put("modified", move.modified))
+            if (!move.copy) state.remove(move.oldUri)
+            changed = true
+        }
+        if (changed) writeAtomic(file, state.toString().toByteArray(Charsets.UTF_8))
+    }
+
     internal data class Disc(
         val uri: String, val platform: String, val title: String, val filename: String,
         val size: Long, val modified: Long,

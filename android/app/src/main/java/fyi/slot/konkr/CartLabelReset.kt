@@ -43,6 +43,9 @@ internal object CartLabelReset {
             ?.map { it.nameWithoutExtension }?.toSet().orEmpty()
         val gone = HashSet<String>()
         var kept = 0
+        // The label cache's index goes too; lines of kept picks stay, so they
+        // still follow their game if its file moves.
+        val index = LabelAdopt.snapshot(filesDir)
         labels.listFiles()?.forEach { file ->
             val key = file.nameWithoutExtension
             if (keepPicks && key in picked) {
@@ -52,6 +55,7 @@ internal object CartLabelReset {
             if (file.extension == "png") gone.add(key)
             file.delete()
         }
+        if (keepPicks) LabelAdopt.retain(filesDir, index, picked)
         CACHES.forEach { File(filesDir, it).deleteRecursively() }
         TRIED.forEach { File(filesDir, it).delete() }
         // The cart faces drawn from the old labels.

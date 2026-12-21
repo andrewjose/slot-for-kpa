@@ -192,6 +192,59 @@ internal object AutoCartLabels {
         return null
     }
 
+    // ------------------------------------------------------- label cache ---
+
+    /** Every cart of the library, of every system. */
+    private fun libraryCarts(context: Context): List<LabelAdopt.Cart> {
+        val rows = readJson(File(context.filesDir, "rom-library-cache-v1.json"),
+            RomLibrary.CACHE_MAX_BYTES.toLong())?.optJSONArray("games") ?: return emptyList()
+        return (0 until rows.length().coerceAtMost(RomLibrary.MAX_ROMS)).mapNotNull { i ->
+            val row = rows.optJSONObject(i) ?: return@mapNotNull null
+            val uri = row.optString("uri")
+            if (!uri.startsWith("content://")) return@mapNotNull null
+            LabelAdopt.Cart(uri, row.optString("platform"), row.optString("filename"),
+                row.optLong("size", -1), row.optLong("modified", -1))
+        }
+    }
+
+    /** The URIs the passes' records still name (salvage of labels orphaned before
+     *  the index): scraped home carts, and checksummed carts with their size. */
+    private fun recordedUris(context: Context): List<LabelAdopt.Orphan> {
+        val out = ArrayList<LabelAdopt.Orphan>()
+        val limit = RomLibrary.CACHE_MAX_BYTES.toLong()
+        readJson(File(context.filesDir, "cart-studio-crc-cache-v1.json"), limit)
+            ?.optJSONObject("records")?.let { records ->
+                records.keys().forEach { uri ->
+                    val size = records.optJSONObject(uri)?.optLong("size", -1) ?: -1L
+                    if (size > 0) out.add(LabelAdopt.Orphan(uri, size))
+                }
+            }
+        readJson(File(context.filesDir, "${HomeCartLabels.REAL_DIR}/done.json"), limit)
+            ?.let { done -> done.keys().forEach { out.add(LabelAdopt.Orphan(it)) } }
+        return out
+    }
+
+    private fun readJson(file: File, limit: Long): JSONObject? = try {
+        file.takeIf { it.isFile && it.length() in 1..limit }
+            ?.readText(Charsets.UTF_8)?.let(::JSONObject)
+    } catch (_: Exception) { null }
+
+    /**
+     * Before (and after) the passes, offline: hands the labels of moved or
+     * re-added ROMs to their new URIs and records which game each label is
+     * ([LabelAdopt]). Label worker only. `onChanged`: a cart that got a label.
+     */
+    fun adopt(context: Context, onChanged: (String) -> Unit) {
+        val moves = LabelAdopt.run(context.filesDir, libraryCarts(context),
+            { recordedUris(context) }) { done ->
+            HomeCartLabels.adopt(context, done)
+            DiscLabels.adopt(context, done)
+        }
+        if (moves.isEmpty()) return
+        Log.i(TAG, "LABEL_ADOPTED count=${moves.size} copied=${moves.count { it.copy }}")
+        moves.forEach { onChanged(it.newUri) }
+    }
+
     /** Returns true if more bounded foreground work is pending, including retries. */
     fun fill(context: Context, shouldContinue: () -> Boolean, onSaved: (String) -> Unit,
              only: String? = null): Boolean {

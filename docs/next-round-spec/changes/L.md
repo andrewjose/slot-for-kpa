@@ -3,6 +3,8 @@
 ## Changelog lines
 - Neo Geo Pocket / WonderSwan: old box art no longer lingers on a cart. It is cleared from the shelf at once, stays cleared after a restart, and R1 (Rescrape label) no longer puts it back.
 
+- A ROM that is moved, or whose folder is removed and added again, keeps its label (your own picks included) without downloading it again.
+
 ## 1. NGP/NGPC (and WS) carts could still show old box art
 
 ### Plain
@@ -33,3 +35,30 @@ Which cause the owner's carts hit is not known (no log of them exists).
 
 ### On the device
 NGP carts with box art, after one launch and one restart: scan or text. R1 on a text cart stays text. No `reason=differs` for carts never picked. A picked label stays.
+
+## 4. Path-independent label cache (D5: exact identity)
+
+### Plain
+Move a game, or remove its folder and add it again, and its label comes along at once, offline. A renamed file counts as a different game. A label you removed stays removed, and a cart that already has a label is never written over.
+
+### Engineer
+The shelf still reads only `Labels/<hash of the ROM's URI>.png`. A small index, `Labels/index-v1.tsv` (`identity, key, uri`), remembers which game each label is; identity is platform + file name (case-folded) + size. On the label worker, before the passes (and again after them, to record new labels):
+
+- a cart with no label that the index has never seen takes the label of the same identity: renamed if no listed cart wears it, else copied. Of several, a picked one wins, then the newest.
+- the passes' "already looked up" records move with it, so nothing is fetched again.
+- on the very first run, labels orphaned earlier are matched by file name, only when exactly one cart without a label has it (and the size matches, where recorded).
+
+Trade-off: two different files with the same platform, name and size would share a label. No Rust change for this item.
+
+### Deep
+- `LabelAdopt` (pure Kotlin): `salvage`, `plan`, `record`, `run`. Sidecars `.title .kind .picked` and `disc-covers/<key>.png` travel with the png; sidecars are copied first and the source is removed last, so a cut-off run repeats cleanly.
+- "Removed stays removed": `record` keeps the line of a listed cart whose label file is gone, and `plan` skips every key the index already holds. This also stops a twin copying back box art that item 1 just dropped.
+- A torn line is rejected because the key must equal `FNV-1a(uri)`.
+- `HomeCartLabels.adopt` carries `home-labels-v1.json` and `done.json`; `DiscLabels.adopt` carries `disc-labels-v3.json`. The GB/GBA pass keeps no per-URI state on disk.
+- Salvage sources: `home-real-labels/done.json` and `cart-studio-crc-cache-v1.json` (miss records have no label to salvage).
+- Redo All Labels clears the index, except lines of kept picks (slight extension of the spec, so kept picks still follow their game).
+- Differences from the spec text: a picked label outranks a newer automatic one; the index is written with tmp + rename in `LabelAdopt` (not `AtomicFile`, to keep it JVM-testable).
+- Not carried (as before): per-game core and emulation settings, Cart Studio shells, favourites, recents.
+
+### On the device
+Label a PS1 disc and pick a Cart Studio label for an N64 game, move both (and separately remove and re-add the ROM folder), Refresh Library: both labels are there with no art fetch lines in the Debug Log; `LABEL_ADOPTED count=N` appears.

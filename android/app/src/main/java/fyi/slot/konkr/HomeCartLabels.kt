@@ -72,6 +72,29 @@ internal object HomeCartLabels {
             Log.w(TAG, "Could not forget the label state of one cart", error)
         }
     }
+    /** Labels moved or copied to another URI ([LabelAdopt]): what was already
+     *  looked up stays looked up (label worker only). */
+    internal fun adopt(context: Context, moves: List<LabelAdopt.Move>) {
+        val state = state(context)
+        val real = realDone(context)
+        var misses = false
+        var labelled = false
+        for (move in moves) {
+            state.optJSONObject(move.oldUri)?.let { old ->
+                state.put(move.newUri, JSONObject(old.toString()).put("modified", move.modified))
+                if (!move.copy) state.remove(move.oldUri)
+                misses = true
+            }
+            if (real.has(move.oldUri)) {
+                real.put(move.newUri, real.get(move.oldUri))
+                if (!move.copy) real.remove(move.oldUri)
+                labelled = true
+            }
+        }
+        if (misses) saveState(context, state)
+        if (labelled) writeAtomic(File(context.filesDir, REAL_DONE), real.toString().toByteArray(Charsets.UTF_8))
+    }
+
     /** Set when ScreenScraper refuses slot.'s credentials or closes its API. */
     @Volatile private var closedUntil = 0L
 
