@@ -1509,11 +1509,22 @@ impl GameSession {
         self.layouts[0].as_ref().and_then(|layout| layout.shoulders)
     }
 
+    /// Port 1's C / Z role (as L1 / R1's).
+    pub fn cz_role(&self) -> Option<crate::controls::ShoulderRole> {
+        self.layouts[0].as_ref().and_then(|layout| layout.cz)
+    }
+
     /// slot.'s buttons on `port` as the core reads them on `frame`.
     fn pad(&self, port: usize, buttons: ButtonMask, turbo: bool, frame: u32) -> ButtonMask {
         let pad = match &self.layouts[port] {
             Some(layout) => ButtonMask(layout.apply(buttons.0, frame)),
-            None => pad_buttons(self.full_pad, buttons, turbo, frame),
+            // Without Controls the core gets slot.'s buttons as they are, but
+            // never C or Z: their bits are L3 and R3 to a core.
+            None => {
+                let cz = if self.share_platform == Platform::Psx { 0 }
+                    else { crate::controls::bit::C | crate::controls::bit::Z };
+                pad_buttons(self.full_pad, ButtonMask(buttons.0 & !cz), turbo, frame)
+            }
         };
         // An FDS disk change's L / R, after Controls took L1 / R1 away.
         let disk = if port == 0 { self.fds.as_ref().map_or(0, |d| d.bits(frame)) } else { 0 };

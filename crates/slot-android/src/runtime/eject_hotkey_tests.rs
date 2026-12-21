@@ -90,3 +90,48 @@ fn a_select_released_in_the_game_menu_is_not_left_held() {
     engine.game = None;
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_game_button_as_the_hotkey_button_still_reaches_the_game_when_tapped() {
+    // Upstream's test (#158), adapted.
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.overlay = ShelfOverlay::None;
+    assert!(engine.controls.hotkeys.set_button(108));
+    assert!(engine.custom_hotkey(108, true));
+    assert_eq!(engine.buttons & ButtonMask::START, 0, "held, it waits for a hotkey");
+    assert!(engine.custom_hotkey(108, false));
+    assert_ne!(engine.buttons & ButtonMask::START, 0, "the tap is the game's");
+    assert_ne!(engine.held_releases & ButtonMask::START, 0, "let go after the frame");
+    engine.buttons = 0; engine.unseen_presses = 0; engine.held_releases = 0;
+    // START + C, no hotkey: both reach the game.
+    assert!(engine.custom_hotkey(108, true));
+    assert!(!engine.custom_hotkey(98, true));
+    assert_ne!(engine.buttons & ButtonMask::START, 0);
+    assert!(engine.custom_hotkey(108, false));
+    assert!(engine.hk_releases.is_empty());
+    engine.buttons = 0; engine.unseen_presses = 0; engine.held_releases = 0;
+    // START + R1 is Save State: START never reaches the game.
+    assert!(engine.custom_hotkey(108, true));
+    assert!(engine.custom_hotkey(103, true));
+    assert_eq!(engine.hk_releases.get(&103), Some(&crate::controls::Action::SaveState));
+    assert!(engine.custom_hotkey(103, false));
+    assert!(engine.custom_hotkey(108, false));
+    assert_eq!(engine.buttons & ButtonMask::START, 0);
+    // Y + SELECT, no hotkey: SELECT is only the game's button.
+    assert!(engine.controls.hotkeys.set_button(100));
+    assert!(engine.custom_hotkey(109, true));
+    assert_ne!(engine.buttons & ButtonMask::SELECT, 0);
+}
+
+#[test]
+fn start_select_saves_and_ejects_when_start_is_the_hotkey_button() {
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.overlay = ShelfOverlay::None;
+    assert!(engine.controls.hotkeys.set_button(108));
+    assert!(engine.custom_hotkey(108, true));
+    assert!(engine.custom_hotkey(109, true), "SELECT is the hotkey's, not the game's");
+    assert_eq!(engine.buttons & (ButtonMask::SELECT | ButtonMask::START), 0);
+    assert!(!engine.hk_mod_down && engine.hk_releases.is_empty());
+}

@@ -224,14 +224,25 @@ impl Engine {
     /// Hotkey Button), so it doesn't reach the game.
     pub(super) fn custom_hotkey(&mut self, code: i32, pressed: bool) -> bool {
         let button = self.controls.hotkeys.hotkey_button();
+        // A Hotkey Button that is also a game button: its own joypad bit, 0
+        // for L3 / R3, which stay slot.'s as a Hotkey Button.
+        let mask = if matches!(button, 106 | 107) { 0 }
+            else { super::game_controls(button, self.controls.hotkeys.disc) };
         if !pressed {
             if let Some(action) = self.hk_releases.remove(&code) {
                 self.run_hotkey(action, false);
                 return true;
             }
             if button != 0 && code == button {
-                self.hk_mod_down = false;
-                if button == 109 {
+                let was_down = std::mem::replace(&mut self.hk_mod_down, false);
+                if button != 109 && mask != 0 {
+                    // Pressed in a menu (B, START...): the menu's release.
+                    if !was_down && !matches!(self.overlay, ShelfOverlay::None) { return false; }
+                    // As SELECT: one that made no hotkey is the game's (a
+                    // tap); one held into the game is let go there.
+                    if was_down && !self.hk_chorded && !self.hk_forwarded { self.slot_bit(mask, true); }
+                    self.slot_bit(mask, false);
+                } else if button == 109 {
                     // A SELECT that made no hotkey is the game's: a tap.
                     if !self.hk_chorded && !self.hk_forwarded {
                         self.buttons |= ButtonMask::SELECT;
@@ -255,8 +266,6 @@ impl Engine {
             self.hk_forwarded = false;
             return true;
         }
-        // Another Hotkey Button: SELECT is only the game's button.
-        if code == 109 { self.slot_bit(ButtonMask::SELECT, true); return true; }
         let boktai = self.game.as_ref().is_some_and(GameSession::solar);
         let action = self.controls.hotkeys.action_for(self.hk_mod_down, code, boktai)
             // A+B+START+SELECT is the Game Boy soft reset: leave it to the game.
@@ -264,17 +273,20 @@ impl Engine {
         if let Some(action) = action {
             if self.hk_mod_down {
                 self.hk_chorded = true;
-                if button == 109 { self.buttons &= !ButtonMask::SELECT; }
+                if mask != 0 { self.buttons &= !mask; }
             }
             self.hk_releases.insert(code, action);
             self.run_hotkey(action, true);
             return true;
         }
-        if self.hk_mod_down && button == 109 && !self.hk_chorded && !self.hk_forwarded {
-            // SELECT + a button that is no hotkey: both reach the game.
+        if self.hk_mod_down && mask != 0 && !self.hk_chorded && !self.hk_forwarded {
+            // The Hotkey Button + a button that is no hotkey: both reach the game.
             self.hk_forwarded = true;
-            self.buttons |= ButtonMask::SELECT;
+            if button == 109 { self.buttons |= ButtonMask::SELECT; } else { self.slot_bit(mask, true); }
         }
+        // Another Hotkey Button: a SELECT that is no hotkey's (START + SELECT
+        // can be one) is only the game's button.
+        if code == 109 { self.slot_bit(ButtonMask::SELECT, true); return true; }
         // L2, R2, L3 and R3 are slot.'s keys, never a game's (but a
         // PlayStation game plays L2 and R2).
         matches!(code, 104..=107) && !(self.controls.hotkeys.disc && matches!(code, 104..=107))
@@ -325,6 +337,10 @@ impl Engine {
             && self.pad_devices.iter().any(|d| d.fp == BUILTIN && d.sticks);
         self.controls.hotkeys.sticks = reported || self.controls.builtin_sticks;
     }
+
+    /// A controller with C and Z is connected (Android says so): the Systems'
+    /// Controls offer a C / Z row.
+    pub(super) fn six_buttons(&self) -> bool { self.pad_devices.iter().any(|d| d.cz) }
 
     /// A key from one of Android's input devices.
     pub(super) fn pad_key(&mut self, device: i32, code: i32, pressed: bool, stick: bool) {
@@ -513,6 +529,19 @@ impl Engine {
                 let scope = self.layout_scope(platform, game);
                 self.controls.map_console(&scope, port, button, slot);
                 self.persist_controls();
+            }
+            Listen::HotkeyButton { .. } => {
+                // The Hotkey Button is Port 1's, as the hotkeys.
+                let Some(slot) = self.controls.slot_code(fp, code, false)
+                    .filter(|_| self.controls.on_port(0) == Some(fp)) else {
+                    self.controls_listen = Some(listen);
+                    return;
+                };
+                if self.controls.hotkeys.set_button(slot) {
+                    self.persist_controls();
+                } else {
+                    set_message(format!("{} can't be the Hotkey Button.", controls::hotkey_key_name(slot)));
+                }
             }
             Listen::Hotkey { action, .. } => {
                 // Hotkeys are Port 1's.
@@ -720,7 +749,7 @@ impl Engine {
             }
             ShelfOverlay::LayoutPort { platform, game, port, row } => {
                 let scope = self.layout_scope(platform, game);
-                let rows = controls::layout_rows(scope.system());
+                let rows = controls::layout_rows(scope.system(), self.six_buttons());
                 let line = rows.get(row).copied().unwrap_or(LayoutRow::Reset);
                 let default_xy = self.default_xy(game);
                 match (code, line) {
@@ -741,6 +770,10 @@ impl Engine {
                     }
                     (21 | 22 | 96, LayoutRow::Xy) => {
                         self.controls.cycle_xy(&scope, port, code != 21, default_xy);
+                        self.persist_controls();
+                    }
+                    (21 | 22 | 96, LayoutRow::Cz) => {
+                        self.controls.cycle_cz(&scope, port, code != 21);
                         self.persist_controls();
                     }
                     (21 | 22 | 96, LayoutRow::Shoulders) => {
@@ -765,9 +798,14 @@ impl Engine {
                     (19 | 20, _) => self.overlay = ShelfOverlay::Hotkeys {
                         row: move_menu_row(row, code, rows.len()),
                     },
-                    (21 | 22 | 96, HotkeyRow::Button) => {
+                    (21 | 22, HotkeyRow::Button) => {
                         self.controls.hotkeys.cycle_button(code != 21);
                         self.persist_controls();
+                    }
+                    // Map: the next button pressed is the Hotkey Button.
+                    (96, HotkeyRow::Button) => {
+                        self.hk_listen_mod = false;
+                        self.controls_listen = Some(Listen::HotkeyButton { until: now + controls::LISTEN_MS });
                     }
                     (96 | 100, HotkeyRow::Action(action)) if action.fixed() => {
                         set_message(format!("{} is always {}.", action.label(),
@@ -856,7 +894,7 @@ impl Engine {
                 let system = scope.system();
                 let listen = self.controls_listen;
                 let default_xy = self.default_xy(game);
-                let rows = controls::layout_rows(system);
+                let rows = controls::layout_rows(system, self.six_buttons());
                 let lines: Vec<ControlsLine> = rows.iter().map(|item| match *item {
                     LayoutRow::Button(button) => {
                         let (slot, own) = self.controls.bind(&scope, port, button);
@@ -871,6 +909,10 @@ impl Engine {
                         let (role, own) = self.controls.xy(&scope, port, default_xy);
                         dim(line("X / Y", role.label().into(), true), own)
                     }
+                    LayoutRow::Cz => {
+                        let (role, own) = self.controls.cz(&scope, port);
+                        dim(line("C / Z", role.cz_label().into(), true), own)
+                    }
                     LayoutRow::Shoulders => {
                         let (role, own) = self.controls.shoulders(&scope, port);
                         dim(line("L1 / R1", role.label().into(), true), own)
@@ -880,7 +922,7 @@ impl Engine {
                 let hints = match (listen, rows.get(row)) {
                     (Some(_), _) => vec![("SLOT", "Cancel")],
                     (None, Some(LayoutRow::Button(_))) => vec![("A", "Map"), ("Y", "Clear"), ("B", "Back")],
-                    (None, Some(LayoutRow::Xy | LayoutRow::Shoulders)) => vec![("SWAP", "Change"), ("B", "Back")],
+                    (None, Some(LayoutRow::Xy | LayoutRow::Cz | LayoutRow::Shoulders)) => vec![("SWAP", "Change"), ("B", "Back")],
                     _ => vec![("A", "Select"), ("B", "Back")],
                 };
                 let single = !controls::takes_port2(system);
@@ -897,7 +939,11 @@ impl Engine {
                 let listen = self.controls_listen;
                 let rows = controls::hotkey_rows();
                 let lines: Vec<ControlsLine> = rows.iter().map(|item| match *item {
-                    HotkeyRow::Button => line("Hotkey Button", hk.button_name().into(), true),
+                    HotkeyRow::Button => line("Hotkey Button", match listen {
+                        Some(l @ Listen::HotkeyButton { .. }) =>
+                            format!("Press a button... {}", l.seconds_left(now)),
+                        _ => hk.button_name().into(),
+                    }, true),
                     HotkeyRow::Action(action) if action.fixed() =>
                         dim(line(action.label(), hk.label(action), false), false),
                     HotkeyRow::Action(action) => line(action.label(), match listen {
@@ -913,7 +959,7 @@ impl Engine {
                 }).collect();
                 let hints = match (listen, rows.get(row)) {
                     (Some(_), _) => vec![("SLOT", "Cancel")],
-                    (None, Some(HotkeyRow::Button)) => vec![("SWAP", "Change"), ("B", "Back")],
+                    (None, Some(HotkeyRow::Button)) => vec![("SWAP", "Change"), ("A", "Map"), ("B", "Back")],
                     (None, Some(HotkeyRow::Action(a))) if a.fixed() => vec![("B", "Back")],
                     (None, Some(HotkeyRow::Action(_))) => vec![("A", "Map"), ("Y", "Clear"), ("B", "Back")],
                     _ => vec![("A", "Select"), ("B", "Back")],

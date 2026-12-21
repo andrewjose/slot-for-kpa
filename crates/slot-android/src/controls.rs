@@ -7,8 +7,8 @@
 //! same when a Bluetooth controller reconnects. A controller's bindings
 //! belong to it, not to its port: they follow it from Port 2 to Port 1.
 //!
-//! slot. itself only ever sees its own sixteen buttons (BUTTONS, as the
-//! Android key codes it has always read) plus the slot. button (MODE), which
+//! slot. itself only ever sees its own eighteen buttons (BUTTONS, as the
+//! Android key codes it reads) plus the slot. button (MODE), which
 //! can't be remapped, so a remapped controller drives the games, the menus
 //! and every shortcut alike. Pure: no Android, no GL.
 #![allow(unexpected_cfgs)]
@@ -25,12 +25,14 @@ pub const LISTEN_MS: u64 = 5_000;
 pub const FILE: &str = "slot-konkr-controls.json";
 
 /// slot.'s own buttons, in the Port page's order, with the Android key code
-/// each has always been read as.
-pub const BUTTONS: [(&str, i32); 16] = [
+/// each is read as. C and Z (BUTTON_C, BUTTON_Z: six-button pads) come last,
+/// so the older buttons keep their places.
+pub const BUTTONS: [(&str, i32); 18] = [
     ("Up", 19), ("Down", 20), ("Left", 21), ("Right", 22),
     ("A", 96), ("B", 97), ("X", 99), ("Y", 100),
     ("L1", 102), ("R1", 103), ("L2", 104), ("R2", 105),
     ("L3", 106), ("R3", 107), ("SELECT", 109), ("START", 108),
+    ("C", 98), ("Z", 101),
 ];
 
 /// slot.'s own menus can't be used without these (BUTTONS' Up, Down, A): A
@@ -55,9 +57,14 @@ pub struct Pad {
 impl Pad {
     pub fn bind(&self, button: usize) -> Option<i32> {
         let (name, default) = BUTTONS[button];
-        match self.binds.get(name).copied().unwrap_or(default) {
-            0 => None,
-            code => Some(code),
+        match self.binds.get(name).copied() {
+            Some(0) => None,
+            Some(code) => Some(code),
+            // Its own key, unless another button has it: a controller saved
+            // before C and Z existed may have given one of their keys to
+            // another button, which keeps it.
+            None if self.binds.values().any(|&code| code == default) => None,
+            None => Some(default),
         }
     }
 
@@ -147,6 +154,9 @@ pub struct Device {
     /// Android says it has L3 and R3.
     #[serde(default)]
     pub sticks: bool,
+    /// Android says it has C and Z: a six-button pad.
+    #[serde(default)]
+    pub cz: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -504,20 +514,23 @@ pub enum Listen {
     Console { port: usize, button: usize, until: u64 },
     /// A hotkey: the Hotkey Button (optional) then a key.
     Hotkey { action: Action, until: u64 },
+    /// The Hotkey Button itself: whichever button is pressed next.
+    HotkeyButton { until: u64 },
 }
 
 impl Listen {
     pub fn until(self) -> u64 {
         match self {
             Listen::Key { until, .. } | Listen::Controller { until, .. }
-            | Listen::Console { until, .. } | Listen::Hotkey { until, .. } => until,
+            | Listen::Console { until, .. } | Listen::Hotkey { until, .. }
+            | Listen::HotkeyButton { until } => until,
         }
     }
     pub fn port(self) -> usize {
         match self {
             Listen::Key { port, .. } | Listen::Controller { port, .. }
             | Listen::Console { port, .. } => port,
-            Listen::Hotkey { .. } => 0,
+            Listen::Hotkey { .. } | Listen::HotkeyButton { .. } => 0,
         }
     }
     /// Whole seconds left, for the countdown: 5 .. 1.
@@ -574,6 +587,11 @@ pub mod bit {
     /// The PlayStation's L2 / R2, the only system that plays them.
     pub const L2: u16 = 1 << 12;
     pub const R2: u16 = 1 << 13;
+    /// slot.'s own C and Z. A joypad has no bit left, so they share L3's and
+    /// R3's, which only a PlayStation game gets (it never gets C or Z). A
+    /// console button reads them only where Controls maps it to them.
+    pub const C: u16 = 1 << 14;
+    pub const Z: u16 = 1 << 15;
 }
 
 /// The name of one of slot.'s buttons, by its bit; "None" for no button.
@@ -582,7 +600,7 @@ pub fn slot_button_name(slot: u16) -> &'static str {
         bit::UP => "Up", bit::DOWN => "Down", bit::LEFT => "Left", bit::RIGHT => "Right",
         bit::A => "A", bit::B => "B", bit::X => "X", bit::Y => "Y",
         bit::L => "L1", bit::R => "R1", bit::SELECT => "SELECT", bit::START => "START",
-        bit::L2 => "L2", bit::R2 => "R2",
+        bit::L2 => "L2", bit::R2 => "R2", bit::C => "C", bit::Z => "Z",
         _ => "None",
     }
 }
@@ -722,6 +740,18 @@ impl ShoulderRole {
         }
     }
 
+    /// The C / Z row's label: C saves and Z loads, so Load / Save reads
+    /// Save / Load there. The first half is still C's.
+    pub fn cz_label(self) -> &'static str {
+        match self { ShoulderRole::States => "Save / Load", other => other.label() }
+    }
+
+    /// The C / Z row's choices: L1 / R1's, but Rewind, which only L1 / R1
+    /// can take.
+    pub fn cz_choices(system: &str, port: usize) -> Vec<ShoulderRole> {
+        Self::choices(system, port).iter().copied().filter(|r| *r != ShoulderRole::Rewind).collect()
+    }
+
     /// slot.'s own shortcuts are Port 1's: the second player only gets buttons.
     pub fn choices(system: &str, port: usize) -> &'static [ShoulderRole] {
         use ShoulderRole::*;
@@ -735,6 +765,10 @@ impl ShoulderRole {
 pub fn spare_xy(system: &str) -> bool { matches!(system, "gba" | "gb" | "gbc" | "nes" | "tgcd" | "ngp") }
 pub fn spare_shoulders(system: &str) -> bool { matches!(system, "gb" | "gbc" | "nes" | "tgcd" | "neogeo" | "ngp") }
 
+/// C / Z row: not where the console's pad has C and Z (Mega Drive), nor on
+/// the PlayStation, whose L3 / R3 take their bits.
+pub fn spare_cz(system: &str) -> bool { SYSTEMS.contains(&system) && !matches!(system, "md" | "psx") }
+
 /// One port's choices at one level. Only what was changed there is kept.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -743,10 +777,14 @@ pub struct PortLayout {
     pub binds: BTreeMap<String, u16>,
     pub xy: Option<XyRole>,
     pub shoulders: Option<ShoulderRole>,
+    /// Append new fields after this one: saved Controls keys are append-only.
+    pub cz: Option<ShoulderRole>,
 }
 
 impl PortLayout {
-    fn is_empty(&self) -> bool { self.binds.is_empty() && self.xy.is_none() && self.shoulders.is_none() }
+    fn is_empty(&self) -> bool {
+        self.binds.is_empty() && self.xy.is_none() && self.shoulders.is_none() && self.cz.is_none()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -776,6 +814,8 @@ pub struct Resolved {
     pub xy: Option<XyRole>,
     /// None where L1 and R1 are console buttons, or play one.
     pub shoulders: Option<ShoulderRole>,
+    /// None where C and Z have no role, or play a console button.
+    pub cz: Option<ShoulderRole>,
 }
 
 impl Resolved {
@@ -800,6 +840,11 @@ impl Resolved {
         match self.shoulders {
             Some(ShoulderRole::TurboAB) => second(bit::L | bit::R, bit::L, bit::R, true),
             Some(ShoulderRole::AB) => second(bit::L | bit::R, bit::L, bit::R, false),
+            _ => {}
+        }
+        match self.cz {
+            Some(ShoulderRole::TurboAB) => second(bit::C | bit::Z, bit::C, bit::Z, true),
+            Some(ShoulderRole::AB) => second(bit::C | bit::Z, bit::C, bit::Z, false),
             _ => {}
         }
         out
@@ -890,6 +935,24 @@ impl Controls {
         (if fits { role } else { default }, false)
     }
 
+    /// C / Z: None until a page chooses.
+    pub fn cz(&self, scope: &Scope, port: usize) -> (ShoulderRole, bool) {
+        let choices = ShoulderRole::cz_choices(scope.system(), port);
+        let fit = |role| if choices.contains(&role) { role } else { ShoulderRole::Off };
+        if let Some(role) = self.layout(scope).and_then(|l| l.ports[port].cz) { return (fit(role), true); }
+        let below = self.levels(scope, port).into_iter().find_map(|level| level.cz);
+        (below.map_or(ShoulderRole::Off, fit), false)
+    }
+
+    pub fn cycle_cz(&mut self, scope: &Scope, port: usize, right: bool) {
+        let (now, _) = self.cz(scope, port);
+        let all = ShoulderRole::cz_choices(scope.system(), port);
+        let at = all.iter().position(|r| *r == now).unwrap_or(0);
+        let next = all[if right { (at + 1) % all.len() } else { (at + all.len() - 1) % all.len() }];
+        self.layout_mut(scope).ports[port].cz = Some(next);
+        self.tidy();
+    }
+
     pub fn cycle_xy(&mut self, scope: &Scope, port: usize, right: bool, default_xy: XyRole) {
         let (now, _) = self.xy(scope, port, default_xy);
         let all = XyRole::ALL;
@@ -934,17 +997,22 @@ impl Controls {
             .then(|| self.xy(&scope, port, default_xy).0);
         let shoulders = (spare_shoulders(system) && !used(bit::L | bit::R))
             .then(|| self.shoulders(&scope, port).0);
-        Resolved { pairs, xy, shoulders }
+        let cz = (spare_cz(system) && !used(bit::C | bit::Z))
+            .then(|| self.cz(&scope, port).0)
+            .filter(|role| *role != ShoulderRole::Off);
+        Resolved { pairs, xy, shoulders, cz }
     }
 }
 
 /// A row of a system's (or a game's) Port page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LayoutRow { Button(usize), Xy, Shoulders, Reset }
+pub enum LayoutRow { Button(usize), Xy, Cz, Shoulders, Reset }
 
-pub fn layout_rows(system: &str) -> Vec<LayoutRow> {
+/// `six_buttons`: a controller with C and Z is connected.
+pub fn layout_rows(system: &str, six_buttons: bool) -> Vec<LayoutRow> {
     let mut rows: Vec<LayoutRow> = (0..console_buttons(system).len()).map(LayoutRow::Button).collect();
     if spare_xy(system) { rows.push(LayoutRow::Xy); }
+    if six_buttons && spare_cz(system) { rows.push(LayoutRow::Cz); }
     if spare_shoulders(system) { rows.push(LayoutRow::Shoulders); }
     rows.push(LayoutRow::Reset);
     rows
@@ -1026,8 +1094,13 @@ pub fn spare_key(key: i32) -> bool { matches!(key, 104..=107) }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Combo { pub modifier: bool, pub key: i32 }
 
-/// The Hotkey Button choices: SELECT, then L3 and R3 where the handheld has them.
+/// The Hotkey Button presets Left / Right step through: SELECT, then L3 and
+/// R3 where the handheld has them. Map (A) takes any other allowed button.
 pub const HOTKEY_BUTTONS: [i32; 3] = [109, 106, 107];
+
+/// The buttons that can be the Hotkey Button: not the D-pad or A (menus need
+/// them), L2 / R2 (Rewind and Fast Forward) or the slot. button.
+pub fn hotkey_button_allowed(key: i32) -> bool { matches!(key, 97..=103 | 106..=109) }
 
 fn yes() -> bool { true }
 
@@ -1073,7 +1146,16 @@ impl Hotkeys {
 
     /// The Hotkey Button in use: SELECT unless L3 or R3 was chosen and exists.
     pub fn hotkey_button(&self) -> i32 {
-        if self.sticks && HOTKEY_BUTTONS.contains(&self.button) { self.button } else { 109 }
+        let present = self.sticks || !matches!(self.button, 106 | 107);
+        if present && hotkey_button_allowed(self.button) { self.button } else { 109 }
+    }
+
+    /// The Hotkey Button <- `key`, pressed while mapping it. False: that
+    /// button can't be the Hotkey Button.
+    pub fn set_button(&mut self, key: i32) -> bool {
+        if !hotkey_button_allowed(key) { return false; }
+        self.button = key;
+        true
     }
 
     /// L3 and R3 set the sun alone (unless one is the Hotkey Button).
@@ -1104,7 +1186,7 @@ impl Hotkeys {
     /// The hotkey of an action that can be changed, if it has one now.
     pub fn combo(&self, action: Action) -> Option<Combo> {
         if action.fixed() { return self.fixed_combos(action).first().copied(); }
-        let combo = self.binds.get(&action).copied().unwrap_or(action.default_combo())?;
+        let combo = self.binds.get(&action).copied().unwrap_or(self.default_combo(action))?;
         let usable = combo.key != self.hotkey_button()
             && (combo.modifier || (spare_key(combo.key) && self.fixed_alone(combo.key).is_none()));
         usable.then_some(combo)
@@ -1154,8 +1236,20 @@ impl Hotkeys {
         if !action.fixed() { self.put(action, None); }
     }
 
+    /// An action's default with this Hotkey Button: the one whose key the
+    /// Hotkey Button took gets SELECT, free now, in its place (START as the
+    /// Hotkey Button: Save and Eject is START + SELECT).
+    fn default_combo(&self, action: Action) -> Option<Combo> {
+        let button = self.hotkey_button();
+        action.default_combo().map(|c| match c {
+            Combo { modifier: true, key } if button != 109 && key == button =>
+                Combo { modifier: true, key: 109 },
+            c => c,
+        })
+    }
+
     fn put(&mut self, action: Action, combo: Option<Combo>) {
-        if combo == action.default_combo() { self.binds.remove(&action); }
+        if combo == self.default_combo(action) { self.binds.remove(&action); }
         else { self.binds.insert(action, combo); }
     }
 
@@ -1355,7 +1449,9 @@ mod tests {
             assert_eq!(controls.slot_code(BUILTIN, code, false), Some(code));
         }
         assert_eq!(controls.slot_code(BUILTIN, MODE, false), Some(MODE));
-        assert_eq!(controls.slot_code(BUILTIN, 98, false), None, "BUTTON_C isn't a slot. button");
+        assert_eq!(controls.slot_code(BUILTIN, 98, false), Some(98), "BUTTON_C is slot.'s C");
+        assert_eq!(controls.slot_code(BUILTIN, 101, false), Some(101), "BUTTON_Z is slot.'s Z");
+        assert_eq!(controls.slot_code(BUILTIN, 188, false), None, "Button 1 isn't a slot. button");
     }
 
     #[test]
@@ -1725,7 +1821,7 @@ mod tests {
     #[test]
     fn names_are_remembered_only_for_controllers_slot_keeps() {
         let mut controls = Controls::default();
-        let device = Device { id: 9, name: "8BitDo SN30 Pro".into(), fp: PAD.into(), sticks: true };
+        let device = Device { id: 9, name: "8BitDo SN30 Pro".into(), fp: PAD.into(), sticks: true, cz: false };
         assert!(!controls.remember(&device), "a controller on no port leaves no trace");
         controls.assign(1, PAD);
         assert!(controls.remember(&device));
@@ -1841,11 +1937,11 @@ mod tests {
     fn port_pages_scroll_with_the_selection() {
         assert_eq!(port_rows(false), vec![PortRow::Controller]);
         let rows = port_rows(true).len();
-        assert_eq!(rows, 20);
+        assert_eq!(rows, 22);
         assert_eq!(scroll_offset(0, rows), 0);
         assert_eq!(scroll_offset(2, rows), 0);
         assert_eq!(scroll_offset(3, rows), 1);
-        assert_eq!(scroll_offset(19, rows), rows - VISIBLE_ROWS);
+        assert_eq!(scroll_offset(21, rows), rows - VISIBLE_ROWS);
         assert_eq!(scroll_offset(3, 4), 0, "a short page never scrolls");
     }
 
@@ -2067,9 +2163,10 @@ mod tests {
     fn mega_drive_buttons_have_their_own_names() {
         let names: Vec<&str> = console_buttons("md").iter().map(|b| b.name).collect();
         assert_eq!(&names[4..], &["A", "B", "C", "X", "Y", "Z", "Mode", "START"]);
-        assert!(layout_rows("md").iter().all(|r| !matches!(r, LayoutRow::Xy | LayoutRow::Shoulders)));
-        assert!(layout_rows("gba").contains(&LayoutRow::Xy));
-        assert!(!layout_rows("gba").contains(&LayoutRow::Shoulders));
+        assert!(layout_rows("md", true).iter()
+            .all(|r| !matches!(r, LayoutRow::Xy | LayoutRow::Cz | LayoutRow::Shoulders)));
+        assert!(layout_rows("gba", false).contains(&LayoutRow::Xy));
+        assert!(!layout_rows("gba", false).contains(&LayoutRow::Shoulders));
         assert!(takes_port2("nes") && !takes_port2("gbc"));
     }
 
@@ -2120,6 +2217,95 @@ mod tests {
         assert_eq!(hk.set(Action::FastForward, Combo { modifier: true, key: 99 }),
             Err(Action::FastForward), "Fast Forward can't change");
         assert!(!hk.is_default());
+    }
+
+    #[test]
+    fn any_allowed_button_can_be_the_hotkey_button() {
+        let mut hk = Hotkeys::default();
+        assert!(hk.set_button(108), "START");
+        assert_eq!(hk.hotkey_button(), 108);
+        assert_eq!(hk.label(Action::GameMenu), "START + X");
+        // START's own hotkey takes SELECT, free now.
+        assert_eq!(hk.label(Action::SaveEject), "START + SELECT");
+        assert_eq!(hk.action_for(true, 109, false), Some(Action::SaveEject));
+        assert!(hk.set_button(100), "Y");
+        assert_eq!(hk.label(Action::SaveEject), "Y + START");
+        assert_eq!(hk.label(Action::Screen), "Y + SELECT");
+        assert!(hk.set_button(98), "C");
+        assert_eq!(hk.label(Action::GameMenu), "C + X");
+        for key in [19, 20, 21, 22, 96, 104, 105, MODE, 0, 42] {
+            assert!(!hk.set_button(key), "{key} can't be the Hotkey Button");
+            assert_eq!(hk.hotkey_button(), 98);
+        }
+        // Left / Right go back to the presets from a mapped button.
+        hk.cycle_button(true);
+        assert_eq!(hk.hotkey_button(), 106);
+        assert!(hk.set_button(109));
+        assert!(hk.is_default());
+    }
+
+    #[test]
+    fn an_old_controls_file_loads_and_keeps_c_where_it_was_mapped() {
+        // Saved before C, Z and the C / Z row existed: C played L1.
+        let json = br#"{"pads":{"builtin":{"binds":{"L1":98}}},
+            "systems":{"snes":{"ports":[{"binds":{},"xy":null,"shoulders":"States"},{}]}},
+            "hotkeys":{"button":106,"binds":{}}}"#;
+        let old: Controls = serde_json::from_slice(&migrate_legacy(json)).unwrap();
+        let old = old.sanitized();
+        assert_eq!(old.hotkeys.button, 106);
+        let pad = &old.pads[BUILTIN];
+        let index = |name| BUTTONS.iter().position(|(n, _)| *n == name).unwrap();
+        assert_eq!(pad.bind(index("L1")), Some(98));
+        assert_eq!(pad.bind(index("C")), None, "L1 keeps the C key");
+        assert_eq!(pad.bind(index("Z")), Some(101));
+        let snes = Scope::System("snes");
+        assert_eq!(old.shoulders(&snes, 0).0, ShoulderRole::States);
+        assert_eq!(old.cz(&snes, 0), (ShoulderRole::Off, false));
+    }
+
+    #[test]
+    fn mega_drive_c_and_z_can_be_a_six_button_pads_own() {
+        let mut controls = Controls::default();
+        let scope = Scope::System("md");
+        let index = |name: &str| console_buttons("md").iter().position(|b| b.name == name).unwrap();
+        // Defaults unchanged: C is played by A, Z by R1.
+        assert_eq!(controls.bind(&scope, 0, index("C")), (bit::A, false));
+        assert_eq!(controls.bind(&scope, 0, index("Z")), (bit::R, false));
+        controls.map_console(&scope, 0, index("C"), bit::C);
+        controls.map_console(&scope, 0, index("Z"), bit::Z);
+        let resolved = controls.resolve("md", None, 0, XyRole::BA);
+        assert_eq!(resolved.apply(bit::C, 0), bit::A);
+        assert_eq!(resolved.apply(bit::Z, 0), bit::R);
+        for system in SYSTEMS {
+            if system == "psx" { continue; }
+            let plain = Controls::default().resolve(system, None, 0, XyRole::BA);
+            assert_eq!(plain.apply(bit::C | bit::Z, 0), 0, "{system}");
+        }
+    }
+
+    #[test]
+    fn c_and_z_take_a_role_only_where_spare_and_shown_with_the_pad() {
+        use ShoulderRole::*;
+        assert!(layout_rows("gb", true).contains(&LayoutRow::Cz));
+        for (system, six) in [("gb", false), ("md", true), ("psx", true)] {
+            assert!(!layout_rows(system, six).contains(&LayoutRow::Cz), "{system}");
+        }
+        let mut controls = Controls::default();
+        let snes = Scope::System("snes");
+        let mut seen = Vec::new();
+        for _ in 0..ShoulderRole::cz_choices("snes", 0).len() {
+            controls.cycle_cz(&snes, 0, true);
+            seen.push(controls.cz(&snes, 0).0);
+        }
+        assert_eq!(seen, [ScreenSize, States, TurboAB, AB, Shader, Off]);
+        controls.layout_mut(&snes).ports[0].cz = Some(AB);
+        let layout = controls.resolve("snes", None, 0, XyRole::BA);
+        assert_eq!((layout.apply(bit::C, 3), layout.apply(bit::Z, 3)), (bit::A, bit::B));
+        controls.layout_mut(&snes).ports[0].cz = Some(States);
+        let layout = controls.resolve("snes", None, 0, XyRole::BA);
+        assert_eq!((layout.cz, layout.apply(bit::C | bit::Z, 0)), (Some(States), 0));
+        controls.map_console(&snes, 0, 4, bit::C);
+        assert_eq!(controls.resolve("snes", None, 0, XyRole::BA).cz, None);
     }
 
     #[test]

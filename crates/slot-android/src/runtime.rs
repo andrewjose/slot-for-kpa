@@ -509,6 +509,8 @@ fn controls(code: i32) -> u16 {
         21 => ButtonMask::LEFT, 22 => ButtonMask::RIGHT,
         96 => ButtonMask::A, 99 => ButtonMask::X,
         102 => ButtonMask::L, 103 => ButtonMask::R,
+        // Six-button pads: slot.'s own C and Z, which Controls can map.
+        98 => crate::controls::bit::C, 101 => crate::controls::bit::Z,
         _ => 0,
     }
 }
@@ -518,6 +520,8 @@ fn disc_controls(code: i32) -> u16 {
     match code {
         104 => ButtonMask::L2, 105 => ButtonMask::R2,
         106 => ButtonMask::L3, 107 => ButtonMask::R3,
+        // Their bits are L3's and R3's here.
+        98 | 101 => 0,
         other => controls(other),
     }
 }
@@ -4734,18 +4738,21 @@ impl Engine {
                     // SNES and Mega Drive games use L/R themselves.
                     // Systems > Controls can give L1/R1 another shortcut, or
                     // make them buttons (then they reach the game below).
-                    if self.buttons & ButtonMask::SELECT == 0 && (code == 102 || code == 103) {
+                    // C / Z (six-button pads) take the same shortcuts.
+                    let cz_key = code == 98 || code == 101;
+                    if self.buttons & ButtonMask::SELECT == 0 && (code == 102 || code == 103 || cz_key) {
                         use crate::controls::ShoulderRole as Role;
                         let platform = self.current_cart_platform();
                         let session = self.game.as_ref();
                         let role = match session {
-                            Some(game) if game.has_layouts() => game.shoulder_role(),
-                            _ if !matches!(platform, Platform::Gba | Platform::Snes | Platform::Md
+                            Some(game) if game.has_layouts() =>
+                                if cz_key { game.cz_role() } else { game.shoulder_role() },
+                            _ if !cz_key && !matches!(platform, Platform::Gba | Platform::Snes | Platform::Md
                                 | Platform::Psx) => Some(Role::Rewind),
                             _ => None,
                         };
                         let linked = session.is_some_and(GameSession::linked);
-                        let first = code == 102;
+                        let first = code == 102 || code == 98;
                         if role == Some(Role::Rewind) {
                             // Held keys: their release ends the rewind or
                             // the fast forward. Never in a Link.
@@ -4758,7 +4765,8 @@ impl Engine {
                             Some(Role::ScreenSize) => Some(0),
                             // A Link never loads or saves a state on its own.
                             Some(Role::States) if linked => Some(-1),
-                            Some(Role::States) => Some(if first { 102 } else { 103 }),
+                            // L1 loads and R1 saves; C saves and Z loads.
+                            Some(Role::States) => Some(if first != cz_key { 102 } else { 103 }),
                             Some(Role::Shader) => Some(if first { 97 } else { 96 }),
                             Some(Role::Palette) => Some(if first { 104 } else { 105 }),
                             _ => None,
