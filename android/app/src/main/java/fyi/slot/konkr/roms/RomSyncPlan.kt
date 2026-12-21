@@ -134,9 +134,9 @@ internal data class RomHashNote(val path: String, val size: Long, val mtime: Lon
  * (test5 round 2). The cost is one cheap sampled re-hash per pass for such a file.
  */
 internal fun romApplyHashNote(cur: RomIndexEntry, n: RomHashNote, localRef: String?): RomIndexEntry {
-    val sampled = cur.base?.startsWith("samp1:") == true && n.hash.startsWith("samp1:")
+    val sampled = cur.base?.startsWith("samp1:", ignoreCase = true) == true && n.hash.startsWith("samp1:", ignoreCase = true)
     val moved = n.size != cur.size || n.mtime != cur.mtime
-    if (sampled && moved && n.hash == cur.base) return cur.copy(local = localRef ?: cur.local)
+    if (sampled && moved && n.hash.equals(cur.base, ignoreCase = true)) return cur.copy(local = localRef ?: cur.local)
     return cur.copy(hash = n.hash, size = n.size, mtime = n.mtime, local = localRef ?: cur.local)
 }
 
@@ -571,6 +571,12 @@ internal object RomSyncPlan {
         /** The differ branch of 2.2 (sizes differ, or equal with different hashes). */
         fun differ(s: RomServerFile, l: RomLocalFile, b: String?): RomClass {
             if (b != null) {
+                // A sampled (samp1) hash reads a few blocks only: when the file's mtime moved since it was recorded it may
+                // have been patched in place, so "hash equals base" proves nothing. Keep both copies (test5 round 3).
+                val e = inp.state.get(l.path)
+                if (b.startsWith("samp1:", ignoreCase = true) && (e == null || e.mtime <= 0L || l.mtime <= 0L || e.mtime != l.mtime)) {
+                    return RomClass.CONFLICT
+                }
                 if (lhash(l) == b) return RomClass.UPDATED_ON_SERVER
                 if (s.hash == b) return RomClass.CHANGED_HERE
             }

@@ -340,4 +340,19 @@ class RomSyncPlanTest {
         assertEquals(RomClass.DEFERRED, plan.classOf("gba/Pushed.gba"))
         assertEquals(listOf("gba/Old.gba"), plan.goneFromServer)
     }
+
+    @Test fun aBigFilePatchedHereIsAConflictNotAnUpdateWhenTheServerCopyChanges() {
+        val big = 1_288_490_188L
+        val server = idx(sf("psx/Big.iso", big, "samp1:new"), sf("psx/Same.iso", big, "samp1:new"))
+        val local = listOf(lf("psx/Big.iso", big, mtime = 9L), lf("psx/Same.iso", big, mtime = 5L))
+        val st = state(
+            RomIndexEntry("psx/Big.iso", null, big, 5L, "samp1:old", "samp1:old", "downloaded", null),
+            RomIndexEntry("psx/Same.iso", null, big, 5L, "samp1:old", "samp1:old", "downloaded", null))
+        val plan = RomSyncPlan.plan(input(listOf("psx"), server, local, st,
+            hashes = mapOf("psx/Big.iso" to "samp1:old", "psx/Same.iso" to "samp1:old")))
+        // a sampled hash cannot prove the patched copy is untouched: keep both, never replace it
+        assertEquals(RomClass.CONFLICT, plan.classOf("psx/Big.iso"))
+        // size and mtime as recorded: an ordinary server update
+        assertEquals(RomClass.UPDATED_ON_SERVER, plan.classOf("psx/Same.iso"))
+    }
 }

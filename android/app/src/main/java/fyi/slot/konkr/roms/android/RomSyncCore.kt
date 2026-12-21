@@ -285,8 +285,8 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
                     for (n in plan.hashNotes) {
                         val cur = idx.get(n.path) ?: continue
                         if (cur.base == null) continue
-                        idx.put(romApplyHashNote(cur, n, localByKey[romKey(n.path)]?.ref))
-                        changed = true
+                        val next = romApplyHashNote(cur, n, localByKey[romKey(n.path)]?.ref)
+                        if (next != cur) { idx.put(next); changed = true }
                     }
                     changed
                 }
