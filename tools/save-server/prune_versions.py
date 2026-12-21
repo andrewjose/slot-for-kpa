@@ -11,6 +11,9 @@ What it looks at (nothing else is ever touched, the live saves and states never)
   slot-saves/_states/<Core>/<stem>.a-<24 hex>.state  (+ its .meta)       (with --states; one group per Core and stem)
   slot-saves/_states/<Core>/<stem>.p-<24 hex>.png                         (with --states; eject state pictures, one group per Core and stem)
 
+"Newest" is the file's modification time on the server (not the device clock in the name): move or copy the data
+folder with timestamps preserved (robocopy /COPY:DAT, rsync -a).
+
 Per group it KEEPS: the newest --keep copies with DISTINCT content (sha-256; an older copy with the same content as
 a kept one is a duplicate), plus the largest copy of the group (a blank or cut-short save is usually smaller, so the
 biggest one is kept whatever its age). Everything else in the group is listed, and deleted only with --apply.
@@ -75,7 +78,8 @@ def version_groups(root):
                 m = VERSION_RE.match(name)
                 if not m or name.startswith(TMP_PREFIX) or not os.path.isfile(full) or os.path.islink(full):
                     continue
-                groups.setdefault((core, stem, m.group(2)), []).append((full, m.group(1) + name, os.path.getsize(full)))
+                st = os.stat(full)
+                groups.setdefault((core, stem, m.group(2)), []).append((full, (st.st_mtime_ns, name), st.st_size))
     return groups
 
 
@@ -133,11 +137,22 @@ def live_picture_shas(root):
     return out
 
 
+def version_order(files, label, out):
+    """Order keys for one _versions group: (server mtime, name). The name stamp is the uploading device's
+    clock and can be wrong; the mtime is the server's. When every file has the same mtime second (a copy
+    of the data folder that dropped timestamps) the mtimes say nothing, so the names decide."""
+    if len(files) > 1 and len({f[1][0] // 1000000000 for f in files}) == 1:
+        print("note: %s: all copies have the same file time; ordering by file name instead" % label, file=out)
+        return [(p, (0, key[1]), size) for p, key, size in files]
+    return files
+
+
 def run(root, keep, states, apply, out=sys.stdout):
     if keep < 1:
         raise ValueError("--keep must be at least 1")
     to_drop = []
     for key, files in sorted(version_groups(root).items()):
+        files = version_order(files, "_versions/%s/%s (.%s)" % key, out)
         kept, drop = plan_group(files, keep)
         if drop:
             print("_versions/%s/%s (.%s): keep %d, prune %d" % (key[0], key[1], key[2], len(kept), len(drop)), file=out)

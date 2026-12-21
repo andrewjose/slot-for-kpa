@@ -30,9 +30,9 @@ class PruneTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def v(self, stamp, data, ext="srm"):
+    def v(self, stamp, data, ext="srm", mtime=None):
         p = os.path.join(self.vdir, "%s-Odin.%s" % (stamp, ext))
-        write(p, data)
+        write(p, data, mtime)
         return p
 
     def test_dry_run_changes_nothing_and_keeps_distinct_newest_plus_largest(self):
@@ -106,6 +106,26 @@ class PruneTest(unittest.TestCase):
         self.assertEqual(drop, [p_old])
         for p in (p_live, p_kept, p_new):
             self.assertTrue(os.path.exists(p))
+
+    def test_a_wrong_device_clock_does_not_make_an_old_copy_newest(self):
+        future = self.v("20991231-000000", b"f", mtime=1000)   # device clock far ahead, uploaded first
+        real = self.v("20260102-000000", b"r", mtime=2000)
+        newest = self.v("20260101-000000", b"n", mtime=3000)   # device clock behind, uploaded last
+        out = io.StringIO()
+        drop = prune_versions.run(self.root, 2, False, False, out)
+        # ties on size go to the newest, so only the future-named copy goes
+        self.assertEqual(drop, [future])
+        self.assertNotIn("same file time", out.getvalue())
+        for p in (real, newest):
+            self.assertNotIn(p, drop)
+
+    def test_equal_file_times_fall_back_to_names(self):
+        a = self.v("20260101-000000", b"a", mtime=5000)
+        self.v("20260103-000000", b"c", mtime=5000)
+        self.v("20260102-000000", b"b", mtime=5000)
+        out = io.StringIO()
+        self.assertEqual(prune_versions.run(self.root, 2, False, False, out), [a])
+        self.assertIn("same file time", out.getvalue())
 
     def test_keep_must_be_positive(self):
         with self.assertRaises(ValueError):

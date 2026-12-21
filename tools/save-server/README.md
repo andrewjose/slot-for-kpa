@@ -76,6 +76,11 @@ if the machine name does.
 automatically; delete old versions by hand in the `data/` folder if it grows. The restore path is: copy a version back over
 the live file (rename it), and the next sync treats it as a normal change.
 
+**Pruning (`prune_versions.py`, dry run unless `--apply`):** "newest" means the file's time on the server, not the
+date in its name (that date comes from the uploading device's clock). If you move or copy `data\`, keep timestamps
+(`robocopy <src> <dst> /E /COPY:DAT /DCOPY:T`, `rsync -a`). When every copy of a save has the same file time (a copy that
+dropped them), the name order is used and a note is printed.
+
 **Save states (slot 3.0.18):** with "Sync save states" on, slot also uploads the resume state it writes on eject to
 `slot-saves/_states/<Core>/<stem>.state.auto` (RetroArch rzip, the same bytes as the device's states folder), plus a small text
 sidecar `<stem>.state.auto.meta` (content hash, size, the state file's ETag, when it was made, device, app version, core, and the hash
