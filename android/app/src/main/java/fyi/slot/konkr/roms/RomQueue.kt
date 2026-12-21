@@ -99,6 +99,35 @@ internal fun romUnitKey(it: RomQueueItem): String {
 internal fun romSheetKey(it: RomQueueItem): String =
     it.unit?.let { "u:" + romKey(it) } ?: ("f:" + romKey(it.path.substringBeforeLast('/', "")))
 
+/**
+ * Durable replace of a small state file (test5): write `.<name>.tmp`, flush and fsync it, then rename it over [f]
+ * (atomic where the file system can), then fsync the folder where the platform allows it. A crash or power cut leaves
+ * either the old or the new file, never an empty or half-written one. Throws [IOException] when the write fails;
+ * the old file is untouched then.
+ */
+internal object RomAtomicFile {
+    fun write(f: File, text: String) {
+        val dir = f.absoluteFile.parentFile
+        dir?.mkdirs()
+        val tmp = File(dir, "." + f.name + ".tmp")
+        java.io.FileOutputStream(tmp).use { out ->
+            out.write(text.toByteArray(Charsets.UTF_8))
+            out.flush()
+            out.fd.sync()
+        }
+        try {
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (e: AtomicMoveNotSupportedException) {
+            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+        // The rename itself is durable only once the folder is synced; best effort (not every platform allows it).
+        if (dir != null) try {
+            java.nio.channels.FileChannel.open(dir.toPath(), java.nio.file.StandardOpenOption.READ).use { it.force(true) }
+        } catch (e: Exception) {
+        }
+    }
+}
+
 /** Time as the state files write it: `2026-12-18T17:10:00Z`. */
 internal object RomTime {
     fun iso(ms: Long): String {
@@ -161,14 +190,7 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
         val root = LinkedHashMap<String, Any?>()
         root["version"] = 1L
         root["items"] = arr
-        f.parentFile?.mkdirs()
-        val tmp = File(f.parentFile, "." + f.name + ".tmp")
-        tmp.writeText(RomJson.write(root) + "\n", Charsets.UTF_8)
-        try {
-            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: AtomicMoveNotSupportedException) {
-            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
+        RomAtomicFile.write(f, RomJson.write(root) + "\n")
     }
 
     /** `q-20261218-171000-1` style id. */

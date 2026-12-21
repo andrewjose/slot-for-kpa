@@ -309,4 +309,24 @@ class RomTest5Test {
         assertEquals("own" to "", romFolderFor("psx", "own", listOf("t1", "t2"), sub))       // own folder replaces All Systems
         assertNull(romFolderFor("psx", null, emptyList(), sub))
     }
+
+    // ------------------------------------------------------------ 7. durable state files
+
+    @Test fun stateFilesAreReplacedWholeAndNoTempFileIsLeft() {
+        val f = File(tmp.root, "rom-sync/index.json")
+        RomAtomicFile.write(f, "one\n")
+        RomAtomicFile.write(f, "two\n")
+        assertEquals("two\n", f.readText())
+        assertEquals(listOf("index.json"), f.parentFile.list()!!.toList())
+        // a write that cannot happen leaves the old file as it was
+        val blocker = File(f.parentFile, ".index.json.tmp")
+        blocker.mkdirs()                                          // the temp name is taken by a folder: the write fails
+        try { RomAtomicFile.write(f, "three\n"); org.junit.Assert.fail("expected an IOException") } catch (e: java.io.IOException) {}
+        assertEquals("two\n", f.readText())
+        // the queue, the sync store and the request tracker all go through it
+        val q = RomQueue(File(tmp.root, "rom-sync/queue.json")) { 1L }
+        q.add(RomQueueItem("", "get", "psx/A.chd", null, 1, null, null, "/x/A.chd"))
+        assertTrue(File(tmp.root, "rom-sync/queue.json").readText().contains("psx/A.chd"))
+        assertFalse(File(tmp.root, "rom-sync/.queue.json.tmp").exists())
+    }
 }

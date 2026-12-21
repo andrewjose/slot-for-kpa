@@ -7,9 +7,6 @@ import fyi.slot.konkr.saves.cloud.PutCondition
 import fyi.slot.konkr.saves.cloud.WebDavApi
 import java.io.File
 import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /** One entry of `slot-roms/_requests/<device>.json` (10-server.md 8). */
 internal data class RomRequest(
@@ -120,13 +117,8 @@ internal class RomRequestTracker(private val file: File? = null) {
             arr.add(linkedMapOf<String, Any?>("id" to e.id, "state" to e.state.wire, "summary" to e.summary,
                 "needs_confirm" to e.needsConfirm, "expected" to e.expected.toLong(), "cleared" to e.cleared))
         }
-        f.parentFile?.mkdirs()
-        val tmp = File(f.parentFile, "." + f.name + ".tmp")
-        tmp.writeText(RomJson.write(linkedMapOf<String, Any?>("version" to 1L, "entries" to arr)) + "\n", Charsets.UTF_8)
         try {
-            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: AtomicMoveNotSupportedException) {
-            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            RomAtomicFile.write(f, RomJson.write(linkedMapOf<String, Any?>("version" to 1L, "entries" to arr)) + "\n")
         } catch (e: IOException) {
             // A tracker that cannot be saved only costs a repeated match later; never fail a sync for it.
         }
