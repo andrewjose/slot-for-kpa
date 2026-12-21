@@ -344,10 +344,22 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeDrawFrame(
                 ));
             // Destruct old GL resources on the GL thread before recreating them.
             let size = holder.borrow().as_ref().map(|engine| engine.size).unwrap_or_else(panel_size);
+            // The controller list comes from Android only when it changes: a rebuilt engine
+            // would start with none, and keys of a pad it does not know read as the
+            // built-in controls (Follow Menu Pad then moved Port 1; see Controls::ports_repaired).
+            let pads = holder.borrow().as_ref()
+                .map(|engine| (engine.pad_devices.clone(), engine.builtin_seen));
             *holder.borrow_mut() = None;
             match Engine::new(version, snapshot.as_deref()) {
                 Ok(mut engine) => {
                     engine.size = size;
+                    if let Some((devices, builtin_seen)) = pads {
+                        crate::debug_log::log(crate::debug_log::Level::Info, "keys", &format!(
+                            "library rebuild: keeping {} controller(s)", devices.len()));
+                        engine.pad_devices = devices;
+                        engine.builtin_seen = builtin_seen;
+                        engine.refresh_sticks();
+                    }
                     if let Some((active, uris)) = selected_uris {
                         engine.active = restore_shelf_focus(&mut engine.shelves, active, &uris);
                     }

@@ -168,6 +168,11 @@ pub struct Controls {
     /// A pad used in a menu becomes Player 1. Missing in 3.0.15 files = ON.
     /// Append new fields after this one: saved Controls keys are append-only.
     pub follow_menu_pad: bool,
+    /// Port assignments repaired once (3.1.0-test8): a library rescan used to empty
+    /// the engine's controller list, so Follow Menu Pad could hand Port 1 to the
+    /// built-in controls and park the real pad on Port 2. 0 = not yet repaired.
+    #[serde(default = "never_repaired")]
+    pub ports_repaired: u8,
     /// When each controller last pressed a button in a menu. Not saved.
     #[serde(skip)]
     pub menu_presses: MenuPresses,
@@ -177,6 +182,12 @@ pub struct Controls {
 /// one handheld Android lists as two controllers (the Thor's "Xbox" pad and
 /// its gpio keys) must not swap Port 1 back and forth press by press.
 pub const FOLLOW_COOLDOWN_MS: u64 = 3_000;
+
+/// A saved file without the field was written before the repair existed.
+fn never_repaired() -> u8 { 0 }
+
+/// Bump to repair the saved ports once more (see `Controls::ports_repaired`).
+pub const PORTS_REPAIR_VERSION: u8 = 1;
 
 /// Each controller's last menu press, on the engine's monotonic clock (ms).
 /// Moment-to-moment state, not a setting: never saved, and never part of
@@ -195,7 +206,7 @@ impl Default for Controls {
             ports: [BUILTIN.to_owned(), String::new()], pads: BTreeMap::new(),
             systems: BTreeMap::new(), games: BTreeMap::new(), hotkeys: Hotkeys::default(),
             builtin_sticks: false, menu_swap_ab: false, follow_menu_pad: true,
-            menu_presses: MenuPresses::default(),
+            ports_repaired: PORTS_REPAIR_VERSION, menu_presses: MenuPresses::default(),
         }
     }
 }
@@ -1301,6 +1312,15 @@ impl Controls {
     pub fn sanitized(mut self) -> Self {
         if self.ports[0].is_empty() { self.ports[0] = BUILTIN.to_owned(); }
         if self.ports[1] == self.ports[0] { self.ports[1].clear(); }
+        // One-time repair of ports a rescan-emptied controller list could have swapped.
+        // Only with Follow Menu Pad on (off, no press could have moved them). Keys, hotkeys
+        // and the known pads stay; the next menu press from a pad takes Port 1 again.
+        if self.ports_repaired < PORTS_REPAIR_VERSION {
+            self.ports_repaired = PORTS_REPAIR_VERSION;
+            if self.follow_menu_pad {
+                self.ports = [BUILTIN.to_owned(), String::new()];
+            }
+        }
         // 2.1.0 let A be cleared, which locked its players out of the menus.
         for pad in self.pads.values_mut() { pad.keep_essentials(); }
         // Every other controller stays known, even with default keys: a
@@ -1669,6 +1689,25 @@ mod tests {
         assert_eq!(controls.slot_code(PAD, 19, false), Some(96), "the D-pad's up key is now A");
         controls.pad_mut(PAD).stick_off = true;
         assert_eq!(controls.slot_code(PAD, 19, true), None);
+    }
+
+    #[test]
+    fn old_files_get_their_ports_repaired_once() {
+        let old = br#"{"ports":["builtin","xbox"],"pads":{"xbox":{"a_bottom":true}},"follow_menu_pad":true}"#;
+        let loaded = serde_json::from_slice::<Controls>(old).unwrap().sanitized();
+        assert_eq!(loaded.ports, [BUILTIN.to_owned(), String::new()]);
+        assert!(loaded.pads.contains_key("xbox"), "the pad stays known");
+        assert_eq!(loaded.ports_repaired, PORTS_REPAIR_VERSION);
+        // A file saved after the repair keeps what the player chose.
+        let mut chosen = loaded.clone();
+        chosen.assign(0, "xbox");
+        let again = serde_json::from_slice::<Controls>(&serde_json::to_vec(&chosen).unwrap())
+            .unwrap().sanitized();
+        assert_eq!(again.on_port(0), Some("xbox"));
+        // Follow Menu Pad off: nothing could have moved the ports, so they stay.
+        let off = br#"{"ports":["builtin","xbox"],"pads":{},"follow_menu_pad":false}"#;
+        let kept = serde_json::from_slice::<Controls>(off).unwrap().sanitized();
+        assert_eq!(kept.on_port(1), Some("xbox"));
     }
 
     #[test]

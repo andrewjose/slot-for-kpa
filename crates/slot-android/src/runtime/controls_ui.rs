@@ -383,6 +383,8 @@ impl Engine {
             false
         };
         if followed {
+            crate::debug_log::log(crate::debug_log::Level::Info, "keys", &format!(
+                "Follow Menu Pad: device {device} ({fp}) took Port 1; ports now {:?}", self.controls.ports));
             if let Some(found) = self.pad_devices.iter().find(|d| d.fp == fp).cloned() {
                 self.controls.remember(&found);
             }
