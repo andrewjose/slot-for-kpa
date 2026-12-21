@@ -77,7 +77,7 @@ Review findings fixed, one commit each, each with a test that failed first:
 8. **Missing ROM drive at boot:** an explicit `--roms-root` that does not exist no longer exits (the bat loop took saves down): saves are served, `/slot-roms`, `/roms/`, `/roms/index.json` answer 503 + Retry-After, and the library starts when the folder appears (checked every 30 s, `roms_wait_seconds`). The default `<root>/slot-roms` keeps its old behaviour. COPY under `/slot-roms` stays 405 even onto an existing destination; 10-server.md and 01-decisions A8 now say so. Tests: `Test5MissingRomsRoot` (2), `Test5Copy`.
 
 Tests after: test_roms_server 93, test_save_server 32, test_romsync_common 6, test_slotignore 8 (139 OK); test_slot_roms 27 OK; check_vectors `ignore 38, hash 6, units 7, match 20; failures 0`.
-Not done / open: with a drive-root ROM folder the index also lists whatever else is on the drive (e.g. `System Volume Information`, the save server's own data folder if it lives there) unless `.slotignore` excludes it; a ROM folder that disappears while the server runs is not detected (only at start); run-at-boot.bat change not run on Windows.
+Not done / open: with a drive-root ROM folder the index also lists whatever else is on the drive (e.g. `System Volume Information`, the save server's own data folder if it lives there) unless `.slotignore` excludes it; a ROM folder that disappears while the server runs is now detected too (see round 2 below: 503, no writes); run-at-boot.bat change not run on Windows.
 
 ## test5 Kotlin review fixes (2026-12-20, branch `t5-kt` from `fix/ws-ngp-labels` 87152791)
 Android side only (`android/`); the Python side (tools/, its docs) is a separate branch. One commit per item, all `[skip ci]`:
@@ -98,3 +98,14 @@ Device checks for test5: see `docs/rom-sync.md` D11 ("test5, not verified on a d
 Python side only. Items: **F1** `RomTree.unreadable` is now filtered through the server ignore rules (`IndexState._ignores_dir`, same `ignore_check` as `walk_infinity`), so an unreadable `System Volume Information/` or `.slotignore`d folder no longer makes the index `complete:false`, stale on every refresh or a PROPFIND-infinity 503; non-ignored unreadable still does. **F5** `SaveServer.roms_lost()`: an explicit `--roms-root` that vanishes at runtime gives 503 + Retry-After on ROM requests and `_hash_flush`/`parts_save` skip writing, so nothing is recreated. **Nits** (a) `/slot-roms:...` NTFS stream aliases are 403 outside the ROM branch; (b) a missing root warns on stderr every 5 min (`roms_warn_seconds`); (c) a missing root is not realpath'd until it appears.
 Tests: 146 OK in total (test_roms_server 100); test_slot_roms 27 OK; check_vectors failures 0; both romsync_common.py copies identical.
 Not verified: real Windows/NTFS (stream alias, System Volume Information ACL) and a real unmount; simulated with mocks and rmtree.
+
+## test5 round 2 Kotlin (2026-12-20, branch `t6-kt` from `t5-int` 9ad3429d)
+Review fixes, one commit each, all `[skip ci]`, nothing released:
+1. B1: Clean Up trusts a `samp1:` base only when size AND mtime equal the index entry's (unknown mtime = changed).
+2. F3: `RomCleanUp.remove` checks every file of a game first; any change keeps the whole game (`RomRemoveReport.kept`).
+3. F4: `rootReadable` guard in `load`/`remove` (`RomCleanUpPage.rootCheck`: folder found, grant held, lists something); unreadable systems are neither listed nor removed.
+4. F2: `.m3u` is the last tier: waits for every non-m3u item of its key; a cue/gdi/ccd/mds leaving unfinished fails it.
+5. `clearFinished` counts the sheets it fails and drops.
+6. Retry reset only past the best offset ever reached, on an attempt that kept its bytes.
+
+Tests: `RomTest6Test` (9 tests); pure JVM total 146 OK (script `/home/claude/wp13-build/run-t6.sh`); type-check `tc-t6.sh` 0 errors. Known limit: `hashNotes` can record a patched big file's new mtime with an unchanged `samp1` (see D11).
