@@ -107,4 +107,70 @@ class RomTest6Test {
         assertEquals(listOf("snes/B.sfc"), deleted)
         assertNull(idx.get("psx/A.chd"))
     }
+
+    // ------------------------------------------------------------ F2. an .m3u waits for every cue/gdi/ccd/mds of its game
+
+    private fun dl(q: RomQueue, path: String, size: Long = 100, unit: String? = "psx/Game") =
+        q.add(RomQueueItem("", "get", path, unit, size, "\"e\"", null, "/x/" + path.substringAfterLast('/')))
+
+    /** A discs unit with the playlist queued FIRST, so queue order alone would not hold it back. */
+    private fun discs(q: RomQueue): List<String> = listOf(
+        dl(q, "psx/Game/Game.m3u", 1), dl(q, "psx/Game/Disc1.cue", 1), dl(q, "psx/Game/Disc1.bin"),
+        dl(q, "psx/Game/Disc2.cue", 1), dl(q, "psx/Game/Disc2.bin"))
+
+    private fun runAll(q: RomQueue, fail: String? = null) {
+        while (true) {
+            val n = q.next() ?: return
+            q.setState(n.id, if (n.path == fail) RomQState.FAILED else RomQState.DONE, if (n.path == fail) "Network problem" else null)
+        }
+    }
+
+    @Test fun aPlaylistWaitsWhileACueOfItsGameFailed() {
+        val q = RomQueue(null) { 1L }
+        val (m3u, cue1) = discs(q)
+        runAll(q, fail = "psx/Game/Disc1.cue")
+        assertEquals(RomQState.FAILED, q.get(cue1)!!.state)
+        assertEquals(RomQState.QUEUED, q.get(m3u)!!.state)               // held, never landed pointing at a missing cue
+        assertEquals(RomQueue.SHEET_WAIT_TEXT, q.get(m3u)!!.error)
+        // Retry on the cue: it lands, then the playlist goes last
+        q.retry(cue1)
+        assertEquals(cue1, q.next()!!.id)
+        q.setState(cue1, RomQState.DONE)
+        assertEquals(m3u, q.next()!!.id)
+    }
+
+    @Test fun aPlaylistFailsWhenACueOfItsGameIsCancelledOrDropped() {
+        val q = RomQueue(null) { 1L }
+        val (m3u, cue1) = discs(q)
+        q.remove(cue1)                                                     // Cancel (or a 404 drop) of the cue
+        assertEquals(RomQState.FAILED, q.get(m3u)!!.state)
+        assertTrue(q.get(m3u)!!.error!!.contains("Disc1.cue"))
+        runAll(q)
+        assertEquals(RomQState.FAILED, q.get(m3u)!!.state)               // never picked afterwards
+    }
+
+    @Test fun clearFinishedOnAFailedCueFailsAndDropsItsPlaylist() {
+        val q = RomQueue(null) { 1L }
+        val (m3u, cue1) = discs(q)
+        runAll(q, fail = "psx/Game/Disc1.cue")
+        assertEquals(RomQState.QUEUED, q.get(m3u)!!.state)
+        q.clearFinished()
+        assertNull(q.get(cue1))
+        assertNull(q.get(m3u))                                             // not left queued and never released
+        assertNull(q.next())
+    }
+
+    @Test fun trimmingAFailedCueFailsItsPlaylist() {
+        val q = RomQueue(null) { 1L }
+        val (m3u, cue1) = discs(q)
+        runAll(q, fail = "psx/Game/Disc1.cue")
+        assertEquals(RomQState.QUEUED, q.get(m3u)!!.state)
+        for (i in 0 until RomQueue.KEEP_FINISHED) {                       // 50 newer failures push the cue out
+            val id = q.add(RomQueueItem("", "get", "snes/F$i.sfc", null, 1, null, null, "/x/F$i.sfc"))
+            q.setState(id, RomQState.FAILED, "x")
+        }
+        assertNull(q.get(cue1))
+        assertEquals(RomQState.FAILED, q.get(m3u)!!.state)
+        assertTrue(q.get(m3u)!!.error!!.contains("Disc1.cue"))
+    }
 }

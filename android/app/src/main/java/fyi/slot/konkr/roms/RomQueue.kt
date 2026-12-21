@@ -95,6 +95,9 @@ internal fun romUnitKey(it: RomQueueItem): String {
     return "s:" + romKey(it.path.substringBeforeLast('/', "") + "/" + stem)
 }
 
+/** A playlist (`.m3u`): the last tier, after every other file of its game including its cue/gdi/ccd/mds sheets (test5 round 2). */
+internal fun romIsPlaylist(path: String): Boolean = path.substringAfterLast('/').substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) == "m3u"
+
 /** What a sheet must wait for: its unit when known, else every data file of its folder. */
 internal fun romSheetKey(it: RomQueueItem): String =
     it.unit?.let { "u:" + romKey(it) } ?: ("f:" + romKey(it.path.substringBeforeLast('/', "")))
@@ -257,18 +260,23 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
     /**
      * test5: a data file that leaves the queue unfinished (a Cancel, Clear Finished on a failed one, a 404 drop) must not
      * release the sheets that waited for it: those sheets fail with a reason naming the file, so a cue never reaches
-     * the server or the shelf without its bins. A Retry on the sheet is Andrew's explicit choice.
+     * the server or the shelf without its bins. Likewise a cue/gdi/ccd/mds that leaves unfinished fails the `.m3u` of its
+     * game (test5 round 2). A Retry on the sheet is Andrew's explicit choice.
      */
     private fun failOrphanSheetsLocked(gone: List<RomQueueItem>) {
         for (g in gone) {
-            if (g.state == RomQState.DONE || romIsSheet(g.path)) continue
+            // A data file holds every sheet of its game; a cue/gdi/ccd/mds holds the game's .m3u (test5 round 2).
+            if (g.state == RomQState.DONE || romIsPlaylist(g.path)) continue
+            val gSheet = romIsSheet(g.path)
             val key = romSheetKey(g)
             for (i in items.indices) {
                 val s = items[i]
                 if (s.isPush != g.isPush || !romIsSheet(s.path) || romSheetKey(s) != key) continue
+                if (gSheet && !romIsPlaylist(s.path)) continue
                 if (s.state != RomQState.QUEUED && s.state != RomQState.PAUSED) continue
                 items[i] = s.copy(state = RomQState.FAILED, at = RomTime.iso(now()),
-                    error = "Not " + (if (s.isPush) "uploaded" else "downloaded") + ": its data file " + g.path.substringAfterLast('/') + " did not finish")
+                    error = "Not " + (if (s.isPush) "uploaded" else "downloaded") + ": its " + (if (gSheet) "disc sheet " else "data file ") +
+                        g.path.substringAfterLast('/') + " did not finish")
             }
         }
     }
@@ -314,8 +322,9 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
      * by the unit's first position in the queue, and a unit's own items keep queue order. A sheet (`.cue`, `.gdi`,
      * `.m3u`, `.ccd`, `.mds`) is picked only when every data file of the same unit or folder ([romSheetKey]) in the queue
      * is DONE (test5): one that waits, runs, is paused or failed holds it (QUEUED, error [SHEET_WAIT_TEXT]), so a cue
-     * never arrives (or goes up) before all its bins. Data files that left the queue unfinished fail their sheets
-     * ([remove], [clearFinished]).
+     * never arrives (or goes up) before all its bins. An `.m3u` is the last tier: it also waits for every cue/gdi/ccd/mds
+     * of its game (test5 round 2). Data files that left the queue unfinished fail their sheets, and a cue/gdi/ccd/mds
+     * that left unfinished fails its `.m3u` ([remove], [clearFinished], [trim]).
      */
     fun next(): RomQueueItem? = synchronized(lock) {
         pick(false) ?: pick(true)
@@ -331,17 +340,24 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
             total[k] = (total[k] ?: 0L) + it.size.coerceAtLeast(0L)
             if (!first.containsKey(k)) first[k] = i
         }
-        // Every data file not DONE (queued, running, paused, failed) holds the sheets of its unit or folder.
+        // Every data file not DONE (queued, running, paused, failed) holds the sheets of its unit or folder; every
+        // non-playlist item not DONE (data files AND cue/gdi/ccd/mds sheets) holds its .m3u, the last tier (test5 round 2).
         val dataOpen = HashSet<String>()
-        for (it in items) if (it.isPush == push && it.state != RomQState.DONE && !romIsSheet(it.path)) dataOpen.add(romSheetKey(it))
+        val nonPlaylistOpen = HashSet<String>()
+        for (it in items) {
+            if (it.isPush != push || it.state == RomQState.DONE || romIsPlaylist(it.path)) continue
+            nonPlaylistOpen.add(romSheetKey(it))
+            if (!romIsSheet(it.path)) dataOpen.add(romSheetKey(it))
+        }
+        val held = { it: RomQueueItem -> romIsSheet(it.path) && romSheetKey(it) in (if (romIsPlaylist(it.path)) nonPlaylistOpen else dataOpen) }
         var marked = false
         for ((i, it) in active) {
-            if (it.state != RomQState.QUEUED || !romIsSheet(it.path) || romSheetKey(it) !in dataOpen || it.error == SHEET_WAIT_TEXT) continue
+            if (it.state != RomQState.QUEUED || !held(it) || it.error == SHEET_WAIT_TEXT) continue
             items[i] = it.copy(error = SHEET_WAIT_TEXT)
             marked = true
         }
         if (marked) persistLocked()
-        return active.filter { (_, it) -> it.state == RomQState.QUEUED && !(romIsSheet(it.path) && romSheetKey(it) in dataOpen) }
+        return active.filter { (_, it) -> it.state == RomQState.QUEUED && !held(it) }
             .minWithOrNull(compareBy<IndexedValue<RomQueueItem>>({ total[romUnitKey(it.value)] ?: 0L }, { first[romUnitKey(it.value)] ?: 0 }, { it.index }))
             ?.value
     }
