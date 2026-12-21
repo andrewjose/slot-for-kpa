@@ -44,6 +44,9 @@ content-addressed file store with optimistic concurrency.
 - Writes are conditional. `PUT` with `If-Match: <etag>` succeeds only if the file is still what the client last saw; otherwise
   `412 Precondition Failed` and the client re-plans. `If-None-Match: *` means "create only". The check and the swap happen
   under one lock and the file is replaced atomically (write temp, `rename`), so two devices cannot interleave.
+- A `PUT` under `slot-saves/` with neither `If-Match` nor `If-None-Match: *` is refused with `428` (only
+  `slot-saves/_devices/`, the small status files, is exempt), so `curl -T` or `rclone copy` cannot replace a save.
+  `--allow-unconditional-saves` restores the old behaviour.
 - Before every upload, a client does `COPY` of whatever is on the server into `_versions/` with `Overwrite: F` (a file that is not there yet just answers 404).
 - No `DELETE` and no `MOVE`: both answer `405`. `COPY` onto an existing file answers `412` whatever `Overwrite` says. The design never propagates
   deletes, so the server cannot lose data on a client bug.
@@ -75,6 +78,11 @@ if the machine name does.
 `slot-saves/_versions/<Core>/<stem>/<timestamp>-<device>.<ext>`. Losers of a both-sides-changed conflict also land there. Nothing prunes it
 automatically; delete old versions by hand in the `data/` folder if it grows. The restore path is: copy a version back over
 the live file (rename it), and the next sync treats it as a normal change.
+
+**Pruning (`prune_versions.py`, dry run unless `--apply`):** "newest" means the file's time on the server, not the
+date in its name (that date comes from the uploading device's clock). If you move or copy `data\`, keep timestamps
+(`robocopy <src> <dst> /E /COPY:DAT /DCOPY:T`, `rsync -a`). When every copy of a save has the same file time (a copy that
+dropped them), the name order is used and a note is printed.
 
 **Save states (slot 3.0.18):** with "Sync save states" on, slot also uploads the resume state it writes on eject to
 `slot-saves/_states/<Core>/<stem>.state.auto` (RetroArch rzip, the same bytes as the device's states folder), plus a small text
@@ -125,18 +133,29 @@ Saves behave exactly as before. Stdlib only.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--roms-root DIR` | `<root>/slot-roms` | Real folder served at `/slot-roms` (for example `E:\ROMS`, or a whole drive `E:\`). Only the default folder is created at start. If the folder is missing (drive unplugged) the server still starts and serves saves; `/slot-roms`, `/roms/` and `/roms/index.json` answer 503 with `Retry-After` until the folder appears (checked every 30 s), then the ROM library starts without a restart (a warning is logged every 5 minutes meanwhile). The same 503 applies if the folder vanishes while the server runs; nothing is written under it then. |
+| `--roms-root DIR` | `<root>/slot-roms` | Real folder served at `/slot-roms` (for example `E:\ROMS`, or a whole drive `E:\`). Only the default folder is created at start. If the folder is missing (drive unplugged) the server still starts and serves saves; `/slot-roms`, `/roms/` and `/roms/index.json` answer 503 with `Retry-After` until the folder appears (checked every 30 s), then the ROM library starts without a restart (a warning is logged every 5 minutes meanwhile). The same 503 applies if the folder vanishes while the server runs; nothing is written under it then. An empty folder is not a library either, see **Unmounted drives** below. |
+| `--roms-init` | off | Start once with it to serve a new, still empty `--roms-root`. Ignored once the server knows its library. |
+| `--roms-adopt` | off | Start once with it after moving the library to a folder without its `.slot-server\\root-id` (the folder must hold something). Remove it again afterwards. |
 | `--roms-max-gb N` | 64 | Largest file accepted under `/slot-roms`. |
 | `--chunk-max-mb N` | 256 | Largest body of one PUT under `/slot-roms` (a whole-file PUT is one chunk, so it is also bounded by `--roms-max-gb`). |
 | `--max-mb N` | 80 | Unchanged: cap for everything outside `/slot-roms`. |
 | `--no-roms` | off | Saves only: every `/slot-roms` path answers 404. |
 | `--hash-workers N` | 1 | Background hashing threads; 0 = hash on demand only. |
 
+**Unmounted drives (`--roms-root` only):** an unmounted share can leave its empty mount-point folder behind. The server
+therefore writes the same random id to `<roms-root>/.slot-server/root-id` and `<data>/.slot-server/roms-root-id` the first
+time it sees a folder with something in it (an existing library needs no action). While the id in the ROM folder is missing
+or different, ROM requests answer 503 and nothing is written there; it is re-checked at most every 5 s. A first start on an
+empty folder answers 503 until a game is put in it (noticed within 30 s) or the server is started once with `--roms-init`.
+The default `<data>/slot-roms` has no such check.
+
 Rules under `/slot-roms`: PUT of ROM content is create-only (needs `If-None-Match: *`, else 428; existing file 412; low disk 507 when the volume would keep less than 1 GiB free);
 any path segment starting `.slot-` is 403; `.slotignore` can be read but not written (403); `_devices/<device>/roms-status.json` takes unconditional PUTs (1 MiB cap); `_requests/<device>.json` is the request queue (below);
 DELETE and MOVE stay 405; COPY onto an existing file 412 and never between `slot-saves` and `slot-roms`.
 ETag: files up to 64 MiB `"sha256-<hex>"`; larger files `"samp1-<hex>-<size>-<mtime_ns>"` (sha256 over 16 blocks of 64 KiB, so 1 MiB read per file).
-Hashes are cached in `<roms-root>/.slot-server/hash-cache.json` (written at most every 30 s and on shutdown) and filled in by background threads after a start; the ROM folder is not counted in the saves quota.
+Hashes are cached in `<roms-root>/.slot-server/hash-cache.json` (written at most every 30 s and on shutdown) and filled in by background threads after a start; the ROM folder is not counted in the saves quota. A folder listing (`PROPFIND`
+Depth 1 / infinity) never hashes: a file that is not hashed yet is listed without `getetag` and queued. `GET`, `HEAD` and a
+`PROPFIND` of the file itself still answer the exact ETag (with `--hash-workers 0` listings hash on the spot, as before).
 Range: every GET/HEAD (both roots) sends `Accept-Ranges: bytes`; one `Range` (a-b, a-, -n) answers 206, unsatisfiable 416 with `Content-Range: bytes */size`, a multi-range or an `If-Range` that does not match (ETag or exact Last-Modified) answers the whole file (200).
 Resumable PUT (large ROMs): HEAD with `Slot-Upload-Id` returns `Slot-Upload-Offset`; each chunk is a create-only PUT with `Slot-Upload-Id`, `Content-Range: bytes a-b/total` and `If-None-Match: *` (202 + new offset; a wrong offset is 409 with the held one; the last chunk answers 201 with the ETag, optional `Slot-Content-Hash` mismatch 422). If publishing the finished file fails (disk error), the session stays complete: the answer is 500 with `Slot-Upload-Offset` = total, and a later HEAD with the id, a resend of the last chunk or a zero-length `PUT` with `Content-Range: bytes */total` retries the publish (HEAD answers 201 + ETag when it works). A new upload id for that path is accepted once the stuck session is published or dropped. Under `/slot-roms` names are matched case-insensitively (`/SLOT-ROMS`, `.SLOT-SERVER`, `_Requests`), names ending in a dot or space are refused (under `/slot-roms` only; `/slot-saves` accepts them as 3.0.23 did, but `/slot-roms.` is refused as an alias), and a `--roms-root` inside the data root is reachable only through `/slot-roms` (anything else that lands in it is 403). Parts live in `<roms-root>/.slot-server/parts/`, sessions in `parts.json`; sessions untouched for 7 days are swept at start and hourly.
 Request queue (WP-6): `POST /slot-roms/_requests/<device>.json` with one JSON object `{"op": "get|missing|sync", "args": {...}, "yes": false, "dry_run": false, "from": "...", "note": ""}` appends it (the server sets `id` and `at`; `from` defaults to the auth user) and answers 201 `{"id": "..."}` plus the file's ETag. Limits: body 16 KiB (413), 200 queued requests per device (507), unknown `op` or bad args 400. Every other POST is 405. The device clears entries with `PUT` of the whole file and `If-Match: <etag>` (428 without it, 412 when stale or the queue does not exist); the new list must be the old one with entries removed, same order, unchanged, else 409; invalid JSON 400. Queue files are written atomically under the server lock; the ETag is `"sha256-<hex>"` of the file.
@@ -171,7 +190,7 @@ Tests: see "Tests" below (ROM tests are `test_roms_server.py`, 67 tests; fixture
 | OPTIONS | 200, `DAV: 1`, `Allow: OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY` |
 | PROPFIND | `Depth: 0` or `1` -> 207 multistatus with `getlastmodified`, `resourcetype`, and for files `getcontentlength`, `getetag`; the root (when the body names `quota-`) and `slot-saves/` at Depth 0 also get `quota-used-bytes` and `quota-available-bytes` (RFC 4331; see "Quota and clock check"). Missing -> 404, `infinity`/absent Depth -> 403 (`infinity` is accepted under `/slot-roms/` only). Request body ignored (fixed property set). Hrefs percent-encoded, collections end in `/`. In-flight `.upload-*` temp files hidden. |
 | GET / HEAD | 200 with `ETag`, `Last-Modified`, `Accept-Ranges: bytes`; `If-None-Match` match -> 304; one `Range` -> 206 (416 when unsatisfiable), `If-Range` mismatch -> 200 whole file; collection -> 405; missing -> 404. |
-| PUT | 201 new / 204 replaced, `ETag` of the stored bytes in the response. Missing parent -> 409, target is a collection -> 405, `If-Match` fail (or file missing) -> 412, `If-None-Match` hit -> 412, no length -> 411, over `--max-mb` -> 413. Content-Length and chunked bodies both work. |
+| PUT | (under `slot-saves/` except `_devices/`: no `If-Match` / `If-None-Match: *` -> 428, see `--allow-unconditional-saves`) 201 new / 204 replaced, `ETag` of the stored bytes in the response. Missing parent -> 409, target is a collection -> 405, `If-Match` fail (or file missing) -> 412, `If-None-Match` hit -> 412, no length -> 411, over `--max-mb` -> 413. Content-Length and chunked bodies both work. |
 | MKCOL | 201; exists -> 405; missing parent -> 409; body -> 415 |
 | COPY | `Destination` absolute URL or path; destination exists -> 412 (with `Overwrite: F`, `T` or no header: COPY never replaces a file); 201 for a new copy; missing source 404, missing destination parent 409, same path or into itself 403. |
 | MOVE, DELETE, others | 405 (MOVE and DELETE are not in `Allow`; nothing is ever removed or replaced by a request other than a conditional PUT) |

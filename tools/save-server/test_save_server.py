@@ -4,6 +4,7 @@ import base64
 import email.utils
 import hashlib
 import http.client
+import io
 import os
 import re
 import sys
@@ -12,6 +13,7 @@ import threading
 import time
 import unittest
 import xml.etree.ElementTree as ET
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -24,6 +26,8 @@ def start(root, **kw):
     users = {"test": hashlib.sha1(b"secret").digest()}
     srv = save_server.SaveServer(("127.0.0.1", 0), root, users, kw.get("max_bytes", 1 << 20))
     srv.quiet = True
+    # most tests here write saves without a precondition; SavePreconditions and Fixtures run strict
+    srv.allow_unconditional_saves = not kw.get("strict", False)
     t = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
     t.start()
     return srv
@@ -374,6 +378,93 @@ class Methods(Base):
         c.close()
 
 
+class ReplaceRetry(Base):
+    """2e: on Windows os.replace raises PermissionError while the destination is open elsewhere."""
+
+    def flaky(self, failures):
+        real, calls = os.replace, []
+
+        def fake(src, dst):
+            calls.append(dst)
+            if len(calls) <= failures:
+                raise PermissionError(13, "in use")
+            return real(src, dst)
+        return calls, mock.patch.object(save_server.os, "replace", fake)
+
+    def test_put_and_copy_succeed_after_retries(self):
+        calls, patch = self.flaky(3)
+        with patch:
+            self.assertEqual(self.put("/a.srm", b"one")[0].status, 201)
+        self.assertEqual(len(calls), 4)
+        calls, patch = self.flaky(save_server.REPLACE_RETRIES)
+        with patch:
+            self.assertEqual(self.req("COPY", "/a.srm", headers={"Destination": "/b.srm"})[0].status, 201)
+        self.assertEqual(len(calls), save_server.REPLACE_RETRIES + 1)
+        self.assertEqual(self.req("GET", "/b.srm")[1], b"one")
+
+    def test_error_surfaces_and_temp_is_removed(self):
+        self.put("/a.srm", b"old")
+        calls, patch = self.flaky(10 ** 6)
+        with patch, mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(self.put("/a.srm", b"new")[0].status, 500)
+        self.assertEqual(len(calls), save_server.REPLACE_RETRIES + 1)
+        self.assertEqual(os.listdir(self.tmp.name), ["a.srm"])
+        self.assertEqual(self.req("GET", "/a.srm")[1], b"old")
+
+
+class SavePreconditions(Base):
+    """2d: a PUT under slot-saves/ without If-Match / If-None-Match: * is refused with 428."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.srv = start(self.tmp.name, strict=True)
+        self.port = self.srv.server_address[1]
+        for d in ("/slot-saves", "/slot-saves/GBA", "/slot-saves/_devices"):
+            self.mk(d)
+        self.path = os.path.join(self.tmp.name, "slot-saves", "GBA", "a.srm")
+
+    def test_bare_put_is_428_for_new_and_existing(self):
+        self.assertEqual(self.put("/slot-saves/GBA/a.srm", b"new")[0].status, 428)
+        self.assertFalse(os.path.exists(self.path))
+        self.assertEqual(self.put("/slot-saves/GBA/a.srm", b"one", **{"If-None-Match": "*"})[0].status, 201)
+        for h in ({}, {"If-None-Match": '"sha256-other"'}):
+            self.assertEqual(self.put("/slot-saves/GBA/a.srm", b"two", **h)[0].status, 428, h)
+        with open(self.path, "rb") as fh:
+            self.assertEqual(fh.read(), b"one")
+        self.assertEqual(os.listdir(os.path.dirname(self.path)), ["a.srm"])
+
+    def test_conditional_puts_are_unchanged(self):
+        self.assertEqual(self.put("/slot-saves/GBA/a.srm", b"one", **{"If-None-Match": "*"})[0].status, 201)
+        self.assertEqual(self.put("/slot-saves/GBA/a.srm", b"x", **{"If-None-Match": "*"})[0].status, 412)
+        self.assertEqual(self.put("/slot-saves/GBA/a.srm", b"x", **{"If-Match": etag(b"zzz")})[0].status, 412)
+        self.assertEqual(self.put("/slot-saves/GBA/a.srm", b"two", **{"If-Match": etag(b"one")})[0].status, 204)
+
+    def test_other_spellings_are_saves_too(self):
+        os.symlink("slot-saves", os.path.join(self.tmp.name, "SLOT-S~1"))
+        for p in ("/SLOT-SAVES/GBA/a.srm", "/slot-saves./a", "/slot-saves%20/a", "/SLOT-S~1/GBA/a.srm",
+                  "/slot-saves/_devices"):
+            self.assertEqual(self.put(p, b"x")[0].status, 428, p)
+
+    def test_device_files_and_paths_outside_slot_saves_need_none(self):
+        for p in ("/slot-saves/_devices/odin.json", "/slot-saves/_devices/.probe", "/other.txt"):
+            self.assertEqual(self.put(p, b"{}")[0].status, 201, p)
+            self.assertEqual(self.put(p, b"[]")[0].status, 204, p)
+
+    def test_flag_restores_the_old_behaviour(self):
+        seen = []
+
+        def fake_serve(srv_self, *a, **k):
+            seen.append(srv_self.allow_unconditional_saves)
+        with mock.patch.object(save_server.SaveServer, "serve_forever", fake_serve), \
+                mock.patch("sys.stderr", io.StringIO()):
+            for extra in ([], ["--allow-unconditional-saves"]):
+                save_server.main([self.tmp.name, "--user", "u", "--password", "p", "--port", "0"] + extra)
+        self.assertEqual(seen, [False, True])
+        self.srv.allow_unconditional_saves = True
+        self.assertEqual(self.put("/slot-saves/GBA/a.srm", b"one")[0].status, 201)
+        self.assertEqual(self.put("/slot-saves/GBA/a.srm", b"two")[0].status, 204)
+
+
 class Htpasswd(unittest.TestCase):
     def test_make_and_load(self):
         line = save_server.make_htpasswd_line("andrew", "pw")
@@ -494,11 +585,14 @@ class Fixtures(Base):
                 self.fail("bad expectation %r in %s" % (ln, name))
 
     def test_replay(self):
+        # strict (the server default), except the two fixtures that are bare PUTs: the Kotlin client test
+        # matches them header for header, so they stay as they are and replay with the legacy flag
         d = os.path.join(HERE, "fixtures")
         names = sorted(n for n in os.listdir(d) if n.endswith(".http"))
         self.assertGreaterEqual(len(names), 20)
         for n in names:
             with open(os.path.join(d, n), "r", encoding="utf-8", newline="") as fh:
+                self.srv.allow_unconditional_saves = n.startswith(("19-", "21-"))
                 self.run_fixture(n, fh.read())
 
 

@@ -71,6 +71,27 @@ PARTS_MAX_AGE = 7 * 86400     # untouched upload sessions are swept after this l
 ROMS_WARN_SECONDS = 300         # a still-missing --roms-root is warned about this often
 ROMS_WAIT_SECONDS = 30          # how often a missing --roms-root is looked for again
 PARTS_SWEEP_SECONDS = 3600    # sweep interval (also once at start)
+# sentinel pair for an explicit --roms-root: an unmounted share leaves its empty mount-point folder behind
+ROOT_ID_FILE = "root-id"            # <roms root>/.slot-server/root-id
+ROOT_RECORD_FILE = "roms-root-id"   # <data root>/.slot-server/roms-root-id (the id this server expects)
+ROOT_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+ROMS_CHECK_SECONDS = 5.0            # the sentinel is re-read at most this often
+# entries that do not make an otherwise empty folder a library (OS litter and the server's own folders)
+NOT_LIBRARY = (SERVER_DIR, "system volume information", "$recycle.bin", "lost+found", ".trashes",
+               ".spotlight-v100", ".fseventsd", "@eadir", ".ds_store", "desktop.ini", "thumbs.db") + RESERVED_TOP
+REPLACE_RETRIES = 10          # Windows: os.replace fails while another handle has the destination open
+REPLACE_RETRY_SECONDS = 0.05
+
+
+def _replace(src, dst):
+    """os.replace, retried on PermissionError (Windows WinError 5/32: a GET streaming the destination,
+    the snapshot, antivirus or the indexer). The last error is raised after 0.5 s."""
+    for _ in range(REPLACE_RETRIES):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            time.sleep(REPLACE_RETRY_SECONDS)
+    return os.replace(src, dst)
 
 
 def make_htpasswd_line(user, password):
@@ -109,6 +130,48 @@ def _within(path, base, pathmod=os.path):
         return False
 
 
+def _below(path, base, folder):
+    """True when `path` or one of its parents under `base` is the same directory as `folder`, however spelled."""
+    while _within(path, base) and os.path.normcase(path) != os.path.normcase(base):
+        try:
+            if os.path.samefile(path, folder):
+                return True
+        except OSError:
+            pass  # not there (yet): look at the parent
+        path = os.path.dirname(path)
+    return False
+
+
+def _read_root_id(path):
+    try:
+        with open(path, "r", encoding="ascii") as fh:
+            value = fh.read(64).strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    return value if ROOT_ID_RE.match(value) else None
+
+
+def _write_root_id(path, value):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="ascii") as fh:
+            fh.write(value + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        _replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)  # our own temp file only
+
+
+def _has_library(folder):
+    try:
+        return any(n.lower() not in NOT_LIBRARY and not n.startswith(TMP_PREFIX) for n in os.listdir(folder))
+    except OSError:
+        return False
+
+
 class SaveServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -117,11 +180,12 @@ class SaveServer(ThreadingHTTPServer):
                  roms_max_bytes=DEFAULT_ROMS_MAX_GB << 30, chunk_max_bytes=DEFAULT_CHUNK_MAX_MB << 20,
                  hash_workers=1, hash_flush_seconds=HASH_FLUSH_SECONDS,
                  parts_max_age=PARTS_MAX_AGE, parts_sweep_seconds=PARTS_SWEEP_SECONDS,
-                 roms_wait_seconds=ROMS_WAIT_SECONDS):
+                 roms_wait_seconds=ROMS_WAIT_SECONDS, roms_init=False, roms_adopt=False):
         super().__init__(addr, Handler)
         self.root = os.path.realpath(root)
         self.users = users          # {user: sha1 digest bytes}; empty dict + no_auth False means nobody gets in
         self.no_auth = False
+        self.allow_unconditional_saves = False  # --allow-unconditional-saves: the pre-428 behaviour
         self.quiet = False
         self.max_bytes = max_bytes
         self._etags = {}            # path -> (mtime_ns, size, etag)
@@ -134,6 +198,11 @@ class SaveServer(ThreadingHTTPServer):
         _rr = roms_root if roms_root else os.path.join(self.root, "slot-roms")
         # a symlink/junction that is not there yet is not resolved now (it is when it appears)
         self.roms_root = os.path.realpath(_rr) if (os.path.lexists(_rr) or not roms_root) else os.path.abspath(_rr)
+        self.roms_init = roms_init      # --roms-init: accept an empty folder as a new library
+        self.roms_adopt = roms_adopt    # --roms-adopt: the library was moved on purpose
+        self.roms_check_seconds = ROMS_CHECK_SECONDS
+        self._sentinel = None           # (monotonic time, ok)
+        self._roms_reason = ""
         self.roms_warn_seconds = ROMS_WARN_SECONDS
         self._roms_warned = None
         self.roms_max_bytes = roms_max_bytes
@@ -163,7 +232,8 @@ class SaveServer(ThreadingHTTPServer):
         self.roms_wait_seconds = roms_wait_seconds
         self._hash_workers_n = hash_workers
         if self.roms_on:
-            if os.path.isdir(self.roms_root) or not roms_root:  # the default <root>/slot-roms may be made later
+            # the default <root>/slot-roms may be made later; an explicit folder must be there and be the library
+            if not roms_root or (os.path.isdir(self.roms_root) and self._roms_confirm()):
                 self._roms_start()
             else:
                 self.roms_missing = True
@@ -185,33 +255,89 @@ class SaveServer(ThreadingHTTPServer):
         self._spawn(self._hash_flusher)
 
     def _roms_warn(self, force=False):
-        """Warn on stderr that the ROM folder is missing, at most every roms_warn_seconds."""
+        """Warn on stderr why the ROM folder is not served, at most every roms_warn_seconds."""
         now = time.monotonic()
         if force or self._roms_warned is None or now - self._roms_warned >= self.roms_warn_seconds:
             self._roms_warned = now
-            sys.stderr.write("ROM library folder %s is not available (drive missing?): serving saves only; "
-                             "the ROM library starts when the folder appears\n" % self.roms_root)
+            if not os.path.isdir(self.roms_root):
+                line = ("ROM library folder %s is not available (drive missing?): serving saves only; "
+                        "the ROM library starts when the folder appears" % self.roms_root)
+            else:
+                line = "%s (%s); serving saves only" % (self._roms_reason, self.roms_root)
+            sys.stderr.write(line + "\n")
 
-    def roms_lost(self):
-        """True while ROM requests must be refused: the folder is missing at start, or an explicitly
-        configured --roms-root vanished while running (unmounted drive). Nothing may be written then."""
+    def _root_record_path(self):
+        return os.path.join(self.root, SERVER_DIR, ROOT_RECORD_FILE)
+
+    def _sentinel_path(self):
+        return os.path.join(self.roms_root, SERVER_DIR, ROOT_ID_FILE)
+
+    def _roms_confirm(self):
+        """At start (and while waiting): may this existing explicit ROM folder be served? Writes the sentinel
+        pair the first time, for a folder that holds something (or with --roms-init / --roms-adopt)."""
+        record = _read_root_id(self._root_record_path())
+        sentinel = _read_root_id(self._sentinel_path())
+        library = sentinel is not None or _has_library(self.roms_root)
+        if record is not None and not (self.roms_adopt and library):
+            if sentinel == record:
+                return True
+            self._roms_reason = ("ROM folder is not the library this server knows (drive or share not mounted?); "
+                                 "if you moved the library on purpose, start once with --roms-adopt")
+            return False
+        if record is None and not (library or self.roms_init):
+            self._roms_reason = "ROM folder is empty: put a game in it, or start once with --roms-init"
+            return False
+        value = sentinel or secrets.token_hex(8)
+        try:
+            if sentinel != value:
+                _write_root_id(self._sentinel_path(), value)
+            _write_root_id(self._root_record_path(), value)
+        except OSError as e:
+            sys.stderr.write("ROM folder sentinel not written (%r): an unmounted drive may not be noticed\n" % (e,))
+            return record is None
+        self.roms_adopt = False
+        self._sentinel = None
+        return True
+
+    def _sentinel_ok(self, fresh=False):
+        """Read-only check while running; cached for roms_check_seconds unless `fresh` (before a write)."""
+        now = time.monotonic()
+        hit = self._sentinel
+        if not fresh and hit is not None and now - hit[0] < self.roms_check_seconds:
+            return hit[1]
+        record = _read_root_id(self._root_record_path())
+        ok = record is None or _read_root_id(self._sentinel_path()) == record
+        self._sentinel = (now, ok)
+        return ok
+
+    def roms_lost(self, fresh=False):
+        """True while ROM requests must be refused: the folder is not (yet) usable, or an explicitly
+        configured --roms-root vanished or lost its sentinel while running (unmounted drive). Nothing may
+        be written then."""
         if not self.roms_on:
             return False
         if self.roms_missing:
             return True
-        if self.roms_explicit and not os.path.isdir(self.roms_root):
-            self._roms_warn()
-            return True
+        if self.roms_explicit:
+            if not os.path.isdir(self.roms_root):
+                self._sentinel = None
+                self._roms_warn()
+                return True
+            if not self._sentinel_ok(fresh):
+                self._roms_reason = "ROM folder lost its sentinel (drive or share not mounted?)"
+                self._roms_warn()
+                return True
         return False
 
     def _roms_waiter(self):
         while not self._hash_stop.wait(max(self.roms_wait_seconds, 0.02)):
             if os.path.isdir(self.roms_root):
                 self.roms_root = os.path.realpath(self.roms_root)
-                self._roms_start()
-                self.roms_missing = False
-                sys.stderr.write("ROM library folder %s is available: serving /slot-roms\n" % self.roms_root)
-                return
+                if self._roms_confirm():
+                    self._roms_start()
+                    self.roms_missing = False
+                    sys.stderr.write("ROM library folder %s is available: serving /slot-roms\n" % self.roms_root)
+                    return
             self._roms_warn()
 
     def _spawn(self, fn):
@@ -252,7 +378,7 @@ class SaveServer(ThreadingHTTPServer):
             self._hash_mem = {}  # missing or corrupt cache: rebuilt by hashing again
 
     def _hash_flush(self):
-        if self.roms_lost():
+        if self.roms_lost(fresh=True):
             return  # never recreate .slot-server on the filesystem under a vanished mount
         with self._hash_lock:
             if not self._hash_dirty:
@@ -267,7 +393,7 @@ class SaveServer(ThreadingHTTPServer):
                 json.dump({"version": 1, "entries": snap}, fh, separators=(",", ":"))
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.replace(tmp, path)
+            _replace(tmp, path)
             self._hash_last_flush = time.monotonic()
         except OSError as e:
             with self._hash_lock:
@@ -305,6 +431,30 @@ class SaveServer(ThreadingHTTPServer):
         if hit and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
             return hit[2]
         return None
+
+    def queue_hash(self, rel, size):
+        """Hand a ROM to the background hasher (once; smallest files first)."""
+        with self._hash_cond:
+            if rel not in self._hash_queued:
+                self._hash_queued.add(rel)
+                heapq.heappush(self._hash_heap, (size, rel))
+                self._hash_cond.notify()
+
+    def listing_etag(self, fs, st=None):
+        """The getetag of a file inside a folder listing. A ROM that is not hashed yet gets None and is queued,
+        so a listing never hashes inside the request. Device status and queue files, and a server with
+        --hash-workers 0 (nothing would ever hash them), are hashed on the spot as before."""
+        if not self.in_roms(fs) or not self._hash_workers_n:
+            return self.etag_for(fs)
+        rel = self._rel(fs)
+        if rel.split("/", 1)[0].lower() in RESERVED_TOP:
+            return self.etag_for(fs)
+        st = st or os.stat(fs)
+        digest = self.rom_hash_lookup(fs, st)
+        if digest is None:
+            self.queue_hash(rel, st.st_size)
+            return None
+        return romsync_common.rom_etag(digest, st.st_size, st.st_mtime_ns)
 
     def rom_hash_state(self):
         """{"complete": bool, "pending": int}: complete is False while the walk or the queue is running."""
@@ -344,14 +494,11 @@ class SaveServer(ThreadingHTTPServer):
                                 hit = self._hash_mem.get(rel)
                             if hit and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
                                 continue
-                            with self._hash_cond:
-                                if rel not in self._hash_queued:
-                                    self._hash_queued.add(rel)
-                                    heapq.heappush(self._hash_heap, (st.st_size, rel))
-                                    self._hash_cond.notify()
+                            self.queue_hash(rel, st.st_size)
                     except OSError:
                         ok = False
-            if ok and not self._hash_stop.is_set():
+            # an unmounted drive walks as an empty folder: keep the cache then
+            if ok and not self._hash_stop.is_set() and not (self.roms_explicit and not self._sentinel_ok(True)):
                 with self._hash_lock:
                     dead = [r for r in self._hash_mem if r not in seen
                             and r.split("/", 1)[0] not in RESERVED_TOP]
@@ -449,7 +596,7 @@ class SaveServer(ThreadingHTTPServer):
 
     def parts_save(self):
         """Write parts.json atomically (caller holds _parts_lock)."""
-        if self.roms_lost():
+        if self.roms_lost(fresh=True):
             return
         path = self._parts_json()
         tmp = path + ".tmp"
@@ -459,7 +606,7 @@ class SaveServer(ThreadingHTTPServer):
                 json.dump({"version": 1, "sessions": self._parts}, fh, separators=(",", ":"))
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.replace(tmp, path)
+            _replace(tmp, path)
         except OSError as e:
             sys.stderr.write("parts.json not written: %r\n" % (e,))
         finally:
@@ -509,7 +656,7 @@ class SaveServer(ThreadingHTTPServer):
             with LOCK:
                 if os.path.exists(fs):
                     return "exists", "already exists; ROMs are create-only"
-                os.replace(part, fs)  # same volume as the destination: atomic
+                _replace(part, fs)  # same volume as the destination: atomic
         except OSError as e:
             sys.stderr.write("upload publish failed (will retry): %r\n" % (e,))
             return "retry", "could not publish the upload; retry"
@@ -560,6 +707,8 @@ class SaveServer(ThreadingHTTPServer):
                 return self._quota[1]
         total = 0
         for dirpath, dirnames, filenames in os.walk(self.root):
+            if dirpath == self.root and SERVER_DIR in dirnames:
+                dirnames.remove(SERVER_DIR)
             if self.roms_on:  # the ROM library is not part of the saves quota (it may be TBs)
                 dirnames[:] = [d for d in dirnames if os.path.realpath(os.path.join(dirpath, d)) != self.roms_root]
             for f in filenames:
@@ -714,18 +863,24 @@ class Handler(BaseHTTPRequestHandler):
         real = os.path.realpath(fs)
         if not _within(real, base):
             raise HttpError(403, "outside root")
+        if not in_roms:
+            private = os.path.join(base, SERVER_DIR)
+            if (parts and parts[0].rstrip(". ").lower() == SERVER_DIR) or _within(real, private) \
+                    or _below(real, base, private):
+                raise HttpError(403, "reserved name")
         if not in_roms and self.server.roms_on:
             rr = self.server.roms_root
             # a roms root INSIDE the data root is reachable only through /slot-roms; when the data root
             # lies inside the roms root instead (ROM folder = a drive root such as E:\\), saves are fine
-            if _within(rr, base) and _within(real, rr):
+            # The identity walk covers an alias spelling realpath did not expand (NTFS 8.3 "SLOT-R~1").
+            if _within(rr, base) and (_within(real, rr) or _below(real, base, rr)):
                 raise HttpError(403, "the ROM library is only reachable under /slot-roms")
         return fs, "/" + "/".join(parts)
 
     def _roms_available(self):
         """503 while the --roms-root folder is missing: unknown, not empty (a device must not act on it)."""
         if self.server.roms_lost():
-            raise HttpError(503, "ROM library folder is not available on the server (drive missing?)",
+            raise HttpError(503, "ROM library folder is not available on the server (drive missing or folder empty?)",
                             {"Retry-After": str(max(1, int(self.server.roms_wait_seconds)))})
 
     @staticmethod
@@ -850,7 +1005,7 @@ class Handler(BaseHTTPRequestHandler):
         self._read_body()
         self._send(200, headers={"DAV": "1", "Allow": ALLOW, "MS-Author-Via": "DAV"})
 
-    def _prop_entry(self, fs, url, quota=False):
+    def _prop_entry(self, fs, url, quota=False, exact=False):
         st = os.stat(fs)
         is_dir = os.path.isdir(fs)
         href = quote(url, safe="/")
@@ -865,7 +1020,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             props.append("<D:resourcetype/>")
             props.append("<D:getcontentlength>%d</D:getcontentlength>" % st.st_size)
-            props.append("<D:getetag>%s</D:getetag>" % escape(self.server.etag_for(fs)))
+            etag = self.server.etag_for(fs) if exact else self.server.listing_etag(fs, st)
+            if etag is not None:
+                props.append("<D:getetag>%s</D:getetag>" % escape(etag))
         return ("<D:response><D:href>%s</D:href><D:propstat><D:prop>%s</D:prop>"
                 "<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>") % (escape(href), "".join(props))
 
@@ -881,13 +1038,13 @@ class Handler(BaseHTTPRequestHandler):
         # RFC 4331 quota properties, on the root collection when the request names them, and always on
         # Depth 0 of slot-saves/ (a client that sends no body, or rclone-style probing, still gets them).
         quota = os.path.isdir(fs) and (b"quota-" in body or (depth == "0" and url == "/slot-saves"))
-        out = [self._prop_entry(fs, url, quota and url in QUOTA_URLS)]
+        out = [self._prop_entry(fs, url, quota and url in QUOTA_URLS, exact=True)]
         if depth == "1" and os.path.isdir(fs):
             names = os.listdir(fs)
             if url == "/" and self.server.roms_on and "slot-roms" not in names:
                 names.append("slot-roms")  # a --roms-root elsewhere still shows up beside slot-saves
             for name in sorted(names):
-                if name.startswith(TMP_PREFIX):
+                if name.startswith(TMP_PREFIX) or (url == "/" and name == SERVER_DIR):
                     continue
                 if self.server.in_roms(fs) and name.startswith(".slot-"):
                     continue  # server-private state
@@ -1009,6 +1166,18 @@ class Handler(BaseHTTPRequestHandler):
             if exists and (kind == "*" or cur in tags):
                 raise HttpError(412, "If-None-Match failed")
 
+    def _needs_precondition(self, fs, url):
+        """True for a file under slot-saves/ (however the folder is spelled), except slot-saves/_devices/."""
+        parts = [p for p in url.split("/") if p]
+        saves = os.path.realpath(os.path.join(self.server.root, "slot-saves"))
+        real = os.path.realpath(fs)
+        if _within(real, saves):
+            parts = ["slot-saves"] + os.path.relpath(real, saves).split(os.sep)
+        elif not (parts and parts[0].rstrip(". ").lower() == "slot-saves") \
+                and not _below(real, self.server.root, saves):
+            return False
+        return not (len(parts) > 2 and parts[1].lower() == "_devices")
+
     def h_put(self):
         fs, url = self._resolve(self.path)
         if url == "/":
@@ -1016,6 +1185,11 @@ class Handler(BaseHTTPRequestHandler):
         rel = self._rom_rel(url)
         cap = None          # default: --max-mb
         create_only = False
+        if rel is None and not self.server.allow_unconditional_saves and self._needs_precondition(fs, url):
+            # a save is only ever created (If-None-Match: *) or replaced knowingly (If-Match)
+            inm = self.headers.get("If-None-Match")
+            if self.headers.get("If-Match") is None and (inm is None or parse_etags(inm)[0] != "*"):
+                raise HttpError(428, "send If-Match or If-None-Match: * (saves are never replaced blindly)")
         if rel is not None:
             if not rel:
                 raise HttpError(405, "is a collection", {"Allow": ALLOW})
@@ -1062,7 +1236,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 self._check_preconditions(fs)
                 existed = os.path.isfile(fs)
-                os.replace(tmp, fs)
+                _replace(tmp, fs)
             etag = self.server.etag_for(fs)
             self._send(204 if existed else 201, headers={"ETag": etag})
         finally:
@@ -1331,7 +1505,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     shutil.copyfile(src, tmp)
                     _fsync_path(tmp)
-                    os.replace(tmp, dst)  # dst did not exist (checked under LOCK): nothing is replaced
+                    _replace(tmp, dst)  # dst did not exist (checked under LOCK): nothing is replaced
             finally:
                 if os.path.exists(tmp):
                     os.unlink(tmp)
@@ -1397,7 +1571,7 @@ def _queue_write(fs, doc):
             fh.write(raw)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, fs)
+        _replace(tmp, fs)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)  # our own temp file only
@@ -1709,6 +1883,8 @@ def main(argv=None):
     ap.add_argument("--user")
     ap.add_argument("--password")
     ap.add_argument("--no-auth", action="store_true", help="testing only: accept anyone")
+    ap.add_argument("--allow-unconditional-saves", action="store_true",
+                    help="accept a PUT under slot-saves/ without If-Match / If-None-Match (default: 428)")
     ap.add_argument("--max-mb", type=int, default=DEFAULT_MAX_MB,
                     help="largest accepted upload in MiB (default %d: 64 MiB save states + headroom)" % DEFAULT_MAX_MB)
     ap.add_argument("--roms-root", metavar="DIR",
@@ -1717,6 +1893,10 @@ def main(argv=None):
                     help="largest file accepted under /slot-roms in GiB (default %d)" % DEFAULT_ROMS_MAX_GB)
     ap.add_argument("--chunk-max-mb", type=int, default=DEFAULT_CHUNK_MAX_MB,
                     help="largest body of one PUT under /slot-roms in MiB (default %d)" % DEFAULT_CHUNK_MAX_MB)
+    ap.add_argument("--roms-init", action="store_true",
+                    help="accept an empty --roms-root as a new library (needed once)")
+    ap.add_argument("--roms-adopt", action="store_true",
+                    help="accept --roms-root as the library after you moved it on purpose (use once, then remove)")
     ap.add_argument("--no-roms", action="store_true", help="serve saves only (no /slot-roms)")
     ap.add_argument("--hash-workers", type=int, default=1,
                     help="background hashing threads for the ROM library (default 1; 0 = hash on demand only)")
@@ -1742,8 +1922,9 @@ def main(argv=None):
         os.makedirs(os.path.join(a.root, "slot-roms"), exist_ok=True)  # the default ROM folder (10.1)
     srv = SaveServer((a.bind, a.port), a.root, users, a.max_mb << 20, roms_root=a.roms_root, roms=not a.no_roms,
                      roms_max_bytes=a.roms_max_gb << 30, chunk_max_bytes=a.chunk_max_mb << 20,
-                     hash_workers=max(0, a.hash_workers))
+                     hash_workers=max(0, a.hash_workers), roms_init=a.roms_init, roms_adopt=a.roms_adopt)
     srv.no_auth = a.no_auth
+    srv.allow_unconditional_saves = a.allow_unconditional_saves
     if a.bind not in ("127.0.0.1", "::1", "localhost"):
         sys.stderr.write("WARNING: listening on %s without TLS. Prefer 127.0.0.1 + tailscale serve.\n" % a.bind)
     sys.stderr.write("serving %s on http://%s:%d/\n" % (srv.root, a.bind, srv.server_address[1]))
