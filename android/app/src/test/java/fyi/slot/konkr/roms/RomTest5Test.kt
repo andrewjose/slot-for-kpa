@@ -250,4 +250,25 @@ class RomTest5Test {
         assertFalse(File(dir, ".R.chd.slot-part").exists())
         assertEquals("R.chd", RomPartSweep.finalNameOf(RomTargets.partTagName("R.chd")))
     }
+
+    // ------------------------------------------------------------ 4. conflict renames only for what the request selects
+
+    @Test fun conflictRenamesHappenOnlyForGamesTheRequestSelects() {
+        val conflict = RomAction(RomOp.CONFLICT, "psx/C.chd", null, 10, "keep both", listOf("psx/C.chd" to "psx/C (from odin3).chd"))
+        val actions = listOf(
+            conflict,
+            RomAction(RomOp.GET, "psx/C.chd", null, 10, "conflict: server copy"),
+            RomAction(RomOp.GET, "psx/M.chd", null, 10, "missing"),
+            RomAction(RomOp.PUSH, "psx/C (from odin3).chd", null, 12, "renamed copy of C.chd"),
+        )
+        // `missing`: only the missing GET is selected, so nothing is renamed
+        val missing: (RomAction) -> Boolean = { it.op == RomOp.GET && it.path == "psx/M.chd" }
+        assertTrue(RomSyncPlan.conflictsToApply(actions, missing).isEmpty())
+        // `sync` (GET, UPDATE, PUSH) and an explicit get of the game select its server copy: the rename goes first
+        val sync: (RomAction) -> Boolean = { it.op == RomOp.GET || it.op == RomOp.UPDATE || it.op == RomOp.PUSH }
+        assertEquals(listOf(conflict), RomSyncPlan.conflictsToApply(actions, sync))
+        assertEquals(listOf(conflict), RomSyncPlan.conflictsToApply(actions) { it.op == RomOp.GET && it.path == "psx/C.chd" })
+        assertEquals(listOf(conflict), RomSyncPlan.conflictsToApply(actions) { true })
+        assertTrue(RomSyncPlan.conflictsToApply(actions) { false }.isEmpty())
+    }
 }

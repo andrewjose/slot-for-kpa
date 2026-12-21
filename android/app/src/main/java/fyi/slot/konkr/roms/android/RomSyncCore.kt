@@ -337,8 +337,15 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
         val blockedGets = HashSet<String>()
         val blockedPushes = HashSet<String>()
         val movedTo = HashMap<String, String>()
+        // Only the conflicts this request selects are renamed (test5): a `missing` request never renames a game.
+        val conflicts = RomSyncPlan.conflictsToApply(plan.actions, filter)
         for (a in plan.actions) {
             if (a.op != RomOp.CONFLICT) continue
+            if (a !in conflicts) {
+                // Not this request's: none of its files are fetched or pushed now (they would meet the un-moved copy).
+                for ((from, to) in a.moves) { blockedGets.add(romKey(from)); blockedPushes.add(romKey(to)) }
+                continue
+            }
             for ((from, to) in a.moves) {
                 val f = localByKey[romKey(from)] ?: continue
                 val folder = p.folders[from.substringBefore('/').lowercase(Locale.ROOT)]

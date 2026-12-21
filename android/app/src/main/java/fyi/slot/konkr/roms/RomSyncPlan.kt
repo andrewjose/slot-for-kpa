@@ -296,6 +296,24 @@ internal object RomSyncPlan {
      */
     fun planGet(inp: RomPlanInput, unitIds: Set<String>): RomPlan = Planner(inp, unitIds).run()
 
+    /**
+     * The CONFLICT actions whose local renames may run for a request whose [filter] selects actions (test5): only a
+     * conflict the request picks itself, or whose server copy (GET/UPDATE of a moved path) or moved copy (PUSH of a
+     * new path) it picks. A `missing` request never picks one, so it never renames a game it does not fetch or push.
+     */
+    fun conflictsToApply(actions: List<RomAction>, filter: (RomAction) -> Boolean): List<RomAction> {
+        val getKeys = HashSet<String>()
+        val pushKeys = HashSet<String>()
+        for (a in actions) {
+            if (!filter(a)) continue
+            if (a.op == RomOp.GET || a.op == RomOp.UPDATE) getKeys.add(romKey(a.path))
+            if (a.op == RomOp.PUSH) pushKeys.add(romKey(a.path))
+        }
+        return actions.filter { a ->
+            a.op == RomOp.CONFLICT && (filter(a) || a.moves.any { (from, to) -> romKey(from) in getKeys || romKey(to) in pushKeys })
+        }
+    }
+
     /** What to store after the first-push answer: [uploadNow] pushes, [keep] adds the files to local-only. */
     enum class FirstPushAnswer { UPLOAD, NOT_NOW, KEEP_LOCAL }
 
