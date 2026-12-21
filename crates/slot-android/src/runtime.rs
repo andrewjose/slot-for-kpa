@@ -3927,6 +3927,11 @@ impl Engine {
                 self.controls_listen = None;
                 self.hk_mod_down = false;
                 self.hk_releases.clear();
+                // Nor of SELECT, the Hotkey Button or a controller's keys
+                // (#138): a release lost while away left them held.
+                self.select_physical = false;
+                self.screen_hotkey_held = false;
+                self.pad_held = Default::default();
                 self.menu_reveal_at = None;
                 self.mode_down_at = None;
                 self.mode_last_tap = None;
@@ -4051,6 +4056,9 @@ impl Engine {
                                 "Save & Eject cancelled; core preserved: {error}"));
                             set_error_message("Couldn't save.", &error);
                             self.overlay = ShelfOverlay::EjectFailed { row: 0 };
+                            // The menu takes the releases: nothing stays held.
+                            self.buttons = 0;
+                            self.reset_time_controls();
                             self.game_accum = 0.0;
                             return;
                         }
@@ -4061,6 +4069,13 @@ impl Engine {
                 self.cancel_link_discovery();
                 self.link_identity = None;
                 self.reset_time_controls();
+                // A changed hotkey's Save and Eject (#139): its keys are let
+                // go once the game is gone, where custom_hotkey no longer
+                // runs, so nothing must stay held into the next game.
+                self.hk_mod_down = false;
+                self.hk_chorded = false;
+                self.hk_forwarded = false;
+                self.hk_releases.clear();
                 self.pending_game = None;
                 // Preserve the final video texture for the original 160ms CRT
                 // power-off before the mechanical 450ms cartridge ejection.
@@ -4185,6 +4200,13 @@ impl Engine {
                 // run through slot.'s original gestures below.
                 self.controls.hotkeys.disc = self.game.is_some() && self.current_cart_platform() == Platform::Psx;
                 self.controls.hotkeys.shoulders = self.shoulders_swapped();
+                // A key let go is let go (#138): changed hotkeys take their
+                // releases below, which must not leave SELECT, or the
+                // Hotkey Button on the Screen page, held for the session.
+                if !pressed {
+                    if code == 109 { self.select_physical = false; }
+                    if code == self.controls.hotkeys.hotkey_button() { self.screen_hotkey_held = false; }
+                }
                 if self.game.is_some() && !self.controls.hotkeys.is_default()
                     && self.custom_hotkey(code, pressed) { return; }
                 if code == 109 { self.select_physical = pressed; }

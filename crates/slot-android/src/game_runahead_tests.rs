@@ -139,6 +139,11 @@ impl RetroCore for CoreFixture {
     }
 }
 
+/// A session on the fixture core, for the runtime's tests.
+pub(crate) fn plain_session(root: &Path) -> GameSession {
+    session(root, Failure::None).0
+}
+
 fn session(root: &Path, failure: Failure) -> (GameSession, Arc<Mutex<Calls>>) {
     let calls = Arc::new(Mutex::new(Calls::default()));
     let core = Box::new(CoreFixture {

@@ -25,3 +25,68 @@ fn failed_eject_requires_explicit_discard_and_allows_cancel() {
     engine.handle(Input::Key(96, true));
     assert!(!engine.inserted && engine.overlay == ShelfOverlay::None);
 }
+
+fn root(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("slot-eject-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn an_unwritable_save_keeps_the_game_until_discard_is_picked() {
+    let _surface = slot_gfx::TestEgl::new();
+    let dir = root("unwritable");
+    // A folder where the battery save goes: every write of it fails.
+    std::fs::create_dir(dir.join("test.srm")).unwrap();
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.game = Some(crate::game::runahead_tests::plain_session(&dir));
+    engine.inserted = true;
+    engine.overlay = ShelfOverlay::GameMenu { row: 0 };
+    engine.handle(Input::Exit);
+    assert!(engine.overlay == ShelfOverlay::EjectFailed { row: 0 } && engine.game.is_some());
+    engine.handle(Input::Key(96, true)); // RETRY, still unwritable
+    assert!(engine.overlay == ShelfOverlay::EjectFailed { row: 0 } && engine.game.is_some());
+    engine.handle(Input::Key(97, true));
+    assert!(engine.game.is_some());
+    engine.handle(Input::Exit);
+    engine.handle(Input::Key(19, true)); // wraps to EJECT WITHOUT SAVING
+    engine.handle(Input::Key(96, true));
+    assert!(engine.game.is_none() && !engine.inserted && !engine.discard_eject);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn select_b_save_eject_leaves_no_hotkey_held() {
+    // Upstream's test for #139: Save and Eject on SELECT + B, let go on the shelf.
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.hk_mod_down = true;
+    engine.hk_chorded = true;
+    engine.hk_forwarded = true;
+    engine.hk_releases.insert(97, crate::controls::Action::SaveEject);
+    engine.handle(Input::Exit);
+    assert!(!engine.hk_mod_down && !engine.hk_chorded && !engine.hk_forwarded);
+    assert!(engine.hk_releases.is_empty(), "B's release is no hotkey in the next game");
+}
+
+#[test]
+fn a_select_released_in_the_game_menu_is_not_left_held() {
+    // #138 (upstream has no test of its own for it): changed hotkeys.
+    use crate::controls::{Action, Combo};
+    let _surface = slot_gfx::TestEgl::new();
+    let dir = root("select");
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.game = Some(crate::game::runahead_tests::plain_session(&dir));
+    engine.controls.hotkeys.set(Action::Screen, Combo { modifier: true, key: 99 }).unwrap();
+    assert!(!engine.controls.hotkeys.is_default());
+    engine.overlay = ShelfOverlay::GameMenu { row: 0 };
+    engine.handle(Input::Key(109, true));
+    engine.handle(Input::Key(109, false));
+    assert!(!engine.select_physical, "X would no longer open the menu, START would eject");
+    engine.screen_hotkey_held = true;
+    engine.handle(Input::Key(109, false));
+    assert!(!engine.screen_hotkey_held);
+    engine.game = None;
+    let _ = std::fs::remove_dir_all(&dir);
+}
