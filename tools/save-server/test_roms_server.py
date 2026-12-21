@@ -1576,6 +1576,53 @@ class Test5Index(RomsBase):
         self.assertTrue(doc["complete"])  # readable again: complete again
         self.assertNotIn("unreadable", doc)
 
+    def age_dirs(self):
+        old = time.time() - 3600
+        for d, _, _ in os.walk(self.roms):
+            os.utime(d, (old, old))
+
+    def test_ignored_unreadable_folder_keeps_index_complete(self):
+        self.sample()
+        self.hash_all()
+        svi = os.path.join(self.roms, "System Volume Information")
+        os.makedirs(svi)
+        self.age_dirs()
+        with self.unreadable(svi):
+            r, doc = self.index()
+            self.assertTrue(doc["complete"])
+            self.assertNotIn("unreadable", doc)
+            tree = romsync_common.index_state(self.srv).tree
+            self.assertFalse(tree._stale())
+            v = tree.version
+            self.index()
+            self.index()
+            self.assertEqual(tree.version, v)  # no repeated rescans
+
+    def test_slotignore_ignored_unreadable_folder_keeps_index_complete(self):
+        self.sample()
+        self.hash_all()
+        with open(os.path.join(self.roms, ".slotignore"), "w") as fh:
+            fh.write("snes/private/\n")
+        bad = os.path.join(self.roms, "snes", "private")
+        os.makedirs(bad)
+        self.age_dirs()
+        with self.unreadable(bad):
+            r, doc = self.index()
+            self.assertTrue(doc["complete"])
+            self.assertFalse(romsync_common.index_state(self.srv).tree._stale())
+
+    def test_non_ignored_unreadable_folder_still_incomplete(self):
+        self.sample()
+        self.hash_all()
+        bad = os.path.join(self.roms, "snes", "sub")
+        os.makedirs(bad)
+        self.age_dirs()
+        with self.unreadable(bad):
+            r, doc = self.index()
+            self.assertFalse(doc["complete"])
+            self.assertEqual(doc.get("unreadable"), ["snes/sub"])
+            self.assertTrue(romsync_common.index_state(self.srv).tree._stale())
+
     def test_unreadable_roms_root_is_not_an_empty_library(self):
         self.sample()
         self.hash_all()

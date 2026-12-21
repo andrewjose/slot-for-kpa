@@ -654,7 +654,17 @@ class RomTree(object):
         self._scan_ns = 0
         self.version = 0         # bumped on every rescan
         self._sheets = {}        # rel -> (size, mtime_ns, text)
-        self.unreadable = []     # rel dirs ("" = the root) that could not be listed in the last scan
+        self._unreadable = []    # rel dirs ("" = the root) that could not be listed in the last scan
+        self.ignore_dir = None   # optional callable(rel dir) -> True when the server ignore rules skip it
+
+    @property
+    def unreadable(self):
+        """Unreadable rel dirs that count: a folder the server ignore rules skip (System Volume
+        Information, $RECYCLE.BIN, a .slotignore'd folder) never makes the listing incomplete."""
+        fn = self.ignore_dir
+        if fn is None:
+            return list(self._unreadable)
+        return [d for d in self._unreadable if d == "" or not fn(d)]
 
     def _scan(self):
         dirs, files, bad = {}, [], []
@@ -710,7 +720,7 @@ class RomTree(object):
             if self._stale() or self._scanned is None or now - self._scanned >= TREE_FULL_RESCAN:
                 self._scanned = now
                 self._scan_ns = time.time_ns()
-                self._dirs, self._files, self.unreadable = self._scan()
+                self._dirs, self._files, self._unreadable = self._scan()
                 self.version += 1
             self._last = now
             return self._files
@@ -736,11 +746,15 @@ class RomTree(object):
 class IndexState(object):
     """Per-server state of the index: the tree, the .slotignore rules, the per-query 'generated' stamps."""
 
+    def _ignores_dir(self, rel):
+        return ignore_check(self.rules.rules, rel, True).ignored
+
     def __init__(self, server):
         root = server.roms_root
         self.tree = RomTree(root, getattr(server, "roms_index_interval", TREE_INTERVAL))
         self.rules = ServerRules(os.path.join(root, ".slotignore"),
                                  min_interval=getattr(server, "roms_index_interval", TREE_INTERVAL))
+        self.tree.ignore_dir = self._ignores_dir
         self.stamps = {}         # canonical query -> (content digest, generated)
         self.lock = threading.Lock()
 
