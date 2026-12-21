@@ -109,6 +109,26 @@ class LabelRescrapeTest {
         assertFalse(LabelRescrape.settle(root, uri))
     }
 
+    @Test fun droppingTheOldLabelRemovesItWithItsSidecars() {
+        val l = label()
+        CartLabelPaths.markBorrowed(l, true)
+        assertTrue(LabelRescrape.stash(root, uri))
+        assertEquals("old", LabelRescrape.stashedLabel(root, uri).readText())
+        assertFalse(LabelRescrape.settle(root, uri, dropOld = true))
+        assertFalse(l.exists())
+        assertFalse(side(l, "title").exists())
+        assertFalse(File(root, "label-rescrape/${l.nameWithoutExtension}").exists())
+    }
+
+    @Test fun aPickedLabelIsNeverDropped() {
+        val l = label("mine")
+        CartLabelReset.pickedMarker(l).writeText("")
+        assertTrue(LabelRescrape.stash(root, uri, force = true))
+        assertFalse(LabelRescrape.settle(root, uri, dropOld = true))
+        assertEquals("mine", l.readText())
+        assertTrue(CartLabelReset.pickedMarker(l).exists())
+    }
+
     @Test fun aGameIsQueuedOnceAndTakenInOrder() {
         assertTrue(LabelRescrape.enqueue(LabelRescrape.Request("a", Systems.NES)))
         assertFalse(LabelRescrape.enqueue(LabelRescrape.Request("a", Systems.NES, force = true)))

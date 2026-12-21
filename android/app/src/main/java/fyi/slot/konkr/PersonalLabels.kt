@@ -84,17 +84,53 @@ internal object PersonalLabels {
     }
 
     /**
-     * Whether `label` is exactly a label the automatic pass saved (its bytes equal the
-     * copy the pass keeps per checksum in `realDir`), as opposed to one Cart Studio or
-     * the person made, which is never touched.
+     * Whether a pocket cart is looked at (again). `done` is the bundle key its real-label
+     * record carries (home-real-labels/done.json), `miss` the one its "no label" record
+     * carries (null without such a record for the unchanged file). Once per bundle for
+     * every cart, whenever it first appears.
      */
-    fun isUnchangedAuto(label: File, realDir: File, crcs: List<String>): Boolean {
-        if (!label.isFile) return false
-        val mine = try { label.readBytes() } catch (_: java.io.IOException) { return false }
-        return crcs.any { crc ->
-            val copy = File(realDir, "$crc.png")
-            copy.isFile && copy.length() == mine.size.toLong() &&
+    fun needsPocketLook(hasLabel: Boolean, done: String?, miss: String?, key: String): Boolean =
+        miss != key && (!hasLabel || done != key)
+
+    /** The copy of an earlier automatic label of a dump (one generation). */
+    private fun previous(realDir: File, crc: String) = File(realDir, "$crc.auto0.png")
+
+    /** Before `<crc>.png` is overwritten with `next`: a different earlier copy is kept, so
+     *  another cart of the same dump still counts as wearing an automatic label. */
+    fun keepPrevious(realDir: File, crc: String, next: ByteArray) {
+        val copy = File(realDir, "$crc.png")
+        if (!copy.isFile) return
+        val old = try { copy.readBytes() } catch (_: java.io.IOException) { return }
+        if (old.contentEquals(next)) return
+        val tmp = File(realDir, "$crc.auto0.tmp")
+        tmp.writeBytes(old)
+        if (!tmp.renameTo(previous(realDir, crc))) tmp.delete()
+    }
+
+    /**
+     * Why `label` must stay, or null when it may go: null for no label at all, and for one
+     * that is exactly a label the automatic pass saved (its bytes equal a copy the pass keeps
+     * per checksum in `realDir`). "picked", "unreadable", "no-real-copy" or "differs".
+     */
+    fun keepReason(label: File, realDir: File, crcs: List<String>, picked: Boolean): String? {
+        if (!label.isFile) return null
+        if (picked) return "picked"
+        if (crcs.isEmpty()) return "unreadable"
+        val mine = try { label.readBytes() } catch (_: java.io.IOException) { return "unreadable" }
+        val copies = crcs.flatMap { listOf(File(realDir, "$it.png"), previous(realDir, it)) }
+            .filter { it.isFile }
+        if (copies.isEmpty()) return "no-real-copy"
+        val same = copies.any { copy ->
+            copy.length() == mine.size.toLong() &&
                 try { copy.readBytes().contentEquals(mine) } catch (_: java.io.IOException) { false }
         }
+        return if (same) null else "differs"
     }
+
+    /**
+     * Whether `label` is exactly a label the automatic pass saved, as opposed to one Cart
+     * Studio or the person made, which is never touched.
+     */
+    fun isUnchangedAuto(label: File, realDir: File, crcs: List<String>): Boolean =
+        label.isFile && keepReason(label, realDir, crcs, picked = false) == null
 }

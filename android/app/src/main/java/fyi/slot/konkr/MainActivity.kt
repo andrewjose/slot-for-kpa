@@ -2798,6 +2798,8 @@ open class MainActivity : Activity() {
                     autoLabelsChainBase = AutoCartLabelDiagnostics.snapshot().saved
                 }
                 try {
+                    // Moved ROMs get their labels back first: it needs no network.
+                    adoptMovedLabels()
                     val manager = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager
                     val caps = manager?.getNetworkCapabilities(manager.activeNetwork)
                     if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) != true) {
@@ -2816,7 +2818,9 @@ open class MainActivity : Activity() {
                     // game, before the library's passes.
                     AutoCartLabels.runRescrapes(applicationContext, keepGoing,
                         onSaved = { uri -> autoLabelUpdates.add(uri) },
-                        onDone = { _, _, saved -> uiHandler.post { toastRescrapeResult(saved) } })
+                        onDone = { _, _, saved, removed ->
+                            uiHandler.post { toastRescrapeResult(saved, removed) }
+                        })
                     HomeCartLabels.announce(applicationContext)
                     anotherBatch = AutoCartLabels.fill(applicationContext,
                         shouldContinue = keepGoing,
@@ -2829,6 +2833,8 @@ open class MainActivity : Activity() {
                     anotherBatch = DiscLabels.fill(applicationContext,
                         shouldContinue = keepGoing,
                         onSaved = { uri -> autoLabelUpdates.add(uri) }) || anotherBatch
+                    // The labels just saved go into the label cache's index.
+                    if (keepGoing()) adoptMovedLabels()
                 } catch (error: Exception) {
                     Log.w("SlotAutoLabels", "Automatic artwork deferred", error)
                 } catch (error: LinkageError) {
@@ -2877,6 +2883,15 @@ open class MainActivity : Activity() {
             }
         } catch (_: java.util.concurrent.RejectedExecutionException) {
             autoLabelsRunning.set(false)
+        }
+    }
+
+    /** The label cache (label worker only): a failure costs the hand-over, not the passes. */
+    private fun adoptMovedLabels() {
+        try {
+            AutoCartLabels.adopt(applicationContext) { uri -> autoLabelUpdates.add(uri) }
+        } catch (error: Exception) {
+            Log.w("SlotAutoLabels", "Moved labels not adopted", error)
         }
     }
 
@@ -4017,10 +4032,12 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun toastRescrapeResult(saved: Boolean) {
+    private fun toastRescrapeResult(saved: Boolean, removed: Boolean) {
         if (isDestroyed || isFinishing) return
         SlotToast.makeText(this,
-            if (saved) "Label updated." else "No new label found; the label was not changed.",
+            if (saved) "Label updated."
+            else if (removed) "No label found; the old box art was removed."
+            else "No new label found; the label was not changed.",
             Toast.LENGTH_LONG).show()
     }
 

@@ -72,6 +72,29 @@ internal object HomeCartLabels {
             Log.w(TAG, "Could not forget the label state of one cart", error)
         }
     }
+    /** Labels moved or copied to another URI ([LabelAdopt]): what was already
+     *  looked up stays looked up (label worker only). */
+    internal fun adopt(context: Context, moves: List<LabelAdopt.Move>) {
+        val state = state(context)
+        val real = realDone(context)
+        var misses = false
+        var labelled = false
+        for (move in moves) {
+            state.optJSONObject(move.oldUri)?.let { old ->
+                state.put(move.newUri, JSONObject(old.toString()).put("modified", move.modified))
+                if (!move.copy) state.remove(move.oldUri)
+                misses = true
+            }
+            if (real.has(move.oldUri)) {
+                real.put(move.newUri, real.get(move.oldUri))
+                if (!move.copy) real.remove(move.oldUri)
+                labelled = true
+            }
+        }
+        if (misses) saveState(context, state)
+        if (labelled) writeAtomic(File(context.filesDir, REAL_DONE), real.toString().toByteArray(Charsets.UTF_8))
+    }
+
     /** Set when ScreenScraper refuses slot.'s credentials or closes its API. */
     @Volatile private var closedUntil = 0L
 
@@ -371,17 +394,34 @@ internal object HomeCartLabels {
         }
     }
 
+    private fun pocketKey(context: Context): String {
+        val version = try {
+            context.assets.open(PersonalLabels.VERSION_ASSET).use { String(it.readBytes(), Charsets.UTF_8) }
+                .filter { it.isLetterOrDigit() }.take(40)
+        } catch (_: java.io.IOException) { "" }
+        return PersonalLabels.resetKey(version)
+    }
+
+    /** The last pocket cart found to have no label of its own, with its checksums. */
+    @Volatile private var pocketMiss: Pair<String, List<String>>? = null
+
+    /** A rescrape asks whether its pass ended on "nothing for this cart" (clears it). */
+    internal fun takePocketMiss(uri: String): List<String>? {
+        val miss = pocketMiss
+        pocketMiss = null
+        return miss?.takeIf { it.first == uri }?.second
+    }
+
+    private fun logKept(rom: Rom, reason: String) =
+        Log.i(TAG, "POCKET_LABEL kept reason=$reason [${rom.platform}] ${rom.title.take(96)}")
+
     /**
      * Once per label bundle (none, for the public APK): the WonderSwan and Neo Geo Pocket
      * carts are looked at again, so a personal scan replaces an earlier box art and a cart
      * with no scan loses it for a text label. True when the state changed.
      */
     private fun pocketQueue(context: Context, state: JSONObject, real: JSONObject): Boolean {
-        val version = try {
-            context.assets.open(PersonalLabels.VERSION_ASSET).use { String(it.readBytes(), Charsets.UTF_8) }
-                .filter { it.isLetterOrDigit() }.take(40)
-        } catch (_: java.io.IOException) { "" }
-        val key = PersonalLabels.resetKey(version)
+        val key = pocketKey(context)
         if (state.optBoolean(key)) return false
         for (rom in games(context)) {
             if (PersonalLabels.folder(rom.platform) == null) continue
@@ -392,10 +432,11 @@ internal object HomeCartLabels {
         return true
     }
 
-    private fun known(state: JSONObject, rom: Rom): Boolean {
-        val old = state.optJSONObject(rom.uri) ?: return false
-        return old.optLong("size") == rom.size && old.optLong("modified") == rom.modified
-    }
+    /** The miss recorded for this cart, while its file is unchanged. */
+    private fun missRecord(state: JSONObject, rom: Rom): JSONObject? =
+        state.optJSONObject(rom.uri)?.takeIf {
+            it.optLong("size") == rom.size && it.optLong("modified") == rom.modified
+        }
 
     // ------------------------------------------------------------- fetch ---
 
@@ -662,9 +703,16 @@ internal object HomeCartLabels {
         val all = games(context).filter { only == null || it.uri == only }
         // A cart is missing its label, or (scraped before Studio offered it)
         // the copy Cart Studio shows as its real label.
+        // A pocket cart is also looked at once per label bundle, whenever it first
+        // appears: both records carry the bundle's key.
+        val key = pocketKey(context)
         val missing = all.filter {
-            (!CartLabelPaths.file(context.filesDir, it.uri).exists() || !real.has(it.uri)) &&
-                !known(state, it) && retry.pending(it.uri)
+            val labelled = CartLabelPaths.file(context.filesDir, it.uri).exists()
+            val miss = missRecord(state, it)
+            val wanted = if (PersonalLabels.folder(it.platform) != null)
+                PersonalLabels.needsPocketLook(labelled, real.optString(it.uri), miss?.optString("pocket"), key)
+            else (!labelled || !real.has(it.uri)) && miss == null
+            wanted && retry.pending(it.uri)
         }
         return all to missing
     }
@@ -927,13 +975,23 @@ internal object HomeCartLabels {
                 val target = CartLabelPaths.file(context.filesDir, rom.uri)
                 // A personal scan replaces the label the automatic pass saved earlier (its bytes
                 // equal the pass's own copy), never one Cart Studio or the person made.
-                val replaces = chosen.region == PERSONAL && target.exists() &&
-                    !CartLabelReset.pickedMarker(target).exists() &&
-                    PersonalLabels.isUnchangedAuto(target, File(context.filesDir, REAL_DIR), dumps)
-                for (crc in dumps) writeAtomic(File(File(context.filesDir, REAL_DIR), "$crc.png"), png)
-                real.put(rom.uri, true)
+                val pocket = PersonalLabels.folder(rom.platform) != null
+                val picked = CartLabelReset.pickedMarker(target)
+                val realDir = File(context.filesDir, REAL_DIR)
+                val kept = PersonalLabels.keepReason(target, realDir, dumps, picked.exists())
+                val replaces = chosen.region == PERSONAL && target.exists() && kept == null
+                for (crc in dumps) {
+                    // Another cart of the same dump may still wear the old copy.
+                    if (pocket) PersonalLabels.keepPrevious(realDir, crc, png)
+                    writeAtomic(File(realDir, "$crc.png"), png)
+                }
+                real.put(rom.uri, if (pocket) pocketKey(context) else true)
                 dirty = true
-                if (target.exists() && !replaces) { outcome = "EXISTS"; saved++; continue }
+                // The marker again: a pick can arrive while this cart is being fetched.
+                if (target.exists() && (!replaces || picked.exists())) {
+                    if (pocket && kept != null) logKept(rom, kept)
+                    outcome = "EXISTS"; saved++; continue
+                }
                 target.parentFile?.mkdirs()
                 // A guess is another game's label: the shelf adds the file name.
                 CartLabelPaths.markBorrowed(target, guessed)
@@ -959,26 +1017,37 @@ internal object HomeCartLabels {
                     "NOT_FOUND" -> {
                         // A pocket cart with no scan of its own is a text label: an earlier
                         // automatic box art goes (a label someone else made stays).
-                        if (PersonalLabels.folder(rom.platform) != null) try {
+                        val pocket = PersonalLabels.folder(rom.platform) != null
+                        if (pocket) try {
+                            pocketMiss = rom.uri to dumps
                             val label = CartLabelPaths.file(context.filesDir, rom.uri)
                             val realDir = File(context.filesDir, REAL_DIR)
-                            if (!CartLabelReset.pickedMarker(label).exists() &&
-                                PersonalLabels.isUnchangedAuto(label, realDir, dumps)) {
+                            val kept = PersonalLabels.keepReason(label, realDir, dumps,
+                                CartLabelReset.pickedMarker(label).exists())
+                            if (kept != null) logKept(rom, kept)
+                            else if (label.delete()) {
                                 // The shared copy in realDir stays: another cart of the same
                                 // dump compares against it to see its label is still automatic.
-                                label.delete()
                                 CartLabelPaths.markBorrowed(label, false)
                                 real.remove(rom.uri)
+                                // The shelf redraws it as a text label now, not at the next start.
+                                onSaved(rom.uri)
                             }
                         } catch (error: Exception) { Log.w(TAG, "Pocket label not dropped", error) }
                         // ScreenScraper has no label for this file: don't ask
                         // again until the file changes.
                         retry.finished(rom.uri)
-                        state.put(rom.uri, JSONObject().put("size", rom.size)
-                            .put("modified", rom.modified))
+                        val miss = JSONObject().put("size", rom.size).put("modified", rom.modified)
+                        if (pocket) miss.put("pocket", pocketKey(context))
+                        state.put(rom.uri, miss)
                         dirty = true
                     }
-                    "NETWORK_ERROR" -> retry.transient(rom.uri, android.os.SystemClock.elapsedRealtime())
+                    "NETWORK_ERROR" -> {
+                        retry.transient(rom.uri, android.os.SystemClock.elapsedRealtime())
+                        // A ROM that can't be read keeps whatever label it has.
+                        if (dumps.isEmpty() && PersonalLabels.folder(rom.platform) != null &&
+                            CartLabelPaths.file(context.filesDir, rom.uri).exists()) logKept(rom, "unreadable")
+                    }
                 }
                 if (!retry.pending(rom.uri)) checked++
                 AutoCartLabelDiagnostics.result(checked, savedTotal, outcome,

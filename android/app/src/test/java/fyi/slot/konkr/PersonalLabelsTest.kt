@@ -65,6 +65,49 @@ class PersonalLabelsTest {
         assertFalse(PersonalLabels.isUnchangedAuto(label, real, emptyList()))
     }
 
+    @Test fun aSharedDumpsEarlierCopyStillCountsAsAutomatic() {
+        val real = tmp.newFolder("shared")
+        val label = tmp.newFile("second.png")
+        label.writeBytes(png) // the old automatic label of the dump's second cart
+        java.io.File(real, "AAAAAAAA.png").writeBytes(png)
+        val scan = png + 1
+        PersonalLabels.keepPrevious(real, "AAAAAAAA", scan) // the first cart gets the scan
+        java.io.File(real, "AAAAAAAA.png").writeBytes(scan)
+        assertTrue(PersonalLabels.isUnchangedAuto(label, real, listOf("AAAAAAAA")))
+        // Writing the same scan again keeps the earlier generation.
+        PersonalLabels.keepPrevious(real, "AAAAAAAA", scan)
+        assertTrue(PersonalLabels.isUnchangedAuto(label, real, listOf("AAAAAAAA")))
+    }
+
+    @Test fun aKeptLabelNamesItsReason() {
+        val real = tmp.newFolder("why")
+        val label = tmp.newFile("why.png")
+        label.writeBytes(png)
+        val crcs = listOf("AAAAAAAA")
+        assertEquals("picked", PersonalLabels.keepReason(label, real, crcs, picked = true))
+        assertEquals("unreadable", PersonalLabels.keepReason(label, real, emptyList(), picked = false))
+        assertEquals("no-real-copy", PersonalLabels.keepReason(label, real, crcs, picked = false))
+        java.io.File(real, "AAAAAAAA.png").writeBytes(png + 9)
+        assertEquals("differs", PersonalLabels.keepReason(label, real, crcs, picked = false))
+        java.io.File(real, "AAAAAAAA.png").writeBytes(png)
+        assertNull(PersonalLabels.keepReason(label, real, crcs, picked = false))
+        assertNull(PersonalLabels.keepReason(java.io.File(real, "gone.png"), real, crcs, picked = false))
+    }
+
+    @Test fun aPocketCartIsLookedAtOncePerBundle() {
+        val key = PersonalLabels.resetKey("ab12")
+        // Never seen: an old record ("true" reads back as a string), or none.
+        assertTrue(PersonalLabels.needsPocketLook(true, "true", null, key))
+        assertTrue(PersonalLabels.needsPocketLook(false, "", null, key))
+        assertTrue(PersonalLabels.needsPocketLook(false, null, PersonalLabels.resetKey(""), key))
+        // Looked at with this bundle: labelled, or nothing found.
+        assertFalse(PersonalLabels.needsPocketLook(true, key, null, key))
+        assertFalse(PersonalLabels.needsPocketLook(false, "", key, key))
+        assertFalse(PersonalLabels.needsPocketLook(true, "", key, key))
+        // A label removed since is fetched again, as for any cart.
+        assertTrue(PersonalLabels.needsPocketLook(false, key, null, key))
+    }
+
     @Test fun titleCandidatesTakeTheBestPickAndItsNearEquals() {
         // Real scores for "Digimon Adventure 02 - Tag Tamers (English v1.4.5)".
         val picks = listOf(1.04 to "AAAAAAAA", 1.03 to "BBBBBBBB", 0.81 to "CCCCCCCC")
