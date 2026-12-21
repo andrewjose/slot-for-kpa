@@ -35,6 +35,9 @@ internal class MemorySaveStore(var now: Long = 1_000L) : SaveStore {
      */
     var cutWrites: (String) -> Boolean = { false }
 
+    /** Makes [read] throw an IOException for the paths this returns true for. */
+    var failReads: (String) -> Boolean = { false }
+
     /** Seeds a file without recording a write. */
     fun put(path: String, bytes: ByteArray, mtime: Long = now) {
         SaveStorePaths.normalize(path)
@@ -82,6 +85,7 @@ internal class MemorySaveStore(var now: Long = 1_000L) : SaveStore {
 
     override fun read(path: String, limit: Int): ByteArray? {
         SaveStorePaths.normalize(path)
+        if (failReads(path)) throw IOException("injected read failure for $path")
         val f = files[path] ?: return null
         return if (f.bytes.size > limit) null else f.bytes.copyOf()
     }

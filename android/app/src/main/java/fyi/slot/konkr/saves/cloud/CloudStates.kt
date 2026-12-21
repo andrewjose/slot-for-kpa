@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves.cloud
 
+import fyi.slot.konkr.saves.AtomicText
 import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.LibraryIndex
 import fyi.slot.konkr.saves.SaveKey
@@ -8,7 +9,6 @@ import fyi.slot.konkr.saves.sha256Hex
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -615,6 +615,7 @@ internal class StateIndex(private val file: File?, private val account: String) 
         } catch (e: IOException) {
             return
         }
+        AtomicText.noteEmpty(f, text)
         val lines = text.lineSequence().map { it.removeSuffix("\r") }.toList()
         if (lines.firstOrNull() != "$HEADER\t$account") return // another account: start empty
         for (raw in lines.drop(1)) {
@@ -661,15 +662,7 @@ internal class StateIndex(private val file: File?, private val account: String) 
                 .append(q.localMadeMs).append('\t').append(q.remoteSha).append('\t').append(q.remoteEtag).append('\t')
                 .append(q.remoteSize).append('\t').append(q.remoteMadeMs).append('\t').append(q.remoteDevice).append("\t\n")
             for ((k, m) in known) for ((sha, at) in m) sb.append("M\t").append(k).append('\t').append(sha).append('\t').append(at).append('\n')
-            val parent = f.parentFile
-            if (parent != null && !parent.isDirectory) parent.mkdirs()
-            val tmp = File(parent, f.name + ".tmp")
-            tmp.writeText(sb.toString(), Charsets.UTF_8)
-            try {
-                Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            } catch (e: AtomicMoveNotSupportedException) {
-                Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            }
+            AtomicText.write(f, sb.toString())
         } catch (e: IOException) {
             // memory still holds it; best effort
         }

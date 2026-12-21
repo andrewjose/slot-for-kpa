@@ -1,9 +1,15 @@
 package fyi.slot.konkr.saves
 
 import fyi.slot.konkr.Systems
+import fyi.slot.konkr.saves.cloud.BlankGuard
+import fyi.slot.konkr.saves.cloud.ShrinkGuard
+import fyi.slot.konkr.saves.cloud.SizeGuard
 import java.io.File
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 /** How an archive file compares with what the game has now. */
 internal enum class ImportClass {
@@ -13,11 +19,14 @@ internal enum class ImportClass {
     /** Same content already there. */
     SAME,
 
-    /** The archive's copy is newer than the one there. */
+    /** The archive's copy is at least [ImportPlanner.MARGIN_MS] newer and passes the content guards. */
     NEWER,
 
-    /** The archive's copy is older than the one there (or its age is unknown). */
+    /** The archive's copy is at least [ImportPlanner.MARGIN_MS] older than the one there. */
     OLDER,
+
+    /** Differs, but the dates or the content do not allow replacing it unasked. */
+    DIFFERENT,
 
     /** No library game to put it in (or no usable location): kept in the plan, never written. */
     NO_GAME,
@@ -30,13 +39,14 @@ internal enum class ConflictPolicy {
     /** Writes NEW and NEWER (the default). */
     OVERWRITE_OLDER,
 
-    /** Writes NEW, NEWER and OLDER. */
+    /** Writes NEW, NEWER, OLDER and DIFFERENT. */
     OVERWRITE_ALL;
 
     fun writes(cls: ImportClass): Boolean = when (this) {
         SKIP -> cls == ImportClass.NEW
         OVERWRITE_OLDER -> cls == ImportClass.NEW || cls == ImportClass.NEWER
-        OVERWRITE_ALL -> cls == ImportClass.NEW || cls == ImportClass.NEWER || cls == ImportClass.OLDER
+        OVERWRITE_ALL -> cls == ImportClass.NEW || cls == ImportClass.NEWER || cls == ImportClass.OLDER ||
+            cls == ImportClass.DIFFERENT
     }
 
     companion object {
@@ -56,6 +66,11 @@ internal data class PlanItem(
     val cls: ImportClass,
     val note: String = "",
     val candidates: List<LibraryGame> = emptyList(),
+    /** Size and time of the save there now (-1 and 0 when there is none). */
+    val destSize: Long = -1,
+    val destMtime: Long = 0,
+    /** SHA-256 of the save there now; "" when there is no destination file (or it could not be read). */
+    val destSha: String = "",
 ) {
     val ambiguous: Boolean get() = candidates.size > 1
 }
@@ -76,11 +91,55 @@ internal class ImportPlan(
     fun itemsToWrite(policy: ConflictPolicy): List<PlanItem> =
         items.filter { it.game != null && it.key != null && policy.writes(it.cls) }
 
-    /** "3 new, 1 newer (will overwrite), 0 older (skip), 2 same, 1 no matching game". */
-    fun summary(): String =
-        "${count(ImportClass.NEW)} new, ${count(ImportClass.NEWER)} newer (will overwrite), " +
+    /** "3 new, 1 newer (will overwrite), 0 older (skip), 2 same, 1 no matching game", and any different ones. */
+    fun summary(): String {
+        val different = count(ImportClass.DIFFERENT)
+        return "${count(ImportClass.NEW)} new, ${count(ImportClass.NEWER)} newer (will overwrite), " +
             "${count(ImportClass.OLDER)} older (skip), ${count(ImportClass.SAME)} same, " +
-            "${count(ImportClass.NO_GAME)} no matching game"
+            "${count(ImportClass.NO_GAME)} no matching game" +
+            if (different == 0) "" else ", $different different (kept; choose Overwrite all to replace)"
+    }
+
+    /** One line per [ImportClass.DIFFERENT] file: the game, why, and both sizes and dates. */
+    fun differentLines(zone: TimeZone = TimeZone.getDefault()): List<String> {
+        val format = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).apply { timeZone = zone }
+        fun side(size: Long, mtime: Long) =
+            (if (size < 0) "unknown size" else "$size B") + " " +
+                (if (mtime > 0) format.format(Date(mtime)) else "no date")
+        return items.filter { it.cls == ImportClass.DIFFERENT }.map {
+            "${it.game?.title} (.${it.entry.ext}, ${it.note}): file ${side(it.entry.size, it.entry.mtime)}, " +
+                "here ${side(it.destSize, it.destMtime)}"
+        }
+    }
+}
+
+/** A game's current save. [bytes] is null (and [sha256] "") when it is too large to read. */
+internal class ExistingSave(val bytes: ByteArray?, val size: Long, val mtime: Long) {
+    val sha256: String = if (bytes == null) "" else sha256Hex(bytes)
+}
+
+/**
+ * The file the game has now: the folder's copy, else the private working copy; null when none.
+ * A folder that cannot be read falls back to the private copy, or throws with [strict].
+ */
+internal fun existingSave(location: SaveLocation, key: SaveKey, strict: Boolean = false): ExistingSave? {
+    val path = location.path(key)
+    try {
+        val stat = location.store.stat(path)
+        if (stat != null && !stat.isDir) {
+            val bytes = location.store.read(path)
+            return ExistingSave(bytes, bytes?.size?.toLong() ?: stat.size, stat.mtime)
+        }
+    } catch (e: IOException) {
+        if (strict) throw e
+        // fall through to the private copy
+    }
+    val priv = File(location.privateDir, key.fileName)
+    if (priv.isFile) {
+        val bytes = if (priv.length() <= SaveKinds.MAX_SAVE) priv.readBytes() else null
+        return ExistingSave(bytes, priv.length(), priv.lastModified())
+    }
+    return null
 }
 
 /**
@@ -93,6 +152,10 @@ internal class ImportPlan(
  * game's own save stem and core are used there.
  */
 internal class ImportPlanner(private val index: LibraryIndex, private val locator: SaveLocator) {
+    companion object {
+        /** A date only counts when the two are at least this far apart. */
+        const val MARGIN_MS = 120_000L
+    }
 
     private class Match(val game: LibraryGame?, val candidates: List<LibraryGame>, val exact: Boolean)
 
@@ -125,7 +188,7 @@ internal class ImportPlanner(private val index: LibraryIndex, private val locato
                         PlanItem(entry, null, null, ImportClass.NO_GAME, "same destination as $other")
                     } else {
                         claimed[claim] = entry.path
-                        classify(entry, game, key)
+                        classify(entry, game, key, entry.path in contents.blank)
                     }
                 }
             }
@@ -133,7 +196,7 @@ internal class ImportPlanner(private val index: LibraryIndex, private val locato
         return ImportPlan(contents, items.map { it!! }, contents.states.size)
     }
 
-    private fun classify(entry: ArchiveEntry, game: LibraryGame, key: SaveKey): PlanItem {
+    private fun classify(entry: ArchiveEntry, game: LibraryGame, key: SaveKey, blank: Boolean): PlanItem {
         val found: SaveLocation? = try {
             locator.location(game)
         } catch (e: Exception) {
@@ -141,36 +204,36 @@ internal class ImportPlanner(private val index: LibraryIndex, private val locato
         }
         val location = found
             ?: return PlanItem(entry, null, null, ImportClass.NO_GAME, "no save location for ${game.title}")
-        val dest = existing(location, key)
-        val cls = when {
-            dest == null -> ImportClass.NEW
-            dest.sha256 == entry.sha256 -> ImportClass.SAME
-            entry.mtime > 0 && entry.mtime > dest.mtime -> ImportClass.NEWER
-            else -> ImportClass.OLDER
+        val dest = existingSave(location, key) ?: return PlanItem(entry, game, key, ImportClass.NEW)
+        var note = ""
+        val cls = if (dest.sha256 == entry.sha256) {
+            ImportClass.SAME
+        } else {
+            val dated = entry.mtime > 0 && dest.mtime > 0
+            if (dated && dest.mtime - entry.mtime >= MARGIN_MS) {
+                ImportClass.OLDER
+            } else {
+                note = when {
+                    !dated -> "date unknown"
+                    entry.mtime - dest.mtime < MARGIN_MS -> "dates too close"
+                    else -> contentProblem(entry, key, blank, dest)
+                }
+                if (note.isEmpty()) ImportClass.NEWER else ImportClass.DIFFERENT
+            }
         }
-        return PlanItem(entry, game, key, cls, "")
+        return PlanItem(entry, game, key, cls, note, destSize = dest.size, destMtime = dest.mtime,
+            destSha = dest.sha256)
     }
 
-    private class Existing(val sha256: String, val mtime: Long)
-
-    /** The file the game has now: the folder's copy, else the private working copy; null when none. */
-    private fun existing(location: SaveLocation, key: SaveKey): Existing? {
-        val path = location.path(key)
-        try {
-            val stat = location.store.stat(path)
-            if (stat != null && !stat.isDir) {
-                val bytes = location.store.read(path)
-                return Existing(if (bytes == null) "" else sha256Hex(bytes), stat.mtime)
-            }
-        } catch (e: IOException) {
-            // fall through to the private copy
+    /** Why the archive's copy must not replace [dest] on its date alone, or "" (the cloud sync's guards). */
+    private fun contentProblem(entry: ArchiveEntry, key: SaveKey, blank: Boolean, dest: ExistingSave): String {
+        val old = dest.bytes ?: return "current save cannot be read"
+        return when {
+            blank && !BlankGuard.looksBlank(old) -> "file looks blank"
+            ShrinkGuard.shrinks(old.size.toLong(), entry.size) -> "file is much smaller"
+            key.ext == SaveKinds.PRIMARY_EXT && SizeGuard.changes(old.size.toLong(), entry.size) -> "size differs"
+            else -> ""
         }
-        val priv = File(location.privateDir, key.fileName)
-        if (priv.isFile) {
-            val bytes = if (priv.length() <= SaveKinds.MAX_SAVE) priv.readBytes() else null
-            return Existing(if (bytes == null) "" else sha256Hex(bytes), priv.lastModified())
-        }
-        return null
     }
 
     private fun match(entry: ArchiveEntry, rows: List<SaveNameRow>): Match {

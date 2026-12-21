@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves.cloud
 
+import fyi.slot.konkr.saves.AtomicText
 import fyi.slot.konkr.saves.sha256Hex
 import java.io.File
 import java.io.IOException
@@ -143,9 +144,7 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
 
     private fun addAlias(core: String, to: String, from: String) {
         val list = (directAliases(core, to) + from).distinct()
-        val tmp = File(dir(core), ".${to}.aliases.part")
-        tmp.writeText(list.joinToString("\n"), Charsets.UTF_8)
-        move(tmp, aliasFile(core, to))
+        AtomicText.write(aliasFile(core, to), list.joinToString("\n"), File(dir(core), ".${to}.aliases.part"))
     }
 
     private fun read(core: String, stem: String, n: Int): Entry? {
@@ -282,9 +281,7 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
             if (romSha.isNotEmpty()) append("romsha=").append(romSha).append('\n')
             append("stem=").append(stem.filter { it.code >= 0x20 }.take(200)).append('\n')
         }
-        val metaTmp = File(dir(core), ".$stem.$n.meta.part")
-        metaTmp.writeText(meta, Charsets.UTF_8)
-        move(metaTmp, metaFile(core, stem, n))
+        AtomicText.write(metaFile(core, stem, n), meta, File(dir(core), ".$stem.$n.meta.part"))
     }
 
     /**

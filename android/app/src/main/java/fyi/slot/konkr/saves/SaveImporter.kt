@@ -179,6 +179,9 @@ internal enum class GameImportStatus {
     /** The game has no usable save location now. */
     SKIPPED_NO_LOCATION,
 
+    /** A save differs from what the plan saw (or cannot be read again): nothing of this game was touched. */
+    SKIPPED_CHANGED,
+
     /** Writing failed part-way; [GameImportResult.written] lists what did go in. */
     FAILED,
 }
@@ -198,11 +201,13 @@ internal data class ImportResult(val games: List<GameImportResult>) {
         get() = games.filter {
             it.status == GameImportStatus.SKIPPED_BACKUP_FAILED || it.status == GameImportStatus.SKIPPED_NO_LOCATION
         }
+    val changed: List<GameImportResult> get() = games.filter { it.status == GameImportStatus.SKIPPED_CHANGED }
     val failed: List<GameImportResult> get() = games.filter { it.status == GameImportStatus.FAILED }
 }
 
 /**
- * Applies an [ImportPlan] under a [ConflictPolicy]. Per game: an automatic "import" backup first
+ * Applies an [ImportPlan] under a [ConflictPolicy]. Per game: the destinations are read again, and
+ * a game with one that no longer matches the plan is skipped whole; then an automatic "import" backup
  * (a failed backup skips that game and reports it), then the files go to the game's CURRENT
  * location (.srm first, then .rtc and the extras), then [AdoptMarker], then
  * [SaveEvents.importDone]. Never deletes anything. The caller makes sure no game is running.
@@ -294,6 +299,12 @@ internal class SaveImporter(
         if (location == null) {
             return GameImportResult(game, GameImportStatus.SKIPPED_NO_LOCATION, emptyList(), "no save location")
         }
+        // All of them before the backup and any write, so .srm and .rtc stay consistent.
+        val stale = items.firstOrNull { changedSincePlan(location, it) }
+        if (stale != null) {
+            val why = "${stale.key!!.fileName} changed or could not be read since the list was shown"
+            return GameImportResult(game, GameImportStatus.SKIPPED_CHANGED, emptyList(), why)
+        }
         val backup: BackupOutcome = try {
             backups.before(game, BackupReason.IMPORT)
         } catch (e: Exception) {
@@ -338,6 +349,16 @@ internal class SaveImporter(
         }
         val status = if (failure.isEmpty()) GameImportStatus.IMPORTED else GameImportStatus.FAILED
         return GameImportResult(game, status, written, message, backup)
+    }
+
+    /** True when [item]'s destination is not what the plan saw, or cannot be read to tell. */
+    private fun changedSincePlan(location: SaveLocation, item: PlanItem): Boolean {
+        val now = try {
+            existingSave(location, item.key!!, strict = true)
+        } catch (e: Exception) {
+            return true
+        } ?: return item.cls != ImportClass.NEW
+        return now.bytes == null || now.sha256 != item.destSha
     }
 
     companion object {

@@ -1,10 +1,9 @@
 package fyi.slot.konkr.roms
 
+import fyi.slot.konkr.saves.AtomicText
 import java.io.File
 import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -102,33 +101,9 @@ internal fun romIsPlaylist(path: String): Boolean = path.substringAfterLast('/')
 internal fun romSheetKey(it: RomQueueItem): String =
     it.unit?.let { "u:" + romKey(it) } ?: ("f:" + romKey(it.path.substringBeforeLast('/', "")))
 
-/**
- * Durable replace of a small state file (test5): write `.<name>.tmp`, flush and fsync it, then rename it over [f]
- * (atomic where the file system can), then fsync the folder where the platform allows it. A crash or power cut leaves
- * either the old or the new file, never an empty or half-written one. Throws [IOException] when the write fails;
- * the old file is untouched then.
- */
+/** Durable replace of a small state file (test5): see [AtomicText]. */
 internal object RomAtomicFile {
-    fun write(f: File, text: String) {
-        val dir = f.absoluteFile.parentFile
-        dir?.mkdirs()
-        val tmp = File(dir, "." + f.name + ".tmp")
-        java.io.FileOutputStream(tmp).use { out ->
-            out.write(text.toByteArray(Charsets.UTF_8))
-            out.flush()
-            out.fd.sync()
-        }
-        try {
-            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: AtomicMoveNotSupportedException) {
-            Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
-        // The rename itself is durable only once the folder is synced; best effort (not every platform allows it).
-        if (dir != null) try {
-            java.nio.channels.FileChannel.open(dir.toPath(), java.nio.file.StandardOpenOption.READ).use { it.force(true) }
-        } catch (e: Exception) {
-        }
-    }
+    fun write(f: File, text: String) = AtomicText.write(f, text)
 }
 
 /** Time as the state files write it: `2026-12-18T17:10:00Z`. */

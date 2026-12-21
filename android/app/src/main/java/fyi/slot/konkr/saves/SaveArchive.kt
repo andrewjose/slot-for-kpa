@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves
 
+import fyi.slot.konkr.saves.cloud.BlankGuard
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -280,6 +281,8 @@ internal class ArchiveContents(
     val saveNamesTsv: String,
     val entries: List<ArchiveEntry>,
     val rejected: List<RejectedEntry>,
+    /** Paths of save entries whose content looks blank ([BlankGuard]); read in the first pass. */
+    val blank: Set<String> = emptySet(),
 ) {
     val saves: List<ArchiveEntry> get() = entries.filter { it.kind == EntryKind.SAVE }
     val states: List<ArchiveEntry> get() = entries.filter { it.kind == EntryKind.STATE }
@@ -309,6 +312,7 @@ internal object SaveArchiveReader {
         val rejectedNames = HashSet<String>()
         val seen = LinkedHashMap<String, Seen>()
         val seenLower = HashSet<String>()
+        val blank = HashSet<String>()
         var manifestText: String? = null
         var namesText = ""
         var count = 0
@@ -336,7 +340,16 @@ internal object SaveArchiveReader {
                             val (parsed, problem) = ArchiveNames.check(name, known)
                             val cap = if (parsed?.kind == EntryKind.SAVE) SaveKinds.MAX_SAVE else MAX_STATE
                             val digest = MessageDigest.getInstance("SHA-256")
-                            val size = drain(zip, digest, cap.toLong(), "$name is larger than allowed")
+                            val tooBig = "$name is larger than allowed"
+                            // A save is small: read whole, so the blank guard can look at it.
+                            val size = if (parsed?.kind == EntryKind.SAVE) {
+                                val bytes = readAll(zip, cap, tooBig)
+                                digest.update(bytes)
+                                if (BlankGuard.looksBlank(bytes)) blank.add(name)
+                                bytes.size.toLong()
+                            } else {
+                                drain(zip, digest, cap.toLong(), tooBig)
+                            }
                             total += size
                             if (total > MAX_TOTAL) throw ArchiveException("The archive is larger than 512 MiB")
                             if (problem != null) {
@@ -389,7 +402,7 @@ internal object SaveArchiveReader {
                 rejected.add(RejectedEntry(name, "not listed in the manifest"))
             }
         }
-        return ArchiveContents(manifest, namesText, verified, rejected)
+        return ArchiveContents(manifest, namesText, verified, rejected, blank)
     }
 
     /** Pass 2: calls [sink] with each verified entry whose path is in [wanted]. */

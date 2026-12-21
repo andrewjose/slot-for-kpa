@@ -90,13 +90,15 @@ internal object SaveUiText {
         return if (notes > 0) "$text See the debug log for $notes note${if (notes == 1) "" else "s"}." else text
     }
 
-    fun importDone(filesWritten: Int, gamesImported: Int, skipped: Int, failed: Int): String {
-        if (filesWritten == 0 && skipped == 0 && failed == 0) return "Nothing was imported."
+    fun importDone(filesWritten: Int, gamesImported: Int, skipped: Int, failed: Int, changed: Int = 0): String {
+        if (filesWritten == 0 && skipped == 0 && failed == 0 && changed == 0) return "Nothing was imported."
         val sb = StringBuilder()
         sb.append("Imported $filesWritten save file${if (filesWritten == 1) "" else "s"}")
         sb.append(" for $gamesImported game${if (gamesImported == 1) "" else "s"}.")
         if (skipped > 0) sb.append(" $skipped game${if (skipped == 1) "" else "s"} skipped (no backup or no save folder).")
         if (failed > 0) sb.append(" $failed failed part-way; slot. kept a backup first.")
+        if (changed == 1) sb.append(" 1 game changed since the list was shown and was left alone. Import again to see it.")
+        if (changed > 1) sb.append(" $changed games changed since the list was shown and were left alone. Import again to see them.")
         return sb.toString()
     }
 
@@ -526,12 +528,18 @@ internal class SaveUi(
     }
 
     private fun showImportPlan(opener: () -> InputStream, plan: ImportPlan, title: String, prefix: String) {
-        val writable = plan.count(ImportClass.NEW) + plan.count(ImportClass.NEWER) + plan.count(ImportClass.OLDER)
+        val writable = plan.itemsToWrite(ConflictPolicy.OVERWRITE_ALL).size
         val message = StringBuilder(prefix).append(plan.summary()).append('.')
         if (plan.statesIgnored > 0) message.append(" ${plan.statesIgnored} save states in the file are not imported.")
         if (plan.rejected.isNotEmpty()) message.append(" ${plan.rejected.size} unsafe entries were ignored.")
         if (plan.ambiguousItems.isNotEmpty()) message.append(" ${plan.ambiguousItems.size} names fit several games and are skipped.")
-        screen(title, message.toString()) {
+        val different = plan.differentLines()
+        different.forEach { Log.i(TAG, "Import keeps $it") }
+        different.take(MAX_DIFFERENT_LINES).forEach { message.append("\n").append(it) }
+        if (different.size > MAX_DIFFERENT_LINES) {
+            message.append("\nand ${different.size - MAX_DIFFERENT_LINES} more (all in the Debug Log).")
+        }
+        screen(title, message.toString(), lines = if (different.isEmpty()) 5 else 16) {
             if (writable == 0) {
                 go("CLOSE") {}
             } else {
@@ -561,6 +569,7 @@ internal class SaveUi(
             toast(
                 SaveUiText.importDone(
                     result.filesWritten, result.gamesImported, result.skipped.size, result.failed.size,
+                    result.changed.size,
                 ),
             )
         }
@@ -1150,6 +1159,8 @@ internal class SaveUi(
     }
 
     companion object {
+        /** Different saves named in the import dialog; the rest are counted. */
+        private const val MAX_DIFFERENT_LINES = 4
         private const val TAG = "SlotSaves"
 
         /** 3.0.20 (K): "needs your choice" games listed as buttons on the Clean Up screen (the rest next time). */
