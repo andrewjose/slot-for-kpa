@@ -366,6 +366,23 @@ fn koko_root() -> Option<PathBuf> {
 fn is_home_shader_key(key: usize) -> bool {
     matches!(key, 47 | 48 | 49 | 70 | 73 | 103)
 }
+/// `text`, cut with an ellipsis until its value face is at most `max` wide.
+fn fit_value_text(text: String, max: u32) -> String {
+    if quick_value_face(&text, true).w <= max { return text; }
+    let mut head = text;
+    while head.pop().is_some() {
+        let short = format!("{}…", head.trim_end());
+        if quick_value_face(&short, true).w <= max { return short; }
+    }
+    "…".to_string()
+}
+/// The widest value face that sits beside the "Shader" label on this screen
+/// at the normal 0.79 scale, carets and margins allowed for (as fit_scales).
+fn koko_value_room(caret_w: u32) -> u32 {
+    let room = out_w() as f32 - 34.0 - 22.0 - (caret_w as f32 + 8.0) - 12.0 - 37.0;
+    let label = quick_value_face("Shader", true).w as f32;
+    ((room - label * 0.79) / 0.79).max(0.0) as u32
+}
 /// One line of the Debug Log for a koko event, with its level.
 fn koko_event_line(event: &slot_gfx::KokoEvent) -> (crate::debug_log::Level, String) {
     use crate::debug_log::Level;
@@ -1696,6 +1713,9 @@ struct Engine {
     settings_hints: [(slot_gfx::TexId, u32); 2],
     /// The in-game Screen page's L1 R1 Size, right of the cart.
     screen_size_hint: (slot_gfx::TexId, u32),
+    // A Custom Shader row's legend (with Y), and Y alone beside the slot.
+    koko_row_hints: [(slot_gfx::TexId, u32); 3],
+    koko_panel_hint: (slot_gfx::TexId, u32),
     // LCD Effect parameters: the shown page's values (redrawn as they
     // change), the legends offering A Adjust and in-game Y Preview, the
     // preview itself, and edits not yet written to Settings.json.
@@ -1708,6 +1728,10 @@ struct Engine {
     koko_list: Vec<slot_gfx::KokoPresetInfo>,
     koko_list_root: Option<PathBuf>,
     koko_warned: bool,
+    // The Shader row's "Custom: <preset>" faces, one per listed preset, and
+    // the bundle folder and screen width they were made for.
+    koko_faces: Vec<(slot_gfx::TexId, u32, u32)>,
+    koko_faces_for: Option<(Option<PathBuf>, u32)>,
     about_texture: Option<slot_gfx::TexId>,
     update_status: u8,
     update_auto: bool,
@@ -2189,6 +2213,13 @@ impl Engine {
                 hint_face(crate::controls::menu_keycap(middle.0, swap), middle.1), arrows_hint_face("Change")]
                 .map(|face| (gpu.create_face(&face), face.w))
         });
+        let koko_row_hints = [hint_face(crate::controls::menu_keycap("B", swap), "Back"),
+            hint_face(crate::controls::menu_keycap("Y", swap), "Use for All"), arrows_hint_face("Change")]
+            .map(|face| (gpu.create_face(&face), face.w));
+        let koko_panel_hint = {
+            let face = hint_face(crate::controls::menu_keycap("Y", swap), "For All");
+            (gpu.create_face(&face), face.w)
+        };
         let screen_size_hint = {
             let face = hint_face("L1+R1", "Size");
             (gpu.create_face(&face), face.w)
@@ -2413,6 +2444,8 @@ impl Engine {
             setting_carets,
             settings_hints,
             screen_size_hint,
+            koko_row_hints,
+            koko_panel_hint,
             lcd_value_faces,
             lcd_row_hints,
             lcd_page_hints,
@@ -2421,6 +2454,8 @@ impl Engine {
             koko_list: Vec::new(),
             koko_list_root: None,
             koko_warned: false,
+            koko_faces: Vec::new(),
+            koko_faces_for: None,
             about_texture,
             update_status: 0,
             update_auto: true,
@@ -4525,6 +4560,9 @@ impl Engine {
                                 102 | 103 if self.pause_screen_page_key(row).is_some_and(is_home_shader_key)
                                     && self.game_shader() == crate::settings::Shader::Custom =>
                                     self.cycle_koko(self.current_cart_platform(), code == 103),
+                                100 if self.pause_screen_page_key(row)
+                                    .and_then(|key| self.custom_shader_row(key)).is_some() =>
+                                    self.set_koko_default(self.current_cart_platform()),
                                 102 | 103 => if self.screen_page_sizes() {
                                     self.step_screen_size(code == 102);
                                 },
@@ -4892,6 +4930,9 @@ impl Engine {
                                     .is_some_and(is_home_shader_key)
                                     && self.settings.shader_for(platform) == crate::settings::Shader::Custom =>
                                     self.cycle_koko(platform, code == 103),
+                                100 if Self::system_page_keys(platform).get(row).copied()
+                                    .and_then(|key| self.custom_shader_row(key)).is_some() =>
+                                    self.set_koko_default(platform),
                                 21 | 22 | 96 => if let Some(key)=Self::system_page_keys(platform).get(row).copied()
                                     .filter(|key| *key!=usize::MAX) {
                                     self.change_setting(key,code!=21);
@@ -5654,14 +5695,48 @@ impl Engine {
         }
         root
     }
-    /// The system's chosen preset as an index into the list (the first one
-    /// when none was stored or the stored one is gone).
+    /// The system's preset as an index into the list: its own pick, else the
+    /// player's default, else TV NTSC, else the first. A stored id the bundle
+    /// no longer has falls through.
     fn koko_index(&self, platform: Platform) -> usize {
-        self.settings.koko_preset_for(platform)
-            .and_then(|id| self.koko_list.iter().position(|p| p.id == id))
+        let at = |id: &str| self.koko_list.iter().position(|p| p.id == id);
+        self.settings.koko_preset_for(platform).and_then(at)
+            .or_else(|| self.settings.koko_default.as_deref().and_then(at))
             // Nothing picked yet: koko TV NTSC (Andrew, 2026-12-16), else the first.
-            .or_else(|| self.koko_list.iter().position(|p| p.id == KOKO_DEFAULT_PRESET))
+            .or_else(|| at(KOKO_DEFAULT_PRESET))
             .unwrap_or(0)
+    }
+    /// The Shader row's text for preset `at`: the title without "koko ",
+    /// upper-cased, shortened to the row.
+    fn custom_row_text(&self, at: usize) -> Option<String> {
+        let title = &self.koko_list.get(at)?.title;
+        let name = title.strip_prefix("koko ").unwrap_or(title).to_uppercase();
+        let caret = self.setting_carets[0].1;
+        Some(fit_value_text(format!("Custom: {name}"), koko_value_room(caret)))
+    }
+    /// A value text that isn't in SETTING_VALUE_NAMES: the preset's name on a
+    /// Shader row showing Custom. None without a bundle.
+    fn setting_value_text(&self, key: usize) -> Option<String> {
+        let platform = self.custom_shader_row(key)?;
+        self.custom_row_text(self.koko_index(platform))
+    }
+    /// Makes the faces of setting_value_text before the rows are painted,
+    /// again when the bundle or the screen width changes.
+    fn prepare_koko_faces(&mut self) {
+        let made_for = (self.koko_refresh(), out_w() as u32);
+        if self.koko_faces_for.as_ref() == Some(&made_for) { return; }
+        for at in 0..self.koko_list.len() {
+            let Some(text) = self.custom_row_text(at) else { continue };
+            let face = quick_value_face(&text, true);
+            if let Some(slot) = self.koko_faces.get_mut(at) {
+                self.gpu.update_face(slot.0, &face);
+                (slot.1, slot.2) = (face.w, face.h);
+            } else {
+                self.koko_faces.push((self.gpu.create_face(&face), face.w, face.h));
+            }
+        }
+        // Faces past the list's end stay for the next bundle; none are shown.
+        self.koko_faces_for = Some(made_for);
     }
     fn koko_title(&mut self, platform: Platform) -> String {
         self.koko_refresh();
@@ -5701,6 +5776,32 @@ impl Engine {
             self.redraw_paused_game();
         }
         set_message(format!("Custom: {title} ({}/{n})", to + 1));
+    }
+    /// Y on a Custom Shader row: the preset shown there becomes the fallback
+    /// for every system without a pick of its own. Picks are left alone.
+    fn set_koko_default(&mut self, platform: Platform) {
+        self.koko_refresh();
+        if self.koko_list.is_empty() {
+            set_message("Custom shaders aren't installed in this build.".into());
+            return;
+        }
+        let preset = &self.koko_list[self.koko_index(platform)];
+        let (id, title) = (preset.id.clone(), preset.title.clone());
+        self.settings.koko_default = Some(id);
+        self.persist_settings();
+        set_message(format!("Default Custom preset: {title}"));
+    }
+    /// The system of a Shader row that shows Custom, on the Systems pages or
+    /// the in-game Screen page (the paused game's own shader).
+    fn custom_shader_row(&self, key: usize) -> Option<Platform> {
+        if !is_home_shader_key(key) { return None; }
+        let (platform, shader) = if matches!(self.overlay, ShelfOverlay::PauseScreenSettings { .. }) {
+            (self.current_cart_platform(), self.game_shader())
+        } else {
+            let platform = home_shader_platform(key)?;
+            (platform, self.settings.shader_for(platform))
+        };
+        (shader == crate::settings::Shader::Custom).then_some(platform)
     }
     /// Logs the chain runner's events and tells the player when a preset
     /// could not be built.
@@ -7430,6 +7531,10 @@ impl Engine {
                         crate::emulation::SUN_AUTO => 66,
                         sun => 54 + sun as usize,
                     }]
+                } else if let Some(&face) = self.custom_shader_row(key)
+                    .filter(|_| !self.koko_list.is_empty())
+                    .and_then(|platform| self.koko_faces.get(self.koko_index(platform))) {
+                    face
                 } else if key == SHELF_PICK_KEY {
                     *self.shelf_name_faces.get(self.wallpaper_shelf)?
                 } else if key == 16 && matches!(self.settings.wallpaper,
@@ -7520,16 +7625,20 @@ impl Engine {
         // row, A opens its parameters.
         let in_game = matches!(self.overlay, ShelfOverlay::PauseScreenSettings { .. });
         let lcd_row = keys.get(row).copied().is_some_and(|key| self.adjust_key(key, in_game));
+        let koko_row = keys.get(row).is_some_and(|&key| self.custom_shader_row(key).is_some());
         if self.screen_panel() {
             // B Back | L1 R1 Size; where the screen already has the
             // system's shape there is no size: arrows Change.
             let right = if lcd_row { self.lcd_row_hints[1] }
+                else if koko_row { self.koko_panel_hint }
                 else if self.screen_page_sizes() { self.screen_size_hint }
                 else { self.settings_hints[1] };
             self.draw_flanking_hints(&[self.settings_hints[0], right], out);
             return;
         }
-        let hints = if lcd_row { &self.lcd_row_hints[..] } else { &self.settings_hints[..] };
+        let hints = if lcd_row { &self.lcd_row_hints[..] }
+            else if koko_row { &self.koko_row_hints[..] }
+            else { &self.settings_hints[..] };
         self.draw_lcd_legend(hints, out);
     }
 
@@ -8392,6 +8501,7 @@ impl Engine {
         self.tick_menu_repeat();
         self.tick_lcd_params();
         self.pump_koko_events();
+        self.prepare_koko_faces();
         self.refresh_system_status();
         self.poll_shelf_wallpapers();
         // Poll the already-running achievement evaluator without blocking GL.

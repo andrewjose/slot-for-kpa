@@ -1554,6 +1554,112 @@ fn select_shortcut_on_custom_sets_a_message_not_a_toast() {
     });
 }
 
+#[test]
+fn the_default_preset_sits_between_a_systems_pick_and_tv_ntsc() {
+    with_koko_fixture(|| {
+        let _surface = slot_gfx::TestEgl::new();
+        let mut engine = koko_engine(Platform::Snes);
+        engine.koko_refresh();
+        let ids: Vec<String> = engine.koko_list.iter().map(|p| p.id.clone()).collect();
+        // No pick, no default, no TV NTSC in the fixture: the first.
+        assert_eq!(engine.koko_index(Platform::Snes), 0);
+        // TV NTSC when the bundle has it.
+        engine.koko_list[2].id = KOKO_DEFAULT_PRESET.into();
+        assert_eq!(engine.koko_index(Platform::Snes), 2);
+        // The player's default beats it.
+        engine.settings.koko_default = Some(ids[1].clone());
+        assert_eq!(engine.koko_index(Platform::Snes), 1);
+        // A system's own pick beats the default.
+        engine.settings.set_koko_preset_for(Platform::Snes, &ids[0]);
+        assert_eq!(engine.koko_index(Platform::Snes), 0);
+        assert_eq!(engine.koko_index(Platform::Md), 1);
+        // Ids the bundle no longer has fall through.
+        engine.settings.set_koko_preset_for(Platform::Snes, "gone");
+        assert_eq!(engine.koko_index(Platform::Snes), 1);
+        engine.settings.koko_default = Some("gone".into());
+        assert_eq!(engine.koko_index(Platform::Snes), 2);
+    });
+}
+
+#[test]
+fn y_on_a_custom_shader_row_sets_the_default_for_systems_without_a_pick() {
+    use crate::settings::Shader;
+    with_koko_fixture(|| {
+        let _surface = slot_gfx::TestEgl::new();
+        let mut engine = koko_engine(Platform::Snes);
+        engine.settings.set_shader_for(Platform::Snes, Shader::Custom);
+        engine.koko_refresh();
+        let ids: Vec<String> = engine.koko_list.iter().map(|p| p.id.clone()).collect();
+        let platform = Platform::Snes;
+        engine.settings.set_koko_preset_for(platform, &ids[1]);
+        engine.settings.set_koko_preset_for(Platform::Nes, &ids[2]);
+        let keys = Engine::system_page_keys(platform);
+        // Y on another row does nothing.
+        let other = keys.iter().position(|k| *k != 48 && *k != usize::MAX).unwrap();
+        engine.overlay = ShelfOverlay::ScreenSystemSettings { platform, row: other };
+        press(&mut engine, 100);
+        assert_eq!(engine.settings.koko_default, None);
+        let row = keys.iter().position(|k| *k == 48).unwrap();
+        engine.overlay = ShelfOverlay::ScreenSystemSettings { platform, row };
+        press(&mut engine, 100);
+        assert_eq!(engine.settings.koko_default.as_deref(), Some(ids[1].as_str()));
+        assert_eq!(last_message().as_deref(), Some("Default Custom preset: koko Bare"));
+        assert_eq!(engine.settings.koko_preset_for(Platform::Nes), Some(ids[2].as_str()));
+        assert_eq!(engine.koko_index(Platform::Md), 1);
+        // A Shader row that is not Custom: nothing.
+        engine.settings.koko_default = None;
+        engine.settings.set_shader_for(Platform::Snes, Shader::ZfastCrt);
+        press(&mut engine, 100);
+        assert_eq!(engine.settings.koko_default, None);
+    });
+}
+
+#[test]
+fn the_shader_row_names_the_custom_preset() {
+    use crate::settings::Shader;
+    with_koko_fixture(|| {
+        let _surface = slot_gfx::TestEgl::new();
+        let mut engine = koko_engine(Platform::Snes);
+        let platform = Platform::Snes;
+        engine.settings.set_shader_for(platform, Shader::Custom);
+        engine.prepare_koko_faces();
+        let row = Engine::system_page_keys(platform).iter().position(|k| *k == 48).unwrap();
+        engine.overlay = ShelfOverlay::ScreenSystemSettings { platform, row };
+        let text = |engine: &Engine| engine.setting_value_text(48);
+        // Nothing picked: the default preset's name.
+        assert_eq!(text(&engine).as_deref(), Some("Custom: LIGHT"));
+        assert_eq!(engine.value_face(48), Some(engine.koko_faces[0]));
+        // A stored preset.
+        let second = engine.koko_list[1].id.clone();
+        engine.settings.set_koko_preset_for(platform, &second);
+        assert_eq!(text(&engine).as_deref(), Some("Custom: BARE"));
+        // Cycling updates it at once.
+        press(&mut engine, 103);
+        assert_eq!(text(&engine).as_deref(), Some("Custom: MINI (NO FEEDBACK)"));
+        assert_eq!(engine.value_face(48), Some(engine.koko_faces[2]));
+        // A Shader that isn't Custom keeps its static face.
+        engine.settings.set_shader_for(platform, Shader::ZfastCrt);
+        assert_eq!(text(&engine), None);
+        assert_eq!(engine.value_face(48), Some(engine.setting_values[90]));
+        // Without a bundle there is no dynamic text.
+        engine.settings.set_shader_for(platform, Shader::Custom);
+        set_koko_root(None);
+        engine.prepare_koko_faces();
+        assert_eq!(text(&engine), None);
+        assert!(!engine.koko_faces.iter().any(|f| engine.value_face(48) == Some(*f)));
+    });
+}
+
+#[test]
+fn a_long_preset_name_is_shortened_with_an_ellipsis() {
+    let long = "Custom: SLOTMASK (NO LAST FEEDBACK)".to_string();
+    let full = quick_value_face(&long, true).w;
+    assert_eq!(fit_value_text(long.clone(), full), long);
+    let short = fit_value_text(long.clone(), full / 2);
+    assert!(short.ends_with('…') && short.starts_with("Custom: "), "{short}");
+    assert!(quick_value_face(&short, true).w <= full / 2);
+}
+
 fn picker_test_cart(platform: Platform, uri: &str, label: Option<PathBuf>) -> Cart {
     Cart {
         platform, stem: "Game".into(), title: "Game".into(), code: String::new(),

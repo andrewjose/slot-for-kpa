@@ -1011,9 +1011,14 @@ pub struct Settings {
     #[serde(default)]
     pub lcd_params: crate::lcd_params::LcdSettings,
     /// The koko preset id of each home system (Custom shader), keyed by
-    /// `koko_key`. Missing or unknown: koko TV NTSC, else the bundle's first preset.
+    /// `koko_key`. Missing or unknown: `koko_default`, else koko TV NTSC, else
+    /// the bundle's first preset.
     #[serde(default)]
     pub koko_presets: std::collections::BTreeMap<String, String>,
+    /// The player's fallback preset id for systems with no pick of their own
+    /// (Y on a Custom Shader row). Left out of the file while unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub koko_default: Option<String>,
     /// The `koko_key`s of the home systems that use the Custom shader. Custom
     /// is never written into a `shader_<sys>` field (an older build would
     /// drop the unknown value and warn): those keep the builtin shader, and
@@ -1072,7 +1077,7 @@ impl Default for Settings {
             ngp_language: 0, ws_palette: 0, ws_language: 0, ws_audio_filter: false,
             dither_blend_md: false,
             lcd_params: crate::lcd_params::LcdSettings::default(),
-            koko_presets: std::collections::BTreeMap::new(),
+            koko_presets: std::collections::BTreeMap::new(), koko_default: None,
             koko_custom: std::collections::BTreeSet::new(), koko_curve: 0 }
     }
 }
@@ -1758,6 +1763,18 @@ pub fn frame_debt_mgba_cable(prev: f64, elapsed: f64, period: f64) -> f64 {
 pub(crate) mod tests {
     use super::*;
 
+    #[test]
+    fn a_settings_file_without_a_koko_default_loads_and_stays_without_one() {
+        let mut old=serde_json::to_value(Settings::default()).unwrap();
+        assert!(old.get("koko_default").is_none(), "unset: left out of the file");
+        old["koko_presets"]=serde_json::json!({"snes":"bare"});
+        let mut s:Settings=serde_json::from_value(old).unwrap();
+        assert_eq!(s.koko_default,None);
+        s.koko_default=Some("light".into());
+        let back:Settings=serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.koko_default.as_deref(),Some("light"));
+        assert_eq!(back.koko_preset_for(slot_store::Platform::Snes),Some("bare"));
+    }
     #[test]
     fn a_pending_personal_wallpaper_applies_once_on_an_updated_install() {
         let root=std::env::temp_dir().join(format!("slot-pw-{}",std::process::id()));
