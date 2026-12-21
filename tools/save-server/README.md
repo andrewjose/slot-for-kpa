@@ -133,12 +133,21 @@ Saves behave exactly as before. Stdlib only.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--roms-root DIR` | `<root>/slot-roms` | Real folder served at `/slot-roms` (for example `E:\ROMS`, or a whole drive `E:\`). Only the default folder is created at start. If the folder is missing (drive unplugged) the server still starts and serves saves; `/slot-roms`, `/roms/` and `/roms/index.json` answer 503 with `Retry-After` until the folder appears (checked every 30 s), then the ROM library starts without a restart (a warning is logged every 5 minutes meanwhile). The same 503 applies if the folder vanishes while the server runs; nothing is written under it then. |
+| `--roms-root DIR` | `<root>/slot-roms` | Real folder served at `/slot-roms` (for example `E:\ROMS`, or a whole drive `E:\`). Only the default folder is created at start. If the folder is missing (drive unplugged) the server still starts and serves saves; `/slot-roms`, `/roms/` and `/roms/index.json` answer 503 with `Retry-After` until the folder appears (checked every 30 s), then the ROM library starts without a restart (a warning is logged every 5 minutes meanwhile). The same 503 applies if the folder vanishes while the server runs; nothing is written under it then. An empty folder is not a library either, see **Unmounted drives** below. |
+| `--roms-init` | off | Start once with it to serve a new, still empty `--roms-root`. Ignored once the server knows its library. |
+| `--roms-adopt` | off | Start once with it after moving the library to a folder without its `.slot-server\\root-id` (the folder must hold something). Remove it again afterwards. |
 | `--roms-max-gb N` | 64 | Largest file accepted under `/slot-roms`. |
 | `--chunk-max-mb N` | 256 | Largest body of one PUT under `/slot-roms` (a whole-file PUT is one chunk, so it is also bounded by `--roms-max-gb`). |
 | `--max-mb N` | 80 | Unchanged: cap for everything outside `/slot-roms`. |
 | `--no-roms` | off | Saves only: every `/slot-roms` path answers 404. |
 | `--hash-workers N` | 1 | Background hashing threads; 0 = hash on demand only. |
+
+**Unmounted drives (`--roms-root` only):** an unmounted share can leave its empty mount-point folder behind. The server
+therefore writes the same random id to `<roms-root>/.slot-server/root-id` and `<data>/.slot-server/roms-root-id` the first
+time it sees a folder with something in it (an existing library needs no action). While the id in the ROM folder is missing
+or different, ROM requests answer 503 and nothing is written there; it is re-checked at most every 5 s. A first start on an
+empty folder answers 503 until a game is put in it (noticed within 30 s) or the server is started once with `--roms-init`.
+The default `<data>/slot-roms` has no such check.
 
 Rules under `/slot-roms`: PUT of ROM content is create-only (needs `If-None-Match: *`, else 428; existing file 412; low disk 507 when the volume would keep less than 1 GiB free);
 any path segment starting `.slot-` is 403; `.slotignore` can be read but not written (403); `_devices/<device>/roms-status.json` takes unconditional PUTs (1 MiB cap); `_requests/<device>.json` is the request queue (below);

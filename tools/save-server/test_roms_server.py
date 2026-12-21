@@ -39,6 +39,7 @@ def start(root, **kw):
     users = {"test": hashlib.sha1(b"secret").digest()}
     max_bytes = kw.pop("max_bytes", 1 << 20)
     kw.setdefault("hash_workers", 0)
+    kw.setdefault("roms_init", True)  # most tests start on an empty --roms-root; RootSentinel does not
     strict = kw.pop("strict", False)  # saves preconditions are tested in test_save_server.py
     srv = save_server.SaveServer(("127.0.0.1", 0), root, users, max_bytes, **kw)
     srv.quiet = True
@@ -129,7 +130,7 @@ class Mapping(RomsBase):
         r, _ = self.create("/slot-roms/psx/a.bin", b"rom")
         self.assertEqual(r.status, 201)
         self.assertEqual(rd(os.path.join(self.roms, "psx", "a.bin")), b"rom")
-        self.assertEqual(os.listdir(self.data), [])  # nothing leaked into the data root
+        self.assertEqual(os.listdir(self.data), [".slot-server"])  # only the sentinel record
         self.mk("/slot-saves")
         self.assertEqual(self.req("PUT", "/slot-saves/a.srm", b"s")[0].status, 201)
         self.assertTrue(os.path.isfile(os.path.join(self.data, "slot-saves", "a.srm")))
@@ -165,7 +166,7 @@ class Mapping(RomsBase):
 class Policy(RomsBase):
     def test_slot_names_and_slotignore_are_403(self):
         self.mk("/slot-roms/psx")
-        os.makedirs(os.path.join(self.roms, ".slot-server"))
+        os.makedirs(os.path.join(self.roms, ".slot-server"), exist_ok=True)
         wr(os.path.join(self.roms, ".slot-server", "hash-cache.json"), "{}", "w")
         for m, p in (("GET", "/slot-roms/.slot-server/hash-cache.json"), ("PROPFIND", "/slot-roms/.slot-server"),
                      ("PUT", "/slot-roms/psx/.slot-x"), ("MKCOL", "/slot-roms/psx/.slot-parts"),
@@ -413,7 +414,7 @@ class Hashes(RomsBase):
 
     def test_cache_is_written_while_running_and_corrupt_cache_is_ignored(self):
         stop(self.srv)
-        os.makedirs(os.path.join(self.roms, ".slot-server"))
+        os.makedirs(os.path.join(self.roms, ".slot-server"), exist_ok=True)
         wr(os.path.join(self.roms, ".slot-server", "hash-cache.json"), "{not json", "w")
         os.makedirs(os.path.join(self.roms, "psx"))
         wr(os.path.join(self.roms, "psx", "a"), b"alpha")
@@ -773,7 +774,7 @@ class Background(RomsBase):
     def test_reserved_and_private_folders_are_not_hashed(self):
         stop(self.srv)
         for d in (".slot-server", "_devices", "_requests", "psx"):
-            os.makedirs(os.path.join(self.roms, d))
+            os.makedirs(os.path.join(self.roms, d), exist_ok=True)
             wr(os.path.join(self.roms, d, "x"), b"1")
         wr(os.path.join(self.roms, "psx", ".upload-123"), b"1")
         self.srv = start(self.data, roms_root=self.roms, hash_workers=1)
@@ -1864,6 +1865,145 @@ class RomFolderAlias(unittest.TestCase):
     def test_alias_is_403_when_realpath_does_not_expand_it(self):
         with mock.patch.object(save_server.os.path, "realpath", os.path.abspath):
             self.check_refused()
+
+
+class RootSentinel(unittest.TestCase):
+    """3a: an unmounted share leaves an empty folder behind; it must not be served as an empty library."""
+
+    req = RomsBase.req
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = os.path.join(self.tmp.name, "data")
+        self.roms = os.path.join(self.tmp.name, "roms")
+        self.away = os.path.join(self.tmp.name, "away")
+        os.makedirs(self.data)
+        os.makedirs(self.roms)
+        self.srv = None
+        self.err = __import__("io").StringIO()
+        patch = mock.patch("sys.stderr", self.err)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def tearDown(self):
+        self.stop()
+        self.tmp.cleanup()
+
+    def stop(self):
+        if self.srv is not None:
+            stop(self.srv)
+            self.srv = None
+
+    def serve(self, **kw):
+        self.stop()
+        kw.setdefault("roms_init", False)
+        self.srv = start(self.data, roms_root=self.roms, roms_wait_seconds=0.02, **kw)
+        self.srv.roms_check_seconds = 0
+        self.port = self.srv.server_address[1]
+
+    def game(self):
+        os.makedirs(os.path.join(self.roms, "psx"))
+        wr(os.path.join(self.roms, "psx", "a.bin"), b"rom")
+
+    def status(self, path="/roms/index.json", method="GET", body=None):
+        h = {"Depth": "1", "If-None-Match": "*"} if method in ("PUT", "MKCOL") else {"Depth": "1"}
+        return self.req(method, path, body, h)[0].status
+
+    def until(self, want):
+        end = time.time() + 5
+        while time.time() < end and self.status() != want:
+            time.sleep(0.02)
+        self.assertEqual(self.status(), want)
+
+    def ids(self):
+        out = []
+        for p in (os.path.join(self.roms, ".slot-server", "root-id"),
+                  os.path.join(self.data, ".slot-server", "roms-root-id")):
+            out.append(rd(p, "r").strip() if os.path.exists(p) else None)
+        return out
+
+    def test_existing_library_gets_the_pair_silently(self):
+        self.game()
+        self.serve()
+        self.assertEqual(self.status(), 200)
+        a, b = self.ids()
+        self.assertRegex(a, "^[0-9a-f]{16}$")
+        self.assertEqual(a, b)
+        self.assertEqual(self.err.getvalue(), "")
+        self.serve()
+        self.assertEqual((self.status(), self.ids()), (200, [a, a]))
+
+    def test_an_emptied_mount_point_is_503_and_nothing_is_written(self):
+        self.game()
+        self.serve()
+        os.rename(self.roms, self.away)   # the share is unmounted: ...
+        os.makedirs(self.roms)            # ... its empty mount-point folder stays
+        for method, path, body in (("GET", "/roms/index.json", None), ("GET", "/roms/", None),
+                                   ("PROPFIND", "/slot-roms/", None), ("GET", "/slot-roms/psx/a.bin", None),
+                                   ("PUT", "/slot-roms/snes/b.bin", b"x"), ("MKCOL", "/slot-roms/snes", None)):
+            self.assertEqual(self.status(path, method, body), 503, (method, path))
+        with self.srv._hash_lock:
+            self.srv._hash_dirty = True
+        self.srv._hash_flush()
+        with self.srv._parts_lock:
+            self.srv.parts_save()
+        self.assertEqual(os.listdir(self.roms), [])
+        self.assertIn("sentinel", self.err.getvalue())
+        self.serve()                      # a restart while unmounted stays refused
+        self.assertEqual(self.status(), 503)
+        self.assertEqual(os.listdir(self.roms), [])
+        self.assertIn("--roms-adopt", self.err.getvalue())
+        os.rmdir(self.roms)
+        os.rename(self.away, self.roms)   # mounted again
+        self.until(200)
+
+    def test_empty_first_start_is_503_until_a_game_or_roms_init(self):
+        self.serve()
+        self.assertEqual(self.status(), 503)
+        self.assertEqual(self.ids(), [None, None])
+        self.assertEqual(os.listdir(self.roms), [])
+        self.assertIn("ROM folder is empty: put a game in it, or start once with --roms-init", self.err.getvalue())
+        self.assertEqual(self.req("MKCOL", "/slot-saves")[0].status, 201)  # saves are unaffected
+        self.game()
+        self.until(200)
+        self.assertIsNotNone(self.ids()[0])
+
+    def test_roms_init_serves_a_new_library(self):
+        self.serve(roms_init=True)
+        self.assertEqual(self.status(), 200)
+        self.assertEqual(self.ids()[0], self.ids()[1])
+        self.serve()
+        self.assertEqual(self.status(), 200)
+
+    def test_adopt_accepts_a_moved_library_but_not_an_empty_folder(self):
+        self.game()
+        self.serve()
+        os.rename(self.roms, self.away)
+        os.makedirs(self.roms)
+        self.serve(roms_init=True)        # --roms-init never overrides a record
+        self.assertEqual(self.status(), 503)
+        self.serve(roms_adopt=True)
+        self.assertEqual(self.status(), 503)
+        os.makedirs(os.path.join(self.roms, "snes"))  # a moved library copied without .slot-server
+        self.serve(roms_adopt=True)
+        self.assertEqual(self.status(), 200)
+        self.assertEqual(self.ids()[0], self.ids()[1])
+
+    def test_data_record_is_not_reachable_and_default_root_has_no_pair(self):
+        self.game()
+        self.serve()
+        for method in ("GET", "PUT", "PROPFIND"):
+            self.assertEqual(self.status("/.slot-server/roms-root-id", method, b"x" if method == "PUT" else None),
+                             403, method)
+        self.assertNotIn(b".slot-server", self.req("PROPFIND", "/", headers={"Depth": "1"})[1])
+        self.assertEqual(self.srv.quota_used(), 0)
+        self.stop()
+        other = os.path.join(self.tmp.name, "data2")
+        os.makedirs(os.path.join(other, "slot-roms"))
+        self.srv = start(other, roms_init=False)
+        self.port = self.srv.server_address[1]
+        self.assertEqual(self.status(), 200)
+        self.assertFalse(os.path.exists(os.path.join(other, ".slot-server")))
 
 
 class Test5Copy(RomsBase):
