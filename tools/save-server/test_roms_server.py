@@ -771,6 +771,61 @@ class Background(RomsBase):
             gate.set()
             romsync_common.hash_file = orig
 
+    def test_listing_does_not_hash_inside_the_request(self):
+        stop(self.srv)
+        os.makedirs(os.path.join(self.roms, "_devices", "odin"))
+        wr(os.path.join(self.roms, "_devices", "odin", "roms-status.json"), b"{}")
+        os.makedirs(os.path.join(self.roms, "psx"))
+        gate, started = threading.Event(), threading.Event()
+        orig = romsync_common.hash_file
+
+        def gated(p):
+            if p.endswith("big.bin"):
+                started.set()
+                gate.wait(10)
+            return orig(p)
+
+        romsync_common.hash_file = gated
+        try:
+            self.srv = start(self.data, roms_root=self.roms, hash_workers=1)
+            self.port = self.srv.server_address[1]
+            self.assertTrue(wait_complete(self.srv))  # start-up walk over: the file below is new
+            data = b"r" * MIB
+            wr(os.path.join(self.roms, "psx", "big.bin"), data)
+
+            def listing(path, depth):
+                r, body = self.req("PROPFIND", path, headers={"Depth": depth})
+                self.assertEqual(r.status, 207)
+                return body.decode()
+
+            for path, depth in (("/slot-roms/psx/", "1"), ("/slot-roms/", "infinity")):
+                t = time.time()
+                xml = listing(path, depth)
+                self.assertLess(time.time() - t, 5, path)
+                self.assertIn("big.bin", xml)
+                self.assertNotIn(sha_etag(data).strip('"'), xml)
+            self.assertIn(sha_etag(b"{}").strip('"'), listing("/slot-roms/_devices/odin/", "1"))
+            self.assertTrue(started.wait(5))  # the listing queued it for the worker
+            self.assertEqual(self.srv.rom_hash_state()["pending"], 1)
+            gate.set()
+            self.assertTrue(wait_complete(self.srv))
+            self.assertIn(sha_etag(data).strip('"'), listing("/slot-roms/psx/", "1"))
+        finally:
+            gate.set()
+            romsync_common.hash_file = orig
+
+    def test_a_single_file_keeps_the_exact_etag(self):
+        stop(self.srv)
+        os.makedirs(os.path.join(self.roms, "psx"))
+        self.srv = start(self.data, roms_root=self.roms, hash_workers=1)
+        self.port = self.srv.server_address[1]
+        self.assertTrue(wait_complete(self.srv))
+        for n, method in (("a", "PROPFIND"), ("b", "HEAD"), ("c", "GET")):
+            wr(os.path.join(self.roms, "psx", n), n.encode())
+            r, body = self.req(method, "/slot-roms/psx/" + n, headers={"Depth": "0"})
+            got = body.decode() if method == "PROPFIND" else r.getheader("ETag")
+            self.assertIn(sha_etag(n.encode()).strip('"'), got, method)
+
     def test_reserved_and_private_folders_are_not_hashed(self):
         stop(self.srv)
         for d in (".slot-server", "_devices", "_requests", "psx"):

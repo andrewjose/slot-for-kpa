@@ -432,6 +432,30 @@ class SaveServer(ThreadingHTTPServer):
             return hit[2]
         return None
 
+    def queue_hash(self, rel, size):
+        """Hand a ROM to the background hasher (once; smallest files first)."""
+        with self._hash_cond:
+            if rel not in self._hash_queued:
+                self._hash_queued.add(rel)
+                heapq.heappush(self._hash_heap, (size, rel))
+                self._hash_cond.notify()
+
+    def listing_etag(self, fs, st=None):
+        """The getetag of a file inside a folder listing. A ROM that is not hashed yet gets None and is queued,
+        so a listing never hashes inside the request. Device status and queue files, and a server with
+        --hash-workers 0 (nothing would ever hash them), are hashed on the spot as before."""
+        if not self.in_roms(fs) or not self._hash_workers_n:
+            return self.etag_for(fs)
+        rel = self._rel(fs)
+        if rel.split("/", 1)[0].lower() in RESERVED_TOP:
+            return self.etag_for(fs)
+        st = st or os.stat(fs)
+        digest = self.rom_hash_lookup(fs, st)
+        if digest is None:
+            self.queue_hash(rel, st.st_size)
+            return None
+        return romsync_common.rom_etag(digest, st.st_size, st.st_mtime_ns)
+
     def rom_hash_state(self):
         """{"complete": bool, "pending": int}: complete is False while the walk or the queue is running."""
         with self._hash_cond:
@@ -470,11 +494,7 @@ class SaveServer(ThreadingHTTPServer):
                                 hit = self._hash_mem.get(rel)
                             if hit and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
                                 continue
-                            with self._hash_cond:
-                                if rel not in self._hash_queued:
-                                    self._hash_queued.add(rel)
-                                    heapq.heappush(self._hash_heap, (st.st_size, rel))
-                                    self._hash_cond.notify()
+                            self.queue_hash(rel, st.st_size)
                     except OSError:
                         ok = False
             # an unmounted drive walks as an empty folder: keep the cache then
@@ -985,7 +1005,7 @@ class Handler(BaseHTTPRequestHandler):
         self._read_body()
         self._send(200, headers={"DAV": "1", "Allow": ALLOW, "MS-Author-Via": "DAV"})
 
-    def _prop_entry(self, fs, url, quota=False):
+    def _prop_entry(self, fs, url, quota=False, exact=False):
         st = os.stat(fs)
         is_dir = os.path.isdir(fs)
         href = quote(url, safe="/")
@@ -1000,7 +1020,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             props.append("<D:resourcetype/>")
             props.append("<D:getcontentlength>%d</D:getcontentlength>" % st.st_size)
-            props.append("<D:getetag>%s</D:getetag>" % escape(self.server.etag_for(fs)))
+            etag = self.server.etag_for(fs) if exact else self.server.listing_etag(fs, st)
+            if etag is not None:
+                props.append("<D:getetag>%s</D:getetag>" % escape(etag))
         return ("<D:response><D:href>%s</D:href><D:propstat><D:prop>%s</D:prop>"
                 "<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>") % (escape(href), "".join(props))
 
@@ -1016,7 +1038,7 @@ class Handler(BaseHTTPRequestHandler):
         # RFC 4331 quota properties, on the root collection when the request names them, and always on
         # Depth 0 of slot-saves/ (a client that sends no body, or rclone-style probing, still gets them).
         quota = os.path.isdir(fs) and (b"quota-" in body or (depth == "0" and url == "/slot-saves"))
-        out = [self._prop_entry(fs, url, quota and url in QUOTA_URLS)]
+        out = [self._prop_entry(fs, url, quota and url in QUOTA_URLS, exact=True)]
         if depth == "1" and os.path.isdir(fs):
             names = os.listdir(fs)
             if url == "/" and self.server.roms_on and "slot-roms" not in names:
