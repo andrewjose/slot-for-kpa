@@ -303,6 +303,36 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeReloadVisualAssets
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeDrawFrame(
+    env: JNIEnv<'_>,
+    activity: JObject<'_>,
+    vsync_frame_ns: jni::sys::jlong,
+) {
+    let panicked = crate::frame_guard::run(
+        move || draw_frame(env, activity, vsync_frame_ns), save_after_panic);
+    if panicked {
+        crate::debug_log::flush_wait(std::time::Duration::from_secs(1));
+        std::process::abort();
+    }
+}
+
+/// A frame panicked: log it, then save the game in play. No resume state: the
+/// core may be mid-step, so only battery/RTC saves are written.
+fn save_after_panic(what: &str) {
+    let log = |text: &str| {
+        crate::game::log_launch_timing(text);
+        crate::debug_log::log(crate::debug_log::Level::Error, "SlotKONKR", text);
+    };
+    log(&format!("slot. stopped after an error in a frame: {what}"));
+    ENGINE.with(|holder| {
+        if let Ok(mut engine) = holder.try_borrow_mut() {
+            if let Some(session) = engine.as_mut().and_then(|e| e.game.as_mut()) {
+                log(&format!("game saved before stopping: {}", session.save(false)));
+            }
+        }
+    });
+}
+
+fn draw_frame(
     mut env: JNIEnv<'_>,
     activity: JObject<'_>,
     vsync_frame_ns: jni::sys::jlong,

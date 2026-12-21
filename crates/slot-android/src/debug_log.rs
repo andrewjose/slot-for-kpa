@@ -60,6 +60,8 @@ enum Msg {
     Line { text: String, flush: bool },
     Dir(PathBuf),
     Flush,
+    /// Flush, then answer.
+    Sync(SyncSender<()>),
     Clear,
 }
 
@@ -91,6 +93,13 @@ pub fn set_dir(dir: &Path) { send(Msg::Dir(dir.to_path_buf())); }
 
 /// Write out what is buffered (Android pause, before a share).
 pub fn flush() { send(Msg::Flush); }
+
+/// flush(), waiting up to `limit` for it: for a process about to stop.
+pub fn flush_wait(limit: Duration) {
+    let (done, wait) = sync_channel(1);
+    let Some(tx) = sender() else { return };
+    if tx.try_send(Msg::Sync(done)).is_ok() { let _ = wait.recv_timeout(limit); }
+}
 
 /// Settings > Interface > Clear Log: both files emptied.
 pub fn clear() { send(Msg::Clear); }
@@ -246,6 +255,11 @@ fn writer(rx: Receiver<Msg>) {
                 ring = Some(r);
             }
             Msg::Flush => if let Some(r) = ring.as_mut() { let _ = r.flush(); dirty = false; },
+            Msg::Sync(done) => {
+                if let Some(r) = ring.as_mut() { let _ = r.flush(); }
+                dirty = false;
+                let _ = done.send(());
+            }
             Msg::Clear => if let Some(r) = ring.as_mut() { let _ = r.clear(); dirty = false; },
         }
     }

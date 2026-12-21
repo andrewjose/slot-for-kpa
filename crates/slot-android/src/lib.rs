@@ -2,6 +2,9 @@
 //!
 //! Stage M1: display-only preview carts, not executable games.
 mod debug_log;
+// A panic in a frame: the game is saved before slot. stops.
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod frame_guard;
 mod disc_serial;
 mod library;
 mod neogeo_titles;
