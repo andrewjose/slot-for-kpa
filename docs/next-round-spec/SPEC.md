@@ -151,3 +151,55 @@ Source: `docs/rom-sync-spec/RESUME.md` (round 3b "open from the re-review"), `CH
 - Design: in the PROPFIND response of a ROM file use `rom_hash_lookup`; when it is None omit `getetag` and queue the file for the background hasher. GET, HEAD and single-file PROPFIND (Depth 0 on a file) keep the exact hash (a download needs it). Check first that the app and `slot-roms` CLI accept a ROM listing entry without an ETag (the app plans from `index.json`, `K/roms/android/RomSyncCore.kt:154`; the WebDAV parser must not reject the entry).
 - Files: `save_server.py`, `test_roms_server.py`, `tools/slot-roms` only if its parser needs the tolerance, fixtures. Tests: a listing of an unhashed 1 MiB file returns at once without `getetag` and the hash appears after the worker ran (use the existing hash-worker test hooks).
 - Risk: low-medium (protocol shape). Model: **sonnet**.
+
+---
+
+## 4. Path-independent label cache
+
+### Current behaviour (verified)
+- Every label is `Labels/<FNV-1a 64 of the ROM's SAF URI>.png` (`K/CartLabelPaths.kt:10-17`, same hash as `R/core_selection.rs:6-14`); the shelf reads exactly that path (`R/runtime.rs:1980-1983`, `R/runtime/cart_library.rs:135-137`). Sidecars share the name: `.title` (borrowed label), `.kind` (disc/cart art), `.picked` (Cart Studio / Import Label pick).
+- The three passes decide "missing" by that file (`K/AutoCartLabels.kt:209`, `K/HomeCartLabels.kt:665-668`, `K/DiscLabels.kt:361`) and keep their "already tried" state by URI. Disc covers are cached as `disc-covers/<same name>` (`K/DiscLabels.kt:191`).
+- So a ROM that is moved, or whose folder is removed and added again (a new tree URI), has no label: it is fetched again (network, and ScreenScraper quota in keyed builds), a **picked** label is lost from view, and the old files stay behind as orphans. Home carts soften this a little: the pass finds `home-real-labels/<crc>.png` again only by redoing the lookup.
+- Decided 2026-12-09 (handoff "NEXT RELEASE (queued)"): key by title key or checksum, keep Cart Studio picks tied to it, migrate old `Labels\` files.
+
+### Design
+Keep the URI-named file as the only thing the shelf reads (no Rust change, no risk to drawing) and add an **identity index** that lets a label follow its game:
+1. **Identity** of a cart = `platform | file name, case-folded | size in bytes` (all three are already in `rom-library-cache-v1.json`: `K/HomeCartLabels.kt:286-301`). Cheap for discs (no hashing of a 4 GB image), exact for a move or a re-added folder. A renamed file is a new identity (it refetches, as today). Open decision D5 offers the looser title-key variant.
+2. **Index** `Labels/index-v1.tsv`: `identity <TAB> key <TAB> uri` (written with the fsynced atomic writer of 2a). Rebuilt on the label worker before the passes run (`MainActivity.startAutoCartLabels`): every current cart that has a label file records its identity.
+3. **Adopt**: a current cart with no label file whose identity is in the index under another key that still has a file: if no current cart uses that old key, **rename** the png and its `.title/.kind/.picked` sidecars and the `disc-covers/` file to the new key; if another current cart still uses it (the same ROM in two folders), **copy** them. Then each pass carries its state from the old URI to the new one (`HomeCartLabels` state + `home-real-labels/done.json`, `DiscLabels` state, the handheld pass's tried list) through a small `adopt(oldUri, newUri)` each, so nothing is looked up again. Adopted URIs are published with `nativeLabelChanged`.
+4. **One-time salvage of existing orphans** (best effort): for URIs that the passes' state files still list but the library no longer holds, derive the file name from the URI's last path segment and adopt when exactly one current cart of that platform has that name and no label.
+5. Pure planner `LabelAdopt.plan(index, carts, existingKeys) -> List<Move>`; the Android part only renames/copies.
+6. Not in scope (same URI key, listed so nobody assumes otherwise): per-game core choice and emulation settings (`R/emulation.rs:327-331`), Cart Studio shell files, favourites, recents. They still reset when a ROM moves.
+
+### Files
+New `K/LabelAdopt.kt` + `KT/LabelAdoptTest.kt`; `K/CartLabelPaths.kt` (key helpers), `K/HomeCartLabels.kt`, `K/DiscLabels.kt`, `K/AutoCartLabels.kt` (`adopt`, call order), `K/MainActivity.kt` (one call on the label worker + publish), `K/CartLabelReset.kt` (Redo All Labels deletes the index), `docs/late-labels.md` or a new `docs/label-cache.md` (three levels), `CHANGELOG.md`.
+
+### Tests (JVM)
+Move (rename incl. sidecars), duplicate (copy), picked marker follows, no adopt when the target already has a label, two candidates with one identity (newest file wins, deterministic), renamed file is not adopted, salvage only on a unique name, index survives a torn line, Redo All Labels clears it. No Rust tests needed.
+
+### On-device checks
+Label a PS1 disc and pick a Cart Studio label for an N64 game; move both files to another folder (and separately remove and re-add the ROM folder); Refresh Library: both labels are there at once with no `HOME_ART_RESULT`/disc fetch lines in the Debug Log.
+
+### Risk and migration
+Medium-low. Failure mode is a wrong label on a cart when two different files share platform, name and size (practically the same dump). Nothing is deleted; renames only touch orphaned keys. First run only builds the index.
+
+### Model
+sonnet, Opus review. Size: medium (about 300 lines + tests). Must run **after item 1** (same files).
+
+---
+
+## 5. "Small fixes"
+
+### What the queue entry refers to
+The entry is in the handoff's 3.0.22 release block ("Approved queue not started: unified manual save states; RetroArch hand-off Saturn/Dreamcast + save sync; small fixes; path-independent label cache"). It points back to item 6 of the 3.0.21 work queue: **"Small known issues: sibling system roots in Clean Up, queued-run cancel, DNS wait, shared launch deadline"** (same four words in the 3.0.20 block, "minor: ..."; also in `tools/fork-dev/HANDOFF.md:26, 521`).
+
+**No definition exists** for any of the four in the handoff, `CHANGELOG.md`, `docs/` or the repo: only these names. They come from the 3.0.20 review rounds, whose reports are not in the repo. The readings below are my reconstruction from the code and are marked as such; each needs the owner's confirmation (or the 3.0.20 review report) before it is built. Nothing else is added to this item. (The four low/medium leftovers of the 3.0.21 release review, M2/L1/L2/L6, are a different list and are not in scope.)
+
+| # | Name | Reading (inference) | Evidence in code | Proposed fix | Model |
+|---|---|---|---|---|---|
+| 5a | Sibling system roots in Clean Up | Clean Up Save Names checks that the plain name is free in the cores of one save family (`K/saves/SaveNameCleanup.kt:582-588`), per save location. With saves kept "with the ROMs", GB, GBC and GBA each have their own system folder holding the same `mGBA/` core folder; the check probably looks only in the game's own system root, not its siblings'. | family table verified; the per-root gap is **not verified** | Build the place list over every system root of the family's platforms; test in `SaveNameCleanupTest`. | sonnet |
+| 5b | Queued-run cancel | CANCEL SYNC cancels the tokens of runs in progress (`K/saves/cloud/CloudCancel.kt:155-159`); a run still waiting in the cloud executor has no token yet and starts afterwards. | `cancelAll` verified; the executor queue not traced | A cancel generation counter: a run created before the last cancel starts already cancelled. JVM test with two queued runs. | sonnet |
+| 5c | DNS wait | The host lookup runs on a helper thread and is waited for up to the connect timeout or 10 s (`K/saves/cloud/MiniHttp.kt:309-335`); the wait is not tied to the cancel token (only sockets are registered), and a timed-out lookup thread is left running. | verified | Wait in 100 ms steps and stop on `CancelScope.stopped()`; cap live lookup threads at one per host (reuse the pending future). | sonnet |
+| 5d | Shared launch deadline | At launch the "cloud first" check (`K/saves/cloud/android/CloudUi.kt:1340`) and the launch check (`K/saves/cloud/CloudSync.kt:1156`) each get the whole LAUNCH CHECK BUDGET, so a dead server can hold a launch for about twice the budget; the state check already subtracts time spent (`K/saves/cloud/android/CloudStatesUi.kt:680`). | verified that each takes the full budget; that they run back to back for one launch is **not traced** | One deadline object created in `beforeLaunch` and passed to all three. | sonnet |
+
+Files (all four): `K/saves/SaveNameCleanup.kt`, `K/saves/cloud/CloudCancel.kt`, `K/saves/cloud/MiniHttp.kt`, `K/saves/cloud/CloudSync.kt` (launch budget parameter only), `K/saves/cloud/android/CloudUi.kt`, their tests. Risk: low each; 5d touches the launch path (never block a launch: on any doubt, proceed). On-device: dead-server launch timed with a stopwatch (5d), CANCEL SYNC with the server unplugged (5b, 5c).
