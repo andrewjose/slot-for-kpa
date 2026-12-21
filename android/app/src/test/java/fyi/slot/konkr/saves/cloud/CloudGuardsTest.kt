@@ -240,4 +240,37 @@ class CloudGuardsTest {
         assertEquals(1_500L, LaunchBudget.lockWaitMs(10_000L))
         assertEquals(10_000L, LaunchBudget.timeouts(10_000L).totalMillis)
     }
+
+    // -- 5d: one launch, one budget ------------------------------------------------------------
+
+    @Test fun launchMeterAddsUpTheChecksButNotTheWaitForThePlayer() {
+        var now = 0L
+        val meter = LaunchMeter { now }
+        meter.charge { stop ->
+            now += 4_000_000_000L
+            stop()
+            now += 60_000_000_000L // the dialog
+            stop()
+        }
+        assertEquals(4_000L, meter.spentMs)
+        assertEquals(6_000L, meter.leftMs(10_000L))
+        meter.charge { now += 9_000_000_000L }
+        assertEquals(0L, meter.leftMs(10_000L))
+    }
+
+    @Test fun launchMeterCountsACheckThatThrows() {
+        var now = 0L
+        val meter = LaunchMeter { now }
+        try {
+            meter.charge<Unit> { now += 2_000_000_000L; throw IllegalStateException() }
+        } catch (e: IllegalStateException) {
+        }
+        assertEquals(2_000L, meter.spentMs)
+    }
+
+    @Test fun aSpentBudgetNeverMeansNoTimeLimit() {
+        assertEquals(1L, LaunchBudget.timeoutsLeft(0L).totalMillis)
+        assertEquals(1, LaunchBudget.timeoutsLeft(-5L).connectMillis)
+        assertEquals(7_000L, LaunchBudget.timeoutsLeft(7_000L).totalMillis)
+    }
 }

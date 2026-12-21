@@ -121,9 +121,32 @@ internal object SizeGuard {
         oldSize >= MIN_OLD_BYTES && newSize >= 0L && newSize != oldSize
 }
 
+
 // ---------------------------------------------------------------------------------------------
 // 3.0.20 G: launch check budget
 // ---------------------------------------------------------------------------------------------
+
+/**
+ * 5d: what one game launch has spent of its LAUNCH CHECK BUDGET, over all its checks, so that a dead
+ * server holds the launch for one budget and not one per check. Only time spent on the server counts:
+ * a check calls `stop` when it turns to the player. One thread (the game loader).
+ */
+internal class LaunchMeter(private val nano: () -> Long = System::nanoTime) {
+    var spentMs = 0L
+        private set
+
+    fun leftMs(budgetMs: Long): Long = (budgetMs - spentMs).coerceAtLeast(0L)
+
+    fun <T> charge(check: (stop: () -> Unit) -> T): T {
+        val start = nano()
+        var end: Long? = null
+        try {
+            return check { if (end == null) end = nano() }
+        } finally {
+            spentMs += ((end ?: nano()) - start).coerceAtLeast(0L) / 1_000_000L
+        }
+    }
+}
 
 internal object LaunchBudget {
     /** OPTIONS > LAUNCH CHECK BUDGET cycles these (ms). */
@@ -146,6 +169,15 @@ internal object LaunchBudget {
      * 2 s choice, 1.5 s at the 10 s default), never more than what is left.
      */
     fun lockWaitMs(budgetMs: Long): Long = budgetMs * 15L / 100L
+
+    /**
+     * 5d: the limits of a request made with [leftMs] of the launch's budget. Never 0 (that would mean no
+     * limit): a spent budget fails at once, which the launch treats like an unreachable server.
+     */
+    fun timeoutsLeft(leftMs: Long): DavTimeouts {
+        val ms = leftMs.coerceIn(1L, CHOICES.last()).toInt()
+        return DavTimeouts(connectMillis = ms, readMillis = ms, totalMillis = ms.toLong())
+    }
 
     /** Time limits of one request inside the budget: connect and read capped at [budgetMs], total [budgetMs]. */
     fun timeouts(budgetMs: Long): DavTimeouts {

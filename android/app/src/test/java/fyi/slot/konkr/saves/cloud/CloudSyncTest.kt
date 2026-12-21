@@ -539,6 +539,19 @@ class CloudSyncTest {
         dev.dav.assertSafe()
     }
 
+    @Test fun aLaunchWithNoBudgetLeftProceedsUncheckedAndTheNextSyncAsks() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B from the other device", t0 + 10_000)
+        assertTrue(dev.sync.launchCheck(dev.game, waitForCloud = true, budgetLeftMs = 0L) is LaunchCheck.NotChecked)
+        assertEquals("A", dev.localText())
+        dev.local("C", t0 + 20_000)
+        val report = dev.done(dev.sync.syncGame(dev.game))
+        assertEquals(1, report.conflicts.size)
+        assertEquals("B from the other device", dev.remoteText())
+        dev.dav.assertSafe()
+    }
+
     @Test fun theUncheckedMarkSurvivesARestart() {
         val dev = Device()
         dev.establish("A")

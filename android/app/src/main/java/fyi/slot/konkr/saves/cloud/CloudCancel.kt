@@ -107,6 +107,9 @@ internal class RunControl(private val nano: () -> Long = System::nanoTime) {
         // Save Names): a cancelled waiting run stops waiting and runs its block already stopped, which does nothing.
         val token = CancelToken(timeoutMs, nano)
         active.add(token)
+        // 5b: queued before a CANCEL SYNC: it starts already cancelled. Checked after the token is listed, so a
+        // cancelAll running right now either sees the token or has already moved the generation on.
+        queuedAt.get()?.let { if (it != generation.get()) token.cancel() }
         var locked = false
         try {
             // The cap is not running while the run waits: the clock restarts on every pass and once more when the lock
@@ -127,6 +130,30 @@ internal class RunControl(private val nano: () -> Long = System::nanoTime) {
         } finally {
             if (locked) gate.readLock().unlock()
             active.remove(token)
+        }
+    }
+
+    /** 5b: how many times [cancelAll] has been called. */
+    private val generation = java.util.concurrent.atomic.AtomicLong()
+
+    /** 5b: on a thread running a [queued] task, the generation the task was queued in. */
+    private val queuedAt = ThreadLocal<Long?>()
+
+    /**
+     * 5b: wraps a task at the moment it is handed to an executor. A CANCEL SYNC pressed while it still waits
+     * stops the runs it starts too: they begin already cancelled (the task itself still runs, so it can release
+     * whatever waits for it).
+     */
+    fun queued(task: () -> Unit): Runnable {
+        val at = generation.get()
+        return Runnable {
+            val previous = queuedAt.get()
+            queuedAt.set(at)
+            try {
+                task()
+            } finally {
+                queuedAt.set(previous)
+            }
         }
     }
 
@@ -151,8 +178,9 @@ internal class RunControl(private val nano: () -> Long = System::nanoTime) {
     /** 3.0.20: Clean Up Save Names holds the exclusive side right now. */
     val exclusiveHeld: Boolean get() = gate.isWriteLocked
 
-    /** Stops every run in progress; returns how many there were. Never blocks. */
+    /** Stops every run in progress and every [queued] one; returns how many were in progress. Never blocks. */
     fun cancelAll(): Int {
+        generation.incrementAndGet()
         val all = active.toList()
         for (t in all) t.cancel()
         return all.size

@@ -790,4 +790,67 @@ class SaveNameCleanupTest {
         assertEquals("PLAIN-AUTO", text(states, "mGBA/Game.state.auto"))
         assertTrue(applied.isEmpty())
     }
+
+    // -- 5a: the family's other system folders (saves with the ROMs) -------------------------
+
+    private val gbc by lazy { FileSaveStore(tmp.newFolder("gbc")) }
+
+    private fun withSibling(applyTo: MutableList<String> = applied) = SaveNameCleanup(
+        ::places,
+        { fixJson() },
+        { json ->
+            applyTo.add(json)
+            SaveNameCleanup.parseFixes(json).joinToString(",", "[", "]") { "\"${it.uri}\"" }
+        },
+        siblings = { _, _ -> listOf(SaveNameCleanup.Place(gbc, "Gambatte", false, "Gambatte", "gbc", checkOnly = true)) },
+    )
+
+    @Test fun aPlainSaveInASiblingSystemFolderNeedsAChoice() {
+        put(saves, "mGBA/$hashed.srm", "MINE")
+        put(gbc, "Gambatte/Game.srm", "THEIRS")
+        val preview = withSibling().preview(listOf(game))
+        assertEquals(1, preview.needsChoice.size)
+        assertTrue(preview.ready.isEmpty())
+        assertEquals("THEIRS", text(gbc, "Gambatte/Game.srm"))
+    }
+
+    @Test fun choosingTheCodeNameCopyNeverWritesInASiblingFolder() {
+        put(saves, "mGBA/$hashed.srm", "MINE")
+        put(states, "mGBA/$hashed.state.auto", "AUTO")
+        put(gbc, "Gambatte/Game.srm", "THEIRS")
+        val c = withSibling()
+        val item = c.preview(listOf(game)).needsChoice.single()
+        assertTrue(c.choose(item, SaveNameCleanup.Choice.USE_HASHED) is SaveNameCleanup.ChoiceResult.Renamed)
+        assertEquals("MINE", text(saves, "mGBA/Game.srm"))
+        assertEquals("AUTO", text(states, "mGBA/Game.state.auto"))
+        assertEquals("THEIRS", text(gbc, "Gambatte/Game.srm"))
+    }
+
+    @Test fun anEmptySiblingFolderDoesNotBlockAndGetsNoCopies() {
+        put(saves, "mGBA/$hashed.srm", "MINE")
+        put(gbc, "Gambatte/$hashed.srm", "OLD")
+        val c = withSibling()
+        val preview = c.preview(listOf(game))
+        assertEquals(1, preview.ready.size)
+        assertEquals(listOf(game), c.execute(preview).renamed)
+        assertNull(text(gbc, "Gambatte/Game.srm"))
+    }
+
+    @Test fun familyProbesCoverSiblingsForgottenRomsAndSystemFolders() {
+        val gb = LibraryGame("content://rom/gb/A.gb", "A.gb", "gb", "GB", "Gambatte", "A")
+        val nes = LibraryGame("content://rom/nes/B.nes", "B.nes", "nes", "NES", "FCEUmm", "B")
+        val probes = SaveNameCleanup.familyProbes(
+            game, listOf("content://rom/gbc/Game.gbc"), listOf(game, gb, nes), listOf("content://tree/gbc/x" to "gbc"),
+        )
+        assertEquals(listOf(game.uri, gb.uri, "content://rom/gbc/Game.gbc", "content://tree/gbc/x"), probes.map { it.uri })
+        assertEquals("gbc", probes[2].romExt)
+    }
+
+    @Test fun otherRootsDropTheOwnFolderAndDoubles() {
+        val folder = { uri: String -> uri.substringAfter('#') }
+        assertEquals(
+            listOf("a#gbc", "a#gb"),
+            SaveNameCleanup.otherRoots("a#gba", listOf("b#gba", "a#gbc", "b#gbc", "a#gb"), folder),
+        )
+    }
 }

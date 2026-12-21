@@ -306,33 +306,61 @@ internal class MiniHttp(
         return minOf(deadline, System.nanoTime() + left)
     }
 
+    /** 5c: the lookup still running per host: at most one helper thread for each. */
+    private val lookups = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.FutureTask<InetAddress>>()
+
     /**
      * The host's address. InetAddress.getByName cannot be interrupted or given a timeout, so a
      * name is looked up on a helper thread and waited for at most the connect timeout (or the
      * time left in the overall budget, whichever is smaller; 10 s at least when there is no
      * budget). A literal IP address needs no lookup.
+     *
+     * The wait is in short steps so that a stopped run (CANCEL SYNC) leaves at once. A lookup
+     * that is given up on keeps running; the next request for that host waits for the same one.
      */
     private fun resolve(host: String, limits: HttpLimits, deadline: Long): InetAddress {
         if (isIpLiteral(host)) return resolver(host)
         val waitMs = if (deadline == Long.MAX_VALUE) maxOf(limits.connectMillis, 10_000) else stepTimeout(limits.connectMillis, deadline)
-        val task = java.util.concurrent.FutureTask<InetAddress> { resolver(host) }
-        val thread = Thread(task, "slot-cloud-dns")
-        thread.isDaemon = true
-        thread.start()
-        try {
-            return task.get(waitMs.toLong(), java.util.concurrent.TimeUnit.MILLISECONDS)
-        } catch (e: java.util.concurrent.TimeoutException) {
-            task.cancel(true)
-            throw SocketTimeoutException("host lookup timed out")
-        } catch (e: java.util.concurrent.ExecutionException) {
-            val cause = e.cause
-            if (cause is IOException) throw cause
-            throw IOException("host lookup failed: ${cause?.javaClass?.simpleName ?: "error"}")
-        } catch (e: InterruptedException) {
-            task.cancel(true)
-            Thread.currentThread().interrupt()
-            throw IOException("interrupted")
+        val end = System.nanoTime() + waitMs * 1_000_000L
+        val task = lookup(host)
+        while (true) {
+            if (CancelScope.stopped() != null) throw IOException("sync stopped")
+            val leftMs = (end - System.nanoTime() + 999_999L) / 1_000_000L
+            if (leftMs <= 0L) throw SocketTimeoutException("host lookup timed out")
+            try {
+                return task.get(minOf(leftMs, DNS_STEP_MS), java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (e: java.util.concurrent.TimeoutException) {
+                // look at the cancel flag and the time again
+            } catch (e: java.util.concurrent.ExecutionException) {
+                val cause = e.cause
+                if (cause is IOException) throw cause
+                throw IOException("host lookup failed: ${cause?.javaClass?.simpleName ?: "error"}")
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("interrupted")
+            }
         }
+    }
+
+    /** The pending lookup of [host], or a new one on its own daemon thread. */
+    private fun lookup(host: String): java.util.concurrent.FutureTask<InetAddress> {
+        var started: java.util.concurrent.FutureTask<InetAddress>? = null
+        val task = lookups.compute(host) { _, old ->
+            if (old != null && !old.isDone) old
+            else java.util.concurrent.FutureTask<InetAddress> { resolver(host) }.also { started = it }
+        }!!
+        started?.let { fresh ->
+            val thread = Thread({
+                try {
+                    fresh.run()
+                } finally {
+                    lookups.remove(host, fresh)
+                }
+            }, "slot-cloud-dns")
+            thread.isDaemon = true
+            thread.start()
+        }
+        return task
     }
 
     private class Target(val tls: Boolean, val host: String, val port: Int, val hostHeader: String, val requestTarget: String)
@@ -404,6 +432,8 @@ internal class MiniHttp(
 
     companion object {
         private val RESERVED_HEADERS = setOf("host", "content-length", "connection", "transfer-encoding")
+        /** 5c: how often a host lookup wait looks at the cancel flag. */
+        private const val DNS_STEP_MS = 100L
         private const val MAX_LINE = 8 * 1024
         private const val MAX_HEADER_BYTES = 64 * 1024
         private const val MAX_HEADERS = 100

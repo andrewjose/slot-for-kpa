@@ -551,13 +551,13 @@ internal class CloudStatesUi(
 
     /** Runs [block] on [net]; false when it could not be queued. */
     private fun background(what: String, budgetMs: Long? = null, block: () -> Unit): Boolean = try {
-        net.execute {
+        net.execute(CloudRuns.control.queued {
             try {
                 CloudRuns.control.run(budgetMs ?: prefs.syncTimeoutMs) { block() }
             } catch (e: Exception) {
                 Log.w(TAG, "Cloud states: $what failed", e)
             }
-        }
+        })
         true
     } catch (e: Exception) {
         Log.w(TAG, "Cloud states: $what not started", e)
