@@ -792,3 +792,20 @@ fn a_state_load_or_rewind_cancels_an_fds_disk_change() {
     assert!(game.change_disk(DiskAction::NextSide), "a new change can start");
 }
 
+#[test]
+fn eject_without_saving_keeps_the_auto_state_unless_a_newer_battery_reached_disk() {
+    let root = tempfile::tempdir().unwrap();
+    let mut game = plain_session(root.path());
+    let marker = root.path().join("stale.once");
+    game.stale_state = Some(marker.clone());
+    // The game saved since it opened, but nothing was written: disk is as it was.
+    let opening = [0xAAu8; 4];
+    std::fs::write(&game.save, opening).unwrap();
+    game.opening_battery = Some(battery_hash(&opening));
+    game.discard_unsaved();
+    assert!(!marker.exists(), "the auto-state still matches the save on disk");
+    // The battery did reach disk (only the state failed): the older state must not resume over it.
+    std::fs::write(&game.save, [0xBBu8; 4]).unwrap();
+    game.discard_unsaved();
+    assert!(marker.exists());
+}

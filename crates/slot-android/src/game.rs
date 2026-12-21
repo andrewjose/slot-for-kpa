@@ -2868,6 +2868,10 @@ impl GameSession {
     /// older auto-state resuming over a battery save that did reach disk.
     pub fn discard_unsaved(&mut self) {
         log_launch_timing("Ejected without saving, as picked on SAVE FAILED");
+        // The failed write may have been the battery's: the save on disk is then
+        // still the one the auto-state goes with, which must stay resumable.
+        let on_disk = std::fs::read(&self.save).ok().map(|ram| battery_hash(&ram));
+        if on_disk.is_none() || on_disk == self.opening_battery { return; }
         if !self.requires_relaunch() && !self.netplay_guest() && !self.in_multiplayer() {
             self.mark_state_stale_if_saved();
         }
