@@ -402,6 +402,64 @@ class MiniHttpTest {
         assertTrue("took $ms ms", ms < 1_500)
     }
 
+    private fun stalledResolver(gate: java.util.concurrent.CountDownLatch, calls: java.util.concurrent.atomic.AtomicInteger) =
+        MiniHttp(
+            cleartextAllowed = { true },
+            resolver = { _ ->
+                calls.incrementAndGet()
+                gate.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                throw java.net.UnknownHostException("gone")
+            },
+        )
+
+    private fun lookupOnly(http: MiniHttp, totalMillis: Long) = http.execute(
+        HttpRequest("GET", URI("http://slow.example.test:1/")),
+        HttpLimits(5_000, 5_000, totalMillis = totalMillis, maxBody = 1024),
+    )
+
+    @Test
+    fun cancelEndsAHostLookupWait() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val http = stalledResolver(gate, java.util.concurrent.atomic.AtomicInteger())
+        val token = CancelToken(0)
+        Thread { Thread.sleep(200); token.cancel() }.start()
+        val t0 = System.nanoTime()
+        try {
+            CancelScope.with(token) { lookupOnly(http, 0) }
+            fail("not stopped")
+        } catch (e: java.io.IOException) {
+            assertEquals("sync stopped", e.message)
+        } finally {
+            gate.countDown()
+        }
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        assertTrue("took $ms ms", ms < 1_500)
+    }
+
+    @Test
+    fun onlyOneLookupRunsPerHost() {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val http = stalledResolver(gate, calls)
+        repeat(3) {
+            try {
+                lookupOnly(http, 150)
+                fail("no timeout")
+            } catch (e: SocketTimeoutException) {
+            }
+        }
+        assertEquals(1, calls.get())
+        gate.countDown()
+        // Once it has finished, its answer is not kept: the next request asks again.
+        repeat(100) {
+            if (calls.get() < 2) {
+                try { lookupOnly(http, 1_000) } catch (e: java.io.IOException) {}
+                Thread.sleep(10)
+            }
+        }
+        assertTrue(calls.get() >= 2)
+    }
+
     @Test
     fun totalBudgetBoundsATrickle() {
         // One byte every 100 ms never trips the 5 s per-read limit; the 600 ms budget must.
