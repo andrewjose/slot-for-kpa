@@ -357,6 +357,31 @@ class SaveServer(ThreadingHTTPServer):
                         self._parts[uid]["hash"] = v["hash"]
         except (OSError, ValueError, KeyError, AttributeError):
             self._parts = {}  # missing or corrupt: unknown parts are swept by age, clients restart from 0
+        self._parts_trim()
+
+    def _parts_trim(self):
+        """At start (nothing in flight): cut every part file back to the offset parts.json recorded
+        (bytes past it may be junk after a crash or power loss mid-chunk), and remove part files that
+        have no session (their session was lost: a new upload with that id must start from an empty file)."""
+        try:
+            names = os.listdir(self._parts_dir())
+        except OSError:
+            return
+        for n in names:
+            p = os.path.join(self._parts_dir(), n)
+            if not UPLOAD_ID_RE.match(n) or not os.path.isfile(p):
+                continue  # not a part file of ours
+            sess = self._parts.get(n)
+            try:
+                if sess is None:
+                    os.unlink(p)  # our own part file only
+                elif os.path.getsize(p) > sess["offset"]:
+                    with open(p, "r+b") as fh:
+                        fh.truncate(sess["offset"])
+                        fh.flush()
+                        os.fsync(fh.fileno())
+            except OSError as e:
+                sys.stderr.write("part %s not trimmed: %r\n" % (n, e))
 
     def parts_save(self):
         """Write parts.json atomically (caller holds _parts_lock)."""
@@ -1085,7 +1110,11 @@ class Handler(BaseHTTPRequestHandler):
         try:
             os.makedirs(os.path.dirname(part), exist_ok=True)
             try:
-                with open(part, "ab") as sink:
+                # never append blindly: a part left behind by a lost session (server killed before
+                # parts.json was written) must not end up in front of this upload's bytes
+                with open(part, "r+b" if os.path.exists(part) else "wb") as sink:
+                    sink.truncate(held)
+                    sink.seek(held)
                     try:
                         got = self._read_chunk(sink, n)
                         sink.flush()

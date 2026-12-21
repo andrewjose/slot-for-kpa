@@ -1454,5 +1454,75 @@ class FixRound2(unittest.TestCase):
         self.assertIn("abc", t)
 
 
+class Test5Upload(RomsBase):
+    """test5 review: a stale part file must never be appended to by a new upload session."""
+    ID = "up-test5-0123456789ab"
+    URL = "/slot-roms/ps2/big.iso"
+
+    def setUp(self):
+        super().setUp()
+        self.mk("/slot-roms/ps2")
+        self._old = romsync_common.FULL_HASH_MAX
+        romsync_common.FULL_HASH_MAX = 1000  # stands in for 64 MiB: the upload below is checked by samp1 only
+
+    def tearDown(self):
+        romsync_common.FULL_HASH_MAX = self._old
+        super().tearDown()
+
+    def parts(self):
+        return os.path.join(self.roms, ".slot-server", "parts")
+
+    def upload_following_offsets(self, data, step, want_hash):
+        """Upload like the client: send `step`-byte chunks, and on a 409 continue at Slot-Upload-Offset."""
+        off, total, last = 0, len(data), None
+        for _ in range(200):
+            end = min(off + step, total) - 1
+            h = {"If-None-Match": "*", "Slot-Upload-Id": self.ID, "Content-Range": "bytes %d-%d/%d" % (off, end, total)}
+            if end + 1 == total:
+                h["Slot-Content-Hash"] = want_hash
+            r, _ = self.req("PUT", self.URL, data[off:end + 1], h)
+            last = r.status
+            if r.status == 202:
+                off = int(r.getheader("Slot-Upload-Offset"))
+            elif r.status == 409 and r.getheader("Slot-Upload-Offset"):
+                off = int(r.getheader("Slot-Upload-Offset"))
+            else:
+                return last
+        return last
+
+    def test_stale_part_without_session_is_not_appended_to(self):
+        rnd = __import__("random").Random(5)
+        data = bytes(rnd.getrandbits(8) for _ in range(4 * MIB))
+        size = len(data)
+        want = "samp1:" + romsync_common.samp1_hex(size, lambda o, n: data[o:o + n])
+        step = 128 * 1024
+        # an earlier attempt of the same upload got one chunk in, then the server was killed before
+        # parts.json was written: the part file is there, the session is not
+        os.makedirs(self.parts(), exist_ok=True)
+        wr(os.path.join(self.parts(), self.ID), data[:step])
+        status = self.upload_following_offsets(data, step, want)
+        dest = os.path.join(self.roms, "ps2", "big.iso")
+        if os.path.exists(dest):
+            self.assertEqual(hashlib.sha256(rd(dest)).hexdigest(), hashlib.sha256(data).hexdigest(),
+                             "a corrupt upload was published (status %s)" % status)
+        self.assertEqual(status, 201)
+
+    def test_load_trims_parts_to_recorded_offset_and_drops_orphans(self):
+        data = pat(0, 3000)
+        h = {"If-None-Match": "*", "Slot-Upload-Id": self.ID, "Content-Range": "bytes 0-999/3000"}
+        self.assertEqual(self.req("PUT", self.URL, data[:1000], h)[0].status, 202)
+        part = os.path.join(self.parts(), self.ID)
+        wr(part, b"\0" * 500, "ab")  # power loss mid-chunk: size grew, bytes past the recorded offset are junk
+        orphan = os.path.join(self.parts(), "up-orphan-0123456789")
+        wr(orphan, b"junk")  # a part whose session was never saved
+        stop(self.srv)
+        self.srv = start(self.data, roms_root=self.roms)
+        self.port = self.srv.server_address[1]
+        self.assertEqual(os.path.getsize(part), 1000)
+        self.assertFalse(os.path.exists(orphan))
+        r, _ = self.req("HEAD", self.URL, headers={"Slot-Upload-Id": self.ID})
+        self.assertEqual(r.getheader("Slot-Upload-Offset"), "1000")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

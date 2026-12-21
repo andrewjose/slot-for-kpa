@@ -70,7 +70,7 @@ Flow:
 3. **Finish**: the chunk whose `last + 1 == total` triggers the finish under `LOCK`: size check, optional hash check, create-only check again, then `os.replace(part, destination)` (same volume, so atomic) and the destination's mtime is left as the finish time. Answer **201 Created** with `ETag` (computed from the finished file). A whole small file may be sent as one chunk (`bytes 0-(n-1)/n`) or as a plain create-only PUT without the headers.
 4. **Abandon**: there is no client call. Sessions untouched for 7 days are removed by the server (sweep at start and hourly), its own files only.
 
-Sessions are recorded in `.slot-server/parts.json` (`id -> {path, total, offset, started, touched}`), rewritten atomically after each chunk, so a server restart resumes them.
+Sessions are recorded in `.slot-server/parts.json` (`id -> {path, total, offset, started, touched}`), rewritten atomically after each chunk, so a server restart resumes them. At start the server cuts every part file back to its recorded `offset` (bytes past it may be junk after a crash mid-chunk) and deletes part files that have no session; a chunk that starts a new session always writes into an emptied part file, never appending to bytes left by a lost session.
 
 The finish never replaces anything: if another device created the same path meanwhile, the finish answers 412 and the part is kept until the session expires, so the client can re-plan (normally: upload again under the conflict name, 30 section 6).
 
