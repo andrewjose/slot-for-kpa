@@ -414,7 +414,8 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
         prefs.lastCheckMs = System.currentTimeMillis()
         sweepParts(p.folders.values)
         if (start) startTransfers(manual)
-        return RomPassResult(n, true, ok, p.plan.askFirstPush)
+        // 3d: a system answered "Not now" is left alone here. Sync This System plans on its own and still asks.
+        return RomPassResult(n, true, ok, prefs.dueAsks(p.plan.askFirstPush, System.currentTimeMillis()))
     }
 
     /** At most once a day: removes part files older than 7 days that no queued item will resume (I). */
@@ -440,6 +441,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             ans == RomSyncPlan.FirstPushAnswer.KEEP_LOCAL
         }
         prefs.setPushAnswered(answered)
+        if (ans == RomSyncPlan.FirstPushAnswer.NOT_NOW) prefs.snoozePush(a, System.currentTimeMillis())
     }
 
     // ------------------------------------------------------------------------------------------ requests (RomRequestHost)

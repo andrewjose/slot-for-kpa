@@ -86,12 +86,15 @@ internal class RomTransferEngine(
     private val yieldSmall: Long = YIELD_SMALL,
     /** A cancel of this queue item id requested from outside ([RomCancelFlags.consume]); true once per request. */
     private val cancelRequested: (String) -> Boolean = { false },
+    /** 3e: the longest single [sleep] of a network-retry wait, so Cancel and stop are seen during it. */
+    private val waitStepMs: Long = WAIT_STEP_MS,
 ) {
     companion object {
         val BACKOFF_MS: LongArray = longArrayOf(30_000L, 120_000L, 600_000L)
         const val SPACE_MARGIN: Long = 256L * 1024 * 1024
         const val CHECK_STEP: Long = 1024L * 1024
         const val POLL_MS: Long = 1_000L
+        const val WAIT_STEP_MS: Long = 500L
         const val ROOT = "slot-roms/"
         const val BUSY_TEXT = "The server is busy with an earlier upload of this file, trying again"
 
@@ -116,6 +119,10 @@ internal class RomTransferEngine(
 
     /** The id of the item being transferred, or null. */
     @Volatile var currentId: String? = null
+        private set
+
+    /** The id of the item whose network-retry wait is running, or null (3e): Cancel means this one then. */
+    @Volatile var waitingId: String? = null
         private set
 
     /** Cancel current file (its part file stays so a later Get resumes). */
@@ -204,6 +211,8 @@ internal class RomTransferEngine(
             } catch (e: RuntimeException) {
                 Step.Failed("internal error: " + e.javaClass.simpleName)
             }
+            // Set before currentId clears, so there is no moment in which a Cancel finds neither.
+            if (step0 is Step.Transient) waitingId = item.id
             currentId = null
             // A cancel that arrived while the file stepped aside or was interrupted is not lost: the item ends Cancelled
             // instead of going back to the queue (review fix 2).
@@ -270,7 +279,13 @@ internal class RomTransferEngine(
                             queue.setState(item.id, RomQState.QUEUED, "Network problem; trying again")
                             listener.onState(RomRunState.OFFLINE, step.failure.detail.ifEmpty { "network" })
                         }
-                        sleep(BACKOFF_MS[n])
+                        if (waitOrCancel(item.id, BACKOFF_MS[n])) {
+                            retries.remove(item.id)
+                            retryAt.remove(item.id)
+                            yieldStreak.remove(item.id)
+                            val f = queue.setState(item.id, RomQState.FAILED, "Cancelled") ?: item
+                            listener.onItemFailed(f, "Cancelled")
+                        }
                     } else {
                         retries.remove(item.id)
                         retryAt.remove(item.id)
@@ -279,9 +294,30 @@ internal class RomTransferEngine(
                         val f = queue.setState(item.id, RomQState.FAILED, msg) ?: item
                         listener.onItemFailed(f, msg)
                     }
+                    waitingId = null
                 }
             }
         }
+    }
+
+    /**
+     * The network-retry wait of item [id] (3e), in steps of [waitStepMs]. Ends early when the item is cancelled (also
+     * by Cancel All, which takes it off the queue) or a stop is requested. True when it was cancelled; its part stays.
+     */
+    private fun waitOrCancel(id: String, ms: Long): Boolean {
+        waitingId = id
+        var left = ms
+        var cancelled = false
+        while (true) {
+            if (cancelCurrent || cancelRequested(id) || queue.get(id) == null) { cancelled = true; break }
+            if (left <= 0L || stopRequested()) break
+            val step = minOf(left, waitStepMs)
+            sleep(step)
+            left -= step
+        }
+        waitingId = null
+        // A Cancel that read [waitingId] just before it cleared.
+        return cancelled || cancelRequested(id)
     }
 
     // ----------------------------------------------------------------------------------------- downloads

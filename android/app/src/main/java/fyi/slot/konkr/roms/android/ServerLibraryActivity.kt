@@ -891,6 +891,7 @@ class ServerLibraryActivity : Activity() {
                     a == RomSyncPlan.FirstPushAnswer.KEEP_LOCAL
                 }
                 if (a != RomSyncPlan.FirstPushAnswer.NOT_NOW) setAnswered(answered)
+                else RomRuntime.core(applicationContext).prefs.snoozePush(ask, System.currentTimeMillis())
                 ui.post { if (alive()) { if (pushNow || a == RomSyncPlan.FirstPushAnswer.KEEP_LOCAL) prepareSync(sys) } }
             }
         }

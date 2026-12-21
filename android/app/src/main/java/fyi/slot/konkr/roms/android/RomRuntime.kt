@@ -58,8 +58,16 @@ internal object RomRuntime {
      * works whether the service or a job's fallback runner holds the queue. The part file stays. Never throws.
      */
     fun cancelCurrent(ctx: Context): Boolean {
-        val id = activeEngine?.currentId ?: return false
-        cancelItem(ctx, id)
+        val engine = activeEngine ?: return false
+        val id = engine.currentId
+        if (id != null) {
+            cancelItem(ctx, id)
+            return true
+        }
+        // 3e: waiting to retry after a network problem. Only flag it: the engine marks it Cancelled and keeps it in
+        // the list (cancelItem would drop a waiting item from the queue).
+        val waiting = engine.waitingId ?: return false
+        fyi.slot.konkr.roms.RomCancelFlags.request(waiting)
         return true
     }
 

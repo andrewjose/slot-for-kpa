@@ -119,6 +119,28 @@ internal data class RomAction(
 
 internal data class RomFirstPush(val system: String, val files: List<String>, val bytes: Long)
 
+/**
+ * 3d (D4): "Not now" on the first-push question holds for 24 hours or until the set of new files changes. [files] is
+ * [fileSet] of the files asked about. Sync This System is an explicit action and does not look at this.
+ */
+internal data class RomPushSnooze(val until: Long, val files: String) {
+    companion object {
+        const val MS: Long = 24L * 60 * 60 * 1000
+
+        /** SHA-256 over the sorted paths. */
+        fun fileSet(files: List<String>): String {
+            val d = java.security.MessageDigest.getInstance("SHA-256").digest(files.sorted().joinToString("\n").toByteArray(Charsets.UTF_8))
+            val sb = StringBuilder(64)
+            for (b in d) sb.append(String.format(Locale.ROOT, "%02x", b.toInt() and 0xff))
+            return sb.toString()
+        }
+
+        /** An end more than [MS] ahead means the clock was set back, so the snooze no longer counts. */
+        fun holds(s: RomPushSnooze?, files: List<String>, nowMs: Long): Boolean =
+            s != null && nowMs < s.until && s.until - nowMs <= MS && s.files == fileSet(files)
+    }
+}
+
 internal data class RomFileClass(val path: String, val cls: RomClass, val reason: String?)
 
 internal enum class RomUnitRoll { MISSING, INCOMPLETE, SAME, REMOVED_HERE, OTHER }
@@ -132,11 +154,15 @@ internal data class RomHashNote(val path: String, val size: Long, val mtime: Lon
  * equals the sampled base, the entry keeps its OLD size and mtime. Clean Up trusts a `samp1:` base only while size and
  * mtime still match the entry, so recording the patched mtime here would make a patched game look unchanged again
  * (test5 round 2). The cost is one cheap sampled re-hash per pass for such a file.
+ *
+ * 3b: an entry recorded with no mtime (0) has no earlier date to protect, so it adopts the first one observed for a
+ * file of the same size; without that the game could never be trusted again until downloaded anew.
  */
 internal fun romApplyHashNote(cur: RomIndexEntry, n: RomHashNote, localRef: String?): RomIndexEntry {
     val sampled = cur.base?.startsWith("samp1:", ignoreCase = true) == true && n.hash.startsWith("samp1:", ignoreCase = true)
     val moved = n.size != cur.size || n.mtime != cur.mtime
-    if (sampled && moved && n.hash.equals(cur.base, ignoreCase = true)) return cur.copy(local = localRef ?: cur.local)
+    val firstDate = cur.mtime <= 0L && n.size == cur.size
+    if (sampled && moved && !firstDate && n.hash.equals(cur.base, ignoreCase = true)) return cur.copy(local = localRef ?: cur.local)
     return cur.copy(hash = n.hash, size = n.size, mtime = n.mtime, local = localRef ?: cur.local)
 }
 
