@@ -64,3 +64,18 @@ How to resume: CI command `gradle --no-daemon -p android :app:testDebugUnitTest`
 Review fixes (same day, on top of 573d2fe0): (1) smallest GAME first: ranking by unit totals, unit queue order kept, a sheet never before its unit's/folder's data files, yields ignore the running item's own unit/folder and sheets; (2) a cancel seen after a yield/interrupt ends the item Cancelled, `RomRuntime.cancelItem(ctx, id)` removes a non-running item; (3) an item gone from the queue is skipped at start or stopped (Cancelled, part kept); (4) Server Library Cancel removes the queued file when no engine runs. Tests: 118 OK (RomYieldTest 9, RomTest4Test 8); type-check against stubs 0 errors.
 
 Not verified: anything on a device (yield timing with a real 4 GB file, the UNDO button's D-pad focus, the Ignore confirmation, device-only systems with SAF trees, job reschedule behaviour, Cancel while the job fallback runs); the server's idle-session replacement (>45 s) when a yielded upload resumes after the small files took longer than that (same upload id, so it should resume, not be replaced).
+
+## test5 Kotlin review fixes (2026-12-20, branch `t5-kt` from `fix/ws-ngp-labels` 87152791)
+Android side only (`android/`); the Python side (tools/, its docs) is a separate branch. One commit per item, all `[skip ci]`:
+1. Sheet barrier: a sheet waits until every data file of its unit/folder is done (paused/failed hold it with "Waiting for its data files"; a data file that leaves the queue unfinished fails its sheets); conflict sets and downloads ordered data first. Commit also fixes `RomSyncPlanTest.conflictMovesACueBinSetIntoAFolder` to assert the push order (item 9).
+2. Clean Up compares each file with its index base (cached hash or computed); changed games are `kept`, never removable; `remove` re-checks.
+3. Download parts carry a `.<name>.slot-etag.slot-part` ETag record; resume only when it equals the item's ETag.
+4. `RomSyncPlan.conflictsToApply`: a request renames only conflicts it fetches or pushes (`missing` never).
+5. `RomSyncPlan.forgetMoved` after each successful conflict rename (Server Library too): a failed download is read as missing, not removed-here. Chosen over "edit the index after the download": keeping the old entry until then is exactly what makes the next pass record removed-here.
+6. `romFolderFor` + `RomLocal.folders/scan/hasEntries` shared by `ServerLibraryDevice`.
+7. `RomAtomicFile.write` (tmp, fsync, atomic rename, folder fsync) for queue, requests and every store file.
+8. `RomTransferGate.playing = false` in `MainActivity.onPause/onDestroy`; retry count resets when the item's offset moved.
+
+Tests: pure JVM (Gradle-bundled kotlinc 2.0.21 + JUnit 4.13.2, script `/home/claude/wp13-build/run-t5.sh` pointing at the worktree): 137 OK = 118 before + `RomTest5Test` 18 + 1 new in `RomSyncPlanTest`. IgnoreRulesTest/RomHashTest/RomNamesTest/RomUnitsTest need org.json: CI only. `roms/*.kt` + `roms/android/*.kt` type-check against the hand-written stubs with 0 errors (`tc5.sh`); `MainActivity.kt` is not in the stub check (2 one-line assignments), CI compiles it.
+
+Device checks for test5: see `docs/rom-sync.md` D11 ("test5, not verified on a device").
