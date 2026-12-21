@@ -448,9 +448,9 @@ open class MainActivity : Activity() {
     // Controllers last sent to slot. (nativeControllers), by device id.
     private val knownControllers = HashSet<Int>()
     private val controllerListener = object : InputManager.InputDeviceListener {
-        override fun onInputDeviceAdded(deviceId: Int) = pushControllers()
-        override fun onInputDeviceRemoved(deviceId: Int) = pushControllers()
-        override fun onInputDeviceChanged(deviceId: Int) = pushControllers()
+        override fun onInputDeviceAdded(deviceId: Int) { Log.i(TAG, "Input device added: id=$deviceId"); pushControllers() }
+        override fun onInputDeviceRemoved(deviceId: Int) { Log.i(TAG, "Input device removed: id=$deviceId"); pushControllers() }
+        override fun onInputDeviceChanged(deviceId: Int) { Log.i(TAG, "Input device changed: id=$deviceId"); pushControllers() }
     }
     private var stickForwarded = false
     @Volatile private var latestVsyncFrameNs = 0L
@@ -1717,7 +1717,10 @@ open class MainActivity : Activity() {
         val text = identity.toString()
         if (text != lastControllerLog) {
             lastControllerLog = text
-            text.lineSequence().filter { it.isNotEmpty() }.forEach { Log.i(TAG, it) }
+            val lines = text.lineSequence().filter { it.isNotEmpty() }.toList()
+            // An empty list is logged too: it is how a dropped controller shows.
+            if (lines.isEmpty()) Log.i(TAG, "Controllers: none")
+            else lines.forEach { Log.i(TAG, it) }
         }
         nativeControllers(list.toString())
     }
@@ -1741,7 +1744,12 @@ open class MainActivity : Activity() {
             nativeKey(code, pressed)
             return
         }
-        if (event.deviceId !in knownControllers && isController(device)) pushControllers()
+        if (event.deviceId !in knownControllers && isController(device)) {
+            // A key from a controller slot.'s list did not hold (a dropped or stale list).
+            Log.i(TAG, "Key from unlisted controller id=${event.deviceId} name=${device.name} " +
+                "isExternal=${device.isExternal} known=$knownControllers")
+            pushControllers()
+        }
         nativePadKey(event.deviceId, code, pressed, stick)
     }
 

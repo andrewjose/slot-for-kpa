@@ -596,6 +596,8 @@ impl Engine {
             self.reset_time_controls();
             RUMBLE_STRENGTH.store(0, Ordering::Release);
             self.overlay = ShelfOverlay::GameMenu { row: 0 };
+            crate::debug_log::log(crate::debug_log::Level::Info, "keys", &format!(
+                "controller {} ({}) disconnected: game paused", port + 1, device.name));
             set_message(format!("Controller {} disconnected.", port + 1));
         }
     }
