@@ -132,11 +132,15 @@ internal data class RomHashNote(val path: String, val size: Long, val mtime: Lon
  * equals the sampled base, the entry keeps its OLD size and mtime. Clean Up trusts a `samp1:` base only while size and
  * mtime still match the entry, so recording the patched mtime here would make a patched game look unchanged again
  * (test5 round 2). The cost is one cheap sampled re-hash per pass for such a file.
+ *
+ * 3b: an entry recorded with no mtime (0) has no earlier date to protect, so it adopts the first one observed for a
+ * file of the same size; without that the game could never be trusted again until downloaded anew.
  */
 internal fun romApplyHashNote(cur: RomIndexEntry, n: RomHashNote, localRef: String?): RomIndexEntry {
     val sampled = cur.base?.startsWith("samp1:", ignoreCase = true) == true && n.hash.startsWith("samp1:", ignoreCase = true)
     val moved = n.size != cur.size || n.mtime != cur.mtime
-    if (sampled && moved && n.hash.equals(cur.base, ignoreCase = true)) return cur.copy(local = localRef ?: cur.local)
+    val firstDate = cur.mtime <= 0L && n.size == cur.size
+    if (sampled && moved && !firstDate && n.hash.equals(cur.base, ignoreCase = true)) return cur.copy(local = localRef ?: cur.local)
     return cur.copy(hash = n.hash, size = n.size, mtime = n.mtime, local = localRef ?: cur.local)
 }
 

@@ -43,4 +43,20 @@ class RomTest7Test {
         assertTrue(load(idx, snes + gba).suspect.isEmpty())
         assertTrue(RomCleanUp.suspectText(r.suspect).contains("SNES games"))
     }
+
+    // ------------------------------------------------------------ 3b. a samp1 entry without a date adopts the first one
+
+    private val big = 1_288_490_188L
+
+    @Test fun aSampledEntryWithMtimeZeroAdoptsTheFirstObservedMtimeOnce() {
+        val cur = synced("ps2/Game.iso", size = big, mtime = 0L, base = "samp1:base")
+        val adopted = romApplyHashNote(cur, RomHashNote("ps2/Game.iso", big, 9L, "samp1:base"), null)
+        assertEquals(9L, adopted.mtime)
+        // once a date is recorded it is protected again
+        assertEquals(9L, romApplyHashNote(adopted, RomHashNote("ps2/Game.iso", big, 12L, "samp1:base"), null).mtime)
+        // a different size is not this file's first date
+        val other = romApplyHashNote(cur, RomHashNote("ps2/Game.iso", big + 1, 9L, "samp1:base"), null)
+        assertEquals(0L, other.mtime)
+        assertEquals(big, other.size)
+    }
 }
