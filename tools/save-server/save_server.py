@@ -978,6 +978,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             with open(tmp, "wb") as sink:
                 self._read_body(sink, cap)
+                sink.flush()
+                os.fsync(sink.fileno())  # durable before it becomes visible (a crash never leaves an empty save)
             with LOCK:
                 self._check_preconditions(fs)
                 existed = os.path.isfile(fs)
@@ -1249,6 +1251,7 @@ class Handler(BaseHTTPRequestHandler):
                     shutil.copytree(src, dst)
                 else:
                     shutil.copyfile(src, tmp)
+                    _fsync_path(tmp)
                     os.replace(tmp, dst)  # dst did not exist (checked under LOCK): nothing is replaced
             finally:
                 if os.path.exists(tmp):
@@ -1298,6 +1301,12 @@ def _queue_read(fs):
     if not isinstance(doc, dict) or not isinstance(doc.get("requests"), list):
         raise HttpError(500, "the queue file has no requests list; fix or remove it on the PC")
     return raw, doc
+
+
+def _fsync_path(path):
+    """flush a just-written file to disk before os.replace publishes it"""
+    with open(path, "rb+") as fh:
+        os.fsync(fh.fileno())
 
 
 def _queue_write(fs, doc):

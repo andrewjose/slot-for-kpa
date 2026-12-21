@@ -1600,5 +1600,44 @@ class Test5Index(RomsBase):
         self.assertEqual(r.status, 207)
 
 
+class Test5Durability(RomsBase):
+    """test5 review: every file the server publishes with os.replace is fsynced first."""
+
+    def record(self):
+        events = []
+        real_fsync, real_replace = os.fsync, os.replace
+
+        def fsync(fd):
+            events.append(("fsync", os.readlink("/proc/self/fd/%d" % fd) if os.path.exists("/proc/self/fd/%d" % fd) else fd))
+            return real_fsync(fd)
+
+        def replace(src, dst):
+            events.append(("replace", src, dst))
+            return real_replace(src, dst)
+        return events, mock.patch("os.fsync", fsync), mock.patch("os.replace", replace)
+
+    def check(self, events):
+        reps = [i for i, e in enumerate(events) if e[0] == "replace"]
+        self.assertTrue(reps)
+        for i in reps:
+            src = events[i][1]
+            synced = [e for e in events[:i] if e[0] == "fsync" and e[1] == os.path.realpath(src)]
+            self.assertTrue(synced, "%s published without fsync" % events[i][2])
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc to map fds to paths")
+    def test_status_saves_rom_and_copy_writes_are_fsynced(self):
+        self.mk("/slot-roms/_devices")
+        self.mk("/slot-roms/_devices/odin3")
+        self.mk("/slot-roms/psx")
+        self.mk("/slot-saves")
+        events, p1, p2 = self.record()
+        with p1, p2:
+            self.assertEqual(self.req("PUT", "/slot-roms/_devices/odin3/roms-status.json", b'{"a":1}')[0].status, 201)
+            self.assertEqual(self.req("PUT", "/slot-saves/a.srm", b"save")[0].status, 201)
+            self.assertEqual(self.create("/slot-roms/psx/a.bin", b"rom")[0].status, 201)
+            self.assertEqual(self.req("COPY", "/slot-saves/a.srm", headers={"Destination": "/slot-saves/b.srm"})[0].status, 201)
+        self.check(events)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
