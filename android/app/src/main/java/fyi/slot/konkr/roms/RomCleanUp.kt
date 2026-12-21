@@ -27,7 +27,9 @@ internal sealed class RomCleanUpResult {
      * shown for information only and can never be removed by Clean Up.
      */
     class Ready(val items: List<RomCleanUpItem>, val cache: RomServerIndexCache, val refreshed: Boolean,
-                val kept: List<RomCleanUpItem> = emptyList()) : RomCleanUpResult()
+                val kept: List<RomCleanUpItem> = emptyList(),
+                /** test5 round 2: systems (lower case) whose ROM folder here is missing or unreadable; their games are not listed. */
+                val unreadable: List<String> = emptyList()) : RomCleanUpResult()
 
     /** Nothing to remove, with the reason to show (offline, listing incomplete, ...). Never remove on this. */
     class Unavailable(val reason: String) : RomCleanUpResult()
@@ -100,6 +102,12 @@ internal object RomCleanUp {
         sheets: Map<String, String> = emptyMap(),
         /** The device copy of an entry now (test5); null function: no check (tests of the listing rules only). */
         localNow: ((RomIndexEntry) -> RomLocalNow?)? = null,
+        /**
+         * test5 round 2: whether the ROM folder of a system (lower case) is there and readable, the planner's root-status
+         * guard. Games of a system whose folder is not are neither offered nor kept (every file there would read as
+         * gone). Null: no check (tests of the listing rules only).
+         */
+        rootReadable: ((String) -> Boolean)? = null,
     ): RomCleanUpResult {
         @Suppress("UNUSED_VARIABLE") val unused = cache
         val use = (try { refresh() } catch (e: Exception) { null }) ?: return RomCleanUpResult.Unavailable(OFFLINE_TEXT)
@@ -123,11 +131,18 @@ internal object RomCleanUp {
                 // synced (pushed or fetched) after this listing was made: the listing is older than the file
                 !RomSyncPlan.isoAfter(it.synced, use.fetched)
         }
-        val all = group(gone, sheets)
-        if (localNow == null) return RomCleanUpResult.Ready(all, use, refreshed)
+        val grouped = group(gone, sheets)
+        val unreadable = if (rootReadable == null) emptyList()
+            else grouped.map { systemOf(it) }.distinct().filter { !(try { rootReadable(it) } catch (x: Exception) { false }) }.sorted()
+        val all = grouped.filter { systemOf(it) !in unreadable }
+        if (localNow == null) return RomCleanUpResult.Ready(all, use, refreshed, unreadable = unreadable)
         val (offer, kept) = all.partition { g -> g.files.all { unchangedSinceSync(it, try { localNow(it) } catch (x: Exception) { RomLocalNow(0L, 0L) { null } }) } }
-        return RomCleanUpResult.Ready(offer, use, refreshed, kept)
+        return RomCleanUpResult.Ready(offer, use, refreshed, kept, unreadable)
     }
+
+    /** The system folder (lower case) of a game: the first segment of its files' server paths. */
+    private fun systemOf(g: RomCleanUpItem): String =
+        (g.files.firstOrNull()?.path?.substringBefore('/', "") ?: g.system).lowercase(java.util.Locale.ROOT)
 
     /** Index entries this device synced (a base exists) that still have a local file. */
     private fun candidates(index: RomSyncIndex): List<RomIndexEntry> =
@@ -175,6 +190,8 @@ internal object RomCleanUp {
         store: RomSyncStore?,
         /** test5: the device copy now; a game with any file changed since its sync is not touched at all (listed as failed and kept). */
         localNow: ((RomIndexEntry) -> RomLocalNow?)? = null,
+        /** test5 round 2: as in [load]; a game whose system folder is missing or unreadable now is left whole (nothing deleted, no entry dropped). */
+        rootReadable: ((String) -> Boolean)? = null,
         delete: (RomIndexEntry) -> Boolean,
     ): RomRemoveReport {
         var units = 0
@@ -184,7 +201,13 @@ internal object RomCleanUp {
         val gone = ArrayList<String>()
         val kept = ArrayList<String>()
         var keptFiles = 0
+        val readable = HashMap<String, Boolean>()
         for (g in items) {
+            // Never act on an unreadable root (test5 round 2): there every file reads as "already gone".
+            if (rootReadable != null && !readable.getOrPut(systemOf(g)) { try { rootReadable(systemOf(g)) } catch (x: Exception) { false } }) {
+                for (e in g.files) failed.add(e.path)
+                continue
+            }
             // Check EVERY file of the game first (test5 round 2): one changed or uncheckable file keeps the whole game,
             // so a disc is never left half-deleted (Track 1 gone, Track 2 kept).
             val nows = g.files.map { e -> if (localNow == null) null else (try { localNow(e) } catch (x: Exception) { RomLocalNow(0L, 0L) { null } }) }

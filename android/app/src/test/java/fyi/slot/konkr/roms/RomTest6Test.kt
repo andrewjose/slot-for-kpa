@@ -80,4 +80,31 @@ class RomTest6Test {
         assertEquals(3, deleted.size)
         assertTrue(rep2.kept.isEmpty())
     }
+
+    // ------------------------------------------------------------ F4. never list or remove on an unreadable ROM folder
+
+    @Test fun anUnreadableOrMissingSystemFolderIsNeverListedOrRemoved() {
+        val idx = RomSyncIndex("https://pc")
+        idx.put(synced("psx/A.chd"))
+        idx.put(synced("snes/B.sfc"))
+        // the PSX card is unmounted (or its grant was lost): every file there reads as size -1
+        val now: (RomIndexEntry) -> RomLocalNow? = { e -> if (e.path.startsWith("psx/")) RomLocalNow(-1, 0L) { null } else RomLocalNow(100, 5L) { "sha256:base" } }
+        val readable: (String) -> Boolean = { it != "psx" }
+        val r = RomCleanUp.load(idx, null, cleanNow, { cleanListing(listOf("gba/x.gba")) }, localNow = now, rootReadable = readable) as RomCleanUpResult.Ready
+        assertEquals(listOf("snes/B.sfc"), r.items.flatMap { it.files }.map { it.path })
+        assertTrue(r.kept.isEmpty())
+        assertEquals(listOf("psx"), r.unreadable)
+        // the list came from a moment the card was there; it is gone at REMOVE: no index entry is dropped either
+        val all = RomCleanUp.load(idx, null, cleanNow, { cleanListing(listOf("gba/x.gba")) }, localNow = { RomLocalNow(100, 5L) { "sha256:base" } }) as RomCleanUpResult.Ready
+        val deleted = ArrayList<String>()
+        val rep = RomCleanUp.remove(all.items, idx, null, localNow = now, rootReadable = readable) { deleted.add(it.path); true }
+        assertEquals(listOf("snes/B.sfc"), deleted)
+        assertNotNull(idx.get("psx/A.chd"))
+        assertEquals(listOf("psx/A.chd"), rep.failedPaths)
+        // a readable folder where one file is simply gone: only its index entry goes
+        val rep2 = RomCleanUp.remove(all.items.filter { it.system.equals("psx", true) }, idx, null, localNow = now, rootReadable = { true }) { deleted.add(it.path); true }
+        assertEquals(1, rep2.removedFiles)
+        assertEquals(listOf("snes/B.sfc"), deleted)
+        assertNull(idx.get("psx/A.chd"))
+    }
 }

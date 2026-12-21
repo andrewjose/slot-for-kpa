@@ -20,6 +20,7 @@ import fyi.slot.konkr.roms.RomSyncPlan
 import fyi.slot.konkr.roms.RomSyncStore
 import fyi.slot.konkr.roms.RomServerIndexCache
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.Executor
 
 /**
@@ -61,7 +62,8 @@ internal class RomCleanUpPage(
             try {
                 val index = store.loadIndex(serverKey()).value
                 val cache = store.loadServerIndex().value
-                result = RomCleanUp.load(index, cache, System.currentTimeMillis(), fetchListing, isIgnored, localNow = { localNow(it) })
+                result = RomCleanUp.load(index, cache, System.currentTimeMillis(), fetchListing, isIgnored, localNow = { localNow(it) },
+                    rootReadable = rootCheck())
                 if (result is RomCleanUpResult.Ready && result.refreshed) store.saveServerIndex(result.cache)
             } catch (e: Exception) {
                 Log.e(TAG, "Clean Up ROMs check failed", e)
@@ -77,8 +79,10 @@ internal class RomCleanUpPage(
         when (result) {
             is RomCleanUpResult.Unavailable -> message("CLEAN UP ROMS", result.reason, then)
             is RomCleanUpResult.Ready ->
-                if (result.items.isEmpty()) message("CLEAN UP ROMS", RomCleanUp.EMPTY_TEXT + keptNote(result.kept), then)
-                else list(result.items, result.kept, then)
+                if (result.items.isEmpty()) message("CLEAN UP ROMS",
+                    (if (result.unreadable.isEmpty()) RomCleanUp.EMPTY_TEXT else "Nothing to remove right now.") +
+                        unreadableNote(result.unreadable) + keptNote(result.kept), then)
+                else list(result.items, result.kept, result.unreadable, then)
         }
     }
 
@@ -93,11 +97,32 @@ internal class RomCleanUpPage(
         if (kept.isEmpty()) "" else "\n\nKept (" + RomCleanUp.KEPT_TEXT.lowercase() + "): " +
             kept.take(5).joinToString(", ") { it.title } + (if (kept.size > 5) " and ${kept.size - 5} more" else "") + "."
 
-    private fun list(items: List<RomCleanUpItem>, kept: List<RomCleanUpItem>, then: () -> Unit) {
+    /** test5 round 2: systems whose ROM folder here is missing or unreadable; their games are not checked. */
+    private fun unreadableNote(systems: List<String>): String =
+        if (systems.isEmpty()) "" else "\n\nNot checked: the ROM folder for " + systems.joinToString(", ") { it.uppercase(Locale.ROOT) } +
+            " can't be read right now (card removed or folder access lost), so nothing there is listed."
+
+    /**
+     * The planner's root-status guard (RomSyncCore.plan) for Clean Up: a system's ROM folder counts only when it is
+     * there, its folder grant is still held and it lists at least one entry. Folders are looked up once per call.
+     */
+    private fun rootCheck(): (String) -> Boolean {
+        val folders = try { RomLocal.folders(activity, RomRuntime.romRoots(activity)) } catch (e: Exception) { emptyMap() }
+        val seen = HashMap<String, Boolean>()
+        return { sys ->
+            seen.getOrPut(sys) {
+                val f = folders[sys.lowercase(Locale.ROOT)]
+                f != null && try { RomLocal.canRead(activity, f.tree) && RomLocal.hasEntries(activity, f) } catch (e: Exception) { false }
+            }
+        }
+    }
+
+    private fun list(items: List<RomCleanUpItem>, kept: List<RomCleanUpItem>, unreadable: List<String>, then: () -> Unit) {
         val selected = BooleanArray(items.size)
         val d = SlotModalDialog(activity, "NO LONGER ON THE SERVER",
-            "These games came from the server and it no longer has them. Tick what to remove from this device." + keptNote(kept),
-            messageLines = if (kept.isEmpty()) 3 else 6, scrollButtons = true, onDismiss = then)
+            "These games came from the server and it no longer has them. Tick what to remove from this device." +
+                unreadableNote(unreadable) + keptNote(kept),
+            messageLines = if (kept.isEmpty() && unreadable.isEmpty()) 3 else 6, scrollButtons = true, onDismiss = then)
         val cards = ArrayList<SlotModalDialog.Card>()
         items.forEachIndexed { i, item ->
             val card = d.addCard(cardLines(item, false)) {
@@ -133,7 +158,7 @@ internal class RomCleanUpPage(
             worker.execute {
                 try {
                     val index = store.loadIndex(serverKey()).value
-                    val report = RomCleanUp.remove(chosen, index, store, localNow = { localNow(it) }) { deleteLocal(it) }
+                    val report = RomCleanUp.remove(chosen, index, store, localNow = { localNow(it) }, rootReadable = rootCheck()) { deleteLocal(it) }
                     val keptText = if (report.kept.isEmpty()) "" else
                         " Kept ${report.kept.size} ${if (report.kept.size == 1) "game" else "games"} changed on this device since the list; their files were not deleted."
                     val notDeleted = report.failedPaths.size - report.keptFiles
