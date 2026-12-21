@@ -273,6 +273,12 @@ class Resp(object):
         return self.headers.get(name.lower(), default)
 
 
+def is_loopback_host(host):
+    """Mirrors MiniHttp.isLoopbackHost in the app: only 127.0.0.1 and localhost count."""
+    h = (host or "").strip("[]").lower()
+    return h in ("127.0.0.1", "localhost")
+
+
 class Http(object):
     def __init__(self, cfg, out):
         if not cfg["url"]:
@@ -280,6 +286,13 @@ class Http(object):
         u = urlsplit(cfg["url"])
         if u.scheme not in ("http", "https") or not u.hostname:
             raise CliError(2, "bad server url: %s" % cfg["url"])
+        if u.scheme == "http" and not is_loopback_host(u.hostname):
+            # same rule as the app: the password and ROMs never travel in clear text off this machine
+            if u.hostname.lower().rstrip(".").endswith(".ts.net"):
+                raise CliError(2, "refusing http:// to %s: Tailscale names need https:// "
+                                  "(tailscale serve gives the PC an https address)" % u.hostname)
+            raise CliError(2, "refusing http:// to %s: use https:// (plain http is only allowed to "
+                              "127.0.0.1 or localhost)" % u.hostname)
         self.scheme, self.host, self.port = u.scheme, u.hostname, u.port
         self.base = u.path.rstrip("/")
         self.timeout, self.out = cfg["timeout"], out

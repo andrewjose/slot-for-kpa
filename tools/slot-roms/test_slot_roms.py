@@ -773,5 +773,28 @@ class T14Syntax(unittest.TestCase):
             py_compile.compile(os.path.join(HERE, n), cfile=os.path.join(tmp, n + "c"), doraise=True)
 
 
+class Test5Cleartext(unittest.TestCase):
+    """test5 review: plain http only to loopback, like the app; https for everything else, .ts.net included."""
+
+    def http(self, url):
+        cfg = {"url": url, "timeout": 5, "user": "u", "password": "p", "ca_file": ""}
+        return slot_roms.Http(cfg, slot_roms.Out())
+
+    def test_http_to_loopback_is_allowed(self):
+        for u in ("http://127.0.0.1:8090", "http://localhost:8090", "http://LOCALHOST", "https://pc.tail1234.ts.net"):
+            self.assertIsNotNone(self.http(u), u)
+
+    def test_http_elsewhere_is_refused(self):
+        for u in ("http://pc.tail1234.ts.net", "http://PC.TAIL1234.TS.NET:8090", "http://100.64.0.1:8090",
+                  "http://192.168.1.10", "http://127.0.0.1.evil.com", "http://nas.local"):
+            with self.assertRaises(slot_roms.CliError, msg=u) as cm:
+                self.http(u)
+            self.assertEqual(cm.exception.code, 2)
+            self.assertIn("https", cm.exception.msg)
+        with self.assertRaises(slot_roms.CliError) as cm:
+            self.http("http://pc.tail1234.ts.net")
+        self.assertIn("ts.net", cm.exception.msg)
+
+
 if __name__ == "__main__":
     unittest.main()

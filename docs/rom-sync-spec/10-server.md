@@ -6,14 +6,14 @@ Stdlib only, offline, Python 3.8+, one process serving both roots. Every existin
 | Option | Default | Meaning |
 |---|---|---|
 | `root` (positional) | required | Data directory, as today. `slot-saves/` lives in it. |
-| `--roms-root DIR` | `<root>/slot-roms` | The real folder served at `/slot-roms`. Andrew points it at his ROM folder (for example `E:\ROMS`). Created if missing only when it is the default. |
+| `--roms-root DIR` | `<root>/slot-roms` | The real folder served at `/slot-roms`. Andrew points it at his ROM folder (for example `E:\ROMS`, or a drive root `E:\`). Created if missing only when it is the default. A given folder that is missing at start (drive unplugged) does not stop the server: saves are served, `/slot-roms`, `/roms/` and `/roms/index.json` answer **503** with `Retry-After` (never an empty library), and the ROM library starts once the folder appears (checked every 30 s). |
 | `--roms-max-gb N` | 64 | Largest file accepted under `/slot-roms` (sum of a resumable upload). |
 | `--chunk-max-mb N` | 256 | Largest body of one PUT request under `/slot-roms`. |
 | `--max-mb N` | 80 | Unchanged: cap for everything outside `/slot-roms`. |
 | `--no-roms` | off | Serve saves only (no `/slot-roms`, `/roms`). |
 | `--hash-workers N` | 1 | Background hashing threads (10.4.3). |
 
-`/slot-roms/...` maps to `--roms-root`; every other path maps to `root` as today. `_resolve` takes the root by first segment. Path rules for `/slot-roms` are the same as for saves plus: any segment starting with `.slot-` is refused (403); `.slotignore` is readable (GET/HEAD/PROPFIND) but not writable by clients (PUT -> 403 "edit .slotignore on the PC").
+`/slot-roms/...` maps to `--roms-root`; every other path maps to `root` as today. `_resolve` takes the root by first segment. Path rules for `/slot-roms` are the same as for saves plus: any segment starting with `.slot-` is refused (403); `.slotignore` is readable (GET/HEAD/PROPFIND) but not writable by clients (PUT -> 403 "edit .slotignore on the PC"). Containment checks compare with `commonpath` on `normcase`d paths, so a drive root (`E:\`, `/`) works as `--roms-root`; when the data root lies inside the roms root, saves stay reachable under their own paths (the "only under /slot-roms" refusal applies only to a roms root inside the data root).
 
 Reserved top-level folders under `slot-roms/`: `_requests/` and `_devices/`. They are never content: the index, the HTML page and every sync plan skip them, whatever the ignore rules say.
 
@@ -27,7 +27,7 @@ Server-private state, never served: `<roms-root>/.slot-server/` holding `parts/`
 | `slot-roms/_requests/<device>.json` | `If-Match` required, and the new list removes entries only (10.8) | The device clears its own done entries. Cap 1 MiB. |
 | `slot-roms/.slotignore` | never (403) | Edited on the PC only. |
 
-MKCOL under `/slot-roms` is allowed (a device may push to a new system folder or subfolder). COPY under `/slot-roms` is allowed with the existing no-overwrite rule (the clients do not use it).
+MKCOL under `/slot-roms` is allowed (a device may push to a new system folder or subfolder). COPY under `/slot-roms` (as source or destination) answers **405** "COPY is not available under slot-roms", also when the destination exists (405, not 412: the method is refused before any destination check); ROM Sync never copies on the server. COPY between `/slot-saves` and `/slot-roms` is 403. Under `/slot-saves`, COPY onto an existing file stays 412.
 
 ## 3. Upload caps
 `_read_body` takes the cap from the target: `--chunk-max-mb` for a PUT under `/slot-roms` (a plain PUT of a whole file is one chunk, so whole-file PUTs over 256 MiB must use the resumable protocol), `--max-mb` elsewhere. The total of a resumable upload is checked against `--roms-max-gb` when the session starts (from `Content-Range`'s total) and again at the finish. Free disk space is checked at session start: total + 1 GiB margin must be free on the roms volume, else **507 Insufficient Storage**.
@@ -70,7 +70,7 @@ Flow:
 3. **Finish**: the chunk whose `last + 1 == total` triggers the finish under `LOCK`: size check, optional hash check, create-only check again, then `os.replace(part, destination)` (same volume, so atomic) and the destination's mtime is left as the finish time. Answer **201 Created** with `ETag` (computed from the finished file). A whole small file may be sent as one chunk (`bytes 0-(n-1)/n`) or as a plain create-only PUT without the headers.
 4. **Abandon**: there is no client call. Sessions untouched for 7 days are removed by the server (sweep at start and hourly), its own files only.
 
-Sessions are recorded in `.slot-server/parts.json` (`id -> {path, total, offset, started, touched}`), rewritten atomically after each chunk, so a server restart resumes them.
+Sessions are recorded in `.slot-server/parts.json` (`id -> {path, total, offset, started, touched}`), rewritten atomically after each chunk, so a server restart resumes them. At start the server cuts every part file back to its recorded `offset` (bytes past it may be junk after a crash mid-chunk) and deletes part files that have no session; a chunk that starts a new session always writes into an emptied part file, never appending to bytes left by a lost session.
 
 The finish never replaces anything: if another device created the same path meanwhile, the finish answers 412 and the part is kept until the session expires, so the client can re-plan (normally: upload again under the conflict name, 30 section 6).
 
@@ -115,6 +115,7 @@ Response `200 application/json`, with `ETag: "idx-<sha256 of body, 16 hex>"` and
 - `path` is relative to `slot-roms/`, `/`-joined, not percent-encoded; first segment = system folder as spelled on disk.
 - Files at the top level of `slot-roms/` (no system folder) are listed with `"system": ""` and never synced by devices (the CLI can still `get` them).
 - `hash` may be `null` while `complete` is false (4.3).
+- A folder the server cannot list (drive dropped, no permission; the roms root itself counts) makes `complete` false and is named in an optional `"unreadable": ["snes"]` array (`""` = the roms root). Its files are unknown, not gone: clients must not treat anything under it as removed from the server. PROPFIND `Depth: infinity` answers **503** in the same case instead of a listing that silently lacks the folder.
 - Units follow `30-operations.md` section 4; the server reads sheet files (`.m3u .cue .gdi`, at most 256 KiB each) to group. Unit `id` = first 12 hex of sha256(`lower(system) + "\n" + lower(primary path)`).
 - The whole index is built from an in-memory tree refreshed when any directory's mtime changed (checked at most every 5 s); a 50,000-file library answers in well under a second once hashed.
 - Size guard: when the body would exceed 64 MiB, the server answers 413 and asks for `system=` (devices always ask per system when a full index is that large).

@@ -1344,7 +1344,7 @@ class FixRound2(unittest.TestCase):
 
     def test_trailing_dot_and_space_refused(self):
         for p in ("/slot-roms./psx/a.bin", "/slot-roms/psx./a.bin", "/slot-roms/psx/a.bin.", "/slot-roms/psx/a.bin%20",
-                  "/slot-saves/x."):
+                  "/SLOT-ROMS./psx/a.bin", "/slot-roms%20/psx/a.bin"):
             r, _ = self.req("PUT", p, b"x", {"If-None-Match": "*"})
             self.assertEqual(r.status, 403, p)
 
@@ -1452,6 +1452,295 @@ class FixRound2(unittest.TestCase):
         self.assertNotIn("<form", t)
         self.assertIn('id="q"', t)
         self.assertIn("abc", t)
+
+
+class Test5Upload(RomsBase):
+    """test5 review: a stale part file must never be appended to by a new upload session."""
+    ID = "up-test5-0123456789ab"
+    URL = "/slot-roms/ps2/big.iso"
+
+    def setUp(self):
+        super().setUp()
+        self.mk("/slot-roms/ps2")
+        self._old = romsync_common.FULL_HASH_MAX
+        romsync_common.FULL_HASH_MAX = 1000  # stands in for 64 MiB: the upload below is checked by samp1 only
+
+    def tearDown(self):
+        romsync_common.FULL_HASH_MAX = self._old
+        super().tearDown()
+
+    def parts(self):
+        return os.path.join(self.roms, ".slot-server", "parts")
+
+    def upload_following_offsets(self, data, step, want_hash):
+        """Upload like the client: send `step`-byte chunks, and on a 409 continue at Slot-Upload-Offset."""
+        off, total, last = 0, len(data), None
+        for _ in range(200):
+            end = min(off + step, total) - 1
+            h = {"If-None-Match": "*", "Slot-Upload-Id": self.ID, "Content-Range": "bytes %d-%d/%d" % (off, end, total)}
+            if end + 1 == total:
+                h["Slot-Content-Hash"] = want_hash
+            r, _ = self.req("PUT", self.URL, data[off:end + 1], h)
+            last = r.status
+            if r.status == 202:
+                off = int(r.getheader("Slot-Upload-Offset"))
+            elif r.status == 409 and r.getheader("Slot-Upload-Offset"):
+                off = int(r.getheader("Slot-Upload-Offset"))
+            else:
+                return last
+        return last
+
+    def test_stale_part_without_session_is_not_appended_to(self):
+        rnd = __import__("random").Random(5)
+        data = bytes(rnd.getrandbits(8) for _ in range(4 * MIB))
+        size = len(data)
+        want = "samp1:" + romsync_common.samp1_hex(size, lambda o, n: data[o:o + n])
+        step = 128 * 1024
+        # an earlier attempt of the same upload got one chunk in, then the server was killed before
+        # parts.json was written: the part file is there, the session is not
+        os.makedirs(self.parts(), exist_ok=True)
+        wr(os.path.join(self.parts(), self.ID), data[:step])
+        status = self.upload_following_offsets(data, step, want)
+        dest = os.path.join(self.roms, "ps2", "big.iso")
+        if os.path.exists(dest):
+            self.assertEqual(hashlib.sha256(rd(dest)).hexdigest(), hashlib.sha256(data).hexdigest(),
+                             "a corrupt upload was published (status %s)" % status)
+        self.assertEqual(status, 201)
+
+    def test_load_trims_parts_to_recorded_offset_and_drops_orphans(self):
+        data = pat(0, 3000)
+        h = {"If-None-Match": "*", "Slot-Upload-Id": self.ID, "Content-Range": "bytes 0-999/3000"}
+        self.assertEqual(self.req("PUT", self.URL, data[:1000], h)[0].status, 202)
+        part = os.path.join(self.parts(), self.ID)
+        wr(part, b"\0" * 500, "ab")  # power loss mid-chunk: size grew, bytes past the recorded offset are junk
+        orphan = os.path.join(self.parts(), "up-orphan-0123456789")
+        wr(orphan, b"junk")  # a part whose session was never saved
+        stop(self.srv)
+        self.srv = start(self.data, roms_root=self.roms)
+        self.port = self.srv.server_address[1]
+        self.assertEqual(os.path.getsize(part), 1000)
+        self.assertFalse(os.path.exists(orphan))
+        r, _ = self.req("HEAD", self.URL, headers={"Slot-Upload-Id": self.ID})
+        self.assertEqual(r.getheader("Slot-Upload-Offset"), "1000")
+
+
+class Test5Page(RomsBase):
+    """test5 review: names read from cue/m3u/gdi contents reach the page escaped."""
+    put_file, page = Page.put_file, Page.page
+
+    def setUp(self):
+        RomsBase.setUp(self)
+        self.srv.roms_index_interval = 0
+
+    def test_missing_names_from_cue_are_escaped(self):
+        evil = 'x<script>alert("1")</script>\'.bin'
+        self.put_file("psx/Evil (USA).cue", ('FILE "%s" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n' % evil).encode())
+        self.put_file("psx/Evil (USA).m3u", ("%s\n" % evil.replace(".bin", ".chd")).encode())
+        r, html_ = self.page()
+        self.assertEqual(r.status, 200)
+        self.assertNotIn("<script>alert", html_)
+        self.assertNotIn('"1")', html_)
+        self.assertIn("&lt;script&gt;alert(&quot;1&quot;)", html_)  # still shown, as text
+
+
+class Test5Index(RomsBase):
+    """test5 review: a folder that cannot be read must make the index incomplete, never an empty shelf."""
+    put_file, hash_all, index, sample = Index.put_file, Index.hash_all, Index.index, Index.sample
+
+    def setUp(self):
+        RomsBase.setUp(self)
+        self.srv.roms_index_interval = 0
+
+    def unreadable(self, bad):
+        real = os.scandir
+
+        def fake(path="."):
+            if os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(bad)):
+                raise PermissionError(13, "simulated: drive dropped", path)
+            return real(path)
+        return mock.patch("os.scandir", fake)
+
+    def test_unreadable_system_folder_marks_index_incomplete(self):
+        self.sample()
+        self.hash_all()
+        r, doc = self.index()
+        self.assertTrue(doc["complete"])
+        with self.unreadable(os.path.join(self.roms, "snes")):
+            r, doc = self.index()
+            self.assertEqual(r.status, 200)
+            self.assertFalse(doc["complete"])
+            self.assertEqual(doc.get("unreadable"), ["snes"])
+            _, page = self.req("GET", "/roms/")
+            self.assertIn("could not be read", page.decode("utf-8"))
+        r, doc = self.index()
+        self.assertTrue(doc["complete"])  # readable again: complete again
+        self.assertNotIn("unreadable", doc)
+
+    def test_unreadable_roms_root_is_not_an_empty_library(self):
+        self.sample()
+        self.hash_all()
+        with self.unreadable(self.roms):
+            r, doc = self.index()
+            self.assertFalse(doc["complete"])
+            self.assertEqual(doc.get("unreadable"), [""])
+
+    def test_unreadable_folder_fails_propfind_infinity(self):
+        self.sample()
+        real = os.listdir
+        bad = os.path.join(self.roms, "snes")
+
+        def fake(path="."):
+            if os.path.abspath(path) == bad:
+                raise PermissionError(13, "simulated", path)
+            return real(path)
+        with mock.patch("os.listdir", fake):
+            r, _ = self.req("PROPFIND", "/slot-roms/", headers={"Depth": "infinity"})
+        self.assertEqual(r.status, 503)  # never a listing that silently lacks a folder
+        r, _ = self.req("PROPFIND", "/slot-roms/", headers={"Depth": "infinity"})
+        self.assertEqual(r.status, 207)
+
+
+class Test5Durability(RomsBase):
+    """test5 review: every file the server publishes with os.replace is fsynced first."""
+
+    def record(self):
+        events = []
+        real_fsync, real_replace = os.fsync, os.replace
+
+        def fsync(fd):
+            events.append(("fsync", os.readlink("/proc/self/fd/%d" % fd) if os.path.exists("/proc/self/fd/%d" % fd) else fd))
+            return real_fsync(fd)
+
+        def replace(src, dst):
+            events.append(("replace", src, dst))
+            return real_replace(src, dst)
+        return events, mock.patch("os.fsync", fsync), mock.patch("os.replace", replace)
+
+    def check(self, events):
+        reps = [i for i, e in enumerate(events) if e[0] == "replace"]
+        self.assertTrue(reps)
+        for i in reps:
+            src = events[i][1]
+            synced = [e for e in events[:i] if e[0] == "fsync" and e[1] == os.path.realpath(src)]
+            self.assertTrue(synced, "%s published without fsync" % events[i][2])
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc to map fds to paths")
+    def test_status_saves_rom_and_copy_writes_are_fsynced(self):
+        self.mk("/slot-roms/_devices")
+        self.mk("/slot-roms/_devices/odin3")
+        self.mk("/slot-roms/psx")
+        self.mk("/slot-saves")
+        events, p1, p2 = self.record()
+        with p1, p2:
+            self.assertEqual(self.req("PUT", "/slot-roms/_devices/odin3/roms-status.json", b'{"a":1}')[0].status, 201)
+            self.assertEqual(self.req("PUT", "/slot-saves/a.srm", b"save")[0].status, 201)
+            self.assertEqual(self.create("/slot-roms/psx/a.bin", b"rom")[0].status, 201)
+            self.assertEqual(self.req("COPY", "/slot-saves/a.srm", headers={"Destination": "/slot-saves/b.srm"})[0].status, 201)
+        self.check(events)
+
+
+class Test5DriveRoot(unittest.TestCase):
+    """test5 review: a ROM folder that is a drive root (E:\\ or /) must pass the containment checks."""
+
+    def test_within_handles_roots_with_a_trailing_separator(self):
+        import ntpath
+        import posixpath
+        w = save_server._within
+        self.assertTrue(w("E:\\psx\\a.bin", "E:\\", ntpath))
+        self.assertTrue(w("e:\\PSX\\a.bin", "E:\\", ntpath))
+        self.assertTrue(w("E:\\", "E:\\", ntpath))
+        self.assertFalse(w("F:\\psx\\a.bin", "E:\\", ntpath))
+        self.assertTrue(w("E:\\ROMS\\psx", "E:\\ROMS", ntpath))
+        self.assertFalse(w("E:\\ROMS2\\psx", "E:\\ROMS", ntpath))
+        self.assertTrue(w("/psx/a.bin", "/", posixpath))
+        self.assertTrue(w("/", "/", posixpath))
+        self.assertTrue(w("/srv/roms/psx", "/srv/roms/", posixpath))
+        self.assertFalse(w("/srv/roms2/psx", "/srv/roms", posixpath))
+
+    def test_resolve_under_a_root_roms_folder(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        srv = save_server.SaveServer(("127.0.0.1", 0), tmp.name, {}, 1 << 20, roms=False)
+        self.addCleanup(srv.server_close)
+        srv.roms_on, srv.roms_root = True, os.path.abspath(os.sep)  # "/" here, "C:\\" on Windows
+        fake = mock.Mock(server=srv)
+        fs, url = save_server.Handler._resolve(fake, "/slot-roms/psx/a.bin")
+        self.assertEqual(fs, os.path.join(os.path.abspath(os.sep), "psx", "a.bin"))
+        self.assertTrue(srv.in_roms(fs))
+        # the data root lies inside a drive-root ROM folder: saves must still resolve (not "only under /slot-roms")
+        fs, url = save_server.Handler._resolve(fake, "/slot-saves/a.srm")
+        self.assertEqual(fs, os.path.join(srv.root, "slot-saves", "a.srm"))
+
+
+class Test5MissingRomsRoot(unittest.TestCase):
+    """test5 review: a missing ROM drive must not stop the server (the boot loop would take saves down too)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = os.path.join(self.tmp.name, "data")
+        self.roms = os.path.join(self.tmp.name, "E-drive", "ROMS")  # not there yet: the drive is unplugged
+        os.makedirs(self.data)
+        self.srv = None
+
+    def tearDown(self):
+        if self.srv is not None:
+            stop(self.srv)
+        self.tmp.cleanup()
+
+    req = RomsBase.req
+
+    def test_main_does_not_exit_without_the_rom_folder(self):
+        seen = {}
+
+        def fake_serve(srv_self, *a, **k):
+            seen["roms_on"], seen["missing"] = srv_self.roms_on, srv_self.roms_missing
+        err = __import__("io").StringIO()
+        with mock.patch.object(save_server.SaveServer, "serve_forever", fake_serve), mock.patch("sys.stderr", err):
+            rc = save_server.main([self.data, "--user", "u", "--password", "p", "--port", "0",
+                                   "--roms-root", self.roms])
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen, {"roms_on": True, "missing": True})
+        self.assertIn("not available", err.getvalue())
+        self.assertFalse(os.path.exists(self.roms))  # never created: it is the user's drive, not ours
+
+    def test_saves_work_and_roms_come_back_when_the_drive_appears(self):
+        self.srv = start(self.data, roms_root=self.roms, roms_wait_seconds=0.05)
+        self.port = self.srv.server_address[1]
+        self.assertEqual(self.req("MKCOL", "/slot-saves")[0].status, 201)
+        self.assertEqual(self.req("PUT", "/slot-saves/a.srm", b"save")[0].status, 201)
+        for m, p in (("GET", "/roms/index.json"), ("GET", "/roms/"), ("PROPFIND", "/slot-roms/"),
+                     ("GET", "/slot-roms/psx/a.bin")):
+            r, _ = self.req(m, p, headers={"Depth": "1"})
+            self.assertEqual(r.status, 503, (m, p))
+            self.assertIsNotNone(r.getheader("Retry-After"))
+        self.assertFalse(os.path.exists(self.roms))
+        os.makedirs(self.roms)  # the drive is plugged in
+        end = time.time() + 5
+        while time.time() < end and self.srv.roms_missing:
+            time.sleep(0.02)
+        self.assertFalse(self.srv.roms_missing)
+        self.assertEqual(self.req("MKCOL", "/slot-roms/psx")[0].status, 201)
+        r, body = self.req("GET", "/roms/index.json")
+        self.assertEqual(r.status, 200)
+
+
+class Test5Copy(RomsBase):
+    """test5: COPY under /slot-roms is 405 even onto an existing destination (spec text updated); saves keep 412."""
+
+    def test_copy_status_codes(self):
+        self.mk("/slot-roms/psx")
+        self.create("/slot-roms/psx/a.bin", b"a")
+        self.create("/slot-roms/psx/b.bin", b"b")
+        r, _ = self.req("COPY", "/slot-roms/psx/a.bin", headers={"Destination": "/slot-roms/psx/b.bin"})
+        self.assertEqual(r.status, 405)
+        r, _ = self.req("COPY", "/slot-roms/psx/a.bin", headers={"Destination": "/slot-roms/psx/c.bin"})
+        self.assertEqual(r.status, 405)
+        self.assertEqual(rd(os.path.join(self.roms, "psx", "b.bin")), b"b")
+        self.mk("/slot-saves")
+        self.req("PUT", "/slot-saves/a.srm", b"1")
+        self.req("PUT", "/slot-saves/b.srm", b"2")
+        r, _ = self.req("COPY", "/slot-saves/a.srm", headers={"Destination": "/slot-saves/b.srm"})
+        self.assertEqual(r.status, 412)
 
 
 if __name__ == "__main__":
