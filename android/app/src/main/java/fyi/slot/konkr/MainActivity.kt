@@ -2816,7 +2816,9 @@ open class MainActivity : Activity() {
                     // game, before the library's passes.
                     AutoCartLabels.runRescrapes(applicationContext, keepGoing,
                         onSaved = { uri -> autoLabelUpdates.add(uri) },
-                        onDone = { _, _, saved -> uiHandler.post { toastRescrapeResult(saved) } })
+                        onDone = { _, _, saved, removed ->
+                            uiHandler.post { toastRescrapeResult(saved, removed) }
+                        })
                     HomeCartLabels.announce(applicationContext)
                     anotherBatch = AutoCartLabels.fill(applicationContext,
                         shouldContinue = keepGoing,
@@ -4017,10 +4019,12 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun toastRescrapeResult(saved: Boolean) {
+    private fun toastRescrapeResult(saved: Boolean, removed: Boolean) {
         if (isDestroyed || isFinishing) return
         SlotToast.makeText(this,
-            if (saved) "Label updated." else "No new label found; the label was not changed.",
+            if (saved) "Label updated."
+            else if (removed) "No label found; the old box art was removed."
+            else "No new label found; the label was not changed.",
             Toast.LENGTH_LONG).show()
     }
 

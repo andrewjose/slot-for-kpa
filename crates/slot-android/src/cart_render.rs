@@ -23,6 +23,26 @@ fn panel_face(face: CartFace) -> CartFace {
     CartFace { rgba, w, h }
 }
 
+/// A cart's front face: from the disk cache, else drawn. The second value is
+/// the key to store a fresh drawing under. The key is taken again after the
+/// draw: a label file written or removed in between gives a different one,
+/// and that picture is shown (the pending label change redraws it) but not
+/// stored, or it would come back whenever the earlier state did.
+fn cached_or_drawn(
+    cache: Option<&DiskCache>,
+    cart: &Cart,
+    draw: impl FnOnce(&Cart) -> CartFace,
+) -> (CartFace, Option<String>) {
+    let Some(cache) = cache else { return (draw(cart), None) };
+    let key = cache.key(cart);
+    if let Some(face) = cache.read(&key) {
+        return (face, None);
+    }
+    let face = draw(cart);
+    let store = (cache.key(cart) == key).then_some(key);
+    (face, store)
+}
+
 type Key = (usize, usize);
 type WorkKey = (Key, u64);
 type Job = (WorkKey, Cart, bool);
@@ -104,14 +124,8 @@ impl CartRender {
                         // An unchanged cartridge can be restored from LZ4 on
                         // either raster worker, avoiding PNG/emboss/upscale on
                         // subsequent launches; never access disk on the GL thread.
-                        let disk_key=disk.as_ref().map(|cache|cache.key(&cart));
-                        let cached=match (disk.as_ref(),disk_key.as_deref()) {
-                            (Some(cache),Some(key)) => cache.read(key),
-                            _ => None,
-                        };
-                        let needs_write=cached.is_none();
-                        let pixels=cached.unwrap_or_else(||
-                            panel_face(cart_face_with_material(&cart,None)));
+                        let (pixels, store_as) = cached_or_drawn(disk.as_deref(), &cart,
+                            |cart| panel_face(cart_face_with_material(cart,None)));
                         let layers = if include_material && is_clear(&cart) {
                             let original = [
                                 cart_interior(&cart),
@@ -122,13 +136,11 @@ impl CartRender {
                         } else {None};
                         // Clone only on cache miss. Hand the face to the GL
                         // uploader before best-effort persistence is queued.
-                        let save=if needs_write {
-                            writer.as_ref().zip(disk_key).map(|(writer,name)| {
-                                (writer.clone(),name,CartFace {
-                                    rgba:pixels.rgba.clone(),w:pixels.w,h:pixels.h
-                                })
+                        let save=writer.as_ref().zip(store_as).map(|(writer,name)| {
+                            (writer.clone(),name,CartFace {
+                                rgba:pixels.rgba.clone(),w:pixels.w,h:pixels.h
                             })
-                        } else {None};
+                        });
                         if sink.send((key,pixels,layers)).is_err() { break }
                         if let Some((writer,name,face))=save {
                             let _=writer.try_send((name,face));
@@ -246,6 +258,36 @@ impl Drop for CartRender {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_face_drawn_while_its_label_changed_is_not_stored() {
+        let root = std::env::temp_dir().join(format!("slot-cart-render-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let cache = DiskCache::new(&root);
+        let label = root.join("label.png");
+        let cart = slot_store::Cart {
+            platform: slot_store::Platform::Ngp,
+            stem: "Game".into(), title: String::new(), code: String::new(),
+            rom: std::path::PathBuf::from("content://roms/game.ngp"),
+            label: Some(label.clone()), shell: None, battery: false,
+        };
+        let face = || CartFace { rgba: vec![255; 4], w: 1, h: 1 };
+        // The label lands between the key and the draw: shown, not stored.
+        let (_, store) = cached_or_drawn(Some(&cache), &cart, |_| {
+            std::fs::write(&label, b"art").unwrap();
+            face()
+        });
+        assert!(store.is_none());
+        // Undisturbed, the drawing is stored under the key of what it read ...
+        let (_, store) = cached_or_drawn(Some(&cache), &cart, |_| face());
+        assert_eq!(store.as_deref(), Some(cache.key(&cart).as_str()));
+        cache.write(&store.unwrap(), &face()).unwrap();
+        // ... and comes back from disk without drawing.
+        let (_, store) = cached_or_drawn(Some(&cache), &cart, |_| panic!("cached"));
+        assert!(store.is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn favorites_is_a_real_render_rack_and_discards_stale_results_on_reorder() {

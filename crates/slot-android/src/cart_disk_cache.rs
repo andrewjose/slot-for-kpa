@@ -62,7 +62,9 @@ impl DiskCache {
         // screen label (it was dropped): faces cached without it, from the
         // same label file, must not come back.
         if matches!(cart.platform, slot_store::Platform::Ngp | slot_store::Platform::Ws) {
-            input.extend_from_slice(b":pocket-label-v1");
+            // v2 (3.1.2): a face drawn while its label file changed could be
+            // stored under the other state's key; drop those once.
+            input.extend_from_slice(b":pocket-label-v2");
         }
         let hash=digest(&SHA256,&input);
         hash.as_ref().iter().map(|b|format!("{b:02x}")).collect()
@@ -172,12 +174,29 @@ mod tests {
             let input=format!("KONKR-cart-r102-v8-hd6:{cart:?}").into_bytes();
             let old:String=digest(&SHA256,&input).as_ref().iter().map(|b|format!("{b:02x}")).collect();
             assert_ne!(cache.key(&cart),old,"{platform:?}");
+            let mut v1=input.clone();
+            v1.extend_from_slice(b":pocket-label-v1");
+            let v1:String=digest(&SHA256,&v1).as_ref().iter().map(|b|format!("{b:02x}")).collect();
+            assert_ne!(cache.key(&cart),v1,"{platform:?}");
         }
         // Other systems keep their faces.
         let gba=sample();
         let input=format!("KONKR-cart-r102-v8-hd6:{gba:?}").into_bytes();
         let old:String=digest(&SHA256,&input).as_ref().iter().map(|b|format!("{b:02x}")).collect();
         assert_eq!(cache.key(&gba),old);
+    }
+    #[test]
+    fn the_key_changes_when_the_label_file_disappears() {
+        let dir=std::env::temp_dir().join(format!("slot-cart-label-key-{}",std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let cache=DiskCache::at(dir.join("cache"));
+        let cart=Cart { platform:slot_store::Platform::Ngp, label:Some(dir.join("label.png")), ..sample() };
+        let without=cache.key(&cart);
+        fs::write(dir.join("label.png"),b"art").unwrap();
+        assert_ne!(cache.key(&cart),without);
+        fs::remove_file(dir.join("label.png")).unwrap();
+        assert_eq!(cache.key(&cart),without);
+        fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn corrupt_large_length_never_allocates() {

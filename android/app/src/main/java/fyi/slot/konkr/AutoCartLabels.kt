@@ -11,6 +11,7 @@ import android.util.AtomicFile
 import fyi.slot.konkr.SlotLog as Log
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import kotlin.math.roundToInt
 
 /**
@@ -477,11 +478,13 @@ internal object AutoCartLabels {
      * (the passes' retry state is single-threaded). Each one: set the old label
      * aside, forget "already tried", run the platform's pass for that one
      * game, then keep the new label or put the old one back. [onDone] gets
-     * (uri, platform, newLabelSaved); an interrupted run is queued again.
+     * (uri, platform, newLabelSaved, oldBoxArtRemoved); an interrupted run is
+     * queued again. A pocket cart with no scan loses an automatic box art for
+     * its text label instead of getting it back.
      */
     fun runRescrapes(context: Context, shouldContinue: () -> Boolean,
                      onSaved: (String) -> Unit,
-                     onDone: (uri: String, platform: String, saved: Boolean) -> Unit) {
+                     onDone: (uri: String, platform: String, saved: Boolean, removed: Boolean) -> Unit) {
         val recovered = LabelRescrape.recoverAll(context.filesDir)
         if (recovered > 0) Log.i(TAG, "Rescrape: put back $recovered label(s) from an interrupted run")
         while (shouldContinue()) {
@@ -491,29 +494,37 @@ internal object AutoCartLabels {
             try {
                 if (!LabelRescrape.stash(context.filesDir, uri, request.force)) {
                     Log.w(TAG, "Rescrape: label could not be set aside [$platform]")
-                    onDone(uri, platform, false)
+                    onDone(uri, platform, false, false)
                     continue
                 }
                 forgetOne(uri)
                 HomeCartLabels.forgetOne(context, uri)
                 DiscLabels.forgetOne(context, uri)
+                HomeCartLabels.takePocketMiss(uri)
                 when (pass) {
                     LabelRescrape.Pass.HANDHELD -> fill(context, shouldContinue, onSaved, uri)
                     LabelRescrape.Pass.HOME -> HomeCartLabels.fill(context, shouldContinue, onSaved, uri)
                     LabelRescrape.Pass.DISC -> DiscLabels.fill(context, shouldContinue, onSaved, uri)
                 }
-                val saved = LabelRescrape.settle(context.filesDir, uri)
-                if (!saved && !shouldContinue()) {
+                val dumps = HomeCartLabels.takePocketMiss(uri)
+                val dropOld = dumps != null && PersonalLabels.isUnchangedAuto(
+                    LabelRescrape.stashedLabel(context.filesDir, uri),
+                    File(context.filesDir, HomeCartLabels.REAL_DIR), dumps)
+                val saved = LabelRescrape.settle(context.filesDir, uri, dropOld)
+                val removed = dropOld && !saved && !CartLabelPaths.file(context.filesDir, uri).exists()
+                if (removed) onSaved(uri)
+                if (!saved && !removed && !shouldContinue()) {
                     // Interrupted (a game started): the old label is back, try again later.
                     LabelRescrape.requeue(request)
                     return
                 }
-                Log.i(TAG, "RESCRAPE_RESULT ${if (saved) "SAVED" else "NOT_SAVED"} [$platform]")
-                onDone(uri, platform, saved)
+                val result = if (saved) "SAVED" else if (removed) "REMOVED" else "NOT_SAVED"
+                Log.i(TAG, "RESCRAPE_RESULT $result [$platform]")
+                onDone(uri, platform, saved, removed)
             } catch (error: Exception) {
                 Log.w(TAG, "Rescrape failed [$platform]", error)
                 LabelRescrape.settle(context.filesDir, uri)
-                onDone(uri, platform, false)
+                onDone(uri, platform, false, false)
             }
         }
     }

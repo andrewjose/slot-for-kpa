@@ -109,15 +109,25 @@ internal object LabelRescrape {
         return back
     }
 
+    /** Where [stash] put this game's label. */
+    fun stashedLabel(filesDir: File, uri: String): File =
+        File(stashDir(filesDir, uri), CartLabelPaths.file(filesDir, uri).name)
+
     /**
      * After the targeted pass: true when a NEW label was saved (the set-aside
      * one is dropped), false when nothing was found and the old one is back.
      * A new label's sidecars are the new ones: the old sidecars are dropped
      * with the stash, never mixed in.
+     *
+     * `dropOld` (a pocket cart with no scan, whose old label was an automatic box art): the
+     * set-aside label is not put back. A label he picked is restored whatever `dropOld` says.
      */
-    fun settle(filesDir: File, uri: String): Boolean {
+    fun settle(filesDir: File, uri: String, dropOld: Boolean = false): Boolean {
         val label = CartLabelPaths.file(filesDir, uri)
         val saved = label.exists()
+        if (dropOld && !saved && !CartLabelReset.pickedMarker(stashedLabel(filesDir, uri)).exists()) {
+            stashDir(filesDir, uri).deleteRecursively()
+        }
         restore(filesDir, uri)
         return saved
     }
