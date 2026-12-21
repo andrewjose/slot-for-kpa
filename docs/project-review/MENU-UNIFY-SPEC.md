@@ -18,7 +18,7 @@ All are variants of `ShelfOverlay` (`R/runtime.rs:688-730`), drawn by `draw_menu
 
 | Screen | Where |
 |---|---|
-| Main menu (Library, Cart Studio, RetroAchievements, Apps, Settings, About) | `ShelfOverlay::Menu` |
+| Main menu (Library, Cart Studio, RetroAchievements, Apps, Settings, ...) | `ShelfOverlay::Menu` |
 | Library (14 rows) | `Library`, rows `:1112` |
 | Settings root; Interface; Systems and each system's page; Gameplay; Emulation; Status Bar | `Settings`, `InterfaceSettings`, `ScreenSettings`, `ScreenSystemSettings`, `GameplaySettings`, `EmulationSettings`, `GeneralSettings` |
 | Controls, Port 1 / Port 2, Hotkeys, per-system and per-game layouts | `ControlsSettings`, `ControlsPort`, `Hotkeys`, `LayoutPorts`, `LayoutPort` (`R/runtime/controls_ui.rs`) |
@@ -142,7 +142,7 @@ The model serialises to JSON (`toJson()`), which is the wire format for the Rust
 Rust, in a **new file** `R/runtime/host_page.rs` (nothing but the enum variant, one `match` arm in key handling and one in drawing is added to `runtime.rs`):
 
 - `ShelfOverlay::HostPage` plus a `HostPage` model parsed from the builder's JSON (serde; unknown fields ignored; caps: 2,000 rows, 200 characters per string, 8 cards; a page over the caps is refused and Kotlin falls back to the view renderer).
-- Drawing reuses the existing primitives: `draw_menu_ground`, the selection bar, `QUICK_PITCH`, `scroll_offset`, the legend. Dynamic strings go through a small texture cache (64 entries, keyed by text and kind) as the Cheats page already does for cheat names.
+- Drawing reuses the existing primitives: `draw_menu_ground`, the selection bar, `QUICK_PITCH`, `scroll_offset`, the legend. Dynamic strings go through a small texture cache (64 entries, keyed by text and kind). The Cheats and Controls pages already draw rows whose text is not in `MENU_TEXT`; how they hold their textures was not traced for this spec, so the implementer should read `R/runtime/cheats_ui.rs` and `controls_ui.rs` first and reuse that path.
 - From a paused game the page draws over the game scrim, as the pause Settings pages do (`screen_panel()`), so Save Backups in the pause menu keeps the game in view.
 - JNI, modelled on upstream's Apps page: `nativeHostPageShow(json)`, `nativeHostPageUpdate(json)` (same `id` keeps the cursor), `nativeHostPageClose(id)`, `nativeHostPagePicture(id, card, rgba, w, h)`; events come back as one UI action plus `nativePollHostEvent(): String?` giving `id`, row index and what happened (select, left, right, back, or a legend key). Calls from the UI thread land in a `Mutex` and are taken by the GL thread at the next frame; no JNI call draws.
 - Kotlin side: `HostRenderer` keeps the open page's callbacks by row index and runs them on the UI thread when an event arrives; a page closed by slot (game launch, app pause) calls `onBack` once.
