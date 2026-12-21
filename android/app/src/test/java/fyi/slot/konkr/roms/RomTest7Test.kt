@@ -59,4 +59,37 @@ class RomTest7Test {
         assertEquals(0L, other.mtime)
         assertEquals(big, other.size)
     }
+
+    // ------------------------------------------------------------ 3d. "Not now" snoozes the question
+
+    private val day = RomPushSnooze.MS
+
+    @Test fun notNowHoldsForADayWhileTheFileSetIsUnchanged() {
+        val prefs = RomSyncPrefs(fyi.slot.konkr.saves.cloud.MemoryKeyValueStore())
+        val ask = RomFirstPush("SNES", listOf("snes/b.sfc", "snes/a.sfc"), 2)
+        val gba = RomFirstPush("gba", listOf("gba/c.gba"), 1)
+        val t = 1_766_000_000_000L
+        assertEquals(listOf(ask, gba), prefs.dueAsks(listOf(ask, gba), t))
+        prefs.snoozePush(ask, t)
+        // snoozed: only the other system is asked; the order of the files does not matter
+        assertEquals(listOf(gba), prefs.dueAsks(listOf(ask, gba), t + day - 1))
+        assertTrue(prefs.dueAsks(listOf(ask.copy(system = "snes", files = ask.files.reversed())), t + 1).isEmpty())
+        // expired
+        assertEquals(listOf(ask), prefs.dueAsks(listOf(ask), t + day))
+        // a changed set asks again
+        val more = ask.copy(files = ask.files + "snes/new.sfc")
+        assertEquals(listOf(more), prefs.dueAsks(listOf(more), t + 1))
+        val fewer = ask.copy(files = ask.files.drop(1))
+        assertEquals(listOf(fewer), prefs.dueAsks(listOf(fewer), t + 1))
+        // the clock went back: not snoozed forever
+        assertEquals(listOf(ask), prefs.dueAsks(listOf(ask), t - day))
+    }
+
+    @Test fun anExplicitSyncStillGetsTheQuestionFromThePlanner() {
+        // The snooze is not a planner input: Sync This System reads the plan's own askFirstPush.
+        val answered = HashSet<String>()
+        val ask = RomFirstPush("snes", listOf("snes/a.sfc"), 1)
+        assertFalse(RomSyncPlan.applyFirstPush(ask, RomSyncPlan.FirstPushAnswer.NOT_NOW, RomLocalOnly(), answered))
+        assertTrue(answered.isEmpty())
+    }
 }

@@ -29,6 +29,7 @@ internal class RomSyncPrefs(private val store: KeyValueStore, private val sets: 
         const val K_LAST_CHECK = "last_check_ms"
         const val K_PUSH_ANSWERED = "push_answered"
         internal const val K_MODE = "mode_"
+        internal const val K_PUSH_SNOOZE = "push_snooze_"
 
         /** The values the Server Library reads: auto, on-demand, off. */
         fun prefValue(m: RomMode): String = when (m) {
@@ -88,4 +89,21 @@ internal class RomSyncPrefs(private val store: KeyValueStore, private val sets: 
     fun setPushAnswered(systems: Set<String>) {
         sets.putSet(K_PUSH_ANSWERED, systems.map { it.lowercase(Locale.ROOT) }.toSet())
     }
+
+    /** 3d: the stored "Not now" of [system] (as `<until>:<file set>`), or null. */
+    fun pushSnooze(system: String): RomPushSnooze? {
+        val v = store.getString(K_PUSH_SNOOZE + system.lowercase(Locale.ROOT)) ?: return null
+        val until = v.substringBefore(':').toLongOrNull() ?: return null
+        return RomPushSnooze(until, v.substringAfter(':', ""))
+    }
+
+    /** "Not now" was answered for [ask] at [nowMs]. */
+    fun snoozePush(ask: RomFirstPush, nowMs: Long) {
+        store.putString(K_PUSH_SNOOZE + ask.system.lowercase(Locale.ROOT),
+            (nowMs + RomPushSnooze.MS).toString() + ":" + RomPushSnooze.fileSet(ask.files))
+    }
+
+    /** The questions Check Now may raise: those not snoozed by "Not now". */
+    fun dueAsks(asks: List<RomFirstPush>, nowMs: Long): List<RomFirstPush> =
+        asks.filter { !RomPushSnooze.holds(pushSnooze(it.system), it.files, nowMs) }
 }

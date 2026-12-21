@@ -119,6 +119,28 @@ internal data class RomAction(
 
 internal data class RomFirstPush(val system: String, val files: List<String>, val bytes: Long)
 
+/**
+ * 3d (D4): "Not now" on the first-push question holds for 24 hours or until the set of new files changes. [files] is
+ * [fileSet] of the files asked about. Sync This System is an explicit action and does not look at this.
+ */
+internal data class RomPushSnooze(val until: Long, val files: String) {
+    companion object {
+        const val MS: Long = 24L * 60 * 60 * 1000
+
+        /** SHA-256 over the sorted paths. */
+        fun fileSet(files: List<String>): String {
+            val d = java.security.MessageDigest.getInstance("SHA-256").digest(files.sorted().joinToString("\n").toByteArray(Charsets.UTF_8))
+            val sb = StringBuilder(64)
+            for (b in d) sb.append(String.format(Locale.ROOT, "%02x", b.toInt() and 0xff))
+            return sb.toString()
+        }
+
+        /** An end more than [MS] ahead means the clock was set back, so the snooze no longer counts. */
+        fun holds(s: RomPushSnooze?, files: List<String>, nowMs: Long): Boolean =
+            s != null && nowMs < s.until && s.until - nowMs <= MS && s.files == fileSet(files)
+    }
+}
+
 internal data class RomFileClass(val path: String, val cls: RomClass, val reason: String?)
 
 internal enum class RomUnitRoll { MISSING, INCOMPLETE, SAME, REMOVED_HERE, OTHER }
