@@ -26,6 +26,7 @@ track_removed = false                          ; true = keep a removed-here list
 ignore =                                       ; extra device-layer rules, separated by ";"
 ```
 - Lookup order for each value: command-line flag, environment (`SLOT_ROMS_URL`, `SLOT_ROMS_USER`, `SLOT_ROMS_PASSWORD`, `SLOT_ROMS_DEST`), then `config.ini` beside the script, then `--config PATH`.
+- `url` must be `https://`, as in the app; plain `http://` is accepted only to `127.0.0.1` or `localhost` (exit 2 otherwise, with a separate message for `*.ts.net` names, which `tailscale serve` gives an https address).
 - The password never appears in output or logs (redacted like `Redact.kt`); `--json` output never includes it.
 
 ## 3. Commands
