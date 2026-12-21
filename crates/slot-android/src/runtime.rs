@@ -715,6 +715,8 @@ enum ShelfOverlay {
     About { row: usize },
     Core,
     GameMenu { row: usize },
+    /// Save and Eject couldn't save: retry, cancel or eject without saving.
+    EjectFailed { row: usize },
     Multiplayer,
     States,
     /// Game menu > Cheats: the game's cheat files, each cheat on or off.
@@ -738,7 +740,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 178] = [
+const MENU_TEXT: [&str; 182] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -917,7 +919,13 @@ const MENU_TEXT: [&str; 178] = [
     "ROM Sync",                           // 175, Library
     "Server Library",                     // 176, Library
     "Clean Up ROMs",                      // 177, Library
+    "SAVE FAILED",                        // 178, Save and Eject couldn't save
+    "Retry",                              // 179
+    "Cancel",                             // 180
+    "Eject Without Saving",               // 181
 ];
+const EJECT_FAILED_TEXT: usize = 178;
+const EJECT_FAILED_ROWS: [usize; 3] = [179, 180, 181];
 /// MENU_TEXT's Neo Geo Pocket / WonderSwan option rows.
 const LANGUAGE_TEXT: usize = 167;
 const WS_PALETTE_TEXT: usize = 168;
@@ -1572,6 +1580,8 @@ struct Engine {
     hk_forwarded: bool,
     hk_releases: std::collections::BTreeMap<i32, crate::controls::Action>,
     hk_listen_mod: bool,
+    /// EJECT WITHOUT SAVING was picked: the next Input::Exit writes nothing.
+    discard_eject: bool,
     // The game menu waits out a possible second slot. tap (Save States).
     menu_reveal_at: Option<Instant>,
     // Save States came from the game menu: B goes back there.
@@ -2334,6 +2344,7 @@ impl Engine {
             hk_forwarded: false,
             hk_releases: Default::default(),
             hk_listen_mod: false,
+            discard_eject: false,
             menu_reveal_at: None,
             states_from_menu: false,
             mode_double_press: false,
@@ -2662,6 +2673,23 @@ impl Engine {
         RUMBLE_STRENGTH.store(0, Ordering::Release);
     }
 
+
+    /// The SAVE FAILED menu. Only its third row throws the unsaved game
+    /// away; B, and any other way out, keeps it running.
+    fn eject_failed_key(&mut self, row: usize, code: i32) {
+        match code {
+            19 | 20 => self.overlay = ShelfOverlay::EjectFailed {
+                row: move_menu_row(row, code, EJECT_FAILED_ROWS.len()),
+            },
+            96 if row == 0 => self.handle(Input::Exit),
+            96 if row == 2 => {
+                self.discard_eject = true;
+                self.handle(Input::Exit);
+            }
+            96 | 97 => self.overlay = ShelfOverlay::GameMenu { row: 0 },
+            _ => {}
+        }
+    }
 
     /// A short press of the slot. button in game: the game menu, or the
     /// Polaroids when it follows another press within 360 ms.
@@ -3992,6 +4020,10 @@ impl Engine {
                 let state_written = with_state && self.game.as_ref()
                     .is_some_and(|session| !session.in_multiplayer());
                 let eject_saved = match self.game.as_mut() {
+                    Some(session) if std::mem::take(&mut self.discard_eject) => {
+                        session.discard_unsaved();
+                        false
+                    }
                     Some(session) if session.runahead_rollback_failed() => {
                         // The in-memory core may be from speculative time.
                         // First Exit must NEVER persist it; require a second
@@ -4017,8 +4049,8 @@ impl Engine {
                         Err(error) => {
                             crate::game::log_launch_timing(&format!(
                                 "Save & Eject cancelled; core preserved: {error}"));
-                            set_error_message("Couldn't save. Try Save and Eject again.", &error);
-                            self.overlay = ShelfOverlay::GameMenu { row: 0 };
+                            set_error_message("Couldn't save.", &error);
+                            self.overlay = ShelfOverlay::EjectFailed { row: 0 };
                             self.game_accum = 0.0;
                             return;
                         }
@@ -4398,6 +4430,10 @@ impl Engine {
                 }
         if self.game.is_some() && matches!(self.overlay, ShelfOverlay::Cheats { .. }) {
                     if pressed { self.cheats_menu_key(code); }
+                    return;
+                }
+        if let ShelfOverlay::EjectFailed { row } = self.overlay {
+                    if pressed { self.eject_failed_key(row, code); }
                     return;
                 }
         if self.game.is_some() && matches!(self.overlay, ShelfOverlay::GameMenu { .. }) {
@@ -5002,7 +5038,7 @@ impl Engine {
                                     }
                                 }
                             },
-                            ShelfOverlay::GameMenu { .. } | ShelfOverlay::Multiplayer |
+                            ShelfOverlay::GameMenu { .. } | ShelfOverlay::EjectFailed { .. } | ShelfOverlay::Multiplayer |
                             ShelfOverlay::PauseSettings { .. } | ShelfOverlay::PauseScreenSettings { .. } |
                             ShelfOverlay::PauseGameplaySettings { .. } | ShelfOverlay::PauseEmulationSettings { .. } | ShelfOverlay::PauseBfiSettings { .. } |
                             ShelfOverlay::States | ShelfOverlay::Cheats { .. } |
@@ -5937,6 +5973,7 @@ impl Engine {
             ShelfOverlay::GameMenu { row } => (3u8, row, pause_rows(
                 self.game.as_ref().is_some_and(GameSession::linked),
                 self.game.as_ref().is_some_and(GameSession::requires_relaunch)).len()),
+            ShelfOverlay::EjectFailed { row } => (43u8, row, EJECT_FAILED_ROWS.len()),
             ShelfOverlay::PauseSettings { row } => (13u8, row, self.pause_settings_rows().len()),
             ShelfOverlay::PauseScreenSettings { row } =>
                 (14u8, row, self.pause_screen_page_rows().len()),
@@ -8100,6 +8137,8 @@ impl Engine {
             }
             // Waiting out a second slot. tap: the paused game, no menu yet.
             ShelfOverlay::GameMenu { .. } if self.menu_reveal_at.is_some_and(|at| Instant::now() < at) => {}
+            ShelfOverlay::EjectFailed { row } =>
+                self.draw_original_style_menu(EJECT_FAILED_TEXT, &EJECT_FAILED_ROWS, row, out),
             ShelfOverlay::GameMenu { row } => {
                 let linked = self.game.as_ref().is_some_and(GameSession::linked);
                 let relaunch = self.game.as_ref().is_some_and(GameSession::requires_relaunch);
@@ -8708,7 +8747,7 @@ impl Engine {
             return;
         }
         if self.game.is_some() && matches!(self.overlay,
-            ShelfOverlay::GameMenu { .. } | ShelfOverlay::Multiplayer |
+            ShelfOverlay::GameMenu { .. } | ShelfOverlay::EjectFailed { .. } | ShelfOverlay::Multiplayer |
             ShelfOverlay::PauseSettings { .. } | ShelfOverlay::PauseScreenSettings { .. } |
             ShelfOverlay::PauseGameplaySettings { .. } | ShelfOverlay::PauseEmulationSettings { .. } | ShelfOverlay::PauseBfiSettings { .. } |
             ShelfOverlay::LayoutPorts { game: true, .. } | ShelfOverlay::LayoutPort { game: true, .. } |
@@ -9974,6 +10013,8 @@ mod ui_feedback_tests;
 
 #[cfg(test)]
 mod link_hardware_tests;
+#[cfg(test)]
+mod eject_hotkey_tests;
 
 mod jni_exports;
 mod controls_ui;

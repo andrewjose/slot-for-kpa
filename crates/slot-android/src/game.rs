@@ -2853,6 +2853,15 @@ impl GameSession {
         Ok(true)
     }
 
+    /// EJECT WITHOUT SAVING: nothing is written but the guard that stops an
+    /// older auto-state resuming over a battery save that did reach disk.
+    pub fn discard_unsaved(&mut self) {
+        log_launch_timing("Ejected without saving, as picked on SAVE FAILED");
+        if !self.requires_relaunch() && !self.netplay_guest() && !self.in_multiplayer() {
+            self.mark_state_stale_if_saved();
+        }
+    }
+
     /// Ejected without a state after saving in-game: the auto-state on disk
     /// is older than the battery, so the next resume must not bring it back.
     fn mark_state_stale_if_saved(&mut self) {
