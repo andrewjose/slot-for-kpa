@@ -39,8 +39,10 @@ def start(root, **kw):
     users = {"test": hashlib.sha1(b"secret").digest()}
     max_bytes = kw.pop("max_bytes", 1 << 20)
     kw.setdefault("hash_workers", 0)
+    strict = kw.pop("strict", False)  # saves preconditions are tested in test_save_server.py
     srv = save_server.SaveServer(("127.0.0.1", 0), root, users, max_bytes, **kw)
     srv.quiet = True
+    srv.allow_unconditional_saves = not strict
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
     return srv
 

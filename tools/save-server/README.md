@@ -44,6 +44,9 @@ content-addressed file store with optimistic concurrency.
 - Writes are conditional. `PUT` with `If-Match: <etag>` succeeds only if the file is still what the client last saw; otherwise
   `412 Precondition Failed` and the client re-plans. `If-None-Match: *` means "create only". The check and the swap happen
   under one lock and the file is replaced atomically (write temp, `rename`), so two devices cannot interleave.
+- A `PUT` under `slot-saves/` with neither `If-Match` nor `If-None-Match: *` is refused with `428` (only
+  `slot-saves/_devices/`, the small status files, is exempt), so `curl -T` or `rclone copy` cannot replace a save.
+  `--allow-unconditional-saves` restores the old behaviour.
 - Before every upload, a client does `COPY` of whatever is on the server into `_versions/` with `Overwrite: F` (a file that is not there yet just answers 404).
 - No `DELETE` and no `MOVE`: both answer `405`. `COPY` onto an existing file answers `412` whatever `Overwrite` says. The design never propagates
   deletes, so the server cannot lose data on a client bug.
@@ -176,7 +179,7 @@ Tests: see "Tests" below (ROM tests are `test_roms_server.py`, 67 tests; fixture
 | OPTIONS | 200, `DAV: 1`, `Allow: OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY` |
 | PROPFIND | `Depth: 0` or `1` -> 207 multistatus with `getlastmodified`, `resourcetype`, and for files `getcontentlength`, `getetag`; the root (when the body names `quota-`) and `slot-saves/` at Depth 0 also get `quota-used-bytes` and `quota-available-bytes` (RFC 4331; see "Quota and clock check"). Missing -> 404, `infinity`/absent Depth -> 403 (`infinity` is accepted under `/slot-roms/` only). Request body ignored (fixed property set). Hrefs percent-encoded, collections end in `/`. In-flight `.upload-*` temp files hidden. |
 | GET / HEAD | 200 with `ETag`, `Last-Modified`, `Accept-Ranges: bytes`; `If-None-Match` match -> 304; one `Range` -> 206 (416 when unsatisfiable), `If-Range` mismatch -> 200 whole file; collection -> 405; missing -> 404. |
-| PUT | 201 new / 204 replaced, `ETag` of the stored bytes in the response. Missing parent -> 409, target is a collection -> 405, `If-Match` fail (or file missing) -> 412, `If-None-Match` hit -> 412, no length -> 411, over `--max-mb` -> 413. Content-Length and chunked bodies both work. |
+| PUT | (under `slot-saves/` except `_devices/`: no `If-Match` / `If-None-Match: *` -> 428, see `--allow-unconditional-saves`) 201 new / 204 replaced, `ETag` of the stored bytes in the response. Missing parent -> 409, target is a collection -> 405, `If-Match` fail (or file missing) -> 412, `If-None-Match` hit -> 412, no length -> 411, over `--max-mb` -> 413. Content-Length and chunked bodies both work. |
 | MKCOL | 201; exists -> 405; missing parent -> 409; body -> 415 |
 | COPY | `Destination` absolute URL or path; destination exists -> 412 (with `Overwrite: F`, `T` or no header: COPY never replaces a file); 201 for a new copy; missing source 404, missing destination parent 409, same path or into itself 403. |
 | MOVE, DELETE, others | 405 (MOVE and DELETE are not in `Allow`; nothing is ever removed or replaced by a request other than a conditional PUT) |

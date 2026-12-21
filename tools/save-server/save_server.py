@@ -147,6 +147,7 @@ class SaveServer(ThreadingHTTPServer):
         self.root = os.path.realpath(root)
         self.users = users          # {user: sha1 digest bytes}; empty dict + no_auth False means nobody gets in
         self.no_auth = False
+        self.allow_unconditional_saves = False  # --allow-unconditional-saves: the pre-428 behaviour
         self.quiet = False
         self.max_bytes = max_bytes
         self._etags = {}            # path -> (mtime_ns, size, etag)
@@ -1035,6 +1036,18 @@ class Handler(BaseHTTPRequestHandler):
             if exists and (kind == "*" or cur in tags):
                 raise HttpError(412, "If-None-Match failed")
 
+    def _needs_precondition(self, fs, url):
+        """True for a file under slot-saves/ (however the folder is spelled), except slot-saves/_devices/."""
+        parts = [p for p in url.split("/") if p]
+        saves = os.path.realpath(os.path.join(self.server.root, "slot-saves"))
+        real = os.path.realpath(fs)
+        if _within(real, saves):
+            parts = ["slot-saves"] + os.path.relpath(real, saves).split(os.sep)
+        elif not (parts and parts[0].rstrip(". ").lower() == "slot-saves") \
+                and not _below(real, self.server.root, saves):
+            return False
+        return not (len(parts) > 2 and parts[1].lower() == "_devices")
+
     def h_put(self):
         fs, url = self._resolve(self.path)
         if url == "/":
@@ -1042,6 +1055,11 @@ class Handler(BaseHTTPRequestHandler):
         rel = self._rom_rel(url)
         cap = None          # default: --max-mb
         create_only = False
+        if rel is None and not self.server.allow_unconditional_saves and self._needs_precondition(fs, url):
+            # a save is only ever created (If-None-Match: *) or replaced knowingly (If-Match)
+            inm = self.headers.get("If-None-Match")
+            if self.headers.get("If-Match") is None and (inm is None or parse_etags(inm)[0] != "*"):
+                raise HttpError(428, "send If-Match or If-None-Match: * (saves are never replaced blindly)")
         if rel is not None:
             if not rel:
                 raise HttpError(405, "is a collection", {"Allow": ALLOW})
@@ -1735,6 +1753,8 @@ def main(argv=None):
     ap.add_argument("--user")
     ap.add_argument("--password")
     ap.add_argument("--no-auth", action="store_true", help="testing only: accept anyone")
+    ap.add_argument("--allow-unconditional-saves", action="store_true",
+                    help="accept a PUT under slot-saves/ without If-Match / If-None-Match (default: 428)")
     ap.add_argument("--max-mb", type=int, default=DEFAULT_MAX_MB,
                     help="largest accepted upload in MiB (default %d: 64 MiB save states + headroom)" % DEFAULT_MAX_MB)
     ap.add_argument("--roms-root", metavar="DIR",
@@ -1770,6 +1790,7 @@ def main(argv=None):
                      roms_max_bytes=a.roms_max_gb << 30, chunk_max_bytes=a.chunk_max_mb << 20,
                      hash_workers=max(0, a.hash_workers))
     srv.no_auth = a.no_auth
+    srv.allow_unconditional_saves = a.allow_unconditional_saves
     if a.bind not in ("127.0.0.1", "::1", "localhost"):
         sys.stderr.write("WARNING: listening on %s without TLS. Prefer 127.0.0.1 + tailscale serve.\n" % a.bind)
     sys.stderr.write("serving %s on http://%s:%d/\n" % (srv.root, a.bind, srv.server_address[1]))
