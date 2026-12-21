@@ -3,12 +3,10 @@ package fyi.slot.konkr.roms.android
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
-import fyi.slot.konkr.RomFolders
 import fyi.slot.konkr.roms.ROM_SLOT_SYSTEMS
 import fyi.slot.konkr.roms.RomHash
 import fyi.slot.konkr.roms.RomLocalFile
 import fyi.slot.konkr.roms.RomTargets
-import fyi.slot.konkr.saves.android.AndroidSaves
 import java.util.Locale
 
 /** Where a server path lives on this device: a granted tree plus the path under it. */
@@ -28,41 +26,21 @@ internal class ServerLibraryDevice(private val ctx: Context) {
     private val resolver = ctx.contentResolver
     private val files = RomRuntime.files(ctx)
 
-    private class Root(val tree: String, val prefix: String)
+    /**
+     * The one folder of each system (test5): the same [RomLocal.folders] the sync passes use, so the Server Library
+     * never lists, uploads from or downloads into another folder than Auto-sync does. Looked up again after
+     * [FOLDERS_TTL_MS], so one listing pass asks the folders once and a newly chosen folder counts at the next one.
+     */
+    @Volatile private var foldersCache: Pair<Long, Map<String, RomSystemFolder>>? = null
 
-    private fun prefs() = ctx.getSharedPreferences(AndroidSaves.PREFS, Context.MODE_PRIVATE)
-
-    private fun ownTree(sys: String): String? {
-        val s = RomFolders.System.of(sys.uppercase(Locale.ROOT)) ?: return null
-        return prefs().getString(RomFolders.key(s), null)?.takeIf { it.isNotEmpty() }
+    private fun folders(): Map<String, RomSystemFolder> {
+        val now = System.nanoTime() / 1_000_000L
+        val c = foldersCache
+        if (c != null && now - c.first < FOLDERS_TTL_MS) return c.second
+        return RomLocal.folders(ctx, RomRuntime.romRoots(ctx)).also { foldersCache = now to it }
     }
 
-    private fun allTrees(): List<String> {
-        val p = prefs()
-        return (listOfNotNull(p.getString(RomFolders.ALL, null)) + RomFolders.parseMore(p.getString(RomFolders.MORE, null)))
-            .filter { it.isNotEmpty() }.distinct()
-    }
-
-    private fun childDirName(tree: String, name: String): String? {
-        val uri = Uri.parse(tree)
-        val root = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
-        for (c in children(uri, DocumentsContract.getDocumentId(root))) {
-            if (c.dir && c.name.equals(name, ignoreCase = true)) return c.name
-        }
-        return null
-    }
-
-    /** The folders that hold [sys] today (for listing). */
-    private fun rootsFor(sys: String): List<Root> {
-        val own = ownTree(sys)
-        if (own != null) return listOf(Root(own, ""))
-        val out = ArrayList<Root>()
-        for (t in allTrees()) {
-            val name = try { childDirName(t, sys) } catch (e: Exception) { null } ?: continue
-            out.add(Root(t, "$name/"))
-        }
-        return out
-    }
+    private fun folder(sys: String): RomSystemFolder? = folders()[sys.lowercase(Locale.ROOT)]
 
     /**
      * The slot systems whose folder on this device holds at least one file or folder (hidden names aside): a system's
@@ -71,47 +49,24 @@ internal class ServerLibraryDevice(private val ctx: Context) {
      */
     fun deviceSystems(): List<String> {
         val out = java.util.TreeSet<String>()
-        val trees = allTrees()
-        val tops = HashMap<String, List<Child>>()
+        val all = try { folders() } catch (e: Exception) { return emptyList() }
         for (sys in ROM_SLOT_SYSTEMS) {
-            try {
-                val own = ownTree(sys)
-                if (own != null) {
-                    val u = Uri.parse(own)
-                    if (children(u, DocumentsContract.getTreeDocumentId(u)).any { !it.name.startsWith(".") }) out.add(sys)
-                    continue
-                }
-                for (t in trees) {
-                    val u = Uri.parse(t)
-                    val top = tops.getOrPut(t) {
-                        try { children(u, DocumentsContract.getTreeDocumentId(u)) } catch (e: Exception) { emptyList() }
-                    }
-                    val dir = top.firstOrNull { it.dir && it.name.equals(sys, ignoreCase = true) } ?: continue
-                    if (children(u, dir.id).any { !it.name.startsWith(".") }) { out.add(sys); break }
-                }
-            } catch (e: Exception) {
-                fyi.slot.konkr.SlotLog.w(RomRuntime.TAG, "Server Library: cannot look at the $sys folder: " + e.javaClass.simpleName)
-            }
+            val f = all[sys] ?: continue
+            if (RomLocal.hasEntries(ctx, f)) out.add(sys)
         }
         return out.toList()
     }
 
     /** True when some ROM folder is chosen for [sys] (own or All Systems). */
-    fun hasFolder(sys: String): Boolean = ownTree(sys) != null || allTrees().isNotEmpty()
+    fun hasFolder(sys: String): Boolean = try { folder(sys) != null } catch (e: Exception) { false }
 
     /** Where the server path [path] (`<system>/<rest>`) goes on this device, or null when no ROM folder is chosen. */
     fun spotFor(path: String): DeviceSpot? {
         val sys = path.substringBefore('/')
         val rest = path.substringAfter('/', "")
         if (rest.isEmpty()) return null
-        ownTree(sys)?.let { return DeviceSpot(it, rest) }
-        val trees = allTrees()
-        if (trees.isEmpty()) return null
-        for (t in trees) {
-            val name = try { childDirName(t, sys) } catch (e: Exception) { null }
-            if (name != null) return DeviceSpot(t, "$name/$rest")
-        }
-        return DeviceSpot(trees[0], "$sys/$rest")
+        val f = try { folder(sys) } catch (e: Exception) { null } ?: return null
+        return DeviceSpot(f.tree, if (f.prefix.isEmpty()) rest else f.prefix + "/" + rest)
     }
 
     fun targetFor(path: String): String? = spotFor(path)?.target
@@ -143,39 +98,15 @@ internal class ServerLibraryDevice(private val ctx: Context) {
         return out
     }
 
-    private fun walk(tree: String, treeUri: Uri, docId: String, relDir: String, prefix: String, sys: String,
-                     out: MutableList<RomLocalFile>, depth: Int) {
-        if (depth > 8) return
-        for (c in children(treeUri, docId)) {
-            if (c.name.startsWith(".")) continue // part files, .slot-old and other hidden names
-            if (c.dir) {
-                walk(tree, treeUri, c.id, "$relDir${c.name}/", prefix, sys, out, depth + 1)
-            } else {
-                val rest = relDir + c.name
-                out.add(RomLocalFile("$sys/$rest", c.size, c.mtime, RomTargets.saf(tree, prefix + rest)))
-            }
-        }
-    }
-
-    /** Every ROM file of [sys] on this device as `RomLocalFile` (path in server form, ref = its SAF target). */
+    /** Every ROM file of [sys] on this device as `RomLocalFile` (path in server form): the shared [RomLocal.scan] (test5). */
     fun scan(sys: String): List<RomLocalFile> {
-        val out = ArrayList<RomLocalFile>()
-        for (r in rootsFor(sys)) {
-            try {
-                val treeUri = Uri.parse(r.tree)
-                var id = DocumentsContract.getTreeDocumentId(treeUri)
-                if (r.prefix.isNotEmpty()) {
-                    // the system folder under an All Systems tree
-                    val name = r.prefix.trimEnd('/')
-                    val hit = children(treeUri, id).firstOrNull { it.dir && it.name == name } ?: continue
-                    id = hit.id
-                }
-                walk(r.tree, treeUri, id, "", r.prefix, sys, out, 0)
-            } catch (e: Exception) {
-                fyi.slot.konkr.SlotLog.w(RomRuntime.TAG, "Server Library: cannot list a ROM folder for $sys", e)
-            }
+        val f = try { folder(sys) } catch (e: Exception) { null } ?: return emptyList()
+        return try {
+            RomLocal.scan(ctx, f)
+        } catch (e: Exception) {
+            fyi.slot.konkr.SlotLog.w(RomRuntime.TAG, "Server Library: cannot list a ROM folder for $sys", e)
+            emptyList()
         }
-        return out
     }
 
     /** Hash of a local file for the planner (full sha256 up to 64 MiB, sampled above), or null when unreadable. */
@@ -267,5 +198,9 @@ internal class ServerLibraryDevice(private val ctx: Context) {
             fyi.slot.konkr.SlotLog.w(RomRuntime.TAG, "Server Library: rename failed", e)
             false
         }
+    }
+
+    private companion object {
+        const val FOLDERS_TTL_MS = 5_000L
     }
 }

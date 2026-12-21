@@ -185,6 +185,23 @@ internal fun serverShelfDirs(files: List<RomServerFile>): Set<String> =
         .map { it.path.substringBefore('/').lowercase(Locale.ROOT) }.toSet()
 
 /** The Platform::dir_name list: the folders a device has a shelf for (30-operations.md 1). */
+/**
+ * The ONE folder that holds system [dir] on this device (test5: the sync passes and the Server Library both use this
+ * rule through RomLocal, so they never disagree about which files are here): the system's own folder ([own]) when
+ * chosen; else the first All Systems folder ([all], in Library order) with a sub-folder of that name in any case
+ * ([subDirs] lists a tree's sub-folder names); else the lower-case name under the first All Systems folder. Null when
+ * no folder is chosen. Returns (tree, prefix), prefix "" for an own folder. A same-named sub-folder in a later All
+ * Systems folder is not synced (it would otherwise be scanned by one side and downloaded into by the other).
+ */
+internal fun romFolderFor(dir: String, own: String?, all: List<String>, subDirs: (String) -> List<String>): Pair<String, String>? {
+    if (own != null) return own to ""
+    for (t in all) {
+        val hit = subDirs(t).firstOrNull { it.equals(dir, ignoreCase = true) }
+        if (hit != null) return t to hit
+    }
+    return all.firstOrNull()?.let { it to dir.lowercase(Locale.ROOT) }
+}
+
 internal val ROM_SLOT_SYSTEMS: Set<String> = setOf(
     "gba", "gb", "gbc", "nes", "snes", "md", "psx", "tgcd", "psp", "n64", "ps2", "neogeo", "fds", "saturn", "dreamcast", "ngp", "ws")
 

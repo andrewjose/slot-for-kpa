@@ -297,4 +297,16 @@ class RomTest5Test {
         assertEquals(RomClass.MISSING, p.classOf("psx/C.chd"))
         assertFalse(RomSyncPlan.forgetMoved(idx, listOf("psx/C.chd" to "psx/C (from odin3).chd")))   // nothing left to forget
     }
+
+    // ------------------------------------------------------------ 6. one folder rule for both device scanners
+
+    @Test fun oneFolderPerSystemEvenWithTwoAllSystemsFolders() {
+        val subs = mapOf("t1" to listOf("PSX", "gba"), "t2" to listOf("psx", "snes"))
+        val sub: (String) -> List<String> = { subs[it] ?: emptyList() }
+        assertEquals("t1" to "PSX", romFolderFor("psx", null, listOf("t1", "t2"), sub))      // first All Systems folder wins
+        assertEquals("t2" to "snes", romFolderFor("snes", null, listOf("t1", "t2"), sub))    // only the second has it
+        assertEquals("t1" to "nes", romFolderFor("nes", null, listOf("t1", "t2"), sub))      // nowhere yet: under the first
+        assertEquals("own" to "", romFolderFor("psx", "own", listOf("t1", "t2"), sub))       // own folder replaces All Systems
+        assertNull(romFolderFor("psx", null, emptyList(), sub))
+    }
 }

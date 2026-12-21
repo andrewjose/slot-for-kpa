@@ -11,6 +11,7 @@ import fyi.slot.konkr.roms.RomPartSweep
 import fyi.slot.konkr.roms.RomSyncPlan
 import fyi.slot.konkr.roms.RomTargets
 import fyi.slot.konkr.roms.ROM_SLOT_SYSTEMS
+import fyi.slot.konkr.roms.romFolderFor
 import java.io.File
 import java.util.Locale
 
@@ -93,41 +94,46 @@ internal object RomLocal {
     /**
      * The folder of every system slot has a shelf for: a system's own ROM folder first, else a sub-folder of an All
      * Systems folder whose name matches (any case), else (nothing there yet) the lower-case name under the first All
-     * Systems folder (70-open-choices.md 22). Systems with no ROM folder at all are left out.
+     * Systems folder (70-open-choices.md 22). Systems with no ROM folder at all are left out. The rule is
+     * [romFolderFor]; the Server Library uses this same function (test5), so both see the same files.
      */
     fun folders(ctx: Context, roots: List<RomFolders.Root>): Map<String, RomSystemFolder> {
         val out = LinkedHashMap<String, RomSystemFolder>()
-        val allRoots = roots.filter { it.system == null }
+        val allRoots = roots.filter { it.system == null }.map { it.uri }
         val subDirs = HashMap<String, List<String>>()
+        val list: (String) -> List<String> = { uri ->
+            subDirs.getOrPut(uri) {
+                try {
+                    val tree = Uri.parse(uri)
+                    children(ctx, tree, DocumentsContract.getTreeDocumentId(tree)).filter { it.dir }.map { it.name }
+                } catch (e: Exception) {
+                    emptyList()
+                }
+            }
+        }
         for (dir in DIRS) {
-            val own = roots.firstOrNull { it.system?.platform?.lowercase(Locale.ROOT) == dir }
-            if (own != null) {
-                out[dir] = RomSystemFolder(dir, own.uri, "", treeFile(Uri.parse(own.uri)))
-                continue
-            }
-            var found: RomSystemFolder? = null
-            for (r in allRoots) {
-                val tree = Uri.parse(r.uri)
-                val names = subDirs.getOrPut(r.uri) {
-                    try {
-                        children(ctx, tree, DocumentsContract.getTreeDocumentId(tree)).filter { it.dir }.map { it.name }
-                    } catch (e: Exception) {
-                        emptyList()
-                    }
-                }
-                val hit = names.firstOrNull { it.equals(dir, ignoreCase = true) }
-                if (hit != null) {
-                    found = RomSystemFolder(dir, r.uri, hit, treeFile(tree)?.let { File(it, hit) })
-                    break
-                }
-            }
-            if (found == null && allRoots.isNotEmpty()) {
-                val r = allRoots[0]
-                found = RomSystemFolder(dir, r.uri, dir, treeFile(Uri.parse(r.uri))?.let { File(it, dir) })
-            }
-            if (found != null) out[dir] = found
+            val own = roots.firstOrNull { it.system?.platform?.lowercase(Locale.ROOT) == dir }?.uri
+            val (tree, prefix) = romFolderFor(dir, own, allRoots, list) ?: continue
+            val tf = treeFile(Uri.parse(tree))
+            out[dir] = RomSystemFolder(dir, tree, prefix, if (prefix.isEmpty()) tf else tf?.let { File(it, prefix) })
         }
         return out
+    }
+
+    /** True when the system's folder holds at least one file or folder (hidden names aside). Never throws. */
+    fun hasEntries(ctx: Context, f: RomSystemFolder): Boolean = try {
+        val fp = f.filePath
+        if (fp != null) fp.listFiles()?.any { !it.name.startsWith(".") } == true
+        else {
+            val tree = Uri.parse(f.tree)
+            var id: String? = DocumentsContract.getTreeDocumentId(tree)
+            for (seg in f.prefix.split('/').filter { it.isNotEmpty() }) {
+                id = id?.let { pick(children(ctx, tree, it), seg, dirOnly = true)?.id }
+            }
+            id != null && children(ctx, tree, id).any { !it.name.startsWith(".") }
+        }
+    } catch (e: Exception) {
+        false
     }
 
     /** Every file under the system's folder as the planner sees it (`<dir>/<relative path>`), hidden files skipped. */
