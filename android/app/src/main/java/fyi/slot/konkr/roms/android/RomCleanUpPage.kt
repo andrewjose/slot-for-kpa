@@ -79,11 +79,29 @@ internal class RomCleanUpPage(
         when (result) {
             is RomCleanUpResult.Unavailable -> message("CLEAN UP ROMS", result.reason, then)
             is RomCleanUpResult.Ready ->
-                if (result.items.isEmpty()) message("CLEAN UP ROMS",
-                    (if (result.unreadable.isEmpty()) RomCleanUp.EMPTY_TEXT else "Nothing to remove right now.") +
-                        unreadableNote(result.unreadable) + keptNote(result.kept), then)
-                else list(result.items, result.kept, result.unreadable, then)
+                if (result.suspect.isEmpty()) ready(result, then) else warn(result, then)
         }
+    }
+
+    private fun ready(result: RomCleanUpResult.Ready, then: () -> Unit) {
+        if (result.items.isEmpty()) message("CLEAN UP ROMS",
+            (if (result.unreadable.isEmpty()) RomCleanUp.EMPTY_TEXT else "Nothing to remove right now.") +
+                unreadableNote(result.unreadable) + keptNote(result.kept), then)
+        else list(result.items, result.kept, result.unreadable, then)
+    }
+
+    /** 3a: stands in front of the list when the server's ROM drive looks unplugged. BACK is first (the safe action). */
+    private fun warn(result: RomCleanUpResult.Ready, then: () -> Unit) {
+        var showAnyway = false
+        val d = SlotModalDialog(activity, "CHECK THE SERVER", RomCleanUp.suspectText(result.suspect),
+            onDismiss = { if (!showAnyway) then() })
+        d.addButton("BACK") { d.dismiss() }
+        d.addButton("SHOW ANYWAY") {
+            showAnyway = true
+            d.dismiss()
+            if (alive()) ready(result, then) else then()
+        }
+        d.show()
     }
 
     private fun message(title: String, text: String, then: () -> Unit) {

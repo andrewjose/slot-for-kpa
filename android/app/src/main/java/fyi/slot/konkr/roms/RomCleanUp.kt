@@ -29,7 +29,12 @@ internal sealed class RomCleanUpResult {
     class Ready(val items: List<RomCleanUpItem>, val cache: RomServerIndexCache, val refreshed: Boolean,
                 val kept: List<RomCleanUpItem> = emptyList(),
                 /** test5 round 2: systems (lower case) whose ROM folder here is missing or unreadable; their games are not listed. */
-                val unreadable: List<String> = emptyList()) : RomCleanUpResult()
+                val unreadable: List<String> = emptyList(),
+                /**
+                 * 3a: systems (lower case) where the server lists so few of the synced games that its ROM drive is more
+                 * likely unplugged than purged. The page warns before it shows any list.
+                 */
+                val suspect: List<String> = emptyList()) : RomCleanUpResult()
 
     /** Nothing to remove, with the reason to show (offline, listing incomplete, ...). Never remove on this. */
     class Unavailable(val reason: String) : RomCleanUpResult()
@@ -61,6 +66,14 @@ internal object RomCleanUp {
     const val EMPTY_TEXT = "Everything on this device that came from the server is still on the server."
     const val OFFLINE_TEXT = "The server can't be reached, so there is nothing to remove right now."
     const val KEPT_TEXT = "Changed on this device since it was synced, so it is kept"
+    /** 3a: a system is warned about from this many synced games, and only when more than half are gone. */
+    const val SUSPECT_MIN_GAMES = 20
+
+    fun looksUnplugged(synced: Int, gone: Int): Boolean = synced >= SUSPECT_MIN_GAMES && gone * 2 > synced
+
+    fun suspectText(systems: List<String>): String =
+        "The server lists almost none of your " + systems.joinToString(", ") { it.uppercase(java.util.Locale.ROOT) } +
+            " games. If its ROM drive is unplugged, fix that first."
 
     /**
      * True when the device copy of [e] is still the synced one: no file at all (nothing to lose), or the same content
@@ -135,9 +148,18 @@ internal object RomCleanUp {
         val unreadable = if (rootReadable == null) emptyList()
             else grouped.map { systemOf(it) }.distinct().filter { !(try { rootReadable(it) } catch (x: Exception) { false }) }.sorted()
         val all = grouped.filter { systemOf(it) !in unreadable }
-        if (localNow == null) return RomCleanUpResult.Ready(all, use, refreshed, unreadable = unreadable)
+        val suspect = suspectSystems(group(candidates, sheets), gone, unreadable)
+        if (localNow == null) return RomCleanUpResult.Ready(all, use, refreshed, unreadable = unreadable, suspect = suspect)
         val (offer, kept) = all.partition { g -> g.files.all { unchangedSinceSync(it, try { localNow(it) } catch (x: Exception) { RomLocalNow(0L, 0L) { null } }) } }
-        return RomCleanUpResult.Ready(offer, use, refreshed, kept, unreadable)
+        return RomCleanUpResult.Ready(offer, use, refreshed, kept, unreadable, suspect)
+    }
+
+    /** 3a: counts games (not files) per system; a game counts as gone when any of its files is. */
+    private fun suspectSystems(synced: List<RomCleanUpItem>, gone: List<RomIndexEntry>, unreadable: List<String>): List<String> {
+        val goneKeys = gone.mapTo(HashSet()) { romKey(it.path) }
+        return synced.groupBy { systemOf(it) }.filter { (system, games) ->
+            system !in unreadable && looksUnplugged(games.size, games.count { g -> g.files.any { romKey(it.path) in goneKeys } })
+        }.keys.sorted()
     }
 
     /** The system folder (lower case) of a game: the first segment of its files' server paths. */
