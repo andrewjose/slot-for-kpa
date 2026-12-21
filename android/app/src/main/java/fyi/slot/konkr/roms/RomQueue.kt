@@ -123,6 +123,9 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
     companion object {
         const val PROGRESS_STEP: Long = 16L * 1024 * 1024
         const val KEEP_FINISHED: Int = 50
+
+        /** A sheet held back because a data file of its game is paused, failed or still waiting (test5). */
+        const val SHEET_WAIT_TEXT = "Waiting for its data files"
     }
 
     private val lock = Any()
@@ -223,9 +226,29 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
     }
 
     fun remove(id: String): Boolean = synchronized(lock) {
+        val gone = items.filter { it.id == id }
         val r = items.removeAll { it.id == id }
-        if (r) persistLocked()
+        if (r) { failOrphanSheetsLocked(gone); persistLocked() }
         r
+    }
+
+    /**
+     * test5: a data file that leaves the queue unfinished (a Cancel, Clear Finished on a failed one, a 404 drop) must not
+     * release the sheets that waited for it: those sheets fail with a reason naming the file, so a cue never reaches
+     * the server or the shelf without its bins. A Retry on the sheet is Andrew's explicit choice.
+     */
+    private fun failOrphanSheetsLocked(gone: List<RomQueueItem>) {
+        for (g in gone) {
+            if (g.state == RomQState.DONE || romIsSheet(g.path)) continue
+            val key = romSheetKey(g)
+            for (i in items.indices) {
+                val s = items[i]
+                if (s.isPush != g.isPush || !romIsSheet(s.path) || romSheetKey(s) != key) continue
+                if (s.state != RomQState.QUEUED && s.state != RomQState.PAUSED) continue
+                items[i] = s.copy(state = RomQState.FAILED, at = RomTime.iso(now()),
+                    error = "Not " + (if (s.isPush) "uploaded" else "downloaded") + ": its data file " + g.path.substringAfterLast('/') + " did not finish")
+            }
+        }
     }
 
     /** Cancel all: drops everything that is not finished. Part files stay (the sink keeps them 7 days). */
@@ -236,12 +259,15 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
         n
     }
 
-    /** Clear Finished (Transfers page): drops done and failed items. */
+    /** Clear Finished (Transfers page): drops done and failed items (a sheet still waiting for a dropped bin fails too). */
     fun clearFinished(): Int = synchronized(lock) {
-        val n = items.count { it.state == RomQState.DONE || it.state == RomQState.FAILED }
+        val gone = items.filter { it.state == RomQState.DONE || it.state == RomQState.FAILED }
         items.removeAll { it.state == RomQState.DONE || it.state == RomQState.FAILED }
+        failOrphanSheetsLocked(gone)
+        // The sheets failed just now are dropped as well: Clear Finished leaves nothing finished behind.
+        items.removeAll { it.state == RomQState.FAILED }
         persistLocked()
-        n
+        gone.size
     }
 
     /** Retry (failed item): back to queued with the error cleared. */
@@ -264,8 +290,10 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
      * The next queued item (test4): downloads first, then pushes (30-operations.md 2.5). Inside each direction the
      * smallest GAME first: items rank by the summed size of their unit's queued and running members ([romUnitKey]), ties
      * by the unit's first position in the queue, and a unit's own items keep queue order. A sheet (`.cue`, `.gdi`,
-     * `.m3u`, `.ccd`, `.mds`) is never picked while a data file of the same unit or folder ([romSheetKey]) still waits or
-     * runs, so a cue never arrives (or goes up) before its bins.
+     * `.m3u`, `.ccd`, `.mds`) is picked only when every data file of the same unit or folder ([romSheetKey]) in the queue
+     * is DONE (test5): one that waits, runs, is paused or failed holds it (QUEUED, error [SHEET_WAIT_TEXT]), so a cue
+     * never arrives (or goes up) before all its bins. Data files that left the queue unfinished fail their sheets
+     * ([remove], [clearFinished]).
      */
     fun next(): RomQueueItem? = synchronized(lock) {
         pick(false) ?: pick(true)
@@ -276,14 +304,22 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
         if (active.isEmpty()) return null
         val total = HashMap<String, Long>()
         val first = HashMap<String, Int>()
-        val dataWaiting = HashSet<String>()
         for ((i, it) in active) {
             val k = romUnitKey(it)
             total[k] = (total[k] ?: 0L) + it.size.coerceAtLeast(0L)
             if (!first.containsKey(k)) first[k] = i
-            if (!romIsSheet(it.path)) dataWaiting.add(romSheetKey(it))
         }
-        return active.filter { (_, it) -> it.state == RomQState.QUEUED && !(romIsSheet(it.path) && romSheetKey(it) in dataWaiting) }
+        // Every data file not DONE (queued, running, paused, failed) holds the sheets of its unit or folder.
+        val dataOpen = HashSet<String>()
+        for (it in items) if (it.isPush == push && it.state != RomQState.DONE && !romIsSheet(it.path)) dataOpen.add(romSheetKey(it))
+        var marked = false
+        for ((i, it) in active) {
+            if (it.state != RomQState.QUEUED || !romIsSheet(it.path) || romSheetKey(it) !in dataOpen || it.error == SHEET_WAIT_TEXT) continue
+            items[i] = it.copy(error = SHEET_WAIT_TEXT)
+            marked = true
+        }
+        if (marked) persistLocked()
+        return active.filter { (_, it) -> it.state == RomQState.QUEUED && !(romIsSheet(it.path) && romSheetKey(it) in dataOpen) }
             .minWithOrNull(compareBy<IndexedValue<RomQueueItem>>({ total[romUnitKey(it.value)] ?: 0L }, { first[romUnitKey(it.value)] ?: 0 }, { it.index }))
             ?.value
     }
@@ -324,6 +360,7 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
                 if (extra > 0) {
                     val drop = of.take(extra).map { it.id }.toSet()
                     items.removeAll { it.id in drop }
+                    failOrphanSheetsLocked(of.take(extra))
                     changed = true
                 }
             }

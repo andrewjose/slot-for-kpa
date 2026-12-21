@@ -196,10 +196,24 @@ class RomSyncPlanTest {
             "psx/Crash/Crash.cue" to "psx/Crash/Crash (from odin3)/Crash.cue"), c.moves.toSet())
         assertEquals(setOf("psx/Crash/Crash.bin", "psx/Crash/Crash.cue"),
             plan.actions.filter { it.op == RomOp.GET }.map { it.path }.toSet())
-        // the moved set is pushed bin first, sheet last
-        assertEquals(listOf("psx/Crash/Crash (from odin3)/Crash.bin", "psx/Crash/Crash (from odin3)/Crash.cue").toSet(),
-            plan.actions.filter { it.op == RomOp.PUSH }.map { it.path }.toSet())
+        // the moved set is pushed bin first, sheet last (the order itself, not just the set)
+        assertEquals(listOf("psx/Crash/Crash (from odin3)/Crash.bin", "psx/Crash/Crash (from odin3)/Crash.cue"),
+            plan.actions.filter { it.op == RomOp.PUSH }.map { it.path })
         assertEquals(0, plan.count(RomOp.NEEDS_YOU))
+    }
+
+    @Test fun aConflictSetWhoseSheetSortsFirstStillPushesAndFetchesDataFirst() {
+        // "Alpha.cue" sorts before "Zeta.bin": the order must come from the file kind, not the name (test5)
+        val sheets = mapOf("psx/G/Alpha.cue" to "FILE \"Zeta.bin\" BINARY\n  TRACK 01 MODE2/2352\n")
+        val server = idx(sf("psx/G/Alpha.cue", 50, "sha256:cue", unit = "u1"), sf("psx/G/Zeta.bin", 900, "sha256:srvbin", unit = "u1"))
+        val local = listOf(lf("psx/G/Alpha.cue", 50), lf("psx/G/Zeta.bin", 800))
+        val plan = RomSyncPlan.plan(input(listOf("psx"), server, local, sheets = sheets,
+            hashes = mapOf("psx/G/Alpha.cue" to "sha256:cue", "psx/G/Zeta.bin" to "sha256:mine")))
+        assertEquals(1, plan.count(RomOp.CONFLICT))
+        assertEquals(listOf("psx/G/Alpha (from odin3)/Zeta.bin", "psx/G/Alpha (from odin3)/Alpha.cue"),
+            plan.actions.filter { it.op == RomOp.PUSH }.map { it.path })
+        assertEquals(listOf("psx/G/Zeta.bin", "psx/G/Alpha.cue"),
+            plan.actions.filter { it.op == RomOp.GET }.map { it.path })
     }
 
     @Test fun memberOutsideTheSheetFolderNeedsYou() {

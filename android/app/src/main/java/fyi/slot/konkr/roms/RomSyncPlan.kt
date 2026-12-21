@@ -551,7 +551,8 @@ internal object RomSyncPlan {
                 val folder = conflictFolder(dir, u.title, inp.device, taken)
                 val moves = ArrayList<Pair<String, String>>()
                 var total = 0L
-                for (f in u.files) {
+                // Data files first, the sheet last (test5): the order of the GETs and PUSHes below follows the moves.
+                for (f in u.files.sortedWith(compareBy<String>({ pushRank(it) }).thenComparator { a, b -> RomNames.CP_ORDER.compare(a, b) })) {
                     val rel = if (dir.isEmpty()) f else f.substring(dir.length + 1)
                     val to = "$folder/$rel"
                     moves.add(f to to)
@@ -608,6 +609,7 @@ internal object RomSyncPlan {
             val ordered = downloads.sortedWith(
                 compareBy<RomAction>({ unitSize[it.unit ?: it.path] ?: 0L })
                     .thenBy { it.unit ?: it.path }
+                    .thenBy { pushRank(it.path) }   // inside a unit: data files first, the sheet last (test5)
                     .thenComparator { a, b -> RomNames.CP_ORDER.compare(a.path, b.path) })
             // Space check (2.5).
             val kept = ArrayList<RomAction>()
