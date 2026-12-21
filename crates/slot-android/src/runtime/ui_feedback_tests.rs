@@ -1615,6 +1615,37 @@ fn y_on_a_custom_shader_row_sets_the_default_for_systems_without_a_pick() {
 }
 
 #[test]
+fn y_as_part_of_a_hotkey_does_not_set_the_custom_default_in_game() {
+    use crate::settings::Shader;
+    with_koko_fixture(|| {
+        let _surface = slot_gfx::TestEgl::new();
+        let dir = tempfile::tempdir().unwrap();
+        let mut engine = koko_engine(Platform::Snes);
+        engine.game = Some(crate::game::runahead_tests::plain_session(dir.path()));
+        engine.settings.set_shader_for(Platform::Snes, Shader::Custom);
+        let row = (0..engine.pause_screen_page_rows().len())
+            .find(|&row| engine.pause_screen_page_key(row).is_some_and(is_home_shader_key)).unwrap();
+        engine.overlay = ShelfOverlay::PauseScreenSettings { row };
+        // Y is the Hotkey Button: pressing it only starts a hotkey.
+        assert!(engine.controls.hotkeys.set_button(100));
+        press(&mut engine, 100);
+        assert_eq!(engine.settings.koko_default, None);
+        // SELECT is, and Y is pressed while it is held for a hotkey that is not Screen's.
+        assert!(engine.controls.hotkeys.set_button(109));
+        engine.controls.hotkeys.set(crate::controls::Action::Screen,
+            crate::controls::Combo { modifier: true, key: 108 }).unwrap();
+        engine.handle(Input::Key(109, true));
+        press(&mut engine, 100);
+        engine.handle(Input::Key(109, false));
+        assert_eq!(engine.settings.koko_default, None);
+        // On its own it does what the legend says.
+        press(&mut engine, 100);
+        assert!(engine.settings.koko_default.is_some());
+        engine.game = None;
+    });
+}
+
+#[test]
 fn the_shader_row_names_the_custom_preset() {
     use crate::settings::Shader;
     with_koko_fixture(|| {

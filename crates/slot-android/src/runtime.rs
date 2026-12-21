@@ -4063,8 +4063,10 @@ impl Engine {
                 // A resume state is written only with the option on and outside Link.
                 let state_written = with_state && self.game.as_ref()
                     .is_some_and(|session| !session.in_multiplayer());
+                // One-shot, taken even with no game: it must never reach the next one.
+                let discard = std::mem::take(&mut self.discard_eject);
                 let eject_saved = match self.game.as_mut() {
-                    Some(session) if std::mem::take(&mut self.discard_eject) => {
+                    Some(session) if discard => {
                         session.discard_unsaved();
                         false
                     }
@@ -4622,7 +4624,8 @@ impl Engine {
                                 102 | 103 if self.pause_screen_page_key(row).is_some_and(is_home_shader_key)
                                     && self.game_shader() == crate::settings::Shader::Custom =>
                                     self.cycle_koko(self.current_cart_platform(), code == 103),
-                                100 if self.pause_screen_page_key(row)
+                                // Not as part of a hotkey, or as the Hotkey Button itself.
+                                100 if !self.screen_hotkey_held && self.pause_screen_page_key(row)
                                     .and_then(|key| self.custom_shader_row(key)).is_some() =>
                                     self.set_koko_default(self.current_cart_platform()),
                                 102 | 103 => if self.screen_page_sizes() {
@@ -7697,7 +7700,7 @@ impl Engine {
             // B Back | L1 R1 Size; where the screen already has the
             // system's shape there is no size: arrows Change.
             let right = if lcd_row { self.lcd_row_hints[1] }
-                else if koko_row { self.koko_panel_hint }
+                else if koko_row && self.controls.hotkeys.hotkey_button() != 100 { self.koko_panel_hint }
                 else if self.screen_page_sizes() { self.screen_size_hint }
                 else { self.settings_hints[1] };
             self.draw_flanking_hints(&[self.settings_hints[0], right], out);
