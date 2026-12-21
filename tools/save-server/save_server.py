@@ -68,6 +68,7 @@ UPLOAD_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 FINISH_RANGE_RE = re.compile(r"^\s*bytes\s+\*/(\d+)\s*$", re.I)
 CONTENT_RANGE_RE = re.compile(r"^\s*bytes\s+(\d+)-(\d+)/(\d+)\s*$", re.I)
 PARTS_MAX_AGE = 7 * 86400     # untouched upload sessions are swept after this long (D11)
+ROMS_WAIT_SECONDS = 30          # how often a missing --roms-root is looked for again
 PARTS_SWEEP_SECONDS = 3600    # sweep interval (also once at start)
 
 
@@ -114,7 +115,8 @@ class SaveServer(ThreadingHTTPServer):
     def __init__(self, addr, root, users, max_bytes, roms_root=None, roms=True,
                  roms_max_bytes=DEFAULT_ROMS_MAX_GB << 30, chunk_max_bytes=DEFAULT_CHUNK_MAX_MB << 20,
                  hash_workers=1, hash_flush_seconds=HASH_FLUSH_SECONDS,
-                 parts_max_age=PARTS_MAX_AGE, parts_sweep_seconds=PARTS_SWEEP_SECONDS):
+                 parts_max_age=PARTS_MAX_AGE, parts_sweep_seconds=PARTS_SWEEP_SECONDS,
+                 roms_wait_seconds=ROMS_WAIT_SECONDS):
         super().__init__(addr, Handler)
         self.root = os.path.realpath(root)
         self.users = users          # {user: sha1 digest bytes}; empty dict + no_auth False means nobody gets in
@@ -149,18 +151,41 @@ class SaveServer(ThreadingHTTPServer):
         self._parts_lock = threading.Lock()
         self._parts = {}            # upload id -> {path, total, offset, started, touched}
         self._parts_busy = set()    # ids with a chunk being received right now
+        # a --roms-root on a drive that is not there yet (USB disk unplugged at boot): saves are served
+        # anyway, /slot-roms answers 503 and the library starts by itself once the folder appears
+        self.roms_missing = False
+        self.roms_wait_seconds = roms_wait_seconds
+        self._hash_workers_n = hash_workers
         if self.roms_on:
-            self._parts_load()
-            self.sweep_parts()
-            self._spawn(self._parts_sweeper)
-            self._hash_load()
-            if hash_workers > 0:
-                self._hash_scanning = True
-                self._spawn(self._hash_scan)
-                for _ in range(hash_workers):
-                    self._spawn(self._hash_worker)
-                self._spawn(self._hash_rescanner)
-            self._spawn(self._hash_flusher)
+            if os.path.isdir(self.roms_root) or not roms_root:  # the default <root>/slot-roms may be made later
+                self._roms_start()
+            else:
+                self.roms_missing = True
+                sys.stderr.write("ROM library folder %s is not available (drive missing?): serving saves only; "
+                                 "the ROM library starts when the folder appears\n" % self.roms_root)
+                self._spawn(self._roms_waiter)
+
+    def _roms_start(self):
+        hash_workers = self._hash_workers_n
+        self._parts_load()
+        self.sweep_parts()
+        self._spawn(self._parts_sweeper)
+        self._hash_load()
+        if hash_workers > 0:
+            self._hash_scanning = True
+            self._spawn(self._hash_scan)
+            for _ in range(hash_workers):
+                self._spawn(self._hash_worker)
+            self._spawn(self._hash_rescanner)
+        self._spawn(self._hash_flusher)
+
+    def _roms_waiter(self):
+        while not self._hash_stop.wait(max(self.roms_wait_seconds, 0.02)):
+            if os.path.isdir(self.roms_root):
+                self._roms_start()
+                self.roms_missing = False
+                sys.stderr.write("ROM library folder %s is available: serving /slot-roms\n" % self.roms_root)
+                return
 
     def _spawn(self, fn):
         t = threading.Thread(target=fn, daemon=True)
@@ -173,7 +198,7 @@ class SaveServer(ThreadingHTTPServer):
             self._hash_cond.notify_all()
         for t in self._hash_threads:
             t.join(timeout=5)
-        if self.roms_on:
+        if self.roms_on and not self.roms_missing:
             self._hash_flush()  # only when something changed: never creates the folder for nothing
         super().server_close()
 
@@ -640,6 +665,7 @@ class Handler(BaseHTTPRequestHandler):
         if in_roms:
             if not self.server.roms_on:
                 raise HttpError(404, "ROM library is switched off (--no-roms)")
+            self._roms_available()
             parts[0] = ROMS_URL[1:]  # canonical spelling for every later comparison
             if any(seg.lower().startswith(".slot-") for seg in parts[1:]):
                 raise HttpError(403, "reserved name")
@@ -661,6 +687,12 @@ class Handler(BaseHTTPRequestHandler):
             if _within(rr, base) and _within(real, rr):
                 raise HttpError(403, "the ROM library is only reachable under /slot-roms")
         return fs, "/" + "/".join(parts)
+
+    def _roms_available(self):
+        """503 while the --roms-root folder is missing: unknown, not empty (a device must not act on it)."""
+        if self.server.roms_missing:
+            raise HttpError(503, "ROM library folder is not available on the server (drive missing?)",
+                            {"Retry-After": str(max(1, int(self.server.roms_wait_seconds)))})
 
     @staticmethod
     def _rom_rel(url):
@@ -850,8 +882,10 @@ class Handler(BaseHTTPRequestHandler):
     def h_get(self):
         self._read_body()
         if self.server.roms_on and self.path.split("?", 1)[0] == "/roms/index.json":
+            self._roms_available()
             return self._roms_index()
         if self.server.roms_on and self.path.split("?", 1)[0] in ("/roms", "/roms/"):
+            self._roms_available()
             return self._roms_page()
         fs, url = self._resolve(self.path)
         if self.command == "HEAD" and self.headers.get("Slot-Upload-Id") is not None \
@@ -1670,8 +1704,6 @@ def main(argv=None):
     if not users and not a.no_auth:
         ap.error("no users: give --htpasswd, --user/--password, or --no-auth")
     os.makedirs(a.root, exist_ok=True)
-    if a.roms_root and not a.no_roms and not os.path.isdir(a.roms_root):
-        ap.error("--roms-root %s is not an existing folder" % a.roms_root)
     if not a.roms_root and not a.no_roms:
         os.makedirs(os.path.join(a.root, "slot-roms"), exist_ok=True)  # the default ROM folder (10.1)
     srv = SaveServer((a.bind, a.port), a.root, users, a.max_mb << 20, roms_root=a.roms_root, roms=not a.no_roms,

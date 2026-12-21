@@ -125,7 +125,7 @@ Saves behave exactly as before. Stdlib only.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--roms-root DIR` | `<root>/slot-roms` | Real folder served at `/slot-roms` (for example `E:\ROMS`). Must exist; only the default folder is created at start. |
+| `--roms-root DIR` | `<root>/slot-roms` | Real folder served at `/slot-roms` (for example `E:\ROMS`, or a whole drive `E:\`). Only the default folder is created at start. If the folder is missing (drive unplugged) the server still starts and serves saves; `/slot-roms`, `/roms/` and `/roms/index.json` answer 503 with `Retry-After` until the folder appears (checked every 30 s), then the ROM library starts without a restart. |
 | `--roms-max-gb N` | 64 | Largest file accepted under `/slot-roms`. |
 | `--chunk-max-mb N` | 256 | Largest body of one PUT under `/slot-roms` (a whole-file PUT is one chunk, so it is also bounded by `--roms-max-gb`). |
 | `--max-mb N` | 80 | Unchanged: cap for everything outside `/slot-roms`. |

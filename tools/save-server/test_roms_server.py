@@ -1672,5 +1672,76 @@ class Test5DriveRoot(unittest.TestCase):
         self.assertEqual(fs, os.path.join(srv.root, "slot-saves", "a.srm"))
 
 
+class Test5MissingRomsRoot(unittest.TestCase):
+    """test5 review: a missing ROM drive must not stop the server (the boot loop would take saves down too)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = os.path.join(self.tmp.name, "data")
+        self.roms = os.path.join(self.tmp.name, "E-drive", "ROMS")  # not there yet: the drive is unplugged
+        os.makedirs(self.data)
+        self.srv = None
+
+    def tearDown(self):
+        if self.srv is not None:
+            stop(self.srv)
+        self.tmp.cleanup()
+
+    req = RomsBase.req
+
+    def test_main_does_not_exit_without_the_rom_folder(self):
+        seen = {}
+
+        def fake_serve(srv_self, *a, **k):
+            seen["roms_on"], seen["missing"] = srv_self.roms_on, srv_self.roms_missing
+        err = __import__("io").StringIO()
+        with mock.patch.object(save_server.SaveServer, "serve_forever", fake_serve), mock.patch("sys.stderr", err):
+            rc = save_server.main([self.data, "--user", "u", "--password", "p", "--port", "0",
+                                   "--roms-root", self.roms])
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen, {"roms_on": True, "missing": True})
+        self.assertIn("not available", err.getvalue())
+        self.assertFalse(os.path.exists(self.roms))  # never created: it is the user's drive, not ours
+
+    def test_saves_work_and_roms_come_back_when_the_drive_appears(self):
+        self.srv = start(self.data, roms_root=self.roms, roms_wait_seconds=0.05)
+        self.port = self.srv.server_address[1]
+        self.assertEqual(self.req("MKCOL", "/slot-saves")[0].status, 201)
+        self.assertEqual(self.req("PUT", "/slot-saves/a.srm", b"save")[0].status, 201)
+        for m, p in (("GET", "/roms/index.json"), ("GET", "/roms/"), ("PROPFIND", "/slot-roms/"),
+                     ("GET", "/slot-roms/psx/a.bin")):
+            r, _ = self.req(m, p, headers={"Depth": "1"})
+            self.assertEqual(r.status, 503, (m, p))
+            self.assertIsNotNone(r.getheader("Retry-After"))
+        self.assertFalse(os.path.exists(self.roms))
+        os.makedirs(self.roms)  # the drive is plugged in
+        end = time.time() + 5
+        while time.time() < end and self.srv.roms_missing:
+            time.sleep(0.02)
+        self.assertFalse(self.srv.roms_missing)
+        self.assertEqual(self.req("MKCOL", "/slot-roms/psx")[0].status, 201)
+        r, body = self.req("GET", "/roms/index.json")
+        self.assertEqual(r.status, 200)
+
+
+class Test5Copy(RomsBase):
+    """test5: COPY under /slot-roms is 405 even onto an existing destination (spec text updated); saves keep 412."""
+
+    def test_copy_status_codes(self):
+        self.mk("/slot-roms/psx")
+        self.create("/slot-roms/psx/a.bin", b"a")
+        self.create("/slot-roms/psx/b.bin", b"b")
+        r, _ = self.req("COPY", "/slot-roms/psx/a.bin", headers={"Destination": "/slot-roms/psx/b.bin"})
+        self.assertEqual(r.status, 405)
+        r, _ = self.req("COPY", "/slot-roms/psx/a.bin", headers={"Destination": "/slot-roms/psx/c.bin"})
+        self.assertEqual(r.status, 405)
+        self.assertEqual(rd(os.path.join(self.roms, "psx", "b.bin")), b"b")
+        self.mk("/slot-saves")
+        self.req("PUT", "/slot-saves/a.srm", b"1")
+        self.req("PUT", "/slot-saves/b.srm", b"2")
+        r, _ = self.req("COPY", "/slot-saves/a.srm", headers={"Destination": "/slot-saves/b.srm"})
+        self.assertEqual(r.status, 412)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

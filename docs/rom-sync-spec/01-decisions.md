@@ -10,7 +10,7 @@ If anything in another file of this folder disagrees with this page, this page w
 - **A5** Built into slot itself (not a separate app).
 - **A6** ROMs live at `slot-roms/<system>/...` beside `slot-saves/`, same auth and HTTPS (`tailscale serve`).
 - **A7** No version history and no per-file backups for ROMs (unlike saves).
-- **A8** Server: never deletes; DELETE and MOVE answer 405; the ETag is a content hash; PUT is conditional; COPY onto an existing file answers 412. It needs a raised or per-root upload cap, `Range` + `If-Range` on GET, resumable PUT with `.part` files, `Content-Range` and an atomic finish, a cheap ETag for multi-GB files (size + mtime + sampled hash), and a depth-listing PROPFIND.
+- **A8** Server: never deletes; DELETE and MOVE answer 405; the ETag is a content hash; PUT is conditional; COPY onto an existing file answers 412 (under `/slot-roms` every COPY answers 405, see 10-server.md). It needs a raised or per-root upload cap, `Range` + `If-Range` on GET, resumable PUT with `.part` files, `Content-Range` and an atomic finish, a cheap ETag for multi-GB files (size + mtime + sampled hash), and a depth-listing PROPFIND.
 - **A9** Server: JSON listing at `/roms/index.json` (system, path, size, etag, mtime) with filtering and ignore rules applied server-side; a read-only HTML page at `/roms/` with search and direct download links (Range supported), same auth.
 - **A10** Server: per-device request queue `_requests/<device>.json`, append-only for callers; the device clears its own entries. Ops: get, missing, sync.
 - **A11** Device status in `_devices/<device>/roms-status.json`: queued, running, done, failed.

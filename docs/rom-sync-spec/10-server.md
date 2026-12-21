@@ -6,7 +6,7 @@ Stdlib only, offline, Python 3.8+, one process serving both roots. Every existin
 | Option | Default | Meaning |
 |---|---|---|
 | `root` (positional) | required | Data directory, as today. `slot-saves/` lives in it. |
-| `--roms-root DIR` | `<root>/slot-roms` | The real folder served at `/slot-roms`. Andrew points it at his ROM folder (for example `E:\ROMS`). Created if missing only when it is the default. |
+| `--roms-root DIR` | `<root>/slot-roms` | The real folder served at `/slot-roms`. Andrew points it at his ROM folder (for example `E:\ROMS`, or a drive root `E:\`). Created if missing only when it is the default. A given folder that is missing at start (drive unplugged) does not stop the server: saves are served, `/slot-roms`, `/roms/` and `/roms/index.json` answer **503** with `Retry-After` (never an empty library), and the ROM library starts once the folder appears (checked every 30 s). |
 | `--roms-max-gb N` | 64 | Largest file accepted under `/slot-roms` (sum of a resumable upload). |
 | `--chunk-max-mb N` | 256 | Largest body of one PUT request under `/slot-roms`. |
 | `--max-mb N` | 80 | Unchanged: cap for everything outside `/slot-roms`. |
@@ -27,7 +27,7 @@ Server-private state, never served: `<roms-root>/.slot-server/` holding `parts/`
 | `slot-roms/_requests/<device>.json` | `If-Match` required, and the new list removes entries only (10.8) | The device clears its own done entries. Cap 1 MiB. |
 | `slot-roms/.slotignore` | never (403) | Edited on the PC only. |
 
-MKCOL under `/slot-roms` is allowed (a device may push to a new system folder or subfolder). COPY under `/slot-roms` is allowed with the existing no-overwrite rule (the clients do not use it).
+MKCOL under `/slot-roms` is allowed (a device may push to a new system folder or subfolder). COPY under `/slot-roms` (as source or destination) answers **405** "COPY is not available under slot-roms", also when the destination exists (405, not 412: the method is refused before any destination check); ROM Sync never copies on the server. COPY between `/slot-saves` and `/slot-roms` is 403. Under `/slot-saves`, COPY onto an existing file stays 412.
 
 ## 3. Upload caps
 `_read_body` takes the cap from the target: `--chunk-max-mb` for a PUT under `/slot-roms` (a plain PUT of a whole file is one chunk, so whole-file PUTs over 256 MiB must use the resumable protocol), `--max-mb` elsewhere. The total of a resumable upload is checked against `--roms-max-gb` when the session starts (from `Content-Range`'s total) and again at the finish. Free disk space is checked at session start: total + 1 GiB margin must be free on the roms volume, else **507 Insufficient Storage**.
