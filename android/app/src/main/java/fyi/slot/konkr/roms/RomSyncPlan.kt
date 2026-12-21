@@ -185,6 +185,23 @@ internal fun serverShelfDirs(files: List<RomServerFile>): Set<String> =
         .map { it.path.substringBefore('/').lowercase(Locale.ROOT) }.toSet()
 
 /** The Platform::dir_name list: the folders a device has a shelf for (30-operations.md 1). */
+/**
+ * The ONE folder that holds system [dir] on this device (test5: the sync passes and the Server Library both use this
+ * rule through RomLocal, so they never disagree about which files are here): the system's own folder ([own]) when
+ * chosen; else the first All Systems folder ([all], in Library order) with a sub-folder of that name in any case
+ * ([subDirs] lists a tree's sub-folder names); else the lower-case name under the first All Systems folder. Null when
+ * no folder is chosen. Returns (tree, prefix), prefix "" for an own folder. A same-named sub-folder in a later All
+ * Systems folder is not synced (it would otherwise be scanned by one side and downloaded into by the other).
+ */
+internal fun romFolderFor(dir: String, own: String?, all: List<String>, subDirs: (String) -> List<String>): Pair<String, String>? {
+    if (own != null) return own to ""
+    for (t in all) {
+        val hit = subDirs(t).firstOrNull { it.equals(dir, ignoreCase = true) }
+        if (hit != null) return t to hit
+    }
+    return all.firstOrNull()?.let { it to dir.lowercase(Locale.ROOT) }
+}
+
 internal val ROM_SLOT_SYSTEMS: Set<String> = setOf(
     "gba", "gb", "gbc", "nes", "snes", "md", "psx", "tgcd", "psp", "n64", "ps2", "neogeo", "fds", "saturn", "dreamcast", "ngp", "ws")
 
@@ -295,6 +312,36 @@ internal object RomSyncPlan {
      * UPDATED_ON_SERVER files, resolves conflicts, never pushes, and clears removed-here for what it fetches.
      */
     fun planGet(inp: RomPlanInput, unitIds: Set<String>): RomPlan = Planner(inp, unitIds).run()
+
+    /**
+     * The CONFLICT actions whose local renames may run for a request whose [filter] selects actions (test5): only a
+     * conflict the request picks itself, or whose server copy (GET/UPDATE of a moved path) or moved copy (PUSH of a
+     * new path) it picks. A `missing` request never picks one, so it never renames a game it does not fetch or push.
+     */
+    fun conflictsToApply(actions: List<RomAction>, filter: (RomAction) -> Boolean): List<RomAction> {
+        val getKeys = HashSet<String>()
+        val pushKeys = HashSet<String>()
+        for (a in actions) {
+            if (!filter(a)) continue
+            if (a.op == RomOp.GET || a.op == RomOp.UPDATE) getKeys.add(romKey(a.path))
+            if (a.op == RomOp.PUSH) pushKeys.add(romKey(a.path))
+        }
+        return actions.filter { a ->
+            a.op == RomOp.CONFLICT && (filter(a) || a.moves.any { (from, to) -> romKey(from) in getKeys || romKey(to) in pushKeys })
+        }
+    }
+
+    /**
+     * After a conflict rename moved [moves] aside: drops the index entries of the old paths (test5). The file there is
+     * gone until the server copy lands (the download records a fresh entry), so the next pass sees it as missing,
+     * never as removed on this device. Returns true when an entry went. Both rename paths (sync passes and the Server
+     * Library) call it for the moves that succeeded.
+     */
+    fun forgetMoved(index: RomSyncIndex, moves: List<Pair<String, String>>): Boolean {
+        var any = false
+        for ((from, _) in moves) if (index.remove(from) != null) any = true
+        return any
+    }
 
     /** What to store after the first-push answer: [uploadNow] pushes, [keep] adds the files to local-only. */
     enum class FirstPushAnswer { UPLOAD, NOT_NOW, KEEP_LOCAL }
@@ -551,7 +598,8 @@ internal object RomSyncPlan {
                 val folder = conflictFolder(dir, u.title, inp.device, taken)
                 val moves = ArrayList<Pair<String, String>>()
                 var total = 0L
-                for (f in u.files) {
+                // Data files first, the sheet last (test5): the order of the GETs and PUSHes below follows the moves.
+                for (f in u.files.sortedWith(compareBy<String>({ pushRank(it) }).thenComparator { a, b -> RomNames.CP_ORDER.compare(a, b) })) {
                     val rel = if (dir.isEmpty()) f else f.substring(dir.length + 1)
                     val to = "$folder/$rel"
                     moves.add(f to to)
@@ -608,6 +656,7 @@ internal object RomSyncPlan {
             val ordered = downloads.sortedWith(
                 compareBy<RomAction>({ unitSize[it.unit ?: it.path] ?: 0L })
                     .thenBy { it.unit ?: it.path }
+                    .thenBy { pushRank(it.path) }   // inside a unit: data files first, the sheet last (test5)
                     .thenComparator { a, b -> RomNames.CP_ORDER.compare(a.path, b.path) })
             // Space check (2.5).
             val kept = ArrayList<RomAction>()

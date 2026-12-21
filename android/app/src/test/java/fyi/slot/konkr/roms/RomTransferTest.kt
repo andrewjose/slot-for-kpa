@@ -68,6 +68,7 @@ class RomTransferTest {
         val part = File(target("G.chd").parentFile, ".G.chd.slot-part")
         part.parentFile.mkdirs()
         part.writeBytes(data.copyOfRange(0, 400_000))                                  // what really reached the disk
+        File(part.parentFile, RomTargets.partTagName("G.chd")).writeText(dav.etagOf("slot-roms/psx/G.chd")!!)  // of this copy (test5)
         assertEquals(RomRunResult.IDLE, engine(q).run())
         assertEquals(1, dav.rangeCalls.size)
         assertEquals(400_000L, dav.rangeCalls[0].offset)                               // Range from the part's real size
@@ -84,6 +85,7 @@ class RomTransferTest {
         // crash between "target -> .slot-old" and "part -> target": old copy is aside, no target, complete part
         File(dir, ".H.sfc.slot-old").writeBytes(romBytes(1000, seed = 1))
         File(dir, ".H.sfc.slot-part").writeBytes(fresh)
+        File(dir, RomTargets.partTagName("H.sfc")).writeText(dav.etagOf("slot-roms/snes/H.sfc")!!)   // its record (test5)
         add(q, "snes/H.sfc", fresh, op = "update")
         assertEquals(RomRunResult.IDLE, engine(q).run())
         assertArrayEquals(fresh, target("H.sfc").readBytes())
@@ -207,6 +209,7 @@ class RomTransferTest {
         val part = File(target("G.chd").parentFile, ".G.chd.slot-part")
         part.parentFile.mkdirs()
         part.writeBytes(old.copyOfRange(0, 300_000))
+        File(part.parentFile, RomTargets.partTagName("G.chd")).writeText(etagThen!!)   // recorded when the old copy came in
         assertEquals(RomRunResult.IDLE, engine(q).run())
         assertEquals(1, dav.rangeCalls.size)
         assertEquals(300_000L, dav.rangeCalls[0].offset)

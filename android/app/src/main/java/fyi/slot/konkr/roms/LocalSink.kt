@@ -45,6 +45,13 @@ internal object RomTargets {
 
     fun partName(finalName: String): String = ".$finalName.slot-part"
     fun oldName(finalName: String): String = ".$finalName.slot-old"
+
+    /**
+     * test5: the record beside a part file of the server copy (its ETag) the part's bytes came from. A part is
+     * continued only when this record matches the queue item's ETag (sent as `If-Range`). Its name ends in
+     * `.slot-part`, so every scan, ignore rule and the 7-day sweep treat it like the part itself.
+     */
+    fun partTagName(finalName: String): String = ".$finalName.slot-etag.slot-part"
 }
 
 /** A read handle: size plus positioned reads, closed when done. */
@@ -189,10 +196,14 @@ internal class FileRomFiles : RomFiles {
 internal object RomPartSweep {
     const val MAX_AGE_MS: Long = 7L * 24 * 60 * 60 * 1000
     private const val SUFFIX = ".slot-part"
+    private const val TAG = ".slot-etag"
 
-    /** `.Game.chd.slot-part` -> `Game.chd`, or null when [name] is not a part file. */
-    fun finalNameOf(name: String): String? =
-        if (name.length > SUFFIX.length + 1 && name.startsWith(".") && name.endsWith(SUFFIX)) name.substring(1, name.length - SUFFIX.length) else null
+    /** `.Game.chd.slot-part` (and its record `.Game.chd.slot-etag.slot-part`) -> `Game.chd`, or null when [name] is not a part file. */
+    fun finalNameOf(name: String): String? {
+        if (!(name.length > SUFFIX.length + 1 && name.startsWith(".") && name.endsWith(SUFFIX))) return null
+        val inner = name.substring(1, name.length - SUFFIX.length)
+        return if (inner.endsWith(TAG) && inner.length > TAG.length) inner.substring(0, inner.length - TAG.length) else inner
+    }
 
     /** True when the part [name] last written at [mtime] may go: old enough and its final file not in [keep] (lower-case keys). */
     fun stale(name: String, mtime: Long, nowMs: Long, finalKey: String, keep: Set<String>): Boolean {

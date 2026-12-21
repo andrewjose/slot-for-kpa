@@ -12,7 +12,10 @@ import fyi.slot.konkr.SlotToast
 import fyi.slot.konkr.roms.RomCleanUp
 import fyi.slot.konkr.roms.RomCleanUpItem
 import fyi.slot.konkr.roms.RomCleanUpResult
+import fyi.slot.konkr.roms.RomHash
 import fyi.slot.konkr.roms.RomIndexEntry
+import fyi.slot.konkr.roms.RomLocalNow
+import fyi.slot.konkr.roms.RomTargets
 import fyi.slot.konkr.roms.RomSyncPlan
 import fyi.slot.konkr.roms.RomSyncStore
 import fyi.slot.konkr.roms.RomServerIndexCache
@@ -58,7 +61,7 @@ internal class RomCleanUpPage(
             try {
                 val index = store.loadIndex(serverKey()).value
                 val cache = store.loadServerIndex().value
-                result = RomCleanUp.load(index, cache, System.currentTimeMillis(), fetchListing, isIgnored)
+                result = RomCleanUp.load(index, cache, System.currentTimeMillis(), fetchListing, isIgnored, localNow = { localNow(it) })
                 if (result is RomCleanUpResult.Ready && result.refreshed) store.saveServerIndex(result.cache)
             } catch (e: Exception) {
                 Log.e(TAG, "Clean Up ROMs check failed", e)
@@ -74,8 +77,8 @@ internal class RomCleanUpPage(
         when (result) {
             is RomCleanUpResult.Unavailable -> message("CLEAN UP ROMS", result.reason, then)
             is RomCleanUpResult.Ready ->
-                if (result.items.isEmpty()) message("CLEAN UP ROMS", RomCleanUp.EMPTY_TEXT, then)
-                else list(result.items, then)
+                if (result.items.isEmpty()) message("CLEAN UP ROMS", RomCleanUp.EMPTY_TEXT + keptNote(result.kept), then)
+                else list(result.items, result.kept, then)
         }
     }
 
@@ -85,11 +88,16 @@ internal class RomCleanUpPage(
         d.show()
     }
 
-    private fun list(items: List<RomCleanUpItem>, then: () -> Unit) {
+    /** test5: games the server no longer has but that changed here; never offered for removal. */
+    private fun keptNote(kept: List<RomCleanUpItem>): String =
+        if (kept.isEmpty()) "" else "\n\nKept (" + RomCleanUp.KEPT_TEXT.lowercase() + "): " +
+            kept.take(5).joinToString(", ") { it.title } + (if (kept.size > 5) " and ${kept.size - 5} more" else "") + "."
+
+    private fun list(items: List<RomCleanUpItem>, kept: List<RomCleanUpItem>, then: () -> Unit) {
         val selected = BooleanArray(items.size)
         val d = SlotModalDialog(activity, "NO LONGER ON THE SERVER",
-            "These games came from the server and it no longer has them. Tick what to remove from this device.",
-            messageLines = 3, scrollButtons = true, onDismiss = then)
+            "These games came from the server and it no longer has them. Tick what to remove from this device." + keptNote(kept),
+            messageLines = if (kept.isEmpty()) 3 else 6, scrollButtons = true, onDismiss = then)
         val cards = ArrayList<SlotModalDialog.Card>()
         items.forEachIndexed { i, item ->
             val card = d.addCard(cardLines(item, false)) {
@@ -125,7 +133,7 @@ internal class RomCleanUpPage(
             worker.execute {
                 try {
                     val index = store.loadIndex(serverKey()).value
-                    val report = RomCleanUp.remove(chosen, index, store) { deleteLocal(it) }
+                    val report = RomCleanUp.remove(chosen, index, store, localNow = { localNow(it) }) { deleteLocal(it) }
                     val text = if (report.failedPaths.isEmpty())
                         "Removed ${report.removedFiles} file(s), freed ${RomSyncPlan.fmt(report.freedBytes)}."
                     else "Removed ${report.removedFiles} file(s); ${report.failedPaths.size} could not be deleted and stay listed."
@@ -139,6 +147,15 @@ internal class RomCleanUpPage(
             }
         }
         c.show()
+    }
+
+    /** The device copy of [e] now (test5): size, mtime and a lazy hash; null when the entry has no local reference. */
+    private fun localNow(e: RomIndexEntry): RomLocalNow? {
+        val ref = e.local ?: return null
+        val files = RomRuntime.files(activity)
+        val sink = files.sinkFor(ref)
+        val name = RomTargets.parse(ref).name
+        return RomLocalNow(sink.size(name), files.mtimeOf(ref)) { sink.openRead(name)?.use { RomHash.contentHash(it) } }
     }
 
     /** True when the file is gone afterwards (deleted now or already absent). Never throws. */

@@ -910,9 +910,17 @@ class ServerLibraryActivity : Activity() {
             try {
                 val failedFrom = HashSet<String>()
                 val failedTo = HashSet<String>()
+                val moved = ArrayList<Pair<String, String>>()
                 for (a in plan.actions) {
                     if (a.op != RomOp.CONFLICT) continue
-                    for ((from, to) in a.moves) if (!device.rename(from, to)) { failedFrom.add(romKey(from)); failedTo.add(romKey(to)) }
+                    for ((from, to) in a.moves) {
+                        if (device.rename(from, to)) moved.add(from to to) else { failedFrom.add(romKey(from)); failedTo.add(romKey(to)) }
+                    }
+                }
+                // The moved path holds nothing until the server copy lands (test5): forget its entry now, or a later pass
+                // (download failed or still queued) would read the game as removed on this device.
+                if (moved.isNotEmpty()) {
+                    try { store.editIndex(serverKey) { RomSyncPlan.forgetMoved(it, moved) } } catch (e: Exception) { Log.w(TAG, "index not updated after a conflict rename") }
                 }
                 if (failedFrom.isNotEmpty()) toast("${failedFrom.size} file(s) could not be renamed for a conflict and were left alone.")
                 val actions = plan.actions.filter { a ->

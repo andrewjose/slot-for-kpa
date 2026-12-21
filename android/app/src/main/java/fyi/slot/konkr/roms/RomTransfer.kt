@@ -53,8 +53,10 @@ internal interface RomTransferListener {
  *   with [sleep]) and the download resumes from the part file; WIFI and CHARGING make [run] return WAITING.
  * - Network failures back off [BACKOFF_MS] then fail the file for this run; 401 stops the run; 404 on a download drops
  *   the item; 413 and 507 fail it with the server's reason; 412 on a push asks for a re-plan.
- * - A download resumes from the part file's real size (`Range` + `If-Range`); a 200 answer restarts it. A part with no
- *   known ETag to send as `If-Range` is never continued (it could splice two versions): it starts again from 0. The
+ * - A download resumes from the part file's real size (`Range` + `If-Range`); a 200 answer restarts it. A part is
+ *   continued only when the ETag recorded beside it ([RomTargets.partTagName], written when its first byte arrives)
+ *   is this item's ETag (test5): a part of another server copy, or with no record, starts again from 0 (it could
+ *   splice two versions, and above 64 MiB the content hash only samples the file). The
  *   first answer's ETag is stored at once; when it differs from the planned one the expected hash and size are taken
  *   from that answer (the ETag carries the hash), so a server copy that changed restarts cleanly instead of failing.
  * - Just before a download becomes visible the local file is checked again: `get` and `conflict` are create-only (a
@@ -120,6 +122,9 @@ internal class RomTransferEngine(
     fun cancelCurrent() { cancelCurrent = true }
 
     private val retries = HashMap<String, Int>()
+
+    /** Where the item stood at its last network failure: bytes moved since then start the retry count again (test5). */
+    private val retryAt = HashMap<String, Long>()
     private val verifyRetries = HashMap<String, Int>()
     private val yieldStreak = HashMap<String, Int>()
 
@@ -197,6 +202,7 @@ internal class RomTransferEngine(
                 }
                 is Step.Done -> {
                     retries.remove(item.id)
+                    retryAt.remove(item.id)
                     yieldStreak.remove(item.id)
                     val done = queue.setState(item.id, RomQState.DONE) ?: item
                     listener.onItemDone(done)
@@ -233,6 +239,10 @@ internal class RomTransferEngine(
                     return RomRunResult.NO_SPACE
                 }
                 is Step.Transient -> {
+                    val at = queue.get(item.id)?.offset ?: 0L
+                    val last = retryAt[item.id]
+                    if (last != null && at > last) retries.remove(item.id)   // it moved since the last failure: not stuck
+                    retryAt[item.id] = at
                     val n = retries[item.id] ?: 0
                     if (n < BACKOFF_MS.size) {
                         retries[item.id] = n + 1
@@ -248,6 +258,7 @@ internal class RomTransferEngine(
                         sleep(BACKOFF_MS[n])
                     } else {
                         retries.remove(item.id)
+                        retryAt.remove(item.id)
                         val msg = if (step.failure is DavFailure.Conflict) BUSY_TEXT.replace(", trying again", "")
                             else "Network problem: " + describe(step.failure)
                         val f = queue.setState(item.id, RomQState.FAILED, msg) ?: item
@@ -285,9 +296,10 @@ internal class RomTransferEngine(
         while (true) {
             var have = sink.size(part)
             if (have < 0) have = 0
-            if (item.size > 0 && have > item.size) { sink.delete(part); have = 0 }
-            // No validator for If-Range: continuing could splice an old part onto a changed file. Start over.
-            if (have > 0 && item.etag == null) { sink.delete(part); have = 0 }
+            if (item.size > 0 && have > item.size) { dropPart(sink, finalName); have = 0 }
+            // Continue only a part of this very server copy (test5): no validator, or a part recorded for another ETag
+            // (an older Get of a file that changed since), could splice two versions. Start over.
+            if (have > 0 && (item.etag == null || partTag(sink, finalName) != item.etag)) { dropPart(sink, finalName); have = 0 }
             if (item.size > 0 && have < item.size) {
                 val need = item.size - have + SPACE_MARGIN
                 val free = sink.freeBytes()
@@ -302,7 +314,7 @@ internal class RomTransferEngine(
                 when (result) {
                     is Fetched.Failure -> return result.step
                     is Fetched.Restart -> {
-                        sink.delete(part)
+                        dropPart(sink, finalName)
                         if (++restarts > 2) return Step.Failed("The server keeps refusing to continue this download")
                         continue
                     }
@@ -326,7 +338,7 @@ internal class RomTransferEngine(
                 if (h == null || !h.equals(item.hash, ignoreCase = true)) problem = "hash"
             }
             if (problem != null) {
-                sink.delete(part)
+                dropPart(sink, finalName)
                 val n = verifyRetries[item.id] ?: 0
                 if (n < 1) {
                     verifyRetries[item.id] = n + 1
@@ -355,10 +367,32 @@ internal class RomTransferEngine(
                 }
             }
             sink.finish(part, finalName, exists)
+            try { sink.delete(RomTargets.partTagName(finalName)) } catch (_: IOException) {}
             queue.update(item.id) { it.copy(offset = got) }
             listener.onProgress(item, got, got)
             return Step.Done
         }
+    }
+
+    /** The ETag recorded beside the part of [finalName], or null (no record, unreadable). */
+    private fun partTag(sink: LocalSink, finalName: String): String? = try {
+        val n = RomTargets.partTagName(finalName)
+        val sz = sink.size(n)
+        if (sz <= 0L || sz > 4096L) null else sink.openRead(n)?.use { String(it.readAt(0L, sz.toInt()), Charsets.UTF_8) }
+    } catch (e: IOException) {
+        null
+    }
+
+    /** Records [tag] as the server copy a part starting at byte 0 comes from (no tag: no record, so it is never continued). */
+    private fun writePartTag(sink: LocalSink, finalName: String, tag: String?) {
+        val n = RomTargets.partTagName(finalName)
+        sink.delete(n)
+        if (tag != null) sink.openAppend(n).use { it.write(tag.toByteArray(Charsets.UTF_8)) }
+    }
+
+    private fun dropPart(sink: LocalSink, finalName: String) {
+        sink.delete(RomTargets.partName(finalName))
+        try { sink.delete(RomTargets.partTagName(finalName)) } catch (_: IOException) {}
     }
 
     private sealed class Fetched {
@@ -398,6 +432,8 @@ internal class RomTransferEngine(
                     badStart = true
                     throw IOException("the server continued at the wrong byte")
                 }
+                // A part that starts now records which server copy its bytes are (test5), before the first byte lands.
+                if (written == 0L) writePartTag(sink, item.target.let { RomTargets.parse(it).name }, tag)
                 out = sink.openAppend(part)
             }
 

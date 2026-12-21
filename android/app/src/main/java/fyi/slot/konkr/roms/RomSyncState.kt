@@ -2,9 +2,7 @@ package fyi.slot.konkr.roms
 
 import java.io.File
 import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.Locale
 
 /**
@@ -434,14 +432,7 @@ internal class RomSyncStore(private val dir: File) {
     }
 
     private fun save(name: String, json: Map<String, Any?>) {
-        dir.mkdirs()
-        val tmp = File(dir, ".$name.tmp")
-        tmp.writeText(RomJson.write(json) + "\n", Charsets.UTF_8)
-        try {
-            Files.move(tmp.toPath(), File(dir, name).toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: AtomicMoveNotSupportedException) {
-            Files.move(tmp.toPath(), File(dir, name).toPath(), StandardCopyOption.REPLACE_EXISTING)
-        }
+        RomAtomicFile.write(File(dir, name), RomJson.write(json) + "\n")
     }
 
     /** Loads the index for [server]; a different recorded server clears every base (and is saved). */

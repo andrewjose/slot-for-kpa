@@ -78,3 +78,18 @@ Review findings fixed, one commit each, each with a test that failed first:
 
 Tests after: test_roms_server 93, test_save_server 32, test_romsync_common 6, test_slotignore 8 (139 OK); test_slot_roms 27 OK; check_vectors `ignore 38, hash 6, units 7, match 20; failures 0`.
 Not done / open: with a drive-root ROM folder the index also lists whatever else is on the drive (e.g. `System Volume Information`, the save server's own data folder if it lives there) unless `.slotignore` excludes it; a ROM folder that disappears while the server runs is not detected (only at start); run-at-boot.bat change not run on Windows.
+
+## test5 Kotlin review fixes (2026-12-20, branch `t5-kt` from `fix/ws-ngp-labels` 87152791)
+Android side only (`android/`); the Python side (tools/, its docs) is a separate branch. One commit per item, all `[skip ci]`:
+1. Sheet barrier: a sheet waits until every data file of its unit/folder is done (paused/failed hold it with "Waiting for its data files"; a data file that leaves the queue unfinished fails its sheets); conflict sets and downloads ordered data first. Commit also fixes `RomSyncPlanTest.conflictMovesACueBinSetIntoAFolder` to assert the push order (item 9).
+2. Clean Up compares each file with its index base (cached hash or computed); changed games are `kept`, never removable; `remove` re-checks.
+3. Download parts carry a `.<name>.slot-etag.slot-part` ETag record; resume only when it equals the item's ETag.
+4. `RomSyncPlan.conflictsToApply`: a request renames only conflicts it fetches or pushes (`missing` never).
+5. `RomSyncPlan.forgetMoved` after each successful conflict rename (Server Library too): a failed download is read as missing, not removed-here. Chosen over "edit the index after the download": keeping the old entry until then is exactly what makes the next pass record removed-here.
+6. `romFolderFor` + `RomLocal.folders/scan/hasEntries` shared by `ServerLibraryDevice`.
+7. `RomAtomicFile.write` (tmp, fsync, atomic rename, folder fsync) for queue, requests and every store file.
+8. `RomTransferGate.playing = false` in `MainActivity.onPause/onDestroy`; retry count resets when the item's offset moved.
+
+Tests: pure JVM (Gradle-bundled kotlinc 2.0.21 + JUnit 4.13.2, script `/home/claude/wp13-build/run-t5.sh` pointing at the worktree): 137 OK = 118 before + `RomTest5Test` 18 + 1 new in `RomSyncPlanTest`. IgnoreRulesTest/RomHashTest/RomNamesTest/RomUnitsTest need org.json: CI only. `roms/*.kt` + `roms/android/*.kt` type-check against the hand-written stubs with 0 errors (`tc5.sh`); `MainActivity.kt` is not in the stub check (2 one-line assignments), CI compiles it.
+
+Device checks for test5: see `docs/rom-sync.md` D11 ("test5, not verified on a device").
