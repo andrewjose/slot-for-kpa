@@ -93,3 +93,8 @@ Android side only (`android/`); the Python side (tools/, its docs) is a separate
 Tests: pure JVM (Gradle-bundled kotlinc 2.0.21 + JUnit 4.13.2, script `/home/claude/wp13-build/run-t5.sh` pointing at the worktree): 137 OK = 118 before + `RomTest5Test` 18 + 1 new in `RomSyncPlanTest`. IgnoreRulesTest/RomHashTest/RomNamesTest/RomUnitsTest need org.json: CI only. `roms/*.kt` + `roms/android/*.kt` type-check against the hand-written stubs with 0 errors (`tc5.sh`); `MainActivity.kt` is not in the stub check (2 one-line assignments), CI compiles it.
 
 Device checks for test5: see `docs/rom-sync.md` D11 ("test5, not verified on a device").
+
+## test5 round 2 server (2026-12-20, branch `t6-py` from `t5-int` 9ad3429d)
+Python side only. Items: **F1** `RomTree.unreadable` is now filtered through the server ignore rules (`IndexState._ignores_dir`, same `ignore_check` as `walk_infinity`), so an unreadable `System Volume Information/` or `.slotignore`d folder no longer makes the index `complete:false`, stale on every refresh or a PROPFIND-infinity 503; non-ignored unreadable still does. **F5** `SaveServer.roms_lost()`: an explicit `--roms-root` that vanishes at runtime gives 503 + Retry-After on ROM requests and `_hash_flush`/`parts_save` skip writing, so nothing is recreated. **Nits** (a) `/slot-roms:...` NTFS stream aliases are 403 outside the ROM branch; (b) a missing root warns on stderr every 5 min (`roms_warn_seconds`); (c) a missing root is not realpath'd until it appears.
+Tests: 146 OK in total (test_roms_server 100); test_slot_roms 27 OK; check_vectors failures 0; both romsync_common.py copies identical.
+Not verified: real Windows/NTFS (stream alias, System Volume Information ACL) and a real unmount; simulated with mocks and rmtree.
