@@ -22,7 +22,26 @@ internal object PersonalLabels {
     const val VERSION_ASSET = "$DIR/version.txt"
 
     /** HomeCartLabels' state key, per bundle: set once this bundle's labels were queued. */
-    fun resetKey(version: String): String = "_pocket_labels_" + version.ifBlank { "none" }
+    fun resetKey(version: String): String = "_pocket_labels_" + version.ifBlank { "none" } + "_$LOGIC"
+
+    /** Bump when the matching below changes: the pocket carts are looked at again once. */
+    const val LOGIC = 2
+
+    /** A translated or hacked cart's title match must score at least this ... */
+    const val TITLE_FLOOR = 0.58
+    /** ... and only picks this close to the best one are tried (a game's revisions score alike). */
+    const val TITLE_BAND = 0.06
+
+    /**
+     * The official checksums whose bundled scan a cart with no scan of its own may wear, from
+     * ArtGuess's ranked (score, crc) picks, best first: the best pick and its near-equals.
+     * Another game scoring far below the best is never used (a wrong picture is worse than text).
+     */
+    fun titleCandidates(picks: List<Pair<Double, String?>>): List<String> {
+        val top = picks.firstOrNull()?.first ?: return emptyList()
+        val floor = maxOf(TITLE_FLOOR, top - TITLE_BAND)
+        return picks.filter { it.first >= floor }.mapNotNull { it.second }
+    }
 
     private val crcShape = Regex("[0-9A-F]{8}")
 

@@ -48,8 +48,8 @@ class PersonalLabelsTest {
     }
 
     @Test fun resetKeyNamesTheBundle() {
-        assertEquals("_pocket_labels_none", PersonalLabels.resetKey(""))
-        assertEquals("_pocket_labels_ab12", PersonalLabels.resetKey("ab12"))
+        assertEquals("_pocket_labels_none_2", PersonalLabels.resetKey(""))
+        assertEquals("_pocket_labels_ab12_2", PersonalLabels.resetKey("ab12"))
     }
 
     @Test fun onlyALabelEqualToTheAutomaticCopyIsReplaceable() {
@@ -63,5 +63,18 @@ class PersonalLabelsTest {
         assertFalse(PersonalLabels.isUnchangedAuto(java.io.File(real, "none.png"), real, listOf("AAAAAAAA")))
         label.writeBytes(png)
         assertFalse(PersonalLabels.isUnchangedAuto(label, real, emptyList()))
+    }
+
+    @Test fun titleCandidatesTakeTheBestPickAndItsNearEquals() {
+        // Real scores for "Digimon Adventure 02 - Tag Tamers (English v1.4.5)".
+        val picks = listOf(1.04 to "AAAAAAAA", 1.03 to "BBBBBBBB", 0.81 to "CCCCCCCC")
+        assertEquals(listOf("AAAAAAAA", "BBBBBBBB"), PersonalLabels.titleCandidates(picks))
+    }
+
+    @Test fun aLowScoringBestPickIsStillUsedAboveTheFloorButNeverBelow() {
+        assertEquals(listOf("AAAAAAAA"), PersonalLabels.titleCandidates(listOf(0.60 to "AAAAAAAA", 0.55 to "BBBBBBBB")))
+        assertTrue(PersonalLabels.titleCandidates(listOf(0.53 to "AAAAAAAA", 0.52 to "BBBBBBBB")).isEmpty())
+        assertTrue(PersonalLabels.titleCandidates(emptyList()).isEmpty())
+        assertEquals(listOf("BBBBBBBB"), PersonalLabels.titleCandidates(listOf(0.9 to null, 0.89 to "BBBBBBBB")))
     }
 }

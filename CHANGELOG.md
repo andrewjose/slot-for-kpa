@@ -2,6 +2,10 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## Unreleased (next version)
+
+- **Pocket carts: a translated or hacked WonderSwan / Neo Geo Pocket game wears the original game's scan (personal build).** A cart whose checksum matches no official dump (a fan translation, hack or renamed dump) is matched by its file name against the official game list; when a name is close enough and the personal build holds that game's scan, the cart shows it and the shelf adds the file name (it is another dump's label). Close revisions of one game are tried together; a name that is not close stays a text label. On Andrew's 52 WonderSwan files this matches 45 (the other 7 have no scan or no close name). The public APK holds no scans and never runs this. Details: `docs/ws-ngp.md` (Labels, title match). Tested offline on pure-JVM `ArtGuess` + `PersonalLabelsTest`; the on-device flow is not tested yet.
+
 ## v3.1.0 (2026-12-20)
 
 Kotlin is built by CI only (not built locally). What was run on a device (an Odin 3 Portal handheld, personal test builds): ROM Sync in the test3 and test4 builds and a subset of the device checklist in test5; WonderSwan pocket-cart labels and the Saturn region fix in test6. **Not verified on a device:** the ROM Sync fixes below beyond those checks, and Neo Geo Pocket labels (see Known issues). Overview at three levels: `docs/rom-sync.md`; device test list: `docs/rom-sync-spec/device-checklist.md`.

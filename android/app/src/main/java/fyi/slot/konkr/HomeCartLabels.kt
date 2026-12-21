@@ -699,9 +699,10 @@ internal object HomeCartLabels {
                             shouldContinue: () -> Boolean): Pair<Media, ByteArray>? {
         guessUnavailable = false
         guessExact = false
-        // A WonderSwan or Neo Geo Pocket cart with no scan of its own keeps a text
-        // label: another box letterboxed onto the cart read as the wrong picture.
-        if (rom.platform in ArtCatalogs.cartThumbRepos) return null
+        // A WonderSwan or Neo Geo Pocket cart with no scan of its own keeps a text label
+        // (another box letterboxed onto the cart read as the wrong picture), unless a personal
+        // build holds the scan of the official game it is a translation or hack of.
+        if (rom.platform in ArtCatalogs.cartThumbRepos) return guessBundled(context, rom, shouldContinue)
         // No DAT names this shelf's games at all: a final miss, not an outage.
         if (!ArtCatalogs.hasCartCatalog(rom.platform)) return null
         val region = when (preferredRegion(rom)) { "U" -> "USA"; "E" -> "EUROPE"; "J" -> "JAPAN"; else -> null }
@@ -722,6 +723,34 @@ internal object HomeCartLabels {
                 Log.w(TAG, "Own art set lookup failed for a guess", error); null
             }
             if (found != null) return found
+        }
+        return null
+    }
+
+    private fun openAsset(context: Context): (String) -> java.io.InputStream? = { path ->
+        try { context.assets.open(path) } catch (_: java.io.IOException) { null }
+    }
+
+    /**
+     * A translated or hacked pocket cart (its checksum matches no official dump): the bundled
+     * scan of the official game its name most likely is (ArtGuess against the No-Intro list).
+     * Null with no network at all when the build holds no scans (the public APK).
+     */
+    private fun guessBundled(context: Context, rom: Rom, shouldContinue: () -> Boolean): Pair<Media, ByteArray>? {
+        val open = openAsset(context)
+        if (open(PersonalLabels.VERSION_ASSET)?.use { true } != true) return null
+        if (!ArtCatalogs.hasCartCatalog(rom.platform)) return null
+        val region = when (preferredRegion(rom)) { "U" -> "USA"; "E" -> "EUROPE"; "J" -> "JAPAN"; else -> null }
+        val picks = try {
+            CartGuess.ranked(context, rom.platform, rom.filename.ifBlank { rom.title }, null,
+                listOf(rom.headerTitle), region, shouldContinue)
+        } catch (error: Exception) {
+            Log.w(TAG, "Guess unavailable for ${rom.title.take(60)}", error); null
+        }
+        if (picks == null) { guessUnavailable = true; return null }
+        for (crc in PersonalLabels.titleCandidates(picks.map { it.score to it.known.crc })) {
+            val bytes = PersonalLabels.find(open, rom.platform, listOf(crc)) ?: continue
+            return Media("support-texture", PERSONAL, "personal:${rom.platform}") to bytes
         }
         return null
     }
