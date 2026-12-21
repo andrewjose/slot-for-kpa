@@ -155,7 +155,27 @@ class ImportPlanTest {
         assertKept(compare(save(1), base, save(2, 4_096), base + hour), "size differs")
     }
 
-    @Test fun aSaveThatCannotBeReadIsDifferent() {
+    @Test fun aClockIsNotPutBesideASaveThatIsKept() {
+        val g = testGame("G.gb", "Gambatte", platform = "GB")
+        place(g)
+        store.put("Gambatte/G.srm", save(1), mtime = base)
+        for (withClock in listOf(false, true)) {
+            if (withClock) store.put("Gambatte/G.rtc", save(3, 64), mtime = base)
+            fun of(saveTime: Long) = plan(archive(listOf(
+                Spec("Gambatte", "G", "srm", save(2), saveTime, platform = "GB"),
+                Spec("Gambatte", "G", "rtc", save(4, 64), base + hour, platform = "GB"),
+            )), listOf(g))
+            for (kept in listOf(base, base - hour)) {
+                val p = of(kept)
+                assertEquals(ImportClass.DIFFERENT, p.items.single { it.key?.ext == "rtc" }.cls)
+                assertTrue(p.itemsToWrite(ConflictPolicy.OVERWRITE_OLDER).isEmpty())
+                assertEquals(2, p.itemsToWrite(ConflictPolicy.OVERWRITE_ALL).size)
+            }
+            assertEquals(2, of(base + hour).itemsToWrite(ConflictPolicy.OVERWRITE_OLDER).size)
+        }
+    }
+
+    @Test fun aSaveTooLargeToBackUpIsNeverReplaced() {
         val g = testGame("G.gba", "mGBA")
         val priv = tmp.newFolder()
         locator.map[g.uri] = SaveLocation(store, "mGBA", priv, SaveLocationKind.FOLDER)
@@ -163,7 +183,12 @@ class ImportPlanTest {
             writeBytes(ByteArray(SaveKinds.MAX_SAVE + 1))
             setLastModified(base)
         }
-        assertKept(plan(archive(listOf(Spec("mGBA", "G", "srm", save(2), base + hour))), listOf(g)), "current save cannot be read")
+        for (time in listOf(base + hour, base - hour, 0L)) {
+            val p = plan(archive(listOf(Spec("mGBA", "G", "srm", save(2), time))), listOf(g))
+            assertEquals(ImportClass.DIFFERENT, p.items.single().cls)
+            assertEquals("the save here is too large to back up, so it is never replaced", p.items.single().note)
+            for (policy in ConflictPolicy.entries) assertTrue(p.itemsToWrite(policy).isEmpty())
+        }
     }
 
     @Test fun differentFilesAreNamedWithBothSizesAndDates() {

@@ -357,7 +357,7 @@ internal class SaveImporter(
             existingSave(location, item.key!!, strict = true)
         } catch (e: Exception) {
             return true
-        } ?: return item.cls != ImportClass.NEW
+        } ?: return item.destSize >= 0
         return now.bytes == null || now.sha256 != item.destSha
     }
 

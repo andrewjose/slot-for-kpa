@@ -73,6 +73,9 @@ internal data class PlanItem(
     val destSha: String = "",
 ) {
     val ambiguous: Boolean get() = candidates.size > 1
+
+    /** The save there now is too large to read, so it can't be backed up: never replaced, whatever the policy. */
+    val unreadable: Boolean get() = destSize >= 0 && destSha.isEmpty()
 }
 
 /** The read-only plan the dialog shows. States in the archive are never imported ([statesIgnored]). */
@@ -89,7 +92,7 @@ internal class ImportPlan(
 
     /** The items [policy] writes. */
     fun itemsToWrite(policy: ConflictPolicy): List<PlanItem> =
-        items.filter { it.game != null && it.key != null && policy.writes(it.cls) }
+        items.filter { it.game != null && it.key != null && !it.unreadable && policy.writes(it.cls) }
 
     /** "3 new, 1 newer (will overwrite), 0 older (skip), 2 same, 1 no matching game", and any different ones. */
     fun summary(): String {
@@ -104,8 +107,7 @@ internal class ImportPlan(
     fun differentLines(zone: TimeZone = TimeZone.getDefault()): List<String> {
         val format = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).apply { timeZone = zone }
         fun side(size: Long, mtime: Long) =
-            (if (size < 0) "unknown size" else "$size B") + " " +
-                (if (mtime > 0) format.format(Date(mtime)) else "no date")
+            if (size < 0) "none" else "$size B " + (if (mtime > 0) format.format(Date(mtime)) else "no date")
         return items.filter { it.cls == ImportClass.DIFFERENT }.map {
             "${it.game?.title} (.${it.entry.ext}, ${it.note}): file ${side(it.entry.size, it.entry.mtime)}, " +
                 "here ${side(it.destSize, it.destMtime)}"
@@ -193,7 +195,21 @@ internal class ImportPlanner(private val index: LibraryIndex, private val locato
                 }
             }
         }
-        return ImportPlan(contents, items.map { it!! }, contents.states.size)
+        return ImportPlan(contents, keepClocksWithSaves(items.map { it!! }), contents.states.size)
+    }
+
+    /** A clock file belongs to its own save: where the .srm here is kept, the archive's .rtc is not put beside it. */
+    private fun keepClocksWithSaves(items: List<PlanItem>): List<PlanItem> {
+        val kept = items.filter {
+            it.key?.ext == SaveKinds.PRIMARY_EXT && (it.cls == ImportClass.OLDER || it.cls == ImportClass.DIFFERENT)
+        }.mapNotNull { it.game?.uri }.toSet()
+        return items.map {
+            if (it.key?.ext == "rtc" && it.game?.uri in kept && (it.cls == ImportClass.NEW || it.cls == ImportClass.NEWER)) {
+                it.copy(cls = ImportClass.DIFFERENT, note = "the clock of a save that is kept")
+            } else {
+                it
+            }
+        }
     }
 
     private fun classify(entry: ArchiveEntry, game: LibraryGame, key: SaveKey, blank: Boolean): PlanItem {
@@ -208,6 +224,9 @@ internal class ImportPlanner(private val index: LibraryIndex, private val locato
         var note = ""
         val cls = if (dest.sha256 == entry.sha256) {
             ImportClass.SAME
+        } else if (dest.bytes == null) {
+            note = "the save here is too large to back up, so it is never replaced"
+            ImportClass.DIFFERENT
         } else {
             val dated = entry.mtime > 0 && dest.mtime > 0
             if (dated && dest.mtime - entry.mtime >= MARGIN_MS) {
@@ -227,7 +246,7 @@ internal class ImportPlanner(private val index: LibraryIndex, private val locato
 
     /** Why the archive's copy must not replace [dest] on its date alone, or "" (the cloud sync's guards). */
     private fun contentProblem(entry: ArchiveEntry, key: SaveKey, blank: Boolean, dest: ExistingSave): String {
-        val old = dest.bytes ?: return "current save cannot be read"
+        val old = dest.bytes ?: return "" // classified before
         return when {
             blank && !BlankGuard.looksBlank(old) -> "file looks blank"
             ShrinkGuard.shrinks(old.size.toLong(), entry.size) -> "file is much smaller"
