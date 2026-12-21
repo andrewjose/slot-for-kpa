@@ -2,11 +2,16 @@ package fyi.slot.konkr.roms
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 /** Next round, package RS: 3a (app part), 3b, 3d, 3e. */
 class RomTest7Test {
+    @get:Rule val tmp = TemporaryFolder()
 
     // ------------------------------------------------------------ 3a. an unplugged ROM drive is not a purge
 
@@ -91,5 +96,66 @@ class RomTest7Test {
         val ask = RomFirstPush("snes", listOf("snes/a.sfc"), 1)
         assertFalse(RomSyncPlan.applyFirstPush(ask, RomSyncPlan.FirstPushAnswer.NOT_NOW, RomLocalOnly(), answered))
         assertTrue(answered.isEmpty())
+    }
+
+    // ------------------------------------------------------------ 3e. Cancel during a network-retry wait
+
+    private class Waited(val sleeps: List<Long>, val state: RomQState?, val error: String?, val waitingSeen: String?,
+                         val id: String, val failed: List<Pair<String, String>>)
+
+    /** One download that fails on the network once; [during] runs after each sleep step. */
+    private fun waitFor(during: (RomQueue, String, Long, RomTransferEngine) -> Unit, stop: () -> Boolean = { false }): Waited {
+        RomCancelFlags.consume("x")
+        val dav = FakeDav()
+        val bytes = romBytes(1000)
+        dav.setFile("slot-roms/snes/a.sfc", bytes)
+        dav.rangeScript.add(fyi.slot.konkr.saves.cloud.DavFailure.Network("down"))
+        val dir = tmp.newFolder()
+        val q = RomQueue(File(dir, "queue.json")) { 1_766_000_000_000L }
+        val id = q.add(qItem("snes/a.sfc", File(dir, "a.sfc").path, bytes.size.toLong(), romHash(bytes), dav.etagOf("slot-roms/snes/a.sfc")))
+        val sleeps = ArrayList<Long>()
+        val listener = RecordingListener()
+        var seen: String? = null
+        var engine: RomTransferEngine? = null
+        engine = RomTransferEngine(dav, FileRomFiles(), q, listener, sleep = { ms ->
+            sleeps.add(ms)
+            if (seen == null && engine!!.currentId == null) seen = engine!!.waitingId
+            during(q, id, sleeps.sum(), engine!!)
+        }, stopRequested = stop, cancelRequested = { RomCancelFlags.consume(it) })
+        engine.run()
+        assertNull(engine.waitingId)
+        return Waited(sleeps, q.get(id)?.state, q.get(id)?.error, seen, id, listener.failed)
+    }
+
+    @Test fun cancelAtOneSecondOfAThirtySecondWaitEndsItWithinOneStep() {
+        val r = waitFor({ _, id, total, _ -> if (total == 1_000L) RomCancelFlags.request(id) })
+        assertEquals(listOf(500L, 500L), r.sleeps)
+        assertEquals(RomQState.FAILED, r.state)
+        assertEquals("Cancelled", r.error)
+        assertEquals(r.id, r.waitingSeen)
+        assertEquals(listOf("snes/a.sfc" to "Cancelled"), r.failed)
+    }
+
+    @Test fun withoutACancelTheWholeWaitPassesAndTheRetryDownloads() {
+        val r = waitFor({ _, _, _, _ -> })
+        assertEquals(RomTransferEngine.BACKOFF_MS[0], r.sleeps.sum())
+        assertTrue(r.sleeps.all { it == RomTransferEngine.WAIT_STEP_MS })
+        assertEquals(RomQState.DONE, r.state)
+    }
+
+    @Test fun cancelAllAndTheEnginesOwnCancelEndTheWaitToo() {
+        val all = waitFor({ q, _, total, _ -> if (total == 1_000L) q.clearUnfinished() })
+        assertEquals(listOf(500L, 500L), all.sleeps)
+        assertNull(all.state)
+        val own = waitFor({ _, _, total, e -> if (total == 500L) e.cancelCurrent() })
+        assertEquals(listOf(500L), own.sleeps)
+        assertEquals("Cancelled", own.error)
+    }
+
+    @Test fun aStopEndsTheWaitAndLeavesTheItemQueued() {
+        var stop = false
+        val r = waitFor({ _, _, _, _ -> stop = true }, { stop })
+        assertEquals(listOf(500L), r.sleeps)
+        assertEquals(RomQState.QUEUED, r.state)
     }
 }

@@ -201,7 +201,7 @@ class RomTest6Test {
         var reach = 1024L * 1024
         dav.dropAfter = reach
         val sleeps = ArrayList<Long>()
-        RomTransferEngine(dav, FileRomFiles(), q, RecordingListener(), sleep = { ms ->
+        RomTransferEngine(dav, FileRomFiles(), q, RecordingListener(), waitStepMs = Long.MAX_VALUE, sleep = { ms ->
             sleeps.add(ms)
             // the part is lost every time (so each attempt starts at byte 0) and each attempt gets a bit further
             java.io.File(shelf, RomTargets.partName("R.chd")).delete()

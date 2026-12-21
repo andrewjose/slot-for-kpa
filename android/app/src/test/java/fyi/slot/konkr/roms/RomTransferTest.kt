@@ -32,7 +32,7 @@ class RomTransferTest {
 
     private fun engine(q: RomQueue, files: RomFiles = FileRomFiles()) = RomTransferEngine(
         dav, files, q, listener,
-        sleep = { sleeps.add(it); onSleep() },
+        sleep = { sleeps.add(it); onSleep() }, waitStepMs = Long.MAX_VALUE,
         waitReason = { waitNow },
         chunkBytes = chunk,
         baseOf = baseOf,
@@ -333,7 +333,7 @@ class RomTransferTest {
         val id = add(q, "psx/Big.chd", data)
         var holder: RomTransferEngine? = null
         var polls = 0
-        val e = RomTransferEngine(dav, FileRomFiles(), q, listener, sleep = { sleeps.add(it) },
+        val e = RomTransferEngine(dav, FileRomFiles(), q, listener, sleep = { sleeps.add(it) }, waitStepMs = Long.MAX_VALUE,
             waitReason = { polls++; if (polls == 2) holder!!.cancelCurrent(); null })
         holder = e
         assertEquals(RomRunResult.IDLE, e.run())

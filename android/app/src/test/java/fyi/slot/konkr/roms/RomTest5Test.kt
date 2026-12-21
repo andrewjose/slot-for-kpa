@@ -340,7 +340,7 @@ class RomTest5Test {
         dav.dropAfter = 1024L * 1024
         var drops = 0
         val sleeps = ArrayList<Long>()
-        RomTransferEngine(dav, FileRomFiles(), q, listener, sleep = { ms ->
+        RomTransferEngine(dav, FileRomFiles(), q, listener, waitStepMs = Long.MAX_VALUE, sleep = { ms ->
             sleeps.add(ms)
             if (++drops < 5) dav.dropAfter = 1024L * 1024          // five cuts in all, each after 1 MiB more
         }, waitReason = { null }).run()
