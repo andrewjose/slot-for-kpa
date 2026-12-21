@@ -46,6 +46,7 @@ internal object HomeCartLabels {
     @Volatile private var savedTotal = 0
     private const val MAX_ATTEMPTS = 40
     private const val LABEL_MAX = 960
+    private const val PERSONAL = "personal"
 
     private val retry = AutoLabelRetryPolicy()
 
@@ -370,6 +371,27 @@ internal object HomeCartLabels {
         }
     }
 
+    /**
+     * Once per label bundle (none, for the public APK): the WonderSwan and Neo Geo Pocket
+     * carts are looked at again, so a personal scan replaces an earlier box art and a cart
+     * with no scan loses it for a text label. True when the state changed.
+     */
+    private fun pocketQueue(context: Context, state: JSONObject, real: JSONObject): Boolean {
+        val version = try {
+            context.assets.open(PersonalLabels.VERSION_ASSET).use { String(it.readBytes(), Charsets.UTF_8) }
+                .filter { it.isLetterOrDigit() }.take(40)
+        } catch (_: java.io.IOException) { "" }
+        val key = PersonalLabels.resetKey(version)
+        if (state.optBoolean(key)) return false
+        for (rom in games(context)) {
+            if (PersonalLabels.folder(rom.platform) == null) continue
+            real.remove(rom.uri)
+            state.remove(rom.uri)
+        }
+        state.put(key, true)
+        return true
+    }
+
     private fun known(state: JSONObject, rom: Rom): Boolean {
         val old = state.optJSONObject(rom.uri) ?: return false
         return old.optLong("size") == rom.size && old.optLong("modified") == rom.modified
@@ -484,6 +506,10 @@ internal object HomeCartLabels {
      *  pick() chooses among the dump's stored scans and renders, and its
      *  bytes. Null when the set doesn't hold the dump or has no fitting label. */
     internal fun ownLabel(context: Context, rom: Rom, crcs: List<String>): Pair<Media, ByteArray>? {
+        // A personal build's own scans (WonderSwan, Neo Geo Pocket), packed into the APK.
+        PersonalLabels.find({ path ->
+            try { context.assets.open(path) } catch (_: java.io.IOException) { null }
+        }, rom.platform, crcs)?.let { return Media("support-texture", PERSONAL, "personal:${rom.platform}") to it }
         for (crc in crcs) {
             val entries = SlotArtSet.entries(context, rom.platform, crc) ?: continue
             val medias = entries.map { Media(it.type, it.region, it.url) }
@@ -673,6 +699,9 @@ internal object HomeCartLabels {
                             shouldContinue: () -> Boolean): Pair<Media, ByteArray>? {
         guessUnavailable = false
         guessExact = false
+        // A WonderSwan or Neo Geo Pocket cart with no scan of its own keeps a text
+        // label: another box letterboxed onto the cart read as the wrong picture.
+        if (rom.platform in ArtCatalogs.cartThumbRepos) return null
         // No DAT names this shelf's games at all: a final miss, not an outage.
         if (!ArtCatalogs.hasCartCatalog(rom.platform)) return null
         val region = when (preferredRegion(rom)) { "U" -> "USA"; "E" -> "EUROPE"; "J" -> "JAPAN"; else -> null }
@@ -758,8 +787,15 @@ internal object HomeCartLabels {
         if (now < closedUntil || !shouldContinue()) return false
         val state = state(context)
         val real = realDone(context)
+        val queued = pocketQueue(context, state, real)
         val (all, missing) = missingOf(context, state, real, only)
-        if (missing.isEmpty()) return false
+        if (missing.isEmpty()) {
+            if (queued) try {
+                saveState(context, state)
+                writeAtomic(File(context.filesDir, REAL_DONE), real.toString().toByteArray(Charsets.UTF_8))
+            } catch (error: Exception) { Log.w(TAG, "Could not remember the pocket labels pass", error) }
+            return false
+        }
         // The shelf's "LABELS n/total" counter, for the home carts' own pass.
         var checked = all.size - missing.size
         AutoCartLabelDiagnostics.start(checked, all.size, savedTotal, AutoCartLabelDiagnostics.HOME)
@@ -767,7 +803,7 @@ internal object HomeCartLabels {
         // Only ScreenScraper's lookups are bounded and paced: our own set has
         // no quota, so the carts it holds all come in one pass.
         var asks = 0
-        var dirty = false
+        var dirty = queued
         val ready = missing.filter { retry.ready(it.uri, now) }
         val pre = HashMap<String, Prefetched>()
         var prefetchedUntil = 0
@@ -782,6 +818,7 @@ internal object HomeCartLabels {
             }
             var asked = false
             var outcome = "NOT_FOUND"
+            var dumps: List<String> = emptyList()
             try {
                 val early = pre[rom.uri]
                 val (whole, bare) = early?.let { it.whole to it.bare } ?: run {
@@ -791,6 +828,7 @@ internal object HomeCartLabels {
                         checksums(input)
                     }
                 }
+                dumps = listOfNotNull(whole, bare).distinct()
                 // slot. for Android's own art set first (art.slot-android.app),
                 // then ScreenScraper for the dumps it doesn't hold.
                 val own = if (early != null) early.own
@@ -857,11 +895,16 @@ internal object HomeCartLabels {
                 }
                 val chosen = media ?: continue
                 val png = labelPng(imageBytes ?: continue, chosen, rom) ?: continue
-                for (crc in listOfNotNull(whole, bare).distinct()) writeAtomic(File(File(context.filesDir, REAL_DIR), "$crc.png"), png)
+                val target = CartLabelPaths.file(context.filesDir, rom.uri)
+                // A personal scan replaces the label the automatic pass saved earlier (its bytes
+                // equal the pass's own copy), never one Cart Studio or the person made.
+                val replaces = chosen.region == PERSONAL && target.exists() &&
+                    !CartLabelReset.pickedMarker(target).exists() &&
+                    PersonalLabels.isUnchangedAuto(target, File(context.filesDir, REAL_DIR), dumps)
+                for (crc in dumps) writeAtomic(File(File(context.filesDir, REAL_DIR), "$crc.png"), png)
                 real.put(rom.uri, true)
                 dirty = true
-                val target = CartLabelPaths.file(context.filesDir, rom.uri)
-                if (target.exists()) { outcome = "EXISTS"; saved++; continue }
+                if (target.exists() && !replaces) { outcome = "EXISTS"; saved++; continue }
                 target.parentFile?.mkdirs()
                 // A guess is another game's label: the shelf adds the file name.
                 CartLabelPaths.markBorrowed(target, guessed)
@@ -885,6 +928,20 @@ internal object HomeCartLabels {
                 when (outcome) {
                     "SAVED", "EXISTS" -> retry.finished(rom.uri)
                     "NOT_FOUND" -> {
+                        // A pocket cart with no scan of its own is a text label: an earlier
+                        // automatic box art goes (a label someone else made stays).
+                        if (PersonalLabels.folder(rom.platform) != null) try {
+                            val label = CartLabelPaths.file(context.filesDir, rom.uri)
+                            val realDir = File(context.filesDir, REAL_DIR)
+                            if (!CartLabelReset.pickedMarker(label).exists() &&
+                                PersonalLabels.isUnchangedAuto(label, realDir, dumps)) {
+                                // The shared copy in realDir stays: another cart of the same
+                                // dump compares against it to see its label is still automatic.
+                                label.delete()
+                                CartLabelPaths.markBorrowed(label, false)
+                                real.remove(rom.uri)
+                            }
+                        } catch (error: Exception) { Log.w(TAG, "Pocket label not dropped", error) }
                         // ScreenScraper has no label for this file: don't ask
                         // again until the file changes.
                         retry.finished(rom.uri)
