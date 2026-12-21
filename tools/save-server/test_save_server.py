@@ -502,5 +502,27 @@ class Fixtures(Base):
                 self.run_fixture(n, fh.read())
 
 
+class Test5SavesNames(Base):
+    """test5 review: the trailing dot/space refusal belongs to /slot-roms only; saves behave as in 3.0.23."""
+
+    def test_saves_accept_trailing_dot_and_space_like_3_0_23(self):
+        self.mk("/slot-saves")
+        self.mk("/slot-saves/_versions")
+        r, _ = self.req("MKCOL", "/slot-saves/_versions/Game%20(USA).")
+        self.assertEqual(r.status, 201)
+        r, _ = self.put("/slot-saves/x.", b"a")
+        self.assertEqual(r.status, 201)
+        r, _ = self.put("/slot-saves/y%20", b"b")
+        self.assertEqual(r.status, 201)
+        r, _ = self.put("/slot-saves/c:d.srm", b"c")  # 3.0.23 had no colon rule for saves either
+        self.assertNotEqual(r.status, 403)
+
+    def test_rom_library_aliases_stay_refused(self):
+        for p in ("/slot-roms./psx/a.bin", "/SLOT-ROMS%20/psx/a.bin", "/slot-roms/psx./a.bin",
+                  "/slot-roms/psx/a.bin.", "/slot-roms/psx/a.bin%20", "/slot-roms/psx/a:b.bin"):
+            r, _ = self.put(p, b"x", **{"If-None-Match": "*"})
+            self.assertEqual(r.status, 403, p)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

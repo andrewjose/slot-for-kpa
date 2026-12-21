@@ -618,11 +618,15 @@ class Handler(BaseHTTPRequestHandler):
             if seg in (".", "..") or "/" in seg or "\\" in seg or "\x00" in seg or seg.startswith(TMP_PREFIX) \
                     or any(ord(c) < 32 for c in seg):
                 raise HttpError(400 if seg not in (".", "..") else 403, "refused path segment")
-            if seg[-1] in ". ":
-                raise HttpError(403, "names ending in a dot or space are refused")  # NTFS aliases them
             parts.append(seg)
         base = self.server.root
         in_roms = bool(parts) and parts[0].lower() == ROMS_URL[1:]  # NTFS is case-insensitive
+        if parts and not in_roms and parts[0].rstrip(". ").lower() == ROMS_URL[1:]:
+            # "slot-roms." / "slot-roms " is the same folder on NTFS: never a way around the ROM rules
+            raise HttpError(403, "names ending in a dot or space are refused")
+        if in_roms and any(seg[-1] in ". " for seg in parts):
+            # ROM library only: NTFS aliases "a.bin." to "a.bin" (saves keep their 3.0.23 behaviour)
+            raise HttpError(403, "names ending in a dot or space are refused")
         if in_roms:
             if not self.server.roms_on:
                 raise HttpError(404, "ROM library is switched off (--no-roms)")

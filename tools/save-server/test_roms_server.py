@@ -1344,7 +1344,7 @@ class FixRound2(unittest.TestCase):
 
     def test_trailing_dot_and_space_refused(self):
         for p in ("/slot-roms./psx/a.bin", "/slot-roms/psx./a.bin", "/slot-roms/psx/a.bin.", "/slot-roms/psx/a.bin%20",
-                  "/slot-saves/x."):
+                  "/SLOT-ROMS./psx/a.bin", "/slot-roms%20/psx/a.bin"):
             r, _ = self.req("PUT", p, b"x", {"If-None-Match": "*"})
             self.assertEqual(r.status, 403, p)
 
