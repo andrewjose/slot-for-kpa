@@ -58,11 +58,15 @@ internal object RomCleanUp {
      * True when the device copy of [e] is still the synced one: no file at all (nothing to lose), or the same content
      * hash as the index base. The cached [RomIndexEntry.hash] is used when size and mtime are unchanged; otherwise
      * the file is hashed. A size that differs from the entry's, an unreadable file, or no base: changed.
+     * A sampled base (`samp1:`, files above 64 MiB) cannot see a same-size patch outside its 16 blocks (an xdelta
+     * translation of a big ISO), so it is trusted only when size AND mtime both equal the recorded ones; any other
+     * mtime, or an unknown one, counts as changed (test5 round 2).
      */
     fun unchangedSinceSync(e: RomIndexEntry, now: RomLocalNow?): Boolean {
         if (now == null || now.size < 0L) return true
         val base = e.base ?: return false
         if (now.size != e.size) return false
+        if (base.startsWith("samp1:", ignoreCase = true) && (now.mtime <= 0L || e.mtime <= 0L || now.mtime != e.mtime)) return false
         val cached = e.hash
         val h = if (cached != null && now.mtime > 0L && now.mtime == e.mtime) cached else (try { now.hash() } catch (x: Exception) { null })
         return h != null && h.equals(base, ignoreCase = true)
