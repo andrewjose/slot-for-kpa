@@ -996,12 +996,12 @@ fn the_first_pad_pressed_plays_when_android_lists_no_built_in_controls() {
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     engine.controls = Default::default();
-    let xbox = Device { id: 5, name: "Xbox Wireless Controller".into(), fp: "xbox-fp".into(), sticks: true };
+    let xbox = Device { id: 5, name: "Xbox Wireless Controller".into(), fp: "xbox-fp".into(), sticks: true, cz: false };
     engine.controllers_changed(vec![xbox.clone()]);
     engine.pad_key(5, 96, true, false);
     engine.pad_key(5, 96, false, false);
     assert_eq!(engine.controls.on_port(0), Some("xbox-fp"), "the first pad pressed plays");
-    let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false };
+    let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false, cz: false };
     engine.controllers_changed(vec![own, xbox]);
     assert_eq!(engine.controls.on_port(0), Some("xbox-fp"), "no automatic return");
 }
@@ -1012,8 +1012,8 @@ fn a_pad_pressed_on_the_shelf_follows_but_not_on_the_controls_pages() {
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     engine.controls = Default::default();
-    let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false };
-    let pad = Device { id: 5, name: "Pad".into(), fp: "pad-fp".into(), sticks: true };
+    let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false, cz: false };
+    let pad = Device { id: 5, name: "Pad".into(), fp: "pad-fp".into(), sticks: true, cz: false };
     engine.controllers_changed(vec![own, pad]);
     assert_eq!(engine.controls.on_port(0), Some(BUILTIN), "a controller-list change never follows");
     // Settings > Controls (and a port's page): Port 2 is set up from the
@@ -1045,8 +1045,8 @@ fn one_handheld_listed_twice_does_not_swap_port_one_on_every_menu_press() {
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     engine.controls = Default::default();
-    let xbox = Device { id: 5, name: "Xbox Wireless Controller".into(), fp: "xbox-fp".into(), sticks: true };
-    let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false };
+    let xbox = Device { id: 5, name: "Xbox Wireless Controller".into(), fp: "xbox-fp".into(), sticks: true, cz: false };
+    let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false, cz: false };
     engine.controllers_changed(vec![own, xbox]);
     let press = |engine: &mut Engine, device: i32| {
         engine.pad_key(device, 20, true, false);
@@ -1078,7 +1078,7 @@ fn the_slot_button_from_an_unlisted_device_never_takes_port_one() {
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     engine.controls = Default::default();
-    let xbox = Device { id: 5, name: "Xbox Wireless Controller".into(), fp: "xbox-fp".into(), sticks: true };
+    let xbox = Device { id: 5, name: "Xbox Wireless Controller".into(), fp: "xbox-fp".into(), sticks: true, cz: false };
     engine.controllers_changed(vec![xbox]);
     engine.controls.assign(0, "xbox-fp");
     // More than 3 s with no press from Port 1's controller.
@@ -1096,8 +1096,8 @@ fn a_port_two_press_during_the_cartridge_insert_hold_does_not_take_port_one() {
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     engine.controls = Default::default();
-    let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false };
-    let pad = Device { id: 5, name: "Pad".into(), fp: "pad-fp".into(), sticks: true };
+    let own = Device { id: 7, name: "gpio-keys".into(), fp: BUILTIN.into(), sticks: false, cz: false };
+    let pad = Device { id: 5, name: "Pad".into(), fp: "pad-fp".into(), sticks: true, cz: false };
     engine.controllers_changed(vec![own, pad]);
     engine.controls.assign(1, "pad-fp");
     assert!(engine.game.is_none());
@@ -1298,7 +1298,7 @@ fn library_save_rows_push_their_actions_and_older_rows_keep_theirs() {
     assert_eq!(MENU_TEXT[175], "ROM Sync");
     assert_eq!(MENU_TEXT[176], "Server Library");
     assert_eq!(MENU_TEXT[177], "Clean Up ROMs");
-    assert_eq!(MENU_TEXT.len(), 178);
+    assert_eq!(MENU_TEXT.len(), 182);
     assert_eq!(LIBRARY_ROWS.len(), 14);
     assert_eq!(&LIBRARY_ROWS[7..], &[170, 171, 173, 174, 175, 176, 177]);
     // Refresh Library is the first row; Share Saves is LIBRARY_SHARE_ROW.
@@ -1332,7 +1332,7 @@ fn library_save_rows_push_their_actions_and_older_rows_keep_theirs() {
 
 #[test]
 fn library_rom_sync_rows_map_to_actions_61_to_63() {
-    assert_eq!(MENU_TEXT.len(), 178);
+    assert_eq!(MENU_TEXT.len(), 182);
     assert_eq!(LIBRARY_ROWS.len(), 14);
     assert_eq!((ROM_SYNC_ACTION, SERVER_LIBRARY_ACTION, CLEAN_UP_ROMS_ACTION), (61, 62, 63));
     // Existing rows keep their place and the new ones come last.

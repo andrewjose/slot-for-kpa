@@ -2,7 +2,7 @@
 //! Android's SAF bridge materializes a **bounded private cache** copy of each selected ROM.
 #[cfg(test)]
 #[path = "game_runahead_tests.rs"]
-mod runahead_tests;
+pub(crate) mod runahead_tests;
 use crate::pokemon_flash::pokemon_flash_complete_bank_count;
 use slot_retro::{ButtonMask, LibretroCore, RetroCore, LinkChannel};
 use crate::link_kind::LinkKind;
@@ -1509,11 +1509,22 @@ impl GameSession {
         self.layouts[0].as_ref().and_then(|layout| layout.shoulders)
     }
 
+    /// Port 1's C / Z role (as L1 / R1's).
+    pub fn cz_role(&self) -> Option<crate::controls::ShoulderRole> {
+        self.layouts[0].as_ref().and_then(|layout| layout.cz)
+    }
+
     /// slot.'s buttons on `port` as the core reads them on `frame`.
     fn pad(&self, port: usize, buttons: ButtonMask, turbo: bool, frame: u32) -> ButtonMask {
         let pad = match &self.layouts[port] {
             Some(layout) => ButtonMask(layout.apply(buttons.0, frame)),
-            None => pad_buttons(self.full_pad, buttons, turbo, frame),
+            // Without Controls the core gets slot.'s buttons as they are, but
+            // never C or Z: their bits are L3 and R3 to a core.
+            None => {
+                let cz = if self.share_platform == Platform::Psx { 0 }
+                    else { crate::controls::bit::C | crate::controls::bit::Z };
+                pad_buttons(self.full_pad, ButtonMask(buttons.0 & !cz), turbo, frame)
+            }
         };
         // An FDS disk change's L / R, after Controls took L1 / R1 away.
         let disk = if port == 0 { self.fds.as_ref().map_or(0, |d| d.bits(frame)) } else { 0 };
@@ -2851,6 +2862,15 @@ impl GameSession {
             self.opening_battery = self.core.save_ram_verified().ok().flatten().map(|ram| battery_hash(&ram));
         }
         Ok(true)
+    }
+
+    /// EJECT WITHOUT SAVING: nothing is written but the guard that stops an
+    /// older auto-state resuming over a battery save that did reach disk.
+    pub fn discard_unsaved(&mut self) {
+        log_launch_timing("Ejected without saving, as picked on SAVE FAILED");
+        if !self.requires_relaunch() && !self.netplay_guest() && !self.in_multiplayer() {
+            self.mark_state_stale_if_saved();
+        }
     }
 
     /// Ejected without a state after saving in-game: the auto-state on disk
