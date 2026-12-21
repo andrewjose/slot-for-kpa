@@ -53,4 +53,31 @@ class RomTest6Test {
         assertEquals(1, touched.removedFiles)
         assertNull(idx.get("psx/Small.chd"))
     }
+
+    // ------------------------------------------------------------ F3. a game is removed whole or not at all
+
+    @Test fun aGameWithOneChangedTrackIsNotHalfDeleted() {
+        val idx = RomSyncIndex("https://pc")
+        for (p in listOf("psx/G/G.cue", "psx/G/G (Track 1).bin", "psx/G/G (Track 2).bin")) idx.put(synced(p))
+        val sheets = mapOf("psx/G/G.cue" to "FILE \"G (Track 1).bin\" BINARY\nFILE \"G (Track 2).bin\" BINARY\n")
+        val r = RomCleanUp.load(idx, null, cleanNow, { cleanListing(listOf("snes/x.sfc")) }, sheets = sheets,
+            localNow = { RomLocalNow(100, 5L) { "sha256:base" } }) as RomCleanUpResult.Ready
+        assertEquals(1, r.items.size)
+        assertEquals(3, r.items[0].files.size)
+        val deleted = ArrayList<String>()
+        // Track 2 patched between the list and REMOVE; whatever order the files come in, none is deleted
+        val rep = RomCleanUp.remove(r.items, idx, null, localNow = { e ->
+            if (e.path.endsWith("(Track 2).bin")) RomLocalNow(100, 8L) { "sha256:patched" } else RomLocalNow(100, 5L) { "sha256:base" }
+        }) { deleted.add(it.path); true }
+        assertTrue(deleted.isEmpty())
+        assertEquals(0, rep.removedUnits)
+        assertEquals(0, rep.removedFiles)
+        assertEquals(listOf(r.items[0].title), rep.kept)
+        for (p in listOf("psx/G/G.cue", "psx/G/G (Track 1).bin", "psx/G/G (Track 2).bin")) assertNotNull(idx.get(p))
+        // a game whose files are all unchanged still goes whole
+        val rep2 = RomCleanUp.remove(r.items, idx, null, localNow = { RomLocalNow(100, 5L) { "sha256:base" } }) { deleted.add(it.path); true }
+        assertEquals(1, rep2.removedUnits)
+        assertEquals(3, deleted.size)
+        assertTrue(rep2.kept.isEmpty())
+    }
 }

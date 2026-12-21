@@ -134,9 +134,12 @@ internal class RomCleanUpPage(
                 try {
                     val index = store.loadIndex(serverKey()).value
                     val report = RomCleanUp.remove(chosen, index, store, localNow = { localNow(it) }) { deleteLocal(it) }
-                    val text = if (report.failedPaths.isEmpty())
+                    val keptText = if (report.kept.isEmpty()) "" else
+                        " Kept ${report.kept.size} ${if (report.kept.size == 1) "game" else "games"} changed on this device since the list; their files were not deleted."
+                    val notDeleted = report.failedPaths.size - report.keptFiles
+                    val text = (if (notDeleted <= 0)
                         "Removed ${report.removedFiles} file(s), freed ${RomSyncPlan.fmt(report.freedBytes)}."
-                    else "Removed ${report.removedFiles} file(s); ${report.failedPaths.size} could not be deleted and stay listed."
+                    else "Removed ${report.removedFiles} file(s); $notDeleted could not be deleted and stay listed.") + keptText
                     toast(text)
                     rescan()
                 } catch (e: Exception) {

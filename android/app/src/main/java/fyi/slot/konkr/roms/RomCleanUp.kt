@@ -34,7 +34,13 @@ internal sealed class RomCleanUpResult {
 }
 
 /** What a removal did. */
-internal class RomRemoveReport(val removedUnits: Int, val removedFiles: Int, val freedBytes: Long, val failedPaths: List<String>)
+internal class RomRemoveReport(
+    val removedUnits: Int, val removedFiles: Int, val freedBytes: Long, val failedPaths: List<String>,
+    /** test5 round 2: titles of games left whole because a file of them changed (or could not be checked) since the list. */
+    val kept: List<String> = emptyList(),
+    /** How many of [failedPaths] belong to [kept] games (left on purpose, not failed deletes). */
+    val keptFiles: Int = 0,
+)
 
 /**
  * Library > Clean Up ROMs, "No longer on the server" (40-app.md 5, 30-operations.md 8.2). Pure logic:
@@ -46,7 +52,7 @@ internal class RomRemoveReport(val removedUnits: Int, val removedFiles: Int, val
  * removal deletes the local files and their index entries and records NOTHING in removed-here (the server no
  * longer has them). test5: a game is offered only when every file of it is still the copy that was synced (same
  * content hash as its index base); a game patched or otherwise changed here is listed as kept and is never deleted,
- * and [remove] checks each file again just before deleting it.
+ * and [remove] checks every file of a game again before deleting any of them (all or nothing, test5 round 2).
  */
 internal object RomCleanUp {
     const val STALE_MS: Long = 24L * 60 * 60 * 1000
@@ -167,7 +173,7 @@ internal object RomCleanUp {
         items: List<RomCleanUpItem>,
         index: RomSyncIndex,
         store: RomSyncStore?,
-        /** test5: the device copy now; a file that changed since its sync is not deleted (it stays, listed as failed). */
+        /** test5: the device copy now; a game with any file changed since its sync is not touched at all (listed as failed and kept). */
         localNow: ((RomIndexEntry) -> RomLocalNow?)? = null,
         delete: (RomIndexEntry) -> Boolean,
     ): RomRemoveReport {
@@ -176,13 +182,23 @@ internal object RomCleanUp {
         var bytes = 0L
         val failed = ArrayList<String>()
         val gone = ArrayList<String>()
+        val kept = ArrayList<String>()
+        var keptFiles = 0
         for (g in items) {
+            // Check EVERY file of the game first (test5 round 2): one changed or uncheckable file keeps the whole game,
+            // so a disc is never left half-deleted (Track 1 gone, Track 2 kept).
+            val nows = g.files.map { e -> if (localNow == null) null else (try { localNow(e) } catch (x: Exception) { RomLocalNow(0L, 0L) { null } }) }
+            if (localNow != null && g.files.indices.any { i -> !unchangedSinceSync(g.files[i], nows[i]) }) {
+                kept.add(g.title)
+                keptFiles += g.files.size
+                for (e in g.files) failed.add(e.path)
+                continue
+            }
             var allOk = true
-            for (e in g.files) {
-                val now = if (localNow == null) null else (try { localNow(e) } catch (x: Exception) { RomLocalNow(0L, 0L) { null } })
+            for ((i, e) in g.files.withIndex()) {
+                val now = nows[i]
                 // No file there now: only the index entry goes (nothing is deleted on a file that could not be checked).
-                val ok = if (now != null && now.size < 0L) true
-                    else (localNow == null || unchangedSinceSync(e, now)) && try { delete(e) } catch (x: Exception) { false }
+                val ok = if (now != null && now.size < 0L) true else try { delete(e) } catch (x: Exception) { false }
                 if (ok) {
                     index.remove(e.path)
                     gone.add(e.path)
@@ -197,6 +213,6 @@ internal object RomCleanUp {
         }
         // Only the removed entries leave the current index file (test4, 7a): never a save of a stale copy.
         if (store != null && gone.isNotEmpty()) store.editIndex(index.server.ifEmpty { null }) { cur -> var any = false; for (p in gone) if (cur.remove(p) != null) any = true; any }
-        return RomRemoveReport(units, files, bytes, failed)
+        return RomRemoveReport(units, files, bytes, failed, kept, keptFiles)
     }
 }
