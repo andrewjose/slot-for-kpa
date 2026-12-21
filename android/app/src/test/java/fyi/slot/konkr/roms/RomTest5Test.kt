@@ -200,4 +200,54 @@ class RomTest5Test {
         assertEquals(1, rep2.removedFiles)
         assertNull(idx.get("psx/A.chd"))
     }
+
+    // ------------------------------------------------------------ 3. a kept part is continued only for the same server copy
+
+    private fun shelf(name: String) = File(File(tmp.root, "shelf"), name)
+
+    @Test fun aPartOfAnOlderServerCopyIsNeverContinuedWithTheNewCopysBytes() {
+        val v1 = romBytes(900_000, seed = 1)
+        val v2 = romBytes(900_000, seed = 2)
+        val q = RomQueue(File(tmp.root, "q.json")) { 1L }
+        // what a cut (then cancelled) Get of version 1 leaves on the device
+        val part = File(shelf("G.chd").parentFile, ".G.chd.slot-part")
+        part.parentFile.mkdirs()
+        part.writeBytes(v1.copyOfRange(0, 300_000))
+        // the server copy changes; a new Get is planned with the NEW ETag and no hash
+        dav.setFile("slot-roms/psx/G.chd", v2)
+        dav.rangeCalls.clear()
+        q.add(qItem("psx/G.chd", shelf("G.chd").path, v2.size.toLong(), null, dav.etagOf("slot-roms/psx/G.chd")))
+        RomTransferEngine(dav, FileRomFiles(), q, listener, sleep = {}, waitReason = { null }).run()
+        assertEquals(0L, dav.rangeCalls[0].offset)               // started over: the part was of another copy
+        org.junit.Assert.assertArrayEquals(v2, shelf("G.chd").readBytes())
+    }
+
+    @Test fun aPartWithItsRecordedEtagResumesAndTheRecordGoesWithThePart() {
+        val v1 = romBytes(3 * 1024 * 1024, seed = 3)
+        dav.setFile("slot-roms/psx/R.chd", v1)
+        val q = RomQueue(File(tmp.root, "q.json")) { 1L }
+        val tag = dav.etagOf("slot-roms/psx/R.chd")
+        val id = q.add(qItem("psx/R.chd", shelf("R.chd").path, v1.size.toLong(), null, tag))
+        var cut = false
+        val stopper = object : RomTransferListener {
+            override fun onProgress(item: RomQueueItem, done: Long, total: Long) { if (done >= 1024 * 1024) cut = true }
+        }
+        // stop after the first piece (a kill): the part and its record stay
+        RomTransferEngine(dav, FileRomFiles(), q, stopper, sleep = {}, waitReason = { null }, chunkBytes = 64 * 1024,
+            stopRequested = { cut }).run()
+        val dir = shelf("R.chd").parentFile
+        assertTrue(File(dir, ".R.chd.slot-part").length() > 0)
+        assertTrue(File(dir, RomTargets.partTagName("R.chd")).isFile)
+        // a new queue item for the same copy continues the part with If-Range
+        q.remove(id)
+        dav.rangeCalls.clear()
+        q.add(qItem("psx/R.chd", shelf("R.chd").path, v1.size.toLong(), null, tag))
+        RomTransferEngine(dav, FileRomFiles(), q, listener, sleep = {}, waitReason = { null }).run()
+        assertTrue(dav.rangeCalls[0].offset > 0)
+        assertEquals(tag, dav.rangeCalls[0].ifRange)
+        org.junit.Assert.assertArrayEquals(v1, shelf("R.chd").readBytes())
+        assertFalse(File(dir, RomTargets.partTagName("R.chd")).exists())
+        assertFalse(File(dir, ".R.chd.slot-part").exists())
+        assertEquals("R.chd", RomPartSweep.finalNameOf(RomTargets.partTagName("R.chd")))
+    }
 }
