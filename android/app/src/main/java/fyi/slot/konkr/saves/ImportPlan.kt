@@ -69,6 +69,8 @@ internal data class PlanItem(
     /** Size and time of the save there now (-1 and 0 when there is none). */
     val destSize: Long = -1,
     val destMtime: Long = 0,
+    /** SHA-256 of the save there now; "" when there is no destination file (or it could not be read). */
+    val destSha: String = "",
 ) {
     val ambiguous: Boolean get() = candidates.size > 1
 }
@@ -109,6 +111,35 @@ internal class ImportPlan(
                 "here ${side(it.destSize, it.destMtime)}"
         }
     }
+}
+
+/** A game's current save. [bytes] is null (and [sha256] "") when it is too large to read. */
+internal class ExistingSave(val bytes: ByteArray?, val size: Long, val mtime: Long) {
+    val sha256: String = if (bytes == null) "" else sha256Hex(bytes)
+}
+
+/**
+ * The file the game has now: the folder's copy, else the private working copy; null when none.
+ * A folder that cannot be read falls back to the private copy, or throws with [strict].
+ */
+internal fun existingSave(location: SaveLocation, key: SaveKey, strict: Boolean = false): ExistingSave? {
+    val path = location.path(key)
+    try {
+        val stat = location.store.stat(path)
+        if (stat != null && !stat.isDir) {
+            val bytes = location.store.read(path)
+            return ExistingSave(bytes, bytes?.size?.toLong() ?: stat.size, stat.mtime)
+        }
+    } catch (e: IOException) {
+        if (strict) throw e
+        // fall through to the private copy
+    }
+    val priv = File(location.privateDir, key.fileName)
+    if (priv.isFile) {
+        val bytes = if (priv.length() <= SaveKinds.MAX_SAVE) priv.readBytes() else null
+        return ExistingSave(bytes, priv.length(), priv.lastModified())
+    }
+    return null
 }
 
 /**
@@ -173,7 +204,7 @@ internal class ImportPlanner(private val index: LibraryIndex, private val locato
         }
         val location = found
             ?: return PlanItem(entry, null, null, ImportClass.NO_GAME, "no save location for ${game.title}")
-        val dest = existing(location, key) ?: return PlanItem(entry, game, key, ImportClass.NEW)
+        val dest = existingSave(location, key) ?: return PlanItem(entry, game, key, ImportClass.NEW)
         var note = ""
         val cls = if (dest.sha256 == entry.sha256) {
             ImportClass.SAME
@@ -190,11 +221,12 @@ internal class ImportPlanner(private val index: LibraryIndex, private val locato
                 if (note.isEmpty()) ImportClass.NEWER else ImportClass.DIFFERENT
             }
         }
-        return PlanItem(entry, game, key, cls, note, destSize = dest.size, destMtime = dest.mtime)
+        return PlanItem(entry, game, key, cls, note, destSize = dest.size, destMtime = dest.mtime,
+            destSha = dest.sha256)
     }
 
     /** Why the archive's copy must not replace [dest] on its date alone, or "" (the cloud sync's guards). */
-    private fun contentProblem(entry: ArchiveEntry, key: SaveKey, blank: Boolean, dest: Existing): String {
+    private fun contentProblem(entry: ArchiveEntry, key: SaveKey, blank: Boolean, dest: ExistingSave): String {
         val old = dest.bytes ?: return "current save cannot be read"
         return when {
             blank && !BlankGuard.looksBlank(old) -> "file looks blank"
@@ -202,30 +234,6 @@ internal class ImportPlanner(private val index: LibraryIndex, private val locato
             key.ext == SaveKinds.PRIMARY_EXT && SizeGuard.changes(old.size.toLong(), entry.size) -> "size differs"
             else -> ""
         }
-    }
-
-    private class Existing(val bytes: ByteArray?, val size: Long, val mtime: Long) {
-        val sha256: String = if (bytes == null) "" else sha256Hex(bytes)
-    }
-
-    /** The file the game has now: the folder's copy, else the private working copy; null when none. */
-    private fun existing(location: SaveLocation, key: SaveKey): Existing? {
-        val path = location.path(key)
-        try {
-            val stat = location.store.stat(path)
-            if (stat != null && !stat.isDir) {
-                val bytes = location.store.read(path)
-                return Existing(bytes, bytes?.size?.toLong() ?: stat.size, stat.mtime)
-            }
-        } catch (e: IOException) {
-            // fall through to the private copy
-        }
-        val priv = File(location.privateDir, key.fileName)
-        if (priv.isFile) {
-            val bytes = if (priv.length() <= SaveKinds.MAX_SAVE) priv.readBytes() else null
-            return Existing(bytes, priv.length(), priv.lastModified())
-        }
-        return null
     }
 
     private fun match(entry: ArchiveEntry, rows: List<SaveNameRow>): Match {

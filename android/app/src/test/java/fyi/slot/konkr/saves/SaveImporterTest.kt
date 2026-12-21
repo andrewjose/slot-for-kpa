@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves
 
+import fyi.slot.konkr.saves.android.SaveUiText
 import fyi.slot.konkr.saves.testutil.FakeBackups
 import fyi.slot.konkr.saves.testutil.FakeLocator
 import fyi.slot.konkr.saves.testutil.MemorySaveStore
@@ -453,6 +454,105 @@ class SaveImporterTest {
         val result = imp.apply(opener(zip), plan, ConflictPolicy.DEFAULT)
         assertEquals(GameImportStatus.SKIPPED_NO_LOCATION, result.games.single().status)
         assertTrue(s.writes.isEmpty())
+    }
+
+    // The destinations are read again at apply time.
+
+    @Test fun aSaveChangedAfterThePlanSkipsTheWholeGameAndOthersStillImport() {
+        val g = testGame("A.gba", "mGBA")
+        val h = testGame("B.gba", "mGBA")
+        val s = MemorySaveStore()
+        s.put("mGBA/A.srm", b(1), mtime = 100_000)
+        s.put("mGBA/A.rtc", b(2), mtime = 100_000)
+        s.put("mGBA/B.srm", b(3), mtime = 100_000)
+        at(g, s)
+        at(h, s)
+        val zip = zipOf(
+            Triple(SaveKey("mGBA", "A", "srm"), b(11), 500_000L),
+            Triple(SaveKey("mGBA", "A", "rtc"), b(12), 500_000L),
+            Triple(SaveKey("mGBA", "B", "srm"), b(13), 500_000L),
+        )
+        val bk = backups()
+        val imp = importer(bk)
+        val plan = imp.plan(opener(zip), LibraryIndex(listOf(g, h)))
+        assertEquals(sha256Hex(b(2)), plan.items.single { it.key?.fileName == "A.rtc" }.destSha)
+        s.put("mGBA/A.rtc", b(42), mtime = 100_000) // same size and time, other content
+        val result = imp.apply(opener(zip), plan, ConflictPolicy.OVERWRITE_ALL)
+
+        val skipped = result.changed.single()
+        assertEquals(g, skipped.game)
+        assertEquals(GameImportStatus.SKIPPED_CHANGED, skipped.status)
+        assertTrue(skipped.message, skipped.message.contains("A.rtc"))
+        assertArrayEquals(b(1), s.bytes("mGBA/A.srm"))
+        assertArrayEquals(b(42), s.bytes("mGBA/A.rtc"))
+        assertArrayEquals(b(13), s.bytes("mGBA/B.srm"))
+        assertEquals(listOf("mGBA/B.srm"), s.writes)
+        assertEquals(listOf(h), bk.calls.map { it.first })
+        assertEquals(listOf(h), adopt.marked.map { it.first })
+        assertEquals(listOf(h), events.imported.map { it.first })
+        assertEquals(1, result.gamesImported)
+        assertTrue(result.skipped.isEmpty())
+        assertTrue(result.failed.isEmpty())
+    }
+
+    /** Plans one A.srm import over [before], lets [change] touch the store, applies it. */
+    private fun applyAfter(before: ByteArray?, change: (MemorySaveStore) -> Unit): Triple<ImportResult, FakeBackups, MemorySaveStore> {
+        val g = testGame("A.gba", "mGBA")
+        val s = MemorySaveStore()
+        if (before != null) s.put("mGBA/A.srm", before, mtime = 100_000)
+        at(g, s)
+        val zip = zipOf(Triple(SaveKey("mGBA", "A", "srm"), b(9), 500_000L))
+        val bk = backups()
+        val imp = importer(bk)
+        val plan = imp.plan(opener(zip), LibraryIndex(listOf(g)))
+        assertEquals(if (before == null) "" else sha256Hex(before), plan.items.single().destSha)
+        change(s)
+        return Triple(imp.apply(opener(zip), plan, ConflictPolicy.OVERWRITE_ALL), bk, s)
+    }
+
+    private fun assertLeftAlone(run: Triple<ImportResult, FakeBackups, MemorySaveStore>) {
+        val (result, bk, s) = run
+        assertEquals(GameImportStatus.SKIPPED_CHANGED, result.games.single().status)
+        assertTrue(bk.calls.isEmpty())
+        assertTrue(s.writes.isEmpty())
+        assertTrue(adopt.marked.isEmpty())
+        assertTrue(events.imported.isEmpty())
+    }
+
+    @Test fun aNewSaveWhoseDestinationAppearedIsNotWritten() {
+        val run = applyAfter(null) { it.put("mGBA/A.srm", b(5)) }
+        assertLeftAlone(run)
+        assertArrayEquals(b(5), run.third.bytes("mGBA/A.srm"))
+    }
+
+    @Test fun aDestinationDeletedAfterThePlanIsNotWritten() {
+        val run = applyAfter(b(1)) { it.remove("mGBA/A.srm") }
+        assertLeftAlone(run)
+        assertNull(run.third.bytes("mGBA/A.srm"))
+    }
+
+    @Test fun aDestinationThatCannotBeReadAgainIsNotWritten() {
+        val run = applyAfter(b(1)) { s -> s.failReads = { true } }
+        assertLeftAlone(run)
+    }
+
+    @Test fun anUnchangedDestinationImportsAsBefore() {
+        for (before in listOf(null, b(1))) {
+            // A new modification time alone is not a change.
+            val (result, bk, s) = applyAfter(before) { if (before != null) it.put("mGBA/A.srm", before, mtime = 900_000) }
+            assertEquals(GameImportStatus.IMPORTED, result.games.single().status)
+            assertTrue(result.changed.isEmpty())
+            assertEquals(1, bk.calls.size)
+            assertArrayEquals(b(9), s.bytes("mGBA/A.srm"))
+        }
+    }
+
+    @Test fun theMessageCountsGamesThatChanged() {
+        val one = " 1 game changed since the list was shown and was left alone. Import again to see it."
+        val two = " 2 games changed since the list was shown and were left alone. Import again to see them."
+        assertEquals("Imported 0 save files for 0 games.$one", SaveUiText.importDone(0, 0, 0, 0, 1))
+        assertEquals("Imported 3 save files for 2 games.$two", SaveUiText.importDone(3, 2, 0, 0, 2))
+        assertEquals("Imported 3 save files for 2 games.", SaveUiText.importDone(3, 2, 0, 0, 0))
     }
 
     @Test fun rejectedEntriesAreNeverWritten() {

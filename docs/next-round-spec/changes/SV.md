@@ -19,5 +19,6 @@ Item 5 is not part of this change (awaiting the owner).
 - Guards: `BlankGuard.blanks` (>= 98 % one byte value), `ShrinkGuard.shrinks` (under 50 % of a save of at least 1 KiB, or tiny), `SizeGuard.changes` (`.srm` only).
 - `SaveArchiveReader.inspect` now reads each save entry (capped at 2 MiB) into memory to fill `ArchiveContents.blank`; states are still streamed.
 - Apply is unchanged: every write still goes through `SaveImporter.importGame`, which takes the "import" backup first and skips the game if that fails.
-- Known limit, unchanged: the plan is not re-checked at apply time, so a save that changes while the dialog is open is replaced according to the old classification (after being backed up).
+- Re-check at apply: `PlanItem.destSha` holds the destination's SHA-256 ("" when there was none). `SaveImporter.importGame` reads every destination it is about to write again (`existingSave(..., strict = true)`) before the backup. A file that appeared, vanished, has another hash or cannot be read skips the whole game as `SKIPPED_CHANGED`: no backup, no write, no marker. The import message counts these games and the Debug Log names them.
+- Known limits: a change between the re-check and the write is not seen (the backup still runs in between); files of a game that the policy does not write are not re-checked; a destination too large to read (over 2 MiB) is now skipped even under "Overwrite all".
 - Verification: pure-JVM tests with kotlinc 2.0.21 (org.json replaced by a local stub). `AndroidSaves.kt` and `SaveUi.kt` compile only in CI.

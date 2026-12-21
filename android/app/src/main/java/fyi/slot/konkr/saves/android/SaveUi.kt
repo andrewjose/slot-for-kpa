@@ -90,13 +90,15 @@ internal object SaveUiText {
         return if (notes > 0) "$text See the debug log for $notes note${if (notes == 1) "" else "s"}." else text
     }
 
-    fun importDone(filesWritten: Int, gamesImported: Int, skipped: Int, failed: Int): String {
-        if (filesWritten == 0 && skipped == 0 && failed == 0) return "Nothing was imported."
+    fun importDone(filesWritten: Int, gamesImported: Int, skipped: Int, failed: Int, changed: Int = 0): String {
+        if (filesWritten == 0 && skipped == 0 && failed == 0 && changed == 0) return "Nothing was imported."
         val sb = StringBuilder()
         sb.append("Imported $filesWritten save file${if (filesWritten == 1) "" else "s"}")
         sb.append(" for $gamesImported game${if (gamesImported == 1) "" else "s"}.")
         if (skipped > 0) sb.append(" $skipped game${if (skipped == 1) "" else "s"} skipped (no backup or no save folder).")
         if (failed > 0) sb.append(" $failed failed part-way; slot. kept a backup first.")
+        if (changed == 1) sb.append(" 1 game changed since the list was shown and was left alone. Import again to see it.")
+        if (changed > 1) sb.append(" $changed games changed since the list was shown and were left alone. Import again to see them.")
         return sb.toString()
     }
 
@@ -567,6 +569,7 @@ internal class SaveUi(
             toast(
                 SaveUiText.importDone(
                     result.filesWritten, result.gamesImported, result.skipped.size, result.failed.size,
+                    result.changed.size,
                 ),
             )
         }
