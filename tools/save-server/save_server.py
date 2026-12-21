@@ -122,6 +122,18 @@ def _within(path, base, pathmod=os.path):
         return False
 
 
+def _below(path, base, folder):
+    """True when `path` or one of its parents under `base` is the same directory as `folder`, however spelled."""
+    while _within(path, base) and os.path.normcase(path) != os.path.normcase(base):
+        try:
+            if os.path.samefile(path, folder):
+                return True
+        except OSError:
+            pass  # not there (yet): look at the parent
+        path = os.path.dirname(path)
+    return False
+
+
 class SaveServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -731,7 +743,8 @@ class Handler(BaseHTTPRequestHandler):
             rr = self.server.roms_root
             # a roms root INSIDE the data root is reachable only through /slot-roms; when the data root
             # lies inside the roms root instead (ROM folder = a drive root such as E:\\), saves are fine
-            if _within(rr, base) and _within(real, rr):
+            # The identity walk covers an alias spelling realpath did not expand (NTFS 8.3 "SLOT-R~1").
+            if _within(rr, base) and (_within(real, rr) or _below(real, base, rr)):
                 raise HttpError(403, "the ROM library is only reachable under /slot-roms")
         return fs, "/" + "/".join(parts)
 

@@ -1826,6 +1826,44 @@ class Test5MissingRomsRoot(unittest.TestCase):
             self.assertEqual(self.req("PUT", p, b"x")[0].status, 403, p)
 
 
+class RomFolderAlias(unittest.TestCase):
+    """3c: another spelling of the default ROM folder (NTFS "SLOT-R~1") never gets the saves rules.
+    A symlink in the data root is the Linux stand-in for the short name."""
+
+    req = RomsBase.req
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.data = os.path.join(self.tmp.name, "data")
+        os.makedirs(os.path.join(self.data, "slot-roms", "psx"))
+        wr(os.path.join(self.data, "slot-roms", "psx", "a.bin"), b"rom")
+        os.symlink("slot-roms", os.path.join(self.data, "SLOT-R~1"))
+        self.srv = start(self.data)
+        self.port = self.srv.server_address[1]
+
+    def tearDown(self):
+        stop(self.srv)
+        self.tmp.cleanup()
+
+    def check_refused(self):
+        for method, path in (("GET", "/SLOT-R~1/psx/a.bin"), ("PUT", "/SLOT-R~1/psx/a.bin"),
+                             ("PUT", "/SLOT-R~1/psx/new.bin"), ("PROPFIND", "/SLOT-R~1/"),
+                             ("MKCOL", "/SLOT-R~1/psx/dir")):
+            r, _ = self.req(method, path, b"x" if method == "PUT" else None, {"Depth": "1", "If-Match": "*"})
+            self.assertEqual(r.status, 403, (method, path))
+        self.assertEqual(rd(os.path.join(self.data, "slot-roms", "psx", "a.bin")), b"rom")
+        self.assertEqual(os.listdir(os.path.join(self.data, "slot-roms", "psx")), ["a.bin"])
+        self.assertEqual(self.req("MKCOL", "/slot-saves")[0].status, 201)
+        self.assertEqual(self.req("PUT", "/slot-saves/a.srm", b"s", {"If-None-Match": "*"})[0].status, 201)
+
+    def test_alias_is_403(self):
+        self.check_refused()
+
+    def test_alias_is_403_when_realpath_does_not_expand_it(self):
+        with mock.patch.object(save_server.os.path, "realpath", os.path.abspath):
+            self.check_refused()
+
+
 class Test5Copy(RomsBase):
     """test5: COPY under /slot-roms is 405 even onto an existing destination (spec text updated); saves keep 412."""
 
