@@ -221,6 +221,19 @@ internal class AndroidSaveLocator(private val context: Context) : SaveLocator {
         return (if (states) policy.statesRoot else policy.savesRoot) to withRoms
     }
 
+    /** 5a: the chosen folder (URI string) for [game]'s saves or states, null for slot.'s own storage. Throws. */
+    fun rootOf(game: LibraryGame, states: Boolean): String? = resolveRoot(game, states).first
+
+    /** 5a: which real folder a root URI names (authority and document id). */
+    fun folderOf(root: String): String {
+        val uri = Uri.parse(root)
+        return try {
+            "${uri.authority}|${RetroArchStorage.rootId(uri)}"
+        } catch (e: Exception) {
+            root
+        }
+    }
+
     /** The folder URI string [game]'s saves go to now (the tree its sync records name), or null. */
     fun saveRootOf(game: LibraryGame): String? = try {
         resolveRoot(game, states = false).first
@@ -530,6 +543,53 @@ internal class AndroidSaves(
         return out
     }
 
+    /**
+     * 5a: with saves "with the ROMs", GB, GBC and GBA each have their own system folder holding the same core
+     * folders. The family's other system folders are check-only places (no copy is ever made there).
+     */
+    private fun siblingPlaces(game: LibraryGame, fix: SaveNameCleanup.Fix): List<SaveNameCleanup.Place> {
+        val cores = SaveNameCleanup.familyFolders(game.core).let { if (game.core in it) it else it + game.core }
+        val prefs = prefs()
+        val systemDocs = RomFolders.System.entries
+            .filter { system -> Systems.coreFoldersFor(system.platform).any { it in cores } }
+            .mapNotNull { system ->
+                try {
+                    val tree = Uri.parse(prefs.getString(RomFolders.key(system), null) ?: return@mapNotNull null)
+                    val id = DocumentsContract.getTreeDocumentId(tree)
+                    // Any document inside the tree: romFolderRoot then answers with the system folder itself.
+                    val inside = if (id.endsWith(":")) "${id}x" else "$id/x"
+                    DocumentsContract.buildDocumentUriUsingTree(tree, inside).toString() to system.platform.lowercase()
+                } catch (e: Exception) {
+                    null
+                }
+            }
+        val probes = SaveNameCleanup.familyProbes(game, fix.stale, library().games, systemDocs)
+        val out = ArrayList<SaveNameCleanup.Place>()
+        for (states in booleanArrayOf(false, true)) {
+            val roots = ArrayList<String>()
+            var failed = false
+            var own: String? = null
+            try {
+                own = locator.rootOf(game, states)
+                for (probe in probes) locator.rootOf(probe, states)?.let { roots.add(it) }
+            } catch (e: Exception) {
+                failed = true
+            }
+            for (root in SaveNameCleanup.otherRoots(own, roots, locator::folderOf)) {
+                for (core in cores) {
+                    val label = (if (states) "states" else "saves") + "-" + locator.folderOf(root).substringAfterLast(':')
+                    out.add(try {
+                        SaveNameCleanup.Place(locator.store(root), core, states, core, label, checkOnly = true)
+                    } catch (e: Exception) {
+                        unreadable(core, states)
+                    })
+                }
+            }
+            if (failed) out.add(unreadable(game.core, states))
+        }
+        return out
+    }
+
     /** A place whose listing always fails: Clean Up treats the game as "needs your choice". */
     private fun unreadable(core: String, states: Boolean) = SaveNameCleanup.Place(UnreadableStore, core, states, core)
 
@@ -545,7 +605,7 @@ internal class AndroidSaves(
 
     fun nameCleanup(plan: (String) -> String, apply: (String) -> String, isPlaying: () -> Boolean = { false }, onRenamed: (LibraryGame, SaveNameCleanup.Fix) -> Unit = { _, _ -> }) =
         SaveNameCleanup(::cleanupPlaces, plan, apply, isPlaying, onRenamed, FileCleanupJournal(File(filesDir, "Saves/CleanupJournal.txt")),
-            log = { Log.i(TAG, it) })
+            log = { Log.i(TAG, it) }, siblings = ::siblingPlaces)
 
     /** Save states of a game: slot.'s private States/<Core>/ first, then a chosen states folder. */
     fun stateProvider(): StateProvider = StateProvider { game ->
