@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves.cloud
 
+import fyi.slot.konkr.saves.AtomicText
 import fyi.slot.konkr.saves.BackupOutcome
 import fyi.slot.konkr.saves.BackupReason
 import fyi.slot.konkr.saves.BackupsApi
@@ -22,9 +23,7 @@ import fyi.slot.konkr.saves.sha256Hex
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -575,6 +574,7 @@ internal class CloudMarks(private val file: File?) {
         } catch (e: IOException) {
             return
         }
+        AtomicText.noteEmpty(f, text)
         for (raw in text.lineSequence()) {
             val p = raw.removeSuffix("\r").split('\t')
             when {
@@ -599,15 +599,7 @@ internal class CloudMarks(private val file: File?) {
                 sb.append("O\t").append(k).append('\t').append(o.etag.orEmpty())
                     .append('\t').append(o.mtime).append('\t').append(o.size).append('\n')
             }
-            val parent = f.parentFile
-            if (parent != null && !parent.isDirectory) parent.mkdirs()
-            val tmp = File(parent, f.name + ".tmp")
-            tmp.writeText(sb.toString(), Charsets.UTF_8)
-            try {
-                Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            } catch (e: AtomicMoveNotSupportedException) {
-                Files.move(tmp.toPath(), f.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            }
+            AtomicText.write(f, sb.toString())
         } catch (e: IOException) {
             // memory still holds the marks; the file is best effort
         }

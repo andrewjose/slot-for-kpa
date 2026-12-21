@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves.cloud
 
+import fyi.slot.konkr.saves.AtomicText
 import fyi.slot.konkr.saves.LibraryGame
 import java.io.File
 import java.io.IOException
@@ -336,10 +337,7 @@ internal class RomIdentityCache(private val file: File?) {
         map[uri] = Entry(size, mtime, id)
         if (file == null) return
         try {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(map.entries.joinToString("\n", postfix = "\n") { (u, e) -> "$u\t${e.size}\t${e.mtime}\t${e.id}" }, Charsets.UTF_8)
-            if (!tmp.renameTo(file)) { file.writeText(tmp.readText()); tmp.delete() }
+            AtomicText.write(file, map.entries.joinToString("\n", postfix = "\n") { (u, e) -> "$u\t${e.size}\t${e.mtime}\t${e.id}" })
         } catch (e: IOException) {
             // memory still holds it
         }

@@ -2,9 +2,6 @@ package fyi.slot.konkr.saves
 
 import java.io.File
 import java.io.IOException
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /**
  * What slot. remembers about one save file between runs. The cloud fields are the three-way
@@ -87,13 +84,7 @@ internal class SaveIndex private constructor(private val file: File) {
             if (parent != null && !parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
                 throw IOException("cannot create ${parent.path}")
             }
-            val tmp = File(parent, file.name + ".tmp")
-            tmp.writeText(render(entries.values), Charsets.UTF_8)
-            try {
-                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            } catch (e: AtomicMoveNotSupportedException) {
-                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            }
+            AtomicText.write(file, render(entries.values))
             lastWriteError = null
             return true
         } catch (e: IOException) {
@@ -109,7 +100,7 @@ internal class SaveIndex private constructor(private val file: File) {
         fun open(file: File): SaveIndex {
             val index = SaveIndex(file)
             val text = try {
-                if (file.isFile) file.readText(Charsets.UTF_8) else ""
+                if (file.isFile) file.readText(Charsets.UTF_8).also { AtomicText.noteEmpty(file, it) } else ""
             } catch (e: IOException) {
                 ""
             }

@@ -13,6 +13,7 @@ import fyi.slot.konkr.SlotBuildBehavior
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.Systems
 import fyi.slot.konkr.saves.AdoptMarker
+import fyi.slot.konkr.saves.AtomicText
 import fyi.slot.konkr.saves.BackupSource
 import fyi.slot.konkr.saves.CompositeSaveEvents
 import fyi.slot.konkr.saves.ExitSnapshotEvents
@@ -288,6 +289,10 @@ internal class AndroidSaves(
     private val saveStem: (filesDir: String, core: String, uri: String, stem: String) -> String?,
 ) {
     val locator = AndroidSaveLocator(context)
+
+    init {
+        AtomicText.warn = { Log.w(TAG, it) }
+    }
 
     private val filesDir: File get() = context.filesDir
 

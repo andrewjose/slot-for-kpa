@@ -700,10 +700,7 @@ internal class FileCleanupJournal(private val file: File) : CleanupJournal {
 
     private fun persist() {
         try {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(map.entries.joinToString("") { (k, v) -> "$k\t${v.size}\t${v.sha}" + (v.old?.let { "\t${it.size}\t${it.sha}" } ?: "") + "\n" }, Charsets.UTF_8)
-            if (!tmp.renameTo(file)) { file.writeText(tmp.readText()); tmp.delete() }
+            AtomicText.write(file, map.entries.joinToString("") { (k, v) -> "$k\t${v.size}\t${v.sha}" + (v.old?.let { "\t${it.size}\t${it.sha}" } ?: "") + "\n" })
         } catch (e: IOException) {
             // best effort
         }
