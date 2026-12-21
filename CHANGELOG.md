@@ -2,8 +2,54 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
-## Unreleased (next version)
+## v3.1.2 (unreleased)
 
+Kotlin is built by CI only (not built locally) and nothing below has been run on a device. **The server part (`tools/save-server`) is updated on the PC, separately from the app:** copy `save_server.py`, `romsync_common.py`, `prune_versions.py` and `snapshot.py` together and restart. A brand new, empty ROM folder needs one start with `--roms-init` (or put a game in it first).
+
+### Games, controls and shaders
+
+- **If slot hits an internal error while drawing, it saves your game before closing.**
+- **A SAVE FAILED menu when Save and Eject cannot write** (SD card full or pulled): **Retry**, **Cancel** (back to the game menu) or **Eject Without Saving**. Nothing is thrown away unless you pick the last one.
+- **With changed hotkeys, SELECT and the Hotkey Button no longer stay "held"** after a menu or an eject.
+- **The Hotkey Button can be more buttons:** B, C, X, Y, Z, L1, R1, L3, R3, SELECT or START (Settings > Controls > Hotkeys > Hotkey Button, press A, then the button). If you choose L1 or R1, that button stops doing its usual L1 / R1 shortcut.
+- **Six-button pads: C and Z can be mapped**, and other systems' Controls get a C / Z shortcut row while such a pad is connected (not PlayStation).
+- **Custom shader: Y ("Use for All") makes the shown preset the default** for every system you have not picked a preset for.
+- **The Shader row names the Custom preset** (for example "Custom: TV NTSC") instead of only "Custom".
+
+### Labels
+
+- **Neo Geo Pocket and WonderSwan carts: old box art no longer lingers.** It is cleared from the shelf at once, stays cleared after a restart, and R1 (Rescrape label) no longer puts it back. A label you picked yourself is never touched.
+- **A game keeps its label when you move it,** or remove its folder and add it again, without downloading it again (your own picks included). The game counts as the same when system, file name and size match; a renamed file counts as a different game.
+
+### Saves and Cloud Saves
+
+- **Import Saves "Overwrite older only" no longer trusts the date alone.** It replaces a save only when the file's copy is at least 2 minutes newer and does not look blank, much smaller or a different size. Anything doubtful is kept and listed with both sizes and dates; "Overwrite all" still replaces it, after a backup. A save that changes while the import screen is open makes that game be skipped.
+- **A power cut is much less likely to leave slot's notes about your saves empty.**
+- **Clean Up Save Names** also looks in the other Game Boy system folders (and NES / FDS) before giving a game its plain save name back, and asks if a save is there.
+- **CANCEL SYNC** also stops syncs waiting their turn, and works while the server's name is still being looked up.
+- **Starting a game with an unreachable server waits for one LAUNCH CHECK BUDGET,** not two.
+
+### ROM Sync
+
+- **Clean Up ROMs warns you first** when the server suddenly lists almost none of a system's games (an unplugged drive).
+- **Very large games with no file date on record** can be recognised as unchanged again.
+- **"Not now"** waits 24 hours, or until the new files change, before asking to upload again. Sync This System still always asks.
+- **Cancel works while ROM Sync is waiting to retry** after a network problem.
+
+### Server (`tools/save-server`; works with the 3.1.0 app)
+
+- A save upload that does not say what it replaces is refused, so another tool cannot overwrite a save blindly (`--allow-unconditional-saves` restores the old behaviour).
+- An unmounted ROM drive that leaves an empty folder behind is reported as unavailable, not as an empty library (`--roms-adopt` after moving the library on purpose).
+- On Windows, an upload no longer fails because something else had the file open for a moment.
+- Old save copies are cleaned up by the PC's clock, not the handheld's; listing a folder of new games answers without waiting for them to be hashed; the NTFS short name of the ROM folder is refused too.
+
+### Internal
+
+- The Checks workflow also runs Android Lint and keeps its report (it never blocks a build).
+
+## v3.1.1 (unreleased)
+
+- **Fix: a controller no longer drops to Player 2 mid-game.** After the game library was rescanned, slot forgot which controllers were connected, so Follow Menu Pad could move Player 1 to the built-in controls and leave your pad on Player 2. The list is now kept, and ports already swapped this way are put right once after the update (only with Follow Menu Pad on: Player 1 goes back to the built-in controls, and the next menu press on your pad takes it). The Debug Log now records controller changes. Not yet confirmed on a device. Details: `docs/controller-list-fix.md`.
 - **Pocket carts: a translated or hacked WonderSwan / Neo Geo Pocket game wears the original game's scan (personal build).** A cart whose checksum matches no official dump (a fan translation, hack or renamed dump) is matched by its file name against the official game list; when a name is close enough and the personal build holds that game's scan, the cart shows it and the shelf adds the file name (it is another dump's label). Close revisions of one game are tried together; a name that is not close stays a text label. On Andrew's 52 WonderSwan files this matches 45 (the other 7 have no scan or no close name). The public APK holds no scans and never runs this. Details: `docs/ws-ngp.md` (Labels, title match). Tested offline on pure-JVM `ArtGuess` + `PersonalLabelsTest`; the on-device flow is not tested yet.
 
 ## v3.1.0 (2026-12-20)
