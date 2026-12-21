@@ -68,6 +68,7 @@ UPLOAD_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 FINISH_RANGE_RE = re.compile(r"^\s*bytes\s+\*/(\d+)\s*$", re.I)
 CONTENT_RANGE_RE = re.compile(r"^\s*bytes\s+(\d+)-(\d+)/(\d+)\s*$", re.I)
 PARTS_MAX_AGE = 7 * 86400     # untouched upload sessions are swept after this long (D11)
+ROMS_WARN_SECONDS = 300         # a still-missing --roms-root is warned about this often
 ROMS_WAIT_SECONDS = 30          # how often a missing --roms-root is looked for again
 PARTS_SWEEP_SECONDS = 3600    # sweep interval (also once at start)
 
@@ -129,7 +130,12 @@ class SaveServer(ThreadingHTTPServer):
         self._quota_lock = threading.Lock()
         # ROM library root (slot-roms); everything below is inert when roms is False
         self.roms_on = bool(roms)
-        self.roms_root = os.path.realpath(roms_root if roms_root else os.path.join(self.root, "slot-roms"))
+        self.roms_explicit = bool(roms_root)
+        _rr = roms_root if roms_root else os.path.join(self.root, "slot-roms")
+        # a symlink/junction that is not there yet is not resolved now (it is when it appears)
+        self.roms_root = os.path.realpath(_rr) if (os.path.lexists(_rr) or not roms_root) else os.path.abspath(_rr)
+        self.roms_warn_seconds = ROMS_WARN_SECONDS
+        self._roms_warned = None
         self.roms_max_bytes = roms_max_bytes
         self.chunk_max_bytes = chunk_max_bytes
         self.roms_margin = ROMS_FREE_MARGIN
@@ -161,8 +167,7 @@ class SaveServer(ThreadingHTTPServer):
                 self._roms_start()
             else:
                 self.roms_missing = True
-                sys.stderr.write("ROM library folder %s is not available (drive missing?): serving saves only; "
-                                 "the ROM library starts when the folder appears\n" % self.roms_root)
+                self._roms_warn(True)
                 self._spawn(self._roms_waiter)
 
     def _roms_start(self):
@@ -179,13 +184,35 @@ class SaveServer(ThreadingHTTPServer):
             self._spawn(self._hash_rescanner)
         self._spawn(self._hash_flusher)
 
+    def _roms_warn(self, force=False):
+        """Warn on stderr that the ROM folder is missing, at most every roms_warn_seconds."""
+        now = time.monotonic()
+        if force or self._roms_warned is None or now - self._roms_warned >= self.roms_warn_seconds:
+            self._roms_warned = now
+            sys.stderr.write("ROM library folder %s is not available (drive missing?): serving saves only; "
+                             "the ROM library starts when the folder appears\n" % self.roms_root)
+
+    def roms_lost(self):
+        """True while ROM requests must be refused: the folder is missing at start, or an explicitly
+        configured --roms-root vanished while running (unmounted drive). Nothing may be written then."""
+        if not self.roms_on:
+            return False
+        if self.roms_missing:
+            return True
+        if self.roms_explicit and not os.path.isdir(self.roms_root):
+            self._roms_warn()
+            return True
+        return False
+
     def _roms_waiter(self):
         while not self._hash_stop.wait(max(self.roms_wait_seconds, 0.02)):
             if os.path.isdir(self.roms_root):
+                self.roms_root = os.path.realpath(self.roms_root)
                 self._roms_start()
                 self.roms_missing = False
                 sys.stderr.write("ROM library folder %s is available: serving /slot-roms\n" % self.roms_root)
                 return
+            self._roms_warn()
 
     def _spawn(self, fn):
         t = threading.Thread(target=fn, daemon=True)
@@ -225,6 +252,8 @@ class SaveServer(ThreadingHTTPServer):
             self._hash_mem = {}  # missing or corrupt cache: rebuilt by hashing again
 
     def _hash_flush(self):
+        if self.roms_lost():
+            return  # never recreate .slot-server on the filesystem under a vanished mount
         with self._hash_lock:
             if not self._hash_dirty:
                 return
@@ -420,6 +449,8 @@ class SaveServer(ThreadingHTTPServer):
 
     def parts_save(self):
         """Write parts.json atomically (caller holds _parts_lock)."""
+        if self.roms_lost():
+            return
         path = self._parts_json()
         tmp = path + ".tmp"
         try:
@@ -656,6 +687,9 @@ class Handler(BaseHTTPRequestHandler):
             parts.append(seg)
         base = self.server.root
         in_roms = bool(parts) and parts[0].lower() == ROMS_URL[1:]  # NTFS is case-insensitive
+        if parts and not in_roms and parts[0].lower().startswith(ROMS_URL[1:]) and ":" in parts[0]:
+            # "slot-roms::$INDEX_ALLOCATION" and other NTFS stream names that alias the folder
+            raise HttpError(403, "names with a colon are refused")
         if parts and not in_roms and parts[0].rstrip(". ").lower() == ROMS_URL[1:]:
             # "slot-roms." / "slot-roms " is the same folder on NTFS: never a way around the ROM rules
             raise HttpError(403, "names ending in a dot or space are refused")
@@ -690,7 +724,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _roms_available(self):
         """503 while the --roms-root folder is missing: unknown, not empty (a device must not act on it)."""
-        if self.server.roms_missing:
+        if self.server.roms_lost():
             raise HttpError(503, "ROM library folder is not available on the server (drive missing?)",
                             {"Retry-After": str(max(1, int(self.server.roms_wait_seconds)))})
 
