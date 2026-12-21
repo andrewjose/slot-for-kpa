@@ -64,7 +64,15 @@ Known issues and not done
 - Settings > Systems > WonderSwan > Controls edits only the sideways `ws` layout; the upright `wsv` layout is edited in game only.
 - No cheats, no RetroAchievements, no wallpapers. Everything unverified on device; Kotlin and the three core builds are only checked by CI (run 48372579946).
 
-## Labels (slot AJ 3.0.22)
+## Labels (slot AJ 3.1.0)
+
+**Plain language.** A WonderSwan or Neo Geo Pocket cart now shows a plain text label unless a real label scan of that game is available. The box art that 3.0.22 put on these carts looked like the wrong picture, so it is gone. My own personal build carries scans downloaded ahead of time; the public app has none.
+
+**Engineer level.** The label code asks, in order: a bundled scan (a file named by the game's CRC32 checksum inside the APK), slot.'s art set, then nothing: for these two systems the fuzzy name-matching guess is switched off (`guessLabel` returns null for `ArtCatalogs.cartThumbRepos` platforms), which the app records as a final miss until the file changes. The first start after an update runs a one-time pass per bundle version (`pocketQueue`) that clears the pocket carts' "done" state so they are looked at again; a label the app saved earlier is replaced or deleted only when its bytes equal the app's own cached copy (so a label made by hand is never touched, and neither is one Cart Studio marks as picked).
+
+**Deep technical.** Bundle layout: `assets/personal/labels/<ws|ngp>/<CRC32 upper>.webp` (WS covers WSC, NGP covers NGPC; lossy WebP, longest side 640) plus `version.txt` (12 hex of a hash over the packed set). `PersonalLabels.find` is called first in `HomeCartLabels.ownLabel` (so the shelf pass, the prefetch workers and Cart Studio agree) and returns media type `support-texture`, region `personal`, which `labelPng` scales to `LABEL_MAX` without a window cut; the shelf's letterbox rule (`label_fits` / `fit_label_contain_rgba`) still applies for shapes off the strip. `fill()`: `replaces` (target exists, no `.picked` marker, `PersonalLabels.isUnchangedAuto` against `home-real-labels/<crc>.png`) is computed before the real-copy write; the NOT_FOUND branch deletes an unchanged auto label (the shared real copy stays, another cart of the same dump may compare against it). State key `_pocket_labels_<version|none>` in `home-labels-v1.json`. Packer: `tools/fork-dev/personal-apk/add_labels.py` (`add_bios.py --labels DIR`, personal APK only; the scans come from the pre-scrape tool in `tooling/label-prescrape`). Known issue: NGP carts that held an earlier box art can keep it (cause not found).
+
+## Labels (slot AJ 3.0.22, replaced by the above in 3.1.0)
 
 **Plain language.** WonderSwan and Neo Geo Pocket carts used to stay label-less, and the app kept retrying them as if the internet were down. It now works out which game a cart is from its file name, and uses that game's box art (or its title screen) as the cart's label. A cart it cannot place is left alone instead of being retried forever.
 
