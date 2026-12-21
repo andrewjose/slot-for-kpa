@@ -4694,6 +4694,7 @@ open class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        RomTransferGate.playing = false
         lowerScreen.hide()
         getSystemService(InputManager::class.java)?.unregisterInputDeviceListener(controllerListener)
         releaseLinkMulticast()
@@ -4726,6 +4727,9 @@ open class MainActivity : Activity() {
 
     override fun onPause() {
         resumed = false
+        // ROM Sync (test5): the pulse that sets this stops with the Activity, so a game left mid-play must not keep
+        // transfers "Paused while playing"; onResume's pulse sets it again.
+        RomTransferGate.playing = false
         // Debug Log: write it out, and mirror it to the save folder's logs/.
         val logFolder = getSharedPreferences(PREFS, MODE_PRIVATE).getString(SAVE_ROOT, null)
         screenshotWorker.execute { Log.mirror(applicationContext, logFolder) }

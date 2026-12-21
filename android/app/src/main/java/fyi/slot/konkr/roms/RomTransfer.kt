@@ -122,6 +122,9 @@ internal class RomTransferEngine(
     fun cancelCurrent() { cancelCurrent = true }
 
     private val retries = HashMap<String, Int>()
+
+    /** Where the item stood at its last network failure: bytes moved since then start the retry count again (test5). */
+    private val retryAt = HashMap<String, Long>()
     private val verifyRetries = HashMap<String, Int>()
     private val yieldStreak = HashMap<String, Int>()
 
@@ -199,6 +202,7 @@ internal class RomTransferEngine(
                 }
                 is Step.Done -> {
                     retries.remove(item.id)
+                    retryAt.remove(item.id)
                     yieldStreak.remove(item.id)
                     val done = queue.setState(item.id, RomQState.DONE) ?: item
                     listener.onItemDone(done)
@@ -235,6 +239,10 @@ internal class RomTransferEngine(
                     return RomRunResult.NO_SPACE
                 }
                 is Step.Transient -> {
+                    val at = queue.get(item.id)?.offset ?: 0L
+                    val last = retryAt[item.id]
+                    if (last != null && at > last) retries.remove(item.id)   // it moved since the last failure: not stuck
+                    retryAt[item.id] = at
                     val n = retries[item.id] ?: 0
                     if (n < BACKOFF_MS.size) {
                         retries[item.id] = n + 1
@@ -250,6 +258,7 @@ internal class RomTransferEngine(
                         sleep(BACKOFF_MS[n])
                     } else {
                         retries.remove(item.id)
+                        retryAt.remove(item.id)
                         val msg = if (step.failure is DavFailure.Conflict) BUSY_TEXT.replace(", trying again", "")
                             else "Network problem: " + describe(step.failure)
                         val f = queue.setState(item.id, RomQState.FAILED, msg) ?: item

@@ -329,4 +329,32 @@ class RomTest5Test {
         assertTrue(File(tmp.root, "rom-sync/queue.json").readText().contains("psx/A.chd"))
         assertFalse(File(tmp.root, "rom-sync/.queue.json.tmp").exists())
     }
+
+    // ------------------------------------------------------------ 8. the retry count starts again once bytes move
+
+    @Test fun aDownloadThatKeepsMovingBetweenNetworkDropsIsNotFailedAfterThreeDrops() {
+        val data = romBytes(6 * 1024 * 1024, seed = 4)
+        dav.setFile("slot-roms/psx/D.chd", data)
+        val q = RomQueue(File(tmp.root, "q.json")) { 1L }
+        val id = q.add(qItem("psx/D.chd", shelf("D.chd").path, data.size.toLong(), null, dav.etagOf("slot-roms/psx/D.chd")))
+        dav.dropAfter = 1024L * 1024
+        var drops = 0
+        val sleeps = ArrayList<Long>()
+        RomTransferEngine(dav, FileRomFiles(), q, listener, sleep = { ms ->
+            sleeps.add(ms)
+            if (++drops < 5) dav.dropAfter = 1024L * 1024          // five cuts in all, each after 1 MiB more
+        }, waitReason = { null }).run()
+        assertEquals(RomQState.DONE, q.get(id)!!.state)
+        org.junit.Assert.assertArrayEquals(data, shelf("D.chd").readBytes())
+        assertEquals(5, sleeps.size)
+        assertTrue(sleeps.all { it == RomTransferEngine.BACKOFF_MS[0] })   // progress each time: the first back-off again
+    }
+
+    @Test fun anUploadThatNeverMovesStillFailsAfterThreeRetries() {
+        val q = RomQueue(File(tmp.root, "q.json")) { 1L }
+        val (b, _) = pushBinAndCue(q)
+        repeat(4) { dav.chunkScript.add(DavFailure.Network("reset")) }
+        engine(q).run()
+        assertEquals(RomQState.FAILED, q.get(b)!!.state)
+    }
 }
