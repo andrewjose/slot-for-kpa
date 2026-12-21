@@ -97,6 +97,16 @@ def load_htpasswd(path):
     return users
 
 
+def _within(path, base, pathmod=os.path):
+    """True when `path` is `base` or below it. Works for a drive root (E:\\ or /), whose spelling already
+    ends in a separator, and compares case-insensitively where the OS does (normcase)."""
+    p, b = pathmod.normcase(pathmod.normpath(path)), pathmod.normcase(pathmod.normpath(base))
+    try:
+        return pathmod.commonpath([p, b]) == b
+    except ValueError:  # different drives, or one relative and one absolute
+        return False
+
+
 class SaveServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -169,7 +179,7 @@ class SaveServer(ThreadingHTTPServer):
 
     # ---- ROM hash cache and background hashing (10.4) ----
     def in_roms(self, fs):
-        return self.roms_on and (fs == self.roms_root or fs.startswith(self.roms_root + os.sep))
+        return self.roms_on and _within(fs, self.roms_root)
 
     def _rel(self, fs):
         return os.path.relpath(fs, self.roms_root).replace(os.sep, "/")
@@ -642,12 +652,13 @@ class Handler(BaseHTTPRequestHandler):
         else:
             fs = os.path.join(base, *parts) if parts else base
         real = os.path.realpath(fs)
-        if real != base and not real.startswith(base + os.sep):
+        if not _within(real, base):
             raise HttpError(403, "outside root")
         if not in_roms and self.server.roms_on:
             rr = self.server.roms_root
-            if real == rr or real.startswith(rr + os.sep) \
-                    or os.path.normcase(real).startswith(os.path.normcase(rr) + os.sep):
+            # a roms root INSIDE the data root is reachable only through /slot-roms; when the data root
+            # lies inside the roms root instead (ROM folder = a drive root such as E:\\), saves are fine
+            if _within(rr, base) and _within(real, rr):
                 raise HttpError(403, "the ROM library is only reachable under /slot-roms")
         return fs, "/" + "/".join(parts)
 

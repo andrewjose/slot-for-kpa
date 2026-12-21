@@ -13,7 +13,7 @@ Stdlib only, offline, Python 3.8+, one process serving both roots. Every existin
 | `--no-roms` | off | Serve saves only (no `/slot-roms`, `/roms`). |
 | `--hash-workers N` | 1 | Background hashing threads (10.4.3). |
 
-`/slot-roms/...` maps to `--roms-root`; every other path maps to `root` as today. `_resolve` takes the root by first segment. Path rules for `/slot-roms` are the same as for saves plus: any segment starting with `.slot-` is refused (403); `.slotignore` is readable (GET/HEAD/PROPFIND) but not writable by clients (PUT -> 403 "edit .slotignore on the PC").
+`/slot-roms/...` maps to `--roms-root`; every other path maps to `root` as today. `_resolve` takes the root by first segment. Path rules for `/slot-roms` are the same as for saves plus: any segment starting with `.slot-` is refused (403); `.slotignore` is readable (GET/HEAD/PROPFIND) but not writable by clients (PUT -> 403 "edit .slotignore on the PC"). Containment checks compare with `commonpath` on `normcase`d paths, so a drive root (`E:\`, `/`) works as `--roms-root`; when the data root lies inside the roms root, saves stay reachable under their own paths (the "only under /slot-roms" refusal applies only to a roms root inside the data root).
 
 Reserved top-level folders under `slot-roms/`: `_requests/` and `_devices/`. They are never content: the index, the HTML page and every sync plan skip them, whatever the ignore rules say.
 

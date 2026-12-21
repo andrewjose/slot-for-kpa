@@ -1639,5 +1639,38 @@ class Test5Durability(RomsBase):
         self.check(events)
 
 
+class Test5DriveRoot(unittest.TestCase):
+    """test5 review: a ROM folder that is a drive root (E:\\ or /) must pass the containment checks."""
+
+    def test_within_handles_roots_with_a_trailing_separator(self):
+        import ntpath
+        import posixpath
+        w = save_server._within
+        self.assertTrue(w("E:\\psx\\a.bin", "E:\\", ntpath))
+        self.assertTrue(w("e:\\PSX\\a.bin", "E:\\", ntpath))
+        self.assertTrue(w("E:\\", "E:\\", ntpath))
+        self.assertFalse(w("F:\\psx\\a.bin", "E:\\", ntpath))
+        self.assertTrue(w("E:\\ROMS\\psx", "E:\\ROMS", ntpath))
+        self.assertFalse(w("E:\\ROMS2\\psx", "E:\\ROMS", ntpath))
+        self.assertTrue(w("/psx/a.bin", "/", posixpath))
+        self.assertTrue(w("/", "/", posixpath))
+        self.assertTrue(w("/srv/roms/psx", "/srv/roms/", posixpath))
+        self.assertFalse(w("/srv/roms2/psx", "/srv/roms", posixpath))
+
+    def test_resolve_under_a_root_roms_folder(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        srv = save_server.SaveServer(("127.0.0.1", 0), tmp.name, {}, 1 << 20, roms=False)
+        self.addCleanup(srv.server_close)
+        srv.roms_on, srv.roms_root = True, os.path.abspath(os.sep)  # "/" here, "C:\\" on Windows
+        fake = mock.Mock(server=srv)
+        fs, url = save_server.Handler._resolve(fake, "/slot-roms/psx/a.bin")
+        self.assertEqual(fs, os.path.join(os.path.abspath(os.sep), "psx", "a.bin"))
+        self.assertTrue(srv.in_roms(fs))
+        # the data root lies inside a drive-root ROM folder: saves must still resolve (not "only under /slot-roms")
+        fs, url = save_server.Handler._resolve(fake, "/slot-saves/a.srm")
+        self.assertEqual(fs, os.path.join(srv.root, "slot-saves", "a.srm"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
