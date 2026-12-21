@@ -1614,6 +1614,52 @@ fn y_on_a_custom_shader_row_sets_the_default_for_systems_without_a_pick() {
     });
 }
 
+#[test]
+fn the_shader_row_names_the_custom_preset() {
+    use crate::settings::Shader;
+    with_koko_fixture(|| {
+        let _surface = slot_gfx::TestEgl::new();
+        let mut engine = koko_engine(Platform::Snes);
+        let platform = Platform::Snes;
+        engine.settings.set_shader_for(platform, Shader::Custom);
+        engine.prepare_koko_faces();
+        let row = Engine::system_page_keys(platform).iter().position(|k| *k == 48).unwrap();
+        engine.overlay = ShelfOverlay::ScreenSystemSettings { platform, row };
+        let text = |engine: &Engine| engine.setting_value_text(48);
+        // Nothing picked: the default preset's name.
+        assert_eq!(text(&engine).as_deref(), Some("Custom: LIGHT"));
+        assert_eq!(engine.value_face(48), Some(engine.koko_faces[0]));
+        // A stored preset.
+        let second = engine.koko_list[1].id.clone();
+        engine.settings.set_koko_preset_for(platform, &second);
+        assert_eq!(text(&engine).as_deref(), Some("Custom: BARE"));
+        // Cycling updates it at once.
+        press(&mut engine, 103);
+        assert_eq!(text(&engine).as_deref(), Some("Custom: MINI (NO FEEDBACK)"));
+        assert_eq!(engine.value_face(48), Some(engine.koko_faces[2]));
+        // A Shader that isn't Custom keeps its static face.
+        engine.settings.set_shader_for(platform, Shader::ZfastCrt);
+        assert_eq!(text(&engine), None);
+        assert_eq!(engine.value_face(48), Some(engine.setting_values[90]));
+        // Without a bundle there is no dynamic text.
+        engine.settings.set_shader_for(platform, Shader::Custom);
+        set_koko_root(None);
+        engine.prepare_koko_faces();
+        assert_eq!(text(&engine), None);
+        assert!(!engine.koko_faces.iter().any(|f| engine.value_face(48) == Some(*f)));
+    });
+}
+
+#[test]
+fn a_long_preset_name_is_shortened_with_an_ellipsis() {
+    let long = "Custom: SLOTMASK (NO LAST FEEDBACK)".to_string();
+    let full = quick_value_face(&long, true).w;
+    assert_eq!(fit_value_text(long.clone(), full), long);
+    let short = fit_value_text(long.clone(), full / 2);
+    assert!(short.ends_with('…') && short.starts_with("Custom: "), "{short}");
+    assert!(quick_value_face(&short, true).w <= full / 2);
+}
+
 fn picker_test_cart(platform: Platform, uri: &str, label: Option<PathBuf>) -> Cart {
     Cart {
         platform, stem: "Game".into(), title: "Game".into(), code: String::new(),

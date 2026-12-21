@@ -366,6 +366,23 @@ fn koko_root() -> Option<PathBuf> {
 fn is_home_shader_key(key: usize) -> bool {
     matches!(key, 47 | 48 | 49 | 70 | 73 | 103)
 }
+/// `text`, cut with an ellipsis until its value face is at most `max` wide.
+fn fit_value_text(text: String, max: u32) -> String {
+    if quick_value_face(&text, true).w <= max { return text; }
+    let mut head = text;
+    while head.pop().is_some() {
+        let short = format!("{}…", head.trim_end());
+        if quick_value_face(&short, true).w <= max { return short; }
+    }
+    "…".to_string()
+}
+/// The widest value face that sits beside the "Shader" label on this screen
+/// at the normal 0.79 scale, carets and margins allowed for (as fit_scales).
+fn koko_value_room(caret_w: u32) -> u32 {
+    let room = out_w() as f32 - 34.0 - 22.0 - (caret_w as f32 + 8.0) - 12.0 - 37.0;
+    let label = quick_value_face("Shader", true).w as f32;
+    ((room - label * 0.79) / 0.79).max(0.0) as u32
+}
 /// One line of the Debug Log for a koko event, with its level.
 fn koko_event_line(event: &slot_gfx::KokoEvent) -> (crate::debug_log::Level, String) {
     use crate::debug_log::Level;
@@ -1711,6 +1728,10 @@ struct Engine {
     koko_list: Vec<slot_gfx::KokoPresetInfo>,
     koko_list_root: Option<PathBuf>,
     koko_warned: bool,
+    // The Shader row's "Custom: <preset>" faces, one per listed preset, and
+    // the bundle folder and screen width they were made for.
+    koko_faces: Vec<(slot_gfx::TexId, u32, u32)>,
+    koko_faces_for: Option<(Option<PathBuf>, u32)>,
     about_texture: Option<slot_gfx::TexId>,
     update_status: u8,
     update_auto: bool,
@@ -2433,6 +2454,8 @@ impl Engine {
             koko_list: Vec::new(),
             koko_list_root: None,
             koko_warned: false,
+            koko_faces: Vec::new(),
+            koko_faces_for: None,
             about_texture,
             update_status: 0,
             update_auto: true,
@@ -5683,6 +5706,38 @@ impl Engine {
             .or_else(|| at(KOKO_DEFAULT_PRESET))
             .unwrap_or(0)
     }
+    /// The Shader row's text for preset `at`: the title without "koko ",
+    /// upper-cased, shortened to the row.
+    fn custom_row_text(&self, at: usize) -> Option<String> {
+        let title = &self.koko_list.get(at)?.title;
+        let name = title.strip_prefix("koko ").unwrap_or(title).to_uppercase();
+        let caret = self.setting_carets[0].1;
+        Some(fit_value_text(format!("Custom: {name}"), koko_value_room(caret)))
+    }
+    /// A value text that isn't in SETTING_VALUE_NAMES: the preset's name on a
+    /// Shader row showing Custom. None without a bundle.
+    fn setting_value_text(&self, key: usize) -> Option<String> {
+        let platform = self.custom_shader_row(key)?;
+        self.custom_row_text(self.koko_index(platform))
+    }
+    /// Makes the faces of setting_value_text before the rows are painted,
+    /// again when the bundle or the screen width changes.
+    fn prepare_koko_faces(&mut self) {
+        let made_for = (self.koko_refresh(), out_w() as u32);
+        if self.koko_faces_for.as_ref() == Some(&made_for) { return; }
+        for at in 0..self.koko_list.len() {
+            let Some(text) = self.custom_row_text(at) else { continue };
+            let face = quick_value_face(&text, true);
+            if let Some(slot) = self.koko_faces.get_mut(at) {
+                self.gpu.update_face(slot.0, &face);
+                (slot.1, slot.2) = (face.w, face.h);
+            } else {
+                self.koko_faces.push((self.gpu.create_face(&face), face.w, face.h));
+            }
+        }
+        // Faces past the list's end stay for the next bundle; none are shown.
+        self.koko_faces_for = Some(made_for);
+    }
     fn koko_title(&mut self, platform: Platform) -> String {
         self.koko_refresh();
         self.koko_list.get(self.koko_index(platform)).map_or_else(|| "koko".to_string(), |p| p.title.clone())
@@ -7476,6 +7531,10 @@ impl Engine {
                         crate::emulation::SUN_AUTO => 66,
                         sun => 54 + sun as usize,
                     }]
+                } else if let Some(&face) = self.custom_shader_row(key)
+                    .filter(|_| !self.koko_list.is_empty())
+                    .and_then(|platform| self.koko_faces.get(self.koko_index(platform))) {
+                    face
                 } else if key == SHELF_PICK_KEY {
                     *self.shelf_name_faces.get(self.wallpaper_shelf)?
                 } else if key == 16 && matches!(self.settings.wallpaper,
@@ -8442,6 +8501,7 @@ impl Engine {
         self.tick_menu_repeat();
         self.tick_lcd_params();
         self.pump_koko_events();
+        self.prepare_koko_faces();
         self.refresh_system_status();
         self.poll_shelf_wallpapers();
         // Poll the already-running achievement evaluator without blocking GL.
