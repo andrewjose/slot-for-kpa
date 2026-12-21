@@ -358,7 +358,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
                     movedTo[romKey(to)] = toTarget
                     try {
                         p.input.state.remove(from)
-                        store.editIndex(cloudPrefs.url) { it.remove(from) != null }
+                        store.editIndex(cloudPrefs.url) { RomSyncPlan.forgetMoved(it, listOf(from to to)) }
                     } catch (e: Exception) {
                         // the index is rebuilt by the next pass
                     }

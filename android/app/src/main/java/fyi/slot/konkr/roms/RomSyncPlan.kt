@@ -314,6 +314,18 @@ internal object RomSyncPlan {
         }
     }
 
+    /**
+     * After a conflict rename moved [moves] aside: drops the index entries of the old paths (test5). The file there is
+     * gone until the server copy lands (the download records a fresh entry), so the next pass sees it as missing,
+     * never as removed on this device. Returns true when an entry went. Both rename paths (sync passes and the Server
+     * Library) call it for the moves that succeeded.
+     */
+    fun forgetMoved(index: RomSyncIndex, moves: List<Pair<String, String>>): Boolean {
+        var any = false
+        for ((from, _) in moves) if (index.remove(from) != null) any = true
+        return any
+    }
+
     /** What to store after the first-push answer: [uploadNow] pushes, [keep] adds the files to local-only. */
     enum class FirstPushAnswer { UPLOAD, NOT_NOW, KEEP_LOCAL }
 

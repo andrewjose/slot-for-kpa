@@ -271,4 +271,30 @@ class RomTest5Test {
         assertEquals(listOf(conflict), RomSyncPlan.conflictsToApply(actions) { true })
         assertTrue(RomSyncPlan.conflictsToApply(actions) { false }.isEmpty())
     }
+
+    // ------------------------------------------------------------ 5. a conflict rename forgets the moved path at once
+
+    @Test fun aConflictRenameWhoseDownloadHasNotLandedIsNeverReadAsRemovedHere() {
+        fun pass(idx: RomSyncIndex) = RomSyncPlan.plan(RomPlanInput(
+            run = RomRun.SYNC, systems = listOf("psx"),
+            index = RomIndexData(true, "", listOf(
+                RomServerFile("psx/C.chd", 10, "sha256:server", null, 0L, null, null),
+                RomServerFile("psx/K.chd", 10, "sha256:k", null, 0L, null, null)), emptyList()),
+            // after the rename: C.chd moved aside, its server copy not downloaded yet (failed or still queued)
+            local = listOf(RomLocalFile("psx/K.chd", 10, 1L), RomLocalFile("psx/C (from odin3).chd", 12, 1L)),
+            state = idx, pushAnswered = setOf("psx"), device = "odin3", localHash = { "sha256:k" }))
+        fun index() = RomSyncIndex("https://pc").also {
+            it.put(RomIndexEntry("psx/C.chd", "/sd/psx/C.chd", 12, 1L, "sha256:mine", "sha256:old", "downloaded", "t"))
+            it.put(RomIndexEntry("psx/K.chd", "/sd/psx/K.chd", 10, 1L, "sha256:k", "sha256:k", "downloaded", "t"))
+        }
+        // the stale entry (what the Server Library left) reads the moved file as removed here
+        assertEquals(listOf("psx/C.chd"), pass(index()).newlyRemoved.map { it.path })
+        // what both rename paths now do right after a successful rename
+        val idx = index()
+        assertTrue(RomSyncPlan.forgetMoved(idx, listOf("psx/C.chd" to "psx/C (from odin3).chd")))
+        val p = pass(idx)
+        assertTrue(p.newlyRemoved.isEmpty())
+        assertEquals(RomClass.MISSING, p.classOf("psx/C.chd"))
+        assertFalse(RomSyncPlan.forgetMoved(idx, listOf("psx/C.chd" to "psx/C (from odin3).chd")))   // nothing left to forget
+    }
 }
