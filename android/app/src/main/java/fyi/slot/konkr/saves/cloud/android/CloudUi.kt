@@ -298,19 +298,19 @@ internal class CloudUi(
             enabled = { prefs.autoConfigured },
             runAsync = { task ->
                 val before = sync.lastReport
-                net.execute {
+                net.execute(CloudRuns.control.queued {
                     // Automatic-only work (the push after an eject): a mode change to MANUAL or
                     // OFF made while it waited in the queue cancels it. SYNC NOW never comes here.
                     // The task itself still runs (it re-checks and skips) so it releases its
                     // queue mark: the eject state waits for it (3.0.20 E).
                     if (!prefs.autoConfigured) {
                         task()
-                        return@execute
+                        return@queued
                     }
                     runCapped { task() }
                     val report = sync.lastReport
                     if (report != null && report !== before) finished(sync, report, interactive = false)
-                }
+                })
             },
             status = CloudStatusHub.machine,
             paused = { g -> prefs.isPaused(g.core, g.saveStem) },
@@ -334,13 +334,13 @@ internal class CloudUi(
     /** Runs [block] on the network thread; a failure is logged (and swallowed). */
     private fun network(what: String, block: () -> Unit) {
         try {
-            net.execute {
+            net.execute(CloudRuns.control.queued {
                 try {
                     block()
                 } catch (e: Exception) {
                     Log.w(TAG, "Cloud saves: $what failed", e)
                 }
-            }
+            })
         } catch (e: Exception) {
             Log.w(TAG, "Cloud saves: $what not started", e)
         }

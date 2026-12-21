@@ -261,4 +261,40 @@ class CloudCancelTest {
         assertTrue(flag.get())
         assertFalse(control.running)
     }
+
+    // -- 5b: CANCEL SYNC also stops runs still waiting in an executor --------------------------
+
+    @Test fun cancelStopsBothTheRunningAndTheQueuedRun() {
+        val control = RunControl()
+        val net = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val reasons = java.util.Collections.synchronizedList(ArrayList<CancelToken.Reason?>())
+        try {
+            net.execute(control.queued {
+                control.run(0) {
+                    started.countDown()
+                    release.await()
+                    reasons.add(it.reason())
+                }
+            })
+            net.execute(control.queued { control.run(0) { reasons.add(it.reason()) } })
+            assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(1, control.cancelAll())
+            release.countDown()
+            // Queued after the cancel: runs normally.
+            net.execute(control.queued { control.run(0) { reasons.add(it.reason()) } })
+            net.shutdown()
+            assertTrue(net.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS))
+        } finally {
+            net.shutdownNow()
+        }
+        assertEquals(listOf(CancelToken.Reason.CANCELLED, CancelToken.Reason.CANCELLED, null), reasons)
+    }
+
+    @Test fun aRunOutsideAQueuedTaskIgnoresEarlierCancels() {
+        val control = RunControl()
+        control.queued { control.cancelAll() }.run()
+        assertEquals(null, control.run(0) { it.reason() })
+    }
 }
