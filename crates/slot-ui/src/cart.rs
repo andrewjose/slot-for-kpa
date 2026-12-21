@@ -316,7 +316,7 @@ fn plain_label_art(cart: &Cart, w: u32, h: u32) -> Option<Vec<u8>> {
         }),
         Body::Home(m) => {
             let (src, sw, sh) = art::decode(path)?;
-            label_fits(m, sw, sh).then(|| fit_home_label(cart, m, &src, sw, sh, w, h)).flatten()
+            fit_home_label(cart, m, &src, sw, sh, w, h)
         }
         _ => art::cover(path, w, h),
     }
@@ -332,13 +332,20 @@ fn fit_home_label(cart: &Cart, m: HomeMould, src: &[u8], sw: u32, sh: u32, w: u3
     if matches!(m, HomeMould::Saturn | HomeMould::BoxSq) && art::off_shape(sw, sh, w, h) {
         return art::fit_label_contain_rgba(src, sw, sh, w, h, shell_for(cart).colour);
     }
+    // A Neo Geo Pocket or WonderSwan label that is a box art, title screen
+    // or snap (what Android saves for them from libretro-thumbnails) is
+    // shown whole on the cart's plastic instead of dropped, which left
+    // every such cart bare (Andrew, 2026-12-20).
+    if !label_fits(m, sw, sh) {
+        return art::fit_label_contain_rgba(src, sw, sh, w, h, shell_for(cart).colour);
+    }
     art::fit_label_rgba(src, sw, sh, w, h)
 }
 
-/// Whether a label picture has its well's shape near enough: a Neo Geo
-/// Pocket or WonderSwan cart (whose wells are wide strips) keeps its title
-/// by hand rather than wear a box or portrait scan. Every older mould fits
-/// any picture, as before.
+/// Whether a label picture has its well's shape near enough to be cut to
+/// it: a Neo Geo Pocket or WonderSwan cart (whose wells are wide strips)
+/// shows a box or portrait scan whole instead (fit_home_label). Every older
+/// mould fits any picture, as before.
 fn label_fits(m: HomeMould, sw: u32, sh: u32) -> bool {
     if m.index() < HomeMould::NeoGeoPocket.index() || sw == 0 || sh == 0 {
         return true;
@@ -478,7 +485,7 @@ pub fn label_art_from_rgba(cart: &Cart, src: &[u8], sw: u32, sh: u32) -> Option<
             mask_disc_face(&mut rgba, w, h);
             rgba
         }),
-        Body::Home(m) => label_fits(m, sw, sh).then(|| fit_home_label(cart, m, src, sw, sh, w, h)).flatten(),
+        Body::Home(m) => fit_home_label(cart, m, src, sw, sh, w, h),
         _ => art::cover_rgba(src, sw, sh, w, h),
     }
 }

@@ -58,6 +58,12 @@ impl DiskCache {
         if cart.platform==slot_store::Platform::Saturn {
             input.extend_from_slice(b":whole-box-v1");
         }
+        // A Neo Geo Pocket or WonderSwan face now shows a box art or title
+        // screen label (it was dropped): faces cached without it, from the
+        // same label file, must not come back.
+        if matches!(cart.platform, slot_store::Platform::Ngp | slot_store::Platform::Ws) {
+            input.extend_from_slice(b":pocket-label-v1");
+        }
         let hash=digest(&SHA256,&input);
         hash.as_ref().iter().map(|b|format!("{b:02x}")).collect()
     }
@@ -157,6 +163,21 @@ mod tests {
         fs::write(cache.path(&key),b"broken").unwrap();
         assert!(cache.read(&key).is_none());
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn pocket_faces_cached_before_their_labels_drew_are_not_reused() {
+        let cache=DiskCache::at(std::env::temp_dir().join("slot-cart-pocket-key"));
+        for platform in [slot_store::Platform::Ngp, slot_store::Platform::Ws] {
+            let cart=Cart { platform, ..sample() };
+            let input=format!("KONKR-cart-r102-v8-hd6:{cart:?}").into_bytes();
+            let old:String=digest(&SHA256,&input).as_ref().iter().map(|b|format!("{b:02x}")).collect();
+            assert_ne!(cache.key(&cart),old,"{platform:?}");
+        }
+        // Other systems keep their faces.
+        let gba=sample();
+        let input=format!("KONKR-cart-r102-v8-hd6:{gba:?}").into_bytes();
+        let old:String=digest(&SHA256,&input).as_ref().iter().map(|b|format!("{b:02x}")).collect();
+        assert_eq!(cache.key(&gba),old);
     }
     #[test]
     fn corrupt_large_length_never_allocates() {

@@ -10,6 +10,7 @@ Nothing here is released: no tag, no version bump (`versionName` is unchanged). 
 - **Server (`tools/save-server`).** Serves `/slot-roms/` beside `/slot-saves/`: Range/If-Range, resumable create-only uploads, content-hash ETags (`samp1` for files over 64 MiB), `/roms/index.json`, `.slotignore`, a per-device request queue, device status files and a read-only `/roms/` page. New helper module `romsync_common.py`: **copy it together with `save_server.py` when updating a running server.**
 - **PC tool `slot-roms` (`tools/slot-roms`).** List, get, missing, sync and `request` (ask a handheld to fetch a game); offline, stdlib only.
 - **CI.** The Checks workflow now runs the server, CLI and shared-vector tests.
+- **Fix: WonderSwan and Neo Geo Pocket carts show their labels.** The labels saved for them (a box art, title screen or snap) were dropped by the shelf because their shape is not the carts' wide label strip, so the carts stayed bare. Such a picture is now shown whole on the cart's plastic (a picture near the strip's shape still fills it), on the shelf and in Cart Studio; their cached cart faces are redrawn once.
 
 ## v3.0.23 (2026-12-18)
 
