@@ -93,3 +93,14 @@ Android side only (`android/`); the Python side (tools/, its docs) is a separate
 Tests: pure JVM (Gradle-bundled kotlinc 2.0.21 + JUnit 4.13.2, script `/home/claude/wp13-build/run-t5.sh` pointing at the worktree): 137 OK = 118 before + `RomTest5Test` 18 + 1 new in `RomSyncPlanTest`. IgnoreRulesTest/RomHashTest/RomNamesTest/RomUnitsTest need org.json: CI only. `roms/*.kt` + `roms/android/*.kt` type-check against the hand-written stubs with 0 errors (`tc5.sh`); `MainActivity.kt` is not in the stub check (2 one-line assignments), CI compiles it.
 
 Device checks for test5: see `docs/rom-sync.md` D11 ("test5, not verified on a device").
+
+## test5 round 2 Kotlin (2026-12-20, branch `t6-kt` from `t5-int` 9ad3429d)
+Review fixes, one commit each, all `[skip ci]`, nothing released:
+1. B1: Clean Up trusts a `samp1:` base only when size AND mtime equal the index entry's (unknown mtime = changed).
+2. F3: `RomCleanUp.remove` checks every file of a game first; any change keeps the whole game (`RomRemoveReport.kept`).
+3. F4: `rootReadable` guard in `load`/`remove` (`RomCleanUpPage.rootCheck`: folder found, grant held, lists something); unreadable systems are neither listed nor removed.
+4. F2: `.m3u` is the last tier: waits for every non-m3u item of its key; a cue/gdi/ccd/mds leaving unfinished fails it.
+5. `clearFinished` counts the sheets it fails and drops.
+6. Retry reset only past the best offset ever reached, on an attempt that kept its bytes.
+
+Tests: `RomTest6Test` (9 tests); pure JVM total 146 OK (script `/home/claude/wp13-build/run-t6.sh`); type-check `tc-t6.sh` 0 errors. Known limit: `hashNotes` can record a patched big file's new mtime with an unchanged `samp1` (see D11).
