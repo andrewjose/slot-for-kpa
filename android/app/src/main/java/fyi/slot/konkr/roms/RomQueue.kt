@@ -289,15 +289,19 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
         n
     }
 
-    /** Clear Finished (Transfers page): drops done and failed items (a sheet still waiting for a dropped bin fails too). */
+    /**
+     * Clear Finished (Transfers page): drops done and failed items (a sheet still waiting for a dropped bin fails too).
+     * Returns how many items left the queue, those sheets included.
+     */
     fun clearFinished(): Int = synchronized(lock) {
+        val before = items.size
         val gone = items.filter { it.state == RomQState.DONE || it.state == RomQState.FAILED }
         items.removeAll { it.state == RomQState.DONE || it.state == RomQState.FAILED }
         failOrphanSheetsLocked(gone)
         // The sheets failed just now are dropped as well: Clear Finished leaves nothing finished behind.
         items.removeAll { it.state == RomQState.FAILED }
         persistLocked()
-        gone.size
+        before - items.size   // the cleared items plus the sheets failed and dropped with them
     }
 
     /** Retry (failed item): back to queued with the error cleared. */

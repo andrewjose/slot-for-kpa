@@ -173,4 +173,18 @@ class RomTest6Test {
         assertEquals(RomQState.FAILED, q.get(m3u)!!.state)
         assertTrue(q.get(m3u)!!.error!!.contains("Disc1.cue"))
     }
+
+    // ------------------------------------------------------------ NIT. Clear Finished counts the sheets it fails and drops
+
+    @Test fun clearFinishedCountsTheSheetsItFailsAndDrops() {
+        val q = RomQueue(null) { 1L }
+        val bin = q.add(RomQueueItem("", "get", "psx/G.bin", "psx/G", 100, "\"e\"", null, "/x/G.bin"))
+        val cue = q.add(RomQueueItem("", "get", "psx/G.cue", "psx/G", 1, "\"e\"", null, "/x/G.cue"))
+        val other = q.add(RomQueueItem("", "get", "snes/A.sfc", null, 1, null, null, "/x/A.sfc"))
+        q.setState(bin, RomQState.FAILED, "x")
+        q.setState(other, RomQState.DONE)
+        assertEquals(RomQState.QUEUED, q.get(cue)!!.state)
+        assertEquals(3, q.clearFinished())                                 // the bin, the done file AND the cue it failed
+        assertTrue(q.snapshot().isEmpty())
+    }
 }
