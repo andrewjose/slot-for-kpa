@@ -231,7 +231,7 @@ Objects stay immutable and content-addressed (no server change, no DELETE/MOVE).
    | set, no base, head empty | | push + CAS (a new state) |
    | empty, no base, head set | | pull into the same slot |
 3. **Per-slot history in Cloud Copies.** The Cloud Copies page groups manual states by slot from the table (head + history, with pictures from the existing `.png`); objects no table mentions (uploaded by 3.1.0 or older) are listed under "Other states".
-4. **Choose slot on pull.** Restoring any copy from Cloud Copies asks for the destination slot (default: its own). A replaced local state is backed up first, as every install does today. The restored slot becomes a local change and is pushed as the new head by the normal rule.
+4. **Choose slot on pull.** Restoring any copy from Cloud Copies asks for the destination slot (default: its own). A replaced local state must be backed up on the device first (new requirement for manual slots; the eject state already does this). The restored slot becomes a local change and is pushed as the new head by the normal rule.
 5. **First unified sync of a game (migration).** No table on the server: this device creates it from its own slots (CAS create-only). Table exists and this device has no bases: match by content first (same sha in the same slot = base; same sha in another slot = this device moves its slot file to the cloud's number when that number is free here, otherwise leaves it and treats it as a new local state in a free slot); remaining local-only states take free cloud slots; a clash with no free slot is the ASK above. Nothing is asked when a free slot exists.
 6. **Mixed fleet.** A 3.1.0 device keeps doing the union and never writes the table: its uploads appear as "Other states" and are placed by the first updated device that pulls them (free slot, then table). Document "update every device" as in `docs/cloud-saves.md` 11.4.
 7. Guards kept: same ROM (`rom=`), same core, never during play, clock-skew rule, 64 MiB per-game cap, ring guard, MANUAL mode and per-game pause. `prune_versions.py --states` must keep every object a `.slots` table names.
@@ -343,3 +343,55 @@ The row shows `Custom: <preset title>` (the title without a leading "koko ", upp
 Pause > Screen on the 551 px Retroid Pocket Classic and the KONKR: the text fits; L1/R1 changes it.
 
 ### Risk: low. Model: **sonnet** (small).
+
+---
+
+## Rounds
+
+Version numbers are a proposal (D1). Nothing is released without the owner's go; each release needs the versionName bump on `build/test-apk-v2.2.2`.
+
+| Round | Version | Contents | Why together |
+|---|---|---|---|
+| 0 | **3.1.1** | Controller list fix (f71412b4, already on this branch, in test8, awaiting playtest). The pocket title match (b382fe62) rides along: it does nothing in the public APK. | Ships alone as soon as test8 passes; no dependency on anything below. |
+| S | server only (no app release) | 2d, 2e, 2f, 3a (server part), 3c, 3f | `tools/save-server` deploys to D:\slot-save-server independently of the APK; works with 3.1.0 clients (check 2d and 3f against the old client first). |
+| A | **3.1.2** | 1, 4 (labels); 2a, 2b (saves); 3a (app part), 3b, 3d, 3e (ROM Sync); 5 (after D6); 9, 10 (shader row) | Low and medium risk, all testable off-device, no cloud format change. |
+| B | **3.2.0** | 2c (ROM identity for saves), 6 (unified manual states), 7 (FF stretch), 8 (koko parameter page) | New behaviour and cloud format additions; needs two-device playtests and "update every device". 2c before 6. |
+
+## Work packages
+
+Files do not overlap inside a round, so the packages of a round run in parallel; lanes marked "then" are sequential inside one package. Every package: own branch off the round's base, tests listed in its item, a changelog fragment `docs/next-round-spec/changes/<WP>.md` (the lead merges fragments into `CHANGELOG.md` and the docs index, so no two packages edit `CHANGELOG.md`), then an Opus review.
+
+| WP | Round | Items | Owns (nobody else touches) | Model |
+|---|---|---|---|---|
+| PY | S | 2e, 2f, 3c (haiku) then 2d, 3a-server, 3f (sonnet) | `tools/save-server/**`, `tools/slot-roms/**`, server fixtures | haiku + sonnet |
+| L | A | 1 then 4 | `K/HomeCartLabels.kt`, `PersonalLabels.kt`, `LabelRescrape.kt`, `AutoCartLabels.kt`, `DiscLabels.kt`, `CartLabelPaths.kt`, `CartLabelReset.kt`, new `LabelAdopt.kt`, `K/MainActivity.kt` (round A: label worker only), `R/cart_render.rs`, `R/cart_disk_cache.rs`, their tests | sonnet |
+| SV | A | 2a (haiku) then 2b, 5a-5d (sonnet) | `K/saves/**` and `KT/saves/**`, `K/roms/RomQueue.kt` (the one delegate edit) | haiku + sonnet |
+| RS | A | 3a-app, 3b, 3d, 3e | `K/roms/**` except `RomQueue.kt`, `KT/roms/**` | sonnet (3b haiku) |
+| SH | A | 9 then 10 | `R/settings.rs`, `R/runtime.rs`, `R/runtime/ui_feedback_tests.rs`, `crates/slot-ui/**` | sonnet |
+| CL | B | 2c then 6 | `K/saves/**`, `KT/saves/**`, `K/ManualStateLinks.kt`, `K/RetroArchStorage.kt`, `R/save_names.rs`, `tools/save-server/prune_versions.py` + fixtures | **opus** |
+| RT | B | 7 then 8 | `R/runtime.rs`, `R/runtime/**`, `R/settings.rs`, `R/emulation.rs`, new `R/audio_stretch.rs`, `R/lib.rs`, `crates/slot-gfx/src/koko/**`, `K/MainActivity.kt` (round B: FF audio block only) | sonnet, Opus review |
+
+Review: one Opus reviewer per round on the merged result (build in CI, tests, diff against this spec, decisions honoured), before any personal test APK. Round A and round S can run at the same time. Round B starts from the released round A.
+
+Not verifiable off-device (all rounds): everything Android-side beyond pure-JVM tests, Windows/NTFS server behaviour (2e, 3c), an Unraid mount (3a), audio quality (7), shader looks (8-10).
+
+## Open decisions (owner)
+
+| # | Decision | Recommended default |
+|---|---|---|
+| D1 | Release split and numbers | 3.1.1 = controller fix alone, now; 3.1.2 = round A; 3.2.0 = round B; server round S deployed when ready. |
+| D2 | Import "Overwrite older only" (2b): keep it as the default with content guards and a 2-minute margin, or stop deciding by date at all (differing saves always skipped unless Overwrite all)? | Keep the default, add the guards and margin (an "import" backup is already made first). |
+| D3 | Same-named ROMs (2c): when the cloud save belongs to a different ROM file, ask SAME GAME / DIFFERENT GAME, or separate silently? Note: an updated translation asks once per new file. | Ask. |
+| D4 | "Not now" snooze (3d) | 24 hours or until the set of new files changes; Sync This System always asks. |
+| D5 | Label identity (4): exact (system + file name + size) or loose (title key, so a renamed or re-versioned file keeps its label but region variants can share one)? | Exact. |
+| D6 | Small fixes (5): the four names have no written definition. Confirm the readings 5a-5d, or point to the 3.0.20 review text. | Build 5b, 5c, 5d as read (each is a verified code gap); build 5a only after it is confirmed. |
+| D7 | Unified manual states (6): (a) is the five-clause reading right; (b) both changed in one slot: cards with KEEP BOTH when a slot is free; (c) first unified sync matches by content and never asks while a slot is free; (d) deleting a state on one device does not remove it elsewhere. | Yes to all four. |
+| D8 | FF stretch (7): no new setting (slot's stretch simply replaces the raised pitch where Android cannot stretch); keep stretching above 4x although quality drops; Fast Forward Sound default stays Off until an on-device listen. | As stated. |
+| D9 | Parameter page (8): the eleven parameters listed, curvature left on its own row; stored per system with a per-game override. | As stated. |
+| D10 | Global default preset (9): Y on a Custom Shader row = "Use for all systems"; it sets the fallback only and leaves systems that have their own pick. | As stated. |
+| D11 | Server strictness: 2d refuses a save PUT without a precondition (428); 3a answers 503 for an empty ROM folder at first start until `--roms-init`. | Enable both by default. |
+
+## Sources not available to this spec
+- Project docs `claude/slot-aj-next-release-decisions.md`, `claude/slot-aj-next-release-decisions-addendum.md`, `claude/slot-aj-save-sync.md`: not readable here (no Projects tool). Decisions were taken from the repo copies instead (`docs/saves-decisions.md`, `docs/rom-sync-spec/01-decisions.md`, the handoff). If those Project docs say more about items 2c, 5 or 6, they win over this spec.
+- The full text of the 2026-12-20 save-sync review and of the 3.0.20 review rounds (items 2 and 5): only one-line summaries exist.
+- The pre-scrape tool `tooling/label-prescrape` is on the PC, not in the repo (item 1 relied on `add_labels.py`, which packs only entries of kind "label").
