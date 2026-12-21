@@ -105,3 +105,49 @@ Source: the six one-line findings of the save-sync review of 2026-12-20, recorde
 - Design: order key `(st_mtime_ns, name)` for versions too (the server wrote the file, so it is server time). `README.md`: move the data folder with timestamps preserved (`robocopy /COPY:DAT`, `rsync -a`); when every file of a group has the same mtime second (a careless copy) fall back to the name order and print a note.
 - Files: `tools/save-server/prune_versions.py`, `test_prune_versions.py`, `README.md`. Tests: a future-dated name with an old mtime is dropped first; equal mtimes fall back to names.
 - Risk: low (dry run by default). Model: **haiku**.
+
+---
+
+## 3. ROM Sync gaps
+
+Source: `docs/rom-sync-spec/RESUME.md` (round 3b "open from the re-review"), `CHANGELOG.md` Known issues in 3.1.0, handoff test4/test5 leftovers.
+
+### 3a. An empty mount point passes `roms_lost` (the main one)
+- Current, verified: `tools/save-server/save_server.py:195-205`: the ROM root counts as present when `os.path.isdir(roms_root)`. On Linux/Unraid an unmounted share leaves its empty mount-point folder, so the check passes. Effects: the index is "complete" and empty; a device then lists every synced game under Clean Up ROMs > "No longer on the server" (removal is manual, but the list is wrong), and new device ROMs upload into the mount-point folder on the system disk (`os.makedirs` for a new system folder, `:1041`). The server's own state (`.slot-server/hash-cache.json`, `:239`) is also recreated there.
+- Design (server): a **sentinel pair**. On the first start with a ROM root that holds at least one entry, write `<roms_root>/.slot-server/root-id` (random 16 hex) and the same id in the data root (`<root>/.slot-server/roms-root-id`). From then on `roms_lost()` is true when the data-root record exists and the sentinel is missing or differs (checked at most every 5 s, cached). A first start with an **empty** explicit ROM root does not write the pair and serves 503 with the stderr line "ROM folder is empty: put a game in it, or start once with --roms-init"; `--roms-init` writes the pair for a genuinely new library. `--roms-adopt` rewrites the record after the owner moves the library on purpose. Default `<root>/slot-roms` (not explicit) keeps today's behaviour.
+- Design (app, second line): Clean Up ROMs shows a blocking warning instead of the list when, for a system, at least 20 synced games and more than half of them are "no longer on the server" ("The server lists almost none of your <system> games. If its ROM drive is unplugged, fix that first." SHOW ANYWAY / BACK). Pure decision in `RomCleanUp`.
+- Files: `tools/save-server/save_server.py`, `test_roms_server.py`, `README.md`, `tools/save-server/windows/*` only if a flag must be passed (no); `K/roms/RomCleanUp.kt`, `K/roms/android/RomCleanUpPage.kt`, `KT/roms/RomTest6Test.kt` (or a new `RomTest7Test.kt`).
+- Tests (Python): record + missing sentinel -> 503 on `/slot-roms`, `/roms/`, index; no `.slot-server` created; sentinel back -> served within the wait; empty first start -> 503, `--roms-init` -> served; existing non-empty library upgrades silently. (JVM): the 20 / 50 % rule.
+- On-device / server: on the PC, start the server with the ROM drive letter missing (already 503) and with an empty folder of the same name (new: 503). Linux check only when the Unraid move happens.
+- Risk: medium (a wrong 503 blocks ROM Sync, never saves). Migration: existing servers get the pair at the next start if the library is non-empty; D:\slot-save-server needs `romsync_common.py` + `save_server.py` copied and a restart.
+- Model: **sonnet**, Opus review.
+
+### 3b. A `samp1` entry with mtime 0 stays Kept
+- Current, verified: Clean Up and the planner trust a sampled hash only when size **and** mtime equal the index entry's, and an unknown mtime (0) never matches (`K/roms/RomCleanUp.kt:77`, `K/roms/RomSyncPlan.kt:577`). `romApplyHashNote` keeps the entry's old mtime when only the mtime moved (`RomSyncPlan.kt:131-140`), so an entry recorded with mtime 0 can never gain one; the game stays "kept" (and a server update is a keep-both conflict) until it is downloaded again.
+- Design: in `romApplyHashNote`, an entry whose recorded mtime is `<= 0` adopts the observed mtime when size is equal and the sampled hash equals the base (first observation; there is no earlier date to protect). A local file whose own mtime is 0 (provider does not report one) stays as today; say so in `docs/rom-sync.md` D11.
+- Files: `K/roms/RomSyncPlan.kt`, test in `KT/roms/RomTest6Test.kt`. Tests: 0 -> adopted once; non-zero old mtime still kept; size change not adopted.
+- Risk: low. Model: **haiku**.
+
+### 3c. NTFS 8.3 short name of `slot-roms`
+- Current, verified: `_resolve` recognises the ROM branch by the first URL segment's text (`save_server.py:689-698`, with special cases for stream names and trailing dot/space). `/SLOT-R~1/x` is not caught, resolves through NTFS to the same folder when the ROM root is the default `<root>/slot-roms`, and is then handled by the saves rules (replace allowed, no `.slotignore`, no create-only).
+- Design: after `real = os.path.realpath(fs)` (`:714`; on Windows it returns long names), a request that was **not** classified as ROM but whose real path is inside the ROM root is refused with 403. One rule replaces guessing alias spellings.
+- Files: `save_server.py`, `test_roms_server.py`. Tests: a symlink in the data root that points at the ROM folder is the Linux stand-in for the alias (403 on GET/PUT/PROPFIND); normal saves paths unaffected. Not verified until run on the Windows PC (`dir /x` shows the short name; `curl -X PUT .../SLOT-R~1/x`).
+- Risk: low. Model: **haiku**.
+
+### 3d. "Not now" asks again at every Check Now
+- Current, verified: the first-push question is raised for a system whenever it has new device files and no stored answer (`K/roms/RomSyncPlan.kt:639-646`); NOT_NOW stores nothing (`:367`, `K/roms/android/ServerLibraryActivity.kt:893`). This matches the original spec (`docs/rom-sync-spec/30-operations.md:124`), the owner later asked for a snooze (handoff, test4 queue).
+- Design: NOT_NOW stores `push_snooze[system] = {until: now + 24 h, files: sha256 of the sorted paths}`. While the snooze holds and the file set is unchanged the question is not asked by Check Now / Auto-sync; **Sync This System** (an explicit action on that system) always asks. A changed file set or the end of the 24 h asks again. Open decision D4 (length).
+- Files: `K/roms/RomSyncPlan.kt` (pure rule), `K/roms/RomSyncPrefs.kt`, `K/roms/android/ServerLibraryActivity.kt`, `K/roms/android/RomSyncCore.kt` if it builds the plan input. Tests (JVM): snoozed, expired, changed set, explicit action.
+- Risk: low. Model: **sonnet**.
+
+### 3e. Notification Cancel during a network-retry wait
+- Current, verified: after a failed step the engine clears `currentId` (`K/roms/RomTransfer.kt:207`) and then sleeps the backoff (30 s / 2 min / 10 min, `:91`, `:273`). The notification's Cancel calls `RomRuntime.cancelCurrent`, which returns false when `currentId` is null (`K/roms/android/RomRuntime.kt:60-64`), and the sleep only watches `stopRequested()` (`K/roms/android/RomQueueRunner.kt:175-181`). So Cancel is **ignored** during the wait, not merely late.
+- Design: the engine keeps a `waitingId` during the backoff; `cancelCurrent` uses `currentId ?: waitingId`. The backoff becomes `waitOrCancel(id, ms)`: 500 ms steps, ends early on `cancelRequested(id)`, Cancel All or stop; a cancel ends the item Cancelled (part kept, as elsewhere).
+- Files: `K/roms/RomTransfer.kt`, `K/roms/android/RomRuntime.kt`, `K/roms/android/RomQueueRunner.kt`. Tests (JVM, fake sleep): cancel at 1 s of a 30 s wait ends within one step and marks Cancelled; no cancel waits the full time; Cancel All likewise.
+- Risk: low. Model: **sonnet**.
+
+### 3f. A listing hashes big files inside the request
+- Current, verified: PROPFIND writes `getetag` through `etag_for` (`save_server.py:868`), which for a ROM calls `rom_entry` and hashes the file on the spot when it is not cached (`:285-298`); `index.json` already reports `hash: null` for unhashed files (`rom_hash_lookup`, `:300-307`). A Depth 1 or infinity PROPFIND over a fresh folder therefore blocks on hashing every file (full SHA-256 up to 64 MiB each).
+- Design: in the PROPFIND response of a ROM file use `rom_hash_lookup`; when it is None omit `getetag` and queue the file for the background hasher. GET, HEAD and single-file PROPFIND (Depth 0 on a file) keep the exact hash (a download needs it). Check first that the app and `slot-roms` CLI accept a ROM listing entry without an ETag (the app plans from `index.json`, `K/roms/android/RomSyncCore.kt:154`; the WebDAV parser must not reject the entry).
+- Files: `save_server.py`, `test_roms_server.py`, `tools/slot-roms` only if its parser needs the tolerance, fixtures. Tests: a listing of an unhashed 1 MiB file returns at once without `getetag` and the hash appears after the worker ran (use the existing hash-worker test hooks).
+- Risk: low-medium (protocol shape). Model: **sonnet**.
