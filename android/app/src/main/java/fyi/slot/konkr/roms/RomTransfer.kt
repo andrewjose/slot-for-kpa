@@ -123,8 +123,19 @@ internal class RomTransferEngine(
 
     private val retries = HashMap<String, Int>()
 
-    /** Where the item stood at its last network failure: bytes moved since then start the retry count again (test5). */
+    /**
+     * The best offset the item ever reached at a network failure (test5; test5 round 2: the best, not the last). The
+     * retry count starts again only when an attempt that kept its bytes ([attemptFrom] at least this) got past it.
+     */
     private val retryAt = HashMap<String, Long>()
+
+    /** The lowest offset the current attempt of an item worked from (0 when its part or held upload was lost). */
+    private val attemptFrom = HashMap<String, Long>()
+
+    private fun noteFrom(id: String, offset: Long) {
+        val cur = attemptFrom[id]
+        if (cur == null || offset < cur) attemptFrom[id] = offset
+    }
     private val verifyRetries = HashMap<String, Int>()
     private val yieldStreak = HashMap<String, Int>()
 
@@ -185,6 +196,7 @@ internal class RomTransferEngine(
                 currentId = null
                 continue
             }
+            attemptFrom.remove(item.id)
             val step0 = try {
                 if (item.isPush) upload(queue.get(item.id) ?: item) else download(queue.get(item.id) ?: item)
             } catch (e: IOException) {
@@ -240,9 +252,12 @@ internal class RomTransferEngine(
                 }
                 is Step.Transient -> {
                     val at = queue.get(item.id)?.offset ?: 0L
-                    val last = retryAt[item.id]
-                    if (last != null && at > last) retries.remove(item.id)   // it moved since the last failure: not stuck
-                    retryAt[item.id] = at
+                    val best = retryAt[item.id]
+                    val from = attemptFrom.remove(item.id) ?: 0L
+                    // Not stuck only when this attempt kept its bytes and got past the best offset ever reached: an
+                    // attempt that restarted from byte 0 and got a little further each time must not reset forever.
+                    if (best != null && at > best && from >= best) retries.remove(item.id)
+                    if (best == null || at > best) retryAt[item.id] = at
                     val n = retries[item.id] ?: 0
                     if (n < BACKOFF_MS.size) {
                         retries[item.id] = n + 1
@@ -300,6 +315,7 @@ internal class RomTransferEngine(
             // Continue only a part of this very server copy (test5): no validator, or a part recorded for another ETag
             // (an older Get of a file that changed since), could splice two versions. Start over.
             if (have > 0 && (item.etag == null || partTag(sink, finalName) != item.etag)) { dropPart(sink, finalName); have = 0 }
+            noteFrom(item.id, have)
             if (item.size > 0 && have < item.size) {
                 val need = item.size - have + SPACE_MARGIN
                 val free = sink.freeBytes()
@@ -428,6 +444,7 @@ internal class RomTransferEngine(
                 if (start.restart) {
                     sink.delete(part)
                     written = 0L
+                    noteFrom(item.id, 0L)
                 } else if (start.firstByte != written) {
                     badStart = true
                     throw IOException("the server continued at the wrong byte")
@@ -521,6 +538,7 @@ internal class RomTransferEngine(
             }
             if (held > total) return Step.Failed("The server holds more than this file")
             val heldAtStart = held
+            noteFrom(item.id, held)
             var recoveries = 0
             var finishTries = 0
             while (true) {
@@ -537,6 +555,7 @@ internal class RomTransferEngine(
                         is DavFailure.OffsetMismatch -> {
                             if (r.held > total) return Step.Failed("The server holds more than this file")
                             held = r.held
+                            noteFrom(item.id, held)
                             if (held < total) queue.noteProgress(item.id, held)
                         }
                         is DavFailure.PreconditionFailed -> return confirmOrReplan(item, path, total, hash)
@@ -558,7 +577,7 @@ internal class RomTransferEngine(
                     is DavFailure.OffsetMismatch -> {
                         if (++recoveries > 3) return Step.Failed("The server keeps a different upload position")
                         when (val h = api.uploadOffset(path, id)) {
-                            is DavOk -> held = h.value.held
+                            is DavOk -> { held = h.value.held; noteFrom(item.id, held) }
                             is DavFailure -> return when {
                                 h.status == 201 -> confirmPublished(item, path, total, hash)
                                 h is DavFailure.PreconditionFailed -> confirmOrReplan(item, path, total, hash)

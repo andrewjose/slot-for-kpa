@@ -187,4 +187,27 @@ class RomTest6Test {
         assertEquals(3, q.clearFinished())                                 // the bin, the done file AND the cue it failed
         assertTrue(q.snapshot().isEmpty())
     }
+
+    // ------------------------------------------------------------ NIT. the retry count restarts only past the best offset, without losing bytes
+
+    @Test fun aDownloadThatRestartsFromZeroEveryTimeStillFailsAfterThreeRetries() {
+        val dav = FakeDav()
+        val data = romBytes(6 * 1024 * 1024, seed = 9)
+        dav.setFile("slot-roms/psx/R.chd", data)
+        val shelf = java.io.File(tmp.root, "shelf").apply { mkdirs() }
+        val q = RomQueue(java.io.File(tmp.root, "q.json")) { 1L }
+        val id = q.add(qItem("psx/R.chd", java.io.File(shelf, "R.chd").path, data.size.toLong(), null, dav.etagOf("slot-roms/psx/R.chd")))
+        var reach = 1024L * 1024
+        dav.dropAfter = reach
+        val sleeps = ArrayList<Long>()
+        RomTransferEngine(dav, FileRomFiles(), q, RecordingListener(), sleep = { ms ->
+            sleeps.add(ms)
+            // the part is lost every time (so each attempt starts at byte 0) and each attempt gets a bit further
+            java.io.File(shelf, RomTargets.partName("R.chd")).delete()
+            java.io.File(shelf, RomTargets.partTagName("R.chd")).delete()
+            if (sleeps.size < 12) { reach += 256L * 1024; dav.dropAfter = reach }
+        }, waitReason = { null }).run()
+        assertEquals(RomQState.FAILED, q.get(id)!!.state)
+        assertEquals(RomTransferEngine.BACKOFF_MS.toList(), sleeps)        // 30 s, 2 min, 10 min, then failed: no endless reset
+    }
 }
