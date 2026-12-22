@@ -1,6 +1,7 @@
 package fyi.slot.konkr
 
 import android.view.KeyEvent
+import fyi.slot.konkr.ui.SlotSkin
 
 /**
  * A controller key as slot.'s menus read it, for the pages Android draws
@@ -22,11 +23,7 @@ internal object SlotKeys {
 
     /** The keycap a legend shows for `key`: A and B trade places when swapped,
      *  as the shelf's own hints do (controls::menu_keycap). */
-    fun cap(key: String): String = if (!menuSwap()) key else when (key.uppercase()) {
-        "A" -> "B"
-        "B" -> "A"
-        else -> key
-    }
+    fun cap(key: String): String = SlotSkin.cap(key, menuSwap())
 
     /**
      * The slot. button (its Android code) that `event`'s key is, as on the
