@@ -118,9 +118,9 @@ pub fn bezel_hidden_message(bezel: Bezel, mode: VideoMode) -> Option<&'static st
         return None;
     }
     Some(if mode == VideoMode::Stretch {
-        "No bezel in Stretch."
+        "No bezel in Stretch"
     } else {
-        "The slot. bezel needs Integer scale."
+        "The slot bezel needs Integer"
     })
 }
 
@@ -734,9 +734,9 @@ mod tests {
             assert!(bezel_fits(watomsk, Actual));
             assert!(bezel_fits(watomsk, Aspect));
             assert!(!bezel_fits(watomsk, Stretch));
-            assert_eq!(bezel_hidden_message(watomsk, Stretch), Some("No bezel in Stretch."));
+            assert_eq!(bezel_hidden_message(watomsk, Stretch), Some("No bezel in Stretch"));
         }
-        assert_eq!(bezel_hidden_message(Bezel::Default, Stretch), Some("No bezel in Stretch."));
+        assert_eq!(bezel_hidden_message(Bezel::Default, Stretch), Some("No bezel in Stretch"));
         assert!(bezel_hidden_message(Bezel::Default, Aspect).unwrap().contains("Integer"));
         assert_eq!(bezel_hidden_message(Bezel::Gb, Aspect), None);
     }

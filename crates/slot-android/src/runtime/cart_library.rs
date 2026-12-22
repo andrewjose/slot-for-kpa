@@ -147,7 +147,7 @@ impl Engine {
         // carousel edits the cart in hand (Siham 2026-11-10).
         let systems = Platform::ALL.len().min(self.shelves.len());
         let Some(system) = (0..systems).find(|&s| !self.shelves[s].carts.is_empty()) else {
-            set_message("No cartridges yet.".into());
+            notify(Notice::problem("No games yet"));
             return false;
         };
         let cursor = 0;
@@ -232,7 +232,8 @@ impl Engine {
             self.studio_pool.push(draft.face);
         }
         if saved > 0 {
-            set_message(if saved == 1 { "1 cartridge saved.".into() } else { format!("{saved} cartridges saved.") });
+            notify(Notice::flash(if saved == 1 { "1 cartridge saved".into() }
+                else { format!("{saved} cartridges saved") }));
         }
     }
 

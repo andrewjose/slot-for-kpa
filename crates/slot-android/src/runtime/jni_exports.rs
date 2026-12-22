@@ -1220,7 +1220,7 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeReadAudioInto(
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePollMessage(
     env: JNIEnv<'_>, _this: JObject<'_>,
 ) -> jstring {
-    match MESSAGE.lock().unwrap_or_else(|e| e.into_inner()).take().and_then(|v| env.new_string(v).ok()) {
+    match super::notify::take().and_then(|v| env.new_string(v).ok()) {
         Some(v) => v.into_raw(), None => std::ptr::null_mut(),
     }
 }

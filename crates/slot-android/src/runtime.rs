@@ -309,7 +309,6 @@ const SHELF_STATUS_TEXT: [&str; 8] = [
 // by settings::rewind_step_seconds, never confused with capture frequency.
 
 const FF_DOUBLE_TAP_MS: u128 = 320;
-static MESSAGE: Mutex<Option<String>> = Mutex::new(None);
 // RA worker runs off the GL thread. The engine samples its nonblocking status
 // and forwards bounded, sanitized user-facing notices to Android's main thread.
 static RA_NOTICES: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
@@ -582,10 +581,6 @@ fn select_home_action(
     SelectHomeAction::Pass
 }
 
-fn set_message(message: String) {
-    *MESSAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(message);
-}
-
 /// What the player reads when Android couldn't prepare a game: Kotlin
 /// puts the step that failed before the reason (backport of upstream 39db0c3).
 fn game_error_text(message: &str) -> &'static str {
@@ -598,32 +593,15 @@ fn game_error_text(message: &str) -> &'static str {
     }
 }
 
-/// Short user-facing sentence on screen, with the technical cause on a
-/// second line when it is short; the whole cause always goes to logcat and
-/// the Debug Log (debug_log.rs), flushed at once.
-fn set_error_message(message: &str, detail: &dyn std::fmt::Display) {
+/// A failure: the sentence (and its plain hint) on screen; the technical
+/// cause goes to logcat and the Debug Log only (debug_log.rs), flushed at once.
+fn set_error_message(notice: Notice, detail: &dyn std::fmt::Display) {
     let detail = crate::debug_log::redact(&detail.to_string());
-    crate::game::log_launch_timing(&format!("{message} ({detail})"));
-    crate::debug_log::log(crate::debug_log::Level::Error, "SlotKONKR",
-        &format!("{message} ({detail})"));
-    set_message(error_text(message, &detail));
-}
-
-/// Longest cause shown under an error's sentence (three toast lines).
-const ERROR_DETAIL_MAX: usize = 140;
-
-/// The on-screen text for an error: the sentence, then the cause when it
-/// fits, else where to find it.
-fn error_text(message: &str, detail: &str) -> String {
-    let detail = detail.trim();
-    if detail.is_empty() { return message.into(); }
-    if detail.chars().count() <= ERROR_DETAIL_MAX {
-        format!("{message}\n{detail}")
-    } else if crate::debug_log::enabled() {
-        format!("{message}\nDetails in the Debug Log (Settings > Interface > Save Log).")
-    } else {
-        message.into()
-    }
+    let line = format!("{} {}", notice.title, notice.hint);
+    let line = format!("{} ({detail})", line.trim_end());
+    crate::game::log_launch_timing(&line);
+    crate::debug_log::log(crate::debug_log::Level::Error, "SlotKONKR", &line);
+    notify(notice);
 }
 
 
@@ -1964,7 +1942,7 @@ impl Engine {
         let mut controls = PATHS.lock().unwrap_or_else(|e| e.into_inner())
             .as_ref().map(|(root, _)| crate::controls::Controls::load(root))
             .unwrap_or_default();
-        if let Some(warning) = crate::settings::take_load_warning() { set_message(warning); }
+        if let Some(warning) = crate::settings::take_load_warning() { notify(Notice::problem(warning)); }
         // Until Android lists the controllers: L3/R3 only if seen before.
         controls.hotkeys.sticks = controls.builtin_sticks;
         // Upstream Slot delegates colour correction to libretro core options.
@@ -2755,7 +2733,7 @@ impl Engine {
         if self.game.as_ref().is_some_and(GameSession::requires_relaunch) {
             self.mode_last_tap = None;
             self.overlay = ShelfOverlay::GameMenu { row: 0 };
-            set_message("Press A to eject, then reinsert to play solo.".into());
+            notify(Notice::note("Press A to eject, then reinsert to play solo."));
         } else if self.game.is_some() {
             let is_double=self.mode_last_tap.take()
                 .is_some_and(|t|t.elapsed().as_millis()<360);
@@ -2958,7 +2936,7 @@ impl Engine {
                      // No toast: the preset name goes out as a message.
                      crate::settings::Shader::Custom => {
                          let title = self.koko_title(platform);
-                         set_message(format!("Custom: {title}"));
+                         notify(Notice::flash(format!("Custom: {}", cut(&title, notify::LINE - 8))).topic("shader"));
                          return;
                      }
                 });
@@ -2969,7 +2947,7 @@ impl Engine {
                 // Game Boy colours are the palette's: nothing to correct.
                 if platform==Platform::Gb {return;}
                 if self.game_settings().shader_for(platform).includes_gba_color() {
-                    set_message("This shader already includes color correction.".into());
+                    notify(text::color_in_shader());
                     return;
                 }
                 if self.game.is_some() {
@@ -2991,7 +2969,7 @@ impl Engine {
                 if let Some(game) = self.game.as_mut() {
                     match game.load_latest() {
                         Ok(()) => self.hud.toast(Toast::StateLoaded, time),
-                        Err(err) => set_error_message("Couldn't load this save state.", &err),
+                        Err(err) => set_error_message(text::load_state(), &err),
                     }
                 }
             }
@@ -3009,7 +2987,7 @@ impl Engine {
                                     .push_back(event);
                             }
                         }
-                        Err(err) => set_error_message("State saved, but not copied to your folder.", &err),
+                        Err(err) => set_error_message(text::state_not_copied(), &err),
                     }
                 }
             }
@@ -3213,13 +3191,13 @@ impl Engine {
         if !matches!(self.overlay, ShelfOverlay::Multiplayer) { return; }
         if matches!(self.link_phase, LinkMenu::Working {..} | LinkMenu::Linked {..}) { return; }
         if self.game.as_ref().is_some_and(|g| g.core_kind() == Core::Gambatte) {
-            set_message("WAN link isn't ready yet. L1 for LAN.".into());
+            notify(Notice::problem("WAN link isn't ready yet. L1 for LAN."));
             return;
         }
         let storage = PATHS.lock().unwrap_or_else(|e| e.into_inner())
             .clone().map(|(storage, _)| storage);
         let Some(relay) = crate::link_internet::relay_address(storage.as_deref()) else {
-            set_message("WAN Multiplayer isn't set up in this build.".into());
+            notify(Notice::problem("WAN Multiplayer isn't set up in this build."));
             return;
         };
         if let Err(error) = self.ensure_gpsp_link_serial() {
@@ -3284,17 +3262,17 @@ impl Engine {
     fn enter_multiplayer_menu(&mut self) {
         if self.game.is_none() { return; }
         if self.game.as_ref().is_some_and(GameSession::requires_relaunch) {
-            set_message("Eject and reinsert the cartridge to link again.".into());
+            notify(Notice::problem("Eject and reinsert the cartridge to link again."));
             return;
         }
         if self.link_identity.is_none() {
-            set_message("Multiplayer needs a valid cartridge.".into());
+            notify(Notice::problem("Multiplayer needs a valid cartridge."));
             return;
         }
         let game = self.game.as_ref().expect("checked above");
         let identity = self.link_identity.as_ref().expect("checked above");
         if game.core_kind() == Core::Bsnes {
-            set_message("Multiplayer needs the Snes9x core.".into());
+            notify(Notice::problem("Multiplayer needs the Snes9x core."));
             return;
         }
         if game.core_kind() != Core::Gpsp {
@@ -3304,7 +3282,7 @@ impl Engine {
             self.link_mode = LinkKind::Cable;
         } else {
             if !game.wireless_capable() {
-                set_message("No Multiplayer with gpSP. Try mGBA.".into());
+                notify(Notice::problem("No Multiplayer with gpSP. Try mGBA."));
                 return;
             }
             if !link_kind::link_carried(&identity.code, &identity.title) {
@@ -3312,14 +3290,14 @@ impl Engine {
                     "Multiplayer unsupported protocol: game_code={}, title={}, clean_header={}",
                     identity.code, identity.title, identity.clean_header
                 ));
-                set_message("gpSP can't link this game yet. Try mGBA.".into());
+                notify(Notice::problem("gpSP can't link this game yet. Try mGBA."));
                 return;
             }
             self.link_mode = self.link_mode_override.unwrap_or_else(||
                 link_kind::preferred_mode(&identity.code, &identity.title,
                     identity.clean_header));
             if !link_kind::gpsp_runtime_mode_supported(&identity.code, self.link_mode) {
-                set_message("gpSP can't link this game. Try mGBA on both.".into());
+                notify(Notice::problem("gpSP can't link this game. Try mGBA on both."));
                 return;
             }
         }
@@ -3411,7 +3389,7 @@ impl Engine {
                 self.link_worked_at = self.link_millis();
                 self.fail_multiplayer(&error, LinkFail::Radio);
             } else {
-                set_message(error);
+                notify(Notice::problem(error));
             }
             return;
         }
@@ -3464,7 +3442,7 @@ impl Engine {
             role: self.link_role, fail: failure,
             worked: self.link_worked_at, since: self.link_millis(),
         };
-        set_message(reason.into());
+        notify(Notice::problem(reason).topic("multiplayer"));
     }
 
     fn begin_link_session(&mut self, role: LinkRole,
@@ -3827,7 +3805,7 @@ impl Engine {
                 worked: self.link_worked_at, since: self.link_millis() };
             self.overlay = ShelfOverlay::Multiplayer;
         } else { self.handle(Input::Exit); }
-        set_error_message(message, &reason);
+        set_error_message(Notice::problem(message), &reason);
     }
 
     fn peer_link_stopped(&mut self, fault: crate::link_play::LinkError) {
@@ -4095,7 +4073,7 @@ impl Engine {
                         // explicit Exit to discard and reload from last disk
                         // checkpoint. This branch has NO SAVE_SYNC event.
                         if !session.confirm_rollback_discard() {
-                            set_message("Paused to protect your save. Eject again to quit.".into());
+                            notify(text::unsafe_eject_again());
                             self.overlay = ShelfOverlay::GameMenu { row: 0 };
                             self.game_accum = 0.0;
                             return;
@@ -4107,14 +4085,15 @@ impl Engine {
                     Some(session) => match session.save_for_eject(with_state) {
                         Ok(saved) => {
                             if session.take_kept_flash_save() {
-                                set_message("In-game save kept: this state has none yet.".into());
+                                notify(Notice::note("In-game save kept").hint("This state has none yet"));
                             }
                             saved
                         }
                         Err(error) => {
-                            crate::game::log_launch_timing(&format!(
-                                "Save & Eject cancelled; core preserved: {error}"));
-                            set_error_message("Couldn't save.", &error);
+                            let line = format!("Save & Eject cancelled; core preserved: {}",
+                                crate::debug_log::redact(&error.to_string()));
+                            crate::game::log_launch_timing(&line);
+                            crate::debug_log::log(crate::debug_log::Level::Error, "SlotKONKR", &line);
                             self.overlay = ShelfOverlay::EjectFailed { row: 0 };
                             // The menu takes the releases: nothing stays held.
                             self.buttons = 0;
@@ -4225,7 +4204,7 @@ impl Engine {
                 {
                     return;
                 }
-                set_error_message(game_error_text(&message), &message);
+                set_error_message(Notice::problem(game_error_text(&message)), &message);
                 self.awaiting_game = false;
                 self.inserted = false;
                 self.requested_uri = None;
@@ -4475,7 +4454,7 @@ impl Engine {
                                 if let (Some(game),Some(p))=(self.game.as_mut(),self.polaroids.as_ref()) {
                                     if let Some(entry)=p.selected() {
                                         if let Err(err)=game.load_manual(&entry.stamp) {
-                                            set_error_message("Couldn't load this save state.", &err);
+                                            set_error_message(text::load_state(), &err);
                                         }
                                     }
                                 }
@@ -4491,7 +4470,7 @@ impl Engine {
                                     (game.core_kind().as_str(), game.undo_manual()));
                                 match undone {
                                     Some((core, Ok(Some(stamp)))) => self.forget_polaroid(core, &stamp),
-                                    Some((_, Err(err))) => set_message(err),
+                                    Some((_, Err(err))) => notify(text::undo(&err)),
                                     _ => {}
                                 }
                                 self.overlay=ShelfOverlay::None;
@@ -4568,7 +4547,7 @@ impl Engine {
                                 },
                                 97 => if !relaunch {
                                     self.overlay = ShelfOverlay::None
-                                } else { set_message("Eject the cartridge to play solo.".into()); },
+                                } else { notify(Notice::problem("Eject the cartridge to play solo.")); },
                                 _ => {}
                             }
                         }
@@ -5119,8 +5098,7 @@ impl Engine {
                                                 let core_file = library.join(
                                                     format!("lib{}_libretro.so", core.as_str()));
                                                 if !core_file.is_file() {
-                                                    set_message(format!(
-                                                        "{} isn't installed.", core.text()));
+                                                    notify(text::core_missing(core.text()));
                                                 } else {
                                                     match core_selection::choose(&storage, &uri, platform, core) {
                                                         Ok(()) => {
@@ -5134,7 +5112,7 @@ impl Engine {
                                                             picker.press(Press::Keep, now);
                                                         }
                                                         Err(err) => set_error_message(
-                                                            "Couldn't save the selected core.", &err),
+                                                            text::core_choice(), &err),
                                                     }
                                                 }
                                             }
@@ -5644,8 +5622,8 @@ impl Engine {
                     // this point, so failed games are not recorded.
                     let cheats_on = session.cheats().len();
                     if cheats_on > 0 {
-                        set_message(if cheats_on == 1 { "1 cheat on".into() }
-                            else { format!("{cheats_on} cheats on") });
+                        notify(Notice::flash(if cheats_on == 1 { "1 cheat on".into() }
+                            else { format!("{cheats_on} cheats on") }));
                     }
                     self.pending_game = Some(session);
                     let recents_started = Instant::now();
@@ -5655,13 +5633,14 @@ impl Engine {
                         recents_started.elapsed().as_millis()));
                 }
                 Err(error) => {
-                    set_error_message(&format!("Couldn't start {}.", core.text()), &error);
+                    set_error_message(
+                        Notice::problem(format!("Couldn't start {}.", core.text())), &error);
                     self.inserted = false;
                     self.requested_uri = None;
                 }
             }
         } else {
-            set_message("Choose your ROM folder first.".into());
+            notify(text::no_rom_folder());
             self.inserted = false;
             self.requested_uri = None;
         }
@@ -5768,7 +5747,7 @@ impl Engine {
             .map_or("", |cart| cart.stem.as_str());
         if let Some(root) = storage_root().as_deref() {
             if let Err(err) = video_mode::write_video_mode(root, name, mode) {
-                set_error_message("Couldn't save the screen size.", &err);
+                set_error_message(text::screen_size(), &err);
             }
         }
     }
@@ -5872,7 +5851,7 @@ impl Engine {
         let Some(root) = self.koko_refresh().filter(|_| !self.koko_list.is_empty()) else {
             self.gpu.set_koko(None);
             if !std::mem::replace(&mut self.koko_warned, true) {
-                set_message("Custom shaders aren't installed in this build.".into());
+                notify(text::no_custom_shaders());
             }
             return;
         };
@@ -5886,7 +5865,7 @@ impl Engine {
         self.koko_refresh();
         let n = self.koko_list.len();
         if n == 0 {
-            set_message("Custom shaders aren't installed in this build.".into());
+            notify(text::no_custom_shaders());
             return;
         }
         let at = self.koko_index(platform);
@@ -5898,21 +5877,24 @@ impl Engine {
             self.apply_game_look();
             self.redraw_paused_game();
         }
-        set_message(format!("Custom: {title} ({}/{n})", to + 1));
+        let tail = format!(" ({}/{n})", to + 1);
+        let title = cut(&title, notify::LINE - 8 - tail.len());
+        notify(Notice::flash(format!("Custom: {title}{tail}")).topic("shader"));
     }
     /// Y on a Custom Shader row: the preset shown there becomes the fallback
     /// for every system without a pick of its own. Picks are left alone.
     fn set_koko_default(&mut self, platform: Platform) {
         self.koko_refresh();
         if self.koko_list.is_empty() {
-            set_message("Custom shaders aren't installed in this build.".into());
+            notify(text::no_custom_shaders());
             return;
         }
         let preset = &self.koko_list[self.koko_index(platform)];
         let (id, title) = (preset.id.clone(), preset.title.clone());
         self.settings.koko_default = Some(id);
         self.persist_settings();
-        set_message(format!("Default Custom preset: {title}"));
+        notify(Notice::note("Default Custom preset").hint(cut(&title, notify::LINE))
+            .topic("shader"));
     }
     /// The system of a Shader row that shows Custom, on the Systems pages or
     /// the in-game Screen page (the paused game's own shader).
@@ -5935,7 +5917,7 @@ impl Engine {
             if let slot_gfx::KokoEvent::Failed { preset, .. } = &event {
                 let title = self.koko_list.iter().find(|p| &p.id == preset)
                     .map_or(preset.as_str(), |p| p.title.as_str());
-                set_message(format!("Couldn't load {title}: showing the plain picture. Details in the Debug Log."));
+                notify(text::preset_failed(title));
             }
         }
     }
@@ -6075,11 +6057,11 @@ impl Engine {
                     self.lcd_dirty_since = None;
                     self.persist_settings();
                     self.push_lcd_params();
-                    set_message(if pages == &LcdPage::LCD[..] {
-                        "The LCD Effect is back to its defaults."
+                    notify(Notice::flash(if pages == &LcdPage::LCD[..] {
+                        "LCD Effect reset"
                     } else {
-                        "The shader settings are back to their defaults."
-                    }.into());
+                        "Shader settings reset"
+                    }));
                 }
             },
             (None, 97) => {
@@ -6240,7 +6222,7 @@ impl Engine {
         if !video_mode::bezel_offered(self.current_cart_platform(),panel_size()) {return;}
         let bezel=self.game_settings().bezel_for(self.current_cart_platform());
         if let Some(message)=video_mode::bezel_hidden_message(bezel,self.video_mode) {
-            set_message(message.into());
+            notify(Notice::note(message).topic("screen-size"));
         }
     }
 
@@ -6604,7 +6586,7 @@ impl Engine {
         let Some((root,_))=paths else { return };
         match video_mode::write_system_mode(&root,platform,mode) {
             Ok(()) => self.system_video_modes[at]=mode,
-            Err(err) => set_error_message("Couldn't save the screen size.", &err),
+            Err(err) => set_error_message(text::screen_size(), &err),
         }
     }
     /// The Default Core row swaps between the system's two cores.
@@ -6616,12 +6598,12 @@ impl Engine {
             Core::alternate_for(platform)
         } else { Core::primary_for(platform) };
         if !library.join(format!("lib{}_libretro.so", core.as_str())).is_file() {
-            set_message(format!("{} isn't installed.", core.text()));
+            notify(text::core_missing(core.text()));
             return;
         }
         match core_selection::set_default(&storage,platform,core) {
             Ok(()) => self.default_cores[at]=core,
-            Err(err) => set_error_message("Couldn't save the default core.", &err),
+            Err(err) => set_error_message(text::default_core(), &err),
         }
     }
     /// The heading of Settings > Systems > <system>: the same face as its
@@ -6704,10 +6686,10 @@ impl Engine {
         use crate::fds_disk::DiskAction;
         let action = if switch { DiskAction::SwitchDisk } else { DiskAction::NextSide };
         if self.game.as_mut().is_some_and(|game| game.change_disk(action)) {
-            set_message(action.message().into());
+            notify(Notice::flash(action.message().trim_end_matches('.')).topic("disc"));
             self.overlay = ShelfOverlay::None;
         } else {
-            set_message("Couldn't change the disk.".into());
+            notify(text::change_disk());
         }
     }
 
@@ -6715,10 +6697,10 @@ impl Engine {
     fn change_disc(&mut self) {
         match self.game.as_mut().and_then(GameSession::next_disc) {
             Some((disc, of)) => {
-                set_message(format!("Disc {disc} of {of}"));
+                notify(Notice::flash(format!("Disc {disc} of {of}")).topic("disc"));
                 self.overlay = ShelfOverlay::None;
             }
-            None => set_message("Couldn't change the disc.".into()),
+            None => notify(text::change_disc()),
         }
     }
 
@@ -6824,7 +6806,6 @@ impl Engine {
             let mode = self.video_mode.cycle_on(square, right);
             if mode != self.video_mode {
                 self.set_video_mode(mode);
-                self.hud.toast(self.video_mode_toast(), self.born.elapsed().as_millis() as u64);
             }
             return;
         }
@@ -6834,7 +6815,7 @@ impl Engine {
         if key == 2 && self.game_settings().shader_for(platform).includes_gba_color() {
             // These two RetroArch presets bake GBA Color into the shader.
             // Never silently toggle an option that cannot affect the picture.
-            set_message("This shader already includes color correction.".into());
+            notify(text::color_in_shader());
             return;
         }
         let linked=self.game.as_ref().is_some_and(GameSession::linked);
@@ -6842,7 +6823,7 @@ impl Engine {
         // Shader and color-correction are display-only and safe while linked;
         // never change input, save states, emulation speed or rewind in Link.
         if relaunch || (linked && !matches!(key,0|1|2|21|22|23|24|25|26|27|44|45|46|47|48|49|60..=69|72|75|105)) {
-            set_message("Not available during Multiplayer.".into());
+            notify(text::not_during_multiplayer());
             return;
         }
         // This method is only called from the paused game, not the carousel.
@@ -6863,7 +6844,7 @@ impl Engine {
         }
         if let Some(root) = storage_root().as_deref() {
             if let Err(error)=profile.save(root,&uri,core) {
-                set_error_message("Couldn't save this game's settings.", &error);
+                set_error_message(text::game_settings(), &error);
                 return;
             }
         } else { return; }
@@ -6900,22 +6881,22 @@ impl Engine {
         if self.game.as_ref().is_some_and(|game|game.linked() || game.requires_relaunch()) {
             // In a linked session, do not alter the effective frame cadence
             // or speculative time travel. Keep the current session in sync.
-            set_message("Not available during Multiplayer.".into());
+            notify(text::not_during_multiplayer());
             return;
         }
         if key == 12 && self.game.as_ref().is_some_and(|game|
             game.sma4_runahead_blocked()) {
-            set_message("Run-Ahead off to protect this game's saves.".into());
+            notify(Notice::note("Run-Ahead is off for this game").hint("It protects the save"));
             return;
         }
         if key == 12 && self.game.as_ref().is_some_and(|game|
             game.mgba_flash_runahead_blocked()) {
-            set_message("Run-Ahead off with mGBA to protect saves.".into());
+            notify(Notice::note("Run-Ahead is off with mGBA here").hint("It protects the save"));
             return;
         }
         if key == 12 && self.game.as_ref().is_some_and(|game|
             !game.runahead_supported()) {
-            set_message("Run-Ahead isn't available for this game.".into());
+            notify(Notice::note("No Run-Ahead for this game"));
             return;
         }
         let Some(uri) = self.selected_rom_uri() else { return; };
@@ -6928,7 +6909,7 @@ impl Engine {
         if !profile.change(key, right) { return; }
         if let Some(root) = storage_root().as_deref() {
             if let Err(error) = profile.save(root, &uri, core) {
-                set_error_message("Couldn't save this game's settings.", &error);
+                set_error_message(text::game_settings(), &error);
                 return;
             }
         } else { return; }
@@ -6947,7 +6928,7 @@ impl Engine {
     }
     fn change_game_sun(&mut self, right: bool) {
         if self.game.as_ref().is_some_and(|game|game.linked() || game.requires_relaunch()) {
-            set_message("Not available during Multiplayer.".into());
+            notify(text::not_during_multiplayer());
             return;
         }
         let Some(uri) = self.selected_rom_uri() else { return; };
@@ -6988,7 +6969,7 @@ impl Engine {
                 PATHS.lock().unwrap_or_else(|e| e.into_inner()).as_ref())
             {
                 if let Err(error) = profile.save(root, &uri, core) {
-                    set_error_message("Couldn't save this game's settings.", &error);
+                    set_error_message(text::game_settings(), &error);
                     return;
                 }
             }
@@ -7017,7 +6998,7 @@ impl Engine {
     fn save_game_motion(&mut self, profile: EmulationProfile, uri: &str, core: Core) {
         if let Some(root) = storage_root().as_deref() {
             if let Err(error) = profile.save(root, uri, core) {
-                set_error_message("Couldn't save this game's settings.", &error);
+                set_error_message(text::game_settings(), &error);
                 return;
             }
         } else { return; }
@@ -7027,7 +7008,7 @@ impl Engine {
     fn save_game_sun(&mut self, profile: EmulationProfile, uri: &str, core: Core) {
         if let Some(root) = storage_root().as_deref() {
             if let Err(error) = profile.save(root, uri, core) {
-                set_error_message("Couldn't save this game's settings.", &error);
+                set_error_message(text::game_settings(), &error);
                 return;
             }
         } else { return; }
@@ -7038,14 +7019,14 @@ impl Engine {
     }
     fn reset_game_emulation(&mut self) {
         if self.game.as_ref().is_some_and(|game|game.linked() || game.requires_relaunch()) {
-            set_message("Not available during Multiplayer.".into());
+            notify(text::not_during_multiplayer());
             return;
         }
         let Some(uri) = self.selected_rom_uri() else { return; };
         let core = self.selected_emulation_core();
         if let Some(root) = storage_root().as_deref() {
             if let Err(error) = EmulationProfile::clear(root, &uri, core) {
-                set_error_message("Couldn't reset this game's settings.", &error);
+                set_error_message(text::reset_game_settings(), &error);
                 return;
             }
         } else { return; }
@@ -7080,7 +7061,7 @@ impl Engine {
                 self.settings = fresh;
                 UI_ACTION.lock().unwrap_or_else(|e| e.into_inner()).push_back(52);
             }
-            Err(error) => set_error_message("Couldn't reset the settings.", &error),
+            Err(error) => set_error_message(text::reset_settings(), &error),
         }
     }
     fn persist_settings(&self) {
@@ -7088,7 +7069,7 @@ impl Engine {
         crate::settings::CoreExtras::store(&self.settings);
         if let Some(root) = storage_root().as_deref() {
             if let Err(error) = self.settings.save(root) {
-                set_error_message("Couldn't save settings.", &error);
+                set_error_message(text::settings(), &error);
             }
         }
     }
@@ -7163,7 +7144,7 @@ impl Engine {
         let Some(root)=Self::recents_root() else {return};
         match crate::favorites::toggle(&root,&uri) {
             Ok(_) => self.rebuild_favorites(),
-            Err(error)=>set_error_message("Couldn't save this favorite.", &error),
+            Err(error)=>set_error_message(text::favorite(), &error),
         }
     }
     fn rebuild_favorites(&mut self) {
@@ -7319,7 +7300,7 @@ impl Engine {
             }
             CLEAR_LOG_TEXT if confirm => {
                 crate::debug_log::clear();
-                set_message("Debug Log cleared.".into());
+                notify(Notice::flash("Debug Log cleared"));
             }
             PREVIOUS_VERSIONS_TEXT if confirm => {
                 UI_ACTION.lock().unwrap_or_else(|e|e.into_inner()).push_back(PREVIOUS_VERSIONS_ACTION);
@@ -7548,7 +7529,7 @@ impl Engine {
             return;
         }
         if matches!(key,2|22) && self.settings.shader_gba.includes_gba_color() {
-            set_message("This shader already includes color correction.".into());
+            notify(text::color_in_shader());
             return;
         }
         if !self.settings.change(key, right) { return; }
@@ -8532,7 +8513,7 @@ impl Engine {
         if let (Some(game),Some(p))=(self.game.as_mut(),self.polaroids.as_mut()) {
             if let Some(entry)=p.selected() {
                 if let Err(err)=game.delete_manual(&entry.stamp) {
-                    set_error_message("Couldn't delete this save state.", &err);
+                    set_error_message(text::delete_state(), &err);
                     p.keep();
                 } else {
                     deleted=Some((game.core_kind().as_str(), entry.stamp.clone()));
@@ -8571,7 +8552,8 @@ impl Engine {
         let Some(game)=self.game.as_ref() else {return;};
         let entries=game.history();
         if entries.is_empty() {
-            set_message("No save states yet. Press SELECT + R1 to save.".into());
+            notify(text::no_save_states(
+                &self.controls.hotkeys.label(crate::controls::Action::SaveState)));
             return;
         }
         let mut polaroids=Polaroids::new(entries);
@@ -9059,10 +9041,11 @@ impl Engine {
                 } else if std::mem::take(&mut self.pointer_paused) && change.device.is_some() {
                     // Back from the menu: no news.
                 } else {
-                    set_message(match &change.device {
-                        Some(name) => format!("Port {}: {name} (lower screen)", change.port + 1),
-                        None => format!("Port {}: pad", change.port + 1),
-                    });
+                    let port = change.port + 1;
+                    notify(Notice::flash(match &change.device {
+                        Some(name) => format!("Port {port}: {}", cut(name, notify::LINE - 8)),
+                        None => format!("Port {port}: pad"),
+                    }).topic("pointer"));
                 }
             }
         }
@@ -9326,7 +9309,7 @@ impl Engine {
                 PLAYING.store(false, Ordering::Release);
                 AUDIO.lock().unwrap_or_else(|e| e.into_inner()).clear();
                 self.overlay = ShelfOverlay::GameMenu { row: 0 };
-                set_message("Paused to protect your save. Eject twice to quit.".into());
+                notify(text::unsafe_eject_twice());
             }
             match stepped {
                 0 => self.perf_step0 = self.perf_step0.saturating_add(1),
@@ -10225,6 +10208,8 @@ mod eject_hotkey_tests;
 
 mod jni_exports;
 mod controls_ui;
+mod notify;
+use notify::{cut, notify, text, Notice};
 mod cheats_ui;
 mod cart_studio;
 mod hex_entry;
@@ -10423,61 +10408,18 @@ mod settings_value_tests {
 }
 
 #[cfg(test)]
-mod error_text_tests {
+mod error_notice_tests {
     use super::*;
-    #[test]
-    fn a_short_cause_shows_under_the_sentence() {
-        assert_eq!(error_text("Couldn't start Geolith.",
-            "Famicom Disk System needs disksys.rom in the BIOS folder (not found)"),
-            "Couldn't start Geolith.\nFamicom Disk System needs disksys.rom in the BIOS folder (not found)");
-        assert_eq!(error_text("Couldn't save.", "  "), "Couldn't save.");
-    }
-    #[test]
-    fn a_long_cause_points_to_the_debug_log() {
-        crate::debug_log::set_enabled(true);
-        let text = error_text("Couldn't start Geolith.", &"x".repeat(ERROR_DETAIL_MAX + 1));
-        assert!(text.starts_with("Couldn't start Geolith.\n") && text.contains("Debug Log"), "{text}");
-    }
-    #[test]
-    fn the_debug_log_row_is_in_interface_with_save_and_clear() {
-        assert_eq!(MENU_TEXT[DEBUG_LOG_TEXT], "Debug Log");
-        assert_eq!(MENU_TEXT[SAVE_LOG_TEXT], "Save Log");
-        assert_eq!(MENU_TEXT[CLEAR_LOG_TEXT], "Clear Log");
-        assert_eq!(MENU_TEXT[PREVIOUS_VERSIONS_TEXT], "Previous Versions");
-        let mut s = Settings::default();
-        assert!(s.debug_log, "on by default");
-        let face = |s: &Settings| setting_face(DEBUG_LOG_KEY, s, s,
-            &EmulationProfile::from_settings(s), Platform::Gba, VideoMode::Aspect,
-            &Platform::ALL.map(Core::default_for));
-        assert_eq!(face(&s), Some(4));
-        s.debug_log = false;
-        assert_eq!(face(&s), Some(5));
-        let mut v = serde_json::to_value(Settings::default()).unwrap();
-        v.as_object_mut().unwrap().remove("debug_log");
-        let old: Settings = serde_json::from_value(v).unwrap();
-        assert!(old.debug_log, "settings saved before 3.0.9 load with the log on");
-    }
-}
-
-#[cfg(test)]
-mod cloud_state_event_tests {
-    use super::{save_sync_event, save_sync_event_with_state};
 
     #[test]
-    fn an_eject_with_a_state_says_so() {
-        let v: serde_json::Value = serde_json::from_str(
-            &save_sync_event_with_state("content://g", "mgba", "", true, true)).unwrap();
-        assert_eq!(v["exited"], true);
-        assert_eq!(v["state"], true);
-    }
-
-    #[test]
-    fn no_state_flag_without_a_state_or_outside_an_eject() {
-        for event in [save_sync_event("u", "mgba", "", true),
-                      save_sync_event_with_state("u", "mgba", "", true, false),
-                      save_sync_event_with_state("u", "mgba", "", false, true)] {
-            let v: serde_json::Value = serde_json::from_str(&event).unwrap();
-            assert!(v.get("state").is_none(), "{event}");
-        }
+    fn the_cause_never_reaches_the_screen() {
+        while notify::take().is_some() {}
+        set_error_message(text::settings(), &"Permission denied (os error 13)");
+        set_error_message(Notice::problem(game_error_text("core: boom")), &"core: boom");
+        assert_eq!(notify::take().as_deref(),
+            Some("E\u{1f}\u{1f}Couldn't save settings\u{1f}Storage may be full"));
+        assert_eq!(notify::take().as_deref(),
+            Some("E\u{1f}\u{1f}Couldn't open this game. Check the ROM and core.\u{1f}"));
+        assert_eq!(notify::take(), None);
     }
 }

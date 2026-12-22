@@ -24,7 +24,7 @@ KT_ALIAS = {"A": "AppsActivity.kt", "L": "LowerScreenPanel.kt", "M": "MainActivi
 RS_ALIAS = {"R": "runtime.rs", "CL": "runtime/cart_library.rs", "CSt": "runtime/cart_studio.rs",
             "CH": "runtime/cheats_ui.rs", "CO": "runtime/controls_ui.rs"}
 KT_PAT = re.compile(r'(SlotToast\.make(?:Ra)?Text\(|(?<![A-Za-z])Toast\.makeText\(|(?<![A-Za-z_])toast\()')
-RS_PAT = re.compile(r'(?<![A-Za-z_])(set_message\(|set_error_message\(|hud\.toast\()')
+RS_PAT = re.compile(r'(?<![A-Za-z_:])(notify\(|set_error_message\(|hud\.toast\()')
 NEEDS_ACTION = ("can't", "cannot", "couldn't", "failed", "unavailable", "paused", "mismatch", "needs", "check", "retry")
 
 
@@ -52,7 +52,7 @@ def scan(root, base, pat, ext, skip):
             for m in pat.finditer(src):
                 ls = src.rfind('\n', 0, m.start()) + 1
                 line_text = src[ls:src.find('\n', m.start())].strip()
-                if re.match(r'(fn set_message|fn set_error_message)', line_text) or line_text.startswith(('//', '*', '/*')):
+                if re.match(r'(fn notify|fn set_error_message)', line_text) or line_text.startswith(('//', '*', '/*')):
                     continue
                 if re.search(r'fun toast\(', line_text):
                     continue
@@ -160,8 +160,12 @@ def main():
     check = "--check" in sys.argv
     here = os.path.dirname(os.path.abspath(__file__))
     kt = scan(repo, KT, KT_PAT, ".kt", lambda f: f == "SlotToast.kt")
-    rs = scan(repo, RS, RS_PAT, ".rs", lambda f: f.endswith("_tests.rs"))
-    rs = [r for r in rs if not (r[0] == "runtime.rs" and r[3] == "message, &detail")]
+    rs = scan(repo, RS, RS_PAT, ".rs", lambda f: f.endswith("_tests.rs") or f == "notify.rs")
+    # set_error_message's own notify(notice) carries its callers' notices; the tests at the end of
+    # runtime.rs are no call sites.
+    with open(os.path.join(repo, RS, "runtime.rs"), encoding="utf-8") as src:
+        tests = next((n for n, l in enumerate(src, 1) if l.startswith("mod error_notice_tests")), 10 ** 9)
+    rs = [r for r in rs if not (r[0] == "runtime.rs" and (r[3] == "notice" or r[1] > tests))]
     ann_kt, ann_rs = load(os.path.join(here, "ann_kt.txt"), KT_ALIAS), load(os.path.join(here, "ann_rs.txt"), RS_ALIAS)
     measure = metrics(repo)
     t_kt, miss_kt = table(kt, ann_kt, KT, True, measure)
