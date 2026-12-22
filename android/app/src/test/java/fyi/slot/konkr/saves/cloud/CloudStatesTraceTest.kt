@@ -390,6 +390,21 @@ class CloudStatesTraceTest {
         dav.fail = { _, _ -> null }
         assertEquals("T1", dav.text(statePath))
         tick()
+        if (dav.etag(statePath)!!.startsWith("\"sha256-")) {
+            // All of it is there: the announcement says what it is, and A may sleep for weeks.
+            assertTrue(b.launch() is StateLaunch.Newer)
+            assertEquals("T1", b.state())
+            tick()
+            // B goes on from it, although its own announcement took the place of A's.
+            assertEquals(listOf("Zelda"), b.eject(null, "T2").pushed)
+            assertEquals("T2", dav.text(statePath))
+            assertTrue(dav.paths("slot-saves/_states/").any { ".a-" in it && dav.text(it) == "T1" })
+            tick()
+            a.comeBack()
+            assertEquals("T2", a.state())
+            assertTrue(a.engine.owed().unsent.isEmpty())
+            return@rows
+        }
         val page = b.launch() as StateLaunch.NotHere
         assertTrue("${page.why}", page.why == StateLaunch.Missing.UPLOADING || page.why == StateLaunch.Missing.ANNOUNCED)
         b.engine.startWithout(page)
@@ -721,6 +736,143 @@ class CloudStatesTraceTest {
         b.restart() // the old engine was never retired: the file is still there
         assertEquals(StateLaunch.UpToDate(), b.launch(network = false, wait = false))
         assertEquals("T0", b.state())
+    }
+
+    // -- review of work package 11 ----------------------------------------------------------------
+
+    @Test fun aRunDescribesAStateWhoseDeviceFellAsleep() = rows {
+        val (a, b) = pair()
+        dav.fail = { m, p -> if (m == "PUT" && p == "$statePath.meta") DavFailure.Network("cut") else null }
+        a.eject(null, "T1")
+        dav.fail = { _, _ -> null }
+        if (!dav.etag(statePath)!!.startsWith("\"sha256-")) return@rows
+        tick()
+        assertEquals(listOf("Zelda"), b.comeBack().pulled)
+        assertEquals(sha256Hex("T1".toByteArray()), StateMeta.parse(dav.bytes("$statePath.meta")!!)!!.sha256)
+        assertEquals("A", StateMeta.parse(dav.bytes("$statePath.meta")!!)!!.device)
+        // A finds its upload finished.
+        assertEquals(AutoSyncPolicy.Result.OK, a.comeBack().result())
+        assertNull(a.stateIndex.pending("mGBA", "Zelda"))
+        assertTrue(a.engine.owed().unsent.isEmpty())
+        assertEquals("T1", a.state())
+    }
+
+    @Test fun aStateIsNeverPairedAgainWithALaterSave() = rows {
+        val (a, _) = pair()
+        a.ejectOnly("S1", "T1")
+        a.sync.syncGame(game)
+        a.sync.exitPushFinished(game)
+        a.engine.syncChanged(LibraryIndex(listOf(game)), emptySet()) // a run was faster than the eject's own upload
+        assertFalse(a.stateIndex.isUnsent("mGBA", "Zelda"))
+        a.folder.put("mGBA/Zelda.srm", "S2".toByteArray(), now) // another device's save came meanwhile
+        a.engine.pushAfterExit(game, stateWritten = true)
+        assertEquals(sha256Hex("S1".toByteArray()), a.stateIndex.pair("mGBA", "Zelda")!!.save)
+        assertFalse(a.stateIndex.isUnsent("mGBA", "Zelda"))
+    }
+
+    @Test fun aSaveThatCameInARunThatStoppedIsNotForgotten() = rows {
+        val (a, b) = pair()
+        a.ejectOnly("S1", "T1")
+        a.sync.syncGame(game)
+        a.sync.exitPushFinished(game)
+        a.engine.pushAfterExit(game, true)
+        b.engine.syncChanged(LibraryIndex(listOf(game)), emptySet()) // the state is seen before its save is here
+        assertEquals("T0", b.state())
+        val r = b.sync.syncChanged(LibraryIndex(listOf(game))) as SyncOutcome.Done
+        assertEquals("S1", b.save())
+        b.playing = true // a launch
+        assertTrue(b.engine.syncChanged(LibraryIndex(listOf(game)), r.report.touched).gameStarted)
+        b.playing = false
+        assertEquals(listOf("Zelda"), b.comeBack().pulled)
+        assertEquals("T1", b.state())
+    }
+
+    @Test fun anAnnouncementThereWasNoTimeForIsNotNothingNew() = rows {
+        val (a, b) = pair()
+        a.ejectOnly("S1", "T1")
+        tick()
+        var nanos = 0L
+        val slow = CloudStates(dav, b.stateIndex, b, LocalIo.DIRECT, tmp.newFolder(), { "B" }, "v", { true }, { true }, clock = { now }, nanoClock = { nanos })
+        dav.fail = { m, p -> if (m == "GET" && p == "$statePath.meta") nanos += 1_990_000_000L; null }
+        assertTrue(slow.checkLaunch(game, true, 0L) is StateLaunch.NotChecked)
+    }
+
+    @Test fun anAnnouncementWhoseAnswerWasLostIsStillThisDevices() = rows {
+        val (a, b) = pair()
+        dav.lost = { m, p -> if (m == "PUT" && p.endsWith(".next")) DavFailure.Network("asleep") else null }
+        a.ejectOnly(null, "TA")
+        dav.lost = { _, _ -> null }
+        b.eject(null, "TB")
+        dav.seed("$statePath.next", StateMeta(sha256Hex("TA".toByteArray()), 2, StateMeta.NO_ETAG, now, "A", "v", "mGBA", sha256Hex("S0".toByteArray())).format().toByteArray(), now + 1)
+        a.sync.syncGame(game)
+        a.sync.exitPushFinished(game)
+        a.comeBack()
+        val q = a.engine.questions().single()
+        assertEquals(CloudStates.StateResolve.Done, a.engine.resolveQuestion(game, q, keepCloud = true))
+        // TA was dropped: nobody waits for it.
+        assertEquals(sha256Hex("TB".toByteArray()), StateMeta.parse(dav.bytes("$statePath.next")!!)!!.sha256)
+        assertEquals(StateLaunch.UpToDate(), b.launch())
+        assertEquals(StateLaunch.UpToDate(), a.launch())
+    }
+
+    @Test fun aDownloadedStateIsKeptUntilItIsInPlaceAndNoLonger() = rows {
+        val (a, b) = pair()
+        a.eject(null, "T1")
+        tick()
+        b.playing = true
+        b.engine.prefetch(game)
+        val offer = b.engine.checkLaunch(game, false, 0L) as StateLaunch.Newer
+        // It could not be put in place this time (the state here changed): the download is still there without a network.
+        assertTrue(b.engine.takeNewer(offer.offer.copy(localSha = "x")) is StateTake.Failed)
+        b.online = false
+        assertTrue(b.launch(network = false) is StateLaunch.Newer)
+        assertEquals("T1", b.state())
+        assertTrue(b.engine.owed().downloaded.isEmpty())
+        // One that is of no use any more does not stay owed.
+        b.online = true
+        b.playing = false
+        tick()
+        a.eject(null, "T2")
+        b.playing = true
+        b.engine.prefetch(game)
+        assertEquals(1, b.engine.owed().downloaded.size)
+        tick()
+        b.eject("S9", "T9")
+        val c = b.sync.pendingConflicts().single()
+        assertEquals(ResolveResult.Done, b.sync.resolve(c, Resolution.KeepDevice))
+        b.comeBack()
+        assertEquals("T9", dav.text(statePath))
+        assertTrue(b.engine.owed().downloaded.isEmpty())
+    }
+
+    @Test fun leaveItAlsoEndsThePageOfTheLaunch() = rows {
+        val (a, b) = pair()
+        a.rom = "a".repeat(64)
+        b.rom = "b".repeat(64)
+        a.eject(null, "T1")
+        tick()
+        b.comeBack()
+        assertTrue(b.launch() is StateLaunch.OtherRom)
+        b.engine.leave(b.engine.needs().single())
+        assertEquals(StateLaunch.UpToDate(), b.launch())
+    }
+
+    @Test fun anEmptyFileOnTheServerIsNoObstacle() = rows {
+        val a = Device("A")
+        dav.seed(statePath, ByteArray(0))
+        assertEquals(listOf("Zelda"), a.eject("S1", "T1").pushed)
+        assertEquals("T1", dav.text(statePath))
+        assertTrue(a.engine.owed().unsent.isEmpty())
+    }
+
+    @Test fun aWrongRememberedHashDoesNotKeepAStateOwed() = rows {
+        val (a, _) = pair()
+        a.write(null, "T1")
+        a.stateIndex.setHash("mGBA", "Zelda", StateIndex.Hash(2, now, sha256Hex("T0".toByteArray() + 1)))
+        a.stateIndex.markUnsent("mGBA", "Zelda")
+        a.comeBack()
+        a.comeBack()
+        assertEquals("T1", dav.text(statePath))
     }
 
     @Test fun aStateWrittenDuringTheDownloadIsNotReplaced() = rows {

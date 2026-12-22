@@ -99,6 +99,31 @@ class CloudManualStatesTest {
     private fun obj(sha: String) = ManualLayout.path(core, "Zelda", sha)
     private fun item(tag: String, made: Long) = bytes(tag).let { ManualItem(sha256Hex(it), it.size.toLong(), made) }
 
+    // -- review of work package 11 ------------------------------------------------------------------
+
+    @Test
+    fun aWrongRememberedSlotHashDoesNotKeepAStateHere() {
+        val r = rig()
+        r.manual.put(".state", bytes("new"), 1_000)
+        r.index.setSlotHash(core, "Zelda", ".state", StateIndex.SlotHash(bytes("new").size.toLong(), 1_000, sha256Hex(bytes("old"))))
+        r.index.noteEject(core, "Zelda", false, null, null)
+        r.states.syncAll(library, automatic = true)
+        assertTrue(r.index.isManualUnsent(core, "Zelda")) // still owed
+        r.states.syncChanged(library, emptySet())
+        assertTrue(r.dav.bytes(obj(sha256Hex(bytes("new")))) != null)
+        assertFalse(r.index.isManualUnsent(core, "Zelda"))
+    }
+
+    @Test
+    fun anEmptyManualObjectIsReplaced() {
+        val r = rig()
+        val sha = sha256Hex(bytes("x"))
+        r.manual.put(".state", bytes("x"), 1_000)
+        r.dav.seed(obj(sha), ByteArray(0))
+        assertEquals(1, r.states.syncAll(library, automatic = true).manualPushed.size)
+        assertEquals(sha, sha256Hex(r.dav.bytes(obj(sha))!!))
+    }
+
     // -- pure rules ---------------------------------------------------------------------------------
 
     @Test

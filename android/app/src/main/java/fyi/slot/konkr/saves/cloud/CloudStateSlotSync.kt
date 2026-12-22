@@ -115,7 +115,7 @@ internal class ManualStateSync(
             val byName = mine.associateBy { it.name }
 
             // --- this device
-            val locals = hashLocals(game, report, needs)
+            val locals = hashLocals(game, report, needs) ?: return false
             // --- the server: every state object with a sidecar that describes it
             val skewed = skewed()
             val serverNow = serverNow()
@@ -189,7 +189,11 @@ internal class ManualStateSync(
                     complete = false
                     break
                 }
-                if (push(game, item, locals, item.sha in onServer, report, saveSha, rom, skewed, serverNow)) onServer.add(item.sha)
+                when (push(game, item, locals, item.sha in onServer, report, saveSha, rom, skewed, serverNow)) {
+                    true -> onServer.add(item.sha)
+                    false -> {}
+                    null -> complete = false
+                }
             }
             // T6: the ones the player can do something about; not the ones outside the newest, held here, or deleted here.
             val held = locals.mapTo(HashSet()) { it.sha }
@@ -242,11 +246,13 @@ internal class ManualStateSync(
 
     // -- this device ----------------------------------------------------------------------------
 
-    private fun hashLocals(game: LibraryGame, report: StateReport, needs: MutableList<StateNeed>): List<Local> {
+    /** Null when a launch waits: nothing more is queued for the game loader (ST3). */
+    private fun hashLocals(game: LibraryGame, report: StateReport, needs: MutableList<StateNeed>): List<Local>? {
         val slots = localIo.call { local.list(game) }
         val out = ArrayList<Local>()
         val seen = HashSet<String>()
         for (slot in slots) {
+            if (isPlaying()) return null
             if (slot.size > StateLimits.MAX_STATE_BYTES) {
                 report.skipped.add("${game.title}: manual save state ${slot.suffix} over ${StateLimits.MAX_STATE_BYTES shr 20} MiB")
                 needs.add(StateNeed(game, StateNeedKind.MANUAL_TOO_BIG, "${slot.size}-${slot.mtime}", "over ${StateLimits.MAX_STATE_BYTES shr 20} MiB"))
@@ -329,11 +335,14 @@ internal class ManualStateSync(
         return meta.takeIf { ok }
     }
 
-    /** True when the state is on the server afterwards (uploaded now, or already there and recorded). */
+    /**
+     * True when the state is on the server afterwards (uploaded now, or already there and recorded). Null: the slot holds
+     * something else than was thought; the next run looks at it again.
+     */
     private fun push(
         game: LibraryGame, item: ManualItem, locals: List<Local>, onServer: Boolean, report: StateReport,
         saveSha: String?, rom: String?, skewed: Boolean, serverNow: Long?,
-    ): Boolean {
+    ): Boolean? {
         if (onServer) return true
         val core = game.core
         val stem = game.saveStem
@@ -344,13 +353,21 @@ internal class ManualStateSync(
             if (!localIo.call { local.copyTo(game, mineLocal.slot.suffix, tmp) }) return false
             val sha = CloudStates.sha256Of(tmp)
             if (sha != item.sha) {
+                // The remembered hash is wrong (same size, same time): never trust it again.
+                index.setSlotHash(core, stem, mineLocal.slot.suffix, StateIndex.SlotHash(-1L, 0L, sha))
                 report.skipped.add("${game.title}: manual save state ${mineLocal.slot.suffix} changed during the sync")
-                return false
+                return null
             }
             // A truncated or foreign slot file must never reach the server (another device would install it).
             if (!localIo.call { local.isUsable(tmp) }) {
                 report.skipped.add("${game.title}: manual save state ${mineLocal.slot.suffix} is not a state slot. can load (damaged?): not uploaded")
                 return false
+            }
+            // Fetched before the upload: afterwards a launch may be waiting for the game loader.
+            val hasThumb = try {
+                localIo.call { local.thumbTo(game, mineLocal.slot.suffix, thumb) } && thumb.length() in 1..ManualLimits.MAX_THUMB_BYTES.toLong()
+            } catch (e: Exception) {
+                false
             }
             val path = ManualLayout.path(core, stem, sha)
             val client = transfer
@@ -359,6 +376,7 @@ internal class ManualStateSync(
                 client.mkdirs(StateLayout.coreDir(core))
                 put = client.putFile(path, tmp, PutCondition.CreateOnly)
             }
+            if (put is DavFailure.PreconditionFailed) put = CloudStates.overEmpty(client, path, tmp) ?: put
             when (put) {
                 is DavOk -> {}
                 // The same content is already there (another device, or an earlier try): checked below.
@@ -387,7 +405,7 @@ internal class ManualStateSync(
             }
             // The picture is a nicety: best effort, never a reason to fail the state.
             try {
-                if (localIo.call { local.thumbTo(game, mineLocal.slot.suffix, thumb) } && thumb.length() in 1..ManualLimits.MAX_THUMB_BYTES.toLong()) {
+                if (hasThumb) {
                     client.putFile(ManualLayout.thumbPath(core, stem, sha), thumb, PutCondition.CreateOnly)
                 }
             } catch (e: Exception) {
