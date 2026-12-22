@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.widget.TextView
+import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.SlotModalDialog
 import fyi.slot.konkr.roms.IgnoreRules
 import fyi.slot.konkr.roms.RomLive
@@ -153,7 +154,10 @@ internal class RomSettingsPage(
             if (t.isEmpty()) d.setError("Type a rule first.") else {
                 romUi.prefs.deviceRules = (lines + t).joinToString("\n")
                 val errs = IgnoreRules.parse(t, "device").errors
-                if (errs.isNotEmpty()) romUi.toast(RomUiText.ruleSavedNoMatch())
+                if (errs.isNotEmpty()) {
+                    Log.i("SlotRomSync", "Ignore rule matches nothing: " + errs[0])
+                    romUi.toast(RomUiText.ruleSavedNoMatch())
+                }
                 d.dismiss(); ignorePage()
             }
         }

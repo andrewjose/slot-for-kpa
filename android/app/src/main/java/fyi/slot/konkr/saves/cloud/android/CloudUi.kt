@@ -759,7 +759,10 @@ internal class CloudUi(
             SyncOutcome.GameRunning -> if (interactive) toast(CloudNotices.ejectFirst())
             SyncOutcome.AlreadyRunning -> if (interactive) toast(CloudNotices.alreadyRunning())
             SyncOutcome.NotStarted -> {}
-            is SyncOutcome.Unreachable -> if (interactive) toast(CloudNotices.syncFailed(outcome.failure))
+            is SyncOutcome.Unreachable -> {
+                Log.i(TAG, "Cloud saves: couldn't sync: " + scrub(CloudUiText.describe(outcome.failure)))
+                if (interactive) toast(CloudNotices.syncFailed(outcome.failure))
+            }
         }
     }
 
@@ -1052,6 +1055,7 @@ internal class CloudUi(
                             ui { back() }
                         }
                         is CloudSync.PullCopyResult.Failed -> {
+                            Log.i(TAG, "Cloud saves: ${game.title}: cloud copy not pulled: " + scrub(r.message.toString()))
                             toast(CloudNotices.redacted(CloudNotices.pullFailed(r.message), ::scrub))
                             ui { back() }
                         }
@@ -1077,6 +1081,7 @@ internal class CloudUi(
                         ui { confirmPullState(game, copy, back, unknownRom = true) } // E2: the second, named confirmation
                         return@network
                     }
+                    if (slot == null) Log.i(TAG, "Cloud saves: ${game.title}: state not pulled: " + scrub(why.toString()))
                     toast(
                         if (slot != null) CloudNotices.stateInSlot(CloudUiText.slotName(slot), game.title)
                         else CloudNotices.redacted(CloudNotices.pullFailed(why), ::scrub),

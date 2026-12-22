@@ -39,6 +39,7 @@ import fyi.slot.konkr.saves.SiblingSavesFolder
 import fyi.slot.konkr.saves.SiblingSource
 import fyi.slot.konkr.saves.SyncRecords
 import fyi.slot.konkr.saves.cloud.CloudRuns
+import fyi.slot.konkr.saves.cloud.android.CloudNotices
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -249,6 +250,11 @@ internal class SaveUi(
 
     /** A notice of [kind] in the banner's wire form: a title, and a hint on line 2 when there is one. */
     private fun toast(kind: NoticeKind, title: String, hint: String = "") = toast(SaveUiText.notice(kind, title, hint))
+
+    /** The reason a notice has no room for, to the Debug Log; no addresses or credentials. */
+    private fun logReason(what: String, e: Exception) {
+        Log.w(TAG, "$what: " + CloudNotices.reason(e.message ?: e.javaClass.simpleName))
+    }
 
     /** Runs [block] on the game loader; an exception is logged and toasted, then [onFail] runs on the UI thread. */
     private fun work(what: String, onFail: () -> Unit = {}, block: () -> Unit) {
@@ -534,9 +540,11 @@ internal class SaveUi(
             val plan = try {
                 saves.importer.plan(opener, saves.library(), saves.knownCores)
             } catch (e: ArchiveException) {
+                logReason("Import: not a slot saves zip", e)
                 toast(NoticeKind.PROBLEM, "Not a slot saves zip")
                 return@work
             } catch (e: IOException) {
+                logReason("Import: couldn't read the file", e)
                 toast(NoticeKind.PROBLEM, "Couldn't read that file")
                 return@work
             }
@@ -581,6 +589,7 @@ internal class SaveUi(
             val result = try {
                 saves.importer.apply(opener, plan, policy)
             } catch (e: ArchiveException) {
+                logReason("Import: couldn't read the zip again", e)
                 toast(NoticeKind.PROBLEM, "Couldn't read the zip again", "Nothing was changed")
                 return@work
             }
