@@ -71,138 +71,138 @@ M:4498|Library scan hit the ROM limit|E|ROM folder too big / $count games ready,
 M:4500|Library scan done|F|$count games ready
 M:4556|Scan hit the limit (second path)|E|ROM folder too big / Some games were skipped
 M:4568|Refresh Library, nothing changed|F|Library is up to date
-RC:58|Clean Up ROMs opened|P|Busy line on the page that opens
-RC:69|Clean Up ROMs: check failed|E|Couldn't check the server / Nothing was removed
-RC:185|Clean Up ROMs: removal finished (1 to 3 sentences)|PAGE|Result page: Removed n files, Freed n, Could not delete n, Kept (changed here) n; OK|"Removed N file(s), freed X." / "Removed N file(s); M could not be deleted and stay listed." + " Kept K game(s) changed on this device since the list; their files were not deleted."
-RC:189|Removal threw|E|Something went wrong / Some files may not have been removed
-RS:34|ROM Sync opened|P|Busy line on the page that opens
-RS:67|Tap on a server folder slot has no shelf for|E|slot has no shelf for this folder
-RS:78|ROM Sync: UNDO pressed|DROP|The value column shows the mode; no notice|"<DIR> is <mode> again."
-RS:82|ROM Sync: system mode changed|DROP|The value column shows the mode, left/right undoes it; no notice, no UNDO row|"<DIR>: <from> -> <to>. [Automatic passes skip it.] Tap UNDO below the systems to change it back."
-RS:156|Ignore rule saved but matches nothing|N|Rule saved / It matches no file yet
-RS:198|Removed On This Device: Forget|N|Forgot $file / It can download again
+RC:59|Clean Up ROMs opened|P|Busy line on the page that opens
+RC:70|Clean Up ROMs: check failed|E|Couldn't check the server / Nothing was removed
+RC:186|Clean Up ROMs: removal finished (1 to 3 sentences)|PAGE|Result page: Removed n files, Freed n, Could not delete n, Kept (changed here) n; OK|"Removed N file(s), freed X." / "Removed N file(s); M could not be deleted and stay listed." + " Kept K game(s) changed on this device since the list; their files were not deleted."
+RC:190|Removal threw|E|Something went wrong / Some files may not have been removed
+RS:35|ROM Sync opened|P|Busy line on the page that opens
+RS:68|Tap on a server folder slot has no shelf for|E|slot has no shelf for this folder
+RS:79|ROM Sync: UNDO pressed|DROP|The value column shows the mode; no notice|"<DIR> is <mode> again."
+RS:83|ROM Sync: system mode changed|DROP|The value column shows the mode, left/right undoes it; no notice, no UNDO row|"<DIR>: <from> -> <to>. [Automatic passes skip it.] Tap UNDO below the systems to change it back."
+RS:159|Ignore rule saved but matches nothing|N|Rule saved / It matches no file yet
+RS:202|Removed On This Device: Forget|N|Forgot $file / It can download again
 RU:93|ROM Sync core message: a conflict copy could not be moved aside|E|Couldn't move $file aside / It was left alone|"Couldn't move <file> aside; it was left alone." (RomSyncCore.kt:368)
 RU:165|Server Library missing from the build|E|Server Library is not in this build
 RU:168|Server Library failed to open|E|Couldn't open the Server Library
 RU:211|Check Now: server unreachable|E|Server can't be reached
 RU:213|Check Now: nothing to do / stale list|N|"Nothing to transfer" ; "Server list is out of date / Only safe downloads were planned"
-SL:328|Server Library: Cancel on the running file|N|File cancelled / Its part is kept 7 days and resumes
-SL:335|Server Library: Cancel on a waiting file|N|$file removed from the queue
-SL:337|Cancel with nothing running|F|Nothing is transferring
-SL:344|Clear queue|F|Transfer queue cleared
-SL:784|Ignore: already ignored|F|Already ignored on this device
-SL:797|Ignore applied|N|$n games ignored on this device
-SL:806|Fetch Missing: nothing missing|F|Nothing is missing for $SYS
-SL:813|Get: planning|P|Busy state on the button strip ("Planning")
-SL:820|Get: no ROM folder for a system|E|No ROM folder for $SYS / Library > ROM Folder
-SL:832|Get: nothing to do|N|plan note, else "Already on this device"
-SL:841|Get: planning failed|E|Couldn't plan that / Nothing was changed
-SL:854|Sync folder: planning|P|Busy state on the button strip
-SL:858|Sync folder: no ROM folder|E|No ROM folder for $SYS / Library > ROM Folder
-SL:868|Sync folder: in step|F|$SYS matches the server
-SL:874|Sync folder: planning failed|E|Couldn't plan that / Nothing was changed
-SL:927|Run plan: conflict copies could not be renamed|E|$n files could not be renamed / They were left alone
-SL:959|Run plan: nothing to do|F|Nothing to transfer
-SL:961|Run plan: queued|N|$n files added to the queue
-SL:972|Run plan: start failed|E|Couldn't start the transfers
-SU:238|Any save job threw (export, import, clean up, backups)|E|Something went wrong / No save was deleted. See the Debug Log
-SU:323|Export: file picker failed|E|Couldn't open the file picker
-SU:336|Export: zip write failed|E|Couldn't write the zip / (reason, one line)
-SU:342|Export finished|N|"Exported $n saves and $m states" ; "No saves were found to export" (notes: line 2 "See the Debug Log for $k notes")
-SU:356|Import while a game is in|E|Eject the game first
-SU:488|Import: file picker failed|E|Couldn't open the file picker
-SU:500|Import from beside the games: none usable|N|"No saves found beside your games" ; with reasons: PAGE with one row per reason
-SU:515|Import: not a slot saves zip|E|Not a slot saves zip
-SU:518|Import: file unreadable|E|Couldn't read that file
-SU:522|Import: zip has no saves|E|No saves in that file
-SU:556|Apply import while a game is in|E|Eject the game first
-SU:562|Apply import: zip unreadable the second time|E|Couldn't read the zip again / Nothing was changed
-SU:568|Import finished (up to five sentences; lengthened on int/round-a)|PAGE|Result page "IMPORT DONE": rows Imported n files for m games, Skipped n, Failed n (backup kept), Changed since the list n; OK|importDone(): "Imported N save file(s) for M game(s)." + " K game(s) skipped (no backup or no save folder)." + " F failed part-way; slot. kept a backup first." + " C game(s) changed since the list was shown and was/were left alone. Import again to see it/them."
-SU:610|Save Backups on a game slot keeps no saves for|E|No saves kept for this game
-SU:703|Back Up Now|N|"Backup saved" ; while playing: "Backup saved / From the last in-game save" ; "No save to back up yet" ; E "Couldn't back up / (reason)"
-SU:738|Restore while playing|E|Eject the game first / Then Select, Y on the shelf
-SU:777|Restore while playing (second check)|E|same as 739
-SU:783|Backup has no main save file|E|This backup has no save file
-SU:787|Restore finished|N|"Backup restored / The game uses it from the next start" ; E "Couldn't restore / (reason)"
-SU:806|Rename backup failed|E|Couldn't rename that backup
-SU:823|Delete backup failed|E|Couldn't delete that backup
-SU:877|Launch: missing save restored from slot's mirror|N|Save restored for $game
-SU:881|Launch: mirror restore failed|E|Couldn't restore a save / (reason)
-SU:986|Saves Next To My Games while playing|E|Eject the game first
-SU:1042|Folder picker failed|E|Couldn't open the folder picker
-SU:1049|Saves Next To My Games while playing (later step)|E|Eject the game first
-SU:1056|Could not create the saves folder|E|Couldn't create the "$name" folder
-SU:1061|Could not open the saves folder|E|Couldn't open the "$name" folder
-SU:1107|Apply while playing|E|Eject the game first
-SU:1116|Saves folder set up and copied (report.summary(), several counts)|PAGE|Result page with one row per count; OK|SiblingSavesFolder report.summary()
-SU:1151|Picked folder not usable|E|Couldn't use that folder / Choose it again
-CS:587|Sync Now: no time left for the states|N|States not synced: time cap reached / Press Sync Now to continue
-CS:706|Launch: cloud state accepted, download starts|P|The launch wait screen says "Downloading save state"
-CS:707|Launch: resuming from the cloud state|N|Resuming from the cloud state
-CS:708|Launch: cloud state download failed|E|Couldn't get the cloud state / Starting as usual
-CS:740|After launch: the cloud state did not load (28 words)|N|Cloud state didn't load / Started from the save. Eject to undo
-CS:792|Options: Undo with nothing to undo|F|No cloud state to undo
-CS:801|Undo while playing|E|Eject the game first
-CS:809|Previous state put back|N|Previous state is back / $game
-CS:812|Put back failed|E|Couldn't put the state back / (reason)
-CS:880|Sync found a new state question|ROW|Status icon plus the Choose Saves count; one N per run: "$n games need your choice / Library > Saves > Cloud Saves"|"The save state of <game> changed here and in the cloud: choose one (Settings > Library > Cloud Saves > CHOOSE SAVES)."
-CS:978|Restore Autosave while playing|E|Eject the game first
-CS:1012|Autosave restored|N|Autosave restored / $game, $time
-CS:1015|Autosave restore failed|E|Couldn't restore the autosave / (reason)
-CS:1043|States-only sync finished (report.summary())|N|States: $up up, $down down (zero parts left out)
+SL:329|Server Library: Cancel on the running file|N|File cancelled / Its part is kept 7 days and resumes
+SL:336|Server Library: Cancel on a waiting file|N|$file removed from the queue
+SL:338|Cancel with nothing running|F|Nothing is transferring
+SL:345|Clear queue|F|Transfer queue cleared
+SL:785|Ignore: already ignored|F|Already ignored on this device
+SL:798|Ignore applied|N|$n games ignored on this device
+SL:807|Fetch Missing: nothing missing|F|Nothing is missing for $SYS
+SL:814|Get: planning|P|Busy state on the button strip ("Planning")
+SL:821|Get: no ROM folder for a system|E|No ROM folder for $SYS / Library > ROM Folder
+SL:833|Get: nothing to do|N|plan note, else "Already on this device"
+SL:842|Get: planning failed|E|Couldn't plan that / Nothing was changed
+SL:855|Sync folder: planning|P|Busy state on the button strip
+SL:859|Sync folder: no ROM folder|E|No ROM folder for $SYS / Library > ROM Folder
+SL:869|Sync folder: in step|F|$SYS matches the server
+SL:875|Sync folder: planning failed|E|Couldn't plan that / Nothing was changed
+SL:928|Run plan: conflict copies could not be renamed|E|$n files could not be renamed / They were left alone
+SL:960|Run plan: nothing to do|F|Nothing to transfer
+SL:962|Run plan: queued|N|$n files added to the queue
+SL:973|Run plan: start failed|E|Couldn't start the transfers
+SU:266|Any save job threw (export, import, clean up, backups)|E|Something went wrong / No save was deleted. See the Debug Log
+SU:351|Export: file picker failed|E|Couldn't open the file picker
+SU:364|Export: zip write failed|E|Couldn't write the zip / (reason, one line)
+SU:370|Export finished|N|"Exported $n saves and $m states" ; "No saves were found to export" (notes: line 2 "See the Debug Log for $k notes")
+SU:384|Import while a game is in|E|Eject the game first
+SU:516|Import: file picker failed|E|Couldn't open the file picker
+SU:528|Import from beside the games: none usable|N|"No saves found beside your games" ; with reasons: PAGE with one row per reason
+SU:544|Import: not a slot saves zip|E|Not a slot saves zip
+SU:548|Import: file unreadable|E|Couldn't read that file
+SU:552|Import: zip has no saves|E|No saves in that file
+SU:586|Apply import while a game is in|E|Eject the game first
+SU:593|Apply import: zip unreadable the second time|E|Couldn't read the zip again / Nothing was changed
+SU:599|Import finished (up to five sentences; lengthened on int/round-a)|PAGE|Result page "IMPORT DONE": rows Imported n files for m games, Skipped n, Failed n (backup kept), Changed since the list n; OK|importDone(): "Imported N save file(s) for M game(s)." + " K game(s) skipped (no backup or no save folder)." + " F failed part-way; slot. kept a backup first." + " C game(s) changed since the list was shown and was/were left alone. Import again to see it/them."
+SU:641|Save Backups on a game slot keeps no saves for|E|No saves kept for this game
+SU:734|Back Up Now|N|"Backup saved" ; while playing: "Backup saved / From the last in-game save" ; "No save to back up yet" ; E "Couldn't back up / (reason)"
+SU:769|Restore while playing|E|Eject the game first / Then Select, Y on the shelf
+SU:808|Restore while playing (second check)|E|same as 739
+SU:814|Backup has no main save file|E|This backup has no save file
+SU:818|Restore finished|N|"Backup restored / The game uses it from the next start" ; E "Couldn't restore / (reason)"
+SU:837|Rename backup failed|E|Couldn't rename that backup
+SU:854|Delete backup failed|E|Couldn't delete that backup
+SU:908|Launch: missing save restored from slot's mirror|N|Save restored for $game
+SU:912|Launch: mirror restore failed|E|Couldn't restore a save / (reason)
+SU:1017|Saves Next To My Games while playing|E|Eject the game first
+SU:1073|Folder picker failed|E|Couldn't open the folder picker
+SU:1080|Saves Next To My Games while playing (later step)|E|Eject the game first
+SU:1087|Could not create the saves folder|E|Couldn't create the "$name" folder
+SU:1092|Could not open the saves folder|E|Couldn't open the "$name" folder
+SU:1138|Apply while playing|E|Eject the game first
+SU:1147|Saves folder set up and copied (report.summary(), several counts)|PAGE|Result page with one row per count; OK|SiblingSavesFolder report.summary()
+SU:1182|Picked folder not usable|E|Couldn't use that folder / Choose it again
+CS:593|Sync Now: no time left for the states|N|States not synced: time cap reached / Press Sync Now to continue
+CS:712|Launch: cloud state accepted, download starts|P|The launch wait screen says "Downloading save state"
+CS:713|Launch: resuming from the cloud state|N|Resuming from the cloud state
+CS:714|Launch: cloud state download failed|E|Couldn't get the cloud state / Starting as usual
+CS:746|After launch: the cloud state did not load (28 words)|N|Cloud state didn't load / Started from the save. Eject to undo
+CS:797|Options: Undo with nothing to undo|F|No cloud state to undo
+CS:806|Undo while playing|E|Eject the game first
+CS:814|Previous state put back|N|Previous state is back / $game
+CS:817|Put back failed|E|Couldn't put the state back / (reason)
+CS:885|Sync found a new state question|ROW|Status icon plus the Choose Saves count; one N per run: "$n games need your choice / Library > Saves > Cloud Saves"|"The save state of <game> changed here and in the cloud: choose one (Settings > Library > Cloud Saves > CHOOSE SAVES)."
+CS:983|Restore Autosave while playing|E|Eject the game first
+CS:1017|Autosave restored|N|Autosave restored / $game, $time
+CS:1021|Autosave restore failed|E|Couldn't restore the autosave / (reason)
+CS:1049|States-only sync finished (report.summary())|N|States: $up up, $down down (zero parts left out)
 CU:196|Save Backups: Cloud Sync row, save name cannot be stored|E|Can't pause this game
 CU:199|Save Backups: Cloud Sync paused / on|DROP|The row's value shows PAUSED / ON; the explanation moves to the page note|"Cloud sync PAUSED for <game>: nothing is uploaded or downloaded for it (saves and states) until you turn it back on." / "Cloud sync ON for <game> again: the next sync compares it as usual."
-CU:616|Options: Sync Mode changed|DROP|Value column shows the mode; the one-line meaning becomes the selected row's note (see 4.6)|"Sync OFF: nothing talks to the server, not even SYNC NOW." / "Sync MANUAL: only SYNC NOW talks to the server." / "Sync AUTOMATIC: also checks before a launch and uploads after an eject. Use SYNC NOW for the first sync."
-CU:627|Options: Launch Check Budget changed|DROP|Value column; row note "How long a launch waits for the cloud"|"With Wait for cloud check on, a launch now waits up to <t> for the cloud."
-CU:633|Options: Sync Timeout changed|DROP|Value column; row note "A sync run stops after this long"|"A sync may now run as long as it needs." / "A sync run stops after <t> and carries on at the next SYNC NOW."
-CU:649|Test Connection started|P|Busy line on the Cloud Saves page ("Testing $host"); the result page follows
-CU:697|Sync Now while playing|E|Eject the game first
-CU:698|Sync Now with mode OFF|E|Sync mode is Off / Change it in Options
-CU:699|Sync Now without a server|E|Set the server and login first
-CU:702|Sync Now started|P|Status row on the page: "Syncing: n of m" with the Cancel Sync row; status-bar icon elsewhere
-CU:718|Cancel Sync|N|"Cancelling the sync" ; F "No sync is running"
-CU:734|Sync stopped before it listed the server|N|"Sync cancelled" or "Sync timed out after $t" / Nothing was changed|"Timed out after <t>: press SYNC NOW to continue." / "Cancelled: press SYNC NOW to continue."
-CU:756|Sync refused: playing|E|Eject the game first
-CU:757|Sync refused: one is running|F|A sync is already running
-CU:759|Sync failed|E|Couldn't sync / (cause, one line; full cause in Sync Report)
-CU:774|Once per session: server storage warning|ROW|Line on the Cloud Saves page only (already stored in prefs.storageWarning); no notice|StorageCheck.warning()
-CU:789|Background sync: clock warning, once per session|ROW|Line on the Cloud Saves page plus the status-bar mark; no notice|ClockCheck.warning()
-CU:794|Sync finished (syncToast: up to four parts joined)|PAGE|Sync Now opened by the player ends on the SYNC REPORT page (exists); a background sync shows at most one N: "Cloud saves: $up up, $down down" or "$n saves need your choice"|"Cloud saves: <summary>." + states summary + first notice + "N need(s) your choice ..."
-CU:795|Sync Now: clock warning (second toast right after the result)|ROW|Row on the Sync Report page|ClockCheck.warning()
-CU:833|Restore Previous while playing|E|Eject the game first
-CU:848|Restore Previous: nothing to restore|N|No earlier save to put back / $game
-CU:876|Restore Previous done / failed|N|"Previous save restored / $game" ; E "Couldn't restore the previous save / (reason)"
-CU:884|First sync started|P|Status row, as 703
-CU:923|Sync This Game started|P|Busy row on the page it was started from
-CU:928|Sync This Game before the first sync|E|Do the first sync first / Cloud Saves > Sync Now
-CU:947|Sync This Game refused: playing|E|Eject the game first
-CU:948|refused: running|F|A sync is already running
-CU:949|refused: first sync pending|E|Do the first sync first / Cloud Saves > Sync Now
-CU:950|failed|E|Couldn't sync / (cause, one line)
-CU:951|refused: first sync pending (other path)|E|as 950
-CU:967|Cloud Copies opened|P|Busy line on the page that opens
-CU:989|Cloud Copies unreadable|E|Couldn't read the cloud copies / (cause, one line)
-CU:1006|Cloud Copies: A on this device's own card|DROP|The card is an info row (not selectable); no notice
-CU:1035|Pull copy while playing|E|Eject the game first
-CU:1047|Copy pulled|N|Cloud copy is on this device / Undo: Save Backups > Restore Previous
-CU:1051|Pull failed|E|Couldn't pull it / (reason)
-CU:1066|Pull state while playing|E|Eject the game first
-CU:1076|State pulled / failed|N|"State is in slot $n / $game" ; E "Couldn't pull it / (reason)"
-CU:1103|Choose A Save: cloud card with no cloud copy|DROP|The card is drawn dim and not selectable
-CU:1236|Answer a state question while playing|E|Eject the game first
-CU:1240|Answer while Clean Up Save Names runs|E|Clean Up Save Names is running / Answer again when it has finished
-CU:1247|State question answered|N|"Done / $game's save state" ; "It changed meanwhile / The next sync looks again" ; E "Couldn't apply the choice / (reason)"
-CU:1278|Answer a save question while playing|E|Eject the game first
-CU:1283|Answer while Clean Up runs|E|as 1241
-CU:1290|Answer with cloud sync off|E|Cloud sync is off or not set up
-CU:1297|Save question answered|N|"Done / $game" ; "It changed meanwhile / The next sync asks again" ; E "Couldn't apply the choice / (reason)"
-CU:1369|Launch: missing save restored from the cloud|N|Cloud save restored / $game
-CU:1375|Launch: cloud restore failed|E|Couldn't restore the cloud save / (reason)
-CU:1392|Launch check: server silent|N|Cloud check skipped: no answer in $t / Your save is compared when you exit
-CU:1403|Launch check not done (five causes)|N|Cloud check skipped: $cause / Your save is compared when you exit|"Cloud check skipped (<cause>); your save is compared when you exit." causes: "server did not answer in <t>", "another sync was running", "the check failed", "sync mode is Manual", "Wait for cloud check is off"
-CU:1408|Launch: newer cloud save used|N|Using the cloud save / It changed on another device
-CU:1417|Launch: cloud save needs a choice|N|Cloud save not used: needs your choice / Library > Saves > Cloud Saves|"The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)."
-CU:1491|Launch: synced save restored|N|Cloud save restored / $game
-CU:1528|Launch: cloud save used after the ask|N|Using the cloud save / $game
-CU:1529|Launch: cloud save download failed (two sentences joined)|E|Couldn't get the cloud save / Your save is compared when you exit
-CU:1533|Launch: needs a choice (second path)|N|as 1418
+CU:619|Options: Sync Mode changed|DROP|Value column shows the mode; the one-line meaning becomes the selected row's note (see 4.6)|"Sync OFF: nothing talks to the server, not even SYNC NOW." / "Sync MANUAL: only SYNC NOW talks to the server." / "Sync AUTOMATIC: also checks before a launch and uploads after an eject. Use SYNC NOW for the first sync."
+CU:630|Options: Launch Check Budget changed|DROP|Value column; row note "How long a launch waits for the cloud"|"With Wait for cloud check on, a launch now waits up to <t> for the cloud."
+CU:636|Options: Sync Timeout changed|DROP|Value column; row note "A sync run stops after this long"|"A sync may now run as long as it needs." / "A sync run stops after <t> and carries on at the next SYNC NOW."
+CU:652|Test Connection started|P|Busy line on the Cloud Saves page ("Testing $host"); the result page follows
+CU:700|Sync Now while playing|E|Eject the game first
+CU:701|Sync Now with mode OFF|E|Sync mode is Off / Change it in Options
+CU:702|Sync Now without a server|E|Set the server and login first
+CU:705|Sync Now started|P|Status row on the page: "Syncing: n of m" with the Cancel Sync row; status-bar icon elsewhere
+CU:721|Cancel Sync|N|"Cancelling the sync" ; F "No sync is running"
+CU:737|Sync stopped before it listed the server|N|"Sync cancelled" or "Sync timed out after $t" / Nothing was changed|"Timed out after <t>: press SYNC NOW to continue." / "Cancelled: press SYNC NOW to continue."
+CU:759|Sync refused: playing|E|Eject the game first
+CU:760|Sync refused: one is running|F|A sync is already running
+CU:764|Sync failed|E|Couldn't sync / (cause, one line; full cause in Sync Report)
+CU:780|Once per session: server storage warning|ROW|Line on the Cloud Saves page only (already stored in prefs.storageWarning); no notice|StorageCheck.warning()
+CU:795|Background sync: clock warning, once per session|ROW|Line on the Cloud Saves page plus the status-bar mark; no notice|ClockCheck.warning()
+CU:800|Sync finished (syncToast: up to four parts joined)|PAGE|Sync Now opened by the player ends on the SYNC REPORT page (exists); a background sync shows at most one N: "Cloud saves: $up up, $down down" or "$n saves need your choice"|"Cloud saves: <summary>." + states summary + first notice + "N need(s) your choice ..."
+CU:801|Sync Now: clock warning (second toast right after the result)|ROW|Row on the Sync Report page|ClockCheck.warning()
+CU:839|Restore Previous while playing|E|Eject the game first
+CU:854|Restore Previous: nothing to restore|N|No earlier save to put back / $game
+CU:882|Restore Previous done / failed|N|"Previous save restored / $game" ; E "Couldn't restore the previous save / (reason)"
+CU:890|First sync started|P|Status row, as 703
+CU:929|Sync This Game started|P|Busy row on the page it was started from
+CU:934|Sync This Game before the first sync|E|Do the first sync first / Cloud Saves > Sync Now
+CU:953|Sync This Game refused: playing|E|Eject the game first
+CU:954|refused: running|F|A sync is already running
+CU:955|refused: first sync pending|E|Do the first sync first / Cloud Saves > Sync Now
+CU:956|failed|E|Couldn't sync / (cause, one line)
+CU:957|refused: first sync pending (other path)|E|as 950
+CU:973|Cloud Copies opened|P|Busy line on the page that opens
+CU:996|Cloud Copies unreadable|E|Couldn't read the cloud copies / (cause, one line)
+CU:1013|Cloud Copies: A on this device's own card|DROP|The card is an info row (not selectable); no notice
+CU:1042|Pull copy while playing|E|Eject the game first
+CU:1054|Copy pulled|N|Cloud copy is on this device / Undo: Save Backups > Restore Previous
+CU:1059|Pull failed|E|Couldn't pull it / (reason)
+CU:1074|Pull state while playing|E|Eject the game first
+CU:1085|State pulled / failed|N|"State is in slot $n / $game" ; E "Couldn't pull it / (reason)"
+CU:1115|Choose A Save: cloud card with no cloud copy|DROP|The card is drawn dim and not selectable
+CU:1248|Answer a state question while playing|E|Eject the game first
+CU:1252|Answer while Clean Up Save Names runs|E|Clean Up Save Names is running / Answer again when it has finished
+CU:1259|State question answered|N|"Done / $game's save state" ; "It changed meanwhile / The next sync looks again" ; E "Couldn't apply the choice / (reason)"
+CU:1290|Answer a save question while playing|E|Eject the game first
+CU:1295|Answer while Clean Up runs|E|as 1241
+CU:1302|Answer with cloud sync off|E|Cloud sync is off or not set up
+CU:1309|Save question answered|N|"Done / $game" ; "It changed meanwhile / The next sync asks again" ; E "Couldn't apply the choice / (reason)"
+CU:1381|Launch: missing save restored from the cloud|N|Cloud save restored / $game
+CU:1387|Launch: cloud restore failed|E|Couldn't restore the cloud save / (reason)
+CU:1404|Launch check: server silent|N|Cloud check skipped: no answer in $t / Your save is compared when you exit
+CU:1415|Launch check not done (five causes)|N|Cloud check skipped: $cause / Your save is compared when you exit|"Cloud check skipped (<cause>); your save is compared when you exit." causes: "server did not answer in <t>", "another sync was running", "the check failed", "sync mode is Manual", "Wait for cloud check is off"
+CU:1420|Launch: newer cloud save used|N|Using the cloud save / It changed on another device
+CU:1429|Launch: cloud save needs a choice|N|Cloud save not used: needs your choice / Library > Saves > Cloud Saves|"The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)."
+CU:1503|Launch: synced save restored|N|Cloud save restored / $game
+CU:1540|Launch: cloud save used after the ask|N|Using the cloud save / $game
+CU:1543|Launch: cloud save download failed (two sentences joined)|E|Couldn't get the cloud save / Your save is compared when you exit
+CU:1548|Launch: needs a choice (second path)|N|as 1418
