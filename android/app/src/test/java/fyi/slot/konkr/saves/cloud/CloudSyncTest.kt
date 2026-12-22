@@ -69,6 +69,9 @@ class CloudSyncTest {
         val clockChecks = ArrayList<Long?>()
         /** Local work asked for while a game runs or launches (it would queue behind the launch). */
         var ioWhilePlaying = 0
+        /** What the state engine would answer (null: it throws), and each question it got (askServer). */
+        var sides: StateSides? = StateSides.NEITHER
+        val sidesAsked = ArrayList<Boolean>()
         private val io = object : LocalIo {
             override fun <T> call(block: () -> T): T {
                 if (playing) ioWhilePlaying++
@@ -89,6 +92,7 @@ class CloudSyncTest {
             onFirstSync = { firstSyncFlag = it; firstSyncStored.add(it) },
             known = known,
             localIo = io,
+            stateSides = { _, askServer -> sidesAsked.add(askServer); sides ?: throw IllegalStateException("state index") },
         )
 
         /** slot was killed and starts again: only what is on disk (and the server) is left. */
@@ -145,6 +149,7 @@ class CloudSyncTest {
             assertEquals(text, remoteText())
             assertEquals(sha256Hex(text.toByteArray()), base())
             dav.clearLog()
+            sidesAsked.clear()
             return report
         }
     }
@@ -1935,6 +1940,8 @@ class CloudSyncTest {
         dev.sync.exitPushQueued(dev.game)
         assertNotNull(dev.sync.stateHold(dev.game, waitMs = 150))
         dev.sync.exitPushFinished(dev.game)
+        assertTrue(dev.sync.stateHold(dev.game, waitMs = 150)!!.contains("not been sent")) // ST2: it never ran
+        dev.done(dev.sync.syncGame(dev.game))
         assertNull(dev.sync.stateHold(dev.game, waitMs = 150))
         // a question waits
         dev.remote(real(2), t0 + 10_000)
@@ -1962,9 +1969,9 @@ class CloudSyncTest {
         val events = CloudEvents(dev.sync, enabled = { enabled }, runAsync = { tasks.add(it) })
         events.gameExited(dev.game)
         assertNotNull(dev.sync.stateHold(dev.game, waitMs = 50))
-        enabled = false // switched off while queued: the push is skipped, the mark still goes
+        enabled = false // switched off while queued: the push is skipped, the queue mark still goes
         tasks.single()()
-        assertNull(dev.sync.stateHold(dev.game, waitMs = 50))
+        assertTrue(dev.sync.stateHold(dev.game, waitMs = 50)!!.contains("not been sent")) // not "has not finished"
     }
 
     @Test fun g1LaunchCheckSaysWhyItWasNotChecked() {
@@ -2673,5 +2680,443 @@ class CloudSyncTest {
         dev.sync.retire()
         dev.sync.refreshCloudFlags(dev.library())
         assertFalse(dev.sync.hasCloudSave(two))
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // WP1b: the save engine for states (ST2, ST4, ST9)
+    // ---------------------------------------------------------------------------------------
+
+    private val localAhead = StateSides(localAhead = true, cloudAhead = false)
+    private val cloudAhead = StateSides(localAhead = false, cloudAhead = true)
+
+    /** A Neo Geo game (.srm, .nv, .mcr), synced. */
+    private fun geolith(dev: Device): LibraryGame {
+        val g = dev.addGame("Slug.neo", "Geolith")
+        for (ext in listOf("srm", "nv", "mcr")) dev.local(real(1), g = g, ext = ext)
+        dev.done(dev.syncAll(confirmed = true))
+        dev.dav.clearLog()
+        return g
+    }
+
+    @Test fun st2AStateWaitsForASaveThatIsNotSent() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.sync.noteUnsent(dev.game)
+        assertTrue(dev.sync.isUnsent(dev.game))
+        assertTrue(dev.sync.stateHold(dev.game)!!.contains("not been sent"))
+        dev.restart()
+        assertTrue(dev.sync.stateHold(dev.game)!!.contains("not been sent"))
+        dev.done(dev.syncAll())
+        assertFalse(dev.sync.isUnsent(dev.game))
+        assertNull(dev.sync.stateHold(dev.game))
+    }
+
+    @Test fun st2AStateWaitsUntilTheSaveIsExactlyItsBase() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.local(real(2)) // E15: its upload failed
+        dev.dav.fail = { method, _ -> if (method == "PUT") DavFailure.ServerError(500) else null }
+        dev.done(dev.sync.syncGame(dev.game))
+        assertTrue(dev.sync.stateHold(dev.game)!!.contains("not the one in the cloud"))
+        dev.dav.fail = { _, _ -> null }
+        dev.done(dev.sync.syncGame(dev.game))
+        assertNull(dev.sync.stateHold(dev.game))
+        // an .rtc is not progress: it holds nothing
+        dev.local("clock", ext = "rtc")
+        assertNull(dev.sync.stateHold(dev.game))
+    }
+
+    @Test fun st2AnExtraFileNotAtItsBaseHoldsToo() {
+        val dev = Device()
+        val g = geolith(dev)
+        assertNull(dev.sync.stateHold(g))
+        dev.local(real(2), g = g, ext = "nv")
+        assertTrue(dev.sync.stateHold(g)!!.contains("(nv)"))
+        dev.local(real(1), g = g, ext = "nv")
+        dev.folder.remove(dev.localPath(g, "mcr"))
+        assertTrue(dev.sync.stateHold(g)!!.contains("(mcr)"))
+    }
+
+    @Test fun st2NoSaveHereAndOneInTheCloudHoldsNoneAnywhereDoesNot() {
+        val dev = Device()
+        assertNull(dev.sync.stateHold(dev.game)) // a game played by states only
+        dev.known.add(dev.game.core, dev.game.saveStem) // E14: START WITHOUT, then an eject before any in-game save
+        assertTrue(dev.sync.stateHold(dev.game)!!.contains("not on this device"))
+    }
+
+    @Test fun st2AStartingGameEndsTheWaitAndQueuesNothing() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.sync.exitPushQueued(dev.game)
+        dev.playing = true
+        val began = System.nanoTime()
+        assertEquals("a game is running", dev.sync.stateHold(dev.game))
+        assertTrue(System.nanoTime() - began < 5_000_000_000L)
+        dev.sync.exitPushFinished(dev.game)
+        assertEquals("a game is running", dev.sync.stateHold(dev.game))
+        assertEquals(0, dev.ioWhilePlaying)
+        // the snapshot of a sleeping game asks about the save itself
+        assertTrue(dev.sync.stateHold(dev.game, gameLoaded = true)!!.contains("not been sent"))
+    }
+
+    @Test fun st4ASaveIsNotPulledOverStatePlayInARunAnExitPushAndALaunch() {
+        val ways = mapOf<String, (Device) -> List<CloudConflict>>(
+            "run" to { it.done(it.syncAll()).conflicts },
+            "light run" to { it.done(it.sync.syncChanged(it.library())).conflicts },
+            "exit" to { it.done(it.sync.syncGame(it.game)).conflicts },
+            "launch" to { (it.sync.launchCheck(it.game, waitForCloud = true) as LaunchCheck.Asks).conflicts },
+        )
+        for ((way, ask) in ways) {
+            val dev = Device()
+            dev.establish(real(1))
+            dev.remote(real(2), t0 + 10_000)
+            dev.sides = localAhead
+            val c = ask(dev).single()
+            assertEquals(way, ConflictReason.STATE_AHEAD, c.reason)
+            assertEquals(way, Side.DEVICE, c.stateAhead)
+            assertEquals(way, real(1), dev.localText())
+            assertEquals(way, real(2), dev.remoteText())
+            assertEquals(way, listOf(false), dev.sidesAsked) // no request for the server's state
+            assertTrue(way, dev.sync.stateHold(dev.game)!!.contains("choice"))
+            dev.dav.assertSafe()
+        }
+    }
+
+    @Test fun st4ASaveDoesNotReplaceTheClouds() {
+        for (exit in listOf(false, true)) {
+            val dev = Device()
+            dev.establish(real(1))
+            dev.local(real(2), t0 + 10_000)
+            dev.sides = cloudAhead
+            val c = dev.done(if (exit) dev.sync.syncGame(dev.game) else dev.syncAll()).conflicts.single()
+            assertEquals(ConflictReason.STATE_AHEAD, c.reason)
+            assertEquals(Side.CLOUD, c.stateAhead)
+            assertEquals(real(1), dev.remoteText())
+            assertEquals(listOf(true), dev.sidesAsked)
+        }
+    }
+
+    @Test fun st4AFirstSaveAsksWhenTheCloudHasOnlyANewerState() {
+        val dev = Device()
+        dev.addGame("Other.gba", "mGBA").let { dev.local(real(9), g = it) }
+        dev.done(dev.syncAll(confirmed = true))
+        dev.local(real(2))
+        dev.sides = cloudAhead
+        val c = dev.done(dev.sync.syncGame(dev.game)).conflicts.single()
+        assertEquals(ConflictReason.STATE_AHEAD, c.reason)
+        assertTrue(c.remoteMissing)
+        assertNull(dev.remoteText())
+        assertTrue(dev.sync.resolve(c, Resolution.KeepCloud) is ResolveResult.Failed)
+        assertEquals(1, dev.sync.pendingConflicts().size)
+        assertEquals(ResolveResult.Done, dev.sync.resolve(c, Resolution.KeepDevice))
+        assertEquals(real(2), dev.remoteText())
+    }
+
+    @Test fun st4TheOtherSideAheadOrAnUnknownCloudChangesNothing() {
+        for (s in listOf(StateSides.NEITHER, cloudAhead, StateSides(false, null))) {
+            val dev = Device()
+            dev.establish(real(1))
+            dev.remote(real(2), t0 + 10_000)
+            dev.sides = s
+            assertEquals(s.toString(), listOf(dev.game.primaryKey), dev.done(dev.syncAll()).pulled)
+        }
+        for (s in listOf(StateSides.NEITHER, localAhead, StateSides(true, null), StateSides(null, null), null)) {
+            val dev = Device()
+            dev.establish(real(1))
+            dev.local(real(2), t0 + 10_000)
+            dev.sides = s
+            assertEquals(s.toString(), listOf(dev.game.primaryKey), dev.done(dev.syncAll()).pushed)
+        }
+    }
+
+    @Test fun st4AStateHereThatCannotBeReadKeepsTheSaveHere() {
+        for (s in listOf(StateSides(null, false), null)) {
+            val dev = Device()
+            dev.establish(real(1))
+            dev.remote(real(2), t0 + 10_000)
+            dev.sides = s
+            val report = dev.done(dev.syncAll())
+            assertEquals(real(1), dev.localText())
+            assertTrue(report.conflicts.isEmpty())
+            assertEquals(1, report.errors.size)
+            assertEquals(sha256Hex(real(1).toByteArray()), dev.base())
+        }
+    }
+
+    @Test fun st4NothingToMoveAsksNothing() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.sides = StateSides(true, true)
+        dev.done(dev.syncAll())
+        dev.remote("clock", ext = "rtc") // not paired with a state
+        assertEquals(1, dev.done(dev.syncAll()).pulled.size)
+        dev.remote(real(2)); dev.local(real(3)) // asks anyway
+        assertEquals(ConflictReason.CHANGED_BOTH, dev.done(dev.syncAll()).conflicts.single().reason)
+        assertTrue(dev.sidesAsked.isEmpty())
+    }
+
+    @Test fun st4NoSaveHereIsHeldForTheLaunch() {
+        val dev = Device()
+        dev.remote(real(1))
+        dev.remote("clock", ext = "rtc")
+        dev.sides = localAhead
+        val missing = dev.sync.pullMissing(listOf(dev.game))
+        assertEquals(listOf(dev.game), missing.held)
+        assertTrue(missing.settled.isEmpty() && missing.errors.isEmpty())
+        val report = dev.done(dev.syncAll(confirmed = true))
+        assertEquals(listOf(dev.game), report.held)
+        assertTrue(report.conflicts.isEmpty() && report.errors.isEmpty() && report.pulled.isEmpty())
+        assertNull(dev.localText())
+        assertNull(dev.localText(ext = "rtc"))
+        assertNull(dev.base())
+        assertNotNull(dev.sync.stateHold(dev.game))
+    }
+
+    @Test fun st4BothAnswersSettleIt() {
+        for (keepCloud in listOf(true, false)) for (pull in listOf(true, false)) {
+            val name = "keepCloud=$keepCloud pull=$pull"
+            val dev = Device()
+            dev.establish(real(1))
+            if (pull) dev.remote(real(2), t0 + 10_000) else dev.local(real(2), t0 + 10_000)
+            dev.sides = if (pull) localAhead else cloudAhead
+            dev.sync.noteUnsent(dev.game)
+            val c = dev.done(dev.syncAll()).conflicts.single()
+            val (here, there) = dev.localText()!! to dev.remoteText()!!
+            assertEquals(name, ResolveResult.Done, dev.sync.resolve(c, if (keepCloud) Resolution.KeepCloud else Resolution.KeepDevice))
+            val won = if (keepCloud) there else here
+            assertEquals(name, won, dev.localText())
+            assertEquals(name, won, dev.remoteText())
+            if (keepCloud) assertEquals(name, here, String(dev.backups.read(dev.backups.list(dev.game).first().id)!!.getValue("srm")))
+            else assertEquals(name, listOf(there), dev.versions())
+            assertNull(name, dev.sync.stateHold(dev.game)) // the state may follow at once
+            assertTrue(name, dev.done(dev.syncAll()).conflicts.isEmpty())
+            dev.dav.assertSafe()
+        }
+    }
+
+    @Test fun st4OneQuestionForAGameWithSeveralFiles() {
+        for (answer in listOf(Resolution.KeepCloud, Resolution.KeepDevice, Resolution.KeepBoth(Side.CLOUD), Resolution.KeepBoth(Side.DEVICE))) {
+            val dev = Device()
+            val g = geolith(dev)
+            dev.remote(real(2), t0 + 10_000, g, "nv")
+            dev.remote(real(3), t0 + 10_000, g, "mcr")
+            dev.sides = localAhead
+            val c = dev.done(dev.sync.syncGame(g)).conflicts.single()
+            assertEquals("nv", c.key.ext)
+            assertEquals(ResolveResult.Done, dev.sync.resolve(c, answer))
+            val cloud = answer == Resolution.KeepCloud || (answer as? Resolution.KeepBoth)?.winner == Side.CLOUD
+            for ((ext, seed) in listOf("nv" to 2, "mcr" to 3)) {
+                assertEquals(if (cloud) real(seed) else real(1), dev.localText(g, ext))
+                assertEquals(dev.localText(g, ext), dev.remoteText(g, ext))
+            }
+            assertTrue(dev.sync.pendingConflicts().isEmpty())
+            assertNull(dev.sync.stateHold(g))
+            dev.dav.assertSafe()
+        }
+    }
+
+    @Test fun st4AFailedAnswerKeepsTheQuestionAndCanBeRepeated() {
+        for (answer in listOf(Resolution.KeepCloud, Resolution.KeepDevice)) for (failing in listOf("nv", "mcr")) {
+            val dev = Device()
+            val g = geolith(dev)
+            dev.remote(real(2), t0 + 10_000, g, "nv")
+            dev.remote(real(3), t0 + 10_000, g, "mcr")
+            dev.sides = localAhead
+            val c = dev.done(dev.sync.syncGame(g)).conflicts.single()
+            val method = if (answer == Resolution.KeepCloud) "GET" else "PUT"
+            dev.dav.fail = { m, p -> if (m == method && p.endsWith("Slug.$failing")) DavFailure.ServerError(500) else null }
+            assertTrue(dev.sync.resolve(c, answer) is ResolveResult.Failed)
+            for (ext in listOf("nv", "mcr")) assertEquals(real(1), dev.localText(g, ext)) // never half of each here
+            assertEquals(listOf(c), dev.sync.pendingConflicts())
+            dev.dav.fail = { _, _ -> null }
+            assertEquals(ResolveResult.Done, dev.sync.resolve(c, answer))
+            for (ext in listOf("nv", "mcr")) assertEquals(dev.localText(g, ext), dev.remoteText(g, ext))
+            dev.dav.assertSafe()
+        }
+    }
+
+    @Test fun st4AQuestionThatNoLongerAppliesCloses() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.remote(real(2), t0 + 10_000)
+        dev.sides = localAhead
+        dev.done(dev.syncAll())
+        assertEquals(1, dev.sync.pendingConflicts().size)
+        dev.sides = StateSides.NEITHER // the state here was undone
+        assertEquals(1, dev.done(dev.syncAll()).pulled.size)
+        assertTrue(dev.sync.pendingConflicts().isEmpty())
+        assertNull(dev.sync.stateHold(dev.game))
+    }
+
+    @Test fun st4AnAnswerToCopiesThatChangedIsStale() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.remote(real(2), t0 + 10_000)
+        dev.sides = localAhead
+        val c = dev.done(dev.syncAll()).conflicts.single()
+        dev.remote(real(3), t0 + 20_000)
+        assertEquals(ResolveResult.Stale, dev.sync.resolve(c, Resolution.KeepDevice))
+        assertEquals(real(3), dev.remoteText())
+        assertEquals(real(1), dev.localText())
+    }
+
+    @Test fun st4TheFirstSyncPlanAsksNoStateRequests() {
+        val dev = Device()
+        dev.local(real(1))
+        assertTrue(dev.syncAll() is SyncOutcome.NeedsFirstSyncConfirmation)
+        assertTrue(dev.sidesAsked.isEmpty())
+    }
+
+    @Test fun st9ASnapshotSendsAOneSidedChangeWithTheGameLoaded() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.sync.launchCheck(dev.game, waitForCloud = true)
+        dev.local(real(2), t0 + 10_000)
+        dev.playing = true
+        val before = dev.folder.paths().toList()
+        assertEquals(listOf(dev.game.primaryKey), dev.done(dev.sync.pushSnapshot(dev.game)).pushed)
+        assertEquals(real(2), dev.remoteText())
+        assertEquals(listOf(real(1)), dev.versions())
+        assertEquals(before, dev.folder.paths().toList())
+        assertTrue(dev.markers.isEmpty())
+        assertFalse(dev.sync.isUnsent(dev.game))
+        assertNull(dev.sync.stateHold(dev.game, gameLoaded = true))
+        // it goes on and is ejected: one-sided again
+        dev.local(real(3), t0 + 20_000)
+        dev.playing = false
+        assertEquals(1, dev.done(dev.sync.syncGame(dev.game)).pushed.size)
+        dev.dav.assertSafe()
+    }
+
+    @Test fun st9ASnapshotNeverPullsNeverAsksAndWritesNothingHere() {
+        val cases = mapOf<String, (Device) -> Unit>(
+            "cloud only" to { it.remote(real(2), t0 + 10_000) },
+            "both" to { it.remote(real(2), t0 + 10_000); it.local(real(3), t0 + 10_000) },
+            "no save here" to { it.folder.remove(it.localPath()) },
+            "another device's state" to { it.local(real(3), t0 + 10_000); it.sides = cloudAhead },
+            "blank" to { it.local("S".repeat(256), t0 + 10_000) },
+            "half" to { it.local(real(3), t0 + 10_000); it.remote("clock", ext = "rtc") },
+        )
+        for ((name, change) in cases) {
+            val dev = Device()
+            dev.establish(real(1))
+            change(dev)
+            dev.playing = true
+            dev.dav.clearLog()
+            val (here, there) = dev.localText() to dev.remoteText()
+            val report = dev.done(dev.sync.pushSnapshot(dev.game))
+            assertTrue(name, report.pushed.isEmpty() && report.pulled.isEmpty() && report.conflicts.isEmpty())
+            assertEquals(name, here, dev.localText())
+            assertEquals(name, there, dev.remoteText())
+            assertNull(name, dev.localText(ext = "rtc"))
+            assertTrue(name, dev.sync.pendingConflicts().isEmpty())
+            assertTrue(name, dev.dav.methods().none { it == "PUT" || it == "COPY" })
+            assertTrue(name, dev.sync.isUnsent(dev.game))
+            assertNotNull(name, dev.sync.stateHold(dev.game, gameLoaded = true))
+        }
+    }
+
+    @Test fun st9ASnapshotRacedByAnotherDeviceIsLeftForTheEject() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.local(real(2), t0 + 10_000)
+        dev.playing = true
+        var once = true
+        dev.dav.beforePut = { if (once && it.endsWith("Game.srm")) { once = false; dev.remote(real(7), t0 + 11_000) } }
+        val report = dev.done(dev.sync.pushSnapshot(dev.game))
+        assertTrue(report.pushed.isEmpty() && report.conflicts.isEmpty())
+        assertEquals(real(7), dev.remoteText())
+        assertEquals(real(2), dev.localText())
+        dev.playing = false
+        assertEquals(1, dev.done(dev.sync.syncGame(dev.game)).conflicts.size)
+    }
+
+    @Test fun st9ASnapshotNeverSendsAWorkingCopy() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.folder.remove(dev.localPath())
+        File(dev.locator.map.getValue(dev.game.uri).privateDir, "Game.srm").writeText(real(5))
+        dev.playing = true
+        val report = dev.done(dev.sync.pushSnapshot(dev.game))
+        assertTrue(report.pushed.isEmpty())
+        assertEquals(1, report.errors.size)
+        assertEquals(real(1), dev.remoteText())
+        assertTrue(dev.sync.isUnsent(dev.game))
+    }
+
+    @Test fun st9ASnapshotRespectsTheFirstSyncAPauseAndAnAccountChange() {
+        val dev = Device()
+        dev.local(real(1))
+        assertEquals(SyncOutcome.NotStarted, dev.sync.pushSnapshot(dev.game))
+        assertNull(dev.remoteText())
+        dev.done(dev.syncAll(confirmed = true))
+        dev.local(real(2))
+        dev.pausedSet.add("${dev.game.core}/${dev.game.saveStem}")
+        assertEquals(1, dev.done(dev.sync.pushSnapshot(dev.game)).paused.size)
+        dev.pausedSet.clear()
+        dev.sync.retire()
+        assertEquals(SyncOutcome.NotStarted, dev.sync.pushSnapshot(dev.game))
+        assertEquals(real(1), dev.remoteText())
+    }
+
+    @Test fun reportNamesTouchedGamesAndTheTypedFailure() {
+        val dev = Device()
+        val (one, two, three) = syncedThree(dev)
+        dev.local("A2", dev.now + 1)
+        dev.remote("B2", dev.now + 1, g = two)
+        val report = dev.done(dev.syncAll())
+        assertEquals(setOf(one, two), report.touched)
+        assertNull(report.failure)
+        assertFalse(report.gameStarted)
+        dev.local("C2", dev.now + 1, g = three)
+        for ((method, failure) in listOf("COPY" to DavFailure.Forbidden("x"), "PUT" to DavFailure.Network("x"), "PROPFIND" to DavFailure.ServerError(503))) {
+            dev.dav.fail = { m, p -> if (m == method && "Snes9x" in p) failure else null }
+            val failed = dev.done(dev.syncAll())
+            assertEquals(method, failure, failed.failure)
+            assertTrue(method, failed.touched.isEmpty())
+        }
+        dev.dav.fail = { m, _ -> if (m == "PROPFIND") { dev.playing = true }; null }
+        val stopped = dev.done(dev.syncAll().let { if (it == SyncOutcome.GameRunning) error("too early") else it })
+        assertTrue(stopped.gameStarted)
+        assertNull(stopped.failure)
+    }
+
+    @Test fun eventsReportHowEachPushEndedOnce() {
+        val dev = Device()
+        dev.establish(real(1))
+        val ended = ArrayList<Pair<LibraryGame, SyncOutcome?>>()
+        val queued = ArrayList<() -> Unit>()
+        var mode = SyncMode.AUTOMATIC
+        fun events(run: (() -> Unit) -> Unit, now: (LibraryGame) -> LibraryGame? = { it }) = CloudEvents(
+            dev.sync, { mode == SyncMode.AUTOMATIC }, run, resolve = now, manual = { mode == SyncMode.MANUAL },
+            onPushEnded = { g, o -> ended.add(g to o); throw IllegalStateException("glue") },
+        )
+        events({ queued.add(it) }).gameExited(dev.game)
+        assertTrue(ended.isEmpty())
+        queued.removeAt(0)()
+        assertTrue(ended.single().second is SyncOutcome.Done)
+        events({ throw IllegalStateException("shut down") }).gameExited(dev.game)
+        assertEquals(dev.game to null, ended.last())
+        events({ it() }, now = { null }).gameExited(dev.game)
+        assertEquals(3, ended.size)
+        assertNull(ended.last().second)
+        // renamed while it waited: the mark is on the name a later run looks for
+        val renamed = dev.game.copy(saveStem = "Game (new)")
+        dev.dav.networkDown = true
+        events({ it() }, now = { renamed }).gameExited(dev.game)
+        assertEquals(renamed, ended.last().first)
+        assertTrue(dev.sync.isUnsent(renamed))
+        // MANUAL: remembered, nothing queued. OFF: nothing.
+        dev.dav.networkDown = false
+        dev.done(dev.syncAll())
+        assertFalse(dev.sync.isUnsent(dev.game))
+        mode = SyncMode.OFF
+        events({ queued.add(it) }).gameExited(dev.game)
+        assertFalse(dev.sync.isUnsent(dev.game))
+        mode = SyncMode.MANUAL
+        events({ queued.add(it) }).gameExited(dev.game)
+        assertTrue(dev.sync.isUnsent(dev.game))
+        assertTrue(queued.isEmpty())
+        assertEquals(4, ended.size)
     }
 }

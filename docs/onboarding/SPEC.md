@@ -653,6 +653,11 @@ Agreed between packages:
 - `CloudUi.onBackground()` is called in `onPause` after the suspend export is queued; it decides about the hold. `onGameSuspended(uri, core, stateWritten)` comes from the save-flush drain, like the exit hooks.
 - `states.beforeLaunch` returns `LaunchGo` like the save check; BACK stops the launch.
 - `CloudStates` never calls `CloudSync` except through `saveHold`; `CloudSync` never calls `CloudStates` except through `stateSides`. `sides` and `stateHold` take no engine lock, so the two can never wait for each other.
+- As built in WP1b, for 11 and 6:
+  - `CloudSync(stateSides = { game, askServer -> StateSides })`. `askServer` false: only `localAhead` is used (a download), make no request. `localAhead = null` (unreadable) is an error and replaces nothing here; `cloudAhead = null` goes on. A cloud state the player declined must count as not ahead, or every later upload asks.
+  - A first upload (no save in the cloud) asks too when `cloudAhead`; the page then has no cloud copy to keep (`remoteMissing`).
+  - One question per game: the answer also moves its other one-sided files (`.rtc`, `.nv`, `.mcr`). The first-sync plan does not know about `STATE_AHEAD`; the run after it does.
+  - Snapshot order: `CloudSync.pushSnapshot(game)`, then the state, held by `stateHold(game, gameLoaded = true)`.
 - WP10 offers `SyncKeepAlive.hold/release`, `SyncNotifier.refresh()` and `SyncUploads.run: (() -> Boolean)?`; WP6 sets the last one.
 - `RomUi`: `onForeground()`, `onNetwork()`, `onFoldersChanged()`, constructor argument `chooseRomFolder`.
 - `RomTransferGate.gameLoaded` is added by WP7 and set by WP8.
@@ -680,7 +685,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 
 Added by the states review (2026-12-22, after WP1 to WP5 and WP7 were finished):
 
-- [ ] WP1b save engine for states; [ ] reviewed
+- [x] WP1b save engine for states (branch `onboard/wp1b`); [ ] reviewed
 - [ ] WP10 notification and keep-alive
 - [ ] WP11 state engine; [ ] reviewed
 - [ ] WP7b ROM side of T6 and T8

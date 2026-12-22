@@ -32,6 +32,7 @@ import kotlin.math.abs
  * 3.0.20 (stage 1 safety, after the 3.0.19 robustness review):
  *  B  [BlankGuard]    a copy that is (almost) one byte value never replaces one that is not.
  *  C  [SizeGuard]     any size change of the main save on a replace asks.
+ *  ST4 [StateSides]   a save does not replace one that was played on from a save state.
  *  G  [LaunchBudget]  the launch check's time budget (OPTIONS > LAUNCH CHECK BUDGET).
  */
 
@@ -121,6 +122,23 @@ internal object SizeGuard {
         oldSize >= MIN_OLD_BYTES && newSize >= 0L && newSize != oldSize
 }
 
+// ---------------------------------------------------------------------------------------------
+// ST4: a save and its state are one thing
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Who was played on from a save state since the last sync ([ConflictReason.STATE_AHEAD]).
+ *
+ * @property localAhead the eject state here goes with the save here and is not the last synced one. Null: it could
+ *   not be read; no save is then replaced on this device.
+ * @property cloudAhead the server's eject state is not the last synced one. Null: not known (not asked, or the server
+ *   did not say); the save goes on as if it were not.
+ */
+internal data class StateSides(val localAhead: Boolean?, val cloudAhead: Boolean?) {
+    companion object {
+        val NEITHER = StateSides(localAhead = false, cloudAhead = false)
+    }
+}
 
 // ---------------------------------------------------------------------------------------------
 // 3.0.20 G: launch check budget

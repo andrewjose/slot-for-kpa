@@ -470,7 +470,7 @@ internal object CloudUiText {
         fun side(mtime: Long, size: Long, blank: Boolean?) =
             (if (mtime > 0) time(mtime) else "time unknown") + ", " + sizeText(size) + (if (blank == true) ", looks blank" else "")
         if (c.remoteMissing) {
-            return "${c.game.title} (${c.key.ext}): ${reasonText(c.reason)} This device's copy " +
+            return "${c.game.title} (${c.key.ext}): ${reasonText(c)} This device's copy " +
                 "(${side(c.localMtime, c.localSize, c.localBlank)}) would be uploaded; the cloud has no copy of it now." +
                 notesText(c) + " Upload it?"
         }
@@ -497,6 +497,8 @@ internal object CloudUiText {
                 "differ in size (another core, game version or a damaged file?), so nothing is replaced without you."
             ConflictReason.CONCURRENT ->
                 "both changed: the cloud copy was replaced by another device while you played here. Both hold new progress."
+            ConflictReason.STATE_AHEAD ->
+                "differ. ${reasonText(c)} Your choice counts for the save state too."
         }
         // MANUAL_MODE's wording already asks for the choice.
         val question = if (c.reason == ConflictReason.MANUAL_MODE) "" else " Which one should be kept?"
@@ -515,6 +517,14 @@ internal object CloudUiText {
         ConflictReason.BLANK -> "The new copy looks blank."
         ConflictReason.SIZE_CHANGED -> "The save changed size."
         ConflictReason.CONCURRENT -> "Another device changed the cloud copy while you played here."
+        ConflictReason.STATE_AHEAD -> "One device played on from a save state since the last sync."
+    }
+
+    /** ST4: [reasonText] of the question's own reason, which for STATE_AHEAD says who played on. */
+    private fun reasonText(c: CloudConflict): String = when {
+        c.reason != ConflictReason.STATE_AHEAD || c.stateAhead == null -> reasonText(c.reason)
+        c.stateAhead == Side.DEVICE -> "You played on here from a save state since the last sync."
+        else -> "Another device played on from a save state since."
     }
 
     private fun notesText(c: CloudConflict): String =
@@ -550,7 +560,7 @@ internal object CloudUiText {
 
     /** 3.0.20 (H): the short CHOOSE A SAVE message above the two cards. */
     fun conflictHeadline(c: CloudConflict): String =
-        "${c.game.title}: ${reasonText(c.reason)}${notesText(c)}"
+        "${c.game.title}: ${reasonText(c)}${notesText(c)}"
 
     /**
      * 3.0.20 (H): the two cards' lines (first line bright): this device's and the cloud's copy, with size, saved
@@ -564,6 +574,7 @@ internal object CloudUiText {
         val dNotes = ArrayList<String>()
         if (c.localBlank) dNotes.add("looks blank")
         if (c.reason == ConflictReason.FRESH_START || ConflictReason.FRESH_START in c.notes) dNotes.add("started without the synced save")
+        if (c.stateAhead == Side.DEVICE) dNotes.add("played on from a save state")
         if (dNotes.isNotEmpty()) device.add(dNotes.joinToString(", ").replaceFirstChar { it.uppercase() })
         val cloud = ArrayList<String>()
         if (c.remoteMissing) {
@@ -575,6 +586,7 @@ internal object CloudUiText {
             val cNotes = ArrayList<String>()
             if (c.remoteBlank == true) cNotes.add("looks blank")
             if (c.reason == ConflictReason.CONCURRENT || ConflictReason.CONCURRENT in c.notes) cNotes.add("changed by another device while you played")
+            if (c.stateAhead == Side.CLOUD) cNotes.add("played on from a save state")
             if (cNotes.isNotEmpty()) cloud.add(cNotes.joinToString(", ").replaceFirstChar { it.uppercase() })
         }
         return device to cloud
