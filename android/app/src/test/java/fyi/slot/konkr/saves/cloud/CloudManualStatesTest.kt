@@ -110,7 +110,7 @@ class CloudManualStatesTest {
         r.states.syncAll(library, automatic = true)
         assertTrue(r.index.isManualUnsent(core, "Zelda")) // still owed
         r.states.syncChanged(library, emptySet())
-        assertTrue(r.dav.bytes(obj(sha256Hex(bytes("new")))) != null)
+        assertTrue(r.dav.text(obj(sha256Hex(bytes("new")))) == String(bytes("new")))
         assertFalse(r.index.isManualUnsent(core, "Zelda"))
     }
 
@@ -121,7 +121,7 @@ class CloudManualStatesTest {
         r.manual.put(".state", bytes("x"), 1_000)
         r.dav.seed(obj(sha), ByteArray(0))
         assertEquals(1, r.states.syncAll(library, automatic = true).manualPushed.size)
-        assertEquals(sha, sha256Hex(r.dav.bytes(obj(sha))!!))
+        assertEquals(String(bytes("x")), r.dav.text(obj(sha)))
     }
 
     // -- pure rules ---------------------------------------------------------------------------------
