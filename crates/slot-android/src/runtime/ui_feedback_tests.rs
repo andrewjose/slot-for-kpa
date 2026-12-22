@@ -955,6 +955,7 @@ fn settings_pages_place_the_bar_by_their_own_row_count() {
 
 #[test]
 fn library_redo_all_labels_asks_android() {
+    let _actions = lock_ui_actions();
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     assert_eq!(MENU_TEXT[LIBRARY_ROWS[5]], "Redo All Labels");
@@ -970,6 +971,7 @@ fn library_redo_all_labels_asks_android() {
 
 #[test]
 fn settings_reset_to_fresh_install_asks_android() {
+    let _actions = lock_ui_actions();
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     assert_eq!(MENU_TEXT[*SETTINGS_ROWS.last().unwrap()], "Reset to Fresh Install");
@@ -1288,12 +1290,25 @@ fn library_row_texts(rows: &[usize]) -> Vec<&'static str> {
     rows.iter().map(|&row| MENU_TEXT[row]).collect()
 }
 
+/// UI_ACTION is one queue for the process and tests run side by side: a test
+/// that clears or reads it holds this for its whole length.
+fn lock_ui_actions() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Presses A on one row and returns what Android was asked to do.
 fn library_a(engine: &mut Engine, overlay: ShelfOverlay) -> Vec<i32> {
     engine.overlay = overlay;
     UI_ACTION.lock().unwrap().clear();
     press(engine, 96);
-    UI_ACTION.lock().unwrap().iter().copied().collect()
+    library_actions()
+}
+
+/// What waits for Android, without what other tests' engines may push.
+fn library_actions() -> Vec<i32> {
+    const LIBRARY: [i32; 14] = [1, 2, 4, 5, 6, 17, 50, 55, 56, 57, 59, 61, 62, 63];
+    UI_ACTION.lock().unwrap().iter().copied().filter(|a| LIBRARY.contains(a)).collect()
 }
 
 #[test]
@@ -1313,6 +1328,7 @@ fn library_pages_have_their_rows() {
 
 #[test]
 fn every_library_row_sends_its_old_ui_action() {
+    let _actions = lock_ui_actions();
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     for (row, action) in [(0, 2), (1, 1), (2, 4), (5, 50)] {
@@ -1331,6 +1347,7 @@ fn every_library_row_sends_its_old_ui_action() {
 
 #[test]
 fn library_sub_pages_open_at_the_top_and_b_returns_to_their_row() {
+    let _actions = lock_ui_actions();
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     for (row, page) in [(LIBRARY_SAVES_ROW, ShelfOverlay::LibrarySaves { row: 0 }),
@@ -1371,6 +1388,7 @@ fn library_pages_wrap_up_and_down() {
 
 #[test]
 fn share_core_saves_toggles_in_place_and_only_it_shows_the_change_legend() {
+    let _actions = lock_ui_actions();
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     let share = ShelfOverlay::LibrarySaves { row: SAVES_SHARE_ROW };
@@ -1378,7 +1396,7 @@ fn share_core_saves_toggles_in_place_and_only_it_shows_the_change_legend() {
         engine.overlay = share;
         UI_ACTION.lock().unwrap().clear();
         press(&mut engine, code);
-        assert_eq!(UI_ACTION.lock().unwrap().iter().copied().collect::<Vec<i32>>(), [17]);
+        assert_eq!(library_actions(), [17]);
         assert_eq!(engine.overlay, share);
     }
     // Left and right do nothing on the other rows.
@@ -1386,7 +1404,7 @@ fn share_core_saves_toggles_in_place_and_only_it_shows_the_change_legend() {
     engine.overlay = ShelfOverlay::LibrarySaves { row: 0 };
     press(&mut engine, 21);
     press(&mut engine, 22);
-    assert!(UI_ACTION.lock().unwrap().is_empty());
+    assert!(library_actions().is_empty());
 
     let change = engine.settings_hints.iter().map(|hint| hint.0).collect::<Vec<_>>();
     let select = engine.menu_hints.iter().map(|hint| hint.0).collect::<Vec<_>>();
@@ -1470,6 +1488,7 @@ fn pause_menu_offers_save_backups_in_solo_rows_only() {
 
 #[test]
 fn y_on_the_select_menu_opens_save_backups_for_slot_managed_carts_only() {
+    let _actions = lock_ui_actions();
     use slot_store::Core;
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
@@ -1814,6 +1833,7 @@ fn open_picker_on(engine: &mut Engine, cart: Cart) {
 
 #[test]
 fn r1_on_the_select_menu_asks_android_to_rescrape_the_selected_games_label() {
+    let _actions = lock_ui_actions();
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     open_picker_on(&mut engine, picker_test_cart(Platform::Snes, "content://roms/doc/Game.sfc", None));
