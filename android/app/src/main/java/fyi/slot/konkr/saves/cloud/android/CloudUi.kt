@@ -797,7 +797,7 @@ internal class CloudUi(
                 (statesReport?.let { " | " + it.summary() } ?: "")
             val pending = sync.pendingConflicts()
             val stateQs = states.questionCount()
-            CloudUiText.syncToast(report, interactive, pending.size + stateQs, statesReport?.summary())?.let { toast(redact(it)) }
+            CloudUiText.syncToast(report, interactive, pending.size + stateQs, statesReport?.summary())?.let { toast(scrub(it)) }
             if (interactive && clock.isNotEmpty()) toast(clock)
             when {
                 // G2: SYNC NOW replaced saves on this device: offer RESTORE PREVIOUS for each.
@@ -992,7 +992,7 @@ internal class CloudUi(
             }
             when (val s = listed.first) {
                 is DavFailure -> {
-                    Log.i(TAG, redact("Cloud saves: cloud copies of ${game.title} unreadable: $s"))
+                    Log.i(TAG, scrub("Cloud saves: cloud copies of ${game.title} unreadable: $s"))
                     toast(CloudNotices.copiesUnreadable(s))
                     ui { back() }
                 }
@@ -1383,7 +1383,7 @@ internal class CloudUi(
                     return
                 }
                 is CloudMissingSave.Result.Failed -> {
-                    Log.w(TAG, "Cloud saves: restore at launch failed: ${missing.message}")
+                    Log.w(TAG, scrub("Cloud saves: restore at launch failed: ${missing.message}"))
                     toast(CloudNotices.redacted(CloudNotices.restoreFailed(missing.message), ::scrub))
                     note(declined = false)
                     noteLaunch(game.title, NotCheckedWhy.ERROR)
@@ -1396,7 +1396,7 @@ internal class CloudUi(
                     return
                 }
                 is CloudMissingSave.Result.Unreachable -> {
-                    Log.i(TAG, "Cloud saves: launch check for ${game.title} failed: ${missing.failure}")
+                    Log.i(TAG, scrub("Cloud saves: launch check for ${game.title} failed: ${missing.failure}"))
                     // A base means this game was synced: a save made now must be asked about later.
                     if (saves.index.get(game.primaryKey)?.cloudBaseSha != null) marks.markStale(game.core, game.saveStem)
                     note(declined = false)
