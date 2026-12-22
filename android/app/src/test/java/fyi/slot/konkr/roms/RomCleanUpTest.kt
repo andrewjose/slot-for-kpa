@@ -138,4 +138,15 @@ class RomCleanUpTest {
         // offline with a recent stored listing: still nothing
         assertTrue(RomCleanUp.load(idx, stored, now, { null }) is RomCleanUpResult.Unavailable)
     }
+
+    /** Turnkey F1: md was renamed to genesis on the server, or a game moved between the folders of a shelf. */
+    @Test fun aGameWithItsNameInAnotherFolderOfTheShelfIsNotOffered() {
+        val idx = index(entry("md/Sonic.md"), entry("md/Gone.md"), entry("saturn/A (Disc 1).chd"),
+            entry("saturn/A (Disc 2).chd"), entry("psx/Other.chd"))
+        val r = RomCleanUp.load(idx, null, now,
+            fixed(listing(listOf("genesis/Sonic.md", "saturnjp/A (Disc 2).chd", "saturn/Other.chd")))) as RomCleanUpResult.Ready
+        // one disc elsewhere keeps the whole game; a name in another shelf does not count
+        assertEquals(listOf("md/Gone.md", "psx/Other.chd"), r.items.flatMap { g -> g.files.map { it.path } }.sorted())
+        assertTrue(r.kept.isEmpty())
+    }
 }

@@ -216,6 +216,10 @@ internal object RomJson {
 /** Lower-cased server path: the key every state map uses (30-operations.md 5, D7). */
 internal fun romKey(path: String): String = path.lowercase(Locale.ROOT)
 
+/** [path] (`<system>/<rest>`) as it would be under each of [dirs]. */
+private fun romUnderDirs(path: String, dirs: List<String>): List<String> =
+    if (!path.contains('/')) emptyList() else dirs.map { it + "/" + path.substringAfter('/') }
+
 /** One file of the local sync index (30-operations.md 5). [base] is the hash at the last sync here. */
 internal data class RomIndexEntry(
     val path: String,
@@ -311,6 +315,13 @@ internal data class RomRemovedEntry(val path: String, val size: Long, val hash: 
 internal class RomRemovedHere(val paths: LinkedHashMap<String, RomRemovedEntry> = LinkedHashMap()) {
     fun has(path: String): Boolean = paths.containsKey(romKey(path))
 
+    /** [has], also under the folder names in [formerDirs] that [path]'s folder took over from. Read-only. */
+    fun hasFor(path: String, formerDirs: List<String>): Boolean = has(path) || formerPaths(path, formerDirs).isNotEmpty()
+
+    /** The listed paths that are [path] under a folder of [formerDirs]. */
+    fun formerPaths(path: String, formerDirs: List<String>): List<String> =
+        romUnderDirs(path, formerDirs).filter { has(it) }
+
     fun record(e: RomRemovedEntry) { paths[romKey(e.path)] = e }
 
     /** Forgets [path]; true when it was listed. */
@@ -343,6 +354,10 @@ internal class RomRemovedHere(val paths: LinkedHashMap<String, RomRemovedEntry> 
 /** `local-only.json` (30-operations.md 7.3): server paths never pushed, case-insensitive. */
 internal class RomLocalOnly(val paths: LinkedHashMap<String, String> = LinkedHashMap()) {
     fun has(path: String): Boolean = paths.containsKey(romKey(path))
+
+    /** [has], also under the folder names in [formerDirs] that [path]'s folder took over from. Read-only. */
+    fun hasFor(path: String, formerDirs: List<String>): Boolean =
+        has(path) || romUnderDirs(path, formerDirs).any { has(it) }
 
     fun add(path: String) { paths[romKey(path)] = path }
 

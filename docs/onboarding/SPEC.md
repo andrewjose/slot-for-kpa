@@ -315,6 +315,14 @@ Not aliases: `pcengine`, `tg16` (HuCards), `segacd`, `sega32x`, `neogeocd`: slot
 | Server file missing here, but in a sibling folder here | New class `ELSEWHERE`: no download, no removal recorded | `NEEDS_YOU`: "another copy is in `<dir>`" |
 | Device file not on the server, but in a sibling folder there | `ELSEWHERE`: no upload, not "gone" | `NEEDS_YOU` |
 
+Review additions (WP3):
+
+- "Different" does not apply when the other copy is a file of its own on both sides: `nes/X` here and on the server, and another `famicom/X` on the server. Those are two games and both sync. An unreadable hash still asks.
+- While the listing is stale or incomplete (a new root is being hashed), "different" is DEFERRED, not `NEEDS_YOU`.
+- A sub-folder named like the shelf that the server really has (`nes/Famicom/`) holds files of its own; it is not another copy of `nes/`.
+- `siblings` must also hold the scan of `RomBinding.unsynced`: device folders of the shelf that are left out. Without it, an empty `genesis` folder made next to a full `md` folder would download everything again.
+- A file synced under the folder's former name that the server no longer has is GONE_FROM_SERVER, not new here, so a rename or an unplugged drive never uploads it again.
+
 This makes the hard case safe: device `ws/` with both kinds, server with `wonderswan` and `wonderswancolor`. `ws` binds to `wonderswan`; colour games in it are ELSEWHERE for `wonderswancolor`. The planner input gets `siblings` (scan of the shelf's other bound folders, Off ones included), and hashes only on equal name and size. An unreadable hash counts as different. Explicit Get says "Already here as ws/`<name>`".
 
 **When a binding changes** (server folder renamed `md` to `genesis`): files are found identical and get a base without a transfer. Removed-here and local-only entries of a folder that is gone from a complete listing also count for its successor of the same shelf (`RomRemovedHere.hasFor(path, formerDirs)`, read-only). `prefs.mode(dir)` = own value, else the value of slot's name, else On demand. The first-upload question is asked again for a new name.
@@ -493,7 +501,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 - [x] Spec
 - [x] WP1 save engine; [x] reviewed
 - [x] WP2 policies and causes
-- [ ] WP3 names, binding, planner; [ ] reviewed
+- [x] WP3 names, binding, planner; [x] reviewed
 - [ ] WP5 server scripts
 - [ ] Round 1 Checks green
 - [ ] WP4 Python names
