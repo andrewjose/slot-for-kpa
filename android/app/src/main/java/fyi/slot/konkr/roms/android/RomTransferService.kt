@@ -1,9 +1,5 @@
 package fyi.slot.konkr.roms.android
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -11,17 +7,21 @@ import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.PowerManager
 import fyi.slot.konkr.SlotLog as Log
-import fyi.slot.konkr.roms.RomLive
-import fyi.slot.konkr.roms.RomLiveText
 import fyi.slot.konkr.roms.RomRunResult
 import fyi.slot.konkr.roms.RomRunState
 import fyi.slot.konkr.roms.RomTransferEngine
+import fyi.slot.konkr.sync.NotifierOwners
+import fyi.slot.konkr.sync.SyncActivity
+import fyi.slot.konkr.sync.SyncBoard
+import fyi.slot.konkr.sync.SyncWork
+import fyi.slot.konkr.sync.android.SyncNotifier
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * The transfer service (40-app.md 6.2): a plain foreground service (targetSdk 32: no service type), channel
- * `rom_sync`, one worker thread "slot-rom-sync". Thin: everything that decides anything is [RomTransferEngine]
- * (pure, unit-tested); this class owns the notification, the Wi-Fi and wake locks and the thread. It stops itself
+ * The transfer service (40-app.md 6.2): a plain foreground service (targetSdk 32: no service type), one worker thread
+ * "slot-rom-sync". Thin: everything that decides anything is [RomTransferEngine] (pure, unit-tested); this class owns
+ * the Wi-Fi and wake locks and the thread. Its notification is slot's one sync notification ([SyncNotifier], T8),
+ * whose line comes from [SyncActivity]. It stops itself
  * when the queue has nothing left to run (stopSelfResult with the last start id, so a START that arrives as a run
  * ends is never lost). The run itself is [RomQueueRunner] (shared with the job's fallback). If Android kills it, the
  * queue file and the part files stay; the next app start or job resumes.
@@ -32,8 +32,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 class RomTransferService : Service() {
     companion object {
         private const val TAG = "RomTransferService"
-        const val CHANNEL = "rom_sync"
-        const val NOTIFICATION_ID = 0x534c52
         const val ACTION_START = "fyi.slot.konkr.roms.START"
         const val ACTION_PAUSE = "fyi.slot.konkr.roms.PAUSE"
         const val ACTION_RESUME = "fyi.slot.konkr.roms.RESUME"
@@ -71,20 +69,24 @@ class RomTransferService : Service() {
     private var worker: Thread? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var lastNotify = 0L
+    /** The worker's own entry on [SyncActivity], so the notification has words before the first transfer. */
+    private var startToken: SyncBoard.Token? = null
+    /** Guarded by [endLock]: once true, a late worker of this instance leaves a newer service's notification alone. */
+    private var destroyed = false
+    private val endLock = Any()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onCreate() {
-        super.onCreate()
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "ROM Sync", NotificationManager.IMPORTANCE_LOW))
-    }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // A foreground service must call startForeground within seconds of startForegroundService.
-        startForeground(NOTIFICATION_ID, buildNotification(RomRuntime.live.get()))
         lastStartId = startId
+        val idle = running.compareAndSet(false, true)
+        val token = if (idle) SyncActivity.begin(SyncWork.RomCheck).also { startToken = it } else null
+        // A foreground service must call startForeground within seconds of startForegroundService.
+        if (!SyncNotifier.foreground(this, NotifierOwners.Owner.ROM) && token != null) {
+            token.end()
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_PAUSE -> RomRuntime.userPaused = true
             ACTION_RESUME -> RomRuntime.userPaused = false
@@ -95,20 +97,25 @@ class RomTransferService : Service() {
                 if (intent?.getBooleanExtra(EXTRA_MANUAL, false) == true) RomRuntime.manualRun = true
             }
         }
-        if (running.compareAndSet(false, true)) {
+        if (token != null) {
             stopRequested = false
-            val t = Thread({ work() }, "slot-rom-sync")
+            val t = Thread({ work(token) }, "slot-rom-sync")
             t.priority = Thread.MIN_PRIORITY
             worker = t
             t.start()
         }
-        notifyNow()
+        SyncNotifier.refresh() // Pause or Resume may have changed
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         stopRequested = true // the engine requeues the current file (its part stays); not a Cancel
         releaseLocks()
+        startToken?.end()
+        synchronized(endLock) {
+            destroyed = true
+            SyncNotifier.end(this, NotifierOwners.Owner.ROM)
+        }
         // Only here: until the service is really gone a new START must not spawn a second worker.
         running.set(false)
         super.onDestroy()
@@ -121,16 +128,12 @@ class RomTransferService : Service() {
      * [stopSelfResult] of the last start id the worker has seen: a START that came in meanwhile makes it false, and
      * the worker runs again instead of leaving that work behind. [running] is cleared only in [onDestroy].
      */
-    private fun work() {
+    private fun work(token: SyncBoard.Token) {
         val ctx = applicationContext
         val runner = RomQueueRunner(
             ctx,
             stopRequested = { stopRequested },
-            onState = { state ->
-                if (state == RomRunState.RUNNING) acquireLocks() else releaseLocks()
-                notifyNow()
-            },
-            onProgress = { notifyThrottled() },
+            onState = { state -> if (state == RomRunState.RUNNING) acquireLocks() else releaseLocks() },
             onEngine = { e -> engine = e },
         )
         var stopped = false
@@ -158,11 +161,14 @@ class RomTransferService : Service() {
             engine = null
             RomRuntime.manualRun = false
             releaseLocks()
+            // Before the notification is left: one that stays for the keep-alive must not show this entry.
+            token.end()
             if (!stopped) {
                 // An error or a stop from outside: never leave a foreground service without a worker.
                 try { stopSelf() } catch (_: Exception) {}
             }
-            try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
+            // The last owner removes the notification; with the keep-alive still up, this one only detaches.
+            synchronized(endLock) { if (!destroyed) SyncNotifier.end(this, NotifierOwners.Owner.ROM) }
         }
     }
 
@@ -193,44 +199,5 @@ class RomTransferService : Service() {
     private fun releaseLocks() {
         try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Exception) {}
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
-    }
-
-    // ------------------------------------------------------------------------------------ notification
-
-    private fun action(code: Int, label: String, action: String): Notification.Action {
-        val pi = PendingIntent.getService(this, code, Intent(this, RomTransferService::class.java).setAction(action),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        return Notification.Action.Builder(null as android.graphics.drawable.Icon?, label, pi).build()
-    }
-
-    private fun buildNotification(l: RomLive): Notification {
-        val paused = RomRuntime.userPaused
-        val b = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(if (l.op == "push") android.R.drawable.stat_sys_upload else android.R.drawable.stat_sys_download)
-            .setContentTitle("ROM Sync")
-            .setContentText(RomLiveText.notification(l))
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setCategory(Notification.CATEGORY_PROGRESS)
-        if (l.state == RomRunState.RUNNING && l.total > 0) {
-            val scaled = (l.done * 1000L / l.total).toInt().coerceIn(0, 1000)
-            b.setProgress(1000, scaled, false)
-        }
-        b.addAction(if (paused) action(1, "Resume", ACTION_RESUME) else action(2, "Pause", ACTION_PAUSE))
-        b.addAction(action(3, "Cancel", ACTION_CANCEL))
-        return b.build()
-    }
-
-    private fun notifyNow() {
-        lastNotify = System.currentTimeMillis()
-        try {
-            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIFICATION_ID, buildNotification(RomRuntime.live.get()))
-        } catch (e: Exception) {
-            Log.w(TAG, "notification not updated: " + e.javaClass.simpleName)
-        }
-    }
-
-    private fun notifyThrottled() {
-        if (System.currentTimeMillis() - lastNotify >= 1_000L) notifyNow()
     }
 }

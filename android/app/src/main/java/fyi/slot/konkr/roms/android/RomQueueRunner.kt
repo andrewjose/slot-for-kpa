@@ -2,6 +2,7 @@ package fyi.slot.konkr.roms.android
 
 import android.content.Context
 import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.roms.RomBoardToken
 import fyi.slot.konkr.roms.RomCancelFlags
 import fyi.slot.konkr.roms.RomCurrent
 import fyi.slot.konkr.roms.RomIndexRecorder
@@ -13,6 +14,7 @@ import fyi.slot.konkr.roms.RomStatus
 import fyi.slot.konkr.roms.RomStatusWriter
 import fyi.slot.konkr.roms.RomSystems
 import fyi.slot.konkr.saves.cloud.PullWanted
+import fyi.slot.konkr.sync.SyncActivity
 import java.io.File
 import fyi.slot.konkr.roms.RomSyncStore
 import fyi.slot.konkr.roms.RomTransferEngine
@@ -31,12 +33,14 @@ import fyi.slot.konkr.roms.RomTransferListener
 internal class RomQueueRunner(
     private val ctx: Context,
     private val stopRequested: () -> Boolean,
-    /** Locks and the notification (the service); the job passes nothing. */
+    /** The locks (the service); the job passes nothing. */
     private val onState: (RomRunState) -> Unit = {},
-    private val onProgress: () -> Unit = {},
     /** The engine while it runs (null after), so Cancel can reach it. */
     private val onEngine: (RomTransferEngine?) -> Unit = {},
 ) {
+    /** This run on the NOW row and the notification, under the service and under the job's fallback alike. */
+    private val activity = RomBoardToken(SyncActivity)
+
     fun run(): RomRunResult? {
         if (!RomRuntime.queueGate.compareAndSet(false, true)) return null
         try {
@@ -55,6 +59,7 @@ internal class RomQueueRunner(
             }
             return result.first
         } finally {
+            activity.end()
             onEngine(null)
             RomRuntime.activeEngine = null
             RomRuntime.queueGate.set(false)
@@ -103,13 +108,14 @@ internal class RomQueueRunner(
         val listener = object : RomTransferListener {
             override fun onState(state: RomRunState, reason: String?) {
                 RomRuntime.live.update { it.copy(state = state, reason = reason, count = batchTotal, index = (finished + 1).coerceAtMost(batchTotal.coerceAtLeast(1))) }
+                activity.show(RomRuntime.live.get())
                 try { this@RomQueueRunner.onState(state) } catch (e: Exception) { Log.w(TAG, "state hook failed") }
                 publish(state, reason, false)
             }
 
             override fun onProgress(item: RomQueueItem, done: Long, total: Long) {
                 RomRuntime.live.update { it.copy(path = item.path, op = item.op, done = done, total = total) }
-                try { this@RomQueueRunner.onProgress() } catch (e: Exception) { Log.w(TAG, "progress hook failed") }
+                activity.show(RomRuntime.live.get())
                 publish(RomRunState.RUNNING, null, false)
             }
 
@@ -167,6 +173,7 @@ internal class RomQueueRunner(
             else -> RomRunState.IDLE
         }
         RomRuntime.live.update { it.copy(state = state, path = null, done = 0, total = 0) }
+        activity.show(RomRuntime.live.get())
         processor.onQueue(queue.snapshot())
         try { processor.clearFinished() } catch (ex: Exception) { Log.w(TAG, "requests not cleared: " + ex.javaClass.simpleName) }
         publish(state, RomRuntime.live.get().reason, true)

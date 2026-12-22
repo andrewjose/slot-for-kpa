@@ -7,6 +7,10 @@ import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.roms.IgnoreRules
 import fyi.slot.konkr.roms.RomHomeActions
 import fyi.slot.konkr.roms.RomHomeState
+import fyi.slot.konkr.roms.RomNow
+import fyi.slot.konkr.sync.SyncActivity
+import fyi.slot.konkr.sync.SyncSource
+import fyi.slot.konkr.sync.SyncText
 import fyi.slot.konkr.roms.RomIgnoreActions
 import fyi.slot.konkr.roms.RomIgnoreState
 import fyi.slot.konkr.roms.RomMode
@@ -39,6 +43,13 @@ internal class RomSettingsPage(
         Flow().start()
     }
 
+    private companion object {
+        /** The NOW row moves with the transfer (T6: twice a second). */
+        const val TICK_MS = 500L
+        /** The request queue is read again every 30 s. */
+        const val REQUEST_TICKS = 60
+    }
+
     /** One window, from opening to closing. */
     private inner class Flow : RomHomeActions {
         private var ticks = 0
@@ -49,9 +60,9 @@ internal class RomSettingsPage(
                 if (page != null && host.isCurrent(page)) {
                     host.update()
                     ticks++
-                    if (ticks % 15 == 0) refreshRequests()
+                    if (ticks % REQUEST_TICKS == 0) refreshRequests()
                 }
-                main.postDelayed(this, 2000L)
+                main.postDelayed(this, TICK_MS)
             }
         }
         private val host: SlotPageHost = SlotPageHost(activity, onClosed = { main.removeCallbacks(ticker) })
@@ -77,7 +88,7 @@ internal class RomSettingsPage(
                     val page = RomPages.home(state, this)
                     home = page
                     host.replace(page)
-                    main.postDelayed(ticker, 2000L)
+                    main.postDelayed(ticker, TICK_MS)
                 }
             }
         }
@@ -111,6 +122,9 @@ internal class RomSettingsPage(
 
         override fun status(): String = RomUiText.statusLine(RomRuntime.live.get(), romUi.prefs.lastCheckMs,
             System.currentTimeMillis(), romUi.prefs.lastFailMs, romUi.prefs.lastFailCause)
+        override fun now(): String = RomNow.line(
+            SyncActivity.current(SyncSource.ROM)?.let { SyncText.line(it) }, RomRuntime.live.get(),
+            RomRuntime.work(activity.applicationContext), RomRuntime.userPaused, romUi.prefs.lastCheckMs != null)
         override fun checkFailure() = romUi.prefs.lastFailCause
         override fun openTailscale() = romUi.openTailscale()
         override fun refreshRequests() = romUi.runNet { romUi.refreshRequests() }

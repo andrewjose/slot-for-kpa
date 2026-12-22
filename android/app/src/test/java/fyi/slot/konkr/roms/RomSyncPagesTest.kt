@@ -80,6 +80,22 @@ class RomSyncPagesTest {
         assertTrue(c.faults().toString(), c.faults().isEmpty())
     }
 
+    @Test fun nowIsTheFirstRowAndFollowsTheWork() {
+        var now = "Checking ROMs"
+        val act = object : RomHomeActions by actions {
+            override fun now() = now
+        }
+        val page = RomPages.home(homeState(), act)
+        var first = page.content().rows.first()
+        assertEquals("NOW", first.label)
+        assertEquals("Checking ROMs", first.value)
+        assertTrue(!first.selectable)
+        now = "Everything is up to date"
+        first = page.content().rows.first()
+        assertEquals("Everything is up to date", first.value)
+        assertTrue(page.content().faults().isEmpty())
+    }
+
     @Test fun systemRowsStepBothWaysAndAnUnknownFolderOnlyTells() {
         val state = homeState()
         fun row(key: String) = RomPages.home(state, actions).content().row(key)

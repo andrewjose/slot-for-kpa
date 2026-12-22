@@ -45,11 +45,14 @@ import fyi.slot.konkr.roms.RomUnits
 import fyi.slot.konkr.roms.romKey
 import fyi.slot.konkr.roms.romApplyHashNote
 import fyi.slot.konkr.saves.cloud.CloudPrefs
+import fyi.slot.konkr.saves.cloud.WebDavApi
 import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.DavFetched
 import fyi.slot.konkr.saves.cloud.DavIndexQuery
 import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.android.SharedPrefsStore
+import fyi.slot.konkr.sync.SyncActivity
+import fyi.slot.konkr.sync.SyncWork
 import java.util.Locale
 
 /** What the ROM Sync page shows (read on a background thread). */
@@ -148,6 +151,10 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
     /** [fetchListing] with the failure behind a null (null failure: an unusable answer). */
     private fun fetch(): Pair<RomServerIndexCache?, DavFailure?> {
         val api = RomRuntime.api(ctx) ?: return Pair(null, null)
+        return asCheck { fetchFrom(api) }
+    }
+
+    private fun fetchFrom(api: WebDavApi): Pair<RomServerIndexCache?, DavFailure?> {
         val prior = try { store.loadServerIndex().value } catch (e: Exception) { null }
         val r = api.index(DavIndexQuery(includeIgnored = true, units = true), prior?.etag)
         if (r !is DavOk) {
@@ -158,6 +165,21 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             is DavFetched.NotModified -> prior?.let { RomServerIndexCache(it.etag, nowIso(), it.body) }
             is DavFetched.Changed -> parseCache(v.bytes, v.etag)
         }, null)
+    }
+
+    /**
+     * [block] is a pass or a listing: the status icon shows CHECKING ([RomRuntime.checking]) and the ROM Sync page's
+     * NOW row and the notification say "Checking ROMs" (T6). Both end however [block] ends. They nest.
+     */
+    private inline fun <T> asCheck(block: () -> T): T {
+        RomRuntime.checking.incrementAndGet()
+        val token = SyncActivity.begin(SyncWork.RomCheck)
+        try {
+            return block()
+        } finally {
+            token.end()
+            RomRuntime.checking.decrementAndGet()
+        }
     }
 
     private class Listing(val cache: RomServerIndexCache?, val fresh: Boolean, val cause: RomFailCause?)
@@ -428,8 +450,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
      */
     fun pass(manual: Boolean, start: Boolean): RomPassResult {
         if (!configured()) return RomPassResult(0, false, false)
-        RomRuntime.checking.incrementAndGet()
-        try {
+        return asCheck {
             resumeSpacePaused()
             val listed = check()
             val cache = listed.cache ?: return RomPassResult(0, false, false, cause = listed.cause)
@@ -441,9 +462,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             if (listed.fresh) prefs.lastCheckMs = System.currentTimeMillis()
             sweepParts(p.folders.values)
             if (start) startTransfers(manual)
-            return result(n, p, listed)
-        } finally {
-            RomRuntime.checking.decrementAndGet()
+            result(n, p, listed)
         }
     }
 
