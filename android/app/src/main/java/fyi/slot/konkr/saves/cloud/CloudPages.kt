@@ -12,7 +12,8 @@ import fyi.slot.konkr.ui.SlotPage
  * Pure, so CloudPagesTest reads them; CloudUi and CloudStatesUi supply the state and what the rows do.
  *
  * Save-critical: CHOOSE A SAVE, CHOOSE A SAVE STATE, KEEP BOTH, their confirmations and the launch questions have
- * the titles, texts, rows, order and first row of the dialogs they replace. CloudPagesTest holds them as literals.
+ * the titles, texts, rows and order of the dialogs they replace; CloudPagesTest holds them as literals. The two card
+ * pages open on this device's card (Andrew, 2026-12-21), the others on the row they always did.
  * The other confirmations start on the row that changes nothing.
  *
  * No row here closes or replaces its page by itself except the ones that only go back: what a row starts must first
@@ -185,7 +186,7 @@ internal object CloudPages {
             danger("RESTORE") { restore() }
         }
 
-    // --- CHOOSE A SAVE (no wording, order or default change) ----------------------------------------------
+    // --- CHOOSE A SAVE (no wording or order change; opens on this device's card) ----------------------------------------------
 
     /** What arrives after the page is up. */
     class Cards {
@@ -216,7 +217,8 @@ internal object CloudPages {
             if (!c.remoteMissing) action("KEEP BOTH") { act.keepBoth() }
             action(CloudUiText.RESTORE_PREVIOUS) { act.restorePrevious() }
             action("LATER") { back() }
-            // U10: with no cloud copy the safe first choice is LATER, not an upload. Else the row it always was.
+            // U10: with no cloud copy the safe first choice is LATER, not an upload. Else this device's card, which
+            // asks once more (Andrew, 2026-12-21; the dialog opened on KEEP CLOUD, which answers at once).
             start(if (c.remoteMissing) "LATER" else "card-device")
         }
 
@@ -235,7 +237,7 @@ internal object CloudPages {
         action("BACK") { back() }
     }
 
-    // --- CHOOSE A SAVE STATE (no wording, order or default change) ------------------------------------------
+    // --- CHOOSE A SAVE STATE (no wording or order change; opens on this device's card) ------------------------------------------
 
     fun stateId(q: StateIndex.Question) = "cloud-state:${q.core}/${q.stem}"
 

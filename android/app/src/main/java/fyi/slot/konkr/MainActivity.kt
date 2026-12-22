@@ -3746,7 +3746,7 @@ open class MainActivity : Activity() {
     /** Settings > Reset to Fresh Install: ask, then the native side resets and asks for a restart (52). */
     private fun askResetSettings() {
         // A slot page reads A / B as the shelf does, so Swap Menu A/B applies to this destructive question too.
-        // Cancel first and selected; the saves are backed up automatically before a reset either way.
+        // RESET is first and selected (Andrew, 2026-12-15; ShellPages.reset): the saves are backed up before it runs.
         val host = SlotPageHost(this)
         host.open(ShellPages.reset(
             reset = { startReset(host) },

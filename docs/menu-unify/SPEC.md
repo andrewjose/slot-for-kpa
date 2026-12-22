@@ -149,8 +149,9 @@ Rust only: two new overlays (`LibrarySaves`, `LibraryRomSync`), new `MENU_TEXT` 
 | SERVER AND LOGIN, RA sign-in, RENAME BACKUP, ignore-rule entry | `text` rows with `SlotPrompt`. |
 | ROM SYNC | System cards become `choice` rows (Auto-sync / On demand / Off); UNDO row and its two toasts go (left/right undoes); Wi-Fi Only and Only While Charging become `toggle`; Removed / Kept counts become `nav` counts (decision 5). |
 | Result toasts (import, clean up ROMs, folder copies) | Result pages of `info` rows (TOASTS kind PAGE). |
-| Confirmations (REDO ALL LABELS, RESET TO FRESH INSTALL, REMOVE ..., DELETE BACKUP, RESTORE ...) | One shape: note, safe row first, `danger` row second. |
-| Conflict pages (CHOOSE A SAVE / STATE, KEEP BOTH, the launch questions) | Same rows and cards, new anatomy only. **No wording or order change** (save-critical). |
+| Confirmations (REDO ALL LABELS, REMOVE ..., DELETE BACKUP, RESTORE ...) | One shape: note, safe row first, `danger` row second. |
+| RESET TO FRESH INSTALL | **The exception (Andrew, 2026-12-15): RESET first and selected, then EXPORT SAVES FIRST, then CANCEL.** Every save is backed up before the reset runs. RESET is an `action`, not a `danger`, because a page never starts on a danger row. |
+| Conflict pages (CHOOSE A SAVE / STATE, KEEP BOTH, the launch questions) | Same rows and cards, new anatomy only. **No wording or order change** (save-critical). One default change, asked for by Andrew on 2026-12-21: CHOOSE A SAVE and CHOOSE A SAVE STATE open on this device's card, not on KEEP CLOUD. With no cloud copy, CHOOSE A SAVE still opens on LATER. |
 | Missing emulator, game or core failed to start | New small pages (TOASTS kind PAGE; decision 6). |
 
 ### 4.6 What stays as it is
@@ -240,7 +241,7 @@ Each package is one branch off `spec/menu-unify`'s base (`int/round-a`), one wor
 - Tests (JVM): `SlotPageTest` (JSON goldens per row kind; first row never `danger`; cursor memory by id; `update()` keeps the cursor; scroll offset equals the Rust rule for 1 to 40 rows; legend by row kind; note at most 2 x 48); `RomUiPagesTest` (the three pilot pages' rows).
 - Device: the three pilot pages; a 40-row list scrolls without stutter and the bar stays on the third row; text prompt with the keyboard.
 
-**As built (K2).** `ui/SlotPage.kt` (model), `ui/SlotPageSession.kt` (cursor, levels, keys), `ui/SlotPageView.kt`, `ui/SlotPageHost.kt`, `ui/SlotPrompt.kt`; pilot pages in `roms/RomPages.kt`. Differences from 4.3: a page is made with `SlotPage.menu` or `SlotPage.question` (only a menu remembers its row, so an answer to one question never preselects the next; the cursor never starts on a danger row); `body(text)` is a paragraph that scrolls with the rows, for wording that must stay whole; "never danger first" and the label and note limits are `PageContent.faults()`, asserted by tests and logged by debug builds, not thrown.
+**As built (K2).** `ui/SlotPage.kt` (model), `ui/SlotPageSession.kt` (cursor, levels, keys), `ui/SlotPageView.kt`, `ui/SlotPageHost.kt`, `ui/SlotPrompt.kt`; pilot pages in `roms/RomPages.kt`. Differences from 4.3: a page is made with `SlotPage.menu` or `SlotPage.question` (only a menu remembers its row, so an answer to one question never preselects the next; the cursor never starts on a danger row); `body(text)` is a paragraph that scrolls with the rows, for wording that must stay whole; "never danger first" (Reset to Fresh Install has no danger row, 4.5) and the label and note limits are `PageContent.faults()`, asserted by tests and logged by debug builds, not thrown.
 
 **K2 review (2026-12-21), what changed in the API.** Added: `isCurrent(page)` (a worker asks it before it uses its result), `problem(text)` (the old `setError`, in the note's place), `value` on `action` and `nav`, `hint` on `text`, `onClosed` beside `onBackedOut`, and `ui/SlotAsk.kt` for the questions a worker waits for. Changed: `busy` belongs to the page showing and ends with it; a press within 200 ms of a new page, or of another row taking the cursor, does nothing (B and the D-pad always count); a page that was loading takes its remembered row or `start()` once it has rows; `replace()` with a page that can't be built keeps the one showing; calls from another thread are moved to the UI thread; the window and its text entry close with the Activity, and `onClosed` / `onBackedOut` run then too; text above or below the rows of a page with a body or cards is reached with up / down, and A never acts on a row scrolled out of sight; Enter and Escape are A and B; rows out of view are not drawn. **Not seen on a device.**
 
@@ -301,7 +302,7 @@ After round 4, per family:
 4. ROM Sync: change a system with left/right; Wi-Fi Only toggles; Removed / Kept counts open their lists.
 5. Import saves from a zip: plan page, then the result page.
 6. Save Backups from a paused game: opens, restores are refused while playing with one notice, B returns to the pause menu.
-7. Reset to Fresh Install and Redo All Labels: the safe row is first and selected.
+7. Reset to Fresh Install: RESET is first and selected (the exception in 4.5), then Export Saves First, then Cancel. Redo All Labels: Cancel is first and selected.
 8. Each system picker (ROM folder, save folder, zip): cancel and confirm both return to the row that opened it.
 9. Interruptions with a page open: screen off and on, Home and back, controller disconnect. No stuck page, no lost keys.
 10. A 4:3 or square screen: no clipped row, long titles shrink.
