@@ -5634,7 +5634,7 @@ impl Engine {
                 }
                 Err(error) => {
                     set_error_message(
-                        Notice::problem(format!("Couldn't start {}.", core.text())), &error);
+                        text::core_not_started(core.text(), &error.to_string()), &error);
                     self.inserted = false;
                     self.requested_uri = None;
                 }
@@ -10421,5 +10421,48 @@ mod error_notice_tests {
         assert_eq!(notify::take().as_deref(),
             Some("E\u{1f}\u{1f}Couldn't open this game. Check the ROM and core.\u{1f}"));
         assert_eq!(notify::take(), None);
+    }
+
+    #[test]
+    fn the_debug_log_row_is_in_interface_with_save_and_clear() {
+        assert_eq!(MENU_TEXT[DEBUG_LOG_TEXT], "Debug Log");
+        assert_eq!(MENU_TEXT[SAVE_LOG_TEXT], "Save Log");
+        assert_eq!(MENU_TEXT[CLEAR_LOG_TEXT], "Clear Log");
+        assert_eq!(MENU_TEXT[PREVIOUS_VERSIONS_TEXT], "Previous Versions");
+        let mut s = Settings::default();
+        assert!(s.debug_log, "on by default");
+        let face = |s: &Settings| setting_face(DEBUG_LOG_KEY, s, s,
+            &EmulationProfile::from_settings(s), Platform::Gba, VideoMode::Aspect,
+            &Platform::ALL.map(Core::default_for));
+        assert_eq!(face(&s), Some(4));
+        s.debug_log = false;
+        assert_eq!(face(&s), Some(5));
+        let mut v = serde_json::to_value(Settings::default()).unwrap();
+        v.as_object_mut().unwrap().remove("debug_log");
+        let old: Settings = serde_json::from_value(v).unwrap();
+        assert!(old.debug_log, "settings saved before 3.0.9 load with the log on");
+    }
+}
+
+#[cfg(test)]
+mod cloud_state_event_tests {
+    use super::{save_sync_event, save_sync_event_with_state};
+
+    #[test]
+    fn an_eject_with_a_state_says_so() {
+        let v: serde_json::Value = serde_json::from_str(
+            &save_sync_event_with_state("content://g", "mgba", "", true, true)).unwrap();
+        assert_eq!(v["exited"], true);
+        assert_eq!(v["state"], true);
+    }
+
+    #[test]
+    fn no_state_flag_without_a_state_or_outside_an_eject() {
+        for event in [save_sync_event("u", "mgba", "", true),
+                      save_sync_event_with_state("u", "mgba", "", true, false),
+                      save_sync_event_with_state("u", "mgba", "", false, true)] {
+            let v: serde_json::Value = serde_json::from_str(&event).unwrap();
+            assert!(v.get("state").is_none(), "{event}");
+        }
     }
 }

@@ -115,6 +115,13 @@ pub(super) mod text {
     pub fn core_missing(core: &str) -> Notice {
         Notice::problem(format!("{} isn't installed", cut(core, LINE - 16)))
     }
+    /// A core that would not start. Until its page exists (SPEC K3d) the hint
+    /// says where to look; the cause itself is in the Debug Log.
+    pub fn core_not_started(core: &str, cause: &str) -> Notice {
+        Notice::problem(format!("Couldn't start {}", cut(core, LINE - 15))).hint(
+            if cause.contains("BIOS") { "Check its files in Library > BIOS Folder" }
+            else { "See Settings > Interface > Save Log" })
+    }
     pub fn screen_size() -> Notice {
         Notice::problem("Couldn't save the screen size").topic("screen-size")
     }
@@ -278,6 +285,17 @@ mod tests {
             assert_eq!(notice.kind, Kind::Problem, "{title}");
             assert!(title.chars().count() <= LINE && hint.chars().count() <= LINE, "{title}");
         }
+    }
+
+    #[test]
+    fn a_core_that_did_not_start_says_where_to_look() {
+        let bios = text::core_not_started("FCEUmm",
+            "Famicom Disk System needs disksys.rom in the BIOS folder (not found)");
+        assert_eq!((bios.title.as_str(), bios.hint.as_str()),
+            ("Couldn't start FCEUmm", "Check its files in Library > BIOS Folder"));
+        let other = text::core_not_started("mGBA", "retro_load_game failed");
+        assert_eq!(other.hint, "See Settings > Interface > Save Log");
+        assert!(bios.hint.len() <= LINE && other.hint.len() <= LINE);
     }
 
     #[test]
