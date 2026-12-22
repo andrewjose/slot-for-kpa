@@ -16,6 +16,12 @@ internal object MenuNativeFormat {
     const val CARET_LEFT = 4
     const val CARET_RIGHT = 5
 
+    /** What one rastered face is cached under. */
+    data class FaceKey(val text: String, val kind: Int, val scale: Float)
+
+    /** Bytes of face pixels kept: about a hundred rows on the KONKR. */
+    const val CACHE_BYTES = 8 * 1024 * 1024
+
     /** Characters (code points) of text the native side takes. */
     const val MAX_CHARS = 200
 

@@ -1,7 +1,6 @@
 package fyi.slot.konkr.ui
 
 import android.graphics.Bitmap
-import android.util.LruCache
 import fyi.slot.konkr.SlotKeys
 
 /**
@@ -44,9 +43,9 @@ internal object MenuNative {
             (pixels / scale * factor + .5f).toInt().coerceAtLeast(1)
     }
 
-    private data class Key(val text: String, val kind: Int, val scale: Float)
-
-    private val faces = LruCache<Key, Face>(256)
+    private val faces = ByteLru<MenuNativeFormat.FaceKey, Face>(MenuNativeFormat.CACHE_BYTES) {
+        it.bitmap.allocationByteCount
+    }
 
     /**
      * The cached face for `text`; pass `SlotUi.canvasScale(context)`. Null for
@@ -56,7 +55,7 @@ internal object MenuNative {
         if (!MenuNativeFormat.fits(text) || !canvasScale.isFinite()) return null
         // The native side's own limits, so Face knows the scale it was drawn at.
         val scale = canvasScale.coerceIn(1f, 4f)
-        val key = Key(text, kind, scale)
+        val key = MenuNativeFormat.FaceKey(text, kind, scale)
         faces.get(key)?.let { return it }
         val bytes = try {
             textFace(text, kind, scale)
