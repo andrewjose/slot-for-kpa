@@ -185,7 +185,7 @@ def step_login(a):
         say("   config\\htpasswd already exists (user line(s): %d)." % len(open(cfg, encoding="utf-8").read().split()))
         if not ask("   Replace it with a new user/password?", a.yes and False):
             return True
-    user = a.user or (input("   User name for slot [ajose]: ").strip() or "ajose")
+    user = a.user or (input("   User name for slot [slot]: ").strip() or "slot")
     if a.dry_run:
         say("   [dry run] would ask for the password twice and write config\\htpasswd for user '%s'" % user)
         return True
