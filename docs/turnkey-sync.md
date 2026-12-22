@@ -1,0 +1,229 @@
+# Turnkey sync (slot AJ 3.1.0-test13, not released)
+
+slot syncs by itself: saves and save states when it starts, comes back or regains a network, and ROMs on the same occasions. This page has three levels, **Plain**, **Engineer** and **Deep**. The build spec is [onboarding/SPEC.md](onboarding/SPEC.md); the new and changed messages are listed in [turnkey-notices.md](turnkey-notices.md).
+
+**Status.** **Nothing here has been run on a handheld or on the server PC.** The pure parts have JVM, Python and cargo tests. The Android classes are compiled by CI (the Checks workflow) only, and the spec has no green round recorded yet. The server scripts were tried under PowerShell 7 and Python on Linux, not on Windows. The playtest list is section 10 of the spec.
+
+---
+
+# Level 1: Plain
+
+## What changed
+You should not have to press Sync Now any more.
+
+- **Saves and save states come to you.** slot gets newer ones when it starts, when you return to it and when the network comes back. It sends yours when you eject, and also when you put the handheld to sleep in the middle of a game.
+- **Eject here, carry on there.** The goal is that pressing A on a second device puts you at the exact moment you left the first one. When slot knows there is a newer moment that it cannot give you, it says so before the game starts.
+- **New setups sync by themselves.** If you already use Manual, slot asks once: **KEEP SAVES IN SYNC?** Either answer is kept.
+- **A downloaded game brings its save** with it.
+- **ROM Sync keeps going.** It checks when slot starts or comes back, carries on an interrupted download, and retries after network trouble or when space frees up. A system set to **On demand** now updates the games you already have; new games still wait for you.
+- **Other folder names work.** A server folder called `genesis` or a device folder called `megadrive` is understood as the Mega Drive, and so on for other systems. Nothing on the PC is renamed.
+
+## What you notice
+- **The cloud icon tells you where things stand.** Dots mean something is moving or about to. A check means nothing is owed. A slash means the server can't be reached, a cross that something failed, an exclamation mark that something waits for you, a plain cloud that something is not sent. The ROM arrow also shows while ROM Sync is checking.
+- **A NOW line** on the Cloud Saves and ROM Sync pages says what is being sent or fetched.
+- **WAITING FOR YOU** on the Cloud Saves page lists what slot can't settle alone, each with its reason.
+- **One silent notification** while slot finishes sending after you leave it. No sound, no vibration, no pop-up. On Android 13 or newer, Android asks once whether slot may show notifications; this comes on the shelf, never during a game. Uploads are still attempted if you say no.
+- **Three different messages for trouble:** no network, Tailscale not connected, and server not answering. For Tailscale, slot asks the Tailscale app to connect.
+- **Some new questions at launch,** only when something is at stake: the cloud has a save and this device has none, a newer moment has not arrived, both devices moved on, or the state was made with another version of the ROM.
+
+## What does not change
+slot still asks when a save changed on both sides. It never deletes or renames anything on the server. The guards against blank, tiny and fresh-start saves stay.
+
+## Limits
+- **Nothing is device-tested.**
+- **A device with no connection after you eject can't tell the others.** They cannot know a newer moment exists. When it is back online, its upload asks if both sides changed.
+- **If Android closes slot completely before it has sent,** the upload waits until you next open slot on that device. Sending from the background after that is not built.
+- A crash or power loss in the middle of a game, without sleep, loses that moment.
+- Android or the handheld's firmware may stop slot at screen off. This has not been tested on KONKR, AYN or Retroid devices.
+- Asking Tailscale to connect is best effort. slot cannot sign in for you or approve the VPN the first time.
+- PSP, PS2, N64, Saturn and Dreamcast games run in other apps, so slot does not sync their saves. Link sessions and shared GBA saves have no synced state.
+- On a second device that uses the other emulator core for a system (mGBA or gpSP, for example), the save and state are not found. slot tells you when it sees a state for the other core.
+
+## On your PC
+The server folder has a **watchdog** that restarts a frozen or missing server, and `check-server.ps1`, which only reads your PC's settings and prints what to fix. Neither does anything until you install or run it. Compare with the files in your live server folder before copying, and back up `slot-saves` first (`snapshot.bat`). See [tools/save-server/README.md](../tools/save-server/README.md).
+
+---
+
+# Level 2: Engineer
+
+## Words
+- A **save** (`.srm` and sometimes extra files) is what the game itself writes to cartridge memory.
+- A **save state** is a snapshot of the whole emulated machine. It contains the save memory, so loading one over a different save rolls that save back. A state is therefore only taken together with the save it was made with.
+- The **eject state** is the state slot writes when you leave a game. **Polaroids** are the states you take by hand.
+- The **base** is the content hash both sides had at the last successful sync. Comparing local, remote and base is a three-way merge: one side changed means copy it across, both changed means ask.
+
+## Shape
+Deciding *when* to run is separated from doing the work.
+
+| Layer | What | Android classes |
+|---|---|---|
+| Policy | `AutoSyncPolicy`, `RomAutoPolicy`: events in, "run now" or "run in N ms" out | none |
+| Scheduling | `CloudAuto`: owns the one timer and the background hold | none |
+| Facts to UI | `CloudOwed`, `CloudStatusMachine`, `SyncActivity`: what is owed, which icon, which line | none |
+| Engines | `CloudSync` (saves), `CloudStates` (states), `RomSyncCore` (ROMs) | ROM core only |
+| Glue | `CloudUi`, `CloudStatesUi`, `RomUi`, `MainActivity`, services | yes |
+
+The same facts feed the icon, the NOW line, WAITING FOR YOU and the background uploads, so they cannot disagree.
+
+## Saves
+- **Light and full runs.** A full run reads every game. A light run lists each core folder on the server once and reads only games whose listing differs from the base, or that are marked *unsent*. The first good run of a process, a changed library and every 6 hours are full.
+- **Retry** is a back-off (5, 15, 30, 60, 120, then 300 s) while slot is in front. A network return restarts it. With no network there is no timer.
+- **Unsent marks** survive a restart, like a tiny outbox that records *which* game, not a copy of the data.
+- **Time-of-check to time-of-use.** A download is planned, then the local file is read again right before writing. If it changed, the pull fails instead of overwriting.
+- **A private mirror that was never uploaded** blocks an automatic pull; the launch asks.
+
+## States: the hand-over between two devices
+1. At eject or sleep, device A first records "a state is owed", then writes a small announcement file (`.next`) on the server: "a state with this hash is coming".
+2. It uploads the save, then the state. A state is never uploaded ahead of its save.
+3. Device B, at launch, compares the server's state, the announcement and its own. It takes a newer one that goes with its save, or says that one exists and is not here yet. "Not checked" is its own answer and is never reported as "up to date".
+4. If only state play happened on one side and the other side's save would replace it, the save is treated as changed on both sides and slot asks.
+
+Ordering matters because Android can stop a background app between any two requests.
+
+## Staying alive after leaving
+Android may freeze a backgrounded app's threads. slot starts a foreground service from `onPause` (the only moment an app targeting 31 or newer may), which requires a notification. It does no work itself; it keeps the process and Wi-Fi awake, for at most 10 minutes. What is left is handed to a one-shot `JobScheduler` job, which can only send while slot's process is still alive.
+
+## Unreachable server
+`Reach` sorts "no answer" into three causes: no Wi-Fi, cellular or Ethernet; a `ts.net` or `100.64.0.0/10` address with no VPN up or a name that does not resolve (Tailscale); or a silent server. An HTTP answer such as 401 or 500 is none of these and keeps its own text. For Tailscale, slot sends the app's `CONNECT_VPN` broadcast, which Tailscale does not document for other apps.
+
+## ROMs
+- Same policy shape as saves: a pass at start, at return after 10 minutes, at network return when there is a reason, and 1, 5, 15, 30 minute retries.
+- A listing from cache no longer counts as "checked", so a server outage does not postpone the next check by 6 hours.
+- Files that failed on the network go back into the queue, at most 5 times. Space pauses lift when room appears. A pause you chose stays.
+- **Aliases.** Several folder names map to one *shelf*. The server's folder name remains the file's identity, so nothing is migrated. The planner looks for the same file in sibling folders before downloading or uploading, which stops duplicates.
+
+## Trade-offs
+- A light run can miss a change made outside slot until the next full run.
+- Announcements are advisory: they can be lost, and they can only say what a device managed to send.
+- Taking a newer state without asking (when it goes with the save) is faster, and the replaced one is kept.
+
+---
+
+# Level 3: Deep
+
+Paths below are under `android/app/src/main/java/fyi/slot/konkr/` unless written otherwise. "ST", "T", "G", "B", "F", "E" numbers are the spec's.
+
+## 3.1 Files and classes
+
+| File | Holds |
+|---|---|
+| `saves/cloud/AutoSyncPolicy.kt` | `Trigger`, `Result`, `Next`; constants `RESUME_GAP_MS` 30 s, `FULL_AGE_MS` 6 h, `BUSY_MS` 5 s, back-off 5/15/30/60/120/300 s |
+| `saves/cloud/android/CloudAuto.kt` | scheduling, `BACK_MS` 5 s, background retries 5 s and 15 s, `NUDGE_MS` 60 s, later looks 60, 120, then 300 s, `AFTER_GAME_MS` 1.5 s |
+| `saves/cloud/CloudSync.kt` | `syncChanged`, `pullMissing`, `pushSnapshot`, `noteUnsent`, `stateHold`, `CloudMarks`, mirror hold, stored first-sync flag |
+| `saves/cloud/CloudStates.kt`, `CloudStateSlotSync.kt` | state engine, `StateMeta`, `StateLaunch`, `StateNeed`, `StateOwed`, index |
+| `saves/cloud/CloudOwed.kt` | `CloudOwed.of(facts)`, `WaitItem`, `AutoResults`; `ANNOUNCED_MS` 10 min |
+| `saves/cloud/CloudStatus.kt`, `CloudActivity.kt` | `CloudStatusMachine.indicator`, `CloudNow.line`, transfer names |
+| `saves/cloud/CloudKnown.kt`, `PullWanted.kt`, `Reach.kt` | games known to have a cloud save; downloaded games waiting for one; causes |
+| `saves/cloud/CloudPrefs.kt` | `firstSyncDone`, `autoAsked`, `startTailscale`, `resetPending`, `uncopiedGames`; Wait for Cloud Check now defaults to on |
+| `net/TailscaleWake.kt` | `CONNECT_VPN` broadcast, `AutomationActivity` (only after a row press), `TailscaleLimit` |
+| `roms/RomSystems.kt`, `RomFolderBinding.kt`, `RomAutoPolicy.kt`, `RomNow.kt` | alias table, server-to-device folder binding, ROM policy, NOW line |
+| `sync/SyncActivity.kt`, `sync/android/*` | one line of 48 characters; `SyncNotifier`, `SyncKeepAliveService`, `SyncUploadJob` |
+| `tools/save-server/watchdog.py`, `check-server.ps1`, `make-watchdog-task.ps1` | server side |
+
+## 3.2 Formats
+
+**Server.** New file only:
+```
+slot-saves/_states/<Core>/<stem>.state.auto.next   StateMeta text with etag=-  (announcement, unconditional PUT)
+```
+A withdrawn announcement holds `slot-state-next none`, which parses as none. Old builds and `prune_versions.py` ignore the name. Sidecar `slot-state-meta 1` gains an optional `disc=<n>` (from 0); `rom=` is now written for eject states too, from the identity cache only.
+
+**State index** (`filesDir/SaveCloud/states/index.tsv`), tab-separated, new record types beside the old `B P H U N D Q M`: `S` unsent eject state, `V` unsent manual states, `R` newer state known on the server, `O` own announcement, `W` started without a state, `Z` own sleep snapshot, `A` left alone (LEAVE IT), `K` disc, `C` cached sidecar, `G` slot-file hash. Lines of a type a build does not know are skipped.
+
+**Other private files.** `filesDir/SaveCloud/pull-wanted.tsv` (`shelf, lower-case file name, added ms`, kept 7 days while unmatched), `filesDir/SaveCloud/known.tsv` (`core, stem`), and a `P` line for *unsent* in the save engine's mark file.
+
+**ROM.** `auto_retries` on a queue item; prefs `last_fail_ms`, `last_fail_cause`, `own_dir_<shelf>`; `docs/rom-sync-spec/vectors/systems.json` binds the Kotlin and Python alias tables.
+
+**Suspend event** (`crates/slot-android/src/runtime.rs`): `"suspended": true` and `"state": <eject_save>`, not for a Link session.
+
+## 3.3 Triggers and hooks
+
+| From `MainActivity` | Saves and states | ROMs |
+|---|---|---|
+| `onResume` | `cloudUi.onForeground()` | `romUi.onForeground()` once started |
+| `onPause`, after the suspend export is queued | `cloudUi.onBackground()` (holds the service) | `romUi.onBackground()`; `RomTransferGate.gameLoaded = nativeIsPlaying()` |
+| save-flush drain, `"exited": true` | `cloudUi.onGameEjected(uri, core, stateWritten, saveCopied)` | gate cleared |
+| save-flush drain, `"suspended": true` | `cloudUi.onGameSuspended(...)` | |
+| game gone | `cloudUi.onGameEnded()` | `romUi.onGameEnded()` |
+| scan finished (`libraryReady`, B1) | `cloudUi.onLibraryReady(changed)` | |
+| network and VPN callbacks | `onNetwork()`, `onNetworkLost()` | `romUi.onNetwork()` |
+| folder picker | | `romUi.onFoldersChanged()` |
+| idle shelf | `cloudUi.onShelfIdle()` (asks KEEP SAVES IN SYNC?, then creates the channel) | |
+| launch | `restoreOnLaunch`, `cloudUi.beforeLaunch`, `cloudUi.states.beforeLaunch`; `LaunchGo.BACK` stops the launch | |
+
+The VPN callback watches `TRANSPORT_VPN` with other apps' networks included, because Tailscale can leave slot out of its tunnel.
+
+**Sleep (ST9):** `CloudAuto.onBackground` holds the service at once, sends after `BACK_MS`, and cancels if slot returns first.
+
+**Modes.** AUTOMATIC: everything. MANUAL: Sync Now, G1 (save and eject state of a game just downloaded) and G2 (launch with no local save); ejects only record *unsent*. OFF: no requests; a failed copy to the save folder is still remembered.
+
+## 3.4 State rules ST1 to ST12
+
+| Rule | What it does |
+|---|---|
+| **ST1** | An owed state is remembered (`S`) on the game loader at every eject or suspend that wrote one, with the pair (state sha, save sha), before any mode, lock or playing check. Every run looks at marked games. |
+| **ST2** | A state goes up only with its save: `CloudSync.stateHold` holds it while the game is *unsent*, or a pairing file (`.srm` and extras, not `.rtc`) is not at its cloud base or is missing here while the server is known to have one. It covers START NEW ANYWAY, failed save uploads and unanswered questions. |
+| **ST3** | States follow every run: `CloudStates.syncChanged(library, touched)`, one listing of `_states/<Core>` per core. A game is read only if its ETag differs, it is marked, an upload is pending, its save just moved, or an unknown manual state is listed. Eject states first, newest first. |
+| **ST4** | Save and state count as one thing: `sides(game, askServer)` gives `localAhead` and `cloudAhead`. A pull over state-only play, or a push over the cloud's, asks `ConflictReason.STATE_AHEAD`. With no save here and state play here, nothing is pulled and the launch decides. `cloudAhead` unknown lets the save go, and the cloud state is kept as `.a-` before replacement. |
+| **ST5** | The launch check returns a `StateLaunch`: `UpToDate`, `Newer` (taken without a question, C12), `NotHere` (`ANNOUNCED`, `UPLOADING`, `NOT_DOWNLOADED`), `Both`, `OtherRom`, `NotChecked`. It waits up to 5 s for the lock, has at least 2 s of its own, and up to 15 s to download. B and a timeout decline nothing. |
+| **ST6** | G1 and G2 bring the eject state in every mode but OFF, also while the first sync is open (`pullFor`). USE IT takes the paired state without a second question; START WITHOUT takes none. |
+| **ST7** | In AUTOMATIC, an eject or sleep announces the state first (`.next`). It is settled by the sidecar's sha or a newer state file by server time, and ignored after 14 days. An announcement newer than 10 minutes counts as *owed*; older, it is a line in Help. |
+| **ST8** | The sidecar records disc and ROM. Installing also writes `Saves/<rom id>.disc`. A state from another ROM version is not taken by itself. |
+| **ST9** | Sleep or Home without an eject uploads save and state after 5 s (`pushSnapshot`, upload only, allowed with a game loaded). This install's own snapshot is replaced without a `.a-` copy. Back in the game, `movedOn` warns if another device moved on. |
+| **ST10** | A failed copy to the save folder or states folder is reported (`ExportResult`); no pairing, and the game is left out of every sync (`uncopiedGames`) until a later copy works. |
+| **ST11** | `CloudStates.retire()` on account change: no base, mark or install afterwards; `incoming/` is tied to the account. |
+| **ST12** | Manual states run with light and full runs; sidecars and slot hashes are cached. Discs without a ROM identity upload but are not taken by themselves (GET IT ANYWAY in Cloud Copies). |
+
+With SYNC SAVE STATES off there is no state request, mark or announcement.
+
+## 3.5 Owed and icon
+`CloudStatusMachine.indicator`, first match: HIDDEN (off or no server), SYNCING (something runs), UNREACHABLE (offline or no answer), SYNCING (process start in AUTOMATIC), ERROR, ATTENTION (`pending > 0`), SYNCING (`byItself > 0`), NOT_SENT (`notSent` or an unfinished run), DONE, else HIDDEN.
+
+`CloudOwed.of` sorts into *by itself* (unsent, newer, downloaded, wanted, announced under 10 min, scheduled retry), *waiting* (`SaveQuestion`, `StateQuestion`, `Held`, `Uncopied`, `Stuck`, `Need`) and, in MANUAL, `notSent`. LEAVE IT stores one content sha (`A`).
+
+## 3.6 First sync, G1, G2, repair
+- **A1:** `firstSyncDone` is stored. Null (older install) falls back to "any base exists". It is set false before a G1 or G2 record and before a new account address. In AUTOMATIC the first sync shows no plan; differing files become questions.
+- **B2:** `pull` re-reads each planned key before the backup and fails with "this device's save changed meanwhile". A main save whose private mirror differs from both base and cloud is held for the launch.
+- **B3:** disc sets use the set's title for the save name, as the launch does; entries without a slot core are not save games.
+- **G1:** `pullMissing` pulls only when every key of the core is absent here.
+- **G2:** `NO SAVE FOUND`, with B and no answer going back to the shelf. With the server silent and a save known: `CLOUD SAVE NOT REACHED`.
+- **Launch lock wait** is 50 % of the budget for saves.
+- **Tailscale:** broadcast at most once per foreground session and once in 5 minutes, only with a tailnet host and a network. Needs `<package android:name="com.tailscale.ipn" />` in `<queries>`. Option START TAILSCALE, default on.
+
+## 3.7 Notification and keep-alive (T8)
+Channel `sync`, `IMPORTANCE_LOW`, no sound, vibration or badge; id `0x534c53`, shared by `SyncKeepAliveService` and `RomTransferService` (the last owner removes it). `FOREGROUND_SERVICE_DEFERRED`, at most one update a second, old channel `rom_sync` deleted. Hold count with a 10 minute limit, wake and Wi-Fi locks. Job `0x534c5255`: any network, not persisted. The channel is created on the idle shelf, not from the keep-alive path; `SyncNotifier.foreground` creates it if missing, because `startForeground` without one ends the app.
+
+## 3.8 ROM side (F1, F2, T4, T5)
+- Aliases: `md` = genesis, megadrive, megadrivejp; `psx` = ps1, playstation; `tgcd` = tg-cd, pcenginecd, pcengine-cd, pce-cd, pcecd, turbografx-cd, turbografxcd; also famicom, sfc/snesna, sgb, saturnjp/segasaturn, segadreamcast/dc, ngpc, wonderswan/wonderswancolor/wsc. Not aliases: `pcengine`, `tg16`, `segacd`, `sega32x`, `neogeocd`.
+- `RomFolderBinding`: exact name, else an alias not otherwise claimed, else a new folder under the server's name. A system's own folder has one *main* server folder and sub-folders for others. A second device folder of a shelf is not uploaded once the server has one.
+- Planner: same size and hash in a sibling folder is `ELSEWHERE` (no transfer, no removal record); different content is `NEEDS_YOU`; unreadable hash counts as different.
+- T5: `allowUpdate` for On demand, so `UPDATED_ON_SERVER` applies; nothing new is fetched or renamed. `update` items wait while a game is loaded.
+- Retry: items whose error starts "Network problem" up to `MAX_AUTO_RETRIES` 5; space pause lifts at `size - offset + 256 MiB`.
+- F2: NO ROM FOLDER, ROM FOLDER NOT AVAILABLE and Not enough space replace "Nothing to transfer".
+- CLI: `slot_roms.py` resolves another name when exactly one server folder matches (exit 4 otherwise).
+
+## 3.9 Server side (S1, S2)
+The watchdog and `check-server.ps1` are described at three levels in [tools/save-server/README.md](../tools/save-server/README.md). `server-control.ps1 stop` writes `config\stopped`; `setup_server.py` removes the boot task's run limit and lets it run on battery. The 72-hour default limit of `schtasks` tasks is a suspected cause of the server disappearing, **not confirmed** on the PC.
+
+## 3.10 Tests
+`AutoSyncPolicyTest`, `RomAutoPolicyTest`, `ReachTest`, `CloudSyncTest`, `CloudStatesRunTest`, `CloudStatesTraceTest` (E1 to E21 with two devices on one fake server), `CloudKnownTest`, `PullWantedTest`, `RomSystemsTest`, `RomFolderBindingTest`, `RomSyncPlanTest`, `SyncActivityTest`, `NotifierOwnersTest`; `test_watchdog.py`, `test_setup_server.py`, `test_powershell.ps1`; cargo tests for the suspend event. No test covers the Android glue.
+
+## 3.11 Dead ends and first attempts that were wrong
+- First draft of T7: states following only "runs that can have changed states" (a state changes without the save, so it has to be every run); a light state run assumed to exist (the old one cost at least two requests per game); G1 and G2 assumed to work through hooks that refuse in MANUAL and before the first sync.
+- "Slots 1 to 9 stay by hand" was wrong: Polaroids have synced since 3.0.19.
+- `IMPORTANCE_MIN` for the notification: not meant for foreground services.
+- Wake-on-LAN to start the PC: does not work through Tailscale.
+- Relying on the default-network callback for Tailscale: it does not report a VPN slot is left out of.
+- Android 12+ may hold a foreground notification back for 10 s, so most uploads never show one (intended).
+
+## 3.12 Known issues (from the spec's "As built" notes and P list)
+- If the server's ETags are opaque, or there is no announcement, a state uploaded without its sidecar stays `UPLOADING` until its own device returns.
+- A game with a `.srm` here whose extra file (`.nv`, `.mcr`) is only in the cloud, with newer state play here, stays held until the core writes that file; the launch question does not cover it.
+- BACK on a restore question leaves launch flags for the next launch. A trigger arriving during a question that ends in BACK is handled by the next trigger.
+- Side-by-side disc sets get no Clean Up Save Names offer.
+- A `[hash]` save name (after choosing another ROM folder) is a name no other device has; Clean Up Save Names repairs it by hand (P16).
+- When the save folder could not be read at launch there is no export, so no eject or sleep hook.
+- UNDO CLOUD STATE does not restore the disc number of the state it puts back.
+- `CloudUi.onGameExited`, `CloudUi.afterLibraryScan` and `CloudStatesUi.onGameExited` are unused leftovers.
+- A cancelled run waits for the next trigger.
+- Not built: sending from a new process when Android has closed slot (P14, needs an outbox with private copies); pulling saves while slot is closed (P11); looking in the other core's save folder (P4).

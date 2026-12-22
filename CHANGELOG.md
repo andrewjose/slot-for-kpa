@@ -2,6 +2,19 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.1.0-test13 (test build, not released)
+
+Turnkey sync. **Nothing here has been run on a device or on the server PC.** Details at three levels: `docs/turnkey-sync.md`; new and changed messages: `docs/turnkey-notices.md`.
+
+- **Saves and save states sync by themselves** when slot starts, comes back or gets a network, and after an eject or sleep. New setups are Automatic; Manual installs are asked once. Wait for Cloud Check is on by default.
+- **Eject on one device, continue on another:** a newer moment is taken at launch, or slot says why it can't be. A save is not replaced by itself over play that only exists in a save state.
+- **A downloaded game brings its save,** and a launch with no save here asks the cloud.
+- **Three messages for no network, Tailscale off and a silent server.** slot asks Tailscale to connect (Start Tailscale, on by default).
+- **Status icons show the work,** with a NOW line, WAITING FOR YOU, and one silent notification while slot finishes sending.
+- **ROM Sync** retries by itself, updates games already here in On demand, accepts other folder names for a system, and says when there is no ROM folder or no space.
+- **Server (`tools/save-server`, updated on the PC separately):** a watchdog task, a read-only `check-server.ps1`, and a boot task with no 72 hour limit.
+- **Limits:** if a device has no connection after an eject, the others can't know a newer moment exists. If Android has closed slot completely, what is left is sent at the next start.
+
 ## v3.1.0-test12 (test build, not released)
 
 Fixes from an independent review of test11's menus and messages (`docs/menu-unify/REVIEW-FABLE.md`). **Not yet seen on a device.**

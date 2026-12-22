@@ -1,5 +1,10 @@
 # RESUME: Neo Geo (Geolith libretro core only) in the slot AJ fork
 
+## TURNKEY SYNC (3.1.0-test13, updated 2026-12-22): built, not device-tested
+- STATE: spec `docs/onboarding/SPEC.md` (section 9 = progress, "As built" notes in section 8). WP1 to WP11 code is merged on `int/onboard`; docs (WP9) on `onboard/wp9`. Follow-up code work is on `onboard/final`. Spec section 9 records no green Checks round and no WP8 review.
+- DOCS: `docs/turnkey-sync.md` (three levels), `docs/turnkey-notices.md` (strings).
+- NEXT: Checks green, test APK (owner's go), device list in spec section 10. No release, no `versionName` change.
+
 ## ROM SYNC SPEC (Claude, 2026-12-18): branch `spec/rom-sync` (base wip/3.0.21-queue da86e02), docs only
 - Build-ready spec for ROM Sync + Server Library in `docs/rom-sync-spec/` (extends `docs/rom-sync-plan.md`). 16 WPs (`60-work-packages.md`), 135+ named tests, shared vectors (ignore 38, hash 6, units 7, match 20) checked by `python3 -I docs/rom-sync-spec/reference/check_vectors.py`.
 - Next: Andrew reviews `70-open-choices.md`; then WP rounds 1-6 (round 1: WP-1, WP-4, WP-7, WP-8). No code written yet.

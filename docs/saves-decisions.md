@@ -38,3 +38,11 @@ Process rules: commit with git -c user.name=andrewjose -c user.email=9953619+and
 - USE CLOUD SAVE followed by a launch check that asks shows the same "needs your choice" toast.
 - Queued automatic work re-checks the mode (and the pause) when it runs; SYNC NOW is unaffected.
 - Kept as is (Andrew's rule via the coordinator): an explicit CHOOSE SAVES answer is applied even if the game was paused after the question; documented, with the pause key (core + stem) and Share GBA Saves' mirrored core not being covered.
+
+## Turnkey sync (Andrew, 2026-12-22)
+- "I basically want everything as turnkey as possible all the time, so that when I boot up Slot or just like start Slot on any installed device, I always get the latest and greatest. Definitely for saves."
+- "When I say saves, I also mean states." and "especially the auto state."
+- Notification: "like a silent one so I don't get interrupted".
+- Status icon: "... should always reflect the current work that's happening."
+
+Built as `docs/onboarding/SPEC.md` (summary: `docs/turnkey-sync.md`). Choices made for him, each reversible (spec section 5), include: new setups are Automatic and Manual installs are asked once (C1); Automatic's first sync shows no plan (C2, replaces "first sync shows its plan" for Automatic); Wait for Cloud Check defaults to on (C3, replaces off); a newer state that goes with the save is taken without asking (C12, replaces the USE CLOUD STATE question); a save is not replaced by itself over state-only play (C13).

@@ -2,7 +2,9 @@
 
 Three levels in one file, as the project rule asks: (1) plain language for someone who just plays games, (2) for software engineers who do not know ROM hacking, (3) deep technical. Andrew's decisions are in `docs/saves-decisions.md`; the plan is `docs/plan-saves-3.0.17.md`; the save safety nets this builds on are in `docs/saves-export-backups.md`; the server is `tools/save-server/README.md`. Where the plan and the code differ, the code (and this file) is right.
 
-Status: **not verified on device.** The Kotlin is never compiled where it was written; CI compiles it and runs the JVM tests. The device checklist is at the end (section 4). A few behaviours below are marked *intended 3.0.17 behaviour*: they are being finished in code by a parallel change (rclone probe with a new-files-only fallback, one 2 s launch deadline, password retype when the server changes, MOVE refused by `save_server.py`). If you read the code and it still differs, the code has not caught up yet.
+Status: **not verified on device.** The Kotlin is never compiled where it was written; CI compiles it and runs the JVM tests. The device checklist is at the end (section 4).
+
+**Changed in 3.1.0-test13: [turnkey-sync.md](turnkey-sync.md)** describes automatic runs at start, return and network change, the new launch pages, the cloud icon and the notification. Where an older section here differs, that page wins.
 
 **3.0.18 changes** (Sync Mode, personal preset): the sections below describe the 3.0.17 behaviour as **AUTOMATIC** mode; section 1.1 (plain), 2.1 (engineer) and 3.11 (deep) say what MANUAL and the preset change, and section 4.5 has the extra checklist. **Safeguards** (3.0.18, G1-G6: shrink guard, RESTORE PREVIOUS, verify after upload, clock check, per-game pause, server size warning) are in section 6 at all three levels, with their checklist in 4.7.
 
@@ -16,16 +18,16 @@ Status: **not verified on device.** The Kotlin is never compiled where it was wr
 
 **What it does, in order:**
 - When you **eject a game**, slot. uploads that game's save in the background.
-- When you **start a game**, slot. takes a quick look (up to 10 seconds by default, never longer; OPTIONS > LAUNCH CHECK WAIT sets 2, 5, 10 or 20 s) to see whether the cloud has a newer save from another device. If it does and this device's save has not changed, it downloads it first. If the server cannot be reached, you see "Cloud saves not checked" and the game starts anyway. A dead server never stops you playing.
+- When slot. **starts, comes back or gets a network** (AUTOMATIC), it fetches newer saves. When you **start a game**, it also takes a quick look (up to 10 seconds by default; OPTIONS > LAUNCH CHECK WAIT sets 2, 5, 10 or 20 s). If the server cannot be reached and something is at stake, a page asks; otherwise the game starts with a notice.
 - **Sync Now** (Library > Saves > Cloud Saves) does the same for every game in your library.
 - It **never deletes** anything, on either side. If a save is missing on one side it is copied across, not removed on the other.
-- It does nothing while a game is running.
+- It does not fetch anything into a game that is running. It does send when the handheld sleeps in a game.
 
 **If two devices changed the same game.** Since 3.0.20 slot. always **asks you** (until 3.0.19 the newer save won by itself; see section 9), and whichever copy loses is kept: in the server's `_versions` folder, or in `_replaced` on the device. The choices are **Keep cloud**, **Keep this device**, or **Keep both** (you then say which becomes the current one; the other is kept as an old version on both sides).
 
 **First sync.** The first time, slot. shows a plan before it touches anything: "N saves on the server match games in your library. Restore N file(s) that are only on the server?" You confirm, then it runs.
 
-**Library > Saves > Cloud Saves.** Server address, user, password, device name, Sync Mode (Off / Manual / Automatic, see 1.1), Wait for cloud check (off by default: with it off the launch never waits, the check runs in the background and a newer cloud save is offered at the *next* launch), Test Connection, Sync Now, and a status line.
+**Library > Saves > Cloud Saves.** Server address, user, password, device name, Sync Mode (Off / Manual / Automatic, see 1.1), Wait for cloud check (on by default since 3.1.0-test13: with it off the launch never waits, the check runs in the background and a newer cloud save is offered at the *next* launch), Start Tailscale, Test Connection, Sync Now, and a status line.
 
 **Safety rules you can rely on.**
 - Only `https://` addresses work (the address `tailscale serve` gives your PC). A plain `http://` address is refused, except one that points at the device itself.
@@ -36,13 +38,15 @@ Status: **not verified on device.** The Kotlin is never compiled where it was wr
 ### 1.1 Sync Mode (3.0.18): Manual or Automatic
 
 Library > Saves > Cloud Saves > OPTIONS > **SYNC MODE** is one row that cycles **OFF, MANUAL, AUTOMATIC**.
-- **MANUAL (the default for a new setup).** slot. talks to the server only when you press **SYNC NOW**, **TEST CONNECTION**, or answer a **CHOOSE SAVES** question. It never looks at the cloud when you start a game, never uploads when you eject, never syncs by itself after a library scan, and never offers a cloud save at launch. Good when you want full control or the server is often off.
-- **AUTOMATIC.** Everything in the list above: eject uploads, launch checks, restore offers, background sync.
+- **MANUAL.** slot. talks to the server when you press **SYNC NOW** or **TEST CONNECTION**, when you answer a **CHOOSE SAVES** question, when a game has just been downloaded (to get its save) and when you start a game that has no save here. It does not check the cloud before other launches, upload when you eject or sync by itself.
+- **AUTOMATIC (the default for a new setup).** Runs by itself at start, return and network change, checks before a launch, uploads when you eject or sleep.
 - **OFF.** Nothing at all, not even SYNC NOW.
 - **A safety difference in MANUAL.** Because nothing checks the cloud when you start a game, slot. cannot know whether another device changed the save while you played. So if **both** this device and the cloud changed a game's save since the last sync, MANUAL always **asks** (Keep cloud / Keep this device / Keep both) and never lets the newer time decide. A change on only one side still syncs by itself when you press SYNC NOW.
-- Upgrading from 3.0.17: if Sync was ON you stay on AUTOMATIC; if it was OFF you stay OFF. Only new setups start on MANUAL.
+- Upgrading: a stored mode is never changed. An install on Manual with a server set is asked once, **KEEP SAVES IN SYNC?**
 
 ### 1.3 The cloud icon in the status bar (3.0.18)
+
+*Since 3.1.0-test13 the check means "nothing is owed", a plain cloud means something is not sent, and the slash shows as soon as the network is lost. Full order: [turnkey-sync.md](turnkey-sync.md) 3.5.*
 
 When sync mode is MANUAL or AUTOMATIC and a server is set, a small cloud shows in slot.'s status bar (the row with the clock, Wi-Fi and Bluetooth), left of the Wi-Fi icon. It tells you what the last sync did, so you do not have to open Cloud Saves to find out.
 - **Cloud with dots filling in:** a sync is running (SYNC NOW, an upload after eject, the background sync). A very quick sync still shows this for about a second.
@@ -156,6 +160,9 @@ Resolutions (`resolve`): `KeepCloud` replaces this device's (backed up, reason `
 First sync: while no SaveIndex entry has a `cloudBaseSha`, `syncAll` returns `NeedsFirstSyncConfirmation(FirstSyncPlan)` with `restore` (server only), `upload` (device only), `same`, `conflicts`, `remoteWithoutGame`. Nothing is written until the player confirms. Exit pushes return `NotStarted` until then. Launch checks `Proceed` during first sync.
 
 ### 3.4 Launch check
+
+*3.1.0-test13: the launch flow gained the pages in [turnkey-sync.md](turnkey-sync.md) 3.3 to 3.6, Wait for Cloud Check defaults to ON, a missing save is asked about in MANUAL too, and the save lock wait is 50 % of the budget (15 % before). Save states no longer share the budget (ST5).*
+
 
 `launchCheck(game, waitForCloud)` is for a game that **has** a local save (a game with none goes through `LaunchRestore`, where the cloud is the last `SaveSource`; precedence local, mirror, backup, cloud). Runs on `gameLoader` after `SaveUi.restoreOnLaunch`, before the normal import. `LocalIo` is re-entrant so it does not deadlock on that thread.
 - **Wait ON:** one `PROPFIND` depth 0 within the LAUNCH CHECK WAIT (3.0.20 G: 2/5/10/20 s, 10 s default since 3.0.21; was the fixed `DavTimeouts.LAUNCH_CHECK`). Remote unchanged vs base: proceed. Remote changed and local equals base: sync that one game now (download; `Pulled`). Both changed: proceed, mark stale (next sync asks). Unreachable or lock not obtained: `NotChecked`, mark stale if there was a base. *Intended 3.0.17 behaviour:* one 2 s deadline for the whole check including the lock wait and the download, rather than separate budgets.
@@ -272,7 +279,7 @@ Use a handheld with a few games that have real saves, and ideally a second devic
 10. **States: hand-over (3.0.18).** SYNC SAVE STATES on (OPTIONS) on both devices. On device A play a game, Save and Eject. Within a few seconds `data/slot-saves/_states/<Core>/<stem>.state.auto` and `.state.auto.meta` appear on the PC (the save upload is not delayed by it). On device B open slot. (or SYNC NOW): the save and the state come down; starting the game resumes at A's exact moment. Check Save Backups on B has a `cloud` backup of B's old save.
 11. **States: undo.** On B, Cloud Saves > OPTIONS shows UNDO CLOUD STATE (game). Tap it, start the game: it resumes from B's previous moment.
 12. **States: pairing.** Make the saves differ (play on B without syncing, then pick KEEP THIS DEVICE in the save conflict). The cloud state must NOT be taken on B (the game resumes from B's own state or starts from its save); the status line counts it as left alone.
-13. **States: launch offer.** WAIT FOR CLOUD CHECK on; eject on A, then on B start the game without syncing first: expect NEWER SAVE STATE with USE CLOUD STATE / KEEP THIS DEVICE'S, the question coming within the usual 2 s. With the server down the game starts within 2 s as before.
+13. **States: newer at launch.** Eject on A, then start the game on B: it resumes at A's moment and says `Resuming from <A>`, with no question. More cases: section 10 of [onboarding/SPEC.md](onboarding/SPEC.md).
 14. **States: big one.** A PlayStation game (about 1-2.5 MB compressed state) goes up and down; the debug log shows no out-of-memory and the transfer lines.
 15. **States: failed load.** Hard to force on purpose (needs a state from a different core build); if it happens, expect the toast "The cloud save state didn't load here..." and PUT IT BACK at the eject. The save must be unchanged.
 
@@ -280,8 +287,8 @@ Report failures with the toast text and the debug log lines tagged for cloud sav
 
 ### 4.5 Checklist for 3.0.18 (Sync Mode and preset)
 
-1. **Default.** Fresh setup: OPTIONS shows SYNC MODE: MANUAL. Press the row: OFF, then MANUAL, then AUTOMATIC (a toast says what each does).
-2. **MANUAL is quiet.** With MANUAL, start and eject a game with the server running: no "Cloud saves not checked", no upload (server file unchanged), no restore offer at launch for a game with no local save. Library rescan: no network.
+1. **Default.** Fresh setup: OPTIONS shows SYNC MODE: AUTOMATIC (3.1.0-test13). Press the row to change it.
+2. **MANUAL is quiet.** With MANUAL, start and eject a game that has a save here, with the server running: no upload and no check. A game with no save here may ask `NO SAVE FOUND`.
 3. **MANUAL sync.** SYNC NOW uploads the changed save and downloads a changed cloud one. TEST CONNECTION works. First sync plan still appears first.
 4. **MANUAL conflict.** Change the same game on two devices (the other device newer), SYNC NOW on this one: it asks (never auto newest-wins); KEEP BOTH keeps the loser in `_versions/`/`_replaced/`.
 5. **OFF.** SYNC MODE OFF: SYNC NOW says Sync mode is OFF; nothing else talks to the server either.
