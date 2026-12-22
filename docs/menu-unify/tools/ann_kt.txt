@@ -74,67 +74,67 @@ RU:165|Server Library missing from the build|E|Server Library is not in this bui
 RU:168|Server Library failed to open|E|Couldn't open the Server Library
 RU:206|Check Now: server unreachable|E|Server can't be reached
 RU:208|Check Now: nothing to do / stale list|N|"Nothing to transfer" ; "Server list is out of date / Only safe downloads were planned"
-SL:329|Server Library: Cancel on the running file|N|File cancelled / Its part is kept 7 days and resumes
-SL:336|Server Library: Cancel on a waiting file|N|$file removed from the queue
-SL:338|Cancel with nothing running|F|Nothing is transferring
-SL:345|Clear queue|F|Transfer queue cleared
-SL:785|Ignore: already ignored|F|Already ignored on this device
-SL:798|Ignore applied|N|$n games ignored on this device
-SL:807|Fetch Missing: nothing missing|F|Nothing is missing for $SYS
-SL:814|Get: planning|P|Busy state on the button strip ("Planning")
-SL:821|Get: no ROM folder for a system|E|No ROM folder for $SYS / Library > ROM Folder
-SL:833|Get: nothing to do|N|plan note, else "Already on this device"
-SL:842|Get: planning failed|E|Couldn't plan that / Nothing was changed
-SL:855|Sync folder: planning|P|Busy state on the button strip
-SL:859|Sync folder: no ROM folder|E|No ROM folder for $SYS / Library > ROM Folder
-SL:869|Sync folder: in step|F|$SYS matches the server
-SL:875|Sync folder: planning failed|E|Couldn't plan that / Nothing was changed
-SL:928|Run plan: conflict copies could not be renamed|E|$n files could not be renamed / They were left alone
-SL:960|Run plan: nothing to do|F|Nothing to transfer
-SL:962|Run plan: queued|N|$n files added to the queue
-SL:973|Run plan: start failed|E|Couldn't start the transfers
-SU:393|Any save job threw (export, import, clean up, backups)|E|Something went wrong / No save was deleted. See the Debug Log
-SU:470|Export: file picker failed|E|Couldn't open the file picker
-SU:486|Export: zip write failed|E|Couldn't write the zip / (reason, one line)
-SU:492|Export finished|N|"Exported $n saves and $m states" ; "No saves were found to export" (notes: line 2 "See the Debug Log for $k notes")
-SU:506|Import while a game is in|E|Eject the game first
-SU:642|Import: file picker failed|E|Couldn't open the file picker
-SU:659|Import from beside the games: none there|N|No saves found beside your games
-SU:663|Import from beside the games: none usable, but the page is gone|PAGE|Result page with one row per reason; this notice only when the window went away
-SU:682|Import: not a slot saves zip / unreadable / empty|E|Not a slot saves zip ; Couldn't read that file ; No saves in that file|`title`: "Not a slot saves zip" / "Couldn't read that file" / "No saves in that file"
-SU:735|Apply import while a game is in|E|Eject the game first
-SU:743|Apply import: zip unreadable the second time|E|Couldn't read the zip again / Nothing was changed
-SU:761|Import finished, but its page is gone|PAGE|Result page IMPORT DONE; this notice only when the window went away
-SU:830|Save Backups on a game slot keeps no saves for|E|No saves kept for this game
-SU:935|Back Up Now|N|"Backup saved" ; while playing: "Backup saved / From the last in-game save" ; "No save to back up yet" ; E "Couldn't back up / (reason)"
-SU:948|Restore while playing|E|Eject the game first / Then Select, Y on the shelf
-SU:974|Restore while playing (second check)|E|same as 739
-SU:979|Backup has no main save file|E|This backup has no save file
-SU:985|Restore finished|N|"Backup restored / The game uses it from the next start" ; E "Couldn't restore / (reason)"
-SU:994|Rename backup failed|E|Couldn't rename that backup
-SU:1002|Delete backup failed|E|Couldn't delete that backup
-SU:1053|Launch: missing save restored from slot's mirror|N|Save restored for $game
-SU:1057|Launch: mirror restore failed|E|Couldn't restore a save / (reason)
-SU:1130|Saves Next To My Games while playing|E|Eject the game first
-SU:1186|Folder picker failed|E|Couldn't open the folder picker
-SU:1195|Saves Next To My Games: a game runs, or the folder can't be made or opened|E|Eject the game first ; Couldn't create the "$name" folder ; Couldn't open the "$name" folder|`title`
-SU:1259|Apply while playing|E|Eject the game first
-SU:1271|Saves folder set up and copied (report.summary(), several counts)|PAGE|Result page with one row per count; OK|SiblingSavesFolder report.summary()
-SU:1311|Picked folder not usable|E|Couldn't use that folder / Choose it again
+SL:330|Server Library: Cancel on the running file|N|File cancelled / Its part is kept 7 days and resumes
+SL:337|Server Library: Cancel on a waiting file|N|$file removed from the queue
+SL:339|Cancel with nothing running|F|Nothing is transferring
+SL:346|Clear queue|F|Transfer queue cleared
+SL:786|Ignore: already ignored|F|Already ignored on this device
+SL:799|Ignore applied|N|$n games ignored on this device
+SL:808|Fetch Missing: nothing missing|F|Nothing is missing for $SYS
+SL:815|Get: planning|P|Planning, until the plan is ready
+SL:822|Get: no ROM folder for a system|E|No ROM folder for $SYS / Library > ROM Folder
+SL:834|Get: nothing to do|N|plan note, else "Already on this device"
+SL:843|Get: planning failed|E|Couldn't plan that / Nothing was changed
+SL:858|Sync folder: planning|P|Planning, until the plan is ready
+SL:862|Sync folder: no ROM folder|E|No ROM folder for $SYS / Library > ROM Folder
+SL:872|Sync folder: in step|F|$SYS matches the server
+SL:878|Sync folder: planning failed|E|Couldn't plan that / Nothing was changed
+SL:933|Run plan: conflict copies could not be renamed|E|$n files could not be renamed / They were left alone
+SL:965|Run plan: nothing to do|F|Nothing to transfer
+SL:967|Run plan: queued|N|$n files added to the queue
+SL:978|Run plan: start failed|E|Couldn't start the transfers
+SU:398|Any save job threw (export, import, clean up, backups)|E|Something went wrong / No save was deleted. See the Debug Log
+SU:479|Export: file picker failed|E|Couldn't open the file picker
+SU:495|Export: zip write failed|E|Couldn't write the zip / (reason, one line)
+SU:501|Export finished|N|"Exported $n saves and $m states" ; "No saves were found to export" (notes: line 2 "See the Debug Log for $k notes")
+SU:515|Import while a game is in|E|Eject the game first
+SU:651|Import: file picker failed|E|Couldn't open the file picker
+SU:668|Import from beside the games: none there|N|No saves found beside your games
+SU:672|Import from beside the games: none usable, but the page is gone|PAGE|Result page with one row per reason; this notice only when the window went away
+SU:691|Import: not a slot saves zip / unreadable / empty|E|Not a slot saves zip ; Couldn't read that file ; No saves in that file|`title`: "Not a slot saves zip" / "Couldn't read that file" / "No saves in that file"
+SU:744|Apply import while a game is in|E|Eject the game first
+SU:752|Apply import: zip unreadable the second time|E|Couldn't read the zip again / Nothing was changed
+SU:770|Import finished, but its page is gone|PAGE|Result page IMPORT DONE; this notice only when the window went away
+SU:839|Save Backups on a game slot keeps no saves for|E|No saves kept for this game
+SU:944|Back Up Now|N|"Backup saved" ; while playing: "Backup saved / From the last in-game save" ; "No save to back up yet" ; E "Couldn't back up / (reason)"
+SU:957|Restore while playing|E|Eject the game first / Then Select, Y on the shelf
+SU:983|Restore while playing (second check)|E|same as 739
+SU:988|Backup has no main save file|E|This backup has no save file
+SU:994|Restore finished|N|"Backup restored / The game uses it from the next start" ; E "Couldn't restore / (reason)"
+SU:1003|Rename backup failed|E|Couldn't rename that backup
+SU:1011|Delete backup failed|E|Couldn't delete that backup
+SU:1062|Launch: missing save restored from slot's mirror|N|Save restored for $game
+SU:1066|Launch: mirror restore failed|E|Couldn't restore a save / (reason)
+SU:1139|Saves Next To My Games while playing|E|Eject the game first
+SU:1195|Folder picker failed|E|Couldn't open the folder picker
+SU:1204|Saves Next To My Games: a game runs, or the folder can't be made or opened|E|Eject the game first ; Couldn't create the "$name" folder ; Couldn't open the "$name" folder|`title`
+SU:1268|Apply while playing|E|Eject the game first
+SU:1280|Saves folder set up and copied (report.summary(), several counts)|PAGE|Result page with one row per count; OK|SiblingSavesFolder report.summary()
+SU:1320|Picked folder not usable|E|Couldn't use that folder / Choose it again
 CS:590|Sync Now: no time left for the states|N|States not synced: time cap reached / Press Sync Now to continue
-CS:705|Launch: cloud state accepted, download starts|P|The launch wait screen says "Downloading save state"
-CS:706|Launch: resuming from the cloud state|N|Resuming from the cloud state
-CS:707|Launch: cloud state download failed|E|Couldn't get the cloud state / Starting as usual
-CS:739|After launch: the cloud state did not load (28 words)|N|Cloud state didn't load / Started from the save. Eject to undo
-CS:776|Options: Undo with nothing to undo|F|No cloud state to undo
-CS:784|Undo while playing|E|Eject the game first
-CS:792|Previous state put back|N|Previous state is back / $game
-CS:795|Put back failed|E|Couldn't put the state back / (reason)
-CS:863|A background run found new state questions (one notice a run)|E|$n games need your choice / Library > Saves > Cloud Saves
-CS:940|Restore Autosave while playing|E|Eject the game first
-CS:969|Autosave restored|N|Autosave restored / $game, $time
-CS:973|Autosave restore failed|E|Couldn't restore the autosave / (reason)
-CS:1013|States-only sync finished (report.summary())|N|States: $up up, $down down (zero parts left out)
+CS:705|Launch: cloud state accepted, download starts|P|Downloading the save state, until it is here or failed
+CS:711|Launch: resuming from the cloud state|N|Resuming from the cloud state
+CS:712|Launch: cloud state download failed|E|Couldn't get the cloud state / Starting as usual
+CS:744|After launch: the cloud state did not load (28 words)|N|Cloud state didn't load / Started from the save. Eject to undo
+CS:781|Options: Undo with nothing to undo|F|No cloud state to undo
+CS:789|Undo while playing|E|Eject the game first
+CS:797|Previous state put back|N|Previous state is back / $game
+CS:800|Put back failed|E|Couldn't put the state back / (reason)
+CS:868|A background run found new state questions (one notice a run)|E|$n games need your choice / Library > Saves > Cloud Saves
+CS:945|Restore Autosave while playing|E|Eject the game first
+CS:974|Autosave restored|N|Autosave restored / $game, $time
+CS:978|Autosave restore failed|E|Couldn't restore the autosave / (reason)
+CS:1018|States-only sync finished (report.summary())|N|States: $up up, $down down (zero parts left out)
 CU:199|Save Backups: Cloud Sync row, save name cannot be stored|E|Can't pause this game
 CU:729|Sync Now while playing|E|Eject the game first
 CU:730|Sync Now with mode OFF|E|Sync mode is Off / Change it in Options

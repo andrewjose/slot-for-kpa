@@ -132,6 +132,7 @@ class RomUiTextTest {
         check(RomUiText.ignoredCount(3), NoticeKind.NOTICE, "3 games ignored on this device")
         check(RomUiText.ignoredCount(1), NoticeKind.NOTICE, "1 game ignored on this device")
         check(RomUiText.nothingMissing("PSX"), NoticeKind.FLASH, "Nothing is missing for PSX")
+        assertEquals(Notice(NoticeKind.PROGRESS, "Planning", "", RomUiText.PLANNING_TOPIC), Notice.parse(RomUiText.planning()))
         check(RomUiText.noRomFolder("PSX"), NoticeKind.PROBLEM, "No ROM folder for PSX", "Library > ROM Folder")
         check(RomUiText.getNothing(null), NoticeKind.NOTICE, "Already on this device")
         check(RomUiText.getNothing("Already synced"), NoticeKind.NOTICE, "Already synced")

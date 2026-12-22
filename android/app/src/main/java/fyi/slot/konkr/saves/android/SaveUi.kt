@@ -47,6 +47,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
 import fyi.slot.konkr.ui.Notice
 import fyi.slot.konkr.ui.NoticeKind
 import fyi.slot.konkr.ui.SlotNotice
@@ -383,16 +384,24 @@ internal class SaveUi(
         Log.w(TAG, "$what: " + CloudNotices.reason(e.message ?: e.javaClass.simpleName))
     }
 
-    /** Runs [block] on the game loader; an exception is logged and toasted, then [onFail] runs on the UI thread. */
+    /**
+     * Runs [block] on the game loader; an exception is logged and toasted, then [onFail] runs on the UI thread. So it
+     * does, without a word, when the loader takes no more work: slot is closing.
+     */
     private fun work(what: String, onFail: () -> Unit = {}, block: () -> Unit) {
-        gameLoader.execute {
-            try {
-                block()
-            } catch (e: Exception) {
-                Log.e(TAG, "$what failed", e)
-                toast(SaveUiText.notice(NoticeKind.PROBLEM, "Something went wrong", "No save was deleted. See the Debug Log"))
-                ui { onFail() }
+        try {
+            gameLoader.execute {
+                try {
+                    block()
+                } catch (e: Exception) {
+                    Log.e(TAG, "$what failed", e)
+                    toast(SaveUiText.notice(NoticeKind.PROBLEM, "Something went wrong", "No save was deleted. See the Debug Log"))
+                    ui { onFail() }
+                }
             }
+        } catch (e: RejectedExecutionException) {
+            Log.w(TAG, "$what not started", e)
+            ui { onFail() }
         }
     }
 

@@ -70,6 +70,10 @@ internal object CloudNotices {
 
     fun flash(title: String): String = wire(NoticeKind.FLASH, title, "")
 
+    /** Work somebody waits for: it shows until SlotNotice.clear([topic]). */
+    fun progress(title: String, topic: String): String =
+        listOf(NoticeKind.PROGRESS.code, topic, clean(title), "").joinToString(Notice.SEPARATOR.toString())
+
     /** News about saves: kept until its turn, so "Syncing..." on screen can't outlast it. */
     fun news(title: String, hint: String = ""): String = wire(Notice.KEPT, title, hint)
 

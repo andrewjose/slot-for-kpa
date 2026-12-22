@@ -213,6 +213,7 @@ class ServerLibraryActivity : Activity() {
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
         loader.shutdownNow()
+        SlotNotice.clear(RomUiText.PLANNING_TOPIC)
         super.onDestroy()
     }
 
@@ -811,7 +812,7 @@ class ServerLibraryActivity : Activity() {
     private fun prepareGet(ids: Set<String>, batch: Boolean, title: String) {
         val idx = index ?: return
         val all = rows
-        toast("Planning...")
+        toast(RomUiText.planning())
         loader.execute {
             try {
                 val sel = all.filter { it.id in ids }
@@ -840,6 +841,8 @@ class ServerLibraryActivity : Activity() {
             } catch (e: Exception) {
                 Log.w(TAG, "Get planning failed: " + e.javaClass.simpleName, e)
                 toast(RomUiText.planFailed())
+            } finally {
+                ui.post { SlotNotice.clear(RomUiText.PLANNING_TOPIC) }
             }
         }
     }
@@ -852,7 +855,7 @@ class ServerLibraryActivity : Activity() {
 
     private fun prepareSync(sys: String) {
         val idx = index ?: return
-        toast("Planning...")
+        toast(RomUiText.planning())
         loader.execute {
             try {
                 if (!device.hasFolder(sys)) {
@@ -873,6 +876,8 @@ class ServerLibraryActivity : Activity() {
             } catch (e: Exception) {
                 Log.w(TAG, "Sync planning failed: " + e.javaClass.simpleName, e)
                 toast(RomUiText.planFailed())
+            } finally {
+                ui.post { SlotNotice.clear(RomUiText.PLANNING_TOPIC) }
             }
         }
     }

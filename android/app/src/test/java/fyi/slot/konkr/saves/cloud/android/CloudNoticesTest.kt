@@ -146,6 +146,11 @@ class CloudNoticesTest {
         assertEquals("no Zelda.srm to go with the download", CloudNotices.reason("no Zelda.srm to go with the download", "pc"))
     }
 
+    @Test fun workInProgressCarriesItsTopic() {
+        assertEquals(Notice(NoticeKind.PROGRESS, "Downloading the save state", "", "state"),
+            parse(CloudNotices.progress("Downloading the save state", "state")))
+    }
+
     @Test fun redactionLeavesTheWireFormAlone() {
         val wire = CloudNotices.redacted(CloudNotices.problem("Couldn't pull it", "E is the password")) { it.replace("E", "***") }
         val n = parse(wire)

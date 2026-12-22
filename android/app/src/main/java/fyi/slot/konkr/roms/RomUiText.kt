@@ -239,6 +239,12 @@ internal object RomUiText {
     /** Server Library: Get planned nothing; the plan's first note, or the default line. */
     fun getNothing(planNote: String?): String = wire("N", planNote ?: "Already on this device")
 
+    /** The topic of [planning]. */
+    const val PLANNING_TOPIC = "rom-plan"
+
+    /** Server Library: the plan of a Get or a Sync is being made; shows until its topic is cleared. */
+    fun planning(): String = "P\u001f" + PLANNING_TOPIC + "\u001fPlanning\u001f"
+
     /** Server Library: planning threw (Get or Sync folder). */
     fun planFailed(): String = wire("E", "Couldn't plan that", "Nothing was changed")
 

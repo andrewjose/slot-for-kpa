@@ -702,8 +702,13 @@ internal class CloudStatesUi(
             e.declineOffer(offer)
             return
         }
-        if (!offer.downloaded) toast("Downloading the save state...")
-        if (e.acceptOffer(offer)) toast(CloudNotices.news("Resuming from the cloud state"))
+        if (!offer.downloaded) toast(CloudNotices.progress("Downloading the save state", DOWNLOADING))
+        val taken = try {
+            e.acceptOffer(offer)
+        } finally {
+            ui { SlotNotice.clear(DOWNLOADING) }
+        }
+        if (taken) toast(CloudNotices.news("Resuming from the cloud state"))
         else toast(CloudNotices.problem("Couldn't get the cloud state", "Starting as usual"))
     }
 
@@ -1015,6 +1020,8 @@ internal class CloudStatesUi(
     }
 
     companion object {
+        /** The notice topic of a state download a launch waits for. */
+        private const val DOWNLOADING = "cloud-state-download"
         private const val TAG = "SlotCloud"
     }
 }
