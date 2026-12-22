@@ -77,6 +77,7 @@ import fyi.slot.konkr.ui.toast
 import fyi.slot.konkr.saves.LaunchWindow
 import fyi.slot.konkr.saves.android.SaveUi
 import fyi.slot.konkr.roms.RomTransferGate
+import fyi.slot.konkr.saves.android.LibraryCache
 import fyi.slot.konkr.roms.android.RomUi
 import fyi.slot.konkr.saves.cloud.android.CloudUi
 import android.hardware.input.InputManager
@@ -2084,7 +2085,7 @@ open class MainActivity : Activity() {
                         RomSource.isContainer(name) -> RomSource.archiveSaveFilename(name, ext)
                         // One memory card for all the discs, named after
                         // the game as RetroArch names an .m3u's.
-                        discSet != null -> discSet.title.takeIf { it.isNotBlank() }?.let { "$it.m3u" }
+                        discSet != null -> LibraryCache.discFileName(discSet.title)
                         else -> null
                     },
                     shareGbaSaves = storage.shareGbaSaves,

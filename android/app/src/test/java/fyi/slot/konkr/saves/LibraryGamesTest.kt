@@ -1,5 +1,8 @@
 package fyi.slot.konkr.saves
 
+import fyi.slot.konkr.Systems
+import fyi.slot.konkr.saves.android.LibraryCache
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -113,5 +116,76 @@ class LibraryGamesTest {
         assertEquals("Game", SaveNamesTsv.plainStem(rows, "game [1A2B3C4D]"))
         assertNull(SaveNamesTsv.plainStem(rows, "Game"))
         assertNull(SaveNamesTsv.plainStem(rows, "Unknown"))
+    }
+}
+
+/** B3: the library names a game's save as the launch does. */
+class LibraryGamesDiscSetTest {
+    private fun parse(json: String) = LibraryCache.parse(
+        JSONArray(json),
+        coreFolder = { _, ext -> Systems.coreFolder("", ext) },
+        saveStem = { _, _, stem -> stem },
+    )
+
+    /** MainActivity's launch: RetroArchStorage.target's stem of `discFileName(discSet.title)`. */
+    private fun launchStem(title: String) = LibraryCache.baseStem(LibraryCache.discFileName(title)!!)
+
+    @Test fun aDiscSetHasTheStemTheLaunchUses() {
+        val game = parse(
+            """[{"uri":"content://a/1","title":"Big Quest","filename":"Big Quest (Disc 1).chd","rom_ext":"chd",
+                "platform":"PSX","discs":["content://a/1","content://a/2"],
+                "disc_names":["Big Quest (Disc 1).chd","Big Quest (Disc 2).chd"]}]""",
+        ).single()
+        assertEquals("Big Quest", game.saveStem)
+        assertEquals(launchStem("Big Quest"), game.saveStem)
+        // The file name stays the lead disc's: downloaded games are matched by it.
+        assertEquals("Big Quest (Disc 1).chd", game.filename)
+    }
+
+    @Test fun aDotInADiscSetTitleStays() {
+        val game = parse(
+            """[{"uri":"content://a/1","title":"Vol. 2","filename":"Vol. 2 (Disc 1).chd","platform":"PSX",
+                "discs":["content://a/1"]}]""",
+        ).single()
+        assertEquals("Vol. 2", game.saveStem)
+    }
+
+    @Test fun anM3uGameIsUnchanged() {
+        val game = parse(
+            """[{"uri":"content://a/3","title":"Long Road","filename":"Long Road.m3u","platform":"PSX",
+                "discs":["content://a/4","content://a/5"]}]""",
+        ).single()
+        assertEquals("Long Road", game.saveStem)
+    }
+
+    @Test fun withoutUsableDiscsOrATitleTheFileNameCounts() {
+        val games = parse(
+            """[{"uri":"content://a/6","title":"Other","filename":"One Disc.chd","platform":"PSX"},
+                {"uri":"content://a/7","title":"Other","filename":"No Uris.chd","platform":"PSX","discs":["x"]},
+                {"uri":"content://a/8","title":" ","filename":"No Title.chd","platform":"PSX","discs":["content://a/8"]}]""",
+        )
+        assertEquals(listOf("One Disc", "No Uris", "No Title"), games.map { it.saveStem })
+    }
+
+    @Test fun aPs2OrSaturnChdIsNotASaveGame() {
+        val games = parse(
+            """[{"uri":"content://a/1","filename":"Two.chd","rom_ext":"chd","platform":"PS2"},
+                {"uri":"content://a/2","filename":"Ring.chd","rom_ext":"chd","platform":"SATURN"},
+                {"uri":"content://a/3","filename":"Pocket.chd","rom_ext":"chd","platform":"PSP"},
+                {"uri":"content://a/4","filename":"Swirl.chd","rom_ext":"chd","platform":"DREAMCAST"},
+                {"uri":"content://a/5","filename":"Disc.chd","rom_ext":"chd","platform":"PSX"}]""",
+        )
+        assertEquals(listOf("content://a/5"), games.map { it.uri })
+    }
+
+    @Test fun discTitlesAreByUri() {
+        val titles = LibraryCache.discTitles(
+            JSONArray(
+                """[{"uri":"content://a/1","title":"Set","discs":["content://a/1"]},
+                    {"uri":"content://a/2","title":"Plain"}]""",
+            ),
+        )
+        assertEquals(mapOf("content://a/1" to "Set"), titles)
+        assertNull(titles["content://a/2"])
     }
 }
