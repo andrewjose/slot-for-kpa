@@ -337,6 +337,11 @@ class CloudStatesTraceTest {
 
     @Test fun e5NoTimeLeftOrAFailureIsNeverUpToDate() = rows {
         val (a, b) = pair()
+        dav.fail = { _, p -> if (p.endsWith(".next")) DavFailure.Network("cut") else null }
+        assertEquals(NotCheckedWhy.UNREACHABLE, (b.launch() as StateLaunch.NotChecked).why) // an announcement was not seen
+        dav.fail = { _, _ -> null }
+        assertEquals(StateLaunch.UpToDate(), b.launch())
+        b.playing = false
         a.eject("S1", "T1")
         tick()
         b.sync.syncAll(LibraryIndex(listOf(game))) // the new save is here, its state is not
