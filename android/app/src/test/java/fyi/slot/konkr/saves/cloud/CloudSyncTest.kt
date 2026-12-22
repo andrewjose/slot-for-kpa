@@ -62,6 +62,10 @@ class CloudSyncTest {
         var nano = 0L
         val marksFile = File(tmp.newFolder(), "cloud-marks.tsv")
         val pausedSet = HashSet<String>()
+        /** The stored first-sync flag (null: never stored) and every value stored. */
+        var firstSyncFlag: Boolean? = null
+        val firstSyncStored = ArrayList<Boolean>()
+        val known = CloudKnown(null)
         val clockChecks = ArrayList<Long?>()
         var sync = newSync()
 
@@ -73,6 +77,9 @@ class CloudSyncTest {
             initialClockSkewMs = initialSkew,
             onClockCheck = { clockChecks.add(it) },
             launchBudgetMs = { budgetMs },
+            firstSyncDone = { firstSyncFlag },
+            onFirstSync = { firstSyncFlag = it; firstSyncStored.add(it) },
+            known = known,
         )
 
         /** slot was killed and starts again: only what is on disk (and the server) is left. */
@@ -2155,5 +2162,85 @@ class CloudSyncTest {
         assertFalse(follows)
         val runs = rc.run(0L) { fyi.slot.konkr.saves.cloud.android.CloudUiText.statesFollow(null ?: CancelScope.stopped(), null) }
         assertTrue(runs)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // A1: the first-sync flag
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun a1AnUpgradedInstallWithBasesStoresThatTheFirstSyncIsOver() {
+        val dev = Device()
+        dev.index.update(dev.game.primaryKey) { it.copy(cloudBaseSha = "x") }
+        assertTrue(dev.firstSyncStored.isEmpty()) // the engine was made before the base
+        dev.restart()
+        assertEquals(listOf(true), dev.firstSyncStored)
+        assertFalse(dev.sync.isFirstSync())
+    }
+
+    @Test fun a1WithoutBasesNothingIsStoredAndAHeldFlagSurvivesABase() {
+        val dev = Device()
+        dev.restart()
+        assertTrue(dev.firstSyncStored.isEmpty())
+        dev.sync.holdFirstSyncOpen()
+        assertEquals(false, dev.firstSyncFlag)
+        dev.index.update(dev.game.primaryKey) { it.copy(cloudBaseSha = "x") }
+        dev.restart()
+        assertTrue(dev.sync.isFirstSync()) // MANUAL still shows its plan
+        assertTrue(dev.syncAll() is SyncOutcome.Done)
+        assertEquals(false, dev.firstSyncFlag) // an unconfirmed run does not end it
+    }
+
+    @Test fun a1HoldingAfterTheFirstSyncChangesNothing() {
+        val dev = Device()
+        dev.establish("A")
+        assertEquals(true, dev.firstSyncFlag)
+        dev.sync.holdFirstSyncOpen()
+        assertEquals(true, dev.firstSyncFlag)
+    }
+
+    @Test fun a1AConfirmedRunEndsTheFirstSync() {
+        val dev = Device()
+        dev.local("A")
+        dev.done(dev.syncAll(confirmed = true))
+        assertEquals(listOf(false, true), dev.firstSyncStored)
+    }
+
+    @Test fun a1AConfirmedRunWithEveryFileInQuestionStillEndsIt() {
+        val dev = Device()
+        dev.local("here")
+        dev.remote("there")
+        val report = dev.done(dev.syncAll(confirmed = true))
+        assertEquals(1, report.conflicts.size)
+        assertTrue(report.pushed.isEmpty() && report.pulled.isEmpty())
+        assertEquals("here", dev.localText())
+        assertEquals("there", dev.remoteText())
+        assertFalse(dev.sync.isFirstSync())
+    }
+
+    @Test fun a1ARunStoppedBeforeTheFirstCoreKeepsItOpen() {
+        val dev = Device()
+        dev.local("A")
+        dev.dav.fail = { method, _ -> if (method == "PUT") { dev.playing = true; null } else null }
+        dev.addGame("Two.gba", "mGBA")
+        dev.local("B", g = dev.games[1])
+        dev.done(dev.syncAll(confirmed = true)) // a game starts after the first upload
+        assertEquals(listOf(false), dev.firstSyncStored)
+        assertTrue(dev.sync.isFirstSync())
+    }
+
+    @Test fun a1ARunWhoseListingsAllFailKeepsItOpen() {
+        val dev = Device()
+        dev.local("A")
+        dev.remote("A")
+        dev.dav.fail = { method, path -> if (method == "PROPFIND" && path == "slot-saves/mGBA") DavFailure.Network("x") else null }
+        dev.done(dev.syncAll(confirmed = true))
+        assertTrue(dev.sync.isFirstSync())
+    }
+
+    @Test fun a1ARetiredEngineStoresNoFlag() {
+        val dev = Device()
+        dev.sync.retire()
+        dev.sync.holdFirstSyncOpen()
+        assertTrue(dev.firstSyncStored.isEmpty())
     }
 }

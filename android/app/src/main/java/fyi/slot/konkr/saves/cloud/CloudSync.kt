@@ -629,6 +629,9 @@ internal class CloudMarks(private val file: File?) {
  * @param isPlaying true while a game runs or is launching.
  * @param marks per-game launch marks (give it a file under filesDir so they survive restarts).
  * @param log debug log lines; never contain credentials (DavFailure details do not).
+ * @param firstSyncDone the stored first-sync flag ([CloudPrefs.firstSyncDone]); null = never stored, then "some
+ *   file has a base" says the first sync is over.
+ * @param onFirstSync stores that flag. Never called by a retired engine.
  */
 internal class CloudSync(
     private val dav: WebDavApi,
@@ -665,6 +668,10 @@ internal class CloudSync(
     private val onClockCheck: (Long?) -> Unit = {},
     /** 3.0.20 (G): the launch check's whole budget in ms (OPTIONS > LAUNCH CHECK BUDGET; [LaunchBudget]). */
     private val launchBudgetMs: () -> Long = { LaunchBudget.DEFAULT },
+    private val firstSyncDone: () -> Boolean? = { null },
+    private val onFirstSync: (Boolean) -> Unit = {},
+    /** The games known to have a save on the server (give it a file under filesDir). */
+    private val known: CloudKnown = CloudKnown(null),
 ) {
     private val lock = ReentrantLock()
 
@@ -686,6 +693,38 @@ internal class CloudSync(
 
     /** 3.0.20 (E): exit pushes queued or running per game (core TAB stem): the state push waits for them. */
     private val exitQueued = ConcurrentHashMap<String, Int>()
+
+    init {
+        // An install from before the flag that has synced already: its first sync is over.
+        if (storedFirstSync() == null && anyBase()) storeFirstSync(true)
+    }
+
+    private fun anyBase(): Boolean = index.all().any { it.cloudBaseSha != null }
+
+    private fun storedFirstSync(): Boolean? = try {
+        firstSyncDone()
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun storeFirstSync(done: Boolean) {
+        synchronized(retireLock) {
+            if (retired) return
+            try {
+                onFirstSync(done)
+            } catch (e: Exception) {
+                // the glue's bookkeeping never stops a sync
+            }
+        }
+    }
+
+    /**
+     * Call before anything records a base outside a confirmed sync (G1, G2, a hand pull): while the first sync is
+     * still open this stores that it is, so the new base does not end it and MANUAL still shows its plan.
+     */
+    fun holdFirstSyncOpen() {
+        if (isFirstSync()) storeFirstSync(false)
+    }
 
     /** The cloud as a SaveSource (last in the launch precedence list), within the current LAUNCH CHECK BUDGET. */
     val source: CloudSource get() = CloudSource(dav, LaunchBudget.timeouts(launchBudgetMs()))
@@ -857,8 +896,11 @@ internal class CloudSync(
         return null
     }
 
-    /** True until some file has a cloud base: the next Sync Now shows the first-sync plan. */
-    fun isFirstSync(): Boolean = index.all().none { it.cloudBaseSha != null }
+    /**
+     * True until the first sync is over: the next Sync Now shows its plan. The stored flag says so; without one,
+     * until some file has a cloud base.
+     */
+    fun isFirstSync(): Boolean = storedFirstSync()?.not() ?: !anyBase()
 
     /** Conflicts waiting for the player's choice (from any sync), oldest first. */
     fun pendingConflicts(): List<CloudConflict> = synchronized(pending) { pending.values.toList() }
@@ -884,9 +926,12 @@ internal class CloudSync(
                 }
                 if (plan.needsConfirmation) return SyncOutcome.NeedsFirstSyncConfirmation(plan)
             }
+            val firstRun = confirmedFirstSync && isFirstSync()
+            if (firstRun) storeFirstSync(false) // open until this run got somewhere, even if it is killed half way
             val run = Run(dav, forLaunch = false)
             run.report.clockSkewMs = clockSkewMs
             val outcome = runAll(library, run)
+            if (firstRun && outcome is SyncOutcome.Done && run.endsFirstSync()) storeFirstSync(true)
             if (outcome is SyncOutcome.Done) {
                 writeDeviceFile(run.report)
                 lastReport = run.report
@@ -1009,6 +1054,7 @@ internal class CloudSync(
             return when (result) {
                 is RestoreResult.Done -> {
                     if (copy.current) {
+                        holdFirstSyncOpen()
                         recordBase(key, sha256Hex(f.bytes), f.etag ?: copy.etag)
                         // U8: this device now holds the cloud copy: no question or unchecked mark is left for it.
                         forget(key)
@@ -1394,6 +1440,17 @@ internal class CloudSync(
     /** One sync run: its client, its report and a per-run cache of local folder listings. */
     private class Run(val dav: WebDavApi, val forLaunch: Boolean) {
         val report = SyncReport()
+
+        /** For the first-sync flag: core folders gone through to the end, and whether any was not. */
+        var coresHandled = 0
+        var coresFailed = 0
+        var gameStarted = false
+        var games = 0
+
+        /** A confirmed first sync is over unless it was stopped, or failed, before one core folder was handled. */
+        fun endsFirstSync(): Boolean =
+            games > 0 && (coresHandled > 0 || (report.stopped == null && !gameStarted && coresFailed == 0))
+
         private val listings = IdentityHashMap<SaveStore, HashMap<String, Map<String, SaveStore.Entry>>>()
 
         fun localEntries(location: SaveLocation): Map<String, SaveStore.Entry> =
@@ -2139,6 +2196,7 @@ internal class CloudSync(
         }
         val groups = syncableGames(library).groupBy { it.core }
         var remaining = groups.values.sumOf { it.size }
+        run.games = remaining
         for ((core, games) in groups) {
             CancelScope.stopped()?.let { return stopRun(run, it, remaining) }
             val listing: Map<String, DavEntry> = if (core in remoteCores) {
@@ -2146,6 +2204,7 @@ internal class CloudSync(
                     is DavOk -> l.value
                     is DavFailure -> {
                         run.error("$core: $l")
+                        run.coresFailed++
                         remaining -= games.size
                         continue
                     }
@@ -2163,6 +2222,7 @@ internal class CloudSync(
                 CancelScope.stopped()?.let { return stopRun(run, it, remaining) }
                 remaining--
                 if (isPlaying()) {
+                    run.gameStarted = true
                     run.error("a game started; the sync stopped")
                     return SyncOutcome.Done(run.report)
                 }
@@ -2177,6 +2237,7 @@ internal class CloudSync(
                 execute(plan, run, attempt = 0)
                 afterGame(game, run, before)
             }
+            run.coresHandled++
         }
         return SyncOutcome.Done(run.report)
     }
