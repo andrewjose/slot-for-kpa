@@ -107,7 +107,7 @@ class RomSyncPagesTest {
         var added = 0
         val page = RomPages.ignore(state, object : RomIgnoreActions {
             override fun add() { added++ }
-            override fun test() {}
+            override fun test(nav: PageNav) {}
             override fun askRemove(nav: PageNav, rule: String) { done.add("remove $rule") }
             override fun serverList(nav: PageNav) {}
             override fun builtInList(nav: PageNav) {}
@@ -129,6 +129,18 @@ class RomSyncPagesTest {
         c.onBack!!.invoke(nav)
         assertEquals(listOf("prompt New Rule", "remove *.sav", "leave"), done)
         assertTrue(c.faults().toString(), c.faults().isEmpty())
+    }
+
+    @Test fun aLongTestResultGetsItsOwnPage() {
+        val state = RomIgnoreState(emptyList(), emptyList())
+        RomPages.showTest(nav, state, "gba/A.sav: kept (no rule matches)")
+        assertEquals("gba/A.sav: kept (no rule matches)", state.message)
+        assertTrue(opened.isEmpty())
+        val long = "psx/Some Folder/Another/disc.sav: skipped because folder psx/Some Folder is skipped by device rule 3. " +
+            "A ! rule cannot bring back a file inside a skipped folder."
+        RomPages.showTest(nav, state, long)
+        assertNull(state.message)
+        assertEquals(long, opened.single().content().body)
     }
 
     @Test fun removeRuleStartsOnCancel() {

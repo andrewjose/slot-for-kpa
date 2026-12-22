@@ -1,5 +1,6 @@
 package fyi.slot.konkr.roms
 
+import fyi.slot.konkr.ui.PageContent
 import fyi.slot.konkr.ui.PageNav
 import fyi.slot.konkr.ui.SlotPage
 import java.util.Locale
@@ -88,7 +89,7 @@ internal object RomPages {
             state.testPath = it
             state.message = null
         }
-        action("TEST THE PATH") { act.test() }
+        action("TEST THE PATH") { act.test(this) }
         state.rules.forEachIndexed { i, line ->
             val error = state.invalid.firstOrNull { line.trim() in it }
             card(listOf(line, error ?: "Tap to remove"), key = "rule:$i") { act.askRemove(this, line) }
@@ -104,6 +105,15 @@ internal object RomPages {
             action("CANCEL") { back() }
             danger("REMOVE") { remove() }
         }
+
+    /** What a test of a path found: in the note's two lines when it fits, else on a page of its own. */
+    fun showTest(nav: PageNav, state: RomIgnoreState, result: String) {
+        if (PageContent.wrappedLines(result, PageContent.NOTE_CHARS) <= 2) state.message = result
+        else {
+            state.message = null
+            nav.open(rulesText("rom-rules-test", "TEST A PATH", result))
+        }
+    }
 
     /** A list to read, of any length: no rows, so it opens at its top; B goes back. */
     fun rulesText(id: String, title: String, text: String) = SlotPage.question(id, title) { body(text) }
@@ -280,7 +290,7 @@ internal class RomIgnoreState(var rules: List<String>, var invalid: List<String>
 
 internal interface RomIgnoreActions {
     fun add()
-    fun test()
+    fun test(nav: PageNav)
     fun askRemove(nav: PageNav, rule: String)
     fun serverList(nav: PageNav)
     fun builtInList(nav: PageNav)

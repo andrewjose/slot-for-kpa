@@ -170,9 +170,10 @@ internal class RomSettingsPage(
                     rules.testPath = ""
                 }
 
-                override fun test() {
+                override fun test(nav: PageNav) {
                     val t = rules.testPath.trim()
-                    rules.message = if (t.isEmpty()) RomUiText.TYPE_PATH else romUi.ignoreSet().explain(t)
+                    if (t.isEmpty()) rules.message = RomUiText.TYPE_PATH
+                    else RomPages.showTest(nav, rules, romUi.ignoreSet().explain(t))
                 }
 
                 override fun askRemove(nav: PageNav, rule: String) {
