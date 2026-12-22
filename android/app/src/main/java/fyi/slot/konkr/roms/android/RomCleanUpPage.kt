@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
 import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.roms.RomBindings
 import fyi.slot.konkr.roms.RomCleanUp
 import fyi.slot.konkr.roms.RomCleanUpItem
 import fyi.slot.konkr.roms.RomCleanUpResult
@@ -136,11 +137,17 @@ internal class RomCleanUpPage(
      * there, its folder grant is still held and it lists at least one entry. Folders are looked up once per call.
      */
     private fun rootCheck(): (String) -> Boolean {
-        val folders = try { RomLocal.folders(activity, RomRuntime.romRoots(activity)) } catch (e: Exception) { emptyMap() }
+        val folders = try {
+            RomRuntime.core(activity).deviceFolders(store.loadServerIndex().value?.data(), false).folders
+        } catch (e: Exception) {
+            emptyMap<String, RomSystemFolder>()
+        }
+        val bound = folders.mapValues { it.value.bound }
         val seen = HashMap<String, Boolean>()
         return { sys ->
             seen.getOrPut(sys) {
-                val f = folders[sys.lowercase(Locale.ROOT)]
+                // after a server rename the index still names the old folder: check the shelf's folder
+                val f = RomBindings.cleanUpFolder(sys, bound)?.let { folders[it.dir] }
                 f != null && try { RomLocal.canRead(activity, f.tree) && RomLocal.hasEntries(activity, f) } catch (e: Exception) { false }
             }
         }

@@ -30,6 +30,9 @@ internal class RomSyncPrefs(private val store: KeyValueStore, private val sets: 
         const val K_PUSH_ANSWERED = "push_answered"
         internal const val K_MODE = "mode_"
         internal const val K_PUSH_SNOOZE = "push_snooze_"
+        const val K_LAST_FAIL = "last_fail_ms"
+        const val K_LAST_FAIL_CAUSE = "last_fail_cause"
+        internal const val K_OWN_DIR = "own_dir_"
 
         /** The values the Server Library reads: auto, on-demand, off. */
         fun prefValue(m: RomMode): String = when (m) {
@@ -66,10 +69,41 @@ internal class RomSyncPrefs(private val store: KeyValueStore, private val sets: 
         get() = store.getString(K_LAST_CHECK)?.toLongOrNull()
         set(v) { if (v == null) store.remove(K_LAST_CHECK) else store.putString(K_LAST_CHECK, v.toString()) }
 
-    /** The mode of [dir] (any case): the stored one, else the D3 default. */
+    /** When the last check got no fresh list, or null when the latest one did. */
+    val lastFailMs: Long? get() = store.getString(K_LAST_FAIL)?.toLongOrNull()
+    val lastFailCause: RomFailCause? get() = RomFailCause.parse(store.getString(K_LAST_FAIL_CAUSE))
+
+    /** A check ended: [cause] null when the list was fresh. */
+    fun noteCheck(cause: RomFailCause?, nowMs: Long) {
+        if (cause == null) {
+            store.remove(K_LAST_FAIL)
+            store.remove(K_LAST_FAIL_CAUSE)
+        } else {
+            store.putString(K_LAST_FAIL, nowMs.toString())
+            store.putString(K_LAST_FAIL_CAUSE, cause.name)
+        }
+    }
+
+    /** By shelf: the server folder that uses a system's own ROM folder itself (`own_dir_<shelf>`). */
+    fun mainDirs(): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (shelf in RomSystems.SHELVES) store.getString(K_OWN_DIR + shelf)?.let { out[shelf] = it }
+        return out
+    }
+
+    fun setMainDirs(dirs: Map<String, String>) {
+        for ((shelf, dir) in dirs) if (store.getString(K_OWN_DIR + shelf) != dir) store.putString(K_OWN_DIR + shelf, dir)
+    }
+
+    /**
+     * The mode of [dir] (any case): the stored one, else the one stored for slot's own name of its shelf (a server
+     * folder `genesis` follows what was chosen for `md`), else the D3 default.
+     */
     fun mode(dir: String): RomMode {
         val d = dir.lowercase(Locale.ROOT)
-        return parsePref(store.getString(K_MODE + d)) ?: RomUiText.defaultMode(d)
+        return parsePref(store.getString(K_MODE + d))
+            ?: RomSystems.platformOf(d)?.let { parsePref(store.getString(K_MODE + it)) }
+            ?: RomUiText.defaultMode(d)
     }
 
     fun setMode(dir: String, mode: RomMode) {

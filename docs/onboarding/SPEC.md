@@ -671,7 +671,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 - [ ] Round 1 Checks green
 - [x] WP4 Python names (branch `onboard/wp4`)
 - [ ] WP6 cloud glue; [ ] reviewed
-- [ ] WP7 ROM glue
+- [x] WP7 ROM glue (branch `onboard/wp7`; Android classes compiled by Checks only, nothing run on a device)
 - [ ] Round 2 Checks green
 - [ ] WP8 wiring; [ ] reviewed
 - [ ] Round 3 Checks green

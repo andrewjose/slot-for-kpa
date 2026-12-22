@@ -3,8 +3,8 @@ package fyi.slot.konkr.roms.android
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
-import fyi.slot.konkr.roms.ROM_SLOT_SYSTEMS
-import fyi.slot.konkr.roms.RomHash
+import fyi.slot.konkr.roms.RomGathered
+import fyi.slot.konkr.roms.RomIndexData
 import fyi.slot.konkr.roms.RomLocalFile
 import fyi.slot.konkr.roms.RomTargets
 import java.util.Locale
@@ -31,16 +31,42 @@ internal class ServerLibraryDevice(private val ctx: Context) {
      * never lists, uploads from or downloads into another folder than Auto-sync does. Looked up again after
      * [FOLDERS_TTL_MS], so one listing pass asks the folders once and a newly chosen folder counts at the next one.
      */
-    @Volatile private var foldersCache: Pair<Long, Map<String, RomSystemFolder>>? = null
+    @Volatile private var foldersCache: Pair<Long, RomDeviceFolders>? = null
 
-    private fun folders(): Map<String, RomSystemFolder> {
+    /** The listing the folders are bound for; null until the screen has one (then the stored copy). */
+    @Volatile private var listing: Pair<RomIndexData, Boolean>? = null
+
+    private val core get() = RomRuntime.core(ctx)
+
+    /** The screen's listing: the folders follow its server folder names. [fresh]: just fetched. */
+    fun setListing(data: RomIndexData, fresh: Boolean) {
+        listing = Pair(data, fresh)
+        foldersCache = null
+    }
+
+    private fun bound(): RomDeviceFolders {
         val now = System.nanoTime() / 1_000_000L
         val c = foldersCache
         if (c != null && now - c.first < FOLDERS_TTL_MS) return c.second
-        return RomLocal.folders(ctx, RomRuntime.romRoots(ctx)).also { foldersCache = now to it }
+        val l = listing
+        val data = l?.first ?: try { core.store.loadServerIndex().value?.data() } catch (e: Exception) { null }
+        return core.deviceFolders(data, l?.second == true).also { foldersCache = now to it }
     }
 
-    private fun folder(sys: String): RomSystemFolder? = folders()[sys.lowercase(Locale.ROOT)]
+    private fun folder(sys: String): RomSystemFolder? = bound().folders[sys.lowercase(Locale.ROOT)]
+
+    /** True when the ROM folder of [sys]'s shelf is chosen but can't be read now. */
+    fun unreadable(sys: String): Boolean = try {
+        fyi.slot.konkr.roms.RomSystems.platformOf(sys) in bound().unreadable
+    } catch (e: Exception) {
+        true
+    }
+
+    /** Server folder to the name on this device, where they differ. */
+    fun deviceDirs(): Map<String, String> = try { bound().deviceDirs } catch (e: Exception) { emptyMap() }
+
+    /** The planner's local files, siblings and root states for [systems]: the sync passes' own rule. */
+    fun gather(systems: Collection<String>): RomGathered = bound().gather(ctx, systems.map { it.lowercase(Locale.ROOT) }) { true }
 
     /**
      * The slot systems whose folder on this device holds at least one file or folder (hidden names aside): a system's
@@ -49,9 +75,8 @@ internal class ServerLibraryDevice(private val ctx: Context) {
      */
     fun deviceSystems(): List<String> {
         val out = java.util.TreeSet<String>()
-        val all = try { folders() } catch (e: Exception) { return emptyList() }
-        for (sys in ROM_SLOT_SYSTEMS) {
-            val f = all[sys] ?: continue
+        val all = try { bound().folders } catch (e: Exception) { return emptyList() }
+        for ((sys, f) in all) {
             if (RomLocal.hasEntries(ctx, f)) out.add(sys)
         }
         return out.toList()
@@ -66,6 +91,8 @@ internal class ServerLibraryDevice(private val ctx: Context) {
         val rest = path.substringAfter('/', "")
         if (rest.isEmpty()) return null
         val f = try { folder(sys) } catch (e: Exception) { null } ?: return null
+        // never into the sub-folder that belongs to another server folder
+        if (!f.keeps(rest)) return null
         return DeviceSpot(f.tree, if (f.prefix.isEmpty()) rest else f.prefix + "/" + rest)
     }
 
@@ -96,25 +123,6 @@ internal class ServerLibraryDevice(private val ctx: Context) {
             }
         }
         return out
-    }
-
-    /** Every ROM file of [sys] on this device as `RomLocalFile` (path in server form): the shared [RomLocal.scan] (test5). */
-    fun scan(sys: String): List<RomLocalFile> {
-        val f = try { folder(sys) } catch (e: Exception) { null } ?: return emptyList()
-        return try {
-            RomLocal.scan(ctx, f)
-        } catch (e: Exception) {
-            fyi.slot.konkr.SlotLog.w(RomRuntime.TAG, "Server Library: cannot list a ROM folder for $sys", e)
-            emptyList()
-        }
-    }
-
-    /** Hash of a local file for the planner (full sha256 up to 64 MiB, sampled above), or null when unreadable. */
-    fun hashOf(f: RomLocalFile): String? = try {
-        val t = RomTargets.parse(f.ref)
-        files.sinkFor(f.ref).openRead(t.name)?.use { RomHash.contentHash(it) }
-    } catch (e: Exception) {
-        null
     }
 
     /** The text of a small sheet file (`.m3u`, `.cue`, `.gdi`), or null. */

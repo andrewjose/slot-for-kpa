@@ -146,7 +146,8 @@ class RomTransferService : Service() {
                     continue
                 }
                 RomRuntime.manualRun = false
-                if (result == RomRunResult.IDLE && RomRuntime.queue(ctx).pending() > 0) continue
+                // runnable, not pending: a held sheet or update stays queued without anything to run
+                if (result == RomRunResult.IDLE && RomRuntime.queue(ctx).hasRunnable()) continue
                 releaseLocks()
                 if (stopSelfResult(seen)) { stopped = true; break }
                 // a START arrived while this run ended: run again

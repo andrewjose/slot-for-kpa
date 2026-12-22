@@ -34,6 +34,7 @@ import fyi.slot.konkr.roms.RomIndexData
 import fyi.slot.konkr.roms.RomIndexEntry
 import fyi.slot.konkr.roms.RomLiveText
 import fyi.slot.konkr.roms.RomLocalFile
+import fyi.slot.konkr.roms.RomGathered
 import fyi.slot.konkr.roms.RomMarker
 import fyi.slot.konkr.roms.RomMode
 import fyi.slot.konkr.roms.RomOp
@@ -162,11 +163,7 @@ class ServerLibraryActivity : Activity() {
 
     private fun modeOf(system: String): RomMode {
         ServerLibraryHooks.modeOf?.let { return it(system) }
-        return when (romPrefs().getString("mode_" + system.lowercase(Locale.ROOT), "on-demand")) {
-            "auto" -> RomMode.AUTO
-            "off" -> RomMode.OFF
-            else -> RomMode.ON_DEMAND
-        }
+        return RomRuntime.core(applicationContext).prefs.mode(system)
     }
 
     private fun deviceRules(): String = ServerLibraryHooks.deviceRules?.invoke() ?: (romPrefs().getString("device_rules", "") ?: "")
@@ -554,12 +551,12 @@ class ServerLibraryActivity : Activity() {
                     return@execute
                 }
                 val data = finalCache.data()
+                device.setListing(data, refresh && note == null)
                 ui.post { if (alive()) { setIndex(data, note); refreshAll() } }
                 // what is on the device
                 val sysAll = data.units.map { it.system.lowercase(Locale.ROOT) }.distinct()
-                val local = ArrayList<RomLocalFile>()
-                for (s in sysAll) if (device.hasFolder(s)) local.addAll(device.scan(s))
-                val plan = RomSyncPlan.plan(makeInput(RomRun.SYNC, sysAll, data, local, -1L, sysAll.toSet(), emptyMap(), false))
+                val readable = sysAll.filter { !device.unreadable(it) }
+                val plan = RomSyncPlan.plan(makeInput(RomRun.SYNC, readable, data, device.gather(readable), -1L, readable.toSet(), emptyMap(), false))
                 val newRows = ServerLibraryModel.rows(data, plan)
                 val free = computeFree(newRows)
                 val onDevice = try { device.deviceSystems() } catch (e: Exception) { emptyList() }
@@ -604,9 +601,10 @@ class ServerLibraryActivity : Activity() {
     }
 
     private fun makeInput(
-        run: RomRun, sysList: List<String>, idx: RomIndexData, local: List<RomLocalFile>, free: Long,
+        run: RomRun, sysList: List<String>, idx: RomIndexData, got: RomGathered, free: Long,
         answered: Set<String>, modes: Map<String, RomMode>, withSheets: Boolean,
     ): RomPlanInput {
+        val local = got.local
         val sheets = HashMap<String, String>()
         if (withSheets) {
             for (f in local) {
@@ -614,11 +612,14 @@ class ServerLibraryActivity : Activity() {
                 if (ext == "m3u" || ext == "cue" || ext == "gdi") device.sheetText(f)?.let { sheets[f.path] = it }
             }
         }
+        val state = store.loadIndex(serverKey).value
+        val core = RomRuntime.core(applicationContext)
         return RomPlanInput(
             run = run, systems = sysList, index = idx, listingOk = true, local = local, localSheets = sheets,
-            state = store.loadIndex(serverKey).value, removedHere = store.loadRemoved().value, localOnly = store.loadLocalOnly().value,
+            rootStatus = got.rootStatus, siblings = got.siblings, deviceDirs = device.deviceDirs(),
+            state = state, removedHere = store.loadRemoved().value, localOnly = store.loadLocalOnly().value,
             pushAnswered = answered, ignore = IgnoreRules.deviceLayered(idx.serverRules, deviceRules()), modes = modes,
-            device = RomRuntime.cloudPrefs(applicationContext).deviceName, freeBytes = free, localHash = { device.hashOf(it) },
+            device = RomRuntime.cloudPrefs(applicationContext).deviceName, freeBytes = free, localHash = { core.planHash(it, state) },
             // the listing [idx] came from: a file synced after it is never "gone from the server" (FIX-KOTLIN C)
             listingFetched = try { store.loadServerIndex().value?.fetched } catch (e: Exception) { null },
         )
@@ -763,12 +764,6 @@ class ServerLibraryActivity : Activity() {
         } else then()
     }
 
-    private fun scanSystems(sys: List<String>): List<RomLocalFile> {
-        val out = ArrayList<RomLocalFile>()
-        for (s in sys) if (device.hasFolder(s)) out.addAll(device.scan(s))
-        return out
-    }
-
     private fun onGet() {
         if (selected.isEmpty()) return
         prepareGet(HashSet(selected), false, "GET")
@@ -817,14 +812,20 @@ class ServerLibraryActivity : Activity() {
             try {
                 val sel = all.filter { it.id in ids }
                 val sysIn = sel.map { it.system.lowercase(Locale.ROOT) }.distinct()
+                val lost = sysIn.firstOrNull { device.unreadable(it) }
+                if (lost != null) {
+                    toast(RomUiText.folderUnreadable(lost.uppercase(Locale.ROOT)))
+                    return@execute
+                }
                 val noFolder = sysIn.firstOrNull { !device.hasFolder(it) }
                 if (noFolder != null) {
                     toast(RomUiText.noRomFolder(noFolder.uppercase(Locale.ROOT)))
                     return@execute
                 }
-                val local = scanSystems(sysIn)
+                val got = device.gather(sysIn)
+                val local = got.local
                 val free = sel.map { device.freeBytesFor(it.unit.primary) }.filter { it >= 0 }.minOrNull() ?: -1L
-                val plan = RomSyncPlan.planGet(makeInput(RomRun.SYNC, sysIn, idx, local, free, answeredSystems(), emptyMap(), true), ids)
+                val plan = RomSyncPlan.planGet(makeInput(RomRun.SYNC, sysIn, idx, got, free, answeredSystems(), emptyMap(), true), ids)
                 var decision = ServerLibraryModel.decideGet(plan, ids.size)
                 if (batch && decision == GetDecision.START) decision = GetDecision.CONFIRM
                 val chosen = decision
@@ -858,13 +859,18 @@ class ServerLibraryActivity : Activity() {
         toast(RomUiText.planning())
         loader.execute {
             try {
+                if (device.unreadable(sys)) {
+                    toast(RomUiText.folderUnreadable(sys.uppercase(Locale.ROOT)))
+                    return@execute
+                }
                 if (!device.hasFolder(sys)) {
                     toast(RomUiText.noRomFolder(sys.uppercase(Locale.ROOT)))
                     return@execute
                 }
-                val local = scanSystems(listOf(sys))
+                val got = device.gather(listOf(sys))
+                val local = got.local
                 val free = device.freeBytesFor("$sys/x")
-                val plan = RomSyncPlan.plan(makeInput(RomRun.SYNC, listOf(sys), idx, local, free, answeredSystems(), mapOf(sys to modeOf(sys)), true))
+                val plan = RomSyncPlan.plan(makeInput(RomRun.SYNC, listOf(sys), idx, got, free, answeredSystems(), mapOf(sys to modeOf(sys)), true))
                 val ask = plan.askFirstPush.firstOrNull()
                 ui.post {
                     if (!alive()) return@post

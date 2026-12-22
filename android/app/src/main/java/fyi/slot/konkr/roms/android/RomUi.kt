@@ -5,10 +5,15 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import fyi.slot.konkr.RomFolders
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.SlotTransitions
 import fyi.slot.konkr.roms.RomAction
+import fyi.slot.konkr.roms.RomAutoPolicy
+import fyi.slot.konkr.roms.RomCheckShows
+import fyi.slot.konkr.roms.RomPassResult
+import fyi.slot.konkr.saves.cloud.Reach
 import fyi.slot.konkr.roms.RomFirstPush
 import fyi.slot.konkr.roms.RomPages
 import fyi.slot.konkr.roms.RomRequestProcessor
@@ -52,6 +57,8 @@ internal class RomUi(
     private val rescan: () -> Unit,
     /** Opens the Cloud Saves page (UI action 57). */
     private val openCloudSaves: () -> Unit,
+    /** Opens the ROM folder picker (Library > ROM Folder), or null when the caller has none. */
+    private val chooseRomFolder: (() -> Unit)? = null,
 ) {
     private val ctx: Context = activity.applicationContext
 
@@ -82,7 +89,7 @@ internal class RomUi(
 
     // ------------------------------------------------------------------------------------------ app start
 
-    /** Called once from MainActivity: sets the hooks, schedules the job, answers waiting requests. Never throws. */
+    /** Called once from MainActivity: sets the hooks, schedules the job, checks the server. Never throws. */
     fun start() {
         try {
             val core = core
@@ -93,20 +100,101 @@ internal class RomUi(
             core.onMessage = { text -> me.get()?.toast(text) }
             ServerLibraryHooks.onOpened = { _ -> try { core.refreshRequests() } catch (e: Exception) { Log.w(TAG, "request check failed: " + e.javaClass.simpleName) } }
             RomSyncJobs.schedule(ctx)
-            if (!configured()) return
-            net.execute {
-                try {
-                    refreshRequests()
-                    val last = prefs.lastCheckMs
-                    val due = last == null || System.currentTimeMillis() - last > RomSyncJobs.PERIOD_MS
-                    if (due && RomRuntime.waitReason(ctx) == null && !isPlaying()) automaticPass(manual = false)
-                    ui { askPendingRequest() }
-                } catch (e: Exception) {
-                    Log.w(TAG, "start check failed: " + e.javaClass.simpleName)
-                }
-            }
+            kick(RomAutoPolicy.Trigger.START)
         } catch (e: Exception) {
             Log.w(TAG, "ROM Sync start failed: " + e.javaClass.simpleName)
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------ triggers (T4)
+
+    private val policy = RomAutoPolicy(SystemClock::elapsedRealtime)
+    private val timer = Runnable { kick(RomAutoPolicy.Trigger.TIMER) }
+
+    /** slot came to the front. All triggers return at once; any thread. */
+    fun onForeground() = kick(RomAutoPolicy.Trigger.RESUME)
+
+    /** onPause: no retry timer while slot is not in front. */
+    fun onBackground() = ui {
+        policy.background()
+        uiHandler.removeCallbacks(timer)
+    }
+
+    /** A network (or the VPN) came back. */
+    fun onNetwork() = kick(RomAutoPolicy.Trigger.NETWORK)
+
+    /** A game was ejected: what waited for it runs now. */
+    fun onGameEnded() = kick(RomAutoPolicy.Trigger.GAME_ENDED)
+
+    /** Set when the folder picker was opened from Check Now's page (elapsed ms). */
+    @Volatile private var recheckAsked: Long? = null
+
+    /** The ROM folders changed. */
+    fun onFoldersChanged() {
+        val asked = recheckAsked
+        recheckAsked = null
+        if (asked != null && SystemClock.elapsedRealtime() - asked < RECHECK_MS) checkNow {}
+        else kick(RomAutoPolicy.Trigger.FOLDERS_CHANGED)
+    }
+
+    private fun hasNetwork(): Boolean = Reach.hasNetwork(RomRuntime.networks(ctx))
+
+    /** The queue first (whether a check is due or not), then requests, then the check when the policy says so. */
+    private fun kick(trigger: RomAutoPolicy.Trigger) {
+        runNet {
+            if (!configured()) return@runNet
+            val queue = RomRuntime.queue(ctx)
+            val playing = isPlaying()
+            val network = hasNetwork()
+            val (open, _) = queue.counts()
+            if (!playing) {
+                core.resumeSpacePaused()
+                if (queue.hasRunnable() && RomRuntime.waitReason(ctx) == null) startTransfers(false)
+                if (network) {
+                    try { refreshRequests() } catch (e: Exception) { Log.w(TAG, "request check failed: " + e.javaClass.simpleName) }
+                }
+            }
+            // files that failed on the network count as work: the network's return is what they wait for
+            follow(policy.on(trigger, playing, network, open > 0 || queue.hasRetryable()), trigger == RomAutoPolicy.Trigger.START)
+        }
+    }
+
+    /** On "slot-rom-ui". */
+    private fun follow(next: RomAutoPolicy.Next, atStart: Boolean) {
+        when (next) {
+            RomAutoPolicy.Next.Now -> runPass(atStart)
+            is RomAutoPolicy.Next.In -> ui {
+                uiHandler.removeCallbacks(timer)
+                if (alive()) uiHandler.postDelayed(timer, next.ms)
+            }
+            RomAutoPolicy.Next.None -> {}
+        }
+    }
+
+    private fun runPass(atStart: Boolean) {
+        if (isPlaying()) {
+            follow(policy.on(RomAutoPolicy.Trigger.TIMER, true, hasNetwork()), false)
+            return
+        }
+        // Wi-Fi Only, Only While Charging and Pause apply as before.
+        if (RomRuntime.waitReason(ctx) != null) return
+        var result = RomAutoPolicy.Result.FAILED
+        try {
+            result = core.pass(manual = false, start = true).policyResult()
+        } catch (e: Exception) {
+            Log.w(TAG, "check failed: " + e.javaClass.simpleName)
+        }
+        follow(policy.ended(result), false)
+        // Automatic passes never open a page; a waiting request is still asked about at the start.
+        if (atStart) ui { askPendingRequest() }
+    }
+
+    fun openTailscale() = ui {
+        val intent = activity.packageManager.getLaunchIntentForPackage("com.tailscale.ipn")
+        try {
+            if (intent == null) toast(RomUiText.tailscaleOpenFailed()) else activity.startActivity(intent)
+        } catch (e: Exception) {
+            toast(RomUiText.tailscaleOpenFailed())
         }
     }
 
@@ -195,19 +283,44 @@ internal class RomUi(
     // ------------------------------------------------------------------------------------------ passes
 
     /**
-     * The automatic pass (40-app.md 6.1) through the core. [manual] is Check Now: it starts the service as Andrew's
-     * own run (Wi-Fi-only and charging-only do not apply once), reports what happened and asks the first-push
-     * question; a background pass never asks, it just does not push for that system yet.
+     * Check Now (and the pass after a first-push answer): Andrew's own run (Wi-Fi-only and charging-only do not apply
+     * once), which says what is missing (F2) and asks the first-push question. Call it on "slot-rom-ui".
      */
-    fun automaticPass(manual: Boolean): Int {
+    private fun manualPass(): Int {
         if (!configured()) return 0
-        val r = core.pass(manual, start = true)
-        if (manual) {
-            if (!r.reachable) toast(RomUiText.serverUnreachable())
-            else if (r.askFirstPush.isNotEmpty()) ui { askFirstPush(r.askFirstPush, 0) }
-            else if (r.queued == 0) toast(RomUiText.automaticNothing(r.listingOk))
+        var result = RomAutoPolicy.Result.FAILED
+        try {
+            val r = core.pass(manual = true, start = true)
+            result = r.policyResult()
+            show(r)
+            return r.queued
+        } finally {
+            follow(policy.ended(result), false)
         }
-        return r.queued
+    }
+
+    private fun show(r: RomPassResult) {
+        when (RomCheckShows.of(r)) {
+            RomCheckShows.UNREACHABLE -> toast(RomUiText.checkFailed(r.cause))
+            RomCheckShows.NO_FOLDER_PAGE -> page(RomPages.noFolder(::openFolderPicker))
+            RomCheckShows.UNREADABLE_PAGE -> page(RomPages.folderUnavailable(r.unreadable, ::openFolderPicker))
+            RomCheckShows.NO_SPACE -> toast(RomUiText.noSpace(r.neededBytes, r.freeBytes))
+            RomCheckShows.ASK_FIRST_PUSH -> ui { askFirstPush(r.askFirstPush, 0) }
+            RomCheckShows.NO_FOLDER_NOTICE -> toast(RomUiText.noFolderYet())
+            RomCheckShows.NOTHING -> toast(RomUiText.automaticNothing(true))
+            RomCheckShows.QUIET -> {}
+        }
+    }
+
+    private fun page(p: fyi.slot.konkr.ui.SlotPage) = ui {
+        if (alive()) SlotPageHost(activity).open(p)
+    }
+
+    private fun openFolderPicker() {
+        val choose = chooseRomFolder
+        if (choose == null) { toast(RomUiText.noFolderYet()); return }
+        recheckAsked = SystemClock.elapsedRealtime()
+        choose()
     }
 
     /** Check Now (ROM Sync page): a pass on the net thread, then a refresh of the request queue. */
@@ -215,7 +328,7 @@ internal class RomUi(
         runNet {
             try {
                 refreshRequests()
-                automaticPass(manual = true)
+                manualPass()
             } finally {
                 ui { then() }
             }
@@ -224,7 +337,7 @@ internal class RomUi(
 
     /** The first-push question (30-operations.md 7.3), one system at a time; answering re-runs the pass. */
     private fun askFirstPush(asks: List<RomFirstPush>, i: Int) {
-        if (i >= asks.size) { runNet { automaticPass(manual = true) }; return }
+        if (i >= asks.size) { runNet { manualPass() }; return }
         if (!alive()) return
         val a = asks[i]
         val page = RomPages.firstPush(a.system, a.files.size, RomSyncPlan.fmt(a.bytes)) { ans ->
@@ -260,5 +373,6 @@ internal class RomUi(
 
     private companion object {
         const val TAG = "RomUi"
+        const val RECHECK_MS = 10L * 60 * 1000
     }
 }

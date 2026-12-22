@@ -40,6 +40,8 @@ internal data class RomQueueItem(
     val added: String = "",
     /** When it reached done or failed (extra field, not in the 40-app sketch; used by the status file). */
     val at: String? = null,
+    /** How often slot put it back by itself after a network failure; 0 in older queue files. */
+    val autoRetries: Int = 0,
 ) {
     val isPush: Boolean get() = op == "push"
     val isDownload: Boolean get() = op == "get" || op == "update" || op == "conflict"
@@ -50,6 +52,7 @@ internal data class RomQueueItem(
         m["etag"] = etag; m["hash"] = hash; m["target"] = target; m["upload_id"] = uploadId
         m["offset"] = offset; m["request_id"] = requestId; m["state"] = state.wire; m["error"] = error
         m["added"] = added; m["at"] = at
+        if (autoRetries > 0) m["auto_retries"] = autoRetries.toLong()
         return m
     }
 
@@ -72,6 +75,7 @@ internal data class RomQueueItem(
                 error = RomJson.strOrNull(o["error"]),
                 added = RomJson.strOrNull(o["added"]) ?: "",
                 at = RomJson.strOrNull(o["at"]),
+                autoRetries = (o["auto_retries"] as? Number)?.toInt() ?: 0,
             )
         }
     }
@@ -133,6 +137,11 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
 
         /** A sheet held back because a data file of its game is paused, failed or still waiting (test5). */
         const val SHEET_WAIT_TEXT = "Waiting for its data files"
+
+        /** Failures slot may retry by itself, and space pauses it may lift, are known by how their text starts. */
+        const val NETWORK_ERROR = "Network problem"
+        const val SPACE_ERROR = "Not enough space"
+        const val MAX_AUTO_RETRIES = 5
     }
 
     private val lock = Any()
@@ -185,13 +194,16 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
     fun add(item: RomQueueItem): String = synchronized(lock) {
         val key = romKey(item.path)
         val idx = items.indexOfFirst { romKey(it.path) == key && it.op == item.op }
+        var retried = item.autoRetries
         if (idx >= 0) {
             val ex = items[idx]
             if (ex.state == RomQState.QUEUED || ex.state == RomQState.RUNNING || ex.state == RomQState.PAUSED) return ex.id
+            // a plan that queues a failed file again must not start its retry count over
+            if (ex.state == RomQState.FAILED) retried = maxOf(retried, ex.autoRetries)
             items.removeAt(idx)
         }
         val id = if (item.id.isEmpty()) "q-" + RomTime.stamp(now()) + "-" + (++seq) else item.id
-        items.add(item.copy(id = id, added = if (item.added.isEmpty()) RomTime.iso(now()) else item.added, state = RomQState.QUEUED, error = null))
+        items.add(item.copy(id = id, added = if (item.added.isEmpty()) RomTime.iso(now()) else item.added, state = RomQState.QUEUED, error = null, autoRetries = retried))
         persistLocked()
         id
     }
@@ -208,7 +220,8 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
 
     fun setState(id: String, state: RomQState, error: String? = null): RomQueueItem? = update(id) { cur ->
         val finished = state == RomQState.DONE || state == RomQState.FAILED
-        cur.copy(state = state, error = error, at = if (finished) RomTime.iso(now()) else cur.at)
+        cur.copy(state = state, error = error, at = if (finished) RomTime.iso(now()) else cur.at,
+            autoRetries = if (state == RomQState.DONE) 0 else cur.autoRetries)
     }.also { trim() }
 
     /** Records progress; the queue file is rewritten only every [PROGRESS_STEP] bytes (the resume points). */
@@ -282,6 +295,54 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
     /** Retry (failed item): back to queued with the error cleared. */
     fun retry(id: String): Boolean = update(id) { it.copy(state = RomQState.QUEUED, error = null) } != null
 
+    /**
+     * T4, with the server reachable: files that failed on the network go back to the queue, each at most
+     * [MAX_AUTO_RETRIES] times. Cancelled, hash, sign-in and file errors never do. Returns how many.
+     */
+    fun requeueNetworkFailures(): Int = synchronized(lock) {
+        var n = 0
+        for (i in items.indices) {
+            val it = items[i]
+            if (!retryable(it)) continue
+            items[i] = it.copy(state = RomQState.QUEUED, error = null, autoRetries = it.autoRetries + 1)
+            n++
+        }
+        if (n > 0) persistLocked()
+        n
+    }
+
+    private fun retryable(i: RomQueueItem): Boolean =
+        i.state == RomQState.FAILED && i.error?.startsWith(NETWORK_ERROR) == true && i.autoRetries < MAX_AUTO_RETRIES
+
+    /** True when [requeueNetworkFailures] has something to do: a network return is then worth a check. */
+    fun hasRetryable(): Boolean = synchronized(lock) { items.any { retryable(it) } }
+
+    /**
+     * T4: items paused for lack of space go back to the queue once the rest of the file and [margin] fit ([freeOf]:
+     * free bytes where the item goes, negative when unknown). A pause by the player has no error text and stays.
+     */
+    fun resumeSpacePaused(margin: Long, freeOf: (RomQueueItem) -> Long): Int {
+        val paused = snapshot().filter { it.state == RomQState.PAUSED && it.error?.startsWith(SPACE_ERROR) == true }
+        var n = 0
+        for (p in paused) {
+            val free = freeOf(p) // outside the lock: it asks the file system
+            if (free < 0 || free < (p.size - p.offset).coerceAtLeast(0L) + margin) continue
+            update(p.id) { if (it.state == RomQState.PAUSED && it.error?.startsWith(SPACE_ERROR) == true) { n++; it.copy(state = RomQState.QUEUED, error = null) } else it }
+        }
+        return n
+    }
+
+    /** True when [next] would answer an item: held sheets and held updates are queued but not runnable. */
+    fun hasRunnable(): Boolean = next() != null
+
+    /** (not finished, failed) counts, without copying the queue. */
+    fun counts(): Pair<Int, Int> = synchronized(lock) {
+        var open = 0
+        var failed = 0
+        for (i in items) if (i.state == RomQState.FAILED) failed++ else if (i.state != RomQState.DONE) open++
+        Pair(open, failed)
+    }
+
     /** After a restart no transfer is running: `running` items go back to `queued` and resume from their part. */
     fun recover(): Int = synchronized(lock) {
         var n = 0
@@ -291,7 +352,7 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
     }
 
     /** Pause every queued item (Pause on the notification pauses the engine instead; this is per item). */
-    fun pauseItem(id: String): Boolean = update(id) { if (it.state == RomQState.QUEUED) it.copy(state = RomQState.PAUSED) else it } != null
+    fun pauseItem(id: String): Boolean = update(id) { if (it.state == RomQState.QUEUED) it.copy(state = RomQState.PAUSED, error = null) else it } != null
 
     fun resumeItem(id: String): Boolean = update(id) { if (it.state == RomQState.PAUSED) it.copy(state = RomQState.QUEUED, error = null) else it } != null
 
@@ -336,7 +397,7 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
             marked = true
         }
         if (marked) persistLocked()
-        return active.filter { (_, it) -> it.state == RomQState.QUEUED && !held(it) }
+        return active.filter { (_, it) -> it.state == RomQState.QUEUED && !held(it) && !RomTransferGate.holds(it) }
             .minWithOrNull(compareBy<IndexedValue<RomQueueItem>>({ total[romUnitKey(it.value)] ?: 0L }, { first[romUnitKey(it.value)] ?: 0 }, { it.index }))
             ?.value
     }
@@ -357,7 +418,7 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
         val curTotal = total[(if (current.isPush) "p:" else "d:") + romUnitKey(current)] ?: current.size
         val curUnit = romUnitKey(current)
         items.any {
-            if (it.id == current.id || it.state != RomQState.QUEUED || romIsSheet(it.path)) return@any false
+            if (it.id == current.id || it.state != RomQState.QUEUED || romIsSheet(it.path) || RomTransferGate.holds(it)) return@any false
             if (!current.isPush && it.isPush) return@any false
             if (romUnitKey(it) == curUnit) return@any false  // its own game (sibling bins); sheets are skipped above
             val t = total[(if (it.isPush) "p:" else "d:") + romUnitKey(it)] ?: it.size
@@ -431,4 +492,12 @@ internal object RomCancelFlags {
 /** The flag `MainActivity` sets on game launch and exit (40-app.md 6.2). */
 internal object RomTransferGate {
     @Volatile var playing: Boolean = false
+
+    /**
+     * A game is loaded, also with slot in the background (set by `MainActivity`, turnkey sync T4). Updates wait then:
+     * a disc is read in place, so its file must not be replaced under the game.
+     */
+    @Volatile var gameLoaded: Boolean = false
+
+    fun holds(item: RomQueueItem): Boolean = gameLoaded && item.op == "update"
 }
