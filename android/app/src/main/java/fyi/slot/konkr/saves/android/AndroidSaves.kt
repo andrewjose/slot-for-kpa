@@ -88,10 +88,34 @@ internal object LibraryCache {
     /** The stem a ROM file name gives (what RetroArchStorage.target starts from). */
     fun baseStem(filename: String): String = filename.substringBeforeLast('.', filename).trim().take(200)
 
+    /** B3: the title of an entry that has discs, as `DiscGroups.discsOf` reads it for the launch; else null. */
+    fun discTitle(game: JSONObject): String? {
+        val discs = game.optJSONArray("discs") ?: return null
+        if ((0 until discs.length()).none { discs.optString(it).startsWith("content://") }) return null
+        return game.optString("title").takeIf { it.isNotBlank() }
+    }
+
+    /** [discTitle] of every entry that has one, by uri. */
+    fun discTitles(games: JSONArray): Map<String, String> {
+        val out = HashMap<String, String>()
+        for (i in 0 until games.length()) {
+            val obj = games.optJSONObject(i) ?: continue
+            discTitle(obj)?.let { out.putIfAbsent(obj.optString("uri"), it) }
+        }
+        return out
+    }
+
+    /** The file name a disc set is saved under: one memory card for all the discs, named as RetroArch names an .m3u's. */
+    fun discFileName(title: String): String? = title.takeIf { it.isNotBlank() }?.let { "$it.m3u" }
+
+    /** The stem the launch starts from: a disc set's title, else the ROM's file name. */
+    fun plainStem(filename: String, discTitle: String?): String = baseStem(discTitle?.let(::discFileName) ?: filename)
+
     /**
      * @param coreFolder the save folder name of the core that runs a game of this uri and ROM
      *   extension, or null when slot. does not manage its saves (PSP, N64, ...).
      * @param saveStem the stem the SaveNames registry gives (core, uri, plain stem).
+     * An entry of a shelf slot. has no core for (PSP, PS2, Saturn, ...) is skipped, whatever its extension.
      * One game per (core, stem): a second entry with the same save files is dropped.
      */
     fun parse(
@@ -106,6 +130,9 @@ internal object LibraryCache {
             val uri = obj.optString("uri")
             val filename = obj.optString("filename")
             if (uri.isEmpty() || filename.isEmpty()) continue
+            // B3: a PS2 or Saturn CHD has a PlayStation extension: the shelf decides, not the name.
+            val platform = obj.optString("platform")
+            if (platform.isNotEmpty() && Systems.coreFoldersFor(platform).isEmpty()) continue
             val ext = obj.optString("rom_ext").lowercase()
                 .ifEmpty { filename.substringAfterLast('.', "").lowercase() }
             val core = try {
@@ -114,7 +141,7 @@ internal object LibraryCache {
                 null
             }
             if (core.isNullOrEmpty()) continue
-            val base = baseStem(filename)
+            val base = plainStem(filename, discTitle(obj))
             if (!validStem(base)) continue
             val stem = try {
                 saveStem(core, uri, base)
@@ -123,7 +150,7 @@ internal object LibraryCache {
             }
             if (!validStem(stem)) continue
             if (!seen.add(core.lowercase() + "\u0000" + stem.lowercase())) continue
-            out.add(LibraryGame(uri, filename, ext, obj.optString("platform"), core, stem))
+            out.add(LibraryGame(uri, filename, ext, platform, core, stem))
         }
         return out
     }
@@ -383,6 +410,8 @@ internal class AndroidSaves(
     // --- the library --------------------------------------------------------------------------
 
     private var cachedLibrary: LibraryIndex? = null
+    /** The disc-set titles of [cachedLibrary]'s cache, for [makeGame]. */
+    private var cachedDiscTitles: Map<String, String> = emptyMap()
     private var cachedKey = ""
     private var cachedAt = 0L
 
@@ -403,9 +432,11 @@ internal class AndroidSaves(
     }
 
     private fun readLibrary(cache: File): List<LibraryGame> {
+        cachedDiscTitles = emptyMap()
         if (!cache.isFile || cache.length() !in 1L..RomLibrary.CACHE_MAX_BYTES.toLong()) return emptyList()
         return try {
             val games = JSONObject(cache.readText(Charsets.UTF_8)).optJSONArray("games") ?: return emptyList()
+            cachedDiscTitles = LibraryCache.discTitles(games)
             LibraryCache.parse(
                 games,
                 coreFolder = { uri, ext -> Systems.coreFolder(coreForUri(uri), ext) },
@@ -457,8 +488,11 @@ internal class AndroidSaves(
         return if (known.core == game.core) known else makeGame(known.uri, known.filename, known.romExt, known.platform, game.core)
     }
 
+    @Synchronized
+    private fun discTitle(uri: String): String? = cachedDiscTitles[uri]
+
     private fun makeGame(uri: String, filename: String, ext: String, platform: String, core: String): LibraryGame? {
-        val base = LibraryCache.baseStem(filename)
+        val base = LibraryCache.plainStem(filename, discTitle(uri))
         if (!LibraryCache.validStem(base)) return null
         val stem = try {
             saveStem(filesDir.absolutePath, core, uri, base) ?: base

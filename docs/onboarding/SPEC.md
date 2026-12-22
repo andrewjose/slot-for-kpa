@@ -691,6 +691,12 @@ Agreed between packages:
   - `onGameSuspended` may come later than 5 s after `onPause` (a slow card): it then starts the upload itself, without the service.
   - `onNetwork` may be called for every `onCapabilitiesChanged`: the same networks start at most one try a minute, and only while the server is away.
   - Any `SyncActivity` work of source CLOUD makes the cloud icon show dots, so end every token in a `finally`.
+- As built in WP8, for the owner of `saves/cloud` and WP9:
+  - `CloudUi.onGameExited`, `CloudUi.afterLibraryScan` and `CloudStatesUi.onGameExited` have no callers now. They are still there (WP8 did not edit `saves/cloud`): delete them.
+  - `RomUi` also gets `onForeground` (once `start` has run), `onBackground`, `onNetwork` and `onGameEnded`. The VPN callback needs `setIncludeOtherUidNetworks(true)`.
+  - `exportAfterSave` returns `ExportResult(failures, saveCopied, stateCopied)`. When the save folder could not be read at launch there is no export and so no eject or sleep hook, as before.
+  - Open, in `saves/cloud`: BACK on a restore question leaves `pendingMeter` or `launchFlags` for the next launch (`beforeLaunch` is the only place that clears them). A trigger that arrives while a launch is waiting on a question which then ends in BACK is answered by the next trigger.
+  - Open: `SaveNameCleanup.libraryJson` still takes the plain name from the file name, so a side-by-side disc set is offered no name cleanup (same as before).
 - WP10 offers `SyncKeepAlive.hold/release`, `SyncNotifier.refresh()` and `SyncUploads.run: (() -> Boolean)?`; WP6 sets the last one.
 - `RomUi`: `onForeground()`, `onNetwork()`, `onFoldersChanged()`, constructor argument `chooseRomFolder`.
 - `RomTransferGate.gameLoaded` is added by WP7 and set by WP8.
@@ -711,7 +717,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 - [x] WP6 cloud glue (branch `onboard/wp6`; `CloudAuto`, `CloudOwed`, pages and texts have JVM tests, the Android classes are compiled by Checks only; nothing run on a device); [x] reviewed (branch `onboard/wp6r`)
 - [x] WP7 ROM glue (branch `onboard/wp7`; Android classes compiled by Checks only, nothing run on a device)
 - [ ] Round 2 Checks green
-- [ ] WP8 wiring; [ ] reviewed
+- [x] WP8 wiring (branch `onboard/wp8`; pure parts have JVM and cargo tests, the Android wiring is compiled by Checks only, nothing run on a device); [ ] reviewed
 - [ ] Round 3 Checks green
 - [ ] WP9 docs
 - [ ] Test APK built (owner's go), device list below done

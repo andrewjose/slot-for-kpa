@@ -46,6 +46,7 @@ import android.net.Uri
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import java.net.Inet4Address
 import org.json.JSONObject
@@ -77,8 +78,10 @@ import fyi.slot.konkr.ui.toast
 import fyi.slot.konkr.saves.LaunchWindow
 import fyi.slot.konkr.saves.android.SaveUi
 import fyi.slot.konkr.roms.RomTransferGate
+import fyi.slot.konkr.saves.android.LibraryCache
 import fyi.slot.konkr.roms.android.RomUi
 import fyi.slot.konkr.saves.cloud.android.CloudUi
+import fyi.slot.konkr.saves.cloud.android.LaunchGo
 import android.hardware.input.InputManager
 import android.view.InputDevice
 import android.view.InputEvent
@@ -340,8 +343,11 @@ open class MainActivity : Activity() {
             cloudUi.prefs,
             { romRoots() },
             { scanLibrary(romRoots(), quiet = true) },
-            { cloudUi.showPage() })
+            { cloudUi.showPage() },
+            chooseRomFolder = { openRomFolderPicker() })
     }
+    /** [romUi] has started (its hooks are set): the triggers before that are its own start check. */
+    private var romStarted = false
 
     // Audio focus while a game is in (review 2026-11-29): a call, another
     // app's audio or pulled headphones pause the game instead of playing
@@ -810,6 +816,7 @@ open class MainActivity : Activity() {
                 startRaSmartCache()
                 startAutoCartLabels()
                 refreshRaConnectivityOnScreen()
+                syncNetworkBack()
             }
         }
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
@@ -819,10 +826,57 @@ open class MainActivity : Activity() {
                     startAutoCartLabels()
                 }
                 refreshRaConnectivityOnScreen()
+                syncNetworkChanged()
             }
         }
         override fun onLost(network: Network) {
-            if (!isDestroyed) refreshRaConnectivityOnScreen()
+            if (!isDestroyed) {
+                refreshRaConnectivityOnScreen()
+                syncNetworkLost()
+            }
+        }
+    }
+    /** The default network does not report a VPN that slot. is left out of (Tailscale's split tunnel): watched by itself. */
+    private val vpnCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = syncNetworkBack()
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = syncNetworkChanged()
+        override fun onLost(network: Network) = syncNetworkLost()
+    }
+    private var vpnConnectivity: ConnectivityManager? = null
+
+    // Cloud Saves and ROM Sync hear of the network on the UI thread, where both are first built.
+    private fun syncNetworkBack() {
+        uiHandler.post {
+            if (!isDestroyed) {
+                cloudUi.onNetwork()
+                romUi.onNetwork()
+            }
+        }
+    }
+
+    /** Capabilities change all the time; Cloud Saves ignores what did not change. */
+    private fun syncNetworkChanged() {
+        uiHandler.post { if (!isDestroyed) cloudUi.onNetwork() }
+    }
+
+    private fun syncNetworkLost() {
+        uiHandler.post { if (!isDestroyed) cloudUi.onNetworkLost() }
+    }
+
+    private fun startVpnWatch() {
+        try {
+            val manager = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return
+            // A request leaves out VPNs and other apps' networks unless told not to.
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .setIncludeOtherUidNetworks(true)
+                .build()
+            manager.registerNetworkCallback(request, vpnCallback)
+            vpnConnectivity = manager
+        } catch (error: Exception) {
+            Log.w(TAG, "VPN callback unavailable", error)
         }
     }
     private val pulse = object : Runnable {
@@ -833,6 +887,7 @@ open class MainActivity : Activity() {
             // back on its idle carousel, never during a game or its launch.
             publishPendingLibraryIfIdle()
             RomTransferGate.playing = LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime())
+            tellIdleShelf()
             pollSystemStatus()
             if (::shelfStatus.isInitialized) {
                 val flags = nativeShelfIndicatorFlags()
@@ -854,6 +909,10 @@ open class MainActivity : Activity() {
                 // Back on the carousel after a game: carry on where the
                 // label passes stopped (Siham 2026-11-04).
                 startAutoCartLabels()
+                // The game is over, however it ended: what waited for it runs.
+                RomTransferGate.gameLoaded = false
+                cloudUi.onGameEnded()
+                romUi.onGameEnded()
             }
             autoLabelsWasPlaying = labelsPlaying
             // A game in: hold the audio focus, unless another app took it
@@ -1160,6 +1219,20 @@ open class MainActivity : Activity() {
     }
 
     /**
+     * The shelf with nothing on it: no game, start screen, page or settings screen. Cloud Saves then asks its one
+     * question and makes its notification channel. A page is a dialog (it takes the window focus); the settings
+     * screen is the renderer's, which is quiet only on the bare shelf.
+     */
+    private fun tellIdleShelf() {
+        if (startupSplash != null || !mayShowPage() || !hasWindowFocus() || !nativeCarouselQuiet()) return
+        try {
+            cloudUi.onShelfIdle()
+        } catch (error: Exception) {
+            Log.w(TAG, "Cloud question on the shelf skipped", error)
+        }
+    }
+
+    /**
      * Whether a page that nobody just asked for (a worker's result) may come up: never over a game or a
      * launch, where it would take the controller.
      */
@@ -1179,17 +1252,21 @@ open class MainActivity : Activity() {
                 val uri = payload.getString("uri")
                 val core = Systems.folderForKey(payload.getString("core"))
                 val target = activeTargets[uri]
+                // Ejected: the disc is not read any more.
+                if (payload.optBoolean("exited")) RomTransferGate.gameLoaded = false
                 if (target != null && target.core == core) {
                     gameLoader.execute {
                         val stamp = payload.optString("manual_stamp", "")
                         val deleted = payload.optString("deleted_stamp", "")
+                        var export = RetroArchStorage.ExportResult()
                         val failures = if (stamp.isNotEmpty()) {
                             RetroArchStorage.exportManualState(this@MainActivity, target, stamp)
                         } else if (deleted.isNotEmpty()) {
                             RetroArchStorage.deleteManualState(this@MainActivity, target, deleted)
                         } else {
-                            RetroArchStorage.exportAfterSave(this@MainActivity, target,
+                            export = RetroArchStorage.exportAfterSave(this@MainActivity, target,
                                 payload.optString("mirrored_core", ""))
+                            export.failures
                         }
                         if (failures.isNotEmpty()) {
                             runOnUiThread {
@@ -1212,18 +1289,21 @@ open class MainActivity : Activity() {
                             } catch (error: Exception) {
                                 Log.w(TAG, "Save exit hook failed", error)
                             }
-                            // Cloud Saves: queue this game's upload (network thread).
+                            // Cloud Saves: the state this eject wrote is noted, and both are sent.
+                            // Only with both copies in their folders (ST10).
                             try {
-                                cloudUi.onGameExited(uri, payload.getString("core"))
+                                cloudUi.onGameEjected(uri, payload.getString("core"),
+                                    export.stateWritten(payload.optBoolean("state", false)), export.saveCopied)
                             } catch (error: Exception) {
                                 Log.w(TAG, "Cloud exit hook failed", error)
                             }
-                            // Cloud save states (3.0.18): the resume state this eject wrote.
+                        } else if (payload.optBoolean("suspended")) {
+                            // Asleep or in the background with the game loaded (ST9).
                             try {
-                                cloudUi.states.onGameExited(uri, payload.getString("core"),
-                                    payload.optBoolean("state", false))
+                                cloudUi.onGameSuspended(uri, payload.getString("core"),
+                                    export.stateWritten(payload.optBoolean("state", false)), export.saveCopied)
                             } catch (error: Exception) {
-                                Log.w(TAG, "Cloud state exit hook failed", error)
+                                Log.w(TAG, "Cloud sleep hook failed", error)
                             }
                         }
                     }
@@ -1475,7 +1555,12 @@ open class MainActivity : Activity() {
         frame.addView(view.surfaceView, FrameLayout.LayoutParams(-1, -1))
         shelfStatus = SlotStatusIndicators(this, frame)
         // ROM Sync: hooks, the 6 h job and a quick request check, once the window is up.
-        uiHandler.post { try { romUi.start() } catch (error: Exception) { Log.w(TAG, "ROM Sync start failed", error) } }
+        uiHandler.post {
+            try {
+                romUi.start()
+                romStarted = true
+            } catch (error: Exception) { Log.w(TAG, "ROM Sync start failed", error) }
+        }
         taskIndicators = SlotShelfTaskIndicators(this, frame)
         libraryRefreshIndicator = taskIndicators.library
         autoLabelIndicator = taskIndicators.labels
@@ -1510,6 +1595,7 @@ open class MainActivity : Activity() {
             }, 800L)
         }
         startRaNetworkWatch()
+        startVpnWatch()
         startRaSmartCache()
         // Stage BIOS files before the first queued ROM launch, using the same
         // worker that loads ROMs; no race between BIOS import and core startup.
@@ -2084,7 +2170,7 @@ open class MainActivity : Activity() {
                         RomSource.isContainer(name) -> RomSource.archiveSaveFilename(name, ext)
                         // One memory card for all the discs, named after
                         // the game as RetroArch names an .m3u's.
-                        discSet != null -> discSet.title.takeIf { it.isNotBlank() }?.let { "$it.m3u" }
+                        discSet != null -> LibraryCache.discFileName(discSet.title)
                         else -> null
                     },
                     shareGbaSaves = storage.shareGbaSaves,
@@ -2092,22 +2178,35 @@ open class MainActivity : Activity() {
                 if (discSet != null) DiscGroups.adoptDiscSave(shared.saveLocal, discSet.discs.map { it.second })
                 // No save anywhere for this game but slot.'s mirror or a
                 // backup has one: offer it (3.0.17). Never stops a launch.
+                // BACK on one of its questions returns to the shelf (C8), and the
+                // later checks are not asked. An error means start.
                 try {
-                    saveUi.restoreOnLaunch(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves)
+                    if (saveUi.restoreOnLaunch(rawUri, name, ext, core, shared.stem,
+                            shared.shareGbaSaves) == LaunchGo.BACK) {
+                        stopLaunch("Save choice cancelled")
+                        return@execute
+                    }
                 } catch (error: Exception) {
                     Log.w(TAG, "Restore on launch skipped", error)
                 }
                 // Cloud Saves (3.0.17 G): a newer or missing save from the
-                // cloud, within the LAUNCH CHECK BUDGET. Never stops a launch.
+                // cloud, within the LAUNCH CHECK BUDGET. Only BACK stops a launch.
                 try {
-                    cloudUi.beforeLaunch(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves)
+                    if (cloudUi.beforeLaunch(rawUri, name, ext, core, shared.stem,
+                            shared.shareGbaSaves) == LaunchGo.BACK) {
+                        stopLaunch("Save choice cancelled")
+                        return@execute
+                    }
                 } catch (error: Exception) {
                     Log.w(TAG, "Cloud check before launch skipped", error)
                 }
                 // Cloud save states (3.0.18): within what is left of the same budget.
                 try {
-                    cloudUi.states.beforeLaunch(rawUri, name, ext, core, shared.stem,
-                        shared.shareGbaSaves, SystemClock.elapsedRealtime() - cloudUi.launchSpentMs())
+                    if (cloudUi.states.beforeLaunch(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves,
+                            SystemClock.elapsedRealtime() - cloudUi.launchSpentMs()) == LaunchGo.BACK) {
+                        stopLaunch("Save choice cancelled")
+                        return@execute
+                    }
                 } catch (error: Exception) {
                     Log.w(TAG, "Cloud state check before launch skipped", error)
                 }
@@ -3314,6 +3413,7 @@ open class MainActivity : Activity() {
     private fun rescanRomFolders() {
         val roots = romRoots()
         if (roots.isEmpty()) nativeSetShelfStatus(shelfNone) else scanLibrary(roots)
+        romUi.onFoldersChanged()
     }
 
     /** A chosen folder's short name, or null when it isn't a folder tree. */
@@ -4376,6 +4476,7 @@ open class MainActivity : Activity() {
         if (count < 0) {
             libraryRefreshIndicator.hide()
             nativeSetShelfStatus(shelfImportError)
+            scanner.execute { libraryReady(next.serial, changed = false) }
             return
         }
         shelfCarts = count
@@ -4390,6 +4491,7 @@ open class MainActivity : Activity() {
             } catch (error: Exception) {
                 Log.w(TAG, "ROM cache write failed; displayed shelf is intact", error)
             }
+            libraryReady(next.serial, changed = true)
         }
         if (next.partial) {
             // Even after a quiet scan: the player should know why some
@@ -4448,6 +4550,7 @@ open class MainActivity : Activity() {
                 if (partial && (result.count == 0 ||
                         (previous != null && RomLibrary.sameIndex(previous, result.json)))) {
                     Log.w(TAG, "Incomplete SAF ROM listing: retaining existing index")
+                    libraryReady(serial, changed = false)
                     runOnUiThread {
                         if (!isDestroyed && scanSerial.get() == serial && !quiet) {
                             libraryRefreshIndicator.hide()
@@ -4460,6 +4563,7 @@ open class MainActivity : Activity() {
                 if (previous != null && RomLibrary.sameIndex(previous, result.json)) {
                     Log.i(TAG, "ROM library unchanged: " + result.count +
                         " carts; no renderer rebuild")
+                    libraryReady(serial, changed = false)
                     runOnUiThread {
                         if (!isDestroyed && scanSerial.get() == serial && !quiet) {
                             libraryRefreshIndicator.hide()
@@ -4480,6 +4584,7 @@ open class MainActivity : Activity() {
                 }
             } catch (error: Exception) {
                 Log.e(TAG, "SAF ROM scan failed; previous cache retained", error)
+                libraryReady(serial, changed = false)
                 runOnUiThread {
                     if (!isDestroyed && scanSerial.get() == serial && !quiet) {
                         libraryRefreshIndicator.hide()
@@ -4488,15 +4593,19 @@ open class MainActivity : Activity() {
                 }
             }
         }
-        // Cloud Saves (3.0.17 G): after this scan, a quiet background sync
-        // on the cloud's own thread (nothing while a game runs).
-        scanner.execute {
-            if (scanSerial.get() != serial) return@execute
-            try {
-                cloudUi.afterLibraryScan()
-            } catch (error: Exception) {
-                Log.w(TAG, "Cloud sync after the library scan skipped", error)
-            }
+    }
+
+    /**
+     * B1, on the scanner: the library of scan [serial] is the stored one now ([changed]: it was just replaced).
+     * Cloud Saves then fetches the saves of downloaded games and syncs. A changed library that waits for a game
+     * to end delays this with it.
+     */
+    private fun libraryReady(serial: Int, changed: Boolean) {
+        if (scanSerial.get() != serial) return
+        try {
+            cloudUi.onLibraryReady(changed)
+        } catch (error: Exception) {
+            Log.w(TAG, "Cloud sync after the library scan skipped", error)
         }
     }
 
@@ -4548,6 +4657,7 @@ open class MainActivity : Activity() {
 
     override fun onDestroy() {
         RomTransferGate.playing = false
+        RomTransferGate.gameLoaded = false
         lowerScreen.hide()
         getSystemService(InputManager::class.java)?.unregisterInputDeviceListener(controllerListener)
         releaseLinkMulticast()
@@ -4557,6 +4667,11 @@ open class MainActivity : Activity() {
             catch (_: Exception) { /* Callback may have already been removed. */ }
         }
         raConnectivity = null
+        vpnConnectivity?.let { manager ->
+            try { manager.unregisterNetworkCallback(vpnCallback) }
+            catch (_: Exception) { /* Callback may have already been removed. */ }
+        }
+        vpnConnectivity = null
         scanSerial.incrementAndGet()
         pendingLibraryIndex = null
         if (::libraryRefreshIndicator.isInitialized) libraryRefreshIndicator.hide()
@@ -4564,6 +4679,8 @@ open class MainActivity : Activity() {
         raLoginWorker.shutdownNow()
         raSmartWorker.shutdownNow()
         finishSaveExports()
+        // After the last export's hook.
+        cloudUi.close()
         romWarmWorker.shutdownNow()
         autoLabelsWorker.shutdownNow()
         screenshotWorker.shutdownNow()
@@ -4583,6 +4700,8 @@ open class MainActivity : Activity() {
         // ROM Sync (test5): the pulse that sets this stops with the Activity, so a game left mid-play must not keep
         // transfers "Paused while playing"; onResume's pulse sets it again.
         RomTransferGate.playing = false
+        // A loaded game's disc is read in place: ROM updates wait, in the background too.
+        RomTransferGate.gameLoaded = nativeIsPlaying()
         // Debug Log: write it out, and mirror it to the save folder's logs/.
         val logFolder = getSharedPreferences(PREFS, MODE_PRIVATE).getString(SAVE_ROOT, null)
         screenshotWorker.execute { Log.mirror(applicationContext, logFolder) }
@@ -4620,6 +4739,9 @@ open class MainActivity : Activity() {
         view.onPause()
         // The final SRAM write above can enqueue a RetroArch/Sync export.
         drainPendingSaveFlush()
+        // After the export is queued: this may hold the keep-alive service.
+        cloudUi.onBackground()
+        romUi.onBackground()
         nativeResetInput()
         super.onPause()
     }
@@ -4752,6 +4874,8 @@ open class MainActivity : Activity() {
         view.onResume()
         updateDisplaySyncMode()
         immersive()
+        cloudUi.onForeground()
+        if (romStarted) romUi.onForeground()
     }
 
     private fun immersive() {

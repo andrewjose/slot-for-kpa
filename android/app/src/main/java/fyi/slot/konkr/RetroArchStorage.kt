@@ -634,9 +634,24 @@ internal object RetroArchStorage {
             "total=${doneAt - started}ms")
     }
 
-    /** Returns human-readable export errors; no silent data loss. */
-    fun exportAfterSave(context: Context, target: Target, mirroredCore: String = ""): List<String> {
+    /** What [exportAfterSave] could not do. ST10: a copy that failed leaves an older file in the folder. */
+    data class ExportResult(
+        /** Human-readable export errors. */
+        val failures: List<String> = emptyList(),
+        /** The save (.srm and the core's extras) is in the save folder, or there is none. Not the .rtc. */
+        val saveCopied: Boolean = true,
+        /** The resume state reached the states folder, or slot.'s own one. */
+        val stateCopied: Boolean = true,
+    ) {
+        /** Whether the state the native side wrote ([written]) may be paired with this save. */
+        fun stateWritten(written: Boolean): Boolean = written && saveCopied && stateCopied
+    }
+
+    /** No silent data loss: what failed is in the result. */
+    fun exportAfterSave(context: Context, target: Target, mirroredCore: String = ""): ExportResult {
         val failures = mutableListOf<String>()
+        var saveFailed = false
+        var stateCopied = true
         if (mirroredCore.isNotEmpty() && mirroredCore in CORES) {
             try {
                 exportMirroredSave(context, target, mirroredCore)?.let { failures.add(it) }
@@ -650,6 +665,7 @@ internal object RetroArchStorage {
                 exportSharedGba(context, target)
             } catch (e: Exception) {
                 Log.e(TAG, "Shared GBA SRAM sync deferred; originals preserved", e)
+                saveFailed = true
                 failures.add("Shared GBA save sync deferred: " + (e.message ?: "check existing saves"))
             }
         } else if (target.savesTree != null && target.saveLocal.isFile) {
@@ -661,6 +677,7 @@ internal object RetroArchStorage {
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "RetroArch SRAM export failed for ${target.core}/${target.stem}", e)
+                saveFailed = true
                 failures.add("Save sync failed (${target.core}): " + (e.message ?: "access denied"))
             }
         }
@@ -685,6 +702,7 @@ internal object RetroArchStorage {
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "${file.name} export failed for ${target.core}/${target.stem}", e)
+                    saveFailed = true
                     failures.add("Save sync failed (${target.core}): " + (e.message ?: "access denied"))
                 }
             }
@@ -722,10 +740,12 @@ internal object RetroArchStorage {
                 if (guarded && !guard.delete()) Log.w(TAG, "RetroArch auto-state guard not lifted yet")
             } catch (e: Exception) {
                 Log.e(TAG, "RetroArch state export failed for ${target.core}/${target.stem}", e)
+                stateCopied = false
                 failures.add("State sync skipped (${target.core}): " + (e.message ?: "unsupported format"))
             }
         }
-        return failures
+        // With no save folder there is no older copy to mistake for this save.
+        return ExportResult(failures, target.savesTree == null || !saveFailed, stateCopied)
     }
 
     /** The state slot. last wrote for RetroArch: its protected generation's

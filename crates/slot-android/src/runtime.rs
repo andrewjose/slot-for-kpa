@@ -189,6 +189,19 @@ fn save_sync_event_with_state(uri: &str, core: &str, mirrored: &str, exited: boo
     event.to_string()
 }
 
+/// The event of a save flushed because slot goes to sleep or the background
+/// (ST9). `suspended` makes the app upload what was just exported; `state` is
+/// the game's Save and Eject state option. A Link session (`linked`) is never
+/// marked: its event is a plain save flush.
+fn save_sync_suspend_event(uri: &str, core: &str, mirrored: &str, linked: bool, eject_save: bool) -> String {
+    let plain = save_sync_event(uri, core, mirrored, false);
+    if linked { return plain; }
+    let mut event: serde_json::Value = serde_json::from_str(&plain).unwrap_or_default();
+    event["suspended"] = serde_json::Value::Bool(true);
+    event["state"] = serde_json::Value::Bool(eject_save);
+    event.to_string()
+}
+
 /// The Save Backups menu's payload for one game. `file` is the ROM's file
 /// name as the library scan found it (empty when the library has no entry).
 fn save_menu_payload(uri: &str, platform: Platform, core: &str, playing: bool) -> String {
@@ -4064,6 +4077,10 @@ impl Engine {
             }
             Input::Suspend => {
                 self.cancel_link_discovery();
+                // Read before the session ends: nothing of a Link game is sent.
+                let linked = self.game.as_ref()
+                    .is_some_and(|session| session.in_multiplayer() || session.requires_relaunch());
+                let eject_save = self.live_game_options().eject_save;
                 if let Some(session) = self.game.as_mut() { session.end_multiplayer(); }
                 self.hud.set_link(LinkBadge::Off);
                 // Android can go to sleep while a linked game is fullscreen,
@@ -4082,7 +4099,7 @@ impl Engine {
                         if let Some(uri) = self.requested_uri.as_deref() {
                             let core = session.core_kind().as_str();
                             let mirrored = session.mirror_shared_battery().unwrap_or("");
-                            let event = save_sync_event(uri, core, mirrored, false);
+                            let event = save_sync_suspend_event(uri, core, mirrored, linked, eject_save);
                             SAVE_SYNC.lock().unwrap_or_else(|e| e.into_inner()).push_back(event);
                         }
                     }
@@ -10516,7 +10533,36 @@ mod error_notice_tests {
 
 #[cfg(test)]
 mod cloud_state_event_tests {
-    use super::{save_sync_event, save_sync_event_with_state};
+    use super::{save_sync_event, save_sync_event_with_state, save_sync_suspend_event};
+
+    fn parsed(event: &str) -> serde_json::Value { serde_json::from_str(event).unwrap() }
+
+    #[test]
+    fn a_suspend_says_so_and_carries_the_state_option() {
+        let v = parsed(&save_sync_suspend_event("content://g", "mgba", "gpsp", false, true));
+        assert_eq!(v["uri"], "content://g");
+        assert_eq!(v["core"], "mgba");
+        assert_eq!(v["mirrored_core"], "gpsp");
+        assert_eq!(v["suspended"], true);
+        assert_eq!(v["state"], true);
+        assert!(v.get("exited").is_none(), "a suspend is not an eject");
+    }
+
+    #[test]
+    fn a_suspend_without_the_eject_state_option_says_no_state() {
+        let v = parsed(&save_sync_suspend_event("u", "mgba", "", false, false));
+        assert_eq!(v["suspended"], true);
+        assert_eq!(v["state"], false);
+    }
+
+    #[test]
+    fn a_link_session_is_never_marked_suspended() {
+        for option in [true, false] {
+            let v = parsed(&save_sync_suspend_event("u", "mgba", "", true, option));
+            assert!(v.get("suspended").is_none());
+            assert!(v.get("state").is_none());
+        }
+    }
 
     #[test]
     fn an_eject_with_a_state_says_so() {
