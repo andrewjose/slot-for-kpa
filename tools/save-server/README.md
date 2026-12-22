@@ -21,10 +21,10 @@ is kept in a `_versions` folder on the server, so you can always get an old save
 
 Quick start (Windows, no Docker):
 1. Double-click `make-desktop-shortcut.ps1` (right-click > Run with PowerShell) once to get a desktop shortcut.
-2. Windows one-shot instead of the manual steps: run `setup-save-server.bat` (asks for administrator rights; login, start at boot, nightly snapshot, `tailscale serve`; `--dry-run` previews). Otherwise: run the shortcut. First time it asks for a user name and password. Leave the window open.
+2. Windows one-shot instead of the manual steps: run `setup-save-server.bat` (asks for administrator rights; login, start at boot, nightly snapshot, `tailscale serve`; `--dry-run` previews). Otherwise: run the shortcut. First time it asks for a user name and password. Leave the window open. (Started with `windows\server-control.ps1` or its desktop .cmd files, the server has no window: use "slot Server - status" to see that it runs and "slot Server - stop" to stop it.)
 3. In a terminal: `tailscale serve --bg --https=443 http://127.0.0.1:8080`
 4. Once: run `make-snapshot-task.ps1` (right-click > Run with PowerShell). It asks first, then sets up a nightly backup copy of your saves and a desktop shortcut "slot Save Server - Snapshot now".
-5. In slot: Settings > Library > Cloud Saves. Server address `https://<pc>.<tailnet>.ts.net/`, your user, password, a device name. Sync Mode (Options) starts on MANUAL: press SYNC NOW to sync; switch to AUTOMATIC for sync on eject and launch checks.
+5. In slot: Library > Saves > Cloud Saves. Server address `https://<pc>.<tailnet>.ts.net/`, your user, password, a device name. Sync Mode (Options) starts on MANUAL: press SYNC NOW to sync; switch to AUTOMATIC for sync on eject and launch checks.
 
 Backups: every night at 03:00 the server's data folder is copied to a `snapshots` folder next to it (only if something changed). The newest 14 copies
 are kept, plus the first one of each month. The ROM library is never part of a snapshot: the `slot-roms` folder directly inside `data\` (the default ROM folder) is skipped, so ROMs and their half-finished upload parts are not copied (a ROM folder you point somewhere else is not under `data\` at all). To get an old save back, see "Restoring from a snapshot" below.
