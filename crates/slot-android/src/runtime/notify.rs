@@ -54,14 +54,11 @@ impl Notice {
 pub(super) struct Queue(VecDeque<Notice>);
 
 impl Queue {
-    /// In order. The same text already waiting is not queued again; over the
-    /// cap, the oldest that is not a problem goes first.
+    /// In order. The same text waits once, at its newest place (so the last
+    /// preset cycled to is the last shown); over the cap, the oldest that is
+    /// not a problem goes first.
     pub fn push(&mut self, notice: Notice) {
-        if let Some(same) = self.0.iter_mut()
-            .find(|n| n.title == notice.title && n.hint == notice.hint) {
-            *same = notice;
-            return;
-        }
+        self.0.retain(|n| n.title != notice.title || n.hint != notice.hint);
         self.0.push_back(notice);
         if self.0.len() > CAP {
             let at = self.0.iter().position(|n| n.kind != Kind::Problem).unwrap_or(0);
@@ -219,6 +216,10 @@ mod tests {
         }
         queue.push(Notice::problem("refused").hint("other"));
         assert_eq!(titles(&mut queue), ["refused", "refused"]);
+        for title in ["a", "b", "a"] {
+            queue.push(Notice::flash(title));
+        }
+        assert_eq!(titles(&mut queue), ["b", "a"]);
     }
 
     #[test]
