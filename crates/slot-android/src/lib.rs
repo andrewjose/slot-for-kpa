@@ -7,6 +7,7 @@ mod debug_log;
 mod frame_guard;
 mod disc_serial;
 mod library;
+mod menu_native;
 mod neogeo_titles;
 mod save_names;
 mod cart_disk_cache;
