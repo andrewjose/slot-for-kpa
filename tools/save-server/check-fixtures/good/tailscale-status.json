@@ -1,0 +1,8 @@
+{
+  "BackendState": "Running",
+  "Self": {
+    "DNSName": "pc.example-tailnet.ts.net.",
+    "Online": true,
+    "KeyExpiry": "2099-01-01T00:00:00Z"
+  }
+}

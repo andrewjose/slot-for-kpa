@@ -4,7 +4,7 @@
 - Spec: `docs/onboarding/SPEC.md` section 4 (S1, S2) and 7.
 - [x] step 1: `watchdog.py` + `test_watchdog.py` (23 tests).
 - [x] step 2: `make-watchdog-task.ps1`, stop flag in `windows/`, boot task settings in `setup_server.py` (+ `test_setup_server.py`).
-- [ ] step 3: `check-server.ps1`, fixtures, `test_powershell.ps1`; [ ] step 4: Checks step; [ ] step 5: docs.
+- [x] step 3: `check-server.ps1`, `check-fixtures/`, `test_powershell.ps1` (41 checks under pwsh 7.4.6); [x] step 4: Checks step; [ ] step 5: docs.
 
 ## UPDATE 2026-12-21 (next round WP PY, branch wp/py, not pushed, not deployed)
 - Done: 2e replace retry, 2f prune by server time, 3c alias backstop, 2d 428 for bare save PUTs, 3a ROM root sentinel (`--roms-init`, `--roms-adopt`), 3f listings do not hash. Details: `docs/next-round-spec/changes/PY.md`.

@@ -1,0 +1,21 @@
+GUID des Energieschemas: 381b4222-f694-41f0-9685-ff5bb260df2e  (Ausbalanciert)
+  GUID-Alias: SCHEME_BALANCED
+  GUID der Untergruppe: 238c9fa8-0aad-41ed-83f4-97be242c8f20  (Energie sparen)
+    GUID-Alias: SUB_SLEEP
+    GUID der Energieeinstellung: 29f6c1db-86da-48c5-9fdb-f2b67b1f44da  (Deaktivieren nach)
+      GUID-Alias: STANDBYIDLE
+      Minimale mögliche Einstellung: 0x00000000
+      Maximale mögliche Einstellung: 0xffffffff
+      Mögliche Einstellungserhöhung: 0x00000001
+      Mögliche Einstellungseinheiten: Sekunden
+    Index der aktuellen Wechselstromeinstellung: 0x00000000
+    Index der aktuellen Gleichstromeinstellung: 0x00000384
+
+    GUID der Energieeinstellung: 9d7815a6-7ee4-497e-8888-515a05f02364  (Ruhezustand nach)
+      GUID-Alias: HIBERNATEIDLE
+      Minimale mögliche Einstellung: 0x00000000
+      Maximale mögliche Einstellung: 0xffffffff
+      Mögliche Einstellungserhöhung: 0x00000001
+      Mögliche Einstellungseinheiten: Sekunden
+    Index der aktuellen Wechselstromeinstellung: 0x00002a30
+    Index der aktuellen Gleichstromeinstellung: 0x00000000
