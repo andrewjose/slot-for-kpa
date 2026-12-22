@@ -9,6 +9,8 @@ import java.io.IOException
 import java.io.OutputStream
 import java.net.URI
 import java.net.URISyntaxException
+import java.net.UnknownHostException
+import java.nio.channels.UnresolvedAddressException
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Base64
@@ -508,10 +510,10 @@ internal class WebDavClient(
         } catch (e: SSLException) {
             return DavFailure.Tls(clean(e))
         } catch (e: IOException) {
-            return DavFailure.Network(clean(e))
+            return networkFailure(e)
         } catch (e: RuntimeException) {
             // e.g. an unresolvable or malformed host from InetSocketAddress, a SecurityException.
-            return DavFailure.Network(clean(e))
+            return networkFailure(e)
         }
         return onResponse(response)
     }
@@ -540,9 +542,9 @@ internal class WebDavClient(
         } catch (e: SSLException) {
             return DavFailure.Tls(clean(e))
         } catch (e: IOException) {
-            return DavFailure.Network(clean(e))
+            return networkFailure(e)
         } catch (e: RuntimeException) {
-            return DavFailure.Network(clean(e))
+            return networkFailure(e)
         }
         return onResponse(response)
     }
@@ -560,11 +562,15 @@ internal class WebDavClient(
         } catch (e: SSLException) {
             DavFailure.Tls(clean(e))
         } catch (e: IOException) {
-            DavFailure.Network(clean(e))
+            networkFailure(e)
         } catch (e: RuntimeException) {
-            DavFailure.Network(clean(e))
+            networkFailure(e)
         }
     }
+
+    /** No answer. A name that did not resolve is told apart (Reach: Tailscale down or server silent). */
+    private fun networkFailure(e: Exception): DavFailure =
+        DavFailure.Network(clean(e), unresolved = e is UnknownHostException || e is UnresolvedAddressException)
 
     private fun authorization(): String =
         "Basic " + Base64.getEncoder().encodeToString("$user:$password".toByteArray(Charsets.UTF_8))
