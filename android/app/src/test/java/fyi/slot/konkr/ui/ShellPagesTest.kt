@@ -17,7 +17,7 @@ class ShellPagesTest {
     }
 
     private var closed = 0
-    private val session = SlotPageSession(Surface(), { closed++ })
+    private val session = SlotPageSession(Surface(), onClosed = { closed++ })
 
     @Before fun forget() = SlotPageMemory.clear()
 

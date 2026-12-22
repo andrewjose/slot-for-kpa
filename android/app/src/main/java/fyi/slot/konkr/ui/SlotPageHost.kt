@@ -19,6 +19,7 @@ import fyi.slot.konkr.SlotLog as Log
  */
 internal class SlotPageHost(
     private val activity: Activity,
+    quietMs: Long = SlotPageSession.QUIET_MS,
     private val onClosed: () -> Unit = {},
     private val onBackedOut: () -> Unit = {},
 ) : PageNav {
@@ -81,7 +82,7 @@ internal class SlotPageHost(
         }
 
         override fun now(): Long = SystemClock.uptimeMillis()
-    }, { onClosed() }, { onBackedOut() })
+    }, quietMs, { onClosed() }, { onBackedOut() })
 
     val isShowing: Boolean get() = session.isShowing
     val currentId: String? get() = session.currentId

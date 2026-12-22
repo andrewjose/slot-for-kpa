@@ -122,6 +122,8 @@ internal interface PageSurface {
  */
 internal class SlotPageSession(
     private val surface: PageSurface,
+    /** How long a new page ignores presses on its rows: longer for a page that comes up unasked ([ASK_QUIET_MS]). */
+    private val quietMs: Long = QUIET_MS,
     private val onClosed: () -> Unit = {},
     private val onBackedOut: () -> Unit = {},
 ) : PageNav {
@@ -256,7 +258,7 @@ internal class SlotPageSession(
         }
 
     /**
-     * One key press, made at `at` ([PageSurface.now]'s clock). A press on a row within [QUIET_MS] of the page (or
+     * One key press, made at `at` ([PageSurface.now]'s clock). A press on a row within [quietMs] of the page (or
      * the row under the cursor) being drawn was meant for what was there before, and does nothing: a double press
      * never answers the question the first one opened. B and the D-pad always count.
      */
@@ -309,7 +311,8 @@ internal class SlotPageSession(
         val level = levels.lastOrNull() ?: return
         drawn++
         surface.render(level.content, level.cursor, busy, newPage)
-        if (newPage || changed) quietUntil = surface.now() + QUIET_MS
+        if (newPage) quietUntil = surface.now() + quietMs
+        else if (changed) quietUntil = maxOf(quietUntil, surface.now() + QUIET_MS)
     }
 
     /** What a press on the selected row would seem to do. */
@@ -344,6 +347,12 @@ internal class SlotPageSession(
     companion object {
         /** Shorter than anyone presses twice on purpose, longer than a bounce or a double press. */
         const val QUIET_MS = 200L
+
+        /**
+         * For a question that comes up by itself a second or two after the A that started a game: an impatient second
+         * A must not answer it before it can be read (Andrew, 2026-12-22; the row it starts on stays as it was).
+         */
+        const val ASK_QUIET_MS = 600L
 
         private val PRESSES = setOf(PageInput.A, PageInput.X, PageInput.Y, PageInput.L1, PageInput.R1, PageInput.START)
     }

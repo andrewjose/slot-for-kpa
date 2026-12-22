@@ -23,7 +23,7 @@ internal object SlotAsk {
      * Shows the page in a window of its own and BLOCKS until a row calls `answer` (which closes the window; no
      * close() needed). B, the time running out, a page that can't be shown and an Activity that goes away all give
      * [none], so [none] must be the answer that changes nothing. An answer after that is ignored, and the question
-     * is taken down. Never on the UI thread: it gives [none] at once there. Never throws.
+     * is taken down. The page ignores A for its first [SlotPageSession.ASK_QUIET_MS]; B and the D-pad count. Never on the UI thread: it gives [none] at once there. Never throws.
      */
     fun <T> blocking(activity: Activity, none: T, timeoutMs: Long = TIMEOUT_MS, page: ((T) -> Unit) -> SlotPage): T {
         if (Looper.myLooper() === Looper.getMainLooper()) {
@@ -31,7 +31,7 @@ internal object SlotAsk {
             return none
         }
         val answer = OneAnswer(none)
-        val host = SlotPageHost(activity, onClosed = { answer.give(none) })
+        val host = SlotPageHost(activity, SlotPageSession.ASK_QUIET_MS, onClosed = { answer.give(none) })
         activity.runOnUiThread {
             try {
                 host.open(page { answer.give(it); host.close() })

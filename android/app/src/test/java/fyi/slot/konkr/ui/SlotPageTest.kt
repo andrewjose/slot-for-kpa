@@ -28,7 +28,7 @@ class SlotPageTest {
     private var backedOut = 0
     private var closed = 0
     private val surface = Surface()
-    private val session = SlotPageSession(surface, { closed++ }) { backedOut++ }
+    private val session = SlotPageSession(surface, onClosed = { closed++ }) { backedOut++ }
 
     @Before fun forget() = SlotPageMemory.clear()
 
@@ -328,6 +328,40 @@ class SlotPageTest {
         assertEquals(listOf("yes"), done)
         session.key(PageInput.B, 0)
         assertEquals("m", session.currentId)
+    }
+
+    /** SlotAsk's pages: the A that started the game, pressed again, doesn't answer a question that just came up. */
+    @Test fun aQuestionThatComesUpUnaskedWaitsLongerForAnAnswer() {
+        assertEquals(600L, SlotPageSession.ASK_QUIET_MS)
+        val done = ArrayList<String>()
+        fun ask(): SlotPageSession {
+            surface.clock = 1000
+            return SlotPageSession(surface, SlotPageSession.ASK_QUIET_MS, { done.add("closed") }).also {
+                it.open(SlotPage.question("q", "Q") {
+                    action("Use Cloud") { done.add("cloud") }
+                    action("Keep") { done.add("keep") }
+                })
+            }
+        }
+        val first = ask()
+        first.key(PageInput.A, 1599)
+        first.tap(0, at = 1599)
+        assertTrue(done.isEmpty())
+        first.key(PageInput.A, 1600)
+        assertEquals(listOf("cloud"), done)
+        done.clear()
+        // An update of the page meanwhile doesn't shorten it.
+        val updated = ask()
+        surface.clock = 1100
+        updated.update()
+        updated.key(PageInput.DOWN, 1100) // the D-pad counts at once
+        updated.key(PageInput.A, 1599)
+        assertTrue(done.isEmpty())
+        updated.key(PageInput.A, 1600)
+        assertEquals(listOf("keep"), done)
+        done.clear()
+        ask().key(PageInput.B, 1001) // and so does B, the answer that changes nothing
+        assertEquals(listOf("closed"), done)
     }
 
     @Test fun aRowThatTookTheCursorIsNotPressedByTheOldPress() {
