@@ -108,6 +108,29 @@ class SlotNoticeTest {
         assertEquals("n", shown(5000))
     }
 
+    /** Until its sender names a kind, a text must not vanish behind a longer one: it may be about a save. */
+    @Test fun aTextWithNoKindIsNeverStale() {
+        front()
+        post(problem("x".repeat(200)))
+        post(Notice.parse("That file is not a slot. saves zip"), 100)
+        post(Notice.parse("Planning..."), 100)
+        assertEquals("That file is not a slot. saves zip", shown(6000))
+        assertNull(shown(12_000))
+    }
+
+    @Test fun aTextWithNoKindGivesWayToAProblemOnlyAndIsLogged() {
+        front()
+        post(problem("showing"))
+        post(Notice.parse("plain"))
+        post(problem("e1"))
+        post(flash("f"))
+        post(problem("e2"))
+        assertTrue("the flash went", logged.isEmpty())
+        post(problem("e3"))
+        assertEquals(listOf("Notice not shown: plain"), logged)
+        assertEquals("e1", shown(5000))
+    }
+
     // --- rule 5: a full queue ------------------------------------------------------------------
 
     @Test fun theOldestFlashOrNoticeGoesFirst() {
@@ -190,6 +213,22 @@ class SlotNoticeTest {
         assertEquals("e2", shown(17_100))
     }
 
+    /** A picker or the screen going off right after a failure must not use up its time. */
+    @Test fun aProblemHiddenWhileShowingShowsAgainInFull() {
+        front()
+        post(problem("Couldn't save"))
+        assertEquals("Couldn't save", shown(100))
+        queue.setFront(false, 200)
+        assertNull(shown(7000))
+        front(8000)
+        assertEquals("Couldn't save", shown(8000))
+        assertEquals(13_000L, queue.nextChangeAt())
+        queue.setFront(false, 9000)
+        front(60_000)
+        assertNull(shown(60_000))
+        assertEquals(listOf("Notice not shown: Couldn't save"), logged)
+    }
+
     @Test fun aReplacementOutOfSightStartsItsTimeWhenSeen() {
         front()
         post(flash("A", "shader"))
@@ -251,13 +290,27 @@ class SlotNoticeTest {
     }
 
     @Test fun aPlainTextIsGuessedAsTheMessagePollDid() {
-        assertEquals(Notice(NoticeKind.NOTICE, "Disc 2 of 3"), Notice.parse("Disc 2 of 3"))
+        assertEquals(Notice(NoticeKind.NOTICE, "Disc 2 of 3", unsorted = true), Notice.parse("Disc 2 of 3"))
         assertEquals(
             Notice(NoticeKind.PROBLEM, "Couldn't save controls.", "No space left (os error 28)"),
             Notice.parse("Couldn't save controls.\nNo space left (os error 28)"),
         )
         assertEquals(NoticeKind.NOTICE, Notice.guess("Checking the server...").kind)
         assertEquals(NoticeKind.PROBLEM, Notice.guess("Check the folder.").kind)
+    }
+
+    /** Texts the app sends today that the old word list took for plain news. */
+    @Test fun aLossIsAProblemWhateverItsWords() {
+        listOf(
+            "Something went wrong with the import. No save was deleted.",
+            "Save states not synced: the time cap is used up. Press SYNC NOW to continue.",
+            "The cloud save state didn't load here, so Tetris started from its save.",
+            "3 file(s) could not be renamed for a conflict and were left alone.",
+            "Something went wrong. Some files may not have been removed.",
+            "2 cloud saves need your choice: Settings > Library > Cloud Saves.",
+            "Couldn't sync: the server's answer could not be read…",
+        ).forEach { assertEquals(it, NoticeKind.PROBLEM, Notice.guess(it).kind) }
+        assertEquals(NoticeKind.NOTICE, Notice.guess("Checking the server...").kind)
     }
 
     @Test fun aMalformedWireTextIsStillReadable() {

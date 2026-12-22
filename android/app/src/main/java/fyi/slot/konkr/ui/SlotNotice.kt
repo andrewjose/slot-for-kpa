@@ -16,7 +16,15 @@ internal data class Notice(
     val hint: String = "",
     /** A new notice of the same topic replaces this one; "" is no topic. */
     val topic: String = "",
+    /**
+     * The sender named no kind, so this may be bad news in words [guess] does not know. It waits its turn like a
+     * PROBLEM: never dropped as stale, and logged if it is not shown.
+     */
+    val unsorted: Boolean = false,
 ) {
+    /** Must not be lost to a rule meant for confirmations. */
+    val mustShow: Boolean get() = kind == NoticeKind.PROBLEM || unsorted
+
     /** How long it stays. PROGRESS: the safety limit, its result replaces it first. */
     val durationMs: Long
         get() {
@@ -38,7 +46,11 @@ internal data class Notice(
         private val NEEDS_ACTION = listOf(
             "can't", "cannot", "couldn't", "failed", "unavailable",
             "paused", "mismatch", "needs", "check", "retry",
+            // Losses the old list let pass as plain news.
+            "went wrong", "didn't", "could not", "not synced", "may not have", "need your choice", "last error",
         )
+        /** Bad news even when it ends in dots (a cut-short reason, or "trying again..."). */
+        private val FAILED = listOf("can't", "cannot", "couldn't", "could not", "failed", "went wrong", "didn't")
 
         /** [wire] is `kind␟topic␟title␟hint`; anything else is a plain text, read by [guess]. */
         fun parse(wire: String, rewrite: (String) -> String = { it }): Notice {
@@ -58,12 +70,14 @@ internal data class Notice(
          */
         fun guess(text: String): Notice {
             val whole = text.trim()
-            val started = whole.endsWith("...") || whole.endsWith("…")
+            val started = (whole.endsWith("...") || whole.endsWith("…")) &&
+                FAILED.none { whole.contains(it, ignoreCase = true) }
             val problem = !started && NEEDS_ACTION.any { whole.contains(it, ignoreCase = true) }
             return Notice(
                 if (problem) NoticeKind.PROBLEM else NoticeKind.NOTICE,
                 whole.substringBefore('\n').trim(),
                 whole.substringAfter('\n', "").trim(),
+                unsorted = !problem && !started,
             )
         }
     }
@@ -133,9 +147,10 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
         }
         waiting.add(entry)
         if (waiting.size > MAX_WAITING) {
-            val at = waiting.indexOfFirst { it.notice.kind != NoticeKind.PROBLEM }
+            var at = waiting.indexOfFirst { !it.notice.mustShow }
+            if (at < 0) at = waiting.indexOfFirst { it.notice.kind != NoticeKind.PROBLEM }
             val dropped = waiting.removeAt(if (at >= 0) at else 0)
-            if (dropped.notice.kind == NoticeKind.PROBLEM) logDropped(dropped)
+            if (dropped.notice.mustShow) logDropped(dropped)
         }
     }
 
@@ -163,10 +178,16 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
         front = value
         if (!value) {
             hiddenSince = now
+            expire(now)
+            // Its time would run out unseen: it starts again when a window is back.
+            current?.takeIf { it.notice.mustShow }?.let {
+                current = null
+                waiting.add(0, it)
+            }
             return
         }
         val old = waiting.filter {
-            it.notice.kind == NoticeKind.PROBLEM && now - maxOf(it.arrived, hiddenSince) > HIDDEN_KEEP_MS
+            it.notice.mustShow && now - maxOf(it.arrived, hiddenSince) > HIDDEN_KEEP_MS
         }
         old.forEach(::logDropped)
         waiting.removeAll(old.toSet())
@@ -187,7 +208,7 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
     private fun expire(now: Long) {
         if (current?.let { now >= it.until } == true) current = null
         progress.removeAll { now >= it.until }
-        waiting.removeAll { it.notice.kind != NoticeKind.PROBLEM && now - it.arrived > STALE_MS }
+        waiting.removeAll { !it.notice.mustShow && now - it.arrived > STALE_MS }
     }
 
     private fun promote(now: Long) {
