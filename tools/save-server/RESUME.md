@@ -3,7 +3,7 @@
 ## UPDATE 2026-12-22 (turnkey sync WP5: watchdog and read-only check, branch onboard/wp5)
 - Spec: `docs/onboarding/SPEC.md` section 4 (S1, S2) and 7.
 - [x] step 1: `watchdog.py` + `test_watchdog.py` (23 tests).
-- [ ] step 2: `make-watchdog-task.ps1`, stop flag in `windows/`, boot task settings in `setup_server.py`.
+- [x] step 2: `make-watchdog-task.ps1`, stop flag in `windows/`, boot task settings in `setup_server.py` (+ `test_setup_server.py`).
 - [ ] step 3: `check-server.ps1`, fixtures, `test_powershell.ps1`; [ ] step 4: Checks step; [ ] step 5: docs.
 
 ## UPDATE 2026-12-21 (next round WP PY, branch wp/py, not pushed, not deployed)
