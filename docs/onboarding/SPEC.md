@@ -20,7 +20,7 @@ What "latest" means:
 |---|---|
 | Save, Automatic | Pulled at start / return / network return, and checked again for the launched game |
 | Save, Manual | Only two contacts slot makes on its own: G1 (save of a ROM just downloaded) and G2 (launch with no local save) |
-| Eject state | As today: launch check, and with every full save sync. Slots 1-9 stay by hand |
+| Eject and manual states | Same as saves (T7) |
 | ROM, Auto-sync | Missing games downloaded, changed games updated |
 | ROM, On demand | Games **already here** are updated when the server copy changed (T5). New games still wait to be asked for |
 | ROM, Off | Nothing |
@@ -83,7 +83,7 @@ class AutoSyncPolicy(clock) {
 
 `CloudMarks`: new line type `P` (unsent): set when an exit push is queued, cleared when that game syncs with no problem; survives a restart; included in `clearAll()`. Old builds skip unknown lines.
 
-`CloudUi`: `auto(trigger)` posts to `net`, at most one automatic run queued (AtomicBoolean). It replaces the body of `afterLibraryScan`. Save states: `states.afterSavesSync` after full runs only.
+`CloudUi`: `auto(trigger)` posts to `net`, at most one automatic run queued (AtomicBoolean). It replaces the body of `afterLibraryScan`. Save states: `states.afterSavesSync` after every run (T7).
 
 **Races.** *Launch during a run:* `isPlaying()` is already true when a launch is queued, so the run stops between games. `LaunchBudget.lockWaitMs` goes from 15 % to 50 % of the budget, so the launch check normally outlasts the one request in flight. *Player's SYNC NOW:* existing lock; the automatic run reports BUSY and tries again in 5 s. *Mode changed while queued:* re-check `autoConfigured` in the task, as today.
 
@@ -101,6 +101,25 @@ The icon exists (`CloudStatus.kt`: SYNCING, DONE, ERROR, UNREACHABLE, ATTENTION)
 - With a game loaded the deferred run shows after eject.
 - ROM downloads are not part of this icon.
 - Pure rules with tests (`CloudStatusTest`): each state above, and a failed run never ends in DONE.
+
+### T7. "Saves" means states too (owner, 2026-12-22 10:18)
+
+*"When I say saves, I also mean states. Is that clear?"*
+
+This section overrides any line in this spec that says otherwise. Correction: manual states (Polaroids) **already sync** since 3.0.19 (`docs/cloud-states.md` section 5: every one uploaded, newest 10 per game copied down). "Slots 1-9 stay by hand" and P6 were wrong.
+
+With SYNC SAVE STATES on (default), every promise above covers both the resume state and manual states:
+
+- **T1:** every automatic run that can have changed states runs the state sync too, not only full runs: start, return, network return, game ended, retry. A light run stays cheap (one listing per core; no local file read for unchanged games).
+- **G1:** a downloaded game brings its resume state and manual states with its save. A game with states on the server and no save also counts.
+- **G2:** `USE IT` brings the resume state made with that save; `START WITHOUT` takes none and uploads nothing over the cloud's.
+- **T3:** a launch that could not check states is treated like an unchecked save.
+- **T6:** the check needs no state upload or download owed either; held states (save question open) show ATTENTION, not DONE.
+- **First run on a new device:** states come down without SYNC NOW.
+
+Unchanged limits: nothing arrives during play; a resume state only goes with its own save and core; manual states need the same ROM; both sides changed asks; apps slot only launches (N64, Saturn, PS2, PSP, Dreamcast) have none; shared GBA saves skipped.
+
+Owner of this work: WP6, which also owns `saves/cloud/CloudStates.kt`, `CloudStateSlotSync.kt` and `saves/cloud/android/CloudStates*Ui.kt` and their tests. Opus review.
 
 ### T2. Automatic by default
 
@@ -393,7 +412,7 @@ C2, C3 and C4 replace earlier defaults (first-sync plan prompt, wait OFF, D3 "no
 | P3 | Same game under two names (`Sonic (U).md`, `Sonic (USA).md`) | The planner matches by path only; the save name follows the file name, so saves differ too | List them in Clean Up; never skip or rename by itself |
 | P4 | Save made with the shelf's other core (Genesis Plus GX / PicoDrive, FCEUmm / Nestopia) | Cloud path has the core folder (`CloudLayout.file`); G2 looks in one | Yes: offer "a save from `<core>`" at the no-save question. Needs a format check per pair |
 | P5 | PSP, PS2, N64, Saturn, Dreamcast saves | Other apps play them; `coresFor` is empty | Not in slot. Syncthing on their save folders; one line in the docs |
-| P6 | Save slots 1-9 on a new device | Only the eject state syncs; slots are pulled by hand in Cloud Copies | Leave. Maybe a "slots in the cloud" hint |
+| P6 | (withdrawn: manual states already sync, see T7) | | |
 | P7 | Two devices of one model share a name | Default is `Build.MODEL` (`CloudUi:123`); request queue and status file are keyed by it | Yes, small: warn at login when the name is already used by another device |
 | P8 | Games appear during a long queue | Rescan only when the whole run ends (`RomQueueRunner`) | Yes: every 10 finished games or 10 minutes, shelf idle |
 | P9 | New server ROM root | Same names and content: no transfers. `--roms-adopt` and the unplugged guard exist | Documentation only |
