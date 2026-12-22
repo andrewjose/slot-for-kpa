@@ -61,6 +61,9 @@ import android.os.Bundle
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.ui.SlotNotice
 import fyi.slot.konkr.ui.SlotNoticeBanner
+import fyi.slot.konkr.ui.Notice
+import fyi.slot.konkr.ui.ShellNotices
+import fyi.slot.konkr.ui.toast
 import fyi.slot.konkr.saves.LaunchWindow
 import fyi.slot.konkr.saves.android.SaveUi
 import fyi.slot.konkr.roms.RomTransferGate
@@ -737,8 +740,7 @@ open class MainActivity : Activity() {
             startActivity(Intent.createChooser(send, "Send the room code"))
         } catch (error: Exception) {
             Log.w(TAG, "No app can share the room code", error)
-            SlotToast.makeText(this, "Code copied. Paste it in a message to your friend.",
-                Toast.LENGTH_LONG).show()
+            toast(ShellNotices.codeCopied())
         }
     }
 
@@ -886,27 +888,22 @@ open class MainActivity : Activity() {
                 val uri = Uri.parse(handoff.substringAfter('\n'))
                 if (system == Systems.SATURN) {
                     if (!YabaSanshiroHandoff.launch(this@MainActivity, uri)) {
-                        SlotToast.makeText(this@MainActivity,
-                            "Install YabaSanshiro 2 to play Saturn games.", Toast.LENGTH_LONG).show()
+                        toast("Install YabaSanshiro 2 to play Saturn games.")
                     }
                 } else if (system == Systems.DREAMCAST) {
                     if (!FlycastHandoff.launch(this@MainActivity, uri)) {
-                        SlotToast.makeText(this@MainActivity,
-                            "Install Flycast to play Dreamcast games.", Toast.LENGTH_LONG).show()
+                        toast("Install Flycast to play Dreamcast games.")
                     }
                 } else if (system == Systems.N64) {
                     if (!Joey64Handoff.launch(this@MainActivity, uri)) {
-                        SlotToast.makeText(this@MainActivity,
-                            "Install Joey64 to play N64 games.", Toast.LENGTH_LONG).show()
+                        toast("Install Joey64 to play N64 games.")
                     }
                 } else if (system == Systems.PS2) {
                     if (!Armsx2Handoff.launch(this@MainActivity, uri)) {
-                        SlotToast.makeText(this@MainActivity,
-                            "Install ARMSX2 to play PS2 games.", Toast.LENGTH_LONG).show()
+                        toast("Install ARMSX2 to play PS2 games.")
                     }
                 } else if (!PspHandoff.launch(this@MainActivity, uri)) {
-                    SlotToast.makeText(this@MainActivity,
-                        "Install PPSSPP to play PSP games.", Toast.LENGTH_LONG).show()
+                    toast("Install PPSSPP to play PSP games.")
                 }
             }
             val request = nativePollLaunchUri()
@@ -928,8 +925,7 @@ open class MainActivity : Activity() {
                     } catch (error: Exception) {
                         nativeExternalReturn()
                         Log.e(TAG, "Unable to open RetroAchievements", error)
-                        SlotToast.makeText(this@MainActivity,
-                            "Couldn't open RetroAchievements.", Toast.LENGTH_SHORT).show()
+                        toast(ShellNotices.raNotOpened())
                     }
                 }
                 4 -> openBiosFolderPicker()
@@ -953,8 +949,7 @@ open class MainActivity : Activity() {
                         returnFromSlotChild = false
                         nativeExternalReturn()
                         Log.w(TAG, "Cannot open Apps", error)
-                        SlotToast.makeText(this@MainActivity, "Couldn't open Apps.",
-                            Toast.LENGTH_SHORT).show()
+                        toast(ShellNotices.appsNotOpened())
                     }
                 }
                 16 -> requestLinkWifi()
@@ -1165,10 +1160,8 @@ open class MainActivity : Activity() {
                                         it.startsWith("Shared GBA save sync deferred") ||
                                             it.startsWith("Shared save sync deferred")
                                     }
-                                    val notice = if (onlyMirrors)
-                                        "Game saved. The copy for the other core will be made later."
-                                    else "Game saved, but some copies to your save folders failed."
-                                    SlotToast.makeText(this@MainActivity, notice, Toast.LENGTH_LONG).show()
+                                    toast(if (onlyMirrors) ShellNotices.otherCoreCopyLater()
+                                        else ShellNotices.saveCopyFailed())
                                 }
                             }
                         }
@@ -1474,9 +1467,7 @@ open class MainActivity : Activity() {
         uiHandler.post(pulse)
         if (!cleanSignOut) {
             uiHandler.postDelayed({
-                SlotToast.makeText(this,
-                    "Last RA sign-out unfinished. Unlocks safe.",
-                    Toast.LENGTH_LONG).show()
+                toast("Last RA sign-out unfinished. Unlocks safe.")
             }, 800L)
         }
         startRaNetworkWatch()
@@ -2213,10 +2204,7 @@ open class MainActivity : Activity() {
                 }
                 if (folderFailed) {
                     runOnUiThread {
-                        if (!isDestroyed) SlotToast.makeText(this@MainActivity,
-                            "Couldn't read your save folder, so this game uses slot.'s own save. " +
-                                "Choose the folder again in START > Library.",
-                            Toast.LENGTH_LONG).show()
+                        if (!isDestroyed) toast(ShellNotices.saveFolderUnreadable())
                     }
                 }
                 if (!folderFailed && ext != "gba" && prefs.getBoolean(SHARE_GBA_SAVES, false)) {
@@ -2956,8 +2944,7 @@ open class MainActivity : Activity() {
      */
     private fun confirmRaSignOut(panel: RaPanelDialog, username: String) {
         if (nativeIsPlaying()) {
-            SlotToast.makeText(this, "Eject your game before signing out.",
-                Toast.LENGTH_LONG).show()
+            toast("Eject your game before signing out.")
             return
         }
         scanner.execute {
@@ -3002,9 +2989,7 @@ open class MainActivity : Activity() {
     private fun flushRaBeforeSignOut(panel: RaPanelDialog, username: String, attempt: Int) {
         if (isDestroyed || nativeIsPlaying()) return
         if (attempt >= 25) {
-            SlotToast.makeText(this,
-                "Unlocks still saving. Sign-out cancelled.",
-                Toast.LENGTH_LONG).show()
+            toast("Unlocks still saving. Sign-out cancelled.")
             return
         }
         view.queueEvent {
@@ -3030,9 +3015,7 @@ open class MainActivity : Activity() {
     private fun stopRaBeforeSignOut(panel: RaPanelDialog, username: String, attempt: Int) {
         if (isDestroyed || nativeIsPlaying()) return
         if (attempt >= 150) {
-            SlotToast.makeText(this,
-                "Couldn't sign out. Restart slot. and try again.",
-                Toast.LENGTH_LONG).show()
+            toast("Couldn't sign out. Restart slot. and try again.")
             return
         }
         view.queueEvent {
@@ -3051,14 +3034,10 @@ open class MainActivity : Activity() {
                     && RaAccount.finishPendingSignOut(filesDir)
                 if (success) {
                     panel.dismiss()
-                    SlotToast.makeText(this,
-                        "Signed out of RA. Unlocks kept.",
-                        Toast.LENGTH_LONG).show()
+                    toast("Signed out of RA. Unlocks kept.")
                     openRetroAchievementsAccount()
                 } else {
-                    SlotToast.makeText(this,
-                        "Sign-out unfinished. Unlocks kept.",
-                        Toast.LENGTH_LONG).show()
+                    toast("Sign-out unfinished. Unlocks kept.")
                 }
             }
         }
@@ -3130,10 +3109,8 @@ open class MainActivity : Activity() {
                                 nativeRaAccountConfigured()
                                 startRaSmartCache()
                                 openRetroAchievementsAccount()
-                                SlotToast.makeText(this,
-                                    "Signed in as " + result.username +
-                                        ". Preparing achievements…",
-                                    Toast.LENGTH_LONG).show()
+                                toast("Signed in as " + result.username +
+                                    ". Preparing achievements…")
                             }
                             is RaAccount.Result.Failed -> {
                                 login.setBusy(false)
@@ -3183,34 +3160,34 @@ open class MainActivity : Activity() {
      */
     private fun toggleShareGbaSaves() {
         if (nativeIsPlaying()) {
-            SlotToast.makeText(this, "Eject the cartridge before changing this setting.",
-                Toast.LENGTH_LONG).show()
+            toast(ShellNotices.ejectFirst())
             return
         }
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val enabled = !prefs.getBoolean(SHARE_GBA_SAVES, false)
         if (!prefs.edit().putBoolean(SHARE_GBA_SAVES, enabled).commit()) {
-            SlotToast.makeText(this, "Couldn't save this setting.",
-                Toast.LENGTH_LONG).show()
+            toast(ShellNotices.settingNotSaved())
             return
         }
         nativeSetShareSaves(enabled)
-        SlotToast.makeText(this,
-            if (enabled) "Games that two cores run now share their saves."
-            else "Each core now keeps its own saves.",
-            Toast.LENGTH_LONG).show()
+        toast(ShellNotices.shareCoreSaves(enabled))
     }
 
     private fun refreshLibrary() {
         val roots = romRoots()
         if (roots.isEmpty()) {
-            SlotToast.makeText(this, "Choose your ROM folder first.", Toast.LENGTH_SHORT).show()
+            // The picker covers slot at once: a toast stays over it, the banner would not.
+            ShellNotices.noRomFolder().let {
+                SlotToast.makeText(this, "${it.title}\n${it.hint}", Toast.LENGTH_SHORT).show()
+            }
             openRomFolderPicker()
             return
         }
         roots.firstOrNull { !canReadFolder(it.uri) }?.let { root ->
             val which = root.system?.let { "${it.label} ROM folder" } ?: "ROM folder"
-            SlotToast.makeText(this, "$which access expired. Choose it again.", Toast.LENGTH_SHORT).show()
+            ShellNotices.folderAccessExpired(which).let {
+                SlotToast.makeText(this, "${it.title}\n${it.hint}", Toast.LENGTH_SHORT).show()
+            }
             openRomFolderPicker(root.system)
             return
         }
@@ -3246,10 +3223,7 @@ open class MainActivity : Activity() {
         if (!writable) {
             if (!romFolderReadOnlyTold) {
                 romFolderReadOnlyTold = true
-                runOnUiThread {
-                    SlotToast.makeText(this, "Saves stay in slot. for now: choose your ROM folder " +
-                        "again (Library) to keep them with your ROMs.", Toast.LENGTH_LONG).show()
-                }
+                runOnUiThread { toast(ShellNotices.romFolderReadOnly()) }
             }
             null
         } else {
@@ -3361,10 +3335,8 @@ open class MainActivity : Activity() {
                     if (left.isEmpty()) remove(ROM_ROOT) else putString(ROM_ROOT, left.first())
                     putString(RomFolders.MORE, RomFolders.encodeMore(left.drop(1)))
                 }.commit()
-                SlotToast.makeText(this,
-                    if (saved) "${romFolderName(folder) ?: "That folder"} was removed from the library."
-                    else "Couldn't save this setting.",
-                    Toast.LENGTH_LONG).show()
+                toast(if (saved) ShellNotices.folderRemoved(romFolderName(folder) ?: "That folder")
+                    else ShellNotices.settingNotSaved())
                 if (saved) rescanRomFolders()
             }
         }
@@ -3401,10 +3373,8 @@ open class MainActivity : Activity() {
             dialog.dismiss()
             val saved = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .remove(RomFolders.key(system)).commit()
-            SlotToast.makeText(this,
-                if (saved) "${system.label} games now come from the All Systems folder."
-                else "Couldn't save this setting.",
-                Toast.LENGTH_LONG).show()
+            toast(if (saved) ShellNotices.usesAllSystems(system.label)
+                else ShellNotices.settingNotSaved())
             if (saved) rescanRomFolders()
         }
         dialog.show()
@@ -3431,7 +3401,7 @@ open class MainActivity : Activity() {
      *  RetroArch's per-core subfolders. */
     private fun chooseSharedFolder(states: Boolean) {
         SlotBuildBehavior.externalFolderRestrictionMessage(packageName)?.let { restriction ->
-            SlotToast.makeText(this, restriction, Toast.LENGTH_LONG).show()
+            toast(restriction)
             return
         }
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
@@ -3458,11 +3428,8 @@ open class MainActivity : Activity() {
             // Each system's folder of the ROM folder, in its core's folder
             // (gba/mGBA/): the default. A system's own folder still wins.
             val saved = prefs.edit().remove(base).commit()
-            SlotToast.makeText(this,
-                if (saved) (if (states) "States" else "Saves") +
-                    " now go with the ROMs: each system's folder, in its core's folder."
-                else "Couldn't save this setting.",
-                Toast.LENGTH_LONG).show()
+            toast(if (saved) ShellNotices.savesWithRoms(states)
+                else ShellNotices.settingNotSaved())
         }
         if (!states) {
             // 3.0.17: a saves/ folder beside the ROM folder. SaveUi asks for
@@ -3519,10 +3486,8 @@ open class MainActivity : Activity() {
             val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
             val saved = prefs.edit()
                 .remove(SaveFolders.key(SaveFolders.base(states), console)).commit()
-            SlotToast.makeText(this,
-                if (saved) "${console.label} now uses the all systems folder."
-                else "Couldn't save this setting.",
-                Toast.LENGTH_LONG).show()
+            toast(if (saved) ShellNotices.usesAllSystems(console.label)
+                else ShellNotices.settingNotSaved())
             // As choosing a folder does: the system's files go to it.
             val all = prefs.getString(SaveFolders.base(states), null)
             if (saved && all != null && all != SaveFolders.WITH_ROMS) transferToFolder(Uri.parse(all), states, console)
@@ -3533,7 +3498,7 @@ open class MainActivity : Activity() {
     private fun openSharedFolderPicker(requestCode: Int) {
         check(SaveFolders.request(requestCode) != null)
         SlotBuildBehavior.externalFolderRestrictionMessage(packageName)?.let { restriction ->
-            SlotToast.makeText(this, restriction, Toast.LENGTH_LONG).show()
+            toast(restriction)
             return
         }
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
@@ -3545,7 +3510,7 @@ open class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, requestCode)
         } catch (error: ActivityNotFoundException) {
-            SlotToast.makeText(this, "Couldn't open the folder picker.", Toast.LENGTH_LONG).show()
+            toast(ShellNotices.noFolderPicker())
         }
     }
 
@@ -3560,7 +3525,7 @@ open class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, BIOS_REQUEST)
         } catch (error: ActivityNotFoundException) {
-            SlotToast.makeText(this, "Couldn't open the folder picker.", Toast.LENGTH_LONG).show()
+            toast(ShellNotices.noFolderPicker())
         }
     }
 
@@ -3579,8 +3544,7 @@ open class MainActivity : Activity() {
                 }
                 if (firstExplicitImport) runOnUiThread {
                     if (!isDestroyed) {
-                        SlotToast.makeText(this, "BIOS ready. Used from your next game.",
-                            Toast.LENGTH_LONG).show()
+                        toast(ShellNotices.biosReady())
                     }
                 }
             } catch (error: Exception) {
@@ -3598,8 +3562,7 @@ open class MainActivity : Activity() {
                             }, 5_000L)
                         }
                     } else {
-                        SlotToast.makeText(this, "Couldn't import BIOS files. Check the folder.",
-                            Toast.LENGTH_LONG).show()
+                        toast(ShellNotices.biosFailed())
                     }
                 }
             }
@@ -3636,7 +3599,7 @@ open class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             startActivityForResult(intent, kind)
         } catch (error: ActivityNotFoundException) {
-            SlotToast.makeText(this, "Couldn't open the file picker.", Toast.LENGTH_LONG).show()
+            toast(ShellNotices.noFilePicker())
         }
     }
 
@@ -3655,12 +3618,8 @@ open class MainActivity : Activity() {
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 when {
-                    copied -> SlotToast.makeText(this,
-                        "Log saved to ${romFolderName(folder!!) ?: "your save folder"}/logs.",
-                        Toast.LENGTH_LONG).show()
-                    !Log.share(this) -> SlotToast.makeText(this,
-                        "No Debug Log yet. Turn it on in Settings > Interface.",
-                        Toast.LENGTH_LONG).show()
+                    copied -> toast(ShellNotices.logSaved(romFolderName(folder!!) ?: "your save folder"))
+                    !Log.share(this) -> toast(ShellNotices.noDebugLog())
                 }
             }
         }
@@ -3694,9 +3653,7 @@ open class MainActivity : Activity() {
                 }
             }.onFailure { Log.w(TAG, "Cannot save screenshot", it) }.isSuccess
             runOnUiThread {
-                if (!isDestroyed) SlotToast.makeText(this,
-                    if (saved) "Screenshot saved." else "Couldn't save the screenshot.",
-                    Toast.LENGTH_SHORT).show()
+                if (!isDestroyed) toast(ShellNotices.screenshot(saved))
             }
         }
     }
@@ -3714,7 +3671,7 @@ open class MainActivity : Activity() {
     private fun resetVisualFile(kind: Int) {
         val file = visualFile(kind)
         if (file.exists() && !file.delete()) {
-            SlotToast.makeText(this, "Couldn't remove the wallpaper. Try again.", Toast.LENGTH_LONG).show()
+            toast(ShellNotices.wallpaperNotRemoved())
             return
         }
         nativeReloadVisualAssets()
@@ -3762,11 +3719,11 @@ open class MainActivity : Activity() {
                     throw error
                 }
                 nativeReloadVisualAssets()
-                runOnUiThread { SlotToast.makeText(this, "Wallpaper updated.", Toast.LENGTH_SHORT).show() }
+                runOnUiThread { toast(ShellNotices.wallpaperUpdated()) }
             } catch (error: Exception) {
                 Log.e(TAG, "Cannot import Slot visual file", error)
-                runOnUiThread { SlotToast.makeText(this, error.message?.takeIf { it.startsWith("Wallpaper must") }
-                    ?: "Couldn't import this file.", Toast.LENGTH_LONG).show() }
+                runOnUiThread { toast(ShellNotices.fileNotImported(
+                    error.message?.takeIf { it.startsWith("Wallpaper must") })) }
             }
         } } catch (_: java.util.concurrent.RejectedExecutionException) { /* closing */ }
     }
@@ -3782,8 +3739,7 @@ open class MainActivity : Activity() {
                 slotUpdater.startInstaller(apk)
             } catch (error: Exception) {
                 Log.w(TAG, "User-confirmed installer not available", error)
-                SlotToast.makeText(this, "Allow updates from slot. in Android settings.",
-                    Toast.LENGTH_LONG).show()
+                toast("Allow updates from slot. in Android settings.")
             }
         }
     }
@@ -3808,7 +3764,7 @@ open class MainActivity : Activity() {
      * fresh one. Picking one asks first; nothing installs on its own.
      */
     private fun showPreviousVersions(refresh: Boolean) {
-        SlotToast.makeText(this, "Loading previous versions...", Toast.LENGTH_SHORT).show()
+        toast("Loading previous versions...")
         slotUpdater.previousVersions(refresh) { entries, fresh ->
             if (isDestroyed || nativeIsPlaying()) return@previousVersions
             val installed = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
@@ -3852,17 +3808,14 @@ open class MainActivity : Activity() {
                     if (isDestroyed) return@runOnUiThread
                     if (backup.isFailure) {
                         Log.w(TAG, "Settings backup failed; not switching", backup.exceptionOrNull())
-                        SlotToast.makeText(this, "Couldn't back up your settings, so nothing was changed.",
-                            Toast.LENGTH_LONG).show()
+                        toast(ShellNotices.settingsBackupFailed())
                         return@runOnUiThread
                     }
-                    SlotToast.makeText(this, "Downloading ${entry.versionName}...", Toast.LENGTH_LONG).show()
+                    toast(Notice.guess("Downloading ${entry.versionName}...").copy(topic = "rollback"))
                     slotUpdater.downloadRollback(entry,
                         onVerified = { apk -> launchInstaller(apk) },
                         onFailed = {
-                            if (!isDestroyed) SlotToast.makeText(this,
-                                "Couldn't download or verify ${entry.versionName}.",
-                                Toast.LENGTH_LONG).show()
+                            if (!isDestroyed) toast(ShellNotices.downloadFailed(entry.versionName))
                         })
                 }
             }
@@ -3889,17 +3842,14 @@ open class MainActivity : Activity() {
             dialog.dismiss()
             // An automatic "reset" backup of each game's save first, on the
             // storage worker (at most 30 s); the reset follows either way.
-            SlotToast.makeText(this, "Backing up saves...", Toast.LENGTH_SHORT).show()
+            toast("Backing up saves...")
             try {
                 gameLoader.execute {
                     try {
                         val made = saveUi.backUpAllBeforeReset(30_000L)
                         Log.i(TAG, "Reset to Fresh Install: $made save backups made first")
                         runOnUiThread {
-                            if (!isDestroyed) SlotToast.makeText(this@MainActivity,
-                                if (made == 0) "No saves needed a backup."
-                                else "Backed up $made save${if (made == 1) "" else "s"}.",
-                                Toast.LENGTH_LONG).show()
+                            if (!isDestroyed) toast(ShellNotices.resetBackups(made))
                         }
                     } catch (error: Exception) {
                         Log.w(TAG, "Save backups before reset failed", error)
@@ -3928,8 +3878,7 @@ open class MainActivity : Activity() {
     private fun restartSlot() {
         val launch = packageManager.getLaunchIntentForPackage(packageName)?.component
         if (launch == null) {
-            SlotToast.makeText(this, "Settings reset. Restart slot. to apply them.",
-                Toast.LENGTH_LONG).show()
+            toast("Settings reset. Restart slot. to apply them.")
             return
         }
         startActivity(Intent.makeRestartActivityTask(launch))
@@ -3992,14 +3941,12 @@ open class MainActivity : Activity() {
             }
             uiHandler.post {
                 if (result == null) {
-                    SlotToast.makeText(this, "Couldn't redo the labels.", Toast.LENGTH_LONG).show()
+                    toast(ShellNotices.labelsNotRedone())
                     return@post
                 }
                 // Redrawn on the render workers (hundreds of carts at once).
                 result.uris.forEach(::nativeLabelChanged)
-                SlotToast.makeText(this, "Redoing ${result.removed} labels" +
-                    (if (result.kept > 0) ", keeping your ${result.kept}." else "."),
-                    Toast.LENGTH_LONG).show()
+                toast(ShellNotices.redoingLabels(result.removed, result.kept))
                 startAutoCartLabels()
             }
         }
@@ -4013,30 +3960,26 @@ open class MainActivity : Activity() {
             json.optString("uri") to json.optString("platform")
         } catch (_: Exception) { return }
         if (nativeIsPlaying()) return
-        fun say(text: String) = SlotToast.makeText(this, text, Toast.LENGTH_LONG).show()
+        fun say(notice: Notice) = toast(notice)
         when (LabelRescrape.refusal(filesDir, uri, platform, false)) {
             LabelRescrape.Refusal.USER_PICK ->
-                say("You picked this label yourself, so it was kept.")
+                say(ShellNotices.labelKept())
             LabelRescrape.Refusal.UNSUPPORTED ->
-                say("This game's label can't be rescraped.")
+                say(ShellNotices.labelNotRescrapable())
             null -> {
                 if (!hasValidatedInternet()) {
-                    say("No internet: the label can't be rescraped now.")
+                    say(ShellNotices.labelNeedsInternet())
                 } else if (AutoCartLabels.rescrapeOne(applicationContext, uri, platform, false)) {
-                    say("Rescraping label\u2026")
+                    say(Notice.guess("Rescraping label\u2026").copy(topic = "label-rescrape"))
                     startAutoCartLabels()
-                } else say("Couldn't rescrape this label.")
+                } else say(ShellNotices.labelRescrapeFailed())
             }
         }
     }
 
     private fun toastRescrapeResult(saved: Boolean, removed: Boolean) {
         if (isDestroyed || isFinishing) return
-        SlotToast.makeText(this,
-            if (saved) "Label updated."
-            else if (removed) "No label found; the old box art was removed."
-            else "No new label found; the label was not changed.",
-            Toast.LENGTH_LONG).show()
+        toast(ShellNotices.labelRescraped(saved, removed))
     }
 
     private fun cartLabelFile(romUri: String): File =
@@ -4125,7 +4068,7 @@ open class MainActivity : Activity() {
             pendingStudioPictureUri = null
             nativeExternalReturn()
             nativeStudioArt(uri, null, null, 2, "")
-            SlotToast.makeText(this, "Couldn't open your pictures.", Toast.LENGTH_SHORT).show()
+            toast(ShellNotices.noPictures())
         }
     }
 
@@ -4183,7 +4126,7 @@ open class MainActivity : Activity() {
     private fun openCartLabelPicker() {
         val selected = nativePollCartLabelUri()
         if (selected.isNullOrBlank()) {
-            SlotToast.makeText(this, "Select a cartridge first.", Toast.LENGTH_SHORT).show()
+            toast(ShellNotices.selectGameFirst())
             return
         }
         pendingCartLabelUri = selected
@@ -4194,13 +4137,13 @@ open class MainActivity : Activity() {
         val selected = nativePollCartLabelUri() ?: return
         val file = cartLabelFile(selected)
         if (file.exists() && !file.delete()) {
-            SlotToast.makeText(this, "Couldn't remove this label.", Toast.LENGTH_LONG).show()
+            toast(ShellNotices.labelNotRemoved())
             return
         }
         CartLabelReset.pickedMarker(file).delete()
         CartLabelPaths.markBorrowed(file, false)
         nativeReloadCartLabel(selected)
-        SlotToast.makeText(this, "Custom label removed.", Toast.LENGTH_SHORT).show()
+        toast(ShellNotices.labelRemoved())
     }
 
     private fun importCartLabel(source: Uri, romUri: String) {
@@ -4248,11 +4191,11 @@ open class MainActivity : Activity() {
                 CartLabelReset.pickedMarker(target).writeBytes(ByteArray(0))
                 CartLabelPaths.markBorrowed(target, false)
                 nativeReloadCartLabel(romUri)
-                runOnUiThread { SlotToast.makeText(this, "Label updated.", Toast.LENGTH_SHORT).show() }
+                runOnUiThread { toast(ShellNotices.labelUpdated()) }
             } catch (error: Exception) {
                 Log.e(TAG, "Could not import cartridge label", error)
-                runOnUiThread { SlotToast.makeText(this, error.message?.takeIf { it.startsWith("Labels must") }
-                    ?: "Couldn't import this label.", Toast.LENGTH_LONG).show() }
+                runOnUiThread { toast(ShellNotices.labelNotImported(
+                    error.message?.takeIf { it.startsWith("Labels must") })) }
             }
         } } catch (_: java.util.concurrent.RejectedExecutionException) { /* closing */ }
     }
@@ -4317,8 +4260,7 @@ open class MainActivity : Activity() {
             if (romSystem != null) {
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                     .putString(RomFolders.key(romSystem), uri.toString()).apply()
-                SlotToast.makeText(this, "${romSystem.label} games now come from this folder.",
-                    Toast.LENGTH_LONG).show()
+                toast(ShellNotices.folderGivesSystem(romSystem.label))
                 rescanRomFolders()
                 return
             }
@@ -4333,13 +4275,10 @@ open class MainActivity : Activity() {
                     val folder = uri.toString()
                     val more = RomFolders.parseMore(prefs.getString(RomFolders.MORE, null))
                     if (folder == prefs.getString(ROM_ROOT, null) || folder in more) {
-                        SlotToast.makeText(this, "That folder is already in the library.",
-                            Toast.LENGTH_LONG).show()
+                        toast(ShellNotices.folderAlreadyInLibrary())
                     } else {
                         prefs.edit().putString(RomFolders.MORE, RomFolders.encodeMore(more + folder)).apply()
-                        SlotToast.makeText(this,
-                            "${romFolderName(folder) ?: "The folder"}'s games join the shelves.",
-                            Toast.LENGTH_LONG).show()
+                        toast(ShellNotices.folderAdded(romFolderName(folder) ?: "The folder"))
                         rescanRomFolders()
                     }
                 }
@@ -4351,11 +4290,10 @@ open class MainActivity : Activity() {
                     val states = request.states
                     val kind = if (states) "Save State" else "Save"
                     val what = if (states) "states" else "saves"
-                    SlotToast.makeText(this,
+                    toast(
                         request.console?.let {
                             "${it.label} ${kind.lowercase()} folder selected. Copying its $what there…"
-                        } ?: "$kind folder selected. Copying your $what there…",
-                        Toast.LENGTH_LONG).show()
+                        } ?: "$kind folder selected. Copying your $what there…")
                     transferToFolder(uri, states, request.console)
                 }
             }
@@ -4363,7 +4301,7 @@ open class MainActivity : Activity() {
             if (requestCode == FOLDER_REQUEST || requestCode == RomFolders.REQUEST_MORE || romSystem != null) {
                 nativeSetShelfStatus(shelfPermissionError)
             } else {
-                SlotToast.makeText(this, "Couldn't access this folder. Select it again.", Toast.LENGTH_LONG).show()
+                toast(ShellNotices.noFolderAccess())
             }
             Log.e(TAG, "Android folder permission error", error)
         }
@@ -4400,7 +4338,7 @@ open class MainActivity : Activity() {
             val text = when {
                 result == null -> "Couldn't copy your ${noun}s to the folder. Your ${noun}s are safe in slot."
                 result.copied + result.replaced + result.kept == 0 && result.failed == 0 ->
-                    if (result.same > 0) "Your ${noun}s were already in the folder." else "No ${noun}s to copy yet."
+                    if (result.same > 0) ShellNotices.savesAlreadyCopied(noun).title else "No ${noun}s to copy yet."
                 else -> buildString {
                     val moved = result.copied + result.replaced
                     append("Copied $moved file${if (moved == 1) "" else "s"} to the folder.")
@@ -4409,7 +4347,7 @@ open class MainActivity : Activity() {
                     if (result.failed > 0) append(" ${result.failed} couldn't be copied and stay in slot.")
                 }
             }
-            uiHandler.post { SlotToast.makeText(this, text, Toast.LENGTH_LONG).show() }
+            uiHandler.post { toast(text) }
         }
     }
 
@@ -4557,13 +4495,9 @@ open class MainActivity : Activity() {
         if (next.partial) {
             // Even after a quiet scan: the player should know why some
             // games are missing (upstream #122).
-            SlotToast.makeText(this,
-                "ROM folder too big: $count cartridges ready, some games skipped.",
-                Toast.LENGTH_LONG).show()
+            toast(ShellNotices.libraryTooBig(count))
         } else if (!next.quiet) {
-            SlotToast.makeText(this,
-                if (count == 1) "1 cartridge ready." else "$count cartridges ready.",
-                Toast.LENGTH_SHORT).show()
+            toast(ShellNotices.gamesReady(count))
         }
         // Brief subtle spinner only for a changed library; never for
         // unchanged boot scans and never while a game is active.
@@ -4619,9 +4553,7 @@ open class MainActivity : Activity() {
                         if (!isDestroyed && scanSerial.get() == serial && !quiet) {
                             libraryRefreshIndicator.hide()
                             nativeSetShelfStatus(shelfNone)
-                            SlotToast.makeText(this,
-                                "ROM folder too big: some games skipped.",
-                                Toast.LENGTH_LONG).show()
+                            toast(ShellNotices.someGamesSkipped())
                         }
                     }
                     return@execute
@@ -4633,8 +4565,7 @@ open class MainActivity : Activity() {
                         if (!isDestroyed && scanSerial.get() == serial && !quiet) {
                             libraryRefreshIndicator.hide()
                             nativeSetShelfStatus(if (result.count == 0) shelfEmpty else shelfNone)
-                            SlotToast.makeText(this, "Library is up to date.",
-                                Toast.LENGTH_SHORT).show()
+                            toast(ShellNotices.libraryUpToDate())
                         }
                     }
                     return@execute

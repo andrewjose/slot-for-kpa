@@ -24,9 +24,10 @@ import android.widget.GridView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import java.util.concurrent.Executors
 import fyi.slot.konkr.ui.SlotNoticeBanner
+import fyi.slot.konkr.ui.ShellNotices
+import fyi.slot.konkr.ui.toast
 
 /**
  * Optional HOME launcher with a manually managed D-pad selection.
@@ -499,7 +500,7 @@ class AppsActivity : Activity() {
             AppFavorites.save(this, favorites)
         } catch (error: RuntimeException) {
             Log.w(TAG, "Unable to save the starred apps", error)
-            SlotToast.makeText(this, "Couldn't save this star.", Toast.LENGTH_SHORT).show()
+            toast(ShellNotices.starNotSaved())
         }
         entries = ordered(entries)
         selectedIndex = entries.indexOfFirst { it.key == entry.key }.coerceAtLeast(0)
@@ -513,7 +514,7 @@ class AppsActivity : Activity() {
             startActivity(entries[selectedIndex].launch)
         } catch (error: Exception) {
             Log.w(TAG, "Unable to open " + entries[selectedIndex].packageName, error)
-            SlotToast.makeText(this, "Couldn't open that app.", Toast.LENGTH_SHORT).show()
+            toast(ShellNotices.appNotOpened())
         }
     }
 
@@ -532,8 +533,7 @@ class AppsActivity : Activity() {
                 val manager = getSystemService(RoleManager::class.java)
                 if (manager?.isRoleAvailable(RoleManager.ROLE_HOME) == true) {
                     if (manager.isRoleHeld(RoleManager.ROLE_HOME)) {
-                        SlotToast.makeText(this, "slot. is already your Home app.",
-                            Toast.LENGTH_SHORT).show()
+                        toast(ShellNotices.alreadyHome())
                     } else {
                         startActivity(manager.createRequestRoleIntent(RoleManager.ROLE_HOME))
                     }
@@ -543,9 +543,7 @@ class AppsActivity : Activity() {
         } catch (error: Exception) {
             Log.w(TAG, "Android Home role chooser unavailable", error)
         }
-        SlotToast.makeText(this,
-            "This device doesn't provide a Home app chooser.",
-            Toast.LENGTH_LONG).show()
+        toast(ShellNotices.noHomeChooser())
     }
 
     override fun finish() {
