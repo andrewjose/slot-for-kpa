@@ -1853,6 +1853,7 @@ internal class CloudStates(
 
     /** The server's state is known: is it newer than this device's, and may it be taken? */
     private fun judge(game: LibraryGame, meta: StateMeta, here: Here, etag: String?): StateLaunch {
+        adoptPending(game, meta)
         val core = game.core
         val stem = game.saveStem
         val base = index.base(core, stem)?.sha
@@ -1997,6 +1998,7 @@ internal class CloudStates(
         val meta = (remote(game, dav) as? Remote.Found)?.meta ?: return null // being sent, or it could not be read
         if (meta.sha256 == base?.sha || meta.sha256 == index.declined(core, stem)) return false
         if (meta.sha256 == index.hash(core, stem)?.sha) return false // the same moment as here
+        if (meta.sha256 == index.pending(core, stem)?.sha) return false // this device's own upload, whose answer was lost
         return meta.save == (cloudSave(game) ?: return null)
     }
 
@@ -2294,6 +2296,7 @@ internal class CloudStates(
         seen.remote = remote
         seen.etag = remote?.entry?.etag
         val meta = remote?.meta
+        if (meta != null) adoptPending(game, meta)
         val remoteSide = meta?.let { StateSide(it.sha256, it.size, it.madeMs, it.save) }
         val base = index.base(core, stem)?.sha
         var action = StateDecide.decide(localSide, remote != null, remoteSide, base, save, skewed())
@@ -2415,6 +2418,8 @@ internal class CloudStates(
                 // state question waits: the save is answered first, then the state is looked at again.
                 val hold = hold()
                 if (hold != null) {
+                    // A launch says nothing about the save: an open question stays as it is.
+                    if (isPlaying()) throw LaunchWaits()
                     // M3: an open question is closed while the save is not clean (it comes back once it is), so
                     // it can never be answered past the save's own question.
                     index.setQuestion(core, stem, null)
@@ -2545,6 +2550,16 @@ internal class CloudStates(
             is Remote.Found -> r
             else -> null
         }
+    }
+
+    /**
+     * The server's state is the one this device was uploading when the answer got lost: it is the last synced one. Without
+     * this the next eject would take it for another device's.
+     */
+    private fun adoptPending(game: LibraryGame, meta: StateMeta) {
+        if (index.pending(game.core, game.saveStem)?.sha != meta.sha256) return
+        index.setBase(game.core, game.saveStem, StateIndex.Base(meta.sha256, meta.etag))
+        index.setPending(game.core, game.saveStem, null)
     }
 
     /** The local side: its pairing from the eject record, else inferred, else unknown. */
@@ -2814,6 +2829,7 @@ internal class CloudStates(
                 is Remote.Failed -> return StateResolve.Failed(r.failure.toString())
                 Remote.Absent -> null
             }
+            remote?.meta?.let { adoptPending(game, it) }
             val remoteSide = remote?.meta?.let { StateSide(it.sha256, it.size, it.madeMs, it.save) }
             val action = StateDecide.decide(localSide, remote != null, remoteSide, index.base(core, stem)?.sha, save, skewed())
             if (action != StateAction.ASK || localSide?.sha != q.localSha || remoteSide?.sha != q.remoteSha) {
