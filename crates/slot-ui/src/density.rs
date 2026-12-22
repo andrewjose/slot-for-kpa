@@ -27,12 +27,18 @@ pub fn set_scale(scale: f32) {
     SCALE.store(scale.to_bits(), Ordering::Release);
 }
 
-/// Run `f` at `scale` on this thread only. For tests and offline exports.
+/// Run `f` at `scale` on this thread only: tests, offline exports and the
+/// faces Android asks for. The old scale comes back even if `f` panics (the
+/// JNI entry catches it and the thread lives on).
 pub fn with_scale<T>(scale: f32, f: impl FnOnce() -> T) -> T {
-    let before = LOCAL.with(|l| l.replace(Some(scale)));
-    let out = f();
-    LOCAL.with(|l| l.set(before));
-    out
+    struct Restore(Option<f32>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LOCAL.with(|l| l.set(self.0));
+        }
+    }
+    let _restore = Restore(LOCAL.with(|l| l.replace(Some(scale))));
+    f()
 }
 
 pub fn scale() -> f32 {
@@ -205,6 +211,15 @@ pub fn scaled(layout: &Layout) -> Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panic_inside_with_scale_puts_the_old_scale_back() {
+        with_scale(1.5, || {
+            let caught = std::panic::catch_unwind(|| with_scale(3.0, || panic!("expected")));
+            assert!(caught.is_err());
+            assert_eq!(scale(), 1.5);
+        });
+    }
 
     #[test]
     fn one_x_is_untouched_and_konkr_is_four_thirds() {
