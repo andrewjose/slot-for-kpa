@@ -43,6 +43,7 @@ internal object ShellNotices {
     fun codeCopied() = notice("Code copied", "Paste it in a message to your friend")
     fun raNotOpened() = problem("Couldn't open RetroAchievements")
     fun appsNotOpened() = problem("Couldn't open Apps")
+    fun storeNotOpened() = problem("Couldn't open the store page")
 
     // Saves
     fun otherCoreCopyLater() = notice("Game saved", "The other core's copy is made later")
@@ -119,4 +120,77 @@ internal object ShellNotices {
     fun labelUpdated() = flash("Label updated")
     /** [reason] is the "Labels must ..." the check itself wrote. */
     fun labelNotImported(reason: String?) = problem("Couldn't import this label", reason.orEmpty())
+}
+
+/** The words of MainActivity's pages (ShellPages). Those of the questions are those of the dialogs they replace. */
+internal object ShellText {
+    const val SHARED_SAVE_CONFLICT =
+        "mGBA and gpSP have different saves for this game. Choose which one to keep. Both are backed up."
+    fun coreSaveConflict(core: String, other: String) =
+        "$core and $other both have newer saves for this game. Choose which one to keep. " +
+            "The other is backed up."
+    const val FOLDER_SAVE_CHANGED =
+        "Your save folder has a different game save from where you left off in slot."
+    fun coreState(core: String) =
+        "The $core save state may be older than your in-game save. Choose which one to load."
+    fun transferConflict(noun: String, games: Int) =
+        "$games game${if (games == 1) " has" else "s have"} different $noun in this folder " +
+            "than in slot. Which should the folder keep? The other copy is kept beside it."
+
+    fun linkShare(peer: String) =
+        "Share this cartridge with $peer over Wi-Fi? Only allow a console you trust."
+    const val RA_SIGN_IN = "Sign in to earn achievements (Casual mode)."
+    const val RA_SIGNING_IN = "Signing in…"
+    const val RA_NEEDS_BOTH = "Enter both your RetroAchievements username and password."
+    const val RA_UNSAVED = "Unlocks are still being saved. Try again in a moment."
+    const val ALLOW_DISCS =
+        "PlayStation and TurboGrafx-CD games need All files access, so their emulators can open the disc " +
+            "files. slot. still reads and writes only the folders you chose."
+
+    fun romFolderSummary(folders: List<String>, own: List<String>) =
+        "All systems: " + folders.joinToString(", ").ifEmpty { "not set" } +
+            "\nOwn folder: " + own.joinToString(", ").ifEmpty { "none" }
+    const val REMOVE_FOLDER = "Its games leave the shelves. Saves and states stay where they are."
+    const val ONE_SYSTEM = "Its folder replaces the All Systems folder for its games."
+    fun now(folder: String?) = "Now: " + (folder ?: "unavailable")
+    fun saveFolderSummary(states: Boolean, all: String?, own: List<String>) =
+        "All systems: " + (all ?: "not set") + "\nOwn folder: " + own.joinToString(", ").ifEmpty { "none" } +
+            (if (states) "" else "\nNext to my games: one extra tap, USE THIS FOLDER, in the picker.")
+
+    fun files(n: Int) = if (n == 1) "1 file" else "$n files"
+    const val OLD_COPIES_KEPT = "The folder's old copies were kept as .before-transfer files."
+    fun folderKept(noun: String) = "The folder's ${noun}s were kept; slot.'s are beside them as .slot files."
+    const val NOT_COPIED = "What couldn't be copied stays in slot."
+
+    const val ALLOW_UPDATES = "Allow updates from slot. in Android settings."
+    const val PERSONAL_BUILD =
+        "This build carries your own BIOS files and wallpaper. The update is the public build, which has " +
+            "neither. Your BIOS files and wallpaper may be lost; keep your personal APK to reinstall."
+    const val LOADING_VERSIONS = "Loading versions"
+
+    const val RESET =
+        "RESETS: every setting, back to how a fresh install starts. That is the wallpaper, shaders, bezels, " +
+            "Run-Ahead, the status bar, and each system's default core and Screen Size.\n\n" +
+            "KEEPS: your games, saves, save states, labels, folders, per-game choices, orientation and a " +
+            "wallpaper you imported.\n\n" +
+            "A backup of each game's save is made first. slot. then restarts."
+    const val BACKING_UP = "Backing up saves"
+    const val RESET_DONE = "Settings reset. Restart slot. to apply them."
+
+    fun redoLabels(picks: Int) =
+        (if (picks > 0) "You picked $picks label${if (picks == 1) "" else "s"} yourself."
+        else "No labels you picked are on record yet.") +
+            " Every other label is fetched again." +
+            "\n\nLabels picked before this update can't be told apart, so they are redone too."
+
+    fun opensIn(emulator: Emulator) = "${emulator.games} games open in ${emulator.label}. Install it to play them."
+
+    fun gameFailed(step: String) = when (step) {
+        "rom" -> "Couldn't read this game file. Refresh the library, or choose your ROM folder again."
+        "saves" -> "Couldn't read your save folder. Choose it again."
+        else -> "Couldn't open this game. Check the ROM and core."
+    }
+    const val CHECK_BIOS = "Check its files in Library > BIOS Folder."
+    const val SEE_LOG = "The Debug Log has the cause: Settings > Interface > Save Log."
+    fun repaired(what: String) = "$what couldn't be read in full. A copy was kept."
 }

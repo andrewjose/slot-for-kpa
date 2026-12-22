@@ -62,7 +62,17 @@ import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.ui.SlotNotice
 import fyi.slot.konkr.ui.SlotNoticeBanner
 import fyi.slot.konkr.ui.Notice
+import fyi.slot.konkr.ui.NoticeKind
 import fyi.slot.konkr.ui.ShellNotices
+import fyi.slot.konkr.ui.CopyCounts
+import fyi.slot.konkr.ui.Emulator
+import fyi.slot.konkr.ui.RaSignInForm
+import fyi.slot.konkr.ui.RomFolderState
+import fyi.slot.konkr.ui.ShellPages
+import fyi.slot.konkr.ui.ShellText
+import fyi.slot.konkr.ui.SlotAsk
+import fyi.slot.konkr.ui.SlotPageHost
+import fyi.slot.konkr.ui.VersionRow
 import fyi.slot.konkr.ui.toast
 import fyi.slot.konkr.saves.LaunchWindow
 import fyi.slot.konkr.saves.android.SaveUi
@@ -102,6 +112,8 @@ open class MainActivity : Activity() {
         private const val LABEL_REQUEST = 4707
         private const val STUDIO_PICTURE_REQUEST = 4712
         private const val PREFS = "slot_konkr_library"
+        /** The notice topic of a copy to a newly chosen save folder. */
+        private const val FOLDER_COPY = "folder-copy"
         private const val ROM_ROOT = "rom_root_uri"
         private const val BIOS_ROOT = "bios_root_uri"
         private const val SAVE_ROOT = SaveFolders.SAVE_ROOT
@@ -160,6 +172,7 @@ open class MainActivity : Activity() {
     external fun nativePollHandoff(): String?
     /** The Save Backups menu's game (JSON: uri, platform, core, file, playing), once (UI action 58). */
     external fun nativePollSaveMenu(): String?
+    external fun nativePollShellPage(): String?
     external fun nativeGameReady(uri: String, path: String)
     external fun nativeGameError(uri: String, message: String)
     external fun nativeExitGame()
@@ -756,17 +769,8 @@ open class MainActivity : Activity() {
         try {
             val peer = nativeLinkPeerLabel().orEmpty().take(36)
                 .ifBlank { "UNRECOGNIZED DEVICE" }
-            val dialog = SlotModalDialog(
-                this,
-                "LINK — SHARE CARTRIDGE",
-                "Share this cartridge with $peer over Wi-Fi? " +
-                    "Only allow a console you trust.",
-                onDismiss = { reply(0) }
-            )
-            dialog.addButton("CANCEL") { reply(0); dialog.dismiss() }
-            dialog.addButton("ALLOW ONCE") { reply(1); dialog.dismiss() }
-            dialog.addButton("ALWAYS ALLOW") { reply(2); dialog.dismiss() }
-            dialog.show()
+            // However the window goes, unanswered is "no".
+            SlotPageHost(this, onClosed = { reply(0) }).open(ShellPages.linkShare(peer) { reply(it) })
         } catch (error: Exception) {
             Log.w(TAG, "Cannot show Slot peer permission", error)
             reply(0)
@@ -888,22 +892,22 @@ open class MainActivity : Activity() {
                 val uri = Uri.parse(handoff.substringAfter('\n'))
                 if (system == Systems.SATURN) {
                     if (!YabaSanshiroHandoff.launch(this@MainActivity, uri)) {
-                        toast("Install YabaSanshiro 2 to play Saturn games.")
+                        emulatorMissing(Emulator.YABASANSHIRO)
                     }
                 } else if (system == Systems.DREAMCAST) {
                     if (!FlycastHandoff.launch(this@MainActivity, uri)) {
-                        toast("Install Flycast to play Dreamcast games.")
+                        emulatorMissing(Emulator.FLYCAST)
                     }
                 } else if (system == Systems.N64) {
                     if (!Joey64Handoff.launch(this@MainActivity, uri)) {
-                        toast("Install Joey64 to play N64 games.")
+                        emulatorMissing(Emulator.JOEY64)
                     }
                 } else if (system == Systems.PS2) {
                     if (!Armsx2Handoff.launch(this@MainActivity, uri)) {
-                        toast("Install ARMSX2 to play PS2 games.")
+                        emulatorMissing(Emulator.ARMSX2)
                     }
                 } else if (!PspHandoff.launch(this@MainActivity, uri)) {
-                    toast("Install PPSSPP to play PSP games.")
+                    emulatorMissing(Emulator.PPSSPP)
                 }
             }
             val request = nativePollLaunchUri()
@@ -956,6 +960,7 @@ open class MainActivity : Activity() {
                 17 -> toggleShareGbaSaves()
                 18 -> showPeerCartridgeConsent()
                 23 -> shareLinkCode()
+                64 -> nativePollShellPage()?.let(::showShellPage)
                 40 -> saveScreenshot()
                 50 -> askRedoAllLabels()
                 51 -> askResetSettings()
@@ -973,7 +978,7 @@ open class MainActivity : Activity() {
                         if (slotUpdater.isPersonalBuild()) confirmPublicUpdate() else installUpdate()
                     }
                 }
-                54 -> if (!nativeIsPlaying()) showPreviousVersions(false)
+                54 -> if (!nativeIsPlaying()) showPreviousVersions()
                 // SELECT menu R1: rescrape this game's label (3.0.21).
                 60 -> try { startLabelRescrape() } catch (error: Exception) {
                     Log.e(TAG, "Cannot rescrape the label", error)
@@ -1127,6 +1132,40 @@ open class MainActivity : Activity() {
             if (!isDestroyed && resumed) uiHandler.postDelayed(this, 100L)
         }
     }
+    private fun emulatorMissing(emulator: Emulator) {
+        SlotPageHost(this).open(ShellPages.missingEmulator(emulator) { url ->
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } catch (error: Exception) {
+                Log.w(TAG, "Cannot open $url", error)
+                toast(ShellNotices.storeNotOpened())
+            }
+        })
+    }
+
+    /** A page the Rust side asks for (UI action 64): "kind␟detail[␟flag]", see runtime.rs. */
+    private fun showShellPage(payload: String) {
+        val parts = payload.split('\u001f')
+        val detail = parts.getOrElse(1) { "" }
+        val page = when (parts[0]) {
+            "game" -> ShellPages.gameFailed(detail,
+                refresh = { refreshLibrary() },
+                romFolder = { chooseRomFolder() },
+                saveFolder = { chooseSharedFolder(states = false) })
+            "core" -> ShellPages.coreFailed(detail, parts.getOrNull(2) == "bios") { openBiosFolderPicker() }
+            "settings" -> ShellPages.settingsRepaired(detail)
+            else -> return
+        }
+        SlotPageHost(this).open(page)
+    }
+
+    /**
+     * Whether a page that nobody just asked for (a worker's result) may come up: never over a game or a
+     * launch, where it would take the controller.
+     */
+    private fun mayShowPage(): Boolean = resumed && !isDestroyed && !isFinishing &&
+        !LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime())
+
     // Runs on the main thread, queueing real storage I/O on gameLoader.
     // Called at the 100ms foreground pulse AND after the final suspend save,
     // so stopping the UI timer cannot strand an export until next resume.
@@ -1892,131 +1931,47 @@ open class MainActivity : Activity() {
     private enum class SharedGbaChoice { MGBA, GPSP, CANCEL }
 
     /** Three-way conflict arbitration. Nothing is written to either
-     * cartridge while the dialog is open; Cancel must abort ROM launch.
+     * cartridge while the page is open; Cancel must abort ROM launch.
      */
-    private fun askSharedGbaConflict(): SharedGbaChoice {
-        val ready = CountDownLatch(1)
-        val selected = java.util.concurrent.atomic.AtomicReference(SharedGbaChoice.CANCEL)
-        runOnUiThread {
-            if (isDestroyed || isFinishing) { ready.countDown(); return@runOnUiThread }
-            try {
-                val dialog = SlotModalDialog(this, "SAVE CONFLICT",
-                    "mGBA and gpSP have different saves for this game. Choose which one to keep. " +
-                        "Both are backed up.",
-                    onDismiss = { ready.countDown() })
-                // Default to the safe action: accidental A never changes SRAM.
-                dialog.addButton("CANCEL") { dialog.dismiss() }
-                dialog.addButton("KEEP mGBA SAVE") {
-                    selected.set(SharedGbaChoice.MGBA)
-                    dialog.dismiss()
-                }
-                dialog.addButton("KEEP gpSP SAVE") {
-                    selected.set(SharedGbaChoice.GPSP)
-                    dialog.dismiss()
-                }
-                dialog.show()
-            } catch (error: Exception) {
-                Log.e(TAG, "Cannot open shared-save choice", error)
-                ready.countDown()
-            }
+    private fun askSharedGbaConflict(): SharedGbaChoice =
+        // Cancel is first: an accidental A never changes SRAM.
+        SlotAsk.blocking(this, none = SharedGbaChoice.CANCEL) { answer ->
+            ShellPages.sharedSaveConflict(
+                cancel = { answer(SharedGbaChoice.CANCEL) },
+                keepMgba = { answer(SharedGbaChoice.MGBA) },
+                keepGpsp = { answer(SharedGbaChoice.GPSP) })
         }
-        return if (ready.await(120L, TimeUnit.SECONDS)) selected.get()
-            else SharedGbaChoice.CANCEL
-    }
 
     /** Share Core Saves, two cores whose saves both moved on (GB/GBC, NES,
      *  SNES, Mega Drive). True: keep the other core's; false: this one's;
      *  null: cancelled, the game doesn't start and nothing changes. */
-    private fun askCoreSaveConflict(core: String, other: String): Boolean? {
-        val ready = CountDownLatch(1)
-        val selected = java.util.concurrent.atomic.AtomicReference<Boolean?>(null)
-        runOnUiThread {
-            if (isDestroyed || isFinishing) { ready.countDown(); return@runOnUiThread }
-            try {
-                val dialog = SlotModalDialog(this, "SAVE CONFLICT",
-                    "$core and $other both have newer saves for this game. Choose which one to keep. " +
-                        "The other is backed up.",
-                    onDismiss = { ready.countDown() })
-                // Default to the safe action: accidental A never changes SRAM.
-                dialog.addButton("CANCEL") { dialog.dismiss() }
-                dialog.addButton("KEEP ${core.uppercase(java.util.Locale.ROOT)} SAVE") {
-                    selected.set(false)
-                    dialog.dismiss()
-                }
-                dialog.addButton("KEEP ${other.uppercase(java.util.Locale.ROOT)} SAVE") {
-                    selected.set(true)
-                    dialog.dismiss()
-                }
-                dialog.show()
-            } catch (error: Exception) {
-                Log.e(TAG, "Cannot open shared-save choice", error)
-                ready.countDown()
-            }
+    private fun askCoreSaveConflict(core: String, other: String): Boolean? =
+        SlotAsk.blocking<Boolean?>(this, none = null) { answer ->
+            ShellPages.coreSaveConflict(core, other,
+                cancel = { answer(null) }, keepThis = { answer(false) }, keepOther = { answer(true) })
         }
-        return if (ready.await(120L, TimeUnit.SECONDS)) selected.get() else null
-    }
 
     /** Issue #116. Null: cancelled (B), the game doesn't start. */
-    private fun askFolderSave(): RetroArchStorage.FolderSaveChoice? {
-        val ready = CountDownLatch(1)
-        val selected = java.util.concurrent.atomic.AtomicReference<RetroArchStorage.FolderSaveChoice?>(null)
-        runOnUiThread {
-            if (isDestroyed || isFinishing) { ready.countDown(); return@runOnUiThread }
-            try {
-                val dialog = SlotModalDialog(this, "SAVE FOLDER",
-                    "Your save folder has a different game save from where you left off in slot.",
-                    onDismiss = { ready.countDown() })
-                dialog.addButton("USE THE FOLDER'S SAVE") {
-                    selected.set(RetroArchStorage.FolderSaveChoice.USE_FOLDER)
-                    dialog.dismiss()
-                }
-                dialog.addButton("RESUME WHERE YOU LEFT OFF") {
-                    selected.set(RetroArchStorage.FolderSaveChoice.RESUME)
-                    dialog.dismiss()
-                }
-                dialog.show()
-            } catch (error: Exception) {
-                Log.e(TAG, "Cannot open the save folder choice", error)
-                ready.countDown()
-            }
+    private fun askFolderSave(): RetroArchStorage.FolderSaveChoice? =
+        SlotAsk.blocking<RetroArchStorage.FolderSaveChoice?>(this, none = null) { answer ->
+            ShellPages.folderSaveChanged(
+                useFolder = { answer(RetroArchStorage.FolderSaveChoice.USE_FOLDER) },
+                resume = { answer(RetroArchStorage.FolderSaveChoice.RESUME) })
         }
-        return if (ready.await(120L, TimeUnit.SECONDS)) selected.get() else null
-    }
 
     private enum class CoreStateChoice { EXISTING, SHARED, CANCEL }
 
-    /** This dialog is deliberately rare: only Share Saves ON, actual core
+    /** This question is deliberately rare: only Share Saves ON, actual core
      *  change, and an existing destination-core auto-state. The ROM loader
      *  worker waits while the UI thread remains free to handle the answer.
      */
-    private fun askCoreSwitchResume(core: String): CoreStateChoice {
-        val ready = CountDownLatch(1)
-        val selected = java.util.concurrent.atomic.AtomicReference(CoreStateChoice.CANCEL)
-        runOnUiThread {
-            if (isDestroyed || isFinishing) { ready.countDown(); return@runOnUiThread }
-            try {
-                val dialog = SlotModalDialog(this, "SAVE STATE",
-                    "The $core save state may be older than your in-game save. " +
-                        "Choose which one to load.",
-                    onDismiss = { ready.countDown() })
-                dialog.addButton("CANCEL") { dialog.dismiss() }
-                dialog.addButton("IN-GAME SAVE") {
-                    selected.set(CoreStateChoice.SHARED)
-                    dialog.dismiss()
-                }
-                dialog.addButton("$core SAVE STATE") {
-                    selected.set(CoreStateChoice.EXISTING)
-                    dialog.dismiss()
-                }
-                dialog.show()
-            } catch (error: Exception) {
-                Log.e(TAG, "Cannot open core-state choice", error)
-                ready.countDown()
-            }
+    private fun askCoreSwitchResume(core: String): CoreStateChoice =
+        SlotAsk.blocking(this, none = CoreStateChoice.CANCEL) { answer ->
+            ShellPages.coreState(core,
+                cancel = { answer(CoreStateChoice.CANCEL) },
+                inGameSave = { answer(CoreStateChoice.SHARED) },
+                state = { answer(CoreStateChoice.EXISTING) })
         }
-        return if (ready.await(120L, TimeUnit.SECONDS)) selected.get()
-            else CoreStateChoice.CANCEL
-    }
 
     private fun loadGameFromSaf(rawUri: String) {
         val uri = try { Uri.parse(rawUri) } catch (_: Exception) {
@@ -2962,25 +2917,18 @@ open class MainActivity : Activity() {
                     else ->
                         "Sign out of $username? Your unlocks and downloaded game data stay on this console."
                 }
-                val confirm = SlotModalDialog(
-                    this,
-                    "SIGN OUT",
-                    "$message"
-                )
-                confirm.addButton("STAY SIGNED IN") { confirm.dismiss() }
-                confirm.addButton("SIGN OUT") {
+                var problem: String? = null
+                SlotPageHost(this).open(ShellPages.raSignOut(message, { problem }) {
                     val unsaved = runCatching {
                         JSONObject(nativeRaStatus() ?: "{}").optBoolean("unsaved", false)
                     }.getOrDefault(false)
                     if (unsaved) {
-                        confirm.setError("Unlocks are still being saved. " +
-                            "Try again in a moment.")
+                        problem = ShellText.RA_UNSAVED
                     } else {
-                        confirm.dismiss()
+                        close()
                         flushRaBeforeSignOut(panel, username, 0)
                     }
-                }
-                confirm.show()
+                })
             }
         }
     }
@@ -3080,55 +3028,53 @@ open class MainActivity : Activity() {
 
         // A successful login transitions directly to the RA dashboard.
         var openingDashboard = false
-        val login = SlotModalDialog(
-            this,
-            "RETROACHIEVEMENTS",
-            "Sign in to earn achievements (Casual mode).",
-            onDismiss = { if (!openingDashboard) nativeExternalReturn() }
-        )
-        val username = login.addInput("USERNAME", "RetroAchievements username")
-        val password = login.addInput("PASSWORD", "Password (not saved)", password = true)
-        // Primary action first, then Cancel, in both visual and D-pad order.
-        val signIn = login.addButton("SIGN IN") {
-            val name = username.text.toString().trim()
-            val secret = password.text.toString()
+        val form = RaSignInForm()
+        val host = SlotPageHost(this, onClosed = {
+            if (!openingDashboard && !isDestroyed) nativeExternalReturn()
+        })
+        lateinit var page: fyi.slot.konkr.ui.SlotPage
+        page = ShellPages.raSignIn(form) {
+            val name = form.username.trim()
+            val secret = form.password
             if (name.isEmpty() || secret.isEmpty()) {
-                login.setError("Enter both your RetroAchievements username and password.")
+                form.problem = ShellText.RA_NEEDS_BOTH
             } else {
-                password.text.clear() // Don't leave credentials in the visible form.
-                login.setError("Signing in…")
-                login.setBusy(true)
+                form.password = "" // Don't leave credentials in the form.
+                form.problem = null
+                form.signing = true
+                update()
+                busy = true
                 raLoginWorker.execute {
-                    val result = RaAccount.authenticateAndSave(filesDir, name, secret)
-                    runOnUiThread {
-                        if (isDestroyed) return@runOnUiThread
-                        when (result) {
-                            is RaAccount.Result.Connected -> {
-                                openingDashboard = true
-                                login.dismiss()
-                                nativeRaAccountConfigured()
-                                startRaSmartCache()
-                                openRetroAchievementsAccount()
-                                toast("Signed in as " + result.username +
-                                    ". Preparing achievements…")
-                            }
-                            is RaAccount.Result.Failed -> {
-                                login.setBusy(false)
-                                login.setError(result.message)
+                    var result: RaAccount.Result? = null
+                    try {
+                        result = RaAccount.authenticateAndSave(filesDir, name, secret)
+                    } finally {
+                        runOnUiThread {
+                            if (isDestroyed) return@runOnUiThread
+                            form.signing = false
+                            if (host.isCurrent(page)) host.busy = false
+                            when (val done = result) {
+                                is RaAccount.Result.Connected -> {
+                                    openingDashboard = true
+                                    host.close()
+                                    nativeRaAccountConfigured()
+                                    startRaSmartCache()
+                                    openRetroAchievementsAccount()
+                                    toast("Signed in as " + done.username +
+                                        ". Preparing achievements…")
+                                }
+                                is RaAccount.Result.Failed -> {
+                                    form.problem = done.message
+                                    if (host.isCurrent(page)) host.update()
+                                }
+                                null -> if (host.isCurrent(page)) host.update()
                             }
                         }
                     }
                 }
             }
         }
-        login.addButton("CANCEL") { login.dismiss() }
-        password.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
-                signIn.performClick()
-                true
-            } else false
-        }
-        login.show()
+        host.open(page)
     }
 
     private fun pollSystemStatus() {
@@ -3246,12 +3192,7 @@ open class MainActivity : Activity() {
         if (allFilesAsked || android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return
         allFilesAsked = true
         runOnUiThread {
-            val dialog = SlotModalDialog(this, "ALLOW DISCS",
-                "PlayStation and TurboGrafx-CD games need All files access, so their " +
-                    "emulators can open the disc files. slot. still reads and writes only " +
-                    "the folders you chose.")
-            dialog.addButton("ALLOW") {
-                dialog.dismiss()
+            SlotPageHost(this).open(ShellPages.allowDiscs {
                 val intent = Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                     Uri.parse("package:$packageName"))
                 try {
@@ -3259,9 +3200,7 @@ open class MainActivity : Activity() {
                 } catch (error: ActivityNotFoundException) {
                     startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
                 }
-            }
-            dialog.addButton("NOT NOW") { dialog.dismiss() }
-            dialog.show()
+            })
         }
     }
 
@@ -3279,105 +3218,86 @@ open class MainActivity : Activity() {
         }
     }
 
-    /** Library > Choose ROM Folder: one folder for every system, or a
-     *  folder of one system's own. The first time, straight to the picker. */
-    private fun chooseRomFolder() {
+    /** The folder pages' window: it stays up under a system picker, and follows what was picked. */
+    private var folderHost: SlotPageHost? = null
+
+    private fun newFolderHost() = SlotPageHost(this).also { folderHost = it }
+
+    private fun romFolderState(): RomFolderState {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val all = prefs.getString(ROM_ROOT, null)
         val more = RomFolders.parseMore(prefs.getString(RomFolders.MORE, null))
-        val own = RomFolders.System.entries.filter { prefs.getString(RomFolders.key(it), null) != null }
-        if (all == null && more.isEmpty() && own.isEmpty()) {
+        return RomFolderState(
+            folders = (listOfNotNull(all) + more).map { romFolderName(it) ?: "unavailable" },
+            hasAll = all != null,
+            more = more.isNotEmpty(),
+            own = RomFolders.System.entries.filter { prefs.getString(RomFolders.key(it), null) != null }
+                .map { it.short })
+    }
+
+    /** Library > Choose ROM Folder: one folder for every system, or a
+     *  folder of one system's own. The first time, straight to the picker. */
+    private fun chooseRomFolder() {
+        val now = romFolderState()
+        if (!now.hasAll && !now.more && now.own.isEmpty()) {
             openRomFolderPicker()
             return
         }
-        val folders = (listOfNotNull(all) + more).map { romFolderName(it) ?: "unavailable" }
-        val summary = "All systems: " + folders.joinToString(", ").ifEmpty { "not set" } +
-            "\nOwn folder: " + own.joinToString(", ") { it.short }.ifEmpty { "none" }
-        val dialog = SlotModalDialog(this, "ROM FOLDER", summary)
-        dialog.addButton(if (more.isEmpty()) "ALL SYSTEMS" else "CHANGE FIRST FOLDER") {
-            dialog.dismiss()
-            openRomFolderPicker()
-        }
-        if (all != null) {
-            dialog.addButton("ADD ANOTHER FOLDER") {
-                dialog.dismiss()
-                openRomFolderPicker(more = true)
-            }
-        }
-        if (more.isNotEmpty()) {
-            dialog.addButton("REMOVE A FOLDER") {
-                dialog.dismiss()
-                chooseRomFolderToRemove()
-            }
-        }
-        dialog.addButton("ONE SYSTEM") {
-            dialog.dismiss()
-            chooseRomSystem()
-        }
-        dialog.show()
+        val host = newFolderHost()
+        host.open(ShellPages.romFolders(::romFolderState,
+            pickAll = { openRomFolderPicker() },
+            addFolder = { openRomFolderPicker(more = true) },
+            remove = { chooseRomFolderToRemove(host) },
+            oneSystem = { chooseRomSystem(host) }))
     }
 
     /** Library > Choose ROM Folder > Remove a Folder: one of the All Systems
      *  folders leaves the library (its games leave the shelves; saves and
      *  states are not touched). Removing the first one makes the next first. */
-    private fun chooseRomFolderToRemove() {
+    private fun chooseRomFolderToRemove(host: SlotPageHost) {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val all = prefs.getString(ROM_ROOT, null)
         val more = RomFolders.parseMore(prefs.getString(RomFolders.MORE, null))
         val folders = listOfNotNull(all) + more
-        val dialog = SlotModalDialog(this, "REMOVE A FOLDER",
-            "Its games leave the shelves. Saves and states stay where they are.")
-        for (folder in folders) {
-            dialog.addButton((romFolderName(folder) ?: "Unavailable folder").uppercase(java.util.Locale.ROOT)) {
-                dialog.dismiss()
-                val left = folders.filter { it != folder }
-                val saved = prefs.edit().apply {
-                    if (left.isEmpty()) remove(ROM_ROOT) else putString(ROM_ROOT, left.first())
-                    putString(RomFolders.MORE, RomFolders.encodeMore(left.drop(1)))
-                }.commit()
-                toast(if (saved) ShellNotices.folderRemoved(romFolderName(folder) ?: "That folder")
-                    else ShellNotices.settingNotSaved())
-                if (saved) rescanRomFolders()
-            }
-        }
-        dialog.addButton("CANCEL") { dialog.dismiss() }
-        dialog.show()
+        host.open(ShellPages.removeRomFolder(folders.map { it to (romFolderName(it) ?: "Unavailable folder") }) {
+            folder ->
+            val left = folders.filter { it != folder }
+            val saved = prefs.edit().apply {
+                if (left.isEmpty()) remove(ROM_ROOT) else putString(ROM_ROOT, left.first())
+                putString(RomFolders.MORE, RomFolders.encodeMore(left.drop(1)))
+            }.commit()
+            toast(if (saved) ShellNotices.folderRemoved(romFolderName(folder) ?: "That folder")
+                else ShellNotices.settingNotSaved())
+            if (saved) rescanRomFolders()
+        })
     }
 
     /** Which system gets a ROM folder of its own. */
-    private fun chooseRomSystem() {
+    private fun chooseRomSystem(host: SlotPageHost) {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        val dialog = SlotModalDialog(this, "CHOOSE A SYSTEM",
-            "Its folder replaces the All Systems folder for its games.")
-        for (system in RomFolders.System.entries) {
-            dialog.addButton(system.label) {
-                dialog.dismiss()
-                val current = prefs.getString(RomFolders.key(system), null)
-                if (current == null) openRomFolderPicker(system)
-                else chooseRomSystemFolder(system, current)
-            }
-        }
-        dialog.show()
+        val systems = RomFolders.System.entries
+        host.open(ShellPages.chooseSystem("rom-systems", systems.map { it.name to it.label }) { key ->
+            val system = systems.first { it.name == key }
+            if (prefs.getString(RomFolders.key(system), null) == null) openRomFolderPicker(system)
+            else chooseRomSystemFolder(host, system)
+        })
     }
 
     /** A system that already has its own ROM folder: choose another one,
      *  or go back to the All Systems folder. */
-    private fun chooseRomSystemFolder(system: RomFolders.System, current: String) {
-        val dialog = SlotModalDialog(this, "${system.short} ROM FOLDER",
-            "Now: " + (romFolderName(current) ?: "unavailable"))
-        dialog.addButton("CHOOSE ANOTHER FOLDER") {
-            dialog.dismiss()
-            openRomFolderPicker(system)
-        }
-        dialog.addButton("USE ALL SYSTEMS FOLDER") {
-            dialog.dismiss()
-            val saved = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .remove(RomFolders.key(system)).commit()
-            toast(if (saved) ShellNotices.usesAllSystems(system.label)
-                else ShellNotices.settingNotSaved())
-            if (saved) rescanRomFolders()
-        }
-        dialog.show()
+    private fun chooseRomSystemFolder(host: SlotPageHost, system: RomFolders.System) {
+        host.open(ShellPages.systemFolder("rom-folder-${system.name}", "${system.short} ROM FOLDER",
+            current = {
+                romFolderName(getSharedPreferences(PREFS, MODE_PRIVATE).getString(RomFolders.key(system), null))
+            },
+            another = { openRomFolderPicker(system) },
+            useAll = {
+                val saved = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .remove(RomFolders.key(system)).commit()
+                toast(if (saved) ShellNotices.usesAllSystems(system.label)
+                    else ShellNotices.settingNotSaved())
+                if (saved) rescanRomFolders()
+            }))
     }
 
     /** After the ROM folders change: the new library, or the first-run shelf. */
@@ -3396,6 +3316,15 @@ open class MainActivity : Activity() {
         }
     }
 
+    private fun saveFolderSummary(states: Boolean): String {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val base = SaveFolders.base(states)
+        return ShellText.saveFolderSummary(states,
+            folderName(prefs.getString(base, null) ?: SaveFolders.WITH_ROMS),
+            SaveFolders.Console.entries
+                .filter { prefs.getString(SaveFolders.key(base, it), null) != null }.map { it.short })
+    }
+
     /** Library > Save Folder / Save State Folder: one folder for every
      *  system, or a folder of one system's own. Each folder keeps
      *  RetroArch's per-core subfolders. */
@@ -3404,39 +3333,22 @@ open class MainActivity : Activity() {
             toast(restriction)
             return
         }
-        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        val base = SaveFolders.base(states)
-        val own = SaveFolders.Console.entries
-            .filter { prefs.getString(SaveFolders.key(base, it), null) != null }
-            .joinToString(", ") { it.short }
-        val summary = "All systems: " + (folderName(prefs.getString(base, null) ?: SaveFolders.WITH_ROMS)
-            ?: "not set") +
-            "\nOwn folder: " + own.ifEmpty { "none" } +
-            (if (states) "" else "\nNext to my games: one extra tap, USE THIS FOLDER, in the picker.")
-        val dialog = SlotModalDialog(this,
-            if (states) "SAVE STATE FOLDER" else "SAVE FOLDER", summary)
-        dialog.addButton("ALL SYSTEMS") {
-            dialog.dismiss()
-            openSharedFolderPicker(SaveFolders.requestCode(states, null))
-        }
-        dialog.addButton("ONE SYSTEM") {
-            dialog.dismiss()
-            chooseFolderConsole(states)
-        }
-        dialog.addButton("WITH THE ROMS") {
-            dialog.dismiss()
-            // Each system's folder of the ROM folder, in its core's folder
-            // (gba/mGBA/): the default. A system's own folder still wins.
-            val saved = prefs.edit().remove(base).commit()
-            toast(if (saved) ShellNotices.savesWithRoms(states)
-                else ShellNotices.settingNotSaved())
-        }
-        if (!states) {
+        val host = newFolderHost()
+        host.open(ShellPages.saveFolder(states, { saveFolderSummary(states) },
+            allSystems = { openSharedFolderPicker(SaveFolders.requestCode(states, null)) },
+            oneSystem = { chooseFolderConsole(host, states) },
+            withRoms = {
+                // Each system's folder of the ROM folder, in its core's folder
+                // (gba/mGBA/): the default. A system's own folder still wins.
+                val saved = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .remove(SaveFolders.base(states)).commit()
+                toast(if (saved) ShellNotices.savesWithRoms(states)
+                    else ShellNotices.settingNotSaved())
+            },
             // 3.0.17: a saves/ folder beside the ROM folder. SaveUi asks for
             // the parent folder, shows its copy plan and copies (never moves);
             // it replaces the whole-folder transfer, so none is started here.
-            dialog.addButton("NEXT TO MY GAMES") {
-                dialog.dismiss()
+            nextToGames = {
                 try {
                     saveUi.startSiblingFlow { folder ->
                         // On the game loader, before SaveUi's copy.
@@ -3448,51 +3360,44 @@ open class MainActivity : Activity() {
                 } catch (error: Exception) {
                     Log.e(TAG, "Cannot open the saves folder next to the games", error)
                 }
-            }
-        }
-        dialog.show()
+            }))
     }
 
     /** Which system gets a folder of its own. */
-    private fun chooseFolderConsole(states: Boolean) {
+    private fun chooseFolderConsole(host: SlotPageHost, states: Boolean) {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val base = SaveFolders.base(states)
-        val dialog = SlotModalDialog(this, "CHOOSE A SYSTEM",
-            "Its folder replaces the All Systems folder for its games.")
-        for (console in SaveFolders.Console.entries) {
-            dialog.addButton(console.label) {
-                dialog.dismiss()
-                val current = prefs.getString(SaveFolders.key(base, console), null)
-                if (current == null) openSharedFolderPicker(SaveFolders.requestCode(states, console))
-                else chooseConsoleFolder(states, console, current)
-            }
-        }
-        dialog.show()
+        val consoles = SaveFolders.Console.entries
+        val id = if (states) "state-systems" else "save-systems"
+        host.open(ShellPages.chooseSystem(id, consoles.map { it.name to it.label }) { key ->
+            val console = consoles.first { it.name == key }
+            if (prefs.getString(SaveFolders.key(base, console), null) == null) {
+                openSharedFolderPicker(SaveFolders.requestCode(states, console))
+            } else chooseConsoleFolder(host, states, console)
+        })
     }
 
     /** A system that already has its own folder: choose another one, or go
      *  back to the all-systems folder. */
-    private fun chooseConsoleFolder(states: Boolean, console: SaveFolders.Console,
-                                    current: String) {
+    private fun chooseConsoleFolder(host: SlotPageHost, states: Boolean, console: SaveFolders.Console) {
         val kind = if (states) "SAVE STATE" else "SAVE"
-        val dialog = SlotModalDialog(this, "${console.short} $kind FOLDER",
-            "Now: " + (folderName(current) ?: "unavailable"))
-        dialog.addButton("CHOOSE ANOTHER FOLDER") {
-            dialog.dismiss()
-            openSharedFolderPicker(SaveFolders.requestCode(states, console))
-        }
-        dialog.addButton("USE ALL SYSTEMS FOLDER") {
-            dialog.dismiss()
-            val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-            val saved = prefs.edit()
-                .remove(SaveFolders.key(SaveFolders.base(states), console)).commit()
-            toast(if (saved) ShellNotices.usesAllSystems(console.label)
-                else ShellNotices.settingNotSaved())
-            // As choosing a folder does: the system's files go to it.
-            val all = prefs.getString(SaveFolders.base(states), null)
-            if (saved && all != null && all != SaveFolders.WITH_ROMS) transferToFolder(Uri.parse(all), states, console)
-        }
-        dialog.show()
+        val id = (if (states) "state" else "save") + "-folder-${console.name}"
+        host.open(ShellPages.systemFolder(id, "${console.short} $kind FOLDER",
+            current = {
+                folderName(getSharedPreferences(PREFS, MODE_PRIVATE)
+                    .getString(SaveFolders.key(SaveFolders.base(states), console), null))
+            },
+            another = { openSharedFolderPicker(SaveFolders.requestCode(states, console)) },
+            useAll = {
+                val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+                val saved = prefs.edit()
+                    .remove(SaveFolders.key(SaveFolders.base(states), console)).commit()
+                toast(if (saved) ShellNotices.usesAllSystems(console.label)
+                    else ShellNotices.settingNotSaved())
+                // As choosing a folder does: the system's files go to it.
+                val all = prefs.getString(SaveFolders.base(states), null)
+                if (saved && all != null && all != SaveFolders.WITH_ROMS) transferToFolder(Uri.parse(all), states, console)
+            }))
     }
 
     private fun openSharedFolderPicker(requestCode: Int) {
@@ -3739,23 +3644,22 @@ open class MainActivity : Activity() {
                 slotUpdater.startInstaller(apk)
             } catch (error: Exception) {
                 Log.w(TAG, "User-confirmed installer not available", error)
-                toast("Allow updates from slot. in Android settings.")
+                SlotPageHost(this).open(ShellPages.allowUpdates {
+                    try {
+                        startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName")))
+                    } catch (error: Exception) {
+                        Log.w(TAG, "Cannot open the install setting", error)
+                        toast(ShellText.ALLOW_UPDATES)
+                    }
+                })
             }
         }
     }
 
     /** A personal build (own BIOS and wallpaper packed in) is about to be replaced by the public APK. */
     private fun confirmPublicUpdate() {
-        val dialog = SlotModalDialog(this, "PERSONAL BUILD",
-            "This build carries your own BIOS files and wallpaper. The update is the public " +
-                "build, which has neither. Your BIOS files and wallpaper may be lost; keep your " +
-                "personal APK to reinstall.")
-        dialog.addButton("CANCEL") { dialog.dismiss() }
-        dialog.addButton("INSTALL THE PUBLIC BUILD") {
-            dialog.dismiss()
-            installUpdate()
-        }
-        dialog.show()
+        SlotPageHost(this).open(ShellPages.personalBuild { installUpdate() })
     }
 
     /**
@@ -3763,12 +3667,20 @@ open class MainActivity : Activity() {
      * this one (re-stamped by rollback-apk.yml), from the cached index or a
      * fresh one. Picking one asks first; nothing installs on its own.
      */
-    private fun showPreviousVersions(refresh: Boolean) {
-        toast("Loading previous versions...")
+    private fun showPreviousVersions() = loadPreviousVersions(SlotPageHost(this), refresh = false)
+
+    private fun loadPreviousVersions(host: SlotPageHost, refresh: Boolean) {
+        val loading = ShellPages.versionsLoading()
+        host.open(loading)
         slotUpdater.previousVersions(refresh) { entries, fresh ->
-            if (isDestroyed || nativeIsPlaying()) return@previousVersions
+            // Left while it loaded: nothing comes up.
+            if (!host.isCurrent(loading)) return@previousVersions
+            if (isDestroyed || nativeIsPlaying()) {
+                host.close()
+                return@previousVersions
+            }
             val installed = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
-            val dialog = SlotModalDialog(this, "PREVIOUS VERSIONS", when {
+            val message = when {
                 entries == null -> "The list could not be loaded. Check the connection and try again."
                 entries.isEmpty() -> "Nothing else can be installed over $installed right now. " +
                     "Rollbacks start with ${PreviousVersions.FIRST_ROLLBACK_VERSION}: older " +
@@ -3777,74 +3689,75 @@ open class MainActivity : Activity() {
                     "only newer versions are listed; a new release adds more."
                 else -> "You have $installed. Pick a version to switch to" +
                     (if (fresh || refresh) "." else " (list from the last 7 days).")
-            })
-            entries?.forEach { entry ->
-                dialog.addButton(PreviousVersions.label(entry)) {
-                    dialog.dismiss()
-                    confirmRollback(entry, installed)
-                }
             }
-            dialog.addButton("REFRESH LIST") {
-                dialog.dismiss()
-                showPreviousVersions(true)
+            val rows = entries.orEmpty().mapIndexed { i, entry ->
+                VersionRow("$i", entry.versionName + if (entry.latest) "  (latest)" else "", entry.date)
             }
-            dialog.addButton("BACK") { dialog.dismiss() }
-            dialog.show()
+            host.replace(ShellPages.versions(message, rows,
+                pick = { key -> confirmRollback(host, entries!![key.toInt()], installed) },
+                refresh = { loadPreviousVersions(host, true) }))
         }
     }
 
-    private fun confirmRollback(entry: PreviousVersions.Entry, installed: String) {
+    private fun confirmRollback(host: SlotPageHost, entry: PreviousVersions.Entry, installed: String) {
         val personal = slotUpdater.isPersonalBuild()
-        val dialog = SlotModalDialog(this, "SWITCH TO ${entry.versionName}",
-            PreviousVersions.confirmMessage(entry, installed, personal))
-        dialog.addButton("CANCEL") { dialog.dismiss() }
-        dialog.addButton("BACK UP SETTINGS, THEN INSTALL") {
-            dialog.dismiss()
+        host.open(ShellPages.switchVersion(entry.versionName,
+            PreviousVersions.confirmMessage(entry, installed, personal)) {
+            val progress = ShellPages.downloading(entry.versionName)
+            replace(progress)
+            // B may have left the progress page; the download goes on either way.
+            val done = { if (host.isCurrent(progress)) host.close() }
             val tree = getSharedPreferences(PREFS, MODE_PRIVATE).getString(SAVE_ROOT, null)
                 ?.takeIf { it.startsWith("content://") }?.let { Uri.parse(it) }
             screenshotWorker.execute {
-                val backup = runCatching { SettingsBackup.run(this, tree) }
+                val backup = runCatching { SettingsBackup.run(this@MainActivity, tree) }
                 runOnUiThread {
                     if (isDestroyed) return@runOnUiThread
                     if (backup.isFailure) {
                         Log.w(TAG, "Settings backup failed; not switching", backup.exceptionOrNull())
+                        done()
                         toast(ShellNotices.settingsBackupFailed())
                         return@runOnUiThread
                     }
-                    toast(Notice.guess("Downloading ${entry.versionName}...").copy(topic = "rollback"))
                     slotUpdater.downloadRollback(entry,
-                        onVerified = { apk -> launchInstaller(apk) },
+                        onVerified = { apk ->
+                            done()
+                            launchInstaller(apk)
+                        },
                         onFailed = {
+                            done()
                             if (!isDestroyed) toast(ShellNotices.downloadFailed(entry.versionName))
                         })
                 }
             }
-        }
-        dialog.show()
+        })
     }
 
     /** Settings > Reset to Fresh Install: ask, then the native side resets and asks for a restart (52). */
     private fun askResetSettings() {
-        // SlotModalDialog, not an AlertDialog: it reads A / B as the shelf
-        // does, so Swap Menu A/B applies to this destructive question too.
-        if (isDestroyed || isFinishing) return
-        val dialog = SlotModalDialog(this, "RESET TO FRESH INSTALL",
-            "RESETS: every setting, back to how a fresh install starts. That is the " +
-                "wallpaper, shaders, bezels, Run-Ahead, the status bar, and each system's " +
-                "default core and Screen Size.\n\n" +
-                "KEEPS: your games, saves, save states, labels, folders, per-game choices, " +
-                "orientation and a wallpaper you imported.\n\n" +
-                "A backup of each game's save is made first. slot. then restarts.")
-        // RESET first (Andrew, 2026-12-15): it is the point of the screen, and
-        // the saves are backed up automatically before it runs. Exporting
-        // them first stays one button away; CANCEL is last.
-        dialog.addButton("RESET") {
-            dialog.dismiss()
-            // An automatic "reset" backup of each game's save first, on the
-            // storage worker (at most 30 s); the reset follows either way.
-            toast("Backing up saves...")
-            try {
-                gameLoader.execute {
+        // A slot page reads A / B as the shelf does, so Swap Menu A/B applies to this destructive question too.
+        // Cancel first and selected; the saves are backed up automatically before a reset either way.
+        val host = SlotPageHost(this)
+        host.open(ShellPages.reset(
+            reset = { startReset(host) },
+            exportFirst = {
+                try {
+                    saveUi.exportSaves(then = { askResetSettings() })
+                } catch (error: Exception) {
+                    Log.e(TAG, "Cannot open Export Saves", error)
+                    askResetSettings()
+                }
+            }))
+    }
+
+    /** An automatic "reset" backup of each game's save first, on the storage worker (at most 30 s); the reset
+     *  follows either way. The page stays, deaf to keys: a reset under way can't be called off. */
+    private fun startReset(host: SlotPageHost) {
+        host.replace(ShellPages.resetting())
+        host.busy = true
+        try {
+            gameLoader.execute {
+                try {
                     try {
                         val made = saveUi.backUpAllBeforeReset(30_000L)
                         Log.i(TAG, "Reset to Fresh Install: $made save backups made first")
@@ -3855,30 +3768,27 @@ open class MainActivity : Activity() {
                         Log.w(TAG, "Save backups before reset failed", error)
                     }
                     nativeResetSettings()
+                } finally {
+                    runOnUiThread { host.close() }
                 }
-            } catch (error: Exception) {
-                Log.w(TAG, "Save backups before reset skipped", error)
-                nativeResetSettings()
             }
+        } catch (error: Exception) {
+            Log.w(TAG, "Save backups before reset skipped", error)
+            nativeResetSettings()
+            host.close()
         }
-        dialog.addButton("EXPORT SAVES FIRST") {
-            dialog.dismiss()
-            try {
-                saveUi.exportSaves(then = { askResetSettings() })
-            } catch (error: Exception) {
-                Log.e(TAG, "Cannot open Export Saves", error)
-                askResetSettings()
-            }
-        }
-        dialog.addButton("CANCEL") { dialog.dismiss() }
-        dialog.show()
     }
 
     /** Starts slot. again from its launcher, so the fresh settings load as on a first start. */
     private fun restartSlot() {
         val launch = packageManager.getLaunchIntentForPackage(packageName)?.component
         if (launch == null) {
-            toast("Settings reset. Restart slot. to apply them.")
+            // Android gives nothing to start again: closing slot. is all there is to do.
+            SlotPageHost(this).open(ShellPages.resetDone {
+                finishAffinity()
+                finishSaveExports()
+                Runtime.getRuntime().exit(0)
+            })
             return
         }
         startActivity(Intent.makeRestartActivityTask(launch))
@@ -3909,22 +3819,8 @@ open class MainActivity : Activity() {
     /** Library > Redo All Labels: keep the labels he picked, or not. */
     private fun askRedoAllLabels() {
         val picks = CartLabelReset.pickedCount(filesDir)
-        val message = (if (picks > 0) "You picked $picks label${if (picks == 1) "" else "s"} yourself."
-            else "No labels you picked are on record yet.") +
-            " Every other label is fetched again." +
-            "\n\nLabels picked before this update can't be told apart, so they are redone too."
         if (isDestroyed || isFinishing) return
-        val dialog = SlotModalDialog(this, "REDO ALL LABELS", message)
-        dialog.addButton("CANCEL") { dialog.dismiss() }
-        dialog.addButton("KEEP MY PICKS") {
-            dialog.dismiss()
-            redoAllLabels(keepPicks = true)
-        }
-        dialog.addButton("REDO EVERYTHING") {
-            dialog.dismiss()
-            redoAllLabels(keepPicks = false)
-        }
-        dialog.show()
+        SlotPageHost(this).open(ShellPages.redoLabels(picks) { keep -> redoAllLabels(keepPicks = keep) })
     }
 
     private fun redoAllLabels(keepPicks: Boolean) {
@@ -4240,6 +4136,8 @@ open class MainActivity : Activity() {
         if ((requestCode !in setOf(FOLDER_REQUEST, BIOS_REQUEST, RomFolders.REQUEST_MORE) &&
                 folderRequest == null && romSystem == null) || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
+        // The page the picker was opened from shows the new folder (after this has stored it).
+        uiHandler.post { folderHost?.update() }
         try {
             // A ROM folder is written too (saves With the ROMs), when the
             // picker granted it; else read-only, as before.
@@ -4288,12 +4186,8 @@ open class MainActivity : Activity() {
                     getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                         .putString(key, uri.toString()).apply()
                     val states = request.states
-                    val kind = if (states) "Save State" else "Save"
                     val what = if (states) "states" else "saves"
-                    toast(
-                        request.console?.let {
-                            "${it.label} ${kind.lowercase()} folder selected. Copying its $what there…"
-                        } ?: "$kind folder selected. Copying your $what there…")
+                    toast(Notice(NoticeKind.PROGRESS, "Copying $what to the folder", topic = FOLDER_COPY))
                     transferToFolder(uri, states, request.console)
                 }
             }
@@ -4335,19 +4229,29 @@ open class MainActivity : Activity() {
                 Log.e(TAG, "Folder transfer failed", error)
                 null
             }
+            val moved = result?.let { it.copied + it.replaced } ?: 0
+            val counts = result
+                ?.takeIf { it.copied + it.replaced + it.kept + it.failed > 0 }
+                ?.let { CopyCounts(moved, it.replaced, it.kept, it.failed) }
             val text = when {
                 result == null -> "Couldn't copy your ${noun}s to the folder. Your ${noun}s are safe in slot."
                 result.copied + result.replaced + result.kept == 0 && result.failed == 0 ->
                     if (result.same > 0) ShellNotices.savesAlreadyCopied(noun).title else "No ${noun}s to copy yet."
                 else -> buildString {
-                    val moved = result.copied + result.replaced
                     append("Copied $moved file${if (moved == 1) "" else "s"} to the folder.")
                     if (result.replaced > 0) append(" The folder's old copies were kept as .before-transfer files.")
                     if (result.kept > 0) append(" The folder's ${noun}s were kept; slot.'s are beside them as .slot files.")
                     if (result.failed > 0) append(" ${result.failed} couldn't be copied and stay in slot.")
                 }
             }
-            uiHandler.post { toast(text) }
+            uiHandler.post {
+                SlotNotice.clear(FOLDER_COPY)
+                // Over a game or a launch it stays a notice; the page is for a player who can read it now.
+                if (counts != null && mayShowPage()) {
+                    val host = folderHost?.takeIf { it.isShowing } ?: SlotPageHost(this)
+                    host.open(ShellPages.copied(states, counts))
+                } else toast(text)
+            }
         }
     }
 
@@ -4355,29 +4259,13 @@ open class MainActivity : Activity() {
      *  true for slot.'s. The other is always kept beside it. Called from the
      *  game loader, which waits while the UI thread shows the choice. */
     private fun askTransferConflict(states: Boolean, games: Int): Boolean {
-        val ready = CountDownLatch(1)
-        val keepSlot = java.util.concurrent.atomic.AtomicBoolean(false)
-        val noun = if (states) "states" else "saves"
-        runOnUiThread {
-            if (isDestroyed || isFinishing) { ready.countDown(); return@runOnUiThread }
-            try {
-                val dialog = SlotModalDialog(this, "${noun.uppercase()} ALREADY IN THIS FOLDER",
-                    "$games game${if (games == 1) " has" else "s have"} different $noun in this folder " +
-                        "than in slot. Which should the folder keep? The other copy is kept beside it.",
-                    onDismiss = { ready.countDown() })
-                dialog.addButton("KEEP SLOT. ${noun.uppercase()}") {
-                    keepSlot.set(true)
-                    dialog.dismiss()
-                }
-                dialog.addButton("KEEP FOLDER ${noun.uppercase()}") { dialog.dismiss() }
-                dialog.show()
-            } catch (error: Exception) {
-                Log.e(TAG, "Cannot open the folder transfer choice", error)
-                ready.countDown()
-            }
-        }
         // No answer keeps the folder's: nothing is lost either way.
-        return ready.await(300L, TimeUnit.SECONDS) && keepSlot.get()
+        val keepSlot = SlotAsk.blocking(this, none = false, timeoutMs = 300_000L) { answer ->
+            ShellPages.transferConflict(states, games, keepSlot = { answer(true) }, keepFolder = { answer(false) })
+        }
+        // Stopped while waiting (slot. is closing): copy nothing at all, as before.
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        return keepSlot
     }
 
     /** Every cached library game's file name, ROM extension and shelf, for

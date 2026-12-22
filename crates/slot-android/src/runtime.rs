@@ -162,6 +162,16 @@ const ROM_SYNC_ACTION: i32 = 61;
 const SERVER_LIBRARY_ACTION: i32 = 62;
 const CLEAN_UP_ROMS_ACTION: i32 = 63;
 pub(crate) static RESCRAPE_REQUEST: Mutex<Option<String>> = Mutex::new(None);
+/// A page for Android to show (SPEC K3d): a game or core that did not start,
+/// settings that had to be repaired. Fields joined by \u{1f}, taken by
+/// nativePollShellPage.
+const SHELL_PAGE_ACTION: i32 = 64;
+pub(crate) static SHELL_PAGE: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+
+fn show_shell_page(fields: &[&str]) {
+    SHELL_PAGE.lock().unwrap_or_else(|e| e.into_inner()).push_back(fields.join("\u{1f}"));
+    UI_ACTION.lock().unwrap_or_else(|e| e.into_inner()).push_back(SHELL_PAGE_ACTION);
+}
 
 /// The SAVE_SYNC event for a flushed save. `exited` is true only when the
 /// game was ejected (Android then updates the mirror and may snapshot).
@@ -593,15 +603,27 @@ fn game_error_text(message: &str) -> &'static str {
     }
 }
 
+/// The step of a game preparation that failed, as Kotlin prefixes it. None
+/// for the player's own "no" to a launch question, which stays a notice.
+fn game_error_step(message: &str) -> Option<&'static str> {
+    ["rom", "saves", "core"].into_iter()
+        .find(|step| message.strip_prefix(step).is_some_and(|rest| rest.starts_with(':')))
+}
+
 /// A failure: the sentence (and its plain hint) on screen; the technical
 /// cause goes to logcat and the Debug Log only (debug_log.rs), flushed at once.
 fn set_error_message(notice: Notice, detail: &dyn std::fmt::Display) {
+    log_error(&notice, detail);
+    notify(notice);
+}
+
+/// The log half of `set_error_message`, for a failure shown as a page.
+fn log_error(notice: &Notice, detail: &dyn std::fmt::Display) {
     let detail = crate::debug_log::redact(&detail.to_string());
     let line = format!("{} {}", notice.title, notice.hint);
     let line = format!("{} ({detail})", line.trim_end());
     crate::game::log_launch_timing(&line);
     crate::debug_log::log(crate::debug_log::Level::Error, "SlotKONKR", &line);
-    notify(notice);
 }
 
 
@@ -1942,7 +1964,11 @@ impl Engine {
         let mut controls = PATHS.lock().unwrap_or_else(|e| e.into_inner())
             .as_ref().map(|(root, _)| crate::controls::Controls::load(root))
             .unwrap_or_default();
-        if let Some(warning) = crate::settings::take_load_warning() { notify(Notice::problem(warning)); }
+        if let Some(warning) = crate::settings::take_load_warning() {
+            // "Settings ..." or "Controls ...": the file the page names.
+            log_error(&Notice::problem(warning.as_str()), &"kept as .json.bad");
+            show_shell_page(&["settings", warning.split(' ').next().unwrap_or("Settings")]);
+        }
         // Until Android lists the controllers: L3/R3 only if seen before.
         controls.hotkeys.sticks = controls.builtin_sticks;
         // Upstream Slot delegates colour correction to libretro core options.
@@ -4204,7 +4230,14 @@ impl Engine {
                 {
                     return;
                 }
-                set_error_message(Notice::problem(game_error_text(&message)), &message);
+                let notice = Notice::problem(game_error_text(&message));
+                match game_error_step(&message) {
+                    Some(step) => {
+                        log_error(&notice, &message);
+                        show_shell_page(&["game", step]);
+                    }
+                    None => set_error_message(notice, &message),
+                }
                 self.awaiting_game = false;
                 self.inserted = false;
                 self.requested_uri = None;
@@ -5633,8 +5666,10 @@ impl Engine {
                         recents_started.elapsed().as_millis()));
                 }
                 Err(error) => {
-                    set_error_message(
-                        text::core_not_started(core.text(), &error.to_string()), &error);
+                    let cause = error.to_string();
+                    log_error(&text::core_not_started(core.text(), &cause), &error);
+                    let bios = if cause.contains("BIOS") { "bios" } else { "" };
+                    show_shell_page(&["core", core.text(), bios]);
                     self.inserted = false;
                     self.requested_uri = None;
                 }
@@ -10421,6 +10456,18 @@ mod error_notice_tests {
         assert_eq!(notify::take().as_deref(),
             Some("E\u{1f}\u{1f}Couldn't open this game. Check the ROM and core.\u{1f}"));
         assert_eq!(notify::take(), None);
+    }
+
+    #[test]
+    fn only_a_failed_step_becomes_a_page() {
+        assert_eq!(game_error_step("rom: ROM too small"), Some("rom"));
+        assert_eq!(game_error_step("saves: Permission denied"), Some("saves"));
+        assert_eq!(game_error_step("core: boom"), Some("core"));
+        for refused in ["Save choice cancelled", "Shared save selection cancelled",
+            "Core switch cancelled", "Couldn't copy the chosen save; both are unchanged",
+            "Invalid ROM URI"] {
+            assert_eq!(game_error_step(refused), None, "{refused}");
+        }
     }
 
     #[test]

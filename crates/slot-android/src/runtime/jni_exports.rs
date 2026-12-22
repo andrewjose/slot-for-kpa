@@ -217,6 +217,17 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePollRescrape(
     }
 }
 
+/// The page behind UI action 64 (runtime.rs show_shell_page), oldest first.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePollShellPage(
+    env: JNIEnv<'_>, _this: JObject<'_>,
+) -> jstring {
+    let next = SHELL_PAGE.lock().unwrap_or_else(|e| e.into_inner()).pop_front();
+    match next.and_then(|v| env.new_string(v).ok()) {
+        Some(v) => v.into_raw(), None => std::ptr::null_mut(),
+    }
+}
+
 /// A button of the Thor's lower-screen panel (see TOUCH_ACTIONS).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeTouchAction(
