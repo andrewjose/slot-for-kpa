@@ -658,6 +658,9 @@ Agreed between packages:
   - A first upload (no save in the cloud) asks too when `cloudAhead`; the page then has no cloud copy to keep (`remoteMissing`).
   - One question per game: the answer also moves its other one-sided files (`.rtc`, `.nv`, `.mcr`). The first-sync plan does not know about `STATE_AHEAD`; the run after it does.
   - Snapshot order: `CloudSync.pushSnapshot(game)`, then the state, held by `stateHold(game, gameLoaded = true)`.
+  - Added by the WP1b review, for 11: `sides` must not call this device's own state "cloud ahead": when the server's state is the local one or the one of the pending upload record (a PUT whose answer was lost), `cloudAhead` is false. Nor one this device looked at and left for good (declined, other ROM version, too big). `sides` runs on the game loader at a launch, so its local work goes through the re-entrant `localIo`.
+  - For 6: after KEEP THIS DEVICE on a `STATE_AHEAD` question with `stateAhead = CLOUD`, tell the state engine (decline that state) and run it for the game at once; `CloudSync` cannot. Until that state is replaced or declined, every later upload asks again. A question open in memory is kept when `cloudAhead` is unknown; after a restart it is not, and the upload goes on (old copies in `_versions` and `.a-`).
+  - For 6: `isUnsent` counts only for games in the library that are not paused (a mark of a removed game stays). A snapshot "left for the eject" is not a failure to retry. When the save copy to the folder failed (ST10), no push and no snapshot: they would read the old file and clear the mark. A game with a `.srm` here whose missing extra file (`.nv`, `.mcr`) is only in the cloud, and with newer state play here, stays in `report.held` until the core writes that file: the launch question does not cover it.
 - WP10 offers `SyncKeepAlive.hold/release`, `SyncNotifier.refresh()` and `SyncUploads.run: (() -> Boolean)?`; WP6 sets the last one.
 - `RomUi`: `onForeground()`, `onNetwork()`, `onFoldersChanged()`, constructor argument `chooseRomFolder`.
 - `RomTransferGate.gameLoaded` is added by WP7 and set by WP8.
@@ -685,7 +688,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 
 Added by the states review (2026-12-22, after WP1 to WP5 and WP7 were finished):
 
-- [x] WP1b save engine for states (branch `onboard/wp1b`); [ ] reviewed
+- [x] WP1b save engine for states (branch `onboard/wp1b`); [x] reviewed
 - [ ] WP10 notification and keep-alive
 - [ ] WP11 state engine; [ ] reviewed
 - [ ] WP7b ROM side of T6 and T8

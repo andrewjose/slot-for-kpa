@@ -750,6 +750,9 @@ internal class CloudSync(
     /** 3.0.20 (E): exit pushes queued or running per game (core TAB stem): the state push waits for them. */
     private val exitQueued = ConcurrentHashMap<String, Int>()
 
+    /** Whether the server held a file at the last look at it (memory only; absent: not looked at yet). */
+    private val seenThere = ConcurrentHashMap<SaveKey, Boolean>()
+
     /** Counts the exit pushes queued per game, so a run that read the game before one does not clear its mark. */
     private val exitCount = ConcurrentHashMap<String, Int>()
 
@@ -923,6 +926,17 @@ internal class CloudSync(
         }
     }
 
+    /**
+     * The game of a queued exit push has another save name [now]: the mark goes with it, or the old name would stay
+     * unsent for good. Not while another push of the old name is queued (that one moves it).
+     */
+    fun moveUnsent(queued: LibraryGame, now: LibraryGame) {
+        noteUnsent(now)
+        synchronized(retireLock) {
+            if (!retired && (exitQueued[gameId(queued)] ?: 0) <= 1) marks.clearUnsent(queued.core, queued.saveStem)
+        }
+    }
+
     /** True while [game] carries the mark of [noteUnsent]. */
     fun isUnsent(game: LibraryGame): Boolean = marks.isUnsent(game.core, game.saveStem)
 
@@ -983,7 +997,8 @@ internal class CloudSync(
 
     /**
      * Why the files [exts] of [game] are not what was last synced with the server, or null when every one is. A file
-     * that is missing here counts when the server is known to have it. Reads this device only.
+     * that is missing here counts when the server is known to have it: seen there at the last look, or, with no look
+     * yet, synced before. A save deleted on both sides so does not hold its state for good. Reads this device only.
      */
     private fun offBase(game: LibraryGame, exts: List<String>): String? {
         val reads = try {
@@ -1005,7 +1020,7 @@ internal class CloudSync(
                         "the save here (${key.ext}) is not the one in the cloud"
                     }
                 }
-                LocalRead.Absent -> if (base != null || (key.ext == SaveKinds.PRIMARY_EXT && hasCloudSave(game))) {
+                LocalRead.Absent -> if ((seenThere[key] ?: (base != null)) || (key.ext == SaveKinds.PRIMARY_EXT && hasCloudSave(game))) {
                     return "the cloud has a save (${key.ext}) that is not on this device"
                 }
                 LocalRead.TooBig -> return "the save is larger than 2 MiB and is not synced"
@@ -1925,6 +1940,7 @@ internal class CloudSync(
 
     /** Only a game's main save says whether it "has a cloud save". */
     private fun noteKnown(key: SaveKey, present: Boolean) {
+        seenThere[key] = present
         if (key.ext != SaveKinds.PRIMARY_EXT) return
         synchronized(retireLock) {
             if (retired) return
@@ -2042,6 +2058,7 @@ internal class CloudSync(
                     continue
                 }
             }
+            if (remote?.isDir != true) seenThere[key] = remote != null && remote.size != 0L // a listing's answer too
             if (remote != null && remote.isDir) {
                 run.report.skipped.add("${key.path}: is a folder on the server")
                 continue
@@ -2182,7 +2199,8 @@ internal class CloudSync(
      * other side was played on from a save state since the last sync, for it would replace the save that state goes
      * with. One question for the game: the first such file asks, and its other one-sided changes (the .rtc too) wait
      * for that answer ([resolve]). With no save here there is nothing to compare: the game is held for the launch.
-     * The server's side unknown: as without this rule (the state engine keeps the cloud's state before replacing it).
+     * The server's side unknown: as without this rule (the state engine keeps the cloud's state before replacing it),
+     * unless this very question is open: a failed look is no answer to it.
      * This device's side unknown: an error, and nothing is replaced. Null when a game was launched.
      */
     private fun guardStates(plan: GamePlan, run: Run): GamePlan? {
@@ -2215,7 +2233,10 @@ internal class CloudSync(
             log("cloud: ${game.title}: not replaced here, it was played on from a save state")
             return if (asks != null) waiting(asks, Side.DEVICE) else waiting(null, null, held = true)
         }
-        if (pushes.isNotEmpty() && sides.cloudAhead == true) {
+        val cloudAhead = sides.cloudAhead ?: pendingConflicts().any {
+            it.stateAhead == Side.CLOUD && it.key.core == game.core && it.key.stem == game.saveStem
+        }
+        if (pushes.isNotEmpty() && cloudAhead) {
             log("cloud: ${game.title}: not uploaded, another device played on from a save state")
             return waiting(pushes.first(), Side.CLOUD)
         }
@@ -3005,7 +3026,7 @@ internal class CloudEvents(
                     // made since it was queued cancels it (SYNC NOW does not go through here).
                     if (!enabled() || paused(game)) return@runAsync
                     // Renamed since: the mark goes on the name a later run looks for.
-                    if (game.primaryKey != queuedGame.primaryKey) sync.noteUnsent(game)
+                    if (game.primaryKey != queuedGame.primaryKey) sync.moveUnsent(queuedGame, game)
                     outcome = if (status == null) sync.syncGame(game)
                     else status.tracked({ sync.pendingConflicts().size }) { sync.syncGame(game) }
                 } catch (e: Exception) {

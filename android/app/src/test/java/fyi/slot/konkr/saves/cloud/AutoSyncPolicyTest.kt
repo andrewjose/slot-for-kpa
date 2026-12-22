@@ -234,4 +234,16 @@ class AutoSyncPolicyTest {
         on(Trigger.START)
         p.ended(Result.OK, true)
     }
+
+    @Test
+    fun aPushThatFailsWhileARunIsUnderWayIsNotForgottenByThatRun() {
+        goodStart()
+        now += 30_001
+        assertEquals(Next.Now(false), on(Trigger.RESUME))
+        assertEquals(Next.In(5_000), p.exitPushEnded(Result.BUSY)) // the run may have passed that game already
+        assertEquals(Next.In(5_000), p.ended(Result.OK, false))
+        assertEquals(Next.Now(false), on(Trigger.TIMER))
+        assertEquals(Next.None, p.ended(Result.OK, false))
+        assertEquals(Next.None, on(Trigger.RESUME))
+    }
 }

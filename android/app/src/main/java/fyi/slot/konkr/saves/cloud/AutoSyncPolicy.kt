@@ -43,6 +43,7 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
     private var deferred = false
     private var waiting = false // an In was handed out and nothing has answered it
     private var pushOwed = false // an exit push failed and no good run has followed
+    private var pushLate = false // it failed after the last run was handed out: that run may have passed its game
     private var failures = 0
     private var lastGoodMs: Long? = null
     private var lastFullMs: Long? = null
@@ -83,16 +84,19 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
         return when {
             r == Result.OK -> {
                 failures = 0
-                pushOwed = false
+                pushOwed = pushLate
                 lastGoodMs = clock()
                 if (full) {
                     lastFullMs = lastGoodMs
                     libraryDone = libraryHanded
                 }
                 // A change that no full run has covered (the run under way was a light one).
-                if (libraryOwed()) now() else Next.None
+                if (libraryOwed()) now() else if (pushLate) retry(BUSY_MS) else Next.None
             }
-            r == Result.PARTIAL && progressed -> Next.Now(full)
+            r == Result.PARTIAL && progressed -> {
+                pushLate = false
+                Next.Now(full)
+            }
             r == Result.UNREACHABLE_NO_NET -> Next.None
             r == Result.BUSY -> retry(BUSY_MS)
             else -> backOff()
@@ -108,6 +112,7 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
     fun exitPushEnded(r: Result): Next {
         if (r == Result.OK) return Next.None
         pushOwed = true
+        pushLate = true
         if (waiting || r == Result.UNREACHABLE_NO_NET) return Next.None
         return if (r == Result.BUSY) retry(BUSY_MS) else backOff()
     }
@@ -122,6 +127,7 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
     private fun now(): Next {
         deferred = false
         waiting = false
+        pushLate = false
         // No full run yet means the first good run of the process is still to come.
         val full = lastFullMs == null || libraryOwed() || olderThan(lastFullMs, FULL_AGE_MS)
         if (full) libraryHanded = libraryAsked
