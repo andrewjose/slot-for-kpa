@@ -877,8 +877,10 @@ internal class CloudSync(
     /** 3.0.20 (E): an exit push of [game] was queued ([CloudEvents]); the state push waits for [exitPushFinished]. */
     fun exitPushQueued(game: LibraryGame) {
         exitQueued.merge(gameId(game), 1, Int::plus)
-        exitCount.merge(gameId(game), 1, Int::plus)
-        synchronized(retireLock) { if (!retired) marks.markUnsent(game.core, game.saveStem) }
+        synchronized(retireLock) { // count and mark together: afterGame looks at both
+            exitCount.merge(gameId(game), 1, Int::plus)
+            if (!retired) marks.markUnsent(game.core, game.saveStem)
+        }
     }
 
     fun exitPushFinished(game: LibraryGame) {
@@ -951,18 +953,24 @@ internal class CloudSync(
             checkClock(dav) // G4: before any decision, so newest-wins knows whether it may decide
             if (isFirstSync()) ensureProbe(dav) // before the plan, so the plan can warn
             if (isFirstSync() && !confirmedFirstSync) {
-                val plan = when (val planned = buildPlan(library)) {
+                val planned = buildPlan(library) ?: return SyncOutcome.GameRunning
+                val plan = when (planned) {
                     is DavOk -> planned.value.copy(preconditionsIgnored = preconditionsIgnored())
                     is DavFailure -> return SyncOutcome.Unreachable(planned)
                 }
                 if (plan.needsConfirmation) return SyncOutcome.NeedsFirstSyncConfirmation(plan)
             }
-            val firstRun = confirmedFirstSync && isFirstSync()
+            // Unconfirmed here means that the plan had nothing to decide (every save is already in sync, by G1 say).
+            val firstRun = isFirstSync() && (confirmedFirstSync || anyBase())
             if (firstRun) storeFirstSync(false) // open until this run got somewhere, even if it is killed half way
             val run = Run(dav, forLaunch = false)
             run.report.clockSkewMs = clockSkewMs
             val outcome = runAll(library, run)
-            if (firstRun && outcome is SyncOutcome.Done && run.endsFirstSync()) storeFirstSync(true)
+            if (firstRun && outcome is SyncOutcome.Done && run.endsFirstSync() &&
+                (confirmedFirstSync || run.report.problems == 0)
+            ) {
+                storeFirstSync(true)
+            }
             if (outcome is SyncOutcome.Done) {
                 writeDeviceFile(run.report)
                 lastReport = run.report
@@ -1092,7 +1100,13 @@ internal class CloudSync(
                 return PullCopyResult.Failed("it changed on the server since you looked; open CLOUD COPIES again")
             }
             if (etagMismatch(f)) return PullCopyResult.Failed("the download does not match the server's checksum")
-            val here = localPrimaryBytes(game)
+            val here = when (val l = localPrimary(game)) {
+                is LocalRead.Present -> l.copy.bytes
+                LocalRead.Absent, null -> null
+                // Never over a save that could not be looked at (and so not backed up either).
+                LocalRead.TooBig -> return PullCopyResult.Failed("this device's save is larger than 2 MiB")
+                is LocalRead.Unreadable -> return PullCopyResult.Failed("this device's save can't be read (${l.message})")
+            }
             if (here != null && !confirmed) {
                 val reasons = ArrayList<ConflictReason>()
                 if (BlankGuard.blanks(here, f.bytes)) reasons.add(ConflictReason.BLANK)
@@ -1102,9 +1116,12 @@ internal class CloudSync(
             }
             val result: RestoreResult = localIo.call {
                 if (isPlaying()) return@call RestoreResult.Failed("a game is running")
-                if (localPrimaryBytes(game)?.let { sha256Hex(it) } != here?.let { sha256Hex(it) }) {
-                    return@call RestoreResult.Failed(CHANGED_MEANWHILE)
+                val same = when (val now = localPrimary(game)) {
+                    is LocalRead.Present -> here != null && now.copy.bytes.contentEquals(here)
+                    LocalRead.Absent, null -> here == null
+                    LocalRead.TooBig, is LocalRead.Unreadable -> false
                 }
+                if (!same) return@call RestoreResult.Failed(CHANGED_MEANWHILE)
                 val backup = try {
                     backups.before(game, BackupReason.CLOUD)
                 } catch (e: Exception) {
@@ -1381,13 +1398,16 @@ internal class CloudSync(
 
     private fun localPrimarySha(game: LibraryGame): String? = localPrimaryBytes(game)?.let { sha256Hex(it) }
 
-    private fun localPrimaryBytes(game: LibraryGame): ByteArray? = localIo.call {
+    private fun localPrimaryBytes(game: LibraryGame): ByteArray? = (localPrimary(game) as? LocalRead.Present)?.copy?.bytes
+
+    /** This device's main save of [game]; null: no save location. */
+    private fun localPrimary(game: LibraryGame): LocalRead? = localIo.call {
         val location = try {
             locator.location(game)
         } catch (e: Exception) {
             null
         } ?: return@call null
-        (readLocal(location, game.primaryKey, Run(dav, forLaunch = true)) as? LocalRead.Present)?.copy?.bytes
+        readLocal(location, game.primaryKey, Run(dav, forLaunch = true))
     }
 
     // -- "has cloud save" ------------------------------------------------------------------------
@@ -1483,6 +1503,11 @@ internal class CloudSync(
             out.errors.add(e.javaClass.simpleName)
             return out
         } finally {
+            if (retired) {
+                // "The server has none" was said by the old server: the new one is asked about every game.
+                out.settled.clear()
+                out.blocked = PullMissingReport.Blocked.ACCOUNT_CHANGED
+            }
             lock.unlock()
         }
     }
@@ -1495,6 +1520,7 @@ internal class CloudSync(
     ) {
         if (paused(game)) return
         val run = Run(dav, forLaunch = false)
+        if (launchWaits(run)) return
         val location = localIo.call {
             try {
                 locator.location(game)
@@ -1504,6 +1530,7 @@ internal class CloudSync(
         } ?: return
         var unreadable = false
         for (key in game.allKeys()) {
+            if (launchWaits(run)) return
             when (localIo.call { readLocal(location, key, run) }) {
                 LocalRead.Absent -> {}
                 is LocalRead.Present, LocalRead.TooBig -> {
@@ -1522,6 +1549,10 @@ internal class CloudSync(
         val srm = listing[game.primaryKey.fileName]
         if (srm == null || srm.size == 0L) {
             out.settled.add(game) // the server has none
+            return
+        }
+        if (srm.size > SaveKinds.MAX_SAVE) {
+            out.settled.add(game) // never synced: asking again would not change that
             return
         }
         val exits = exits(game)
@@ -1734,6 +1765,17 @@ internal class CloudSync(
         }
     }
 
+    /**
+     * True when a launch is queued or a game runs, for a sync that is not that launch's own check. Asked before every
+     * job for [localIo]: such a job would queue behind the launch, whose check in turn waits for this sync's lock, so
+     * the launch would lose its whole lock wait and start unchecked.
+     */
+    private fun launchWaits(run: Run): Boolean {
+        if (run.forLaunch || !isPlaying()) return false
+        run.gameStarted = true
+        return true
+    }
+
     /** Reads both sides of every file of [game] (or only the extensions in [only]) and decides. */
     private fun planGame(
         game: LibraryGame,
@@ -1741,6 +1783,10 @@ internal class CloudSync(
         remoteOf: (SaveKey) -> RemoteLookup,
         only: Set<String>? = null,
     ): GamePlan? {
+        if (launchWaits(run)) {
+            run.error("${game.title}: a game is running")
+            return null
+        }
         val location = localIo.call {
             try {
                 locator.location(game)
@@ -1759,6 +1805,10 @@ internal class CloudSync(
         for (key in game.allKeys()) {
             if (only != null && key.ext !in only) continue
             if (!CloudLayout.syncable(key)) continue
+            if (launchWaits(run)) {
+                run.error("${game.title}: a game is running")
+                return null
+            }
             val local: LocalCopy? = when (val read = localIo.call { readLocal(location, key, run) }) {
                 is LocalRead.Present -> read.copy
                 LocalRead.Absent -> null
@@ -1935,7 +1985,9 @@ internal class CloudSync(
         if (run.forLaunch) return
         if (run.report.problems == problemsBefore) {
             marks.clearStale(game.core, game.saveStem)
-            if (exits(game) == exitsBefore) marks.clearUnsent(game.core, game.saveStem)
+            synchronized(retireLock) {
+                if (!retired && exits(game) == exitsBefore) marks.clearUnsent(game.core, game.saveStem)
+            }
         }
         // D: the session this launch began is over once the game was synced (or asked about).
         for (key in game.allKeys()) seenAtLaunch.remove(key)
@@ -2185,7 +2237,7 @@ internal class CloudSync(
         val game = plan.game
         val location = plan.location
         val primary = SaveKinds.PRIMARY_EXT
-        val result: RestoreResult = localIo.call {
+        val result: RestoreResult = if (launchWaits(run)) RestoreResult.Failed("a game is running") else localIo.call {
             if (retired) return@call RestoreResult.Failed("the server account changed")
             if (!run.forLaunch && isPlaying()) return@call RestoreResult.Failed("a game is running")
             // The downloads took time: never write over a save the plan did not see.
@@ -2391,7 +2443,7 @@ internal class CloudSync(
      * path written, or null.
      */
     private fun keepReplaced(location: SaveLocation, key: SaveKey, bytes: ByteArray, run: Run): String? =
-        localIo.call {
+        if (launchWaits(run)) null else localIo.call {
             if (!run.forLaunch && isPlaying()) return@call null
             val store = if (location.kind == SaveLocationKind.PRIVATE_ONLY) replacedFallback else location.store
             val now = clock()
@@ -2496,9 +2548,12 @@ internal class CloudSync(
                 val before = run.report.problems
                 val plan = planGame(game, run, { key ->
                     listing[key.fileName]?.let { RemoteLookup.Found(it) } ?: RemoteLookup.Absent
-                }) ?: continue
-                execute(plan, run, attempt = 0)
-                afterGame(game, run, before, exits)
+                })
+                if (plan != null) {
+                    execute(plan, run, attempt = 0)
+                    afterGame(game, run, before, exits)
+                }
+                if (run.gameStarted) return SyncOutcome.Done(run.report) // this game is not done: nor is its core
             }
             run.coresHandled++
         }
@@ -2526,8 +2581,8 @@ internal class CloudSync(
         return SyncOutcome.Done(run.report)
     }
 
-    /** The first-sync plan: what [runAll] would do, without doing it. */
-    private fun buildPlan(library: LibraryIndex): DavResult<FirstSyncPlan> {
+    /** The first-sync plan: what [runAll] would do, without doing it. Null when a game started: a part is no plan. */
+    private fun buildPlan(library: LibraryIndex): DavResult<FirstSyncPlan>? {
         val run = Run(dav, forLaunch = false)
         val remoteCores = when (val r = dav.propfind(CloudLayout.ROOT, 1)) {
             is DavOk -> r.value.filter { it.isDir && it.path != CloudLayout.ROOT }.map { it.name }
@@ -2564,7 +2619,9 @@ internal class CloudSync(
                 }
                 val plan = planGame(game, run, { key ->
                     listing[key.fileName]?.let { RemoteLookup.Found(it) } ?: RemoteLookup.Absent
-                }) ?: continue
+                })
+                if (run.gameStarted) return null
+                if (plan == null) continue
                 for (k in plan.keys) {
                     val item = PlannedFile(game, k.key)
                     when (k.action) {

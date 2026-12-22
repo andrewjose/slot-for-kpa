@@ -107,7 +107,7 @@ class AutoSyncPolicy(clock) {
 - Engine creation with flag absent and some base: store true (existing installs).
 - Before G1 or G2 records a base while the first sync is still open: store false first. So Manual still shows its plan.
 - Store true after a run that the player or Automatic confirmed, unless it was stopped before the first core folder was handled.
-- Account change: clear the flag together with the bases, before the new engine may run.
+- Account change: store the flag as false (not absent) before the new address, then clear bases, `CloudKnown` and marks before the new engine may run. Absent plus a leftover base would read as "over".
 - `CloudMissingSave` then always records the base, which removes a needless "never synced" question later.
 
 ### G1. A downloaded game brings its save
@@ -457,7 +457,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 ## 9. Progress
 
 - [x] Spec
-- [x] WP1 save engine; [ ] reviewed
+- [x] WP1 save engine; [x] reviewed
 - [ ] WP2 policies and causes
 - [ ] WP3 names, binding, planner; [ ] reviewed
 - [ ] WP5 server scripts

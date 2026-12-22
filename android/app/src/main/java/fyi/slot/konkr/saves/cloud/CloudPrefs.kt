@@ -73,7 +73,8 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
 
     /**
      * Whether the first sync with this server is over. Null = never stored (an install from before the flag): the
-     * engine then goes by the sync bases. Set null again when the account changes, together with the bases.
+     * engine then goes by the sync bases. When the account changes store FALSE, before the new address: with null, a base
+     * of the old server that was not cleared yet (a crash, a failed write) would say that the first sync is over.
      */
     var firstSyncDone: Boolean?
         get() = when (store.getString(K_FIRST_SYNC)) {

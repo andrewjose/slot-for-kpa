@@ -67,6 +67,14 @@ class CloudSyncTest {
         val firstSyncStored = ArrayList<Boolean>()
         val known = CloudKnown(null)
         val clockChecks = ArrayList<Long?>()
+        /** Local work asked for while a game runs or launches (it would queue behind the launch). */
+        var ioWhilePlaying = 0
+        private val io = object : LocalIo {
+            override fun <T> call(block: () -> T): T {
+                if (playing) ioWhilePlaying++
+                return block()
+            }
+        }
         var sync = newSync()
 
         private fun newSync() = CloudSync(
@@ -80,6 +88,7 @@ class CloudSyncTest {
             firstSyncDone = { firstSyncFlag },
             onFirstSync = { firstSyncFlag = it; firstSyncStored.add(it) },
             known = known,
+            localIo = io,
         )
 
         /** slot was killed and starts again: only what is on disk (and the server) is left. */
@@ -2186,8 +2195,66 @@ class CloudSyncTest {
         dev.index.update(dev.game.primaryKey) { it.copy(cloudBaseSha = "x") }
         dev.restart()
         assertTrue(dev.sync.isFirstSync()) // MANUAL still shows its plan
-        assertTrue(dev.syncAll() is SyncOutcome.Done)
-        assertEquals(false, dev.firstSyncFlag) // an unconfirmed run does not end it
+    }
+
+    @Test fun a1AnEmptyPlanAfterAPulledSaveEndsTheFirstSync() {
+        val dev = Device()
+        dev.remote("B")
+        dev.pullMissing()
+        assertTrue(dev.sync.isFirstSync())
+        dev.done(dev.syncAll()) // nothing to decide, so no plan page and nobody to confirm it
+        assertFalse(dev.sync.isFirstSync())
+        dev.local("B2", dev.now + 1)
+        assertEquals(listOf(dev.game.primaryKey), dev.done(dev.sync.syncGame(dev.game)).pushed) // the exit push works
+        dev.dav.assertSafe()
+    }
+
+    @Test fun a1AnEmptyPlanWithNothingAnywhereKeepsItOpen() {
+        val dev = Device()
+        dev.done(dev.syncAll())
+        assertTrue(dev.sync.isFirstSync())
+    }
+
+    @Test fun a1AnEmptyPlanOfAnUnreadableSaveKeepsItOpen() {
+        val dev = Device()
+        dev.remote("B")
+        dev.pullMissing()
+        dev.folder.failReads = { true }
+        dev.done(dev.syncAll())
+        assertTrue(dev.sync.isFirstSync())
+    }
+
+    @Test fun a1AGameStartingDuringThePlanGivesNoPartialPlan() {
+        val dev = Device()
+        dev.local("A")
+        dev.remote("B")
+        dev.dav.fail = { method, _ -> if (method == "GET") dev.playing = true; null }
+        val two = dev.addGame("Two.gba", "mGBA")
+        dev.local("C", g = two)
+        assertEquals(SyncOutcome.GameRunning, dev.syncAll())
+        assertTrue(dev.sync.isFirstSync())
+    }
+
+    @Test fun a1AGameStartingDuringTheLastGameKeepsItOpen() {
+        val dev = Device()
+        dev.remote("B")
+        dev.dav.fail = { method, _ -> if (method == "GET") dev.playing = true; null }
+        dev.done(dev.syncAll(confirmed = true))
+        assertNull(dev.localText())
+        assertTrue(dev.sync.isFirstSync())
+    }
+
+    @Test fun aSyncQueuesNoLocalWorkBehindALaunch() {
+        for (light in listOf(false, true)) {
+            val dev = Device() // opaque ETags: planning reads the cloud copy, and the launch comes right then
+            dev.establish("A")
+            dev.remote("B", dev.now + 1)
+            dev.dav.fail = { method, _ -> if (method == "GET") dev.playing = true; null }
+            val report = dev.done(if (light) dev.sync.syncChanged(dev.library()) else dev.syncAll())
+            assertEquals(0, dev.ioWhilePlaying)
+            assertTrue(report.problems > 0)
+            assertEquals("A", dev.localText())
+        }
     }
 
     @Test fun a1HoldingAfterTheFirstSyncChangesNothing() {
@@ -2533,6 +2600,36 @@ class CloudSyncTest {
         dev.sync.retire()
         assertEquals(PullMissingReport.Blocked.ACCOUNT_CHANGED, dev.pullMissing().blocked)
         assertTrue(dev.dav.requests.isEmpty())
+    }
+
+    @Test fun g1TheOldServersAnswerSettlesNothingAfterAnAccountChange() {
+        val dev = Device()
+        val two = dev.addGame("Two.sfc", "Snes9x")
+        dev.dav.fail = { method, path -> if (method == "PROPFIND" && path == "slot-saves/Snes9x") dev.sync.retire(); null }
+        val report = dev.pullMissing(dev.game, two)
+        assertEquals(PullMissingReport.Blocked.ACCOUNT_CHANGED, report.blocked)
+        assertTrue(report.settled.isEmpty())
+    }
+
+    @Test fun g1ATooLargeCloudSaveIsNotAskedForForEver() {
+        val dev = Device()
+        dev.dav.seed(dev.remotePath(), ByteArray(SaveKinds.MAX_SAVE + 1), dev.now)
+        assertEquals(listOf(dev.game), dev.pullMissing().settled)
+        assertNull(dev.localText())
+    }
+
+    @Test fun b2AHandPullNeverReplacesASaveItCouldNotRead() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B", dev.now + 1)
+        val current = (dev.sync.listCopies(dev.game) as DavOk).value.current!!
+        dev.folder.failReads = { true }
+        assertTrue(dev.sync.pullCopy(dev.game, current, confirmed = true) is CloudSync.PullCopyResult.Failed)
+        dev.folder.failReads = { false }
+        assertEquals("A", dev.localText())
+        dev.folder.put(dev.localPath(), ByteArray(SaveKinds.MAX_SAVE + 1), dev.now)
+        assertTrue(dev.sync.pullCopy(dev.game, current, confirmed = true) is CloudSync.PullCopyResult.Failed)
+        assertEquals(SaveKinds.MAX_SAVE + 1, dev.folder.bytes(dev.localPath())!!.size)
     }
 
     @Test fun g1TakesOneListingPerCore() {
