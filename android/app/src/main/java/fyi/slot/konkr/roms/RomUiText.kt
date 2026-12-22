@@ -122,4 +122,87 @@ internal object RomUiText {
 
     /** The Wi-Fi and charging switch rows. */
     fun onOff(label: String, on: Boolean): String = label + ": " + (if (on) "ON" else "OFF")
+
+    // ---- Notices (docs/menu-unify/TOASTS.md 6 and 7, "Proposed" column; kinds F, N, E only). ----
+    // Wire form read by SlotNotice.parse: kind, topic (empty here), title (line 1), hint (line 2).
+    // P, PAGE, ROW and DROP texts are not here: they change with their page (SPEC K3a).
+
+    private fun wire(kind: String, title: String, hint: String = ""): String = kind + "\u001f\u001f" + title + "\u001f" + hint
+
+    /** ROM Sync: Clean Up ROMs could not reach the server (RomCleanUpPage). */
+    fun cleanUpCheckFailed(): String = wire("E", "Couldn't check the server", "Nothing was removed")
+
+    /** ROM Sync: removing files from Clean Up ROMs threw (RomCleanUpPage). */
+    fun cleanUpRemoveFailed(): String = wire("E", "Something went wrong", "Some files may not have been removed")
+
+    /** A tap on a server folder slot that has no shelf (RomSettingsPage). */
+    fun noShelf(): String = wire("E", NO_SHELF)
+
+    /** An ignore rule was saved but matches no file (RomSettingsPage). The parser's cause is not shown. */
+    fun ruleSavedNoMatch(): String = wire("N", "Rule saved", "It matches no file yet")
+
+    /** Removed On This Device: a file was forgotten (RomSettingsPage). */
+    fun forgot(file: String): String = wire("N", "Forgot $file", "It can download again")
+
+    /** Server Library is missing from this build (RomUi). */
+    fun serverLibraryMissing(): String = wire("E", "Server Library is not in this build")
+
+    /** Server Library failed to open (RomUi). */
+    fun serverLibraryOpenFailed(): String = wire("E", "Couldn't open the Server Library")
+
+    /** Check Now / automatic pass: the server did not answer (RomUi). */
+    fun serverUnreachable(): String = wire("E", "Server can't be reached")
+
+    /** Automatic pass that queued nothing (RomUi). [listingOk] false: the server list is stale. */
+    fun automaticNothing(listingOk: Boolean): String =
+        if (listingOk) wire("N", "Nothing to transfer")
+        else wire("N", "Server list is out of date", "Only safe downloads were planned")
+
+    /** A conflict copy could not be moved aside (RomSyncCore). */
+    fun asideFailed(file: String): String = wire("E", "Couldn't move $file aside", "It was left alone")
+
+    /** Server Library: Cancel on the running file (ServerLibraryActivity). */
+    fun cancelledFile(): String = wire("N", "File cancelled", "Its part is kept 7 days and resumes")
+
+    /** Server Library: Cancel on a waiting file (ServerLibraryActivity). */
+    fun removedFromQueue(file: String): String = wire("N", "$file removed from the queue")
+
+    /** Server Library: Cancel with nothing running (ServerLibraryActivity). */
+    fun nothingTransferring(): String = wire("F", "Nothing is transferring")
+
+    /** Server Library: Clear queue (ServerLibraryActivity). */
+    fun queueCleared(): String = wire("F", "Transfer queue cleared")
+
+    /** Server Library: Ignore with nothing new to add (ServerLibraryActivity). */
+    fun alreadyIgnored(): String = wire("F", "Already ignored on this device")
+
+    /** Server Library: Ignore applied (ServerLibraryActivity). */
+    fun ignoredCount(games: Int): String = wire("N", "$games games ignored on this device")
+
+    /** Server Library: Fetch Missing with nothing missing; [sys] is the upper-case system name. */
+    fun nothingMissing(sys: String): String = wire("F", "Nothing is missing for $sys")
+
+    /** Server Library: no ROM folder for a system; [sys] is the upper-case system name. */
+    fun noRomFolder(sys: String): String = wire("E", "No ROM folder for $sys", "Library > ROM Folder")
+
+    /** Server Library: Get planned nothing; the plan's first note, or the default line. */
+    fun getNothing(planNote: String?): String = wire("N", planNote ?: "Already on this device")
+
+    /** Server Library: planning threw (Get or Sync folder). */
+    fun planFailed(): String = wire("E", "Couldn't plan that", "Nothing was changed")
+
+    /** Server Library: Sync folder found the system already matches the server; [sys] is upper case. */
+    fun matchesServer(sys: String): String = wire("F", "$sys matches the server")
+
+    /** Server Library: conflict copies could not be renamed (run plan). */
+    fun renameFailed(count: Int): String = wire("E", "$count files could not be renamed", "They were left alone")
+
+    /** Server Library: run plan with nothing to transfer. */
+    fun nothingToTransfer(): String = wire("F", "Nothing to transfer")
+
+    /** Server Library: run plan queued files. */
+    fun filesQueued(count: Int): String = wire("N", "$count files added to the queue")
+
+    /** Server Library: run plan could not start the transfers. */
+    fun startFailed(): String = wire("E", "Couldn't start the transfers")
 }

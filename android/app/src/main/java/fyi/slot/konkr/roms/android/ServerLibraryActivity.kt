@@ -45,6 +45,7 @@ import fyi.slot.konkr.roms.RomServerIndexCache
 import fyi.slot.konkr.roms.RomSyncPlan
 import fyi.slot.konkr.roms.RomSyncStore
 import fyi.slot.konkr.roms.RomTime
+import fyi.slot.konkr.roms.RomUiText
 import fyi.slot.konkr.roms.ServerLibraryModel
 import fyi.slot.konkr.roms.romKey
 import fyi.slot.konkr.saves.cloud.DavFailure
@@ -325,23 +326,23 @@ class ServerLibraryActivity : Activity() {
         button({ "Cancel" }, { true }, { stripActive() }, stripRow) {
             val ctx = applicationContext
             if (RomRuntime.cancelCurrent(ctx)) {
-                toast("Cancelled this file. Its part is kept for 7 days, so a later Get resumes.")
+                toast(RomUiText.cancelledFile())
             } else {
                 // Nothing is transferring right now (no engine): drop the file the strip names from the queue instead.
                 val path = RomRuntime.live.get().path
                 val q = RomRuntime.queue(ctx)
                 val waiting = q.snapshot().firstOrNull { it.path == path && it.state != fyi.slot.konkr.roms.RomQState.DONE && it.state != fyi.slot.konkr.roms.RomQState.FAILED }
                 if (waiting != null && RomRuntime.cancelItem(ctx, waiting.id)) {
-                    toast("Removed ${waiting.path.substringAfterLast('/')} from the queue.")
+                    toast(RomUiText.removedFromQueue(waiting.path.substringAfterLast('/')))
                 } else {
-                    toast("Nothing is transferring right now.")
+                    toast(RomUiText.nothingTransferring())
                 }
             }
             refreshButtons()
         }
         button({ "Cancel All" }, { true }, { stripActive() }, stripRow) {
             RomRuntime.cancelAll(applicationContext)
-            toast("Cleared the transfer queue.")
+            toast(RomUiText.queueCleared())
             refreshButtons()
         }
     }
@@ -781,7 +782,7 @@ class ServerLibraryActivity : Activity() {
         val sel = HashSet(selected)
         val all = rows
         val add = ServerLibraryModel.ignoreRules(all, sel, deviceRules())
-        if (add.isEmpty()) { toast("Those games are already ignored on this device."); return }
+        if (add.isEmpty()) { toast(RomUiText.alreadyIgnored()); return }
         val games = all.count { it.id in sel }
         val msg = "$games game(s), ${add.size} rule(s):\n" + add.take(10).joinToString("\n") +
             (if (add.size > 10) "\n... and ${add.size - 10} more" else "") +
@@ -794,7 +795,7 @@ class ServerLibraryActivity : Activity() {
             rowAdapter.notifyDataSetChanged()
             refreshFooter()
             refreshButtons()
-            toast("Ignored $games game(s) on this device.")
+            toast(RomUiText.ignoredCount(games))
             loadAll(false)
         }
     }
@@ -803,7 +804,7 @@ class ServerLibraryActivity : Activity() {
         val sys = selectedSystem ?: return
         if (modeOf(sys) == RomMode.OFF) return
         val ids = ServerLibraryModel.fetchMissingIds(rows, sys)
-        if (ids.isEmpty()) { toast("Nothing is missing for ${sys.uppercase(Locale.ROOT)}."); return }
+        if (ids.isEmpty()) { toast(RomUiText.nothingMissing(sys.uppercase(Locale.ROOT))); return }
         prepareGet(ids, true, "FETCH MISSING")
     }
 
@@ -817,7 +818,7 @@ class ServerLibraryActivity : Activity() {
                 val sysIn = sel.map { it.system.lowercase(Locale.ROOT) }.distinct()
                 val noFolder = sysIn.firstOrNull { !device.hasFolder(it) }
                 if (noFolder != null) {
-                    toast("No ROM folder is chosen for ${noFolder.uppercase(Locale.ROOT)}. Choose one in Settings > Library > Choose ROM Folder.")
+                    toast(RomUiText.noRomFolder(noFolder.uppercase(Locale.ROOT)))
                     return@execute
                 }
                 val local = scanSystems(sysIn)
@@ -829,7 +830,7 @@ class ServerLibraryActivity : Activity() {
                 ui.post {
                     if (!alive()) return@post
                     when (chosen) {
-                        GetDecision.NOTHING -> toast(plan.notes.firstOrNull() ?: "Already on this device.")
+                        GetDecision.NOTHING -> toast(RomUiText.getNothing(plan.notes.firstOrNull()))
                         GetDecision.START -> meteredGate { runPlan(plan, idx, local, false) }
                         GetDecision.CONFIRM -> confirm(title, ServerLibraryModel.summary(plan), "Get", true,
                             plan.actions.any { it.op == RomOp.UPDATE || it.op == RomOp.CONFLICT }) { meteredGate { runPlan(plan, idx, local, false) } }
@@ -838,7 +839,7 @@ class ServerLibraryActivity : Activity() {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Get planning failed: " + e.javaClass.simpleName, e)
-                toast("Something went wrong planning that. Nothing was changed.")
+                toast(RomUiText.planFailed())
             }
         }
     }
@@ -855,7 +856,7 @@ class ServerLibraryActivity : Activity() {
         loader.execute {
             try {
                 if (!device.hasFolder(sys)) {
-                    toast("No ROM folder is chosen for ${sys.uppercase(Locale.ROOT)}. Choose one in Settings > Library > Choose ROM Folder.")
+                    toast(RomUiText.noRomFolder(sys.uppercase(Locale.ROOT)))
                     return@execute
                 }
                 val local = scanSystems(listOf(sys))
@@ -865,13 +866,13 @@ class ServerLibraryActivity : Activity() {
                 ui.post {
                     if (!alive()) return@post
                     if (ask != null) { askFirstPush(ask, sys); return@post }
-                    if (plan.actions.none { it.op != RomOp.SKIP }) { toast("${sys.uppercase(Locale.ROOT)} is already in step with the server."); return@post }
+                    if (plan.actions.none { it.op != RomOp.SKIP }) { toast(RomUiText.matchesServer(sys.uppercase(Locale.ROOT))); return@post }
                     confirm("SYNC " + sys.uppercase(Locale.ROOT), ServerLibraryModel.summary(plan), "Sync", plan.blocked == null,
                         plan.actions.any { it.op == RomOp.UPDATE || it.op == RomOp.CONFLICT }) { meteredGate { runPlan(plan, idx, local, true) } }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Sync planning failed: " + e.javaClass.simpleName, e)
-                toast("Something went wrong planning that. Nothing was changed.")
+                toast(RomUiText.planFailed())
             }
         }
     }
@@ -924,7 +925,7 @@ class ServerLibraryActivity : Activity() {
                 if (moved.isNotEmpty()) {
                     try { store.editIndex(serverKey) { RomSyncPlan.forgetMoved(it, moved) } } catch (e: Exception) { Log.w(TAG, "index not updated after a conflict rename") }
                 }
-                if (failedFrom.isNotEmpty()) toast("${failedFrom.size} file(s) could not be renamed for a conflict and were left alone.")
+                if (failedFrom.isNotEmpty()) toast(RomUiText.renameFailed(failedFrom.size))
                 val actions = plan.actions.filter { a ->
                     when (a.op) {
                         RomOp.GET, RomOp.UPDATE -> romKey(a.path) !in failedFrom
@@ -956,9 +957,9 @@ class ServerLibraryActivity : Activity() {
                         }
                     }
                 }
-                if (items.isEmpty()) { toast("Nothing to transfer."); return@execute }
+                if (items.isEmpty()) { toast(RomUiText.nothingToTransfer()); return@execute }
                 RomTransferService.start(applicationContext, true)
-                toast("Added ${items.size} file(s) to the queue.")
+                toast(RomUiText.filesQueued(items.size))
                 ui.post {
                     if (alive()) {
                         selected.clear()
@@ -969,7 +970,7 @@ class ServerLibraryActivity : Activity() {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Starting the transfers failed: " + e.javaClass.simpleName, e)
-                toast("Something went wrong starting the transfers.")
+                toast(RomUiText.startFailed())
             }
         }
     }

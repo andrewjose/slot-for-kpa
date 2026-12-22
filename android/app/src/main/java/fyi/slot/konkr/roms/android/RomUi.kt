@@ -162,10 +162,10 @@ internal class RomUi(
             activity.startActivity(Intent(activity, cls))
             SlotTransitions.open(activity)
         } catch (e: ClassNotFoundException) {
-            toast("The Server Library is not in this build.")
+            toast(RomUiText.serverLibraryMissing())
         } catch (e: Exception) {
             Log.w(TAG, "Cannot open the Server Library: " + e.javaClass.simpleName)
-            toast("Couldn't open the Server Library.")
+            toast(RomUiText.serverLibraryOpenFailed())
         }
     }
 
@@ -208,9 +208,9 @@ internal class RomUi(
         if (!configured()) return 0
         val r = core.pass(manual, start = true)
         if (manual) {
-            if (!r.reachable) toast("The server can't be reached.")
+            if (!r.reachable) toast(RomUiText.serverUnreachable())
             else if (r.askFirstPush.isNotEmpty()) ui { askFirstPush(r.askFirstPush, 0) }
-            else if (r.queued == 0) toast(if (r.listingOk) "Nothing to transfer." else "The server list is out of date; only safe downloads were planned.")
+            else if (r.queued == 0) toast(RomUiText.automaticNothing(r.listingOk))
         }
         return r.queued
     }

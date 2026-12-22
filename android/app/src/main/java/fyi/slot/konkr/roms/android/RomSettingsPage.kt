@@ -64,7 +64,7 @@ internal class RomSettingsPage(
             lateinit var card: SlotModalDialog.Card
             card = d.addCard(listOf(RomUiText.systemCard(cur), if (cur.known) "Tap to change" else RomUiText.NO_SHELF)) {
                 if (!cur.known) {
-                    romUi.toast(RomUiText.NO_SHELF + ".")
+                    romUi.toast(RomUiText.noShelf())
                 } else {
                     val dir = cur.dir
                     val before = romUi.prefs.mode(dir)
@@ -153,7 +153,7 @@ internal class RomSettingsPage(
             if (t.isEmpty()) d.setError("Type a rule first.") else {
                 romUi.prefs.deviceRules = (lines + t).joinToString("\n")
                 val errs = IgnoreRules.parse(t, "device").errors
-                if (errs.isNotEmpty()) romUi.toast("Saved, but it matches nothing: " + errs[0])
+                if (errs.isNotEmpty()) romUi.toast(RomUiText.ruleSavedNoMatch())
                 d.dismiss(); ignorePage()
             }
         }
@@ -195,7 +195,7 @@ internal class RomSettingsPage(
             d.addCard(listOf(e.path, RomSyncPlan.fmt(e.size) + " \u00b7 removed " + e.removed.substringBefore('T'))) {
                 removed.forget(e.path)
                 romUi.store.editRemoved { it.forget(e.path) }
-                romUi.toast("Forgot " + e.path.substringAfterLast('/') + ".")
+                romUi.toast(RomUiText.forgot(e.path.substringAfterLast('/')))
                 d.dismiss(); removedPage()
             }
         }
