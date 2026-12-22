@@ -5,7 +5,7 @@ Follows `E:\Projects\_RESUME-STANDARD.md`. Last updated 2026-12-21.
 ## STATE
 
 - 2026-12-21 22:30: rounds 1 and 2 (R1, R2, M1, N1, K1, N2a-d, N3) are merged in `int/menu`, reviewed (`REVIEW-R2.md`), and shipped to Andrew as test10 (source ade901f6, build branch `test/menu-t10`, never merge). Not device-tested. Not released.
-- Running: K2 on `wp/menu-k2`. Next: Opus review of its API, K3a-d, D1, test11.
+- K2 (`SlotPage`) is reviewed and merged in `int/menu`; not device-tested. Next: K3a-d in parallel off `int/menu` (rules and file ownership: `SPEC.md` K2 "Rules for a page" and K3), then their review, D1, test11.
 - Change from the spec: problem notices are kept until seen.
 - The deliverables are `SPEC.md`, `TOASTS.md`, `mockups/`, `tools/toast_inventory.py`.
 
