@@ -184,12 +184,51 @@ class SlotNoticeTest {
         assertEquals(1900L, queue.nextChangeAt())
     }
 
-    @Test fun oldNewsIsNotShownOnReturn() {
+    @Test fun oldNewsIsNotShownOnReturnButAProblemIs() {
         post(note("n"))
+        post(Notice.parse("plain"))
         post(problem("e"))
-        front(20_000)
-        assertNull(shown(20_000))
-        assertTrue(logged.contains("Notice not shown: e"))
+        front(3_600_000)
+        assertEquals("e", shown(3_600_000))
+        assertNull(shown(3_605_000))
+        assertTrue(logged.contains("Notice not shown: plain"))
+        assertTrue("Notice not shown: e" !in logged)
+    }
+
+    @Test fun aTextWithNoKindStillShowsAfterAShortAbsence() {
+        post(Notice.parse("plain"))
+        front(10_000)
+        assertEquals("plain", shown(10_000))
+    }
+
+    @Test fun identicalProblemsOutOfSightCollapse() {
+        repeat(5) { post(problem("Couldn't save"), it * 60_000L) }
+        front(600_000)
+        assertEquals("Couldn't save", shown(600_000))
+        assertNull(shown(605_000))
+    }
+
+    @Test fun theBoundOutOfSightDropsTheOldestProblemAndLogsIt() {
+        listOf("e1", "e2", "e3", "e4").forEachIndexed { i, title -> post(problem(title), i * 60_000L) }
+        assertTrue(logged.contains("Notice not shown: e1"))
+        front(600_000)
+        assertEquals("e2", shown(600_000))
+        assertEquals("e3", shown(605_000))
+        assertEquals("e4", shown(610_000))
+        assertNull(shown(615_000))
+    }
+
+    @Test fun aProblemNotYetSeenOutlivesSeveralAbsences() {
+        front()
+        post(problem("first"))
+        post(problem("second"))
+        queue.setFront(false, 100)
+        front(60_000)
+        assertEquals("first", shown(60_000))
+        queue.setFront(false, 61_000)
+        front(200_000)
+        assertEquals("first", shown(200_000))
+        assertEquals("second", shown(205_000))
     }
 
     @Test fun aWindowSwitchKeepsTheNoticeForTheRestOfItsTime() {
@@ -225,8 +264,9 @@ class SlotNoticeTest {
         assertEquals(13_000L, queue.nextChangeAt())
         queue.setFront(false, 9000)
         front(60_000)
-        assertNull(shown(60_000))
-        assertEquals(listOf("Notice not shown: Couldn't save"), logged)
+        assertEquals("Couldn't save", shown(60_000))
+        assertNull(shown(65_000))
+        assertTrue(logged.isEmpty())
     }
 
     @Test fun aReplacementOutOfSightStartsItsTimeWhenSeen() {

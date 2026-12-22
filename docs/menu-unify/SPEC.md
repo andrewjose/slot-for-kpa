@@ -211,6 +211,8 @@ Each package is one branch off `spec/menu-unify`'s base (`int/round-a`), one wor
 - Device: `TOASTS.md` section 9, items 3, 8, 9.
 - Risk: window lifecycle. The model is pure; the banner never throws into its window.
 
+**Deviation from `TOASTS.md` 4.3 rule 6 (owner approved, 2026-12-21).** A problem notice (kind E) is kept until it has been seen. It is still written to the Debug Log when it arrives out of sight, but it is no longer dropped after 10 s hidden: it shows when slot is in front again. The queue stays bounded (three waiting, plus the one that was on screen when slot left), identical texts collapse into one, a newer notice of the same topic still replaces it, and the oldest one the bound drops is logged. F, N and texts with no kind keep the old rules.
+
 ### K1. Skin parity (sonnet)
 
 - Spec: 4.2. Files: `K/SlotUi.kt`, `K/SlotModalDialog.kt`, `K/RaPanelDialog.kt`. (Round 2 because N1 adds lines to two of these files.)

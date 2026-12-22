@@ -123,7 +123,7 @@ The sender names the kind. No keyword guessing.
 3. The same text as the one showing restarts its time and is not queued. (A refused key pressed five times shows one notice.)
 4. A waiting F or N older than 4 s is dropped as stale. An E is never dropped for an F or N.
 5. When the queue is full, the oldest F or N goes first.
-6. Nothing is shown while slot is not in front; an E that arrives then is written to the Debug Log (as today's toasts are foreground only).
+6. Nothing is shown while slot is not in front; an E that arrives then is written to the Debug Log and waits until slot is back (changed: see `SPEC.md`, deviation under N1).
 
 ### 4.4 Carrier
 

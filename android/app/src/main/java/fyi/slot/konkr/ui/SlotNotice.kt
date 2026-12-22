@@ -186,8 +186,10 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
             }
             return
         }
+        // A PROBLEM waits however long slot was away, until it has been seen. Only a text with no kind gets old.
         val old = waiting.filter {
-            it.notice.mustShow && now - maxOf(it.arrived, hiddenSince) > HIDDEN_KEEP_MS
+            it.notice.kind != NoticeKind.PROBLEM && it.notice.mustShow &&
+                now - maxOf(it.arrived, hiddenSince) > HIDDEN_KEEP_MS
         }
         old.forEach(::logDropped)
         waiting.removeAll(old.toSet())
@@ -221,7 +223,7 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
     companion object {
         const val MAX_WAITING = 3
         const val STALE_MS = 4000L
-        /** A problem that arrived while a picker (say) was in front still shows this soon after. */
+        /** A text with no kind that arrived while a picker (say) was in front still shows this soon after. */
         const val HIDDEN_KEEP_MS = 10_000L
     }
 }
