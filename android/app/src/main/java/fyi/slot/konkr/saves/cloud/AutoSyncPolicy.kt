@@ -1,0 +1,141 @@
+package fyi.slot.konkr.saves.cloud
+
+/*
+ * When Automatic cloud save sync runs by itself (turnkey sync T1, docs/onboarding/SPEC.md).
+ *
+ * Pure: no thread, no timer, no Android. The caller reports what happened and does what comes
+ * back; it owns the one timer. Whether the mode is Automatic is the caller's check.
+ */
+
+/**
+ * Decides the automatic save runs of one process.
+ *
+ * The caller's contract:
+ *  - [Next.Now]: start a run (at most one queued). [Next.In]: set the timer and call
+ *    [on] with [Trigger.TIMER] when it ends. Each Now or In replaces the timer set before;
+ *    [Next.None] leaves it alone (a stale timer is answered with None).
+ *  - Report every run with [ended]. A run stopped because a game started is [Result.BUSY].
+ *  - A game found running when a run is about to start: call [on] with [Trigger.TIMER] and
+ *    playing = true instead. It is remembered and answered at [Trigger.GAME_ENDED].
+ *
+ * @param clock milliseconds; on Android pass SystemClock::elapsedRealtime.
+ */
+internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTimeMillis) {
+
+    enum class Trigger { START, RESUME, NETWORK, GAME_ENDED, LIBRARY_CHANGED, TIMER }
+
+    /**
+     * How a run ended. PARTIAL: Sync Timeout was hit. UNREACHABLE_NO_NET: [ReachCause.NO_NETWORK].
+     * UNREACHABLE: the two other causes. BUSY: another sync holds the lock, or a game started.
+     */
+    enum class Result { OK, PARTIAL, UNREACHABLE_NO_NET, UNREACHABLE, BUSY, FAILED }
+
+    sealed class Next {
+        /** Run at once. [full]: every game is read; else only what the listing shows as changed. */
+        data class Now(val full: Boolean) : Next()
+
+        data class In(val ms: Long) : Next()
+
+        object None : Next()
+    }
+
+    private var front = true
+    private var deferred = false
+    private var waiting = false // an In was handed out and nothing has answered it
+    private var failures = 0
+    private var lastGoodMs: Long? = null
+    private var lastFullMs: Long? = null
+
+    // LIBRARY_CHANGED, counted: a change that comes while a full run is under way is not lost.
+    private var libraryAsked = 0
+    private var libraryHanded = 0
+    private var libraryDone = 0
+
+    /** [hasNetwork]: [Reach.hasNetwork]. With none there is no run and no timer. */
+    @Synchronized
+    fun on(t: Trigger, playing: Boolean, hasNetwork: Boolean): Next {
+        if (t == Trigger.START || t == Trigger.RESUME) front = true
+        if (t == Trigger.LIBRARY_CHANGED) libraryAsked++
+        if (t == Trigger.NETWORK) failures = 0
+        if (playing) {
+            if (t != Trigger.GAME_ENDED) deferred = true
+            return Next.None
+        }
+        if (!hasNetwork) return Next.None
+        val due = when (t) {
+            Trigger.START, Trigger.NETWORK, Trigger.LIBRARY_CHANGED -> true
+            Trigger.GAME_ENDED -> deferred
+            // failures: going to the back dropped the retry timer.
+            Trigger.RESUME -> deferred || failures > 0 || libraryOwed() || olderThan(lastGoodMs, RESUME_GAP_MS)
+            Trigger.TIMER -> waiting
+        }
+        return if (due) now() else Next.None
+    }
+
+    /**
+     * A run is over. [full] is the [Next.Now.full] it ran with. [progressed] matters for PARTIAL
+     * only: with progress it goes on at once, without it counts as FAILED.
+     */
+    @Synchronized
+    fun ended(r: Result, full: Boolean, progressed: Boolean = true): Next {
+        waiting = false
+        return when {
+            r == Result.OK -> {
+                failures = 0
+                lastGoodMs = clock()
+                if (full) {
+                    lastFullMs = lastGoodMs
+                    libraryDone = libraryHanded
+                }
+                // A change that no full run has covered (the run under way was a light one).
+                if (libraryOwed()) now() else Next.None
+            }
+            r == Result.PARTIAL && progressed -> Next.Now(full)
+            r == Result.UNREACHABLE_NO_NET -> Next.None
+            r == Result.BUSY -> retry(BUSY_MS)
+            else -> {
+                val wait = BACKOFF_MS[minOf(failures, BACKOFF_MS.size - 1)]
+                if (failures < BACKOFF_MS.size) failures++
+                retry(wait)
+            }
+        }
+    }
+
+    /** onPause: forget the timer. No timer is asked for until slot is at the front again. */
+    @Synchronized
+    fun background() {
+        front = false
+        waiting = false
+    }
+
+    private fun now(): Next {
+        deferred = false
+        waiting = false
+        // No full run yet means the first good run of the process is still to come.
+        val full = lastFullMs == null || libraryOwed() || olderThan(lastFullMs, FULL_AGE_MS)
+        if (full) libraryHanded = libraryAsked
+        return Next.Now(full)
+    }
+
+    private fun retry(ms: Long): Next {
+        if (!front) return Next.None
+        waiting = true
+        return Next.In(ms)
+    }
+
+    private fun libraryOwed(): Boolean = libraryAsked > libraryDone
+
+    /** True when there is no [since], or it is more than [ms] ago (or the clock went back). */
+    private fun olderThan(since: Long?, ms: Long): Boolean {
+        if (since == null) return true
+        val age = clock() - since
+        return age < 0 || age > ms
+    }
+
+    companion object {
+        const val RESUME_GAP_MS: Long = 30_000L
+        const val FULL_AGE_MS: Long = 6L * 60 * 60 * 1000
+        const val BUSY_MS: Long = 5_000L
+        private val BACKOFF_MS = longArrayOf(5_000, 15_000, 30_000, 60_000, 120_000, 300_000)
+    }
+}

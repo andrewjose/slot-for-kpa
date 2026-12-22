@@ -1,0 +1,184 @@
+package fyi.slot.konkr.saves.cloud
+
+import fyi.slot.konkr.saves.cloud.AutoSyncPolicy.Next
+import fyi.slot.konkr.saves.cloud.AutoSyncPolicy.Result
+import fyi.slot.konkr.saves.cloud.AutoSyncPolicy.Trigger
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class AutoSyncPolicyTest {
+    private var now = 1_000_000L
+    private val p = AutoSyncPolicy { now }
+
+    private fun on(t: Trigger, playing: Boolean = false, net: Boolean = true) = p.on(t, playing, net)
+
+    private fun goodStart() {
+        assertEquals(Next.Now(true), on(Trigger.START))
+        assertEquals(Next.None, p.ended(Result.OK, true))
+    }
+
+    @Test
+    fun startIsFull() = assertEquals(Next.Now(true), on(Trigger.START))
+
+    @Test
+    fun fullUntilTheFirstGoodRun() {
+        on(Trigger.START)
+        p.ended(Result.FAILED, true)
+        assertEquals(Next.Now(true), on(Trigger.TIMER))
+        p.ended(Result.OK, true)
+        assertEquals(Next.Now(false), on(Trigger.NETWORK))
+    }
+
+    @Test
+    fun returnWithinTheGapIsNone() {
+        goodStart()
+        now += 30_000
+        assertEquals(Next.None, on(Trigger.RESUME))
+        now += 1
+        assertEquals(Next.Now(false), on(Trigger.RESUME))
+    }
+
+    @Test
+    fun fullAgainAfterSixHours() {
+        goodStart()
+        now += 6L * 3600 * 1000 + 1
+        assertEquals(Next.Now(true), on(Trigger.RESUME))
+    }
+
+    @Test
+    fun backOffSequence() {
+        on(Trigger.START)
+        for (ms in listOf(5_000L, 15_000L, 30_000L, 60_000L, 120_000L, 300_000L, 300_000L)) {
+            assertEquals(Next.In(ms), p.ended(Result.UNREACHABLE, true))
+            assertEquals(Next.Now(true), on(Trigger.TIMER))
+        }
+    }
+
+    @Test
+    fun networkReturnRestartsTheSequence() {
+        on(Trigger.START)
+        p.ended(Result.FAILED, true)
+        p.ended(Result.FAILED, true)
+        assertEquals(Next.Now(true), on(Trigger.NETWORK))
+        assertEquals(Next.In(5_000), p.ended(Result.FAILED, true))
+    }
+
+    @Test
+    fun noTimerWithoutANetwork() {
+        assertEquals(Next.None, on(Trigger.START, net = false))
+        assertEquals(Next.None, p.ended(Result.UNREACHABLE_NO_NET, true))
+        assertEquals(Next.None, on(Trigger.TIMER))
+        assertEquals(Next.Now(true), on(Trigger.NETWORK))
+    }
+
+    @Test
+    fun timerThatFindsNoNetworkStops() {
+        on(Trigger.START)
+        p.ended(Result.FAILED, true)
+        assertEquals(Next.None, on(Trigger.TIMER, net = false))
+    }
+
+    @Test
+    fun triggerWhilePlayingWaitsForGameEnd() {
+        goodStart()
+        assertEquals(Next.None, on(Trigger.NETWORK, playing = true))
+        assertEquals(Next.None, on(Trigger.GAME_ENDED, playing = true))
+        assertEquals(Next.Now(false), on(Trigger.GAME_ENDED))
+        assertEquals(Next.None, on(Trigger.GAME_ENDED))
+    }
+
+    @Test
+    fun gameEndWithNothingRememberedIsNone() {
+        goodStart()
+        assertEquals(Next.None, on(Trigger.GAME_ENDED))
+    }
+
+    @Test
+    fun runStoppedByALaunchIsRememberedThroughTheBusyTimer() {
+        on(Trigger.START)
+        assertEquals(Next.In(5_000), p.ended(Result.BUSY, true))
+        assertEquals(Next.None, on(Trigger.TIMER, playing = true))
+        assertEquals(Next.Now(true), on(Trigger.GAME_ENDED))
+    }
+
+    @Test
+    fun busyDoesNotAdvanceTheBackOff() {
+        on(Trigger.START)
+        assertEquals(Next.In(5_000), p.ended(Result.BUSY, true))
+        assertEquals(Next.In(5_000), p.ended(Result.BUSY, true))
+        assertEquals(Next.In(5_000), p.ended(Result.FAILED, true))
+        assertEquals(Next.In(15_000), p.ended(Result.FAILED, true))
+    }
+
+    @Test
+    fun backgroundDropsTheTimer() {
+        on(Trigger.START)
+        p.ended(Result.UNREACHABLE, true)
+        p.background()
+        assertEquals(Next.None, on(Trigger.TIMER))
+        assertEquals(Next.Now(true), on(Trigger.RESUME))
+    }
+
+    @Test
+    fun noTimerAskedInTheBackground() {
+        on(Trigger.START)
+        p.background()
+        assertEquals(Next.None, p.ended(Result.UNREACHABLE, true))
+        assertEquals(Next.None, p.ended(Result.BUSY, true))
+    }
+
+    @Test
+    fun returnAfterAFailureRunsInsideTheGap() {
+        goodStart()
+        on(Trigger.NETWORK)
+        p.ended(Result.FAILED, false)
+        p.background()
+        assertEquals(Next.Now(false), on(Trigger.RESUME))
+    }
+
+    @Test
+    fun partialWithProgressRunsAgainAtOnce() {
+        on(Trigger.START)
+        assertEquals(Next.Now(true), p.ended(Result.PARTIAL, true))
+        assertEquals(Next.Now(true), p.ended(Result.PARTIAL, true, progressed = true))
+    }
+
+    @Test
+    fun partialWithoutProgressCountsAsFailed() {
+        on(Trigger.START)
+        assertEquals(Next.In(5_000), p.ended(Result.PARTIAL, true, progressed = false))
+        assertEquals(Next.In(15_000), p.ended(Result.PARTIAL, true, progressed = false))
+    }
+
+    @Test
+    fun libraryChangeIsFull() {
+        goodStart()
+        assertEquals(Next.Now(true), on(Trigger.LIBRARY_CHANGED))
+        assertEquals(Next.None, p.ended(Result.OK, true))
+        assertEquals(Next.Now(false), on(Trigger.NETWORK))
+    }
+
+    @Test
+    fun libraryChangeDuringALightRunIsNotLost() {
+        goodStart()
+        assertEquals(Next.Now(false), on(Trigger.NETWORK))
+        on(Trigger.LIBRARY_CHANGED) // the caller may drop this one
+        assertEquals(Next.Now(true), p.ended(Result.OK, false))
+        assertEquals(Next.None, p.ended(Result.OK, true))
+    }
+
+    @Test
+    fun libraryChangeWhilePlayingIsFullAtGameEnd() {
+        goodStart()
+        assertEquals(Next.None, on(Trigger.LIBRARY_CHANGED, playing = true))
+        assertEquals(Next.Now(true), on(Trigger.GAME_ENDED))
+    }
+
+    @Test
+    fun libraryChangeOutlivesAFailedRun() {
+        goodStart()
+        on(Trigger.LIBRARY_CHANGED)
+        p.ended(Result.FAILED, true)
+        assertEquals(Next.Now(true), on(Trigger.TIMER))
+    }
+}
