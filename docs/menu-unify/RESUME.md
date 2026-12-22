@@ -4,14 +4,10 @@ Follows `E:\Projects\_RESUME-STANDARD.md`. Last updated 2026-12-21.
 
 ## STATE
 
-- **Spec finished, nothing built.** Branch `spec/menu-unify` (pushed), base `origin/int/round-a` 78eeb111. Docs only; no product code changed.
-- Deliverables, all in `docs/menu-unify/`:
-  - `SPEC.md`: corrections to the earlier menu spec (section 1), inventory (30 slot-drawn overlays, about 87 Android page call sites with about 62 titles), shared components, 16 work packages in 4 rounds plus one optional, tests, device checks, risks, and seven decisions for Andrew with defaults.
-  - `TOASTS.md`: every toast and transient message (323 call sites: 209 Kotlin, 102 Rust messages, 12 Rust HUD sites showing 119 fixed texts), measured width limits, the notice design, proposed text and kind per site.
-  - `mockups/`: three before / after sheets, the renderer source and how to rebuild them.
-  - `tools/toast_inventory.py` with `ann_kt.txt` / `ann_rs.txt`: regenerates and checks the `TOASTS.md` tables.
-- Waiting on: Andrew's answers to `SPEC.md` section 9. Work may start on the defaults.
-- Not verified anywhere: everything on a device. Kotlin was not compiled (CI only).
+- 2026-12-21 22:30: rounds 1 and 2 (R1, R2, M1, N1, K1, N2a-d, N3) are merged in `int/menu`, reviewed (`REVIEW-R2.md`), and shipped to Andrew as test10 (source ade901f6, build branch `test/menu-t10`, never merge). Not device-tested. Not released.
+- Running: K2 on `wp/menu-k2`. Next: Opus review of its API, K3a-d, D1, test11.
+- Change from the spec: problem notices are kept until seen.
+- The deliverables are `SPEC.md`, `TOASTS.md`, `mockups/`, `tools/toast_inventory.py`.
 
 ## HOW TO RESUME
 
