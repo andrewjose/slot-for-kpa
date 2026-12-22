@@ -492,7 +492,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 
 - [x] Spec
 - [x] WP1 save engine; [x] reviewed
-- [ ] WP2 policies and causes
+- [x] WP2 policies and causes
 - [ ] WP3 names, binding, planner; [ ] reviewed
 - [ ] WP5 server scripts
 - [ ] Round 1 Checks green

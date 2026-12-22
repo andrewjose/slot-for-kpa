@@ -458,8 +458,8 @@ internal sealed class DavFailure(val status: Int, val detail: String) : DavResul
     /** Any other status, including 3xx (redirects are not followed). */
     class Unexpected(status: Int, detail: String = "") : DavFailure(status, detail)
 
-    /** No answer: DNS, connect, timeout, connection reset. */
-    class Network(detail: String) : DavFailure(0, detail) {
+    /** No answer: DNS, connect, timeout, connection reset. [unresolved]: the server's name did not resolve. */
+    class Network(detail: String, val unresolved: Boolean = false) : DavFailure(0, detail) {
         override val transient: Boolean get() = true
     }
 
