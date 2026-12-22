@@ -177,7 +177,8 @@ internal object RomUiText {
     fun alreadyIgnored(): String = wire("F", "Already ignored on this device")
 
     /** Server Library: Ignore applied (ServerLibraryActivity). */
-    fun ignoredCount(games: Int): String = wire("N", "$games games ignored on this device")
+    fun ignoredCount(games: Int): String =
+        wire("N", "$games ${if (games == 1) "game" else "games"} ignored on this device")
 
     /** Server Library: Fetch Missing with nothing missing; [sys] is the upper-case system name. */
     fun nothingMissing(sys: String): String = wire("F", "Nothing is missing for $sys")
@@ -195,13 +196,16 @@ internal object RomUiText {
     fun matchesServer(sys: String): String = wire("F", "$sys matches the server")
 
     /** Server Library: conflict copies could not be renamed (run plan). */
-    fun renameFailed(count: Int): String = wire("E", "$count files could not be renamed", "They were left alone")
+    fun renameFailed(count: Int): String =
+        if (count == 1) wire("E", "1 file could not be renamed", "It was left alone")
+        else wire("E", "$count files could not be renamed", "They were left alone")
 
     /** Server Library: run plan with nothing to transfer. */
     fun nothingToTransfer(): String = wire("F", "Nothing to transfer")
 
     /** Server Library: run plan queued files. */
-    fun filesQueued(count: Int): String = wire("N", "$count files added to the queue")
+    fun filesQueued(count: Int): String =
+        wire("N", "$count ${if (count == 1) "file" else "files"} added to the queue")
 
     /** Server Library: run plan could not start the transfers. */
     fun startFailed(): String = wire("E", "Couldn't start the transfers")

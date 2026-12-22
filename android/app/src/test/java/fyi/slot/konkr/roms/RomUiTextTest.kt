@@ -130,6 +130,7 @@ class RomUiTextTest {
         check(RomUiText.queueCleared(), NoticeKind.FLASH, "Transfer queue cleared")
         check(RomUiText.alreadyIgnored(), NoticeKind.FLASH, "Already ignored on this device")
         check(RomUiText.ignoredCount(3), NoticeKind.NOTICE, "3 games ignored on this device")
+        check(RomUiText.ignoredCount(1), NoticeKind.NOTICE, "1 game ignored on this device")
         check(RomUiText.nothingMissing("PSX"), NoticeKind.FLASH, "Nothing is missing for PSX")
         check(RomUiText.noRomFolder("PSX"), NoticeKind.PROBLEM, "No ROM folder for PSX", "Library > ROM Folder")
         check(RomUiText.getNothing(null), NoticeKind.NOTICE, "Already on this device")
@@ -137,8 +138,10 @@ class RomUiTextTest {
         check(RomUiText.planFailed(), NoticeKind.PROBLEM, "Couldn't plan that", "Nothing was changed")
         check(RomUiText.matchesServer("PSX"), NoticeKind.FLASH, "PSX matches the server")
         check(RomUiText.renameFailed(2), NoticeKind.PROBLEM, "2 files could not be renamed", "They were left alone")
+        check(RomUiText.renameFailed(1), NoticeKind.PROBLEM, "1 file could not be renamed", "It was left alone")
         check(RomUiText.nothingToTransfer(), NoticeKind.FLASH, "Nothing to transfer")
         check(RomUiText.filesQueued(4), NoticeKind.NOTICE, "4 files added to the queue")
+        check(RomUiText.filesQueued(1), NoticeKind.NOTICE, "1 file added to the queue")
         check(RomUiText.startFailed(), NoticeKind.PROBLEM, "Couldn't start the transfers")
     }
 }
