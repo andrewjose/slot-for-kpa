@@ -48,7 +48,7 @@ Follows `E:\Projects\_RESUME-STANDARD.md`. Last updated 2026-12-21.
 - The Android "today" mockups are approximations drawn from layout constants, not screenshots.
 - `SPEC.md` C6 (a page with six or more rows squeezes out its message) is arithmetic from the layout code; confirm on the Odin.
 - How the Rust menus treat held keys was not traced; K1 matches the dialogs to what the device shows.
-- The text of `SlotBuildBehavior.externalFolderRestrictionMessage` (two toast sites, `MainActivity.kt:3438`, `:3540`) was not found under `K/` by that file name; the implementer of N2a should locate it and apply the 48-character rule.
+- Two toast sites (`MainActivity.kt:3438`, `:3540`) show a text that only the debug "Emulation Lab" build has (`android/app/src/debug/.../SlotBuildBehavior.kt:53`); release builds show nothing there. Left as is.
 - An Android `Toast` cannot carry the notice (2 or 3.5 s only, no clean replace), which is why N1 uses an in-window banner.
 - Upstream's build-time heading pictures (`Headings.kt`) cannot draw titles made at run time; `MenuNative.textFace` is used instead.
 

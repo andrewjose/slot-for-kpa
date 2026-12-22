@@ -29,10 +29,10 @@ M:3217|Refresh Library, folder permission lost|E|"$which" folder access expired 
 M:3254|ROM folder lookup failed while saves are With ROMs|E|ROM folder can't be read / Saves stay in slot until you choose it again
 M:3368|REMOVE A FOLDER answered|N|"$folder removed / Its saves and states stay" ; failure E "Couldn't save this setting"
 M:3408|System ROM folder: Use All Systems|N|$system uses the All Systems folder
-M:3438|Save folder row in a build that may not use outside folders|E|keep (text is in SlotBuildBehavior; not on this branch's path, see note)|(text of externalFolderRestrictionMessage)
+M:3438|Save folder row in the debug "Emulation Lab" build only (release builds return no message)|E|keep: a developer-only text|"Emulation Lab: external saves/states disabled to protect Slot data." (android/app/src/debug/java/fyi/slot/konkr/SlotBuildBehavior.kt:53)
 M:3465|Save / State folder: With ROMs chosen|N|"Saves go with the ROMs" (or States) / Each system's folder, by core
 M:3526|Console save folder: Use All Systems|N|$console uses the All Systems folder
-M:3540|same as 3438, from the picker|E|keep|(text of externalFolderRestrictionMessage)
+M:3540|same as 3438, from the picker|E|keep|"Emulation Lab: external saves/states disabled to protect Slot data."
 M:3552|Folder picker could not open|E|Couldn't open the folder picker
 M:3567|BIOS folder picker could not open|E|Couldn't open the folder picker
 M:3586|BIOS folder imported|N|BIOS ready / Used from the next game you start
