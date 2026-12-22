@@ -108,8 +108,8 @@ internal class RomPlanInput(
      */
     val listingFetched: String? = null,
     /**
-     * Files of the shelf's other bound folders that [local] does not hold (folders out of scope, Off ones included), so
-     * the same file under another folder name is neither fetched nor uploaded again.
+     * Files of the shelf's other device folders that [local] does not hold (folders out of scope, Off ones and
+     * [RomBinding.unsynced] included), so the same file under another folder name is neither fetched nor uploaded again.
      */
     val siblings: List<RomLocalFile> = emptyList(),
     /** By lower-case server folder: the folder's name on the device, where it differs; used in messages only. */
@@ -430,9 +430,13 @@ internal object RomSyncPlan {
         private val scope: Set<String> = inp.systems.map { it.lowercase(Locale.ROOT) }.toSet()
         private val listed: List<RomServerFile> = inp.index?.files?.filter { safePath(it.path) } ?: emptyList()
         private val serverByKey: Map<String, RomServerFile> = listed.associateBy { romKey(it.path) }
-        private val serverDirs: Set<String> = listed.map { sysOf(it.path).lowercase(Locale.ROOT) }.toSet()
-        private val serverTwins = RomSystems.Twins(listed) { it.path }
-        private val localTwins = RomSystems.Twins((inp.local + inp.siblings).filter { !isWorkFile(it.path) }) { it.path }
+        /** The same folders the binding sees: one that holds only ignored files does not count as still there. */
+        private val serverDirs: Set<String> = serverShelfDirs(listed)
+        private val realNested: Set<String> = RomSystems.realNested(listed.map { it.path })
+        private val device: List<RomLocalFile> = (inp.local + inp.siblings).filter { !isWorkFile(it.path) }
+        private val deviceKeys: Set<String> = device.mapTo(HashSet()) { romKey(it.path) }
+        private val serverTwins = RomSystems.Twins(listed, realNested) { it.path }
+        private val localTwins = RomSystems.Twins(device, realNested) { it.path }
         private val serverUnits: Map<String, RomUnit> = HashMap<String, RomUnit>().also { m ->
             for (u in inp.index?.units ?: emptyList()) for (f in u.files) m[romKey(f)] = u
         }
@@ -609,15 +613,22 @@ internal object RomSyncPlan {
                 } else {
                     // server file absent
                     val lf = l!!
-                    if (b != null && isoAfter(inp.state.get(shown)?.synced, inp.listingFetched)) {
+                    // Synced here under this name, or under the name this folder had before (a renamed server folder):
+                    // a file the server deleted is not uploaded again because its folder has another name now.
+                    val formerPaths = RomSystems.formerPaths(shown, former, realNested).filter {
+                        // under a folder the server still has, only a path that no other file uses
+                        sysOf(it).lowercase(Locale.ROOT) in former || (romKey(it) !in serverByKey && romKey(it) !in deviceKeys)
+                    }
+                    val known = (listOf(shown) + formerPaths).mapNotNull { inp.state.get(it) }.filter { it.base != null }
+                    if (known.any { isoAfter(it.synced, inp.listingFetched) }) {
                         // synced after this listing was fetched (e.g. just pushed): the listing is older, not the server
                         deferred(shown, null, lf.size, "synced after the server list was fetched"); continue
                     }
                     val other = serverCopy(sys, lf, S)
                     if (other != null) { elsewhere(shown, null, lf.size, other, onServer = true); continue }
                     val cls = when {
-                        b != null -> RomClass.GONE_FROM_SERVER
-                        inp.localOnly.hasFor(shown, former) -> RomClass.LOCAL_ONLY
+                        known.isNotEmpty() -> RomClass.GONE_FROM_SERVER
+                        inp.localOnly.has(shown) || formerPaths.any { inp.localOnly.has(it) } -> RomClass.LOCAL_ONLY
                         else -> RomClass.NEW_HERE
                     }
                     if (!listingOk && (cls == RomClass.GONE_FROM_SERVER || cls == RomClass.NEW_HERE)) {
@@ -646,24 +657,30 @@ internal object RomSyncPlan {
             fun unit(path: String): String = serverUnits[romKey(path)]?.id ?: romKey(path)
             val changed = HashSet<String>()
             val incomplete = HashSet<String>()
+            val renamedSheet = HashSet<String>()
             for (k in keys) when (classByKey[k]) {
                 RomClass.CHANGED_HERE, RomClass.CONFLICT -> changed.add(unit(k))
-                RomClass.MISSING, RomClass.REMOVED_HERE -> incomplete.add(unit(k))
+                RomClass.MISSING, RomClass.REMOVED_HERE -> {
+                    incomplete.add(unit(k))
+                    // the sheet has another name now: the old one here would not fit the new tracks
+                    if (pushRank(k) == 1) renamedSheet.add(unit(k))
+                }
                 else -> {}
             }
-            val newSheet = updates.filter { pushRank(it.path) > 0 }.map { unit(it.path) }.toSet()
+            val newSheet = renamedSheet + updates.filter { pushRank(it.path) > 0 }.map { unit(it.path) }.toSet()
             return updates.filter { val u = unit(it.path); u !in changed && !(u in incomplete && u in newSheet) }
         }
 
         /** Another folder of the shelf that holds a file of this name: [dir] and whether it is the same file. */
-        private inner class Other(val dir: String, val name: String, val same: Boolean)
+        private class Other(val dir: String, val name: String, val same: Boolean)
 
         private fun otherLocal(s: RomServerFile): Other? {
             val hits = localTwins.find(s.path)
             if (hits.isEmpty()) return null
             // hashed only on an equal size; an unreadable hash counts as different
             val same = hits.firstOrNull { it.size == s.size && s.hash != null && lhash(it) == s.hash }
-            val hit = same ?: hits[0]
+            // A different file the server also lists under that other folder is a game of its own (nes/X and famicom/X).
+            val hit = same ?: hits.firstOrNull { romKey(it.path) !in serverByKey || !surelyDiffer(it, s) } ?: return null
             return Other(sysOf(hit.path), hit.path.substringAfter('/'), same != null)
         }
 
@@ -671,9 +688,12 @@ internal object RomSyncPlan {
             val hits = serverTwins.find(l.path)
             if (hits.isEmpty()) return null
             val same = hits.firstOrNull { it.size == l.size && it.hash != null && lhash(l) == it.hash }
-            val hit = same ?: hits[0]
+            val hit = same ?: hits.firstOrNull { romKey(it.path) !in deviceKeys || !surelyDiffer(l, it) } ?: return null
             return Other(sysOf(hit.path), hit.path.substringAfter('/'), same != null)
         }
+
+        private fun surelyDiffer(l: RomLocalFile, s: RomServerFile): Boolean =
+            l.size != s.size || (s.hash != null && lhash(l).let { it != null && it != s.hash })
 
         /**
          * A game of several files is judged as a whole, so it is never left half here: nothing is said when a file of it
@@ -752,6 +772,9 @@ internal object RomSyncPlan {
                 record(path, RomClass.ELSEWHERE, why)
                 skips.add(RomAction(RomOp.SKIP, path, unit, size, why))
                 if (explicit) notes.add("Already here as $dir/${other.name}")
+            } else if (!listingOk) {
+                // an old list, or one still without hashes: it cannot say that the copies differ
+                deferred(path, unit, size)
             } else {
                 val why = "another copy is in $dir"
                 record(path, RomClass.CONFLICT, why)

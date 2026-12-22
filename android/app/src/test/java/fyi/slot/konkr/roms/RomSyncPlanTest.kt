@@ -556,4 +556,103 @@ class RomSyncPlanTest {
         assertTrue(run(patched, "sha256:mine").transfers().isEmpty())
         assertEquals(listOf("psx/A.cue"), run(patched, "sha256:old").paths(RomOp.UPDATE))
     }
+
+    // ---------------------------------------------------------------- turnkey WP3 review
+
+    @Test fun aFileTheServerDeletedDoesNotGoUpAgainAfterARename() {
+        val st = state(entry("md/Old.md", 10, "sha256:s"))
+        val local = listOf(lf("genesis/Old.md", 10), lf("genesis/New.md", 9))
+        val p = RomSyncPlan.plan(plan(listOf("genesis"), idx(sf("genesis/Other.md", 1)), local, state = st, run = RomRun.AUTO))
+        assertEquals(RomClass.GONE_FROM_SERVER, p.classOf("genesis/Old.md"))
+        assertEquals(listOf("genesis/New.md"), p.paths(RomOp.PUSH))
+        // the drive behind genesis is unplugged: the device's md folder is bound to its own name again
+        val back = RomSyncPlan.plan(plan(listOf("md"), idx(), listOf(lf("md/Sonic.md", 10)), run = RomRun.AUTO,
+            state = state(entry("genesis/Sonic.md", 10, "sha256:s"))))
+        assertTrue(back.transfers().toString(), back.transfers().isEmpty())
+        // a sub-folder that became the main one: neither its deleted nor its local-only files go up
+        val nested = RomSyncPlan.plan(plan(listOf("genesis"), idx(sf("genesis/Other.md", 1)),
+            listOf(lf("genesis/genesis/Old.md", 10), lf("genesis/genesis/Mine.md", 9)), run = RomRun.AUTO,
+            state = state(entry("genesis/Old.md", 10, "sha256:s")), localOnly = RomLocalOnly().also { it.add("genesis/Mine.md") }))
+        assertTrue(nested.transfers().toString(), nested.transfers().isEmpty())
+    }
+
+    @Test fun aFolderWithOnlyIgnoredFilesCountsAsGone() {
+        val left = RomServerFile("md/Thumbs.db", 1, null, null, 0L, null, "built-in:2 Thumbs.db")
+        val removed = RomRemovedHere().also { it.record(RomRemovedEntry("md/Gone.md", 11, null, "t", "app")) }
+        val p = RomSyncPlan.plan(plan(listOf("genesis"), idx(left, sf("genesis/Gone.md", 11)), removed = removed, modes = auto("genesis")))
+        assertEquals(RomClass.REMOVED_HERE, p.classOf("genesis/Gone.md"))
+        assertEquals(0, p.count(RomOp.GET))
+    }
+
+    @Test fun aListWithoutHashesYetWaitsInsteadOfAsking() {
+        val server = idx(sf("genesis/Sonic.md", 10, null), complete = false)
+        val p = RomSyncPlan.plan(plan(listOf("genesis"), server, siblings = listOf(lf("md/Sonic.md", 10)), modes = auto("genesis"),
+            hashes = same("md/Sonic.md")))
+        assertEquals(RomClass.DEFERRED, p.classOf("genesis/Sonic.md"))
+        assertTrue(p.paths(RomOp.NEEDS_YOU).isEmpty() && p.transfers().isEmpty())
+    }
+
+    @Test fun twoDifferentGamesOfOneNameInTwoServerFoldersBothSync() {
+        val server = idx(sf("nes/Dr. Mario.nes", 10), sf("famicom/Dr. Mario.nes", 12, "sha256:jp"))
+        val here = listOf(lf("nes/Dr. Mario.nes", 10))
+        val systems = listOf("nes", "famicom")
+        val p = RomSyncPlan.plan(plan(systems, server, here, modes = auto("nes", "famicom"), hashes = same("nes/Dr. Mario.nes")))
+        assertEquals(listOf(RomOp.GET to "famicom/Dr. Mario.nes"), p.transfers())
+        assertTrue(p.paths(RomOp.NEEDS_YOU).isEmpty())
+        // and the other way: the new, different file goes up under its own folder
+        val up = RomSyncPlan.plan(plan(systems, idx(sf("nes/Dr. Mario.nes", 10)), here + lf("famicom/Dr. Mario.nes", 12),
+            modes = auto("nes", "famicom"), hashes = same("nes/Dr. Mario.nes")))
+        assertEquals(listOf(RomOp.PUSH to "famicom/Dr. Mario.nes"), up.transfers())
+        // the copy here cannot be read: nobody knows, so nothing moves
+        val unread = RomSyncPlan.plan(plan(systems, idx(sf("nes/A.nes", 10), sf("famicom/A.nes", 10)), listOf(lf("nes/A.nes", 10)),
+            modes = auto("nes", "famicom")))
+        assertEquals(listOf("famicom/A.nes"), unread.paths(RomOp.NEEDS_YOU))
+    }
+
+    @Test fun aRealSubFolderNamedLikeTheShelfHoldsItsOwnGames() {
+        // existing install: the server has nes/Famicom/ inside nes/
+        val server = idx(sf("nes/Tetris.nes", 10), sf("nes/Famicom/Tetris.nes", 12, "sha256:jp"), sf("nes/Famicom/Same.nes", 9),
+            sf("nes/Same.nes", 9))
+        val local = listOf(lf("nes/Tetris.nes", 10), lf("nes/Same.nes", 9))
+        val st = state(entry("nes/Tetris.nes", 10, "sha256:s"), entry("nes/Same.nes", 9, "sha256:s"))
+        val p = RomSyncPlan.plan(plan(listOf("nes"), server, local, state = st, modes = auto("nes"),
+            hashes = same("nes/Tetris.nes", "nes/Same.nes")))
+        assertEquals(listOf("nes/Famicom/Same.nes", "nes/Famicom/Tetris.nes"), p.paths(RomOp.GET))
+        assertTrue(p.paths(RomOp.NEEDS_YOU).isEmpty())
+    }
+
+    @Test fun isoTracksOfTwoGamesAreNotTheSameFile() {
+        fun unit(d: String, t: String) = RomUnit("$d/$t", d, t, "cue", "$d/$t/$t.cue", listOf("$d/$t/$t.cue", "$d/$t/Track 02.iso"), emptyList())
+        val server = RomIndexData(true, "", listOf(sf("pcenginecd/B/B.cue", 5), sf("pcenginecd/B/Track 02.iso", 20)), listOf(unit("pcenginecd", "B")))
+        val p = RomSyncPlan.plan(plan(listOf("pcenginecd"), server, siblings = listOf(lf("tgcd/A/A.cue", 5), lf("tgcd/A/Track 02.iso", 30))))
+        assertEquals(2, p.count(RomOp.GET))
+    }
+
+    @Test fun onDemandKeepsTheOldTracksWhenTheSheetHasANewName() {
+        val server = RomIndexData(true, "", listOf(sf("psx/A v2.cue", 6, "sha256:new"), sf("psx/a1.bin", 11, "sha256:new")), listOf(
+            RomUnit("u", "psx", "A", "cue", "psx/A v2.cue", listOf("psx/A v2.cue", "psx/a1.bin"), emptyList())))
+        val st = state(entry("psx/A.cue", 5, "sha256:old"), entry("psx/a1.bin", 10, "sha256:old"))
+        val p = RomSyncPlan.plan(plan(listOf("psx"), server, listOf(lf("psx/A.cue", 5), lf("psx/a1.bin", 10)), state = st, run = RomRun.AUTO,
+            hashes = mapOf("psx/A.cue" to "sha256:old", "psx/a1.bin" to "sha256:old")))
+        assertTrue(p.transfers().toString(), p.transfers().isEmpty())
+    }
+
+    /** The owner's server on a device set to auto-sync: his own folder names, nothing moves in either direction. */
+    @Test fun theOwnersServerCostsNothing() {
+        val dirs = listOf("genesis", "ngpc", "wonderswan", "wonderswancolor")
+        val names = listOf("genesis/Sonic.md", "ngpc/Sonic Pocket.ngc", "wonderswan/Mono.ws", "wonderswancolor/Color.wsc")
+        for (device in listOf(dirs, listOf("md", "ngp", "ws"))) {
+            val b = RomFolderBinding.bind(dirs, true, emptyMap(), listOf("t"), { device })
+            assertEquals(dirs.toSet(), b.folders.values.filter { it.shelf in setOf("md", "ngp", "ws") }.map { it.dir }.toSet())
+            val files = names.map { n ->
+                val f = b.folders.getValue(n.substringBefore('/'))
+                // on slot's own names both WonderSwan kinds share ws, which is wonderswan's folder
+                if (f.prefix in device) n else "wonderswan/" + n.substringAfter('/')
+            }
+            val p = RomSyncPlan.plan(plan(dirs, idx(*names.map { sf(it, 10) }.toTypedArray()), files.map { lf(it, 10) }, run = RomRun.AUTO,
+                modes = auto(*dirs.toTypedArray()), hashes = same(*files.toTypedArray())))
+            assertTrue(p.transfers().toString(), p.transfers().isEmpty())
+            assertTrue(p.askFirstPush.isEmpty() && p.newlyRemoved.isEmpty() && p.paths(RomOp.NEEDS_YOU).isEmpty())
+        }
+    }
 }

@@ -123,4 +123,17 @@ class RomFolderBindingTest {
     @Test fun noRomFolderNoBinding() {
         assertTrue(bind(listOf("genesis", "pcengine"), all = emptyList()).folders.isEmpty())
     }
+
+    /** An empty genesis folder appears next to the md folder in use: md's games must still be seen as here. */
+    @Test fun aFolderLeftOutIsReportedForTheSiblingScan() {
+        val b = bind(listOf("genesis"), mapOf("t1" to listOf("MD", "genesis")))
+        assertEquals("t1" to "genesis", b.at("genesis"))
+        assertEquals(listOf(RomBoundFolder("md", "md", "t1", "MD")), b.unsynced)
+        assertTrue(bind(listOf("genesis"), mapOf("t1" to listOf("MD"))).unsynced.isEmpty())
+        val server = RomIndexData(true, "", listOf(RomServerFile("genesis/Sonic.md", 10, "sha256:s", null, 0L, null, null)), emptyList())
+        val p = RomSyncPlan.plan(RomPlanInput(run = RomRun.AUTO, systems = listOf("genesis"), index = server, local = emptyList(),
+            modes = mapOf("genesis" to RomMode.AUTO), siblings = listOf(RomLocalFile("md/Sonic.md", 10, 1L)), localHash = { "sha256:s" }))
+        assertEquals(RomClass.ELSEWHERE, p.classOf("genesis/Sonic.md"))
+        assertEquals(0, p.count(RomOp.GET))
+    }
 }

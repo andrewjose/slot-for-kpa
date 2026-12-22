@@ -30,6 +30,11 @@ internal class RomBinding(
     val mainDirs: Map<String, String>,
     /** Folders on this device that are not synced, one sentence each. */
     val notes: List<String>,
+    /**
+     * The folders behind [notes], under their own names. Never planned, uploaded or downloaded into; scan them only for
+     * [RomPlanInput.siblings], so a game in one of them is not downloaded a second time.
+     */
+    val unsynced: List<RomBoundFolder> = emptyList(),
 )
 
 /**
@@ -55,6 +60,7 @@ internal object RomFolderBinding {
         val folders = LinkedHashMap<String, RomBoundFolder>()
         val mains = LinkedHashMap<String, String>(mainDirs)
         val notes = ArrayList<String>()
+        val unsynced = ArrayList<RomBoundFolder>()
         val serverByShelf = HashMap<String, LinkedHashMap<String, String>>()
         for (d in serverDirs) {
             val shelf = RomSystems.platformOf(d) ?: continue
@@ -65,9 +71,9 @@ internal object RomFolderBinding {
             val dirs = server.keys.sortedBy { RomSystems.rank(it) }
             val ownTree = own[shelf]
             if (ownTree != null) bindOwn(shelf, ownTree, dirs, server, listingComplete, subDirs, mains, ownNames[shelf], folders)
-            else if (all.isNotEmpty()) bindAll(shelf, dirs, server, all, subDirs, folders, notes)
+            else if (all.isNotEmpty()) bindAll(shelf, dirs, server, all, subDirs, folders, notes, unsynced)
         }
-        return RomBinding(folders, mains, notes)
+        return RomBinding(folders, mains, notes, unsynced)
     }
 
     private fun bindOwn(
@@ -94,6 +100,7 @@ internal object RomFolderBinding {
     private fun bindAll(
         shelf: String, dirs: List<String>, server: Map<String, String>, all: List<String>,
         subDirs: (String) -> List<String>, folders: MutableMap<String, RomBoundFolder>, notes: MutableList<String>,
+        unsynced: MutableList<RomBoundFolder>,
     ) {
         /** The first (tree, sub-folder) called [name] in any case. */
         fun find(name: String): Pair<String, String>? {
@@ -143,7 +150,8 @@ internal object RomFolderBinding {
         }
         for (name in RomSystems.names(shelf)) {
             if (name in server || name in taken) continue
-            val (_, hit) = find(name) ?: continue
+            val (t, hit) = find(name) ?: continue
+            unsynced.add(RomBoundFolder(name, shelf, t, hit))
             notes.add("$hit on this device is not synced; the server uses ${server.getValue(dirs.first())}")
         }
     }

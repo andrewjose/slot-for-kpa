@@ -36,7 +36,8 @@ internal object RomSystems {
         TABLE.entries.flatMap { (shelf, names) -> names.map { it to shelf } }.toMap()
 
     /** Track, sheet and audio files: their names repeat from game to game, so only the whole relative path counts. */
-    private val PART_EXT = setOf("bin", "raw", "img", "sub", "cue", "gdi", "ccd", "mds", "m3u", "wav", "ogg", "mp3", "flac", "ecm")
+    private val PART_EXT = setOf("bin", "raw", "img", "sub", "cue", "gdi", "ccd", "mds", "m3u", "wav", "ogg", "mp3", "flac", "ecm",
+        "iso") // tgcd rips have "Track 02.iso"; a game that is one ISO is still found by its relative path
 
     /** The shelf of the folder [dir] (any case), or null when slot has no shelf for it. */
     fun platformOf(dir: String): String? = SHELF_OF[dir.lowercase(Locale.ROOT)]
@@ -51,6 +52,36 @@ internal object RomSystems {
         return names(shelf).filter { it != d && it !in present }
     }
 
+    /**
+     * The other paths [path] may have been synced or listed under: the same file in each of [former] ([formerDirs]), and,
+     * for a file in a sub-folder named after a folder of the shelf (see [Twins]), its path without that nesting.
+     * [realNested] holds the `<dir>/<sub>` folders (lower case) that are real server folders, not such a leftover.
+     */
+    fun formerPaths(path: String, former: List<String>, realNested: Set<String> = emptySet()): List<String> {
+        if (!path.contains('/')) return emptyList()
+        val dir = path.substringBefore('/')
+        val rest = path.substringAfter('/')
+        val out = ArrayList<String>()
+        for (d in former) out.add("$d/$rest")
+        val nested = nestedDir(path)
+        if (nested != null && nested !in realNested) {
+            val inner = rest.substringAfter('/')
+            for (d in listOf(rest.substringBefore('/'), dir) + former) out.add("$d/$inner")
+        }
+        return out.distinctBy { romKey(it) }.filter { romKey(it) != romKey(path) }
+    }
+
+    /** The [nestedDir] folders among the server's [paths]. */
+    fun realNested(paths: Collection<String>): Set<String> = paths.mapNotNullTo(HashSet()) { nestedDir(it) }
+
+    /** `<dir>/<sub>` (lower case) when [path] is in a first sub-folder named after a folder of its own shelf, else null. */
+    fun nestedDir(path: String): String? {
+        val seg = romKey(path).split('/', limit = 3)
+        if (seg.size < 3) return null
+        val shelf = platformOf(seg[0]) ?: return null
+        return if (platformOf(seg[1]) == shelf) seg[0] + "/" + seg[1] else null
+    }
+
     /** The place of [dir] in its shelf's names (0 is slot's own). */
     fun rank(dir: String): Int {
         val d = dir.lowercase(Locale.ROOT)
@@ -63,9 +94,14 @@ internal object RomSystems {
      * path below the system folder, and, for a file that is a game by itself (not a track or sheet), its bare file
      * name. [find] returns those in another folder of the shelf of the asked path. A first sub-folder named after a
      * folder of the shelf (`genesis/genesis/X`: what was a sub-folder of a system's own folder before its server
-     * folder became the main one) counts as that other folder.
+     * folder became the main one) counts as that other folder, unless it is in [realNested]: a sub-folder the server
+     * really has (`nes/Famicom/X` next to `nes/X`) holds files of its own.
      */
-    class Twins<T>(items: Collection<T>, private val pathOf: (T) -> String) {
+    class Twins<T>(
+        items: Collection<T>,
+        private val realNested: Set<String> = emptySet(),
+        private val pathOf: (T) -> String,
+    ) {
         private val byRest = HashMap<String, ArrayList<T>>()
         private val byName = HashMap<String, ArrayList<T>>()
 
@@ -90,8 +126,12 @@ internal object RomSystems {
             val named = (if (isPart(p)) emptyList() else byName[shelf + "/" + p.substringAfterLast('/')].orEmpty())
                 .filter { romKey(pathOf(it)).substringBefore('/') != dir }
             val byRank = compareBy<T> { rank(pathOf(it).substringBefore('/')) }
+            val real = nestedDir(p) in realNested
             return (exact.sortedWith(byRank) + named.sortedWith(byRank))
-                .filter { romKey(pathOf(it)) != p }
+                .filter {
+                    val q = romKey(pathOf(it))
+                    q != p && (q.substringBefore('/') != dir || (!real && nestedDir(q) !in realNested))
+                }
                 .distinctBy { romKey(pathOf(it)) }
         }
 

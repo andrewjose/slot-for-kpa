@@ -146,7 +146,7 @@ internal object RomCleanUp {
                 // synced (pushed or fetched) after this listing was made: the listing is older than the file
                 !RomSyncPlan.isoAfter(it.synced, use.fetched)
         }
-        val twins = RomSystems.Twins(data.files) { it.path }
+        val twins = RomSystems.Twins(data.files, RomSystems.realNested(data.files.map { it.path })) { it.path }
         // whole games only: one file with a twin keeps every file of its game
         val (moved, grouped) = group(missing, sheets).partition { g -> g.files.any { twins.find(it.path).isNotEmpty() } }
         val movedKeys = moved.flatMapTo(HashSet()) { g -> g.files.map { romKey(it.path) } }
