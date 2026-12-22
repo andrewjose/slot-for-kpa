@@ -72,7 +72,7 @@ class CloudUiLogicTest {
         assertNotNull(CloudUiText.urlProblem("https://user:pw@pc/"))
     }
 
-    @Test fun pageTextStaysWithinFiveLinesAndShowsTheHttpProblem() {
+    @Test fun pageTextShowsTheHttpProblemAndEveryLine() {
         val page = CloudUiText.page(
             "http://pc.tail1234.ts.net", "user", "KONKR Pocket", mode = SyncMode.AUTOMATIC, wait = false,
             status = "Synced 2026-12-13 12:30: uploaded 1, downloaded 0.", firstSyncPending = true, conflicts = 2,
@@ -84,17 +84,15 @@ class CloudUiLogicTest {
         assertTrue(page.lines().first().contains("pc.tail1234.ts.net as user"))
         val empty = CloudUiText.page("", "", "Pixel", mode = SyncMode.OFF, wait = false, status = "", firstSyncPending = null, conflicts = 0)
         assertTrue(empty.startsWith("No server set"))
-        assertTrue(empty.lines().size <= 5)
     }
 
     @Test fun syncModeTexts() {
-        assertEquals("SYNC MODE: MANUAL", CloudUiText.modeRow(SyncMode.MANUAL))
         fun page(m: SyncMode) = CloudUiText.page("https://pc.ts.net", "a", "P", m, true, "", false, 0)
         assertTrue(page(SyncMode.OFF).contains("Sync OFF."))
         assertTrue(page(SyncMode.MANUAL).contains("Sync MANUAL (only SYNC NOW)."))
         assertFalse(page(SyncMode.MANUAL).contains("wait for cloud check"))
         assertTrue(page(SyncMode.AUTOMATIC).contains("Sync AUTOMATIC, wait for cloud check ON."))
-        for (m in SyncMode.values()) assertTrue(CloudUiText.modeToast(m).contains(m.name))
+        for (m in SyncMode.values()) assertTrue(CloudUiText.modeNote(m).startsWith(m.name.take(1) + m.name.drop(1).lowercase()))
     }
 
     @Test fun conflictWordingFollowsTheReason() {
@@ -161,9 +159,16 @@ class CloudUiLogicTest {
             CloudUiText.statusAfter(SyncOutcome.Unreachable(DavFailure.Unauthorized()), "T"))
         assertNull(CloudUiText.statusAfter(SyncOutcome.GameRunning, "T"))
         // background: quiet unless something needs the player
-        assertNull(CloudUiText.syncToast(SyncReport(), interactive = false, pendingConflicts = 0))
-        assertTrue(CloudUiText.syncToast(SyncReport(), interactive = false, pendingConflicts = 2)!!.contains("2 cloud saves need"))
-        assertTrue(CloudUiText.syncToast(SyncReport(), interactive = true, pendingConflicts = 0)!!.startsWith("Cloud saves:"))
+        assertNull(CloudNotices.backgroundSync(SyncReport(), choices = 0))
+        assertEquals("2 saves need your choice", Notice.parse(CloudNotices.backgroundSync(SyncReport(), choices = 2)!!).title)
+        val done = Notice.parse(CloudNotices.syncDone(SyncReport(), null, choices = 0))
+        assertEquals("Cloud saves: 0 up, 0 down", done.title)
+        assertEquals("", done.hint)
+        val trouble = Notice.parse(CloudNotices.syncDone(report, null, choices = 1))
+        assertEquals(NoticeKind.PROBLEM, trouble.kind)
+        assertEquals("1 to choose, 1 failed", trouble.hint)
+        val cut = SyncReport().apply { stopped = CancelToken.Reason.TIMED_OUT; timeoutMs = 120_000L; left = 4 }
+        assertEquals("Sync timed out after 2 min", Notice.parse(CloudNotices.backgroundSync(cut, choices = 3)!!).title)
         assertTrue(CloudUiText.describe(DavFailure.Tls("x")).contains("tailscale serve"))
     }
 
@@ -343,7 +348,6 @@ class CloudUiLogicTest {
         val page = CloudUiText.page("https://pc.ts.net/", "a", "Odin", SyncMode.AUTOMATIC, true, "", false, 0,
             launchCheck = CloudUiText.launchCheckLine("12:00", "Zelda", "checked"))
         assertTrue(page, page.contains("Last launch check 12:00, Zelda: checked"))
-        assertEquals("LAUNCH CHECK BUDGET: 10 s", CloudUiText.budgetRow(10_000L))
     }
 
     @Test fun prefs320LaunchBudgetIsPrivateAndValidated() {
@@ -399,6 +403,6 @@ class CloudUiLogicTest {
         assertEquals(NoticeKind.PROBLEM, stale.kind)
         assertEquals("Zelda changed meanwhile", stale.title)
         assertTrue(stale.hint.contains("next sync"))
-        assertTrue(CloudUiText.stateAskedToast("Zelda").contains("CHOOSE SAVES"))
+        assertEquals("1 game needs your choice", Notice.parse(CloudNotices.stateChoices(1)).title)
     }
 }

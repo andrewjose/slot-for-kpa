@@ -143,6 +143,53 @@ internal object CloudNotices {
 
     fun using(title: String): String = news("Using the cloud save", fit(title))
 
+    private const val CHOOSE_AT = "Library > Saves > Cloud Saves"
+
+    /** "3 up, 1 down". */
+    fun moved(up: Int, down: Int): String = "$up up, $down down"
+
+    fun needChoice(count: Int): String = problem("$count save${if (count == 1) " needs" else "s need"} your choice", CHOOSE_AT)
+
+    /** A run in the background found new save-state questions: one notice for all of them. */
+    fun stateChoices(games: Int): String = problem("$games game${if (games == 1) " needs" else "s need"} your choice", CHOOSE_AT)
+
+    private fun stopped(report: SyncReport, reason: CancelToken.Reason): String = problem(
+        if (reason == CancelToken.Reason.TIMED_OUT) "Sync timed out after ${SyncTimeouts.text(report.timeoutMs)}" else "Sync cancelled",
+        "${report.pushed.size + report.pulled.size + report.recorded.size} synced, ${report.left} left: Sync Now goes on",
+    )
+
+    private fun first(notices: List<String>): String =
+        notices.first() + if (notices.size > 1) " (+${notices.size - 1} more)" else ""
+
+    /** A sync nobody asked for: at most one notice, and none when nothing needs the player. */
+    fun backgroundSync(report: SyncReport, choices: Int): String? = report.stopped.let { reason ->
+        when {
+            reason != null -> stopped(report, reason)
+            choices > 0 -> needChoice(choices)
+            report.notices.isNotEmpty() -> news("Cloud saves: " + moved(report.pushed.size, report.pulled.size), first(report.notices))
+            else -> null
+        }
+    }
+
+    /** A sync the player started, when its report page is not shown: the same facts in one notice. */
+    fun syncDone(report: SyncReport, states: StateReport?, choices: Int): String {
+        report.stopped?.let { return stopped(report, it) }
+        val title = "Cloud saves: " + moved(report.pushed.size, report.pulled.size)
+        val trouble = ArrayList<String>()
+        if (choices > 0) trouble.add("$choices to choose")
+        val failed = report.errors.size + (states?.errors?.size ?: 0) + (states?.problems ?: 0)
+        if (failed > 0) trouble.add("$failed failed")
+        states?.stopped?.let { trouble.add("states " + if (it == CancelToken.Reason.TIMED_OUT) "timed out" else "cancelled") }
+        val rest = ArrayList<String>()
+        if (states != null) {
+            val up = states.pushed.size + states.manualPushed.size
+            val down = states.pulled.size + states.manualPulled.size
+            if (up + down > 0) rest.add("states " + moved(up, down))
+        }
+        val hint = (trouble + rest).joinToString(", ").ifEmpty { if (report.notices.isEmpty()) "" else first(report.notices) }
+        return if (trouble.isEmpty()) news(title, hint) else problem(title, hint)
+    }
+
     /** The counts of a states-only run. Anything beyond up and down is a problem notice, so it is not dropped. */
     fun statesSummary(report: StateReport): String {
         val up = report.pushed.size + report.manualPushed.size
@@ -230,21 +277,43 @@ internal object CloudUiText {
         else -> "unexpected answer ${failure.status}"
     }
 
-    fun toggle(name: String, on: Boolean): String = "$name: ${if (on) "ON" else "OFF"}"
-
-    /** The 3-way Sync Mode row of the options page. */
-    fun modeRow(mode: SyncMode): String = "SYNC MODE: ${mode.name}"
-
-    /** What the toast says after the row changes the mode. */
-    fun modeToast(mode: SyncMode): String = when (mode) {
-        SyncMode.OFF -> "Sync OFF: nothing talks to the server, not even SYNC NOW."
-        SyncMode.MANUAL -> "Sync MANUAL: only SYNC NOW talks to the server."
-        SyncMode.AUTOMATIC -> "Sync AUTOMATIC: also checks before a launch and uploads after an eject. Use SYNC NOW for the first sync."
+    /** [urlProblem] in one note (two lines of 48); the long form is in the page's Help. */
+    fun urlProblemShort(url: String): String? {
+        val problem = urlProblem(url) ?: return null
+        return when {
+            url.isBlank() -> "Enter the server address."
+            problem == HTTP_REFUSED -> "Plain http:// is refused: use the https:// address from 'tailscale serve'."
+            else -> problem
+        }
     }
+
+    // The options page: what the selected row's value means.
+
+    fun modeNote(mode: SyncMode): String = when (mode) {
+        SyncMode.OFF -> "Off: nothing talks to the server, not even Sync Now."
+        SyncMode.MANUAL -> "Manual: only Sync Now talks to the server."
+        SyncMode.AUTOMATIC -> "Automatic: also checks before a launch and uploads after an eject. First sync: Sync Now."
+    }
+
+    fun waitNote(on: Boolean): String =
+        if (on) "On: a launch waits for the cloud, up to Launch Check Wait (Automatic only)."
+        else "Off: a launch doesn't wait; the cloud is checked in the background."
+
+    const val BUDGET_NOTE = "How long a launch waits for the cloud with Wait for Cloud Check on."
+
+    fun timeoutNote(ms: Long): String =
+        if (ms <= 0) "A sync may run as long as it needs."
+        else "A sync run stops after ${SyncTimeouts.text(ms)} and carries on at the next Sync Now."
+
+    fun statesNote(on: Boolean): String =
+        if (on) "On: the state made when you eject syncs too, with the save it goes with."
+        else "Off: saves sync, save states don't."
+
+    const val UNDO_NOTE = "Puts this device's previous save state back. The cloud one is kept as a backup."
 
     const val OPTIONS_HELP = "Sync mode: OFF does nothing. MANUAL syncs only when you press SYNC NOW. " +
         "AUTOMATIC also checks the cloud before a launch and uploads when you eject. " +
-        "Wait for cloud check (AUTOMATIC only) makes a launch wait for the cloud, up to the LAUNCH CHECK BUDGET (10 s by default). " +
+        "Wait for cloud check (AUTOMATIC only) makes a launch wait for the cloud, up to the LAUNCH CHECK WAIT (10 s by default). " +
         "Sync save states also sends the state slot. makes when you eject (AUTOMATIC) or on SYNC NOW, " +
         "so another device can resume from that moment (with the save it goes with)."
 
@@ -255,11 +324,6 @@ internal object CloudUiText {
         is SyncOutcome.Unreachable -> "Last try $time: ${describe(outcome.failure)}."
         SyncOutcome.GameRunning, SyncOutcome.AlreadyRunning, SyncOutcome.NotStarted -> null
     }
-
-    fun timeoutRow(ms: Long) = "SYNC TIMEOUT: ${SyncTimeouts.text(ms)}"
-
-    fun timeoutToast(ms: Long) =
-        if (ms <= 0) "A sync may now run as long as it needs." else "A sync run stops after ${SyncTimeouts.text(ms)} and carries on at the next SYNC NOW."
 
     fun statusAfter(report: SyncReport, time: String): String {
         report.stopped?.let { reason ->
@@ -275,7 +339,6 @@ internal object CloudUiText {
     const val HTTP_SHORT = "Plain http:// is refused: use the https:// address from 'tailscale serve' " +
         "(SERVER AND LOGIN)."
 
-    /** The page text: at most five lines, most important first (the dialog shows five). */
     private val HASHED_NAME = Regex(" \\[[0-9a-f]{8}]$")
 
     /** A save name with the " [1a2b3c4d]" code slot. adds when two ROMs share a file name. */
@@ -288,6 +351,39 @@ internal object CloudUiText {
             "${if (count == 1) "its" else "their"} saves do not match the same game on another device. " +
             "Library > Clean Up Save Names fixes this when the other ROM with that file name is gone."
 
+    /** The one line under the page's heading: what the player should do or know first. */
+    fun pageNote(url: String, user: String, mode: SyncMode, firstSyncPending: Boolean?, conflicts: Int): String = when {
+        url.isEmpty() -> "No server set: choose Server and Login."
+        urlProblem(url) != null -> urlProblemShort(url).orEmpty()
+        user.isEmpty() -> "No user set: choose Server and Login."
+        conflicts > 0 -> "$conflicts save${if (conflicts == 1) " needs" else "s need"} your choice: Choose Saves."
+        firstSyncPending == true && mode != SyncMode.OFF -> "First sync pending: Sync Now shows its plan."
+        else -> modeNote(mode)
+    }
+
+    /** [CloudPrefs.lastStatus] as a value: when, or how it ended. The whole line is in Help. */
+    fun lastSync(status: String): String = when {
+        status.isEmpty() || status.startsWith("New server or user") -> "Not synced yet"
+        status.startsWith("Synced ") -> status.removePrefix("Synced ").substringBefore(": ") +
+            if (status.contains("Last error") || Regex("\\d+ (failed|not finished)").containsMatchIn(status)) ", errors" else ""
+        status.startsWith("Last try ") -> "Failed " + status.removePrefix("Last try ").substringBefore(": ")
+        status.startsWith("Timed out") -> "Timed out"
+        status.startsWith("Cancelled") -> "Cancelled"
+        status.startsWith("First sync waiting") -> "Waiting for your OK"
+        else -> CloudNotices.fit(status, line = 24)
+    }
+
+    /** The page's warnings as values; the sentences are in Help. */
+    fun shortWarnings(preconditionsIgnored: Boolean, clock: Boolean, storage: Boolean, pausedGames: Int, hashedNames: Int): List<String> =
+        listOfNotNull(
+            if (preconditionsIgnored) "Only new saves upload" else null,
+            if (clock) "This device's clock is off" else null,
+            if (storage) "Save server is filling up" else null,
+            if (pausedGames > 0) "$pausedGames game${if (pausedGames == 1) "" else "s"} paused" else null,
+            if (hashedNames > 0) "$hashedNames coded save name${if (hashedNames == 1) "" else "s"}" else null,
+        )
+
+    /** Everything about the state of the sync, most important first: the page's Help. */
     fun page(
         url: String,
         user: String,
@@ -327,28 +423,7 @@ internal object CloudUiText {
             status.isNotEmpty() -> lines.add(status)
             url.isNotEmpty() -> lines.add("Not synced yet.")
         }
-        return lines.take(5).joinToString("\n")
-    }
-
-    /** What a finished sync tells the player in a toast (null: nothing worth a toast). */
-    /** [states]: the save states' summary of the same SYNC NOW, or null when states did not run. */
-    fun syncToast(report: SyncReport, interactive: Boolean, pendingConflicts: Int, states: String? = null): String? {
-        val parts = ArrayList<String>()
-        report.stopped?.let { reason ->
-            // A stop is always worth a message, in the background too.
-            val done = report.pushed.size + report.pulled.size + report.recorded.size
-            parts.add(SyncTimeouts.stoppedText(reason, report.timeoutMs, done, report.left))
-        }
-        if (interactive && report.stopped == null) parts.add("Cloud saves: ${report.summary()}.")
-        if (interactive && states != null) parts.add(states.replaceFirstChar { it.uppercase() } + ".")
-        report.notices.firstOrNull()?.let {
-            parts.add(it + if (report.notices.size > 1) " (+${report.notices.size - 1} more)" else "")
-        }
-        if (pendingConflicts > 0 && !interactive) {
-            parts.add("$pendingConflicts cloud save${if (pendingConflicts == 1) "" else "s"} need your choice: " +
-                "Library > Saves > Cloud Saves.")
-        }
-        return if (parts.isEmpty()) null else parts.joinToString(" ")
+        return lines.joinToString("\n")
     }
 
     fun conflict(c: CloudConflict, time: (Long) -> String): String {
@@ -493,8 +568,9 @@ internal object CloudUiText {
         "Keep this device's save state of $title and upload it? The cloud's state is kept on the server as a copy that is never overwritten."
     }
 
-    fun stateAskedToast(title: String): String =
-        "The save state of $title changed here and in the cloud: choose one (Library > Saves > Cloud Saves > CHOOSE SAVES)."
+    fun keepBothQuestion(title: String): String =
+        "Which copy should $title use now? The other one is kept in the cloud's " +
+            "_versions folder and in _replaced on this device."
 
     /** 3.0.20 (H/I): the confirmation after a card was tapped. */
     fun cardConfirm(c: CloudConflict, cloud: Boolean): String = if (cloud) {
@@ -567,15 +643,14 @@ internal object CloudUiText {
         return if (w.isEmpty()) "" else "Careful: ${w.joinToString("; ")}. "
     }
 
-    /** 3.0.20 (J): one row: "2026-12-13 20:15 · LOCAL · launch · 512 KiB". */
-    fun autosaveRow(time: String, origin: String, why: String, size: Long, picture: Boolean): String =
-        "$time · ${origin.uppercase()} · $why · ${sizeText(size)}${if (picture) " · picture" else ""}"
+    /** 3.0.20 (J): a backup's value, beside its time: "LOCAL · 512 KiB". */
+    fun autosaveValue(origin: String, size: Long): String = "${origin.uppercase()} · ${sizeText(size)}"
 
-    /** 3.0.20 (G): the OPTIONS row. */
-    fun budgetRow(ms: Long) = "LAUNCH CHECK BUDGET: ${LaunchBudget.text(ms)}"
+    /** Why it was kept, and whether it has a picture. */
+    fun autosaveNote(why: String, picture: Boolean): String = "Kept: $why${if (picture) " · picture" else ""}"
 
-    fun budgetToast(ms: Long) =
-        "With Wait for cloud check on, a launch now waits up to ${LaunchBudget.text(ms)} for the cloud."
+    fun restoreAutosaveQuestion(warning: String, origin: String, time: String, title: String): String =
+        warning + "Put back the $origin autosave of $time as $title's resume state? The current one is kept as a backup first."
 
     /** The shown name of a server for the "retype the password" rule: lower-case host and port. */
     fun serverOf(url: String): String = try {
@@ -643,12 +718,10 @@ internal object CloudUiText {
     /** G5: the per-game row in Save Backups. */
     fun pauseRow(paused: Boolean): String = "CLOUD SYNC: ${if (paused) "PAUSED" else "ON"}"
 
-    /** G5: the toast after the row changed. */
-    fun pauseToast(paused: Boolean, title: String): String = if (paused) {
-        "Cloud sync PAUSED for $title: nothing is uploaded or downloaded for it (saves and states) until you turn it back on."
-    } else {
-        "Cloud sync ON for $title again: the next sync compares it as usual."
-    }
+    /** G5: what the row's value means (its note in Save Backups). */
+    fun pauseNote(paused: Boolean): String =
+        if (paused) "Paused: this game's saves and states are not uploaded or downloaded."
+        else "On: the next sync compares this game as usual."
 
     /** G4/G6: the warning line of the page ("" when nothing to warn about). */
     fun warningsLine(clockWarning: String, storageWarning: String): String =
