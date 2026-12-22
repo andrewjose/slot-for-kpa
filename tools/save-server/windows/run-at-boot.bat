@@ -1,4 +1,7 @@
 @echo off
+title slot server - DO NOT CLOSE
+echo slot save + ROM server is running. Closing this window stops it.
+echo Output goes to logs\server.log, so nothing else shows here.
 rem Starts the slot save + ROM server and restarts it if it exits. Run by the boot task, or by server-control.ps1.
 rem ROM library folder: write its path (one line, no quotes) in config\roms-root.txt. Without that file only saves are served from data\.
 cd /d "%~dp0"
