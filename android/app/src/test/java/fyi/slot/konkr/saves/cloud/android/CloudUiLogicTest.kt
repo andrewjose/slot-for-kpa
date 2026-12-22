@@ -15,6 +15,8 @@ import fyi.slot.konkr.saves.sha256Hex
 import fyi.slot.konkr.saves.cloud.CancelToken
 import fyi.slot.konkr.saves.cloud.CloudMarks
 import fyi.slot.konkr.saves.cloud.CloudConflict
+import fyi.slot.konkr.saves.cloud.CloudPrefs
+import fyi.slot.konkr.saves.cloud.KeyValueStore
 import fyi.slot.konkr.saves.cloud.ConflictReason
 import fyi.slot.konkr.saves.cloud.PreconditionProbe
 import fyi.slot.konkr.saves.cloud.CloudSync
@@ -35,6 +37,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -453,5 +456,50 @@ class CloudUiLogicTest {
         assertEquals("Zelda changed meanwhile", stale.title)
         assertTrue(stale.hint.contains("next sync"))
         assertEquals("1 game needs your choice", Notice.parse(CloudNotices.stateChoices(1)).title)
+    }
+
+    // --- another account ---------------------------------------------------------------------------------
+
+    private class MemoryStore : KeyValueStore {
+        val map = HashMap<String, Any>()
+        override fun getString(key: String) = map[key] as? String
+        override fun getBoolean(key: String, default: Boolean) = map[key] as? Boolean ?: default
+        override fun putString(key: String, value: String?) { if (value == null) map.remove(key) else map[key] = value }
+        override fun putBoolean(key: String, value: Boolean) { map[key] = value }
+        override fun remove(key: String) { map.remove(key) }
+    }
+
+    @Test fun anAccountIsFreeOnlyAfterItsOwnClearing() {
+        val prefs = CloudPrefs(MemoryStore())
+        val reset = AccountReset(prefs)
+        assertFalse(reset.pending)
+        assertFalse(reset.finish { fail("nothing is owed") })
+        reset.begin(); reset.retired()
+        assertTrue(reset.pending)
+        assertEquals(false, prefs.firstSyncDone)
+        assertFalse(reset.finish { fail("the new address is not stored yet") })
+        reset.stored()
+        // Changed again while the records are being cleared.
+        assertFalse(reset.finish { reset.begin(); reset.retired(); reset.stored() })
+        assertTrue(reset.pending && prefs.resetPending)
+        var cleared = 0
+        assertTrue(reset.finish { cleared++ })
+        assertEquals(1, cleared)
+        assertFalse(reset.pending || prefs.resetPending)
+    }
+
+    @Test fun aClearingThatFailedIsStillOwedAlsoAfterARestart() {
+        val store = MemoryStore()
+        val reset = AccountReset(CloudPrefs(store))
+        reset.begin(); reset.retired(); reset.stored()
+        try {
+            reset.finish { throw java.io.IOException("full") }
+            fail("it must be told")
+        } catch (e: java.io.IOException) {
+        }
+        assertTrue(reset.pending)
+        val next = AccountReset(CloudPrefs(store))
+        assertTrue(next.pending)
+        assertTrue(next.finish {})
     }
 }

@@ -1,5 +1,8 @@
 package fyi.slot.konkr.saves.cloud
 
+import fyi.slot.konkr.sync.SyncActivity
+import fyi.slot.konkr.sync.SyncSource
+
 /** What the status bar's cloud icon shows (T6). */
 internal enum class CloudIndicator {
     /** Sync OFF, not set up, or MANUAL and nothing has run yet. */
@@ -142,9 +145,11 @@ internal class CloudStatusMachine(
     /** Sync Save States was turned off: what became of them no longer counts. */
     fun statesOff() = synchronized(lock) { states = Last.NONE }
 
-    /** Forget everything about the server (another server or account was saved). */
+    /**
+     * Forget everything about the server (another server or account was saved). What still runs ends by itself, with
+     * its own [finish] or [abort]: were it forgotten here, that end would be taken from the new account's first run.
+     */
     fun reset() = synchronized(lock) {
-        running = 0
         holdUntil = 0L
         saves = Last.NONE
         states = Last.NONE
@@ -239,6 +244,9 @@ internal object CloudStatusHub {
     /** Set by CloudUi: sync mode is MANUAL or AUTOMATIC and a server and login are set. */
     @Volatile var enabled: () -> Boolean = { false }
 
-    fun indicator(): CloudIndicator =
-        machine.indicator(try { enabled() } catch (e: Exception) { false })
+    /** Whatever moves for the cloud right now counts, also what is no run: a launch check, a copy that is fetched by hand. */
+    fun indicator(): CloudIndicator {
+        val on = try { enabled() } catch (e: Exception) { false }
+        return if (on && SyncActivity.current(SyncSource.CLOUD) != null) CloudIndicator.SYNCING else machine.indicator(on)
+    }
 }

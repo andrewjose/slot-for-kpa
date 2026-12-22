@@ -234,6 +234,8 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
 
     fun setUncopied(core: String, stem: String, uncopied: Boolean): Boolean = setId(K_UNCOPIED, core, stem, uncopied)
 
+    /** The game loader and the network threads both write these lists. */
+    @Synchronized
     private fun setId(key: String, core: String, stem: String, on: Boolean): Boolean {
         if ((core + stem).any { it == '\t' || it == '\n' || it == '\r' } || core.isEmpty() || stem.isEmpty()) return false
         val ids = LinkedHashSet(ids(key))

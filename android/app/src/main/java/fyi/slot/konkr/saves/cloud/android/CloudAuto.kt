@@ -82,6 +82,12 @@ internal class CloudAuto(
     private var lastNetwork: String? = null
     private var lastResult: Result? = null
     private var ejects = 0
+    /** When the last run ended. */
+    private var lastEndMs = 0L
+    /** Counts the times slot left the screen or came back: what an earlier time started must not go on in this one. */
+    private var away = 0
+    /** The work after slot left the screen is not over. */
+    private var inBack = false
 
     /** Guarded by itself: a run is queued and has not begun, and it is to be a full one. */
     private val queue = Any()
@@ -115,6 +121,8 @@ internal class CloudAuto(
         front = true
         letGo()
         post {
+            away++
+            inBack = false
             cancel(back)
             back = null
             step(if (started) Trigger.RESUME else Trigger.START)
@@ -136,17 +144,39 @@ internal class CloudAuto(
             look = null
             cancel(back)
             // Android's own dialogs and quick settings pause slot for a moment: nothing is sent before this is over.
-            back = later(BACK_MS) { sendInBack(0) }
+            val mine = ++away
+            inBack = true
+            back = later(BACK_MS) { sendInBack(0, mine) }
         }
     }
 
-    /** A network or a VPN appeared, or changed. Android says so often; only a real change, or a server that was away, counts. */
+    /**
+     * ST9: the loaded game was put to sleep and what it wrote is to be sent. Usually before [BACK_MS] are over; a slow
+     * card can take longer than that, and then this starts it.
+     */
+    fun slept() = post {
+        settled = false
+        refresh()
+        if (!front && !inBack) {
+            inBack = true
+            sendInBack(0, away)
+        }
+    }
+
+    /**
+     * A network or a VPN appeared, or changed. Android says so every few seconds (the signal is a little stronger now),
+     * so only a real change starts over. Without one a server that was away is tried again now and then: the back-off
+     * must not become a request every few seconds.
+     */
     fun onNetwork() = post {
         val seen = env.network()
         val changed = seen.key != lastNetwork
         lastNetwork = seen.key
-        if (seen.any && started && (changed || lastResult == Result.UNREACHABLE || lastResult == Result.UNREACHABLE_NO_NET)) step(Trigger.NETWORK)
-        else refresh()
+        val gone = lastResult == Result.UNREACHABLE || lastResult == Result.UNREACHABLE_NO_NET
+        when {
+            changed -> if (seen.any && started) step(Trigger.NETWORK) else refresh()
+            gone && seen.any && front && env.automatic && !busy() && !env.playing() && clock() - lastEndMs >= NUDGE_MS -> start(full = false)
+        }
     }
 
     fun onNetworkLost() = post {
@@ -301,6 +331,7 @@ internal class CloudAuto(
     private fun ended(r: Result, full: Boolean, progressed: Boolean) {
         synchronized(queue) { running = maxOf(0, running - 1) }
         lastResult = r
+        lastEndMs = clock()
         env.starting(false)
         if (env.automatic) apply(policy.ended(r, full, progressed))
         settled = r == Result.OK && !scheduled()
@@ -335,24 +366,29 @@ internal class CloudAuto(
     // --- in the background ---------------------------------------------------------------------------
 
     /** The run, and two quick tries more; then what is left waits for the job, or for the next start. */
-    private fun sendInBack(attempt: Int) {
+    private fun sendInBack(attempt: Int, mine: Int) {
+        if (front || mine != away) return
         back = null
-        if (front) return
-        if (!env.automatic) return letGo()
+        if (!env.automatic) {
+            inBack = false
+            return letGo()
+        }
         if (busy()) { // the uploads of an eject, or a run that was under way: they come first
-            back = later(BUSY_MS) { sendInBack(attempt) }
+            back = later(BUSY_MS) { sendInBack(attempt, mine) }
             return
         }
         if (!sendable() || !env.network().any) return over()
         send { r ->
-            if (!front) {
+            if (!front && mine == away) {
                 val wait = RETRY_MS.getOrNull(attempt)
-                if (r == Result.OK || wait == null) over() else back = later(wait) { sendInBack(attempt + 1) }
+                // Still asleep after a good one: the game wrote something newer while this was under way.
+                if ((r == Result.OK && !env.asleep()) || wait == null) over() else back = later(wait) { sendInBack(attempt + 1, mine) }
             }
         }
     }
 
     private fun over() {
+        inBack = false
         env.leftOver(sendable())
         letGo()
     }
@@ -386,6 +422,8 @@ internal class CloudAuto(
         const val BACK_MS = 5_000L
         private const val BUSY_MS = 1_000L
         private val RETRY_MS = longArrayOf(5_000L, 15_000L)
+        /** How often a mere word from Android about the same network may start another try. */
+        private const val NUDGE_MS = 60_000L
         private const val AFTER_GAME_MS = 1_500L
         private const val LOOK_MS = 60_000L
         private const val LOOK_MAX_MS = 300_000L

@@ -686,6 +686,11 @@ Agreed between packages:
   - `RomTransferGate.gameLoaded` stays WP8's own.
   - For 7b: the ROM icon reads `RomRuntime.checking` and `RomRuntime.work(ctx)` itself, so nothing has to set `RomStatusHub.checking`; put `SyncWork.RomCheck` and `SyncWork.rom(live)` on `SyncActivity` for the NOW row and the notification.
   - Choices made here: a cancelled run waits for the next trigger; a game whose save could not be copied (ST10) is left out of every sync until a later copy works (`CloudPrefs.isUncopied`) and is a line of WAITING FOR YOU; a mode chosen in Options starts 2 s after the last step; what a whole good run left unsent becomes a line instead of endless dots; while something is still expected, another look after 60, 120, then every 300 s; a stopped run shows the plain cloud.
+- Changed by the WP6 review (the calls for WP8 are the same), for 8 and 7b:
+  - `saveCopied` and `stateWritten` must be the truth: false leaves the game out of every sync, true lets the file in the save folder go up as the newest. Call `onGameEjected` and `onGameSuspended` also when the mode is Off or no server is set: the mark of a failed copy is kept in every mode.
+  - `onGameSuspended` may come later than 5 s after `onPause` (a slow card): it then starts the upload itself, without the service.
+  - `onNetwork` may be called for every `onCapabilitiesChanged`: the same networks start at most one try a minute, and only while the server is away.
+  - Any `SyncActivity` work of source CLOUD makes the cloud icon show dots, so end every token in a `finally`.
 - WP10 offers `SyncKeepAlive.hold/release`, `SyncNotifier.refresh()` and `SyncUploads.run: (() -> Boolean)?`; WP6 sets the last one.
 - `RomUi`: `onForeground()`, `onNetwork()`, `onFoldersChanged()`, constructor argument `chooseRomFolder`.
 - `RomTransferGate.gameLoaded` is added by WP7 and set by WP8.
@@ -703,7 +708,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 - [x] WP5 server scripts (branch `onboard/wp5`; tested under pwsh 7 and Python on Linux, not on Windows)
 - [ ] Round 1 Checks green
 - [x] WP4 Python names (branch `onboard/wp4`)
-- [x] WP6 cloud glue (branch `onboard/wp6`; `CloudAuto`, `CloudOwed`, pages and texts have JVM tests, the Android classes are compiled by Checks only; nothing run on a device); [ ] reviewed
+- [x] WP6 cloud glue (branch `onboard/wp6`; `CloudAuto`, `CloudOwed`, pages and texts have JVM tests, the Android classes are compiled by Checks only; nothing run on a device); [x] reviewed (branch `onboard/wp6r`)
 - [x] WP7 ROM glue (branch `onboard/wp7`; Android classes compiled by Checks only, nothing run on a device)
 - [ ] Round 2 Checks green
 - [ ] WP8 wiring; [ ] reviewed

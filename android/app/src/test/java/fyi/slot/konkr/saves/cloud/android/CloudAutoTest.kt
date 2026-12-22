@@ -148,6 +148,24 @@ class CloudAutoTest {
         assertEquals(1, env.runs.size)
     }
 
+    @Test fun theSignalStrengthDoesNotDefeatTheBackOff() {
+        auto.onForeground(); env.finish(Result.UNREACHABLE)
+        var runs = 0
+        for (second in 1..600) {
+            pass(1_000); auto.onNetwork()
+            if (env.runs.isNotEmpty()) { runs++; env.finish(Result.UNREACHABLE) }
+        }
+        assertTrue("$runs runs in ten minutes", runs in 5..13)
+    }
+
+    @Test fun aStoppedRunIsNotStartedAgainByTheNextWordAboutTheNetwork() {
+        auto.onForeground(); env.finish(Result.UNREACHABLE_NO_NET) // what a cancelled run says
+        pass(5_000); auto.onNetwork()
+        assertEquals(0, env.runs.size)
+        env.net = CloudAuto.NetworkSeen(true, "wifi vpn"); auto.onNetwork()
+        assertEquals(1, env.runs.size)
+    }
+
     @Test fun aStartWithoutANetworkWaitsForOne() {
         env.net = CloudAuto.NetworkSeen(false, "")
         auto.onForeground()
@@ -244,6 +262,47 @@ class CloudAutoTest {
         auto.onBackground(); pass(4_000); auto.onForeground(); pass(60_000)
         assertEquals(0, env.snapshots.size)
         assertEquals(listOf("hold", "release"), env.held())
+    }
+
+    @Test fun aSlowCopyThatEndsAfterTheFiveSecondsIsStillSent() {
+        started()
+        env.game = true
+        auto.onBackground(); pass(5_000)
+        assertEquals(0, env.snapshots.size) // the save folder is slow: nothing to send yet
+        pass(3_000)
+        env.sleeping = true; auto.slept()
+        assertEquals(1, env.snapshots.size)
+        auto.slept(); assertEquals(1, env.snapshots.size) // one at a time
+        env.sleeping = false
+        env.snapshots.removeAt(0)(Result.OK)
+        // In front it is not sent: the game goes on.
+        auto.onForeground(); env.sleeping = true; auto.slept(); pass(60_000)
+        assertEquals(0, env.snapshots.size)
+    }
+
+    @Test fun whatWasWrittenDuringTheUploadIsSentToo() {
+        started()
+        env.game = true; env.sleeping = true
+        auto.onBackground(); pass(5_000)
+        env.snapshots.removeAt(0)(Result.OK) // still asleep: a newer one
+        pass(5_000); assertEquals(1, env.snapshots.size)
+        env.sleeping = false
+        env.snapshots.removeAt(0)(Result.OK)
+        assertEquals(listOf("hold", "job false", "release"), env.log)
+    }
+
+    @Test fun anUploadOfAnEarlierSleepDoesNotEndTheHoldOfThisOne() {
+        started()
+        env.game = true; env.sleeping = true
+        auto.onBackground(); pass(5_000)
+        auto.onForeground(); pass(1_000); auto.onBackground()
+        env.snapshots.removeAt(0)(Result.UNREACHABLE)
+        assertEquals(listOf("hold", "release", "hold"), env.held())
+        pass(5_000); assertEquals(1, env.snapshots.size)
+        env.sleeping = false
+        env.snapshots.removeAt(0)(Result.OK)
+        assertEquals(listOf("hold", "release", "hold", "release"), env.held())
+        pass(60_000); assertEquals(0, env.snapshots.size)
     }
 
     @Test fun twoQuickRetriesThenTheJob() {

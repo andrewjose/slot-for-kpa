@@ -900,7 +900,12 @@ internal class CloudStatesUi(
         var network = notes.network
         var leftMs = (prefs.launchBudgetMs - (android.os.SystemClock.elapsedRealtime() - cloudCheckStartedMs)).coerceAtLeast(0L)
         while (true) {
-            val found = e.checkLaunch(game, network, System.nanoTime() + leftMs * 1_000_000L, check = prefs.waitBeforeLaunch, anyMode = notes.anyMode)
+            val token = SyncActivity.begin(SyncWork.Listing)
+            val found = try {
+                e.checkLaunch(game, network, System.nanoTime() + leftMs * 1_000_000L, check = prefs.waitBeforeLaunch, anyMode = notes.anyMode)
+            } finally {
+                token.end()
+            }
             when (settle(e, game, found)) {
                 CloudPages.LaunchAnswer.RETRY -> {
                     network = true // the player asks for another try, whatever was found before

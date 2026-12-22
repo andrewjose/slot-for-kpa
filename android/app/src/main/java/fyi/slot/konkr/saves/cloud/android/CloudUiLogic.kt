@@ -24,6 +24,7 @@ import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.LocalIo
 import fyi.slot.konkr.saves.cloud.MiniHttp
+import fyi.slot.konkr.saves.cloud.CloudPrefs
 import fyi.slot.konkr.saves.cloud.PreconditionProbe
 import fyi.slot.konkr.saves.cloud.Reach
 import fyi.slot.konkr.saves.cloud.ReachCause
@@ -55,6 +56,56 @@ import java.util.concurrent.FutureTask
 
 /** What a launch hook found: go on, or back to the shelf (the player chose BACK, B or nothing). */
 internal enum class LaunchGo { START, BACK }
+
+/**
+ * The clearing of an old account's records. The account can be changed again while that is still going on, so an
+ * account is only free of the old records once a clearing that began after it was stored went through: else the new
+ * server's files would be compared with what was last synced with another one, and could replace saves unasked.
+ */
+internal class AccountReset(private val prefs: CloudPrefs) {
+    private var change = 0
+    private var stored = true
+
+    /** No engine may be made while this is true. */
+    @Volatile var pending = prefs.resetPending
+        private set
+
+    /** The account is about to change. Before the old engine is retired. */
+    @Synchronized
+    fun begin() {
+        change++
+        stored = false
+        pending = true
+    }
+
+    /** After the old engine was retired, before the new address is stored: a restart from here on clears first and syncs after. */
+    @Synchronized
+    fun retired() {
+        prefs.resetPending = true
+        prefs.firstSyncDone = false // not absent: with a base left over that would read as "over"
+    }
+
+    /** The new account is stored completely. */
+    @Synchronized
+    fun stored() {
+        stored = true
+    }
+
+    /** Runs [clear] when it is owed. True: the records are gone and engines may be made. It throws what [clear] throws, and is still owed then. */
+    fun finish(clear: () -> Unit): Boolean {
+        val mine = synchronized(this) {
+            if (!pending || !stored) return false
+            change
+        }
+        clear()
+        synchronized(this) {
+            if (change != mine || !pending) return false // changed again meanwhile: that change clears once more
+            prefs.resetPending = false
+            pending = false
+            return true
+        }
+    }
+}
 
 /** The answers to a question about a save that is missing here. BACK: B and no answer too. */
 internal enum class MissingAnswer { USE, WITHOUT, BACK }

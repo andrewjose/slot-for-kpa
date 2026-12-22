@@ -199,7 +199,10 @@ internal class CloudUi(
     /** The game that is loaded or being launched. */
     @Volatile private var loaded: LibraryGame? = null
     /** ST9: [loaded], when what it wrote at the last sleep has not been sent. */
-    @Volatile private var asleep: LibraryGame? = null
+    @Volatile private var asleep: Asleep? = null
+
+    /** One sleep, not only its game: the same game may be put to sleep again while the upload still runs. */
+    private class Asleep(val game: LibraryGame)
     /** C6: START ANYWAY was chosen since slot came to the front. */
     @Volatile private var quietUntilFront = false
     /** The questions that were announced, and the causes that were said since slot came to the front. */
@@ -213,8 +216,8 @@ internal class CloudUi(
     /** For the upload job, while this screen lives. */
     private val uploads: () -> Boolean = { auto.sendOwed() }
 
-    /** True from saving a new server/user until the old server's records are cleared. */
-    private val resettingBases = AtomicBoolean(false)
+    /** Pending from saving a new server/user until the old server's records are cleared. */
+    private val reset = AccountReset(prefs)
 
     /** When it all runs by itself. */
     private val auto = CloudAuto(AutoWork(), pacer, SystemClock::elapsedRealtime)
@@ -248,11 +251,8 @@ internal class CloudUi(
         applyPersonalPreset()
         SyncKeepAlive.init(activity)
         SyncUploads.run = uploads
-        if (prefs.resetPending) {
-            // slot ended between a new account and the clearing of the old one's records: no engine before that is done.
-            resettingBases.set(true)
-            uiHandler.post { finishReset() }
-        }
+        // slot ended between a new account and the clearing of the old one's records: no engine before that is done.
+        if (reset.pending) uiHandler.post { finishReset() }
         // Learn the game loader's thread early (also re-learned by every hook that runs there).
         try {
             gameLoader.execute { localIo.markCurrentThread() }
@@ -336,6 +336,11 @@ internal class CloudUi(
                         }
                     }
                     marks.markStale(core, plain)
+                    // ST10 goes with the game: the renamed file is still the older one.
+                    if (prefs.isUncopied(core, game.saveStem)) {
+                        prefs.setUncopied(core, plain, true)
+                        prefs.setUncopied(core, game.saveStem, false)
+                    }
                     states.forgetKey(core, plain)
                     // What was recorded under the old hashed name (eject base, pending, rom=none uploads) is moot now.
                     states.forgetKey(core, game.saveStem)
@@ -363,7 +368,7 @@ internal class CloudUi(
     private fun engine(anyMode: Boolean = false): Engine? {
         // 3.0.20: SYNC THIS GAME and CLOUD COPIES work in every Sync Mode (OFF included) once a server is set.
         if (!prefs.configured && !(anyMode && prefs.url.isNotEmpty() && prefs.user.isNotEmpty())) return null
-        if (resettingBases.get()) return null // the old server's bases are still being cleared
+        if (reset.pending) return null // the old server's bases are still being cleared
         val url = prefs.url
         if (CloudUiText.urlProblem(url) != null) return null
         val user = prefs.user
@@ -758,15 +763,13 @@ internal class CloudUi(
             // Stop the engine of the old server first: after retire() returns it records no base,
             // sets no mark and writes nothing local, so the clearing below cannot be undone by a
             // sync that is still running. New engines wait (engine() is null) until it is done.
-            resettingBases.set(true)
+            reset.begin()
             synchronized(this) {
                 engine?.sync?.retire()
                 engine = null
             }
             states.retire()
-            // Stored before the new address: a restart from here on clears first and syncs after.
-            prefs.resetPending = true
-            prefs.firstSyncDone = false // not absent: with a base left over that would read as "over"
+            reset.retired()
         }
         if (oldUrl.isEmpty()) prefs.startAutomatic() // T2: a new setup keeps itself in sync
         prefs.url = url
@@ -790,6 +793,7 @@ internal class CloudUi(
             held = emptySet()
             lastCause = null
             CloudStatusHub.machine.reset()
+            reset.stored()
             finishReset()
         } else {
             auto.restart()
@@ -806,15 +810,14 @@ internal class CloudUi(
         try {
             gameLoader.execute {
                 try {
-                    if (!prefs.resetPending) return@execute
-                    marks.clearAll() // stale marks and offers described the old server too
-                    known.clearAll()
-                    val cleared = saves.index.clearCloudBases()
-                    if (!saves.index.flush()) throw java.io.IOException("the save index can't be written")
-                    prefs.resetPending = false
-                    resettingBases.set(false)
-                    Log.i(TAG, "Cloud saves: account changed, $cleared sync records reset")
-                    auto.restart()
+                    val done = reset.finish {
+                        marks.clearAll() // stale marks and offers described the old server too
+                        known.clearAll()
+                        val cleared = saves.index.clearCloudBases()
+                        if (!saves.index.flush()) throw java.io.IOException("the save index can't be written")
+                        Log.i(TAG, "Cloud saves: account changed, $cleared sync records reset")
+                    }
+                    if (done) auto.restart()
                 } catch (e: Exception) {
                     Log.w(TAG, "Cloud saves: could not reset sync records; nothing syncs until that works", e)
                 }
@@ -1236,6 +1239,9 @@ internal class CloudUi(
         val why = handRefusal(playing)
         when {
             why != null -> flow.host.open(CloudPages.message("SYNC THIS GAME", why))
+            // ST10: before the pause question, whose answer would send the older file in the save folder.
+            prefs.isUncopied(game.core, game.saveStem) ->
+                flow.host.open(CloudPages.message("SYNC THIS GAME", CloudPages.waitText(WaitItem.Uncopied(game)).why))
             prefs.isPaused(game.core, game.saveStem) ->
                 flow.host.open(CloudPages.syncPaused(game.title) { runSyncThisGame(flow, game, override = true) })
             else -> runSyncThisGame(flow, game, override = false)
@@ -1671,7 +1677,7 @@ internal class CloudUi(
         reachSaid.clear()
         quietUntilFront = false
         wake.foreground()
-        if (prefs.resetPending && resettingBases.get()) finishReset() // it failed before
+        if (reset.pending) finishReset() // it failed before
         onLoader("library", { libraryNow() }) { auto.recount() }
         auto.onForeground()
         val game = loaded
@@ -1892,6 +1898,7 @@ internal class CloudUi(
                 return true
             }
             states.follow(library, full || first, report.touched.toSet()) { r ->
+                stateAway(r)
                 val both = AutoResults.worse(result, AutoResults.of(r, online))
                 try {
                     if (r != null && r.asked.isNotEmpty() && !first) toast(CloudNotices.stateChoices(r.asked.distinct().size), always = true)
@@ -1925,6 +1932,12 @@ internal class CloudUi(
         }
         if (status) CloudUiText.statusAfter(SyncOutcome.Unreachable(failure), now())?.let { prefs.lastStatus = it }
         Log.i(TAG, "Cloud saves: couldn't sync: " + scrub(CloudUiText.describe(failure)))
+    }
+
+    /** The states part lost the server: the page then says why, as for the saves. */
+    private fun stateAway(r: StateReport?) {
+        val failure = r?.failure
+        if (failure is DavFailure.Network && r.stopped == null) noServer(failure, status = false)
     }
 
     /** G1: the saves (and states) of games ROM Sync downloaded, for each that has none here. Network thread, inside a run. */
@@ -2065,6 +2078,7 @@ internal class CloudUi(
             asleep = null
             val game = saves.gameForExit(rawUri, coreKey)
             if (game != null) {
+                prefs.setUncopied(game.core, game.saveStem, !saveCopied) // in every mode: sync may be turned on later
                 // First of all (ST1), before anything can look at the game's state.
                 if (prefs.configured) states.noteEject(game, stateWritten && saveCopied)
                 states.checkResume(game)
@@ -2079,7 +2093,6 @@ internal class CloudUi(
     }
 
     private fun ejected(game: LibraryGame, stateWritten: Boolean, saveCopied: Boolean) {
-        prefs.setUncopied(game.core, game.saveStem, !saveCopied)
         val e = engine() ?: return
         when {
             prefs.isPaused(game.core, game.saveStem) -> {} // G5: nothing is uploaded
@@ -2095,7 +2108,10 @@ internal class CloudUi(
                 } finally {
                     if (!uploads.saveQueued) uploads.save(AutoSyncPolicy.Result.OK) // the mode changed just now: nothing to wait for
                     // After the save is queued: the state waits for it by itself.
-                    states.pushAfterEject(game, stateWritten) { uploads.state(AutoResults.of(it, online)) }
+                    states.pushAfterEject(game, stateWritten) {
+                        stateAway(it)
+                        uploads.state(AutoResults.of(it, online))
+                    }
                 }
                 return
             }
@@ -2111,16 +2127,20 @@ internal class CloudUi(
     fun onGameSuspended(rawUri: String, coreKey: String, stateWritten: Boolean, saveCopied: Boolean = true) {
         try {
             localIo.markCurrentThread()
-            if (!prefs.configured) return
             val game = saves.gameForExit(rawUri, coreKey) ?: return
+            prefs.setUncopied(game.core, game.saveStem, !saveCopied)
+            if (!prefs.configured) return
             loaded = game
             states.noteEject(game, stateWritten && saveCopied)
-            prefs.setUncopied(game.core, game.saveStem, !saveCopied)
             val e = engine() ?: return
             if (prefs.isPaused(game.core, game.saveStem)) return
             e.sync.noteUnsent(game)
-            if (saveCopied && prefs.automatic) asleep = game
-            auto.changed()
+            if (saveCopied && prefs.automatic) {
+                asleep = Asleep(game)
+                auto.slept()
+            } else {
+                auto.changed()
+            }
         } catch (error: Exception) {
             Log.w(TAG, "Cloud upload of a sleeping game skipped", error)
         }
@@ -2128,9 +2148,10 @@ internal class CloudUi(
 
     /** ST9: announcement, save, state, in that order. [ended] once. */
     private fun sendAsleep(ended: (AutoSyncPolicy.Result) -> Unit) {
-        val game = asleep
+        val sleep = asleep
         val e = engine()
-        if (game == null || e == null) return ended(AutoSyncPolicy.Result.OK)
+        if (sleep == null || e == null) return ended(AutoSyncPolicy.Result.OK)
+        val game = sleep.game
         val machine = CloudStatusHub.machine
         machine.begin()
         val queued = network("upload of a sleeping game") {
@@ -2146,9 +2167,10 @@ internal class CloudUi(
                 if (result == AutoSyncPolicy.Result.OK) {
                     goesOn = true
                     states.pushSnapshot(game) { r ->
+                        stateAway(r)
                         val state = AutoResults.of(r, online)
                         // What is left for the eject is not a failure: it is not tried again before that.
-                        if (state == AutoSyncPolicy.Result.OK && asleep == game) asleep = null
+                        if (state == AutoSyncPolicy.Result.OK && asleep === sleep) asleep = null
                         ended(state)
                     }
                 }
@@ -2214,7 +2236,12 @@ internal class CloudUi(
             localIo.markCurrentThread()
             // Same limit as SaveUi: with Share GBA Saves the save may live under the other core.
             if (LaunchRestore.skipForSharedGba(romExt, shareGbaSaves)) return LaunchGo.START
-            val e = engine() ?: return LaunchGo.START
+            val e = engine()
+            if (e == null) {
+                // The old account's records could not be cleared: nothing syncs, and that is not to be silent.
+                if (reset.pending) toast(CloudUiText.notCheckedToast(NotCheckedWhy.ERROR, prefs.launchBudgetMs))
+                return LaunchGo.START
+            }
             val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return LaunchGo.START
             loaded = game
             // G5, ST10: no cloud at all for this game.
@@ -2255,7 +2282,8 @@ internal class CloudUi(
         } else {
             val known = e.sync.knowsCloudSave(game)
             e.sync.holdFirstSyncOpen() // what is restored here becomes a base; that must not end the first sync
-            val missing = meter.charge { stop ->
+            val asking = SyncActivity.begin(SyncWork.Listing) // until the player is asked
+            val missing = try { meter.charge { stop ->
                 CloudMissingSave(e.dav, saves.index, LaunchBudget.timeoutsLeft(meter.leftMs(prefs.launchBudgetMs))).run(
                     game,
                     saves.locator,
@@ -2267,8 +2295,11 @@ internal class CloudUi(
                     seen = { e.sync.noteCloudSave(game, it) },
                 ) { candidate ->
                     stop()
+                    asking.end()
                     askMissing(game, candidate)
                 }
+            } } finally {
+                asking.end()
             }
             when (missing) {
                 is CloudMissingSave.Result.Restored -> {
@@ -2338,7 +2369,7 @@ internal class CloudUi(
             if (!connected) sayReach(ReachCause.NO_NETWORK, starting = false, launching = true)
             return go
         }
-        when (val check = meter.charge { e.sync.launchCheck(game, wait, meter.leftMs(prefs.launchBudgetMs)) }) {
+        when (val check = meter.charge { listing { e.sync.launchCheck(game, wait, meter.leftMs(prefs.launchBudgetMs)) } }) {
             LaunchCheck.Proceed -> noteLaunch(game.title, if (wait) null else NotCheckedWhy.WAIT_OFF)
             is LaunchCheck.NotChecked -> {
                 CloudStatusHub.machine.checkFailed(check.why)

@@ -1,5 +1,8 @@
 package fyi.slot.konkr.saves.cloud
 
+import fyi.slot.konkr.sync.SyncActivity
+import fyi.slot.konkr.sync.SyncWork
+
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -135,6 +138,31 @@ class CloudStatusTest {
         m.begin(); m.finish(fail(), 2); now += 2_000
         m.reset()
         assertEquals(CloudIndicator.HIDDEN, ind())
+    }
+
+    @Test fun aRunOfTheOldServerTakesNothingFromTheNewOnesRun() {
+        m.begin() // the old account's
+        m.reset()
+        m.begin()
+        m.abort() // the old one stops
+        now += 5_000
+        assertEquals(CloudIndicator.SYNCING, ind())
+        m.finish(done(), 0); now += 5_000
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
+    @Test fun aLaunchCheckShowsWorkToo() {
+        val before = CloudStatusHub.enabled
+        val token = SyncActivity.begin(SyncWork.Listing)
+        try {
+            CloudStatusHub.enabled = { true }
+            assertEquals(CloudIndicator.SYNCING, CloudStatusHub.indicator())
+            CloudStatusHub.enabled = { false }
+            assertEquals(CloudIndicator.HIDDEN, CloudStatusHub.indicator())
+        } finally {
+            token.end()
+            CloudStatusHub.enabled = before
+        }
     }
 
     private fun states(errors: Int = 0, notRun: String? = null) = StateReport().also { r ->
