@@ -303,13 +303,19 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
         var n = 0
         for (i in items.indices) {
             val it = items[i]
-            if (it.state != RomQState.FAILED || it.error?.startsWith(NETWORK_ERROR) != true || it.autoRetries >= MAX_AUTO_RETRIES) continue
+            if (!retryable(it)) continue
             items[i] = it.copy(state = RomQState.QUEUED, error = null, autoRetries = it.autoRetries + 1)
             n++
         }
         if (n > 0) persistLocked()
         n
     }
+
+    private fun retryable(i: RomQueueItem): Boolean =
+        i.state == RomQState.FAILED && i.error?.startsWith(NETWORK_ERROR) == true && i.autoRetries < MAX_AUTO_RETRIES
+
+    /** True when [requeueNetworkFailures] has something to do: a network return is then worth a check. */
+    fun hasRetryable(): Boolean = synchronized(lock) { items.any { retryable(it) } }
 
     /**
      * T4: items paused for lack of space go back to the queue once the rest of the file and [margin] fit ([freeOf]:

@@ -185,6 +185,7 @@ class RomDeviceRulesTest {
         q.setState(hash, RomQState.FAILED, "The downloaded copy did not match the server")
         repeat(5) {
             q.setState(net, RomQState.FAILED, "Network problem: cannot reach the server")
+            assertTrue(q.hasRetryable())
             assertEquals(1, q.requeueNetworkFailures())
         }
         q.setState(net, RomQState.FAILED, "Network problem: cannot reach the server")

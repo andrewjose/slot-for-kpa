@@ -154,7 +154,8 @@ internal class RomUi(
                     try { refreshRequests() } catch (e: Exception) { Log.w(TAG, "request check failed: " + e.javaClass.simpleName) }
                 }
             }
-            follow(policy.on(trigger, playing, network, open > 0), trigger == RomAutoPolicy.Trigger.START)
+            // files that failed on the network count as work: the network's return is what they wait for
+            follow(policy.on(trigger, playing, network, open > 0 || queue.hasRetryable()), trigger == RomAutoPolicy.Trigger.START)
         }
     }
 
