@@ -62,10 +62,12 @@ internal object CloudPages {
         info("LAST SYNC", v.lastSync)
         if (v.warnings.size == 1) info("WARNING", v.warnings[0])
         else if (v.warnings.size > 1) info("WARNINGS", "${v.warnings.size}, see Help")
-        // One key: the row changes under the cursor, which stays on it.
+        // The row stays, so the cursor does too, and does nothing meanwhile. Cancel is on X, as on the progress pages:
+        // a second A on SYNC NOW must not stop the sync the first one started.
         if (v.syncing) {
             busy("SYNCING CLOUD SAVES")
-            action("CANCEL SYNC", key = "sync") { act.cancel() }
+            action("SYNC NOW", value = "Running", key = "sync", note = CloudUiText.RUNNING_NOTE) {}
+            legend(PageKey.X, "Cancel Sync") { act.cancel() }
         } else {
             action("SYNC NOW", key = "sync") { act.sync() }
         }

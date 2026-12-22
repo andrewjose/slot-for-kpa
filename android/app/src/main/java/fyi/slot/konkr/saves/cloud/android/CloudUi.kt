@@ -732,7 +732,7 @@ internal class CloudUi(
             CloudUiText.urlProblem(prefs.url) != null ->
                 m.flow.host.open(CloudPages.message(CloudUiText.TITLE, CloudUiText.urlProblem(prefs.url)!!))
             !m.syncing -> {
-                m.syncing = true // the row is CANCEL SYNC from here on
+                m.syncing = true // the row does nothing from here on; X cancels
                 startSync(Asker(m.flow, m.page) {
                     m.syncing = false
                     m.update()

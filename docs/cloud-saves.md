@@ -408,6 +408,8 @@ Andrew could not finish Clean Up on the Thor: every game there already had files
 
 ## 8. Sync timeout and CANCEL SYNC (slot AJ 3.0.19)
 
+Since 3.1.0-test12 Cancel Sync is the **X** button of the Cloud Saves page while a sync runs, not a row, and it is not offered while your answer to CHOOSE A SAVE or CHOOSE A SAVE STATE is being applied.
+
 ### 8.1 Plain language
 Library > Saves > Cloud Saves > OPTIONS has a new row, **SYNC TIMEOUT**, that cycles 30 s, 1 min, 2 min (the default), 5 min, 10 min and NONE. It is the longest one sync run may take, whether you pressed SYNC NOW or slot. synced in the background; save states count too. When the time is up the sync stops between two games, tells you what it did and what is left ("Timed out after 2 min: 5 saves synced, 12 left, press SYNC NOW to continue."), and the next sync carries on from there. While a sync is running, the Cloud Saves page shows **CANCEL SYNC**, which stops it the same way at once. Nothing is lost or half written: a game that was not finished is simply not marked as synced. Starting a game or quitting one is never held up by this, and the setting stays on the device (it is not exported or backed up). The status bar icon takes no taps, so cancelling is done from the Cloud Saves page.
 

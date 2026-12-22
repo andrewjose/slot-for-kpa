@@ -325,6 +325,8 @@ internal object CloudUiText {
         if (on) "On: a launch waits for the cloud, up to Launch Check Wait (Automatic only)."
         else "Off: a launch doesn't wait; the cloud is checked in the background."
 
+    const val RUNNING_NOTE = "A sync is running. X cancels it."
+
     const val BUDGET_NOTE = "How long a launch waits for the cloud with Wait for Cloud Check on."
 
     fun timeoutNote(ms: Long): String =

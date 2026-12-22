@@ -260,8 +260,16 @@ class CloudPagesTest {
         sound(p)
         v = view(syncing = true)
         session.update()
-        assertEquals("CANCEL SYNC", session.cursor!!.row(session.content!!)!!.label)
-        assertFalse("SYNC NOW" in labels(p))
+        val row = session.cursor!!.row(session.content!!)!!
+        assertEquals("SYNC NOW" to "Running", row.label to row.value)
+        // Review finding 10: a second A never stops the sync the first one started; X does.
+        done.clear()
+        session.key(PageInput.A)
+        assertEquals(emptyList<String>(), done)
+        assertTrue(session.content!!.legend(row).any { it.key == "X" && it.word == "Cancel Sync" })
+        session.key(PageInput.X)
+        assertEquals(listOf("cancel"), done)
+        assertFalse(view().let { CloudPages.main({ it }, mainActs).content().extras.any { e -> e.word == "Cancel Sync" } })
         assertTrue(p.content().rows.any { it.kind == RowKind.BUSY })
         sound(p)
         v = view(choices = 1, applying = true, warnings = listOf("a", "b"))
