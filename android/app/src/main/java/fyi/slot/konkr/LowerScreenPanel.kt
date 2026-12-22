@@ -30,7 +30,8 @@ import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
+import fyi.slot.konkr.ui.ShellNotices
+import fyi.slot.konkr.ui.toast
 
 /**
  * The AYN Thor's lower screen while a game plays (Andrew, 2026-11-28). A
@@ -241,9 +242,8 @@ class LowerScreenPanel(private val activity: MainActivity) {
                     typeface = Typeface.DEFAULT_BOLD
                     setOnClickListener {
                         if (modeAvailable(index)) select(index)
-                        else Toast.makeText(context,
-                            if (index == MODE_GUN) "This game takes no light gun"
-                            else "This game takes no mouse", Toast.LENGTH_SHORT).show()
+                        else toast(if (index == MODE_GUN) ShellNotices.noLightGun()
+                            else ShellNotices.noMouse())
                     }
                 }
                 tabs.add(tab)
