@@ -1,0 +1,114 @@
+R:609|Carrier of every set_error_message: "sentence\ncause" when the cause is 140 characters or less, else "sentence\nDetails in the Debug Log (Settings > Interface > Save Log)." when the log is on, else the sentence alone|-|Problem notice: sentence on line 1; line 2 is a plain hint, never the raw cause. The cause always goes to the Debug Log (it does already)
+R:1948|Start-up: settings.json or controls.json was damaged|PAGE|Page "SETTINGS REPAIRED": "Settings couldn't be read in full. A copy was kept." Row OK|"<what> couldn't be read in full: kept a copy, <detail>" (settings.rs:607)
+R:2739|Slot button during a link that must relaunch|U|keep
+R:2942|Shader hotkey lands on Custom (koko)|F|Custom: $title
+R:2946|Shader hotkey: HUD toast "Shader: <name>" (37 fixed faces)|F|keep; six shrink today (section 3)
+R:2953|Colour-correction hotkey with a shader that already corrects|N|Color correction is part of this shader
+R:2967|Colour-correction hotkey: HUD toast|F|keep ("Color Correction On" / "Off")
+R:2974|Load-state hotkey: HUD toast|F|keep ("State Loaded")
+R:2975|Load-state hotkey failed|E|Couldn't load this save state
+R:2983|Save-state hotkey: HUD toast|F|keep ("State Saved")
+R:2993|State saved but the copy to the state folder failed|E|State saved in slot / Not copied to your state folder
+R:3007|Run-Ahead hotkey: HUD toast|F|keep
+R:3035|GB palette hotkey: HUD toast (palette name)|F|keep
+R:3197|Multiplayer: WAN chosen before the relay is ready|U|keep
+R:3203|Multiplayer: WAN in a build without a relay|U|keep
+R:3268|Multiplayer menu after a link ended|U|keep
+R:3272|Multiplayer: no cartridge identity|U|keep
+R:3278|Multiplayer: SNES on bsnes|U|keep
+R:3288|Multiplayer: gpSP, wireless game|U|keep
+R:3296|Multiplayer: gpSP, unsupported protocol|U|keep
+R:3303|Multiplayer: gpSP, unsupported mode|U|keep
+R:3395|Multiplayer: link serial error with no game|U|keep|(error string from ensure_gpsp_link_serial)
+R:3448|Multiplayer failed: the reason string, also shown on the Multiplayer page|DROP|The Multiplayer page already shows the failure; drop the second copy as a toast|(reason passed to fail_multiplayer; SlotToast shortens a "Multiplayer:" text over 90 characters to "Multiplayer failed. Check both consoles.")
+R:3811|Link recovery failed|U|keep
+R:3831|Link dropped in game: HUD toast|U|keep ("The other player left" / "BIOS doesn't match")
+R:4079|Eject while Run-Ahead rollback is unsafe|E|Paused to protect your save / Eject again to quit without saving
+R:4091|Save and Eject: the state had no in-game save yet|N|In-game save kept / This state has none yet
+R:4098|Save and Eject failed (only where the SAVE FAILED menu does not open)|DROP|Covered by the SAVE FAILED menu on int/round-a; keep only as a log line. Verify no path still reaches it
+R:4209|Android could not prepare the game (three sentences by cause)|PAGE|Page "COULDN'T OPEN THIS GAME": line by cause, rows Refresh Library / Choose ROM Folder / Back|"Couldn't read this game file. Refresh the library, or choose your ROM folder again." / "Couldn't read your save folder. Choose it again in Library." / "Couldn't open this game. Check the ROM and core." (+ cause line)
+R:4459|Save States ring: load failed|E|Couldn't load this save state
+R:4475|Save States ring: Undo refused|N|"Nothing to undo" ; "Undo expired (30 seconds)" ; "No undo during Multiplayer" ; E "Run-Ahead state unsafe / Restart the game"|"Run-Ahead state unsafe; restart from disk" / "Undo unavailable during Multiplayer" / "Nothing to undo" / "Undo expired (30 seconds)" (game.rs:2987-2992)
+R:4552|Game menu during a link that must relaunch|U|keep
+R:5068|Core picker: core file missing|E|$core isn't installed
+R:5082|Core picker: choice not saved|E|Couldn't save the core choice
+R:5593|Game start with cheats on|F|"1 cheat on" / "$n cheats on" (keep)
+R:5604|Core failed to start|PAGE|Page "COULDN'T START <CORE>": one plain line, rows Try The Other Core (when one exists) / Back; cause to the Debug Log
+R:5610|A on a game with no ROM folder|E|No ROM folder yet / Library > ROM Folder
+R:5717|Screen-size hotkey: not saved|E|Couldn't save the screen size
+R:5821|Custom shader chosen, none installed (once per session)|E|No Custom shaders in this build
+R:5835|Cycle Custom preset, none installed|E|same as 5821
+R:5847|Cycle Custom preset|F|Custom: $title ($i/$n)
+R:5854|Set default Custom preset, none installed|E|same as 5821
+R:5861|Y on the Custom row: default preset set|N|Default Custom preset / $title
+R:5884|Custom preset failed to load|E|Couldn't load $title / Showing the plain picture
+R:6024|LCD Effect / shader page reset|F|"LCD Effect reset" ; "Shader settings reset"
+R:6084|LCD Effect forces Integer: HUD toast|F|keep ("Screen: Integer (LCD)")
+R:6162|Screen-size hotkey: HUD toast|F|keep; two shrink today (section 3)
+R:6187|Screen size hides the bezel|N|"No bezel in Stretch" ; "The slot bezel needs Integer"
+R:6551|Systems > Screen Size not saved|E|Couldn't save the screen size
+R:6563|Default Core: core file missing|E|$core isn't installed
+R:6568|Default Core not saved|E|Couldn't save the default core
+R:6651|FDS: disk side / disk change started|P|"Changing disk side" / "Changing disk" (no dots; replaced when the swap ends)
+R:6654|FDS change failed|E|Couldn't change the disk
+R:6662|PS1 disc changed|F|Disc $n of $m
+R:6665|PS1 disc change failed|E|Couldn't change the disc
+R:6771|Pause > Screen: size changed: HUD toast|DROP|The row's value shows it; no toast while the menu is open
+R:6781|Pause > Screen: Color Correction on a correcting shader|N|as 2953
+R:6789|Pause menu row not allowed while linked|U|keep ("Not available during Multiplayer.")
+R:6810|Per-game setting not saved|E|Couldn't save this game's settings
+R:6847|Pause > Emulation while linked|U|keep
+R:6852|Run-Ahead blocked (SMA4)|N|Run-Ahead is off for this game / It protects the save
+R:6857|Run-Ahead blocked (mGBA flash)|N|Run-Ahead is off with mGBA here / It protects the save
+R:6862|Run-Ahead unsupported|N|No Run-Ahead for this game
+R:6875|Per-game emulation not saved|E|Couldn't save this game's settings
+R:6894|Sun hotkey while linked|U|keep
+R:6916|Sun hotkey: HUD toast|F|keep
+R:6935|Frame pacing not saved|E|Couldn't save this game's settings
+R:6958|Sensitivity hotkey: HUD toast|F|keep
+R:6964|Sensitivity not saved|E|Couldn't save this game's settings
+R:6974|Sun not saved|E|Couldn't save this game's settings
+R:6985|Reset to global while linked|U|keep
+R:6992|Reset to global failed|E|Couldn't reset this game's settings
+R:7027|Reset to Fresh Install failed|E|Couldn't reset the settings
+R:7035|Any settings change not saved|E|Couldn't save settings / Storage may be full
+R:7110|Favorite star not saved|E|Couldn't save this favorite
+R:7266|Interface > Clear Log|F|Debug Log cleared
+R:7495|Settings: Color Correction on a correcting shader|N|as 2953
+R:8471|Save States ring: delete failed|E|Couldn't delete this save state
+R:8510|Save States with none|N|No save states yet / SELECT + R1 saves one (name the keys from the Hotkeys page: they can be remapped on int/round-a)
+R:8998|Thor lower screen: pointer device taken / released|F|"Port $n: $device" ; "Port $n: pad"
+R:9265|Back from sleep with an unsafe Run-Ahead state|E|Paused to protect your save / Eject twice to quit without saving
+CL:150|Cart Library with no games|E|No games yet
+CL:235|Cart Library drafts saved|F|$n cartridges saved
+CSt:902|Cart Studio saved|F|Cartridge saved
+CSt:909|Cart Studio: no storage root|E|Couldn't save the cartridge
+CSt:916|Label not saved|E|Couldn't save the label
+CSt:931|File name band not saved|E|Couldn't save the file name setting
+CSt:948|Shell not saved|E|Couldn't save the shell
+CSt:963|X on a cart with no label|E|This cartridge has no label
+CSt:969|File name band not saved|E|Couldn't save the file name setting
+CSt:974|X on a cart: file name band toggled|F|keep ("File name: Shown" / "Hidden")
+CH:28|Cheats while linked|U|keep
+CH:34|Cheats on a disc system|N|No cheats for $system games yet
+CH:68|Cheat change refused by the core|E|Couldn't change the cheats
+CH:99|Y on Cheats|F|All cheats off
+CO:88|Controls not saved|E|Couldn't save controls
+CO:426|External pad claims Port 2|N|Controller 2 / $pad
+CO:461|Port 2 pad pressed during a link|U|keep
+CO:511|Map: key needed by the menus|E|Menus need this key for $button / Move $button first
+CO:526|Map: SLOT key to a game button|E|This button can't be used in games
+CO:543|Hotkey Button: key not allowed|E|$key can't be the Hotkey Button
+CO:565|Hotkey: key belongs to a fixed action|E|$key belongs to $action
+CO:569|Hotkey: another action lost its key|N|$action now has no key
+CO:571|Hotkey: L3/R3 with the modifier|N|In Boktai, $button + $key sets the sun
+CO:632|Controller disconnected in game (game pauses)|E|Controller $n disconnected / Game paused
+CO:662|Controls: reset|F|Controls reset
+CO:694|Port page: Map with the pad off|E|Turn on the controller first
+CO:700|Port page: clearing a key the menus need|E|Menus need $button / Map it to another key
+CO:718|Port reset|F|Port $n reset
+CO:743|Layout reset|F|Controls reset
+CO:765|Layout port without a controller|E|Choose Port $n's controller first
+CO:786|Layout port reset|F|Port $n reset
+CO:811|Hotkeys: A on a fixed action|N|$action is always $keys
+CO:825|Hotkeys reset|F|Hotkeys reset
