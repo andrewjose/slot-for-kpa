@@ -1,6 +1,8 @@
 package fyi.slot.konkr.roms
 
 import fyi.slot.konkr.saves.cloud.MemoryKeyValueStore
+import fyi.slot.konkr.ui.Notice
+import fyi.slot.konkr.ui.NoticeKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -99,5 +101,44 @@ class RomUiTextTest {
         assertEquals(RomIndicator.DOWNLOADING, RomStatusHub.indicator())
         RomStatusHub.source = null
         RomStatusHub.enabled = { false }
+    }
+
+    /** TOASTS.md 6 and 7, ROM Sync rows: each notice's kind and text, read back through the wire parser. */
+    @Test fun romNoticesKindsAndTexts() {
+        fun check(wire: String, kind: NoticeKind, title: String, hint: String = "") {
+            val n = Notice.parse(wire)
+            assertEquals(kind, n.kind)
+            assertEquals(title, n.title)
+            assertEquals(hint, n.hint)
+            assertTrue("line over 48 characters: $title / $hint", title.length <= 48 && hint.length <= 48)
+        }
+        check(RomUiText.cleanUpCheckFailed(), NoticeKind.PROBLEM, "Couldn't check the server", "Nothing was removed")
+        check(RomUiText.cleanUpRemoveFailed(), NoticeKind.PROBLEM, "Something went wrong", "Some files may not have been removed")
+        check(RomUiText.noShelf(), NoticeKind.PROBLEM, "slot has no shelf for this folder")
+        check(RomUiText.ruleSavedNoMatch(), NoticeKind.NOTICE, "Rule saved", "It matches no file yet")
+        check(RomUiText.forgot("Fear Effect.chd"), NoticeKind.NOTICE, "Forgot Fear Effect.chd", "It can download again")
+        check(RomUiText.serverLibraryMissing(), NoticeKind.PROBLEM, "Server Library is not in this build")
+        check(RomUiText.serverLibraryOpenFailed(), NoticeKind.PROBLEM, "Couldn't open the Server Library")
+        check(RomUiText.serverUnreachable(), NoticeKind.PROBLEM, "Server can't be reached")
+        check(RomUiText.automaticNothing(true), NoticeKind.NOTICE, "Nothing to transfer")
+        check(RomUiText.automaticNothing(false), NoticeKind.NOTICE,
+            "Server list is out of date", "Only safe downloads were planned")
+        check(RomUiText.asideFailed("a.sfc"), NoticeKind.PROBLEM, "Couldn't move a.sfc aside", "It was left alone")
+        check(RomUiText.cancelledFile(), NoticeKind.NOTICE, "File cancelled", "Its part is kept 7 days and resumes")
+        check(RomUiText.removedFromQueue("a.chd"), NoticeKind.NOTICE, "a.chd removed from the queue")
+        check(RomUiText.nothingTransferring(), NoticeKind.FLASH, "Nothing is transferring")
+        check(RomUiText.queueCleared(), NoticeKind.FLASH, "Transfer queue cleared")
+        check(RomUiText.alreadyIgnored(), NoticeKind.FLASH, "Already ignored on this device")
+        check(RomUiText.ignoredCount(3), NoticeKind.NOTICE, "3 games ignored on this device")
+        check(RomUiText.nothingMissing("PSX"), NoticeKind.FLASH, "Nothing is missing for PSX")
+        check(RomUiText.noRomFolder("PSX"), NoticeKind.PROBLEM, "No ROM folder for PSX", "Library > ROM Folder")
+        check(RomUiText.getNothing(null), NoticeKind.NOTICE, "Already on this device")
+        check(RomUiText.getNothing("Already synced"), NoticeKind.NOTICE, "Already synced")
+        check(RomUiText.planFailed(), NoticeKind.PROBLEM, "Couldn't plan that", "Nothing was changed")
+        check(RomUiText.matchesServer("PSX"), NoticeKind.FLASH, "PSX matches the server")
+        check(RomUiText.renameFailed(2), NoticeKind.PROBLEM, "2 files could not be renamed", "They were left alone")
+        check(RomUiText.nothingToTransfer(), NoticeKind.FLASH, "Nothing to transfer")
+        check(RomUiText.filesQueued(4), NoticeKind.NOTICE, "4 files added to the queue")
+        check(RomUiText.startFailed(), NoticeKind.PROBLEM, "Couldn't start the transfers")
     }
 }

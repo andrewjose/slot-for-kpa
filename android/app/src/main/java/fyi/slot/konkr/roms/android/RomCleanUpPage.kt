@@ -14,6 +14,7 @@ import fyi.slot.konkr.roms.RomHash
 import fyi.slot.konkr.roms.RomIndexEntry
 import fyi.slot.konkr.roms.RomLocalNow
 import fyi.slot.konkr.roms.RomTargets
+import fyi.slot.konkr.roms.RomUiText
 import fyi.slot.konkr.roms.RomSyncPlan
 import fyi.slot.konkr.roms.RomSyncStore
 import fyi.slot.konkr.roms.RomServerIndexCache
@@ -66,7 +67,7 @@ internal class RomCleanUpPage(
                 if (result is RomCleanUpResult.Ready && result.refreshed) store.saveServerIndex(result.cache)
             } catch (e: Exception) {
                 Log.e(TAG, "Clean Up ROMs check failed", e)
-                toast("Something went wrong checking the server. Nothing was removed.")
+                toast(RomUiText.cleanUpCheckFailed())
                 ui { then() }
                 return@execute
             }
@@ -186,7 +187,7 @@ internal class RomCleanUpPage(
                     rescan()
                 } catch (e: Exception) {
                     Log.e(TAG, "Clean Up ROMs removal failed", e)
-                    toast("Something went wrong. Some files may not have been removed.")
+                    toast(RomUiText.cleanUpRemoveFailed())
                 }
                 ui { c.setBusy(false); c.dismiss(); parent.dismiss() }
             }

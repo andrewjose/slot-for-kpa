@@ -32,6 +32,7 @@ import fyi.slot.konkr.roms.RomSetStore
 import fyi.slot.konkr.roms.RomSyncPlan
 import fyi.slot.konkr.roms.RomSyncPrefs
 import fyi.slot.konkr.roms.RomSyncStore
+import fyi.slot.konkr.roms.RomUiText
 import fyi.slot.konkr.roms.RomSystemRow
 import fyi.slot.konkr.roms.RomSystemStatus
 import fyi.slot.konkr.roms.RomTargets
@@ -365,7 +366,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
                     }
                 } else {
                     blockedGets.add(romKey(from)); blockedPushes.add(romKey(to))
-                    message("Couldn't move " + from.substringAfterLast('/') + " aside; it was left alone.")
+                    message(RomUiText.asideFailed(from.substringAfterLast('/')))
                 }
             }
         }
