@@ -457,7 +457,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 ## 9. Progress
 
 - [x] Spec
-- [ ] WP1 save engine; [ ] reviewed
+- [x] WP1 save engine; [ ] reviewed
 - [ ] WP2 policies and causes
 - [ ] WP3 names, binding, planner; [ ] reviewed
 - [ ] WP5 server scripts
