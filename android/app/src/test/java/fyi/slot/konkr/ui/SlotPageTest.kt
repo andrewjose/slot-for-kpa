@@ -385,6 +385,22 @@ class SlotPageTest {
         assertEquals(0, backedOut)
     }
 
+    @Test fun aBusyPageWhoseResultCannotBeBuiltCloses() {
+        session.open(list("a", 1))
+        session.open(SlotPage.question("work", "WORK") { busy("Working") })
+        session.busy = true
+        session.replace(SlotPage.menu("bad", "BAD") { error("no") })
+        assertEquals(false, session.isShowing)
+        assertEquals(false, surface.open)
+        assertEquals(1, closed)
+        assertEquals(1, backedOut)
+        session.busy = false // the worker's finally
+        session.open(list("a", 1))
+        assertEquals(false, session.busy)
+        session.key(PageInput.B)
+        assertEquals(false, session.isShowing)
+    }
+
     @Test fun aPageThatWasLoadingStartsAsIfItHadJustOpened() {
         session.open(list("l", 4))
         session.key(PageInput.DOWN)

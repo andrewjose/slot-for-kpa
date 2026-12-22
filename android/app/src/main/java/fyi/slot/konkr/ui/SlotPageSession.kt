@@ -174,10 +174,17 @@ internal class SlotPageSession(
 
     override fun replace(page: SlotPage) = surface.onUi {
         // Built first: a page that can't be leaves the one showing.
-        build(page)?.let { content ->
+        val content = build(page)
+        if (content != null) {
             remember()
             if (levels.isNotEmpty() && levels.last().content.id != page.id) levels.removeAt(levels.size - 1)
             put(page, content)
+        } else if (working) {
+            // The one showing waited for this one and ignores every key, B too: nothing else would end it.
+            clear()
+            surface.dismiss()
+            onClosed()
+            onBackedOut()
         }
     }
 
