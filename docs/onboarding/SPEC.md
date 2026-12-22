@@ -681,7 +681,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 Added by the states review (2026-12-22, after WP1 to WP5 and WP7 were finished):
 
 - [ ] WP1b save engine for states; [ ] reviewed
-- [ ] WP10 notification and keep-alive
+- [x] WP10 notification and keep-alive (branch `onboard/wp10`; JVM tests in Checks, not run on a device)
 - [ ] WP11 state engine; [ ] reviewed
 - [ ] WP7b ROM side of T6 and T8
 

@@ -128,5 +128,12 @@
         <service android:name=".roms.android.RomSyncJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- One silent sync notification (docs/onboarding/SPEC.md T8): the keep-alive held while uploads run after
+             slot left the screen, and the one-shot job for what is still owed. -->
+        <service android:name=".sync.android.SyncKeepAliveService"
+            android:exported="false" />
+        <service android:name=".sync.android.SyncUploadJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>
