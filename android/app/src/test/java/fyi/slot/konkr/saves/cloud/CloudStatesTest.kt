@@ -84,7 +84,8 @@ internal class StateFakeDav(var now: Long = 10_000L) : WebDavApi {
         if (path.substringBeforeLast('/') !in dirs) return DavFailure.Conflict(path)
         val old = files[path]
         when (condition) {
-            PutCondition.Unconditional -> throw AssertionError("unconditional PUT of $path")
+            // ST7: only the advisory announcement is written without a condition.
+            PutCondition.Unconditional -> if (!path.endsWith(StateLayout.NEXT_SUFFIX)) throw AssertionError("unconditional PUT of $path")
             PutCondition.CreateOnly -> if (old != null) return DavFailure.PreconditionFailed(path)
             is PutCondition.IfMatch -> if (old == null || old.etag != condition.etag) return DavFailure.PreconditionFailed(path)
         }
