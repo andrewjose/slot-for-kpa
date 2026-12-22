@@ -94,6 +94,12 @@ internal object ManualLayout {
         return hex.takeIf { h -> h.all { it in '0'..'9' || it in 'a'..'f' } }
     }
 
+    /** The game (save stem) whose manual state file [name] is, or null for anything else. */
+    fun stemOf(name: String): String? {
+        val stem = name.dropLast(MARK.length + HEX + 1 + EXT.length)
+        return stem.takeIf { it.isNotEmpty() && shaPrefixOf(it, name) != null }
+    }
+
     /** Is [name] any file of this game under `_states/` (the eject state, a manual state, a sidecar or a picture)? */
     fun belongsTo(stem: String, name: String): Boolean {
         val auto = StateLayout.fileName(stem)
