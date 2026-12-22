@@ -4,10 +4,13 @@ This changelog covers the public releases of slot. for Android, an Android port 
 
 ## v3.1.0-test13 (test build, not released)
 
-Turnkey sync. **Nothing here has been run on a device or on the server PC.** Details at three levels: `docs/turnkey-sync.md`; new and changed messages: `docs/turnkey-notices.md`.
+Turnkey sync. Checks was green on `71d518c2`. **Nothing here has been run on a device or on the server PC.** Details at three levels: `docs/turnkey-sync.md`; new and changed messages: `docs/turnkey-notices.md`.
 
 - **Saves and save states sync by themselves** when slot starts, comes back or gets a network, and after an eject or sleep. New setups are Automatic; Manual installs are asked once. Wait for Cloud Check is on by default.
 - **Eject on one device, continue on another:** a newer moment is taken at launch, or slot says why it can't be. A save is not replaced by itself over play that only exists in a save state.
+- **A save or eject state that never reached its folder is no longer rolled back** by the folder's older file (failed copy, or slot closed before it ran). slot keeps its own, and asks on SAVE FOLDER if the folder's changed too. A copy that breaks off puts the older file back.
+- **A game started because its folder couldn't be read is reported at eject and sleep,** so an uncopied save is not synced until a copy works.
+- **Launches that stop before the game** (BACK, an error) no longer leave notes for the next one, and uploads are held while an eject is still being copied.
 - **A downloaded game brings its save,** and a launch with no save here asks the cloud.
 - **Three messages for no network, Tailscale off and a silent server.** slot asks Tailscale to connect (Start Tailscale, on by default).
 - **Status icons show the work,** with a NOW line, WAITING FOR YOU, and one silent notification while slot finishes sending.

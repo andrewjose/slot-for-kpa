@@ -64,6 +64,7 @@ ROM Sync uses its transfer lines, or: `Paused`, `Transfers are waiting`, `The la
 | `SAVE STATE NOT HERE YET` | `<Device> has a newer moment of <Game> (<time>)` then `It hasn't arrived on the server yet.` or `It couldn't be downloaded. <cause sentence>` | `TRY AGAIN`, `START WITHOUT IT`, `BACK` |
 | `TWO SAVE STATES` | `You played <Game> on this device and on <Device> since the last sync. Which moment do you want to resume? The other one is kept.` | `USE <DEVICE>'S`, `RESUME THIS ONE`, `BACK` |
 | `SAVE STATE FROM ANOTHER ROM VERSION` | `<the newer-moment sentence>, made with another version of this ROM. It may not load, or behave oddly.` | `START FROM THE SAVE`, `TRY THE STATE`, `BACK` |
+| `SAVE FOLDER` (wording as before, shown in more cases) | `Your save folder has a different game save from where you left off in slot.` Also asked when a save or eject state never reached the folder and the folder's file changed since, even if only the state differs. | `USE THE FOLDER'S SAVE`, `RESUME WHERE YOU LEFT OFF` |
 | `NO SAVE FOUND` (changed) | adds `Your place here is kept in the autosave backups.` when this device has a newer state; B goes back to the shelf | `USE IT`, `START WITHOUT` |
 | `NO ROM FOLDER` | `Auto-sync needs a folder on this device to download into. slot makes one folder per system inside it.` | `CHOOSE ROM FOLDER`, `CLOSE` |
 | `ROM FOLDER NOT AVAILABLE` | `slot can't read the ROM folder for <SYSTEMS>. The card may be out, or access was lost.` | `CHOOSE ROM FOLDER`, `CLOSE` |
