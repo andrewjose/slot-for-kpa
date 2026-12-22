@@ -16,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import fyi.slot.konkr.ui.SlotNoticeBanner
+import fyi.slot.konkr.ui.SlotSkin
 
 /**
  * RetroAchievements status in Slot's actual OFL label font and flat charcoal
@@ -37,7 +38,23 @@ internal class RaPanelDialog(
     private val dialog: Dialog = object : Dialog(
         activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen
     ) {
+        /** Closing: its window still takes the keys while it fades out,
+         *  so an A pressed right after B reached it and was lost; they go
+         *  to slot. instead (upstream f9fcb30c). */
+        private var closing = false
+
+        override fun dismiss() {
+            closing = true
+            super.dismiss()
+        }
+
+        override fun onStart() {
+            super.onStart()
+            closing = false
+        }
+
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+            if (closing) return activity.dispatchKeyEvent(event)
             // Controller keys as the shelf reads them (upstream #123).
             val keyCode = SlotKeys.menuCode(event)
             if (keyCode == SlotKeys.NONE) return true
@@ -127,9 +144,9 @@ internal class RaPanelDialog(
     fun show() {
         val root = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(SlotUi.menuPixel(activity, 32),
-                SlotUi.menuPixel(activity, 33),
-                SlotUi.menuPixel(activity, 32), dp(12))
+            setPadding(SlotUi.menuPixel(activity, SlotSkin.HEADING_X),
+                SlotUi.menuPixel(activity, SlotSkin.HEADING_Y),
+                SlotUi.menuPixel(activity, 32), if (SlotUi.NATIVE_SKIN) 0 else dp(12))
             setBackgroundColor(SlotUi.menuBackground)
         }
         root.addView(SlotUi.menuHeading(activity, "RETROACHIEVEMENTS"),
@@ -152,7 +169,10 @@ internal class RaPanelDialog(
             // places actual RA letters at x=53 vs heading letters x=48.
             // Keep the previous right padding for value-column width.
             val visibleHeadingGutter = SlotUi.menuPixel(activity, 16)
-            val inset = visibleHeadingGutter + SlotUi.menuEntryInset(activity)
+            // New skin: the letters line up with the other pages' rows.
+            val inset = if (SlotUi.NATIVE_SKIN)
+                SlotUi.menuPixel(activity, SlotSkin.TEXT_X - SlotSkin.HEADING_X)
+                else visibleHeadingGutter + SlotUi.menuEntryInset(activity)
             setPadding(inset, dp(14), SlotUi.menuEntryInset(activity), dp(10))
         }
         // Account information must be visible immediately, even while the
@@ -167,7 +187,7 @@ internal class RaPanelDialog(
         actions = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(12), 0, 0)
+            if (!SlotUi.NATIVE_SKIN) setPadding(0, dp(12), 0, 0)
         }
         // One concise fixed footer. Controller shortcuts do not take D-pad
         // focus; ↑/↓ are reserved exclusively for scrolling statistics.
@@ -181,7 +201,11 @@ internal class RaPanelDialog(
                 isClickable = true
                 setOnClickListener { callback() }
             }
-            actions.addView(hint, LinearLayout.LayoutParams(0, dp(39), 1f))
+            // New skin: keycaps at y=427, as on the shelf.
+            if (SlotUi.NATIVE_SKIN) (hint as? LinearLayout)?.gravity =
+                Gravity.CENTER_HORIZONTAL or Gravity.TOP
+            actions.addView(hint, LinearLayout.LayoutParams(0,
+                if (SlotUi.NATIVE_SKIN) SlotUi.menuPixel(activity, SlotSkin.LEGEND_HEIGHT) else dp(39), 1f))
         }
         root.addView(actions)
         dialog.setContentView(root)
