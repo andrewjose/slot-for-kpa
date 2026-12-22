@@ -30,6 +30,9 @@ import fyi.slot.konkr.saves.cloud.SyncMode
 import fyi.slot.konkr.saves.cloud.ResolveResult
 import fyi.slot.konkr.saves.cloud.SyncOutcome
 import fyi.slot.konkr.saves.cloud.SyncReport
+import fyi.slot.konkr.saves.cloud.StateReport
+import fyi.slot.konkr.ui.Notice
+import fyi.slot.konkr.ui.NoticeKind
 import fyi.slot.konkr.saves.cloud.WebDavApi
 import fyi.slot.konkr.saves.cloud.WebDavClient
 import fyi.slot.konkr.saves.sha256Hex
@@ -45,11 +48,123 @@ import java.util.concurrent.FutureTask
  * at launch. Unit-tested (CloudUiLogicTest); CloudUi.kt is the Android side.
  */
 
+/**
+ * The cloud notices (docs/menu-unify/TOASTS.md), in SlotNotice's wire form. A failure, a refusal or a question
+ * is a [problem], so it is never dropped as stale. Titles are cut to fit a line, reasons never are.
+ * No credentials or hosts: free-text reasons go through [reason].
+ */
+internal object CloudNotices {
+    const val LINE = 48
+    const val EJECT_FIRST_TITLE = "Eject the game first"
+    const val COMPARED_AT_EXIT = "Your save is compared when you exit"
+
+    private fun wire(kind: NoticeKind, title: String, hint: String): String =
+        listOf(kind.code, "", clean(title), clean(hint)).joinToString(Notice.SEPARATOR.toString())
+
+    private fun clean(text: String) = text.replace(Notice.SEPARATOR, ' ')
+
+    fun flash(title: String): String = wire(NoticeKind.FLASH, title, "")
+
+    fun news(title: String, hint: String = ""): String = wire(NoticeKind.NOTICE, title, hint)
+
+    fun problem(title: String, hint: String = ""): String = wire(NoticeKind.PROBLEM, title, hint)
+
+    /** [redact] on the two shown fields only: a very short secret must not break the kind or the separators. */
+    fun redacted(wire: String, redact: (String) -> String): String = wire.split(Notice.SEPARATOR)
+        .mapIndexed { i, field -> if (i < 2) field else redact(field) }
+        .joinToString(Notice.SEPARATOR.toString())
+
+    /** [prefix] + [title] + [suffix] on one line: the title is cut, never the words around it. */
+    fun fit(title: String, prefix: String = "", suffix: String = "", line: Int = LINE): String {
+        val room = maxOf(line - prefix.length - suffix.length, 8)
+        val cut = if (title.length <= room) title else title.take(room - 1).trimEnd() + "\u2026"
+        return prefix + cut + suffix
+    }
+
+    private val WEB_ADDRESS = Regex("(?i)\\b(https?|davs?)://[^\\s,;)\"']+")
+    private val QUOTED_HOST = Regex("(?i)\\bhost \"[^\"]*\"")
+    private val TAILNET_NAME = Regex("(?i)\\b([a-z0-9-]+\\.)+(ts\\.net|local|lan)\\b")
+    private val IP_ADDRESS = Regex("/?\\b\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?\\b|\\[[0-9a-fA-F]*:[0-9a-fA-F:.]+](:\\d+)?")
+
+    /** A free-text failure reason without server addresses; [host] is the configured server's. */
+    fun reason(raw: String?, host: String = ""): String {
+        var text = raw.orEmpty()
+        text = WEB_ADDRESS.replace(text, "the server")
+        text = QUOTED_HOST.replace(text, "host")
+        if (host.length > 2) text = text.replace(Regex("(?i)(?<![A-Za-z0-9.-])" + Regex.escape(host) + "(?![A-Za-z0-9-])"), "the server")
+        text = TAILNET_NAME.replace(text, "the server")
+        return IP_ADDRESS.replace(text, "the server")
+    }
+
+    fun gameReason(title: String, why: String?): String = fit(title, line = 30) + ": " + reason(why)
+
+    fun ejectFirst(): String = problem(EJECT_FIRST_TITLE)
+
+    /** A failed request in one line: never the failure's detail (the page's status line and the log keep it). */
+    fun cause(failure: DavFailure): String = when (failure) {
+        is DavFailure.Unauthorized -> "Server refused the user or password"
+        is DavFailure.Forbidden -> "Server refused access (403)"
+        is DavFailure.NotFound -> "Server address not found (404)"
+        is DavFailure.Network -> "The server could not be reached"
+        is DavFailure.Tls -> "Secure connection failed (certificate)"
+        is DavFailure.Refused -> if (failure.detail.contains("http", ignoreCase = true)) "Use the https:// address (Server and Login)"
+        else "The request was refused on this device"
+        is DavFailure.ServerError -> "Server error ${failure.status}"
+        is DavFailure.Protocol -> "The server's answer couldn't be read"
+        else -> "Unexpected answer ${failure.status}"
+    }
+
+    fun syncFailed(failure: DavFailure): String = problem("Couldn't sync", cause(failure))
+
+    fun copiesUnreadable(failure: DavFailure): String = problem("Couldn't read the cloud copies", cause(failure))
+
+    fun syncStopped(reason: CancelToken.Reason, timeoutMs: Long): String = problem(
+        if (reason == CancelToken.Reason.TIMED_OUT) "Sync timed out after ${SyncTimeouts.text(timeoutMs)}" else "Sync cancelled",
+        "Nothing was changed",
+    )
+
+    /** A refusal: a flash would be dropped behind the "Syncing..." line and the player would think it ran. */
+    fun alreadyRunning(): String = problem("A sync is already running")
+
+    fun firstSyncFirst(): String = problem("Do the first sync first", "Cloud Saves > Sync Now")
+
+    fun cleanUpRunning(): String = problem("Clean Up Save Names is running", "Answer again when it has finished")
+
+    fun stateInSlot(slot: String, title: String): String = news("State is in slot $slot", fit(title))
+
+    fun pullFailed(why: String?): String = problem("Couldn't pull it", reason(why))
+
+    fun restored(title: String): String = news("Cloud save restored", fit(title))
+
+    fun restoreFailed(why: String?): String = problem("Couldn't restore the cloud save", reason(why))
+
+    fun using(title: String): String = news("Using the cloud save", fit(title))
+
+    /** The counts of a states-only run. Anything beyond up and down is a problem notice, so it is not dropped. */
+    fun statesSummary(report: StateReport): String {
+        val up = report.pushed.size + report.manualPushed.size
+        val down = report.pulled.size + report.manualPulled.size
+        val moved = listOfNotNull(if (up > 0) "$up up" else null, if (down > 0) "$down down" else null)
+        val title = when {
+            moved.isNotEmpty() -> "States: " + moved.joinToString(", ")
+            else -> "No save states moved"
+        }
+        val other = ArrayList<String>()
+        if (report.errors.isNotEmpty()) other.add("${report.errors.size} failed")
+        if (report.asked.isNotEmpty()) other.add("${report.asked.size} to choose")
+        report.stopped?.let {
+            other.add((if (it == CancelToken.Reason.TIMED_OUT) "timed out" else "cancelled") + ", ${report.left} left")
+        }
+        if (report.problems > 0) other.add("${report.problems} not finished")
+        if (report.waiting.isNotEmpty()) other.add("${report.waiting.size} waiting")
+        if (report.skipped.isNotEmpty()) other.add("${report.skipped.size} left alone")
+        if (report.paused.isNotEmpty()) other.add("${report.paused.size} paused")
+        return if (other.isEmpty()) news(title) else problem(title, other.joinToString(", "))
+    }
+}
+
 /** Texts of the Cloud Saves page and its toasts. */
 internal object CloudUiText {
-    /** The saves part used up the time cap: the save states wait for the next run. */
-    const val STATES_SKIPPED = "Save states not synced: the time cap is used up. Press SYNC NOW to continue."
-
     /**
      * Do the save states follow the saves part of a SYNC NOW? Not after a cancel or a time cap (the toast says
      * "press SYNC NOW to continue"), and not when the cap is used up; the states get what is left of one cap.
@@ -61,9 +176,8 @@ internal object CloudUiText {
     const val NOT_CHECKED = "Cloud saves not checked"
 
     /** The launch check (or USE CLOUD SAVE) found a choice to make: the cloud save was not used. */
-    fun needsChoiceToast(title: String): String =
-        "The cloud save for $title was not used: it needs your choice " +
-            "(Settings > Library > Cloud Saves > CHOOSE SAVES)."
+    fun needsChoiceToast(): String =
+        CloudNotices.problem("Cloud save not used: needs your choice", "Library > Saves > Cloud Saves")
     const val BLOCKED = "Save and Eject first, then sync."
     const val HTTPS_HELP = "Use the https:// address that 'tailscale serve' gives your PC " +
         "(https://<pc>.<tailnet>.ts.net/, see tools/save-server/README.md)."
@@ -229,7 +343,7 @@ internal object CloudUiText {
         }
         if (pendingConflicts > 0 && !interactive) {
             parts.add("$pendingConflicts cloud save${if (pendingConflicts == 1) "" else "s"} need your choice: " +
-                "Settings > Library > Cloud Saves.")
+                "Library > Saves > Cloud Saves.")
         }
         return if (parts.isEmpty()) null else parts.joinToString(" ")
     }
@@ -289,18 +403,18 @@ internal object CloudUiText {
         CloudSync.REASON_ORDER.filter { it in c.notes && it != c.reason }.joinToString("") { " Also: " + reasonText(it) }
 
     /**
-     * 3.0.20 (G): the one-line toast when the launch check ended NotChecked. [budgetMs] is the
-     * LAUNCH CHECK BUDGET in use.
+     * 3.0.20 (G): the notice when the launch check ended NotChecked. [budgetMs] is the
+     * LAUNCH CHECK BUDGET in use. A problem, as before: the game starts unchecked.
      */
     fun notCheckedToast(why: NotCheckedWhy, budgetMs: Long): String {
         val cause = when (why) {
-            NotCheckedWhy.UNREACHABLE -> "server did not answer in ${LaunchBudget.text(budgetMs)}"
+            NotCheckedWhy.UNREACHABLE -> "no answer in ${LaunchBudget.text(budgetMs)}"
             NotCheckedWhy.BUSY -> "another sync was running"
             NotCheckedWhy.ERROR -> "the check failed"
             NotCheckedWhy.MANUAL -> "sync mode is Manual"
             NotCheckedWhy.WAIT_OFF -> "Wait for cloud check is off"
         }
-        return "Cloud check skipped ($cause); your save is compared when you exit."
+        return CloudNotices.problem("Cloud check skipped: $cause", CloudNotices.COMPARED_AT_EXIT)
     }
 
     /** 3.0.20 (G): the Cloud Saves page's "last launch check" line (stored as [CloudPrefs.lastLaunchCheck]). */
@@ -361,9 +475,12 @@ internal object CloudUiText {
     }
 
     fun stateResolved(r: fyi.slot.konkr.saves.cloud.CloudStates.StateResolve, title: String): String = when (r) {
-        fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Done -> "Done: $title's save state."
-        fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Stale -> "$title's save state changed meanwhile; the next sync looks again."
-        is fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Failed -> "Couldn't apply the choice for $title's save state: ${r.message}"
+        fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Done ->
+            CloudNotices.news("Done", CloudNotices.fit(title, suffix = "'s save state"))
+        fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Stale ->
+            CloudNotices.problem(CloudNotices.fit(title, suffix = " changed meanwhile"), "The next sync looks again")
+        is fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Failed ->
+            CloudNotices.problem("Couldn't apply the choice", CloudNotices.gameReason(title, r.message))
     }
 
     /** L2: the confirmation after a state card was tapped. */
@@ -374,7 +491,7 @@ internal object CloudUiText {
     }
 
     fun stateAskedToast(title: String): String =
-        "The save state of $title changed here and in the cloud: choose one (Settings > Library > Cloud Saves > CHOOSE SAVES)."
+        "The save state of $title changed here and in the cloud: choose one (Library > Saves > Cloud Saves > CHOOSE SAVES)."
 
     /** 3.0.20 (H/I): the confirmation after a card was tapped. */
     fun cardConfirm(c: CloudConflict, cloud: Boolean): String = if (cloud) {
@@ -492,9 +609,11 @@ internal object CloudUiText {
             "(use save_server.py)."
 
     fun resolved(result: ResolveResult, title: String): String = when (result) {
-        ResolveResult.Done -> "Done: $title."
-        ResolveResult.Stale -> "$title changed meanwhile; the next sync asks again."
-        is ResolveResult.Failed -> "Couldn't apply the choice for $title: ${result.message}"
+        ResolveResult.Done -> CloudNotices.news("Done", CloudNotices.fit(title))
+        ResolveResult.Stale ->
+            CloudNotices.problem(CloudNotices.fit(title, suffix = " changed meanwhile"), "The next sync asks again")
+        is ResolveResult.Failed ->
+            CloudNotices.problem("Couldn't apply the choice", CloudNotices.gameReason(title, result.message))
     }
 
     /** G2: the conflict dialog's / report's button. */
@@ -506,13 +625,16 @@ internal object CloudUiText {
             "The save it has now is backed up first, so this can be undone in Save Backups. " +
             "With cloud sync on for this game, the next sync uploads the restored save (the cloud copy is kept in _versions)."
 
-    /** G2: what RESTORE PREVIOUS did. */
+    /** G2: what RESTORE PREVIOUS did. A warning with the restore makes it a problem notice. */
     fun restorePreviousResult(result: fyi.slot.konkr.saves.cloud.PreviousSave.Result, title: String): String = when (result) {
         fyi.slot.konkr.saves.cloud.PreviousSave.Result.NoPrevious ->
-            "$title has no save from before a cloud download to put back."
-        is fyi.slot.konkr.saves.cloud.PreviousSave.Result.Done ->
-            "Restored the previous save of $title." + (result.warning?.let { " ($it)" } ?: "")
-        is fyi.slot.konkr.saves.cloud.PreviousSave.Result.Failed -> "Couldn't restore the previous save of $title: ${result.message}"
+            CloudNotices.news("No earlier save to put back", CloudNotices.fit(title))
+        is fyi.slot.konkr.saves.cloud.PreviousSave.Result.Done -> result.warning.let { warning ->
+            if (warning == null) CloudNotices.news("Previous save restored", CloudNotices.fit(title))
+            else CloudNotices.problem("Previous save restored", CloudNotices.gameReason(title, warning))
+        }
+        is fyi.slot.konkr.saves.cloud.PreviousSave.Result.Failed ->
+            CloudNotices.problem("Couldn't restore the previous save", CloudNotices.gameReason(title, result.message))
     }
 
     /** G5: the per-game row in Save Backups. */

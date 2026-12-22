@@ -82,7 +82,7 @@ internal class SharedPrefsStore(private val prefs: SharedPreferences) : KeyValue
 }
 
 /**
- * Cloud save sync on Android (task G, WG5): the Cloud Saves page (Settings > Library, UI
+ * Cloud save sync on Android (task G, WG5): the Cloud Saves page (Library > Saves, UI
  * action 57), the first-sync plan, the Keep cloud / Keep this device / Keep both question, the
  * check before a launch, the push after an eject and the background sync after a library scan.
  *
@@ -193,7 +193,7 @@ internal class CloudUi(
             override fun togglePause(game: LibraryGame): String {
                 val paused = !prefs.isPaused(game.core, game.saveStem)
                 if (!prefs.setPaused(game.core, game.saveStem, paused)) {
-                    toast("This game's save name cannot be stored for a pause.")
+                    toast(CloudNotices.problem("Can't pause this game", "Its save name can't be stored"))
                 } else {
                     Log.i(TAG, "Cloud saves: ${game.core}/${game.saveStem} ${if (paused) "paused" else "resumed"}")
                     toast(CloudUiText.pauseToast(paused, game.title))
@@ -354,6 +354,9 @@ internal class CloudUi(
 
     private fun redact(text: String): String = Redact.apply(text, prefs.secrets())
 
+    /** For a notice that carries a free-text reason: no credentials, and no server address either. */
+    private fun scrub(text: String): String = CloudNotices.reason(redact(text), CloudUiText.hostOf(prefs.url))
+
     /** One dialog. B (or any dismissal that is not a [go]) runs [onExit]. */
     private inner class Screen(title: String, message: String, private val onExit: () -> Unit, scrollButtons: Boolean = false) {
         private var moving = false
@@ -445,7 +448,7 @@ internal class CloudUi(
 
     // --- the Cloud Saves page (action 57) ------------------------------------------------------
 
-    /** Settings > Library > Cloud Saves. Call on the UI thread. */
+    /** Library > Saves > Cloud Saves. Call on the UI thread. */
     fun showPage() {
         // The status needs the save index (a file read on first use): gather it off the UI thread.
         gameLoader.execute {
@@ -646,7 +649,7 @@ internal class CloudUi(
             result("TEST CONNECTION", problem)
             return
         }
-        toast("Testing ${CloudUiText.hostOf(url)}...")
+        toast("Testing the server...")
         network("connection test") {
             val dav = WebDavClient(url, prefs.user, prefs.password)
             val sentAt = System.currentTimeMillis()
@@ -694,9 +697,9 @@ internal class CloudUi(
 
     private fun syncNow() {
         when {
-            isPlaying() -> toast(CloudUiText.BLOCKED)
-            !prefs.enabled -> toast("Sync mode is OFF: choose MANUAL or AUTOMATIC (OPTIONS).")
-            prefs.url.isEmpty() || prefs.user.isEmpty() -> toast("Set the server and login first.")
+            isPlaying() -> toast(CloudNotices.ejectFirst())
+            !prefs.enabled -> toast(CloudNotices.problem("Sync mode is Off", "Change it in Options"))
+            prefs.url.isEmpty() || prefs.user.isEmpty() -> toast(CloudNotices.problem("Set the server and login first"))
             CloudUiText.urlProblem(prefs.url) != null -> result(CloudUiText.TITLE, CloudUiText.urlProblem(prefs.url)!!)
             else -> {
                 toast("Syncing cloud saves... (Cloud Saves page: CANCEL SYNC stops it)")
@@ -715,7 +718,7 @@ internal class CloudUi(
     /** CANCEL SYNC: stops every cloud run in progress, in-flight requests included. Never blocks. */
     private fun cancelSync() {
         val n = CloudRuns.control.cancelAll()
-        toast(if (n > 0) "Cancelling the sync..." else "No sync is running.")
+        toast(if (n > 0) CloudNotices.news("Cancelling the sync") else CloudNotices.flash("No sync is running"))
     }
 
     /** On the network thread. */
@@ -731,7 +734,7 @@ internal class CloudUi(
             // Cut off before it could list the server: nothing was changed.
             val text = SyncTimeouts.stoppedText(stoppedBy, prefs.syncTimeoutMs, 0, 0).replace(": 0 saves synced, 0 left, press", ": press")
             prefs.lastStatus = text
-            toast(text)
+            toast(CloudNotices.syncStopped(stoppedBy, prefs.syncTimeoutMs))
             return
         }
         CloudUiText.statusAfter(outcome, now())?.let { prefs.lastStatus = it }
@@ -753,10 +756,10 @@ internal class CloudUi(
                 val statesLine = states.firstSyncPlanText(library)
                 ui { firstSyncPlan(outcome.plan, statesLine) }
             }
-            SyncOutcome.GameRunning -> if (interactive) toast(CloudUiText.BLOCKED)
-            SyncOutcome.AlreadyRunning -> if (interactive) toast("A cloud sync is already running.")
+            SyncOutcome.GameRunning -> if (interactive) toast(CloudNotices.ejectFirst())
+            SyncOutcome.AlreadyRunning -> if (interactive) toast(CloudNotices.alreadyRunning())
             SyncOutcome.NotStarted -> {}
-            is SyncOutcome.Unreachable -> if (interactive) toast(redact("Couldn't sync: ${CloudUiText.describe(outcome.failure)}."))
+            is SyncOutcome.Unreachable -> if (interactive) toast(CloudNotices.syncFailed(outcome.failure))
         }
     }
 
@@ -830,7 +833,7 @@ internal class CloudUi(
      */
     private fun restorePrevious(game: LibraryGame, currentSha: String?, back: () -> Unit) {
         if (isPlaying()) {
-            toast(CloudUiText.BLOCKED)
+            toast(CloudNotices.ejectFirst())
             back()
             return
         }
@@ -845,7 +848,7 @@ internal class CloudUi(
             }
             ui {
                 if (info == null) {
-                    toast(CloudUiText.restorePreviousResult(PreviousSave.Result.NoPrevious, game.title))
+                    toast(CloudNotices.redacted(CloudUiText.restorePreviousResult(PreviousSave.Result.NoPrevious, game.title), ::scrub))
                     back()
                 } else {
                     val size = info.files.firstOrNull { it.ext == "srm" }?.size ?: info.totalSize
@@ -873,7 +876,7 @@ internal class CloudUi(
                 PreviousSave.Result.Failed(e.javaClass.simpleName)
             }
             Log.i(TAG, "Cloud saves: restore previous ${game.title}: $result")
-            toast(CloudUiText.restorePreviousResult(result, game.title))
+            toast(CloudNotices.redacted(CloudUiText.restorePreviousResult(result, game.title), ::scrub))
             ui { back() }
         }
     }
@@ -894,7 +897,7 @@ internal class CloudUi(
     private fun handRefusal(playing: Boolean): String? = when {
         playing || isPlaying() -> CloudUiText.BLOCKED
         CloudRuns.control.exclusiveHeld -> "Clean Up Save Names is working; try again when it has finished."
-        prefs.url.isEmpty() || prefs.user.isEmpty() -> "Set the server and login first (Settings > Library > Cloud Saves)."
+        prefs.url.isEmpty() || prefs.user.isEmpty() -> "Set the server and login first (Library > Saves > Cloud Saves)."
         CloudUiText.urlProblem(prefs.url) != null -> CloudUiText.urlProblem(prefs.url)
         else -> null
     }
@@ -925,7 +928,7 @@ internal class CloudUi(
         network("sync this game") {
             val e = engine(anyMode = true) ?: return@network
             if (e.sync.isFirstSync()) {
-                toast(CloudUiText.FIRST_SYNC_FIRST)
+                toast(CloudNotices.firstSyncFirst())
                 return@network
             }
             runCapped {
@@ -944,11 +947,11 @@ internal class CloudUi(
                             }
                         }
                     }
-                    SyncOutcome.GameRunning -> toast(CloudUiText.BLOCKED)
-                    SyncOutcome.AlreadyRunning -> toast("A cloud sync is already running.")
-                    SyncOutcome.NotStarted -> toast(CloudUiText.FIRST_SYNC_FIRST)
-                    is SyncOutcome.Unreachable -> toast(redact("Couldn't sync: ${CloudUiText.describe(outcome.failure)}."))
-                    is SyncOutcome.NeedsFirstSyncConfirmation -> toast(CloudUiText.FIRST_SYNC_FIRST)
+                    SyncOutcome.GameRunning -> toast(CloudNotices.ejectFirst())
+                    SyncOutcome.AlreadyRunning -> toast(CloudNotices.alreadyRunning())
+                    SyncOutcome.NotStarted -> toast(CloudNotices.firstSyncFirst())
+                    is SyncOutcome.Unreachable -> toast(CloudNotices.syncFailed(outcome.failure))
+                    is SyncOutcome.NeedsFirstSyncConfirmation -> toast(CloudNotices.firstSyncFirst())
                 }
             }
         }
@@ -986,7 +989,8 @@ internal class CloudUi(
             }
             when (val s = listed.first) {
                 is DavFailure -> {
-                    toast(redact("Couldn't read the cloud copies: ${CloudUiText.describe(s)}."))
+                    Log.i(TAG, redact("Cloud saves: cloud copies of ${game.title} unreadable: $s"))
+                    toast(CloudNotices.copiesUnreadable(s))
                     ui { back() }
                 }
                 is DavOk -> ui { copiesPage(game, s.value, listed.second, here?.takeIf { !it.isDir }?.let { it.size to it.mtime }, back) }
@@ -1032,7 +1036,7 @@ internal class CloudUi(
         screen("PULL THIS SAVE", why + CloudUiText.pullCopyQuestion(game.title, copy) { timeText(it) }, onExit = back) {
             go(if (confirmed) "PULL ANYWAY" else "PULL") {
                 if (isPlaying()) {
-                    toast(CloudUiText.BLOCKED)
+                    toast(CloudNotices.ejectFirst())
                     back()
                     return@go
                 }
@@ -1044,11 +1048,11 @@ internal class CloudUi(
                             confirmPullCopy(game, copy, back, confirmed = true, why = CloudUiText.pullGuardText(r.reasons) + " ")
                         }
                         CloudSync.PullCopyResult.Done -> {
-                            toast("That cloud copy is on this device now. RESTORE PREVIOUS (Save Backups) puts your previous save back.")
+                            toast(CloudNotices.news("Cloud copy is on this device", "Undo: Save Backups > Restore Previous"))
                             ui { back() }
                         }
                         is CloudSync.PullCopyResult.Failed -> {
-                            toast(redact("Couldn't pull it: ${r.message}"))
+                            toast(CloudNotices.redacted(CloudNotices.pullFailed(r.message), ::scrub))
                             ui { back() }
                         }
                     }
@@ -1063,7 +1067,7 @@ internal class CloudUi(
         screen("PULL THIS STATE", question, onExit = back) {
             go(if (unknownRom) "PULL ANYWAY" else "PUT IN A STATE SLOT") {
                 if (isPlaying()) {
-                    toast(CloudUiText.BLOCKED)
+                    toast(CloudNotices.ejectFirst())
                     back()
                     return@go
                 }
@@ -1073,7 +1077,10 @@ internal class CloudUi(
                         ui { confirmPullState(game, copy, back, unknownRom = true) } // E2: the second, named confirmation
                         return@network
                     }
-                    toast(if (slot != null) "The state is in slot ${CloudUiText.slotName(slot)} of ${game.title}." else redact("Couldn't pull it: $why."))
+                    toast(
+                        if (slot != null) CloudNotices.stateInSlot(CloudUiText.slotName(slot), game.title)
+                        else CloudNotices.redacted(CloudNotices.pullFailed(why), ::scrub),
+                    )
                     ui { back() }
                 }
             }
@@ -1233,18 +1240,18 @@ internal class CloudUi(
     private fun resolveState(list: List<Pair<LibraryGame, fyi.slot.konkr.saves.cloud.StateIndex.Question>>, index: Int, keepCloud: Boolean) {
         val (game, q) = list[index]
         if (isPlaying()) {
-            toast(CloudUiText.BLOCKED)
+            toast(CloudNotices.ejectFirst())
             return
         }
         if (CloudRuns.control.exclusiveHeld) {
-            toast("Clean Up Save Names is working; answer again when it has finished.")
+            toast(CloudNotices.cleanUpRunning())
             return
         }
         network("state choice") {
             val r = runCapped { states.resolveStateQuestion(game, q, keepCloud) }
             Log.i(TAG, redact("Cloud saves: state of ${game.title} -> ${if (keepCloud) "cloud" else "this device"}: $r"))
             engine(anyMode = true)?.let { CloudStatusHub.machine.setPending(pendingCount(it.sync)) }
-            toast(redact(CloudUiText.stateResolved(r, game.title)))
+            toast(CloudNotices.redacted(CloudUiText.stateResolved(r, game.title), ::scrub))
             ui { stateFlow(list, index + 1) }
         }
     }
@@ -1275,26 +1282,26 @@ internal class CloudUi(
     private fun resolve(list: List<CloudConflict>, index: Int, resolution: Resolution) {
         val c = list[index]
         if (isPlaying()) {
-            toast(CloudUiText.BLOCKED)
+            toast(CloudNotices.ejectFirst())
             return
         }
         // E5: not while Clean Up Save Names works (it renames what the answer would write).
         if (CloudRuns.control.exclusiveHeld) {
-            toast("Clean Up Save Names is working; answer again when it has finished.")
+            toast(CloudNotices.cleanUpRunning())
             return
         }
         network("conflict choice") {
             // U1: a question from SYNC THIS GAME can be answered in any Sync Mode (OFF included).
             val e = engine(anyMode = true)
             if (e == null) {
-                toast("Cloud sync is off or not set up.")
+                toast(CloudNotices.problem("Cloud sync is off or not set up"))
                 return@network
             }
             // E5: inside a run (the read side of the Clean Up gate, SYNC TIMEOUT, CANCEL SYNC), in every Sync Mode.
             val r = runCapped { e.sync.resolve(c, resolution) }
             CloudStatusHub.machine.setPending(pendingCount(e.sync))
             Log.i(TAG, redact("Cloud saves: ${c.game.title} ${c.key.ext} -> $resolution: $r"))
-            toast(redact(CloudUiText.resolved(r, c.game.title)))
+            toast(CloudNotices.redacted(CloudUiText.resolved(r, c.game.title), ::scrub))
             ui { conflictsFlow(list, index + 1) }
         }
     }
@@ -1366,13 +1373,13 @@ internal class CloudUi(
                 is CloudMissingSave.Result.Restored -> {
                     Log.i(TAG, "Cloud saves: restored ${game.title} at launch, ${missing.keys.size} files, " +
                         "base ${if (missing.baseRecorded) "recorded" else "not recorded"}")
-                    toast("Restored the cloud save for ${game.title}.")
+                    toast(CloudNotices.restored(game.title))
                     noteLaunch(game.title, null)
                     return
                 }
                 is CloudMissingSave.Result.Failed -> {
                     Log.w(TAG, "Cloud saves: restore at launch failed: ${missing.message}")
-                    toast("Couldn't restore the cloud save: ${missing.message}")
+                    toast(CloudNotices.redacted(CloudNotices.restoreFailed(missing.message), ::scrub))
                     note(declined = false)
                     noteLaunch(game.title, NotCheckedWhy.ERROR)
                     return
@@ -1405,7 +1412,7 @@ internal class CloudUi(
                 }
                 is LaunchCheck.Pulled -> {
                     CloudStatusHub.machine.succeeded()
-                    toast("Using the cloud save for ${game.title} (it changed on another device).")
+                    toast(CloudNotices.news("Using the cloud save", "It changed on another device"))
                     noteLaunch(game.title, null)
                 }
                 is LaunchCheck.Offer -> {
@@ -1414,7 +1421,7 @@ internal class CloudUi(
                 }
                 is LaunchCheck.Asks -> {
                     CloudStatusHub.machine.setPending(pendingCount(e.sync))
-                    toast(CloudUiText.needsChoiceToast(game.title))
+                    toast(CloudUiText.needsChoiceToast())
                     noteLaunch(game.title, null)
                 }
             }
@@ -1488,7 +1495,7 @@ internal class CloudUi(
             return when (r) {
                 is CloudMissingSave.Result.Restored -> {
                     launchFlags.set(LaunchFlags(game.core, game.saveStem, cloudRestored = true))
-                    toast("Restored the cloud save for ${game.title}.")
+                    toast(CloudNotices.restored(game.title))
                     true
                 }
                 CloudMissingSave.Result.Declined -> {
@@ -1525,12 +1532,15 @@ internal class CloudUi(
         }
         // The same download the "wait" check does (forLaunch: allowed inside the launch window).
         when (val check = sync.launchCheck(game, waitForCloud = true)) {
-            is LaunchCheck.Pulled -> toast("Using the cloud save for ${game.title}.")
-            is LaunchCheck.NotChecked -> toast("Couldn't get the cloud save. ${CloudUiText.notCheckedToast(check.why, prefs.launchBudgetMs)}")
+            is LaunchCheck.Pulled -> toast(CloudNotices.using(game.title))
+            is LaunchCheck.NotChecked -> {
+                Log.i(TAG, "Cloud saves: ${game.title}: offered save not fetched (${check.why})")
+                toast(CloudNotices.problem("Couldn't get the cloud save", CloudNotices.COMPARED_AT_EXIT))
+            }
             is LaunchCheck.Asks -> {
                 // Same as beforeLaunch: the player said yes, but the files now need a choice.
                 CloudStatusHub.machine.setPending(pendingCount(sync))
-                toast(CloudUiText.needsChoiceToast(game.title))
+                toast(CloudUiText.needsChoiceToast())
             }
             else -> {}
         }

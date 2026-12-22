@@ -49,6 +49,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import fyi.slot.konkr.saves.cloud.Redact
 import fyi.slot.konkr.ui.SlotNotice
 
 /** "Sync save states" (3.0.18): ON by default once cloud sync is set up (Andrew asked for it). */
@@ -542,6 +543,11 @@ internal class CloudStatesUi(
         if (Looper.myLooper() === Looper.getMainLooper()) block() else uiHandler.post { block() }
     }
 
+    /** A failure's words for a notice: no credentials and no server address. */
+    private fun failureText(e: Exception): String = CloudNotices.reason(
+        Redact.apply(e.message ?: e.javaClass.simpleName, prefs.secrets()), CloudUiText.hostOf(prefs.url),
+    )
+
     private fun toast(text: String) = ui {
         if (!activity.isDestroyed && !activity.isFinishing) {
             SlotNotice.show(text)
@@ -584,7 +590,7 @@ internal class CloudStatesUi(
         // never gets here: CloudUi.syncAll skips the states then), not a second full cap.
         val budget = CancelScope.current()?.remainingMs()
         if (budget != null && budget < 1_000L) {
-            toast(CloudUiText.STATES_SKIPPED)
+            toast(CloudNotices.problem("States not synced: time cap reached", "Press Sync Now to continue"))
             onDone?.invoke(null)
             return
         }
@@ -704,8 +710,8 @@ internal class CloudStatesUi(
             return
         }
         if (!offer.downloaded) toast("Downloading the save state...")
-        if (e.acceptOffer(offer)) toast("Resuming from the cloud save state.")
-        else toast("Couldn't get the cloud save state; starting as usual.")
+        if (e.acceptOffer(offer)) toast(CloudNotices.news("Resuming from the cloud state"))
+        else toast(CloudNotices.problem("Couldn't get the cloud state", "Starting as usual"))
     }
 
     /** A launch that used a cloud state: look for the native "did not load" note a few seconds in. */
@@ -737,8 +743,7 @@ internal class CloudStatesUi(
             Log.w(TAG, "Cloud state of ${game.title} did not load on this device")
             pendingUndo = game.uri
             if (!exited) {
-                toast("The cloud save state didn't load here, so ${game.title} started from its save. " +
-                    "When you eject, slot. offers to put this device's previous state back.")
+                toast(CloudNotices.problem("Cloud state didn't load", "Started from the save. Eject to undo"))
             }
         }
         if (exited) {
@@ -789,7 +794,7 @@ internal class CloudStatesUi(
     fun undoLast() {
         gameLoader.execute {
             val (game, backup) = local.undoable() ?: run {
-                toast("No cloud save state to undo.")
+                toast(CloudNotices.flash("No cloud state to undo"))
                 return@execute
             }
             undo(game, backup)
@@ -798,7 +803,7 @@ internal class CloudStatesUi(
 
     private fun undo(game: LibraryGame, backup: File) {
         if (isPlaying()) {
-            toast("Save and Eject first.")
+            toast(CloudNotices.ejectFirst())
             return
         }
         try {
@@ -806,10 +811,10 @@ internal class CloudStatesUi(
             local.undo(game, backup)
             // Not taken again by itself: the cloud state stays on the server for the other devices.
             engine()?.let { e -> background("forget the undone state") { e.forgetUndone(game) } }
-            toast("This device's previous save state for ${game.title} is back.")
+            toast(CloudNotices.news("Previous state is back", CloudNotices.fit(game.title)))
         } catch (e: Exception) {
             Log.w(TAG, "Cloud state undo failed", e)
-            toast("Couldn't put the previous state back: ${e.message ?: e.javaClass.simpleName}")
+            toast(CloudNotices.problem("Couldn't put the state back", failureText(e)))
         }
     }
 
@@ -975,7 +980,7 @@ internal class CloudStatesUi(
                 moving = true
                 d.dismiss()
                 if (playing || isPlaying()) {
-                    toast("Save and Eject first, then restore an autosave.")
+                    toast(CloudNotices.ejectFirst())
                     back()
                 } else {
                     confirmAutosave(game, e, back)
@@ -1009,10 +1014,11 @@ internal class CloudStatesUi(
                     if (isPlaying()) throw java.io.IOException("a game is running")
                     localIo.markCurrentThread()
                     local.restoreAutosave(game, e)
-                    toast("The autosave of ${autosaveTime(e.madeMs)} is back for ${game.title}.")
+                    toast(CloudNotices.news(
+                        "Autosave restored", CloudNotices.fit(game.title, suffix = ", ${autosaveTime(e.madeMs)}")))
                 } catch (x: Exception) {
                     Log.w(TAG, "Restore autosave failed", x)
-                    toast("Couldn't restore the autosave: ${x.message ?: x.javaClass.simpleName}")
+                    toast(CloudNotices.problem("Couldn't restore the autosave", failureText(x)))
                 }
                 ui { back() }
             }
@@ -1040,7 +1046,7 @@ internal class CloudStatesUi(
         prefs.lastStatus = prefs.lastStatus.substringBefore(" | ") + " | " + report.summary()
         if (!toast) return
         if (interactive || report.pulled.isNotEmpty() || report.errors.isNotEmpty()) {
-            if (!report.isEmpty || interactive) toast(report.summary().replaceFirstChar { it.uppercase() } + ".")
+            if (!report.isEmpty || interactive) toast(CloudNotices.statesSummary(report))
         }
     }
 

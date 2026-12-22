@@ -27,6 +27,8 @@ import fyi.slot.konkr.saves.testutil.FakeLocator
 import fyi.slot.konkr.saves.testutil.FakeWebDav
 import fyi.slot.konkr.saves.testutil.MemorySaveStore
 import fyi.slot.konkr.saves.testutil.testGame
+import fyi.slot.konkr.ui.Notice
+import fyi.slot.konkr.ui.NoticeKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -117,9 +119,10 @@ class CloudUiLogicTest {
     }
 
     @Test fun aChoiceNeededAtLaunchOrAfterUseCloudSaveHasOneToast() {
-        val t = CloudUiText.needsChoiceToast("Zelda")
-        assertEquals("The cloud save for Zelda was not used: it needs your choice " +
-            "(Settings > Library > Cloud Saves > CHOOSE SAVES).", t)
+        val n = Notice.parse(CloudUiText.needsChoiceToast())
+        assertEquals(NoticeKind.PROBLEM, n.kind)
+        assertEquals("Cloud save not used: needs your choice", n.title)
+        assertEquals("Library > Saves > Cloud Saves", n.hint)
     }
 
     @Test fun aNewServerOrUserNeedsTheTypedPassword() {
@@ -330,10 +333,10 @@ class CloudUiLogicTest {
             assertTrue(CloudUiText.reasonText(r).isNotEmpty())
             CloudUiText.conflict(fresh.copy(reason = r, notes = emptySet())) { "" } // every reason has wording
         }
-        assertEquals(
-            "Cloud check skipped (server did not answer in 5 s); your save is compared when you exit.",
-            CloudUiText.notCheckedToast(fyi.slot.konkr.saves.cloud.NotCheckedWhy.UNREACHABLE, 5_000L),
-        )
+        val skipped = Notice.parse(CloudUiText.notCheckedToast(fyi.slot.konkr.saves.cloud.NotCheckedWhy.UNREACHABLE, 5_000L))
+        assertEquals(NoticeKind.PROBLEM, skipped.kind)
+        assertEquals("Cloud check skipped: no answer in 5 s", skipped.title)
+        assertEquals("Your save is compared when you exit", skipped.hint)
         assertTrue(CloudUiText.launchResult(fyi.slot.konkr.saves.cloud.NotCheckedWhy.MANUAL, 2_000L).contains("MANUAL"))
         assertTrue(CloudUiText.launchResult(fyi.slot.konkr.saves.cloud.NotCheckedWhy.WAIT_OFF, 2_000L).contains("wait off"))
         assertTrue(CloudUiText.launchResult(fyi.slot.konkr.saves.cloud.NotCheckedWhy.BUSY, 2_000L).contains("busy"))
@@ -392,7 +395,10 @@ class CloudUiLogicTest {
         val (d, c) = CloudUiText.stateQuestionCards(q, "KPA") { "T$it" }
         assertEquals(listOf("THIS DEVICE'S STATE (KPA)", "Made T5 · 2 KiB"), d)
         assertEquals(listOf("CLOUD STATE (from Odin)", "Made T7 · 4 KiB"), c)
-        assertTrue(CloudUiText.stateResolved(fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Stale, "Zelda").contains("next sync"))
+        val stale = Notice.parse(CloudUiText.stateResolved(fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Stale, "Zelda"))
+        assertEquals(NoticeKind.PROBLEM, stale.kind)
+        assertEquals("Zelda changed meanwhile", stale.title)
+        assertTrue(stale.hint.contains("next sync"))
         assertTrue(CloudUiText.stateAskedToast("Zelda").contains("CHOOSE SAVES"))
     }
 }
