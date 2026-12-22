@@ -66,9 +66,23 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         const val K_LAUNCH_BUDGET = "launchBudgetMs"
         const val K_LAUNCH_CHECK = "lastLaunchCheck"
         const val K_SYNC_NOTES = "syncNotes"
+        const val K_FIRST_SYNC = "firstSyncDone"
         /** Lines kept in [syncNotes]. */
         const val SYNC_NOTES = 6
     }
+
+    /**
+     * Whether the first sync with this server is over. Null = never stored (an install from before the flag): the
+     * engine then goes by the sync bases. When the account changes store FALSE, before the new address: with null, a base
+     * of the old server that was not cleared yet (a crash, a failed write) would say that the first sync is over.
+     */
+    var firstSyncDone: Boolean?
+        get() = when (store.getString(K_FIRST_SYNC)) {
+            "true" -> true
+            "false" -> false
+            else -> null
+        }
+        set(value) = if (value == null) store.remove(K_FIRST_SYNC) else store.putString(K_FIRST_SYNC, value.toString())
 
     /** Server address, stored trimmed; trailing slashes are dropped. */
     var url: String

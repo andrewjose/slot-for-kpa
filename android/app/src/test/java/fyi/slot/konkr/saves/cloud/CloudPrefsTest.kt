@@ -149,4 +149,16 @@ class CloudPrefsTest {
         p.clearCredentials()
         assertNull(p.preconditions)
     }
+
+    @Test fun firstSyncFlagIsAbsentUntilStored() {
+        val store = MemoryKeyValueStore()
+        val prefs = CloudPrefs(store)
+        assertNull(prefs.firstSyncDone)
+        prefs.firstSyncDone = false
+        assertEquals(false, CloudPrefs(store).firstSyncDone)
+        prefs.firstSyncDone = true
+        assertEquals(true, CloudPrefs(store).firstSyncDone)
+        prefs.firstSyncDone = null
+        assertNull(CloudPrefs(store).firstSyncDone)
+    }
 }
