@@ -686,6 +686,12 @@ Agreed between packages:
   - `RomTransferGate.gameLoaded` stays WP8's own.
   - For 7b: the ROM icon reads `RomRuntime.checking` and `RomRuntime.work(ctx)` itself, so nothing has to set `RomStatusHub.checking`; put `SyncWork.RomCheck` and `SyncWork.rom(live)` on `SyncActivity` for the NOW row and the notification.
   - Choices made here: a cancelled run waits for the next trigger; a game whose save could not be copied (ST10) is left out of every sync until a later copy works (`CloudPrefs.isUncopied`) and is a line of WAITING FOR YOU; a mode chosen in Options starts 2 s after the last step; what a whole good run left unsent becomes a line instead of endless dots; while something is still expected, another look after 60, 120, then every 300 s; a stopped run shows the plain cloud.
+- As built in WP8, for the owner of `saves/cloud` and WP9:
+  - `CloudUi.onGameExited`, `CloudUi.afterLibraryScan` and `CloudStatesUi.onGameExited` have no callers now. They are still there (WP8 did not edit `saves/cloud`): delete them.
+  - `RomUi` also gets `onForeground` (once `start` has run), `onBackground`, `onNetwork` and `onGameEnded`. The VPN callback needs `setIncludeOtherUidNetworks(true)`.
+  - `exportAfterSave` returns `ExportResult(failures, saveCopied, stateCopied)`. When the save folder could not be read at launch there is no export and so no eject or sleep hook, as before.
+  - Open, in `saves/cloud`: BACK on a restore question leaves `pendingMeter` or `launchFlags` for the next launch (`beforeLaunch` is the only place that clears them). A trigger that arrives while a launch is waiting on a question which then ends in BACK is answered by the next trigger.
+  - Open: `SaveNameCleanup.libraryJson` still takes the plain name from the file name, so a side-by-side disc set is offered no name cleanup (same as before).
 - WP10 offers `SyncKeepAlive.hold/release`, `SyncNotifier.refresh()` and `SyncUploads.run: (() -> Boolean)?`; WP6 sets the last one.
 - `RomUi`: `onForeground()`, `onNetwork()`, `onFoldersChanged()`, constructor argument `chooseRomFolder`.
 - `RomTransferGate.gameLoaded` is added by WP7 and set by WP8.
@@ -706,7 +712,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 - [x] WP6 cloud glue (branch `onboard/wp6`; `CloudAuto`, `CloudOwed`, pages and texts have JVM tests, the Android classes are compiled by Checks only; nothing run on a device); [ ] reviewed
 - [x] WP7 ROM glue (branch `onboard/wp7`; Android classes compiled by Checks only, nothing run on a device)
 - [ ] Round 2 Checks green
-- [ ] WP8 wiring; [ ] reviewed
+- [x] WP8 wiring (branch `onboard/wp8`; pure parts have JVM and cargo tests, the Android wiring is compiled by Checks only, nothing run on a device); [ ] reviewed
 - [ ] Round 3 Checks green
 - [ ] WP9 docs
 - [ ] Test APK built (owner's go), device list below done
