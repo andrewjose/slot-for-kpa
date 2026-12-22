@@ -653,6 +653,14 @@ Agreed between packages:
 - `CloudUi.onBackground()` is called in `onPause` after the suspend export is queued; it decides about the hold. `onGameSuspended(uri, core, stateWritten)` comes from the save-flush drain, like the exit hooks.
 - `states.beforeLaunch` returns `LaunchGo` like the save check; BACK stops the launch.
 - `CloudStates` never calls `CloudSync` except through `saveHold`; `CloudSync` never calls `CloudStates` except through `stateSides`. `sides` and `stateHold` take no engine lock, so the two can never wait for each other.
+- As built in WP1b, for 11 and 6:
+  - `CloudSync(stateSides = { game, askServer -> StateSides })`. `askServer` false: only `localAhead` is used (a download), make no request. `localAhead = null` (unreadable) is an error and replaces nothing here; `cloudAhead = null` goes on. A cloud state the player declined must count as not ahead, or every later upload asks.
+  - A first upload (no save in the cloud) asks too when `cloudAhead`; the page then has no cloud copy to keep (`remoteMissing`).
+  - One question per game: the answer also moves its other one-sided files (`.rtc`, `.nv`, `.mcr`). The first-sync plan does not know about `STATE_AHEAD`; the run after it does.
+  - Snapshot order: `CloudSync.pushSnapshot(game)`, then the state, held by `stateHold(game, gameLoaded = true)`.
+  - Added by the WP1b review, for 11: `sides` must not call this device's own state "cloud ahead": when the server's state is the local one or the one of the pending upload record (a PUT whose answer was lost), `cloudAhead` is false. Nor one this device looked at and left for good (declined, other ROM version, too big). `sides` runs on the game loader at a launch, so its local work goes through the re-entrant `localIo`.
+  - For 6: after KEEP THIS DEVICE on a `STATE_AHEAD` question with `stateAhead = CLOUD`, run the state engine for the game at once; `CloudSync` cannot. It does not ask again for the same state only because WP11's `sides` counts a server state just when it goes with the server's save; keep that rule. A question open in memory is kept when `cloudAhead` is unknown; after a restart it is not, and the upload goes on (old copies in `_versions` and `.a-`).
+  - For 6: `isUnsent` counts only for games in the library that are not paused (a mark of a removed game stays). A snapshot "left for the eject" is not a failure to retry. When the save copy to the folder failed (ST10), no push and no snapshot: they would read the old file and clear the mark. A game with a `.srm` here whose missing extra file (`.nv`, `.mcr`) is only in the cloud, and with newer state play here, stays in `report.held` until the core writes that file: the launch question does not cover it.
 - WP10 offers `SyncKeepAlive.hold/release`, `SyncNotifier.refresh()` and `SyncUploads.run: (() -> Boolean)?`; WP6 sets the last one.
 - `RomUi`: `onForeground()`, `onNetwork()`, `onFoldersChanged()`, constructor argument `chooseRomFolder`.
 - `RomTransferGate.gameLoaded` is added by WP7 and set by WP8.
@@ -680,7 +688,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 
 Added by the states review (2026-12-22, after WP1 to WP5 and WP7 were finished):
 
-- [ ] WP1b save engine for states; [ ] reviewed
+- [x] WP1b save engine for states (branch `onboard/wp1b`); [x] reviewed
 - [x] WP10 notification and keep-alive (branch `onboard/wp10`; JVM tests in Checks, not run on a device)
 - [ ] WP11 state engine; [ ] reviewed
 - [ ] WP7b ROM side of T6 and T8
