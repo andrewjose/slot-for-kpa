@@ -21,6 +21,7 @@ import fyi.slot.konkr.saves.cloud.CloudSync
 import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.FileAction
 import fyi.slot.konkr.saves.cloud.SyncOutcome
+import fyi.slot.konkr.saves.cloud.Side
 import fyi.slot.konkr.saves.cloud.SyncMode
 import fyi.slot.konkr.saves.cloud.SyncReport
 import fyi.slot.konkr.saves.testutil.FakeLocator
@@ -378,6 +379,23 @@ class CloudUiLogicTest {
         assertEquals("No copy in the cloud", CloudUiText.conflictCards(missing, "", null) { "" }.second[1])
         assertTrue(CloudUiText.cardConfirm(missing, cloud = false).contains("uploaded"))
         assertTrue(CloudUiText.conflictHeadline(c).contains("Another device changed the cloud copy"))
+    }
+
+    @Test fun st4TheQuestionSaysWhoPlayedOn() {
+        val g = testGame("Zelda.gba", "mGBA")
+        val here = CloudConflict(g, g.primaryKey, "l", 8192, 1L, "\"e1\"", "r", 8192, 2L, ConflictReason.STATE_AHEAD, stateAhead = Side.DEVICE)
+        val there = here.copy(stateAhead = Side.CLOUD)
+        val own = "You played on here from a save state since the last sync."
+        val other = "Another device played on from a save state since."
+        assertEquals("Zelda: $own", CloudUiText.conflictHeadline(here))
+        assertEquals("Zelda: $other", CloudUiText.conflictHeadline(there))
+        for ((c, text) in listOf(here to own, there to other, there.copy(remoteMissing = true) to other)) {
+            assertTrue(CloudUiText.conflict(c) { "" }.contains(text))
+        }
+        val (device, cloud) = CloudUiText.conflictCards(here, "Odin", "KPA") { "T" }
+        assertEquals("Played on from a save state", device[2])
+        assertEquals(2, cloud.size)
+        assertEquals("Played on from a save state", CloudUiText.conflictCards(there, "Odin", "KPA") { "T" }.second[2])
     }
 
     @Test fun copies320Texts() {

@@ -14,7 +14,7 @@ package fyi.slot.konkr.saves.cloud
  *  - [Next.Now]: start a run (at most one queued). [Next.In]: set the timer and call
  *    [on] with [Trigger.TIMER] when it ends. Each Now or In replaces the timer set before;
  *    [Next.None] leaves it alone (a stale timer is answered with None).
- *  - Report every run with [ended]. A run stopped because a game started is [Result.BUSY].
+ *  - Report the upload after an eject with [exitPushEnded], and every run with [ended]. A run stopped because a game started is [Result.BUSY].
  *  - A game found running when a run is about to start: call [on] with [Trigger.TIMER] and
  *    playing = true instead. It is remembered and answered at [Trigger.GAME_ENDED].
  *
@@ -42,6 +42,7 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
     private var front = true
     private var deferred = false
     private var waiting = false // an In was handed out and nothing has answered it
+    private var pushOwed = false // an exit push failed and no good run has followed
     private var failures = 0
     private var lastGoodMs: Long? = null
     private var lastFullMs: Long? = null
@@ -66,7 +67,7 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
             Trigger.START, Trigger.NETWORK, Trigger.LIBRARY_CHANGED -> true
             Trigger.GAME_ENDED -> deferred
             // failures: going to the back dropped the retry timer.
-            Trigger.RESUME -> deferred || failures > 0 || libraryOwed() || olderThan(lastGoodMs, RESUME_GAP_MS)
+            Trigger.RESUME -> deferred || pushOwed || failures > 0 || libraryOwed() || olderThan(lastGoodMs, RESUME_GAP_MS)
             Trigger.TIMER -> waiting
         }
         return if (due) now() else Next.None
@@ -82,6 +83,7 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
         return when {
             r == Result.OK -> {
                 failures = 0
+                pushOwed = false
                 lastGoodMs = clock()
                 if (full) {
                     lastFullMs = lastGoodMs
@@ -93,12 +95,21 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
             r == Result.PARTIAL && progressed -> Next.Now(full)
             r == Result.UNREACHABLE_NO_NET -> Next.None
             r == Result.BUSY -> retry(BUSY_MS)
-            else -> {
-                val wait = BACKOFF_MS[minOf(failures, BACKOFF_MS.size - 1)]
-                if (failures < BACKOFF_MS.size) failures++
-                retry(wait)
-            }
+            else -> backOff()
         }
+    }
+
+    /**
+     * The upload after an eject (or a sleep) is over; [r] is the worse of its save and its state. A failed one is
+     * retried by a run, which looks at every game marked unsent. A good one says nothing about the other games, so
+     * it does not count as a good run and leaves timer and back-off alone. A timer that is already set stays.
+     */
+    @Synchronized
+    fun exitPushEnded(r: Result): Next {
+        if (r == Result.OK) return Next.None
+        pushOwed = true
+        if (waiting || r == Result.UNREACHABLE_NO_NET) return Next.None
+        return if (r == Result.BUSY) retry(BUSY_MS) else backOff()
     }
 
     /** onPause: forget the timer. No timer is asked for until slot is at the front again. */
@@ -115,6 +126,12 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
         val full = lastFullMs == null || libraryOwed() || olderThan(lastFullMs, FULL_AGE_MS)
         if (full) libraryHanded = libraryAsked
         return Next.Now(full)
+    }
+
+    private fun backOff(): Next {
+        val wait = BACKOFF_MS[minOf(failures, BACKOFF_MS.size - 1)]
+        if (failures < BACKOFF_MS.size) failures++
+        return retry(wait)
     }
 
     private fun retry(ms: Long): Next {

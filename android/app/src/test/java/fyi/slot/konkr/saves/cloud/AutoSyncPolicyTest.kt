@@ -181,4 +181,57 @@ class AutoSyncPolicyTest {
         p.ended(Result.FAILED, true)
         assertEquals(Next.Now(true), on(Trigger.TIMER))
     }
+
+    @Test
+    fun aFailedExitPushIsRetriedWithTheBackOff() {
+        goodStart()
+        assertEquals(Next.In(5_000), p.exitPushEnded(Result.UNREACHABLE))
+        assertEquals(Next.Now(false), on(Trigger.TIMER))
+        assertEquals(Next.In(15_000), p.ended(Result.FAILED, false))
+    }
+
+    @Test
+    fun aGoodExitPushIsNotAGoodRun() {
+        goodStart()
+        now += 30_001
+        assertEquals(Next.None, p.exitPushEnded(Result.OK))
+        assertEquals(Next.Now(false), on(Trigger.RESUME))
+        p.ended(Result.FAILED, false)
+        assertEquals(Next.None, p.exitPushEnded(Result.OK))
+        assertEquals(Next.Now(false), on(Trigger.TIMER)) // the timer of the failed run stays
+        assertEquals(Next.In(15_000), p.ended(Result.FAILED, false)) // and so does its back-off
+    }
+
+    @Test
+    fun anExitPushBehindARunningSyncTriesAgainSoon() {
+        goodStart()
+        assertEquals(Next.In(5_000), p.exitPushEnded(Result.BUSY))
+        assertEquals(Next.None, on(Trigger.TIMER, playing = true))
+        assertEquals(Next.Now(false), on(Trigger.GAME_ENDED))
+    }
+
+    @Test
+    fun aFailedExitPushLeavesATimerAlone() {
+        on(Trigger.START)
+        assertEquals(Next.In(5_000), p.ended(Result.UNREACHABLE, true))
+        assertEquals(Next.None, p.exitPushEnded(Result.UNREACHABLE))
+        assertEquals(Next.Now(true), on(Trigger.TIMER))
+    }
+
+    @Test
+    fun aPushThatFailedAtSleepIsOwedAtTheReturnInsideTheGap() {
+        for (r in listOf(Result.BUSY, Result.UNREACHABLE_NO_NET, Result.FAILED)) {
+            goodStartAgain()
+            p.background()
+            assertEquals(Next.None, p.exitPushEnded(r))
+            assertEquals(Next.Now(false), on(Trigger.RESUME))
+            assertEquals(Next.None, p.ended(Result.OK, false))
+            assertEquals(Next.None, on(Trigger.RESUME))
+        }
+    }
+
+    private fun goodStartAgain() {
+        on(Trigger.START)
+        p.ended(Result.OK, true)
+    }
 }
