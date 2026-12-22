@@ -365,6 +365,13 @@ internal class SlotBarLayout(
         setWillNotDraw(false)
     }
 
+    /** A new page: the bar is at its row at once, without gliding from the last page's. */
+    fun reset() {
+        shown = false
+        drawnAt = 0L
+        invalidate()
+    }
+
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
         invalidate()

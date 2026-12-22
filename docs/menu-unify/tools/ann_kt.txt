@@ -84,8 +84,8 @@ RS:202|Removed On This Device: Forget|N|Forgot $file / It can download again
 RU:93|ROM Sync core message: a conflict copy could not be moved aside|E|Couldn't move $file aside / It was left alone|"Couldn't move <file> aside; it was left alone." (RomSyncCore.kt:368)
 RU:165|Server Library missing from the build|E|Server Library is not in this build
 RU:168|Server Library failed to open|E|Couldn't open the Server Library
-RU:211|Check Now: server unreachable|E|Server can't be reached
-RU:213|Check Now: nothing to do / stale list|N|"Nothing to transfer" ; "Server list is out of date / Only safe downloads were planned"
+RU:206|Check Now: server unreachable|E|Server can't be reached
+RU:208|Check Now: nothing to do / stale list|N|"Nothing to transfer" ; "Server list is out of date / Only safe downloads were planned"
 SL:329|Server Library: Cancel on the running file|N|File cancelled / Its part is kept 7 days and resumes
 SL:336|Server Library: Cancel on a waiting file|N|$file removed from the queue
 SL:338|Cancel with nothing running|F|Nothing is transferring

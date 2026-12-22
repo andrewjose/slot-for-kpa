@@ -258,8 +258,8 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `roms/android/RomUi.kt:93` | ROM Sync core message: a conflict copy could not be moved aside | "Couldn't move <file> aside; it was left alone." (RomSyncCore.kt:368) | 3.5 s |  | E | Couldn't move $file aside / It was left alone |
 | `roms/android/RomUi.kt:165` | Server Library missing from the build | `RomUiText.serverLibraryMissing()` | 3.5 s |  | E | Server Library is not in this build |
 | `roms/android/RomUi.kt:168` | Server Library failed to open | `RomUiText.serverLibraryOpenFailed()` | 3.5 s |  | E | Couldn't open the Server Library |
-| `roms/android/RomUi.kt:211` | Check Now: server unreachable | `RomUiText.serverUnreachable()` | 3.5 s |  | E | Server can't be reached |
-| `roms/android/RomUi.kt:213` | Check Now: nothing to do / stale list | `RomUiText.automaticNothing(r.listingOk)` | 3.5 s |  | N | "Nothing to transfer" ; "Server list is out of date / Only safe downloads were planned" |
+| `roms/android/RomUi.kt:206` | Check Now: server unreachable | `RomUiText.serverUnreachable()` | 3.5 s |  | E | Server can't be reached |
+| `roms/android/RomUi.kt:208` | Check Now: nothing to do / stale list | `RomUiText.automaticNothing(r.listingOk)` | 3.5 s |  | N | "Nothing to transfer" ; "Server list is out of date / Only safe downloads were planned" |
 | `roms/android/ServerLibraryActivity.kt:329` | Server Library: Cancel on the running file | `RomUiText.cancelledFile()` | 3.5 s |  | N | File cancelled / Its part is kept 7 days and resumes |
 | `roms/android/ServerLibraryActivity.kt:336` | Server Library: Cancel on a waiting file | `RomUiText.removedFromQueue(waiting.path.substringAfterLast('/'))` | 3.5 s |  | N | $file removed from the queue |
 | `roms/android/ServerLibraryActivity.kt:338` | Cancel with nothing running | `RomUiText.nothingTransferring()` | 3.5 s |  | F | Nothing is transferring |

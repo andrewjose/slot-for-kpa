@@ -240,10 +240,30 @@ Each package is one branch off `spec/menu-unify`'s base (`int/round-a`), one wor
 - Tests (JVM): `SlotPageTest` (JSON goldens per row kind; first row never `danger`; cursor memory by id; `update()` keeps the cursor; scroll offset equals the Rust rule for 1 to 40 rows; legend by row kind; note at most 2 x 48); `RomUiPagesTest` (the three pilot pages' rows).
 - Device: the three pilot pages; a 40-row list scrolls without stutter and the bar stays on the third row; text prompt with the keyboard.
 
+**As built (K2).** `ui/SlotPage.kt` (model), `ui/SlotPageSession.kt` (cursor, levels, keys), `ui/SlotPageView.kt`, `ui/SlotPageHost.kt`, `ui/SlotPrompt.kt`; pilot pages in `roms/RomPages.kt`. Differences from 4.3: a page is made with `SlotPage.menu` or `SlotPage.question` (only a menu remembers its row, so an answer to one question never preselects the next; the cursor never starts on a danger row); `body(text)` is a paragraph that scrolls with the rows, for wording that must stay whole; "never danger first" and the label and note limits are `PageContent.faults()`, asserted by tests and logged by debug builds, not thrown.
+
+**K2 review (2026-12-21), what changed in the API.** Added: `isCurrent(page)` (a worker asks it before it uses its result), `problem(text)` (the old `setError`, in the note's place), `value` on `action` and `nav`, `hint` on `text`, `onClosed` beside `onBackedOut`, and `ui/SlotAsk.kt` for the questions a worker waits for. Changed: `busy` belongs to the page showing and ends with it; a press within 200 ms of a new page, or of another row taking the cursor, does nothing (B and the D-pad always count); a page that was loading takes its remembered row or `start()` once it has rows; `replace()` with a page that can't be built keeps the one showing; calls from another thread are moved to the UI thread; the window and its text entry close with the Activity, and `onClosed` / `onBackedOut` run then too; text above or below the rows of a page with a body or cards is reached with up / down, and A never acts on a row scrolled out of sight; Enter and Escape are A and B; rows out of view are not drawn. **Not seen on a device.**
+
+**Rules for a page (K3).**
+
+1. One window per flow: `open` a sub-page, `replace` a progress page by its result, `back()` to leave. `close()` only for a finished flow or for handing over to another surface. A system picker opens over the page: leave it up and `update()` when the result comes.
+2. A row's action leaves the page up, unlike the old `go(...)`: before handing work to a thread, `busy = true` (nothing may be pressed), `replace(progress page)`, or `close()`. Otherwise a second A runs it twice.
+3. A worker posts to the UI thread, checks `host.isCurrent(page)`, then `update()` or `replace()`. `busy = false` goes in a `finally`. The save or sync result itself is applied and noticed whether or not the page is still up.
+4. The block of a page runs on the UI thread at every key that changes something and every timer tick: only reads of memory, no file, no network, no save index.
+5. `menu` for lists and settings, `question` for anything asked or reported. The id names the kind of page (`cloud-copies`); a page about one game that can open another of its kind needs the game in the id.
+6. Give `key` to a row whose label changes or may repeat (file names, dates, cards). Labels stay as they were on conflict and launch pages.
+7. A question's safe row is first, or named by `start()`. `danger` only for what destroys; a "keep" row of a conflict is an `action`.
+8. The note is two lines. Text that must be read whole is `body` (above the rows) or `help` (Y). A report with nothing to choose has no rows: it opens at its top and scrolls.
+9. A question a worker waits for uses `SlotAsk.blocking` with the `none` its old helper returned on B and on time-out. It opens its own window; never `open` it in a page's host.
+10. `onClosed` returns control (the pause menu, `then()`), once, however the window went; it also runs while the Activity is destroyed, so it checks `alive()` first.
+
 ### K3a to K3d. Pages (sonnet; K3c opus)
 
 - Spec: 4.5 and the P / PAGE / ROW / DROP rows of `TOASTS.md`.
 - Files: K3a `K/roms/android/RomSettingsPage.kt`, `RomCleanUpPage.kt`. K3b `K/saves/android/SaveUi.kt`. K3c `K/saves/cloud/android/CloudUi.kt`, `CloudStatesUi.kt`, `CloudManualStatesUi.kt`. K3d `K/MainActivity.kt` (the 21 places), the missing-emulator and failed-launch pages (with `R/runtime.rs:4209`, `:5604` sending a UI action instead of a message).
+- Page descriptions go in pure files, one per package, so they are tested on the JVM and nobody shares one: K3a `K/roms/RomPages.kt` (exists), K3b `K/saves/SavePages.kt`, K3c `K/saves/cloud/CloudPages.kt`, K3d `K/ui/ShellPages.kt`, each with its own test file. Texts: K3a `RomUiText`, K3b `SaveUiText` and `SaveNameCleanupText`, K3c `CloudUiText` and `CloudNotices` (`CloudUiLogic.kt`), K3d `ShellNotices`.
+- Nobody edits `ui/SlotPage*.kt`, `SlotAsk.kt`, `SlotPrompt.kt`, `SlotModalDialog.kt`, `SlotUi.kt` or this file: a gap is reported, not patched. The old `addButton` / `addCard` / `addInput` API goes only after all four are merged. `TOASTS.md` and `tools/ann_kt.txt` are re-keyed once, at the merge.
+- `SaveBackupsCloud` (in `SaveUi.kt`, implemented in `CloudUi.kt`) keeps its signatures: CloudUi closes its own window and then calls `back()`; SaveUi's `back` reloads and opens its page again, which works whether its window is still up or not.
 - Tests (JVM): one content test per page family: build the page with fake state, assert rows, values, enabled flags, note, legend. For K3c additionally: the conflict pages' row order and texts are byte-equal to before (golden taken first, from the old strings).
 - Device: per family, the round's checklist (section 7).
 - K3c is opus because a wrong default row on a conflict page loses a save.
