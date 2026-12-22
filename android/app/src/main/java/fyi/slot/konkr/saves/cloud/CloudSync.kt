@@ -5,6 +5,7 @@ import fyi.slot.konkr.saves.BackupOutcome
 import fyi.slot.konkr.saves.BackupReason
 import fyi.slot.konkr.saves.BackupsApi
 import fyi.slot.konkr.saves.Candidate
+import fyi.slot.konkr.saves.LaunchRestore
 import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.LibraryIndex
 import fyi.slot.konkr.saves.RestoreResult
@@ -707,7 +708,6 @@ internal class CloudSync(
 
     @Volatile private var probe: PreconditionProbe? = initialProbe?.takeIf { it != PreconditionProbe.UNKNOWN }
     private val pending = LinkedHashMap<SaveKey, CloudConflict>()
-    private val flags = ConcurrentHashMap<String, Set<String>>()
 
     /**
      * 3.0.20 (D): the remote ETag this device saw for a file at the launch check (or the
@@ -1390,7 +1390,7 @@ internal class CloudSync(
         (readLocal(location, game.primaryKey, Run(dav, forLaunch = true)) as? LocalRead.Present)?.copy?.bytes
     }
 
-    // -- "has cloud save" flags ---------------------------------------------------------------
+    // -- "has cloud save" ------------------------------------------------------------------------
 
     /**
      * After a library scan: one PROPFIND depth 1 per core folder of the library. Returns the
@@ -1411,17 +1411,137 @@ internal class CloudSync(
         return reached
     }
 
-    /** True when the last listing showed a non-empty `<stem>.srm` for [game] on the server. */
-    fun hasCloudSave(game: LibraryGame): Boolean =
-        flags[game.core]?.contains(game.saveStem.lowercase()) == true
+    /** True when the server was last seen to hold a non-empty `<stem>.srm` for [game] ([CloudKnown]). */
+    fun hasCloudSave(game: LibraryGame): Boolean = known.contains(game.core, game.saveStem)
+
+    /** G2: [hasCloudSave], or this device has synced the game's save before. No request is made. */
+    fun knowsCloudSave(game: LibraryGame): Boolean =
+        hasCloudSave(game) || index.get(game.primaryKey)?.cloudBaseSha != null
+
+    /** For a stat made outside this engine (the no-save question): the server has [game]'s save, or answered 404. */
+    fun noteCloudSave(game: LibraryGame, present: Boolean) = noteKnown(game.primaryKey, present)
 
     private fun updateFlags(core: String, listing: Map<String, DavEntry>) {
-        flags[core] = listing.values
+        val stems = listing.values
             .filter { it.size != 0L }
             .mapNotNull { SaveKinds.parseName(it.name) }
             .filter { it.ext == SaveKinds.PRIMARY_EXT }
-            .map { it.stem.lowercase() }
-            .toSet()
+            .map { it.stem }
+        synchronized(retireLock) { if (!retired) known.replaceCore(core, stems) }
+    }
+
+    // -- G1: a downloaded game brings its save -----------------------------------------------------
+
+    /**
+     * Gets the cloud save of each of [games] that has NO save file here at all (save folder and private copy), one
+     * listing per core folder, and nothing else: only new downloads are run. Works with the first sync still open
+     * (which stays open). Left alone: paused games, GBA games while [shareGbaSaves] is on, an unreadable save
+     * folder, and a game whose private mirror differs ([PullMissingReport.held]). Never blocks on a running sync.
+     * The caller drops its [PullWanted] entries for [PullMissingReport.settled].
+     */
+    fun pullMissing(games: List<LibraryGame>, shareGbaSaves: Boolean = false): PullMissingReport {
+        val out = PullMissingReport()
+        if (retired) return out.also { it.blocked = PullMissingReport.Blocked.ACCOUNT_CHANGED }
+        if (isPlaying()) return out.also { it.blocked = PullMissingReport.Blocked.PLAYING }
+        if (!lock.tryLock()) return out.also { it.blocked = PullMissingReport.Blocked.BUSY }
+        try {
+            val byCore = games.filter { CloudLayout.syncable(it.primaryKey) }.distinctBy { it.core to it.saveStem }
+                .groupBy { it.core }
+            if (byCore.isEmpty()) return out
+            checkClock(dav)
+            var listed = false
+            for ((core, inCore) in byCore) {
+                if (CancelScope.stopped() != null) break
+                val listing = when (val l = listCore(dav, core)) {
+                    is DavOk -> l.value
+                    is DavFailure -> {
+                        if (!listed && serverGone(l)) {
+                            out.unreachable = l
+                            return out
+                        }
+                        out.errors.add("$core: $l")
+                        continue
+                    }
+                }
+                listed = true
+                updateFlags(core, listing)
+                for (game in inCore) {
+                    if (retired) return out.also { it.blocked = PullMissingReport.Blocked.ACCOUNT_CHANGED }
+                    if (isPlaying()) return out.also { it.blocked = PullMissingReport.Blocked.PLAYING }
+                    if (CancelScope.stopped() != null) break
+                    try {
+                        pullOneMissing(game, listing, shareGbaSaves, out)
+                    } catch (e: Exception) {
+                        out.errors.add("${game.title}: ${e.javaClass.simpleName}")
+                    }
+                }
+            }
+            log("cloud: missing saves: ${out.restored.size} restored of ${games.size}, ${out.errors.size} failed")
+            return out
+        } catch (e: Exception) {
+            log("cloud: missing saves failed: ${e.javaClass.simpleName}")
+            out.errors.add(e.javaClass.simpleName)
+            return out
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun pullOneMissing(
+        game: LibraryGame,
+        listing: Map<String, DavEntry>,
+        shareGbaSaves: Boolean,
+        out: PullMissingReport,
+    ) {
+        if (paused(game)) return
+        val run = Run(dav, forLaunch = false)
+        val location = localIo.call {
+            try {
+                locator.location(game)
+            } catch (e: Exception) {
+                null
+            }
+        } ?: return
+        var unreadable = false
+        for (key in game.allKeys()) {
+            when (localIo.call { readLocal(location, key, run) }) {
+                LocalRead.Absent -> {}
+                is LocalRead.Present, LocalRead.TooBig -> {
+                    out.settled.add(game) // a save is here: the normal sync looks after it
+                    return
+                }
+                is LocalRead.Unreadable -> unreadable = true
+            }
+        }
+        if (unreadable) {
+            out.errors.add("${game.title}: the save folder can't be read")
+            return
+        }
+        // With Share GBA Saves the save may live under the other core: nothing is written for it here.
+        if (LaunchRestore.skipForSharedGba(game.romExt, shareGbaSaves)) return
+        val srm = listing[game.primaryKey.fileName]
+        if (srm == null || srm.size == 0L) {
+            out.settled.add(game) // the server has none
+            return
+        }
+        val exits = exits(game)
+        val plan = planGame(game, run, { key ->
+            listing[key.fileName]?.let { RemoteLookup.Found(it) } ?: RemoteLookup.Absent
+        }) ?: return
+        // A file that appeared since the look above: leave the game for the next run. With none, every key is either
+        // a new download or nothing at all.
+        if (plan.keys.any { it.local != null }) return
+        if (run.report.problems == 0 && plan.keys.any { it.key == game.primaryKey && it.action == FileAction.PULL_NEW }) {
+            holdFirstSyncOpen() // before any base is recorded
+            execute(plan, run, attempt = 0)
+            afterGame(game, run, 0, exits)
+        }
+        out.errors.addAll(run.report.errors)
+        if (game.primaryKey in run.report.pulled) {
+            out.restored.add(game)
+            out.settled.add(game)
+        }
+        if (run.report.held.isNotEmpty()) out.held.add(game)
     }
 
     // -- Internals ---------------------------------------------------------------------------
@@ -1554,10 +1674,25 @@ internal class CloudSync(
 
     private fun statLookup(client: WebDavApi, key: SaveKey): RemoteLookup =
         when (val r = client.stat(CloudLayout.file(key))) {
-            is DavOk -> RemoteLookup.Found(r.value)
-            is DavFailure.NotFound -> RemoteLookup.Absent
+            is DavOk -> {
+                if (!r.value.isDir) noteKnown(key, present = r.value.size != 0L)
+                RemoteLookup.Found(r.value)
+            }
+            is DavFailure.NotFound -> {
+                noteKnown(key, present = false)
+                RemoteLookup.Absent
+            }
             is DavFailure -> RemoteLookup.Failed(r)
         }
+
+    /** Only a game's main save says whether it "has a cloud save". */
+    private fun noteKnown(key: SaveKey, present: Boolean) {
+        if (key.ext != SaveKinds.PRIMARY_EXT) return
+        synchronized(retireLock) {
+            if (retired) return
+            if (present) known.add(key.core, key.stem) else known.remove(key.core, key.stem)
+        }
+    }
 
     /** The files (not collections) directly in `slot-saves/<core>/`, by name; a missing folder is empty. */
     private fun listCore(client: WebDavApi, core: String): DavResult<Map<String, DavEntry>> {
@@ -2092,6 +2227,7 @@ internal class CloudSync(
                     val key = game.key(ext)
                     if (key !in result.keys) continue
                     recordBase(key, sha256Hex(p.bytes), p.etag)
+                    noteKnown(key, present = true)
                     run.report.pulled.add(key)
                 }
                 // A: the synced main save is on this device now: nothing left to hold back.
@@ -2166,6 +2302,7 @@ internal class CloudSync(
                 when (val v = verify(path, local, etag, client)) {
                     is Verified.Ok -> {
                         recordBase(key, local.sha, v.etag)
+                        noteKnown(key, present = true)
                         PushResult.Ok
                     }
                     is Verified.Bad -> {
@@ -2414,6 +2551,7 @@ internal class CloudSync(
             } else {
                 emptyMap()
             }
+            updateFlags(core, listing)
             val stems = games.map { it.saveStem }.toSet()
             for (name in listing.keys) {
                 val parsed = SaveKinds.parseName(name)

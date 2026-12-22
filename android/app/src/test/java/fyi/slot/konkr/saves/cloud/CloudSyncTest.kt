@@ -2437,4 +2437,144 @@ class CloudSyncTest {
         CloudMarks(f).clearAll()
         assertFalse(CloudMarks(f).isUnsent("mGBA", "Game"))
     }
+
+    // ---------------------------------------------------------------------------------------
+    // G1: pullMissing
+    // ---------------------------------------------------------------------------------------
+
+    private fun Device.pullMissing(vararg which: LibraryGame = arrayOf(game)) = sync.pullMissing(which.toList())
+
+    @Test fun g1PullsAnAbsentSaveAndKeepsTheFirstSyncOpen() {
+        val dev = Device()
+        dev.remote("B")
+        dev.remote("clock", ext = "rtc")
+        val report = dev.pullMissing()
+        assertEquals(listOf(dev.game), report.restored)
+        assertEquals(listOf(dev.game), report.settled)
+        assertEquals("B", dev.localText())
+        assertEquals("clock", dev.localText(ext = "rtc"))
+        assertEquals(sha256Hex("B".toByteArray()), dev.base())
+        assertEquals(false, dev.firstSyncFlag)
+        assertTrue(dev.sync.isFirstSync())
+        assertEquals("B", dev.remoteText())
+        dev.restart()
+        assertTrue(dev.sync.isFirstSync())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun g1AGameWithOnlyAnRtcHereIsLeftAlone() {
+        val dev = Device()
+        dev.remote("B")
+        dev.local("clock", ext = "rtc")
+        val report = dev.pullMissing()
+        assertTrue(report.restored.isEmpty())
+        assertEquals(listOf(dev.game), report.settled)
+        assertNull(dev.localText())
+        assertNull(dev.base())
+    }
+
+    @Test fun g1AGameWithItsSaveIsSettledAndUntouched() {
+        val dev = Device()
+        dev.local("mine")
+        dev.remote("B")
+        assertEquals(listOf(dev.game), dev.pullMissing().settled)
+        assertEquals("mine", dev.localText())
+        assertEquals("B", dev.remoteText())
+    }
+
+    @Test fun g1NoneOnTheServerIsSettledPausedAndSharedGbaAreNot() {
+        val dev = Device()
+        assertEquals(listOf(dev.game), dev.pullMissing().settled)
+        dev.remote("B")
+        dev.pausedSet.add("mGBA/Game")
+        assertTrue(dev.pullMissing().settled.isEmpty())
+        dev.pausedSet.clear()
+        val shared = dev.sync.pullMissing(listOf(dev.game), shareGbaSaves = true)
+        assertTrue(shared.settled.isEmpty())
+        assertNull(dev.localText())
+    }
+
+    @Test fun g1ANetworkFailureKeepsTheGame() {
+        val dev = Device()
+        dev.remote("B")
+        dev.dav.networkDown = true
+        val down = dev.pullMissing()
+        assertNotNull(down.unreachable)
+        assertTrue(down.settled.isEmpty())
+        dev.dav.networkDown = false
+        dev.dav.fail = { method, _ -> if (method == "GET") DavFailure.Network("cut") else null }
+        val cut = dev.pullMissing()
+        assertTrue(cut.settled.isEmpty())
+        assertEquals(1, cut.errors.size)
+        assertNull(dev.localText())
+    }
+
+    @Test fun g1AnUnreadableSaveFolderAndAHeldMirrorKeepTheGame() {
+        val dev = Device()
+        dev.remote("B")
+        dev.index.update(dev.game.primaryKey) { it.copy(mirrorSha = sha256Hex("never uploaded".toByteArray())) }
+        val held = dev.pullMissing()
+        assertEquals(listOf(dev.game), held.held)
+        assertTrue(held.settled.isEmpty())
+        assertNull(dev.localText())
+        dev.folder.failReads = { true }
+        dev.folder.put(dev.localPath(), "x".toByteArray())
+        val bad = dev.pullMissing()
+        assertTrue(bad.settled.isEmpty())
+        assertEquals(1, bad.errors.size)
+    }
+
+    @Test fun g1RefusesWhileAGameRunsAndOnARetiredEngine() {
+        val dev = Device()
+        dev.remote("B")
+        dev.playing = true
+        assertEquals(PullMissingReport.Blocked.PLAYING, dev.pullMissing().blocked)
+        dev.playing = false
+        dev.sync.retire()
+        assertEquals(PullMissingReport.Blocked.ACCOUNT_CHANGED, dev.pullMissing().blocked)
+        assertTrue(dev.dav.requests.isEmpty())
+    }
+
+    @Test fun g1TakesOneListingPerCore() {
+        val dev = Device()
+        val two = dev.addGame("Two.gba", "mGBA")
+        dev.remote("A")
+        dev.remote("B", g = two)
+        dev.dav.clearLog()
+        assertEquals(2, dev.pullMissing(dev.game, two).restored.size)
+        assertEquals(1, dev.dav.methods().count { it == "PROPFIND" })
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // G2: what slot knows about the cloud
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun knownIsFilledByListingPushAndStatAndEmptiedBy404() {
+        val dev = Device()
+        dev.local("A")
+        assertFalse(dev.sync.knowsCloudSave(dev.game))
+        dev.done(dev.syncAll(confirmed = true))
+        assertTrue(dev.known.contains("mGBA", "Game"))
+        val two = dev.addGame("Two.gba", "mGBA")
+        dev.remote("B", g = two)
+        dev.sync.listCopies(two)
+        assertTrue(dev.sync.hasCloudSave(two))
+        dev.sync.noteCloudSave(two, present = false)
+        assertFalse(dev.sync.knowsCloudSave(two))
+    }
+
+    @Test fun knownKeepsWhatItHadWhenAListingFailsAndRetiredEnginesWriteNothing() {
+        val dev = Device()
+        dev.remote("A")
+        dev.sync.refreshCloudFlags(dev.library())
+        dev.dav.networkDown = true
+        dev.sync.refreshCloudFlags(dev.library())
+        assertTrue(dev.sync.hasCloudSave(dev.game))
+        dev.dav.networkDown = false
+        val two = dev.addGame("Two.sfc", "Snes9x")
+        dev.remote("B", g = two)
+        dev.sync.retire()
+        dev.sync.refreshCloudFlags(dev.library())
+        assertFalse(dev.sync.hasCloudSave(two))
+    }
 }
