@@ -8,6 +8,10 @@ import android.os.Build
 import fyi.slot.konkr.RomFolders
 import fyi.slot.konkr.saves.android.AndroidSaves
 import fyi.slot.konkr.roms.RomFiles
+import fyi.slot.konkr.roms.RomHashCache
+import fyi.slot.konkr.roms.RomWork
+import fyi.slot.konkr.roms.RomWorkState
+import fyi.slot.konkr.saves.cloud.ReachNetwork
 import fyi.slot.konkr.roms.RomLiveState
 import fyi.slot.konkr.roms.RomQueue
 import fyi.slot.konkr.roms.RomRequestTracker
@@ -20,6 +24,7 @@ import fyi.slot.konkr.saves.cloud.WebDavClient
 import fyi.slot.konkr.saves.cloud.android.SharedPrefsStore
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The one hook only the UI can serve: a batch finished, rescan the library. Planning, requests and the status numbers
@@ -47,6 +52,47 @@ internal object RomRuntime {
     val queueGate = AtomicBoolean(false)
     private var trackerObj: RomRequestTracker? = null
     val live = RomLiveState()
+
+    /** Passes running now (a check of the server counts as ROM work). */
+    val checking = AtomicInteger(0)
+
+    private var hashObj: RomHashCache? = null
+
+    @Synchronized fun hashes(ctx: Context): RomHashCache =
+        hashObj ?: RomHashCache(File(stateDir(ctx), "hashes.json")).also { hashObj = it }
+
+    /**
+     * For a status icon, read only and cheap after the first call (memory; the first one reads the queue file): is ROM
+     * work running, waiting or failed. NONE while no server is set up. Never throws.
+     */
+    fun work(ctx: Context): RomWork = try {
+        val c = core(ctx)
+        if (!c.configured()) RomWork(RomWorkState.NONE)
+        else {
+            val (open, failed) = queue(ctx).counts()
+            RomWork.of(live.get(), checking.get() > 0, open, failed, c.prefs.lastFailMs != null)
+        }
+    } catch (e: Exception) {
+        RomWork(RomWorkState.NONE)
+    }
+
+    /** Every network of the device, for [fyi.slot.konkr.saves.cloud.Reach] (all of them: slot may be outside a VPN). */
+    fun networks(ctx: Context): List<ReachNetwork> = try {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        @Suppress("DEPRECATION")
+        cm.allNetworks.mapNotNull { n ->
+            cm.getNetworkCapabilities(n)?.let {
+                ReachNetwork(
+                    wifi = it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                    cellular = it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+                    ethernet = it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+                    vpn = it.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                )
+            }
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
 
     @Volatile var userPaused: Boolean = false
 

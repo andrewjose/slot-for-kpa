@@ -43,6 +43,12 @@ internal object RomPages {
         note(state.serverLine)
         help(RomUiText.HOME_HELP)
         card(listOf(act.status()), key = "status") { act.refreshRequests() }
+        val cause = act.checkFailure()
+        if (cause != null) {
+            action("TRY AGAIN", key = "retry") { act.checkNow() }
+            if (cause == RomFailCause.TAILSCALE) action("OPEN TAILSCALE", key = "tailscale") { act.openTailscale() }
+        }
+        state.folderNotes.forEachIndexed { i, line -> card(listOf("Not synced", line), key = "folder-note:$i") {} }
         for (p in state.pending) {
             card(listOf("Request: " + p.summary, "Tap to answer"), key = "request:" + p.id) { act.answerRequest() }
         }
@@ -69,6 +75,19 @@ internal object RomPages {
         nav("Kept on This Device Only", count = state.localOnlyCount) { act.openLocalOnly(this) }
         nav("Transfers") { act.openTransfers(this) }
     }
+
+    fun noFolder(choose: () -> Unit) = SlotPage.question("rom-no-folder", RomUiText.NO_FOLDER_TITLE) {
+        body(RomUiText.NO_FOLDER_BODY)
+        action("CHOOSE ROM FOLDER") { close(); choose() }
+        action("CLOSE") { close() }
+    }
+
+    fun folderUnavailable(systems: List<String>, choose: () -> Unit) =
+        SlotPage.question("rom-folder-unavailable", RomUiText.UNREADABLE_TITLE) {
+            body(RomUiText.unreadableBody(systems))
+            action("CHOOSE ROM FOLDER") { close(); choose() }
+            action("CLOSE") { close() }
+        }
 
     /** What shows while the ROM folders are read; B gives up on the page. */
     fun reading() = SlotPage.question("rom-sync-reading", RomUiText.TITLE) { busy(RomUiText.READING) }
@@ -257,6 +276,8 @@ internal class RomHomeState(
     var serverLine: String,
     var removedCount: Int,
     var localOnlyCount: Int,
+    /** Folders on this device that are left out of sync, one sentence each. */
+    var folderNotes: List<String> = emptyList(),
 )
 
 /** What the ROM Sync page's rows do and read. The reads are from memory. */
@@ -279,6 +300,10 @@ internal interface RomHomeActions {
     fun openRemoved(nav: PageNav)
     fun openLocalOnly(nav: PageNav)
     fun openTransfers(nav: PageNav)
+
+    /** Why the last check got no fresh list, or null. */
+    fun checkFailure(): RomFailCause? = null
+    fun openTailscale() {}
 }
 
 /** The device rules, their parse errors, what is typed and what is wrong with it (or what a test said). */

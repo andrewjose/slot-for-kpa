@@ -330,6 +330,7 @@ internal class RomTransferEngine(
         // The item left the queue (Cancel All, or a Cancel that removed it): stop, keeping the part file.
         if (cur != null && queue.get(cur) == null) return Step.Cancelled
         if (stopRequested()) return Step.Interrupted(null)
+        if (cur != null && queue.get(cur)?.let { RomTransferGate.holds(it) } == true) return Step.Interrupted(null)
         val w = waitReason()
         if (w != null) return Step.Interrupted(w)
         return null
@@ -419,6 +420,8 @@ internal class RomTransferEngine(
                     }
                 }
             }
+            // a game may have been loaded while the last bytes were checked: the finished part waits
+            if (RomTransferGate.holds(item)) return Step.Interrupted(null)
             sink.finish(part, finalName, exists)
             try { sink.delete(RomTargets.partTagName(finalName)) } catch (_: IOException) {}
             queue.update(item.id) { it.copy(offset = got) }

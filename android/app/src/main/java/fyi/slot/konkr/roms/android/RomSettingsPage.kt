@@ -72,7 +72,8 @@ internal class RomSettingsPage(
                 }
                 romUi.ui {
                     if (!alive() || !host.isCurrent(reading)) return@ui
-                    state = RomHomeState(data.rows, data.pending, data.serverLine, data.removedCount, data.localOnlyCount)
+                    state = RomHomeState(data.rows, data.pending, data.serverLine, data.removedCount, data.localOnlyCount,
+                        data.folderNotes)
                     val page = RomPages.home(state, this)
                     home = page
                     host.replace(page)
@@ -91,6 +92,7 @@ internal class RomSettingsPage(
                     state.serverLine = data.serverLine
                     state.removedCount = data.removedCount
                     state.localOnlyCount = data.localOnlyCount
+                    state.folderNotes = data.folderNotes
                     refreshHome()
                 }
             }
@@ -107,7 +109,10 @@ internal class RomSettingsPage(
             reload()
         }
 
-        override fun status(): String = RomUiText.statusLine(RomRuntime.live.get(), romUi.prefs.lastCheckMs, System.currentTimeMillis())
+        override fun status(): String = RomUiText.statusLine(RomRuntime.live.get(), romUi.prefs.lastCheckMs,
+            System.currentTimeMillis(), romUi.prefs.lastFailMs, romUi.prefs.lastFailCause)
+        override fun checkFailure() = romUi.prefs.lastFailCause
+        override fun openTailscale() = romUi.openTailscale()
         override fun refreshRequests() = romUi.runNet { romUi.refreshRequests() }
         override fun answerRequest() = romUi.askPendingRequest()
         override fun mode(dir: String): RomMode = romUi.prefs.mode(dir)
@@ -127,7 +132,7 @@ internal class RomSettingsPage(
         override fun checkNow() {
             if (checking) return
             checking = true
-            romUi.checkNow { checking = false; refreshHome() }
+            romUi.checkNow { checking = false; reload() }
         }
 
         override fun wifiOnly(): Boolean = romUi.prefs.wifiOnly

@@ -11,6 +11,9 @@ import fyi.slot.konkr.roms.RomRunResult
 import fyi.slot.konkr.roms.RomRunState
 import fyi.slot.konkr.roms.RomStatus
 import fyi.slot.konkr.roms.RomStatusWriter
+import fyi.slot.konkr.roms.RomSystems
+import fyi.slot.konkr.saves.cloud.PullWanted
+import java.io.File
 import fyi.slot.konkr.roms.RomSyncStore
 import fyi.slot.konkr.roms.RomTransferEngine
 import fyi.slot.konkr.roms.RomTransferGate
@@ -113,6 +116,7 @@ internal class RomQueueRunner(
             override fun onItemDone(item: RomQueueItem) {
                 finished++
                 touched.add(item.path.substringBefore('/'))
+                wantSave(item)
                 try { recorder.record(item, files.mtimeOf(item.target)) } catch (e: Exception) { Log.w(TAG, "index not updated: " + e.javaClass.simpleName) }
                 processor.onQueue(queue.snapshot())
             }
@@ -170,6 +174,19 @@ internal class RomQueueRunner(
             try { RomSyncHooks.batchFinished?.invoke(touched) } catch (ex: Exception) { Log.w(TAG, "rescan hook failed: " + ex.javaClass.simpleName) }
         }
         return Pair(result, replans)
+    }
+
+    /** G1: a game that just came down has its cloud save looked for, once the library holds it. */
+    private fun wantSave(item: RomQueueItem) {
+        if (!item.isDownload) return
+        try {
+            val shelf = RomSystems.platformOf(item.path.substringBefore('/')) ?: return
+            val dir = File(ctx.filesDir, "SaveCloud")
+            dir.mkdirs()
+            PullWanted(File(dir, "pull-wanted.tsv")).add(shelf, item.path)
+        } catch (e: Exception) {
+            Log.w(TAG, "save not noted: " + e.javaClass.simpleName)
+        }
     }
 
     private fun sleepInterruptibly(ms: Long) {

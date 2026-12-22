@@ -52,7 +52,7 @@ internal object RomUiText {
 
     /** D3 / P4: on demand for a folder slot has a shelf for, off for an unknown server folder. */
     fun defaultMode(dir: String): RomMode =
-        if (dir.lowercase(Locale.ROOT) in ROM_SLOT_SYSTEMS) RomMode.ON_DEMAND else RomMode.OFF
+        if (RomSystems.platformOf(dir) != null) RomMode.ON_DEMAND else RomMode.OFF
 
     fun mib(bytes: Long): String = (bytes.coerceAtLeast(0L) / 1_048_576L).toString()
 
@@ -74,7 +74,9 @@ internal object RomUiText {
      * The status line (40-app.md 3 item 1): "Idle. Last check 5 min ago." / "Downloading Fear Effect (Disc 2),
      * 312 of 584 MiB" / "Waiting for Wi-Fi" / "Paused while you play". [lastCheckMs] is null before the first pass.
      */
-    fun statusLine(live: RomLive, lastCheckMs: Long?, nowMs: Long): String = when (live.state) {
+    fun statusLine(
+        live: RomLive, lastCheckMs: Long?, nowMs: Long, lastFailMs: Long? = null, cause: RomFailCause? = null,
+    ): String = when (live.state) {
         RomRunState.RUNNING -> {
             val verb = if (live.op == "push") "Uploading" else "Downloading"
             val p = live.path
@@ -88,7 +90,8 @@ internal object RomUiText {
         RomRunState.WAITING_SERVER -> "Waiting for the server (busy with an earlier upload), trying again"
         RomRunState.ERROR -> live.reason ?: "Stopped"
         RomRunState.IDLE ->
-            if (lastCheckMs == null) "Idle. Not checked yet." else "Idle. Last check " + ago(nowMs, lastCheckMs) + "."
+            if (lastFailMs != null && cause != null) "Last check failed " + ago(nowMs, lastFailMs) + ": " + cause.text
+            else if (lastCheckMs == null) "Idle. Not checked yet." else "Idle. Last check " + ago(nowMs, lastCheckMs) + "."
     }
 
     /** A system row's values, in the order left / right and A step through them ([nextMode]). */
@@ -98,11 +101,32 @@ internal object RomUiText {
     fun systemNote(r: RomSystemRow): String {
         if (!r.known) return NO_SHELF + DOT + r.onServer + " on server"
         val sb = StringBuilder()
+        val shelf = RomSystems.platformOf(r.dir)
+        if (shelf != null && !shelf.equals(r.dir, ignoreCase = true)) sb.append(shelfLabel(shelf)).append(" shelf").append(DOT)
         sb.append(r.onServer).append(" on server")
         sb.append(DOT).append(r.here).append(" here")
         if (r.newHere > 0) sb.append(DOT).append(r.newHere).append(" new here")
         return sb.toString()
     }
+
+    private val SHELF_LABELS = mapOf(
+        "gba" to "Game Boy Advance", "gbc" to "Game Boy Color", "gb" to "Game Boy", "nes" to "NES", "snes" to "Super Nintendo",
+        "md" to "Mega Drive", "psx" to "PlayStation", "tgcd" to "TurboGrafx-CD", "psp" to "PSP", "n64" to "Nintendo 64",
+        "ps2" to "PlayStation 2", "neogeo" to "Neo Geo", "fds" to "Famicom Disk System", "saturn" to "Sega Saturn",
+        "dreamcast" to "Sega Dreamcast", "ngp" to "Neo Geo Pocket", "ws" to "WonderSwan")
+
+    fun shelfLabel(shelf: String): String = SHELF_LABELS[shelf] ?: shelf.uppercase(Locale.ROOT)
+
+    // ---- F2: what is missing. ----
+
+    const val NO_FOLDER_TITLE = "NO ROM FOLDER"
+    const val NO_FOLDER_BODY = "Auto-sync needs a folder on this device to download into. slot makes one folder per system inside it."
+    const val UNREADABLE_TITLE = "ROM FOLDER NOT AVAILABLE"
+    const val NO_FOLDER_LINE = "No ROM folder: choose one in Library > ROM Folder"
+
+    fun unreadableBody(systems: List<String>): String =
+        "slot can't read the ROM folder for " + systems.joinToString(", ") { it.uppercase(Locale.ROOT) } +
+            ". The card may be out, or access was lost."
 
     /** What the Pause button shows: Pause while transfers may run, Resume once Andrew paused them. */
     fun pauseLabel(userPaused: Boolean): String = if (userPaused) "RESUME" else "PAUSE"
@@ -202,6 +226,23 @@ internal object RomUiText {
 
     /** Check Now / automatic pass: the server did not answer (RomUi). */
     fun serverUnreachable(): String = wire("E", "Server can't be reached")
+
+    /** Check Now could not get a fresh list: the cause is named. */
+    fun checkFailed(cause: RomFailCause?): String =
+        if (cause == null) serverUnreachable() else wire("E", "Server can't be reached", cause.text)
+
+    /** Check Now: the smallest download does not fit. */
+    fun noSpace(needed: Long, free: Long): String =
+        wire("E", "Not enough space", RomSyncPlan.fmt(needed) + " needed, " + RomSyncPlan.fmt(free.coerceAtLeast(0L)) + " free")
+
+    /** Check Now with no ROM folder at all. */
+    fun noFolderYet(): String = wire("E", "No ROM folder yet", "Library > ROM Folder")
+
+    /** Server Library: the ROM folder of a system can't be read; [sys] is the upper-case system name. */
+    fun folderUnreadable(sys: String): String = wire("E", "Can't read the ROM folder for $sys", "Library > ROM Folder")
+
+    /** ROM Sync page: OPEN TAILSCALE could not start the app. */
+    fun tailscaleOpenFailed(): String = wire("E", "Couldn't open Tailscale")
 
     /** Automatic pass that queued nothing (RomUi). [listingOk] false: the server list is stale. */
     fun automaticNothing(listingOk: Boolean): String =
