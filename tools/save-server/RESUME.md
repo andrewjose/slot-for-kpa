@@ -5,7 +5,7 @@
 - [x] step 1: `watchdog.py` + `test_watchdog.py` (23 tests).
 - [x] step 2: `make-watchdog-task.ps1`, stop flag in `windows/`, boot task settings in `setup_server.py` (+ `test_setup_server.py`).
 - [x] step 3: `check-server.ps1`, `check-fixtures/`, `test_powershell.ps1` (41 checks under pwsh 7.4.6); [x] step 4: Checks step; [x] step 5: docs, spec tick.
-- Tests: `python3 -m unittest discover -s tools/save-server -p 'test_*.py'` = 212 OK; `tools/slot-roms` = 27 OK; vectors 0 failures; `test_powershell.ps1` 41 checks, 0 failures (pwsh 7.4.6 on Linux).
+- Tests: `python3 -m unittest discover -s tools/save-server -p 'test_*.py'` = 212 OK; `tools/slot-roms` = 27 OK; vectors 0 failures; `test_powershell.ps1` 41 checks, 0 failures (pwsh 7.4.6 on Linux). Checks run 51134762093 (workflow_dispatch, at 459fe2dd): both jobs green, new PowerShell step included.
 - NOT deployed. Not verified: anything on Windows (Windows PowerShell 5.1, the Scheduled Task cmdlets, real `netstat` / `powercfg` / `tailscale` output, the live `run-at-boot.bat` and `server-control.ps1`).
 - Deploy (PC, live `D:\slot-save-server\`): copy `check-server.ps1` and run it first (read-only). Back up `run-at-boot.bat`, `server-control.ps1`, `setup_server.py` to `E:\Projects\_BACKUPS\slot-save-server\`; compare the two `windows/` files with the live ones; stop the server; copy `watchdog.py`, `make-watchdog-task.ps1`, `setup_server.py`, `windows/server-control.ps1`, `windows/run-at-boot.bat` (or add only the `config\stopped` line to the live bat); start with `schtasks /Run /TN "slot Save Server"`; run `check-server.ps1` again and apply its fixes; `make-watchdog-task.ps1`.
 - Playtest: spec section 10, items 16 and 17.
