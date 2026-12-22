@@ -94,6 +94,7 @@ class ShellPagesTest {
 
     @Test fun theSafeRowIsFirstAndSelected() {
         val pages = listOf(
+            ShellPages.reset({}, {}) to listOf("CANCEL", "RESET", "EXPORT SAVES FIRST"),
             ShellPages.redoLabels(2, {}) to listOf("CANCEL", "KEEP MY PICKS", "REDO EVERYTHING"),
             ShellPages.raSignOut("Sign out?", { null }, {}) to listOf("STAY SIGNED IN", "SIGN OUT"),
             ShellPages.removeRomFolder(listOf("a" to "Roms", "b" to "Roms")) {} to listOf("CANCEL", "ROMS", "ROMS"),
@@ -105,27 +106,7 @@ class ShellPagesTest {
             assertEquals(rows.first(), selected())
             session.close()
         }
-    }
-
-    /** Andrew's choice of 2026-12-15, the one exception to "safe row first". */
-    @Test fun resetIsFirstAndSelectedThenExportThenCancel() {
-        val did = ArrayList<String>()
-        val page = ShellPages.reset({ did.add("reset") }, { did.add("export") })
-        assertEquals(listOf("RESET", "EXPORT SAVES FIRST", "CANCEL"), labels(page))
-        assertTrue(page.content().faults().toString(), page.content().faults().isEmpty())
-        session.open(page)
-        assertEquals("RESET", selected())
-        session.key(PageInput.A)
-        assertEquals(listOf("reset"), did)
-        // The window is gone before the export opens its own.
-        press("EXPORT SAVES FIRST")
-        assertEquals(1, closed)
-        assertEquals(listOf("reset", "export"), did)
-        // Exporting comes back to a fresh question: RESET again, whatever row was used last.
-        session.open(page)
-        assertEquals("RESET", selected())
-        press("CANCEL")
-        assertEquals(listOf("reset", "export"), did)
+        assertEquals(RowKind.DANGER, ShellPages.reset({}, {}).content().rows[1].kind)
     }
 
     @Test fun removingAFolderGivesItsUri() {

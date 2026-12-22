@@ -225,16 +225,13 @@ internal object ShellPages {
 
     // Reset and labels.
 
-    /**
-     * RESET first and selected (Andrew, 2026-12-15): it is the point of the screen, and every save is backed up
-     * before it runs. So it is a plain row: a page never starts on a danger one. Exporting is one row away.
-     */
+    /** CANCEL first and selected (Andrew, 2026-12-21: "It can open on cancel"; from 2026-12-15 until then, RESET). */
     fun reset(reset: Row, exportFirst: () -> Unit) =
         SlotPage.question("reset", "RESET TO FRESH INSTALL") {
             body(ShellText.RESET)
-            action("RESET") { reset() }
-            action("EXPORT SAVES FIRST") { close(); exportFirst() }
             action("CANCEL") { close() }
+            danger("RESET") { reset() }
+            action("EXPORT SAVES FIRST") { close(); exportFirst() }
         }
 
     fun resetting() = SlotPage.question("reset", "RESET TO FRESH INSTALL") { busy(ShellText.BACKING_UP) }
