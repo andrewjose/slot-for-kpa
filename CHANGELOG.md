@@ -2,6 +2,21 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.1.0-test12 (test build, not released)
+
+Fixes from an independent review of test11's menus and messages (`docs/menu-unify/REVIEW-FABLE.md`). **Not yet seen on a device.**
+
+- **You are told when a sync replaced a save on this device:** "Cloud save replaced this device's", with the game and where to undo it. It waits until you have seen it, also when the same sync has a question or ran out of time. A normal download of a newer cloud save is told too; it used to be silent. The full sentences are in the Cloud Saves page's Help (Y).
+- **Cancelling a launch says "Launch cancelled",** not that the game is broken.
+- **A short message is no longer lost because another one was still showing.**
+- **Launch questions ignore A for the first 0.6 seconds,** so an impatient second press can't answer them. B and the D-pad work at once. The starting row is unchanged.
+- **After CHOOSE A SAVE the message says which copy was kept,** not "Done".
+- **Cancel Sync is the X button** of the Cloud Saves page, no longer the Sync Now row, so a double press can't stop the sync you just started. It is not offered while your choice between two saves is being applied, and a choice cut short by the Sync Timeout stays open instead of being called out of date.
+- **Save Backups messages are short,** and say what to do next.
+- **Menu paths in messages are the real ones** (for example Library > Saves > Cloud Saves). Undo a replaced save in Save Backups > Backups.
+- **The Debug Log hides your save server's name however it is written, and all IP addresses.**
+- A page that is working can no longer get stuck if its result page fails to open.
+
 ## v3.1.0-test11 (test build, not released)
 
 Menus and messages, on top of everything under v3.1.2 below. **Not yet seen on a device.** Details at three levels: `docs/menus.md`.
