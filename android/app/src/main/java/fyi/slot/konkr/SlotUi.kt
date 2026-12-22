@@ -321,6 +321,8 @@ internal class SlotFaceText(context: Context) : TextView(context) {
         includeFontPadding = false
         setTextColor(SlotUi.ink)
         gravity = Gravity.CENTER_VERTICAL
+        // The page's bar is the only selection mark: none of Android's over it.
+        defaultFocusHighlightEnabled = false
     }
 
     override fun onDraw(canvas: Canvas) {

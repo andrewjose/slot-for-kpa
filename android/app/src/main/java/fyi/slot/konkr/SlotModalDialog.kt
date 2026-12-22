@@ -335,6 +335,8 @@ internal class SlotModalDialog(
             setPadding(dp(8), dp(6), dp(8), dp(6))
             isFocusable = true
             isClickable = true
+            // The page's bar marks the card: none of Android's over it.
+            defaultFocusHighlightEnabled = !native
             contentDescription = lines.firstOrNull().orEmpty()
             addView(picture, LinearLayout.LayoutParams(dp(96), dp(72)).apply { rightMargin = dp(10) })
             addView(text, LinearLayout.LayoutParams(0, -2, 1f))

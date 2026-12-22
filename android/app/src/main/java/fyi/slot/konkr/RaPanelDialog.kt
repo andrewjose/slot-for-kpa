@@ -183,7 +183,10 @@ internal class RaPanelDialog(
         content.addView(loading)
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(separator(), LinearLayout.LayoutParams(-1, dp(1)))
+        root.addView(separator(), LinearLayout.LayoutParams(-1, dp(1)).apply {
+            // The keycaps start at the footer's top: keep them off the line.
+            if (SlotUi.NATIVE_SKIN) bottomMargin = SlotUi.menuPixel(activity, 8)
+        })
         actions = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
             orientation = LinearLayout.HORIZONTAL
