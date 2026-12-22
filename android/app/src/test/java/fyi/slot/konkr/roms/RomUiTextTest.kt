@@ -29,13 +29,12 @@ class RomUiTextTest {
         assertEquals("Idle. Last check 4 days ago.", RomUiText.statusLine(RomLive(), now - 4 * 86_400_000L, now))
     }
 
-    @Test fun systemCardText() {
-        assertEquals("PSX: On demand \u00b7 212 on server \u00b7 180 here \u00b7 3 new here",
-            RomUiText.systemCard(RomSystemRow("psx", RomMode.ON_DEMAND, 212, 180, 3)))
-        assertEquals("GBA: Auto-sync \u00b7 10 on server \u00b7 10 here",
-            RomUiText.systemCard(RomSystemRow("gba", RomMode.AUTO, 10, 10, 0)))
-        assertEquals("GAMECUBE: slot has no shelf for this folder \u00b7 7 on server",
-            RomUiText.systemCard(RomSystemRow("gamecube", RomMode.OFF, 7, 0, 0, known = false)))
+    @Test fun systemNoteText() {
+        assertEquals("212 on server \u00b7 180 here \u00b7 3 new here",
+            RomUiText.systemNote(RomSystemRow("psx", RomMode.ON_DEMAND, 212, 180, 3)))
+        assertEquals("10 on server \u00b7 10 here", RomUiText.systemNote(RomSystemRow("gba", RomMode.AUTO, 10, 10, 0)))
+        assertEquals("slot has no shelf for this folder \u00b7 7 on server",
+            RomUiText.systemNote(RomSystemRow("gamecube", RomMode.OFF, 7, 0, 0, known = false)))
     }
 
     @Test fun modeCycleOrderAndDefaults() {
@@ -44,6 +43,8 @@ class RomUiTextTest {
         assertEquals(RomMode.AUTO, RomUiText.nextMode(RomMode.OFF))
         assertEquals(RomMode.ON_DEMAND, RomUiText.defaultMode("PSX"))
         assertEquals(RomMode.OFF, RomUiText.defaultMode("gamecube"))
+        // A system row steps in the order a tap on the old card cycled.
+        assertEquals(RomUiText.MODES.map { RomUiText.nextMode(it) }, RomUiText.MODES.drop(1) + RomUiText.MODES.take(1))
         for (m in RomMode.values()) assertEquals(m, RomUiText.parseMode(RomUiText.modeWire(m)))
         val prefs = RomSyncPrefs(MemoryKeyValueStore())
         assertEquals(RomMode.ON_DEMAND, prefs.mode("PSX"))
@@ -75,7 +76,6 @@ class RomUiTextTest {
         assertEquals("", prefs.deviceRules)
         assertEquals("PAUSE", RomUiText.pauseLabel(false))
         assertEquals("RESUME", RomUiText.pauseLabel(true))
-        assertEquals("WI-FI ONLY: ON", RomUiText.onOff("WI-FI ONLY", true))
         prefs.setPushAnswered(setOf("PSX", "gba"))
         assertEquals(setOf("psx", "gba"), prefs.pushAnswered())
     }

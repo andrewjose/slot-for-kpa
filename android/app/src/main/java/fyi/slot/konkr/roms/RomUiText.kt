@@ -50,20 +50,6 @@ internal object RomUiText {
         RomMode.OFF -> RomMode.AUTO
     }
 
-    /** The toast after a tap on a system card (test4): what changed, and where UNDO is. */
-    fun modeChanged(dir: String, from: RomMode, to: RomMode): String {
-        val name = dir.uppercase(Locale.ROOT)
-        val off = if (to == RomMode.OFF) " Automatic passes skip it." else ""
-        return name + ": " + modeLabel(from) + " -> " + modeLabel(to) + "." + off + " Tap UNDO below the systems to change it back."
-    }
-
-    /** The UNDO button after a mode change. */
-    fun undoLabel(dir: String, from: RomMode): String =
-        "UNDO: " + dir.uppercase(Locale.ROOT) + " BACK TO " + modeLabel(from).uppercase(Locale.ROOT)
-
-    /** The toast after UNDO. */
-    fun modeRestored(dir: String, mode: RomMode): String = dir.uppercase(Locale.ROOT) + " is " + modeLabel(mode) + " again."
-
     /** D3 / P4: on demand for a folder slot has a shelf for, off for an unknown server folder. */
     fun defaultMode(dir: String): RomMode =
         if (dir.lowercase(Locale.ROOT) in ROM_SLOT_SYSTEMS) RomMode.ON_DEMAND else RomMode.OFF
@@ -105,13 +91,14 @@ internal object RomUiText {
             if (lastCheckMs == null) "Idle. Not checked yet." else "Idle. Last check " + ago(nowMs, lastCheckMs) + "."
     }
 
-    /** `PSX: On demand · 212 on server · 180 here · 3 new here` (the last part only when there are new files). */
-    fun systemCard(r: RomSystemRow): String {
-        val name = r.dir.uppercase(Locale.ROOT)
-        if (!r.known) return name + ": " + NO_SHELF + DOT + r.onServer + " on server"
+    /** A system row's values, in the order left / right and A step through them ([nextMode]). */
+    val MODES = listOf(RomMode.AUTO, RomMode.ON_DEMAND, RomMode.OFF)
+
+    /** The note of a system row: `212 on server · 180 here · 3 new here` (the last part only when there are new files). */
+    fun systemNote(r: RomSystemRow): String {
+        if (!r.known) return NO_SHELF + DOT + r.onServer + " on server"
         val sb = StringBuilder()
-        sb.append(name).append(": ").append(modeLabel(r.mode))
-        sb.append(DOT).append(r.onServer).append(" on server")
+        sb.append(r.onServer).append(" on server")
         sb.append(DOT).append(r.here).append(" here")
         if (r.newHere > 0) sb.append(DOT).append(r.newHere).append(" new here")
         return sb.toString()
@@ -120,8 +107,71 @@ internal object RomUiText {
     /** What the Pause button shows: Pause while transfers may run, Resume once Andrew paused them. */
     fun pauseLabel(userPaused: Boolean): String = if (userPaused) "RESUME" else "PAUSE"
 
-    /** The Wi-Fi and charging switch rows. */
-    fun onOff(label: String, on: Boolean): String = label + ": " + (if (on) "ON" else "OFF")
+    // ---- Page texts (SPEC K3a). ----
+
+    const val NO_SHELF_VALUE = "No shelf"
+    const val HOME_HELP = "Systems follow the Cloud Saves server. Left and right change how a system syncs: " +
+        "Auto-sync, On demand or Off. Automatic passes skip a system that is Off."
+    const val READING = "Reading ROM folders"
+
+    const val IGNORE_HELP = "Device rules add to the server's list (one rule per line, # for comments, ! to bring a file back)."
+    const val TYPE_RULE = "Type a rule first."
+    const val TYPE_PATH = "Type a path first."
+    const val NO_SERVER_LIST = "No server list loaded yet, or the server's .slotignore is empty. It is edited on the PC only."
+
+    fun ignoreNote(rules: Int, invalid: Int): String =
+        "$rules rule(s)" + (if (invalid == 0) "." else ", $invalid invalid and ignored.") + " Tap a rule to remove it."
+
+    fun removedBody(empty: Boolean): String =
+        if (empty) "Nothing was removed here. Files you delete on this device are not downloaded again."
+        else "These were removed on this device, so they are not downloaded again. Tap one to forget it (the next pass may fetch it)."
+
+    fun localOnlyBody(empty: Boolean): String =
+        if (empty) "Nothing is kept back. Files you chose to keep here would be listed here."
+        else "These are never uploaded. Tap one to allow upload (it goes up on the next pass)."
+
+    fun transfersNote(count: Int): String =
+        if (count == 0) "No transfers." else "$count transfer(s). Tap one for its actions."
+
+    const val CLEAN_UP_TITLE = "CLEAN UP ROMS"
+    const val CHECKING_SERVER = "Checking the server"
+    const val REMOVING = "Removing files"
+    const val TICK_FIRST = "Tick at least one game first."
+    const val CLEAN_UP_LIST = "These games came from the server and it no longer has them. Tick what to remove from this device."
+    const val NOTHING_TO_REMOVE = "Nothing to remove right now."
+
+    /** test5: games the server no longer has but that changed here; never offered for removal. */
+    fun keptNote(kept: List<RomCleanUpItem>): String =
+        if (kept.isEmpty()) "" else "\n\nKept (" + RomCleanUp.KEPT_TEXT.lowercase() + "): " +
+            kept.take(5).joinToString(", ") { it.title } + (if (kept.size > 5) " and ${kept.size - 5} more" else "") + "."
+
+    /** test5 round 2: systems whose ROM folder here is missing or unreadable; their games are not checked. */
+    fun unreadableNote(systems: List<String>): String =
+        if (systems.isEmpty()) "" else "\n\nNot checked: the ROM folder for " +
+            systems.joinToString(", ") { it.uppercase(Locale.ROOT) } +
+            " can't be read right now (card removed or folder access lost), so nothing there is listed."
+
+    fun files(n: Int): String = "$n ${if (n == 1) "file" else "files"}"
+
+    fun games(n: Int): String = "$n ${if (n == 1) "game" else "games"}"
+
+    /** Files a removal tried to delete and could not; those of kept games were left on purpose. */
+    fun notDeleted(report: RomRemoveReport): Int = (report.failedPaths.size - report.keptFiles).coerceAtLeast(0)
+
+    /** The note of the removal's result page. */
+    fun removalNote(report: RomRemoveReport): String = listOfNotNull(
+        "What could not be deleted stays listed.".takeIf { notDeleted(report) > 0 },
+        "Kept games changed since the list.".takeIf { report.kept.isNotEmpty() },
+    ).joinToString(" ")
+
+    /** The removal's result in one sentence or two: the notice when its page can no longer be shown. */
+    fun removalText(report: RomRemoveReport): String {
+        val kept = if (report.kept.isEmpty()) "" else
+            " Kept ${games(report.kept.size)} changed on this device since the list; their files were not deleted."
+        val left = notDeleted(report)
+        return (if (left == 0) "Removed ${report.removedFiles} file(s), freed ${RomSyncPlan.fmt(report.freedBytes)}."
+        else "Removed ${report.removedFiles} file(s); $left could not be deleted and stay listed.") + kept
+    }
 
     // ---- Notices (docs/menu-unify/TOASTS.md 6 and 7, "Proposed" column; kinds F, N, E only). ----
     // Wire form read by SlotNotice.parse: kind, topic (empty here), title (line 1), hint (line 2).

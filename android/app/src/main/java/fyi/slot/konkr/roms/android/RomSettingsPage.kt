@@ -3,22 +3,25 @@ package fyi.slot.konkr.roms.android
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
-import android.view.View
-import android.widget.TextView
 import fyi.slot.konkr.SlotLog as Log
-import fyi.slot.konkr.SlotModalDialog
 import fyi.slot.konkr.roms.IgnoreRules
-import fyi.slot.konkr.roms.RomLive
-import fyi.slot.konkr.roms.RomQState
+import fyi.slot.konkr.roms.RomHomeActions
+import fyi.slot.konkr.roms.RomHomeState
+import fyi.slot.konkr.roms.RomIgnoreActions
+import fyi.slot.konkr.roms.RomIgnoreState
+import fyi.slot.konkr.roms.RomMode
+import fyi.slot.konkr.roms.RomPages
 import fyi.slot.konkr.roms.RomQueueItem
-import fyi.slot.konkr.roms.RomSyncPlan
+import fyi.slot.konkr.roms.RomTransferActions
 import fyi.slot.konkr.roms.RomUiText
+import fyi.slot.konkr.ui.PageNav
+import fyi.slot.konkr.ui.SlotPage
+import fyi.slot.konkr.ui.SlotPageHost
 
 /**
- * Settings > Library > ROM Sync (UI action 61, 40-app.md 3): a SlotModalDialog page like Cloud Saves. The first card
- * is the live status line (refreshed every 2 s while the page is open; every 30 s it also checks the request queue),
- * then one card per system (tap cycles Auto-sync, On demand, Off), then the buttons. Sub-pages: Ignore Rules,
- * Removed on This Device, Kept on This Device Only, Transfers.
+ * Settings > Library > ROM Sync (UI action 61, 40-app.md 3): a slot page (rows in [RomPages]). The status card is
+ * refreshed every 2 s while the page shows (every 30 s it also checks the request queue). Sub-pages in the same
+ * window: Ignore Rules, Removed on This Device, Kept on This Device Only, Transfers.
  *
  * CI-unverified: this Android class is not compiled or run locally.
  */
@@ -30,247 +33,213 @@ internal class RomSettingsPage(
 
     private fun alive(): Boolean = !activity.isDestroyed && !activity.isFinishing
 
-    /** Reads the page's data off the UI thread, then shows it. */
+    /** Shows the busy page, reads the data off the UI thread, then shows the page in its place. */
     fun show() {
-        romUi.toast("Reading ROM folders...")
-        romUi.runNet {
-            val data = romUi.pageData()
-            romUi.ui { if (alive()) page(data) }
-        }
+        if (!alive()) return
+        Flow().start()
     }
 
-    private fun message(title: String, text: String, lines: Int = 5) {
-        val d = SlotModalDialog(activity, title, text, messageLines = lines, scrollButtons = true)
-        d.addButton("OK") { d.dismiss() }
-        d.show()
-    }
-
-    private fun page(data: RomPageData) {
-        var open = true
-        var ticks = 0
-        lateinit var ticker: Runnable
-        val d = SlotModalDialog(activity, RomUiText.TITLE,
-            "Systems follow the Cloud Saves server. Tap a system to change how it syncs. " + data.serverLine,
-            messageLines = 3, scrollButtons = true, onDismiss = { open = false; main.removeCallbacks(ticker) })
-        val status = d.addCard(listOf(statusText())) { romUi.runNet { romUi.refreshRequests() } }
-        for (p in data.pending) {
-            d.addCard(listOf("Request: " + p.summary, "Tap to answer")) { romUi.askPendingRequest() }
+    /** One window, from opening to closing. */
+    private inner class Flow : RomHomeActions {
+        private var ticks = 0
+        private val ticker = object : Runnable {
+            override fun run() {
+                if (!host.isShowing || !alive()) return
+                val page = home
+                if (page != null && host.isCurrent(page)) {
+                    host.update()
+                    ticks++
+                    if (ticks % 15 == 0) refreshRequests()
+                }
+                main.postDelayed(this, 2000L)
+            }
         }
-        // test4: a tap on a system card changes its mode at once; the toast says so and UNDO (just below the systems)
-        // puts back the mode from before the last tap until the page closes.
-        lateinit var undo: TextView
-        var undoFn: (() -> Unit)? = null
-        for (row in data.rows) {
-            var cur = row
-            lateinit var card: SlotModalDialog.Card
-            card = d.addCard(listOf(RomUiText.systemCard(cur), if (cur.known) "Tap to change" else RomUiText.NO_SHELF)) {
-                if (!cur.known) {
-                    romUi.toast(RomUiText.noShelf())
-                } else {
-                    val dir = cur.dir
-                    val before = romUi.prefs.mode(dir)
-                    val next = romUi.prefs.cycle(dir)
-                    cur = cur.copy(mode = next)
-                    card.setLine(0, RomUiText.systemCard(cur))
-                    undoFn = {
-                        romUi.prefs.setMode(dir, before)
-                        cur = cur.copy(mode = before)
-                        card.setLine(0, RomUiText.systemCard(cur))
-                        romUi.toast(RomUiText.modeRestored(dir, before))
-                    }
-                    undo.text = RomUiText.undoLabel(dir, before)
-                    undo.visibility = View.VISIBLE
-                    romUi.toast(RomUiText.modeChanged(dir, before, next))
+        private val host: SlotPageHost = SlotPageHost(activity, onClosed = { main.removeCallbacks(ticker) })
+        private lateinit var state: RomHomeState
+        private var home: SlotPage? = null
+        private var checking = false
+
+        fun start() {
+            val reading = RomPages.reading()
+            host.open(reading)
+            romUi.runNet {
+                val data = try {
+                    romUi.pageData()
+                } catch (e: Exception) {
+                    Log.w("SlotRomSync", "ROM Sync page data failed: " + e.javaClass.simpleName)
+                    romUi.ui { if (host.isCurrent(reading)) host.close() }
+                    return@runNet
+                }
+                romUi.ui {
+                    if (!alive() || !host.isCurrent(reading)) return@ui
+                    state = RomHomeState(data.rows, data.pending, data.serverLine, data.removedCount, data.localOnlyCount)
+                    val page = RomPages.home(state, this)
+                    home = page
+                    host.replace(page)
+                    main.postDelayed(ticker, 2000L)
                 }
             }
         }
-        undo = d.addButton("UNDO") {}
-        undo.visibility = View.GONE
-        undo.setOnClickListener {
-            val f = undoFn
-            undoFn = null
-            undo.visibility = View.GONE
-            f?.invoke()
+
+        /** Reads the page's data again: what a sub-page did may have changed the counts. */
+        private fun reload() {
+            romUi.runNet {
+                val data = romUi.pageData()
+                romUi.ui {
+                    state.rows = data.rows
+                    state.pending = data.pending
+                    state.serverLine = data.serverLine
+                    state.removedCount = data.removedCount
+                    state.localOnlyCount = data.localOnlyCount
+                    refreshHome()
+                }
+            }
         }
-        val pause = d.addButton(RomUiText.pauseLabel(RomRuntime.userPaused)) {}
-        pause.setOnClickListener {
-            val c = activity.applicationContext
+
+        private fun refreshHome() {
+            val page = home
+            if (page != null && host.isCurrent(page)) host.update()
+        }
+
+        /** Back from a sub-page to the main one. */
+        private fun leave(nav: PageNav) {
+            nav.back()
+            reload()
+        }
+
+        override fun status(): String = RomUiText.statusLine(RomRuntime.live.get(), romUi.prefs.lastCheckMs, System.currentTimeMillis())
+        override fun refreshRequests() = romUi.runNet { romUi.refreshRequests() }
+        override fun answerRequest() = romUi.askPendingRequest()
+        override fun mode(dir: String): RomMode = romUi.prefs.mode(dir)
+        override fun setMode(dir: String, mode: RomMode) = romUi.prefs.setMode(dir, mode)
+        override fun noShelf() = romUi.toast(RomUiText.noShelf())
+        override fun userPaused(): Boolean = RomRuntime.userPaused
+
+        override fun togglePause() {
             val target = !RomRuntime.userPaused
-            RomTransferService.send(c, if (target) RomTransferService.ACTION_PAUSE else RomTransferService.ACTION_RESUME)
+            RomTransferService.send(activity.applicationContext,
+                if (target) RomTransferService.ACTION_PAUSE else RomTransferService.ACTION_RESUME)
             RomRuntime.userPaused = target
-            pause.text = RomUiText.pauseLabel(RomRuntime.userPaused)
-            status.setLine(0, statusText())
         }
-        val check = d.addButton("CHECK NOW") {}
-        check.setOnClickListener {
-            check.text = "CHECKING..."
-            romUi.checkNow { if (alive()) { check.text = "CHECK NOW"; status.setLine(0, statusText()) } }
+
+        override fun checking(): Boolean = checking
+
+        override fun checkNow() {
+            if (checking) return
+            checking = true
+            romUi.checkNow { checking = false; refreshHome() }
         }
-        d.addButton("IGNORE RULES") { d.dismiss(); ignorePage() }
-        val wifi = d.addButton(RomUiText.onOff("WI-FI ONLY", romUi.prefs.wifiOnly)) {}
-        wifi.setOnClickListener {
-            romUi.prefs.wifiOnly = !romUi.prefs.wifiOnly
-            wifi.text = RomUiText.onOff("WI-FI ONLY", romUi.prefs.wifiOnly)
+
+        override fun wifiOnly(): Boolean = romUi.prefs.wifiOnly
+
+        override fun setWifiOnly(on: Boolean) {
+            romUi.prefs.wifiOnly = on
             RomSyncJobs.schedule(activity.applicationContext)
         }
-        val charge = d.addButton(RomUiText.onOff("ONLY WHILE CHARGING", romUi.prefs.chargingOnly)) {}
-        charge.setOnClickListener {
-            romUi.prefs.chargingOnly = !romUi.prefs.chargingOnly
-            charge.text = RomUiText.onOff("ONLY WHILE CHARGING", romUi.prefs.chargingOnly)
+
+        override fun chargingOnly(): Boolean = romUi.prefs.chargingOnly
+
+        override fun setChargingOnly(on: Boolean) {
+            romUi.prefs.chargingOnly = on
             RomSyncJobs.schedule(activity.applicationContext)
         }
-        d.addButton("REMOVED ON THIS DEVICE (" + data.removedCount + ")") { d.dismiss(); removedPage() }
-        d.addButton("KEPT ON THIS DEVICE ONLY (" + data.localOnlyCount + ")") { d.dismiss(); localOnlyPage() }
-        d.addButton("TRANSFERS") { d.dismiss(); transfersPage() }
-        ticker = Runnable {
-            if (open && alive()) {
-                status.setLine(0, statusText())
-                ticks++
-                if (ticks % 15 == 0) romUi.runNet { romUi.refreshRequests() }
-                main.postDelayed(ticker, 2000L)
+
+        // -------------------------------------------------------------------------------------- ignore rules
+
+        override fun openIgnore(nav: PageNav) {
+            fun deviceRules() = romUi.prefs.deviceRules.split('\n').map { it.trimEnd('\r') }.filter { it.isNotBlank() }
+            fun invalid() = IgnoreRules.parse(romUi.prefs.deviceRules, "device").errors
+            val rules = RomIgnoreState(deviceRules(), invalid())
+            fun save(lines: List<String>) {
+                romUi.prefs.deviceRules = lines.joinToString("\n")
+                rules.rules = deviceRules()
+                rules.invalid = invalid()
+                rules.message = null
             }
-        }
-        d.show()
-        main.postDelayed(ticker, 2000L)
-    }
-
-    private fun statusText(): String {
-        val live: RomLive = RomRuntime.live.get()
-        return RomUiText.statusLine(live, romUi.prefs.lastCheckMs, System.currentTimeMillis())
-    }
-
-    // ------------------------------------------------------------------------------------------ ignore rules
-
-    private fun ignorePage() {
-        val lines = romUi.prefs.deviceRules.split('\n').map { it.trimEnd('\r') }.filter { it.isNotBlank() }
-        val bad = IgnoreRules.parse(romUi.prefs.deviceRules, "device").errors
-        val d = SlotModalDialog(activity, "IGNORE RULES",
-            "Device rules add to the server's list (one rule per line, # for comments, ! to bring a file back). " +
-                lines.size + " rule(s)" + (if (bad.isEmpty()) "." else ", " + bad.size + " invalid and ignored.") + " Tap a rule to remove it.",
-            messageLines = 5, scrollButtons = true, onDismiss = {})
-        val rule = d.addInput("NEW RULE", "for example *.sav or /Hacks/")
-        d.addButton("ADD RULE") {
-            val t = rule.text.toString().trim()
-            if (t.isEmpty()) d.setError("Type a rule first.") else {
-                romUi.prefs.deviceRules = (lines + t).joinToString("\n")
-                val errs = IgnoreRules.parse(t, "device").errors
-                if (errs.isNotEmpty()) {
-                    Log.i("SlotRomSync", "Ignore rule matches nothing: " + errs[0])
-                    romUi.toast(RomUiText.ruleSavedNoMatch())
+            nav.open(RomPages.ignore(rules, object : RomIgnoreActions {
+                override fun add() {
+                    val t = rules.newRule.trim()
+                    if (t.isEmpty()) { rules.message = RomUiText.TYPE_RULE; return }
+                    save(rules.rules + t)
+                    val errs = IgnoreRules.parse(t, "device").errors
+                    if (errs.isNotEmpty()) {
+                        Log.i("SlotRomSync", "Ignore rule matches nothing: " + errs[0])
+                        romUi.toast(RomUiText.ruleSavedNoMatch())
+                    }
+                    rules.newRule = ""
+                    rules.testPath = ""
                 }
-                d.dismiss(); ignorePage()
-            }
-        }
-        val test = d.addInput("TEST A PATH", "psx/Game/disc.sav")
-        d.addButton("TEST THE PATH") {
-            val t = test.text.toString().trim()
-            if (t.isEmpty()) d.setError("Type a path first.") else d.setError(romUi.ignoreSet().explain(t))
-        }
-        for (l in lines) {
-            val err = bad.firstOrNull { l.trim() in it }
-            d.addCard(listOf(l, if (err != null) err else "Tap to remove")) {
-                val c = SlotModalDialog(activity, "REMOVE RULE", l)
-                c.addButton("CANCEL") { c.dismiss() }
-                c.addButton("REMOVE") {
-                    romUi.prefs.deviceRules = lines.filter { it != l }.joinToString("\n")
-                    c.dismiss(); d.dismiss(); ignorePage()
+
+                override fun test(nav: PageNav) {
+                    val t = rules.testPath.trim()
+                    if (t.isEmpty()) rules.message = RomUiText.TYPE_PATH
+                    else RomPages.showTest(nav, rules, romUi.ignoreSet().explain(t))
                 }
-                c.show()
-            }
-        }
-        d.addButton("SERVER LIST") {
-            val s = romUi.serverRules()
-            message("SERVER IGNORE LIST", if (s.isBlank()) "No server list loaded yet, or the server's .slotignore is empty. It is edited on the PC only." else s, 8)
-        }
-        d.addButton("BUILT-IN LIST") { message("BUILT-IN RULES", IgnoreRules.BUILT_IN + IgnoreRules.DEVICE_DEFAULTS, 8) }
-        d.addButton("BACK") { d.dismiss(); show() }
-        d.show()
-    }
 
-    // ------------------------------------------------------------------------------------------ removed / local only
+                override fun askRemove(nav: PageNav, rule: String) {
+                    nav.open(RomPages.removeRule(rule) {
+                        save(rules.rules.filter { it != rule })
+                        back()
+                    })
+                }
 
-    private fun removedPage() {
-        val removed = romUi.store.loadRemoved().value
-        val d = SlotModalDialog(activity, "REMOVED ON THIS DEVICE",
-            if (removed.paths.isEmpty()) "Nothing was removed here. Files you delete on this device are not downloaded again."
-            else "These were removed on this device, so they are not downloaded again. Tap one to forget it (the next pass may fetch it).",
-            messageLines = 3, scrollButtons = true)
-        for (e in removed.paths.values.toList()) {
-            d.addCard(listOf(e.path, RomSyncPlan.fmt(e.size) + " \u00b7 removed " + e.removed.substringBefore('T'))) {
+                override fun serverList(nav: PageNav) {
+                    val s = romUi.serverRules()
+                    nav.open(RomPages.rulesText("rom-rules-server", "SERVER IGNORE LIST",
+                        if (s.isBlank()) RomUiText.NO_SERVER_LIST else s))
+                }
+
+                override fun builtInList(nav: PageNav) {
+                    nav.open(RomPages.rulesText("rom-rules-built-in", "BUILT-IN RULES",
+                        IgnoreRules.BUILT_IN + IgnoreRules.DEVICE_DEFAULTS))
+                }
+
+                override fun leave(nav: PageNav) = this@Flow.leave(nav)
+            }))
+        }
+
+        // -------------------------------------------------------------------------------------- removed / local only
+
+        override fun openRemoved(nav: PageNav) {
+            val removed = romUi.store.loadRemoved().value
+            nav.open(RomPages.removed({ removed.paths.values.toList() }, { e ->
                 removed.forget(e.path)
                 romUi.store.editRemoved { it.forget(e.path) }
+                state.removedCount = removed.paths.size
                 romUi.toast(RomUiText.forgot(e.path.substringAfterLast('/')))
-                d.dismiss(); removedPage()
-            }
+            }, { leave(this) }))
         }
-        d.addButton("BACK") { d.dismiss(); show() }
-        d.show()
-    }
 
-    private fun localOnlyPage() {
-        val lo = romUi.store.loadLocalOnly().value
-        val d = SlotModalDialog(activity, "KEPT ON THIS DEVICE ONLY",
-            if (lo.paths.isEmpty()) "Nothing is kept back. Files you chose to keep here would be listed here."
-            else "These are never uploaded. Tap one to allow upload (it goes up on the next pass).",
-            messageLines = 3, scrollButtons = true)
-        for (p in lo.paths.values.toList()) {
-            d.addCard(listOf(p, "Tap to allow upload")) {
+        override fun openLocalOnly(nav: PageNav) {
+            val lo = romUi.store.loadLocalOnly().value
+            nav.open(RomPages.localOnly({ lo.paths.values.toList() }, { p ->
                 lo.remove(p)
                 romUi.store.editLocalOnly { it.remove(p) }
-                d.dismiss(); localOnlyPage()
+                state.localOnlyCount = lo.paths.size
+            }, { leave(this) }))
+        }
+
+        // -------------------------------------------------------------------------------------- transfers
+
+        override fun openTransfers(nav: PageNav) {
+            val c = activity.applicationContext
+            val queue = RomRuntime.queue(c)
+            var items: List<RomQueueItem> = emptyList()
+            fun read() {
+                // Reading the Transfers page clears the status icon's cross.
+                RomRuntime.live.update { it.copy(failedSinceOpened = false) }
+                items = queue.snapshot()
             }
+            read()
+            nav.open(RomPages.transfers({ items }, open = { qi ->
+                open(RomPages.transfer(qi, object : RomTransferActions {
+                    private fun done(nav: PageNav) { read(); nav.back() }
+                    override fun pause(nav: PageNav) { queue.pauseItem(qi.id); done(nav) }
+                    override fun resume(nav: PageNav) { queue.resumeItem(qi.id); romUi.startTransfers(true); done(nav) }
+                    override fun retry(nav: PageNav) { queue.retry(qi.id); romUi.startTransfers(true); done(nav) }
+                    override fun cancel(nav: PageNav) { RomRuntime.cancelItem(c, qi.id); done(nav) }
+                }))
+            }, clearFinished = { queue.clearFinished(); read() }, cancelAll = { RomRuntime.cancelAll(c); read() }))
         }
-        d.addButton("BACK") { d.dismiss(); show() }
-        d.show()
-    }
-
-    // ------------------------------------------------------------------------------------------ transfers
-
-    private fun transfersPage() {
-        // Opening the Transfers page clears the status icon's cross.
-        RomRuntime.live.update { it.copy(failedSinceOpened = false) }
-        val c = activity.applicationContext
-        val queue = RomRuntime.queue(c)
-        val items = queue.snapshot()
-        val d = SlotModalDialog(activity, "TRANSFERS",
-            if (items.isEmpty()) "No transfers." else items.size.toString() + " transfer(s). Tap one for its actions.",
-            messageLines = 3, scrollButtons = true)
-        for (qi in items.reversed().take(60)) {
-            d.addCard(listOf(qi.path.substringAfterLast('/'), itemLine(qi))) { itemActions(qi, d) }
-        }
-        d.addButton("CLEAR FINISHED") { queue.clearFinished(); d.dismiss(); transfersPage() }
-        d.addButton("CANCEL ALL") {
-            RomRuntime.cancelAll(c)
-            d.dismiss(); transfersPage()
-        }
-        d.addButton("BACK") { d.dismiss(); show() }
-        d.show()
-    }
-
-    private fun itemLine(i: RomQueueItem): String {
-        val what = if (i.op == "push") "upload" else "download"
-        val st = i.state.wire + (if (i.error != null) ": " + i.error else "")
-        return what + " \u00b7 " + RomSyncPlan.fmt(i.size) + " \u00b7 " + st
-    }
-
-    private fun itemActions(i: RomQueueItem, parent: SlotModalDialog) {
-        val c = activity.applicationContext
-        val queue = RomRuntime.queue(c)
-        val d = SlotModalDialog(activity, i.path.substringAfterLast('/').uppercase(), itemLine(i))
-        fun again() { d.dismiss(); parent.dismiss(); transfersPage() }
-        when (i.state) {
-            RomQState.QUEUED -> d.addButton("PAUSE") { queue.pauseItem(i.id); again() }
-            RomQState.PAUSED -> d.addButton("RESUME") { queue.resumeItem(i.id); romUi.startTransfers(true); again() }
-            RomQState.FAILED -> d.addButton("RETRY") { queue.retry(i.id); romUi.startTransfers(true); again() }
-            else -> {}
-        }
-        if (i.state == RomQState.QUEUED || i.state == RomQState.PAUSED || i.state == RomQState.RUNNING) {
-            d.addButton("CANCEL") {
-                RomRuntime.cancelItem(c, i.id)
-                again()
-            }
-        }
-        d.addButton("CLOSE") { d.dismiss() }
-        d.show()
     }
 }
