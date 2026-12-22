@@ -126,3 +126,14 @@ Missing from the spec as delivered: the Save Backups texts (4), the path correct
 3. Answer a conflict with KEEP CLOUD, then press X on APPLYING YOUR CHOICE. The question must still be open under Choose Saves and both copies intact.
 4. At launch with a changed cloud save, press A twice quickly. Did the second press answer the question?
 5. Save Backups: back up, restore, rename, delete. Note any notice that is long or unclear.
+
+## Second review: the fixes (test12)
+
+Reviewed 2026-12-22: `git diff 1defa36c..1a361999`, by a reviewer who did not write the fixes. **Verdict: good to build for a playtest with real saves.** No path was found that loses or overwrites a save without a kept copy.
+
+- **Answers to a save question (`CloudSync.resolve`).** The new check is right: a look cut short used to be called "it changed meanwhile" and closed the question. The test that came with it does fail without the check. It covered only requests that never arrive, so `anAnswerCutAtAnyStepKeepsBothCopiesAndTheQuestion` was added: every answer, with both kinds of ETag and with no cloud copy, cut at every step by a failed request, a reply lost after the server did the work, or slot being killed (also before each local write and the adopt marker). Both copies exist after every cut, the question is open or is asked again after a restart, and answering again ends where the player wanted.
+- **Fixed in aa2574f4.** If a sync asked again about a newer cloud copy while the old question's page was open, the old answer changed nothing (right) but also closed the newer question until the next sync. Now only the question that was answered is closed (`forgetStale`).
+- **Open questions live in memory** and are asked again by the first sync after a restart: nothing records the two sides as synced before an answer has been applied. Save state questions are stored on disk; a failed request never closes one. That path was read, not cut step by step in a test.
+- **Read, no finding:** the replaced-save notice (one per sync, the same text never twice, at most three waiting, dropped last and then logged; the last six sentences are in Help), the host and address masks (bounded patterns; a failure gives `***`, never the raw text), the 600 ms rule (B and the D-pad count from the start), the page that closes when its result can't be built, the menu paths, and `tools/save-server` (two texts only).
+- **Known and left:** a dotted number of four parts in a log line (a version such as 1.2.3.4) is masked as an address. An IPv6 address with neither brackets nor a slash before it is not masked; no such line was found. While an answer waits behind a running sync, that sync can't be cancelled; the Sync Timeout still ends it.
+- **Not checked:** nothing was seen on a device.

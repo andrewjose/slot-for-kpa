@@ -16,6 +16,7 @@ Fixes from an independent review of test11's menus and messages (`docs/menu-unif
 - **Menu paths in messages are the real ones** (for example Library > Saves > Cloud Saves). Undo a replaced save in Save Backups > Backups.
 - **The Debug Log hides your save server's name however it is written, and all IP addresses.**
 - A page that is working can no longer get stuck if its result page fails to open.
+- Answering an out-of-date save question no longer closes a newer one about the same game.
 
 ## v3.1.0-test11 (test build, not released)
 
