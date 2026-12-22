@@ -5,6 +5,8 @@ import fyi.slot.konkr.saves.BackupInfo
 import fyi.slot.konkr.saves.BackupReason
 import fyi.slot.konkr.saves.FileSaveStore
 import fyi.slot.konkr.saves.SaveStore
+import fyi.slot.konkr.ui.Notice
+import fyi.slot.konkr.ui.NoticeKind
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -194,9 +196,39 @@ class SaveUiTextTest {
         BackupInfo(BackupId("mGBA", "G", "20261213-101500-manual"), reason, label, 0L, emptyList())
 
     @Test fun exportToastCounts() {
-        assertEquals("No saves were found to export.", SaveUiText.exportDone(0, 0, 0))
-        assertEquals("Exported 1 save.", SaveUiText.exportDone(1, 0, 0))
-        assertEquals("Exported 3 saves and 2 states. See the debug log for 1 note.", SaveUiText.exportDone(3, 2, 1))
+        assertEquals(Notice(NoticeKind.NOTICE, "No saves were found to export"), Notice.parse(SaveUiText.exportNotice(0, 0, 0)))
+        assertEquals(Notice(NoticeKind.NOTICE, "Exported 1 save"), Notice.parse(SaveUiText.exportNotice(1, 0, 0)))
+        assertEquals(
+            Notice(NoticeKind.NOTICE, "Exported 3 saves and 2 states", "See the Debug Log for 1 note"),
+            Notice.parse(SaveUiText.exportNotice(3, 2, 1)),
+        )
+        assertEquals(
+            Notice(NoticeKind.NOTICE, "Exported 0 saves and 2 states", "See the Debug Log for 2 notes"),
+            Notice.parse(SaveUiText.exportNotice(0, 2, 2)),
+        )
+    }
+
+    @Test fun ejectFirstAndFailuresAreProblems() {
+        assertEquals(Notice(NoticeKind.PROBLEM, "Eject the game first"), Notice.parse(SaveUiText.EJECT_FIRST))
+        assertEquals(
+            Notice(NoticeKind.PROBLEM, "Couldn't read the zip again", "Nothing was changed"),
+            Notice.parse(SaveUiText.notice(NoticeKind.PROBLEM, "Couldn't read the zip again", "Nothing was changed")),
+        )
+    }
+
+    @Test fun saveNoticeLinesFitFortyEightCharacters() {
+        val samples = listOf(
+            SaveUiText.exportNotice(3, 2, 1000),
+            SaveUiText.EJECT_FIRST,
+            SaveUiText.looseNoneNotice(0),
+            SaveUiText.notice(NoticeKind.PROBLEM, "Something went wrong", "No save was deleted. See the Debug Log"),
+            SaveUiText.notice(NoticeKind.PROBLEM, "Couldn't create the \"Saves\" folder"),
+        )
+        for (wire in samples) {
+            val n = Notice.parse(wire)
+            assertTrue(n.title, n.title.length <= 48)
+            assertTrue(n.hint, n.hint.length <= 48)
+        }
     }
 
     @Test fun importToastCounts() {
@@ -233,6 +265,12 @@ class SaveUiTextTest {
     }
 
     @Test fun looseImportTexts() {
+        assertEquals(
+            Notice(NoticeKind.NOTICE, "No saves found beside your games"),
+            Notice.parse(SaveUiText.looseNoneNotice(0)),
+        )
+        // With reasons it is still the page's text (not yet a notice): unchanged.
+        assertEquals("No saves beside your games could be matched: 1 name fits several games.", SaveUiText.looseNoneNotice(1))
         assertEquals("No saves were found beside your games.", SaveUiText.looseNoneFound(0))
         assertEquals("No saves beside your games could be matched: 1 name fits several games.", SaveUiText.looseNoneFound(1))
         assertEquals("No saves beside your games could be matched: 2 names fit several games.", SaveUiText.looseNoneFound(2))
