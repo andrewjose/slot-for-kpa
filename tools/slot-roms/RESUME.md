@@ -24,6 +24,7 @@
 - `sync` of a system the server lacks proceeds when `<dest>/<system>` exists (so `--push` can create it); otherwise exit 4.
 
 ## PROGRESS LOG
+- 2026-12-22: turnkey WP4 (branch onboard/wp4): other folder names per system (`SYSTEM_ALIASES`, `platform_of`); `sync md` finds `genesis`.
 - 2026-12-19: FIX-CLI on branch rs-fix-cli: review items 1-5, tests T15a-h + 12/12b, 25 tests green.
 - 2026-12-19: implementation + tests green (16 run, 1 skipped), docs, wrappers.
 

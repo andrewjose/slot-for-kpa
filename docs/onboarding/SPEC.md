@@ -504,7 +504,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 - [x] WP3 names, binding, planner; [x] reviewed
 - [x] WP5 server scripts (branch `onboard/wp5`; tested under pwsh 7 and Python on Linux, not on Windows)
 - [ ] Round 1 Checks green
-- [ ] WP4 Python names
+- [x] WP4 Python names (branch `onboard/wp4`)
 - [ ] WP6 cloud glue; [ ] reviewed
 - [ ] WP7 ROM glue
 - [ ] Round 2 Checks green

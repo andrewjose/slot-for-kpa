@@ -4,8 +4,11 @@
 Run:  python3 -I docs/rom-sync-spec/reference/check_vectors.py
 Exit 0 when every vector passes. The implementations (Kotlin, server, CLI) carry their own
 tests over the same JSON files; this script only proves the vectors agree with the spec.
+The reference has no system folder names, so systems.json is checked against the Python table in
+tools/save-server/romsync_common.py.
 """
 import hashlib
+import importlib.util
 import json
 import os
 import sys
@@ -15,6 +18,7 @@ sys.path.insert(0, HERE)
 import romsync_ref as r  # noqa: E402
 
 VEC = os.path.join(os.path.dirname(HERE), "vectors")
+COMMON = os.path.join(HERE, "..", "..", "..", "tools", "save-server", "romsync_common.py")
 
 
 def load(name):
@@ -78,10 +82,39 @@ def check_match():
     return bad
 
 
+def load_common():
+    spec = importlib.util.spec_from_file_location("romsync_common", COMMON)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def check_systems():
+    rc = load_common()
+    doc = load("systems.json")
+    bad = 0
+    want = dict((shelf, list(names)) for shelf, names in rc.SYSTEM_ALIASES.items())
+    if doc["shelves"] != want:            # list order counts: table order decides bindings
+        bad += 1
+        print("SYSTEMS FAIL shelves\n  got  %s\n  want %s" % (want, doc["shelves"]))
+    names = [n for ns in doc["shelves"].values() for n in ns]
+    if len(names) != len(set(names)) or any(n != n.lower() for n in names) \
+            or any(ns[:1] != [shelf] for shelf, ns in doc["shelves"].items()):
+        bad += 1
+        print("SYSTEMS FAIL a name is repeated or not lower case, or a shelf does not list itself first")
+    for c in doc["resolve"]:
+        got = rc.platform_of(c["dir"])
+        if got != c["shelf"]:
+            bad += 1
+            print("SYSTEMS FAIL %r got %s want %s" % (c["dir"], got, c["shelf"]))
+    return bad
+
+
 def main():
-    total = check_ignore() + check_hash() + check_units() + check_match()
+    total = check_ignore() + check_hash() + check_units() + check_match() + check_systems()
     counts = [len(load(n)["cases"]) for n in ("ignore.json", "hash.json", "units.json", "match.json")]
-    print("cases: ignore %d, hash %d, units %d, match %d; failures %d" % (*counts, total))
+    print("cases: ignore %d, hash %d, units %d, match %d, systems %d; failures %d"
+          % (*counts, len(load("systems.json")["resolve"]), total))
     return 1 if total else 0
 
 

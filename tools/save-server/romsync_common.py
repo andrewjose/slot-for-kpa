@@ -6,6 +6,7 @@ Stdlib only, Python 3.8+, offline. Each work package keeps to its own delimited 
   # ---- names ----   WP-5: name normalisation and matching, 30-operations.md section 3
   # ---- units ----   WP-5: unit grouping, 30-operations.md section 4
   # ---- index ----   WP-5: /roms/index.json builder and the Depth: infinity walk, 10-server.md 7
+  # ---- systems ----  folder names per shelf (turnkey spec F1; vectors/systems.json)
 """
 import hashlib
 import json
@@ -932,3 +933,36 @@ def walk_infinity(server, fs_dir):
     rec(fs_dir, base_rel)
     return out
 # ---- end index ----
+
+
+# ---- systems ----
+# Folder names per shelf (turnkey spec F1). The first name of a shelf is slot's own. A server
+# folder's own name stays the identity of its files; this only says which names share a shelf.
+# vectors/systems.json binds this table to the app's (RomSystems.kt). The server does not use it.
+SYSTEM_ALIASES = {
+    "gba": ("gba",),
+    "gb": ("gb", "sgb"),
+    "gbc": ("gbc",),
+    "nes": ("nes", "famicom"),
+    "snes": ("snes", "sfc", "snesna"),
+    "md": ("md", "genesis", "megadrive", "megadrivejp"),
+    "psx": ("psx", "ps1", "playstation"),
+    "tgcd": ("tgcd", "tg-cd", "pcenginecd", "pcengine-cd", "pce-cd", "pcecd", "turbografx-cd",
+             "turbografxcd"),
+    "psp": ("psp",),
+    "n64": ("n64",),
+    "ps2": ("ps2",),
+    "neogeo": ("neogeo",),
+    "fds": ("fds",),
+    "saturn": ("saturn", "saturnjp", "segasaturn"),
+    "dreamcast": ("dreamcast", "segadreamcast", "dc"),
+    "ngp": ("ngp", "ngpc"),
+    "ws": ("ws", "wonderswan", "wonderswancolor", "wsc"),
+}
+_SHELF_OF = dict((name, shelf) for shelf, names in SYSTEM_ALIASES.items() for name in names)
+
+
+def platform_of(folder):
+    """The shelf of a system folder name (any case), or None when slot has no shelf for it."""
+    return _SHELF_OF.get(folder.lower())
+# ---- end systems ----

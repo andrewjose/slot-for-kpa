@@ -40,6 +40,10 @@ Global flags (before or after the command): `--dry-run`, `--json`, `--to DIR`, `
 | `requests DEVICE` | pending requests and the outcomes in the handheld's status file |
 | `ignore test PATH [--dir]` / `ignore show` | which rule decides a path (built-in, server `.slotignore`, device) / the three layers |
 
+`SYSTEM` is the server's folder name. Another name of the same system also works when exactly one server folder
+matches (`sync md` finds `genesis`; the files stay under `genesis/`); with several, exit 4 lists them. Requests are
+posted with the server's folder name.
+
 Exit codes: 0 done, 1 partly done, 2 usage error, 3 ambiguous, 4 not found, 5 sign-in failed, 6 server unreachable
 (also: the server has no request queue yet), 7 not enough space, 8 refused (ignored path).
 

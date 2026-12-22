@@ -93,5 +93,26 @@ class TreeFullRescan(unittest.TestCase):
                 rc.TREE_FULL_RESCAN = saved
 
 
+class SystemNames(unittest.TestCase):
+    def test_table_matches_the_vector_file_in_order(self):
+        doc = load("systems.json")
+        self.assertEqual({k: list(v) for k, v in rc.SYSTEM_ALIASES.items()}, doc["shelves"])
+
+    def test_every_resolve_vector(self):
+        for c in load("systems.json")["resolve"]:
+            self.assertEqual(rc.platform_of(c["dir"]), c["shelf"], repr(c["dir"]))
+
+    def test_no_name_is_in_two_shelves(self):
+        names = [n for ns in rc.SYSTEM_ALIASES.values() for n in ns]
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_the_cli_copy_is_identical(self):
+        other = os.path.join(HERE, "..", "slot-roms", "romsync_common.py")
+        if not os.path.isfile(other):
+            self.skipTest("slot-roms folder not here")
+        with open(other, "rb") as a, open(os.path.join(HERE, "romsync_common.py"), "rb") as b:
+            self.assertEqual(a.read(), b.read())
+
+
 if __name__ == "__main__":
     unittest.main()

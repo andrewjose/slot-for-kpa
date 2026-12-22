@@ -1488,11 +1488,36 @@ def system_names(index):
                       [u["system"] for u in index.get("units", []) if u.get("system")]))
 
 
+def shelf_names(name):
+    """`name` and every other folder name of its shelf: what to ask the server's index for."""
+    shelf = rc.platform_of(name)
+    others = rc.SYSTEM_ALIASES[shelf] if shelf else ()
+    return [name] + [n for n in others if n != name.lower()]
+
+
 def resolve_system(index, name):
-    for s in system_names(index):
+    """The server's own folder name for `name`: the exact name first, else the only folder of the
+    same shelf (`md` finds `genesis`). Several such folders: the user has to name one."""
+    names = system_names(index)
+    for s in names:
         if s.lower() == name.lower():
             return s
-    raise CliError(4, "unknown system: %s (on the server: %s)" % (name, ", ".join(system_names(index)) or "none"))
+    shelf = rc.platform_of(name)
+    same = [s for s in names if shelf and rc.platform_of(s) == shelf]
+    if len(same) == 1:
+        return same[0]
+    if same:
+        raise CliError(4, "several folders on the server match %s: %s; name one of them" % (name, ", ".join(same)))
+    raise CliError(4, "unknown system: %s (on the server: %s)" % (name, ", ".join(names) or "none"))
+
+
+def note_unsynced(eng, typed, system):
+    """Say so when a folder here has the typed name but the server's folder is another one."""
+    if system.lower() == typed.lower() or not eng.dest:
+        return
+    for n in _listdir(eng.dest):
+        if n.lower() == typed.lower() and os.path.isdir(os.path.join(eng.dest, n)):
+            eng.out.say("note: %s on this machine is not synced; the server uses %s" % (n, system))
 
 
 def unit_line(u):
@@ -1502,11 +1527,12 @@ def unit_line(u):
 def cmd_list(args, cfg, out):
     eng = new_engine(args, cfg, out, need_dest=False)
     scope = None
-    idx = eng.fetch_index(None if not args.system else [args.system])
+    idx = eng.fetch_index(None if not args.system else shelf_names(args.system))
     if args.system:
         scope = resolve_system(idx, args.system) if system_names(idx) else None
         if scope is None:
             raise CliError(4, "unknown system: %s" % args.system)
+        note_unsynced(eng, args.system, scope)
     if args.local:
         return list_local(args, eng, idx, scope, out)
     systems = [scope] if scope else system_names(idx)
@@ -1763,10 +1789,11 @@ def cmd_get(args, cfg, out):
 def cmd_missing(args, cfg, out):
     eng = new_engine(args, cfg, out)
     eng.include_removed = args.include_removed
-    idx = eng.fetch_index(None if not args.system else [args.system])
+    idx = eng.fetch_index(None if not args.system else shelf_names(args.system))
     systems = system_names(idx)
     if args.system:
         systems = [resolve_system(idx, args.system)]
+        note_unsynced(eng, args.system, systems[0])
     model = eng.build_model(idx, systems)
     eng.detect_removed(model, systems)
     units = [u for u in model["units"]]
@@ -1806,9 +1833,10 @@ def cmd_missing(args, cfg, out):
 
 def cmd_sync(args, cfg, out):
     eng = new_engine(args, cfg, out)
-    idx = eng.fetch_index([args.system])
+    idx = eng.fetch_index(shelf_names(args.system))
     if system_names(idx):
         system = resolve_system(idx, args.system)
+        note_unsynced(eng, args.system, system)
     elif os.path.isdir(os.path.join(eng.dest, args.system)):
         system = args.system       # a new system folder: only --push can put something there
     else:

@@ -796,5 +796,75 @@ class Test5Cleartext(unittest.TestCase):
         self.assertIn("ts.net", cm.exception.msg)
 
 
+class T30SystemNames(Base):
+    def requests_for(self, device):
+        req = urllib.request.Request("%s/slot-roms/_requests/%s.json" % (self.url, device))
+        req.add_header("Authorization", "Basic " + base64.b64encode(("andrew:" + PW).encode()).decode())
+        with urllib.request.urlopen(req) as r:
+            return json.loads(r.read().decode())["requests"]
+
+    def test_sync_under_another_name_of_the_shelf_uses_the_server_folder(self):
+        self.seed("genesis/Sonic.md", b"SONIC")
+        code, out, err = self.run_cli("sync", "md")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.read(self.local("genesis/Sonic.md")), b"SONIC")
+        self.assertFalse(os.path.exists(self.local("md")))
+        self.assertNotIn("not synced", out)
+
+    def test_exact_name_wins_over_the_other_names(self):
+        self.seed("md/A.md", b"A")
+        self.seed("genesis/B.md", b"B")
+        code, out, err = self.run_cli("sync", "MD")
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(os.path.exists(self.local("md/A.md")))
+        self.assertFalse(os.path.exists(self.local("genesis")))
+
+    def test_several_other_names_exit_4_and_name_them(self):
+        self.seed("genesis/A.md", b"A")
+        self.seed("MegaDrive/B.md", b"B")
+        self.local("md/Mine.md", b"MINE")
+        for argv in (("sync", "md", "--push", "--yes"), ("list", "md"), ("missing", "md", "--yes"),
+                     ("request", "thor", "sync", "md")):
+            code, out, err = self.run_cli(*argv)
+            self.assertEqual(code, 4, "%s: %s%s" % (argv, out, err))
+            self.assertIn("genesis", err)
+            self.assertIn("MegaDrive", err)
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "md")))
+
+    def test_list_and_missing_find_the_server_folder(self):
+        self.seed("sfc/Game.sfc", b"SNES")
+        code, out, err = self.run_cli("list", "snes")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("sfc/Game", out)
+        code, out, err = self.run_cli("missing", "snes", "--yes")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.read(self.local("sfc/Game.sfc")), b"SNES")
+
+    def test_a_folder_here_under_the_typed_name_is_left_alone_and_said(self):
+        self.seed("genesis/Sonic.md", b"SONIC")
+        self.local("md/Mine.md", b"MINE")
+        code, out, err = self.run_cli("sync", "md", "--push", "--yes")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("md on this machine is not synced; the server uses genesis", out)
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "md")))
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "genesis", "Mine.md")))
+
+    def test_requests_carry_the_server_folder_name(self):
+        self.seed("Genesis/Sonic.md", b"SONIC")
+        for op in ("sync", "missing"):
+            code, out, err = self.run_cli("request", "thor", op, "megadrive")
+            self.assertEqual(code, 0, out + err)
+        self.assertEqual([r["args"]["system"] for r in self.requests_for("thor")], ["Genesis", "Genesis"])
+
+    def test_a_name_without_a_shelf_is_only_itself(self):
+        self.seed("genesis/Sonic.md", b"SONIC")
+        code, out, err = self.run_cli("sync", "segacd")
+        self.assertEqual(code, 4, out + err)
+
+    def test_the_two_common_copies_are_identical(self):
+        self.assertEqual(self.read(os.path.join(HERE, "romsync_common.py")),
+                         self.read(os.path.join(SAVE_DIR, "romsync_common.py")))
+
+
 if __name__ == "__main__":
     unittest.main()
