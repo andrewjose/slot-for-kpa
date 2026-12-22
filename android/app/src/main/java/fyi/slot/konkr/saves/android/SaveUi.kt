@@ -57,7 +57,6 @@ import fyi.slot.konkr.ui.SlotPageHost
 
 /** Texts and paging that need no Android classes (unit-tested). */
 internal object SaveUiText {
-    const val BLOCKED_RESTORE = "Save and Eject first, then restore from the shelf (Select, then Y)."
     const val BLOCKED_IMPORT = "Save and Eject first, then import saves."
     const val IMPORT_SOURCES = "Import from a slot. saves zip, or from RetroArch saves found beside your games " +
         "(named after the ROM, like Tetris.srm). You see what would change before anything is written."
@@ -69,6 +68,37 @@ internal object SaveUiText {
 
     /** Refused while a game runs (TOASTS.md section 6, kind E). */
     val EJECT_FIRST: String = notice(NoticeKind.PROBLEM, "Eject the game first")
+
+    // Save Backups and the restore at launch (TOASTS.md section 6). News about a save is kept until its turn.
+
+    val BLOCKED_RESTORE: String = notice(NoticeKind.PROBLEM, "Eject the game first", "Then Select, Y on the shelf")
+    val NO_SAVES_KEPT: String = notice(NoticeKind.PROBLEM, "No saves kept for this game")
+    val BACKUP_EMPTY: String = notice(NoticeKind.PROBLEM, "This backup has no save file")
+    val RENAME_FAILED: String = notice(NoticeKind.PROBLEM, "Couldn't rename that backup")
+    val DELETE_FAILED: String = notice(NoticeKind.PROBLEM, "Couldn't delete that backup")
+
+    /** A reason on one line, without addresses; the whole one is in the Debug Log. */
+    private fun why(reason: String): String = CloudNotices.fit(CloudNotices.reason(reason))
+
+    fun backedUp(outcome: BackupOutcome, playing: Boolean): String = when (outcome) {
+        is BackupOutcome.Created -> CloudNotices.news("Backup saved", if (playing) "From the last in-game save" else "")
+        BackupOutcome.NothingToBackUp -> notice(NoticeKind.NOTICE, "No save to back up yet")
+        is BackupOutcome.Failed -> notice(NoticeKind.PROBLEM, "Couldn't back up", why(outcome.message))
+    }
+
+    fun restored(result: RestoreResult): String = when (result) {
+        is RestoreResult.Done -> result.warning.let { warning ->
+            if (warning == null) CloudNotices.news("Backup restored", "The game uses it from the next start")
+            else notice(NoticeKind.PROBLEM, "Backup restored", why(warning))
+        }
+        is RestoreResult.Failed ->
+            if (result.partial) notice(NoticeKind.PROBLEM, "Only part of it was restored", "The earlier save is in the backups")
+            else notice(NoticeKind.PROBLEM, "Couldn't restore", why(result.message))
+    }
+
+    fun restoredAtLaunch(title: String): String = CloudNotices.news(CloudNotices.fit(title, prefix = "Save restored for "))
+
+    fun launchRestoreFailed(reason: String): String = notice(NoticeKind.PROBLEM, "Couldn't restore a save", why(reason))
 
     /**
      * The toast when the ROM folders hold no usable loose saves. With no name that fits several games or
@@ -797,7 +827,7 @@ internal class SaveUi(
         work("Save Backups", onFail = onClosed) {
             val game = saves.gameFromMenu(request)
             if (game == null) {
-                toast("slot. keeps no saves for this game.")
+                toast(SaveUiText.NO_SAVES_KEPT)
                 ui { onClosed() }
                 return@work
             }
@@ -901,14 +931,8 @@ internal class SaveUi(
     private fun backUpNow(flow: BackupsFlow, view: BackupsView, page: SlotPage) {
         changeBackups(flow, view, page, "the backup") {
             val outcome = saves.backups.before(view.game, BackupReason.MANUAL)
-            toast(
-                when (outcome) {
-                    is BackupOutcome.Created ->
-                        if (view.playing) "Backed up the save as last saved." else "Backup saved."
-                    BackupOutcome.NothingToBackUp -> "There is no save to back up yet."
-                    is BackupOutcome.Failed -> "Couldn't back up: ${outcome.message}"
-                },
-            )
+            if (outcome is BackupOutcome.Failed) Log.w(TAG, "Couldn't back up ${view.game.title}: ${outcome.message}")
+            toast(SaveUiText.backedUp(outcome, view.playing))
         }
     }
 
@@ -952,18 +976,14 @@ internal class SaveUi(
             }
             val candidate = candidateOf(view.game, info)
             if (candidate == null) {
-                toast("This backup has no main save file to restore.")
+                toast(SaveUiText.BACKUP_EMPTY)
                 return@changeBackups
             }
-            toast(describeRestore(saves.restore.restore(view.game, candidate, saves.backupSource)))
+            val result = saves.restore.restore(view.game, candidate, saves.backupSource)
+            val why = (result as? RestoreResult.Done)?.warning ?: (result as? RestoreResult.Failed)?.message
+            if (why != null) Log.w(TAG, "Restore of a backup of ${view.game.title}: $why")
+            toast(SaveUiText.restored(result))
         }
-    }
-
-    private fun describeRestore(result: RestoreResult): String = when (result) {
-        is RestoreResult.Done -> "Restored. The next time you start the game it uses this save." +
-            (result.warning?.let { " ($it)" } ?: "")
-        is RestoreResult.Failed -> "Couldn't restore: ${result.message}" +
-            if (result.partial) " Some files were written; the earlier save is in the backups." else ""
     }
 
     private fun renameBackup(flow: BackupsFlow, view: BackupsView, info: BackupInfo): SlotPage {
@@ -971,7 +991,7 @@ internal class SaveUi(
         return SavePages.rename({ typed }, { typed = it }) {
             val name = typed.trim()
             changeBackups(flow, view, null, "the rename") {
-                if (!saves.backups.rename(info.id, name)) toast("Couldn't rename that backup.")
+                if (!saves.backups.rename(info.id, name)) toast(SaveUiText.RENAME_FAILED)
             }
         }
     }
@@ -979,7 +999,7 @@ internal class SaveUi(
     private fun confirmDelete(flow: BackupsFlow, view: BackupsView, info: BackupInfo): SlotPage =
         SavePages.confirmDelete(view.game.title) {
             changeBackups(flow, view, null, "the delete") {
-                if (!saves.backups.delete(info.id)) toast("Couldn't delete that backup.")
+                if (!saves.backups.delete(info.id)) toast(SaveUiText.DELETE_FAILED)
             }
         }
 
@@ -1030,11 +1050,11 @@ internal class SaveUi(
                         Log.w(TAG, "Cloud launch note skipped", e)
                     }
                     Log.i(TAG, "Restored ${game.title} from ${candidate.label} at launch: ${result.keys.size} files")
-                    toast("Restored your save for ${game.title}.")
+                    toast(SaveUiText.restoredAtLaunch(game.title))
                 }
                 is RestoreResult.Failed -> {
                     Log.w(TAG, "Restore at launch failed: ${result.message}")
-                    toast("Couldn't restore a save: ${result.message}")
+                    toast(SaveUiText.launchRestoreFailed(result.message))
                 }
             }
         } catch (e: Exception) {

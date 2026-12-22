@@ -2,8 +2,10 @@ package fyi.slot.konkr.saves.android
 
 import fyi.slot.konkr.saves.BackupId
 import fyi.slot.konkr.saves.BackupInfo
+import fyi.slot.konkr.saves.BackupOutcome
 import fyi.slot.konkr.saves.BackupReason
 import fyi.slot.konkr.saves.FileSaveStore
+import fyi.slot.konkr.saves.RestoreResult
 import fyi.slot.konkr.saves.SaveStore
 import fyi.slot.konkr.ui.Notice
 import fyi.slot.konkr.ui.NoticeKind
@@ -214,6 +216,38 @@ class SaveUiTextTest {
             Notice(NoticeKind.PROBLEM, "Couldn't read the zip again", "Nothing was changed"),
             Notice.parse(SaveUiText.notice(NoticeKind.PROBLEM, "Couldn't read the zip again", "Nothing was changed")),
         )
+    }
+
+    /** The two-line texts of TOASTS.md section 6, each with its kind named (review finding 4). */
+    @Test fun saveBackupsNotices() {
+        fun problem(title: String, hint: String = "") = Notice(NoticeKind.PROBLEM, title, hint)
+        fun news(title: String, hint: String = "") = Notice(NoticeKind.NOTICE, title, hint, kept = true)
+        val made = BackupOutcome.Created(BackupId("mGBA", "G", "b"))
+        val long = "could not reach https://u:pw@nas.lan/dav " + "because of a very long story ".repeat(4)
+        for ((wire, want) in listOf(
+            SaveUiText.BLOCKED_RESTORE to problem("Eject the game first", "Then Select, Y on the shelf"),
+            SaveUiText.NO_SAVES_KEPT to problem("No saves kept for this game"),
+            SaveUiText.BACKUP_EMPTY to problem("This backup has no save file"),
+            SaveUiText.RENAME_FAILED to problem("Couldn't rename that backup"),
+            SaveUiText.DELETE_FAILED to problem("Couldn't delete that backup"),
+            SaveUiText.backedUp(made, playing = false) to news("Backup saved"),
+            SaveUiText.backedUp(made, playing = true) to news("Backup saved", "From the last in-game save"),
+            SaveUiText.backedUp(BackupOutcome.NothingToBackUp, false) to Notice(NoticeKind.NOTICE, "No save to back up yet"),
+            SaveUiText.backedUp(BackupOutcome.Failed("disk full"), false) to problem("Couldn't back up", "disk full"),
+            SaveUiText.restored(RestoreResult.Done(emptyList())) to news("Backup restored", "The game uses it from the next start"),
+            SaveUiText.restored(RestoreResult.Done(emptyList(), "no marker")) to problem("Backup restored", "no marker"),
+            SaveUiText.restored(RestoreResult.Failed("disk full")) to problem("Couldn't restore", "disk full"),
+            SaveUiText.restored(RestoreResult.Failed("disk full", partial = true)) to
+                problem("Only part of it was restored", "The earlier save is in the backups"),
+            SaveUiText.restoredAtLaunch("Zelda") to news("Save restored for Zelda"),
+            SaveUiText.launchRestoreFailed("disk full") to problem("Couldn't restore a save", "disk full"),
+        )) assertEquals(want, Notice.parse(wire))
+        for (wire in listOf(SaveUiText.backedUp(BackupOutcome.Failed(long), false), SaveUiText.launchRestoreFailed(long),
+            SaveUiText.restored(RestoreResult.Failed(long)), SaveUiText.restoredAtLaunch(long))) {
+            val n = Notice.parse(wire)
+            assertTrue(wire, n.title.length <= 48 && n.hint.length <= 48)
+            assertFalse(wire, "nas.lan" in n.hint)
+        }
     }
 
     @Test fun saveNoticeLinesFitFortyEightCharacters() {

@@ -267,34 +267,34 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `roms/android/ServerLibraryActivity.kt:960` | Run plan: nothing to do | `RomUiText.nothingToTransfer()` | 3.5 s |  | F | Nothing to transfer |
 | `roms/android/ServerLibraryActivity.kt:962` | Run plan: queued | `RomUiText.filesQueued(items.size)` | 3.5 s |  | N | $n files added to the queue |
 | `roms/android/ServerLibraryActivity.kt:973` | Run plan: start failed | `RomUiText.startFailed()` | 3.5 s |  | E | Couldn't start the transfers |
-| `saves/android/SaveUi.kt:363` | Any save job threw (export, import, clean up, backups) | `SaveUiText.notice(NoticeKind.PROBLEM, "Something went wrong", "No save was deleted. See the Debug Log")` | 3.5 s | 38 ch, 1 / 1 lines | E | Something went wrong / No save was deleted. See the Debug Log |
-| `saves/android/SaveUi.kt:440` | Export: file picker failed | `NoticeKind.PROBLEM, "Couldn't open the file picker"` | 3.5 s | 29 ch, 1 / 1 lines | E | Couldn't open the file picker |
-| `saves/android/SaveUi.kt:456` | Export: zip write failed | `NoticeKind.PROBLEM, "Couldn't write the zip", e.message ?: "error"` | 3.5 s | 22 ch, 1 / 1 lines | E | Couldn't write the zip / (reason, one line) |
-| `saves/android/SaveUi.kt:462` | Export finished | `SaveUiText.exportNotice(result.saves, result.states, result.warnings.size + result.ambiguousLoose.size)` | 3.5 s |  | N | "Exported $n saves and $m states" ; "No saves were found to export" (notes: line 2 "See the Debug Log for $k notes") |
-| `saves/android/SaveUi.kt:476` | Import while a game is in | `SaveUiText.EJECT_FIRST` | 3.5 s |  | E | Eject the game first |
-| `saves/android/SaveUi.kt:612` | Import: file picker failed | `NoticeKind.PROBLEM, "Couldn't open the file picker"` | 3.5 s | 29 ch, 1 / 1 lines | E | Couldn't open the file picker |
-| `saves/android/SaveUi.kt:629` | Import from beside the games: none there | `notice` | 3.5 s |  | N | No saves found beside your games |
-| `saves/android/SaveUi.kt:633` | Import from beside the games: none usable, but the page is gone | `notice` | 3.5 s |  | PAGE | Result page with one row per reason; this notice only when the window went away |
-| `saves/android/SaveUi.kt:652` | Import: not a slot saves zip / unreadable / empty | `title`: "Not a slot saves zip" / "Couldn't read that file" / "No saves in that file" | 3.5 s |  | E | Not a slot saves zip ; Couldn't read that file ; No saves in that file |
-| `saves/android/SaveUi.kt:705` | Apply import while a game is in | `SaveUiText.EJECT_FIRST` | 3.5 s |  | E | Eject the game first |
-| `saves/android/SaveUi.kt:713` | Apply import: zip unreadable the second time | `NoticeKind.PROBLEM, "Couldn't read the zip again", "Nothing was changed"` | 3.5 s | 27 ch, 1 / 1 lines | E | Couldn't read the zip again / Nothing was changed |
-| `saves/android/SaveUi.kt:731` | Import finished, but its page is gone | `summary` | 3.5 s |  | PAGE | Result page IMPORT DONE; this notice only when the window went away |
-| `saves/android/SaveUi.kt:800` | Save Backups on a game slot keeps no saves for | `"slot. keeps no saves for this game."` | 3.5 s | 35 ch, 1 / 1 lines | E | No saves kept for this game |
-| `saves/android/SaveUi.kt:904` | Back Up Now | `when (outcome) { is BackupOutcome.Created -> if (view.playing) "Backed up the save as last saved." else "Backup saved." BackupOutcome.NothingToBackUp -> "There is no save to back up yet." is BackupOutcome.Failed -> "Couldn't back up: ${outcome.message}" },` | 3.5 s | 36 ch, 1 / 1 lines | N | "Backup saved" ; while playing: "Backup saved / From the last in-game save" ; "No save to back up yet" ; E "Couldn't back up / (reason)" |
-| `saves/android/SaveUi.kt:924` | Restore while playing | `SaveUiText.BLOCKED_RESTORE` | 3.5 s |  | E | Eject the game first / Then Select, Y on the shelf |
-| `saves/android/SaveUi.kt:950` | Restore while playing (second check) | `SaveUiText.BLOCKED_RESTORE` | 3.5 s |  | E | same as 739 |
-| `saves/android/SaveUi.kt:955` | Backup has no main save file | `"This backup has no main save file to restore."` | 3.5 s | 45 ch, 1 / 2 lines | E | This backup has no save file |
-| `saves/android/SaveUi.kt:958` | Restore finished | `describeRestore(saves.restore.restore(view.game, candidate, saves.backupSource))` | 3.5 s |  | N | "Backup restored / The game uses it from the next start" ; E "Couldn't restore / (reason)" |
-| `saves/android/SaveUi.kt:974` | Rename backup failed | `"Couldn't rename that backup."` | 3.5 s | 28 ch, 1 / 1 lines | E | Couldn't rename that backup |
-| `saves/android/SaveUi.kt:982` | Delete backup failed | `"Couldn't delete that backup."` | 3.5 s | 28 ch, 1 / 1 lines | E | Couldn't delete that backup |
-| `saves/android/SaveUi.kt:1033` | Launch: missing save restored from slot's mirror | `"Restored your save for ${game.title}."` | 3.5 s | 37 ch, 1 / 1 lines | N | Save restored for $game |
-| `saves/android/SaveUi.kt:1037` | Launch: mirror restore failed | `"Couldn't restore a save: ${result.message}"` | 3.5 s | 42 ch, 1 / 1 lines | E | Couldn't restore a save / (reason) |
-| `saves/android/SaveUi.kt:1110` | Saves Next To My Games while playing | `SaveUiText.EJECT_FIRST` | 3.5 s |  | E | Eject the game first |
-| `saves/android/SaveUi.kt:1166` | Folder picker failed | `NoticeKind.PROBLEM, "Couldn't open the folder picker"` | 3.5 s | 31 ch, 1 / 1 lines | E | Couldn't open the folder picker |
-| `saves/android/SaveUi.kt:1175` | Saves Next To My Games: a game runs, or the folder can't be made or opened | `title` | 3.5 s |  | E | Eject the game first ; Couldn't create the "$name" folder ; Couldn't open the "$name" folder |
-| `saves/android/SaveUi.kt:1239` | Apply while playing | `SaveUiText.EJECT_FIRST` | 3.5 s |  | E | Eject the game first |
-| `saves/android/SaveUi.kt:1251` | Saves folder set up and copied (report.summary(), several counts) | SiblingSavesFolder report.summary() | 3.5 s |  | PAGE | Result page with one row per count; OK |
-| `saves/android/SaveUi.kt:1291` | Picked folder not usable | `NoticeKind.PROBLEM, "Couldn't use that folder", "Choose it again"` | 3.5 s | 24 ch, 1 / 1 lines | E | Couldn't use that folder / Choose it again |
+| `saves/android/SaveUi.kt:393` | Any save job threw (export, import, clean up, backups) | `SaveUiText.notice(NoticeKind.PROBLEM, "Something went wrong", "No save was deleted. See the Debug Log")` | 3.5 s | 38 ch, 1 / 1 lines | E | Something went wrong / No save was deleted. See the Debug Log |
+| `saves/android/SaveUi.kt:470` | Export: file picker failed | `NoticeKind.PROBLEM, "Couldn't open the file picker"` | 3.5 s | 29 ch, 1 / 1 lines | E | Couldn't open the file picker |
+| `saves/android/SaveUi.kt:486` | Export: zip write failed | `NoticeKind.PROBLEM, "Couldn't write the zip", e.message ?: "error"` | 3.5 s | 22 ch, 1 / 1 lines | E | Couldn't write the zip / (reason, one line) |
+| `saves/android/SaveUi.kt:492` | Export finished | `SaveUiText.exportNotice(result.saves, result.states, result.warnings.size + result.ambiguousLoose.size)` | 3.5 s |  | N | "Exported $n saves and $m states" ; "No saves were found to export" (notes: line 2 "See the Debug Log for $k notes") |
+| `saves/android/SaveUi.kt:506` | Import while a game is in | `SaveUiText.EJECT_FIRST` | 3.5 s |  | E | Eject the game first |
+| `saves/android/SaveUi.kt:642` | Import: file picker failed | `NoticeKind.PROBLEM, "Couldn't open the file picker"` | 3.5 s | 29 ch, 1 / 1 lines | E | Couldn't open the file picker |
+| `saves/android/SaveUi.kt:659` | Import from beside the games: none there | `notice` | 3.5 s |  | N | No saves found beside your games |
+| `saves/android/SaveUi.kt:663` | Import from beside the games: none usable, but the page is gone | `notice` | 3.5 s |  | PAGE | Result page with one row per reason; this notice only when the window went away |
+| `saves/android/SaveUi.kt:682` | Import: not a slot saves zip / unreadable / empty | `title`: "Not a slot saves zip" / "Couldn't read that file" / "No saves in that file" | 3.5 s |  | E | Not a slot saves zip ; Couldn't read that file ; No saves in that file |
+| `saves/android/SaveUi.kt:735` | Apply import while a game is in | `SaveUiText.EJECT_FIRST` | 3.5 s |  | E | Eject the game first |
+| `saves/android/SaveUi.kt:743` | Apply import: zip unreadable the second time | `NoticeKind.PROBLEM, "Couldn't read the zip again", "Nothing was changed"` | 3.5 s | 27 ch, 1 / 1 lines | E | Couldn't read the zip again / Nothing was changed |
+| `saves/android/SaveUi.kt:761` | Import finished, but its page is gone | `summary` | 3.5 s |  | PAGE | Result page IMPORT DONE; this notice only when the window went away |
+| `saves/android/SaveUi.kt:830` | Save Backups on a game slot keeps no saves for | `SaveUiText.NO_SAVES_KEPT` | 3.5 s |  | E | No saves kept for this game |
+| `saves/android/SaveUi.kt:935` | Back Up Now | `SaveUiText.backedUp(outcome, view.playing)` | 3.5 s |  | N | "Backup saved" ; while playing: "Backup saved / From the last in-game save" ; "No save to back up yet" ; E "Couldn't back up / (reason)" |
+| `saves/android/SaveUi.kt:948` | Restore while playing | `SaveUiText.BLOCKED_RESTORE` | 3.5 s |  | E | Eject the game first / Then Select, Y on the shelf |
+| `saves/android/SaveUi.kt:974` | Restore while playing (second check) | `SaveUiText.BLOCKED_RESTORE` | 3.5 s |  | E | same as 739 |
+| `saves/android/SaveUi.kt:979` | Backup has no main save file | `SaveUiText.BACKUP_EMPTY` | 3.5 s |  | E | This backup has no save file |
+| `saves/android/SaveUi.kt:985` | Restore finished | `SaveUiText.restored(result)` | 3.5 s |  | N | "Backup restored / The game uses it from the next start" ; E "Couldn't restore / (reason)" |
+| `saves/android/SaveUi.kt:994` | Rename backup failed | `SaveUiText.RENAME_FAILED` | 3.5 s |  | E | Couldn't rename that backup |
+| `saves/android/SaveUi.kt:1002` | Delete backup failed | `SaveUiText.DELETE_FAILED` | 3.5 s |  | E | Couldn't delete that backup |
+| `saves/android/SaveUi.kt:1053` | Launch: missing save restored from slot's mirror | `SaveUiText.restoredAtLaunch(game.title)` | 3.5 s |  | N | Save restored for $game |
+| `saves/android/SaveUi.kt:1057` | Launch: mirror restore failed | `SaveUiText.launchRestoreFailed(result.message)` | 3.5 s |  | E | Couldn't restore a save / (reason) |
+| `saves/android/SaveUi.kt:1130` | Saves Next To My Games while playing | `SaveUiText.EJECT_FIRST` | 3.5 s |  | E | Eject the game first |
+| `saves/android/SaveUi.kt:1186` | Folder picker failed | `NoticeKind.PROBLEM, "Couldn't open the folder picker"` | 3.5 s | 31 ch, 1 / 1 lines | E | Couldn't open the folder picker |
+| `saves/android/SaveUi.kt:1195` | Saves Next To My Games: a game runs, or the folder can't be made or opened | `title` | 3.5 s |  | E | Eject the game first ; Couldn't create the "$name" folder ; Couldn't open the "$name" folder |
+| `saves/android/SaveUi.kt:1259` | Apply while playing | `SaveUiText.EJECT_FIRST` | 3.5 s |  | E | Eject the game first |
+| `saves/android/SaveUi.kt:1271` | Saves folder set up and copied (report.summary(), several counts) | SiblingSavesFolder report.summary() | 3.5 s |  | PAGE | Result page with one row per count; OK |
+| `saves/android/SaveUi.kt:1311` | Picked folder not usable | `NoticeKind.PROBLEM, "Couldn't use that folder", "Choose it again"` | 3.5 s | 24 ch, 1 / 1 lines | E | Couldn't use that folder / Choose it again |
 | `saves/cloud/android/CloudStatesUi.kt:590` | Sync Now: no time left for the states | `CloudNotices.problem("States not synced: time cap reached", "Press Sync Now to continue")` | 3.5 s | 35 ch, 1 / 1 lines | N | States not synced: time cap reached / Press Sync Now to continue |
 | `saves/cloud/android/CloudStatesUi.kt:705` | Launch: cloud state accepted, download starts | `"Downloading the save state..."` | 3.5 s | 29 ch, 1 / 1 lines | P | The launch wait screen says "Downloading save state" |
 | `saves/cloud/android/CloudStatesUi.kt:706` | Launch: resuming from the cloud state | `CloudNotices.news("Resuming from the cloud state")` | 3.5 s | 29 ch, 1 / 1 lines | N | Resuming from the cloud state |

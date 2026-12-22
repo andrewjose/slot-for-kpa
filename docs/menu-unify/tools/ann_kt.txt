@@ -93,34 +93,34 @@ SL:928|Run plan: conflict copies could not be renamed|E|$n files could not be re
 SL:960|Run plan: nothing to do|F|Nothing to transfer
 SL:962|Run plan: queued|N|$n files added to the queue
 SL:973|Run plan: start failed|E|Couldn't start the transfers
-SU:363|Any save job threw (export, import, clean up, backups)|E|Something went wrong / No save was deleted. See the Debug Log
-SU:440|Export: file picker failed|E|Couldn't open the file picker
-SU:456|Export: zip write failed|E|Couldn't write the zip / (reason, one line)
-SU:462|Export finished|N|"Exported $n saves and $m states" ; "No saves were found to export" (notes: line 2 "See the Debug Log for $k notes")
-SU:476|Import while a game is in|E|Eject the game first
-SU:612|Import: file picker failed|E|Couldn't open the file picker
-SU:629|Import from beside the games: none there|N|No saves found beside your games
-SU:633|Import from beside the games: none usable, but the page is gone|PAGE|Result page with one row per reason; this notice only when the window went away
-SU:652|Import: not a slot saves zip / unreadable / empty|E|Not a slot saves zip ; Couldn't read that file ; No saves in that file|`title`: "Not a slot saves zip" / "Couldn't read that file" / "No saves in that file"
-SU:705|Apply import while a game is in|E|Eject the game first
-SU:713|Apply import: zip unreadable the second time|E|Couldn't read the zip again / Nothing was changed
-SU:731|Import finished, but its page is gone|PAGE|Result page IMPORT DONE; this notice only when the window went away
-SU:800|Save Backups on a game slot keeps no saves for|E|No saves kept for this game
-SU:904|Back Up Now|N|"Backup saved" ; while playing: "Backup saved / From the last in-game save" ; "No save to back up yet" ; E "Couldn't back up / (reason)"
-SU:924|Restore while playing|E|Eject the game first / Then Select, Y on the shelf
-SU:950|Restore while playing (second check)|E|same as 739
-SU:955|Backup has no main save file|E|This backup has no save file
-SU:958|Restore finished|N|"Backup restored / The game uses it from the next start" ; E "Couldn't restore / (reason)"
-SU:974|Rename backup failed|E|Couldn't rename that backup
-SU:982|Delete backup failed|E|Couldn't delete that backup
-SU:1033|Launch: missing save restored from slot's mirror|N|Save restored for $game
-SU:1037|Launch: mirror restore failed|E|Couldn't restore a save / (reason)
-SU:1110|Saves Next To My Games while playing|E|Eject the game first
-SU:1166|Folder picker failed|E|Couldn't open the folder picker
-SU:1175|Saves Next To My Games: a game runs, or the folder can't be made or opened|E|Eject the game first ; Couldn't create the "$name" folder ; Couldn't open the "$name" folder|`title`
-SU:1239|Apply while playing|E|Eject the game first
-SU:1251|Saves folder set up and copied (report.summary(), several counts)|PAGE|Result page with one row per count; OK|SiblingSavesFolder report.summary()
-SU:1291|Picked folder not usable|E|Couldn't use that folder / Choose it again
+SU:393|Any save job threw (export, import, clean up, backups)|E|Something went wrong / No save was deleted. See the Debug Log
+SU:470|Export: file picker failed|E|Couldn't open the file picker
+SU:486|Export: zip write failed|E|Couldn't write the zip / (reason, one line)
+SU:492|Export finished|N|"Exported $n saves and $m states" ; "No saves were found to export" (notes: line 2 "See the Debug Log for $k notes")
+SU:506|Import while a game is in|E|Eject the game first
+SU:642|Import: file picker failed|E|Couldn't open the file picker
+SU:659|Import from beside the games: none there|N|No saves found beside your games
+SU:663|Import from beside the games: none usable, but the page is gone|PAGE|Result page with one row per reason; this notice only when the window went away
+SU:682|Import: not a slot saves zip / unreadable / empty|E|Not a slot saves zip ; Couldn't read that file ; No saves in that file|`title`: "Not a slot saves zip" / "Couldn't read that file" / "No saves in that file"
+SU:735|Apply import while a game is in|E|Eject the game first
+SU:743|Apply import: zip unreadable the second time|E|Couldn't read the zip again / Nothing was changed
+SU:761|Import finished, but its page is gone|PAGE|Result page IMPORT DONE; this notice only when the window went away
+SU:830|Save Backups on a game slot keeps no saves for|E|No saves kept for this game
+SU:935|Back Up Now|N|"Backup saved" ; while playing: "Backup saved / From the last in-game save" ; "No save to back up yet" ; E "Couldn't back up / (reason)"
+SU:948|Restore while playing|E|Eject the game first / Then Select, Y on the shelf
+SU:974|Restore while playing (second check)|E|same as 739
+SU:979|Backup has no main save file|E|This backup has no save file
+SU:985|Restore finished|N|"Backup restored / The game uses it from the next start" ; E "Couldn't restore / (reason)"
+SU:994|Rename backup failed|E|Couldn't rename that backup
+SU:1002|Delete backup failed|E|Couldn't delete that backup
+SU:1053|Launch: missing save restored from slot's mirror|N|Save restored for $game
+SU:1057|Launch: mirror restore failed|E|Couldn't restore a save / (reason)
+SU:1130|Saves Next To My Games while playing|E|Eject the game first
+SU:1186|Folder picker failed|E|Couldn't open the folder picker
+SU:1195|Saves Next To My Games: a game runs, or the folder can't be made or opened|E|Eject the game first ; Couldn't create the "$name" folder ; Couldn't open the "$name" folder|`title`
+SU:1259|Apply while playing|E|Eject the game first
+SU:1271|Saves folder set up and copied (report.summary(), several counts)|PAGE|Result page with one row per count; OK|SiblingSavesFolder report.summary()
+SU:1311|Picked folder not usable|E|Couldn't use that folder / Choose it again
 CS:590|Sync Now: no time left for the states|N|States not synced: time cap reached / Press Sync Now to continue
 CS:705|Launch: cloud state accepted, download starts|P|The launch wait screen says "Downloading save state"
 CS:706|Launch: resuming from the cloud state|N|Resuming from the cloud state
