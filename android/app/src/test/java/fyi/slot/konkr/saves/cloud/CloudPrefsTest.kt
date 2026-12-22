@@ -14,7 +14,8 @@ class CloudPrefsTest {
         assertEquals("", p.url); assertEquals("", p.user); assertEquals("", p.password)
         assertEquals("Pixel 8", p.deviceName)
         assertEquals(SyncMode.MANUAL, p.mode); assertTrue(p.enabled); assertFalse(p.automatic)
-        assertFalse(p.waitBeforeLaunch); assertFalse(p.presetApplied)
+        assertTrue(p.waitBeforeLaunch); assertFalse(p.presetApplied)
+        assertTrue(p.startTailscale); assertFalse(p.autoAsked); assertFalse(p.resetPending)
         assertEquals("", p.lastStatus)
         assertFalse(p.configured)
         assertTrue(p.secrets().isEmpty())
@@ -96,7 +97,7 @@ class CloudPrefsTest {
         // choosing a mode replaces the old key for good
         val p = prefs(on); p.mode = SyncMode.MANUAL
         assertEquals(SyncMode.MANUAL, prefs(on).mode)
-        // a brand-new setup starts in MANUAL
+        // nothing stored reads as MANUAL; the first account makes it AUTOMATIC (startAutomatic)
         assertEquals(SyncMode.MANUAL, prefs().mode)
     }
 
@@ -107,7 +108,8 @@ class CloudPrefsTest {
         val p = prefs(store)
         assertTrue(p.applyPreset(preset))
         assertEquals("https://pc.example.ts.net", p.url); assertEquals("user", p.user)
-        assertEquals("Thor", p.deviceName); assertEquals("", p.password); assertEquals(SyncMode.MANUAL, p.mode)
+        assertEquals("Thor", p.deviceName); assertEquals("", p.password)
+        assertEquals(SyncMode.AUTOMATIC, p.mode); assertTrue(p.autoAsked) // T2: a new setup syncs by itself
         // a preset password (personal build only) is stored when present
         val w = prefs(); assertTrue(w.applyPreset(CloudPreset("https://pc.example.ts.net", "user", "", "pw1"))); assertEquals("pw1", w.password)
         // a deliberate clear is not re-filled
@@ -117,6 +119,61 @@ class CloudPrefsTest {
         val q = prefs()
         q.url = "https://mine.example"; q.user = "me"
         assertFalse(q.applyPreset(preset)); assertEquals("https://mine.example", q.url); assertTrue(q.presetApplied)
+    }
+
+    @Test fun aNewSetupStoresAutomaticAndAnExplicitModeStays() {
+        val fresh = MemoryKeyValueStore()
+        prefs(fresh).startAutomatic()
+        assertEquals(SyncMode.AUTOMATIC, prefs(fresh).mode)
+        assertTrue(prefs(fresh).autoAsked)
+        for (chosen in listOf(SyncMode.OFF, SyncMode.MANUAL)) {
+            val p = prefs(); p.mode = chosen
+            p.startAutomatic()
+            assertEquals(chosen, p.mode)
+            assertFalse(p.autoAsked)
+        }
+        val oldOff = MemoryKeyValueStore().apply { putBoolean(CloudPrefs.K_ENABLED, false) }
+        prefs(oldOff).startAutomatic()
+        assertEquals(SyncMode.OFF, prefs(oldOff).mode)
+        val withMode = prefs(); withMode.mode = SyncMode.OFF
+        withMode.applyPreset(CloudPreset("https://pc.example.ts.net", "user"))
+        assertEquals(SyncMode.OFF, withMode.mode)
+    }
+
+    @Test fun onlyAManualSetupWithAServerIsAskedAndOnlyOnce() {
+        val p = prefs()
+        assertFalse(p.shouldAskAutomatic) // no server
+        p.url = "https://x"; p.user = "u"
+        assertTrue(p.shouldAskAutomatic) // an install from before: MANUAL by default
+        p.mode = SyncMode.OFF
+        assertFalse(p.shouldAskAutomatic)
+        p.mode = SyncMode.MANUAL
+        assertTrue(p.shouldAskAutomatic)
+        p.autoAsked = true
+        assertFalse(p.shouldAskAutomatic)
+        p.autoAsked = false; p.mode = SyncMode.AUTOMATIC
+        assertFalse(p.shouldAskAutomatic)
+    }
+
+    @Test fun aStoredWaitOffStays() {
+        val store = MemoryKeyValueStore()
+        prefs(store).waitBeforeLaunch = false
+        assertFalse(prefs(store).waitBeforeLaunch)
+    }
+
+    @Test fun uncopiedGamesAreKeptApartFromPausedOnes() {
+        val store = MemoryKeyValueStore()
+        val p = prefs(store)
+        assertTrue(p.setUncopied("mGBA", "Zelda", true))
+        assertTrue(prefs(store).isUncopied("mGBA", "Zelda"))
+        assertFalse(p.isPaused("mGBA", "Zelda")); assertEquals(0, p.pausedCount)
+        p.setPaused("mGBA", "Tetris", true)
+        p.setUncopied("mGBA", "Zelda", false)
+        assertFalse(p.isUncopied("mGBA", "Zelda")); assertTrue(p.isPaused("mGBA", "Tetris"))
+        p.resetPending = true
+        assertTrue(prefs(store).resetPending)
+        p.resetPending = false
+        assertFalse(prefs(store).resetPending)
     }
 
     @Test fun exportableSettingsNeverHoldPassword() {

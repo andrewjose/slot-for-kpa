@@ -1,0 +1,176 @@
+package fyi.slot.konkr.saves.cloud
+
+import fyi.slot.konkr.saves.LibraryGame
+
+/*
+ * T6 (docs/onboarding/SPEC.md): what the cloud sync still owes, worked out after every run, eject, answer and network
+ * change. The status icon, the NOW row, WAITING FOR YOU and the background uploads all go by it, so they cannot
+ * disagree. Pure: CloudUi collects the facts.
+ */
+
+/** One line of WAITING FOR YOU. */
+internal sealed class WaitItem {
+    abstract val game: LibraryGame
+
+    /** Two copies of the save: CHOOSE SAVES. */
+    data class SaveQuestion(override val game: LibraryGame) : WaitItem()
+
+    /** Two eject states: CHOOSE SAVES. */
+    data class StateQuestion(override val game: LibraryGame) : WaitItem()
+
+    /** The cloud's save was not put here by itself ([SyncReport.held]): the launch asks. */
+    data class Held(override val game: LibraryGame) : WaitItem()
+
+    /** ST10: the save folder has not got the newest save. */
+    data class Uncopied(override val game: LibraryGame) : WaitItem()
+
+    /** A whole run went through and this is still not sent: too big, or something else that trying again won't change. */
+    data class Stuck(override val game: LibraryGame, val state: Boolean) : WaitItem()
+
+    /** Something of the state sync ([StateNeed]). LEAVE IT: [CloudStates.leave]. */
+    data class Need(val need: StateNeed) : WaitItem() {
+        override val game: LibraryGame get() = need.game
+    }
+}
+
+internal class OwedFacts(
+    /** AUTOMATIC. In MANUAL slot sends nothing by itself. */
+    val automatic: Boolean,
+    /** The library's games whose cloud sync is not paused. Marks of any other game count for nothing. */
+    val library: Map<StateId, LibraryGame>,
+    /** [CloudSync.isUnsent]. */
+    val unsentSaves: Set<StateId> = emptySet(),
+    /** [CloudPrefs.isUncopied]. */
+    val uncopied: Set<StateId> = emptySet(),
+    val saveQuestions: Set<StateId> = emptySet(),
+    val stateQuestions: Set<StateId> = emptySet(),
+    /** [SyncReport.held] of the last look at each game. */
+    val heldSaves: Set<StateId> = emptySet(),
+    val states: StateOwed = StateOwed(emptySet(), emptySet(), emptySet(), emptyList()),
+    val needs: List<StateNeed> = emptyList(),
+    /** G1: games on the shelf whose cloud save has still to be looked for. */
+    val wanted: Int = 0,
+    /** Another run is scheduled. */
+    val retry: Boolean = false,
+    /** The newest thing that ran was a whole run that went through, and no other is scheduled. */
+    val settled: Boolean = false,
+    /** Now, by the server's clock. */
+    val now: Long = 0L,
+)
+
+internal class Owed(
+    /** Slot does these without anybody. */
+    val byItself: Int = 0,
+    val waiting: List<WaitItem> = emptyList(),
+    /** MANUAL: something changed here since Sync Now. */
+    val notSent: Boolean = false,
+    /** States another device announced long ago and has not sent: a line on the page, not an icon. */
+    val late: List<StateAnnounced> = emptyList(),
+    /** One that was announced a moment ago: worth another look soon. */
+    val expected: Boolean = false,
+) {
+    val nothing: Boolean get() = byItself == 0 && waiting.isEmpty() && !notSent
+}
+
+internal object CloudOwed {
+    /** How long a state that another device announced is waited for. */
+    const val ANNOUNCED_MS = 10L * 60 * 1000
+
+    fun of(f: OwedFacts): Owed {
+        fun here(ids: Set<StateId>) = ids.filterTo(LinkedHashSet()) { it in f.library }
+        val waiting = ArrayList<WaitItem>()
+        fun wait(ids: Set<StateId>, item: (LibraryGame) -> WaitItem) = ids.mapNotNullTo(waiting) { id -> f.library[id]?.let(item) }
+
+        val saveQuestions = here(f.saveQuestions)
+        val stateQuestions = here(f.stateQuestions)
+        val uncopied = here(f.uncopied)
+        val held = here(f.heldSaves) - saveQuestions
+        wait(saveQuestions) { WaitItem.SaveQuestion(it) }
+        wait(stateQuestions) { WaitItem.StateQuestion(it) }
+        wait(held) { WaitItem.Held(it) }
+        wait(uncopied) { WaitItem.Uncopied(it) }
+
+        val needs = f.needs.filter { StateId(it.game.core, it.game.saveStem) in f.library }
+        needs.filter { it.kind != StateNeedKind.HELD && it.kind != StateNeedKind.CLOCK_OFF }.mapTo(waiting) { WaitItem.Need(it) }
+        // One clock, one line.
+        needs.firstOrNull { it.kind == StateNeedKind.CLOCK_OFF }?.let { waiting.add(WaitItem.Need(it)) }
+
+        // Not sent, and nothing above says why.
+        val asked = saveQuestions + held + uncopied
+        val saves = here(f.unsentSaves) - asked
+        val states = here(f.states.unsent) - asked - stateQuestions
+        var own = f.wanted
+        if (f.automatic) {
+            if (f.settled) {
+                wait(saves) { WaitItem.Stuck(it, state = false) }
+                val reasons = needs.filter { it.kind == StateNeedKind.HELD }.associateBy { StateId(it.game.core, it.game.saveStem) }
+                for (id in states - saves) {
+                    val reason = reasons[id]
+                    waiting.add(if (reason != null) WaitItem.Need(reason) else WaitItem.Stuck(f.library.getValue(id), state = true))
+                }
+            } else {
+                own += saves.size + states.size
+                own += (here(f.states.newer) + here(f.states.downloaded) - asked - stateQuestions).size
+            }
+        }
+        val announced = f.states.announced.filter { it.id in f.library }
+        val (late, expected) = announced.partition { f.now - it.serverMs >= ANNOUNCED_MS }
+        if (f.automatic) own += expected.size
+        if (own == 0 && f.retry) own = 1
+        return Owed(own, waiting, notSent = !f.automatic && (saves.isNotEmpty() || states.isNotEmpty()), late = late,
+            expected = f.automatic && expected.isNotEmpty())
+    }
+}
+
+/** What an automatic run tells [AutoSyncPolicy]. */
+internal object AutoResults {
+    /**
+     * A run the player cancelled: neither good nor to be started again at once. [AutoSyncPolicy.Result.UNREACHABLE_NO_NET]
+     * is the result that waits for the next trigger without counting as a good run.
+     */
+    private val CANCELLED = AutoSyncPolicy.Result.UNREACHABLE_NO_NET
+
+    /** [stopped]: [CancelScope.stopped] at the end of the run (a cut-off request also fails as a network failure). */
+    fun of(outcome: SyncOutcome?, hasNetwork: Boolean, stopped: CancelToken.Reason? = null): AutoSyncPolicy.Result = when {
+        stopped == CancelToken.Reason.CANCELLED -> CANCELLED
+        outcome == null -> AutoSyncPolicy.Result.BUSY
+        outcome is SyncOutcome.Done -> of(outcome.report, hasNetwork)
+        outcome is SyncOutcome.Unreachable -> if (stopped != null) AutoSyncPolicy.Result.FAILED else of(outcome.failure, hasNetwork)
+        // A game or another run was in the way, or the first sync is open: the next try finds out.
+        else -> AutoSyncPolicy.Result.BUSY
+    }
+
+    /** Questions and games held for the launch are not failures: trying again changes nothing. */
+    private fun of(r: SyncReport, hasNetwork: Boolean): AutoSyncPolicy.Result {
+        val failure = r.failure
+        return when {
+            r.gameStarted -> AutoSyncPolicy.Result.BUSY
+            r.stopped == CancelToken.Reason.CANCELLED -> CANCELLED
+            r.stopped != null -> AutoSyncPolicy.Result.PARTIAL
+            failure is DavFailure.Network -> of(failure, hasNetwork)
+            failure != null || r.errors.isNotEmpty() -> AutoSyncPolicy.Result.FAILED
+            else -> AutoSyncPolicy.Result.OK
+        }
+    }
+
+    fun of(failure: DavFailure, hasNetwork: Boolean): AutoSyncPolicy.Result = when {
+        failure !is DavFailure.Network -> AutoSyncPolicy.Result.FAILED
+        hasNetwork -> AutoSyncPolicy.Result.UNREACHABLE
+        else -> AutoSyncPolicy.Result.UNREACHABLE_NO_NET
+    }
+
+    /** Null: the states had nothing to do (off, or no state at this eject). */
+    fun of(r: StateReport?, hasNetwork: Boolean): AutoSyncPolicy.Result = when {
+        r == null -> AutoSyncPolicy.Result.OK
+        r.stopped == CancelToken.Reason.CANCELLED -> CANCELLED
+        else -> r.result(hasNetwork)
+    }
+
+    private val ORDER = listOf(
+        AutoSyncPolicy.Result.OK, AutoSyncPolicy.Result.PARTIAL, AutoSyncPolicy.Result.BUSY, AutoSyncPolicy.Result.FAILED,
+        AutoSyncPolicy.Result.UNREACHABLE, AutoSyncPolicy.Result.UNREACHABLE_NO_NET,
+    )
+
+    fun worse(a: AutoSyncPolicy.Result, b: AutoSyncPolicy.Result): AutoSyncPolicy.Result =
+        if (ORDER.indexOf(a) >= ORDER.indexOf(b)) a else b
+}

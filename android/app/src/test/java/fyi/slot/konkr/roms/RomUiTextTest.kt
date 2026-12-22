@@ -87,6 +87,13 @@ class RomUiTextTest {
         assertEquals(RomIndicator.PAUSED, RomStatusHub.indicatorOf(RomLive(RomRunState.PLAYING)))
         assertEquals(RomIndicator.PAUSED, RomStatusHub.indicatorOf(RomLive(RomRunState.WAITING_WIFI)))
         assertEquals(RomIndicator.FAILED, RomStatusHub.indicatorOf(RomLive(failedSinceOpened = true)))
+        // T6: arrow > checking > cross > pause bar > hidden
+        val failedCheck = RomWork(RomWorkState.WAITING, open = 2, checkFailed = true)
+        assertEquals(RomIndicator.DOWNLOADING, RomStatusHub.indicatorOf(RomLive(RomRunState.RUNNING, op = "get"), checking = true, work = failedCheck))
+        assertEquals(RomIndicator.CHECKING, RomStatusHub.indicatorOf(RomLive(failedSinceOpened = true), checking = true, work = failedCheck))
+        assertEquals(RomIndicator.FAILED, RomStatusHub.indicatorOf(RomLive(RomRunState.PAUSED), work = failedCheck))
+        assertEquals(RomIndicator.PAUSED, RomStatusHub.indicatorOf(RomLive(), work = RomWork(RomWorkState.WAITING, open = 2)))
+        assertEquals(RomIndicator.HIDDEN, RomStatusHub.indicatorOf(RomLive(), work = RomWork(RomWorkState.NONE)))
         assertEquals(RomIndicator.DOWNLOADING, RomStatusHub.indicatorOf(RomLive(RomRunState.RUNNING, op = "get", failedSinceOpened = true)))
         assertEquals(0, RomStatusHub.barLevel(RomLive(RomRunState.RUNNING, done = 0, total = 100)))
         assertEquals(1, RomStatusHub.barLevel(RomLive(RomRunState.RUNNING, done = 10, total = 100)))

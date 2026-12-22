@@ -25,6 +25,8 @@ import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.LocalIo
 import fyi.slot.konkr.saves.cloud.MiniHttp
 import fyi.slot.konkr.saves.cloud.PreconditionProbe
+import fyi.slot.konkr.saves.cloud.Reach
+import fyi.slot.konkr.saves.cloud.ReachCause
 import fyi.slot.konkr.saves.cloud.Redact
 import fyi.slot.konkr.saves.cloud.RemoteCheck
 import fyi.slot.konkr.saves.cloud.SyncMode
@@ -50,6 +52,12 @@ import java.util.concurrent.FutureTask
  * re-entrant game-loader LocalIo, and the "no save on this device, the cloud has one" restore
  * at launch. Unit-tested (CloudUiLogicTest); CloudUi.kt is the Android side.
  */
+
+/** What a launch hook found: go on, or back to the shelf (the player chose BACK, B or nothing). */
+internal enum class LaunchGo { START, BACK }
+
+/** The answers to a question about a save that is missing here. BACK: B and no answer too. */
+internal enum class MissingAnswer { USE, WITHOUT, BACK }
 
 /**
  * The cloud notices (docs/menu-unify/TOASTS.md), in SlotNotice's wire form. A failure, a refusal or a question
@@ -150,6 +158,42 @@ internal object CloudNotices {
     fun pullFailed(why: String?): String = problem("Couldn't pull it", reason(why))
 
     fun restored(title: String): String = news("Cloud save restored", fit(title))
+
+    /** G1: downloaded games got their saves ([titles], not empty). */
+    fun savesRestored(titles: List<String>): String =
+        if (titles.size == 1) restored(titles[0]) else news("Cloud saves restored", "${titles.size} games")
+
+    /** G1, a game with a save state in the cloud and no save. */
+    fun statesRestored(titles: List<String>): String =
+        if (titles.size == 1) news("Save state restored", fit(titles[0])) else news("Save states restored", "${titles.size} games")
+
+    /** T3. [starting]: slot has just asked Tailscale to connect; else it does not claim to. */
+    fun reach(cause: ReachCause, starting: Boolean): String {
+        val n = Reach.notice(cause)
+        return problem(n.line1, if (cause == ReachCause.TAILSCALE_DOWN && !starting) "slot syncs once it's connected" else n.line2)
+    }
+
+    /** T2: the first sync of an Automatic setup went through. */
+    fun setUp(report: SyncReport, choices: Int): String {
+        val moved = "${report.pulled.size} down, ${report.pushed.size} up"
+        return if (choices == 0) news("Cloud Saves is set up", moved)
+        else problem("Cloud Saves is set up", "$moved, $choices need${if (choices == 1) "s" else ""} your choice")
+    }
+
+    /** T6: the first good run after the server was away. */
+    fun backAgain(waiting: Int): String =
+        if (waiting == 0) news("Saves are up to date") else problem("$waiting need${if (waiting == 1) "s" else ""} your choice", CHOOSE_AT)
+
+    fun resuming(device: String, time: String): String =
+        news(fit(device.ifBlank { "another device" }, prefix = "Resuming from "), time)
+
+    /** ST9 and ST5: another device made a newer moment while this one plays. */
+    fun playedOn(device: String): String =
+        problem(fit(device.ifBlank { "Another device" }, suffix = " played on since"), "Eject to choose")
+
+    /** E20: the cloud's moment of this game belongs to the shelf's other core. */
+    fun otherCore(theirs: String, mine: String): String =
+        problem(fit(theirs, prefix = "Save state is for "), fit(mine, prefix = "This device uses "))
 
     fun restoreFailed(why: String?): String = problem("Couldn't restore the cloud save", reason(why))
 
@@ -325,12 +369,16 @@ internal object CloudUiText {
     fun modeNote(mode: SyncMode): String = when (mode) {
         SyncMode.OFF -> "Off: nothing talks to the server, not even Sync Now."
         SyncMode.MANUAL -> "Manual: only Sync Now talks to the server."
-        SyncMode.AUTOMATIC -> "Automatic: also checks before a launch and uploads after an eject. First sync: Sync Now."
+        SyncMode.AUTOMATIC -> "Automatic: syncs when slot starts or comes back, and after an eject."
     }
 
     fun waitNote(on: Boolean): String =
         if (on) "On: a launch waits for the cloud, up to Launch Check Wait (Automatic only)."
         else "Off: a launch doesn't wait; the cloud is checked in the background."
+
+    fun tailscaleNote(on: Boolean): String =
+        if (on) "On: slot asks Tailscale to connect when the server needs it."
+        else "Off: slot never starts Tailscale."
 
     const val RUNNING_NOTE = "A sync is running. X cancels it."
 
@@ -348,11 +396,14 @@ internal object CloudUiText {
 
     const val UNDO_NOTE = "Puts this device's previous save state back. The cloud one is kept as a backup."
 
-    const val OPTIONS_HELP = "Sync mode: OFF does nothing. MANUAL syncs only when you press SYNC NOW. " +
-        "AUTOMATIC also checks the cloud before a launch and uploads when you eject. " +
+    const val OPTIONS_HELP = "Sync mode: OFF does nothing. MANUAL syncs only when you press SYNC NOW; slot still gets the save " +
+        "of a game it just downloaded, and asks the cloud when you start a game with no save here. " +
+        "AUTOMATIC gets the newest saves when slot starts or comes back, checks the cloud before a launch and uploads when you eject. " +
         "Wait for cloud check (AUTOMATIC only) makes a launch wait for the cloud, up to the LAUNCH CHECK WAIT (10 s by default). " +
         "Sync save states also sends the state slot. makes when you eject (AUTOMATIC) or on SYNC NOW, " +
-        "so another device can resume from that moment (with the save it goes with)."
+        "so another device can resume from that moment (with the save it goes with). " +
+        "Start Tailscale lets slot ask the Tailscale app to connect when your server is on your tailnet and can't be reached; " +
+        "slot can't sign in for you."
 
     /** The status line kept after a sync. Null leaves the previous one. */
     fun statusAfter(outcome: SyncOutcome, time: String): String? = when (outcome) {
@@ -394,7 +445,7 @@ internal object CloudUiText {
         urlProblem(url) != null -> urlProblemShort(url).orEmpty()
         user.isEmpty() -> "No user set: choose Server and Login."
         conflicts > 0 -> "$conflicts save${if (conflicts == 1) " needs" else "s need"} your choice: Choose Saves."
-        firstSyncPending == true && mode != SyncMode.OFF -> "First sync pending: Sync Now shows its plan."
+        firstSyncPending == true && mode == SyncMode.MANUAL -> "First sync pending: Sync Now shows its plan."
         else -> modeNote(mode)
     }
 
@@ -453,7 +504,7 @@ internal object CloudUiText {
                 SyncMode.AUTOMATIC -> "Sync AUTOMATIC, wait for cloud check ${if (wait) "ON" else "OFF"}."
             },
         )
-        if (firstSyncPending == true && url.isNotEmpty()) state.append(" First sync pending: SYNC NOW shows its plan.")
+        if (firstSyncPending == true && url.isNotEmpty() && mode != SyncMode.AUTOMATIC) state.append(" First sync pending: SYNC NOW shows its plan.")
         if (launchCheck.isNotEmpty() && url.isNotEmpty()) state.append(' ').append(launchCheck).append('.')
         lines.add(state.toString())
         if (conflicts > 0) lines.add("$conflicts save${if (conflicts == 1) "" else "s"} need your choice.")
@@ -868,6 +919,12 @@ internal class CloudMissingSave(
 
         object Declined : Result()
 
+        /** The player went back to the shelf. */
+        object Cancelled : Result()
+
+        /** There is no save here and none in slot.'s own copies, and the cloud was not asked ([run]'s askNetwork). */
+        object NotAsked : Result()
+
         data class Restored(val keys: List<SaveKey>, val baseRecorded: Boolean, val warning: String?) : Result()
 
         data class Failed(val message: String) : Result()
@@ -915,10 +972,11 @@ internal class CloudMissingSave(
 
     /**
      * @param localSources the F sources (mirror, backup), asked before the cloud.
-     * @param askNetwork false skips the cloud (wait OFF and no "has cloud save" flag).
-     * @param recordBase false while the first sync is not confirmed (recording a base would
-     *   end "first sync" without the player ever seeing the plan).
-     * @param ask the blocking question; true = use the cloud copy.
+     * @param askNetwork false skips the cloud (no network, or it was just found silent).
+     * @param recordBase true: what is restored is the sync base. The caller has [CloudSync.holdFirstSyncOpen] called
+     *   before, so that this does not end a first sync the player never saw the plan of.
+     * @param seen what the server said about the save: true it has one, false it answered that there is none.
+     * @param ask the blocking question.
      */
     fun run(
         game: LibraryGame,
@@ -927,17 +985,30 @@ internal class CloudMissingSave(
         restore: SaveRestore,
         askNetwork: Boolean,
         recordBase: Boolean,
-        ask: (Candidate) -> Boolean,
+        seen: (Boolean) -> Unit = {},
+        ask: (Candidate) -> MissingAnswer,
     ): Result {
         val sources = if (askNetwork) localSources + source else localSources
         val decision = LaunchRestoreEvents(locator, sources).beforeLaunch(game)
         if (decision !is LaunchDecision.Offer) {
-            val c = lastCheck
-            return if (c is RemoteCheck.Unreachable) Result.Unreachable(c.failure) else Result.NotNeeded
+            return when (val c = lastCheck) {
+                is RemoteCheck.Unreachable -> Result.Unreachable(c.failure)
+                is RemoteCheck.Found -> Result.NotNeeded // empty or over the size limit: never offered
+                RemoteCheck.Absent -> Result.NotNeeded.also { seen(false) }
+                null -> if (!askNetwork && noSaveHere(game, locator, localSources)) Result.NotAsked else Result.NotNeeded
+            }
         }
         val candidate = decision.candidate
         if (candidate.source != CloudSource.NAME) return Result.NotNeeded
-        if (!ask(candidate)) return Result.Declined
+        seen(true)
+        when (ask(candidate)) {
+            MissingAnswer.USE -> {}
+            MissingAnswer.WITHOUT -> return Result.Declined
+            MissingAnswer.BACK -> return Result.Cancelled
+        }
+        // The question may have been up for two minutes: a save that came meanwhile is not replaced.
+        val still = try { noSaveHere(game, locator, emptyList()) } catch (e: java.io.IOException) { true } // the restore says what is wrong
+        if (!still) return Result.NotNeeded
         return when (val r = restore.restore(game, candidate, source)) {
             is RestoreResult.Failed -> Result.Failed(r.message)
             is RestoreResult.Done -> {
@@ -954,5 +1025,16 @@ internal class CloudMissingSave(
                 Result.Restored(r.keys, recorded, r.warning)
             }
         }
+    }
+
+    /** Neither a save here nor one in [localSources]. */
+    private fun noSaveHere(game: LibraryGame, locator: SaveLocator, localSources: List<SaveSource>): Boolean {
+        val probe = object : SaveSource {
+            override val name = "probe"
+            override fun latest(key: SaveKey) = Candidate(source = name, key = key, sha256 = "", mtime = 0L, size = 1L, ref = "", label = "")
+            override fun fetch(candidate: Candidate): Map<String, ByteArray> = emptyMap()
+        }
+        val offer = LaunchRestoreEvents(locator, localSources + probe).beforeLaunch(game) as? LaunchDecision.Offer
+        return offer?.candidate?.source == probe.name
     }
 }

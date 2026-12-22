@@ -67,6 +67,10 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         const val K_LAUNCH_CHECK = "lastLaunchCheck"
         const val K_SYNC_NOTES = "syncNotes"
         const val K_FIRST_SYNC = "firstSyncDone"
+        const val K_AUTO_ASKED = "autoAsked"
+        const val K_TAILSCALE = "startTailscale"
+        const val K_RESET = "resetPending"
+        const val K_UNCOPIED = "uncopiedGames"
         /** Lines kept in [syncNotes]. */
         const val SYNC_NOTES = 6
     }
@@ -106,7 +110,8 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
     /**
      * Sync Mode. Stored under [K_MODE]. Migration: with no stored mode, an install from before
      * 3.0.18 keeps what it had (the old on/off toggle: ON means AUTOMATIC, OFF stays OFF);
-     * a setup that never had the toggle starts in MANUAL.
+     * a setup that never had the toggle reads as MANUAL until something is stored: a new setup stores
+     * AUTOMATIC with its account ([startAutomatic]), an older one is asked once ([autoAsked]).
      */
     var mode: SyncMode
         get() = SyncMode.parse(store.getString(K_MODE))
@@ -122,6 +127,41 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
     private fun hasLegacyEnabled(): Boolean =
         store.getBoolean(K_ENABLED, false) || !store.getBoolean(K_ENABLED, true)
 
+    /** Some mode was stored, by this version or by the old on/off toggle. */
+    private val modeStored: Boolean get() = SyncMode.parse(store.getString(K_MODE)) != null || hasLegacyEnabled()
+
+    /**
+     * T2: a new setup syncs by itself. Call when the server address is filled in for the first time: stores
+     * AUTOMATIC, unless a mode was stored before. That one is the player's own and is never changed.
+     */
+    fun startAutomatic() {
+        if (!modeStored) {
+            mode = SyncMode.AUTOMATIC
+            autoAsked = true
+        }
+    }
+
+    /** T2: KEEP SAVES IN SYNC? was answered (either way), or the player chose a mode by hand. It is not asked again. */
+    var autoAsked: Boolean
+        get() = store.getBoolean(K_AUTO_ASKED, false)
+        set(value) = store.putBoolean(K_AUTO_ASKED, value)
+
+    /** T2: ask KEEP SAVES IN SYNC? at the next idle shelf: a server is set, the mode is MANUAL, no answer yet. */
+    val shouldAskAutomatic: Boolean get() = configured && mode == SyncMode.MANUAL && !autoAsked
+
+    /** T3: slot asks Tailscale to connect when the server needs it. */
+    var startTailscale: Boolean
+        get() = store.getBoolean(K_TAILSCALE, true)
+        set(value) = store.putBoolean(K_TAILSCALE, value)
+
+    /**
+     * The account changed and the old server's bases, marks and known saves are not cleared yet. Stored before the
+     * new address, so that a restart in between finishes the clearing before any engine runs.
+     */
+    var resetPending: Boolean
+        get() = store.getBoolean(K_RESET, false)
+        set(value) = if (value) store.putBoolean(K_RESET, true) else store.remove(K_RESET)
+
     /** Sync is not OFF (SYNC NOW may run). */
     val enabled: Boolean get() = mode != SyncMode.OFF
 
@@ -133,8 +173,9 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         get() = store.getBoolean(K_PRESET, false)
         set(value) = store.putBoolean(K_PRESET, value)
 
+    /** Wait for Cloud Check. ON where it was never stored; a stored OFF stays. */
     var waitBeforeLaunch: Boolean
-        get() = store.getBoolean(K_WAIT, false)
+        get() = store.getBoolean(K_WAIT, true)
         set(value) = store.putBoolean(K_WAIT, value)
 
     /**
@@ -180,26 +221,36 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
      * this file: never exported ([exportableSettings] leaves it out). Pausing only makes every
      * sync skip the game; nothing is deleted or reset.
      */
-    fun isPaused(core: String, stem: String): Boolean = pausedIds().contains(pauseId(core, stem))
+    fun isPaused(core: String, stem: String): Boolean = ids(K_PAUSED).contains(pauseId(core, stem))
 
     /** Pauses or resumes one game. Names with a tab or line break cannot be stored (false). */
-    fun setPaused(core: String, stem: String, paused: Boolean): Boolean {
+    fun setPaused(core: String, stem: String, paused: Boolean): Boolean = setId(K_PAUSED, core, stem, paused)
+
+    /**
+     * ST10: the save of this game could not be copied to the save folder after it was played: the file there is
+     * older than what the player has. Nothing of the game is synced until a later copy works.
+     */
+    fun isUncopied(core: String, stem: String): Boolean = ids(K_UNCOPIED).contains(pauseId(core, stem))
+
+    fun setUncopied(core: String, stem: String, uncopied: Boolean): Boolean = setId(K_UNCOPIED, core, stem, uncopied)
+
+    private fun setId(key: String, core: String, stem: String, on: Boolean): Boolean {
         if ((core + stem).any { it == '\t' || it == '\n' || it == '\r' } || core.isEmpty() || stem.isEmpty()) return false
-        val ids = LinkedHashSet(pausedIds())
-        val changed = if (paused) ids.add(pauseId(core, stem)) else ids.remove(pauseId(core, stem))
+        val ids = LinkedHashSet(ids(key))
+        val changed = if (on) ids.add(pauseId(core, stem)) else ids.remove(pauseId(core, stem))
         if (changed) {
-            if (ids.isEmpty()) store.remove(K_PAUSED) else store.putString(K_PAUSED, ids.joinToString("\n"))
+            if (ids.isEmpty()) store.remove(key) else store.putString(key, ids.joinToString("\n"))
         }
         return true
     }
 
     /** How many games are paused (the page mentions it). */
-    val pausedCount: Int get() = pausedIds().size
+    val pausedCount: Int get() = ids(K_PAUSED).size
 
     private fun pauseId(core: String, stem: String) = "$core\t$stem"
 
-    private fun pausedIds(): Set<String> =
-        store.getString(K_PAUSED).orEmpty().split('\n').filter { it.contains('\t') }.toSet()
+    private fun ids(key: String): Set<String> =
+        store.getString(key).orEmpty().split('\n').filter { it.contains('\t') }.toSet()
 
     /** G4: the last clock warning for the page ("" when the clocks agree or it is unknown). */
     var clockWarning: String
@@ -269,12 +320,14 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
      * Fills the server address, user and (optional) device name from a bundled preset, once:
      * only while the address is still empty and no preset was applied before. Marks the preset
      * as applied either way so a later deliberate clear is not re-filled. Sets the password too when the
-     * (personal-build-only) preset carries one. Never touches the mode. Returns true when something was filled.
+     * (personal-build-only) preset carries one. A new setup, so it syncs by itself ([startAutomatic]). Returns true
+     * when something was filled.
      */
     fun applyPreset(preset: CloudPreset?): Boolean {
         if (preset == null || presetApplied) return false // no asset: nothing to remember
         presetApplied = true
         if (url.isNotEmpty()) return false
+        startAutomatic()
         url = preset.url
         user = preset.user
         if (preset.password.isNotEmpty()) password = preset.password

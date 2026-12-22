@@ -3,9 +3,12 @@ package fyi.slot.konkr.saves.cloud
 import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.cloud.android.CloudNotices
 import fyi.slot.konkr.saves.cloud.android.CloudUiText
+import fyi.slot.konkr.saves.cloud.android.MissingAnswer
+import fyi.slot.konkr.ui.PageContent
 import fyi.slot.konkr.ui.PageKey
 import fyi.slot.konkr.ui.PageNav
 import fyi.slot.konkr.ui.SlotPage
+import fyi.slot.konkr.ui.SlotPageBuilder
 
 /**
  * The Cloud Saves pages (docs/menu-unify/SPEC.md, package K3c): rows, order, words and the row each starts on.
@@ -39,6 +42,12 @@ internal object CloudPages {
         val choices: Int,
         /** An answer is being applied: the list of questions is about to change. */
         val applying: Boolean,
+        /** What happens now, one line ([CloudNow]); "" while no server is set. */
+        val now: String = "",
+        /** Everything that waits for the player, [choices] included. */
+        val waiting: Int = 0,
+        /** Why the server can't be reached, while it can't. */
+        val unreachable: ReachCause? = null,
     )
 
     interface MainActions {
@@ -48,6 +57,10 @@ internal object CloudPages {
         fun account()
         fun options()
         fun choose()
+        fun waiting()
+        /** T3: another try now. */
+        fun retry()
+        fun openTailscale()
     }
 
     fun main(view: () -> MainView, act: MainActions) = SlotPage.menu(MAIN, CloudUiText.TITLE) {
@@ -58,12 +71,17 @@ internal object CloudPages {
             busy("READING YOUR SAVES")
             return@menu
         }
+        if (v.now.isNotEmpty()) info("NOW", v.now)
         info("SERVER", v.server)
         info("LAST SYNC", v.lastSync)
         if (v.warnings.size == 1) info("WARNING", v.warnings[0])
         else if (v.warnings.size > 1) info("WARNINGS", "${v.warnings.size}, see Help")
         // The row stays, so the cursor does too, and does nothing meanwhile. Cancel is on X, as on the progress pages:
         // a second A on SYNC NOW must not stop the sync the first one started.
+        if (v.unreachable != null && !v.applying && !v.syncing) {
+            action("TRY AGAIN", key = "retry", note = Reach.sentence(v.unreachable)) { act.retry() }
+            if (v.unreachable == ReachCause.TAILSCALE_DOWN) action("OPEN TAILSCALE", key = "tailscale", note = Reach.sentence(v.unreachable)) { act.openTailscale() }
+        }
         if (v.applying) {
             // Nothing to cancel here: it would stop the answer half-way (review finding 11).
             busy("APPLYING YOUR CHOICE")
@@ -79,6 +97,74 @@ internal object CloudPages {
         nav("SERVER AND LOGIN") { act.account() }
         nav("OPTIONS") { act.options() }
         if (v.choices > 0) nav("CHOOSE SAVES", count = v.choices, enabled = !v.applying) { act.choose() }
+        if (v.waiting > 0) nav("WAITING FOR YOU", count = v.waiting, enabled = !v.applying) { act.waiting() }
+    }
+
+    // --- WAITING FOR YOU (T6) ------------------------------------------------------------------------
+
+    enum class WaitAction(val row: String) {
+        CHOOSE("CHOOSE A SAVE"), COPIES("CLOUD COPIES"), GET_ANYWAY("GET IT ANYWAY"), SYNC("SYNC THIS GAME")
+    }
+
+    /** What an entry is about, why it waits, and what can be done about it (null: nothing in slot). */
+    class WaitText(val kind: String, val why: String, val action: WaitAction?)
+
+    fun waitText(item: WaitItem): WaitText = when (item) {
+        is WaitItem.SaveQuestion -> WaitText("Save", "The save has two versions: choose which one to keep.", WaitAction.CHOOSE)
+        is WaitItem.StateQuestion -> WaitText("Save state", "Two devices played on: choose the moment to keep.", WaitAction.CHOOSE)
+        is WaitItem.Held -> WaitText("Save", "A save is in the cloud and none is here. slot asks when you start the game.", WaitAction.COPIES)
+        is WaitItem.Uncopied -> WaitText("Save", "The newest save isn't in your save folder yet. Play and eject once more.", null)
+        is WaitItem.Stuck -> WaitText(if (item.state) "Save state" else "Save", "It could not be sent. Sync This Game says why.", WaitAction.SYNC)
+        is WaitItem.Need -> when (item.need.kind) {
+            StateNeedKind.HELD -> WaitText("Save state", "It is not sent before its save is in sync.", WaitAction.SYNC)
+            StateNeedKind.TOO_BIG -> WaitText("Save state", "The state made at the eject is too big to sync.", null)
+            StateNeedKind.TINY -> WaitText("Save state", "One of the two states is unusually small, so neither replaced the other.", WaitAction.COPIES)
+            StateNeedKind.OTHER_ROM -> WaitText("Save state", "The cloud's was made with another version of this ROM.", WaitAction.COPIES)
+            StateNeedKind.MANUAL_GAME_CAP -> WaitText("Polaroids", "This game's room on the server is full: new ones aren't sent.", null)
+            StateNeedKind.MANUAL_TOO_BIG -> WaitText("Polaroid", "It is too big to sync.", null)
+            StateNeedKind.MANUAL_NO_SLOT -> WaitText("Polaroid", "One from another device finds no free slot here.", null)
+            StateNeedKind.MANUAL_ROM -> WaitText("Polaroid", "One from another device may belong to another version of this ROM.", WaitAction.GET_ANYWAY)
+            StateNeedKind.CLOCK_OFF -> WaitText("Clock", "This device's clock is off, so states aren't taken. Set the time in Android.", null)
+        }
+    }
+
+    fun waitKey(item: WaitItem): String = when (item) {
+        is WaitItem.Need -> "need:${item.need.kind.code}:${gameId(item.game)}:${item.need.sha}"
+        is WaitItem.Stuck -> "stuck:${item.state}:${gameId(item.game)}"
+        else -> "${item.javaClass.simpleName}:${gameId(item.game)}"
+    }
+
+    /** [items] is read at every build: what was settled is gone when the player comes back to the list. */
+    fun waiting(items: () -> List<WaitItem>, open: (WaitItem) -> Unit) = SlotPage.menu("cloud-waiting", "WAITING FOR YOU") {
+        val list = items()
+        if (list.isEmpty()) note("Nothing is waiting any more.")
+        for (item in list) {
+            val t = waitText(item)
+            nav(CloudNotices.fit(item.game.title, line = PageContent.LABEL_CHARS), value = t.kind, key = waitKey(item), note = t.why) { open(item) }
+        }
+    }
+
+    /** One entry: the whole reason, its one action, and LEAVE IT where there is no question to answer. */
+    fun waitItem(item: WaitItem, act: (WaitAction) -> Unit, leave: (StateNeed) -> Unit) =
+        SlotPage.question("cloud-waiting-item", "WAITING FOR YOU") {
+            val t = waitText(item)
+            val detail = (item as? WaitItem.Need)?.need?.detail.orEmpty()
+            body("${item.game.title}: ${t.why}" + if (detail.isEmpty()) "" else " ($detail)")
+            t.action?.let { action(it.row) { act(it) } }
+            (item as? WaitItem.Need)?.let {
+                action("LEAVE IT", note = "It stops waiting for you. A newer one counts again.") { leave(it.need) }
+            }
+            action("BACK") { back() }
+        }
+
+    // --- KEEP SAVES IN SYNC? (T2) ----------------------------------------------------------------------
+
+    /** Either row is final; B asks again at the next start. */
+    fun keepInSync(answer: (automatic: Boolean) -> Unit) = SlotPage.question("cloud-keep-in-sync", "KEEP SAVES IN SYNC?") {
+        body("slot can get your newest saves whenever it starts or comes back, and upload them when you eject. " +
+            "A save that changed on two devices still asks you first. Now it syncs only when you press Sync Now.")
+        action("SYNC AUTOMATICALLY") { answer(true) }
+        action("KEEP MANUAL") { answer(false) }
     }
 
     // --- Server and Login ----------------------------------------------------------------------------
@@ -122,11 +208,13 @@ internal object CloudPages {
 
     /** [undo]: the game whose last cloud state can be undone, or null. */
     fun options(prefs: CloudPrefs, states: () -> Boolean, setStates: (Boolean) -> Unit, undo: () -> String?,
-                undoLast: () -> Unit) = SlotPage.menu("cloud-options", "CLOUD SAVE OPTIONS") {
+                modeChanged: () -> Unit = {}, undoLast: () -> Unit) = SlotPage.menu("cloud-options", "CLOUD SAVE OPTIONS") {
         help(CloudUiText.OPTIONS_HELP)
         val modes = SyncMode.values()
         choice("SYNC MODE", modes.map { it.name }, { prefs.mode.ordinal }, note = CloudUiText.modeNote(prefs.mode)) {
             prefs.mode = modes[it]
+            prefs.autoAsked = true // chosen by hand: KEEP SAVES IN SYNC? has its answer
+            modeChanged()
         }
         toggle("WAIT FOR CLOUD CHECK", { prefs.waitBeforeLaunch }, note = CloudUiText.waitNote(prefs.waitBeforeLaunch)) {
             prefs.waitBeforeLaunch = it
@@ -140,6 +228,9 @@ internal object CloudPages {
             prefs.syncTimeoutMs = SyncTimeouts.CHOICES[it]
         }
         toggle("SYNC SAVE STATES", states, note = CloudUiText.statesNote(states()), set = setStates)
+        toggle("START TAILSCALE", { prefs.startTailscale }, note = CloudUiText.tailscaleNote(prefs.startTailscale)) {
+            prefs.startTailscale = it
+        }
         undo()?.let { game ->
             action("UNDO CLOUD STATE", value = game, note = CloudUiText.UNDO_NOTE) { undoLast() }
         }
@@ -278,37 +369,110 @@ internal object CloudPages {
     // --- questions a launch waits for (SlotAsk; no wording, order or default change) ---------------------------
 
     /** [yes] is the first row; B and no answer are the caller's `none`. */
-    fun launch(id: String, title: String, text: String, yes: String, no: String, answer: (Boolean) -> Unit) =
+    private fun <T> either(id: String, title: String, text: String, yes: String, ifYes: T, no: String, ifNo: T, answer: (T) -> Unit) =
         SlotPage.question(id, title) {
             body(text)
-            action(yes) { answer(true) }
-            action(no) { answer(false) }
+            action(yes) { answer(ifYes) }
+            action(no) { answer(ifNo) }
         }
 
-    fun yourSyncedSave(game: String, copy: String, answer: (Boolean) -> Unit) = launch(
+    fun launch(id: String, title: String, text: String, yes: String, no: String, answer: (Boolean) -> Unit) =
+        either(id, title, text, yes, true, no, false, answer)
+
+    /** For a game without a save here: B and no answer are [MissingAnswer.BACK], back to the shelf. */
+    private fun missing(id: String, title: String, text: String, yes: String, no: String, answer: (MissingAnswer) -> Unit) =
+        either(id, title, text, yes, MissingAnswer.USE, no, MissingAnswer.WITHOUT, answer)
+
+    fun yourSyncedSave(game: String, copy: String, answer: (MissingAnswer) -> Unit) = missing(
         "cloud-launch-synced", "YOUR SYNCED SAVE",
         "No save for $game on this device. The cloud has the save you synced ($copy): " +
             "use it? (slot.'s own older copy is offered next if you say no.)",
         "USE CLOUD SAVE", "NOT THIS ONE", answer,
     )
 
-    fun noSaveFound(game: String, copy: String, answer: (Boolean) -> Unit) = launch(
-        "cloud-launch-missing", "NO SAVE FOUND", "No save for $game on this device. Use the $copy?",
+    /** [playedOn]: this device has a save state made since; the cloud's save (and its state) take its place. */
+    fun noSaveFound(game: String, copy: String, playedOn: Boolean = false, answer: (MissingAnswer) -> Unit) = missing(
+        "cloud-launch-missing", "NO SAVE FOUND", "No save for $game on this device. Use the $copy?" +
+            if (playedOn) " Your place here is kept in the autosave backups." else "",
         "USE IT", "START WITHOUT", answer,
     )
+
+    /** The answers of the T3 and ST5 pages. */
+    enum class LaunchAnswer { RETRY, START, USE, BACK, TAILSCALE }
+
+    private fun SlotPageBuilder.tailscaleRow(show: Boolean, answer: (LaunchAnswer) -> Unit) {
+        if (show) action("OPEN TAILSCALE") { answer(LaunchAnswer.TAILSCALE) }
+    }
+
+    /** T3: no save here, one in the cloud that can't be had now. [sentence] says why. */
+    fun saveNotReached(game: String, sentence: String, tailscale: Boolean, answer: (LaunchAnswer) -> Unit) =
+        SlotPage.question("cloud-launch-not-reached", "CLOUD SAVE NOT REACHED") {
+            body("$sentence $game has a save in the cloud and none on this device. Starting now begins a new game. " +
+                "Your cloud save stays, and slot asks before anything replaces it.")
+            action("TRY AGAIN") { answer(LaunchAnswer.RETRY) }
+            action("BACK") { answer(LaunchAnswer.BACK) }
+            action("START NEW ANYWAY") { answer(LaunchAnswer.START) }
+            tailscaleRow(tailscale, answer)
+        }
+
+    /** T3: a synced game whose save or state could not be compared with the cloud's. */
+    fun notChecked(game: String, sentence: String, tailscale: Boolean, answer: (LaunchAnswer) -> Unit) =
+        SlotPage.question("cloud-launch-not-checked", "CLOUD NOT CHECKED") {
+            body("$sentence slot can't tell whether another device has a newer save or save state for $game. " +
+                "If both changed, slot asks which to keep.")
+            action("TRY AGAIN") { answer(LaunchAnswer.RETRY) }
+            action("START ANYWAY") { answer(LaunchAnswer.START) }
+            action("BACK") { answer(LaunchAnswer.BACK) }
+            tailscaleRow(tailscale, answer)
+        }
+
+    /** The sentence of [notChecked] when only the lock was held. */
+    const val BUSY_SENTENCE = "slot is still syncing another game."
+
+    private fun moment(device: String?, game: String, madeMs: Long, time: (Long) -> String): String =
+        "${device?.ifBlank { null } ?: "Another device"} has a newer moment of $game" + if (madeMs > 0L) " (${time(madeMs)})" else ""
+
+    /** ST5. [cause]: why it couldn't be downloaded, "" when that isn't known. */
+    fun stateNotHere(page: StateLaunch.NotHere, cause: String, time: (Long) -> String, answer: (LaunchAnswer) -> Unit) =
+        SlotPage.question("cloud-launch-state-missing", "SAVE STATE NOT HERE YET") {
+            body(moment(page.device, page.game.title, page.madeMs, time) + ". " +
+                if (page.why == StateLaunch.Missing.NOT_DOWNLOADED) "It couldn't be downloaded." + (if (cause.isEmpty()) "" else " $cause")
+                else "It hasn't arrived on the server yet.")
+            action("TRY AGAIN") { answer(LaunchAnswer.RETRY) }
+            action("START WITHOUT IT") { answer(LaunchAnswer.START) }
+            action("BACK") { answer(LaunchAnswer.BACK) }
+        }
+
+    /** ST5: USE is the other device's moment, START resumes this one's; the question then stays in Choose Saves. */
+    fun twoStates(both: StateLaunch.Both, time: (Long) -> String, answer: (LaunchAnswer) -> Unit) =
+        SlotPage.question("cloud-launch-two-states", "TWO SAVE STATES") {
+            val m = both.offer.meta
+            val device = m.device.ifBlank { "Another device" }
+            fun at(ms: Long) = if (ms > 0L) time(ms) else "time unknown"
+            body("You played ${both.offer.game.title} on this device and on ${m.device.ifBlank { "another one" }} since the last sync. " +
+                "Which moment do you want to resume? The other one is kept." +
+                (if (both.otherRom) " $device used another version of this ROM: its state may not load." else "") +
+                if (both.tiny) " One of the two is unusually small." else "")
+            action(CloudNotices.fit(device, prefix = "USE ", suffix = "'S", line = PageContent.LABEL_CHARS), value = at(m.madeMs), key = "use") { answer(LaunchAnswer.USE) }
+            action("RESUME THIS ONE", value = at(both.localMadeMs)) { answer(LaunchAnswer.START) }
+            action("BACK") { answer(LaunchAnswer.BACK) }
+        }
+
+    /** ST8: START is START FROM THE SAVE. */
+    fun stateOfOtherRom(offer: StateOffer, time: (Long) -> String, answer: (LaunchAnswer) -> Unit) =
+        SlotPage.question("cloud-launch-other-rom", "SAVE STATE FROM ANOTHER ROM VERSION") {
+            body(moment(offer.meta.device, offer.game.title, offer.meta.madeMs, time) +
+                ", made with another version of this ROM. It may not load, or behave oddly.")
+            action("START FROM THE SAVE") { answer(LaunchAnswer.START) }
+            action("TRY THE STATE") { answer(LaunchAnswer.USE) }
+            action("BACK") { answer(LaunchAnswer.BACK) }
+        }
 
     fun cloudSaveChanged(game: String, copy: String, answer: (Boolean) -> Unit) = launch(
         "cloud-launch-changed", "CLOUD SAVE CHANGED",
         "The cloud save for $game changed on another device ($copy); this device's did not. " +
             "Use the cloud one? This device's save is backed up first.",
         "USE CLOUD SAVE", "KEEP THIS DEVICE'S", answer,
-    )
-
-    fun newerState(game: String, device: String, size: String, answer: (Boolean) -> Unit) = launch(
-        "cloud-launch-state", "NEWER SAVE STATE",
-        "The cloud has a newer save state${if (device.isNotEmpty()) " from $device" else ""} for $game ($size), " +
-            "taken with the save this device has. Resume from it? This device's state is kept and can be put back.",
-        "USE CLOUD STATE", "KEEP THIS DEVICE'S", answer,
     )
 
     /** After an eject, on its own: it can come up under a press meant for the shelf, so it starts on NOT NOW. */

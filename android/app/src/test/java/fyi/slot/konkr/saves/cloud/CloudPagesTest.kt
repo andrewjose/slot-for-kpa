@@ -1,6 +1,7 @@
 package fyi.slot.konkr.saves.cloud
 
 import fyi.slot.konkr.saves.cloud.android.CloudUiText
+import fyi.slot.konkr.saves.cloud.android.MissingAnswer
 import fyi.slot.konkr.saves.testutil.testGame
 import fyi.slot.konkr.ui.PageCursor
 import fyi.slot.konkr.ui.PageInput
@@ -176,7 +177,7 @@ class CloudPagesTest {
     }
 
     @Test fun launchQuestions() {
-        fun check(title: String, text: String, yes: String, no: String, page: ((Boolean) -> Unit) -> SlotPage) {
+        fun <T> check(title: String, text: String, yes: String, no: String, ifYes: T, ifNo: T, page: ((T) -> Unit) -> SlotPage) {
             val p = page { done.add("$it") }
             assertEquals(title, p.title)
             assertEquals(text, p.content().body)
@@ -184,21 +185,18 @@ class CloudPagesTest {
             assertEquals(yes, startsOn(p))
             assertTrue(p.question)
             sound(p)
-            press(p, yes); assertEquals(listOf("true"), done)
-            press(p, no); assertEquals(listOf("false"), done)
+            press(p, yes); assertEquals(listOf("$ifYes"), done)
+            press(p, no); assertEquals(listOf("$ifNo"), done)
         }
         check("YOUR SYNCED SAVE", "No save for Zelda on this device. The cloud has the save you synced (cloud copy, 8 KiB): " +
-            "use it? (slot.'s own older copy is offered next if you say no.)", "USE CLOUD SAVE", "NOT THIS ONE") {
+            "use it? (slot.'s own older copy is offered next if you say no.)", "USE CLOUD SAVE", "NOT THIS ONE", MissingAnswer.USE, MissingAnswer.WITHOUT) {
             CloudPages.yourSyncedSave("Zelda", "cloud copy, 8 KiB", it) }
-        check("NO SAVE FOUND", "No save for Zelda on this device. Use the cloud copy, 8 KiB?", "USE IT", "START WITHOUT") {
-            CloudPages.noSaveFound("Zelda", "cloud copy, 8 KiB", it) }
+        check("NO SAVE FOUND", "No save for Zelda on this device. Use the cloud copy, 8 KiB?", "USE IT", "START WITHOUT",
+            MissingAnswer.USE, MissingAnswer.WITHOUT) { CloudPages.noSaveFound("Zelda", "cloud copy, 8 KiB", answer = it) }
+        assertTrue(CloudPages.noSaveFound("Zelda", "copy", playedOn = true) {}.content().body!!.endsWith(" Your place here is kept in the autosave backups."))
         check("CLOUD SAVE CHANGED", "The cloud save for Zelda changed on another device (cloud copy); this device's did not. " +
-            "Use the cloud one? This device's save is backed up first.", "USE CLOUD SAVE", "KEEP THIS DEVICE'S") {
+            "Use the cloud one? This device's save is backed up first.", "USE CLOUD SAVE", "KEEP THIS DEVICE'S", true, false) {
             CloudPages.cloudSaveChanged("Zelda", "cloud copy", it) }
-        check("NEWER SAVE STATE", "The cloud has a newer save state from Odin for Zelda (2 KiB), taken with the save this device has. " +
-            "Resume from it? This device's state is kept and can be put back.", "USE CLOUD STATE", "KEEP THIS DEVICE'S") {
-            CloudPages.newerState("Zelda", "Odin", "2 KiB", it) }
-        assertTrue(CloudPages.newerState("Zelda", "", "2 KiB") {}.content().body!!.startsWith("The cloud has a newer save state for Zelda"))
     }
 
     // --- other confirmations: nothing is changed by the row they start on ---------------------------------------
@@ -245,6 +243,9 @@ class CloudPagesTest {
         override fun account() { done.add("account") }
         override fun options() { done.add("options") }
         override fun choose() { done.add("choose") }
+        override fun waiting() { done.add("waiting") }
+        override fun retry() { done.add("retry") }
+        override fun openTailscale() { done.add("tailscale") }
     }
 
     @Test fun cloudSavesPage() {
@@ -293,6 +294,116 @@ class CloudPagesTest {
         }
     }
 
+    @Test fun nowComesFirstAndTroubleHasItsRows() {
+        fun main(cause: ReachCause?, waiting: Int = 0, choices: Int = 0, syncing: Boolean = false) = CloudPages.main({
+            CloudPages.MainView(false, "note", "pc", "x", emptyList(), "details", syncing, choices, false, now = "Checking for newer saves",
+                waiting = waiting, unreachable = cause)
+        }, mainActs)
+        val rest = listOf("SYNC NOW", "TEST CONNECTION", "SERVER AND LOGIN", "OPTIONS")
+        val head = listOf("NOW", "SERVER", "LAST SYNC")
+        assertEquals(head + rest, labels(main(null)))
+        assertEquals("Checking for newer saves", main(null).content().rows[0].value)
+        assertEquals(head + "TRY AGAIN" + rest, labels(main(ReachCause.SERVER_SILENT)))
+        val ts = main(ReachCause.TAILSCALE_DOWN, waiting = 3, choices = 1)
+        assertEquals(head + "TRY AGAIN" + "OPEN TAILSCALE" + rest + "CHOOSE SAVES" + "WAITING FOR YOU", labels(ts))
+        sound(ts)
+        press(ts, "TRY AGAIN"); assertEquals(listOf("retry"), done)
+        press(ts, "OPEN TAILSCALE"); assertEquals(listOf("tailscale"), done)
+        press(ts, "WAITING FOR YOU"); assertEquals(listOf("waiting"), done)
+        assertFalse("TRY AGAIN" in labels(main(ReachCause.NO_NETWORK, syncing = true))) // it is trying
+    }
+
+    // --- T3 and ST5 at a launch ------------------------------------------------------------------------------
+
+    private fun launchRows(p: SlotPage, vararg rows: Pair<String, CloudPages.LaunchAnswer>) {
+        sound(p)
+        assertTrue(p.question) // it always starts on its first row
+        assertEquals(rows.map { it.first }, labels(p))
+        assertEquals(rows[0].first, startsOn(p))
+        for ((label, answer) in rows) { press(p, label); assertEquals(listOf("$answer"), done) }
+    }
+
+    private val say: (CloudPages.LaunchAnswer) -> Unit = { done.add("$it") }
+
+    @Test fun theLaunchPagesOfAServerThatIsAway() {
+        val away = Reach.sentence(ReachCause.SERVER_SILENT)
+        val missing = CloudPages.saveNotReached("Zelda", away, false, say)
+        assertEquals("CLOUD SAVE NOT REACHED", missing.title)
+        assertEquals("The server isn't answering. The PC may be off, asleep or restarting. Zelda has a save in the cloud and none on this " +
+            "device. Starting now begins a new game. Your cloud save stays, and slot asks before anything replaces it.", missing.content().body)
+        launchRows(missing, "TRY AGAIN" to CloudPages.LaunchAnswer.RETRY, "BACK" to CloudPages.LaunchAnswer.BACK,
+            "START NEW ANYWAY" to CloudPages.LaunchAnswer.START)
+        val unchecked = CloudPages.notChecked("Zelda", Reach.sentence(ReachCause.TAILSCALE_DOWN), true, say)
+        assertEquals("CLOUD NOT CHECKED", unchecked.title)
+        assertEquals("Tailscale isn't connected on this device. slot can't tell whether another device has a newer save or save state for " +
+            "Zelda. If both changed, slot asks which to keep.", unchecked.content().body)
+        launchRows(unchecked, "TRY AGAIN" to CloudPages.LaunchAnswer.RETRY, "START ANYWAY" to CloudPages.LaunchAnswer.START,
+            "BACK" to CloudPages.LaunchAnswer.BACK, "OPEN TAILSCALE" to CloudPages.LaunchAnswer.TAILSCALE)
+    }
+
+    @Test fun theLaunchPagesOfASaveState() {
+        fun missing(why: StateLaunch.Missing, device: String? = "Odin", made: Long = 5L, cause: String = "") =
+            CloudPages.stateNotHere(StateLaunch.NotHere(game, why, device, made, "k"), cause, t, say)
+        val p = missing(StateLaunch.Missing.ANNOUNCED)
+        assertEquals("SAVE STATE NOT HERE YET", p.title)
+        assertEquals("Odin has a newer moment of ${game.title} (${t(5L)}). It hasn't arrived on the server yet.", p.content().body)
+        launchRows(p, "TRY AGAIN" to CloudPages.LaunchAnswer.RETRY, "START WITHOUT IT" to CloudPages.LaunchAnswer.START,
+            "BACK" to CloudPages.LaunchAnswer.BACK)
+        assertEquals("Another device has a newer moment of ${game.title}. It couldn't be downloaded. The server isn't answering.",
+            missing(StateLaunch.Missing.NOT_DOWNLOADED, null, 0L, "The server isn't answering.").content().body)
+        assertTrue(missing(StateLaunch.Missing.UPLOADING).content().body!!.endsWith("It hasn't arrived on the server yet."))
+
+        val offer = StateOffer(game, StateMeta("s", 9L, "\"e\"", 5L, "A device with a very long name", "v", "mGBA", "none"), downloaded = false)
+        val two = CloudPages.twoStates(StateLaunch.Both(offer, 7L), t, say)
+        assertEquals("TWO SAVE STATES", two.title)
+        sound(two)
+        assertEquals(listOf(t(5L), t(7L), null), two.content().rows.map { it.value })
+        assertTrue(labels(two)[0].startsWith("USE A device") && labels(two)[0].endsWith("'S"))
+        launchRows(two, labels(two)[0] to CloudPages.LaunchAnswer.USE, "RESUME THIS ONE" to CloudPages.LaunchAnswer.START,
+            "BACK" to CloudPages.LaunchAnswer.BACK)
+        val warned = CloudPages.twoStates(StateLaunch.Both(offer, 0L, otherRom = true, tiny = true), t, say).content()
+        assertTrue(warned.body!!.contains("another version of this ROM") && warned.body!!.endsWith("One of the two is unusually small."))
+        assertEquals("time unknown", warned.rows[1].value)
+
+        val rom = CloudPages.stateOfOtherRom(offer, t, say)
+        assertEquals("SAVE STATE FROM ANOTHER ROM VERSION", rom.title)
+        launchRows(rom, "START FROM THE SAVE" to CloudPages.LaunchAnswer.START, "TRY THE STATE" to CloudPages.LaunchAnswer.USE,
+            "BACK" to CloudPages.LaunchAnswer.BACK)
+    }
+
+    @Test fun keepSavesInSync() {
+        val p = CloudPages.keepInSync { done.add("$it") }
+        assertEquals("KEEP SAVES IN SYNC?", p.title)
+        assertEquals("slot can get your newest saves whenever it starts or comes back, and upload them when you eject. A save that changed on " +
+            "two devices still asks you first. Now it syncs only when you press Sync Now.", p.content().body)
+        assertEquals(listOf("SYNC AUTOMATICALLY", "KEEP MANUAL"), labels(p))
+        assertEquals("SYNC AUTOMATICALLY", startsOn(p))
+        sound(p)
+        press(p, "SYNC AUTOMATICALLY"); assertEquals(listOf("true"), done)
+        press(p, "KEEP MANUAL"); assertEquals(listOf("false"), done)
+    }
+
+    // --- WAITING FOR YOU -------------------------------------------------------------------------------------
+
+    @Test fun everythingThatWaitsHasAReasonAndOneAction() {
+        val items = listOf(WaitItem.SaveQuestion(game), WaitItem.StateQuestion(game), WaitItem.Held(game), WaitItem.Uncopied(game),
+            WaitItem.Stuck(game, state = false), WaitItem.Stuck(game, state = true)) +
+            StateNeedKind.values().map { WaitItem.Need(StateNeed(game, it, "sha", "why")) }
+        val list = CloudPages.waiting({ items }) { done.add(CloudPages.waitKey(it)) }
+        sound(list)
+        assertEquals(items.size, list.content().rows.size)
+        for (item in items) {
+            val left = ArrayList<StateNeed>()
+            val p = CloudPages.waitItem(item, { done.add("$it") }, { left.add(it) })
+            sound(p)
+            val action = CloudPages.waitText(item).action
+            assertEquals(listOfNotNull(action?.row, if (item is WaitItem.Need) "LEAVE IT" else null, "BACK"), labels(p))
+            if (action != null) { press(p, action.row); assertEquals(listOf("$action"), done) }
+            if (item is WaitItem.Need) { press(p, "LEAVE IT"); assertEquals(listOf(item.need), left) }
+        }
+        assertEquals("Nothing is waiting any more.", CloudPages.waiting({ emptyList() }) {}.content().note)
+    }
+
     @Test fun onlyWorkThatMayStopOffersCancel() {
         fun words(p: SlotPage) = p.content().also { sound(p) }.extras.map { it.word }
         assertEquals(emptyList<String>(), words(CloudPages.applying("CHOOSE A SAVE", "q")))
@@ -310,8 +421,9 @@ class CloudPagesTest {
         assertEquals("No user set: choose Server and Login.", note(ok, user = ""))
         assertEquals("1 save needs your choice: Choose Saves.", note(ok, n = 1, first = true))
         assertEquals("First sync pending: Sync Now shows its plan.", note(ok, first = true))
+        assertEquals(CloudUiText.modeNote(SyncMode.AUTOMATIC), note(ok, mode = SyncMode.AUTOMATIC, first = true)) // it runs by itself
         val all = SyncMode.values().map { note(ok, mode = it) } + listOf(note("http://pc.ts.net"), note("ftp://pc"), note("https://a:b@pc/")) +
-            listOf(true, false).flatMap { listOf(CloudUiText.waitNote(it), CloudUiText.statesNote(it), CloudUiText.pauseNote(it)) } +
+            listOf(true, false).flatMap { listOf(CloudUiText.waitNote(it), CloudUiText.statesNote(it), CloudUiText.pauseNote(it), CloudUiText.tailscaleNote(it)) } +
             SyncTimeouts.CHOICES.map { CloudUiText.timeoutNote(it) } + CloudUiText.BUDGET_NOTE + CloudUiText.UNDO_NOTE +
             CloudUiText.RUNNING_NOTE + CloudUiText.APPLYING_NOTE
         for (n in all) assertTrue("$n", PageContent.wrappedLines(n, PageContent.NOTE_CHARS) <= 2)
@@ -376,9 +488,10 @@ class CloudPagesTest {
         val prefs = CloudPrefs(MemoryKeyValueStore(), "dev")
         var states = true
         var undo: String? = null
-        val p = CloudPages.options(prefs, { states }, { states = it }, { undo }) { done.add("undo") }
+        val p = CloudPages.options(prefs, { states }, { states = it }, { undo }, { done.add("mode") }) { done.add("undo") }
         fun rows() = p.content().rows.map { "${it.label}=${it.value}" }
-        assertEquals(listOf("SYNC MODE=MANUAL", "WAIT FOR CLOUD CHECK=Off", "LAUNCH CHECK WAIT=10 s", "SYNC TIMEOUT=2 min", "SYNC SAVE STATES=On"), rows())
+        assertEquals(listOf("SYNC MODE=MANUAL", "WAIT FOR CLOUD CHECK=On", "LAUNCH CHECK WAIT=10 s", "SYNC TIMEOUT=2 min",
+            "SYNC SAVE STATES=On", "START TAILSCALE=On"), rows())
         session.open(p)
         session.key(PageInput.RIGHT)
         assertEquals(SyncMode.AUTOMATIC, prefs.mode)
@@ -386,13 +499,17 @@ class CloudPagesTest {
         session.key(PageInput.LEFT); session.key(PageInput.LEFT)
         assertEquals(SyncMode.OFF, prefs.mode)
         session.key(PageInput.DOWN); session.key(PageInput.A)
-        assertTrue(prefs.waitBeforeLaunch)
+        assertFalse(prefs.waitBeforeLaunch)
+        assertEquals(listOf("mode", "mode", "mode"), done)
+        assertTrue(prefs.autoAsked) // chosen by hand: no question later
         session.key(PageInput.DOWN); session.key(PageInput.RIGHT)
         assertEquals(20_000L, prefs.launchBudgetMs)
         session.key(PageInput.DOWN); session.key(PageInput.LEFT)
         assertEquals(60_000L, prefs.syncTimeoutMs)
         session.key(PageInput.DOWN); session.key(PageInput.RIGHT)
         assertFalse(states)
+        session.key(PageInput.DOWN); session.key(PageInput.A)
+        assertFalse(prefs.startTailscale)
         undo = "Zelda"
         assertEquals("UNDO CLOUD STATE=Zelda", rows().last())
         sound(p)

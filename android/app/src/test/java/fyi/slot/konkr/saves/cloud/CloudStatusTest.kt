@@ -111,10 +111,14 @@ class CloudStatusTest {
     }
 
     @Test fun launchChecksSetTheResultWithoutBeingASync() {
-        m.checkFailed()
-        assertEquals(CloudIndicator.ERROR, ind())
-        m.succeeded()
+        m.checkFailed(NotCheckedWhy.UNREACHABLE)
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+        m.reached()
         assertEquals(CloudIndicator.DONE, ind())
+        // One game's check says nothing about what a run failed at.
+        m.begin(); m.finish(fail(), 0); now += 2_000
+        m.reached()
+        assertEquals(CloudIndicator.ERROR, ind())
     }
 
     @Test fun overlappingSyncsStaySyncingUntilTheLastEnds() {
@@ -138,17 +142,96 @@ class CloudStatusTest {
         r.notRun = notRun
     }
 
-    private fun part(r: StateReport): StateReport =
-        m.trackedPart({ it.errors.isNotEmpty() }, { it.notRun != null }) { r }
+    private fun part(r: StateReport, whole: Boolean = true): StateReport = m.trackedStates(whole) { r }
 
-    @Test fun stateErrorsTurnTheIconToErrorAndStayUntilASaveSyncWorks() {
+    @Test fun stateErrorsStayUntilTheStatesWork() {
         m.begin(); m.finish(done(), 0); now += 2_000
         part(states(errors = 1)); now += 2_000
         assertEquals(CloudIndicator.ERROR, ind())
-        part(states()); now += 2_000
-        assertEquals(CloudIndicator.ERROR, ind()) // a working state part never clears an error
         m.begin(); m.finish(done(), 0); now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind()) // the saves worked again, the states have not had their turn
+        part(states(), whole = false); now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind()) // one game's eject says nothing about the others
+        part(states()); now += 2_000
         assertEquals(CloudIndicator.DONE, ind())
+        part(states(errors = 1)); now += 2_000
+        m.statesOff()
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
+    @Test fun aStatePartThatWasStoppedOrInTheWayNeverEndsInDone() {
+        val unfinished = listOf(
+            StateReport().also { it.stopped = CancelToken.Reason.TIMED_OUT },
+            StateReport().also { it.notRun = "a game started"; it.gameStarted = true },
+            StateReport().also { it.notRun = "a state sync is already running"; it.busy = true },
+        )
+        for (r in unfinished) {
+            m.begin(); m.finish(done(), 0)
+            part(r); now += 2_000
+            assertEquals(CloudIndicator.NOT_SENT, ind())
+        }
+        m.begin(); m.finish(done(), 0)
+        part(states()); now += 2_000
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
+    @Test fun aSaveRunThatWasStoppedNeverEndsInDone() {
+        for (report in listOf(SyncReport().also { it.stopped = CancelToken.Reason.CANCELLED }, SyncReport().also { it.gameStarted = true })) {
+            m.begin(); m.finish(done(), 0); now += 2_000
+            assertEquals(CloudIndicator.DONE, ind())
+            m.begin(); m.finish(SyncOutcome.Done(report), 0); now += 2_000
+            assertEquals(CloudIndicator.NOT_SENT, ind())
+        }
+    }
+
+    @Test fun anUploadAfterAnEjectClearsUnreachableButNotAnError() {
+        m.begin(); m.finish(down(), 0); now += 2_000
+        m.begin(); m.finish(done(), null, whole = false); now += 2_000
+        assertEquals(CloudIndicator.DONE, ind())
+        m.begin(); m.finish(fail(), 0); now += 2_000
+        m.begin(); m.finish(done(), null, whole = false); now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind())
+    }
+
+    @Test fun aFailureInsideARunIsNamedByItsType() {
+        fun report(f: DavFailure) = SyncOutcome.Done(SyncReport().also { it.errors.add("x"); it.failure = f })
+        m.begin(); m.finish(report(DavFailure.Network("gone")), 0); now += 2_000
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+        m.begin(); m.finish(report(DavFailure.ServerError(503)), 0); now += 2_000
+        assertEquals(CloudIndicator.ERROR, ind())
+    }
+
+    private fun owed(own: Int = 0, waiting: Int = 0, notSent: Boolean = false) = m.setOwed(Owed(own,
+        List(waiting) { WaitItem.Held(fyi.slot.konkr.saves.testutil.testGame("G$it.gba", "mGBA")) }, notSent))
+
+    /** T6's table, top to bottom: each row wins over all the ones after it. */
+    @Test fun theIconTable() {
+        assertEquals(CloudIndicator.HIDDEN, ind())
+        m.setStarting(true)
+        assertEquals(CloudIndicator.SYNCING, ind()) // Automatic, before the first run has ended
+        m.setOnline(false)
+        assertEquals(CloudIndicator.UNREACHABLE, ind()) // at once, and no run comes
+        m.setOnline(true)
+        m.begin(); m.finish(done(), 0); now += 2_000
+        m.setStarting(false)
+        assertEquals(CloudIndicator.DONE, ind())
+        owed(notSent = true)
+        assertEquals(CloudIndicator.NOT_SENT, ind())
+        owed(own = 1, notSent = true)
+        assertEquals(CloudIndicator.SYNCING, ind())
+        owed(own = 1, waiting = 1)
+        assertEquals(CloudIndicator.ATTENTION, ind())
+        m.checkFailed(DavFailure.Unauthorized())
+        assertEquals(CloudIndicator.ERROR, ind())
+        m.setOnline(false)
+        assertEquals(CloudIndicator.UNREACHABLE, ind())
+        m.begin()
+        assertEquals(CloudIndicator.SYNCING, ind())
+        assertEquals(CloudIndicator.HIDDEN, ind(enabled = false))
+        m.abort()
+        m.setOnline(true)
+        m.reset(); owed()
+        assertEquals(CloudIndicator.HIDDEN, ind())
     }
 
     @Test fun aWorkingStatePartNeverHidesASaveErrorOrConflicts() {
@@ -162,7 +245,7 @@ class CloudStatusTest {
 
     @Test fun statePartShowsSyncingAndCountsAsDoneWhenNothingRanBefore() {
         var seen: CloudIndicator? = null
-        m.trackedPart({ false }, { false }) { seen = ind() }
+        m.trackedStates { seen = ind(); states() }
         assertEquals(CloudIndicator.SYNCING, seen)
         now += 2_000
         assertEquals(CloudIndicator.DONE, ind())
@@ -172,13 +255,13 @@ class CloudStatusTest {
         part(states(notRun = "manual sync mode"))
         assertEquals(CloudIndicator.HIDDEN, ind())
         m.begin(); m.finish(fail(), 0); now += 2_000
-        part(states(notRun = "a game is running"))
+        part(states(notRun = "save state sync is off"))
         assertEquals(CloudIndicator.ERROR, ind())
     }
 
     @Test fun aThrowingStatePartIsAnError() {
         try {
-            m.trackedPart<StateReport>({ false }, { false }) { throw IllegalStateException("boom") }
+            m.trackedStates { throw IllegalStateException("boom") }
         } catch (e: IllegalStateException) {
         }
         now += 2_000
@@ -247,7 +330,7 @@ class CloudStatusTest {
         m.checkFailed(NotCheckedWhy.UNREACHABLE)
         assertEquals(CloudIndicator.UNREACHABLE, ind())
         m.checkFailed(NotCheckedWhy.BUSY)
-        assertEquals(CloudIndicator.ERROR, ind())
+        assertEquals(CloudIndicator.UNREACHABLE, ind()) // another run held the lock: nothing new about the server
         m.checkFailed(NotCheckedWhy.UNREACHABLE)
         m.checkFailed(NotCheckedWhy.ERROR)
         assertEquals(CloudIndicator.ERROR, ind())
@@ -255,19 +338,15 @@ class CloudStatusTest {
         assertEquals(CloudIndicator.UNREACHABLE, ind())
         m.checkFailed(DavFailure.Forbidden())
         assertEquals(CloudIndicator.ERROR, ind())
-        m.checkFailed()
-        assertEquals(CloudIndicator.ERROR, ind())
-        m.succeeded()
-        assertEquals(CloudIndicator.DONE, ind())
     }
 
     @Test fun aStatePartAfterAnUnreachableSaveSyncKeepsUnreachable() {
         m.begin(); m.finish(down(), 0); now += 2_000
         part(states(errors = 1)); now += 2_000
-        assertEquals(CloudIndicator.UNREACHABLE, ind()) // same cause: not downgraded to ERROR
+        assertEquals(CloudIndicator.UNREACHABLE, ind()) // the server is away: that comes first
         part(states()); now += 2_000
         assertEquals(CloudIndicator.UNREACHABLE, ind()) // a working part never clears it
-        part(states(notRun = "a game is running"))
+        part(states(notRun = "manual sync mode"))
         assertEquals(CloudIndicator.UNREACHABLE, ind())
         m.begin(); m.finish(done(), 0); now += 2_000
         assertEquals(CloudIndicator.DONE, ind())
@@ -286,7 +365,7 @@ class CloudStatusTest {
     @Test fun unreachableShowsSyncingFirstWhileAFollowUpPartRuns() {
         m.begin(); m.finish(down(), 0); now += 2_000
         var seen: CloudIndicator? = null
-        m.trackedPart({ true }, { false }) { seen = ind() }
+        m.trackedStates { seen = ind(); StateReport().also { it.fail("x", DavFailure.Network("down")) } }
         assertEquals(CloudIndicator.SYNCING, seen)
         now += 2_000
         assertEquals(CloudIndicator.UNREACHABLE, ind())

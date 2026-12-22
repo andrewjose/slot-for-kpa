@@ -30,6 +30,7 @@ import androidx.core.graphics.PathParser
 import fyi.slot.konkr.saves.cloud.CloudIndicator
 import fyi.slot.konkr.roms.RomIndicator
 import fyi.slot.konkr.roms.RomStatusHub
+import fyi.slot.konkr.roms.android.RomRuntime
 import fyi.slot.konkr.saves.cloud.CloudStatusHub
 import java.net.HttpURLConnection
 import java.net.URL
@@ -118,6 +119,8 @@ internal class SlotStatusIndicators(
     @Volatile private var basicRunning = false
     @Volatile private var basicStateKnown = false
     private var lastStatePoll = 0L
+    private var lastRomPoll = 0L
+    private val romBusy = AtomicBoolean(false)
     private var lastHealthPoll = 0L
     private var lastBasicRequest = 0L
     private var lastBasicResponse = 0L
@@ -499,7 +502,7 @@ internal class SlotStatusIndicators(
             bluetooth.visibility = View.GONE
         }
         updateCloud(now)
-        updateRoms()
+        updateRoms(now)
         for (group in listOf(left, right)) {
             group.visibility = if ((0 until group.childCount)
                     .any { group.getChildAt(it).visibility == View.VISIBLE }) View.VISIBLE else View.GONE
@@ -508,10 +511,10 @@ internal class SlotStatusIndicators(
 
     /**
      * The cloud-saves icon (CloudStatusHub, written by the sync code on its network thread).
-     * Hidden while sync is OFF or no server is set; otherwise the result of the last sync:
-     * dots filling in while syncing, a check, a cross (errors or a refused login), the cloud-off
-     * glyph (server unreachable: a cloud with a slash), or an exclamation mark (choices
-     * waiting in CHOOSE SAVES). Reads one volatile state: no IO.
+     * Hidden while sync is OFF or no server is set; otherwise (CloudIndicator, T6):
+     * dots filling in while something moves or is still owed, a check, a cross (errors or a refused login), the
+     * cloud-off glyph (no network or server unreachable: a cloud with a slash), an exclamation mark (something waits
+     * for the player), or a plain cloud (Manual: not sent yet). Reads one state in memory: no IO.
      */
     private fun updateCloud(now: Long) {
         val state = CloudStatusHub.indicator()
@@ -524,6 +527,7 @@ internal class SlotStatusIndicators(
             CloudIndicator.ERROR -> StatusGlyph.CLOUD_ERROR
             CloudIndicator.UNREACHABLE -> StatusGlyph.CLOUD_UNREACHABLE
             CloudIndicator.ATTENTION -> StatusGlyph.CLOUD_ATTENTION
+            CloudIndicator.NOT_SENT -> StatusGlyph.CLOUD_PLAIN
             else -> StatusGlyph.CLOUD_DONE
         }
         // Syncing: 0..3 dots lit, one step every 250 ms (the 100 ms pulse redraws it).
@@ -534,10 +538,26 @@ internal class SlotStatusIndicators(
 
     /**
      * The ROM Sync icon (RomStatusHub, written by the transfer thread): hidden when idle, a down arrow with a
-     * filling bar while downloading, an up arrow while uploading, a pause bar while paused or waiting, a cross
-     * after a failure until the Transfers page is opened. Reads one volatile copy: no IO.
+     * filling bar while downloading, an up arrow while uploading, an arrow with dots while the server is checked,
+     * a pause bar while paused or waiting, a cross after a failure until the Transfers page is opened. Reads
+     * volatile copies: no IO here; the queue is looked at once a second on the worker.
      */
-    private fun updateRoms() {
+    private fun updateRoms(now: Long) {
+        RomStatusHub.checking = RomRuntime.checking.get() > 0
+        if (now - lastRomPoll >= 1000L && romBusy.compareAndSet(false, true)) {
+            lastRomPoll = now
+            try {
+                worker.execute {
+                    try {
+                        RomStatusHub.work = RomRuntime.work(host.applicationContext)
+                    } finally {
+                        romBusy.set(false)
+                    }
+                }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                romBusy.set(false) // closing
+            }
+        }
         val state = RomStatusHub.indicator()
         if (state == RomIndicator.HIDDEN) {
             roms.visibility = View.GONE
@@ -545,11 +565,16 @@ internal class SlotStatusIndicators(
         }
         roms.glyph = when (state) {
             RomIndicator.UPLOADING -> StatusGlyph.ROM_UP
+            RomIndicator.CHECKING -> StatusGlyph.ROM_CHECKING
             RomIndicator.PAUSED -> StatusGlyph.ROM_PAUSED
             RomIndicator.FAILED -> StatusGlyph.ROM_FAILED
             else -> StatusGlyph.ROM_DOWN
         }
-        roms.level = if (state == RomIndicator.DOWNLOADING) RomStatusHub.barLevel() else StatusGlyph.MAX_LEVEL
+        roms.level = when (state) {
+            RomIndicator.DOWNLOADING -> RomStatusHub.barLevel()
+            RomIndicator.CHECKING -> ((now / 250L) % 4L).toInt()
+            else -> StatusGlyph.MAX_LEVEL
+        }
         roms.visibility = View.VISIBLE
     }
 
@@ -703,6 +728,11 @@ internal class StatusGlyph(context: Context, glyph: Glyph) : View(context) {
             strokes = listOf("M12 20.5V10.5M7.5 14.8L12 10.3L16.5 14.8" to 0, "M4.5 4.5H19.5" to 0),
             fills = emptyList()
         )
+        /** The server is being checked: the arrow, and dots that light up like the cloud's in place of the bar. */
+        val ROM_CHECKING = Glyph(
+            strokes = listOf("M12 3.5V13.5M7.5 9.2L12 13.7L16.5 9.2" to 0),
+            fills = listOf(dot(7f, 19f, 1.3f) to 1, dot(12f, 19f, 1.3f) to 2, dot(17f, 19f, 1.3f) to 3)
+        )
         val ROM_PAUSED = Glyph(
             strokes = listOf("M9 5.5V18.5M15 5.5V18.5" to 0),
             fills = emptyList()
@@ -718,6 +748,8 @@ internal class StatusGlyph(context: Context, glyph: Glyph) : View(context) {
             strokes = listOf(CLOUD to 0),
             fills = listOf(dot(8f, 15.6f, 1.2f) to 1, dot(12f, 15.6f, 1.2f) to 2, dot(16f, 15.6f, 1.2f) to 3)
         )
+        /** Nothing inside: Manual, and something here has not been sent. */
+        val CLOUD_PLAIN = Glyph(strokes = listOf(CLOUD to 0), fills = emptyList())
         val CLOUD_DONE = Glyph(
             strokes = listOf(CLOUD to 0, "M8.9 15.2L11.2 17.5L15.4 12.9" to 0),
             fills = emptyList()
@@ -735,7 +767,7 @@ internal class StatusGlyph(context: Context, glyph: Glyph) : View(context) {
             ),
             fills = emptyList()
         )
-        /** Exclamation mark: cloud saves wait for a choice (Settings > Cloud Saves). */
+        /** Exclamation mark: something waits for the player (Library > Saves > Cloud Saves). */
         val CLOUD_ATTENTION = Glyph(
             strokes = listOf(CLOUD to 0, "M12.5 11.6V15" to 0),
             fills = listOf(dot(12.5f, 17.5f, 1.15f) to 0)

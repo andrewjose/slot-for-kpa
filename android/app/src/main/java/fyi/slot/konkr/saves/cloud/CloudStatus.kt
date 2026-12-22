@@ -1,42 +1,45 @@
 package fyi.slot.konkr.saves.cloud
 
-/** What the status bar's cloud icon shows. HIDDEN: nothing (sync OFF, not set up, or nothing has run yet). */
+/** What the status bar's cloud icon shows (T6). */
 internal enum class CloudIndicator {
+    /** Sync OFF, not set up, or MANUAL and nothing has run yet. */
     HIDDEN,
 
-    /** A sync or exit push is running (also held for a moment after a fast one, so it can be seen). */
+    /** Work runs (also held for a moment after a fast one, so it can be seen), or slot still owes some and does it by itself. */
     SYNCING,
 
-    /** The last sync finished without errors and nothing waits in CHOOSE SAVES. */
+    /** Nothing is owed and the last run went through. */
     DONE,
 
-    /** The server answered but refused the login, or the last sync had errors. Stays until a later success. */
+    /** The server answered and something failed, saves or states. Stays until the retry works. */
     ERROR,
 
-    /** 3.0.21: the server could not be reached at all (no answer: DNS, connect, timeout, TLS). Stays until a later success. */
+    /** No network, or the last try got no answer at all (DNS, connect, timeout, TLS). Stays until a run works. */
     UNREACHABLE,
 
-    /** The last sync worked, but cloud saves are waiting for the player's choice (CHOOSE SAVES). */
+    /** Something waits for the player ([Owed.waiting]). */
     ATTENTION,
+
+    /** MANUAL: something changed here since the last Sync Now. Also a run that was cancelled and is not going on by itself. */
+    NOT_SENT,
 }
 
 /**
- * The cloud icon's state, pure and thread-safe (the network thread writes, the 100 ms status
+ * The cloud icon's state, pure and thread-safe (the network threads write, the 100 ms status
  * pulse on the UI thread reads). Nothing here touches Android or the network.
  *
  * Rules:
  *  - [begin] / [finish] bracket a sync; while one runs (and for [MIN_SYNCING_MS] after a finished
  *    one) the icon is SYNCING, so a half-second sync is still visible.
- *  - The result persists until the next sync: DONE, ERROR or UNREACHABLE (these only go away
- *    after a later success; a SYNCING phase in between does not clear them if that sync fails
- *    again; a later failure of the other kind replaces the earlier one).
- *  - UNREACHABLE (3.0.21) is a network-class failure (DavFailure.Network / Tls, or a launch
- *    check that ended NotCheckedWhy.UNREACHABLE). A server that answered and refused (401, 403,
- *    5xx, protocol) stays ERROR.
- *  - Conflicts waiting ([pending] > 0) turn a good result into ATTENTION; they never hide an
- *    ERROR or UNREACHABLE.
- *  - Outcomes that are not a result (first-sync question, a game running, another sync running,
- *    exit push before the first sync) change nothing.
+ *  - The saves and the save states each keep their own result, and the icon shows the worse one: states that
+ *    failed are not hidden by a save sync that worked, nor the other way round.
+ *  - A result persists until the next whole run. The upload of one game (`whole` false) can make it worse, and shows
+ *    that the server is there again, but says nothing about the games an earlier run failed at.
+ *  - UNREACHABLE is a network-class failure (DavFailure.Network / Tls, or a launch check that ended
+ *    NotCheckedWhy.UNREACHABLE) or no network ([setOnline]). A server that answered and refused (401, 403, 5xx,
+ *    protocol) stays ERROR.
+ *  - What is owed comes from [setOwed] after every run, eject, answer and network change ([CloudOwed]).
+ *  - A run that was stopped, or did not start because a game or another run was in its way, never counts as DONE.
  *  - `enabled` false (mode OFF, no server or login) hides everything; the state is kept.
  */
 internal class CloudStatusMachine(
@@ -48,8 +51,14 @@ internal class CloudStatusMachine(
     private var running = 0
     private var startedAt = 0L
     private var holdUntil = 0L
-    private var last = Last.NONE
+    private var saves = Last.NONE
+    private var states = Last.NONE
+    private var unfinished = false
     private var pending = 0
+    private var byItself = 0
+    private var notSent = false
+    private var online = true
+    private var starting = false
 
     /** A sync started. Call [finish] or [abort] exactly once for it. */
     fun begin() = synchronized(lock) {
@@ -57,53 +66,96 @@ internal class CloudStatusMachine(
         startedAt = clock()
     }
 
-    /** The sync ended with [outcome]; [pendingConflicts] is how many choices now wait. */
-    fun finish(outcome: SyncOutcome, pendingConflicts: Int) {
+    /** The sync ended with [outcome]; [pendingConflicts] is how many choices now wait (null: as before). [whole]: it was about every game. */
+    fun finish(outcome: SyncOutcome, pendingConflicts: Int?, whole: Boolean = true) {
         when (outcome) {
-            is SyncOutcome.Done ->
-                if (outcome.report.errors.isEmpty()) end(Last.DONE, pendingConflicts) else end(Last.ERROR, pendingConflicts)
+            is SyncOutcome.Done -> {
+                val r = outcome.report
+                when {
+                    r.errors.isNotEmpty() -> end(r.failure?.let { lastFor(it) } ?: Last.ERROR, pendingConflicts)
+                    r.stopped != null || r.gameStarted -> abort(unfinished = whole)
+                    else -> good(pendingConflicts, whole)
+                }
+            }
             is SyncOutcome.Unreachable -> end(lastFor(outcome.failure), pendingConflicts)
             is SyncOutcome.NeedsFirstSyncConfirmation, SyncOutcome.GameRunning,
             SyncOutcome.AlreadyRunning, SyncOutcome.NotStarted -> abort()
         }
     }
 
-    /** The sync ended without a result (see the class comment). */
-    fun abort() = synchronized(lock) { if (running > 0) running-- }
+    private fun good(pendingConflicts: Int?, whole: Boolean) = synchronized(lock) {
+        when {
+            whole -> {
+                saves = Last.DONE
+                unfinished = false
+            }
+            saves != Last.ERROR -> saves = Last.DONE
+        }
+        // The server is there: the states get their own try right after this.
+        if (states == Last.UNREACHABLE) states = Last.NONE
+        close(pendingConflicts)
+    }
+
+    /** The sync ended without a result. [unfinished]: games were left that nobody looked at. */
+    fun abort(unfinished: Boolean = false) = synchronized(lock) {
+        if (running > 0) running--
+        if (unfinished) this.unfinished = true
+    }
 
     /** The sync threw: the same as a failure. */
     fun failed() = end(Last.ERROR, null)
 
-    /** A one-off check (launch check) that has no begin/finish: it worked. */
-    fun succeeded(pendingConflicts: Int? = null) = synchronized(lock) {
-        last = Last.DONE
-        if (pendingConflicts != null) pending = pendingConflicts.coerceAtLeast(0)
+    /** A one-off check (launch check) that has no begin/finish got an answer. It clears no error. */
+    fun reached() = synchronized(lock) {
+        if (saves == Last.UNREACHABLE) saves = Last.DONE
+        if (states == Last.UNREACHABLE) states = Last.NONE
     }
 
-    /** A one-off check (launch check, exit push) could not reach the server. */
-    fun checkFailed() = synchronized(lock) { last = Last.ERROR }
-
-    /** [checkFailed] for a launch check that ended [LaunchCheck.NotChecked]: only UNREACHABLE gives the unreachable icon. */
+    /** A launch check that ended [LaunchCheck.NotChecked]. Only waiting for another run says nothing about the server. */
     fun checkFailed(why: NotCheckedWhy) = synchronized(lock) {
-        last = if (why == NotCheckedWhy.UNREACHABLE) Last.UNREACHABLE else Last.ERROR
+        when (why) {
+            NotCheckedWhy.UNREACHABLE -> saves = Last.UNREACHABLE
+            NotCheckedWhy.ERROR -> saves = Last.ERROR
+            else -> {}
+        }
     }
 
-    /** [checkFailed] for a failed request: a network-class failure gives the unreachable icon. */
-    fun checkFailed(failure: DavFailure) = synchronized(lock) { last = lastFor(failure) }
+    /** A failed one-off request: a network-class failure gives the unreachable icon. */
+    fun checkFailed(failure: DavFailure) = synchronized(lock) { saves = lastFor(failure) }
 
-    /** The player resolved (or a sync found) conflicts: [count] choices now wait. */
+    /** The player resolved (or a sync found) questions: [count] choices now wait. [setOwed] knows the rest. */
     fun setPending(count: Int) = synchronized(lock) { pending = count.coerceAtLeast(0) }
 
-    /** Forget everything (another server or account was saved). */
+    /** T6: what is owed now. */
+    fun setOwed(owed: Owed) = synchronized(lock) {
+        pending = owed.waiting.size
+        byItself = owed.byItself
+        notSent = owed.notSent
+    }
+
+    /** False: this device has no network. Shown at once, owed or not: offline, slot cannot know what is newest. */
+    fun setOnline(value: Boolean) = synchronized(lock) { online = value }
+
+    /** AUTOMATIC, from the start of the process until its first run has ended. */
+    fun setStarting(value: Boolean) = synchronized(lock) { starting = value }
+
+    /** Sync Save States was turned off: what became of them no longer counts. */
+    fun statesOff() = synchronized(lock) { states = Last.NONE }
+
+    /** Forget everything about the server (another server or account was saved). */
     fun reset() = synchronized(lock) {
         running = 0
         holdUntil = 0L
-        last = Last.NONE
+        saves = Last.NONE
+        states = Last.NONE
+        unfinished = false
         pending = 0
+        byItself = 0
+        notSent = false
     }
 
     /** Runs [block] as one tracked sync: begin, run, finish with the pending count, rethrow errors as ERROR. */
-    fun tracked(pendingConflicts: () -> Int, block: () -> SyncOutcome): SyncOutcome {
+    fun tracked(pendingConflicts: () -> Int?, whole: Boolean = true, block: () -> SyncOutcome): SyncOutcome {
         begin()
         val outcome = try {
             block()
@@ -111,52 +163,46 @@ internal class CloudStatusMachine(
             end(Last.ERROR, null)
             throw e
         }
-        val count = try { pendingConflicts() } catch (e: Exception) { 0 }
-        finish(outcome, count)
+        val count = try { pendingConflicts() } catch (e: Exception) { null }
+        finish(outcome, count, whole)
         return outcome
     }
 
-    /**
-     * Runs [block] as a follow-up part of a sync (the save states after the saves, or a state
-     * upload after an eject). It shows SYNCING while it runs; its errors ([failed] true) turn the
-     * icon to ERROR, but never turn UNREACHABLE into ERROR (the save sync before it could not
-     * reach the server, so the part most likely failed for the same reason); a part that did not
-     * run ([skipped] true) changes nothing. A part that worked never clears an ERROR or
-     * UNREACHABLE left by the saves (only a later save sync that works does), and it leaves the
-     * pending count alone; with no result yet it counts as DONE.
-     */
-    fun <T> trackedPart(failed: (T) -> Boolean, skipped: (T) -> Boolean, block: () -> T): T {
+    /** The same for the save states: after the saves of a run ([whole]), or one game's after an eject. */
+    fun trackedStates(whole: Boolean = true, block: () -> StateReport): StateReport {
         begin()
-        val result = try {
+        val r = try {
             block()
         } catch (e: Exception) {
-            end(Last.ERROR, null)
+            endStates(Last.ERROR)
             throw e
         }
-        val bad = try { failed(result) } catch (e: Exception) { true }
-        val none = !bad && try { skipped(result) } catch (e: Exception) { false }
         when {
-            bad -> synchronized(lock) { end(if (last == Last.UNREACHABLE) Last.UNREACHABLE else Last.ERROR, null) }
-            none -> abort()
+            r.errors.isNotEmpty() -> endStates(r.failure?.let { lastFor(it) } ?: Last.ERROR)
+            r.stopped != null || r.gameStarted || r.busy -> abort(unfinished = whole)
+            r.notRun != null -> abort() // off, manual mode or no state at this eject: nothing was to do
             else -> synchronized(lock) {
-                if (running > 0) running--
-                if (last == Last.NONE) last = Last.DONE
-                holdUntil = startedAt + MIN_SYNCING_MS
+                if (whole || states != Last.ERROR) states = Last.DONE
+                close(null)
             }
         }
-        return result
+        return r
     }
 
-    /** What to draw now. */
+    /** What to draw now; the first that applies. */
     fun indicator(enabled: Boolean): CloudIndicator = synchronized(lock) {
+        val either = { l: Last -> saves == l || states == l }
         when {
             !enabled -> CloudIndicator.HIDDEN
             running > 0 || (holdUntil != 0L && clock() < holdUntil) -> CloudIndicator.SYNCING
-            last == Last.ERROR -> CloudIndicator.ERROR
-            last == Last.UNREACHABLE -> CloudIndicator.UNREACHABLE
-            last == Last.NONE -> if (pending > 0) CloudIndicator.ATTENTION else CloudIndicator.HIDDEN
+            !online || either(Last.UNREACHABLE) -> CloudIndicator.UNREACHABLE
+            starting -> CloudIndicator.SYNCING
+            either(Last.ERROR) -> CloudIndicator.ERROR
             pending > 0 -> CloudIndicator.ATTENTION
-            else -> CloudIndicator.DONE
+            byItself > 0 -> CloudIndicator.SYNCING
+            notSent || unfinished -> CloudIndicator.NOT_SENT
+            either(Last.DONE) -> CloudIndicator.DONE
+            else -> CloudIndicator.HIDDEN
         }
     }
 
@@ -164,8 +210,18 @@ internal class CloudStatusMachine(
         if (failure is DavFailure.Network || failure is DavFailure.Tls) Last.UNREACHABLE else Last.ERROR
 
     private fun end(result: Last, pendingConflicts: Int?) = synchronized(lock) {
+        saves = result
+        close(pendingConflicts)
+    }
+
+    private fun endStates(result: Last) = synchronized(lock) {
+        states = result
+        close(null)
+    }
+
+    /** With [lock] held. */
+    private fun close(pendingConflicts: Int?) {
         if (running > 0) running--
-        last = result
         if (pendingConflicts != null) pending = pendingConflicts.coerceAtLeast(0)
         holdUntil = startedAt + MIN_SYNCING_MS
     }

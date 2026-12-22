@@ -75,7 +75,7 @@ class CloudUiLogicTest {
 
     @Test fun pageTextShowsTheHttpProblemAndEveryLine() {
         val page = CloudUiText.page(
-            "http://pc.tail1234.ts.net", "user", "KONKR Pocket", mode = SyncMode.AUTOMATIC, wait = false,
+            "http://pc.tail1234.ts.net", "user", "KONKR Pocket", mode = SyncMode.MANUAL, wait = false,
             status = "Synced 2026-12-13 12:30: uploaded 1, downloaded 0.", firstSyncPending = true, conflicts = 2,
         )
         assertTrue(page.contains(CloudUiText.HTTP_SHORT))
@@ -93,6 +93,9 @@ class CloudUiLogicTest {
         assertTrue(page(SyncMode.MANUAL).contains("Sync MANUAL (only SYNC NOW)."))
         assertFalse(page(SyncMode.MANUAL).contains("wait for cloud check"))
         assertTrue(page(SyncMode.AUTOMATIC).contains("Sync AUTOMATIC, wait for cloud check ON."))
+        // Automatic runs its first sync by itself: nothing for the player to do about it.
+        fun first(m: SyncMode) = CloudUiText.page("https://pc.ts.net", "a", "P", m, true, "", true, 0).contains("First sync pending")
+        assertTrue(first(SyncMode.MANUAL)); assertFalse(first(SyncMode.AUTOMATIC))
         for (m in SyncMode.values()) assertTrue(CloudUiText.modeNote(m).startsWith(m.name.take(1) + m.name.drop(1).lowercase()))
     }
 
@@ -235,11 +238,14 @@ class CloudUiLogicTest {
         fun remoteText(g: LibraryGame) = dav.text("slot-saves/mGBA/${g.saveStem}.srm")
         fun library() = LibraryIndex(games.toList())
 
-        fun missing(g: LibraryGame, ask: Boolean = true, network: Boolean = true, record: Boolean = true) =
+        val seen = ArrayList<Boolean>()
+
+        fun missing(g: LibraryGame, answer: MissingAnswer = MissingAnswer.USE, network: Boolean = true, record: Boolean = true,
+                    meanwhile: () -> Unit = {}) =
             CloudMissingSave(dav, index) { t0 }.run(
                 g, locator, listOf(MirrorSource(mirror)), restore,
-                askNetwork = network, recordBase = record,
-            ) { ask }
+                askNetwork = network, recordBase = record, seen = { seen.add(it) },
+            ) { meanwhile(); answer }
     }
 
     @Test fun aRestoredCloudSaveIsTheBaseSoTheNextSaveIsUploadedNotAsked() {
@@ -304,14 +310,39 @@ class CloudUiLogicTest {
         val env = Env()
         val g = env.game("Game.gba")
         env.remote(g, "CLOUD")
-        assertEquals(CloudMissingSave.Result.Declined, env.missing(g, ask = false))
+        assertEquals(CloudMissingSave.Result.Declined, env.missing(g, MissingAnswer.WITHOUT))
+        assertEquals(CloudMissingSave.Result.Cancelled, env.missing(g, MissingAnswer.BACK))
         assertNull(env.localText(g))
+        assertEquals(listOf(true, true), env.seen)
         env.dav.clearLog()
-        assertEquals(CloudMissingSave.Result.NotNeeded, env.missing(g, network = false))
+        assertEquals(CloudMissingSave.Result.NotAsked, env.missing(g, network = false))
         assertTrue(env.dav.requests.isEmpty())
         env.dav.networkDown = true
         assertTrue(env.missing(g) is CloudMissingSave.Result.Unreachable)
         assertNull(env.localText(g))
+        assertEquals(listOf(true, true), env.seen) // a server that did not answer says nothing about the save
+        env.dav.networkDown = false
+        assertEquals(CloudMissingSave.Result.NotNeeded, env.missing(env.game("Unknown.gba")))
+        assertEquals(listOf(true, true, false), env.seen)
+    }
+
+    @Test fun aSaveThatCameDuringTheQuestionIsNotReplaced() {
+        val env = Env()
+        val g = env.game("Game.gba")
+        env.remote(g, "CLOUD")
+        assertEquals(CloudMissingSave.Result.NotNeeded, env.missing(g) { env.local(g, "HERE") })
+        assertEquals("HERE", env.localText(g))
+        assertNull(env.index.get(g.primaryKey)?.cloudBaseSha)
+    }
+
+    @Test fun withoutTheNetworkASaveOrACopyHereNeedsNothing() {
+        val env = Env()
+        val g = env.game("Game.gba")
+        env.local(g, "HERE")
+        assertEquals(CloudMissingSave.Result.NotNeeded, env.missing(g, network = false))
+        val h = env.game("Mirrored.gba")
+        env.mirror.update(h, mapOf("srm" to "MIRROR".toByteArray()))
+        assertEquals(CloudMissingSave.Result.NotNeeded, env.missing(h, network = false))
     }
 
     @Test fun hashedSaveNameNote() {

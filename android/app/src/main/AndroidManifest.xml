@@ -22,6 +22,8 @@
         <package android:name="com.med.sleepmanager" />
         <provider android:authorities="com.med.sleepmanager.status" />
         <package android:name="com.chiller3.basicsync" />
+        <!-- Asked to connect when the save server is on the tailnet (TailscaleWake). -->
+        <package android:name="com.tailscale.ipn" />
         <package android:name="com.github.catfriend1.syncthingfork" />
         <package android:name="com.github.catfriend1.syncthingfork.debug" />
         <package android:name="com.github.catfriend1.syncthingandroid" />
