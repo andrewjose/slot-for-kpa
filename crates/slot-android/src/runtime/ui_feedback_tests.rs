@@ -1555,13 +1555,16 @@ fn with_koko_fixture<R>(f: impl FnOnce() -> R) -> R {
     let _guard = crate::settings::tests::KOKO_FLAG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let before = koko_root();
     assert!(set_koko_root(Some(PathBuf::from(KOKO_FIXTURE))), "the fixture lists presets");
-    *MESSAGE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    while notify::take().is_some() {}
     let out = f();
     set_koko_root(before);
     out
 }
+/// The newest notice's text ("title", or "title / hint"), dropping the rest.
 fn last_message() -> Option<String> {
-    MESSAGE.lock().unwrap_or_else(|e| e.into_inner()).take()
+    let wire = std::iter::from_fn(notify::take).last()?;
+    let fields: Vec<&str> = wire.split('\u{1f}').collect();
+    Some(if fields[3].is_empty() { fields[2].into() } else { format!("{} / {}", fields[2], fields[3]) })
 }
 fn press(engine: &mut Engine, code: i32) {
     engine.handle(Input::Key(code, true));
@@ -1725,7 +1728,7 @@ fn y_on_a_custom_shader_row_sets_the_default_for_systems_without_a_pick() {
         engine.overlay = ShelfOverlay::ScreenSystemSettings { platform, row };
         press(&mut engine, 100);
         assert_eq!(engine.settings.koko_default.as_deref(), Some(ids[1].as_str()));
-        assert_eq!(last_message().as_deref(), Some("Default Custom preset: koko Bare"));
+        assert_eq!(last_message().as_deref(), Some("Default Custom preset / koko Bare"));
         assert_eq!(engine.settings.koko_preset_for(Platform::Nes), Some(ids[2].as_str()));
         assert_eq!(engine.koko_index(Platform::Md), 1);
         // A Shader row that is not Custom: nothing.
@@ -1918,4 +1921,17 @@ fn a_rack_shift_keeps_every_stale_face_flag() {
     engine.rekey_rack_visuals(RECENTS_RACK, &[(2, 3), (3, 4)]);
     let want: std::collections::HashSet<_> = [(RECENTS_RACK, 3), (RECENTS_RACK, 4), (0, 3)].into_iter().collect();
     assert_eq!(engine.stale_faces, want);
+}
+
+/// The engine sends the table's sentence (TOASTS.md section 7).
+#[test]
+fn refusals_reach_the_notice_queue() {
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    while notify::take().is_some() {}
+    engine.change_disk(false);
+    assert_eq!(notify::take(), Some(text::change_disk().wire()));
+    engine.change_disc();
+    assert_eq!(notify::take(), Some(text::change_disc().wire()));
+    assert_eq!(notify::take(), None);
 }

@@ -25,13 +25,14 @@ impl Engine {
     pub(super) fn open_cheats(&mut self) {
         let Some(game) = self.game.as_ref() else { return };
         if !game.takes_cheats() {
-            set_message("Cheats are off during Multiplayer.".into());
+            notify(Notice::problem("Cheats are off during Multiplayer."));
             return;
         }
         let platform = self.current_cart_platform();
         // A disc is hundreds of MB, and there's no PlayStation pack yet.
         if platform.disc() {
-            set_message(format!("No cheats for {} games yet.", platform.name()));
+            notify(Notice::note(format!("No cheats for {} games yet",
+                cut(platform.name(), notify::LINE - 24))));
             return;
         }
         let started = Instant::now();
@@ -65,7 +66,7 @@ impl Engine {
     fn set_game_cheats(&mut self, cheats: Vec<crate::cheats::Cheat>) {
         let Some(game) = self.game.as_mut() else { return };
         if let Err(error) = game.set_cheats(cheats) {
-            set_error_message("Couldn't change the cheats.", &error);
+            set_error_message(text::cheats(), &error);
         }
     }
 
@@ -96,7 +97,7 @@ impl Engine {
             // Y: every cheat of the game off, whichever file it came from.
             100 => if self.game.as_ref().is_some_and(|game| !game.cheats().is_empty()) {
                 self.set_game_cheats(Vec::new());
-                set_message("All cheats off".into());
+                notify(Notice::flash("All cheats off"));
             },
             97 => {
                 let linked = self.game.as_ref().is_some_and(GameSession::linked);

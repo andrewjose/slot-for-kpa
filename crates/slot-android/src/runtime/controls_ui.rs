@@ -85,7 +85,7 @@ impl Engine {
         self.controls_rev = self.controls_rev.wrapping_add(1);
         if let Some(root) = storage_root().as_deref() {
             if let Err(error) = self.controls.save(root) {
-                set_error_message("Couldn't save controls.", &error);
+                set_error_message(text::controls(), &error);
             }
         }
     }
@@ -423,7 +423,8 @@ impl Engine {
                     self.controls.remember(&found);
                 }
                 self.persist_controls();
-                set_message(format!("Controller 2: {}", self.pad_name(Some(fp.as_str()))));
+                notify(Notice::note("Controller 2")
+                    .hint(cut(&self.pad_name(Some(fp.as_str())), notify::LINE)));
             }
         }
         let port = self.controls.port_of(&fp);
@@ -458,7 +459,7 @@ impl Engine {
                     && !self.port2_remote_noticed
                 {
                     self.port2_remote_noticed = true;
-                    set_message("Controller 2 is off during Multiplayer.".into());
+                    notify(Notice::problem("Controller 2 is off during Multiplayer."));
                 }
             }
         }
@@ -508,7 +509,8 @@ impl Engine {
                     self.persist_controls();
                 } else if let Some(holder) = holder {
                     let holder = controls::BUTTONS[holder].0;
-                    set_message(format!("Menus need this key for {holder}. Move {holder} first."));
+                    notify(Notice::problem(format!("Menus need this key for {holder}"))
+                        .hint(format!("Move {holder} first")));
                 }
             }
             Listen::Console { port, button, .. } => {
@@ -523,7 +525,7 @@ impl Engine {
                 let slot = self.controls.slot_code(fp, code, false)
                     .map_or(0, |slot| super::game_controls(slot, platform == Platform::Psx));
                 if slot == 0 {
-                    set_message("This button can't play in games.".into());
+                    notify(Notice::problem("This button can't be used in games"));
                     return;
                 }
                 let scope = self.layout_scope(platform, game);
@@ -540,7 +542,8 @@ impl Engine {
                 if self.controls.hotkeys.set_button(slot) {
                     self.persist_controls();
                 } else {
-                    set_message(format!("{} can't be the Hotkey Button.", controls::hotkey_key_name(slot)));
+                    notify(Notice::problem(format!("{} can't be the Hotkey Button",
+                        controls::hotkey_key_name(slot))));
                 }
             }
             Listen::Hotkey { action, .. } => {
@@ -562,14 +565,14 @@ impl Engine {
                 let button = hotkeys.button_name();
                 self.hk_listen_mod = false;
                 match self.controls.hotkeys.set(action, combo) {
-                    Err(owner) => set_message(format!("{} is {}'s.",
-                        controls::hotkey_key_name(slot), owner.label())),
+                    Err(owner) => notify(Notice::problem(format!("{} belongs to {}",
+                        controls::hotkey_key_name(slot), owner.label()))),
                     Ok(lost) => {
                         if let Some(lost) = lost {
-                            set_message(format!("{}: none", lost.label()));
+                            notify(Notice::note(format!("{} now has no key", lost.label())));
                         } else if combo.modifier && matches!(slot, 104 | 105) {
-                            set_message(format!("In Boktai, {button} + {} sets the sun.",
-                                controls::hotkey_key_name(slot)));
+                            notify(Notice::note(format!("In Boktai, {button} + {} sets the sun",
+                                controls::hotkey_key_name(slot))));
                         }
                         self.persist_controls();
                     }
@@ -629,7 +632,8 @@ impl Engine {
             self.overlay = ShelfOverlay::GameMenu { row: 0 };
             crate::debug_log::log(crate::debug_log::Level::Info, "keys", &format!(
                 "controller {} ({}) disconnected: game paused", port + 1, device.name));
-            set_message(format!("Controller {} disconnected.", port + 1));
+            notify(Notice::problem(format!("Controller {} disconnected", port + 1))
+                .hint("Game paused"));
         }
     }
 
@@ -659,7 +663,7 @@ impl Engine {
                     self.controls.reset_all();
                     self.persist_controls();
                     self.refresh_swap_hints();
-                    set_message("Controls reset to default.".into());
+                    notify(Notice::flash("Controls reset"));
                 }
                 97 => self.overlay = ShelfOverlay::Settings { row: 4 },
                 108 => self.overlay = ShelfOverlay::None,
@@ -691,14 +695,14 @@ impl Engine {
                                 port, button, until: now + controls::LISTEN_MS,
                             });
                         }
-                        _ => set_message("Turn on the controller first.".into()),
+                        _ => notify(Notice::problem("Turn on the controller first")),
                     },
                     (100, PortRow::Button(button)) => if let Some(fp) = fp.as_deref() {
                         if self.controls.pad_mut(fp).clear(button) {
                             self.persist_controls();
                         } else {
-                            set_message(format!("Menus need {}. Map it to another key.",
-                                controls::BUTTONS[button].0));
+                            notify(Notice::problem(format!("Menus need {}", controls::BUTTONS[button].0))
+                                .hint("Map it to another key"));
                         }
                     },
                     (21 | 22 | 96, PortRow::Face) => if let Some(fp) = fp.as_deref() {
@@ -715,7 +719,7 @@ impl Engine {
                     (96, PortRow::Reset) => if let Some(fp) = fp.as_deref() {
                         self.controls.pad_mut(fp).reset();
                         self.persist_controls();
-                        set_message(format!("Port {} reset to default.", port + 1));
+                        notify(Notice::flash(format!("Port {} reset", port + 1)));
                     },
                     (97, _) => self.overlay = ShelfOverlay::ControlsSettings { row: port },
                     (108, _) => self.overlay = ShelfOverlay::None,
@@ -740,7 +744,7 @@ impl Engine {
                             },
                         }
                         self.persist_controls();
-                        set_message("Controls reset to default.".into());
+                        notify(Notice::flash("Controls reset"));
                     }
                     97 => self.overlay = Self::layout_exit(platform, game),
                     108 if !game => self.overlay = ShelfOverlay::None,
@@ -762,7 +766,7 @@ impl Engine {
                                 port, button, until: now + controls::LISTEN_MS,
                             });
                         }
-                        _ => set_message(format!("Choose Port {}'s controller first.", port + 1)),
+                        _ => notify(Notice::problem(format!("Choose Port {}'s controller first", port + 1))),
                     },
                     (100, LayoutRow::Button(button)) => {
                         self.controls.clear_console(&scope, port, button);
@@ -783,7 +787,7 @@ impl Engine {
                     (96, LayoutRow::Reset) => {
                         self.controls.reset_layout(&scope, port);
                         self.persist_controls();
-                        set_message(format!("Port {} reset to default.", port + 1));
+                        notify(Notice::flash(format!("Port {} reset", port + 1)));
                     }
                     (97, _) if !controls::takes_port2(scope.system()) =>
                         self.overlay = Self::layout_exit(platform, game),
@@ -808,8 +812,8 @@ impl Engine {
                         self.controls_listen = Some(Listen::HotkeyButton { until: now + controls::LISTEN_MS });
                     }
                     (96 | 100, HotkeyRow::Action(action)) if action.fixed() => {
-                        set_message(format!("{} is always {}.", action.label(),
-                            self.controls.hotkeys.label(action)));
+                        notify(Notice::note(format!("{} is always {}", action.label(),
+                            self.controls.hotkeys.label(action))));
                     }
                     (96, HotkeyRow::Action(action)) => {
                         self.hk_listen_mod = false;
@@ -822,7 +826,7 @@ impl Engine {
                     (96, HotkeyRow::Reset) => {
                         self.controls.hotkeys = Default::default();
                         self.persist_controls();
-                        set_message("Hotkeys reset to default.".into());
+                        notify(Notice::flash("Hotkeys reset"));
                     }
                     (97, _) => self.overlay = ShelfOverlay::ControlsSettings { row: PORTS },
                     (108, _) => self.overlay = ShelfOverlay::None,

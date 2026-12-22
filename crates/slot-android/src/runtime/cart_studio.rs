@@ -899,21 +899,21 @@ impl Engine {
         if !save { return; }
         let uri = studio.uri.clone();
         let outcome = studio.outcome();
-        if self.commit_cart(&uri, &outcome) { set_message("Cartridge saved.".into()); }
+        if self.commit_cart(&uri, &outcome) { notify(Notice::flash("Cartridge saved")); }
     }
 
     /// Saves a cart's new label and shell, and shows them at once on every
     /// shelf that holds it. False when a file couldn't be written.
     pub(super) fn commit_cart(&mut self, uri: &str, outcome: &Outcome) -> bool {
         let Some(root) = PATHS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(r, _)| r.clone()) else {
-            set_message("Couldn't save the cartridge.".into());
+            notify(text::cartridge());
             return false;
         };
         let key = core_selection::key(uri);
         let mut ok = true;
         if let Some(png) = &outcome.label {
             if let Err(error) = slot_store::save_picked_label(&root, &key, png) {
-                set_error_message("Couldn't save the label.", &error);
+                set_error_message(text::label(), &error);
                 ok = false;
             }
         }
@@ -928,7 +928,7 @@ impl Engine {
                 }
             };
             if let Err(error) = result {
-                set_error_message("Couldn't save the file name setting.", &error);
+                set_error_message(text::file_name_setting(), &error);
                 ok = false;
             }
         }
@@ -945,7 +945,7 @@ impl Engine {
             match result {
                 Ok(()) => crate::library::remember_shell(uri, choice),
                 Err(error) => {
-                    set_error_message("Couldn't save the shell.", &error);
+                    set_error_message(text::shell(), &error);
                     ok = false;
                 }
             }
@@ -960,18 +960,19 @@ impl Engine {
         let shelf = &self.shelves[self.active];
         let Some(cart) = shelf.carts.get(shelf.index) else { return };
         let Some(label) = cart.label.clone() else {
-            set_message("This cartridge has no label to name.".into());
+            notify(Notice::problem("This cartridge has no label"));
             return;
         };
         let uri = cart.rom.to_string_lossy().into_owned();
         let on = !slot_ui::borrowed_label(&label);
         if let Err(error) = set_name_band(&label, on) {
-            set_error_message("Couldn't save the file name setting.", &error);
+            set_error_message(text::file_name_setting(), &error);
             return;
         }
         self.show_cart_change(&uri, None);
         self.refresh_picker_hints();
-        set_message(if on { "File name: Shown" } else { "File name: Hidden" }.into());
+        notify(Notice::flash(if on { "File name: Shown" } else { "File name: Hidden" })
+            .topic("file-name"));
     }
 
     /// The SELECT menu's X hint shows the selected cart's file name band

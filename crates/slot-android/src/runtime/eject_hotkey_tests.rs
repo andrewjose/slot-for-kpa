@@ -43,8 +43,10 @@ fn an_unwritable_save_keeps_the_game_until_discard_is_picked() {
     engine.game = Some(crate::game::runahead_tests::plain_session(&dir));
     engine.inserted = true;
     engine.overlay = ShelfOverlay::GameMenu { row: 0 };
+    while notify::take().is_some() {}
     engine.handle(Input::Exit);
     assert!(engine.overlay == ShelfOverlay::EjectFailed { row: 0 } && engine.game.is_some());
+    assert_eq!(notify::take(), None, "the SAVE FAILED menu says it");
     engine.handle(Input::Key(96, true)); // RETRY, still unwritable
     assert!(engine.overlay == ShelfOverlay::EjectFailed { row: 0 } && engine.game.is_some());
     engine.handle(Input::Key(97, true));
