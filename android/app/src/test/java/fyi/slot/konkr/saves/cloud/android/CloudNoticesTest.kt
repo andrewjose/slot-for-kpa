@@ -72,6 +72,7 @@ class CloudNoticesTest {
         for (wire in wires) {
             val n = parse(wire)
             assertEquals(wire, NoticeKind.NOTICE, n.kind)
+            assertTrue("news about a save is kept: $wire", n.kept)
             fits(n)
         }
         assertEquals("Zelda's save state", parse(CloudUiText.stateResolved(CloudStates.StateResolve.Done, "Zelda")).hint)

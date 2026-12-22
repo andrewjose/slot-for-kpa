@@ -131,6 +131,22 @@ class SlotNoticeTest {
         assertEquals("e1", shown(5000))
     }
 
+    /** "Cloud save restored" behind a long notice: the player must still hear that the save changed. */
+    @Test fun keptNewsIsNotStaleAndIsLoggedWhenItCannotShow() {
+        front()
+        post(problem("x".repeat(200)))
+        val news = Notice.parse("K\u001f\u001fCloud save restored\u001fZelda")
+        assertEquals(Notice(NoticeKind.NOTICE, "Cloud save restored", "Zelda", kept = true), news)
+        post(news, 100)
+        assertEquals("Cloud save restored", shown(6000))
+        assertNull(shown(12_000))
+        queue.setFront(false, 12_000)
+        post(news, 13_000)
+        front(60_000)
+        assertNull(shown(60_000))
+        assertEquals(listOf("Notice not shown: Cloud save restored Zelda"), logged)
+    }
+
     // --- rule 5: a full queue ------------------------------------------------------------------
 
     @Test fun theOldestFlashOrNoticeGoesFirst() {
@@ -395,6 +411,20 @@ class SlotNoticeTest {
         assertEquals("page", hosts.front())
         hosts.destroyed("A")
         assertEquals("page", hosts.front())
+    }
+
+    /** SlotKeys.afterClose: only a page with nothing else open hands its keys to the screen under it. */
+    @Test fun aClosingPageKnowsOfAnotherPageOverTheSameActivity() {
+        hosts.add("main", "M", dialog = false)
+        hosts.add("page", "M", dialog = true)
+        assertTrue(!hosts.hasOtherDialog("M", "page"))
+        hosts.add("confirm", "M", dialog = true)
+        assertTrue(hosts.hasOtherDialog("M", "confirm"))
+        assertTrue(hosts.hasOtherDialog("M", "page"))
+        hosts.remove("page")
+        assertTrue(!hosts.hasOtherDialog("M", "confirm"))
+        hosts.add("other", "A", dialog = true)
+        assertTrue(!hosts.hasOtherDialog("M", "confirm"))
     }
 
     @Test fun aRecreatedActivityLeavesNoWindowBehind() {

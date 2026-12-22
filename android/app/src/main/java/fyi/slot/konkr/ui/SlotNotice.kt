@@ -21,9 +21,11 @@ internal data class Notice(
      * PROBLEM: never dropped as stale, and logged if it is not shown.
      */
     val unsorted: Boolean = false,
+    /** News about the player's saves: it waits its turn like [unsorted], however long the notices before it take. */
+    val kept: Boolean = false,
 ) {
     /** Must not be lost to a rule meant for confirmations. */
-    val mustShow: Boolean get() = kind == NoticeKind.PROBLEM || unsorted
+    val mustShow: Boolean get() = kind == NoticeKind.PROBLEM || unsorted || kept
 
     /** How long it stays. PROGRESS: the safety limit, its result replaces it first. */
     val durationMs: Long
@@ -42,6 +44,8 @@ internal data class Notice(
     companion object {
         /** Between the wire fields: kind, topic, title, hint (TOASTS.md 4.5, sent by the Rust side). */
         const val SEPARATOR = '\u001f'
+        /** The wire kind of a NOTICE that is [kept]. */
+        const val KEPT = "K"
 
         private val NEEDS_ACTION = listOf(
             "can't", "cannot", "couldn't", "failed", "unavailable",
@@ -56,9 +60,11 @@ internal data class Notice(
         fun parse(wire: String, rewrite: (String) -> String = { it }): Notice {
             val parts = wire.split(SEPARATOR)
             if (parts.size == 4 && parts[2].isNotBlank()) {
-                val kind = NoticeKind.values().firstOrNull { it.code == parts[0] }
+                val kept = parts[0] == KEPT
+                val kind = if (kept) NoticeKind.NOTICE else NoticeKind.values().firstOrNull { it.code == parts[0] }
                 if (kind != null) {
-                    return Notice(kind, rewrite(parts[2]), if (parts[3].isBlank()) "" else rewrite(parts[3]), parts[1])
+                    return Notice(kind, rewrite(parts[2]), if (parts[3].isBlank()) "" else rewrite(parts[3]), parts[1],
+                        kept = kept)
                 }
             }
             return guess(rewrite(if (parts.size == 1) wire else parts.filter { it.isNotBlank() }.joinToString(" ")))
@@ -186,7 +192,7 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
             }
             return
         }
-        // A PROBLEM waits however long slot was away, until it has been seen. Only a text with no kind gets old.
+        // A PROBLEM waits however long slot was away, until it has been seen. A text with no kind and kept news get old.
         val old = waiting.filter {
             it.notice.kind != NoticeKind.PROBLEM && it.notice.mustShow &&
                 now - maxOf(it.arrived, hiddenSince) > HIDDEN_KEEP_MS
@@ -223,7 +229,7 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
     companion object {
         const val MAX_WAITING = 3
         const val STALE_MS = 4000L
-        /** A text with no kind that arrived while a picker (say) was in front still shows this soon after. */
+        /** A text with no kind, or kept news, that arrived while a picker (say) was in front still shows this soon after. */
         const val HIDDEN_KEEP_MS = 10_000L
     }
 }
@@ -260,6 +266,10 @@ internal class NoticeHosts<W : Any, O : Any> {
         resumed.remove(owner)
         hosts.removeAll { it.owner == owner }
     }
+
+    /** Whether [owner] has a dialog other than [window]: under it, or opened as it closed. */
+    fun hasOtherDialog(owner: O, window: W): Boolean =
+        hosts.any { it.dialog && it.owner == owner && it.window != window }
 
     fun front(): W? {
         for (owner in resumed.asReversed()) {

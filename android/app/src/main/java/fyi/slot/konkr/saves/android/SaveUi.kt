@@ -106,7 +106,7 @@ internal object SaveUiText {
         if (states > 0) parts.add("$states state${if (states == 1) "" else "s"}")
         val title = "Exported " + parts.joinToString(" and ")
         val hint = if (notes > 0) "See the Debug Log for $notes note${if (notes == 1) "" else "s"}" else ""
-        return notice(NoticeKind.NOTICE, title, hint)
+        return CloudNotices.news(title, hint)
     }
 
     fun importDone(filesWritten: Int, gamesImported: Int, skipped: Int, failed: Int, changed: Int = 0): String {

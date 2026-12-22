@@ -1,6 +1,9 @@
 package fyi.slot.konkr
 
+import android.app.Activity
+import android.app.Dialog
 import android.view.KeyEvent
+import fyi.slot.konkr.ui.SlotNoticeBanner
 import fyi.slot.konkr.ui.SlotSkin
 
 /**
@@ -24,6 +27,17 @@ internal object SlotKeys {
     /** The keycap a legend shows for `key`: A and B trade places when swapped,
      *  as the shelf's own hints do (controls::menu_keycap). */
     fun cap(key: String): String = SlotSkin.cap(key, menuSwap())
+
+    /**
+     * A key that reached [dialog] while it fades out: to the screen under it (upstream f9fcb30c), but only when
+     * that is what the player sees. With another page open (the one below, or the next one) it is dropped, or a
+     * second A would act on the shelf behind that page. So are a held key's repeats.
+     */
+    fun afterClose(activity: Activity, dialog: Dialog, event: KeyEvent): Boolean {
+        if (activity.isFinishing || activity.isDestroyed || event.repeatCount > 0 ||
+            SlotNoticeBanner.hasOtherDialog(activity, dialog)) return true
+        return activity.dispatchKeyEvent(event)
+    }
 
     /**
      * The slot. button (its Android code) that `event`'s key is, as on the

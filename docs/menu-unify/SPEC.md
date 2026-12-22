@@ -100,7 +100,7 @@ In `K/SlotUi.kt`, `K/SlotModalDialog.kt`, `K/RaPanelDialog.kt` only:
 - Heading, row labels and legend drawn with `MenuNative.textFace` at slot's positions: heading at (32, 33) scale 0.79, 68 %; rows at x = 37; **all rows full ink** (not grey); long file names and messages stay Android text.
 - Selection bar: one view, full width, 44 px in a 52 px row, colour `edge`, moved with a 90 ms translation (measure the Rust glide in `R/runtime.rs:8758-8765` and match it).
 - Held up/down repeats (accept `repeatCount > 0` for D-pad, at the rate Android sends); left/right no longer move the selection.
-- Port upstream `f9fcb30c` (keys pressed while a dialog fades out reach slot; 11 lines each in `SlotModalDialog.kt` and `RaPanelDialog.kt`).
+- Port upstream `f9fcb30c` (keys pressed while a dialog fades out reach slot; 11 lines each in `SlotModalDialog.kt` and `RaPanelDialog.kt`). Only when no other page is open over the same screen: with a page below or a next page opening, the key is dropped (`SlotKeys.afterClose`, round 2 review).
 
 ### 4.3 `SlotPage`: one description of a page (package K2)
 
@@ -217,7 +217,7 @@ Each package is one branch off `spec/menu-unify`'s base (`int/round-a`), one wor
 
 - Spec: 4.2. Files: `K/SlotUi.kt`, `K/SlotModalDialog.kt`, `K/RaPanelDialog.kt`. (Round 2 because N1 adds lines to two of these files.)
 - Tests (JVM): legend selection (`SlotKeys.cap` with swap), bitmap cache key and cap. Layout itself cannot be tested off a device.
-- Device: a fork page beside Settings: same ground, bar, text weight and positions (two screenshots laid side by side); held D-pad scrolls; A pressed while a page closes does not act on the shelf.
+- Device: a fork page beside Settings: same ground, bar, text weight and positions (two screenshots laid side by side); held D-pad scrolls; A pressed while the last page closes acts on the screen the player returns to; A pressed twice on a row that opens another page does nothing behind that page.
 - Risk: every page changes at once. Keep the old `TextView` path behind one constant for the first build so a bad face call can be switched off.
 
 ### N2a to N2d. Notice texts (sonnet / haiku)

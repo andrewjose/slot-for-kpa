@@ -66,6 +66,10 @@ internal object SlotNoticeBanner {
         render()
     }
 
+    /** For SlotKeys.afterClose: another of slot's pages is open over [activity]. */
+    fun hasOtherDialog(activity: Activity, dialog: Dialog): Boolean =
+        dialog.window?.let { hosts.hasOtherDialog(activity, it) } ?: false
+
     private fun install(application: Application) {
         if (appContext != null) return
         appContext = application

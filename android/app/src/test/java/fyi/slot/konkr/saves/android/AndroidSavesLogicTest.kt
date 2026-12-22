@@ -197,13 +197,13 @@ class SaveUiTextTest {
 
     @Test fun exportToastCounts() {
         assertEquals(Notice(NoticeKind.NOTICE, "No saves were found to export"), Notice.parse(SaveUiText.exportNotice(0, 0, 0)))
-        assertEquals(Notice(NoticeKind.NOTICE, "Exported 1 save"), Notice.parse(SaveUiText.exportNotice(1, 0, 0)))
+        assertEquals(Notice(NoticeKind.NOTICE, "Exported 1 save", kept = true), Notice.parse(SaveUiText.exportNotice(1, 0, 0)))
         assertEquals(
-            Notice(NoticeKind.NOTICE, "Exported 3 saves and 2 states", "See the Debug Log for 1 note"),
+            Notice(NoticeKind.NOTICE, "Exported 3 saves and 2 states", "See the Debug Log for 1 note", kept = true),
             Notice.parse(SaveUiText.exportNotice(3, 2, 1)),
         )
         assertEquals(
-            Notice(NoticeKind.NOTICE, "Exported 0 saves and 2 states", "See the Debug Log for 2 notes"),
+            Notice(NoticeKind.NOTICE, "Exported 0 saves and 2 states", "See the Debug Log for 2 notes", kept = true),
             Notice.parse(SaveUiText.exportNotice(0, 2, 2)),
         )
     }

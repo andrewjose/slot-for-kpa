@@ -58,14 +58,17 @@ internal object CloudNotices {
     const val EJECT_FIRST_TITLE = "Eject the game first"
     const val COMPARED_AT_EXIT = "Your save is compared when you exit"
 
-    private fun wire(kind: NoticeKind, title: String, hint: String): String =
-        listOf(kind.code, "", clean(title), clean(hint)).joinToString(Notice.SEPARATOR.toString())
+    private fun wire(kind: NoticeKind, title: String, hint: String): String = wire(kind.code, title, hint)
+
+    private fun wire(code: String, title: String, hint: String): String =
+        listOf(code, "", clean(title), clean(hint)).joinToString(Notice.SEPARATOR.toString())
 
     private fun clean(text: String) = text.replace(Notice.SEPARATOR, ' ')
 
     fun flash(title: String): String = wire(NoticeKind.FLASH, title, "")
 
-    fun news(title: String, hint: String = ""): String = wire(NoticeKind.NOTICE, title, hint)
+    /** News about saves: kept until its turn, so "Syncing..." on screen can't outlast it. */
+    fun news(title: String, hint: String = ""): String = wire(Notice.KEPT, title, hint)
 
     fun problem(title: String, hint: String = ""): String = wire(NoticeKind.PROBLEM, title, hint)
 
