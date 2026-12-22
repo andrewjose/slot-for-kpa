@@ -2327,4 +2327,114 @@ class CloudSyncTest {
         assertEquals(listOf(dev.game), report.held)
         assertTrue(report.errors.isEmpty())
     }
+
+    // ---------------------------------------------------------------------------------------
+    // T1: the light run
+    // ---------------------------------------------------------------------------------------
+
+    /** Two games in one core and one in another, all synced. */
+    private fun syncedThree(dev: Device): List<LibraryGame> {
+        val two = dev.addGame("Two.gba", "mGBA")
+        val three = dev.addGame("Three.sfc", "Snes9x")
+        dev.local("A")
+        dev.local("B", g = two)
+        dev.local("C", g = three)
+        dev.done(dev.syncAll(confirmed = true))
+        dev.dav.clearLog()
+        return listOf(dev.game, two, three)
+    }
+
+    private fun Device.light(): SyncReport = done(sync.syncChanged(library()))
+
+    @Test fun t1ALightRunWithNothingNewIsOneListingPerCoreAndReadsNothing() {
+        val dev = Device()
+        syncedThree(dev)
+        dev.folder.failReads = { throw AssertionError("read $it") }
+        val report = dev.light()
+        assertTrue(report.errors.toString(), report.errors.isEmpty())
+        assertEquals(listOf("PROPFIND", "PROPFIND"), dev.dav.methods())
+    }
+
+    @Test fun t1ALightRunLooksAtAChangedAndANewRemoteOnly() {
+        val dev = Device()
+        val (one, two, _) = syncedThree(dev)
+        val four = dev.addGame("Four.gba", "mGBA")
+        dev.remote("B2", dev.now + 1, g = two)
+        dev.remote("D", dev.now + 1, g = four)
+        dev.folder.failReads = { if ("/Game." in it || "/Three." in it) throw AssertionError("read $it") else false }
+        val report = dev.light()
+        assertEquals(setOf(two.primaryKey, four.primaryKey), report.pulled.toSet())
+        assertEquals("B2", dev.localText(two))
+        assertEquals("D", dev.localText(four))
+        assertEquals("A", dev.localText(one))
+        dev.dav.assertSafe()
+    }
+
+    @Test fun t1AnUnsentGameIsLookedAtAfterARestartAndUnmarkedWhenItWentUp() {
+        val dev = Device()
+        val (one, _, _) = syncedThree(dev)
+        dev.local("A2", dev.now + 1)
+        dev.sync.exitPushQueued(one) // and slot is killed before the push runs
+        dev.restart()
+        assertTrue(CloudMarks(dev.marksFile).isUnsent(one.core, one.saveStem))
+        assertEquals(listOf(one.primaryKey), dev.light().pushed)
+        assertEquals("A2", dev.remoteText())
+        assertFalse(CloudMarks(dev.marksFile).isUnsent(one.core, one.saveStem))
+        dev.dav.assertSafe()
+    }
+
+    @Test fun t1AFailedUploadStaysUnsent() {
+        val dev = Device()
+        val (one, _, _) = syncedThree(dev)
+        dev.local("A2", dev.now + 1)
+        dev.sync.exitPushQueued(one)
+        dev.dav.fail = { method, _ -> if (method == "PUT") DavFailure.Network("x") else null }
+        dev.done(dev.sync.syncGame(one))
+        assertTrue(CloudMarks(dev.marksFile).isUnsent(one.core, one.saveStem))
+    }
+
+    @Test fun t1AnExitQueuedWhileTheGameSyncsKeepsTheMark() {
+        val dev = Device()
+        val (one, _, _) = syncedThree(dev)
+        dev.sync.exitPushQueued(one)
+        dev.local("A2", dev.now + 1)
+        dev.dav.beforePut = { if (it.endsWith("Game.srm")) dev.sync.exitPushQueued(one) }
+        dev.done(dev.sync.syncGame(one))
+        assertTrue(CloudMarks(dev.marksFile).isUnsent(one.core, one.saveStem))
+    }
+
+    @Test fun t1AChangedBothSidesStillAsksInALightRun() {
+        val dev = Device()
+        syncedThree(dev)
+        dev.local("mine", dev.now + 1)
+        dev.remote("theirs", dev.now + 2)
+        val report = dev.light()
+        assertEquals(1, report.conflicts.size)
+        assertEquals("mine", dev.localText())
+        assertEquals("theirs", dev.remoteText())
+    }
+
+    @Test fun t1ALightRunWaitsForTheFirstSyncAndAGame() {
+        val dev = Device()
+        dev.local("A")
+        assertEquals(SyncOutcome.NotStarted, dev.sync.syncChanged(dev.library()))
+        assertTrue(dev.dav.requests.isEmpty())
+        dev.playing = true
+        assertEquals(SyncOutcome.GameRunning, dev.sync.syncChanged(dev.library()))
+    }
+
+    @Test fun t1ALightRunSaysWhenTheServerIsNotThere() {
+        val dev = Device()
+        syncedThree(dev)
+        dev.dav.networkDown = true
+        assertTrue(dev.sync.syncChanged(dev.library()) is SyncOutcome.Unreachable)
+        assertEquals(1, dev.dav.requests.size)
+    }
+
+    @Test fun t1ClearAllForgetsUnsentToo() {
+        val f = File(tmp.newFolder(), "marks.tsv")
+        CloudMarks(f).markUnsent("mGBA", "Game")
+        CloudMarks(f).clearAll()
+        assertFalse(CloudMarks(f).isUnsent("mGBA", "Game"))
+    }
 }
