@@ -710,6 +710,9 @@ enum ShelfOverlay {
     None,
     Menu { row: usize },
     Library { row: usize },
+    /// Library > Saves and Library > ROM Sync.
+    LibrarySaves { row: usize },
+    LibraryRomSync { row: usize },
     Settings { row: usize },
     ScreenSettings { row: usize },
     ScreenSystemSettings { platform: Platform, row: usize },
@@ -761,7 +764,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 182] = [
+const MENU_TEXT: [&str; 190] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -944,6 +947,14 @@ const MENU_TEXT: [&str; 182] = [
     "Retry",                              // 179
     "Cancel",                             // 180
     "Eject Without Saving",               // 181
+    "SAVES",                              // 182, Library > Saves
+    "ROM SYNC",                           // 183, Library > ROM Sync
+    "Saves",                              // 184, Library
+    "ROM Folder",                         // 185, Library
+    "BIOS Folder",                        // 186, Library
+    "Save Folder",                        // 187, Library > Saves
+    "Save State Folder",                  // 188, Library > Saves
+    "Sync Settings",                      // 189, Library > ROM Sync
 ];
 const EJECT_FAILED_TEXT: usize = 178;
 const EJECT_FAILED_ROWS: [usize; 3] = [179, 180, 181];
@@ -1134,13 +1145,21 @@ const BAND_CUSTOM_VALUE: usize = 179;
 const BAND_PICTURES: usize = 4 + 3 * slot_ui::bitmaps::CONSOLE_SLOTS * 2;
 /// SETTING_VALUE_NAMES' Integer (No Crop), then 4:3.
 const SCREEN_FIT_VALUE: usize = 148;
-/// Library's rows (MENU_TEXT): Refresh Library (first since 3.0.23), ROM,
-/// BIOS, save and state folders, Share Saves, Redo All Labels, Export
-/// Saves, Import Saves, Cloud Saves, Clean Up Save Names, ROM Sync, Server
-/// Library, Clean Up ROMs.
-const LIBRARY_ROWS: [usize; 14] = [9, 6, 24, 7, 8, 79, 150, 170, 171, 173, 174, 175, 176, 177];
-/// LIBRARY_ROWS' Share Saves row (it toggles in place).
-const LIBRARY_SHARE_ROW: usize = 5;
+/// Library's rows (MENU_TEXT): Refresh Library (first since 3.0.23), ROM
+/// and BIOS folders, Saves, ROM Sync, Redo All Labels.
+const LIBRARY_ROWS: [usize; 6] = [9, 185, 186, 184, 175, 150];
+/// LIBRARY_ROWS' rows that open a sub-page (B there returns to them).
+const LIBRARY_SAVES_ROW: usize = 3;
+const LIBRARY_ROM_SYNC_ROW: usize = 4;
+/// Library > Saves: Cloud Saves, Export Saves, Import Saves, the save and
+/// state folders, Share Saves, Clean Up Save Names.
+const SAVES_HEADING: usize = 182;
+const SAVES_ROWS: [usize; 7] = [173, 170, 171, 187, 188, 79, 174];
+/// SAVES_ROWS' Share Saves row (it toggles in place).
+const SAVES_SHARE_ROW: usize = 5;
+/// Library > ROM Sync: Sync Settings, Server Library, Clean Up ROMs.
+const ROM_SYNC_HEADING: usize = 183;
+const ROM_SYNC_ROWS: [usize; 3] = [189, 176, 177];
 /// SETTING_VALUE_NAMES' first Curvature value: Light, Medium, Strong.
 const CURVE_VALUE: usize = 145;
 /// SETTING_VALUE_NAMES' Faint and Very Light (saved Curvature 5 and 4).
@@ -4875,43 +4894,78 @@ impl Engine {
                                 _ => {}
                             },
                             ShelfOverlay::Library { row } => match code {
-                                19 | 20 => {
-                                    let n = LIBRARY_ROWS.len();
-                                    let next = if code == 19 { (row + n - 1) % n } else { (row + 1) % n };
-                                    self.overlay = ShelfOverlay::Library { row: next };
-                                }
+                                19 | 20 => self.overlay = ShelfOverlay::Library {
+                                    row: move_menu_row(row, code, LIBRARY_ROWS.len()),
+                                },
+                                96 => match row {
+                                    LIBRARY_SAVES_ROW =>
+                                        self.overlay = ShelfOverlay::LibrarySaves { row: 0 },
+                                    LIBRARY_ROM_SYNC_ROW =>
+                                        self.overlay = ShelfOverlay::LibraryRomSync { row: 0 },
+                                    _ => {
+                                        // Refresh, ROM, BIOS, Redo All Labels
+                                        // (Android asks about his picks).
+                                        let action = match row {
+                                            0 => 2,
+                                            1 => 1,
+                                            2 => 4,
+                                            5 => 50,
+                                            _ => return,
+                                        };
+                                        UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
+                                            .push_back(action);
+                                        self.overlay = ShelfOverlay::None;
+                                    }
+                                },
+                                97 => self.overlay = ShelfOverlay::Menu { row: 0 },
+                                108 => self.overlay = ShelfOverlay::None,
+                                _ => {}
+                            },
+                            ShelfOverlay::LibrarySaves { row } => match code {
+                                19 | 20 => self.overlay = ShelfOverlay::LibrarySaves {
+                                    row: move_menu_row(row, code, SAVES_ROWS.len()),
+                                },
                                 // Identical left/right + A toggle to Settings.
                                 // Keep the selected row and refresh value in place.
-                                21 | 22 | 96 if row == LIBRARY_SHARE_ROW => {
+                                21 | 22 | 96 if row == SAVES_SHARE_ROW => {
                                     UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
                                         .push_back(17);
                                 }
-                                96 => if row < LIBRARY_ROWS.len() {
-                                    // Refresh, ROM, BIOS, SRAM root, State
-                                    // root, Share Saves OFF/ON, Redo All
-                                    // Labels (Android asks about his picks).
+                                96 => {
                                     let action = match row {
-                                        0 => 2,
-                                        1 => 1,
-                                        2 => 4,
+                                        0 => CLOUD_SAVES_ACTION,
+                                        1 => EXPORT_SAVES_ACTION,
+                                        2 => IMPORT_SAVES_ACTION,
                                         3 => 5,
                                         4 => 6,
-                                        5 => 17,
-                                        6 => 50,
-                                        7 => EXPORT_SAVES_ACTION,
-                                        8 => IMPORT_SAVES_ACTION,
-                                        9 => CLOUD_SAVES_ACTION,
-                                        10 => CLEAN_SAVE_NAMES_ACTION,
-                                        11 => ROM_SYNC_ACTION,
-                                        12 => SERVER_LIBRARY_ACTION,
-                                        13 => CLEAN_UP_ROMS_ACTION,
-                                        _ => unreachable!("row < LIBRARY_ROWS.len()"),
+                                        6 => CLEAN_SAVE_NAMES_ACTION,
+                                        _ => return,
                                     };
                                     UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
                                         .push_back(action);
                                     self.overlay = ShelfOverlay::None;
+                                }
+                                97 => self.overlay = ShelfOverlay::Library { row: LIBRARY_SAVES_ROW },
+                                108 => self.overlay = ShelfOverlay::None,
+                                _ => {}
+                            },
+                            ShelfOverlay::LibraryRomSync { row } => match code {
+                                19 | 20 => self.overlay = ShelfOverlay::LibraryRomSync {
+                                    row: move_menu_row(row, code, ROM_SYNC_ROWS.len()),
                                 },
-                                97 => self.overlay = ShelfOverlay::Menu { row: 0 },
+                                96 => {
+                                    let action = match row {
+                                        0 => ROM_SYNC_ACTION,
+                                        1 => SERVER_LIBRARY_ACTION,
+                                        2 => CLEAN_UP_ROMS_ACTION,
+                                        _ => return,
+                                    };
+                                    UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
+                                        .push_back(action);
+                                    self.overlay = ShelfOverlay::None;
+                                }
+                                97 => self.overlay =
+                                    ShelfOverlay::Library { row: LIBRARY_ROM_SYNC_ROW },
                                 108 => self.overlay = ShelfOverlay::None,
                                 _ => {}
                             },
@@ -6104,6 +6158,8 @@ impl Engine {
         match self.overlay {
             ShelfOverlay::Menu { row } => (1u8, row, 6usize),
             ShelfOverlay::Library { row } => (2u8, row, LIBRARY_ROWS.len()),
+            ShelfOverlay::LibrarySaves { row } => (44u8, row, SAVES_ROWS.len()),
+            ShelfOverlay::LibraryRomSync { row } => (45u8, row, ROM_SYNC_ROWS.len()),
             ShelfOverlay::GameMenu { row } => (3u8, row, pause_rows(
                 self.game.as_ref().is_some_and(GameSession::linked),
                 self.game.as_ref().is_some_and(GameSession::requires_relaunch)).len()),
@@ -7563,18 +7619,19 @@ impl Engine {
             self.current_cart_platform(), video, &self.default_cores)
     }
 
-    /// Exact Settings ON/OFF texture and carets on Library's Share Saves row.
+    /// Exact Settings ON/OFF texture and carets on the Saves page's Share
+    /// Saves row.
     fn draw_library_share_value(&self, row: usize, out: &mut Vec<Draw>) {
         let which = if SHARE_SAVES_ENABLED.load(Ordering::Acquire) { 4 } else { 5 };
         let (tex, width, height) = self.setting_values[which];
-        // The Share Saves row of a page that scrolls by one once Redo All
-        // Labels (row 6) is selected.
-        let offset = crate::controls::scroll_offset(row, LIBRARY_ROWS.len());
-        let y = settings_row_top(6) + (LIBRARY_SHARE_ROW - offset) as f32 * QUICK_PITCH + 8.0;
+        // The Share Saves row of a page that scrolls by one once Clean Up
+        // Save Names (row 6) is selected.
+        let offset = crate::controls::scroll_offset(row, SAVES_ROWS.len());
+        let y = settings_row_top(6) + (SAVES_SHARE_ROW - offset) as f32 * QUICK_PITCH + 8.0;
         let scale = 0.79f32;
         let w = width as f32 * scale;
         let right = out_w() as f32 - 34.0;
-        let selected = row == LIBRARY_SHARE_ROW;
+        let selected = row == SAVES_SHARE_ROW;
         let x = right - w - if selected { 22.0 } else { 0.0 };
         out.push(Draw::Tex { x, y, w, h: height as f32 * scale, tex,
             alpha: if selected { 1.0 } else { 0.62 } });
@@ -7950,8 +8007,9 @@ impl Engine {
                 });
             }
         } else {
-            // Library's Share Saves row is a toggle, not a submenu.
-            let hints = if heading == 5 && selected == 4 { &self.settings_hints }
+            // The Saves page's Share Saves row is a toggle, not a submenu.
+            let hints = if heading == SAVES_HEADING && selected == SAVES_SHARE_ROW {
+                &self.settings_hints }
                 else { &self.menu_hints };
             for (tex, w, x) in centred_hints(hints, LEGEND_GAP) {
                 out.push(Draw::Tex {
@@ -8140,7 +8198,13 @@ impl Engine {
             }
             ShelfOverlay::Library { row } => {
                 self.draw_original_style_menu(5, &LIBRARY_ROWS, row, out);
+            }
+            ShelfOverlay::LibrarySaves { row } => {
+                self.draw_original_style_menu(SAVES_HEADING, &SAVES_ROWS, row, out);
                 self.draw_library_share_value(row, out);
+            }
+            ShelfOverlay::LibraryRomSync { row } => {
+                self.draw_original_style_menu(ROM_SYNC_HEADING, &ROM_SYNC_ROWS, row, out);
             }
             ShelfOverlay::Settings { row } => {
                 self.draw_original_style_menu(26, &SETTINGS_ROWS, row, out);
