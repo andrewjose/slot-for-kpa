@@ -21,9 +21,9 @@ import fyi.slot.konkr.ui.SlotNoticeBanner
 import fyi.slot.konkr.ui.SlotSkin
 
 /**
- * Single native-Slot-style confirmation / form surface for application-owned
- * dialogs. A vertical selected-row list, authentic font and controller legend
- * match Slot's menus. Android-owned permission and IME screens stay native.
+ * The window of slot.'s own pages: it hosts a page (SlotPageHost, [host]), is the one text entry (SlotPrompt), and
+ * draws the Server Library's confirmations with its own rows ([addButton]). A vertical selected-row list, authentic
+ * font and controller legend match Slot's menus. Android-owned permission and IME screens stay native.
  *
  * B cancels; D-pad up/down navigates all fields/actions (held, it repeats); A selects
  * (or edits a field).
@@ -36,22 +36,17 @@ internal class SlotModalDialog(
     /** 3.0.20: lines of the message shown (5 by default; a screen that must explain more asks for more). */
     private val messageLines: Int = 5,
     /**
-     * 3.0.20 (U5): the rows scroll together with the message and cards (a screen with cards and many rows still
-     * reaches every row on the 480-unit canvas; the focused row is scrolled into view).
+     * 3.0.20 (U5): the rows scroll together with the message (a long text still leaves every row
+     * reachable on the 480-unit canvas; the focused row is scrolled into view).
      */
     private val scrollButtons: Boolean = false,
     private val onDismiss: () -> Unit = {},
 ) {
-    private val isRaLogin = title.equals("RETROACHIEVEMENTS", ignoreCase = true)
-    private val isRaSignOut = title.equals("SIGN OUT", ignoreCase = true)
-    private var busy = false
     private val native = SlotUi.NATIVE_SKIN
     /** The D-pad key whose first press this page saw; only that one repeats. */
     private var heldDpad = KeyEvent.KEYCODE_UNKNOWN
     private val buttons = ArrayList<TextView>()
 
-    /** 3.0.20 (H/I): clickable cards in the scrolling body (a picture and a few lines); A or a tap runs them. */
-    private val cards = ArrayList<View>()
     private val secretFields = ArrayList<EditText>()
     private val fields = ArrayList<EditText>()
     private val dialog = object : Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen) {
@@ -80,7 +75,7 @@ internal class SlotModalDialog(
             when (keyCode) {
                 KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> {
                     if (event.action == KeyEvent.ACTION_DOWN &&
-                        event.repeatCount == 0 && !busy) {
+                        event.repeatCount == 0) {
                         // B while typing closes the keyboard only: the page
                         // and its text stay (Siham 2026-11-09).
                         val imeShown = window?.decorView?.rootWindowInsets
@@ -94,7 +89,7 @@ internal class SlotModalDialog(
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (event.action == KeyEvent.ACTION_DOWN && !busy) {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
                         val (held, move) = SlotSkin.repeat(heldDpad, keyCode, event.repeatCount)
                         heldDpad = held
                         if (move) moveFocus(if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1)
@@ -109,7 +104,7 @@ internal class SlotModalDialog(
                 }
                 KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER -> {
                     if (event.action == KeyEvent.ACTION_DOWN &&
-                        event.repeatCount == 0 && !busy) {
+                        event.repeatCount == 0) {
                         val focus = currentFocus
                         if (focus is EditText) {
                             focus.requestFocus()
@@ -117,8 +112,7 @@ internal class SlotModalDialog(
                                 as? InputMethodManager
                             imm?.showSoftInput(focus, InputMethodManager.SHOW_IMPLICIT)
                         } else {
-                            if (focus != null && focus in cards && focus.isEnabled) focus.performClick()
-                            else (focus as? TextView)?.takeIf { it in buttons && it.isEnabled }
+                            (focus as? TextView)?.takeIf { it in buttons && it.isEnabled }
                                 ?.performClick()
                         }
                     }
@@ -129,8 +123,8 @@ internal class SlotModalDialog(
         }
     }
     private val root = SlotBarLayout(activity,
-        selected = { dialog.currentFocus?.takeIf { native && (it in buttons || it in cards) } },
-        inset = { if (it in cards) 0 else SlotUi.menuPixel(activity, SlotSkin.BAR_INSET) },
+        selected = { dialog.currentFocus?.takeIf { native && it in buttons } },
+        inset = { SlotUi.menuPixel(activity, SlotSkin.BAR_INSET) },
         viewport = { scroll },
     ).apply {
         // The new skin has no side padding: the bar is the page's full width.
@@ -141,22 +135,11 @@ internal class SlotModalDialog(
     }
     private val body = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
-        // The RA heading image contains a ~16 logical-pixel transparent
-        // gutter; its first visible letter begins at x=32+16. Native Slot
-        // menu entries begin 5 pixels after the title's visible ink.
-        // Match the account dashboard: text and inputs begin at x=53.
-        // Keep the smaller trailing inset to preserve input-field width.
-        val inset = if (isRaLogin) {
-            SlotUi.menuPixel(activity, 16) + SlotUi.menuEntryInset(activity)
-        } else if (isRaSignOut) {
-            SlotUi.dp(activity, 12)
-        } else {
-            SlotUi.menuEntryInset(activity)
-        }
+        val inset = SlotUi.menuEntryInset(activity)
         // New skin: text starts where the rows' letters do.
         if (native) setPadding(SlotUi.menuPixel(activity, SlotSkin.TEXT_X), 0,
             SlotUi.menuPixel(activity, SlotSkin.ROW_X), 0)
-        else setPadding(inset, 0, if (isRaLogin) SlotUi.menuEntryInset(activity) else inset, 0)
+        else setPadding(inset, 0, inset, 0)
     }
     private val scroll = ScrollView(activity).apply {
         isVerticalScrollBarEnabled = false
@@ -166,13 +149,9 @@ internal class SlotModalDialog(
     private val actions = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
     }
-    private val errorText = SlotUi.label(activity, "", 12f, SlotUi.error, upper = false).apply {
-        visibility = View.GONE
-        setPadding(0, dp(8), 0, 0)
-    }
 
     private fun focusTargets(): List<View> =
-        (fields + cards + buttons).filter { it.isEnabled && it.visibility == View.VISIBLE }
+        (fields + buttons).filter { it.isEnabled && it.visibility == View.VISIBLE }
 
     private fun moveFocus(delta: Int) {
         val items = focusTargets()
@@ -193,16 +172,14 @@ internal class SlotModalDialog(
                     rightMargin = SlotUi.menuPixel(activity, SlotSkin.ROW_X)
                 }
             })
-        root.addView(View(activity), LinearLayout.LayoutParams(-1,
-            SlotUi.menuPixel(activity, if (isRaLogin) 9 else 19)))
+        root.addView(View(activity), LinearLayout.LayoutParams(-1, SlotUi.menuPixel(activity, 19)))
         if (message.isNotBlank()) {
             body.addView(SlotUi.label(activity, message, 15f, SlotUi.muted,
                 upper = false).apply {
                 setPadding(0, 0, 0, dp(14))
-                maxLines = if (isRaLogin) 1 else messageLines
+                maxLines = messageLines
             })
         }
-        body.addView(errorText)
         // Rows that scroll sit beside the body, not in it: the body is inset, rows are not.
         val column: LinearLayout = if (native) LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -251,38 +228,13 @@ internal class SlotModalDialog(
     }
 
     fun addInput(label: String, hint: String, password: Boolean = false): EditText {
-        // Fixed logical pixels are essential on the 960x640 KONKR:
-        // high OEM density formerly made two 48dp fields overflow the RA
-        // viewport until the first D-pad focus movement scrolled it.
-        val labelHeight = if (isRaLogin) SlotUi.menuPixel(activity, 22) else dp(27)
-        val fieldHeight = if (isRaLogin) SlotUi.menuPixel(activity, 45) else dp(48)
-        val fieldGap = if (isRaLogin) SlotUi.menuPixel(activity, 16) else dp(10)
         body.addView(SlotUi.label(activity, label, 13f, SlotUi.muted),
-            LinearLayout.LayoutParams(-1, labelHeight).apply {
-                topMargin = if (isRaLogin) SlotUi.menuPixel(activity, 3) else dp(4)
-                // Give USERNAME/PASSWORD visible breathing room above the box.
-                // The compact 960x640 RA viewport still fits without scrolling.
-                if (isRaLogin) bottomMargin = SlotUi.menuPixel(activity, 7)
-            })
+            LinearLayout.LayoutParams(-1, dp(27)).apply { topMargin = dp(4) })
         val field = SlotUi.field(activity, hint, password)
-        if (isRaLogin) {
-            // The box is 45 canvas pixels: Android's 48dp minimum and 10dp
-            // insets outgrew it on the KONKR and cut the text's top off.
-            val side = SlotUi.menuPixel(activity, 13)
-            field.setPadding(side, 0, side, 0)
-            field.minHeight = 0
-            field.minimumHeight = 0
-            field.gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            field.includeFontPadding = false
-        }
         field.contentDescription = label
-        body.addView(field, LinearLayout.LayoutParams(-1, fieldHeight).apply {
-            bottomMargin = fieldGap
-        })
+        body.addView(field, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(10) })
         fields.add(field)
         if (password) secretFields.add(field)
-        body.removeView(errorText)
-        body.addView(errorText)
         return field
     }
 
@@ -292,7 +244,7 @@ internal class SlotModalDialog(
             isFocusable = true
             isClickable = true
             contentDescription = label
-            setOnClickListener { if (!busy) onClick() }
+            setOnClickListener { onClick() }
         }
         actions.addView(button, LinearLayout.LayoutParams(-1,
             SlotUi.menuPixel(activity, SlotSkin.ROW_PITCH)))
@@ -314,87 +266,13 @@ internal class SlotModalDialog(
     private fun plainRow(label: String): TextView =
         SlotUi.label(activity, label, 16f, SlotUi.muted).apply {
             gravity = Gravity.CENTER_VERTICAL
-            val inset = if (isRaLogin) {
-                SlotUi.menuPixel(activity, 16) + SlotUi.menuEntryInset(activity)
-            } else if (isRaSignOut) {
-                SlotUi.dp(activity, 12)
-            } else SlotUi.menuEntryInset(activity)
+            val inset = SlotUi.menuEntryInset(activity)
             setPadding(inset, 0, inset, 0)
             setOnFocusChangeListener { view, focused ->
                 view.setBackgroundColor(if (focused) SlotUi.selected else Color.TRANSPARENT)
                 setTextColor(if (focused) SlotUi.ink else SlotUi.muted)
             }
         }
-
-    /**
-     * 3.0.20 (H/I): a card in the scrolling body: an optional picture on the left (hidden until
-     * [Card.setPicture]) and [lines] of text (the first one bright). Focusable like a row (D-pad, A)
-     * and clickable by touch: Android delivers the tap, nothing in the native menu system changes.
-     */
-    fun addCard(lines: List<String>, onClick: () -> Unit): Card {
-        val picture = android.widget.ImageView(activity).apply {
-            visibility = View.GONE
-            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            adjustViewBounds = true
-        }
-        val text = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        val views = ArrayList<TextView>()
-        lines.forEachIndexed { i, line ->
-            val v = SlotUi.label(activity, line, if (i == 0) 15f else 13f,
-                if (i == 0) SlotUi.ink else SlotUi.muted, upper = false)
-            views.add(v)
-            text.addView(v)
-        }
-        val card = LinearLayout(activity).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            isFocusable = true
-            isClickable = true
-            // The page's bar marks the card: none of Android's over it.
-            defaultFocusHighlightEnabled = !native
-            contentDescription = lines.firstOrNull().orEmpty()
-            addView(picture, LinearLayout.LayoutParams(dp(96), dp(72)).apply { rightMargin = dp(10) })
-            addView(text, LinearLayout.LayoutParams(0, -2, 1f))
-            setOnFocusChangeListener { view, focused ->
-                if (native) root.invalidate()
-                else view.setBackgroundColor(if (focused) SlotUi.selected else Color.TRANSPARENT)
-            }
-            setOnClickListener { if (!busy) onClick() }
-        }
-        // Cards go above the rows (when the rows scroll with the body) and above the error line.
-        val at = listOf(body.indexOfChild(errorText), if (scrollButtons) body.indexOfChild(actions) else -1)
-            .filter { it >= 0 }.minOrNull() ?: body.childCount
-        body.addView(card, at, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-        cards.add(card)
-        return Card(picture, views)
-    }
-
-    /** A card's picture slot and text lines; call on the UI thread. */
-    class Card internal constructor(private val picture: android.widget.ImageView, private val lines: List<TextView>) {
-        fun setLine(index: Int, text: String) {
-            lines.getOrNull(index)?.text = text
-        }
-
-        fun setPicture(bitmap: android.graphics.Bitmap?) {
-            // U3: the dialog may be gone by the time a picture arrives.
-            if (bitmap == null || !picture.isAttachedToWindow) return
-            picture.setImageBitmap(bitmap)
-            picture.visibility = View.VISIBLE
-        }
-    }
-
-    fun setError(message: String) {
-        errorText.text = message
-        errorText.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
-    }
-
-    fun setBusy(value: Boolean) {
-        busy = value
-        buttons.forEach { it.isEnabled = !value; it.alpha = if (value) .52f else 1f }
-        cards.forEach { it.isEnabled = !value; it.alpha = if (value) .52f else 1f }
-        dialog.setCancelable(!value)
-    }
 
     fun show() {
         heldDpad = KeyEvent.KEYCODE_UNKNOWN
@@ -412,11 +290,8 @@ internal class SlotModalDialog(
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         }
         if (pageKeys != null) return
-        // Safe first choice on confirmations; first editable field on forms.
-        // The initial focused EditText must not rely on D-pad scrolling to
-        // finish its layout. Start at the top after all inputs are measured.
-        if (isRaLogin) scroll.post { scroll.scrollTo(0, 0) }
-        (initialFocus ?: fields.firstOrNull() ?: buttons.firstOrNull())?.requestFocus()
+        // Safe first choice on confirmations; the field on a text entry.
+        (fields.firstOrNull() ?: buttons.firstOrNull())?.requestFocus()
         // E3/F7: a scrolling screen opens at its headline, but only when the focused row stays visible that way
         // (otherwise the row the controller is on wins and the screen stays where focus put it).
         if (scrollButtons) scroll.post {
@@ -435,9 +310,6 @@ internal class SlotModalDialog(
             }
         }
     }
-
-    /** 3.0.20 (U10): the row focused when the dialog opens (default: the first field, else the first row). */
-    var initialFocus: View? = null
 
     fun dismiss() = dialog.dismiss()
     fun isShowing(): Boolean = dialog.isShowing
