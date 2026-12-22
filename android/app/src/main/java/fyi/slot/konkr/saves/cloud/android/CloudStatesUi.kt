@@ -4,12 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
-import android.widget.Toast
 import fyi.slot.konkr.RetroArchCompression
 import fyi.slot.konkr.RetroArchStorage
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.SlotModalDialog
-import fyi.slot.konkr.SlotToast
 import fyi.slot.konkr.saves.LaunchRestore
 import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.LibraryIndex
@@ -51,6 +49,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import fyi.slot.konkr.ui.SlotNotice
 
 /** "Sync save states" (3.0.18): ON by default once cloud sync is set up (Andrew asked for it). */
 internal class CloudStatePrefs(private val store: KeyValueStore) {
@@ -545,7 +544,7 @@ internal class CloudStatesUi(
 
     private fun toast(text: String) = ui {
         if (!activity.isDestroyed && !activity.isFinishing) {
-            SlotToast.makeText(activity, text, Toast.LENGTH_LONG).show()
+            SlotNotice.show(text)
         }
     }
 

@@ -15,6 +15,7 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import fyi.slot.konkr.ui.SlotNoticeBanner
 
 /**
  * RetroAchievements status in Slot's actual OFL label font and flat charcoal
@@ -184,8 +185,12 @@ internal class RaPanelDialog(
         }
         root.addView(actions)
         dialog.setContentView(root)
-        dialog.setOnDismissListener { onDismiss() }
+        dialog.setOnDismissListener {
+            SlotNoticeBanner.detach(dialog)
+            onDismiss()
+        }
         dialog.show()
+        SlotNoticeBanner.attach(activity, dialog)
         dialog.window?.apply {
             setWindowAnimations(R.style.SlotWindowAnimation)
             setBackgroundDrawable(ColorDrawable(SlotUi.menuBackground))

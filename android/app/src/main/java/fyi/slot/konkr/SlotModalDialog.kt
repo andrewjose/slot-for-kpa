@@ -17,6 +17,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import fyi.slot.konkr.ui.SlotNoticeBanner
 
 /**
  * Single native-Slot-style confirmation / form surface for application-owned
@@ -186,6 +187,7 @@ internal class SlotModalDialog(
         dialog.setContentView(root)
         dialog.setCanceledOnTouchOutside(false)
         dialog.setOnDismissListener {
+            SlotNoticeBanner.detach(dialog)
             secretFields.forEach { it.text.clear() }
             onDismiss()
         }
@@ -320,6 +322,7 @@ internal class SlotModalDialog(
 
     fun show() {
         dialog.show()
+        SlotNoticeBanner.attach(activity, dialog)
         dialog.window?.apply {
             setWindowAnimations(R.style.SlotWindowAnimation)
             setBackgroundDrawable(ColorDrawable(SlotUi.menuBackground))

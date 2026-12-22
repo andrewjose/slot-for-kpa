@@ -5,11 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
-import android.widget.Toast
 import fyi.slot.konkr.RomFolders
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.SlotModalDialog
-import fyi.slot.konkr.SlotToast
 import fyi.slot.konkr.SlotTransitions
 import fyi.slot.konkr.roms.RomAction
 import fyi.slot.konkr.roms.RomFirstPush
@@ -27,6 +25,7 @@ import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import fyi.slot.konkr.ui.SlotNotice
 
 /**
  * ROM Sync's UI wiring (40-app.md 2, WP-12): the three Library pages, the dialogs and the toasts. Planning, listing,
@@ -130,7 +129,7 @@ internal class RomUi(
     private fun alive(): Boolean = !activity.isDestroyed && !activity.isFinishing
 
     fun toast(text: String) = ui {
-        if (alive()) SlotToast.makeText(activity, text, Toast.LENGTH_LONG).show()
+        if (alive()) SlotNotice.show(text)
     }
 
     fun runNet(block: () -> Unit) {

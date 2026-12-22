@@ -59,6 +59,8 @@ import android.opengl.GLSurfaceView
 import android.view.Choreographer
 import android.os.Bundle
 import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.ui.SlotNotice
+import fyi.slot.konkr.ui.SlotNoticeBanner
 import fyi.slot.konkr.saves.LaunchWindow
 import fyi.slot.konkr.saves.android.SaveUi
 import fyi.slot.konkr.roms.RomTransferGate
@@ -1054,17 +1056,10 @@ open class MainActivity : Activity() {
                 }
             }
             nativePollMessage()?.let { message ->
-                // Keep the complete diagnostic in Logcat. Actionable failures
-                // receive a longer on-screen warning rather than vanishing
-                // after the same interval as a simple confirmation.
+                // Keep the complete diagnostic in Logcat; the notice sorts
+                // out its kind and time (ui/SlotNotice).
                 Log.w(TAG, message)
-                val concise = SlotToast.userMessage(message)
-                val needsAction = listOf(
-                    "can't", "cannot", "couldn't", "failed", "unavailable",
-                    "paused", "mismatch", "needs", "check", "retry"
-                ).any { concise.contains(it, ignoreCase = true) }
-                SlotToast.makeText(this@MainActivity, concise,
-                    if (needsAction) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+                SlotNotice.show(message)
             }
             // RetroArch-like achievement widget: cached official badge and
             // original Slot label font. Foreground-only, in our Activity frame,
@@ -1474,6 +1469,7 @@ open class MainActivity : Activity() {
         raAchievementOverlay = RaAchievementOverlay(this, frame)
         showSlotStartupSplash(frame)
         setContentView(frame)
+        SlotNoticeBanner.attach(this)
         immersive()
         uiHandler.post(pulse)
         if (!cleanSignOut) {
