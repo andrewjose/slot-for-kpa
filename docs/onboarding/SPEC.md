@@ -87,6 +87,21 @@ class AutoSyncPolicy(clock) {
 
 **Races.** *Launch during a run:* `isPlaying()` is already true when a launch is queued, so the run stops between games. `LaunchBudget.lockWaitMs` goes from 15 % to 50 % of the budget, so the launch check normally outlasts the one request in flight. *Player's SYNC NOW:* existing lock; the automatic run reports BUSY and tries again in 5 s. *Mode changed while queued:* re-check `autoConfigured` in the task, as today.
 
+### T6. The cloud icon tells the truth (owner, 2026-12-22 10:16)
+
+*"Can we add some sort of save syncing status icon to reflect what's happening? That way when I go online, I know when it's done syncing saves."*
+
+The icon exists (`CloudStatus.kt`: SYNCING, DONE, ERROR, UNREACHABLE, ATTENTION). Its DONE means "the last run worked", which is not enough. Belongs to WP6 (which also owns `saves/cloud/CloudStatus.kt` and `SlotStatusIndicators.kt`).
+
+- **DONE (check) only when nothing is owed:** no run or push running, no retry scheduled, no *unsent* mark, no retryable `pull-wanted` entry, and the last run completed.
+- While something is owed and a run is active or queued: SYNCING.
+- While something is owed and the server or network is not there: UNREACHABLE, at once on network loss, never a stale check.
+- At process start in Automatic: SYNCING from the first run, not hidden.
+- After a run that follows UNREACHABLE (back online), one notice: `Saves are up to date`, plus the usual replaced-save and needs-choice notices. Not shown for ordinary starts and returns.
+- With a game loaded the deferred run shows after eject.
+- ROM downloads are not part of this icon.
+- Pure rules with tests (`CloudStatusTest`): each state above, and a failed run never ends in DONE.
+
 ### T2. Automatic by default
 
 - **New setup:** saving SERVER AND LOGIN for the first time (address was empty, no stored mode) stores AUTOMATIC. The personal preset does the same when it fills the address. An explicit stored mode is never changed.
