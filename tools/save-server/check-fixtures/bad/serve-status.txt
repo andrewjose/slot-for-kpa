@@ -1,0 +1,6 @@
+https://pc.example-tailnet.ts.net (tailnet only)
+|-- / proxy http://127.0.0.1:3000
+
+https://pc.example-tailnet.ts.net:8443 (tailnet only)
+|-- / proxy http://127.0.0.1:8080
+

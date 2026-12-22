@@ -502,7 +502,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 - [x] WP1 save engine; [x] reviewed
 - [x] WP2 policies and causes
 - [x] WP3 names, binding, planner; [x] reviewed
-- [ ] WP5 server scripts
+- [x] WP5 server scripts (branch `onboard/wp5`; tested under pwsh 7 and Python on Linux, not on Windows)
 - [ ] Round 1 Checks green
 - [ ] WP4 Python names
 - [ ] WP6 cloud glue; [ ] reviewed

@@ -1,5 +1,16 @@
 # RESUME: tools/save-server
 
+## UPDATE 2026-12-22 (turnkey sync WP5: watchdog and read-only check, branch onboard/wp5)
+- Spec: `docs/onboarding/SPEC.md` section 4 (S1, S2) and 7.
+- [x] step 1: `watchdog.py` + `test_watchdog.py` (23 tests).
+- [x] step 2: `make-watchdog-task.ps1`, stop flag in `windows/`, boot task settings in `setup_server.py` (+ `test_setup_server.py`).
+- [x] step 3: `check-server.ps1`, `check-fixtures/`, `test_powershell.ps1` (41 checks under pwsh 7.4.6); [x] step 4: Checks step; [x] step 5: docs, spec tick.
+- Tests: `python3 -m unittest discover -s tools/save-server -p 'test_*.py'` = 212 OK; `tools/slot-roms` = 27 OK; vectors 0 failures; `test_powershell.ps1` 41 checks, 0 failures (pwsh 7.4.6 on Linux). Checks run 51134762093 (workflow_dispatch, at 459fe2dd): both jobs green, new PowerShell step included.
+- NOT deployed. Not verified: anything on Windows (Windows PowerShell 5.1, the Scheduled Task cmdlets, real `netstat` / `powercfg` / `tailscale` output, the live `run-at-boot.bat` and `server-control.ps1`).
+- Deploy (PC, live `D:\slot-save-server\`): copy `check-server.ps1` and run it first (read-only). Back up `run-at-boot.bat`, `server-control.ps1`, `setup_server.py` to `E:\Projects\_BACKUPS\slot-save-server\`; compare the two `windows/` files with the live ones; stop the server; copy `watchdog.py`, `make-watchdog-task.ps1`, `setup_server.py`, `windows/server-control.ps1`, `windows/run-at-boot.bat` (or add only the `config\stopped` line to the live bat); start with `schtasks /Run /TN "slot Save Server"`; run `check-server.ps1` again and apply its fixes; `make-watchdog-task.ps1`.
+- Playtest: spec section 10, items 16 and 17.
+- FOR CLAUDE / ANDREW: tracker row + Change log line, online sheet and the Project status doc: not reachable from this worktree (record "slot turnkey sync WP5: server watchdog and check-server.ps1 on onboard/wp5, not deployed"). Launchpad registry (`E:\Projects\_LAUNCHPAD\tools.json`): add the two scripts once deployed.
+
 ## UPDATE 2026-12-21 (next round WP PY, branch wp/py, not pushed, not deployed)
 - Done: 2e replace retry, 2f prune by server time, 3c alias backstop, 2d 428 for bare save PUTs, 3a ROM root sentinel (`--roms-init`, `--roms-adopt`), 3f listings do not hash. Details: `docs/next-round-spec/changes/PY.md`.
 - Tests: `cd tools/save-server && python3 -m unittest` = 186 OK; `cd tools/slot-roms && python3 -m unittest` = 27 OK.

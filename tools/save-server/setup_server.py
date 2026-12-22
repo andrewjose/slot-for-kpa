@@ -7,11 +7,12 @@ What it does, in order (asks before changing anything):
      boot (before anyone logs in, as SYSTEM), restarts it if it stops, logs to logs\\server.log
   3. snapshot task: registers the nightly "slot Save Server - Snapshot" task (03:00, SYSTEM)
   4. HTTPS: runs `tailscale serve` in front of 127.0.0.1:8080 (uses :8443 instead if :443 is taken)
-  5. starts the server now and checks it answers (login required, then your login works)
+  5. watchdog: offers make-watchdog-task.ps1 (every 5 minutes, restarts a server that hangs or is gone)
+  6. starts the server now and checks it answers (login required, then your login works)
 
 Run (double-click setup-save-server.bat, or):  py -3 setup_server.py
 Options: --dry-run (print what would happen, change nothing), --user NAME, --port N, --yes (skip questions),
-         --no-boot, --no-snapshot, --no-tailscale
+         --no-boot, --no-snapshot, --no-tailscale, --no-watchdog
 Offline: standard library only. Needs Windows for steps 2-4 (schtasks); on other systems use --dry-run.
 """
 import argparse
@@ -99,6 +100,7 @@ def boot_bat(py, port):
         'cd /d "%~dp0"\n'
         "if not exist logs mkdir logs\n"
         "if not exist data mkdir data\n"
+        'if exist "config\\stopped" del "config\\stopped"\n'
         ":loop\n"
         'echo %date% %time% starting >> "logs\\server.log"\n'
         '"{py}" save_server.py data --htpasswd config\\htpasswd --port {port} >> "logs\\server.log" 2>&1\n'
@@ -178,7 +180,7 @@ def tailnet_name(ts):
 
 def step_login(a):
     cfg = os.path.join(HERE, "config", "htpasswd")
-    say("1/5 Login")
+    say("1/6 Login")
     if os.path.exists(cfg):
         say("   config\\htpasswd already exists (user line(s): %d)." % len(open(cfg, encoding="utf-8").read().split()))
         if not ask("   Replace it with a new user/password?", a.yes and False):
@@ -203,10 +205,42 @@ def step_login(a):
     return True
 
 
+# schtasks /Create leaves Windows' defaults: the task is ended after 72 hours and on battery power.
+# The restart loop IS the task, so the server would end with it.
+BOOT_SETTINGS_PS = (
+    "$ErrorActionPreference='Stop';"
+    "$s=(Get-ScheduledTask -TaskName '%s').Settings;"
+    "$s.ExecutionTimeLimit='PT0S';$s.DisallowStartIfOnBatteries=$false;$s.StopIfGoingOnBatteries=$false;"
+    "Set-ScheduledTask -TaskName '%s' -Settings $s|Out-Null"
+) % (BOOT_TASK, BOOT_TASK)
+
+
+def write_boot_bat(a, py, bat):
+    """Writes run-at-boot.bat, but never over a different one without asking (it may name the ROM folder)."""
+    text = boot_bat(py, a.port)
+    try:
+        with open(bat, encoding="utf-8", errors="replace") as f:
+            current = f.read()
+    except OSError:
+        current = None
+    if current is None or current == text:
+        write_text(bat, text, a.dry_run)
+        return
+    say("   run-at-boot.bat is already there and differs from the one this setup writes (it may serve your ROM folder).")
+    if a.dry_run:
+        say("   [dry run] would ask before replacing it; the default is to keep it")
+    elif ask("   Replace it?", False):
+        write_text(bat, text, False)
+        return
+    say("   Kept.")
+    if "config\\stopped" not in current:
+        say("   It does not clear config\\stopped at boot: after \"stop\", the watchdog stays off until start or restart.")
+
+
 def step_boot(a, py):
-    say("2/5 Start at boot")
+    say("2/6 Start at boot")
     bat = os.path.join(HERE, "run-at-boot.bat")
-    write_text(bat, boot_bat(py, a.port), a.dry_run)
+    write_boot_bat(a, py, bat)
     if not ask("   Register the boot task '%s' (runs as SYSTEM, starts ~30 s after boot, restarts on exit)?" % BOOT_TASK, a.yes):
         say("   Skipped.")
         return
@@ -214,10 +248,29 @@ def step_boot(a, py):
                      "/RU", "SYSTEM", "/RL", "HIGHEST", "/F"], a.dry_run)
     if not a.dry_run:
         say("   " + ("Registered." if code == 0 else "FAILED: " + out.strip()))
+    if code != 0:
+        return
+    code, out = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", BOOT_SETTINGS_PS], a.dry_run)
+    if not a.dry_run:
+        say("   " + ("Set to no time limit and to run on battery." if code == 0 else
+                     "Could not remove the 72 hour limit (check-server.ps1 shows the fix): " + out.strip()))
+
+
+def step_watchdog(a):
+    say("5/6 Watchdog")
+    script = os.path.join(HERE, "make-watchdog-task.ps1")
+    if not os.path.exists(script):
+        say("   make-watchdog-task.ps1 is not in this folder. Skipped.")
+        return
+    cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script] + (["-Yes"] if a.yes else [])
+    if a.dry_run:
+        run(cmd, True)
+        return
+    subprocess.run(cmd)  # not captured: the script asks y/n itself
 
 
 def step_snapshot(a, py):
-    say("3/5 Nightly snapshot")
+    say("3/6 Nightly snapshot")
     bat = os.path.join(HERE, "run-snapshot.bat")
     write_text(bat, snapshot_bat(py), a.dry_run)
     if not ask("   Register the nightly task '%s' (03:00, keeps 14 + one per month, never touches data\\)?" % SNAP_TASK, a.yes):
@@ -230,7 +283,7 @@ def step_snapshot(a, py):
 
 
 def step_tailscale(a):
-    say("4/5 HTTPS with tailscale serve")
+    say("4/6 HTTPS with tailscale serve")
     ts = find_tailscale()
     if not ts:
         say("   tailscale.exe not found. Install Tailscale, then run:  tailscale serve --bg --https=443 http://127.0.0.1:%d" % a.port)
@@ -255,7 +308,7 @@ def step_tailscale(a):
 
 
 def step_start_and_check(a):
-    say("5/5 Start now and check")
+    say("6/6 Start now and check")
     if a.dry_run:
         say("   [dry run] would run the boot task and probe http://127.0.0.1:%d/" % a.port)
         return
@@ -297,6 +350,7 @@ def main(argv=None):
     ap.add_argument("--no-boot", action="store_true")
     ap.add_argument("--no-snapshot", action="store_true")
     ap.add_argument("--no-tailscale", action="store_true")
+    ap.add_argument("--no-watchdog", action="store_true")
     raw = sys.argv[1:] if argv is None else argv
     a = ap.parse_args(raw)
 
@@ -325,6 +379,8 @@ def main(argv=None):
         step_snapshot(a, py)
     url = None if a.no_tailscale else step_tailscale(a)
     if not a.no_boot:
+        if not a.no_watchdog:
+            step_watchdog(a)
         step_start_and_check(a)
     say("")
     say("Done. In slot: Library > Saves > Cloud Saves > address %s, user and password as above, then TEST CONNECTION." %

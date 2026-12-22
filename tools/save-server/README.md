@@ -10,7 +10,23 @@ slot's Library > Saves > Cloud Saves talks to it. Two ways to run it, same behav
 | Start | `docker compose up -d` | `start-save-server.bat` (desktop shortcut) |
 
 Files here: `docker-compose.yml`, `save_server.py`, `romsync_common.py` (ROM Sync helpers, imported by `save_server.py` and by `tools/slot-roms`), `test_save_server.py`, `test_roms_server.py`, `test_romsync_common.py`, `test_slotignore.py`, `test_prune_versions.py`, `prune_versions.py`, `setup_server.py`, `fixtures/*.http`, `start-save-server.bat`,
-`make-desktop-shortcut.ps1`, `snapshot.py`, `snapshot.bat`, `make-snapshot-task.ps1`, `test_snapshot.py`, `RESUME.md`, `AGENTS.md`.
+`make-desktop-shortcut.ps1`, `watchdog.py`, `make-watchdog-task.ps1`, `check-server.ps1`, `check-fixtures/`, `test_powershell.ps1`, `test_watchdog.py`, `test_setup_server.py`, `snapshot.py`, `snapshot.bat`, `make-snapshot-task.ps1`, `test_snapshot.py`, `RESUME.md`, `AGENTS.md`.
+
+## Watchdog and server check (Windows)
+
+**Plain:** if the server freezes or disappears, a helper on the PC notices within about five minutes and starts it again. "slot Server - stop" still keeps it off. A second script looks over the PC (does the server start with Windows, is Tailscale up, will the PC go to sleep) and tells you what is wrong and what to type to fix it. It changes nothing itself.
+
+**Engineer:**
+- `make-watchdog-task.ps1` (asks y/n, administrator) registers `slot Save Server - Watchdog`: `watchdog.py` every 5 minutes as SYSTEM, 4-minute limit.
+- `check-server.ps1` (read-only; best as administrator) prints OK / PROBLEM / UNKNOWN per item with fix commands. Exit code 0 / 1 / 2. It does not print the ts.net name.
+- `setup_server.py` now gives the boot task no time limit (Windows' default ends a `schtasks` task, and with it the restart loop, after 72 hours) and lets it run on battery, offers the watchdog, and keeps an existing `run-at-boot.bat` that differs unless you say otherwise.
+- `server-control.ps1 stop` writes `config\stopped`; `start`, `restart` and `run-at-boot.bat` remove it.
+
+**Deep:**
+- One run: stop flag, then `OPTIONS http://127.0.0.1:<port>/` (port read from `run-at-boot.bat`), 3 tries 10 s apart, 10 s each; any HTTP status is healthy. Else listeners from `netstat -ano` (a TCP line with far end `0.0.0.0:0` / `[::]:0`, because the state word is translated) and processes from `Win32_Process`.
+- A listening `python*` whose command line names `save_server.py` is ended (that process only). Any other listener, or an unreadable one, is logged and left. With no listener, a `save_server.py` whose parent is the `run-at-boot.bat` shell is ended. After 40 s it asks again, and only with no loop running does `schtasks /Run /TN "slot Save Server"`.
+- At most 3 repairs an hour (`logs\watchdog.json`; if it cannot be written, nothing is done). `logs\watchdog.log` rotates at 1 MB, one old copy, and never holds a command line. `--dry-run` prints the decision.
+- `check-server.ps1 -FixtureDir <dir>` judges saved outputs (`check-fixtures/`); `test_powershell.ps1` runs them in Checks. `powercfg` is read by setting GUID and the last two hex numbers of its block (AC, DC); Tailscale's `ForceDaemon` is absent from `debug prefs` when off; an absent `KeyExpiry` on a running node means expiry is disabled.
 
 ## Level 1: plain language
 

@@ -7,6 +7,8 @@ rem ROM library folder: write its path (one line, no quotes) in config\roms-root
 cd /d "%~dp0"
 if not exist logs mkdir logs
 if not exist data mkdir data
+rem A "stop" (server-control.ps1) lasts until the next start of this file: the watchdog may act again.
+if exist "config\stopped" del "config\stopped"
 rem Python: write the full path of python.exe (one line, no quotes) in config\python-path.txt; without it, "python" from PATH is used.
 set "PY=python"
 if exist "config\python-path.txt" set /p PY=<"config\python-path.txt"

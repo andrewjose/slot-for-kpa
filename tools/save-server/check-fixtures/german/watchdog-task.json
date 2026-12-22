@@ -1,0 +1,7 @@
+{
+  "Found": true,
+  "Enabled": true,
+  "ExecutionTimeLimit": "PT4M",
+  "DisallowStartIfOnBatteries": false,
+  "StopIfGoingOnBatteries": false
+}
