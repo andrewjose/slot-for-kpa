@@ -44,6 +44,13 @@ internal object RomSystems {
     /** Every folder name of [shelf], slot's own first; empty for an unknown shelf. */
     fun names(shelf: String): List<String> = TABLE[shelf].orEmpty()
 
+    /** The other names of [dir]'s shelf that no folder of [present] (lower case) has. */
+    fun formerDirs(dir: String, present: Set<String>): List<String> {
+        val d = dir.lowercase(Locale.ROOT)
+        val shelf = SHELF_OF[d] ?: return emptyList()
+        return names(shelf).filter { it != d && it !in present }
+    }
+
     /** The place of [dir] in its shelf's names (0 is slot's own). */
     fun rank(dir: String): Int {
         val d = dir.lowercase(Locale.ROOT)
@@ -54,7 +61,9 @@ internal object RomSystems {
     /**
      * The files of one side (server or device) by the names another folder of the same shelf would use for them: the
      * path below the system folder, and, for a file that is a game by itself (not a track or sheet), its bare file
-     * name. [find] returns those in another folder of the shelf of the asked path.
+     * name. [find] returns those in another folder of the shelf of the asked path. A first sub-folder named after a
+     * folder of the shelf (`genesis/genesis/X`: what was a sub-folder of a system's own folder before its server
+     * folder became the main one) counts as that other folder.
      */
     class Twins<T>(items: Collection<T>, private val pathOf: (T) -> String) {
         private val byRest = HashMap<String, ArrayList<T>>()
@@ -66,7 +75,7 @@ internal object RomSystems {
                 val p = romKey(pathOf(i))
                 if (!p.contains('/') || !seen.add(p)) continue
                 val shelf = platformOf(p.substringBefore('/')) ?: continue
-                byRest.getOrPut(shelf + "/" + p.substringAfter('/')) { ArrayList() }.add(i)
+                byRest.getOrPut(restKey(shelf, p)) { ArrayList() }.add(i)
                 if (!isPart(p)) byName.getOrPut(shelf + "/" + p.substringAfterLast('/')) { ArrayList() }.add(i)
             }
         }
@@ -77,12 +86,19 @@ internal object RomSystems {
             if (!p.contains('/')) return emptyList()
             val dir = p.substringBefore('/')
             val shelf = platformOf(dir) ?: return emptyList()
-            val exact = byRest[shelf + "/" + p.substringAfter('/')].orEmpty()
-            val named = if (isPart(p)) emptyList() else byName[shelf + "/" + p.substringAfterLast('/')].orEmpty()
+            val exact = byRest[restKey(shelf, p)].orEmpty()
+            val named = (if (isPart(p)) emptyList() else byName[shelf + "/" + p.substringAfterLast('/')].orEmpty())
+                .filter { romKey(pathOf(it)).substringBefore('/') != dir }
             val byRank = compareBy<T> { rank(pathOf(it).substringBefore('/')) }
             return (exact.sortedWith(byRank) + named.sortedWith(byRank))
-                .filter { romKey(pathOf(it)).substringBefore('/') != dir }
+                .filter { romKey(pathOf(it)) != p }
                 .distinctBy { romKey(pathOf(it)) }
+        }
+
+        private fun restKey(shelf: String, key: String): String {
+            val rest = key.substringAfter('/')
+            val nested = rest.contains('/') && platformOf(rest.substringBefore('/')) == shelf
+            return shelf + "/" + if (nested) rest.substringAfter('/') else rest
         }
 
         private fun isPart(key: String): Boolean = key.substringAfterLast('/').substringAfterLast('.', "") in PART_EXT
