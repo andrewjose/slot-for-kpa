@@ -1,0 +1,97 @@
+# Turnkey sync: new and changed messages (3.1.0-test13)
+
+Strings copied from the code. `<Game>`, `<Device>`, `<n>` and similar stand for values filled in at run time; long titles are cut to fit the line. Background: [turnkey-sync.md](turnkey-sync.md). Not seen on a device.
+
+## New notices (top of the screen)
+
+| Line 1 | Line 2 | When |
+|---|---|---|
+| `Offline: cloud not checked` | `slot syncs when you're connected` | no network |
+| `Tailscale isn't connected` | `Trying to start it` or `slot syncs once it's connected` | tailnet server, VPN down |
+| `The server isn't answering` | `slot keeps trying` | no answer |
+| `Connecting Tailscale` | | while waiting for Tailscale |
+| `The Tailscale app isn't on this device` | | OPEN TAILSCALE, app missing |
+| `Cloud saves restored` | `<n> games` | several downloaded games got their saves (one game: `Cloud save restored` / `<Game>`) |
+| `Save state restored` | `<Game>` | downloaded game with a state and no save |
+| `Save states restored` | `<n> games` | same, several |
+| `Cloud Saves is set up` | `<n> down, <n> up`, or `<n> down, <n> up, <n> need(s) your choice` | first sync of an Automatic setup |
+| `Saves are up to date` | | first good run after the server was away, nothing owed |
+| `<n> need(s) your choice` | `Library > Saves > Cloud Saves` | same, something waits |
+| `Resuming from <Device>` | `<time>` | a newer moment was taken at launch |
+| `<Device> played on since` | `Eject to choose` | newer moment appeared while playing |
+| `Save state is for <core>` | `This device uses <core>` | state exists only for the other core |
+| `Downloading the save state` | | launch is fetching a state |
+| `Can't read the ROM folder for <SYSTEM>` | `Library > ROM Folder` | Server Library |
+| `No ROM folder yet` | `Library > ROM Folder` | Check Now, no folder and no Auto-sync system |
+| `Not enough space` | `<size> needed, <size> free` | Check Now, nothing fits |
+| `Couldn't open Tailscale` | | ROM Sync page |
+
+## Changed
+- `Resuming from the cloud state` is replaced by `Resuming from <Device>` / `<time>`.
+- A failed Check Now says `Server can't be reached` with the cause as line 2 (`No network connection`, `Tailscale isn't connected`, `The server isn't answering`, `Sign-in failed`, `The server sent an error`).
+- ROM Sync status line: `Last check failed <time ago>: <cause>`.
+- BACK on any launch question gives the existing `Launch cancelled`.
+- Options note for Automatic: `Automatic: syncs when slot starts or comes back, and after an eject.` New: `On: slot asks Tailscale to connect when the server needs it.` / `Off: slot never starts Tailscale.`
+- `First sync pending: Sync Now shows its plan.` now shows in Manual only.
+
+## Notification
+Title `slot. sync` (the old ROM one said `ROM Sync`; its channel is replaced by `Sync`). One line:
+
+| Work | Line |
+|---|---|
+| Upload | `Sending <Game> (save)` / `Sending <Game> (save state)` |
+| Download | `Getting <Game> (save)` / `Getting <Game> (save state)` |
+| Listing | `Checking for newer saves` |
+| ROM check | `Checking ROMs` |
+| ROM transfer | `<transfer words> · <Game>` |
+| Waiting | `Waiting for a connection` / `Waiting until you eject` |
+| Between two tries | `Syncing saves` |
+
+While the line is about ROMs it has `Pause` or `Resume`, and `Cancel`.
+
+## NOW line
+Cloud Saves uses the lines above, or: `Not synced yet`, `Tailscale isn't connected`, `The server isn't answering`, `The server can't be reached`, `The last sync had errors: see Help`, `<n> waiting for you`, `Waiting for another device to send`, `Syncing again soon`, `Not sent yet: press Sync Now`, `The last sync did not finish`, `Everything is up to date`.
+
+ROM Sync uses its transfer lines, or: `Paused`, `Transfers are waiting`, `The last check failed`, `Some transfers failed: see Transfers`, `Not checked yet`, `Everything is up to date`.
+
+## Pages
+
+| Title | Text | Rows |
+|---|---|---|
+| `KEEP SAVES IN SYNC?` | `slot can get your newest saves whenever it starts or comes back, and upload them when you eject. A save that changed on two devices still asks you first. Now it syncs only when you press Sync Now.` | `SYNC AUTOMATICALLY`, `KEEP MANUAL` |
+| `CLOUD SAVE NOT REACHED` | `<cause sentence> <Game> has a save in the cloud and none on this device. Starting now begins a new game. Your cloud save stays, and slot asks before anything replaces it.` | `TRY AGAIN`, `BACK`, `START NEW ANYWAY`, `OPEN TAILSCALE` |
+| `CLOUD NOT CHECKED` | `<cause sentence> slot can't tell whether another device has a newer save or save state for <Game>. If both changed, slot asks which to keep.` | `TRY AGAIN`, `START ANYWAY`, `BACK`, `OPEN TAILSCALE` |
+| `SAVE STATE NOT HERE YET` | `<Device> has a newer moment of <Game> (<time>)` then `It hasn't arrived on the server yet.` or `It couldn't be downloaded. <cause sentence>` | `TRY AGAIN`, `START WITHOUT IT`, `BACK` |
+| `TWO SAVE STATES` | `You played <Game> on this device and on <Device> since the last sync. Which moment do you want to resume? The other one is kept.` | `USE <DEVICE>'S`, `RESUME THIS ONE`, `BACK` |
+| `SAVE STATE FROM ANOTHER ROM VERSION` | `<the newer-moment sentence>, made with another version of this ROM. It may not load, or behave oddly.` | `START FROM THE SAVE`, `TRY THE STATE`, `BACK` |
+| `NO SAVE FOUND` (changed) | adds `Your place here is kept in the autosave backups.` when this device has a newer state; B goes back to the shelf | `USE IT`, `START WITHOUT` |
+| `NO ROM FOLDER` | `Auto-sync needs a folder on this device to download into. slot makes one folder per system inside it.` | `CHOOSE ROM FOLDER`, `CLOSE` |
+| `ROM FOLDER NOT AVAILABLE` | `slot can't read the ROM folder for <SYSTEMS>. The card may be out, or access was lost.` | `CHOOSE ROM FOLDER`, `CLOSE` |
+
+Cause sentences: `This device has no network connection.`, `Tailscale isn't connected on this device.`, `The server isn't answering. The PC may be off, asleep or restarting.`, and when only another sync held things up, `slot is still syncing another game.`
+
+**Removed:** the launch page `NEWER SAVE STATE` (`USE CLOUD STATE` / `KEEP THIS DEVICE'S`).
+
+## WAITING FOR YOU (Cloud Saves)
+
+| Kind | Reason | Row |
+|---|---|---|
+| Save | `The save has two versions: choose which one to keep.` | `CHOOSE A SAVE` |
+| Save state | `Two devices played on: choose the moment to keep.` | `CHOOSE A SAVE` |
+| Save | `A save is in the cloud and none is here. slot asks when you start the game.` | `CLOUD COPIES` |
+| Save | `The newest save isn't in your save folder yet. Play and eject once more.` | none |
+| Save / Save state | `It could not be sent. Sync This Game says why.` | `SYNC THIS GAME` |
+| Save state | `It is not sent before its save is in sync.` | `SYNC THIS GAME` |
+| Save state | `The state made at the eject is too big to sync.` | none |
+| Save state | `One of the two states is unusually small, so neither replaced the other.` | `CLOUD COPIES` |
+| Save state | `The cloud's was made with another version of this ROM.` | `CLOUD COPIES` |
+| Polaroids | `This game's room on the server is full: new ones aren't sent.` | none |
+| Polaroid | `It is too big to sync.` | none |
+| Polaroid | `One from another device finds no free slot here.` | none |
+| Polaroid | `One from another device may belong to another version of this ROM.` | `GET IT ANYWAY` |
+| Clock | `This device's clock is off, so states aren't taken. Set the time in Android.` | none |
+
+`LEAVE IT` (items without a question): `It stops waiting for you. A newer one counts again.` Empty page: `Nothing is waiting any more.`
+
+## New save question reason
+`You played on here from a save state since the last sync.`, `Another device played on from a save state since.`, or `One device played on from a save state since the last sync.`; the cards add `played on from a save state`.

@@ -29,7 +29,7 @@ If anything in another file of this folder disagrees with this page, this page w
 ## D. Defaults this spec picked
 - **D1** Content hash threshold: files of at most 64 MiB (67,108,864 bytes) get a full sha256; larger files get `samp1` (16 blocks of 64 KiB, `10-server.md` 4). Only under `slot-roms/`; saves keep full sha256 always.
 - **D2** Large-file ETag: `"samp1-<hash hex>-<size>-<mtime_ns>"`, so any touch of the file invalidates resumes (If-Range) while the `hash` field in listings stays comparable across machines.
-- **D3** Default per-system mode on a new device: **on-demand only** (nothing downloads until asked). Andrew turns auto-sync on per system.
+- **D3** Default per-system mode on a new device: **on-demand only** (new games wait until asked). Andrew turns auto-sync on per system. Since turnkey sync (2026-12-22), on-demand also updates games already on the device (see E below).
 - **D4** Device additions are pushed in auto-sync **and** on-demand modes (not in off). The first time a device would push, it shows the plan and asks (30 section 7).
 - **D5** Three-way base: a file that this device synced before (recorded base hash) and that the server changed is **updated in place** (old content replaced, no backup, A7). A file that differs and has no base, or that changed on the device since its base, is a **conflict** (keep both, A13).
 - **D6** A file that this device synced before and that is now gone from the server is **never re-uploaded**; it goes to "No longer on the server". Only files with no base are pushed.
@@ -48,3 +48,8 @@ If anything in another file of this folder disagrees with this page, this page w
 - Commit as `git -c user.name=andrewjose -c user.email=9953619+andrewjose@users.noreply.github.com`. Never push a release or touch `versionName` without Andrew's go.
 - Kotlin is compiled only by CI; read it as a compiler would. No new dependencies. Docs at three levels (plain, engineer, deep) in `docs/`. Checkpoint (commit) after each work package; keep `docs/rom-sync-spec/RESUME.md` and the top-level `RESUME.md` current.
 - Server and CLI: stdlib only, offline, Python 3.8+. Test every script for syntax errors (`python3 -m py_compile`) before handing it over.
+
+## E. Turnkey sync (Andrew, 2026-12-22)
+"I basically want everything as turnkey as possible all the time, so that when I boot up Slot or just like start Slot on any installed device, I always get the latest and greatest. Definitely for saves. ROM's a little less of a priority, but I still expect syncing to always work."
+
+Built as `docs/onboarding/SPEC.md` (summary: `docs/turnkey-sync.md`). For ROMs: checks at start, return and network change with retries (T4); on-demand updates what is here (T5, reverses part of D3); other folder names per system (F1); missing folder or space is said (F2). Reversible choices are C1 to C16 in the spec, section 5.

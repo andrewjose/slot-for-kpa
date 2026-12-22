@@ -96,7 +96,8 @@ Android's toasts can't be replaced, timed by length or kept until seen. slot has
 | CHOOSE A SAVE | this device's card; LATER when the cloud has no copy | KEEP CLOUD; LATER |
 | CHOOSE A SAVE STATE | this device's card | KEEP CLOUD |
 | confirmation of a card, KEEP BOTH | first row (the copy chosen; USE THE CLOUD COPY) | same |
-| launch questions (YOUR SYNCED SAVE, NO SAVE FOUND, CLOUD SAVE CHANGED, NEWER SAVE STATE, SAVE FOLDER) | first row | same |
+| launch questions (YOUR SYNCED SAVE, NO SAVE FOUND, CLOUD SAVE CHANGED, SAVE FOLDER) | first row | same |
+| turnkey launch pages (CLOUD SAVE NOT REACHED, CLOUD NOT CHECKED, SAVE STATE NOT HERE YET, TWO SAVE STATES, other ROM version; [turnkey-notices.md](turnkey-notices.md)) | first row | new in test13 |
 | SAVE CONFLICT, SAVE STATE at launch | CANCEL | same |
 | PULL THIS SAVE / STATE | BACK | PULL |
 | FIRST CLOUD SYNC, SYNC THIS GAME (paused) | NOT NOW, CANCEL | SYNC, SYNC ONCE |

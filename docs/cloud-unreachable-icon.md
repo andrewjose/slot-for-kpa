@@ -10,6 +10,8 @@ Both stay until a later sync works, so you can still tell at a glance that your 
 
 At launch the automatic cloud check (AUTOMATIC mode) sets the icon the same way: a launch check that could not connect gives the slashed cloud, anything else the cross (`CloudUi.beforeLaunch` calls `checkFailed(missing.failure)` / `checkFailed(check.why)`, commit 178764c).
 
+Since 3.1.0-test13 the icon has more states and the slash also shows the moment the network is lost; see [turnkey-sync.md](turnkey-sync.md) 3.5.
+
 ## Engineer
 `CloudStatusMachine` keeps the last result as an enum. It had NONE, DONE, ERROR; it now has UNREACHABLE too, and `CloudIndicator` gained `UNREACHABLE`. The rule is the same split an HTTP client makes between "no response" and "a non-2xx response":
 
