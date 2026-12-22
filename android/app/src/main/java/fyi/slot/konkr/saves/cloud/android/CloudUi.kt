@@ -176,7 +176,7 @@ internal class CloudUi(
                 return // no preset asset: the normal case
             }
             if (prefs.applyPreset(CloudPreset.parse(text))) {
-                Log.setSecrets(prefs.secrets()) // the preset may have set a password
+                Log.setSecrets(prefs.logSecrets()) // the preset may have set a password
                 Log.i(TAG, "Cloud saves: personal preset applied")
             }
         } catch (e: Exception) {
@@ -596,13 +596,13 @@ internal class CloudUi(
                 }
             }
         }
-        Log.i(TAG, "Cloud saves: account saved for ${CloudUiText.hostOf(prefs.url)}")
+        Log.i(TAG, "Cloud saves: account saved")
     }
 
-    /** SlotLog redacts the stored password (call after it changes). */
+    /** SlotLog redacts the stored password and the server's name (call after either changes). */
     fun applySecrets() {
         try {
-            Log.setSecrets(prefs.secrets())
+            Log.setSecrets(prefs.logSecrets())
         } catch (e: Exception) {
             // never fail over logging
         }
@@ -700,13 +700,19 @@ internal class CloudUi(
         /** The player is still looking at the page that waits. */
         fun waiting(): Boolean = flow.host.isCurrent(page)
 
+        private fun mainInFront(): Main? = main?.takeIf { it.flow.host.isCurrent(it.page) }
+
+        /** UI thread: [show] would show it. */
+        fun canShow(): Boolean = alive() && (waiting() || mainInFront() != null || !isPlaying())
+
         /**
          * Shows an outcome where the player waits for it: over the Cloud Saves page, in place of a progress page. Once
-         * they have moved on it gets a window of its own, as it always did.
+         * they have moved on it gets a window of its own, as it always did, but never over a game or a launch
+         * ([canShow]): it would take the controller, and nothing on it can be answered there.
          */
         fun show(build: (Flow) -> SlotPage?) {
-            if (!alive()) return
-            val m = main?.takeIf { it.flow.host.isCurrent(it.page) }
+            if (!canShow()) return
+            val m = mainInFront()
             when {
                 waiting() && page.id != CloudPages.MAIN -> build(flow)?.let { flow.host.replace(it) }
                 m != null -> build(m.flow)?.let { m.flow.host.open(it) }
@@ -797,7 +803,9 @@ internal class CloudUi(
             }
             is SyncOutcome.NeedsFirstSyncConfirmation -> if (asker != null) {
                 val plan = outcome.plan.message() + states.firstSyncPlanText(library)
-                ui { asker.show { f -> firstSyncPage(f, plan) } }
+                ui {
+                    if (asker.canShow()) asker.show { f -> firstSyncPage(f, plan) } else toast(CloudNotices.firstSyncFirst())
+                }
             }
             SyncOutcome.GameRunning -> if (interactive) toast(CloudNotices.ejectFirst())
             SyncOutcome.AlreadyRunning -> if (interactive) toast(CloudNotices.alreadyRunning())
@@ -846,7 +854,7 @@ internal class CloudUi(
             }
             ui {
                 // G2: SYNC NOW replaced saves on this device: the report offers RESTORE PREVIOUS for each.
-                if (report.replaced.isNotEmpty() || (choices == 0 && asker.waiting())) {
+                if ((report.replaced.isNotEmpty() && asker.canShow()) || (choices == 0 && asker.waiting())) {
                     asker.show { f -> reportPage(f, report, statesReport, clock, choices, pending) }
                 } else {
                     toast(CloudNotices.redacted(CloudNotices.syncDone(report, statesReport, choices), ::scrub))
@@ -997,7 +1005,7 @@ internal class CloudUi(
         }
         return runCapped {
             val outcome = CloudStatusHub.machine.tracked({ pendingCount(e.sync) }) { e.sync.syncGame(game, ignorePause = override) }
-            Log.i(TAG, redact("Cloud saves: SYNC THIS GAME ${game.title}: $outcome"))
+            Log.i(TAG, scrub("Cloud saves: SYNC THIS GAME ${game.title}: $outcome"))
             when (outcome) {
                 is SyncOutcome.Done -> {
                     val report = outcome.report
@@ -1340,7 +1348,7 @@ internal class CloudUi(
                 Log.w(TAG, "Cloud saves: state choice failed", x)
                 CloudStates.StateResolve.Failed(x.javaClass.simpleName)
             }
-            Log.i(TAG, redact("Cloud saves: state of ${game.title} -> ${if (keepCloud) "cloud" else "this device"}: $r"))
+            Log.i(TAG, scrub("Cloud saves: state of ${game.title} -> ${if (keepCloud) "cloud" else "this device"}: $r"))
             toast(CloudNotices.redacted(CloudUiText.stateResolved(r, game.title), ::scrub))
             engine(anyMode = true)?.let { CloudStatusHub.machine.setPending(pendingCount(it.sync)) }
         }) {
@@ -1370,7 +1378,7 @@ internal class CloudUi(
                     ResolveResult.Failed(x.javaClass.simpleName)
                 }
                 CloudStatusHub.machine.setPending(pendingCount(e.sync))
-                Log.i(TAG, redact("Cloud saves: ${c.game.title} ${c.key.ext} -> $resolution: $r"))
+                Log.i(TAG, scrub("Cloud saves: ${c.game.title} ${c.key.ext} -> $resolution: $r"))
                 toast(CloudNotices.redacted(CloudUiText.resolved(r, c.game.title), ::scrub))
                 r
             }
@@ -1666,9 +1674,9 @@ internal class CloudUi(
         /** G2: the SYNC NOW report lists at most this many replaced games with a button each. */
         private const val REPORT_GAMES = 4
 
-        /** The stored password for SlotLog.setSecrets at app start (no CloudUi needed). */
+        /** The stored password and server name for SlotLog.setSecrets at app start (no CloudUi needed). */
         fun storedSecrets(context: Context): List<String> = try {
-            CloudPrefs(SharedPrefsStore(context.getSharedPreferences(CloudPrefs.FILE, Context.MODE_PRIVATE))).secrets()
+            CloudPrefs(SharedPrefsStore(context.getSharedPreferences(CloudPrefs.FILE, Context.MODE_PRIVATE))).logSecrets()
         } catch (e: Exception) {
             emptyList()
         }

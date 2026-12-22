@@ -36,6 +36,18 @@ class CloudPrefsTest {
         assertEquals(listOf(" pa ss "), b.secrets())
     }
 
+    @Test fun theLogHidesTheServerToo() {
+        val p = prefs()
+        assertTrue(p.logSecrets().isEmpty())
+        p.url = "https://pc.example.test:8443/dav/"
+        p.password = "pw"
+        assertEquals(listOf("pw", "pc.example.test"), p.logSecrets())
+        assertEquals("Unable to resolve host \"***\"",
+            Redact.apply("Unable to resolve host \"pc.example.test\"", p.logSecrets()))
+        p.url = "https://pc/"
+        assertEquals(listOf("pw"), p.logSecrets())
+    }
+
     @Test fun blankDeviceNameFallsBack() {
         val p = prefs()
         p.deviceName = "   "

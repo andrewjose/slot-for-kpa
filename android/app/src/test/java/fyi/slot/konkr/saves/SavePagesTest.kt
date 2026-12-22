@@ -1,6 +1,7 @@
 package fyi.slot.konkr.saves
 
 import fyi.slot.konkr.saves.android.SaveUiText
+import fyi.slot.konkr.saves.cloud.android.CloudUiText
 import fyi.slot.konkr.ui.PageContent
 import fyi.slot.konkr.ui.PageCursor
 import fyi.slot.konkr.ui.PageNav
@@ -83,7 +84,9 @@ class SavePagesTest {
             labels(content))
         assertEquals("Saves for G (mGBA). 2 backups.", content.body)
         assertEquals("ON", content.rows[4].value)
+        assertEquals(CloudUiText.pauseNote(paused = false), page.content().rows[4].note)
         press(page, "CLOUD SYNC")
+        assertEquals(CloudUiText.pauseNote(paused = true), page.content().rows[4].note)
         press(page, "BACK UP ON EXIT")
         assertEquals("PAUSED", page.content().rows[4].value)
         assertEquals("On", page.content().rows[3].value)

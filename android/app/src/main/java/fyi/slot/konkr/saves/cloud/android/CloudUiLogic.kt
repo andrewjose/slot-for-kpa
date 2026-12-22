@@ -716,7 +716,9 @@ internal object CloudUiText {
     }
 
     /** G5: the per-game row in Save Backups. */
-    fun pauseRow(paused: Boolean): String = "CLOUD SYNC: ${if (paused) "PAUSED" else "ON"}"
+    fun pauseRow(paused: Boolean): String = "CLOUD SYNC: ${if (paused) PAUSED else "ON"}"
+
+    const val PAUSED = "PAUSED"
 
     /** G5: what the row's value means (its note in Save Backups). */
     fun pauseNote(paused: Boolean): String =

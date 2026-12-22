@@ -245,10 +245,6 @@ internal object SaveUiText {
         else -> "%.1f MiB".format(Locale.US, bytes / 1048576.0)
     }
 
-    fun statesLabel(on: Boolean): String = "INCLUDE STATES: ${if (on) "ON" else "OFF"}"
-
-    fun exitLabel(on: Boolean): String = "BACK UP ON EXIT: ${if (on) "ON" else "OFF"}"
-
     /** The sibling-folder plan as one short line. */
     fun siblingSummary(toWrite: Int, same: Int, keptNewer: Int, other: Int, empty: Boolean, slotWins: Int = 0,
                        changedOutside: Int = 0): String {
@@ -749,10 +745,8 @@ internal class SaveUi(
 
     /** One opening of Save Backups: its window, and returning control exactly once. */
     private inner class BackupsFlow(private val onClosed: () -> Unit) {
-        /** The window is down for CloudUi's own; [SaveBackupsCloud]'s `back` brings it up again. */
-        private var handedOver = false
         private var ended = false
-        val host: SlotPageHost = pages(onClosed = { if (!handedOver) end() })
+        val host: SlotPageHost = pages(onClosed = { end() })
 
         fun end() {
             if (ended) return
@@ -760,12 +754,18 @@ internal class SaveUi(
             if (alive()) onClosed()
         }
 
-        /** Closes this window without leaving the menu, then runs [action], which opens another. */
+        /**
+         * [action] opens CloudUi's window over this one, which stays, deaf to keys, until [SaveBackupsCloud]'s `back`
+         * has read the menu again: with no window up meanwhile, a press would reach the paused game or the shelf.
+         */
         fun handOver(action: () -> Unit) {
-            handedOver = true
-            host.close()
-            handedOver = false
-            action()
+            host.busy = true
+            try {
+                action()
+            } catch (e: Exception) {
+                host.busy = false
+                throw e
+            }
         }
 
         /** The work failed: the menu is over. */
@@ -815,11 +815,11 @@ internal class SaveUi(
         autosaves = autosaveCount(view.game),
     )
 
-    /** CloudUi is done: the menu again, whether or not its window is still up. */
+    /** CloudUi is done: the menu again in its window, which waited under CloudUi's. */
     private fun reloadHome(flow: BackupsFlow, view: BackupsView) {
         work("Save Backups", onFail = { flow.failed() }) {
             val fresh = freshView(view)
-            ui { flow.host.open(backupsHome(flow, fresh)) }
+            ui { if (flow.host.isShowing) flow.host.open(backupsHome(flow, fresh)) }
         }
     }
 

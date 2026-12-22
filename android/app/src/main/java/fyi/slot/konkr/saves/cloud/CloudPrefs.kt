@@ -222,8 +222,18 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
     /** True when the app may sync by itself: AUTOMATIC and [configured]. */
     val autoConfigured: Boolean get() = automatic && configured
 
-    /** The strings to hand to SlotLog.setSecrets / Redact.apply. */
+    /** What no text may show: for Redact.apply. */
     fun secrets(): List<String> = listOf(password).filter { it.isNotEmpty() }
+
+    /**
+     * For SlotLog.setSecrets: the password and the server's name, so that neither reaches the Debug Log, whoever
+     * writes the line (an exception's message names the host too). The pages do show the server.
+     */
+    fun logSecrets(): List<String> {
+        val host = try { java.net.URI(url).host.orEmpty() } catch (e: java.net.URISyntaxException) { "" }
+        // A name of three letters or less would blank out half of the log.
+        return secrets() + listOf(host).filter { it.length > 3 }
+    }
 
     /**
      * Everything except the password, for anything that could be copied or

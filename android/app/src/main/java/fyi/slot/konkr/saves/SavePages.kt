@@ -1,6 +1,7 @@
 package fyi.slot.konkr.saves
 
 import fyi.slot.konkr.saves.android.SaveUiText
+import fyi.slot.konkr.saves.cloud.android.CloudUiText
 import fyi.slot.konkr.ui.PageNav
 import fyi.slot.konkr.ui.SlotPage
 
@@ -151,7 +152,9 @@ internal object SavePages {
         if (state.autosaves > 0 || state.hand) nav("CLOUD AND AUTOSAVES...") { cloud() }
         toggle("BACK UP ON EXIT", { state.backUpOnExit }) { toggleExit() }
         state.pause?.let { pause ->
-            action(pause.substringBefore(": "), value = pause.substringAfter(": ", ""), key = "cloud-sync") { togglePause() }
+            val value = pause.substringAfter(": ", "")
+            action(pause.substringBefore(": "), value = value, key = "cloud-sync",
+                note = CloudUiText.pauseNote(paused = value == CloudUiText.PAUSED)) { togglePause() }
         }
         action("CLOSE") { back() }
     }

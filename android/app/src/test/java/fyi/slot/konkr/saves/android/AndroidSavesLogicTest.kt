@@ -256,12 +256,10 @@ class SaveUiTextTest {
         )
     }
 
-    @Test fun sizeAndToggleLabels() {
+    @Test fun sizes() {
         assertEquals("512 B", SaveUiText.sizeText(512))
         assertEquals("32 KiB", SaveUiText.sizeText(32 * 1024))
         assertEquals("1.5 MiB", SaveUiText.sizeText(1536 * 1024))
-        assertEquals("INCLUDE STATES: ON", SaveUiText.statesLabel(true))
-        assertEquals("BACK UP ON EXIT: OFF", SaveUiText.exitLabel(false))
     }
 
     @Test fun looseImportTexts() {
