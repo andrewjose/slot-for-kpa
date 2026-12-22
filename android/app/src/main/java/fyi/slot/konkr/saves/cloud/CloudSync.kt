@@ -1055,7 +1055,7 @@ internal class CloudSync(
                 CancelScope.stopped()?.let {
                     return ResolveResult.Failed(if (it == CancelToken.Reason.TIMED_OUT) "the sync timeout was reached" else "it was cancelled")
                 }
-                forget(conflict.key)
+                forgetStale(conflict)
                 return ResolveResult.Stale
             }
             val winner = when (resolution) {
@@ -1072,8 +1072,9 @@ internal class CloudSync(
             } else {
                 resolveToDevice(plan, k, local, keepBoth, run)
             }
-            if (result == ResolveResult.Done || result == ResolveResult.Stale) forget(conflict.key)
+            if (result == ResolveResult.Stale) forgetStale(conflict)
             if (result == ResolveResult.Done) {
+                forget(conflict.key)
                 val left = pendingConflicts().any { it.key.core == game.core && it.key.stem == game.saveStem }
                 if (!left) {
                     marks.clearStale(game.core, game.saveStem)
@@ -1125,6 +1126,11 @@ internal class CloudSync(
 
     private fun forget(key: SaveKey) {
         synchronized(pending) { pending.remove(key) }
+    }
+
+    /** [asked] is out of date. A sync that ran while its page was open may have put a newer question in its place: that one stays. */
+    private fun forgetStale(asked: CloudConflict) {
+        synchronized(pending) { if (pending[asked.key] == asked) pending.remove(asked.key) }
     }
 
     // -- Launch ------------------------------------------------------------------------------

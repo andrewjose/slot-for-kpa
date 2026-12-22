@@ -36,8 +36,8 @@ class CloudSyncTest {
         etagStyle: FakeWebDav.EtagStyle = FakeWebDav.EtagStyle.OPAQUE,
         val kind: SaveLocationKind = SaveLocationKind.FOLDER,
         val dav: FakeWebDav = FakeWebDav(t0, etagStyle),
-        name: String = "Pocket A",
-        initialSkew: Long? = null,
+        private val name: String = "Pocket A",
+        private val initialSkew: Long? = null,
         val budgetMs: Long = 2_000L,
     ) {
         var now = t0
@@ -47,9 +47,12 @@ class CloudSyncTest {
         val games = ArrayList<LibraryGame>()
         val backupStore = MemorySaveStore(t0)
         val backups = SaveBackups(backupStore, locator, clock)
-        val index: SaveIndex = SaveIndex.open(File(tmp.newFolder(), "index.tsv"))
+        val indexFile = File(tmp.newFolder(), "index.tsv")
+        var index: SaveIndex = SaveIndex.open(indexFile)
         val markers = ArrayList<String>()
+        var onMarker: () -> Unit = {}
         val restore = SaveRestore(backups, locator, NoSaveEvents) { g, l, _ ->
+            onMarker()
             // what the folder holds when the adopt marker is written
             markers.add(l.store.read(l.path(g.primaryKey))?.let { String(it) } ?: "<none>")
         }
@@ -60,7 +63,9 @@ class CloudSyncTest {
         val marksFile = File(tmp.newFolder(), "cloud-marks.tsv")
         val pausedSet = HashSet<String>()
         val clockChecks = ArrayList<Long?>()
-        val sync = CloudSync(
+        var sync = newSync()
+
+        private fun newSync() = CloudSync(
             dav, index, locator, backups, restore, replacedFallback,
             deviceName = { name }, isPlaying = { playing }, clock = clock,
             marks = CloudMarks(marksFile), nanoClock = { nano }, manualMode = { manual },
@@ -69,6 +74,13 @@ class CloudSyncTest {
             onClockCheck = { clockChecks.add(it) },
             launchBudgetMs = { budgetMs },
         )
+
+        /** slot was killed and starts again: only what is on disk (and the server) is left. */
+        fun restart() {
+            index = SaveIndex.open(indexFile)
+            sync = newSync()
+        }
+
         val game = addGame("Game.gba", "mGBA")
 
         fun addGame(file: String, core: String): LibraryGame {
@@ -1549,6 +1561,142 @@ class CloudSyncTest {
             }
             assertTrue("$choice made no request", cutAt > 1)
         }
+    }
+
+    /** The question's page was open while a sync asked again about a newer cloud copy: the old answer must not close that. */
+    @Test fun anAnswerToAnOldQuestionLeavesTheNewerOneOpen() {
+        val d = Device()
+        d.establish("A")
+        d.local("mine", t0 + 10_000)
+        d.remote("theirs", t0 + 20_000)
+        d.done(d.syncAll())
+        val old = d.sync.pendingConflicts().single()
+        d.remote("newer", t0 + 30_000)
+        d.done(d.syncAll())
+        val newer = d.sync.pendingConflicts().single()
+        assertEquals(ResolveResult.Stale, d.sync.resolve(old, Resolution.KeepDevice))
+        assertEquals(listOf(newer), d.sync.pendingConflicts())
+        assertEquals("newer", d.remoteText())
+        assertEquals("mine", d.localText())
+        assertEquals(ResolveResult.Done, d.sync.resolve(newer, Resolution.KeepCloud))
+        assertTrue(d.sync.pendingConflicts().isEmpty())
+        // One nobody asked again about is closed as before; the next sync asks.
+        d.local("mine2", t0 + 40_000)
+        d.remote("theirs2", t0 + 50_000)
+        d.done(d.syncAll())
+        val last = d.sync.pendingConflicts().single()
+        d.remote("theirs3", t0 + 60_000)
+        assertEquals(ResolveResult.Stale, d.sync.resolve(last, Resolution.KeepDevice))
+        assertTrue(d.sync.pendingConflicts().isEmpty())
+        d.dav.assertSafe()
+    }
+
+    /** slot being killed: no catch of the engine may see it as a failed request. */
+    private class Killed : Error()
+
+    private enum class Cut { REQUEST_FAILS, REPLY_LOST, KILLED }
+
+    /**
+     * An answer cut at every step, on the server and on this device: the request never arrives, its reply is lost
+     * after the server did the work, or slot is killed. Both copies stay somewhere all the time, the question is still
+     * open (or, after a restart, asked again) unless both sides already hold the same save, and answering again ends
+     * where the player wanted.
+     */
+    @Test fun anAnswerCutAtAnyStepKeepsBothCopiesAndTheQuestion() {
+        val answers = listOf(Resolution.KeepCloud, Resolution.KeepDevice, Resolution.KeepBoth(Side.CLOUD), Resolution.KeepBoth(Side.DEVICE))
+        val met = HashSet<String>()
+        for (etags in listOf(FakeWebDav.EtagStyle.OPAQUE, FakeWebDav.EtagStyle.SHA256)) for (missing in listOf(false, true))
+            for (choice in answers) for (cut in Cut.values()) {
+                if (missing && (choice == Resolution.KeepCloud || choice == Resolution.KeepBoth(Side.CLOUD))) continue // no such answer
+                val wantsCloud = choice == Resolution.KeepCloud || choice == Resolution.KeepBoth(Side.CLOUD)
+                val want = if (wantsCloud) "theirs" else "mine"
+                var cutAt = 1
+                while (true) {
+                    val d = Device(etags)
+                    if (missing) {
+                        // A fresh start on a device that synced another game: nothing in the cloud for this one.
+                        val other = d.addGame("Other.gba", "mGBA")
+                        d.local("O", t0, other)
+                        d.done(d.syncAll(confirmed = true))
+                        d.index.update(d.game.primaryKey) { it.copy(cloudBaseSha = sha256Hex("A".toByteArray()), cloudEtag = "\"gone\"") }
+                        d.sync.noteLaunchStart(d.game, false, false)
+                        d.local("mine", t0 + 10_000)
+                    } else {
+                        d.establish("A")
+                        d.local("mine", t0 + 10_000)
+                        d.remote("theirs", t0 + 20_000)
+                    }
+                    d.done(d.syncAll())
+                    val asked = d.sync.pendingConflicts().single()
+                    assertEquals(missing, asked.remoteMissing)
+                    val control = RunControl()
+                    var n = 0
+                    var where = ""
+                    fun step(what: String): DavFailure? {
+                        if (++n < cutAt) return null
+                        if (where.isEmpty()) where = what
+                        if (cut == Cut.KILLED) throw Killed()
+                        control.cancelAll()
+                        return DavFailure.Network("Socket closed")
+                    }
+                    if (cut != Cut.REPLY_LOST) d.dav.fail = { m, _ -> step("before $m") } else {
+                        // Nothing gets through after the lost reply either.
+                        d.dav.fail = { _, _ -> if (n >= cutAt) DavFailure.Network("Socket closed") else null }
+                    }
+                    if (cut != Cut.REQUEST_FAILS) d.dav.lost = { m, _ -> step("after $m") }
+                    if (cut == Cut.KILLED) {
+                        d.folder.failWrites = { step("before the write of " + it.substringBefore('/')); false }
+                        d.backupStore.failWrites = { step("before a backup write"); false }
+                        d.onMarker = { step("before the marker") }
+                    }
+                    val r = try {
+                        control.run(0) { d.sync.resolve(asked, choice) }
+                    } catch (e: Killed) {
+                        null
+                    }
+                    d.dav.fail = { _, _ -> null }
+                    d.dav.lost = { _, _ -> null }
+                    d.folder.failWrites = { false }
+                    d.backupStore.failWrites = { false }
+                    d.onMarker = {}
+                    val at = "$etags missing=$missing $choice $cut at $cutAt ($where): $r"
+                    fun bothKept(whenIs: String) {
+                        val all = listOf(d.localText(), d.remoteText()) + d.versions() + d.replaced() +
+                            d.backups.list(d.game).map { b -> d.backups.read(b.id)?.get("srm")?.let { String(it) } }
+                        assertTrue("$at, $whenIs: only $all", "mine" in all && (missing || "theirs" in all))
+                    }
+                    bothKept("cut")
+                    val same = d.localText() == d.remoteText()
+                    if (where.isEmpty()) {
+                        assertEquals(at, ResolveResult.Done, r)
+                    } else {
+                        met.add(where)
+                        if (cut == Cut.KILLED) {
+                            assertNull(at, r)
+                            d.restart()
+                            d.done(d.syncAll())
+                        } else {
+                            assertTrue(at, r is ResolveResult.Failed || r == ResolveResult.Done && same)
+                        }
+                        val open = d.sync.pendingConflicts()
+                        if (!same) assertEquals(at, 1, open.size)
+                        for (q in open) {
+                            val again = d.sync.resolve(q, choice)
+                            assertTrue("$at, again $again", again == ResolveResult.Done || again == ResolveResult.Stale && same)
+                        }
+                    }
+                    d.done(d.syncAll())
+                    assertTrue(at, d.sync.pendingConflicts().isEmpty())
+                    assertEquals(at, want, d.localText())
+                    assertEquals(at, want, d.remoteText())
+                    bothKept("in the end")
+                    d.dav.assertSafe()
+                    if (where.isEmpty()) break
+                    cutAt++
+                }
+            }
+        for (step in listOf("before STAT", "before GET", "before COPY", "after COPY", "before PUT", "after PUT", "before a backup write",
+            "before the write of mGBA", "before the write of _replaced", "before the marker")) assertTrue("$step not in $met", step in met)
     }
 
     @Test fun aStopBetweenTheSrmAndItsRtcInstallsNeitherOfThePair() {

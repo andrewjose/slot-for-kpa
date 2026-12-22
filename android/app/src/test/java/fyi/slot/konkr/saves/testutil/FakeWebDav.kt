@@ -48,6 +48,7 @@ internal class FakeWebDav private constructor(
         var counter = 0
         var networkDown = false
         var fail: (method: String, path: String) -> DavFailure? = { _, _ -> null }
+        var lost: (method: String, path: String) -> DavFailure? = { _, _ -> null }
         var beforePut: (path: String) -> Unit = {}
         var honourPreconditions = true
         val timeoutsSeen = ArrayList<DavTimeouts>()
@@ -72,6 +73,11 @@ internal class FakeWebDav private constructor(
     var fail: (method: String, path: String) -> DavFailure?
         get() = state.fail
         set(value) { state.fail = value }
+
+    /** As [fail], but after the server has done a PUT or a COPY: the work stands and only its reply is lost. */
+    var lost: (method: String, path: String) -> DavFailure?
+        get() = state.lost
+        set(value) { state.lost = value }
 
     var beforePut: (path: String) -> Unit
         get() = state.beforePut
@@ -216,7 +222,7 @@ internal class FakeWebDav private constructor(
         val stored = state.mangle(p, bytes.copyOf())
         val node = Node(stored, newEtag(stored), state.now)
         state.files[p] = node
-        return DavOk(DavPutResult(node.etag, created = old == null))
+        return state.lost("PUT", p) ?: DavOk(DavPutResult(node.etag, created = old == null))
     }
 
     override fun mkcol(path: String): DavResult<Unit> {
@@ -252,7 +258,7 @@ internal class FakeWebDav private constructor(
         if (parent(t) !in state.dirs) return DavFailure.Conflict(t)
         if (state.files.containsKey(t) && !overwrite) return DavFailure.PreconditionFailed(t)
         state.files[t] = Node(node.bytes.copyOf(), newEtag(node.bytes), node.mtime)
-        return DavOk(Unit)
+        return state.lost("COPY", f) ?: DavOk(Unit)
     }
 
     override fun withTimeouts(timeouts: DavTimeouts): WebDavApi {
