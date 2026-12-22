@@ -82,7 +82,7 @@ class CloudPagesTest {
         assertEquals(listOf("THIS DEVICE (Odin)", "Saved T1 · 8 KiB"), c.rows[0].lines)
         assertEquals(listOf("CLOUD", "Saved T2 · 32 KiB"), c.rows[1].lines)
         assertEquals(listOf("KEEP CLOUD", "KEEP THIS DEVICE", "KEEP BOTH", "RESTORE PREVIOUS", "LATER"), labels(p).drop(2))
-        assertEquals("KEEP CLOUD", startsOn(p)) // the dialog's first row
+        assertEquals("THIS DEVICE (Odin)", startsOn(p)) // a card, which asks once more
         assertTrue(c.question)
         assertFalse(c.rows.any { it.kind == RowKind.DANGER })
         sound(p)
@@ -162,7 +162,7 @@ class CloudPagesTest {
         assertEquals("CHOOSE A SAVE STATE", c.title)
         assertEquals("Zelda: both this device's resume state and the cloud's changed. Which moment should both devices resume from?", c.body)
         assertEquals(listOf("THIS DEVICE'S STATE (KPA)", "CLOUD STATE (from Odin)", "KEEP CLOUD", "KEEP THIS DEVICE", "LATER"), labels(p))
-        assertEquals("KEEP CLOUD", startsOn(p))
+        assertEquals("THIS DEVICE'S STATE (KPA)", startsOn(p))
         sound(p)
         for ((label, does) in listOf("THIS DEVICE'S STATE (KPA)" to "card false", "CLOUD STATE (from Odin)" to "card true",
             "KEEP CLOUD" to "resolve true", "KEEP THIS DEVICE" to "resolve false", "LATER" to "later")) {

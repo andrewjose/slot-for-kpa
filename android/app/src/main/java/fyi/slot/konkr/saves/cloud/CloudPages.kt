@@ -217,7 +217,7 @@ internal object CloudPages {
             action(CloudUiText.RESTORE_PREVIOUS) { act.restorePrevious() }
             action("LATER") { back() }
             // U10: with no cloud copy the safe first choice is LATER, not an upload. Else the row it always was.
-            start(if (c.remoteMissing) "LATER" else "KEEP CLOUD")
+            start(if (c.remoteMissing) "LATER" else "card-device")
         }
 
     fun confirmCard(c: CloudConflict, cloud: Boolean, resolve: (Resolution) -> Unit) =
@@ -249,7 +249,7 @@ internal object CloudPages {
             action("KEEP CLOUD") { resolve(true) }
             action("KEEP THIS DEVICE") { resolve(false) }
             action("LATER") { later() }
-            start("KEEP CLOUD")
+            start("card-device")
         }
 
     fun confirmState(title: String, keepCloud: Boolean, resolve: () -> Unit) =
