@@ -112,10 +112,6 @@ jobs:
       - name: Kotlin compile and JVM tests (fail fast, before the cores)
         run: gradle --no-daemon -p android :app:testDebugUnitTest
       - name: Rust unit tests (libretro host, achievements, saves)
-        # Host-only crates. slot-android's runtime tests and slot-gfx need
-        # EGL, which the runner lacks; slot-ui (toast test), slot-store's
-        # platform integration test and slot-gfx no_shake have known
-        # failures and are left out until fixed.
         run: cargo test --locked -p slot-retro -p slot-achievements -p slot-store --lib
       - name: Export Slot keycap graphics for Android Apps
         run: |
