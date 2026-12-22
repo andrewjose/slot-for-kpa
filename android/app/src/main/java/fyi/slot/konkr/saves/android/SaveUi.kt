@@ -8,11 +8,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.DocumentsContract
-import android.widget.TextView
 import fyi.slot.konkr.RetroArchStorage
 import fyi.slot.konkr.SaveFolders
 import fyi.slot.konkr.SlotLog as Log
-import fyi.slot.konkr.SlotModalDialog
 import fyi.slot.konkr.saves.ArchiveException
 import fyi.slot.konkr.saves.BackupInfo
 import fyi.slot.konkr.saves.BackupOutcome
@@ -32,9 +30,11 @@ import fyi.slot.konkr.saves.RestoreResult
 import fyi.slot.konkr.saves.SaveKinds
 import fyi.slot.konkr.saves.SaveNameCleanup
 import fyi.slot.konkr.saves.SaveNameCleanupText
+import fyi.slot.konkr.saves.SavePages
 import fyi.slot.konkr.saves.SiblingAction
 import fyi.slot.konkr.saves.SiblingPlan
 import fyi.slot.konkr.saves.SiblingProposal
+import fyi.slot.konkr.saves.SiblingReport
 import fyi.slot.konkr.saves.SiblingSavesFolder
 import fyi.slot.konkr.saves.SiblingSource
 import fyi.slot.konkr.saves.SyncRecords
@@ -46,14 +46,14 @@ import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import fyi.slot.konkr.ui.Notice
 import fyi.slot.konkr.ui.NoticeKind
 import fyi.slot.konkr.ui.SlotNotice
+import fyi.slot.konkr.ui.PageNav
+import fyi.slot.konkr.ui.SlotAsk
+import fyi.slot.konkr.ui.SlotPage
+import fyi.slot.konkr.ui.SlotPageHost
 
 /** Texts and paging that need no Android classes (unit-tested). */
 internal object SaveUiText {
@@ -97,6 +97,107 @@ internal object SaveUiText {
         return "$files$left: "
     }
     const val BACKUP_ROWS_PER_PAGE = 3
+
+    const val EXPORT_INTRO = "Every save in your library goes into one zip file. Save states are large, so they " +
+        "stay out unless you turn them on."
+
+    /** What the Save Backups menu says above its rows. */
+    fun backupsIntro(title: String, core: String, backups: Int, playing: Boolean, inSaveFolder: Boolean): String {
+        val message = StringBuilder("Saves for $title ($core). ")
+        message.append("$backups backup${if (backups == 1) "" else "s"}.")
+        if (playing) message.append(" Backups are of the save as last saved.")
+        if (!inSaveFolder) {
+            message.append(" Kept in slot.'s own storage; lost if slot. is uninstalled without keeping data.")
+        }
+        return message.toString()
+    }
+
+    fun cloudIntro(title: String): String = "$title: per-game cloud actions (any Sync Mode once a server is set) " +
+        "and the autosave backups on this device."
+
+    fun backupsPage(title: String, page: Int, pages: Int): String = "$title: page ${page + 1} of $pages. Newest first."
+
+    /** The right-hand column of a backup's row: why it was made, and its name if it has one. */
+    fun backupValue(info: BackupInfo): String =
+        if (info.label.isEmpty()) info.reason.tag else info.reason.tag + " - " + info.label
+
+    fun backupDetail(info: BackupInfo, time: String): String = "${backupRow(info, time)}\n" +
+        "${info.files.size} file${if (info.files.size == 1) "" else "s"}, ${sizeText(info.totalSize)}."
+
+    fun restoreQuestion(title: String): String = "Put this backup back as the save of $title? " +
+        "The save it has now is backed up first, so you can undo this."
+
+    fun deleteQuestion(title: String): String = "Delete this backup of $title? Your current save is not touched."
+
+    fun noSaveFound(title: String, from: String): String = "No save found for $title. Use the copy from $from?"
+
+    /** The import result as rows (TOASTS kind PAGE); empty when nothing happened. */
+    fun importRows(filesWritten: Int, gamesImported: Int, skipped: Int, failed: Int, changed: Int): List<Pair<String, String>> {
+        if (filesWritten == 0 && skipped == 0 && failed == 0 && changed == 0) return emptyList()
+        fun games(n: Int) = "$n game${if (n == 1) "" else "s"}"
+        val rows = ArrayList<Pair<String, String>>()
+        rows.add("Imported" to "$filesWritten file${if (filesWritten == 1) "" else "s"}, ${games(gamesImported)}")
+        if (skipped > 0) rows.add("Skipped" to games(skipped))
+        if (failed > 0) rows.add("Failed part-way" to games(failed))
+        if (changed > 0) rows.add("Changed, left alone" to games(changed))
+        return rows
+    }
+
+    /** Why the games of [importRows] that were not imported were not. */
+    fun importWhy(skipped: Int, failed: Int, changed: Int): String {
+        val why = ArrayList<String>()
+        if (skipped > 0) why.add("Skipped: no backup or no save folder.")
+        if (failed > 0) why.add("Failed part-way: slot. kept a backup first.")
+        if (changed > 0) why.add("Changed since the list was shown: import again to see them.")
+        return why.joinToString(" ")
+    }
+
+    /** Why no save beside the games could be used, as rows. */
+    fun looseRows(ambiguous: Int, otherFolder: Int): List<Pair<String, String>> {
+        fun names(n: Int) = "$n name${if (n == 1) "" else "s"}"
+        val rows = ArrayList<Pair<String, String>>()
+        if (ambiguous > 0) rows.add("Fit several games" to names(ambiguous))
+        if (otherFolder > 0) rows.add("Fit another folder" to names(otherFolder))
+        return rows
+    }
+
+    const val LOOSE_NONE_MATCHED = "No saves beside your games could be matched."
+
+    /** The saves-folder copy result as rows. */
+    fun siblingRows(report: SiblingReport): List<Pair<String, String>> {
+        if (siblingNothing(report)) return emptyList()
+        val rows = ArrayList<Pair<String, String>>()
+        rows.add("Copied" to report.copied.toString())
+        listOf(
+            "Replaced after a backup" to report.replacedAfterBackup,
+            "Already there" to report.alreadyThere,
+            "Kept (newer in folder)" to report.keptExistingNewer,
+            "Left (no backup possible)" to report.leftConflicting,
+            "Same name in two folders" to report.duplicateSources,
+            "Left beside the ROMs" to report.slotCopyWon,
+            "Changed outside, copied" to report.outsideCopied,
+            "Changed outside, backed up" to report.outsideBackedUp,
+            "Unreadable" to report.unreadable,
+            "Failed" to report.failed,
+        ).forEach { (label, n) -> if (n > 0) rows.add(label to n.toString()) }
+        return rows
+    }
+
+    private fun siblingNothing(r: SiblingReport): Boolean = r.copied + r.alreadyThere + r.replacedAfterBackup +
+        r.keptExistingNewer + r.leftConflicting + r.duplicateSources + r.unreadable + r.failed + r.slotCopyWon +
+        r.outsideCopied + r.outsideBackedUp == 0
+
+    fun siblingNote(report: SiblingReport): String =
+        if (siblingNothing(report)) "No saves found next to the ROMs to copy." else "Originals were not touched."
+
+    /** What the rows about slot.'s own save differing mean. */
+    fun siblingWhy(report: SiblingReport): String {
+        val why = ArrayList<String>()
+        if (report.slotCopyWon > 0) why.add("Left beside the ROMs: slot.'s own save was used.")
+        if (report.outsideCopied > 0) why.add("Changed outside slot. and copied: slot.'s own copy differs.")
+        if (report.outsideBackedUp > 0) why.add("Changed outside slot. and backed up: slot.'s own save is used.")
+        return why.joinToString(" ")
+    }
 
     /** The export result, a notice (kind N); the notes count goes on line 2. */
     fun exportNotice(saves: Int, states: Int, notes: Int): String {
@@ -207,7 +308,7 @@ internal interface SaveBackupsCloud {
 }
 
 /**
- * Every dialog of the save features, over [SaveStore]-level logic from the saves package.
+ * Every page of the save features, over [SaveStore]-level logic from the saves package.
  *
  * Wiring (MainActivity, WP8): one instance, and route
  *  - UI actions 55 / 56 / 58 to [exportSaves] / [importSaves] / [showSaveBackups] (58: pass
@@ -218,8 +319,8 @@ internal interface SaveBackupsCloud {
  *  - Reset to Fresh Install to [exportSaves] (with `then`) and [backUpAllBeforeReset];
  *  - Library > Save Folder > NEXT TO MY GAMES to [startSiblingFlow].
  *
- * Disk and SAF work runs on [gameLoader] (single thread, as launches and exports), dialogs on the
- * UI thread. Nothing here deletes a save; a failure shows a toast and is logged.
+ * Disk and SAF work runs on [gameLoader] (single thread, as launches and exports), pages (SavePages)
+ * on the UI thread; a page is busy or replaced before work for it starts. Nothing here deletes a save; a failure shows a toast and is logged.
  */
 internal class SaveUi(
     private val activity: Activity,
@@ -273,39 +374,35 @@ internal class SaveUi(
 
     private fun timeText(ms: Long): String = synchronized(timeFormat) { timeFormat.format(Date(ms)) }
 
-    /** One dialog. B (or any dismissal that is not a [go]) runs [onExit]. */
-    private inner class Screen(title: String, message: String, private val onExit: () -> Unit, lines: Int = 5) {
-        private var moving = false
-        val dialog = SlotModalDialog(activity, title, message, messageLines = lines) { if (!moving) onExit() }
+    /** A window of save pages; [onClosed] runs once however it goes away. */
+    private fun pages(onClosed: () -> Unit = {}) = SlotPageHost(activity, onClosed = onClosed)
 
-        /** A button that closes this dialog, then runs [action] (usually opening the next one). */
-        fun go(label: String, action: () -> Unit): TextView = dialog.addButton(label) {
-            moving = true
-            dialog.dismiss()
-            action()
-        }
-
-        /** A button that keeps the dialog open. */
-        fun stay(label: String, action: () -> Unit): TextView = dialog.addButton(label) { action() }
-
-        fun show() {
+    /**
+     * Work for a page that stays up: nothing on it can be pressed until the work is done. A failure closes the
+     * window (after the notice), as when the dialog was already gone, then runs [onFail].
+     */
+    private fun busyWork(host: SlotPageHost, what: String, onFail: () -> Unit = {}, block: () -> Unit) {
+        host.busy = true
+        work(what, onFail = { host.close(); onFail() }) {
             try {
-                dialog.show()
-            } catch (e: Exception) {
-                Log.e(TAG, "Cannot open a save dialog", e)
-                onExit()
+                block()
+            } finally {
+                ui { host.busy = false }
             }
         }
     }
 
-    private fun screen(title: String, message: String, onExit: () -> Unit = {}, lines: Int = 5, build: Screen.() -> Unit) = ui {
-        if (!alive()) {
-            onExit()
-        } else {
-            val s = Screen(title, message, onExit, lines)
-            s.build()
-            s.show()
-        }
+    /** Puts "working" in the window, not to be left. UI thread. */
+    private fun progress(host: SlotPageHost, title: String, label: String): SlotPage {
+        val page = SavePages.progress(title, label)
+        host.replace(page)
+        host.busy = true
+        return page
+    }
+
+    /** UI thread: shows [next] where [from] still is; else [otherwise] says what happened. */
+    private fun after(host: SlotPageHost, from: SlotPage, next: SlotPage, otherwise: () -> Unit) {
+        if (host.isCurrent(from)) host.replace(next) else otherwise()
     }
 
     private fun openStream(uri: Uri): InputStream =
@@ -313,30 +410,26 @@ internal class SaveUi(
 
     // --- Export Saves (action 55) -------------------------------------------------------------
 
-    private class PendingExport(val includeStates: Boolean, val then: () -> Unit)
+    private class PendingExport(val includeStates: Boolean, val host: SlotPageHost, val then: () -> Unit)
 
     private var pendingExport: PendingExport? = null
 
-    /** Library > Export Saves. [then] runs on the UI thread when it is over (done, failed or cancelled). */
+    /**
+     * Library > Export Saves. [then] runs on the UI thread when it is over (done, failed or left). Cancelling the
+     * file picker returns to the page.
+     */
     fun exportSaves(then: () -> Unit = {}) {
         var includeStates = false
-        screen(
-            "EXPORT SAVES",
-            "Every save in your library goes into one zip file. Save states are large, so they stay out unless you turn them on.",
-            onExit = then,
-        ) {
-            go("CHOOSE WHERE TO SAVE") { chooseExportFile(includeStates, then) }
-            var toggle: TextView? = null
-            toggle = stay(SaveUiText.statesLabel(false)) {
-                includeStates = !includeStates
-                toggle?.text = SaveUiText.statesLabel(includeStates)
-            }
-            go("CANCEL") { then() }
-        }
+        val host = pages(onClosed = { if (alive()) then() })
+        host.open(SavePages.export({ includeStates }, { includeStates = it }) {
+            chooseExportFile(includeStates, host, then)
+        })
     }
 
-    private fun chooseExportFile(includeStates: Boolean, then: () -> Unit) {
-        pendingExport = PendingExport(includeStates, then)
+    private fun chooseExportFile(includeStates: Boolean, host: SlotPageHost, then: () -> Unit) {
+        // Until the picker answers: a second press would open it twice.
+        host.busy = true
+        pendingExport = PendingExport(includeStates, host, then)
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -349,12 +442,15 @@ internal class SaveUi(
         } catch (e: ActivityNotFoundException) {
             pendingExport = null
             toast(NoticeKind.PROBLEM, "Couldn't open the file picker")
-            then()
+            host.close()
         }
     }
 
     private fun runExport(uri: Uri, pending: PendingExport) {
-        work("the export", onFail = pending.then) {
+        val host = pending.host
+        progress(host, "EXPORT SAVES", "Exporting saves...")
+        // Closing the window runs `then`; if the window went with its screen it already has.
+        work("the export", onFail = { host.close() }) {
             val result = try {
                 val out = activity.contentResolver.openOutputStream(uri, "wt")
                     ?: throw IOException("Cannot open the file")
@@ -362,13 +458,13 @@ internal class SaveUi(
             } catch (e: IOException) {
                 Log.w(TAG, "Export failed", e)
                 toast(NoticeKind.PROBLEM, "Couldn't write the zip", e.message ?: "error")
-                ui { pending.then() }
+                ui { host.close() }
                 return@work
             }
             for (note in result.warnings) Log.i(TAG, "Export note: $note")
             for (name in result.ambiguousLoose) Log.i(TAG, "Export skipped (fits several games): $name")
             toast(SaveUiText.exportNotice(result.saves, result.states, result.warnings.size + result.ambiguousLoose.size))
-            ui { pending.then() }
+            ui { host.close() }
         }
     }
 
@@ -384,12 +480,12 @@ internal class SaveUi(
             toast(SaveUiText.EJECT_FIRST)
             return
         }
-        screen("IMPORT SAVES", SaveUiText.IMPORT_SOURCES) {
-            go("FROM A ZIP FILE") { pickImportZip() }
-            go("FOUND BESIDE YOUR GAMES") { planLooseImport() }
-            go("CANCEL") {}
-        }
+        val host = pages()
+        host.open(SavePages.importSources({ pickImportZip(host) }, { planLooseImport(host) }))
     }
+
+    /** The window that waits for the zip picker. */
+    private var pendingImport: SlotPageHost? = null
 
     // --- Clean Up Save Names (action 59) ---------------------------------------------------------
 
@@ -402,12 +498,12 @@ internal class SaveUi(
     fun cleanUpSaveNames() {
         if (isPlaying()) {
             Log.i(TAG, "Clean up save names refused: a game is running")
-            screen("CLEAN UP SAVE NAMES", SaveUiText.BLOCKED_IMPORT) { go("OK") {} }
+            pages().open(SavePages.message("clean-up-refused", "CLEAN UP SAVE NAMES", SaveUiText.BLOCKED_IMPORT))
             return
         }
         SaveNameCleanupText.refusal(CloudRuns.control.running)?.let {
             Log.i(TAG, "Clean up save names refused: a cloud sync is running")
-            screen("CLEAN UP SAVE NAMES", it) { go("OK") {} }
+            pages().open(SavePages.message("clean-up-refused", "CLEAN UP SAVE NAMES", it))
             return
         }
         work("looking for old save names") {
@@ -416,7 +512,7 @@ internal class SaveUi(
                 if (hook != null) hook.nameCleaned(game, fix.plain) else renameAutosavesLocally(game, fix.plain)
             }
             val preview = cleanup.preview(saves.library().games)
-            cleanupHome(cleanup, preview)
+            ui { pages().let { host -> host.open(cleanupHome(host, cleanup, preview)) } }
         }
     }
 
@@ -432,75 +528,77 @@ internal class SaveUi(
         }
     }
 
-    private fun cleanupHome(cleanup: SaveNameCleanup, preview: SaveNameCleanup.Preview) {
-        if (preview.items.isEmpty()) {
-            screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.NOTHING) { go("OK") {} }
-            return
-        }
-        screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.shortPreview(preview), lines = 8) {
-            if (preview.ready.isNotEmpty()) {
-                go("CLEAN UP (${preview.ready.size})") { runCleanup(cleanup, preview) }
-            }
-            for (item in preview.needsChoice.take(MAX_CHOICE_ROWS)) {
-                go((if (item.unreadable) "CANNOT READ: " else "CHOOSE: ") + item.game.title) { cleanupChoice(cleanup, preview, item) }
-            }
-            go("CANCEL") {}
-        }
-    }
+    private fun cleanupHome(host: SlotPageHost, cleanup: SaveNameCleanup, preview: SaveNameCleanup.Preview): SlotPage =
+        SavePages.cleanUp(
+            preview, MAX_CHOICE_ROWS,
+            run = { runCleanup(host, cleanup, preview) },
+            choose = { item -> open(cleanupChoice(host, cleanup, preview, item)) },
+        )
 
     private fun gateRefusal(): String? = when {
         isPlaying() -> SaveUiText.BLOCKED_IMPORT
         else -> SaveNameCleanupText.refusal(CloudRuns.control.running)
     }
 
-    private fun runCleanup(cleanup: SaveNameCleanup, preview: SaveNameCleanup.Preview) {
+    /** A refusal over the page it came from; BACK returns there. */
+    private fun PageNav.refused(title: String, why: String) =
+        open(SavePages.message("clean-up-refused", title, why, row = "BACK") { back() })
+
+    private fun runCleanup(host: SlotPageHost, cleanup: SaveNameCleanup, preview: SaveNameCleanup.Preview) {
         gateRefusal()?.let { why ->
             Log.i(TAG, "Clean up save names refused: $why")
-            screen("CLEAN UP SAVE NAMES", why) { go("BACK") { cleanupHome(cleanup, preview) } }
+            host.refused("CLEAN UP SAVE NAMES", why)
             return
         }
-        work("cleaning up save names") {
+        val working = progress(host, "CLEAN UP SAVE NAMES", "Cleaning up save names...")
+        work("cleaning up save names", onFail = { host.close() }) {
             // No cloud run may be in progress or start while the names are renamed (they wait).
             val result = CloudRuns.control.exclusive { cleanup.execute(preview) }
-            if (result == null) {
-                screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.CLOUD_BUSY) { go("OK") {} }
-                return@work
-            }
-            screen("CLEAN UP SAVE NAMES", SaveNameCleanupText.result(result), lines = 8) { go("OK") {} }
-        }
-    }
-
-    private fun cleanupChoice(cleanup: SaveNameCleanup, preview: SaveNameCleanup.Preview, item: SaveNameCleanup.Item) {
-        screen("NEEDS YOUR CHOICE", SaveNameCleanupText.choiceText(item) { timeText(it) }, onExit = { cleanupHome(cleanup, preview) }, lines = 8) {
-            if (!item.unreadable) {
-                go("USE THE CODE-NAME COPY") { applyChoice(cleanup, preview, item, SaveNameCleanup.Choice.USE_HASHED) }
-                go("KEEP THE PLAIN COPY") { applyChoice(cleanup, preview, item, SaveNameCleanup.Choice.KEEP_PLAIN) }
-                go("KEEP BOTH") { applyChoice(cleanup, preview, item, SaveNameCleanup.Choice.KEEP_BOTH) }
-            }
-            go("BACK") { cleanupHome(cleanup, preview) }
-        }
-    }
-
-    private fun applyChoice(cleanup: SaveNameCleanup, preview: SaveNameCleanup.Preview, item: SaveNameCleanup.Item, choice: SaveNameCleanup.Choice) {
-        gateRefusal()?.let { why ->
-            Log.i(TAG, "Clean up choice refused: $why")
-            screen("NEEDS YOUR CHOICE", why) { go("BACK") { cleanupChoice(cleanup, preview, item) } }
-            return
-        }
-        work("the save name choice") {
-            val r = CloudRuns.control.exclusive { cleanup.choose(item, choice) }
-            val text = if (r == null) SaveNameCleanupText.CLOUD_BUSY else SaveNameCleanupText.choiceResult(r)
-            Log.i(TAG, "Clean up choice ${item.game.title} $choice: $text")
-            screen("CLEAN UP SAVE NAMES", text, lines = 8) {
-                go("OK") {
-                    // Look again: the game left the list, or still needs a choice.
-                    work("looking for old save names") { cleanupHome(cleanup, cleanup.preview(saves.library().games)) }
+            val text = if (result == null) SaveNameCleanupText.CLOUD_BUSY else SaveNameCleanupText.result(result)
+            ui {
+                after(host, working, SavePages.message("clean-up-result", "CLEAN UP SAVE NAMES", text)) {
+                    Log.i(TAG, "Clean up save names: $text")
                 }
             }
         }
     }
 
-    private fun pickImportZip() {
+    private fun cleanupChoice(
+        host: SlotPageHost,
+        cleanup: SaveNameCleanup,
+        preview: SaveNameCleanup.Preview,
+        item: SaveNameCleanup.Item,
+    ): SlotPage = SavePages.cleanUpChoice(item, { timeText(it) }) { choice ->
+        applyChoice(host, cleanup, item, choice)
+    }
+
+    private fun applyChoice(host: SlotPageHost, cleanup: SaveNameCleanup, item: SaveNameCleanup.Item, choice: SaveNameCleanup.Choice) {
+        gateRefusal()?.let { why ->
+            Log.i(TAG, "Clean up choice refused: $why")
+            host.refused("NEEDS YOUR CHOICE", why)
+            return
+        }
+        val working = progress(host, "NEEDS YOUR CHOICE", "Renaming the save...")
+        work("the save name choice", onFail = { host.close() }) {
+            val r = CloudRuns.control.exclusive { cleanup.choose(item, choice) }
+            val text = if (r == null) SaveNameCleanupText.CLOUD_BUSY else SaveNameCleanupText.choiceResult(r)
+            Log.i(TAG, "Clean up choice ${item.game.title} $choice: $text")
+            ui {
+                val done = SavePages.message("clean-up-result", "CLEAN UP SAVE NAMES", text) {
+                    // Look again: the game left the list, or still needs a choice.
+                    busyWork(host, "looking for old save names") {
+                        val next = cleanup.preview(saves.library().games)
+                        ui { if (host.isShowing) host.replace(cleanupHome(host, cleanup, next)) }
+                    }
+                }
+                after(host, working, done) {}
+            }
+        }
+    }
+
+    private fun pickImportZip(host: SlotPageHost) {
+        host.busy = true
+        pendingImport = host
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
@@ -513,51 +611,81 @@ internal class SaveUi(
             @Suppress("DEPRECATION")
             activity.startActivityForResult(intent, IMPORT_REQUEST)
         } catch (e: ActivityNotFoundException) {
+            pendingImport = null
+            host.busy = false
             toast(NoticeKind.PROBLEM, "Couldn't open the file picker")
         }
     }
 
     /** Plain RetroArch saves beside the ROMs, as an in-memory archive through the same plan. */
-    private fun planLooseImport() {
-        work("looking for saves beside your games") {
+    private fun planLooseImport(host: SlotPageHost) {
+        val working = progress(host, "IMPORT SAVES", "Looking beside your games...")
+        work("looking for saves beside your games", onFail = { host.close() }) {
             val library = saves.library()
             val scan = LooseSaves.scan(library, saves.looseFolders())
             for (w in scan.warnings) Log.i(TAG, "Saves beside the games: $w")
             for (p in scan.otherFolder) Log.i(TAG, "Saves beside the games: $p fits only a game in another folder")
             if (scan.found == 0) {
-                toast(SaveUiText.looseNoneNotice(scan.ambiguous.size, scan.otherFolder.size))
+                val rows = SaveUiText.looseRows(scan.ambiguous.size, scan.otherFolder.size)
+                val notice = SaveUiText.looseNoneNotice(scan.ambiguous.size, scan.otherFolder.size)
+                ui {
+                    if (rows.isEmpty()) {
+                        toast(notice)
+                        host.close()
+                    } else {
+                        val page = SavePages.result("save-import-none", "IMPORT SAVES", SaveUiText.LOOSE_NONE_MATCHED, rows)
+                        after(host, working, page) { toast(notice) }
+                    }
+                }
                 return@work
             }
             val opener = scan.opener
             val plan = saves.importer.plan(opener, library, saves.knownCores)
-            ui { showImportPlan(opener, plan, SaveUiText.LOOSE_TITLE, SaveUiText.loosePrefix(scan.found, scan.ambiguous.size, scan.otherFolder.size)) }
+            ui {
+                showImportPlan(host, working, opener, plan, SaveUiText.LOOSE_TITLE,
+                    SaveUiText.loosePrefix(scan.found, scan.ambiguous.size, scan.otherFolder.size))
+            }
         }
     }
 
-    private fun planImport(uri: Uri) {
-        work("reading the zip") {
+    private fun planImport(host: SlotPageHost, uri: Uri) {
+        val working = progress(host, "IMPORT SAVES", "Reading the zip...")
+        work("reading the zip", onFail = { host.close() }) {
             val opener: () -> InputStream = { openStream(uri) }
+            fun stop(title: String) {
+                toast(NoticeKind.PROBLEM, title)
+                ui { host.close() }
+            }
             val plan = try {
                 saves.importer.plan(opener, saves.library(), saves.knownCores)
             } catch (e: ArchiveException) {
                 logReason("Import: not a slot saves zip", e)
-                toast(NoticeKind.PROBLEM, "Not a slot saves zip")
+                stop("Not a slot saves zip")
                 return@work
             } catch (e: IOException) {
                 logReason("Import: couldn't read the file", e)
-                toast(NoticeKind.PROBLEM, "Couldn't read that file")
+                stop("Couldn't read that file")
                 return@work
             }
             if (plan.items.isEmpty()) {
-                toast(NoticeKind.PROBLEM, "No saves in that file")
+                stop("No saves in that file")
                 return@work
             }
-            ui { showImportPlan(opener, plan, "IMPORT SAVES", "") }
+            ui { showImportPlan(host, working, opener, plan, "IMPORT SAVES", "") }
         }
     }
 
-    private fun showImportPlan(opener: () -> InputStream, plan: ImportPlan, title: String, prefix: String) {
+    /** UI thread. */
+    private fun showImportPlan(
+        host: SlotPageHost,
+        working: SlotPage,
+        opener: () -> InputStream,
+        plan: ImportPlan,
+        title: String,
+        prefix: String,
+    ) {
         val writable = plan.itemsToWrite(ConflictPolicy.OVERWRITE_ALL).size
+        val replaces = plan.itemsToWrite(ConflictPolicy.OVERWRITE_OLDER).size > plan.itemsToWrite(ConflictPolicy.SKIP).size
         val message = StringBuilder(prefix).append(plan.summary()).append('.')
         if (plan.statesIgnored > 0) message.append(" ${plan.statesIgnored} save states in the file are not imported.")
         if (plan.rejected.isNotEmpty()) message.append(" ${plan.rejected.size} unsafe entries were ignored.")
@@ -568,22 +696,18 @@ internal class SaveUi(
         if (different.size > MAX_DIFFERENT_LINES) {
             message.append("\nand ${different.size - MAX_DIFFERENT_LINES} more (all in the Debug Log).")
         }
-        screen(title, message.toString(), lines = if (different.isEmpty()) 5 else 16) {
-            if (writable == 0) {
-                go("CLOSE") {}
-            } else {
-                go("OVERWRITE OLDER ONLY") { applyImport(opener, plan, ConflictPolicy.OVERWRITE_OLDER) }
-                go("SKIP EXISTING") { applyImport(opener, plan, ConflictPolicy.SKIP) }
-                go("OVERWRITE ALL") { applyImport(opener, plan, ConflictPolicy.OVERWRITE_ALL) }
-                go("CANCEL") {}
-            }
+        val page = SavePages.importPlan(title, message.toString(), writable > 0, replaces) { policy ->
+            applyImport(host, title, opener, plan, policy)
         }
+        after(host, working, page) {}
     }
 
-    private fun applyImport(opener: () -> InputStream, plan: ImportPlan, policy: ConflictPolicy) {
-        work("the import") {
+    private fun applyImport(host: SlotPageHost, title: String, opener: () -> InputStream, plan: ImportPlan, policy: ConflictPolicy) {
+        val working = progress(host, title, "Importing saves...")
+        work("the import", onFail = { host.close() }) {
             if (isPlaying()) {
                 toast(SaveUiText.EJECT_FIRST)
+                ui { host.close() }
                 return@work
             }
             val result = try {
@@ -591,17 +715,24 @@ internal class SaveUi(
             } catch (e: ArchiveException) {
                 logReason("Import: couldn't read the zip again", e)
                 toast(NoticeKind.PROBLEM, "Couldn't read the zip again", "Nothing was changed")
+                ui { host.close() }
                 return@work
             }
             for (game in result.games) {
                 if (game.message.isNotEmpty()) Log.i(TAG, "Import ${game.game.title}: ${game.status} ${game.message}")
             }
-            toast(
-                SaveUiText.importDone(
-                    result.filesWritten, result.gamesImported, result.skipped.size, result.failed.size,
-                    result.changed.size,
-                ),
+            val summary = SaveUiText.importDone(
+                result.filesWritten, result.gamesImported, result.skipped.size, result.failed.size, result.changed.size,
             )
+            Log.i(TAG, summary)
+            val rows = SaveUiText.importRows(
+                result.filesWritten, result.gamesImported, result.skipped.size, result.failed.size, result.changed.size,
+            )
+            val page = SavePages.result(
+                "save-import-done", "IMPORT DONE", if (rows.isEmpty()) summary else null, rows,
+                SaveUiText.importWhy(result.skipped.size, result.failed.size, result.changed.size),
+            )
+            ui { after(host, working, page) { toast(summary) } }
         }
     }
 
@@ -615,6 +746,34 @@ internal class SaveUi(
         /** 3.0.20 (J): autosave backups of this game. */
         val autosaves: Int = 0,
     )
+
+    /** One opening of Save Backups: its window, and returning control exactly once. */
+    private inner class BackupsFlow(private val onClosed: () -> Unit) {
+        /** The window is down for CloudUi's own; [SaveBackupsCloud]'s `back` brings it up again. */
+        private var handedOver = false
+        private var ended = false
+        val host: SlotPageHost = pages(onClosed = { if (!handedOver) end() })
+
+        fun end() {
+            if (ended) return
+            ended = true
+            if (alive()) onClosed()
+        }
+
+        /** Closes this window without leaving the menu, then runs [action], which opens another. */
+        fun handOver(action: () -> Unit) {
+            handedOver = true
+            host.close()
+            handedOver = false
+            action()
+        }
+
+        /** The work failed: the menu is over. */
+        fun failed() {
+            host.close()
+            end()
+        }
+    }
 
     /** 3.0.20 (J): through the cloud hook (CloudUi owns the states side); 0 when unavailable. */
     private fun autosaveCount(game: LibraryGame): Int = try {
@@ -644,74 +803,88 @@ internal class SaveUi(
             }
             val view = BackupsView(game, request.playing || isPlaying(), saves.backups.list(game), saves.backupsInSaveFolder(),
                 autosaves = autosaveCount(game))
-            ui { backupsHome(view, onClosed) }
+            ui { BackupsFlow(onClosed).let { flow -> flow.host.open(backupsHome(flow, view)) } }
         }
     }
 
-    private fun reloadHome(view: BackupsView, onClosed: () -> Unit) {
-        work("Save Backups", onFail = onClosed) {
-            val fresh = view.copy(
-                playing = view.playing || isPlaying(),
-                list = saves.backups.list(view.game),
-                inSaveFolder = saves.backupsInSaveFolder(),
-                autosaves = autosaveCount(view.game),
-            )
-            ui { backupsHome(fresh, onClosed) }
+    /** Reads the backups again (game loader), then [show] on the UI thread. */
+    private fun freshView(view: BackupsView) = view.copy(
+        playing = view.playing || isPlaying(),
+        list = saves.backups.list(view.game),
+        inSaveFolder = saves.backupsInSaveFolder(),
+        autosaves = autosaveCount(view.game),
+    )
+
+    /** CloudUi is done: the menu again, whether or not its window is still up. */
+    private fun reloadHome(flow: BackupsFlow, view: BackupsView) {
+        work("Save Backups", onFail = { flow.failed() }) {
+            val fresh = freshView(view)
+            ui { flow.host.open(backupsHome(flow, fresh)) }
         }
     }
 
-    private fun backupsHome(view: BackupsView, onClosed: () -> Unit) {
-        val message = StringBuilder("Saves for ${view.game.title} (${view.game.core}). ")
-        message.append("${view.list.size} backup${if (view.list.size == 1) "" else "s"}.")
-        if (view.playing) message.append(" Backups are of the save as last saved.")
-        if (!view.inSaveFolder) {
-            message.append(" Kept in slot.'s own storage; lost if slot. is uninstalled without keeping data.")
-        }
-        screen("SAVE BACKUPS", message.toString(), onExit = onClosed) {
-            go("BACK UP NOW") { backUpNow(view, onClosed) }
-            if (view.list.isNotEmpty()) go("BACKUPS (${view.list.size})") { backupsList(view, 0, onClosed) }
-            // 3.0.20 (U5): RESTORE AUTOSAVE, SYNC THIS GAME and CLOUD COPIES live in one submenu so CLOSE always fits.
-            val hand = try {
-                cloud?.handActions(view.game) == true
-            } catch (e: Exception) {
-                false
+    /**
+     * A change to the backups from [page]: [change] on the game loader, then the menu, read again. The notices are
+     * [change]'s own, so they show whether or not the page is still up.
+     */
+    private fun changeBackups(flow: BackupsFlow, view: BackupsView, page: SlotPage?, what: String, change: () -> Unit) {
+        val host = flow.host
+        // Asked before the work: a destroyed screen takes the window, and no new one is opened.
+        busyWork(host, what, onFail = { flow.end() }) {
+            change()
+            val fresh = freshView(view)
+            ui {
+                if (host.isShowing && (page == null || host.isCurrent(page))) host.open(backupsHome(flow, fresh))
             }
-            if (view.autosaves > 0 || hand) go("CLOUD AND AUTOSAVES...") { cloudMenu(view, hand, onClosed) }
-            var exitButton: TextView? = null
-            exitButton = stay(SaveUiText.exitLabel(saves.exitSnapshotEnabled())) {
+        }
+    }
+
+    private fun backupsHome(flow: BackupsFlow, view: BackupsView): SlotPage {
+        val hook = cloud
+        val hand = try {
+            hook?.handActions(view.game) == true
+        } catch (e: Exception) {
+            false
+        }
+        // G5: pause or resume this game's cloud sync (saves and states). Pausing only skips.
+        val pause = try {
+            hook?.pauseLabel(view.game)
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud sync row unavailable", e)
+            null
+        }
+        val state = SavePages.BackupsHome(view.game, view.playing, view.list.size, view.inSaveFolder, view.autosaves,
+            hand, saves.exitSnapshotEnabled(), pause)
+        lateinit var page: SlotPage
+        page = SavePages.backups(
+            state,
+            backUpNow = { backUpNow(flow, view, page) },
+            list = { open(backupsList(flow, view, 0)) },
+            // 3.0.20 (U5): RESTORE AUTOSAVE, SYNC THIS GAME and CLOUD COPIES live in one submenu.
+            cloud = { open(cloudMenu(flow, view, hand)) },
+            toggleExit = {
                 saves.setExitSnapshot(!saves.exitSnapshotEnabled())
-                exitButton?.text = SaveUiText.exitLabel(saves.exitSnapshotEnabled())
-            }
-            // G5: pause or resume this game's cloud sync (saves and states). Pausing only skips.
-            val hook = cloud
-            val pauseLabel = try {
-                hook?.pauseLabel(view.game)
-            } catch (e: Exception) {
-                Log.w(TAG, "Cloud sync row unavailable", e)
-                null
-            }
-            if (hook != null && pauseLabel != null) {
-                var pauseButton: TextView? = null
-                pauseButton = stay(pauseLabel) {
-                    try {
-                        pauseButton?.text = hook.togglePause(view.game)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Cloud sync pause failed", e)
-                    }
+                state.backUpOnExit = saves.exitSnapshotEnabled()
+            },
+            togglePause = {
+                try {
+                    hook?.let { state.pause = it.togglePause(view.game) }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cloud sync pause failed", e)
                 }
-            }
-            go("CLOSE") { onClosed() }
-        }
+            },
+        )
+        return page
     }
 
     /** 3.0.20 (U5): the per-game cloud actions and the autosave backups. */
-    private fun cloudMenu(view: BackupsView, hand: Boolean, onClosed: () -> Unit) {
+    private fun cloudMenu(flow: BackupsFlow, view: BackupsView, hand: Boolean): SlotPage {
         val hook = cloud
-        val back = { reloadHome(view, onClosed) }
-        screen("CLOUD AND AUTOSAVES", "${view.game.title}: per-game cloud actions (any Sync Mode once a server is set) and the autosave backups on this device.",
-            onExit = back) {
-            if (view.autosaves > 0) {
-                go("RESTORE AUTOSAVE (${view.autosaves})") {
+        val back = { reloadHome(flow, view) }
+        return SavePages.cloudMenu(
+            view.game.title, view.autosaves, hook != null && hand,
+            restoreAutosave = {
+                flow.handOver {
                     try {
                         hook?.openAutosaves(view.game, view.playing, back) ?: back()
                     } catch (e: Exception) {
@@ -719,17 +892,14 @@ internal class SaveUi(
                         back()
                     }
                 }
-            }
-            if (hook != null && hand) {
-                go("SYNC THIS GAME") { hook.syncThisGame(view.game, view.playing, back) }
-                go("CLOUD COPIES") { hook.cloudCopies(view.game, view.playing, back) }
-            }
-            go("BACK") { back() }
-        }
+            },
+            syncThisGame = { flow.handOver { hook?.syncThisGame(view.game, view.playing, back) } },
+            cloudCopies = { flow.handOver { hook?.cloudCopies(view.game, view.playing, back) } },
+        )
     }
 
-    private fun backUpNow(view: BackupsView, onClosed: () -> Unit) {
-        work("the backup", onFail = onClosed) {
+    private fun backUpNow(flow: BackupsFlow, view: BackupsView, page: SlotPage) {
+        changeBackups(flow, view, page, "the backup") {
             val outcome = saves.backups.before(view.game, BackupReason.MANUAL)
             toast(
                 when (outcome) {
@@ -739,55 +909,27 @@ internal class SaveUi(
                     is BackupOutcome.Failed -> "Couldn't back up: ${outcome.message}"
                 },
             )
-            reloadHome(view, onClosed)
         }
     }
 
-    private fun backupsList(view: BackupsView, page: Int, onClosed: () -> Unit) {
-        val pages = SaveUiText.pageCount(view.list.size, SaveUiText.BACKUP_ROWS_PER_PAGE)
-        val shown = SaveUiText.page(view.list, page, SaveUiText.BACKUP_ROWS_PER_PAGE)
-        screen(
-            "BACKUPS",
-            "${view.game.title}: page ${page + 1} of $pages. Newest first.",
-            onExit = { backupsHome(view, onClosed) },
-        ) {
-            for (info in shown) {
-                go(SaveUiText.backupRow(info, timeText(info.createdMs))) { backupEntry(view, info, page, onClosed) }
-            }
-            if (page + 1 < pages) go("NEXT PAGE") { backupsList(view, page + 1, onClosed) }
-            go("BACK") { backupsHome(view, onClosed) }
-        }
-    }
+    private fun backupsList(flow: BackupsFlow, view: BackupsView, page: Int): SlotPage = SavePages.backupList(
+        view.game.title, view.list, page, { timeText(it) },
+        entry = { info -> open(backupEntry(flow, view, info)) },
+        next = { replace(backupsList(flow, view, page + 1)) },
+    )
 
-    private fun backupEntry(view: BackupsView, info: BackupInfo, page: Int, onClosed: () -> Unit) {
-        val back = { backupsList(view, page, onClosed) }
-        val detail = "${SaveUiText.backupRow(info, timeText(info.createdMs))}\n" +
-            "${info.files.size} file${if (info.files.size == 1) "" else "s"}, ${SaveUiText.sizeText(info.totalSize)}."
-        screen("BACKUP", detail, onExit = back) {
-            go("RESTORE") {
-                if (view.playing || isPlaying()) {
-                    toast(SaveUiText.BLOCKED_RESTORE)
-                    backupEntry(view, info, page, onClosed)
-                } else {
-                    confirmRestore(view, info, page, onClosed)
-                }
-            }
-            go("RENAME") { renameBackup(view, info, page, onClosed) }
-            go("DELETE") { confirmDelete(view, info, page, onClosed) }
-            go("BACK") { back() }
-        }
-    }
+    private fun backupEntry(flow: BackupsFlow, view: BackupsView, info: BackupInfo): SlotPage = SavePages.backup(
+        info, timeText(info.createdMs),
+        restore = {
+            if (view.playing || isPlaying()) toast(SaveUiText.BLOCKED_RESTORE)
+            else open(confirmRestore(flow, view, info))
+        },
+        rename = { open(renameBackup(flow, view, info)) },
+        delete = { open(confirmDelete(flow, view, info)) },
+    )
 
-    private fun confirmRestore(view: BackupsView, info: BackupInfo, page: Int, onClosed: () -> Unit) {
-        screen(
-            "RESTORE BACKUP",
-            "Put this backup back as the save of ${view.game.title}? The save it has now is backed up first, so you can undo this.",
-            onExit = { backupEntry(view, info, page, onClosed) },
-        ) {
-            go("RESTORE") { doRestore(view, info, onClosed) }
-            go("CANCEL") { backupEntry(view, info, page, onClosed) }
-        }
-    }
+    private fun confirmRestore(flow: BackupsFlow, view: BackupsView, info: BackupInfo): SlotPage =
+        SavePages.confirmRestore(view.game.title) { doRestore(flow, view, info) }
 
     private fun candidateOf(game: LibraryGame, info: BackupInfo): Candidate? {
         val srm = info.files.firstOrNull { it.ext == SaveKinds.PRIMARY_EXT } ?: return null
@@ -802,21 +944,18 @@ internal class SaveUi(
         )
     }
 
-    private fun doRestore(view: BackupsView, info: BackupInfo, onClosed: () -> Unit) {
-        work("the restore", onFail = onClosed) {
+    private fun doRestore(flow: BackupsFlow, view: BackupsView, info: BackupInfo) {
+        changeBackups(flow, view, null, "the restore") {
             if (isPlaying()) {
                 toast(SaveUiText.BLOCKED_RESTORE)
-                reloadHome(view, onClosed)
-                return@work
+                return@changeBackups
             }
             val candidate = candidateOf(view.game, info)
             if (candidate == null) {
                 toast("This backup has no main save file to restore.")
-                reloadHome(view, onClosed)
-                return@work
+                return@changeBackups
             }
             toast(describeRestore(saves.restore.restore(view.game, candidate, saves.backupSource)))
-            reloadHome(view, onClosed)
         }
     }
 
@@ -827,36 +966,22 @@ internal class SaveUi(
             if (result.partial) " Some files were written; the earlier save is in the backups." else ""
     }
 
-    private fun renameBackup(view: BackupsView, info: BackupInfo, page: Int, onClosed: () -> Unit) {
-        screen("RENAME BACKUP", "", onExit = { backupEntry(view, info, page, onClosed) }) {
-            val field = dialog.addInput("NAME", "Backup name")
-            field.setText(info.label)
-            go("SAVE NAME") {
-                val name = field.text.toString().trim()
-                work("the rename", onFail = onClosed) {
-                    if (!saves.backups.rename(info.id, name)) toast("Couldn't rename that backup.")
-                    reloadHome(view, onClosed)
-                }
+    private fun renameBackup(flow: BackupsFlow, view: BackupsView, info: BackupInfo): SlotPage {
+        var typed = info.label
+        return SavePages.rename({ typed }, { typed = it }) {
+            val name = typed.trim()
+            changeBackups(flow, view, null, "the rename") {
+                if (!saves.backups.rename(info.id, name)) toast("Couldn't rename that backup.")
             }
-            go("CANCEL") { backupEntry(view, info, page, onClosed) }
         }
     }
 
-    private fun confirmDelete(view: BackupsView, info: BackupInfo, page: Int, onClosed: () -> Unit) {
-        screen(
-            "DELETE BACKUP",
-            "Delete this backup of ${view.game.title}? Your current save is not touched.",
-            onExit = { backupEntry(view, info, page, onClosed) },
-        ) {
-            go("CANCEL") { backupEntry(view, info, page, onClosed) }
-            go("DELETE") {
-                work("the delete", onFail = onClosed) {
-                    if (!saves.backups.delete(info.id)) toast("Couldn't delete that backup.")
-                    reloadHome(view, onClosed)
-                }
+    private fun confirmDelete(flow: BackupsFlow, view: BackupsView, info: BackupInfo): SlotPage =
+        SavePages.confirmDelete(view.game.title) {
+            changeBackups(flow, view, null, "the delete") {
+                if (!saves.backups.delete(info.id)) toast("Couldn't delete that backup.")
             }
         }
-    }
 
     // --- Restore on launch ---------------------------------------------------------------------
 
@@ -917,47 +1042,11 @@ internal class SaveUi(
         }
     }
 
-    private fun askUseCopy(game: LibraryGame, candidate: Candidate): Boolean {
-        val ready = CountDownLatch(1)
-        val use = AtomicBoolean(false)
-        val shown = AtomicReference<Screen?>(null)
-        ui {
-            if (!alive()) {
-                ready.countDown()
-            } else {
-                try {
-                    val s = Screen(
-                        "NO SAVE FOUND",
-                        "No save found for ${game.title}. Use the copy from ${candidate.label}?",
-                        onExit = { ready.countDown() },
-                    )
-                    s.go("USE IT") {
-                        use.set(true)
-                        ready.countDown()
-                    }
-                    s.go("START WITHOUT") { ready.countDown() }
-                    shown.set(s)
-                    s.show()
-                } catch (e: Exception) {
-                    Log.e(TAG, "Cannot open the restore question", e)
-                    ready.countDown()
-                }
-            }
+    /** BLOCKS (game loader). No answer starts the game without restoring: nothing is lost either way. */
+    private fun askUseCopy(game: LibraryGame, candidate: Candidate): Boolean =
+        SlotAsk.blocking(activity, none = false) { answer ->
+            SavePages.noSaveFound(game.title, candidate.label, use = { answer(true) }, without = { answer(false) })
         }
-        // No answer starts the game without restoring: nothing is lost either way.
-        val answered = ready.await(120L, TimeUnit.SECONDS)
-        if (!answered) {
-            // The question goes away with the timeout, so it is not left over the game.
-            ui {
-                try {
-                    shown.getAndSet(null)?.dialog?.dismiss()
-                } catch (e: Exception) {
-                    Log.w(TAG, "Cannot close the restore question", e)
-                }
-            }
-        }
-        return answered && use.get()
-    }
 
     // --- Exit and Reset hooks ------------------------------------------------------------------
 
@@ -1000,7 +1089,11 @@ internal class SaveUi(
 
     // --- Use a saves folder next to my games ---------------------------------------------------
 
-    private class PendingSibling(val proposal: SiblingProposal, val setSaveFolder: (Uri) -> Unit)
+    private class PendingSibling(
+        val proposal: SiblingProposal,
+        val setSaveFolder: (Uri) -> Unit,
+        val host: SlotPageHost,
+    )
 
     private var pendingSibling: PendingSibling? = null
 
@@ -1030,7 +1123,7 @@ internal class SaveUi(
             if (best == null) {
                 val why = proposals.refused.firstOrNull()?.message
                     ?: "Choose your ROM folder first (Library > Choose ROM Folder)."
-                screen("SAVES FOLDER", why) { go("CLOSE") {} }
+                ui { pages().open(SavePages.message("save-sibling-none", "SAVES FOLDER", why, row = "CLOSE")) }
                 return@work
             }
             ui { siblingIntro(best, setSaveFolder) }
@@ -1042,14 +1135,13 @@ internal class SaveUi(
         message.append("On the next screen pick \"${SaveFolders.shortName(best.parentDocId)}\" and tap USE THIS FOLDER. ")
         message.append("slot. then keeps saves in \"${best.name}\" beside your ROM folder and copies its own current saves and the saves already next to your games there, never moving them.")
         best.warning?.let { message.append(' ').append(it) }
-        screen("SAVES NEXT TO MY GAMES", message.toString()) {
-            go("CHOOSE FOLDER") { chooseParentTree(best, setSaveFolder) }
-            go("CANCEL") {}
-        }
+        val host = pages()
+        host.open(SavePages.siblingIntro(message.toString()) { chooseParentTree(best, setSaveFolder, host) })
     }
 
-    private fun chooseParentTree(best: SiblingProposal, setSaveFolder: (Uri) -> Unit) {
-        pendingSibling = PendingSibling(best, setSaveFolder)
+    private fun chooseParentTree(best: SiblingProposal, setSaveFolder: (Uri) -> Unit, host: SlotPageHost) {
+        host.busy = true
+        pendingSibling = PendingSibling(best, setSaveFolder, host)
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -1070,26 +1162,33 @@ internal class SaveUi(
             activity.startActivityForResult(intent, PARENT_TREE_REQUEST)
         } catch (e: ActivityNotFoundException) {
             pendingSibling = null
+            host.busy = false
             toast(NoticeKind.PROBLEM, "Couldn't open the folder picker")
         }
     }
 
     private fun planSibling(pending: PendingSibling, tree: Uri) {
-        work("the saves folder") {
+        val host = pending.host
+        val working = progress(host, "SAVES NEXT TO MY GAMES", "Looking for saves...")
+        work("the saves folder", onFail = { host.close() }) {
+            fun stop(title: String) {
+                toast(title)
+                ui { host.close() }
+            }
             if (isPlaying()) {
-                toast(SaveUiText.EJECT_FIRST)
+                stop(SaveUiText.EJECT_FIRST)
                 return@work
             }
             val resolver = activity.contentResolver
             val parent = SafSaveStore(resolver, tree)
             val name = pending.proposal.name
             if (!parent.mkdirs(name)) {
-                toast(NoticeKind.PROBLEM, "Couldn't create the \"$name\" folder")
+                stop(SaveUiText.notice(NoticeKind.PROBLEM, "Couldn't create the \"$name\" folder"))
                 return@work
             }
             val destUri = parent.documentUri(name)
             if (destUri == null) {
-                toast(NoticeKind.PROBLEM, "Couldn't open the \"$name\" folder")
+                stop(SaveUiText.notice(NoticeKind.PROBLEM, "Couldn't open the \"$name\" folder"))
                 return@work
             }
             val dest = saves.locator.store(destUri.toString())
@@ -1113,29 +1212,32 @@ internal class SaveUi(
                 if (root == null) null else RetroArchStorage.lastSynced(activity.filesDir, root, key.core, fileName)
             }
             val plan = SiblingSavesFolder.buildPlan(sources, dest, saves.library(), records)
-            ui { siblingConfirm(pending, destUri, plan) }
+            ui { siblingConfirm(pending, working, destUri, plan) }
         }
     }
 
-    private fun siblingConfirm(pending: PendingSibling, destUri: Uri, plan: SiblingPlan) {
+    /** UI thread. */
+    private fun siblingConfirm(pending: PendingSibling, working: SlotPage, destUri: Uri, plan: SiblingPlan) {
         val other = plan.count(SiblingAction.CONFLICT_NO_GAME) + plan.count(SiblingAction.DUPLICATE_SOURCE) +
             plan.count(SiblingAction.UNREADABLE)
         val message = SaveUiText.siblingSummary(
             plan.toWrite, plan.count(SiblingAction.SAME), plan.count(SiblingAction.KEEP_EXISTING_NEWER),
             other, plan.isEmpty, plan.count(SiblingAction.SLOT_COPY_WINS), plan.count(SiblingAction.CHANGED_OUTSIDE),
         )
-        screen("SAVES NEXT TO MY GAMES", message) {
-            go(if (plan.isEmpty) "USE THIS FOLDER" else "USE IT AND COPY") { applySibling(pending, destUri, plan) }
-            go("CANCEL") {}
-        }
+        val replaces = plan.count(SiblingAction.REPLACE_AFTER_BACKUP) > 0
+        val page = SavePages.siblingConfirm(message, plan.isEmpty, replaces) { applySibling(pending, destUri, plan) }
+        after(pending.host, working, page) {}
     }
 
     private fun applySibling(pending: PendingSibling, destUri: Uri, plan: SiblingPlan) {
-        work("the saves folder") {
+        val host = pending.host
+        val working = progress(host, "SAVES NEXT TO MY GAMES", "Copying saves...")
+        work("the saves folder", onFail = { host.close() }) {
             // A running game rewrites its private copy (a source here) and exports to the old
             // folder on eject: switching folders under it is never done.
             if (isPlaying()) {
                 toast(SaveUiText.EJECT_FIRST)
+                ui { host.close() }
                 return@work
             }
             // The setting must point at the new folder before the copy: replaced saves are backed
@@ -1144,7 +1246,9 @@ internal class SaveUi(
             val dest = saves.locator.store(destUri.toString())
             val report = SiblingSavesFolder.apply(plan, dest, saves.backups)
             Log.i(TAG, "Saves folder next to the games: ${report.summary()}")
-            toast(report.summary())
+            val page = SavePages.result("save-sibling-done", "SAVES COPIED", SaveUiText.siblingNote(report),
+                SaveUiText.siblingRows(report), SaveUiText.siblingWhy(report))
+            ui { after(host, working, page) { toast(report.summary()) } }
         }
     }
 
@@ -1159,17 +1263,22 @@ internal class SaveUi(
                 val pending = pendingExport
                 pendingExport = null
                 if (pending != null) {
-                    if (ok && uri != null) runExport(uri, pending) else pending.then()
+                    // Cancelled: the page is still up, on the row that opened the picker.
+                    if (ok && uri != null) runExport(uri, pending) else pending.host.busy = false
                 }
                 return true
             }
             IMPORT_REQUEST -> {
-                if (ok && uri != null) planImport(uri)
+                val waiting = pendingImport
+                pendingImport = null
+                // A zip picked after slot. was restarted still gets its plan, in a new window.
+                if (ok && uri != null) planImport(waiting ?: pages(), uri) else waiting?.busy = false
                 return true
             }
             PARENT_TREE_REQUEST -> {
                 val pending = pendingSibling
                 pendingSibling = null
+                if (pending != null && !(ok && uri != null)) pending.host.busy = false
                 if (pending != null && ok && uri != null) {
                     try {
                         activity.contentResolver.takePersistableUriPermission(
@@ -1180,6 +1289,7 @@ internal class SaveUi(
                     } catch (e: SecurityException) {
                         Log.w(TAG, "No permission for the chosen folder", e)
                         toast(NoticeKind.PROBLEM, "Couldn't use that folder", "Choose it again")
+                        pending.host.close()
                     }
                 }
                 return true
@@ -1189,11 +1299,11 @@ internal class SaveUi(
     }
 
     companion object {
-        /** Different saves named in the import dialog; the rest are counted. */
+        /** Different saves named in the import plan; the rest are counted. */
         private const val MAX_DIFFERENT_LINES = 4
         private const val TAG = "SlotSaves"
 
-        /** 3.0.20 (K): "needs your choice" games listed as buttons on the Clean Up screen (the rest next time). */
+        /** 3.0.20 (K): "needs your choice" games listed as rows on the Clean Up page (the rest next time). */
         private const val MAX_CHOICE_ROWS = 6
         const val EXPORT_REQUEST = 4760
         const val IMPORT_REQUEST = 4761
