@@ -2,7 +2,18 @@
 use crate::{GfxError, Surface};
 use libloading::Library;
 use std::ffi::{c_char, c_void, CString};
+use std::sync::{Mutex, MutexGuard};
 type Ptr = *mut c_void;
+
+/// Every fixture shares the process's one surfaceless `EGLDisplay`, and `eglTerminate` tears it down for
+/// all of them, so tests running in parallel failed to create contexts or corrupted the heap. This counts
+/// the live fixtures (only the last one terminates) and serialises set-up and tear-down.
+static LIVE: Mutex<usize> = Mutex::new(0);
+
+fn live() -> MutexGuard<'static, usize> {
+    // A test that panicked during set-up must not fail every test after it.
+    LIVE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub struct TestEgl {
     lib: Library,
@@ -18,6 +29,7 @@ impl Default for TestEgl {
 
 impl TestEgl {
     pub fn new() -> Self {
+        let mut count_guard = live();
         unsafe {
             let lib = Library::new("libEGL.so.1").expect("Mesa EGL must be installed");
             let platform = lib
@@ -77,6 +89,8 @@ impl TestEgl {
                 surface,
                 context,
             };
+            *count_guard += 1;
+            drop(count_guard); // Drop takes the lock, should make-current panic.
             result.make_current().unwrap();
             result
         }
@@ -84,6 +98,7 @@ impl TestEgl {
 
     /// OpenGL ES 3.x surfaceless context (for ES-only shader work). `new()` stays desktop GL 3.3.
     pub fn new_es() -> Self {
+        let mut count_guard = live();
         unsafe {
             let lib = Library::new("libEGL.so.1").expect("Mesa EGL must be installed");
             let platform = lib
@@ -122,6 +137,8 @@ impl TestEgl {
                 surface: std::ptr::null_mut(),
                 context,
             };
+            *count_guard += 1;
+            drop(count_guard); // Drop takes the lock, should make-current panic.
             result.make_current().unwrap();
             result
         }
@@ -157,6 +174,8 @@ impl Surface for TestEgl {
 }
 impl Drop for TestEgl {
     fn drop(&mut self) {
+        let mut count_guard = live();
+        *count_guard -= 1;
         unsafe {
             self.lib
                 .get::<unsafe extern "C" fn(Ptr, Ptr, Ptr, Ptr) -> u32>(b"eglMakeCurrent\0")
@@ -172,9 +191,11 @@ impl Drop for TestEgl {
             self.lib
                 .get::<unsafe extern "C" fn(Ptr, Ptr) -> u32>(b"eglDestroySurface\0")
                 .unwrap()(self.display, self.surface);
-            self.lib
-                .get::<unsafe extern "C" fn(Ptr) -> u32>(b"eglTerminate\0")
-                .unwrap()(self.display);
+            if *count_guard == 0 {
+                self.lib
+                    .get::<unsafe extern "C" fn(Ptr) -> u32>(b"eglTerminate\0")
+                    .unwrap()(self.display);
+            }
         }
     }
 }
