@@ -318,6 +318,9 @@ internal interface SaveBackupsCloud {
      */
     fun cloudFirstAtLaunch(game: LibraryGame): MissingAnswer = MissingAnswer.WITHOUT
 
+    /** The save of each of [games] was replaced outside a launch (a backup restored, an import): sync looks at them again. */
+    fun savesReplaced(games: List<LibraryGame>) {}
+
     /** 3.0.20 (A): the launch restored a mirror/backup copy (not the cloud's) for [game]. */
     fun restoredLocalCopyAtLaunch(game: LibraryGame) {}
 
@@ -759,6 +762,7 @@ internal class SaveUi(
             for (game in result.games) {
                 if (game.message.isNotEmpty()) Log.i(TAG, "Import ${game.game.title}: ${game.status} ${game.message}")
             }
+            savesReplaced(result.games.filter { it.written.isNotEmpty() }.map { it.game })
             val summary = SaveUiText.importDone(
                 result.filesWritten, result.gamesImported, result.skipped.size, result.failed.size, result.changed.size,
             )
@@ -995,6 +999,7 @@ internal class SaveUi(
             val why = (result as? RestoreResult.Done)?.warning ?: (result as? RestoreResult.Failed)?.message
             if (why != null) Log.w(TAG, "Restore of a backup of ${view.game.title}: $why")
             toast(SaveUiText.restored(result))
+            if (result is RestoreResult.Done) savesReplaced(listOf(view.game))
         }
     }
 
@@ -1014,6 +1019,15 @@ internal class SaveUi(
                 if (!saves.backups.delete(info.id)) toast(SaveUiText.DELETE_FAILED)
             }
         }
+
+    private fun savesReplaced(games: List<LibraryGame>) {
+        if (games.isEmpty()) return
+        try {
+            cloud?.savesReplaced(games)
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud sync not told about replaced saves", e)
+        }
+    }
 
     // --- Restore on launch ---------------------------------------------------------------------
 

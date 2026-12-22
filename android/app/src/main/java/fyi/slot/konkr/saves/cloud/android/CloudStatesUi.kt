@@ -56,6 +56,8 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import fyi.slot.konkr.saves.cloud.Redact
+import fyi.slot.konkr.sync.SyncActivity
+import fyi.slot.konkr.sync.SyncWork
 import fyi.slot.konkr.ui.SlotAsk
 import fyi.slot.konkr.ui.SlotNotice
 import fyi.slot.konkr.ui.SlotPageHost
@@ -663,9 +665,11 @@ internal class CloudStatesUi(
         machine.begin()
         val queued = background(what, budgetMs) {
             var report: StateReport? = null
+            val token = SyncActivity.begin(SyncWork.Listing)
             try {
                 report = work()?.let { r -> machine.trackedStates(whole) { r } }
             } finally {
+                token.end()
                 machine.abort()
                 done(report)
             }
@@ -736,12 +740,17 @@ internal class CloudStatesUi(
     /** ST6: the states of games that just got their save (network thread, inside a run; every mode but OFF). Null: states are not synced. */
     fun pullFor(games: Collection<LibraryGame>): StateReport? = if (!enabled || games.isEmpty()) null else engine()?.pullFor(games)
 
-    /** After an answer to a question about [game]'s save that was about its state too: its state follows at once. */
-    fun lookAt(game: LibraryGame) {
+    /**
+     * The save of each of [games] is another one after an answer or a restore: their states are looked at again. Never
+     * through the eject's calls: only an eject or a sleep may pair a state with a save.
+     */
+    fun lookAt(games: Collection<LibraryGame>) {
         if (!statePrefs.syncStates) return
-        report("state after a choice", whole = false, done = { changed() }) {
+        report("states of changed saves", whole = false, done = { changed() }) {
             byHand {
-                engine(anyMode = true)?.syncAll(LibraryIndex(listOf(current(game) ?: return@byHand null)), automatic = false)?.also { keepStatus(it) }
+                val now = games.mapNotNull { current(it) }
+                if (now.isEmpty()) null
+                else engine(anyMode = true)?.syncChanged(LibraryIndex(now), now.toSet(), automatic = false)?.also { keepStatus(it) }
             }
         }
     }
@@ -821,6 +830,13 @@ internal class CloudStatesUi(
             val moved = engine()?.movedOn(game)
             if (moved != null && isPlaying()) toast(CloudNotices.playedOn(moved.device))
         }
+    }
+
+    /** This device has a resume state of [game] (game loader). */
+    fun hasStateHere(game: LibraryGame): Boolean = try {
+        enabled && local.stat(game) != null
+    } catch (e: IOException) {
+        false
     }
 
     // --- the launch (ST5) --------------------------------------------------------------------------------

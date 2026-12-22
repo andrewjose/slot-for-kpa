@@ -208,6 +208,12 @@ internal class CloudAuto(
         refresh()
     }
 
+    /** Something changed here outside a game: send it now rather than at the next trigger. */
+    fun lookNow() = post {
+        settled = false
+        if (front && env.automatic && !env.playing() && env.network().any) start(full = false) else refresh()
+    }
+
     /** What is owed may be something else now (an answer, an option). */
     fun recount() = post { refresh() }
 

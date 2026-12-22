@@ -599,6 +599,10 @@ internal object CloudUiText {
     /** 3.0.20 (G): the Cloud Saves page's "last launch check" line (stored as [CloudPrefs.lastLaunchCheck]). */
     fun launchCheckLine(time: String, title: String, result: String): String = "Last launch check $time, $title: $result"
 
+    /** T6: a state another device announced over ten minutes ago: a line in Help. */
+    fun lateState(device: String, game: String): String =
+        "${device.ifBlank { "Another device" }} has not sent its save state of $game yet."
+
     /** 3.0.20 (G): the result part of [launchCheckLine]. */
     fun launchResult(why: NotCheckedWhy?, budgetMs: Long): String = when (why) {
         null -> "checked"

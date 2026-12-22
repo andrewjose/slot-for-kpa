@@ -68,6 +68,8 @@ internal class Owed(
     val late: List<StateAnnounced> = emptyList(),
     /** One that was announced a moment ago: worth another look soon. */
     val expected: Boolean = false,
+    /** Of [byItself]: saves and states of this device that are to be sent. */
+    val unsent: Int = 0,
 ) {
     val nothing: Boolean get() = byItself == 0 && waiting.isEmpty() && !notSent
 }
@@ -100,6 +102,7 @@ internal object CloudOwed {
         val saves = here(f.unsentSaves) - asked
         val states = here(f.states.unsent) - asked - stateQuestions
         var own = f.wanted
+        val unsent = if (f.automatic && !f.settled) saves.size + states.size else 0
         if (f.automatic) {
             if (f.settled) {
                 wait(saves) { WaitItem.Stuck(it, state = false) }
@@ -109,7 +112,7 @@ internal object CloudOwed {
                     waiting.add(if (reason != null) WaitItem.Need(reason) else WaitItem.Stuck(f.library.getValue(id), state = true))
                 }
             } else {
-                own += saves.size + states.size
+                own += unsent
                 own += (here(f.states.newer) + here(f.states.downloaded) - asked - stateQuestions).size
             }
         }
@@ -118,7 +121,7 @@ internal object CloudOwed {
         if (f.automatic) own += expected.size
         if (own == 0 && f.retry) own = 1
         return Owed(own, waiting, notSent = !f.automatic && (saves.isNotEmpty() || states.isNotEmpty()), late = late,
-            expected = f.automatic && expected.isNotEmpty())
+            expected = f.automatic && expected.isNotEmpty(), unsent = unsent)
     }
 }
 
