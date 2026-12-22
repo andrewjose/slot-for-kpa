@@ -50,6 +50,8 @@ import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import fyi.slot.konkr.ui.Notice
+import fyi.slot.konkr.ui.NoticeKind
 import fyi.slot.konkr.ui.SlotNotice
 
 /** Texts and paging that need no Android classes (unit-tested). */
@@ -59,6 +61,21 @@ internal object SaveUiText {
     const val IMPORT_SOURCES = "Import from a slot. saves zip, or from RetroArch saves found beside your games " +
         "(named after the ROM, like Tetris.srm). You see what would change before anything is written."
     const val LOOSE_TITLE = "FOUND BESIDE YOUR GAMES"
+
+    /** A notice in the banner's wire form (TOASTS.md 4.5): kind, no topic, title, hint. */
+    fun notice(kind: NoticeKind, title: String, hint: String = ""): String =
+        listOf(kind.code, "", title, hint).joinToString(Notice.SEPARATOR.toString())
+
+    /** Refused while a game runs (TOASTS.md section 6, kind E). */
+    val EJECT_FIRST: String = notice(NoticeKind.PROBLEM, "Eject the game first")
+
+    /**
+     * The toast when the ROM folders hold no usable loose saves. With no name that fits several games or
+     * another folder it is a notice; with reasons it stays the text of [looseNoneFound] (a page, not yet).
+     */
+    fun looseNoneNotice(ambiguous: Int, otherFolder: Int = 0): String =
+        if (ambiguous == 0 && otherFolder == 0) notice(NoticeKind.NOTICE, "No saves found beside your games")
+        else looseNoneFound(ambiguous, otherFolder)
 
     /** The toast when the ROM folders hold no usable loose saves. */
     fun looseNoneFound(ambiguous: Int, otherFolder: Int = 0): String {
@@ -80,13 +97,15 @@ internal object SaveUiText {
     }
     const val BACKUP_ROWS_PER_PAGE = 3
 
-    fun exportDone(saves: Int, states: Int, notes: Int): String {
-        if (saves == 0 && states == 0) return "No saves were found to export."
+    /** The export result, a notice (kind N); the notes count goes on line 2. */
+    fun exportNotice(saves: Int, states: Int, notes: Int): String {
+        if (saves == 0 && states == 0) return notice(NoticeKind.NOTICE, "No saves were found to export")
         val parts = ArrayList<String>()
         parts.add("$saves save${if (saves == 1) "" else "s"}")
         if (states > 0) parts.add("$states state${if (states == 1) "" else "s"}")
-        val text = "Exported " + parts.joinToString(" and ") + "."
-        return if (notes > 0) "$text See the debug log for $notes note${if (notes == 1) "" else "s"}." else text
+        val title = "Exported " + parts.joinToString(" and ")
+        val hint = if (notes > 0) "See the Debug Log for $notes note${if (notes == 1) "" else "s"}" else ""
+        return notice(NoticeKind.NOTICE, title, hint)
     }
 
     fun importDone(filesWritten: Int, gamesImported: Int, skipped: Int, failed: Int, changed: Int = 0): String {
@@ -228,6 +247,9 @@ internal class SaveUi(
         if (alive()) SlotNotice.show(text)
     }
 
+    /** A notice of [kind] in the banner's wire form: a title, and a hint on line 2 when there is one. */
+    private fun toast(kind: NoticeKind, title: String, hint: String = "") = toast(SaveUiText.notice(kind, title, hint))
+
     /** Runs [block] on the game loader; an exception is logged and toasted, then [onFail] runs on the UI thread. */
     private fun work(what: String, onFail: () -> Unit = {}, block: () -> Unit) {
         gameLoader.execute {
@@ -235,7 +257,7 @@ internal class SaveUi(
                 block()
             } catch (e: Exception) {
                 Log.e(TAG, "$what failed", e)
-                toast("Something went wrong with $what. No save was deleted.")
+                toast(SaveUiText.notice(NoticeKind.PROBLEM, "Something went wrong", "No save was deleted. See the Debug Log"))
                 ui { onFail() }
             }
         }
@@ -320,7 +342,7 @@ internal class SaveUi(
             activity.startActivityForResult(intent, EXPORT_REQUEST)
         } catch (e: ActivityNotFoundException) {
             pendingExport = null
-            toast("Couldn't open the file picker.")
+            toast(NoticeKind.PROBLEM, "Couldn't open the file picker")
             then()
         }
     }
@@ -333,13 +355,13 @@ internal class SaveUi(
                 out.buffered().use { saves.exporter().export(it, ExportOptions(includeStates = pending.includeStates)) }
             } catch (e: IOException) {
                 Log.w(TAG, "Export failed", e)
-                toast("Couldn't write the zip: ${e.message ?: "error"}")
+                toast(NoticeKind.PROBLEM, "Couldn't write the zip", e.message ?: "error")
                 ui { pending.then() }
                 return@work
             }
             for (note in result.warnings) Log.i(TAG, "Export note: $note")
             for (name in result.ambiguousLoose) Log.i(TAG, "Export skipped (fits several games): $name")
-            toast(SaveUiText.exportDone(result.saves, result.states, result.warnings.size + result.ambiguousLoose.size))
+            toast(SaveUiText.exportNotice(result.saves, result.states, result.warnings.size + result.ambiguousLoose.size))
             ui { pending.then() }
         }
     }
@@ -353,7 +375,7 @@ internal class SaveUi(
      */
     fun importSaves() {
         if (isPlaying()) {
-            toast(SaveUiText.BLOCKED_IMPORT)
+            toast(SaveUiText.EJECT_FIRST)
             return
         }
         screen("IMPORT SAVES", SaveUiText.IMPORT_SOURCES) {
@@ -485,7 +507,7 @@ internal class SaveUi(
             @Suppress("DEPRECATION")
             activity.startActivityForResult(intent, IMPORT_REQUEST)
         } catch (e: ActivityNotFoundException) {
-            toast("Couldn't open the file picker.")
+            toast(NoticeKind.PROBLEM, "Couldn't open the file picker")
         }
     }
 
@@ -497,7 +519,7 @@ internal class SaveUi(
             for (w in scan.warnings) Log.i(TAG, "Saves beside the games: $w")
             for (p in scan.otherFolder) Log.i(TAG, "Saves beside the games: $p fits only a game in another folder")
             if (scan.found == 0) {
-                toast(SaveUiText.looseNoneFound(scan.ambiguous.size, scan.otherFolder.size))
+                toast(SaveUiText.looseNoneNotice(scan.ambiguous.size, scan.otherFolder.size))
                 return@work
             }
             val opener = scan.opener
@@ -512,14 +534,14 @@ internal class SaveUi(
             val plan = try {
                 saves.importer.plan(opener, saves.library(), saves.knownCores)
             } catch (e: ArchiveException) {
-                toast("That file is not a slot. saves zip: ${e.message ?: "unreadable"}")
+                toast(NoticeKind.PROBLEM, "Not a slot saves zip")
                 return@work
             } catch (e: IOException) {
-                toast("Couldn't read that file: ${e.message ?: "error"}")
+                toast(NoticeKind.PROBLEM, "Couldn't read that file")
                 return@work
             }
             if (plan.items.isEmpty()) {
-                toast("There are no saves in that file.")
+                toast(NoticeKind.PROBLEM, "No saves in that file")
                 return@work
             }
             ui { showImportPlan(opener, plan, "IMPORT SAVES", "") }
@@ -553,13 +575,13 @@ internal class SaveUi(
     private fun applyImport(opener: () -> InputStream, plan: ImportPlan, policy: ConflictPolicy) {
         work("the import") {
             if (isPlaying()) {
-                toast(SaveUiText.BLOCKED_IMPORT)
+                toast(SaveUiText.EJECT_FIRST)
                 return@work
             }
             val result = try {
                 saves.importer.apply(opener, plan, policy)
             } catch (e: ArchiveException) {
-                toast("Couldn't read the zip again: ${e.message ?: "error"}. Nothing was changed.")
+                toast(NoticeKind.PROBLEM, "Couldn't read the zip again", "Nothing was changed")
                 return@work
             }
             for (game in result.games) {
@@ -983,7 +1005,7 @@ internal class SaveUi(
      */
     fun startSiblingFlow(setSaveFolder: (Uri) -> Unit) {
         if (isPlaying()) {
-            toast(BLOCKED_SIBLING)
+            toast(SaveUiText.EJECT_FIRST)
             return
         }
         work("the saves folder") {
@@ -1039,26 +1061,26 @@ internal class SaveUi(
             activity.startActivityForResult(intent, PARENT_TREE_REQUEST)
         } catch (e: ActivityNotFoundException) {
             pendingSibling = null
-            toast("Couldn't open the folder picker.")
+            toast(NoticeKind.PROBLEM, "Couldn't open the folder picker")
         }
     }
 
     private fun planSibling(pending: PendingSibling, tree: Uri) {
         work("the saves folder") {
             if (isPlaying()) {
-                toast(BLOCKED_SIBLING)
+                toast(SaveUiText.EJECT_FIRST)
                 return@work
             }
             val resolver = activity.contentResolver
             val parent = SafSaveStore(resolver, tree)
             val name = pending.proposal.name
             if (!parent.mkdirs(name)) {
-                toast("Couldn't create the \"$name\" folder there.")
+                toast(NoticeKind.PROBLEM, "Couldn't create the \"$name\" folder")
                 return@work
             }
             val destUri = parent.documentUri(name)
             if (destUri == null) {
-                toast("Couldn't open the \"$name\" folder there.")
+                toast(NoticeKind.PROBLEM, "Couldn't open the \"$name\" folder")
                 return@work
             }
             val dest = saves.locator.store(destUri.toString())
@@ -1104,7 +1126,7 @@ internal class SaveUi(
             // A running game rewrites its private copy (a source here) and exports to the old
             // folder on eject: switching folders under it is never done.
             if (isPlaying()) {
-                toast(BLOCKED_SIBLING)
+                toast(SaveUiText.EJECT_FIRST)
                 return@work
             }
             // The setting must point at the new folder before the copy: replaced saves are backed
@@ -1148,7 +1170,7 @@ internal class SaveUi(
                         planSibling(pending, uri)
                     } catch (e: SecurityException) {
                         Log.w(TAG, "No permission for the chosen folder", e)
-                        toast("Couldn't access that folder. Choose it again.")
+                        toast(NoticeKind.PROBLEM, "Couldn't use that folder", "Choose it again")
                     }
                 }
                 return true
@@ -1167,6 +1189,5 @@ internal class SaveUi(
         const val EXPORT_REQUEST = 4760
         const val IMPORT_REQUEST = 4761
         const val PARENT_TREE_REQUEST = 4762
-        private const val BLOCKED_SIBLING = "Save and Eject first, then set up the saves folder next to your games."
     }
 }
