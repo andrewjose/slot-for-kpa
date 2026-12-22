@@ -53,6 +53,39 @@ class FolderSaveChangeTest {
             beforeTrade, afterTrade, print(beforeTrade), resumable = true, stateOutside = false))
     }
 
+    @Test fun aSaveThatNeverReachedTheFolderIsNotReplacedUnseen() {
+        val mine = ByteArray(8192) { 3 }
+        // The folder changed too, and there is no state to resume: this used to take the folder's.
+        assertEquals(FolderSaveAction.ASK, RetroArchStorage.folderSaveAction(
+            pasted, mine, print(slotSave), resumable = false, stateOutside = false, uncopied = true))
+        assertEquals(FolderSaveAction.ASK, RetroArchStorage.folderSaveAction(
+            pasted, mine, print(slotSave), resumable = true, stateOutside = true, uncopied = true))
+        // Shared GBA saves: this core's own newer save, not a copy left behind.
+        assertEquals(FolderSaveAction.KEEP_SLOT_SAVE, RetroArchStorage.folderSaveAction(
+            slotSave, mine, print(slotSave), resumable = true, stateOutside = false, shared = true, uncopied = true))
+        // It did arrive, or nothing is there.
+        assertEquals(FolderSaveAction.NONE, RetroArchStorage.folderSaveAction(
+            mine, mine.copyOf(), print(mine), resumable = true, stateOutside = false, uncopied = true))
+        assertEquals(FolderSaveAction.NONE, RetroArchStorage.folderSaveAction(
+            null, mine, print(slotSave), resumable = true, stateOutside = false, uncopied = true))
+    }
+
+    @Test fun aPrintSaysWhenTheFolderWasLastSeen() {
+        val files = Files.createTempDirectory("slot-files").toFile()
+        try {
+            RetroArchStorage.rememberSynced(files, "tree", "mGBA", "Game.state.auto", slotSave)
+            val seen = RetroArchStorage.syncPrint(files, "mGBA", "Game.state.auto")
+            seen.setLastModified(1_000_000L)
+            val export = File(files, "export").apply { writeBytes(pasted); setLastModified(2_000_000L) }
+            assertTrue(FolderCopies.writtenSince(export, seen))
+            // Copied, with the same bytes as the time before: seen again all the same.
+            RetroArchStorage.rememberSynced(files, "tree", "mGBA", "Game.state.auto", slotSave)
+            assertFalse(FolderCopies.writtenSince(export, seen))
+        } finally {
+            files.deleteRecursively()
+        }
+    }
+
     @Test fun shareCoreSavesMirrorsNeverAskNorKeepTheOlderPrivateCopy() {
         // gpSP played; slot. wrote the mGBA mirror; mGBA's private copy is older.
         val mirror = pasted

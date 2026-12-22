@@ -318,11 +318,48 @@ open class MainActivity : Activity() {
      *  PLAYING, else 0. Import and restore wait while it is recent ([LaunchWindow]).
      *  activeTargets cannot say this: it keeps the last game after eject (save exports). */
     @Volatile private var launchPreparingAt = 0L
+    /** A check before a launch runs or its question is open: that can take longer than [LaunchWindow] allows. */
+    @Volatile private var launchChecking = false
+    /** The [launchPreparingAt] of a launch that never reached PLAYING and was given up. UI thread. */
+    private var launchGivenUp = 0L
+    /**
+     * Games playing without their folders (one couldn't be read), by uri: nothing is copied for them. [saveIsHere]:
+     * they have no save folder, only the states folder failed.
+     */
+    private val folderlessGames = ConcurrentHashMap<String, Folderless>()
+    private class Folderless(val core: String, val saveIsHere: Boolean)
+    /** Exports of an eject or a sleep that are queued: their uploads are still to come. */
+    private val leavingExports = AtomicInteger()
+
+    /** A game is loaded or on its way. Any thread. */
+    private fun launchBusy(): Boolean = launchChecking ||
+        LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime())
+
+    /** On the game loader: the launch goes on, however long [step] takes. */
+    private fun <T> launchStep(step: () -> T): T {
+        launchChecking = true
+        try {
+            return step()
+        } finally {
+            launchPreparingAt = SystemClock.elapsedRealtime()
+            launchChecking = false
+        }
+    }
+
+    /** One check before a launch. An error means START. */
+    private fun launchCheck(what: String, check: () -> LaunchGo): LaunchGo = launchStep {
+        try {
+            check()
+        } catch (error: Exception) {
+            Log.w(TAG, "$what skipped", error)
+            LaunchGo.START
+        }
+    }
     private val uiHandler = Handler(Looper.getMainLooper())
     /** Export / Import Saves, Save Backups, restore on launch, saves next to the games (saves/). */
     private val saveUi by lazy {
         SaveUi(this, gameLoader, uiHandler,
-            { LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime()) },
+            { launchBusy() },
             { nativeCoreForUri(it) },
             { dir, core, uri, stem -> nativeSaveStemPeek(dir, core, uri, stem) },
             { json -> nativeSaveNamesPlan(filesDir.absolutePath, json) },
@@ -332,14 +369,14 @@ open class MainActivity : Activity() {
      *  and the sync after a library scan. Never syncs while a game runs or launches. */
     private val cloudUi by lazy {
         CloudUi(this, gameLoader, uiHandler,
-            { LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime()) },
+            { launchBusy() },
             saveUi)
     }
 
     /** ROM Sync (WP-12): the settings page, the Server Library entry, Clean Up ROMs, the hooks and the status icon. */
     private val romUi by lazy {
         RomUi(this, gameLoader, uiHandler,
-            { LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime()) },
+            { launchBusy() },
             cloudUi.prefs,
             { romRoots() },
             { scanLibrary(romRoots(), quiet = true) },
@@ -886,7 +923,9 @@ open class MainActivity : Activity() {
             // Changed ROM indexes are applied only when the GL engine is
             // back on its idle carousel, never during a game or its launch.
             publishPendingLibraryIfIdle()
-            RomTransferGate.playing = LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime())
+            RomTransferGate.playing = launchBusy()
+            // In front [playing] says it all; this one is for a game loaded in the background.
+            if (!RomTransferGate.playing) RomTransferGate.gameLoaded = false
             tellIdleShelf()
             pollSystemStatus()
             if (::shelfStatus.isInitialized) {
@@ -915,6 +954,13 @@ open class MainActivity : Activity() {
                 romUi.onGameEnded()
             }
             autoLabelsWasPlaying = labelsPlaying
+            // A core that did not start: what waited for the launch runs.
+            val launching = launchPreparingAt
+            if (launching > 0L && launching != launchGivenUp && !launchBusy()) {
+                launchGivenUp = launching
+                cloudUi.onGameEnded()
+                romUi.onGameEnded()
+            }
             // A game in: hold the audio focus, unless another app took it
             // for good (then not until the next game or the next return).
             // Back on the shelf: give it back.
@@ -1237,7 +1283,7 @@ open class MainActivity : Activity() {
      * launch, where it would take the controller.
      */
     private fun mayShowPage(): Boolean = resumed && !isDestroyed && !isFinishing &&
-        !LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime())
+        !launchBusy()
 
     // Runs on the main thread, queueing real storage I/O on gameLoader.
     // Called at the 100ms foreground pulse AND after the final suspend save,
@@ -1254,8 +1300,19 @@ open class MainActivity : Activity() {
                 val target = activeTargets[uri]
                 // Ejected: the disc is not read any more.
                 if (payload.optBoolean("exited")) RomTransferGate.gameLoaded = false
-                if (target != null && target.core == core) {
+                val leaving = payload.optBoolean("exited") || payload.optBoolean("suspended")
+                val folderless = folderlessGames[uri]?.takeIf { it.core == core }
+                if (leaving && folderless != null) {
+                    leavingExports.incrementAndGet()
                     gameLoader.execute {
+                        try {
+                            tellLeft(payload, stateWritten = false, saveCopied = folderless.saveIsHere)
+                        } finally { leavingExports.decrementAndGet() }
+                    }
+                } else if (target != null && target.core == core) {
+                    if (leaving) leavingExports.incrementAndGet()
+                    gameLoader.execute {
+                      try {
                         val stamp = payload.optString("manual_stamp", "")
                         val deleted = payload.optString("deleted_stamp", "")
                         var export = RetroArchStorage.ExportResult()
@@ -1281,37 +1338,42 @@ open class MainActivity : Activity() {
                                 }
                             }
                         }
-                        // Ejected (3.0.17): slot.'s private mirror and the
-                        // optional exit backup, after the save is exported.
-                        if (payload.optBoolean("exited")) {
-                            try {
-                                saveUi.onGameExited(uri, payload.getString("core"))
-                            } catch (error: Exception) {
-                                Log.w(TAG, "Save exit hook failed", error)
-                            }
-                            // Cloud Saves: the state this eject wrote is noted, and both are sent.
-                            // Only with both copies in their folders (ST10).
-                            try {
-                                cloudUi.onGameEjected(uri, payload.getString("core"),
-                                    export.stateWritten(payload.optBoolean("state", false)), export.saveCopied)
-                            } catch (error: Exception) {
-                                Log.w(TAG, "Cloud exit hook failed", error)
-                            }
-                        } else if (payload.optBoolean("suspended")) {
-                            // Asleep or in the background with the game loaded (ST9).
-                            try {
-                                cloudUi.onGameSuspended(uri, payload.getString("core"),
-                                    export.stateWritten(payload.optBoolean("state", false)), export.saveCopied)
-                            } catch (error: Exception) {
-                                Log.w(TAG, "Cloud sleep hook failed", error)
-                            }
-                        }
+                        // Only with both copies in their folders (ST10).
+                        if (leaving) tellLeft(payload,
+                            export.stateWritten(payload.optBoolean("state", false)), export.saveCopied)
+                      } finally {
+                        if (leaving) leavingExports.decrementAndGet()
+                      }
                     }
                 }
             } catch (error: Exception) {
                 Log.e(TAG, "Invalid save sync notification", error)
             }
             completed = nativePollSaveFlush()
+        }
+    }
+
+    /**
+     * On the game loader, after the export of an eject or a sleep: slot.'s mirror and optional backup, then Cloud
+     * Saves, which notes the state and sends both.
+     */
+    private fun tellLeft(payload: JSONObject, stateWritten: Boolean, saveCopied: Boolean) {
+        val uri = payload.getString("uri")
+        val coreKey = payload.getString("core")
+        val exited = payload.optBoolean("exited")
+        if (exited) {
+            try {
+                saveUi.onGameExited(uri, coreKey)
+            } catch (error: Exception) {
+                Log.w(TAG, "Save exit hook failed", error)
+            }
+        }
+        try {
+            if (exited) cloudUi.onGameEjected(uri, coreKey, stateWritten, saveCopied)
+            // Asleep or in the background with the game loaded (ST9).
+            else cloudUi.onGameSuspended(uri, coreKey, stateWritten, saveCopied)
+        } catch (error: Exception) {
+            Log.w(TAG, "Cloud exit or sleep hook failed", error)
         }
     }
 
@@ -2059,6 +2121,16 @@ open class MainActivity : Activity() {
                 state = { answer(CoreStateChoice.EXISTING) })
         }
 
+    /** On the game loader: no game came of this launch. */
+    private fun tellLaunchStopped() {
+        try {
+            cloudUi.onLaunchStopped()
+            romUi.onGameEnded()
+        } catch (error: Exception) {
+            Log.w(TAG, "Sync not told that the launch stopped", error)
+        }
+    }
+
     private fun loadGameFromSaf(rawUri: String) {
         val uri = try { Uri.parse(rawUri) } catch (_: Exception) {
             nativeGameError(rawUri, "Invalid ROM URI")
@@ -2073,6 +2145,7 @@ open class MainActivity : Activity() {
             fun stopLaunch(message: String) {
                 launchPreparingAt = 0L
                 nativeGameError(rawUri, message)
+                tellLaunchStopped()
             }
             LaunchBoost.join(this@MainActivity)
             LaunchBoost.loadUp()
@@ -2180,35 +2253,27 @@ open class MainActivity : Activity() {
                 // backup has one: offer it (3.0.17). Never stops a launch.
                 // BACK on one of its questions returns to the shelf (C8), and the
                 // later checks are not asked. An error means start.
-                try {
-                    if (saveUi.restoreOnLaunch(rawUri, name, ext, core, shared.stem,
-                            shared.shareGbaSaves) == LaunchGo.BACK) {
-                        stopLaunch("Save choice cancelled")
-                        return@execute
-                    }
-                } catch (error: Exception) {
-                    Log.w(TAG, "Restore on launch skipped", error)
+                if (launchCheck("Restore on launch") {
+                        saveUi.restoreOnLaunch(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves)
+                    } == LaunchGo.BACK) {
+                    stopLaunch("Save choice cancelled")
+                    return@execute
                 }
                 // Cloud Saves (3.0.17 G): a newer or missing save from the
                 // cloud, within the LAUNCH CHECK BUDGET. Only BACK stops a launch.
-                try {
-                    if (cloudUi.beforeLaunch(rawUri, name, ext, core, shared.stem,
-                            shared.shareGbaSaves) == LaunchGo.BACK) {
-                        stopLaunch("Save choice cancelled")
-                        return@execute
-                    }
-                } catch (error: Exception) {
-                    Log.w(TAG, "Cloud check before launch skipped", error)
+                if (launchCheck("Cloud check before launch") {
+                        cloudUi.beforeLaunch(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves)
+                    } == LaunchGo.BACK) {
+                    stopLaunch("Save choice cancelled")
+                    return@execute
                 }
                 // Cloud save states (3.0.18): within what is left of the same budget.
-                try {
-                    if (cloudUi.states.beforeLaunch(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves,
-                            SystemClock.elapsedRealtime() - cloudUi.launchSpentMs()) == LaunchGo.BACK) {
-                        stopLaunch("Save choice cancelled")
-                        return@execute
-                    }
-                } catch (error: Exception) {
-                    Log.w(TAG, "Cloud state check before launch skipped", error)
+                if (launchCheck("Cloud state check before launch") {
+                        cloudUi.states.beforeLaunch(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves,
+                            SystemClock.elapsedRealtime() - cloudUi.launchSpentMs())
+                    } == LaunchGo.BACK) {
+                    stopLaunch("Save choice cancelled")
+                    return@execute
                 }
                 // A save folder that can't be read no longer stops the game
                 // (backport of upstream 39db0c3): it starts with slot.'s own
@@ -2225,7 +2290,7 @@ open class MainActivity : Activity() {
                             RetroArchStorage.importBeforeLaunch(this@MainActivity, shared, folderChoice)
                             importing = false
                         } catch (error: RetroArchStorage.FolderSaveChanged) {
-                            folderChoice = askFolderSave()
+                            folderChoice = launchStep { askFolderSave() }
                             if (folderChoice == null) {
                                 stopLaunch("Save choice cancelled")
                                 return@execute
@@ -2236,7 +2301,7 @@ open class MainActivity : Activity() {
                             if (conflictResolved) throw error
                             conflictResolved = true
                             Log.w(TAG, "Conflicting mGBA/gpSP SRAM needs explicit choice", error)
-                            when (val choice = askSharedGbaConflict()) {
+                            when (val choice = launchStep { askSharedGbaConflict() }) {
                                 SharedGbaChoice.CANCEL -> {
                                     stopLaunch("Shared save selection cancelled")
                                     return@execute
@@ -2254,6 +2319,7 @@ open class MainActivity : Activity() {
                 } catch (error: Exception) {
                     if (shared.savesTree == null && shared.statesTree == null) throw error
                     Log.e(TAG, "Save folder unreadable; starting with slot.'s own saves", error)
+                    RetroArchStorage.dropOlderImport(this@MainActivity, shared)
                     true
                 }
                 if (folderFailed) {
@@ -2268,7 +2334,7 @@ open class MainActivity : Activity() {
                     val savesDir = File(filesDir, "Saves").absolutePath
                     val other = nativeShareConflict(savesDir, shared.stem, core, ext, target.absolutePath)
                     if (other.isNotEmpty()) {
-                        val keepOther = askCoreSaveConflict(core, other)
+                        val keepOther = launchStep { askCoreSaveConflict(core, other) }
                         if (keepOther == null) {
                             stopLaunch("Shared save selection cancelled")
                             return@execute
@@ -2292,7 +2358,7 @@ open class MainActivity : Activity() {
                     val exists = RetroArchStorage.hasCoreAutoState(this@MainActivity, shared)
                     if (RetroArchStorage.shouldOfferCoreResume(
                             shared.shareGbaSaves, previous, core, exists)) {
-                        when (askCoreSwitchResume(core)) {
+                        when (launchStep { askCoreSwitchResume(core) }) {
                             CoreStateChoice.CANCEL -> {
                                 stopLaunch("Core switch cancelled")
                                 return@execute
@@ -2351,7 +2417,14 @@ open class MainActivity : Activity() {
                         resumeChoice = 0
                     }
                 }
-                if (folderFailed) activeTargets.remove(rawUri) else activeTargets[rawUri] = shared
+                if (folderFailed) {
+                    activeTargets.remove(rawUri)
+                    // What is played now stays in slot. only: Cloud Saves must hear so at the eject.
+                    folderlessGames[rawUri] = Folderless(core, saveIsHere = shared.savesTree == null)
+                } else {
+                    folderlessGames.remove(rawUri)
+                    activeTargets[rawUri] = shared
+                }
                 val readyAt = SystemClock.elapsedRealtime()
                 Log.i(TAG, "Slot launch preparation: ROM cache=${romReadyAt - launchStart}ms, " +
                     "RetroArch import=${readyAt - romReadyAt}ms, total=${readyAt - launchStart}ms")
@@ -2364,6 +2437,7 @@ open class MainActivity : Activity() {
                 Log.e(TAG, "Could not prepare ROM ($step)", error)
                 launchPreparingAt = 0L
                 nativeGameError(rawUri, "$step: " + (error.message ?: "Cannot open ROM"))
+                tellLaunchStopped()
             }
         }
     }
@@ -4740,8 +4814,12 @@ open class MainActivity : Activity() {
         // The final SRAM write above can enqueue a RetroArch/Sync export.
         drainPendingSaveFlush()
         // After the export is queued: this may hold the keep-alive service.
-        cloudUi.onBackground()
-        romUi.onBackground()
+        try {
+            cloudUi.onBackground(leaving = leavingExports.get() > 0)
+            romUi.onBackground()
+        } catch (error: Exception) {
+            Log.w(TAG, "Sync not told that slot. left the screen", error)
+        }
         nativeResetInput()
         super.onPause()
     }
@@ -4874,8 +4952,12 @@ open class MainActivity : Activity() {
         view.onResume()
         updateDisplaySyncMode()
         immersive()
-        cloudUi.onForeground()
-        if (romStarted) romUi.onForeground()
+        try {
+            cloudUi.onForeground()
+            if (romStarted) romUi.onForeground()
+        } catch (error: Exception) {
+            Log.w(TAG, "Sync not told that slot. is back", error)
+        }
     }
 
     private fun immersive() {

@@ -491,7 +491,7 @@ internal class LaunchNotes(
 
 /**
  * Cloud save states on Android (3.0.18; T7). Owned by [CloudUi] (`cloudUi.states`), which calls everything here but
- * [beforeLaunch] (MainActivity, right after `cloudUi.beforeLaunch`) and, until WP8, [onGameExited].
+ * [beforeLaunch] (MainActivity, right after `cloudUi.beforeLaunch`).
  *
  * Threads: transfers run on their own executor ([net]), separate from the saves' network
  * thread, so a big state never holds up a save upload. Local file work runs on the game loader.
@@ -518,8 +518,6 @@ internal class CloudStatesUi(
     private val causeText: (DavFailure?) -> String,
     /** The states have changed what is owed. */
     private val changed: () -> Unit,
-    /** Until WP8: an eject, reported by the old hook with only the state's flag. */
-    private val ejected: (rawUri: String, coreKey: String, stateWritten: Boolean) -> Unit,
 ) {
     private val saves: AndroidSaves get() = saveUi.saves
 
@@ -770,9 +768,6 @@ internal class CloudStatesUi(
     }
 
     // --- eject and sleep ---------------------------------------------------------------------------------
-
-    /** Until WP8 calls `cloudUi.onGameEjected`: the old hook. */
-    fun onGameExited(rawUri: String, coreKey: String, stateWritten: Boolean) = ejected(rawUri, coreKey, stateWritten)
 
     /** After an eject, whatever the mode (game loader): did the cloud state this launch used load? */
     fun checkResume(game: LibraryGame) = checkResumeFailed(game, exited = true)

@@ -1,0 +1,169 @@
+SLOT SYNC: WHAT TO TEST
+
+You need two devices, called A and B here, and the PC with the save server.
+Use games you do not mind losing, at least for the first round.
+Write down the number of any step that goes wrong, and what the screen said.
+
+
+BEFORE YOU START
+
+[ ] On the PC, run snapshot.bat. This is your backup of all cloud saves.
+[ ] Install the test build on A and B.
+[ ] On both: Library > Saves > Cloud Saves. The server is set and it says
+    Automatic.
+
+THE CLOUD ICON
+  dots          it is working
+  check         everything is sent and up to date
+  slash         no connection
+  !             it needs an answer from you
+  cross         something went wrong
+  plain cloud   not sent yet
+THE ARROW ICON is for ROMs.
+
+
+PART 1: THE MOST IMPORTANT ONES (about 15 minutes)
+
+[ ] 1. Eject on A, play on B.
+       A: play, stop at a spot you will know again, eject. Wait for the check.
+       B: start the same game.
+       Expect: the same spot. No question. A short "Resuming from" message.
+
+[ ] 2. Eject and press the power button at once.
+       A: eject, then press power right away. Wait one minute.
+       B: start the game.
+       Expect: the same spot, OR a page that says the save state is not here
+       yet. Never an older spot without a message.
+
+[ ] 3. Sleep without ejecting.
+       A: press power while the game is running. Wait one minute.
+       B: start the game. Expect: the same spot. Play a bit, eject, wait for
+       the check.
+       A: wake it up. Expect: a message that B played on.
+       A: eject. Expect: it asks which one to keep. Nothing is replaced first.
+
+[ ] 4. Play offline, then go back online.
+       B: airplane mode on. Expect: the slash at once.
+       B: play and eject, two times. Do not save inside the game.
+       A: play the same game, save inside the game, eject, wait for the check.
+       B: airplane mode off.
+       Expect: B asks which one to keep. Nothing is replaced by itself.
+
+[ ] 5. Start fast.
+       A: play, eject, wait for the check.
+       B: open slot and start the game within two seconds.
+       Expect: the same spot, or a message. Never an older spot in silence.
+
+
+PART 2: THE SAVE FOLDER (new in this build)
+
+[ ] 6. Only if your saves are on an SD card.
+       Play and eject once. With slot closed, take the card out. If your ROMs
+       are on that card too, skip this step.
+       Start the game. Expect: a message that the save folder can't be read.
+       Play further, eject. Expect: the cloud icon shows !
+       Close slot, put the card back, start the game again.
+       Expect: the spot where you just stopped, not the older one.
+       Eject. Expect: the ! goes away and the check comes.
+
+
+PART 3: A NEW DEVICE
+
+[ ] 7. Set it up. Use a device without slot data, or clear slot's data on a
+       spare one.
+       Enter the server and login. Choose an empty ROM folder. Set one system
+       to Auto-sync and press Check Now.
+       Expect: the games appear, and their saves come without Sync Now.
+
+[ ] 8. Start a game the moment its download ends.
+       Expect: it has its save, or it asks. It does not quietly start a new
+       game.
+
+[ ] 9. Start a new game on purpose.
+       Pick a game that has a cloud save but none on this device. If the
+       question comes, press B first. Expect: back to the shelf.
+       Start it again and choose START WITHOUT. Expect: a new game. Eject.
+       A: start that game. Expect: A still has its own spot.
+
+[ ] 10. Check Now without a ROM folder.
+       Expect: a page that lets you choose one. After that it goes on.
+
+
+PART 4: QUESTIONS
+
+[ ] 11. Change one save on both devices.
+       Turn Wi-Fi off on both. Save inside the same game on both, eject on
+       both. Turn Wi-Fi on again.
+       Expect: CHOOSE SAVES asks. Nothing is replaced before you answer.
+
+[ ] 12. Two-disc PlayStation game.
+       A: get to disc 2, eject. B: start it.
+       Expect: the same spot, with disc 2 in.
+
+[ ] 13. Polaroids.
+       A: take a Polaroid, eject. B: open slot, wait for the check, start the
+       game. Expect: the Polaroid is there.
+
+[ ] 14. A device that was set to Manual before the update.
+       Expect: it asks once if saves should sync by themselves, and never
+       again.
+
+
+PART 5: NO CONNECTION
+
+[ ] 15. Airplane mode.
+       Start a game you played before. Expect: it starts, with a message.
+       Start a game that has only a cloud save. Expect: a page. B goes back to
+       the shelf. START NEW ANYWAY starts a new game.
+
+[ ] 16. Turn Tailscale off and start a game.
+       Expect: slot turns it on by itself, or the page has OPEN TAILSCALE.
+       Do it again after Force Stop of the Tailscale app.
+
+[ ] 17. Stop the server on the PC.
+       Expect: the message says the server isn't answering.
+       Start the server again and leave slot open.
+       Expect: it syncs by itself within 5 minutes.
+
+
+PART 6: ICONS AND THE NOTIFICATION
+
+[ ] 18. While doing the steps above, look at the cloud icon.
+       Expect: the check comes only when everything is sent.
+
+[ ] 19. The notification.
+       Expect: no sound, no pop-up, gone after the upload, never over a game.
+       Android 13 and newer: the permission question comes on the shelf, not
+       in a game. Try step 2 once more after "Don't allow".
+
+
+PART 7: ROMS
+
+[ ] 20. On a device you already use, press Check Now after the update.
+       Expect: nothing downloads again.
+
+[ ] 21. Turn Wi-Fi off during a big download, then on.
+       Expect: it goes on from where it was.
+
+[ ] 22. A folder named ws on the device, wonderswan and wonderswancolor on
+       the PC. Expect: no game twice, on either side.
+
+[ ] 23. Replace a ROM on the PC, in a system that is set to On demand.
+       Expect: the device updates that game. A brand new ROM there does not
+       download by itself.
+
+
+PART 8: THE PC
+
+[ ] 24. Run check-server.ps1. Expect: each line matches what you know.
+
+[ ] 25. End the server's Python process in Task Manager.
+       Expect: it comes back by itself. Then use the Stop shortcut.
+       Expect: it stays off.
+       Also try Suspend on it in Resource Monitor. Expect: it comes back.
+
+
+IF SOMETHING LOOKS LOST
+Do not press Sync Now. Do not play that game any further.
+Look in Save Backups for the game first. The older copies are kept there, and
+the PC has the backup from the start.

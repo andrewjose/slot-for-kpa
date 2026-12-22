@@ -234,7 +234,6 @@ internal class CloudUi(
             unchecked = { game, why, failure -> askUnchecked(game, why, failure) },
             causeText = { failure -> failure?.let { causeOf(it) }?.let { Reach.sentence(it) }.orEmpty() },
             changed = { auto.recount() },
-            ejected = { uri, core, state -> onGameEjected(uri, core, state) },
         )
     }
 
@@ -1684,8 +1683,8 @@ internal class CloudUi(
         if (game != null && isPlaying()) states.sayMovedOn(game)
     }
 
-    /** onPause, on the main thread, after the suspend export was queued. */
-    fun onBackground() = auto.onBackground()
+    /** onPause, on the main thread, after the suspend export was queued. [leaving]: the export of an eject or a sleep still runs. */
+    fun onBackground(leaving: Boolean = false) = auto.onBackground(leaving)
 
     /** A network, or a VPN, is there or has changed. */
     fun onNetwork() = auto.onNetwork()
@@ -1700,11 +1699,20 @@ internal class CloudUi(
         auto.onGameEnded()
     }
 
+    /**
+     * A launch ended before its game started: BACK, another cancelled question, an error. On the game loader. What was
+     * noted for it is not the next launch's, and what waited for the game runs.
+     */
+    fun onLaunchStopped() {
+        pendingMeter = null
+        launchFlags.set(null)
+        launchNotes = LaunchNotes()
+        loaded = null
+        auto.onGameEnded()
+    }
+
     /** After a library scan, once a changed library is stored ([changed]). Any thread. */
     fun onLibraryReady(changed: Boolean) = onLoader("library", { libraryNow() }) { auto.onLibraryReady(changed) }
-
-    /** Until WP8 calls [onLibraryReady]: the old hook, which can't say whether the library changed. */
-    fun afterLibraryScan() = onLibraryReady(changed = true)
 
     /** onDestroy. */
     fun close() {
@@ -2059,10 +2067,6 @@ internal class CloudUi(
         }
     }
 
-    /** Until WP8 calls [onGameEjected]: the old hook. `states.onGameExited`, which MainActivity calls right after it, does all of it. */
-    @Suppress("UNUSED_PARAMETER")
-    fun onGameExited(rawUri: String, coreKey: String) {}
-
     /**
      * The game was ejected and its save exported. On the game loader, after SaveUi.onGameExited. In every mode; what is
      * sent is sent on the network threads.
@@ -2225,6 +2229,7 @@ internal class CloudUi(
         saveStem: String,
         shareGbaSaves: Boolean,
     ): LaunchGo {
+        loaded = null
         val flags = launchFlags.getAndSet(null)
         // 5d: one budget for every check of this launch, the cloud-first offer's included.
         var meter = pendingMeter ?: LaunchMeter()

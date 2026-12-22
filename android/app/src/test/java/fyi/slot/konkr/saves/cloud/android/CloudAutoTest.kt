@@ -256,6 +256,16 @@ class CloudAutoTest {
         assertEquals(0, env.runs.size)
     }
 
+    @Test fun anEjectThatIsStillBeingCopiedHoldsTheServiceToo() {
+        started()
+        auto.onBackground(leaving = true) // the power button right after the eject: nothing else knows of it yet
+        assertEquals(listOf("hold"), env.held())
+        auto.ejectBegan(); pass(5_000)
+        assertEquals(listOf("hold"), env.held()) // its uploads run
+        auto.ejectEnded(Result.OK); pass(1_000)
+        assertEquals(listOf("hold", "release"), env.held())
+    }
+
     @Test fun comingBackWithinFiveSecondsCancelsIt() {
         started()
         env.game = true; env.sleeping = true

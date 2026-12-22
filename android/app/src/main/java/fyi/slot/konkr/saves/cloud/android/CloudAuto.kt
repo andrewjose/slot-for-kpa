@@ -132,10 +132,11 @@ internal class CloudAuto(
     /**
      * onPause, on the main thread, after the suspend export was queued. Android lets a foreground service start only
      * now, so it is held when there may be something to send; what there really is shows [BACK_MS] later.
+     * [leaving]: an eject or a sleep is still being exported, so nothing else can know yet that it is to be sent.
      */
-    fun onBackground() {
+    fun onBackground(leaving: Boolean = false) {
         front = false
-        if (env.automatic && (env.playing() || env.unsent() || busy()) && env.network().any && held.compareAndSet(false, true)) env.hold()
+        if (env.automatic && (leaving || env.playing() || env.unsent() || busy()) && env.network().any && held.compareAndSet(false, true)) env.hold()
         post {
             policy.background()
             cancel(timer)

@@ -692,11 +692,16 @@ Agreed between packages:
   - `onNetwork` may be called for every `onCapabilitiesChanged`: the same networks start at most one try a minute, and only while the server is away.
   - Any `SyncActivity` work of source CLOUD makes the cloud icon show dots, so end every token in a `finally`.
 - As built in WP8, for the owner of `saves/cloud` and WP9:
-  - `CloudUi.onGameExited`, `CloudUi.afterLibraryScan` and `CloudStatesUi.onGameExited` have no callers now. They are still there (WP8 did not edit `saves/cloud`): delete them.
   - `RomUi` also gets `onForeground` (once `start` has run), `onBackground`, `onNetwork` and `onGameEnded`. The VPN callback needs `setIncludeOtherUidNetworks(true)`.
-  - `exportAfterSave` returns `ExportResult(failures, saveCopied, stateCopied)`. When the save folder could not be read at launch there is no export and so no eject or sleep hook, as before.
-  - Open, in `saves/cloud`: BACK on a restore question leaves `pendingMeter` or `launchFlags` for the next launch (`beforeLaunch` is the only place that clears them). A trigger that arrives while a launch is waiting on a question which then ends in BACK is answered by the next trigger.
+  - `exportAfterSave` returns `ExportResult(failures, saveCopied, stateCopied)`. 
   - Open: `SaveNameCleanup.libraryJson` still takes the plain name from the file name, so a side-by-side disc set is offered no name cleanup (same as before).
+- Changed by the final review (branch `onboard/final`):
+  - The three old hooks are gone. `CloudUi.onLaunchStopped()` (game loader) after every launch that ends before its game: clears `pendingMeter`, `launchFlags` and the launch notes, and gives waiting triggers their turn. A core that never starts does the same after 60 s.
+  - `onBackground(leaving)`: an eject or a sleep whose export still runs holds the service too (E2: power button right after the eject).
+  - A game started without its folders (one was unreadable) reports its eject and sleep with `saveCopied = false` (true when only the states folder failed), so nothing of it is synced until a copy works.
+  - `FolderCopies`: a private save or auto-state written after the folder's print was never copied. `importBeforeLaunch` keeps it over the older folder file, and asks (SAVE FOLDER) when the folder's changed as well. Before, the folder's older auto-state was resumed without a word, and with Share GBA Saves the older save too.
+  - A copy that breaks off puts the older file back.
+  - A question before a launch counts as "launching" for as long as it is open, not only 60 s.
 - WP10 offers `SyncKeepAlive.hold/release`, `SyncNotifier.refresh()` and `SyncUploads.run: (() -> Boolean)?`; WP6 sets the last one.
 - `RomUi`: `onForeground()`, `onNetwork()`, `onFoldersChanged()`, constructor argument `chooseRomFolder`.
 - `RomTransferGate.gameLoaded` is added by WP7 and set by WP8.
@@ -717,7 +722,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 - [x] WP6 cloud glue (branch `onboard/wp6`; `CloudAuto`, `CloudOwed`, pages and texts have JVM tests, the Android classes are compiled by Checks only; nothing run on a device); [x] reviewed (branch `onboard/wp6r`)
 - [x] WP7 ROM glue (branch `onboard/wp7`; Android classes compiled by Checks only, nothing run on a device)
 - [ ] Round 2 Checks green
-- [x] WP8 wiring (branch `onboard/wp8`; pure parts have JVM and cargo tests, the Android wiring is compiled by Checks only, nothing run on a device); [ ] reviewed
+- [x] WP8 wiring (branch `onboard/wp8`; pure parts have JVM and cargo tests, the Android wiring is compiled by Checks only, nothing run on a device); [x] reviewed (branch `onboard/final`)
 - [ ] Round 3 Checks green
 - [ ] WP9 docs
 - [ ] Test APK built (owner's go), device list below done
@@ -730,6 +735,8 @@ Added by the states review (2026-12-22, after WP1 to WP5 and WP7 were finished):
 - [x] WP7b ROM side of T6 and T8 (branch `onboard/wp7b`; `RomNow` has JVM tests, the service, runner and page glue are compiled by Checks only; nothing run on a device)
 
 ## 10. Device playtest
+
+A plain step by step version is in `PLAYTEST.txt`.
 
 Back up the server's `slot-saves` first (`snapshot.bat`).
 
