@@ -33,6 +33,10 @@ internal object SlotToast {
     fun makeRaText(context: Context, message: CharSequence, duration: Int): Toast =
         makeBrandedToast(context, message, duration, raCompact = true)
 
+    /** For SlotNoticeBanner only, when a window can't take its plate. */
+    fun fallback(context: Context, message: CharSequence) =
+        makeText(context, message, Toast.LENGTH_LONG).show()
+
     private fun makeBrandedToast(
         context: Context, message: CharSequence, duration: Int, raCompact: Boolean
     ): Toast {

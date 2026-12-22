@@ -9,12 +9,10 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.widget.TextView
-import android.widget.Toast
 import fyi.slot.konkr.RetroArchStorage
 import fyi.slot.konkr.SaveFolders
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.SlotModalDialog
-import fyi.slot.konkr.SlotToast
 import fyi.slot.konkr.saves.ArchiveException
 import fyi.slot.konkr.saves.BackupInfo
 import fyi.slot.konkr.saves.BackupOutcome
@@ -52,6 +50,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import fyi.slot.konkr.ui.SlotNotice
 
 /** Texts and paging that need no Android classes (unit-tested). */
 internal object SaveUiText {
@@ -226,7 +225,7 @@ internal class SaveUi(
     private fun alive(): Boolean = !activity.isDestroyed && !activity.isFinishing
 
     private fun toast(text: String) = ui {
-        if (alive()) SlotToast.makeText(activity, text, Toast.LENGTH_LONG).show()
+        if (alive()) SlotNotice.show(text)
     }
 
     /** Runs [block] on the game loader; an exception is logged and toasted, then [onFail] runs on the UI thread. */

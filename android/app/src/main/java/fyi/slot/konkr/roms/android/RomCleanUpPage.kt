@@ -5,10 +5,8 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
-import android.widget.Toast
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.SlotModalDialog
-import fyi.slot.konkr.SlotToast
 import fyi.slot.konkr.roms.RomCleanUp
 import fyi.slot.konkr.roms.RomCleanUpItem
 import fyi.slot.konkr.roms.RomCleanUpResult
@@ -22,6 +20,7 @@ import fyi.slot.konkr.roms.RomServerIndexCache
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executor
+import fyi.slot.konkr.ui.SlotNotice
 
 /**
  * Library > Clean Up ROMs (action 63, 40-app.md 5): a thin SlotModalDialog wrapper over [RomCleanUp].
@@ -51,7 +50,7 @@ internal class RomCleanUpPage(
     private fun alive(): Boolean = !activity.isDestroyed && !activity.isFinishing
 
     private fun toast(text: String) = ui {
-        if (alive()) SlotToast.makeText(activity, text, Toast.LENGTH_LONG).show()
+        if (alive()) SlotNotice.show(text)
     }
 
     /** Opens the page: checks the listing on [worker], then shows the dialog on the UI thread. */

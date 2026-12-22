@@ -7,10 +7,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.widget.TextView
-import android.widget.Toast
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.SlotModalDialog
-import fyi.slot.konkr.SlotToast
 import fyi.slot.konkr.saves.Candidate
 import fyi.slot.konkr.saves.CompositeSaveEvents
 import fyi.slot.konkr.saves.FileSaveStore
@@ -66,6 +64,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import fyi.slot.konkr.ui.SlotNotice
 
 /** [KeyValueStore] over the private SharedPreferences file [CloudPrefs.FILE]. */
 internal class SharedPrefsStore(private val prefs: SharedPreferences) : KeyValueStore {
@@ -329,7 +328,7 @@ internal class CloudUi(
     private fun alive(): Boolean = !activity.isDestroyed && !activity.isFinishing
 
     private fun toast(text: String) = ui {
-        if (alive()) SlotToast.makeText(activity, text, Toast.LENGTH_LONG).show()
+        if (alive()) SlotNotice.show(text)
     }
 
     /** Runs [block] on the network thread; a failure is logged (and swallowed). */

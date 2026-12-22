@@ -26,6 +26,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.util.concurrent.Executors
+import fyi.slot.konkr.ui.SlotNoticeBanner
 
 /**
  * Optional HOME launcher with a manually managed D-pad selection.
@@ -162,6 +163,7 @@ class AppsActivity : Activity() {
             isFocusableInTouchMode = true
         }
         setContentView(root)
+        SlotNoticeBanner.attach(this)
 
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL

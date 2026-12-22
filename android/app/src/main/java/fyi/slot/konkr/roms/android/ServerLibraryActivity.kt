@@ -21,11 +21,9 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
-import android.widget.Toast
 import fyi.slot.konkr.SlotKeys
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.SlotModalDialog
-import fyi.slot.konkr.SlotToast
 import fyi.slot.konkr.SlotTransitions
 import fyi.slot.konkr.SlotUi
 import fyi.slot.konkr.roms.GetDecision
@@ -58,6 +56,8 @@ import java.time.Instant
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import fyi.slot.konkr.ui.SlotNotice
+import fyi.slot.konkr.ui.SlotNoticeBanner
 
 /**
  * Settings > Library > Server Library (action 62, 40-app.md 4): systems on the left, the units of the picked system on
@@ -145,7 +145,7 @@ class ServerLibraryActivity : Activity() {
 
     private fun dp(v: Int) = SlotUi.dp(this, v)
     private fun alive() = !isFinishing && !isDestroyed
-    private fun toast(text: String) = ui.post { if (alive()) SlotToast.makeText(this, text, Toast.LENGTH_LONG).show() }
+    private fun toast(text: String) = ui.post { if (alive()) SlotNotice.show(text) }
 
     private fun text(label: String, sp: Float, color: Int = SlotUi.ink): TextView = SlotUi.label(this, label, sp, color, upper = false)
 
@@ -194,6 +194,7 @@ class ServerLibraryActivity : Activity() {
         device = ServerLibraryDevice(applicationContext)
         store = RomSyncStore(RomRuntime.stateDir(applicationContext))
         buildViews()
+        SlotNoticeBanner.attach(this)
         loadAll(true)
     }
 
