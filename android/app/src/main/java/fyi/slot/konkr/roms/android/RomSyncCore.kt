@@ -32,7 +32,6 @@ import fyi.slot.konkr.roms.RomSetStore
 import fyi.slot.konkr.roms.RomSyncPlan
 import fyi.slot.konkr.roms.RomSyncPrefs
 import fyi.slot.konkr.roms.RomSyncStore
-import fyi.slot.konkr.roms.RomUiText
 import fyi.slot.konkr.roms.RomSystemRow
 import fyi.slot.konkr.roms.RomSystemStatus
 import fyi.slot.konkr.roms.RomTargets
