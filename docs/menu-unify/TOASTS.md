@@ -13,7 +13,7 @@ The two big tables (sections 6 and 7) are generated: `python3 -I docs/menu-unify
 ## 1. Summary
 
 <!-- GENERATED:COUNTS -->
-Call sites found: Kotlin 180, Rust 109 (98 messages, 11 HUD toast sites). By kind: DROP 1, E 140, F 43, N 69, P 5, PAGE 5, U 26.
+Call sites found: Kotlin 180, Rust 109 (98 messages, 11 HUD toast sites). By kind: DROP 1, E 140, F 44, N 68, P 5, PAGE 5, U 26.
 <!-- /GENERATED:COUNTS -->
 
 - (The counts above are current; the ones below are from before the work, at 78eeb111.) **323 call sites** showed a transient message: 209 in Kotlin, 102 Rust messages, 12 Rust HUD-toast sites (which show one of 119 fixed texts: 49 named, 49 GB palettes, 11 sun levels, 10 sensitivity levels). Plus the three other transient surfaces in section 2.4.
@@ -363,82 +363,82 @@ Rust messages are shown by Android for 3.5 s when the text has one of the ten ke
 <!-- GENERATED:RUST -->
 | Where | When | Current text (verbatim; `$x` and `${..}` are filled in at run time) | Shown | Size | Kind | Proposed |
 |---|---|---|---|---|---|---|
-| `runtime.rs:2762` | Slot button during a link that must relaunch | `Notice::note("Press A to eject, then reinsert to play solo.")` | 2 s | 45 ch, 1 / 2 lines | U | keep |
-| `runtime.rs:2965` | Shader hotkey lands on Custom (koko) | `Notice::flash(format!("Custom: {}", cut(&title, notify::LINE - 8))).topic("shader")` | 2 s | 10 ch, 1 / 1 lines | F | Custom: $title |
-| `runtime.rs:2969` | Shader hotkey: HUD toast "Shader: <name>" (37 fixed faces) | `toast` | HUD, 1.5 s | 1 line, 240 px | F | keep; six shrink today (section 3) |
-| `runtime.rs:2976` | Colour-correction hotkey with a shader that already corrects | `text::color_in_shader()` | 2 s |  | N | Color correction is part of this shader |
-| `runtime.rs:2990` | Colour-correction hotkey: HUD toast | `if self.game_settings().colour_for(platform) { Toast::ColourOn } else { Toast::ColourOff }` | HUD, 1.5 s | 1 line, 240 px | F | keep ("Color Correction On" / "Off") |
-| `runtime.rs:2997` | Load-state hotkey: HUD toast | `Toast::StateLoaded` | HUD, 1.5 s | 1 line, 240 px | F | keep ("State Loaded") |
-| `runtime.rs:2998` | Load-state hotkey failed | `text::load_state(), &err` | 3.5 s |  | E | Couldn't load this save state |
-| `runtime.rs:3006` | Save-state hotkey: HUD toast | `Toast::StateSaved` | HUD, 1.5 s | 1 line, 240 px | F | keep ("State Saved") |
-| `runtime.rs:3016` | State saved but the copy to the state folder failed | `text::state_not_copied(), &err` | 3.5 s |  | E | State saved in slot / Not copied to your state folder |
-| `runtime.rs:3030` | Run-Ahead hotkey: HUD toast | `match after { 1 => Toast::RunAhead1, 2 => Toast::RunAhead2, _ => Toast::RunAheadOff, }` | HUD, 1.5 s | 1 line, 240 px | F | keep |
-| `runtime.rs:3058` | GB palette hotkey: HUD toast (palette name) | `Toast::Palette(palette)` | HUD, 1.5 s | 1 line, 240 px | F | keep |
-| `runtime.rs:3220` | Multiplayer: WAN chosen before the relay is ready | `Notice::problem("WAN link isn't ready yet. L1 for LAN.")` | 2 s | 37 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:3226` | Multiplayer: WAN in a build without a relay | `Notice::problem("WAN Multiplayer isn't set up in this build.")` | 2 s | 43 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:3291` | Multiplayer menu after a link ended | `Notice::problem("Eject and reinsert the cartridge to link again.")` | 2 s | 47 ch, 1 / 2 lines | U | keep |
-| `runtime.rs:3295` | Multiplayer: no cartridge identity | `Notice::problem("Multiplayer needs a valid cartridge.")` | 3.5 s | 36 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:3301` | Multiplayer: SNES on bsnes | `Notice::problem("Multiplayer needs the Snes9x core.")` | 3.5 s | 34 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:3311` | Multiplayer: gpSP, wireless game | `Notice::problem("No Multiplayer with gpSP. Try mGBA.")` | 2 s | 35 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:3319` | Multiplayer: gpSP, unsupported protocol | `Notice::problem("gpSP can't link this game yet. Try mGBA.")` | 3.5 s | 40 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:3326` | Multiplayer: gpSP, unsupported mode | `Notice::problem("gpSP can't link this game. Try mGBA on both.")` | 3.5 s | 44 ch, 1 / 2 lines | U | keep |
-| `runtime.rs:3418` | Multiplayer: link serial error with no game | (error string from ensure_gpsp_link_serial) | 2 s |  | U | keep |
-| `runtime.rs:3471` | Multiplayer failed: the reason string, also shown on the Multiplayer page | (reason passed to fail_multiplayer; SlotToast shortens a "Multiplayer:" text over 90 characters to "Multiplayer failed. Check both consoles.") | 2 s | 11 ch, 1 / 1 lines | DROP | The Multiplayer page already shows the failure; drop the second copy as a toast |
-| `runtime.rs:3834` | Link recovery failed | `Notice::problem(message), &reason` | 3.5 s |  | U | keep |
-| `runtime.rs:3854` | Link dropped in game: HUD toast | `link_fault_toast(fault)` | HUD, 1.5 s | 1 line, 240 px | U | keep ("The other player left" / "BIOS doesn't match") |
-| `runtime.rs:4102` | Eject while Run-Ahead rollback is unsafe | `text::unsafe_eject_again()` | 2 s |  | E | Paused to protect your save / Eject again to quit without saving |
-| `runtime.rs:4114` | Save and Eject: the state had no in-game save yet | `Notice::note("In-game save kept").hint("This state has none yet")` | 2 s | 23 ch, 1 / 1 lines | N | In-game save kept / This state has none yet |
-| `runtime.rs:4239` | The player said no to a launch question, or the chosen save could not be copied | `notice, &message` | 3.5 s |  | N | the sentence by cause; a failed step is a page (COULDN'T OPEN THIS GAME) |
-| `runtime.rs:4490` | Save States ring: load failed | `text::load_state(), &err` | 3.5 s |  | E | Couldn't load this save state |
-| `runtime.rs:4506` | Save States ring: Undo refused | "Run-Ahead state unsafe; restart from disk" / "Undo unavailable during Multiplayer" / "Nothing to undo" / "Undo expired (30 seconds)" (game.rs:2987-2992) | 2 s |  | N | "Nothing to undo" ; "Undo expired (30 seconds)" ; "No undo during Multiplayer" ; E "Run-Ahead state unsafe / Restart the game" |
-| `runtime.rs:4583` | Game menu during a link that must relaunch | `Notice::problem("Eject the cartridge to play solo.")` | 2 s | 33 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:5134` | Core picker: core file missing | `text::core_missing(core.text())` | 2 s |  | E | $core isn't installed |
-| `runtime.rs:5147` | Core picker: choice not saved | `text::core_choice(), &err` | 3.5 s |  | E | Couldn't save the core choice |
-| `runtime.rs:5658` | Game start with cheats on | `Notice::flash(if cheats_on == 1 { "1 cheat on".into() } else { format!("{cheats_on} cheats on") })` | 2 s | 21 ch, 1 / 1 lines | F | "1 cheat on" / "$n cheats on" (keep) |
-| `runtime.rs:5678` | A on a game with no ROM folder | `text::no_rom_folder()` | 2 s |  | E | No ROM folder yet / Library > ROM Folder |
-| `runtime.rs:5785` | Screen-size hotkey: not saved | `text::screen_size(), &err` | 3.5 s |  | E | Couldn't save the screen size |
-| `runtime.rs:5889` | Custom shader chosen, none installed (once per session) | `text::no_custom_shaders()` | 2 s |  | E | No Custom shaders in this build |
-| `runtime.rs:5903` | Cycle Custom preset, none installed | `text::no_custom_shaders()` | 2 s |  | E | same as 5875 |
-| `runtime.rs:5917` | Cycle Custom preset | `Notice::flash(format!("Custom: {title}{tail}")).topic("shader")` | 2 s | 21 ch, 1 / 1 lines | F | Custom: $title ($i/$n) |
-| `runtime.rs:5924` | Set default Custom preset, none installed | `text::no_custom_shaders()` | 2 s |  | E | same as 5875 |
-| `runtime.rs:5931` | Y on the Custom row: default preset set | `Notice::note("Default Custom preset").hint(cut(&title, notify::LINE)) .topic("shader")` | 2 s | 21 ch, 1 / 1 lines | N | Default Custom preset / $title |
-| `runtime.rs:5955` | Custom preset failed to load | `text::preset_failed(title)` | 2 s |  | E | Couldn't load $title / Showing the plain picture |
-| `runtime.rs:6095` | LCD Effect / shader page reset | `Notice::flash(if pages == &LcdPage::LCD[..] { "LCD Effect reset" } else { "Shader settings reset" })` | 2 s | 21 ch, 1 / 1 lines | F | "LCD Effect reset" ; "Shader settings reset" |
-| `runtime.rs:6155` | LCD Effect forces Integer: HUD toast | `toast` | HUD, 1.5 s | 1 line, 240 px | F | keep ("Screen: Integer (LCD)") |
-| `runtime.rs:6235` | Screen-size hotkey: HUD toast | `self.video_mode_toast()` | HUD, 1.5 s | 1 line, 240 px | F | keep; two shrink today (section 3) |
-| `runtime.rs:6260` | Screen size hides the bezel | `Notice::note(message).topic("screen-size")` | 2 s | 11 ch, 1 / 1 lines | N | "No bezel in Stretch" ; "The slot bezel needs Integer" |
-| `runtime.rs:6624` | Systems > Screen Size not saved | `text::screen_size(), &err` | 3.5 s |  | E | Couldn't save the screen size |
-| `runtime.rs:6636` | Default Core: core file missing | `text::core_missing(core.text())` | 2 s |  | E | $core isn't installed |
-| `runtime.rs:6641` | Default Core not saved | `text::default_core(), &err` | 3.5 s |  | E | Couldn't save the default core |
-| `runtime.rs:6724` | FDS: disk side / disk change started | `Notice::flash(action.message().trim_end_matches('.')).topic("disc")` | 2 s | 4 ch, 1 / 1 lines | P | "Changing disk side" / "Changing disk" (no dots; replaced when the swap ends) |
-| `runtime.rs:6727` | FDS change failed | `text::change_disk()` | 2 s |  | E | Couldn't change the disk |
-| `runtime.rs:6735` | PS1 disc changed | `Notice::flash(format!("Disc {disc} of {of}")).topic("disc")` | 2 s | 19 ch, 1 / 1 lines | F | Disc $n of $m |
-| `runtime.rs:6738` | PS1 disc change failed | `text::change_disc()` | 2 s |  | E | Couldn't change the disc |
-| `runtime.rs:6853` | Pause > Screen: Color Correction on a correcting shader | `text::color_in_shader()` | 2 s |  | N | as 2972 |
-| `runtime.rs:6861` | Pause menu row not allowed while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep ("Not available during Multiplayer.") |
-| `runtime.rs:6882` | Per-game setting not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
-| `runtime.rs:6919` | Pause > Emulation while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep |
-| `runtime.rs:6924` | Run-Ahead blocked (SMA4) | `Notice::note("Run-Ahead is off for this game").hint("It protects the save")` | 2 s | 30 ch, 1 / 1 lines | N | Run-Ahead is off for this game / It protects the save |
-| `runtime.rs:6929` | Run-Ahead blocked (mGBA flash) | `Notice::note("Run-Ahead is off with mGBA here").hint("It protects the save")` | 2 s | 31 ch, 1 / 1 lines | N | Run-Ahead is off with mGBA here / It protects the save |
-| `runtime.rs:6934` | Run-Ahead unsupported | `Notice::note("No Run-Ahead for this game")` | 2 s | 26 ch, 1 / 1 lines | N | No Run-Ahead for this game |
-| `runtime.rs:6947` | Per-game emulation not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
-| `runtime.rs:6966` | Sun hotkey while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep |
-| `runtime.rs:6988` | Sun hotkey: HUD toast | `match profile.sun(light_sensor(), self.sun_top()) { crate::emulation::SUN_SENSOR => Toast::SunSensor, crate::emulation::SUN_AUTO => Toast::SunAuto, sun => Toast::Sun(sun), }` | HUD, 1.5 s | 1 line, 240 px | F | keep |
-| `runtime.rs:7007` | Frame pacing not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
-| `runtime.rs:7030` | Sensitivity hotkey: HUD toast | `Toast::Motion(profile.motion())` | HUD, 1.5 s | 1 line, 240 px | F | keep |
-| `runtime.rs:7036` | Sensitivity not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
-| `runtime.rs:7046` | Sun not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
-| `runtime.rs:7057` | Reset to global while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep |
-| `runtime.rs:7064` | Reset to global failed | `text::reset_game_settings(), &error` | 3.5 s |  | E | Couldn't reset this game's settings |
-| `runtime.rs:7099` | Reset to Fresh Install failed | `text::reset_settings(), &error` | 3.5 s |  | E | Couldn't reset the settings |
-| `runtime.rs:7107` | Any settings change not saved | `text::settings(), &error` | 3.5 s |  | E | Couldn't save settings / Storage may be full |
-| `runtime.rs:7182` | Favorite star not saved | `text::favorite(), &error` | 3.5 s |  | E | Couldn't save this favorite |
-| `runtime.rs:7338` | Interface > Clear Log | `Notice::flash("Debug Log cleared")` | 2 s | 17 ch, 1 / 1 lines | F | Debug Log cleared |
-| `runtime.rs:7567` | Settings: Color Correction on a correcting shader | `text::color_in_shader()` | 2 s |  | N | as 2972 |
-| `runtime.rs:8551` | Save States ring: delete failed | `text::delete_state(), &err` | 3.5 s |  | E | Couldn't delete this save state |
-| `runtime.rs:8590` | Save States with none | `text::no_save_states( &self.controls.hotkeys.label(crate::controls::Action::SaveState))` | 2 s |  | N | No save states yet / SELECT + R1 saves one (name the keys from the Hotkeys page: they can be remapped on int/round-a) |
-| `runtime.rs:9080` | Thor lower screen: pointer device taken / released | `Notice::flash(match &change.device { Some(name) => format!("Port {port}: {}", cut(name, notify::LINE - 8)), None => format!("Port {port}: pad"), }).topic("pointer")` | 2 s | 16 ch, 1 / 1 lines | F | "Port $n: $device" ; "Port $n: pad" |
-| `runtime.rs:9347` | Back from sleep with an unsafe Run-Ahead state | `text::unsafe_eject_twice()` | 2 s |  | E | Paused to protect your save / Eject twice to quit without saving |
+| `runtime.rs:2774` | Slot button during a link that must relaunch | `Notice::note("Press A to eject, then reinsert to play solo.")` | 2 s | 45 ch, 1 / 2 lines | U | keep |
+| `runtime.rs:2977` | Shader hotkey lands on Custom (koko) | `Notice::flash(format!("Custom: {}", cut(&title, notify::LINE - 8))).topic("shader")` | 2 s | 10 ch, 1 / 1 lines | F | Custom: $title |
+| `runtime.rs:2981` | Shader hotkey: HUD toast "Shader: <name>" (37 fixed faces) | `toast` | HUD, 1.5 s | 1 line, 240 px | F | keep; six shrink today (section 3) |
+| `runtime.rs:2988` | Colour-correction hotkey with a shader that already corrects | `text::color_in_shader()` | 2 s |  | N | Color correction is part of this shader |
+| `runtime.rs:3002` | Colour-correction hotkey: HUD toast | `if self.game_settings().colour_for(platform) { Toast::ColourOn } else { Toast::ColourOff }` | HUD, 1.5 s | 1 line, 240 px | F | keep ("Color Correction On" / "Off") |
+| `runtime.rs:3009` | Load-state hotkey: HUD toast | `Toast::StateLoaded` | HUD, 1.5 s | 1 line, 240 px | F | keep ("State Loaded") |
+| `runtime.rs:3010` | Load-state hotkey failed | `text::load_state(), &err` | 3.5 s |  | E | Couldn't load this save state |
+| `runtime.rs:3018` | Save-state hotkey: HUD toast | `Toast::StateSaved` | HUD, 1.5 s | 1 line, 240 px | F | keep ("State Saved") |
+| `runtime.rs:3028` | State saved but the copy to the state folder failed | `text::state_not_copied(), &err` | 3.5 s |  | E | State saved in slot / Not copied to your state folder |
+| `runtime.rs:3042` | Run-Ahead hotkey: HUD toast | `match after { 1 => Toast::RunAhead1, 2 => Toast::RunAhead2, _ => Toast::RunAheadOff, }` | HUD, 1.5 s | 1 line, 240 px | F | keep |
+| `runtime.rs:3070` | GB palette hotkey: HUD toast (palette name) | `Toast::Palette(palette)` | HUD, 1.5 s | 1 line, 240 px | F | keep |
+| `runtime.rs:3232` | Multiplayer: WAN chosen before the relay is ready | `Notice::problem("WAN link isn't ready yet. L1 for LAN.")` | 2 s | 37 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:3238` | Multiplayer: WAN in a build without a relay | `Notice::problem("WAN Multiplayer isn't set up in this build.")` | 2 s | 43 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:3303` | Multiplayer menu after a link ended | `Notice::problem("Eject and reinsert the cartridge to link again.")` | 2 s | 47 ch, 1 / 2 lines | U | keep |
+| `runtime.rs:3307` | Multiplayer: no cartridge identity | `Notice::problem("Multiplayer needs a valid cartridge.")` | 3.5 s | 36 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:3313` | Multiplayer: SNES on bsnes | `Notice::problem("Multiplayer needs the Snes9x core.")` | 3.5 s | 34 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:3323` | Multiplayer: gpSP, wireless game | `Notice::problem("No Multiplayer with gpSP. Try mGBA.")` | 2 s | 35 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:3331` | Multiplayer: gpSP, unsupported protocol | `Notice::problem("gpSP can't link this game yet. Try mGBA.")` | 3.5 s | 40 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:3338` | Multiplayer: gpSP, unsupported mode | `Notice::problem("gpSP can't link this game. Try mGBA on both.")` | 3.5 s | 44 ch, 1 / 2 lines | U | keep |
+| `runtime.rs:3430` | Multiplayer: link serial error with no game | (error string from ensure_gpsp_link_serial) | 2 s |  | U | keep |
+| `runtime.rs:3483` | Multiplayer failed: the reason string, also shown on the Multiplayer page | (reason passed to fail_multiplayer; SlotToast shortens a "Multiplayer:" text over 90 characters to "Multiplayer failed. Check both consoles.") | 2 s | 11 ch, 1 / 1 lines | DROP | The Multiplayer page already shows the failure; drop the second copy as a toast |
+| `runtime.rs:3846` | Link recovery failed | `Notice::problem(message), &reason` | 3.5 s |  | U | keep |
+| `runtime.rs:3866` | Link dropped in game: HUD toast | `link_fault_toast(fault)` | HUD, 1.5 s | 1 line, 240 px | U | keep ("The other player left" / "BIOS doesn't match") |
+| `runtime.rs:4114` | Eject while Run-Ahead rollback is unsafe | `text::unsafe_eject_again()` | 2 s |  | E | Paused to protect your save / Eject again to quit without saving |
+| `runtime.rs:4126` | Save and Eject: the state had no in-game save yet | `Notice::note("In-game save kept").hint("This state has none yet")` | 2 s | 23 ch, 1 / 1 lines | N | In-game save kept / This state has none yet |
+| `runtime.rs:4250` | The player said no to a launch question, or the chosen save could not be copied | `game_stopped_notice(&message), &message` | 3.5 s |  | F | "Launch cancelled" ; E "Couldn't copy the chosen save / Both saves are unchanged" ; a failed step is a page (COULDN'T OPEN THIS GAME) |
+| `runtime.rs:4501` | Save States ring: load failed | `text::load_state(), &err` | 3.5 s |  | E | Couldn't load this save state |
+| `runtime.rs:4517` | Save States ring: Undo refused | "Run-Ahead state unsafe; restart from disk" / "Undo unavailable during Multiplayer" / "Nothing to undo" / "Undo expired (30 seconds)" (game.rs:2987-2992) | 2 s |  | N | "Nothing to undo" ; "Undo expired (30 seconds)" ; "No undo during Multiplayer" ; E "Run-Ahead state unsafe / Restart the game" |
+| `runtime.rs:4594` | Game menu during a link that must relaunch | `Notice::problem("Eject the cartridge to play solo.")` | 2 s | 33 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:5145` | Core picker: core file missing | `text::core_missing(core.text())` | 2 s |  | E | $core isn't installed |
+| `runtime.rs:5158` | Core picker: choice not saved | `text::core_choice(), &err` | 3.5 s |  | E | Couldn't save the core choice |
+| `runtime.rs:5669` | Game start with cheats on | `Notice::flash(if cheats_on == 1 { "1 cheat on".into() } else { format!("{cheats_on} cheats on") })` | 2 s | 21 ch, 1 / 1 lines | F | "1 cheat on" / "$n cheats on" (keep) |
+| `runtime.rs:5689` | A on a game with no ROM folder | `text::no_rom_folder()` | 2 s |  | E | No ROM folder yet / Library > ROM Folder |
+| `runtime.rs:5796` | Screen-size hotkey: not saved | `text::screen_size(), &err` | 3.5 s |  | E | Couldn't save the screen size |
+| `runtime.rs:5900` | Custom shader chosen, none installed (once per session) | `text::no_custom_shaders()` | 2 s |  | E | No Custom shaders in this build |
+| `runtime.rs:5914` | Cycle Custom preset, none installed | `text::no_custom_shaders()` | 2 s |  | E | same as 5875 |
+| `runtime.rs:5928` | Cycle Custom preset | `Notice::flash(format!("Custom: {title}{tail}")).topic("shader")` | 2 s | 21 ch, 1 / 1 lines | F | Custom: $title ($i/$n) |
+| `runtime.rs:5935` | Set default Custom preset, none installed | `text::no_custom_shaders()` | 2 s |  | E | same as 5875 |
+| `runtime.rs:5942` | Y on the Custom row: default preset set | `Notice::note("Default Custom preset").hint(cut(&title, notify::LINE)) .topic("shader")` | 2 s | 21 ch, 1 / 1 lines | N | Default Custom preset / $title |
+| `runtime.rs:5966` | Custom preset failed to load | `text::preset_failed(title)` | 2 s |  | E | Couldn't load $title / Showing the plain picture |
+| `runtime.rs:6106` | LCD Effect / shader page reset | `Notice::flash(if pages == &LcdPage::LCD[..] { "LCD Effect reset" } else { "Shader settings reset" })` | 2 s | 21 ch, 1 / 1 lines | F | "LCD Effect reset" ; "Shader settings reset" |
+| `runtime.rs:6166` | LCD Effect forces Integer: HUD toast | `toast` | HUD, 1.5 s | 1 line, 240 px | F | keep ("Screen: Integer (LCD)") |
+| `runtime.rs:6246` | Screen-size hotkey: HUD toast | `self.video_mode_toast()` | HUD, 1.5 s | 1 line, 240 px | F | keep; two shrink today (section 3) |
+| `runtime.rs:6271` | Screen size hides the bezel | `Notice::note(message).topic("screen-size")` | 2 s | 11 ch, 1 / 1 lines | N | "No bezel in Stretch" ; "The slot bezel needs Integer" |
+| `runtime.rs:6635` | Systems > Screen Size not saved | `text::screen_size(), &err` | 3.5 s |  | E | Couldn't save the screen size |
+| `runtime.rs:6647` | Default Core: core file missing | `text::core_missing(core.text())` | 2 s |  | E | $core isn't installed |
+| `runtime.rs:6652` | Default Core not saved | `text::default_core(), &err` | 3.5 s |  | E | Couldn't save the default core |
+| `runtime.rs:6735` | FDS: disk side / disk change started | `Notice::flash(action.message().trim_end_matches('.')).topic("disc")` | 2 s | 4 ch, 1 / 1 lines | P | "Changing disk side" / "Changing disk" (no dots; replaced when the swap ends) |
+| `runtime.rs:6738` | FDS change failed | `text::change_disk()` | 2 s |  | E | Couldn't change the disk |
+| `runtime.rs:6746` | PS1 disc changed | `Notice::flash(format!("Disc {disc} of {of}")).topic("disc")` | 2 s | 19 ch, 1 / 1 lines | F | Disc $n of $m |
+| `runtime.rs:6749` | PS1 disc change failed | `text::change_disc()` | 2 s |  | E | Couldn't change the disc |
+| `runtime.rs:6864` | Pause > Screen: Color Correction on a correcting shader | `text::color_in_shader()` | 2 s |  | N | as 2972 |
+| `runtime.rs:6872` | Pause menu row not allowed while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep ("Not available during Multiplayer.") |
+| `runtime.rs:6893` | Per-game setting not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
+| `runtime.rs:6930` | Pause > Emulation while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep |
+| `runtime.rs:6935` | Run-Ahead blocked (SMA4) | `Notice::note("Run-Ahead is off for this game").hint("It protects the save")` | 2 s | 30 ch, 1 / 1 lines | N | Run-Ahead is off for this game / It protects the save |
+| `runtime.rs:6940` | Run-Ahead blocked (mGBA flash) | `Notice::note("Run-Ahead is off with mGBA here").hint("It protects the save")` | 2 s | 31 ch, 1 / 1 lines | N | Run-Ahead is off with mGBA here / It protects the save |
+| `runtime.rs:6945` | Run-Ahead unsupported | `Notice::note("No Run-Ahead for this game")` | 2 s | 26 ch, 1 / 1 lines | N | No Run-Ahead for this game |
+| `runtime.rs:6958` | Per-game emulation not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
+| `runtime.rs:6977` | Sun hotkey while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep |
+| `runtime.rs:6999` | Sun hotkey: HUD toast | `match profile.sun(light_sensor(), self.sun_top()) { crate::emulation::SUN_SENSOR => Toast::SunSensor, crate::emulation::SUN_AUTO => Toast::SunAuto, sun => Toast::Sun(sun), }` | HUD, 1.5 s | 1 line, 240 px | F | keep |
+| `runtime.rs:7018` | Frame pacing not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
+| `runtime.rs:7041` | Sensitivity hotkey: HUD toast | `Toast::Motion(profile.motion())` | HUD, 1.5 s | 1 line, 240 px | F | keep |
+| `runtime.rs:7047` | Sensitivity not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
+| `runtime.rs:7057` | Sun not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
+| `runtime.rs:7068` | Reset to global while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep |
+| `runtime.rs:7075` | Reset to global failed | `text::reset_game_settings(), &error` | 3.5 s |  | E | Couldn't reset this game's settings |
+| `runtime.rs:7110` | Reset to Fresh Install failed | `text::reset_settings(), &error` | 3.5 s |  | E | Couldn't reset the settings |
+| `runtime.rs:7118` | Any settings change not saved | `text::settings(), &error` | 3.5 s |  | E | Couldn't save settings / Storage may be full |
+| `runtime.rs:7193` | Favorite star not saved | `text::favorite(), &error` | 3.5 s |  | E | Couldn't save this favorite |
+| `runtime.rs:7349` | Interface > Clear Log | `Notice::flash("Debug Log cleared")` | 2 s | 17 ch, 1 / 1 lines | F | Debug Log cleared |
+| `runtime.rs:7578` | Settings: Color Correction on a correcting shader | `text::color_in_shader()` | 2 s |  | N | as 2972 |
+| `runtime.rs:8562` | Save States ring: delete failed | `text::delete_state(), &err` | 3.5 s |  | E | Couldn't delete this save state |
+| `runtime.rs:8601` | Save States with none | `text::no_save_states( &self.controls.hotkeys.label(crate::controls::Action::SaveState))` | 2 s |  | N | No save states yet / SELECT + R1 saves one (name the keys from the Hotkeys page: they can be remapped on int/round-a) |
+| `runtime.rs:9091` | Thor lower screen: pointer device taken / released | `Notice::flash(match &change.device { Some(name) => format!("Port {port}: {}", cut(name, notify::LINE - 8)), None => format!("Port {port}: pad"), }).topic("pointer")` | 2 s | 16 ch, 1 / 1 lines | F | "Port $n: $device" ; "Port $n: pad" |
+| `runtime.rs:9358` | Back from sleep with an unsafe Run-Ahead state | `text::unsafe_eject_twice()` | 2 s |  | E | Paused to protect your save / Eject twice to quit without saving |
 | `runtime/cart_library.rs:150` | Cart Library with no games | `Notice::problem("No games yet")` | 2 s | 12 ch, 1 / 1 lines | E | No games yet |
 | `runtime/cart_library.rs:235` | Cart Library drafts saved | `Notice::flash(if saved == 1 { "1 cartridge saved".into() } else { format!("{saved} cartridges saved") })` | 2 s | 24 ch, 1 / 1 lines | F | $n cartridges saved |
 | `runtime/cart_studio.rs:902` | Cart Studio saved | `Notice::flash("Cartridge saved")` | 2 s | 15 ch, 1 / 1 lines | F | Cartridge saved |

@@ -603,6 +603,18 @@ fn game_error_text(message: &str) -> &'static str {
     }
 }
 
+/// What the player reads when a launch stopped without a failed step: their own
+/// "no" to a launch question is not a broken game.
+fn game_stopped_notice(message: &str) -> Notice {
+    if message.ends_with(" cancelled") {
+        Notice::flash("Launch cancelled")
+    } else if message.starts_with("Couldn't copy the chosen save") {
+        Notice::problem("Couldn't copy the chosen save").hint("Both saves are unchanged")
+    } else {
+        Notice::problem(game_error_text(message))
+    }
+}
+
 /// The step of a game preparation that failed, as Kotlin prefixes it. None
 /// for the player's own "no" to a launch question, which stays a notice.
 fn game_error_step(message: &str) -> Option<&'static str> {
@@ -4230,13 +4242,12 @@ impl Engine {
                 {
                     return;
                 }
-                let notice = Notice::problem(game_error_text(&message));
                 match game_error_step(&message) {
                     Some(step) => {
-                        log_error(&notice, &message);
+                        log_error(&Notice::problem(game_error_text(&message)), &message);
                         show_shell_page(&["game", step]);
                     }
-                    None => set_error_message(notice, &message),
+                    None => set_error_message(game_stopped_notice(&message), &message),
                 }
                 self.awaiting_game = false;
                 self.inserted = false;
@@ -10468,6 +10479,18 @@ mod error_notice_tests {
             "Invalid ROM URI"] {
             assert_eq!(game_error_step(refused), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn a_launch_the_player_stopped_is_not_called_a_broken_game() {
+        for said_no in ["Save choice cancelled", "Shared save selection cancelled",
+            "Core switch cancelled"] {
+            assert_eq!(game_stopped_notice(said_no), Notice::flash("Launch cancelled"), "{said_no}");
+        }
+        assert_eq!(game_stopped_notice("Couldn't copy the chosen save; both are unchanged"),
+            Notice::problem("Couldn't copy the chosen save").hint("Both saves are unchanged"));
+        assert_eq!(game_stopped_notice("Invalid ROM URI"),
+            Notice::problem("Couldn't open this game. Check the ROM and core."));
     }
 
     #[test]
