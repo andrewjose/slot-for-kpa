@@ -7,7 +7,6 @@ import android.os.Looper
 import fyi.slot.konkr.RetroArchCompression
 import fyi.slot.konkr.RetroArchStorage
 import fyi.slot.konkr.SlotLog as Log
-import fyi.slot.konkr.SlotModalDialog
 import fyi.slot.konkr.saves.LaunchRestore
 import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.LibraryIndex
@@ -19,6 +18,7 @@ import fyi.slot.konkr.saves.cloud.AutosaveBackups
 import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.StateCopy
 import fyi.slot.konkr.saves.cloud.CancelScope
+import fyi.slot.konkr.saves.cloud.CloudPages
 import fyi.slot.konkr.saves.cloud.CloudPrefs
 import fyi.slot.konkr.saves.cloud.CloudRuns
 import fyi.slot.konkr.saves.cloud.CloudStates
@@ -43,14 +43,13 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import fyi.slot.konkr.saves.cloud.Redact
+import fyi.slot.konkr.ui.SlotAsk
 import fyi.slot.konkr.ui.SlotNotice
+import fyi.slot.konkr.ui.SlotPageHost
 
 /** "Sync save states" (3.0.18): ON by default once cloud sync is set up (Andrew asked for it). */
 internal class CloudStatePrefs(private val store: KeyValueStore) {
@@ -549,9 +548,7 @@ internal class CloudStatesUi(
     )
 
     private fun toast(text: String) = ui {
-        if (!activity.isDestroyed && !activity.isFinishing) {
-            SlotNotice.show(text)
-        }
+        if (alive()) SlotNotice.show(text)
     }
 
     /** Runs [block] on [net]; false when it could not be queued. */
@@ -601,7 +598,7 @@ internal class CloudStatesUi(
                 // The library as it is when this runs (a Clean Up may have renamed stems while it waited).
                 val current = try { localIo.call { saves.library() } } catch (x: Exception) { null } ?: return@background // never sync under a stale stem
                 report = tracked { e.syncAll(current, automatic = !interactive) }
-                report?.let { noteAsked(it) }
+                report?.let { noteAsked(it, notice = !interactive) } // the player's own sync ends on the questions
                 reportDone(report, interactive, toast = onDone == null)
             } finally {
                 onDone?.invoke(report?.takeIf { it.notRun == null })
@@ -697,14 +694,10 @@ internal class CloudStatesUi(
 
     private fun askOffer(e: CloudStates, offer: StateOffer) {
         val m = offer.meta
-        val from = if (m.device.isNotEmpty()) " from ${m.device}" else ""
-        val take = askBlocking(
-            "NEWER SAVE STATE",
-            "The cloud has a newer save state$from for ${offer.game.title} (${CloudUiText.sizeText(m.size)}), " +
-                "taken with the save this device has. Resume from it? This device's state is kept and can be put back.",
-            "USE CLOUD STATE",
-            "KEEP THIS DEVICE'S",
-        )
+        // B, no answer in time and a page that can't be shown all keep this device's state.
+        val take = SlotAsk.blocking(activity, none = false) { answer ->
+            CloudPages.newerState(offer.game.title, m.device, CloudUiText.sizeText(m.size), answer)
+        }
         if (!take) {
             e.declineOffer(offer)
             return
@@ -732,7 +725,7 @@ internal class CloudStatesUi(
      * The native side could not load the cloud state (another core build, a damaged file): the
      * game started from its save, which nothing touched. During play the player is told; at the
      * eject slot. offers to put this device's previous state back (doing it during play would be
-     * pointless: the eject writes a new state). The UNDO row on the options page does the same.
+     * pointless: the eject writes a new state). The UNDO CLOUD STATE row on the options page does the same.
      */
     private fun checkResumeFailed(game: LibraryGame, exited: Boolean) {
         val watched = synchronized(watching) { game.uri in watching }
@@ -761,44 +754,29 @@ internal class CloudStatesUi(
     private fun offerUndo(game: LibraryGame) {
         val (undoGame, backup) = local.undoable()?.takeIf { it.first.uri == game.uri } ?: return
         ui {
-            try {
-                val d = SlotModalDialog(activity, "PUT BACK THE PREVIOUS STATE?",
-                    "The cloud save state for ${game.title} didn't load on this device, so the game started " +
-                        "from its save. Put this device's previous save state back? The next launch then " +
-                        "resumes from that older moment; the state you just made is kept as a backup.")
-                d.addButton("PUT IT BACK") {
-                    d.dismiss()
-                    gameLoader.execute { undo(undoGame, backup) }
-                }
-                d.addButton("NOT NOW") { d.dismiss() }
-                d.show()
-            } catch (e: Exception) {
-                Log.w(TAG, "Cannot ask about the previous state", e)
-            }
+            if (alive()) SlotPageHost(activity).open(CloudPages.putBackState(game.title) {
+                gameLoader.execute { undo(undoGame, backup) }
+            })
         }
     }
 
     // --- Cloud Saves page rows --------------------------------------------------------------------
 
-    fun toggleLabel(): String = CloudUiText.toggle("SYNC SAVE STATES", statePrefs.syncStates)
+    /** The "Sync save states" option (a preference: read and written from memory). */
+    var syncStates: Boolean
+        get() = statePrefs.syncStates
+        set(value) { statePrefs.syncStates = value }
 
-    fun toggle(): String {
-        statePrefs.syncStates = !statePrefs.syncStates
-        return toggleLabel()
-    }
+    /** The game whose last cloud state can be undone, or null (call on the game loader). */
+    fun undoTitle(): String? = local.undoable()?.first?.title
 
-    /** "UNDO CLOUD STATE (<game>)" when there is one to undo (call on the game loader). */
-    fun undoLabel(): String? = local.undoable()?.let { "UNDO CLOUD STATE (${it.first.title})" }
-
-    /** One tap: put this device's previous state back for the last cloud state taken. */
+    /** Puts this device's previous state back for the last cloud state taken, and says how it went (game loader). */
     fun undoLast() {
-        gameLoader.execute {
-            val (game, backup) = local.undoable() ?: run {
-                toast(CloudNotices.flash("No cloud state to undo"))
-                return@execute
-            }
-            undo(game, backup)
+        val (game, backup) = local.undoable() ?: run {
+            toast(CloudNotices.flash("No cloud state to undo"))
+            return
         }
+        undo(game, backup)
     }
 
     private fun undo(game: LibraryGame, backup: File) {
@@ -880,9 +858,9 @@ internal class CloudStatesUi(
         }
     }
 
-    /** S-ASK: a background exit push that ended in a question says so once. */
-    private fun noteAsked(report: StateReport) {
-        if (report.asked.isNotEmpty()) toast(CloudUiText.stateAskedToast(report.asked.first()))
+    /** S-ASK: the new questions of one run: one [notice] for all of them, and the status bar's count. */
+    private fun noteAsked(report: StateReport, notice: Boolean = true) {
+        if (notice && report.asked.isNotEmpty()) toast(CloudNotices.stateChoices(report.asked.distinct().size))
         // the status bar's count: save questions plus open state questions
         try {
             val sync = backend(true)?.second ?: return
@@ -954,88 +932,74 @@ internal class CloudStatesUi(
         0
     }
 
-    /** RESTORE AUTOSAVE from the game's Save Backups menu (UI thread). [back] reopens that menu. */
+    /** RESTORE AUTOSAVE from the game's Save Backups menu (UI thread). [back] reopens that menu, however this ends. */
     fun openAutosaves(game: LibraryGame, playing: Boolean, back: () -> Unit) {
-        gameLoader.execute {
-            val list = try {
-                local.autosaves.list(game.core, game.saveStem)
-            } catch (e: Exception) {
-                emptyList()
-            }
-            ui { autosavesPage(game, playing, list, back) }
+        val host = SlotPageHost(activity, onClosed = { if (alive()) back() })
+        val state = CloudPages.Autosaves(game, playing)
+        val page = CloudPages.autosaves(state, ::autosaveTime) { entry ->
+            if (playing || isPlaying()) toast(CloudNotices.ejectFirst()) else confirmAutosave(host, game, entry)
+        }
+        host.open(page)
+        onLoader("autosave list", {
+            local.autosaves.list(game.core, game.saveStem)
+        }) { list ->
+            state.list = list.orEmpty()
+            if (host.isCurrent(page)) host.update()
         }
     }
 
     private fun autosaveTime(ms: Long): String =
         java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(ms))
 
-    /** A one-screen list: one row per backup, newest first. B or BACK returns to Save Backups. */
-    private fun autosavesPage(game: LibraryGame, playing: Boolean, list: List<AutosaveBackups.Entry>, back: () -> Unit) {
-        if (activity.isDestroyed || activity.isFinishing) return
-        var moving = false
-        val d = SlotModalDialog(activity, "RESTORE AUTOSAVE",
-            CloudUiText.autosaveHelp(game.title, list.size, playing)) { if (!moving) back() }
-        for (e in list) {
-            d.addButton(CloudUiText.autosaveRow(autosaveTime(e.madeMs), e.origin, e.why, e.size, e.picture != null)) {
-                moving = true
-                d.dismiss()
-                if (playing || isPlaying()) {
-                    toast(CloudNotices.ejectFirst())
-                    back()
-                } else {
-                    confirmAutosave(game, e, back)
-                }
-            }
-        }
-        d.addButton("BACK") {
-            moving = true
-            d.dismiss()
-            back()
-        }
-        try {
-            d.show()
-        } catch (x: Exception) {
-            Log.e(TAG, "Cannot open RESTORE AUTOSAVE", x)
-            back()
-        }
+    private fun confirmAutosave(host: SlotPageHost, game: LibraryGame, e: AutosaveBackups.Entry) {
+        val warning = CloudUiText.autosaveWarning(e.core, e.rom, game.core,
+            fyi.slot.konkr.saves.sha256Hex(game.filename.toByteArray(Charsets.UTF_8)), e.suspect)
+        val question = CloudUiText.restoreAutosaveQuestion(warning, e.origin, autosaveTime(e.madeMs), game.title)
+        host.open(CloudPages.confirmAutosave(question) { restoreAutosave(host, game, e) })
     }
 
-    private fun confirmAutosave(game: LibraryGame, e: AutosaveBackups.Entry, back: () -> Unit) {
-        var moving = false
-        val d = SlotModalDialog(activity, "RESTORE AUTOSAVE",
-            CloudUiText.autosaveWarning(e.core, e.rom, game.core, fyi.slot.konkr.saves.sha256Hex(game.filename.toByteArray(Charsets.UTF_8)), e.suspect) +
-                "Put back the ${e.origin} autosave of ${autosaveTime(e.madeMs)} as ${game.title}'s resume state? " +
-                "The current one is kept as a backup first.", messageLines = 8) { if (!moving) back() }
-        d.addButton("RESTORE") {
-            moving = true
-            d.dismiss()
-            gameLoader.execute {
-                try {
-                    if (isPlaying()) throw java.io.IOException("a game is running")
-                    localIo.markCurrentThread()
-                    local.restoreAutosave(game, e)
-                    toast(CloudNotices.news(
-                        "Autosave restored", CloudNotices.fit(game.title, suffix = ", ${autosaveTime(e.madeMs)}")))
-                } catch (x: Exception) {
-                    Log.w(TAG, "Restore autosave failed", x)
-                    toast(CloudNotices.problem("Couldn't restore the autosave", failureText(x)))
-                }
-                ui { back() }
+    private fun restoreAutosave(host: SlotPageHost, game: LibraryGame, e: AutosaveBackups.Entry) {
+        val wait = CloudPages.progress("RESTORE AUTOSAVE", "PUTTING THE AUTOSAVE BACK")
+        host.replace(wait)
+        host.busy = true // a local file is being replaced: not to be left or started twice
+        onLoader("restore autosave", {
+            try {
+                if (isPlaying()) throw IOException("a game is running")
+                local.restoreAutosave(game, e)
+                toast(CloudNotices.news(
+                    "Autosave restored", CloudNotices.fit(game.title, suffix = ", ${autosaveTime(e.madeMs)}")))
+            } catch (x: Exception) {
+                Log.w(TAG, "Restore autosave failed", x)
+                toast(CloudNotices.problem("Couldn't restore the autosave", failureText(x)))
             }
-        }
-        d.addButton("CANCEL") {
-            moving = true
-            d.dismiss()
-            back()
-        }
-        try {
-            d.show()
-        } catch (x: Exception) {
-            back()
+        }) {
+            if (host.isCurrent(wait)) host.close() // back to Save Backups, as before
         }
     }
 
     // --- plumbing ------------------------------------------------------------------------------
+
+    private fun alive(): Boolean = !activity.isDestroyed && !activity.isFinishing
+
+    /** [work] on the game loader, then always [done] on the UI thread: null when it failed or could not start. */
+    private fun <T> onLoader(what: String, work: () -> T, done: (T?) -> Unit) {
+        try {
+            gameLoader.execute {
+                var result: T? = null
+                try {
+                    localIo.markCurrentThread()
+                    result = work()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Cloud states: $what failed", e)
+                } finally {
+                    ui { done(result) }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud states: $what not started", e)
+            ui { done(null) }
+        }
+    }
 
     private fun reportDone(report: StateReport, interactive: Boolean, toast: Boolean = true) {
         Log.i(TAG, "Cloud states: ${report.summary()} skipped=${report.skipped} errors=${report.errors}")
@@ -1048,48 +1012,6 @@ internal class CloudStatesUi(
         if (interactive || report.pulled.isNotEmpty() || report.errors.isNotEmpty()) {
             if (!report.isEmpty || interactive) toast(CloudNotices.statesSummary(report))
         }
-    }
-
-    private fun askBlocking(title: String, message: String, yes: String, no: String): Boolean {
-        val ready = CountDownLatch(1)
-        val answer = AtomicBoolean(false)
-        var shown: SlotModalDialog? = null
-        ui {
-            if (activity.isDestroyed || activity.isFinishing) {
-                ready.countDown()
-            } else {
-                try {
-                    val d = SlotModalDialog(activity, title, message) { ready.countDown() }
-                    d.addButton(yes) {
-                        answer.set(true)
-                        d.dismiss()
-                        ready.countDown()
-                    }
-                    d.addButton(no) {
-                        d.dismiss()
-                        ready.countDown()
-                    }
-                    shown = d
-                    d.show()
-                } catch (e: Exception) {
-                    Log.e(TAG, "Cannot open a cloud states question", e)
-                    ready.countDown()
-                }
-            }
-        }
-        val answered = try {
-            ready.await(120L, TimeUnit.SECONDS)
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        }
-        if (!answered) ui {
-            try {
-                shown?.dismiss()
-            } catch (e: Exception) {
-            }
-        }
-        return answered && answer.get()
     }
 
     companion object {

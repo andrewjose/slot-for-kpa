@@ -195,7 +195,7 @@ class CloudGuardsTest {
     @Test fun textsForTheGlue() {
         assertEquals("CLOUD SYNC: ON", CloudUiText.pauseRow(false))
         assertEquals("CLOUD SYNC: PAUSED", CloudUiText.pauseRow(true))
-        assertTrue(CloudUiText.pauseToast(true, "Zelda").contains("PAUSED for Zelda"))
+        assertTrue(CloudUiText.pauseNote(true).startsWith("Paused: "))
         assertEquals("Clock: matches the server.", CloudUiText.clockText(1_000))
         assertTrue(CloudUiText.clockText(600_000).startsWith("WARNING"))
         assertEquals("Clock: the server sent no time.", CloudUiText.clockText(null))
