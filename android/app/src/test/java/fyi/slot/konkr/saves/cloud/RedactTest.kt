@@ -90,10 +90,11 @@ class RedactTest {
             "ab+.-".repeat(n / 5) + "@",
             "://@".repeat(n / 4),
             "a://".repeat(n / 4) + "A".repeat(n),
+            "1.".repeat(n / 2), "/a:".repeat(n / 3), "/" + ":".repeat(n), "[" + "a:".repeat(n / 2),
         )
         for (text in inputs) {
             val t0 = System.nanoTime()
-            Redact.apply(text, listOf(pw))
+            Redact.logLine(text, listOf(pw))
             val ms = (System.nanoTime() - t0) / 1_000_000
             assertTrue("took $ms ms for ${text.take(12)}", ms < 2000)
         }
@@ -117,6 +118,21 @@ class RedactTest {
         assertFalse(text, text.contains(pw))
         assertTrue(text, text.startsWith("IOException: outer says ***"))
         assertTrue(text, text.contains(" <- RuntimeException: connect to https://***@h/ failed"))
+    }
+
+    /** Review finding 9: what an exception says of the server, in the Debug Log. */
+    @Test fun aLogLineNamesNoServerInAnyCaseAndNoAddress() {
+        val secrets = listOf(pw, "Pc.Example.Test")
+        fun log(text: String) = Redact.logLine(text, secrets)
+        assertEquals("failed to connect to ***/*** (port 443) from *** (port 40122)".replace("***/***", "******"),
+            log("failed to connect to pc.example.test/100.64.0.7 (port 443) from /10.0.0.2 (port 40122)"))
+        assertEquals("Unable to resolve host \"***\"", log("Unable to resolve host \"PC.example.test\""))
+        for (ip in listOf("/fd7a:115c:a1e0:0:0:0:0:1", "/fd7a:115c:a1e0::1", "/fe80::1%wlan0", "/::1", "[fd7a::1]:8443", "192.168.1.20:8080"))
+            assertEquals(ip, "to *** failed", log("to $ip failed"))
+        assertFalse(log("login $pw").contains(pw))
+        for (plain in listOf("Slot launch preparation: ROM cache=12ms", "Synced 2026-12-22 12:30:15: 3/4", "slot 3.1.0-test12, core 1.2.3",
+            "Backup 20261222-123015 of mGBA/Zelda (v1.1)", "GET /slot-saves/mGBA/Game.srm")) assertEquals(plain, log(plain))
+        assertEquals("", Redact.logLine(null))
     }
 
     @Test fun throwableChainSurvivesCyclesAndNulls() {

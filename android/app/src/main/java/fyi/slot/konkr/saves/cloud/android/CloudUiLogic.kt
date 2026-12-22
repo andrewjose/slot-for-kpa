@@ -25,6 +25,7 @@ import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.LocalIo
 import fyi.slot.konkr.saves.cloud.MiniHttp
 import fyi.slot.konkr.saves.cloud.PreconditionProbe
+import fyi.slot.konkr.saves.cloud.Redact
 import fyi.slot.konkr.saves.cloud.RemoteCheck
 import fyi.slot.konkr.saves.cloud.SyncMode
 import fyi.slot.konkr.saves.cloud.Resolution
@@ -92,7 +93,6 @@ internal object CloudNotices {
     private val WEB_ADDRESS = Regex("(?i)\\b(https?|davs?)://[^\\s,;)\"']+")
     private val QUOTED_HOST = Regex("(?i)\\bhost \"[^\"]*\"")
     private val TAILNET_NAME = Regex("(?i)\\b([a-z0-9-]+\\.)+(ts\\.net|local|lan)\\b")
-    private val IP_ADDRESS = Regex("/?\\b\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?\\b|\\[[0-9a-fA-F]*:[0-9a-fA-F:.]+](:\\d+)?")
 
     /** A free-text failure reason without server addresses; [host] is the configured server's. */
     fun reason(raw: String?, host: String = ""): String {
@@ -101,7 +101,7 @@ internal object CloudNotices {
         text = QUOTED_HOST.replace(text, "host")
         if (host.length > 2) text = text.replace(Regex("(?i)(?<![A-Za-z0-9.-])" + Regex.escape(host) + "(?![A-Za-z0-9-])"), "the server")
         text = TAILNET_NAME.replace(text, "the server")
-        return IP_ADDRESS.replace(text, "the server")
+        return Redact.IP_ADDRESS.replace(text, "the server")
     }
 
     fun gameReason(title: String, why: String?): String = fit(title, line = 30) + ": " + reason(why)

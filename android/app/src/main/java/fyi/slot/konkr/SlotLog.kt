@@ -40,16 +40,17 @@ internal object SlotLog {
     /** Set once MainActivity has loaded the native library. */
     @Volatile private var native = false
 
-    /** Secrets (the cloud password) that must never reach the log file or
-     *  logcat. Patterns (Authorization headers, user:pass@ URLs) are always
-     *  redacted; these are the exact strings on top. */
+    /** Secrets (the cloud password, the server's name) that must never reach
+     *  the log file or logcat. Patterns (Authorization headers, user:pass@
+     *  URLs, IP addresses) are always redacted; these strings, in any case,
+     *  come on top. */
     @Volatile private var secrets: List<String> = emptyList()
 
     fun setSecrets(values: Collection<String?>) {
         secrets = values.filter { !it.isNullOrBlank() }.map { it!! }
     }
 
-    private fun scrub(text: String?): String = Redact.apply(text, secrets)
+    private fun scrub(text: String?): String = Redact.logLine(text, secrets)
 
     /** The message for logcat: redacted. A throwable is always folded into the
      *  text as its redacted cause chain (a cause's message can hold the
@@ -57,7 +58,7 @@ internal object SlotLog {
     private fun logcatText(message: String?, error: Throwable?): Pair<String, Throwable?> {
         val msg = scrub(message)
         if (error == null) return msg to null
-        val folded = Redact.throwable(error, secrets)
+        val folded = scrub(Redact.throwable(error, secrets))
         return (if (msg.isEmpty()) folded else "$msg: $folded") to null
     }
 

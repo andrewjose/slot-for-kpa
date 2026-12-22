@@ -20,7 +20,22 @@ object Redact {
     private val AUTH_HEADER = Regex(
         "(?i)(authorization\\s*[:=]\\s*[\"']?)(basic|bearer|digest)\\s+[^\\s,;\"']+")
 
-    fun apply(text: String?, secrets: Collection<String?> = emptyList()): String {
+    /** IPv4, `[IPv6]` and the bare IPv6 Java writes after a slash (`host/fd7a::1`), with a port. */
+    val IP_ADDRESS = Regex("/?\\b\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?\\b|\\[[0-9a-fA-F]*:[0-9a-fA-F:.]+](:\\d+)?" +
+        "|/(?:(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|" +
+        "(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?)(?:%\\w+)?")
+
+    /**
+     * A line for the log: [apply] with the secrets in any case (a host typed "PC.Example" is "pc.example" in an
+     * exception's message), and without IP addresses.
+     */
+    fun logLine(text: String?, secrets: Collection<String?> = emptyList()): String = try {
+        IP_ADDRESS.replace(apply(text, secrets, ignoreCase = true), MASK)
+    } catch (_: Throwable) {
+        MASK
+    }
+
+    fun apply(text: String?, secrets: Collection<String?> = emptyList(), ignoreCase: Boolean = false): String {
         if (text.isNullOrEmpty()) return text.orEmpty()
         return try {
             var out: String = text
@@ -28,7 +43,7 @@ object Redact {
                 out = USERINFO.replace(out) { it.groupValues[1] + MASK + "@" }
             }
             out = AUTH_HEADER.replace(out) { it.groupValues[1] + it.groupValues[2] + " " + MASK }
-            for (secret in expand(secrets)) out = out.replace(secret, MASK)
+            for (secret in expand(secrets)) out = out.replace(secret, MASK, ignoreCase)
             out
         } catch (_: Throwable) {
             // Never throw from a logging path, and never fall back to the raw text.
