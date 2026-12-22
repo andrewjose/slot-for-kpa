@@ -1,0 +1,311 @@
+package fyi.slot.konkr.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class SlotPageTest {
+    private class Surface : PageSurface {
+        var shown: PageContent? = null
+        var newPages = 0
+        var open = false
+        var prompted: ((String) -> Unit)? = null
+        override fun render(content: PageContent, cursor: PageCursor, busy: Boolean, newPage: Boolean) {
+            shown = content
+            open = true
+            if (newPage) newPages++
+        }
+        override fun dismiss() { open = false }
+        override fun prompt(title: String, initial: String, secret: Boolean, onDone: (String) -> Unit) {
+            prompted = onDone
+        }
+    }
+
+    private var backedOut = 0
+    private val surface = Surface()
+    private val session = SlotPageSession(surface) { backedOut++ }
+
+    @Before fun forget() = SlotPageMemory.clear()
+
+    private fun label() = session.cursor!!.row(session.content!!)?.label
+
+    private fun list(id: String, count: Int) = SlotPage.menu(id, "LIST") {
+        repeat(count) { action("Row $it") {} }
+    }
+
+    @Test fun jsonOfEveryRowKind() {
+        val page = SlotPage.menu("all", "ALL") {
+            note("A \"note\"")
+            action("Go") {}
+            nav("Saves", count = 3) {}
+            toggle("Wi-Fi Only", { true }) {}
+            choice("Mode", listOf("Manual", "Automatic"), { 1 }, note = "Checks before a launch") {}
+            danger("Delete", enabled = false) {}
+            info("Server", "ready")
+            card(listOf("This device", "today"), picture = Any(), key = "here") {}
+            tick("Old Game", { true }) {}
+            text("User", { "sam" }) {}
+            text("Password", { "hunter2" }, secret = true) {}
+            busy("Syncing")
+            help("Long\nhelp")
+            legend(PageKey.X, "Refresh") {}
+        }
+        val rows = listOf(
+            """{"kind":"action","key":"Go","label":"Go"}""",
+            """{"kind":"nav","key":"Saves","label":"Saves","value":"3"}""",
+            """{"kind":"toggle","key":"Wi-Fi Only","label":"Wi-Fi Only","value":"On"}""",
+            """{"kind":"choice","key":"Mode","label":"Mode","value":"Automatic","note":"Checks before a launch"}""",
+            """{"kind":"danger","key":"Delete","label":"Delete","enabled":false}""",
+            """{"kind":"info","key":"Server","label":"Server","value":"ready"}""",
+            """{"kind":"card","key":"here","label":"This device","lines":["This device","today"],"picture":true}""",
+            """{"kind":"tick","key":"Old Game","label":"Old Game","value":"•"}""",
+            """{"kind":"text","key":"User","label":"User","value":"sam"}""",
+            """{"kind":"text","key":"Password","label":"Password","value":"••••••"}""",
+            """{"kind":"busy","key":"busy","label":"Syncing"}""",
+        )
+        assertEquals(
+            """{"id":"all","title":"ALL","note":"A \"note\"","help":"Long\nhelp","rows":[""" +
+                rows.joinToString(",") + """],"keys":[{"key":"X","word":"Refresh"}]}""",
+            page.toJson(),
+        )
+        assertTrue(page.content().faults().isEmpty())
+    }
+
+    @Test fun scrollOffsetIsTheShelfsForOneToFortyRows() {
+        for (rows in 1..40) for (selected in 0 until rows) {
+            // controls::scroll_offset
+            val rust = minOf(maxOf(selected - 2, 0), maxOf(rows - 6, 0))
+            assertEquals("$selected of $rows", rust, SlotPageRules.scrollOffset(selected, rows))
+            assertEquals("$selected of $rows", rust, PageCursor.at(list("s", rows).content(), selected).offset)
+        }
+    }
+
+    @Test fun upAndDownGoRoundAndSkipLines() {
+        session.open(SlotPage.menu("m", "M") {
+            info("Server")
+            action("One") {}
+            busy("Working")
+            action("Two", enabled = false) {}
+            action("Three") {}
+        })
+        assertEquals("One", label())
+        session.key(PageInput.DOWN)
+        assertEquals("Three", label())
+        session.key(PageInput.DOWN)
+        assertEquals("One", label())
+        session.key(PageInput.UP)
+        assertEquals("Three", label())
+    }
+
+    @Test fun linesAboveTheFirstRowCanBeScrolledTo() {
+        session.open(SlotPage.question("result", "DONE") {
+            repeat(9) { info("Line $it") }
+            action("OK") { close() }
+        })
+        assertEquals(PageCursor(9, 4), session.cursor)
+        repeat(4) { session.key(PageInput.UP) }
+        assertEquals(PageCursor(9, 0), session.cursor)
+    }
+
+    @Test fun aMenuKeepsItsRowAndAQuestionDoesNot() {
+        session.open(list("menu", 4))
+        session.key(PageInput.DOWN)
+        session.close()
+        session.open(list("menu", 4))
+        assertEquals("Row 1", label())
+        session.close()
+
+        fun question() = SlotPage.question("q", "Q") {
+            action("Keep") {}
+            action("Upload") {}
+        }
+        session.open(question())
+        session.key(PageInput.DOWN)
+        session.close()
+        session.open(question())
+        assertEquals("Keep", label())
+    }
+
+    @Test fun theCursorNeverStartsOnADangerRow() {
+        val page = SlotPage.menu("d", "D") {
+            danger("Delete") {}
+            action("Cancel") {}
+        }
+        assertEquals(listOf("d: the first row is a danger row"), page.content().faults())
+        session.open(page)
+        assertEquals("Cancel", label())
+        session.key(PageInput.UP)
+        assertEquals("Delete", label())
+        session.close()
+        session.open(page)
+        assertEquals("Cancel", label())
+    }
+
+    @Test fun updateKeepsTheRowByKeyAndDoesNotLandOnDanger() {
+        var first = false
+        var gone = false
+        session.open(SlotPage.menu("u", "U") {
+            if (first) info("Status")
+            action("Pause", key = "pause") {}
+            if (!gone) action("Check") {}
+            danger("Cancel All") {}
+        })
+        session.key(PageInput.DOWN)
+        first = true
+        session.update()
+        assertEquals("Check", label())
+        assertEquals(2, session.cursor!!.selected)
+        gone = true
+        session.update()
+        assertEquals("Pause", label())
+        assertEquals(1, surface.newPages)
+    }
+
+    @Test fun toggleAndChoiceChangeInPlace() {
+        var on = false
+        var mode = 0
+        session.open(SlotPage.menu("v", "V") {
+            toggle("Wi-Fi Only", { on }) { on = it }
+            choice("Mode", listOf("Auto", "Demand", "Off"), { mode }) { mode = it }
+        })
+        session.key(PageInput.LEFT)
+        assertTrue(on)
+        assertEquals("On", surface.shown!!.rows[0].value)
+        session.key(PageInput.A)
+        assertEquals("Off", surface.shown!!.rows[0].value)
+        session.key(PageInput.DOWN)
+        session.key(PageInput.LEFT)
+        assertEquals("Off", surface.shown!!.rows[1].value)
+        session.key(PageInput.RIGHT)
+        session.key(PageInput.A)
+        assertEquals(1, mode)
+    }
+
+    @Test fun legendFollowsTheSelectedRow() {
+        val page = SlotPage.menu("l", "L") {
+            action("Go") {}
+            toggle("On Off", { true }) {}
+            help("why")
+            legend(PageKey.START, "Refresh") {}
+        }.content()
+        val extra = listOf(LegendEntry("START", "Refresh"), LegendEntry("Y", "Help"))
+        assertEquals(listOf(LegendEntry("A", "Select"), LegendEntry("B", "Back")) + extra, page.legend(page.rows[0]))
+        assertEquals(listOf(LegendEntry("B", "Back"), LegendEntry("<>", "Change")) + extra, page.legend(page.rows[1]))
+        assertEquals(listOf(LegendEntry("B", "Back")) + extra, page.legend(null))
+    }
+
+    @Test fun theSelectedRowsNoteWins() {
+        val page = SlotPage.menu("n", "N") {
+            note("page")
+            action("A", note = "row") {}
+            action("B") {}
+        }.content()
+        assertEquals("row", page.noteFor(page.rows[0]))
+        assertEquals("page", page.noteFor(page.rows[1]))
+        assertTrue(page.hasNote)
+    }
+
+    @Test fun noteIsAtMostTwoLinesOf48() {
+        val fits = "Sync AUTOMATIC checks before a launch and uploads after an eject."
+        assertTrue(SlotPage.menu("n", "N") { note(fits) }.content().faults().isEmpty())
+        val long = fits + " " + fits
+        assertEquals(1, SlotPage.menu("n", "N") { note(long) }.content().faults().size)
+        assertEquals(1, SlotPage.menu("n", "N") { action("A label that is far too long to show") {} }
+            .content().faults().size)
+    }
+
+    @Test fun subPagesGoBackOneLevelToTheRowThatOpenedThem() {
+        fun child() = SlotPage.menu("child", "CHILD") { action("Inside") {} }
+        val parent = SlotPage.menu("parent", "PARENT") {
+            action("First") {}
+            nav("Open") { open(child()) }
+        }
+        session.open(parent)
+        session.key(PageInput.DOWN)
+        session.key(PageInput.A)
+        assertEquals("child", session.currentId)
+        session.key(PageInput.B)
+        assertEquals("parent", session.currentId)
+        assertEquals("Open", label())
+        assertEquals(0, backedOut)
+        session.key(PageInput.B)
+        assertEquals(1, backedOut)
+        assertEquals(false, surface.open)
+        assertNull(session.currentId)
+    }
+
+    @Test fun openingAPageAlreadyBelowReturnsToIt() {
+        fun page(id: String) = SlotPage.menu(id, id) { action(id) {} }
+        session.open(page("a"))
+        session.open(page("b"))
+        session.open(page("c"))
+        session.open(page("a"))
+        session.key(PageInput.B)
+        assertEquals(1, backedOut)
+    }
+
+    @Test fun closeAndALateDismissAreNotBackingOut() {
+        session.open(list("x", 1))
+        session.close()
+        session.dismissed()
+        assertEquals(0, backedOut)
+        session.open(list("x", 1))
+        session.dismissed()
+        session.dismissed()
+        assertEquals(1, backedOut)
+    }
+
+    @Test fun onBackReplacesGoingBackAndBusyIgnoresKeys() {
+        var asked = 0
+        session.open(SlotPage.question("o", "O") {
+            action("Go") {}
+            onBack { asked++ }
+        })
+        session.key(PageInput.B)
+        assertEquals(1, asked)
+        assertTrue(surface.open)
+        session.busy = true
+        session.key(PageInput.B)
+        session.tap(0)
+        assertEquals(1, asked)
+    }
+
+    @Test fun helpIsAPageOfItsOwn() {
+        session.open(SlotPage.menu("h", "H") {
+            action("Go") {}
+            help("The long story.")
+        })
+        session.key(PageInput.Y)
+        assertEquals("The long story.", session.content!!.body)
+        assertTrue(session.content!!.rows.isEmpty())
+        session.key(PageInput.B)
+        assertEquals("h", session.currentId)
+    }
+
+    @Test fun aTextRowPromptsAndShowsTheAnswer() {
+        var user = ""
+        session.open(SlotPage.menu("t", "T") { text("User", { user }) { user = it } })
+        session.key(PageInput.A)
+        surface.prompted!!.invoke("sam")
+        assertEquals("sam", user)
+        assertEquals("sam", surface.shown!!.rows[0].value)
+    }
+
+    @Test fun aPageThatCannotBeBuiltBacksOut() {
+        session.open(SlotPage.menu("bad", "BAD") { error("no") })
+        assertEquals(1, backedOut)
+        assertEquals(false, session.isShowing)
+    }
+
+    @Test fun rowsAreCentredAsTheShelfsAndLeaveRoomForTheNote() {
+        assertEquals(162, SlotPageRules.rowsTop(3, false))
+        assertEquals(84, SlotPageRules.rowsTop(6, false))
+        assertEquals(84, SlotPageRules.rowsTop(40, false))
+        assertEquals(112, SlotPageRules.rowsTop(6, true))
+        assertEquals(188, SlotPageRules.rowsTop(2, true))
+        // Six rows under a note still end above the legend at 427.
+        assertTrue(SlotPageRules.rowsTop(6, true) + 6 * SlotSkin.ROW_PITCH <= 427)
+    }
+}

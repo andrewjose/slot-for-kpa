@@ -240,6 +240,8 @@ Each package is one branch off `spec/menu-unify`'s base (`int/round-a`), one wor
 - Tests (JVM): `SlotPageTest` (JSON goldens per row kind; first row never `danger`; cursor memory by id; `update()` keeps the cursor; scroll offset equals the Rust rule for 1 to 40 rows; legend by row kind; note at most 2 x 48); `RomUiPagesTest` (the three pilot pages' rows).
 - Device: the three pilot pages; a 40-row list scrolls without stutter and the bar stays on the third row; text prompt with the keyboard.
 
+**As built (K2).** `ui/SlotPage.kt` (model), `ui/SlotPageSession.kt` (cursor, levels, keys), `ui/SlotPageView.kt`, `ui/SlotPageHost.kt`, `ui/SlotPrompt.kt`; pilot pages in `roms/RomPages.kt`. Differences from 4.3: a page is made with `SlotPage.menu` or `SlotPage.question` (only a menu remembers its row, so an answer to one question never preselects the next; the cursor never starts on a danger row); `body(text)` is a paragraph that scrolls with the rows, for wording that must stay whole; "never danger first" and the label and note limits are `PageContent.faults()`, asserted by tests and logged by debug builds, not thrown.
+
 ### K3a to K3d. Pages (sonnet; K3c opus)
 
 - Spec: 4.5 and the P / PAGE / ROW / DROP rows of `TOASTS.md`.

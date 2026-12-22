@@ -7,10 +7,10 @@ import android.os.Handler
 import android.os.Looper
 import fyi.slot.konkr.RomFolders
 import fyi.slot.konkr.SlotLog as Log
-import fyi.slot.konkr.SlotModalDialog
 import fyi.slot.konkr.SlotTransitions
 import fyi.slot.konkr.roms.RomAction
 import fyi.slot.konkr.roms.RomFirstPush
+import fyi.slot.konkr.roms.RomPages
 import fyi.slot.konkr.roms.RomRequestProcessor
 import fyi.slot.konkr.roms.RomRun
 import fyi.slot.konkr.roms.RomServerIndexCache
@@ -21,11 +21,11 @@ import fyi.slot.konkr.roms.RomSyncStore
 import fyi.slot.konkr.roms.RomUiText
 import fyi.slot.konkr.saves.cloud.CloudPrefs
 import java.lang.ref.WeakReference
-import java.util.Locale
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import fyi.slot.konkr.ui.SlotNotice
+import fyi.slot.konkr.ui.SlotPageHost
 
 /**
  * ROM Sync's UI wiring (40-app.md 2, WP-12): the three Library pages, the dialogs and the toasts. Planning, listing,
@@ -177,12 +177,7 @@ internal class RomUi(
 
     /** The shared "Set up Cloud Saves and turn it on first" message with a button to the Cloud Saves page (action 57). */
     fun notConfigured() = ui {
-        if (alive()) {
-            val d = SlotModalDialog(activity, RomUiText.TITLE, RomUiText.NOT_CONFIGURED)
-            d.addButton("OPEN CLOUD SAVES") { d.dismiss(); openCloudSaves() }
-            d.addButton("CLOSE") { d.dismiss() }
-            d.show()
-        }
+        if (alive()) SlotPageHost(activity).open(RomPages.notConfigured(openCloudSaves))
     }
 
     // ------------------------------------------------------------------------------------------ planning (the core)
@@ -232,20 +227,13 @@ internal class RomUi(
         if (i >= asks.size) { runNet { automaticPass(manual = true) }; return }
         if (!alive()) return
         val a = asks[i]
-        val text = a.system.uppercase(Locale.ROOT) + ": " + a.files.size + " file(s) on this device are not on the server (" +
-            RomSyncPlan.fmt(a.bytes) + "). Upload them so your other devices can get them?"
-        val d = SlotModalDialog(activity, "UPLOAD NEW ROMS?", text, messageLines = 4)
-        val answer = { ans: RomSyncPlan.FirstPushAnswer ->
-            d.dismiss()
+        val page = RomPages.firstPush(a.system, a.files.size, RomSyncPlan.fmt(a.bytes)) { ans ->
             runNet {
                 core.answerFirstPush(a, ans)
                 ui { askFirstPush(asks, i + 1) }
             }
         }
-        d.addButton("NOT NOW") { answer(RomSyncPlan.FirstPushAnswer.NOT_NOW) }
-        d.addButton("UPLOAD THEM") { answer(RomSyncPlan.FirstPushAnswer.UPLOAD) }
-        d.addButton("KEEP THEM ON THIS DEVICE ONLY") { answer(RomSyncPlan.FirstPushAnswer.KEEP_LOCAL) }
-        d.show()
+        SlotPageHost(activity).open(page)
     }
 
     // ------------------------------------------------------------------------------------------ requests
@@ -260,10 +248,9 @@ internal class RomUi(
         if (!alive() || isPlaying()) return
         val p = processor() ?: return
         val e = p.pendingConfirmations().firstOrNull() ?: return
-        val d = SlotModalDialog(activity, "REQUEST FROM ANOTHER MACHINE", e.summary, messageLines = 4)
-        d.addButton("DO IT") { d.dismiss(); runNet { p.confirm(e.id); startTransfers(false) } }
-        d.addButton("DISMISS") { d.dismiss(); runNet { p.dismiss(e.id) } }
-        d.show()
+        SlotPageHost(activity).open(RomPages.request(e.summary,
+            doIt = { runNet { p.confirm(e.id); startTransfers(false) } },
+            dismiss = { runNet { p.dismiss(e.id) } }))
     }
 
     // ------------------------------------------------------------------------------------------ data for the page

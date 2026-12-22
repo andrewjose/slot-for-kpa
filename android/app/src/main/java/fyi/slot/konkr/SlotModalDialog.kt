@@ -76,6 +76,7 @@ internal class SlotModalDialog(
             // so a swapped A / B works here too (upstream #123).
             val keyCode = SlotKeys.menuCode(event)
             if (keyCode == SlotKeys.NONE) return true
+            pageKeys?.let { return it(keyCode, event) || super.dispatchKeyEvent(event) }
             when (keyCode) {
                 KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> {
                     if (event.action == KeyEvent.ACTION_DOWN &&
@@ -232,6 +233,21 @@ internal class SlotModalDialog(
             secretFields.forEach { it.text.clear() }
             onDismiss()
         }
+    }
+
+    /** Set by [host]: the hosted page reads the keys in place of this dialog's rows. */
+    private var pageKeys: ((Int, KeyEvent) -> Boolean)? = null
+
+    /**
+     * SPEC 4.3: the window shows `page` alone (a SlotPageView) and hands it the keys, already read as the shelf
+     * reads them; a key [keys] returns false for stays Android's. Call before [show], with none of the add*
+     * functions.
+     */
+    fun host(page: View, keys: (Int, KeyEvent) -> Boolean) {
+        root.removeAllViews()
+        root.setPadding(0, 0, 0, 0)
+        root.addView(page, LinearLayout.LayoutParams(-1, -1))
+        pageKeys = keys
     }
 
     fun addInput(label: String, hint: String, password: Boolean = false): EditText {
@@ -395,6 +411,7 @@ internal class SlotModalDialog(
             decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
                 View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
         }
+        if (pageKeys != null) return
         // Safe first choice on confirmations; first editable field on forms.
         // The initial focused EditText must not rely on D-pad scrolling to
         // finish its layout. Start at the top after all inputs are measured.
