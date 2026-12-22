@@ -2243,4 +2243,88 @@ class CloudSyncTest {
         dev.sync.holdFirstSyncOpen()
         assertTrue(dev.firstSyncStored.isEmpty())
     }
+
+    // ---------------------------------------------------------------------------------------
+    // B2: never over a save slot has not seen
+    // ---------------------------------------------------------------------------------------
+
+    /** Another writer (a short play session, another app) changes the save while the download is on its way. */
+    private fun Device.changeDuringDownload(text: String, ext: String = "srm") {
+        dav.fail = { method, path ->
+            if (method == "GET" && path.endsWith(".srm")) local(text, ext = ext)
+            null
+        }
+    }
+
+    private fun assertNotOverwritten(dev: Device, report: SyncReport, text: String, base: String?) {
+        assertTrue(report.pulled.isEmpty())
+        assertEquals(text, dev.localText())
+        assertEquals(base, dev.base())
+        assertTrue(report.errors.toString(), report.errors.single().contains("changed meanwhile"))
+    }
+
+    @Test fun b2ASaveChangedBeforeTheDownloadIsWrittenStays() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B", dev.now + 1)
+        dev.changeDuringDownload("C")
+        assertNotOverwritten(dev, dev.done(dev.syncAll()), "C", sha256Hex("A".toByteArray()))
+        dev.dav.assertSafe()
+    }
+
+    @Test fun b2ASaveAppearingBeforeANewDownloadIsWrittenStays() {
+        val dev = Device()
+        dev.remote("B")
+        dev.changeDuringDownload("C")
+        assertNotOverwritten(dev, dev.done(dev.syncAll(confirmed = true)), "C", null)
+    }
+
+    @Test fun b2AnExtraFileAppearingStopsTheWholeDownload() {
+        val dev = Device()
+        dev.establish("A")
+        dev.remote("B", dev.now + 1)
+        dev.changeDuringDownload("clock", ext = "rtc")
+        val report = dev.done(dev.syncAll())
+        assertNotOverwritten(dev, report, "A", sha256Hex("A".toByteArray()))
+        assertEquals("clock", dev.localText(ext = "rtc"))
+    }
+
+    @Test fun b2TheAnswerKeepCloudDoesNotOverwriteASaveChangedDuringIt() {
+        val dev = Device()
+        dev.local("here")
+        dev.remote("there")
+        val conflict = dev.done(dev.syncAll(confirmed = true)).conflicts.single()
+        dev.changeDuringDownload("newer here")
+        val result = dev.sync.resolve(conflict, Resolution.KeepCloud)
+        assertTrue(result.toString(), result is ResolveResult.Failed)
+        assertEquals("newer here", dev.localText())
+        assertNull(dev.base())
+        assertEquals(1, dev.sync.pendingConflicts().size)
+    }
+
+    @Test fun b2MirrorHoldsADownloadOnlyWhenItDiffersFromTheBaseAndTheCloud() {
+        for ((mirror, pulls) in listOf("never uploaded" to false, "A" to true, "B" to true)) {
+            val dev = Device()
+            dev.establish("A")
+            dev.remote("B", dev.now + 1)
+            dev.folder.remove(dev.localPath())
+            dev.index.update(dev.game.primaryKey) { it.copy(mirrorSha = sha256Hex(mirror.toByteArray())) }
+            val report = dev.done(dev.syncAll())
+            assertEquals(mirror, if (pulls) "B" else null, dev.localText())
+            assertEquals(mirror, if (pulls) emptyList() else listOf(dev.game), report.held)
+            assertEquals(mirror, sha256Hex((if (pulls) "B" else "A").toByteArray()), dev.base())
+        }
+    }
+
+    @Test fun b2AHeldMainSaveHoldsItsOtherFilesToo() {
+        val dev = Device()
+        dev.remote("B")
+        dev.remote("clock", ext = "rtc")
+        dev.index.update(dev.game.primaryKey) { it.copy(mirrorSha = sha256Hex("never uploaded".toByteArray())) }
+        val report = dev.done(dev.syncAll(confirmed = true))
+        assertNull(dev.localText())
+        assertNull(dev.localText(ext = "rtc"))
+        assertEquals(listOf(dev.game), report.held)
+        assertTrue(report.errors.isEmpty())
+    }
 }

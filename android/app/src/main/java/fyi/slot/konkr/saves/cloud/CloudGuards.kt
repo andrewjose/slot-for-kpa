@@ -165,10 +165,11 @@ internal object LaunchBudget {
     fun text(ms: Long): String = "${ms / 1000} s"
 
     /**
-     * How long the launch check waits for a running sync: 15% of the budget (300 ms at the
-     * 2 s choice, 1.5 s at the 10 s default), never more than what is left.
+     * How long the launch check waits for a running sync: half of the budget (1 s at the 2 s choice, 5 s at
+     * the 10 s default), never more than what is left. Automatic syncs run often now, and the run stops
+     * between games once a launch is queued, so this normally outlasts the one request in flight.
      */
-    fun lockWaitMs(budgetMs: Long): Long = budgetMs * 15L / 100L
+    fun lockWaitMs(budgetMs: Long): Long = budgetMs * 50L / 100L
 
     /**
      * 5d: the limits of a request made with [leftMs] of the launch's budget. Never 0 (that would mean no

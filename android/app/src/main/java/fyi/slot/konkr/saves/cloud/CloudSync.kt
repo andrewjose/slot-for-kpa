@@ -333,6 +333,12 @@ internal class SyncReport {
     val paused = ArrayList<String>()
 
     /**
+     * Games with no save here whose cloud save was NOT downloaded because slot.'s private mirror holds other,
+     * never uploaded content: the player chooses at the launch.
+     */
+    val held = ArrayList<LibraryGame>()
+
+    /**
      * 3.0.18 (G2): games whose save on this device was replaced by a download in this run (a
      * "cloud" backup of the old one exists): the report offers RESTORE PREVIOUS for them.
      */
@@ -1042,6 +1048,9 @@ internal class CloudSync(
             }
             val result: RestoreResult = localIo.call {
                 if (isPlaying()) return@call RestoreResult.Failed("a game is running")
+                if (localPrimaryBytes(game)?.let { sha256Hex(it) } != here?.let { sha256Hex(it) }) {
+                    return@call RestoreResult.Failed(CHANGED_MEANWHILE)
+                }
                 val backup = try {
                     backups.before(game, BackupReason.CLOUD)
                 } catch (e: Exception) {
@@ -1741,6 +1750,7 @@ internal class CloudSync(
         val game = plan.game
         val pulls = LinkedHashMap<String, Pulled>()
         val raced = ArrayList<SaveKey>()
+        var held = false
         for (k in plan.keys) {
             if (retired) {
                 run.report.skipped.add("${k.key.path}: the server account changed; sync stopped")
@@ -1817,13 +1827,23 @@ internal class CloudSync(
                                 "this device's copy is kept in $kept",
                         )
                     }
+                    if (k.action == FileAction.PULL_NEW && k.key.ext == SaveKinds.PRIMARY_EXT && mirrorHolds(k.key, file.bytes)) {
+                        held = true
+                    }
                     pulls[k.key.ext] = file
                 }
                 FileAction.ASK -> ask(conflictOf(game, k, k.reason), run)
             }
         }
+        if (held) {
+            // Nothing of this game is installed (its other files belong to the held save), and nothing is marked.
+            pulls.clear()
+            run.report.held.add(game)
+            run.report.skipped.add("${game.title}: kept for the launch question (slot.'s own copy differs from the cloud's)")
+            run.report.problems++
+        }
         val planned = plan.keys.count { it.action == FileAction.PULL_NEW || it.action == FileAction.PULL || it.action == FileAction.REMOTE_WINS }
-        if (pulls.isNotEmpty() && pulls.size < planned && CancelScope.stopped() != null) {
+        if (!held && pulls.isNotEmpty() && pulls.size < planned && CancelScope.stopped() != null) {
             // A stop cut the downloads of this game short (the .srm without its .rtc, say): install none of it,
             // so the game is never left with half of a pair; the next run downloads it all.
             run.report.problems++
@@ -1840,6 +1860,17 @@ internal class CloudSync(
                 }
             }
         }
+    }
+
+    /**
+     * The mirror is slot.'s latest copy of a save. When it is neither what was last synced nor what the cloud holds,
+     * it was never uploaded, and downloading into the empty save location would replace it (a restore feeds the
+     * mirror).
+     */
+    private fun mirrorHolds(key: SaveKey, cloud: ByteArray): Boolean {
+        val entry = index.get(key) ?: return false
+        val mirror = entry.mirrorSha ?: return false
+        return mirror != entry.cloudBaseSha && mirror != sha256Hex(cloud)
     }
 
     /**
@@ -1962,6 +1993,8 @@ internal class CloudSync(
         val result: RestoreResult = localIo.call {
             if (retired) return@call RestoreResult.Failed("the server account changed")
             if (!run.forLaunch && isPlaying()) return@call RestoreResult.Failed("a game is running")
+            // The downloads took time: never write over a save the plan did not see.
+            if (changedSincePlan(plan, run)) return@call RestoreResult.Failed(CHANGED_MEANWHILE)
             val backup = try {
                 backups.before(game, BackupReason.CLOUD)
             } catch (e: Exception) {
@@ -2011,6 +2044,20 @@ internal class CloudSync(
                 result.warning?.let { run.report.notices.add("${game.title}: $it") }
             }
             is RestoreResult.Failed -> run.error("${game.title}: download not applied: ${result.message}")
+        }
+    }
+
+    /** On [localIo]: true when a file of [plan] is not (still) what the plan read, or cannot be read. */
+    private fun changedSincePlan(plan: GamePlan, run: Run): Boolean {
+        run.invalidateLocal()
+        return plan.keys.any { k ->
+            val seen = k.local
+            when (val now = readLocal(plan.location, k.key, run)) {
+                is LocalRead.Present -> seen == null || now.copy.sha != seen.sha
+                LocalRead.Absent -> seen != null
+                LocalRead.TooBig -> true
+                is LocalRead.Unreadable -> true
+            }
         }
     }
 
@@ -2321,6 +2368,8 @@ internal class CloudSync(
         const val LAUNCH_BUDGET_MS = 2_000L
 
         private const val MAX_NAME_TRIES = 10
+
+        private const val CHANGED_MEANWHILE = "this device's save changed meanwhile"
 
         /** Actions that replace an existing save on one side (the shrink guard looks at these). */
         private val REPLACING = setOf(FileAction.PUSH, FileAction.LOCAL_WINS, FileAction.PULL, FileAction.REMOTE_WINS)
