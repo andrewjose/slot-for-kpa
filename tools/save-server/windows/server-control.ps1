@@ -45,7 +45,7 @@ function Stop-All {
 }
 function Start-Loop {
     if (@(Get-LoopProcs).Count -eq 0) {
-        Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', ('"' + (Join-Path $here 'run-at-boot.bat') + '"') -WorkingDirectory $here -WindowStyle Minimized
+        Start-Process -FilePath 'conhost.exe' -ArgumentList '--headless', 'cmd.exe', '/c', ('"' + (Join-Path $here 'run-at-boot.bat') + '"') -WorkingDirectory $here -WindowStyle Hidden
     }
 }
 
