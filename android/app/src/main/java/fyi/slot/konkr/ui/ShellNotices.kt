@@ -48,7 +48,7 @@ internal object ShellNotices {
     fun otherCoreCopyLater() = notice("Game saved", "The other core's copy is made later")
     fun saveCopyFailed() = problem("Game saved in slot", "Some copies to your save folder failed")
     fun saveFolderUnreadable() = problem("Save folder can't be read", "This game uses slot's own save for now")
-    fun romFolderReadOnly() = problem("ROM folder can't be read", "Saves stay in slot until you choose it again")
+    fun romFolderReadOnly() = problem("ROM folder is read-only", "Saves stay in slot until you choose it again")
     fun savesWithRoms(states: Boolean) =
         notice((if (states) "States" else "Saves") + " go with the ROMs", "Each system's folder, by core")
     fun usesAllSystems(system: String) = notice(line("", system, " uses the All Systems folder"))

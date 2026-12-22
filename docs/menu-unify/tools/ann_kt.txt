@@ -25,7 +25,7 @@ M:3169|Share Core Saves could not be written|E|Couldn't save this setting
 M:3173|Share Core Saves changed|N|"Share Core Saves: On / Cores that run the same game share its save" ; "Share Core Saves: Off / Each core keeps its own save"
 M:3181|Refresh Library with no ROM folder|E|No ROM folder yet / Library > ROM Folder
 M:3189|Refresh Library, folder permission lost|E|"$which" folder access expired / Choose it again in Library
-M:3226|ROM folder lookup failed while saves are With ROMs|E|ROM folder can't be read / Saves stay in slot until you choose it again
+M:3226|ROM folder lookup failed while saves are With ROMs|E|ROM folder is read-only / Saves stay in slot until you choose it again
 M:3338|REMOVE A FOLDER answered|N|"$folder removed / Its saves and states stay" ; failure E "Couldn't save this setting"
 M:3376|System ROM folder: Use All Systems|N|$system uses the All Systems folder
 M:3404|Save folder row in the debug "Emulation Lab" build only (release builds return no message)|E|keep: a developer-only text|"Emulation Lab: external saves/states disabled to protect Slot data." (android/app/src/debug/java/fyi/slot/konkr/SlotBuildBehavior.kt:53)

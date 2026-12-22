@@ -121,7 +121,7 @@ The sender names the kind. No keyword guessing.
 1. One notice on screen. A new one waits, at most three wait.
 2. Each notice may carry a **topic** (for example `shader`, `sync`, `screen-size`). A new notice with the topic of the one showing replaces it at once; with the topic of a waiting one, it replaces that one. So cycling shaders shows only the last, and a result replaces its own progress line.
 3. The same text as the one showing restarts its time and is not queued. (A refused key pressed five times shows one notice.)
-4. A waiting F or N older than 4 s is dropped as stale. An E is never dropped for an F or N.
+4. A waiting F or N older than 4 s is dropped as stale, except news about saves (wire kind `K`: an N that is kept until its turn, and logged if it never gets one). An E is never dropped for an F or N.
 5. When the queue is full, the oldest F or N goes first.
 6. Nothing is shown while slot is not in front; an E that arrives then is written to the Debug Log and waits until slot is back (changed: see `SPEC.md`, deviation under N1).
 
@@ -199,7 +199,7 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `MainActivity.kt:3173` | Share Core Saves changed | `ShellNotices.shareCoreSaves(enabled)` | 3.5 s |  | N | "Share Core Saves: On / Cores that run the same game share its save" ; "Share Core Saves: Off / Each core keeps its own save" |
 | `MainActivity.kt:3181` | Refresh Library with no ROM folder | `"${it.title}\n${it.hint}"` | 2 s | 23 ch, 1 / 1 lines | E | No ROM folder yet / Library > ROM Folder |
 | `MainActivity.kt:3189` | Refresh Library, folder permission lost | `"${it.title}\n${it.hint}"` | 2 s | 23 ch, 1 / 1 lines | E | "$which" folder access expired / Choose it again in Library |
-| `MainActivity.kt:3226` | ROM folder lookup failed while saves are With ROMs | `ShellNotices.romFolderReadOnly()` | 3.5 s |  | E | ROM folder can't be read / Saves stay in slot until you choose it again |
+| `MainActivity.kt:3226` | ROM folder lookup failed while saves are With ROMs | `ShellNotices.romFolderReadOnly()` | 3.5 s |  | E | ROM folder is read-only / Saves stay in slot until you choose it again |
 | `MainActivity.kt:3338` | REMOVE A FOLDER answered | `if (saved) ShellNotices.folderRemoved(romFolderName(folder) ?: "That folder") else ShellNotices.settingNotSaved()` | 3.5 s | 11 ch, 1 / 1 lines | N | "$folder removed / Its saves and states stay" ; failure E "Couldn't save this setting" |
 | `MainActivity.kt:3376` | System ROM folder: Use All Systems | `if (saved) ShellNotices.usesAllSystems(system.label) else ShellNotices.settingNotSaved()` | 3.5 s |  | N | $system uses the All Systems folder |
 | `MainActivity.kt:3404` | Save folder row in the debug "Emulation Lab" build only (release builds return no message) | "Emulation Lab: external saves/states disabled to protect Slot data." (android/app/src/debug/java/fyi/slot/konkr/SlotBuildBehavior.kt:53) | 3.5 s |  | E | keep: a developer-only text |
@@ -424,7 +424,7 @@ Rust messages are shown by Android for 3.5 s when the text has one of the ten ke
 | `runtime.rs:5101` | Core picker: core file missing | `text::core_missing(core.text())` | 2 s |  | E | $core isn't installed |
 | `runtime.rs:5114` | Core picker: choice not saved | `text::core_choice(), &err` | 3.5 s |  | E | Couldn't save the core choice |
 | `runtime.rs:5625` | Game start with cheats on | `Notice::flash(if cheats_on == 1 { "1 cheat on".into() } else { format!("{cheats_on} cheats on") })` | 2 s | 21 ch, 1 / 1 lines | F | "1 cheat on" / "$n cheats on" (keep) |
-| `runtime.rs:5636` | Core failed to start | `Notice::problem(format!("Couldn't start {}.", core.text())), &error` | 3.5 s | 18 ch, 1 / 1 lines | PAGE | Page "COULDN'T START <CORE>": one plain line, rows Try The Other Core (when one exists) / Back; cause to the Debug Log |
+| `runtime.rs:5636` | Core failed to start | `text::core_not_started(core.text(), &error.to_string()), &error` | 3.5 s |  | PAGE | Page "COULDN'T START <CORE>": one plain line, rows Try The Other Core (when one exists) / Back; cause to the Debug Log |
 | `runtime.rs:5643` | A on a game with no ROM folder | `text::no_rom_folder()` | 2 s |  | E | No ROM folder yet / Library > ROM Folder |
 | `runtime.rs:5750` | Screen-size hotkey: not saved | `text::screen_size(), &err` | 3.5 s |  | E | Couldn't save the screen size |
 | `runtime.rs:5854` | Custom shader chosen, none installed (once per session) | `text::no_custom_shaders()` | 2 s |  | E | No Custom shaders in this build |
