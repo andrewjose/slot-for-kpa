@@ -311,7 +311,7 @@ internal class CloudUi(
                     }
                     runCapped { task() }
                     val report = sync.lastReport
-                    if (report != null && report !== before) finished(sync, report, interactive = false)
+                    if (report != null && report !== before) finished(sync, report, asker = null)
                 })
             },
             status = CloudStatusHub.machine,
