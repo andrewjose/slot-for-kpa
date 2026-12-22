@@ -121,7 +121,7 @@ The sender names the kind. No keyword guessing.
 1. One notice on screen. A new one waits, at most three wait.
 2. Each notice may carry a **topic** (for example `shader`, `sync`, `screen-size`). A new notice with the topic of the one showing replaces it at once; with the topic of a waiting one, it replaces that one. So cycling shaders shows only the last, and a result replaces its own progress line.
 3. The same text as the one showing restarts its time and is not queued. (A refused key pressed five times shows one notice.)
-4. A waiting F or N older than 4 s is dropped as stale, except news about saves (wire kind `K`: an N that is kept until its turn, and logged if it never gets one). An E is never dropped for an F or N.
+4. A waiting F or N is dropped as stale when 4 s have passed since the notice before it ended (or since it arrived, if none was showing). So it is never dropped for having waited behind another one, only for being out of sight. Exception: news about saves (wire kind `K`: an N that is kept until its turn, and logged if it never gets one) is not dropped by this rule. An E is never dropped for an F or N.
 5. When the queue is full, the oldest F or N goes first.
 6. Nothing is shown while slot is not in front; an E that arrives then is written to the Debug Log and waits until slot is back (changed: see `SPEC.md`, deviation under N1).
 

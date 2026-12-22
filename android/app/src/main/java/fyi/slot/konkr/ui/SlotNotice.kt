@@ -104,6 +104,8 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
     private val progress = ArrayList<Entry>()
     private var front = false
     private var hiddenSince = 0L
+    /** When the last one showing went: the ones behind it could not have been shown sooner. */
+    private var freeSince = 0L
 
     @Synchronized
     fun post(notice: Notice, now: Long) {
@@ -123,7 +125,7 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
         progress.add(entry)
         if (progress.size > MAX_WAITING) progress.removeAt(0)
         // The job started again: its last result is out of date.
-        if (current?.notice?.topic == topic) current = null
+        if (current?.notice?.topic == topic) end(now)
         waiting.removeAll { it.notice.topic == topic }
     }
 
@@ -166,9 +168,14 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
             entry.until = now + entry.notice.durationMs
             current = entry
         } else {
-            current = null
+            end(now)
             waiting.add(0, entry)
         }
+    }
+
+    private fun end(at: Long) {
+        current = null
+        freeSince = at
     }
 
     /** The work of [topic] ended with nothing to say (its result is a page). */
@@ -187,7 +194,7 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
             expire(now)
             // Its time would run out unseen: it starts again when a window is back.
             current?.takeIf { it.notice.mustShow }?.let {
-                current = null
+                end(now)
                 waiting.add(0, it)
             }
             return
@@ -214,9 +221,10 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
     fun nextChangeAt(): Long? = if (front) (current ?: progress.lastOrNull())?.until else null
 
     private fun expire(now: Long) {
-        if (current?.let { now >= it.until } == true) current = null
+        current?.let { if (now >= it.until) end(it.until) }
         progress.removeAll { now >= it.until }
-        waiting.removeAll { !it.notice.mustShow && now - it.arrived > STALE_MS }
+        // Not while another one is showing: a notice takes up to 6 s, and the one behind it is not to blame for that.
+        if (current == null) waiting.removeAll { !it.notice.mustShow && now - maxOf(it.arrived, freeSince) > STALE_MS }
     }
 
     private fun promote(now: Long) {
@@ -228,6 +236,7 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
 
     companion object {
         const val MAX_WAITING = 3
+        /** Out of sight, with nothing showing before it, a confirmation is old news after this. */
         const val STALE_MS = 4000L
         /** A text with no kind, or kept news, that arrived while a picker (say) was in front still shows this soon after. */
         const val HIDDEN_KEEP_MS = 10_000L

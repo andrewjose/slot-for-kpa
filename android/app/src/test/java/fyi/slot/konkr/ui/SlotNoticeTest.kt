@@ -91,21 +91,45 @@ class SlotNoticeTest {
 
     // --- rule 4: stale -------------------------------------------------------------------------
 
-    @Test fun aWaitingFlashOrNoticeOlderThanFourSecondsIsDropped() {
-        front()
-        post(problem("x".repeat(200)))
+    @Test fun outOfSightAFlashOrNoticeOlderThanFourSecondsIsDropped() {
         post(flash("f"), 100)
         post(note("n"), 100)
         post(problem("e"), 100)
-        assertEquals("e", shown(6000))
-        assertNull(shown(11_000))
+        front(4101)
+        assertEquals("e", shown(4101))
+        assertNull(shown(9101))
     }
 
     @Test fun fourSecondsOldStillShows() {
-        front()
-        post(problem("p"))
         post(note("n"), 1000)
+        front(5000)
         assertEquals("n", shown(5000))
+    }
+
+    /** A notice shows for up to 6 s: the one behind it is never dropped for having waited for it. */
+    @Test fun theOneShowingNeverMakesTheNextOneStale() {
+        front()
+        post(note("Share Core Saves: On".padEnd(60, '.')))
+        post(note("Game saved"), 300)
+        post(flash("Label updated"), 300)
+        assertEquals("Game saved", shown(4800))
+        assertEquals("Label updated", shown(7300))
+        assertNull(shown(8900))
+        assertTrue(logged.isEmpty())
+    }
+
+    /** Its age counts from the end of the one before it, also when that one ends out of sight. */
+    @Test fun behindAHiddenNoticeTheFourSecondsStartWhenItEnds() {
+        front()
+        post(note("a"))
+        post(note("b"), 100)
+        queue.setFront(false, 200)
+        front(6500)
+        assertEquals("b", shown(6500))
+        queue.setFront(false, 6600)
+        post(note("c"), 6700)
+        front(9000 + NoticeQueue.STALE_MS + 1)
+        assertNull(shown(9000 + NoticeQueue.STALE_MS + 1))
     }
 
     /** Until its sender names a kind, a text must not vanish behind a longer one: it may be about a save. */
@@ -113,9 +137,12 @@ class SlotNoticeTest {
         front()
         post(problem("x".repeat(200)))
         post(Notice.parse("That file is not a slot. saves zip"), 100)
-        post(Notice.parse("Planning..."), 100)
-        assertEquals("That file is not a slot. saves zip", shown(6000))
-        assertNull(shown(12_000))
+        queue.setFront(false, 200)
+        post(Notice.parse("Planning..."), 300)
+        front(9000)
+        assertEquals("x".repeat(200), shown(9000))
+        assertEquals("That file is not a slot. saves zip", shown(15_000))
+        assertNull(shown(21_000))
     }
 
     @Test fun aTextWithNoKindGivesWayToAProblemOnlyAndIsLogged() {
