@@ -6,7 +6,7 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Library > Clean Up Save Names.
+ * Library > Saves > Clean Up Save Names.
  *
  * SaveNames.tsv never forgets a ROM, so a game whose plain save name was once taken by a ROM that
  * has since been moved or deleted keeps a "Name [1a2b3c4d]" save name forever (and then does not
@@ -783,7 +783,7 @@ internal object SaveNameCleanupText {
         if (preview.ready.isNotEmpty()) return null
         val unreadable = preview.needsChoice.count { it.unreadable }
         return if (unreadable == preview.needsChoice.size) {
-            "Nothing can be cleaned up now: a save or states folder cannot be read. Check Settings > Library > Save Folder (and the states folder) and grant access again."
+            "Nothing can be cleaned up now: a save or states folder cannot be read. Choose it again in Library > Saves > Save Folder (or Save State Folder)."
         } else {
             "Nothing can be cleaned up by itself: each game below already has files under the plain name. Choose a game to decide which copy to keep."
         }
@@ -805,7 +805,7 @@ internal object SaveNameCleanupText {
 
     /** 3.0.20 (K): the choice screen for one game. */
     fun choiceText(item: SaveNameCleanup.Item, time: (Long) -> String): String {
-        if (item.unreadable) return "${item.game.title}: ${item.reasons.joinToString("; ")}. Grant access to that folder again (Settings > Library), then open Clean Up again."
+        if (item.unreadable) return "${item.game.title}: ${item.reasons.joinToString("; ")}. Choose that folder again in Library > Saves, then open Clean Up Save Names again."
         fun side(size: Long, mtime: Long) = (if (size >= 0) "${size} B" else "size ?") + (if (mtime > 0) ", ${time(mtime)}" else "")
         val shown = item.clashes.take(3).joinToString("; ") { c ->
             "${c.plain}: plain ${side(c.plainSize, c.plainMtime)}" + (c.twin?.let { " / code ${side(c.twinSize, c.twinMtime)}" } ?: " (no code copy)")

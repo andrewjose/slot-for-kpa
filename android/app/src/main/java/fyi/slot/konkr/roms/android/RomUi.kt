@@ -148,7 +148,7 @@ internal class RomUi(
 
     // ------------------------------------------------------------------------------------------ the three pages
 
-    /** UI action 61: Settings > Library > ROM Sync. */
+    /** UI action 61: Library > ROM Sync > Sync Settings. */
     fun showSettings() {
         if (!configured()) { notConfigured(); return }
         settings.show()
@@ -169,7 +169,7 @@ internal class RomUi(
         }
     }
 
-    /** UI action 63: Library > Clean Up ROMs (WP-14's page; it always asks the server first). */
+    /** UI action 63: Library > ROM Sync > Clean Up ROMs (WP-14's page; it always asks the server first). */
     fun showCleanUp() {
         if (!configured()) { notConfigured(); return }
         cleanUp.show()

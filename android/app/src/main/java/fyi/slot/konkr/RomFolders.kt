@@ -3,7 +3,7 @@ package fyi.slot.konkr
 import org.json.JSONArray
 
 /**
- * Library > Choose ROM Folder: one folder for every system (All Systems),
+ * Library > ROM Folder: one folder for every system (All Systems),
  * and optionally a folder of one system's own. A system's own folder
  * replaces the All Systems folder for that system's games: the All Systems
  * scan drops them, and the system's folder gives only them. The library is
@@ -14,7 +14,7 @@ import org.json.JSONArray
 internal object RomFolders {
     /** The All Systems folder: slot.'s original ROM folder setting. */
     const val ALL = "rom_root_uri"
-    /** More All Systems folders (Library > Choose ROM Folder > Add Another
+    /** More All Systems folders (Library > ROM Folder > Add Another
      *  Folder), as a JSON array of tree URIs, scanned after the first. */
     const val MORE = "rom_root_uri_more"
     /** The folder picker's request code for Add Another Folder. */

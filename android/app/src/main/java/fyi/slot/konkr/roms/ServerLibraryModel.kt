@@ -62,7 +62,7 @@ internal object ServerLibraryModel {
 
     /** The message for a system in Off mode (40-app.md 4.2). */
     fun offText(system: String): String =
-        "ROM Sync is off for ${system.uppercase(Locale.ROOT)} on this device. Turn it on in Settings > Library > ROM Sync."
+        "ROM Sync is off for ${system.uppercase(Locale.ROOT)} on this device. Turn it on in Library > ROM Sync > Sync Settings."
 
     /** The marker of one unit from its members' classes. A null class (unknown, no plan yet) counts as not on the device. */
     fun markerOf(unit: RomUnit, classOf: (String) -> RomClass?): RomMarker {

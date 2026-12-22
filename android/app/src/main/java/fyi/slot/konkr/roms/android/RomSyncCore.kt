@@ -487,7 +487,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
         try {
             if (system != null && prefs.mode(system) == RomMode.OFF) {
                 return RomHostResult(0, 0, "ROM Sync is off for " + system.uppercase(Locale.ROOT) +
-                    " on this device. Turn it on in Settings > Library > ROM Sync.")
+                    " on this device. Turn it on in Library > ROM Sync > Sync Settings.")
             }
             val (cache, ok) = recentListing()
             if (cache == null) return RomHostResult(0, 0, "the server list is not available")

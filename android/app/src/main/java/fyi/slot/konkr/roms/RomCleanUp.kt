@@ -50,7 +50,7 @@ internal class RomRemoveReport(
 )
 
 /**
- * Library > Clean Up ROMs, "No longer on the server" (40-app.md 5, 30-operations.md 8.2). Pure logic:
+ * Library > ROM Sync > Clean Up ROMs, "No longer on the server" (40-app.md 5, 30-operations.md 8.2). Pure logic:
  * the caller supplies the cached listing, the clock, a refresh function and a delete function.
  *
  * Rules: the list is built only from a FRESH complete listing (always fetched when the page opens; a stored

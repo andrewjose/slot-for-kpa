@@ -27,7 +27,7 @@ import fyi.slot.konkr.ui.SlotPage
 import fyi.slot.konkr.ui.SlotPageHost
 
 /**
- * Library > Clean Up ROMs (action 63, 40-app.md 5): a thin slot-page wrapper over [RomCleanUp].
+ * Library > ROM Sync > Clean Up ROMs (action 63, 40-app.md 5): a thin slot-page wrapper over [RomCleanUp].
  * All decisions live in [RomCleanUp] and the pages in [RomPages]; this class only fetches and deletes files.
  *
  * Wiring (done by RomUi, WP-12): [store] is the `files/rom-sync/` state folder, [serverKey] the

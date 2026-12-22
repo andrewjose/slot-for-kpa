@@ -373,7 +373,7 @@ internal object CloudUiText {
         if (count <= 0) ""
         else " $count game${if (count == 1) " has" else "s have"} a code in its save name (like Game [1a2b3c4d]), so " +
             "${if (count == 1) "its" else "their"} saves do not match the same game on another device. " +
-            "Library > Clean Up Save Names fixes this when the other ROM with that file name is gone."
+            "Library > Saves > Clean Up Save Names fixes this when the other ROM with that file name is gone."
 
     /** The one line under the page's heading: what the player should do or know first. */
     fun pageNote(url: String, user: String, mode: SyncMode, firstSyncPending: Boolean?, conflicts: Int): String = when {
@@ -601,7 +601,7 @@ internal object CloudUiText {
 
     /** 3.0.20 (H/I): the confirmation after a card was tapped. */
     fun cardConfirm(c: CloudConflict, cloud: Boolean): String = if (cloud) {
-        "Use the cloud copy of ${c.game.title}? This device's copy is backed up first (Save Backups, RESTORE PREVIOUS)."
+        "Use the cloud copy of ${c.game.title}? This device's copy is backed up first (Save Backups > Backups)."
     } else {
         "Keep this device's copy of ${c.game.title}? " +
             if (c.remoteMissing) "It is uploaded to the cloud." else "The cloud's copy is kept in the server's _versions folder."
@@ -642,7 +642,7 @@ internal object CloudUiText {
 
     fun pullCopyQuestion(title: String, c: fyi.slot.konkr.saves.cloud.SaveCopy, time: (Long) -> String): String =
         "Put this cloud copy of $title (${copyCard(c, time).joinToString(", ")}) on this device? " +
-            "Your current save is backed up first; RESTORE PREVIOUS in Save Backups puts it back." +
+            "Your current save is backed up first; Save Backups > Backups puts it back." +
             if (c.current) "" else " The next sync uploads it as the newest (the cloud's copy is kept in _versions)."
 
     /** The guards that apply to a pulled copy, as the question's first sentence. */

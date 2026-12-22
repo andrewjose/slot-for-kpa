@@ -327,7 +327,7 @@ def main(argv=None):
     if not a.no_boot:
         step_start_and_check(a)
     say("")
-    say("Done. In slot: Settings > Library > Cloud Saves > address %s, user and password as above, then TEST CONNECTION." %
+    say("Done. In slot: Library > Saves > Cloud Saves > address %s, user and password as above, then TEST CONNECTION." %
         (url or "https://<pc>.<tailnet>.ts.net"))
     say("Logs: logs\\server.log, logs\\snapshot.log. Remove the tasks with:  schtasks /Delete /TN \"%s\" /F" % BOOT_TASK)
     return 0

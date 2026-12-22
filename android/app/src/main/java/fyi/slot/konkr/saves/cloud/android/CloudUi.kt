@@ -1155,7 +1155,7 @@ internal class CloudUi(
                         }
                     } else {
                         if (r === CloudSync.PullCopyResult.Done) {
-                            toast(CloudNotices.news("Cloud copy is on this device", "Undo: Save Backups > Restore Previous"))
+                            toast(CloudNotices.news("Cloud copy is on this device", "Undo: Save Backups > Backups"))
                         } else {
                             val why = (r as? CloudSync.PullCopyResult.Failed)?.message
                             Log.i(TAG, "Cloud saves: ${game.title}: cloud copy not pulled: " + scrub(why.toString()))

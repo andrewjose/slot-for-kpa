@@ -246,7 +246,7 @@ open class MainActivity : Activity() {
     /** [nativeSaveStem] without remembering anything: the stored name, else the name a launch
      *  would give now. For the save library (backups, export, import): only a launch registers. */
     external fun nativeSaveStemPeek(storage: String, core: String, uri: String, stem: String): String?
-    /** Library > Clean Up Save Names, step 1: a JSON array of the games that hold a "Name [hash]" save
+    /** Library > Saves > Clean Up Save Names, step 1: a JSON array of the games that hold a "Name [hash]" save
      *  name only because ROMs no longer in the library hold the plain one. Never writes. */
     external fun nativeSaveNamesPlan(storage: String, libraryJson: String): String
     /** Step 2: edits SaveNames.tsv for fixes whose files the caller already copied; returns the changed URIs. */
@@ -988,7 +988,7 @@ open class MainActivity : Activity() {
                 55 -> try { saveUi.exportSaves() } catch (error: Exception) {
                     Log.e(TAG, "Cannot open Export Saves", error)
                 }
-                // Library > Clean Up Save Names (3.0.19).
+                // Library > Saves > Clean Up Save Names (3.0.19).
                 59 -> try { saveUi.cleanUpSaveNames() } catch (error: Exception) {
                     Log.e(TAG, "Cannot open Clean Up Save Names", error)
                 }
@@ -3245,7 +3245,7 @@ open class MainActivity : Activity() {
                 .map { it.short })
     }
 
-    /** Library > Choose ROM Folder: one folder for every system, or a
+    /** Library > ROM Folder: one folder for every system, or a
      *  folder of one system's own. The first time, straight to the picker. */
     private fun chooseRomFolder() {
         val now = romFolderState()
@@ -3261,7 +3261,7 @@ open class MainActivity : Activity() {
             oneSystem = { chooseRomSystem(host) }))
     }
 
-    /** Library > Choose ROM Folder > Remove a Folder: one of the All Systems
+    /** Library > ROM Folder > Remove a Folder: one of the All Systems
      *  folders leaves the library (its games leave the shelves; saves and
      *  states are not touched). Removing the first one makes the next first. */
     private fun chooseRomFolderToRemove(host: SlotPageHost) {

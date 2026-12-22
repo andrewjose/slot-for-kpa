@@ -343,7 +343,7 @@ internal interface SaveBackupsCloud {
  *  - `drainPendingSaveFlush` with `"exited": true` to [onGameExited];
  *  - `loadGameFromSaf`, on the game loader, before the normal import, to [restoreOnLaunch];
  *  - Reset to Fresh Install to [exportSaves] (with `then`) and [backUpAllBeforeReset];
- *  - Library > Save Folder > NEXT TO MY GAMES to [startSiblingFlow].
+ *  - Library > Saves > Save Folder > NEXT TO MY GAMES to [startSiblingFlow].
  *
  * Disk and SAF work runs on [gameLoader] (single thread, as launches and exports), pages (SavePages)
  * on the UI thread; a page is busy or replaced before work for it starts. Nothing here deletes a save; a failure shows a toast and is logged.
@@ -441,7 +441,7 @@ internal class SaveUi(
     private var pendingExport: PendingExport? = null
 
     /**
-     * Library > Export Saves. [then] runs on the UI thread when it is over (done, failed or left). Cancelling the
+     * Library > Saves > Export Saves. [then] runs on the UI thread when it is over (done, failed or left). Cancelling the
      * file picker returns to the page.
      */
     fun exportSaves(then: () -> Unit = {}) {
@@ -516,7 +516,7 @@ internal class SaveUi(
     // --- Clean Up Save Names (action 59) ---------------------------------------------------------
 
     /**
-     * Library > Clean Up Save Names: shows what it would do, then copies and edits SaveNames.tsv on confirm.
+     * Library > Saves > Clean Up Save Names: shows what it would do, then copies and edits SaveNames.tsv on confirm.
      * 3.0.20 (K): every refusal is a screen with its reason (not only a toast), a game that "needs your choice"
      * is a button with USE THE CODE-NAME COPY / KEEP THE PLAIN COPY / KEEP BOTH, and the screen says why there is
      * no CLEAN UP button when there is none.
@@ -1118,7 +1118,7 @@ internal class SaveUi(
     private var pendingSibling: PendingSibling? = null
 
     /**
-     * Library > Save Folder > NEXT TO MY GAMES. Explains the one extra tap, opens the folder picker
+     * Library > Saves > Save Folder > NEXT TO MY GAMES. Explains the one extra tap, opens the folder picker
      * at the folder next to the ROMs, creates/uses `saves/` there, shows the copy plan and on yes
      * calls [setSaveFolder] with the new folder's document URI and then copies. [setSaveFolder]
      * runs on the game loader and must make the save-folder setting point at the URI before it
@@ -1142,7 +1142,7 @@ internal class SaveUi(
             val best = proposals.best
             if (best == null) {
                 val why = proposals.refused.firstOrNull()?.message
-                    ?: "Choose your ROM folder first (Library > Choose ROM Folder)."
+                    ?: "Choose your ROM folder first (Library > ROM Folder)."
                 ui { pages().open(SavePages.message("save-sibling-none", "SAVES FOLDER", why, row = "CLOSE")) }
                 return@work
             }

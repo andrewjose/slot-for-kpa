@@ -143,7 +143,7 @@ class ServerLibraryModelTest {
         assertTrue(off.get)
         assertFalse(off.fetchMissing)
         assertFalse(off.sync)
-        assertEquals("ROM Sync is off for PSX on this device. Turn it on in Settings > Library > ROM Sync.", off.note)
+        assertEquals("ROM Sync is off for PSX on this device. Turn it on in Library > ROM Sync > Sync Settings.", off.note)
         val on = ServerLibraryModel.buttons(0, "psx", RomMode.ON_DEMAND)
         assertFalse(on.get) // nothing selected
         assertTrue(on.fetchMissing)

@@ -61,7 +61,7 @@ import fyi.slot.konkr.ui.SlotNotice
 import fyi.slot.konkr.ui.SlotNoticeBanner
 
 /**
- * Settings > Library > Server Library (action 62, 40-app.md 4): systems on the left, the units of the picked system on
+ * Library > ROM Sync > Server Library (action 62, 40-app.md 4): systems on the left, the units of the picked system on
  * the right, live search, multi-select, Get / Fetch Missing / Sync This System, and a progress strip. All decisions are in
  * [ServerLibraryModel]; this class draws, reads the controller (manual D-pad selection like AppsActivity, because list
  * focus swallows the KONKR pad) and wires the planner, the queue and the transfer service together.
@@ -538,7 +538,7 @@ class ServerLibraryActivity : Activity() {
                                 note = "The server sent a list slot could not read."
                             }
                         }
-                        r is DavFailure.Unauthorized -> note = "Sign-in failed. Check Settings > Library > Cloud Saves."
+                        r is DavFailure.Unauthorized -> note = "Sign-in failed. Check Library > Saves > Cloud Saves."
                         r is DavFailure.TooLarge -> note = "The server list is too big to load at once."
                         else -> note = null // offline: the cache note below
                     }
@@ -787,7 +787,7 @@ class ServerLibraryActivity : Activity() {
         val msg = "$games game(s), ${add.size} rule(s):\n" + add.take(10).joinToString("\n") +
             (if (add.size > 10) "\n... and ${add.size - 10} more" else "") +
             "\n\nThey stop syncing on this device and are hidden here (Show Hidden lists them). " +
-            "Remove a rule in Settings > Library > ROM Sync > Ignore Rules."
+            "Remove a rule in Library > ROM Sync > Sync Settings > Ignore Rules."
         confirm("IGNORE ON THIS DEVICE", msg, "Ignore", true, true) {
             val now = ServerLibraryModel.ignoreRules(all, sel, deviceRules())
             if (now.isNotEmpty()) setDeviceRules(ServerLibraryModel.withRules(deviceRules(), now))

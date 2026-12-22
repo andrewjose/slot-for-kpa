@@ -129,7 +129,7 @@ class CloudPagesTest {
     @Test fun cardConfirmations() {
         val cloud = CloudPages.confirmCard(conflict(), cloud = true) { done.add(name(it)) }
         assertEquals("CHOOSE A SAVE", cloud.title)
-        assertEquals("Use the cloud copy of Zelda? This device's copy is backed up first (Save Backups, RESTORE PREVIOUS).", cloud.content().body)
+        assertEquals("Use the cloud copy of Zelda? This device's copy is backed up first (Save Backups > Backups).", cloud.content().body)
         assertEquals(listOf("USE THE CLOUD COPY", "BACK"), labels(cloud))
         press(cloud, "USE THE CLOUD COPY")
         assertEquals(listOf("cloud"), done)

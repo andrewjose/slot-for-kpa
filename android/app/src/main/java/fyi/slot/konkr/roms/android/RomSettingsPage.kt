@@ -19,7 +19,7 @@ import fyi.slot.konkr.ui.SlotPage
 import fyi.slot.konkr.ui.SlotPageHost
 
 /**
- * Settings > Library > ROM Sync (UI action 61, 40-app.md 3): a slot page (rows in [RomPages]). The status card is
+ * Library > ROM Sync > Sync Settings (UI action 61, 40-app.md 3): a slot page (rows in [RomPages]). The status card is
  * refreshed every 2 s while the page shows (every 30 s it also checks the request queue). Sub-pages in the same
  * window: Ignore Rules, Removed on This Device, Kept on This Device Only, Transfers.
  *

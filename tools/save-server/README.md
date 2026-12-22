@@ -1,7 +1,7 @@
 # slot cloud-saves server
 
 A tiny WebDAV server that keeps your slot save files on your own PC (later Unraid), reachable only over your tailnet.
-slot's Settings > Library > Cloud Saves talks to it. Two ways to run it, same behaviour, same data folder layout:
+slot's Library > Saves > Cloud Saves talks to it. Two ways to run it, same behaviour, same data folder layout:
 
 | | Docker (preferred) | `save_server.py` (no Docker) |
 |---|---|---|

@@ -90,6 +90,7 @@ internal class RomTransferEngine(
     private val waitStepMs: Long = WAIT_STEP_MS,
 ) {
     companion object {
+        private const val SIGN_IN_FAILED = "Sign-in failed. Check Library > Saves > Cloud Saves"
         val BACKOFF_MS: LongArray = longArrayOf(30_000L, 120_000L, 600_000L)
         const val SPACE_MARGIN: Long = 256L * 1024 * 1024
         const val CHECK_STEP: Long = 1024L * 1024
@@ -250,7 +251,7 @@ internal class RomTransferEngine(
                     listener.onItemDropped(item, step.reason)
                 }
                 is Step.Auth -> {
-                    queue.setState(item.id, RomQState.QUEUED, "Sign-in failed. Check Settings > Library > Cloud Saves")
+                    queue.setState(item.id, RomQState.QUEUED, SIGN_IN_FAILED)
                     listener.onState(RomRunState.ERROR, "sign-in failed")
                     return RomRunResult.AUTH
                 }
@@ -688,7 +689,7 @@ internal class RomTransferEngine(
 
     /** Short sentences for the Transfers page (40-app.md 6.4). Never contains credentials. */
     fun describe(f: DavFailure): String = when (f) {
-        is DavFailure.Unauthorized -> "Sign-in failed. Check Settings > Library > Cloud Saves"
+        is DavFailure.Unauthorized -> SIGN_IN_FAILED
         is DavFailure.NoSpace -> "The server has no room: " + f.detail.ifEmpty { "507" }
         is DavFailure.TooLarge -> "The server refused the size" + (if (f.detail.isEmpty()) "" else ": " + f.detail)
         is DavFailure.HashMismatch -> "The server's copy did not match; nothing was kept"

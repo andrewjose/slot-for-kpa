@@ -17,7 +17,7 @@ internal object SaveFolders {
     const val SAVE_ROOT = "saves_root_uri"
     const val STATE_ROOT = "states_root_uri"
     /** A folder setting's value for "in the game's system folder of the ROM
-     *  folder": the default, and a choice in Library > Save Folder. */
+     *  folder": the default, and a choice in Library > Saves > Save Folder. */
     const val WITH_ROMS = "with-roms"
     const val SAVE_REQUEST = 4703
     const val STATE_REQUEST = 4704

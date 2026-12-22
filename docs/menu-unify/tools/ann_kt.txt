@@ -160,7 +160,7 @@ CU:1032|refused: first sync pending (other path)|E|as 950
 CU:1074|Cloud Copies unreadable|E|Couldn't read the cloud copies / (cause, one line)
 CU:1130|Pull while playing, or while another one runs|E|Eject the game first ; A sync is already running|`why`
 CU:1153|Pull copy needs a second OK, but the player has left the page|E|Not pulled: it needs your OK / $game
-CU:1158|Copy pulled|N|Cloud copy is on this device / Undo: Save Backups > Restore Previous
+CU:1158|Copy pulled|N|Cloud copy is on this device / Undo: Save Backups > Backups
 CU:1162|Pull failed|E|Couldn't pull it / (reason)
 CU:1185|State pulled / failed / needs a second OK after the page was left|N|"State is in slot $n / $game" ; E "Couldn't pull it / (reason)" ; E "Not pulled: it needs your OK / $game"
 CU:1328|Answer a state question while playing|E|Eject the game first
