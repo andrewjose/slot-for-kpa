@@ -40,6 +40,8 @@ import fyi.slot.konkr.saves.SiblingSource
 import fyi.slot.konkr.saves.SyncRecords
 import fyi.slot.konkr.saves.cloud.CloudRuns
 import fyi.slot.konkr.saves.cloud.android.CloudNotices
+import fyi.slot.konkr.saves.cloud.android.LaunchGo
+import fyi.slot.konkr.saves.cloud.android.MissingAnswer
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -310,10 +312,11 @@ internal interface SaveBackupsCloud {
 
     /**
      * 3.0.20 (A): called at launch BEFORE the mirror/backup copy is offered for a game with no
-     * save here. When the game was synced before, the cloud copy is offered first; true when it
-     * was restored (the mirror/backup question is then skipped). Blocks like any launch question.
+     * save here. When the game was synced before, the cloud copy is offered first. USE: it was restored (the
+     * mirror/backup question is then skipped). WITHOUT: not there, or turned down. BACK: to the shelf. Blocks like
+     * any launch question.
      */
-    fun cloudFirstAtLaunch(game: LibraryGame): Boolean = false
+    fun cloudFirstAtLaunch(game: LibraryGame): MissingAnswer = MissingAnswer.WITHOUT
 
     /** 3.0.20 (A): the launch restored a mirror/backup copy (not the cloud's) for [game]. */
     fun restoredLocalCopyAtLaunch(game: LibraryGame) {}
@@ -1034,23 +1037,32 @@ internal class SaveUi(
         coreFolder: String,
         saveStem: String,
         shareGbaSaves: Boolean,
-    ) {
+    ): LaunchGo {
+        val go = LaunchGo.START
         try {
-            if (LaunchRestore.skipForSharedGba(romExt, shareGbaSaves)) return
-            val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return
+            if (LaunchRestore.skipForSharedGba(romExt, shareGbaSaves)) return go
+            val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return go
             val decision = saves.events.beforeLaunch(game)
-            if (decision !is LaunchDecision.Offer) return
+            if (decision !is LaunchDecision.Offer) return go
             val candidate = decision.candidate
-            val source = LaunchRestore.sourceOf(candidate, saves.sources) ?: return
+            val source = LaunchRestore.sourceOf(candidate, saves.sources) ?: return go
             // 3.0.20 (A): a game synced before gets its cloud copy offered first.
             val cloudFirst = try {
-                cloud?.cloudFirstAtLaunch(game) == true
+                cloud?.cloudFirstAtLaunch(game) ?: MissingAnswer.WITHOUT
             } catch (e: Exception) {
                 Log.w(TAG, "Cloud-first offer skipped", e)
-                false
+                MissingAnswer.WITHOUT
             }
-            if (cloudFirst) return
-            if (!askUseCopy(game, candidate)) return
+            when (cloudFirst) {
+                MissingAnswer.USE -> return go
+                MissingAnswer.BACK -> return LaunchGo.BACK
+                MissingAnswer.WITHOUT -> {}
+            }
+            when (askUseCopy(game, candidate)) {
+                MissingAnswer.USE -> {}
+                MissingAnswer.BACK -> return LaunchGo.BACK
+                MissingAnswer.WITHOUT -> return go
+            }
             when (val result = saves.restore.restore(game, candidate, source)) {
                 is RestoreResult.Done -> {
                     try {
@@ -1069,12 +1081,13 @@ internal class SaveUi(
         } catch (e: Exception) {
             Log.w(TAG, "Restore on launch skipped", e)
         }
+        return go
     }
 
-    /** BLOCKS (game loader). No answer starts the game without restoring: nothing is lost either way. */
-    private fun askUseCopy(game: LibraryGame, candidate: Candidate): Boolean =
-        SlotAsk.blocking(activity, none = false) { answer ->
-            SavePages.noSaveFound(game.title, candidate.label, use = { answer(true) }, without = { answer(false) })
+    /** BLOCKS (game loader). B and no answer go back to the shelf: a new game never starts because a page went away (C8). */
+    private fun askUseCopy(game: LibraryGame, candidate: Candidate): MissingAnswer =
+        SlotAsk.blocking(activity, none = MissingAnswer.BACK) { answer ->
+            SavePages.noSaveFound(game.title, candidate.label, use = { answer(MissingAnswer.USE) }, without = { answer(MissingAnswer.WITHOUT) })
         }
 
     // --- Exit and Reset hooks ------------------------------------------------------------------

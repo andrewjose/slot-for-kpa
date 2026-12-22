@@ -4,9 +4,11 @@ import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import fyi.slot.konkr.DiscGroups
 import fyi.slot.konkr.RetroArchCompression
 import fyi.slot.konkr.RetroArchStorage
 import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.Systems
 import fyi.slot.konkr.saves.LaunchRestore
 import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.LibraryIndex
@@ -15,6 +17,7 @@ import fyi.slot.konkr.saves.android.AndroidSaves
 import fyi.slot.konkr.saves.android.SafSaveStore
 import fyi.slot.konkr.saves.android.SaveUi
 import fyi.slot.konkr.saves.cloud.AutosaveBackups
+import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.StateCopy
 import fyi.slot.konkr.saves.cloud.CancelScope
@@ -27,15 +30,21 @@ import fyi.slot.konkr.saves.cloud.CloudSync
 import fyi.slot.konkr.saves.cloud.KeyValueStore
 import fyi.slot.konkr.saves.cloud.LocalStateStat
 import fyi.slot.konkr.saves.cloud.LocalStates
+import fyi.slot.konkr.saves.cloud.NotCheckedWhy
 import fyi.slot.konkr.saves.cloud.StateBackupRule
+import fyi.slot.konkr.saves.cloud.StateId
 import fyi.slot.konkr.saves.cloud.StateIndex
+import fyi.slot.konkr.saves.cloud.StateLaunch
 import fyi.slot.konkr.saves.cloud.StateLayout
 import fyi.slot.konkr.saves.cloud.StateLimits
 import fyi.slot.konkr.saves.cloud.StateMarker
 import fyi.slot.konkr.saves.cloud.StatePairing
-import fyi.slot.konkr.saves.cloud.StateMeta
+import fyi.slot.konkr.saves.cloud.StateNeed
 import fyi.slot.konkr.saves.cloud.StateOffer
+import fyi.slot.konkr.saves.cloud.StateOwed
 import fyi.slot.konkr.saves.cloud.StateReport
+import fyi.slot.konkr.saves.cloud.StateSides
+import fyi.slot.konkr.saves.cloud.StateTake
 import fyi.slot.konkr.saves.cloud.WebDavApi
 import java.io.File
 import java.io.FileInputStream
@@ -69,7 +78,12 @@ internal class CloudStatePrefs(private val store: KeyValueStore) {
  * RetroArchStorage.importBeforeLaunch and written by the native side.
  * Runs on the game loader (through the engine's LocalIo).
  */
-internal class AndroidLocalStates(private val context: Context, private val saves: AndroidSaves) : LocalStates {
+internal class AndroidLocalStates(
+    private val context: Context,
+    private val saves: AndroidSaves,
+    /** ST8: the ROM's identity when it is known already ([AndroidLocalManualStates.knownRomIdentity]). */
+    private val romIdentity: (LibraryGame) -> String? = { null },
+) : LocalStates {
     private val files: File get() = context.filesDir
 
     private fun stateName(game: LibraryGame) = StateLayout.fileName(game.saveStem)
@@ -88,6 +102,42 @@ internal class AndroidLocalStates(private val context: Context, private val save
     fun resumeFailedMarker(game: LibraryGame) = File(files, "Saves/${id(game)}.resume-failed.once")
 
     private fun guard(game: LibraryGame, kind: String) = File(files, "Saves/${id(game)}.$kind")
+
+    // --- ST8: the disc in the drive ------------------------------------------------------------------
+
+    /** Where the native side remembers the disc of a multi-disc game: its number from 0, as text. */
+    private fun discFile(game: LibraryGame) = File(files, "Saves/${RetroArchStorage.romIdentity(game.uri)}.disc")
+
+    /** The disc [game] is on, from 0; null for a game of one disc. */
+    override fun disc(game: LibraryGame): Int? {
+        if (!Systems.isDisc(game.romExt) || (DiscGroups.discsOf(files, game.uri)?.discs?.size ?: 0) < 2) return null
+        return try {
+            discFile(game).takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()?.takeIf { it >= 0 } ?: 0
+        } catch (e: IOException) {
+            0
+        }
+    }
+
+    override fun setDisc(game: LibraryGame, disc: Int) {
+        val count = DiscGroups.discsOf(files, game.uri)?.discs?.size ?: return
+        if (disc !in 0 until count) return
+        val from = disc(game)
+        RetroArchStorage.stage(discFile(game), disc.toString().toByteArray(Charsets.UTF_8))
+        // Put back after an install that failed: there was no change.
+        discChange = if (from == null || discChange?.let { it.uri == game.uri && it.from == disc } == true) null else DiscChange(game.uri, from, disc)
+    }
+
+    /** The engine changes the disc just before it puts a state in place: what it was goes into the undo record. Game loader. */
+    private class DiscChange(val uri: String, val from: Int, val to: Int)
+
+    private var discChange: DiscChange? = null
+
+    private fun discBefore(game: LibraryGame): Int? {
+        val now = disc(game)
+        return discChange?.takeIf { it.uri == game.uri && it.to == now }?.from ?: now
+    }
+
+    override fun knownRomIdentity(game: LibraryGame): String? = romIdentity(game)
 
     /** 3.0.20 (J): the rolling 3 local backups of each game's autosave (private, never synced or exported). */
     val autosaves = AutosaveBackups(File(files, "States/_autosave-backups"))
@@ -290,6 +340,7 @@ internal class AndroidLocalStates(private val context: Context, private val save
         guard(game, "state-stale.once").delete()
         resumeFailedMarker(game).delete()
         recordUndo(game, backup)
+        discChange = null
     }
 
     private fun write(game: LibraryGame, src: File) {
@@ -347,14 +398,14 @@ internal class AndroidLocalStates(private val context: Context, private val save
 
     private val undoFile: File get() = File(files, "SaveCloud/states/undo.tsv")
 
-    /** The last cloud state put in place: game uri, core, stem, title and this device's previous state. */
+    /** The last cloud state put in place: game uri, core, stem, title, this device's previous state and its disc ("" for one disc). */
     private fun recordUndo(game: LibraryGame, backup: File?) {
         try {
             if (backup == null) {
                 undoFile.delete()
                 return
             }
-            val line = listOf(game.uri, game.filename, game.romExt, game.platform, game.core, game.saveStem, backup.path)
+            val line = listOf(game.uri, game.filename, game.romExt, game.platform, game.core, game.saveStem, backup.path, discBefore(game)?.toString().orEmpty())
             if (line.any { p -> p.any { it == '\t' || it == '\n' } }) return
             undoFile.parentFile?.mkdirs()
             undoFile.writeText(line.joinToString("\t"))
@@ -366,7 +417,7 @@ internal class AndroidLocalStates(private val context: Context, private val save
     /** The game whose last cloud state can be undone, with this device's previous state, or null. */
     fun undoable(): Pair<LibraryGame, File>? = try {
         val p = undoFile.takeIf { it.isFile }?.readText()?.split('\t')
-        if (p == null || p.size != 7) null else {
+        if (p == null || p.size !in 7..8) null else { // 7: from before the disc was kept
             val backup = File(p[6])
             if (!backup.isFile) null else LibraryGame(p[0], p[1], p[2], p[3], p[4], p[5]) to backup
         }
@@ -383,9 +434,12 @@ internal class AndroidLocalStates(private val context: Context, private val save
         val copy = File.createTempFile("state-undo-", ".part", File(files, "SaveCloud/states/tmp").apply { mkdirs() })
         try {
             backup.inputStream().use { input -> copyCapped(input, copy) }
+            val disc = undoFile.takeIf { it.isFile }?.readText()?.split('\t')?.getOrNull(7)?.toIntOrNull()
             keepAutosave(game, "before-undo") // J
             StateBackupRule.backUpOrAbort(stat(game)) { backUpCurrent(game, "undone-cloud") }
             write(game, copy)
+            if (disc != null) setDisc(game, disc)
+            discChange = null
             cloudMarker(game).delete()
             resumeFailedMarker(game).delete()
             undoFile.delete()
@@ -423,17 +477,22 @@ internal class AndroidLocalStates(private val context: Context, private val save
     }
 }
 
+/** What the save check of a launch found out, for the state check that follows it. */
+internal class LaunchNotes(
+    /** The server can be asked. False: it was just found away, or there is no network. */
+    val network: Boolean = true,
+    /** G2: USE IT was chosen: the state that goes with that save comes too, in every mode. */
+    val anyMode: Boolean = false,
+    /** START WITHOUT, START NEW ANYWAY: no state is taken either. */
+    val skip: Boolean = false,
+)
+
 /**
- * Cloud save states on Android (3.0.18). Owned by [CloudUi] (`cloudUi.states`); MainActivity
- * calls [beforeLaunch] right after `cloudUi.beforeLaunch` and [onGameExited] right after
- * `cloudUi.onGameExited` (with the payload's `"state"` flag). CloudUi calls [afterSavesSync]
- * when a save sync finished, [firstSyncPlanText] for the first-sync plan, and the option rows.
+ * Cloud save states on Android (3.0.18; T7). Owned by [CloudUi] (`cloudUi.states`), which calls everything here but
+ * [beforeLaunch] (MainActivity, right after `cloudUi.beforeLaunch`) and, until WP8, [onGameExited].
  *
  * Threads: transfers run on their own executor ([net]), separate from the saves' network
  * thread, so a big state never holds up a save upload. Local file work runs on the game loader.
- *
- * MANUAL sync mode hook: [manualMode]. Every automatic entry (eject, launch, after a library
- * scan) passes `automatic = true` and does nothing in MANUAL mode; SYNC NOW passes false.
  */
 internal class CloudStatesUi(
     private val activity: Activity,
@@ -443,10 +502,22 @@ internal class CloudStatesUi(
     private val saveUi: SaveUi,
     private val prefs: CloudPrefs,
     private val statePrefs: CloudStatePrefs,
+    /** The game loader, shared with the saves engine: a question between the two is answered on the thread it was asked on. */
+    private val localIo: ExecutorLocalIo,
     /** The saves engine's server client and engine for the current account, or null. */
     private val backend: (anyMode: Boolean) -> Pair<WebDavApi, CloudSync>?,
-    /** True in the MANUAL sync mode (the other 3.0.18 change wires its setting here). */
-    private val manualMode: () -> Boolean = { false },
+    /** True in the MANUAL sync mode. */
+    private val manualMode: () -> Boolean,
+    /** What the save check of the current launch left to say. Game loader. */
+    private val launchNotes: () -> LaunchNotes,
+    /** T3's page or notice for a launch that could not be checked. BLOCKS (game loader). RETRY, START or BACK. */
+    private val unchecked: (LibraryGame, NotCheckedWhy, DavFailure?) -> CloudPages.LaunchAnswer,
+    /** The sentence for a request that failed, "" when there is none. */
+    private val causeText: (DavFailure?) -> String,
+    /** The states have changed what is owed. */
+    private val changed: () -> Unit,
+    /** Until WP8: an eject, reported by the old hook with only the state's flag. */
+    private val ejected: (rawUri: String, coreKey: String, stateWritten: Boolean) -> Unit,
 ) {
     private val saves: AndroidSaves get() = saveUi.saves
 
@@ -454,27 +525,28 @@ internal class CloudStatesUi(
         Thread(task, "slot-cloud-states").apply { priority = Thread.MIN_PRIORITY }
     }
 
-    private val localIo = ExecutorLocalIo(gameLoader)
-    private val local: AndroidLocalStates by lazy { AndroidLocalStates(activity, saves) }
     private val localManual: AndroidLocalManualStates by lazy { AndroidLocalManualStates(activity, saves) }
+    private val local: AndroidLocalStates by lazy { AndroidLocalStates(activity, saves) { localManual.knownRomIdentity(it) } }
 
     private var engine: Pair<WebDavApi, CloudStates>? = null
 
     /** Games whose launch used a cloud state: checked for the native "did not load" note. */
     private val watching = HashSet<String>()
 
-    init {
-        try {
-            gameLoader.execute { localIo.markCurrentThread() }
-        } catch (e: Exception) {
-            Log.w(TAG, "Cloud states: no game loader yet", e)
-        }
-    }
-
     val enabled: Boolean get() = prefs.configured && statePrefs.syncStates
 
     /** 3.0.20: SYNC THIS GAME / CLOUD COPIES runs in progress: they work in every Sync Mode once a server is set. */
     private val handRuns = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** What the player started by hand for one game, its saves part too: [sides] then answers in every mode. */
+    fun <T> byHand(block: () -> T): T {
+        handRuns.incrementAndGet()
+        try {
+            return block()
+        } finally {
+            handRuns.decrementAndGet()
+        }
+    }
 
     private val serverSet: Boolean get() = prefs.url.isNotEmpty() && prefs.user.isNotEmpty()
 
@@ -482,7 +554,7 @@ internal class CloudStatesUi(
     private fun engine(anyMode: Boolean = false): CloudStates? {
         if (!enabled && !(anyMode && serverSet)) return null
         val (dav, sync) = backend(anyMode) ?: return null
-        engine?.let { if (it.first === dav) return it.second }
+        engine?.let { if (it.first === dav) return it.second else it.second.retire() }
         val work = File(activity.filesDir, "SaveCloud/states").apply { mkdirs() }
         val states = CloudStates(
             dav,
@@ -497,16 +569,31 @@ internal class CloudStatesUi(
             manualMode = manualMode,
             savesFirstSync = { sync.isFirstSync() },
             log = { Log.i(TAG, it) },
-            isPaused = { core, stem -> prefs.isPaused(core, stem) },
+            isPaused = { core, stem -> prefs.isPaused(core, stem) || prefs.isUncopied(core, stem) },
             clockSkewed = { sync.clockSkewed() },
             clockSkewMs = { sync.clockSkewMs },
             manualLocal = localManual,
             // 3.0.20 (E): the eject state waits for its save's exit push and is held while the save is not clean.
             saveHold = { g -> sync.stateHold(g) },
+            snapshotHold = { g -> sync.stateHold(g, gameLoaded = true) },
+            otherCores = { g -> (Systems.coreFoldersFor(g.platform) - g.core).toList() },
         )
         engine = dav to states
         return states
     }
+
+    /**
+     * ST11: the account is about to change. After this returns the old engine writes and uploads nothing more. The
+     * next one is made when [backend] gives the new account's client.
+     */
+    @Synchronized
+    fun retire() {
+        engine?.second?.retire()
+        engine = null
+    }
+
+    /** ST4, for the saves engine: who was played on from a save state. */
+    fun sides(game: LibraryGame, askServer: Boolean): StateSides = engine(anyMode = true)?.sides(game, askServer) ?: StateSides.NEITHER
 
     /**
      * Clean Up Save Names gave [game] the plain name [stem]: forget what the states engine knew about that key
@@ -533,19 +620,20 @@ internal class CloudStatesUi(
         ""
     }
 
-    private fun sharedGba(game: LibraryGame): Boolean = LaunchRestore.skipForSharedGba(
-        game.romExt,
-        activity.getSharedPreferences(AndroidSaves.PREFS, Context.MODE_PRIVATE).getBoolean("share_gba_saves", false),
-    )
+    /** With Share GBA Saves on, a GBA game has no synced save or state. */
+    fun sharedGba(game: LibraryGame): Boolean = LaunchRestore.skipForSharedGba(game.romExt, sharesGbaSaves())
+
+    fun sharesGbaSaves(): Boolean =
+        activity.getSharedPreferences(AndroidSaves.PREFS, Context.MODE_PRIVATE).getBoolean("share_gba_saves", false)
 
     private fun ui(block: () -> Unit) {
         if (Looper.myLooper() === Looper.getMainLooper()) block() else uiHandler.post { block() }
     }
 
     /** A failure's words for a notice: no credentials and no server address. */
-    private fun failureText(e: Exception): String = CloudNotices.reason(
-        Redact.apply(e.message ?: e.javaClass.simpleName, prefs.secrets()), CloudUiText.hostOf(prefs.url),
-    )
+    private fun failureText(e: Exception): String = scrub(e.message ?: e.javaClass.simpleName)
+
+    private fun scrub(text: String): String = CloudNotices.reason(Redact.apply(text, prefs.secrets()), CloudUiText.hostOf(prefs.url))
 
     private fun toast(text: String) = ui {
         if (alive()) SlotNotice.show(text)
@@ -566,45 +654,103 @@ internal class CloudStatesUi(
         false
     }
 
-    /** A state transfer as part of the status bar's cloud icon: SYNCING while it runs, ERROR (cross) on errors; a failure that was only unreachability keeps UNREACHABLE. */
-    private fun tracked(block: () -> StateReport): StateReport =
-        CloudStatusHub.machine.trackedPart({ it.errors.isNotEmpty() }, { it.notRun != null }, block)
+    /**
+     * [work] on [net] as part of the status bar's cloud icon, then [done], once, with its report: null when it did not
+     * get to run. The icon shows it from now on, not only once it has its turn.
+     */
+    private fun report(what: String, whole: Boolean, budgetMs: Long? = null, done: (StateReport?) -> Unit, work: () -> StateReport?) {
+        val machine = CloudStatusHub.machine
+        machine.begin()
+        val queued = background(what, budgetMs) {
+            var report: StateReport? = null
+            try {
+                report = work()?.let { r -> machine.trackedStates(whole) { r } }
+            } finally {
+                machine.abort()
+                done(report)
+            }
+        }
+        if (!queued) {
+            machine.abort()
+            done(null)
+        }
+    }
 
-    // --- hooks ---------------------------------------------------------------------------------
+    // --- runs ------------------------------------------------------------------------------------------
 
     /**
-     * After a save sync finished (CloudUi, network thread): the states of every game, in the
-     * background. In MANUAL mode only SYNC NOW ([interactive]) moves states; in OFF nothing does
-     * ([enabled] needs a configured mode). [onDone] gets the report (null when nothing ran) and
-     * then owns the toast: SYNC NOW uses it to give one report for saves and states.
+     * SYNC NOW, after the saves part ([CloudUi], network thread): the states of every game. [onDone] gets the report
+     * (null when nothing ran) and says how it went: one report for saves and states.
      */
-    fun afterSavesSync(library: LibraryIndex, interactive: Boolean, onDone: ((StateReport?) -> Unit)? = null) {
-        if (!enabled || (!interactive && manualMode())) {
-            onDone?.invoke(null)
-            return
-        }
+    fun afterSavesSync(library: LibraryIndex, onDone: (StateReport?) -> Unit) {
         // One time budget per sync: the states get what the saves part left of the cap (a run that was stopped
         // never gets here: CloudUi.syncAll skips the states then), not a second full cap.
         val budget = CancelScope.current()?.remainingMs()
-        if (budget != null && budget < 1_000L) {
-            toast(CloudNotices.problem("States not synced: time cap reached", "Press Sync Now to continue"))
-            onDone?.invoke(null)
+        if (!enabled || (budget != null && budget < 1_000L)) {
+            if (enabled) toast(CloudNotices.problem("States not synced: time cap reached", "Press Sync Now to continue"))
+            onDone(null)
             return
         }
-        val queued = background("sync", budget) {
-            var report: StateReport? = null
-            try {
-                val e = engine() ?: return@background
-                // The library as it is when this runs (a Clean Up may have renamed stems while it waited).
-                val current = try { localIo.call { saves.library() } } catch (x: Exception) { null } ?: return@background // never sync under a stale stem
-                report = tracked { e.syncAll(current, automatic = !interactive) }
-                report?.let { noteAsked(it, notice = !interactive) } // the player's own sync ends on the questions
-                reportDone(report, interactive, toast = onDone == null)
-            } finally {
-                onDone?.invoke(report?.takeIf { it.notRun == null })
+        report("sync", whole = true, budgetMs = budget, done = { onDone(it?.takeIf { r -> r.notRun == null }) }) {
+            engine()?.let { e -> now(library)?.let { e.syncAll(it, automatic = false) } }?.also { keepStatus(it) }
+        }
+    }
+
+    /**
+     * ST3: the states of an automatic run, after its saves reached the server: every game after a full one, else only
+     * those with something new. [onDone] gets the report, always once; null: states are not synced.
+     */
+    fun follow(library: LibraryIndex, full: Boolean, touched: Set<LibraryGame>, onDone: (StateReport?) -> Unit) {
+        if (!enabled) {
+            onDone(null)
+            return
+        }
+        val budget = CancelScope.current()?.remainingMs()?.coerceAtLeast(1_000L)
+        report("automatic sync", whole = true, budgetMs = budget, done = { onDone(it ?: missed()) }) {
+            val e = engine() ?: return@report null
+            val current = now(library) ?: return@report null
+            val r = if (full) e.syncAll(current, automatic = true) else e.syncChanged(current, touched)
+            keepStatus(r)
+            Log.i(TAG, "Cloud states: ${r.summary()} skipped=${r.skipped} errors=${r.errors}")
+            r
+        }
+    }
+
+    /** The work never got its turn: still owed. */
+    private fun missed(): StateReport = StateReport().also { it.fail("the save states could not be looked at") }
+
+    /** The library as it is when this runs (a Clean Up may have renamed save names while it waited); null: unreadable, never sync under a stale name. */
+    private fun now(library: LibraryIndex): LibraryIndex? = try {
+        localIo.call { saves.library() }.takeIf { it.games.isNotEmpty() } ?: library
+    } catch (x: Exception) {
+        null
+    }
+
+    /** The states' half of the status line. */
+    private fun keepStatus(r: StateReport) {
+        if (r.notRun == null && !(r.isEmpty && " | " in prefs.lastStatus)) {
+            prefs.lastStatus = prefs.lastStatus.substringBefore(" | ") + " | " + r.summary()
+        }
+    }
+
+    /** ST6: the states of games that just got their save (network thread, inside a run; every mode but OFF). Null: states are not synced. */
+    fun pullFor(games: Collection<LibraryGame>): StateReport? = if (!enabled || games.isEmpty()) null else engine()?.pullFor(games)
+
+    /** After an answer to a question about [game]'s save that was about its state too: its state follows at once. */
+    fun lookAt(game: LibraryGame) {
+        if (!statePrefs.syncStates) return
+        report("state after a choice", whole = false, done = { changed() }) {
+            byHand {
+                engine(anyMode = true)?.syncAll(LibraryIndex(listOf(current(game) ?: return@byHand null)), automatic = false)?.also { keepStatus(it) }
             }
         }
-        if (!queued) onDone?.invoke(null)
+    }
+
+    /** [game] as the library has it now; null when it is gone or unreadable. */
+    private fun current(game: LibraryGame): LibraryGame? = try {
+        localIo.call { saves.refreshed(game) }
+    } catch (x: Exception) {
+        null
     }
 
     /** The first-sync plan's extra sentence (network thread; blocking, one listing per core). */
@@ -614,34 +760,76 @@ internal class CloudStatesUi(
         ""
     }
 
-    /** After an eject (game loader): upload the state that eject wrote, in the background. */
-    fun onGameExited(rawUri: String, coreKey: String, stateWritten: Boolean) {
-        try {
-            localIo.markCurrentThread()
-            val game = saves.gameForExit(rawUri, coreKey)
-            if (game != null) checkResumeFailed(game, exited = true)
-            if (!enabled || game == null || sharedGba(game)) return
-            background("upload after eject") {
-                val e = engine() ?: return@background
-                if (manualMode()) return@background // MANUAL: states move only on SYNC NOW
-                val current = try { localIo.call { saves.refreshed(game) } } catch (x: Exception) { null } ?: return@background // gone or unreadable: skip, never push under a stale stem
-                val report = tracked { e.pushAfterExit(current, stateWritten, automatic = true) }
-                noteAsked(report)
-                if (report.errors.isNotEmpty()) Log.w(TAG, "Cloud state of ${game.title}: ${report.errors}")
-                if (!report.isEmpty) prefs.lastStatus = prefs.lastStatus.substringBefore(" | ") + " | " + report.summary()
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Cloud state upload after eject skipped", e)
-        }
+    // --- eject and sleep ---------------------------------------------------------------------------------
+
+    /** Until WP8 calls `cloudUi.onGameEjected`: the old hook. */
+    fun onGameExited(rawUri: String, coreKey: String, stateWritten: Boolean) = ejected(rawUri, coreKey, stateWritten)
+
+    /** After an eject, whatever the mode (game loader): did the cloud state this launch used load? */
+    fun checkResume(game: LibraryGame) = checkResumeFailed(game, exited = true)
+
+    /** ST1 (game loader, before anything else of an eject or a sleep, in every mode). */
+    fun noteEject(game: LibraryGame, stateWritten: Boolean) {
+        if (enabled && !sharedGba(game)) engine()?.noteEject(game, stateWritten)
+    }
+
+    /** ST7 (network thread, before the save's upload; AUTOMATIC). */
+    fun announce(game: LibraryGame) {
+        if (enabled && !manualMode() && !sharedGba(game)) engine()?.announce(game)
     }
 
     /**
-     * Right after `cloudUi.beforeLaunch` (game loader). [cloudCheckStartedMs] is when the save
-     * check started (SystemClock.elapsedRealtime): the state check gets what is left of the
-     * same 2 s, and only with "Wait for cloud check" on does it use the network at all (a stat
-     * and the sidecar). A newer cloud state is OFFERED ("USE CLOUD STATE"); taking it downloads
-     * it now, which the player chose. Without the wait, a background look downloads a newer one
-     * for the next launch. Never throws.
+     * After an eject in AUTOMATIC, once the save's upload is queued: the state that eject wrote, or only the new manual
+     * states. It waits for the save by itself. [done] once: null when there was nothing to do.
+     */
+    fun pushAfterEject(game: LibraryGame, stateWritten: Boolean, done: (StateReport?) -> Unit) {
+        if (!enabled || sharedGba(game)) {
+            done(null)
+            return
+        }
+        report("upload after eject", whole = false, done = done) {
+            val e = engine() ?: return@report null
+            if (manualMode()) return@report null // switched while it waited: states move only on SYNC NOW
+            val now = current(game) ?: return@report null // gone or unreadable: never push under a stale name
+            sending(now) { e.pushAfterExit(now, stateWritten) }
+        }
+    }
+
+    /** ST9: after `CloudSync.pushSnapshot`, with the game still loaded (AUTOMATIC). [done] as [pushAfterEject]. */
+    fun pushSnapshot(game: LibraryGame, done: (StateReport?) -> Unit) {
+        if (!enabled || sharedGba(game)) {
+            done(null)
+            return
+        }
+        report("upload of a sleeping game", whole = false, done = done) {
+            engine()?.takeIf { !manualMode() }?.let { e -> sending(game) { e.pushSnapshot(game) } }
+        }
+    }
+
+    private fun sending(game: LibraryGame, push: () -> StateReport): StateReport {
+        val r = push()
+        if (r.asked.isNotEmpty()) toast(CloudNotices.stateChoices(r.asked.distinct().size))
+        if (r.errors.isNotEmpty()) Log.w(TAG, "Cloud state of ${game.title}: ${r.errors}")
+        keepStatus(r)
+        return r
+    }
+
+    /** ST9: slot came back with [game] still loaded: says so when another device made a newer moment meanwhile. */
+    fun sayMovedOn(game: LibraryGame) {
+        if (!enabled || manualMode() || sharedGba(game)) return
+        background("look at a sleeping game", MOVED_ON_MS) {
+            val moved = engine()?.movedOn(game)
+            if (moved != null && isPlaying()) toast(CloudNotices.playedOn(moved.device))
+        }
+    }
+
+    // --- the launch (ST5) --------------------------------------------------------------------------------
+
+    /**
+     * Right after `cloudUi.beforeLaunch` (game loader). [cloudCheckStartedMs] is when the save check started
+     * (SystemClock.elapsedRealtime): the state check gets what is left of the same budget, and at least 2 s of its own. A
+     * newer moment that goes with the save is taken without a question (C12); whatever else is known about one is said on
+     * a page. BACK: the launch must stop. Never throws.
      */
     fun beforeLaunch(
         rawUri: String,
@@ -651,13 +839,21 @@ internal class CloudStatesUi(
         saveStem: String,
         shareGbaSaves: Boolean,
         cloudCheckStartedMs: Long,
-    ) {
+    ): LaunchGo {
         try {
             localIo.markCurrentThread()
-            val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return
+            val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return LaunchGo.START
             // D5: the autosave's origin and "suspect" flags are read before this launch removes or uses up the markers.
             val autosaveFlags = try { local.autosaveFlags(game) } catch (e: Exception) { "local" to true }
             local.resumeFailedMarker(game).delete() // only this launch's note counts
+            val stateBefore = try { local.stat(game) } catch (e: IOException) { null }
+            if (!LaunchRestore.skipForSharedGba(romExt, shareGbaSaves) && cloudState(game, cloudCheckStartedMs) == LaunchGo.BACK) return LaunchGo.BACK
+            // A state that was just put in place has flags of its own.
+            val flags = try {
+                if (local.stat(game) != stateBefore) local.autosaveFlags(game) else autosaveFlags
+            } catch (e: IOException) {
+                autosaveFlags
+            }
             // 3.0.20 (J): this session's eject will replace the autosave: keep it first. Queued on the
             // game loader so it runs right after the launch, never in its way (with or without cloud).
             try {
@@ -668,49 +864,97 @@ internal class CloudStatesUi(
                     } catch (e: Exception) {
                         null
                     }
-                    val r = local.keepAutosave(game, "launch", present?.let { p -> { c: String, s: String -> (c to s) in p } }, autosaveFlags)
+                    val r = local.keepAutosave(game, "launch", present?.let { p -> { c: String, s: String -> (c to s) in p } }, flags)
                     if (r is AutosaveBackups.Result.Failed) Log.w(TAG, "Autosave backup of ${game.title}: ${r.message}")
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Autosave backup not queued", e)
             }
-            if (enabled && !LaunchRestore.skipForSharedGba(romExt, shareGbaSaves)) {
-                val e = engine()
-                if (e != null) {
-                    val spent = android.os.SystemClock.elapsedRealtime() - cloudCheckStartedMs
-                    // 3.0.20 (G): what is left of the same LAUNCH CHECK BUDGET (2 s by default).
-                    val leftMs = (prefs.launchBudgetMs - spent).coerceAtLeast(0L)
-                    val offer = e.launchCheck(game, network = prefs.waitBeforeLaunch && leftMs > 0,
-                        deadlineNanos = System.nanoTime() + leftMs * 1_000_000L)
-                    if (offer != null) askOffer(e, offer)
-                    if (!prefs.waitBeforeLaunch) background("look for a newer state") { e.prefetch(game) }
-                }
-            }
             if (local.cloudMarker(game).isFile) watch(game)
         } catch (error: Exception) {
             Log.w(TAG, "Cloud state check before launch skipped", error)
         }
+        return LaunchGo.START
     }
 
-    private fun askOffer(e: CloudStates, offer: StateOffer) {
-        val m = offer.meta
-        // B, no answer in time and a page that can't be shown all keep this device's state.
-        val take = SlotAsk.blocking(activity, none = false) { answer ->
-            CloudPages.newerState(offer.game.title, m.device, CloudUiText.sizeText(m.size), answer)
+    private fun cloudState(game: LibraryGame, cloudCheckStartedMs: Long): LaunchGo {
+        val notes = launchNotes()
+        val e = if (enabled && !notes.skip) engine() else null
+        if (e == null) return LaunchGo.START
+        var network = notes.network
+        var leftMs = (prefs.launchBudgetMs - (android.os.SystemClock.elapsedRealtime() - cloudCheckStartedMs)).coerceAtLeast(0L)
+        while (true) {
+            val found = e.checkLaunch(game, network, System.nanoTime() + leftMs * 1_000_000L, check = prefs.waitBeforeLaunch, anyMode = notes.anyMode)
+            when (settle(e, game, found)) {
+                CloudPages.LaunchAnswer.RETRY -> {
+                    network = true // the player asks for another try, whatever was found before
+                    leftMs = prefs.launchBudgetMs
+                }
+                CloudPages.LaunchAnswer.BACK -> return LaunchGo.BACK
+                else -> break
+            }
         }
-        if (!take) {
-            e.declineOffer(offer)
-            return
+        // It didn't wait: a newer one is looked for while the game plays, and asked about at the eject.
+        if (!prefs.waitBeforeLaunch && !manualMode()) background("look for a newer state") {
+            val newer = e.prefetch(game)
+            if (newer != null) toast(CloudNotices.playedOn(newer.device))
         }
+        return LaunchGo.START
+    }
+
+    /** RETRY: check again. START: go on. BACK: to the shelf. */
+    private fun settle(e: CloudStates, game: LibraryGame, found: StateLaunch): CloudPages.LaunchAnswer {
+        val go = CloudPages.LaunchAnswer.START
+        return when (found) {
+            is StateLaunch.UpToDate -> go.also {
+                found.otherCore?.let { toast(CloudNotices.otherCore(it, game.core)) }
+            }
+            is StateLaunch.Newer -> take(e, found.offer)
+            is StateLaunch.NotHere -> {
+                val answer = ask { CloudPages.stateNotHere(found, causeText(found.failure), ::autosaveTime, it) }
+                if (answer != go) answer else {
+                    e.startWithout(found)
+                    settle(e, game, found.otherwise)
+                }
+            }
+            is StateLaunch.Both -> when (val answer = ask { CloudPages.twoStates(found, ::autosaveTime, it) }) {
+                CloudPages.LaunchAnswer.USE -> take(e, found.offer)
+                else -> answer
+            }
+            is StateLaunch.OtherRom -> when (val answer = ask { CloudPages.stateOfOtherRom(found.offer, ::autosaveTime, it) }) {
+                CloudPages.LaunchAnswer.USE -> take(e, found.offer)
+                CloudPages.LaunchAnswer.START -> go.also { e.startWithout(found) }
+                else -> answer
+            }
+            is StateLaunch.NotChecked -> unchecked(game, found.why, found.failure)
+        }
+    }
+
+    private fun take(e: CloudStates, offer: StateOffer): CloudPages.LaunchAnswer {
         if (!offer.downloaded) toast(CloudNotices.progress("Downloading the save state", DOWNLOADING))
         val taken = try {
-            e.acceptOffer(offer)
+            e.takeNewer(offer)
         } finally {
             ui { SlotNotice.clear(DOWNLOADING) }
         }
-        if (taken) toast(CloudNotices.news("Resuming from the cloud state"))
-        else toast(CloudNotices.problem("Couldn't get the cloud state", "Starting as usual"))
+        return when (taken) {
+            StateTake.Taken -> {
+                toast(CloudNotices.resuming(offer.meta.device, if (offer.meta.madeMs > 0L) autosaveTime(offer.meta.madeMs) else ""))
+                changed()
+                CloudPages.LaunchAnswer.START
+            }
+            is StateTake.NotHere -> settle(e, offer.game, taken.page)
+            is StateTake.Failed -> {
+                Log.w(TAG, scrub("Cloud state of ${offer.game.title} not used: ${taken.message}"))
+                toast(CloudNotices.problem("Couldn't get the cloud state", "Starting as usual"))
+                CloudPages.LaunchAnswer.START
+            }
+        }
     }
+
+    /** B, no answer in time and a page that can't be shown are BACK: nothing is declined and nothing starts unseen. */
+    private fun ask(page: ((CloudPages.LaunchAnswer) -> Unit) -> fyi.slot.konkr.ui.SlotPage): CloudPages.LaunchAnswer =
+        SlotAsk.blocking(activity, none = CloudPages.LaunchAnswer.BACK, page = page)
 
     /** A launch that used a cloud state: look for the native "did not load" note a few seconds in. */
     private fun watch(game: LibraryGame) {
@@ -755,7 +999,7 @@ internal class CloudStatesUi(
 
     @Volatile private var pendingUndo: String? = null
 
-    /** Called by [onGameExited] through [checkResumeFailed], or after it for a pending note. */
+    /** Called through [checkResumeFailed] at an eject, or after it for a pending note. */
     private fun offerUndo(game: LibraryGame) {
         val (undoGame, backup) = local.undoable()?.takeIf { it.first.uri == game.uri } ?: return
         ui {
@@ -770,7 +1014,10 @@ internal class CloudStatesUi(
     /** The "Sync save states" option (a preference: read and written from memory). */
     var syncStates: Boolean
         get() = statePrefs.syncStates
-        set(value) { statePrefs.syncStates = value }
+        set(value) {
+            statePrefs.syncStates = value
+            if (!value) CloudStatusHub.machine.statesOff()
+        }
 
     /** The game whose last cloud state can be undone, or null (call on the game loader). */
     fun undoTitle(): String? = local.undoable()?.first?.title
@@ -813,19 +1060,12 @@ internal class CloudStatesUi(
             onDone(null)
             return
         }
-        val queued = background("sync this game", budgetMs) {
-            var report: StateReport? = null
-            handRuns.incrementAndGet()
-            try {
-                val e = engine(anyMode = true) ?: return@background
-                val current = try { localIo.call { saves.refreshed(game) } } catch (x: Exception) { null } ?: return@background
-                report = tracked { e.syncAll(LibraryIndex(listOf(current)), automatic = false, ignorePause = ignorePause) }
-            } finally {
-                handRuns.decrementAndGet()
-                onDone(report?.takeIf { it.notRun == null })
+        report("sync this game", whole = false, budgetMs = budgetMs, done = { onDone(it?.takeIf { r -> r.notRun == null }) }) {
+            byHand {
+                val now = current(game) ?: return@byHand null
+                engine(anyMode = true)?.syncAll(LibraryIndex(listOf(now)), automatic = false, ignorePause = ignorePause)
             }
         }
-        if (!queued) onDone(null)
     }
 
     // --- 3.0.20 (S-ASK) eject-state questions ---------------------------------------------------
@@ -853,26 +1093,24 @@ internal class CloudStatesUi(
     }
 
     /** The player's answer (network thread, inside a run). */
-    fun resolveStateQuestion(game: LibraryGame, q: StateIndex.Question, keepCloud: Boolean): CloudStates.StateResolve {
-        handRuns.incrementAndGet()
-        try {
-            val e = engine(anyMode = true) ?: return CloudStates.StateResolve.Failed("cloud save states are off")
-            return e.resolveQuestion(game, q, keepCloud)
-        } finally {
-            handRuns.decrementAndGet()
-        }
+    fun resolveStateQuestion(game: LibraryGame, q: StateIndex.Question, keepCloud: Boolean): CloudStates.StateResolve = byHand {
+        engine(anyMode = true)?.resolveQuestion(game, q, keepCloud) ?: CloudStates.StateResolve.Failed("cloud save states are off")
     }
 
-    /** S-ASK: the new questions of one run: one [notice] for all of them, and the status bar's count. */
-    private fun noteAsked(report: StateReport, notice: Boolean = true) {
-        if (notice && report.asked.isNotEmpty()) toast(CloudNotices.stateChoices(report.asked.distinct().size))
-        // the status bar's count: save questions plus open state questions
-        try {
-            val sync = backend(true)?.second ?: return
-            CloudStatusHub.machine.setPending(sync.pendingConflicts().size + questionCount())
-        } catch (e: Exception) {
-            // the count catches up at the next sync
-        }
+    // --- T6: what is owed (any thread; memory, the index and one private folder) -------------------------------
+
+    /** The games with an open state question. */
+    fun asking(): Set<StateId> =
+        if (!statePrefs.syncStates) emptySet() else engine(anyMode = true)?.questions().orEmpty().mapTo(HashSet()) { StateId(it.core, it.stem) }
+
+    fun owed(): StateOwed = engine()?.owed() ?: StateOwed(emptySet(), emptySet(), emptySet(), emptyList())
+
+    fun needs(): List<StateNeed> = engine()?.needs().orEmpty()
+
+    /** LEAVE IT. */
+    fun leave(need: StateNeed) {
+        engine()?.leave(need)
+        changed()
     }
 
     /** CLOUD COPIES: the game's states on the server (network thread; read only). */
@@ -884,14 +1122,13 @@ internal class CloudStatesUi(
 
     /** CLOUD COPIES: a listed state into a manual slot (network thread). The slot, or why not. */
     fun pullStateCopy(game: LibraryGame, copy: StateCopy, allowUnknownRom: Boolean = false): Pair<String?, String?> {
-        handRuns.incrementAndGet()
         try {
-            val e = engine(anyMode = true) ?: return null to "cloud save states are off (OPTIONS > SYNC SAVE STATES)"
-            return e.pullStateCopy(game, copy, allowUnknownRom)
+            return byHand {
+                engine(anyMode = true)?.pullStateCopy(game, copy, allowUnknownRom)
+                    ?: (null to "cloud save states are off (OPTIONS > SYNC SAVE STATES)")
+            }
         } catch (x: Exception) {
             return null to x.javaClass.simpleName
-        } finally {
-            handRuns.decrementAndGet()
         }
     }
 
@@ -1006,22 +1243,12 @@ internal class CloudStatesUi(
         }
     }
 
-    private fun reportDone(report: StateReport, interactive: Boolean, toast: Boolean = true) {
-        Log.i(TAG, "Cloud states: ${report.summary()} skipped=${report.skipped} errors=${report.errors}")
-        if (report.notRun != null) {
-            if (interactive && enabled) Log.i(TAG, "Cloud states not synced: ${report.notRun}")
-            return
-        }
-        prefs.lastStatus = prefs.lastStatus.substringBefore(" | ") + " | " + report.summary()
-        if (!toast) return
-        if (interactive || report.pulled.isNotEmpty() || report.errors.isNotEmpty()) {
-            if (!report.isEmpty || interactive) toast(CloudNotices.statesSummary(report))
-        }
-    }
-
     companion object {
         /** The notice topic of a state download a launch waits for. */
         private const val DOWNLOADING = "cloud-state-download"
+
+        /** Two small requests. */
+        private const val MOVED_ON_MS = 20_000L
         private const val TAG = "SlotCloud"
     }
 }

@@ -146,21 +146,35 @@ internal class AndroidLocalManualStates(
 
     private val romCache by lazy { RomIdentityCache(File(context.filesDir, "SaveCloud/states/rom-identity.tsv")) }
 
+    /** Size (-1: unknown) and time (0: unknown) of the ROM document. */
+    private fun romStat(uri: android.net.Uri): Pair<Long, Long> {
+        var size = -1L
+        var mtime = 0L
+        context.contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.SIZE, android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+            null, null, null,
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                if (!c.isNull(0)) size = c.getLong(0)
+                if (c.columnCount > 1 && !c.isNull(1)) mtime = c.getLong(1)
+            }
+        }
+        return size to mtime
+    }
+
+    /** ST8: [romIdentity] when it is known without reading the ROM, else null. */
+    fun knownRomIdentity(game: LibraryGame): String? = try {
+        val (size, mtime) = romStat(android.net.Uri.parse(game.uri))
+        if (size <= 0L || mtime <= 0L || RomIdentity.isDescriptor(game.romExt)) null else romCache.get(game.uri, size, mtime)
+    } catch (e: Exception) {
+        null
+    }
+
     override fun romIdentity(game: LibraryGame): String? {
         return try {
             val uri = android.net.Uri.parse(game.uri)
-            var size = -1L
-            var mtime = 0L
-            context.contentResolver.query(
-                uri,
-                arrayOf(android.provider.OpenableColumns.SIZE, android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED),
-                null, null, null,
-            )?.use { c ->
-                if (c.moveToFirst()) {
-                    if (!c.isNull(0)) size = c.getLong(0)
-                    if (c.columnCount > 1 && !c.isNull(1)) mtime = c.getLong(1)
-                }
-            }
+            var (size, mtime) = romStat(uri)
             if (size <= 0L) {
                 size = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: return null
             }
