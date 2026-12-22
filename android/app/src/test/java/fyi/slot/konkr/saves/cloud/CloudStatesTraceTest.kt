@@ -658,7 +658,10 @@ class CloudStatesTraceTest {
         assertEquals(StateNeedKind.OTHER_ROM, b.engine.needs().single().kind)
         val r = b.launch() as StateLaunch.OtherRom
         assertEquals("T0", b.state())
+        // It is asked about before a save goes over it, until the player started from the save.
+        assertEquals(true, b.engine.sides(game, askServer = true).cloudAhead)
         b.engine.startWithout(r)
+        assertEquals(false, b.engine.sides(game, askServer = true).cloudAhead)
         assertEquals(StateLaunch.UpToDate(), b.launch())
         assertEquals(StateTake.Taken, b.engine.takeNewer(r.offer)) // TRY THE STATE
         assertEquals("T1", b.state())

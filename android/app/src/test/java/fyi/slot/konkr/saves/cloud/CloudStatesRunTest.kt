@@ -1,0 +1,552 @@
+package fyi.slot.konkr.saves.cloud
+
+import fyi.slot.konkr.saves.LibraryGame
+import fyi.slot.konkr.saves.LibraryIndex
+import fyi.slot.konkr.saves.sha256Hex
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/** Work package 11: light runs, announcements, what waits for the player, the new sidecar and index lines. */
+class CloudStatesRunTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val core = "mGBA"
+    private val dir = "slot-saves/_states/mGBA"
+
+    private fun game(name: String) = LibraryGame("content://roms/$name.gba", "$name.gba", "gba", "GBA", core, name)
+    private fun sha(text: String) = sha256Hex(text.toByteArray())
+
+    private inner class Device(val dav: StateFakeDav, val name: String, val withManual: Boolean = false) {
+        val home: File = tmp.newFolder()
+        val local = FakeLocal(home)
+        val manual = FakeManual()
+        var playing = false
+        var hold: () -> String? = { null }
+        var skewMs: Long? = 0L
+        var enabled = true
+        var now = 50_000L
+
+        /** Jobs for the game loader, and those asked for while a launch waits. */
+        var jobs = 0
+        var jobsBehindALaunch = 0
+        private val io = object : LocalIo {
+            override fun <T> call(block: () -> T): T {
+                jobs++
+                if (playing) jobsBehindALaunch++
+                return block()
+            }
+        }
+        lateinit var index: StateIndex
+        lateinit var states: CloudStates
+
+        init {
+            restart()
+        }
+
+        fun restart() {
+            index = StateIndex(File(home, "index.tsv"), "acct")
+            states = CloudStates(
+                dav, index, local, io, File(home, "work"), { name }, "v", isPlaying = { playing }, enabled = { enabled }, clock = { now },
+                clockSkewMs = { skewMs }, manualLocal = if (withManual) manual else null, saveHold = { hold() },
+            )
+        }
+
+        fun write(g: LibraryGame, state: String, save: String = "SAVE", at: Long = now) {
+            local.saves["$core/${g.saveStem}"] = save.toByteArray()
+            local.states["$core/${g.saveStem}"] = state.toByteArray()
+            local.mtimes["$core/${g.saveStem}"] = at
+        }
+
+        fun eject(g: LibraryGame, state: String): StateReport {
+            now += 1_000
+            write(g, state)
+            states.noteEject(g, true)
+            return states.pushAfterExit(g, true)
+        }
+
+        fun light(vararg g: LibraryGame, touched: Set<LibraryGame> = emptySet()) = states.syncChanged(LibraryIndex(g.toList()), touched)
+        fun full(vararg g: LibraryGame) = states.syncAll(LibraryIndex(g.toList()), automatic = true)
+        fun check(g: LibraryGame) = states.checkLaunch(g, true, 0L)
+    }
+
+    // -- ST3 -------------------------------------------------------------------------------------
+
+    @Test fun aLightRunOfUnchangedGamesIsOneRequestPerCoreAndReadsNothingHere() {
+        val dav = StateFakeDav()
+        val a = Device(dav, "A", withManual = true)
+        val games = (1..300).map { game("G$it") }.toTypedArray()
+        for (g in games.take(100)) a.write(g, "T-${g.saveStem}")
+        a.full(*games)
+        for (restart in listOf(false, true)) {
+            if (restart) a.restart()
+            dav.requests.clear()
+            a.jobs = 0
+            val r = a.light(*games)
+            assertEquals(AutoSyncPolicy.Result.OK, r.result())
+            assertEquals(listOf("PROPFIND $dir"), dav.requests)
+            assertEquals(0, a.jobs)
+        }
+    }
+
+    @Test fun aLightRunFindsWhatIsNewAndLeavesARefusedOneAlone() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val h = game("Metroid")
+        val a = Device(dav, "A")
+        val b = Device(dav, "B")
+        a.eject(g, "T0")
+        a.eject(h, "T0")
+        b.local.saves["$core/Zelda"] = "SAVE".toByteArray()
+        b.local.saves["$core/Metroid"] = "ANOTHER".toByteArray() // that state is not for this device
+        assertEquals(listOf("Zelda"), b.light(g, h).pulled)
+        dav.requests.clear()
+        b.light(g, h)
+        assertEquals(1, dav.requests.size)
+        // Its save arrived in this run: looked at again although nothing changed on the server.
+        b.local.saves["$core/Metroid"] = "SAVE".toByteArray()
+        assertEquals(listOf("Metroid"), b.light(g, h, touched = setOf(h)).pulled)
+        // Only the state changed.
+        a.eject(g, "T1")
+        assertEquals(listOf("Zelda"), b.light(g, h).pulled)
+    }
+
+    @Test fun ejectStatesComeFirstTheNewestOnTheServerFirst() {
+        val dav = StateFakeDav()
+        val a = Device(dav, "A", withManual = true)
+        val b = Device(dav, "B", withManual = true)
+        val games = listOf(game("Old"), game("New"), game("Mid"))
+        a.manual.put(".state", bytes("1"), 1_000)
+        for ((g, at) in listOf(games[0] to 1_000L, games[2] to 2_000L, games[1] to 3_000L)) {
+            dav.now = at
+            a.eject(g, "T-${g.saveStem}")
+        }
+        for (g in games) b.local.saves["$core/${g.saveStem}"] = "SAVE".toByteArray()
+        dav.requests.clear()
+        val r = b.light(*games.toTypedArray())
+        assertEquals(listOf("New", "Mid", "Old"), r.pulled)
+        val lastEject = dav.requests.indexOfLast { it.startsWith("GET") && it.endsWith(".state.auto") }
+        val firstManual = dav.requests.indexOfFirst { ".m-" in it }
+        assertTrue("${dav.requests}", firstManual > lastEject)
+        assertEquals(1, dav.requests.count { it.startsWith("PROPFIND") })
+    }
+
+    @Test fun aLaunchBetweenTwoGamesEndsTheRunAndKeepsTheMarks() {
+        val dav = StateFakeDav()
+        val a = Device(dav, "A")
+        val games = listOf(game("One"), game("Two"))
+        for (g in games) {
+            a.write(g, "T-${g.saveStem}")
+            a.states.noteEject(g, true)
+        }
+        dav.beforePut = { if (it.endsWith(".state.auto.meta")) a.playing = true }
+        a.jobsBehindALaunch = 0
+        val r = a.light(*games.toTypedArray())
+        assertEquals(1, r.pushed.size)
+        assertTrue(r.gameStarted)
+        assertEquals(AutoSyncPolicy.Result.BUSY, r.result())
+        assertEquals(0, a.jobsBehindALaunch) // nothing queued behind (or before) the launch
+        assertEquals(1, a.index.unsentGames().size)
+        // At the start of a run it is the same answer, not "nothing to do".
+        assertEquals(AutoSyncPolicy.Result.BUSY, a.light(*games.toTypedArray()).result())
+        dav.beforePut = null
+        a.playing = false
+        assertEquals(1, a.light(*games.toTypedArray()).pushed.size)
+        assertTrue(a.index.unsentGames().isEmpty())
+    }
+
+    @Test fun aNewEjectDuringTheUploadOfTheLastStaysOwed() {
+        val dav = StateFakeDav()
+        val a = Device(dav, "A")
+        val g = game("Zelda")
+        a.write(g, "T1")
+        a.states.noteEject(g, true)
+        dav.beforePut = {
+            if (it.endsWith(".state.auto.meta")) {
+                dav.beforePut = null
+                a.write(g, "T2", at = a.now + 1)
+                a.states.noteEject(g, true)
+            }
+        }
+        assertEquals(1, a.light(g).pushed.size)
+        assertTrue(a.index.isUnsent(core, "Zelda"))
+        a.light(g)
+        assertEquals("T2", dav.text("$dir/Zelda.state.auto"))
+        assertFalse(a.index.isUnsent(core, "Zelda"))
+    }
+
+    @Test fun resultsOfARunThatDidNotFinish() {
+        val dav = StateFakeDav()
+        val a = Device(dav, "A")
+        val g = game("Zelda")
+        a.eject(g, "T1")
+        dav.down = true
+        dav.requests.clear()
+        val r = a.full(*(1..50).map { game("G$it") }.toTypedArray())
+        assertEquals(1, dav.requests.size) // nobody there: not one time limit per game
+        assertEquals(AutoSyncPolicy.Result.UNREACHABLE, r.result())
+        assertEquals(AutoSyncPolicy.Result.UNREACHABLE_NO_NET, r.result(hasNetwork = false))
+        assertTrue(r.failure is DavFailure.Network)
+        dav.down = false
+        assertEquals(AutoSyncPolicy.Result.PARTIAL, RunControl().run(1) { Thread.sleep(5); a.full(g) }.result())
+        a.enabled = false
+        assertEquals(AutoSyncPolicy.Result.OK, a.full(g).result())
+        dav.requests.clear()
+        a.states.noteEject(g, true)
+        assertFalse(a.states.announce(g))
+        assertEquals(StateSides.NEITHER, a.states.sides(g, askServer = true))
+        assertEquals(StateLaunch.UpToDate(), a.check(g))
+        assertTrue(dav.requests.isEmpty())
+        assertFalse(a.index.isUnsent(core, "Zelda")) // off: no mark
+    }
+
+    // -- ST7 -------------------------------------------------------------------------------------
+
+    @Test fun anAnnouncementIsSettledByItsContentOrByAServerTime() {
+        val dav = StateFakeDav(now = 1_000_000L)
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        val b = Device(dav, "B")
+        a.eject(g, "T0")
+        b.local.saves["$core/Zelda"] = "SAVE".toByteArray()
+        b.light(g)
+        a.now = 9_999_999_999_999L // A's clock is far off: it decides nothing
+        a.write(g, "T1")
+        a.states.noteEject(g, true)
+        assertTrue(a.states.announce(g))
+        assertEquals(StateLaunch.Missing.ANNOUNCED, (b.check(g) as StateLaunch.NotHere).why)
+        b.light(g)
+        assertEquals(dav.now, b.states.owed().announced.single().serverMs)
+        a.light(g)
+        assertTrue(a.states.owed().announced.isEmpty()) // never its own
+        // Sent within the same second: settled by the content.
+        assertTrue(b.check(g) is StateLaunch.Newer)
+        b.light(g)
+        assertEquals("T1", String(b.local.states["$core/Zelda"]!!))
+        assertEquals(StateLaunch.UpToDate(), b.check(g))
+        // Another state that is newer by the server's clock answers it as well.
+        a.write(g, "T2", at = 7)
+        a.states.noteEject(g, true)
+        a.states.announce(g)
+        dav.now += 5_000
+        b.eject(g, "TB")
+        assertEquals(StateLaunch.UpToDate(), b.check(g))
+        b.light(g)
+        assertTrue(b.states.owed().announced.isEmpty())
+    }
+
+    @Test fun anAnnouncementIsForgottenAfterFourteenDaysOfTheServersTime() {
+        val dav = StateFakeDav(now = 1_000_000L)
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        a.write(g, "T1")
+        a.states.noteEject(g, true)
+        a.states.announce(g)
+        val b = Device(dav, "B")
+        b.local.saves["$core/Zelda"] = "SAVE".toByteArray()
+        val day = 24 * 3_600_000L
+        b.now = 0L // years behind; the measured skew puts it right
+        b.skewMs = dav.now + 13 * day
+        assertTrue(b.check(g) is StateLaunch.NotHere)
+        b.skewMs = dav.now + 15 * day
+        assertEquals(StateLaunch.UpToDate(), b.check(g))
+        b.skewMs = null // not measured: it counts
+        b.now = Long.MAX_VALUE / 2
+        assertTrue(b.check(g) is StateLaunch.NotHere)
+    }
+
+    @Test fun anAnnouncementIsNoStateAndTakesNoSpace() {
+        val next = "Zelda.state.auto.next"
+        assertEquals("slot-saves/_states/mGBA/$next", StateLayout.next(core, "Zelda"))
+        assertNull(StateLayout.stemOf(next))
+        assertNull(ManualLayout.stemOf(next))
+        assertFalse(ManualLayout.belongsTo("Zelda", next))
+        assertTrue(CloudCopies.states("Zelda", core, listOf(DavEntry("$dir/$next", false, 300, "\"e\"", 1))).isEmpty())
+        assertNull(StateMeta.parse(StateMeta.WITHDRAWN))
+        val dav = StateFakeDav()
+        dav.seed("$dir/$next", ByteArray(StateLimits.MAX_META_BYTES + 1))
+        val b = Device(dav, "B")
+        b.local.saves["$core/Zelda"] = "SAVE".toByteArray()
+        assertEquals(StateLaunch.UpToDate(), b.check(game("Zelda")))
+    }
+
+    @Test fun aDroppedStateIsNotAnnouncedAnyLonger() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        val b = Device(dav, "B")
+        a.eject(g, "T0")
+        b.local.saves["$core/Zelda"] = "SAVE".toByteArray()
+        b.light(g)
+        b.eject(g, "TB")
+        a.now += 5_000
+        a.write(g, "TA")
+        a.states.noteEject(g, true)
+        a.states.announce(g)
+        assertEquals(listOf("Zelda"), a.light(g).asked)
+        assertTrue(b.check(g) is StateLaunch.NotHere) // TA may still come
+        assertEquals(CloudStates.StateResolve.Done, a.states.resolveQuestion(g, a.states.questions().single(), keepCloud = true))
+        assertEquals(sha("TB"), StateMeta.parse(dav.files["$dir/Zelda.state.auto.next"]!!.bytes)!!.sha256)
+        assertEquals(StateLaunch.UpToDate(), b.check(g))
+        assertNull(a.index.announced(core, "Zelda"))
+        // Stale here, and nothing on the server: taken back. Another device's own announcement stays.
+        for (foreign in listOf(false, true)) {
+            val h = game("H$foreign")
+            a.write(h, "TH")
+            a.states.noteEject(h, true)
+            a.states.announce(h)
+            a.local.saves["$core/${h.saveStem}"] = "OTHER SAVE".toByteArray()
+            val theirs = StateMeta("c".repeat(64), 5, "-", 1, "C", "v", core, sha("SAVE")).format()
+            if (foreign) dav.seed("$dir/${h.saveStem}.state.auto.next", theirs.toByteArray())
+            a.light(h)
+            val text = dav.text("$dir/${h.saveStem}.state.auto.next")!!
+            assertEquals(if (foreign) theirs else String(StateMeta.WITHDRAWN), text)
+            assertNull(a.index.announced(core, h.saveStem))
+            assertFalse(a.index.isUnsent(core, h.saveStem))
+        }
+    }
+
+    // -- ST4 -------------------------------------------------------------------------------------
+
+    @Test fun sidesAnswersForEachDevice() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        val b = Device(dav, "B")
+        dav.seed("slot-saves/$core/Zelda.srm", "SAVE".toByteArray())
+        assertEquals(StateSides(false, false), a.states.sides(g, true)) // nothing anywhere
+        a.write(g, "T0")
+        dav.requests.clear()
+        assertEquals(StateSides(true, null), a.states.sides(g, false))
+        assertTrue(dav.requests.isEmpty())
+        a.eject(g, "T0")
+        dav.requests.clear()
+        assertEquals(StateSides(false, false), a.states.sides(g, true))
+        assertEquals(1, dav.requests.size) // the usual case: one stat
+        b.write(g, "T0")
+        b.full(g)
+        b.eject(g, "T1")
+        assertEquals(StateSides(false, true), a.states.sides(g, true))
+        // Turned down here: not ahead, or every later upload would ask.
+        a.index.setDeclined(core, "Zelda", sha("T1"))
+        assertEquals(StateSides(false, false), a.states.sides(g, true))
+        a.index.setDeclined(core, "Zelda", null)
+        // The save on the server moved on without its state.
+        dav.seed("slot-saves/$core/Zelda.srm", "SAVE 2".toByteArray())
+        assertEquals(StateSides(false, false), a.states.sides(g, true))
+        dav.down = true // not known
+        assertEquals(StateSides(false, null), a.states.sides(g, true))
+        a.local.unreadable.add("$core/Zelda.srm")
+        assertNull(a.states.sides(g, false).localAhead)
+    }
+
+    /** The sidecar arrived but its answer did not: the state there is this device's own, also after another eject. */
+    @Test fun anUploadWhoseAnswerWasLostIsNotAnotherDevices() {
+        val inner = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(inner, "A")
+        inner.seed("slot-saves/$core/Zelda.srm", "SAVE".toByteArray())
+        a.eject(g, "T0")
+        val lossy = object : WebDavApi by inner {
+            override fun withTimeouts(timeouts: DavTimeouts): WebDavApi = this
+            override fun put(path: String, bytes: ByteArray, condition: PutCondition): DavResult<DavPutResult> {
+                val r = inner.put(path, bytes, condition)
+                return if (path.endsWith(".state.auto.meta")) DavFailure.Network("answer lost") else r
+            }
+        }
+        val states = CloudStates(lossy, a.index, a.local, LocalIo.DIRECT, tmp.newFolder(), { "A" }, "v", { false }, { true })
+        a.write(g, "T1", at = 100)
+        states.noteEject(g, true)
+        assertEquals(1, states.pushAfterExit(g, true).errors.size)
+        assertEquals(sha("T1"), a.index.pending(core, "Zelda")!!.sha)
+        a.write(g, "T2", at = 200)
+        a.states.noteEject(g, true)
+        assertEquals(StateSides(true, false), a.states.sides(g, askServer = true))
+        assertEquals(StateLaunch.UpToDate(), a.check(g))
+        val r = a.light(g)
+        assertTrue(r.asked.isEmpty())
+        assertEquals(1, r.pushed.size)
+        assertEquals("T2", inner.text("$dir/Zelda.state.auto"))
+    }
+
+    @Test fun aLaunchDoesNotCloseAnOpenQuestion() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        val b = Device(dav, "B")
+        a.eject(g, "TA")
+        b.write(g, "TB")
+        assertEquals(listOf("Zelda"), b.full(g).asked)
+        b.hold = { b.playing = true; "a game is running" }
+        assertTrue(b.full(g).gameStarted)
+        assertEquals(1, b.states.questions().size)
+        // The save itself is not clean: the question waits for it, as before.
+        b.playing = false
+        b.hold = { "the save needs your choice first (CHOOSE SAVES)" }
+        b.full(g)
+        assertTrue(b.states.questions().isEmpty())
+        assertEquals(StateNeedKind.HELD, b.states.needs().single().kind)
+    }
+
+    // -- ST12 and T6 -----------------------------------------------------------------------------
+
+    private fun bytes(tag: String) = "state-$tag-".repeat(40).toByteArray()
+
+    @Test fun manualStatesAreFoundByALightRunAndTheirSidecarsReadOnce() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A", withManual = true)
+        val b = Device(dav, "B", withManual = true)
+        a.manual.put(".state", bytes("1"), 1_000)
+        a.states.noteEject(g, stateWritten = false)
+        assertEquals(1, a.light(g).manualPushed.size) // the eject wrote no eject state, but may have left Polaroids
+        assertEquals(1, b.light(g).manualPulled.size)
+        a.manual.put(".state1", bytes("2"), 2_000)
+        a.states.noteEject(g, stateWritten = false)
+        a.light(g)
+        dav.requests.clear()
+        b.restart()
+        assertEquals(1, b.light(g).manualPulled.size)
+        val old = "$dir/${ManualLayout.objectName("Zelda", sha256Hex(bytes("1")))}.meta"
+        assertTrue(dav.requests.none { it == "GET $old" })
+        b.restart()
+        assertNotNull(b.index.slotHash(core, "Zelda", ".state")) // kept: no slot is read again after a restart
+    }
+
+    @Test fun aRefusedManualStateWaitsForThePlayerUntilItIsLeft() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A", withManual = true)
+        val b = Device(dav, "B", withManual = true)
+        a.manual.put(".state", bytes("1"), 1_000)
+        a.full(g)
+        b.manual.rom = null // a .cue game: cannot be compared
+        b.light(g)
+        val need = b.states.needs().single()
+        assertEquals(StateNeedKind.MANUAL_ROM, need.kind)
+        assertEquals(sha256Hex(bytes("1")), need.sha)
+        dav.requests.clear()
+        b.light(g)
+        assertEquals(1, dav.requests.size)
+        assertEquals(1, b.states.needs().size)
+        b.states.leave(need)
+        assertTrue(b.states.needs().isEmpty())
+        // It survives a restart, and new content counts again.
+        b.restart()
+        b.full(g)
+        assertTrue(b.states.needs().isEmpty())
+        a.manual.put(".state1", bytes("2"), 2_000)
+        a.full(g)
+        b.light(g)
+        assertEquals(sha256Hex(bytes("2")), b.states.needs().single().sha)
+    }
+
+    @Test fun pullForUploadsNothing() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A", withManual = true)
+        val b = Device(dav, "B", withManual = true)
+        a.manual.put(".state", bytes("1"), 1_000)
+        a.eject(g, "T1")
+        b.manual.put(".state", bytes("own"), 900)
+        b.local.saves["$core/Zelda"] = "SAVE".toByteArray()
+        dav.requests.clear()
+        val r = b.states.pullFor(listOf(g))
+        assertEquals(1, r.manualPulled.size)
+        assertEquals(1, r.pulled.size)
+        assertEquals(setOf(g), r.settled.toSet())
+        assertTrue(dav.requests.none { it.startsWith("PUT") || it.startsWith("COPY") })
+        // A state that is here already is not touched, and stays owed.
+        b.write(g, "TB", at = 5)
+        b.states.noteEject(g, true)
+        assertEquals(setOf(g), b.states.pullFor(listOf(g)).settled.toSet())
+        assertTrue(b.index.isUnsent(core, "Zelda"))
+        dav.down = true
+        assertTrue(b.states.pullFor(listOf(game("X"))).settled.isEmpty())
+    }
+
+    @Test fun aTinyStateIsShownAtTheLaunchAndNeverTakenByItself() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        val b = Device(dav, "B")
+        a.eject(g, "x".repeat(4_000))
+        b.local.saves["$core/Zelda"] = "SAVE".toByteArray()
+        b.light(g)
+        dav.seed("$dir/Zelda.state.auto", "tiny".toByteArray()) // another tool put it there
+        val etag = dav.files["$dir/Zelda.state.auto"]!!.etag
+        dav.seed("$dir/Zelda.state.auto.meta", StateMeta(sha("tiny"), 4, etag, 1, "C", "v", core, sha("SAVE")).format().toByteArray())
+        assertTrue(b.light(g).pulled.isEmpty())
+        assertEquals(StateNeedKind.TINY, b.states.needs().single().kind)
+        assertTrue((b.check(g) as StateLaunch.Both).tiny)
+    }
+
+    // -- formats ---------------------------------------------------------------------------------
+
+    @Test fun theDiscAndRomLinesRoundTripAndOldSidecarsStillRead() {
+        val m = StateMeta("a".repeat(64), 5, "\"e\"", 7, "dev", "v", core, StateMeta.NO_SAVE, "b".repeat(64), 1)
+        assertEquals(m, StateMeta.parse(m.format().toByteArray()))
+        assertFalse(m.copy(disc = null).format().contains("disc="))
+        val old = m.format().lines().filter { !it.startsWith("disc=") && !it.startsWith("rom=") }.joinToString("\n")
+        assertEquals(m.copy(rom = RomIdentity.NONE, disc = null), StateMeta.parse(old.toByteArray()))
+        assertNull(StateMeta.parse(m.format().replace("disc=1", "disc=-3").toByteArray())!!.disc)
+        assertTrue(m.otherRom("c".repeat(64)))
+        assertFalse(m.otherRom("b".repeat(64)))
+        assertFalse(m.otherRom(null))
+        assertFalse(m.copy(rom = RomIdentity.NONE).otherRom("c".repeat(64)))
+    }
+
+    @Test fun anOldIndexLoadsAndTheNewLinesSurviveARestart() {
+        val f = File(tmp.newFolder(), "i.tsv")
+        f.writeText(
+            "#slot-cloud-states 1\tacct\nB\tmGBA\tZelda\tsss\t\"e\"\nP\tmGBA\tZelda\tsss\tvvv\t5\n" +
+                "XX\tfrom\ta\tlater\tbuild\nM\tmGBA\tZelda\tkk\t9\n",
+        )
+        val i = StateIndex(f, "acct")
+        assertEquals("sss", i.base(core, "Zelda")!!.sha)
+        assertEquals("vvv", i.pair(core, "Zelda")!!.save)
+        assertFalse(i.isUnsent(core, "Zelda"))
+        val meta = StateMeta("a".repeat(64), 5, "\"s\"", 7, "dev", "v", core, "none", RomIdentity.NONE, 2)
+        i.noteEject(core, "Zelda", true, StateIndex.Pair("t1", "v1", 3), 1)
+        i.setNewer(core, "Zelda", StateIndex.Newer("\"n\"", meta.copy(device = "de\tv"))) // cannot break the line
+        i.setNewer(core, "Other", StateIndex.Newer("\"o\"", null))
+        i.setAnnounced(core, "Zelda", "t1")
+        i.setWithout(core, "Zelda", "etag:\"x\"")
+        i.setSnapshot(core, "Zelda", "t0")
+        i.leave(core, "Zelda", "rom", "q")
+        i.setSidecar(core, "Zelda", "Zelda.m-1.state", "\"m\"", meta.copy(disc = null))
+        i.setSlotHash(core, "Zelda", ".state3", StateIndex.SlotHash(1, 2, "h"))
+        i.flush()
+        val j = StateIndex(f, "acct")
+        assertTrue(j.isUnsent(core, "Zelda") && j.isManualUnsent(core, "Zelda"))
+        assertEquals(StateIndex.Pair("t1", "v1", 3), j.pair(core, "Zelda"))
+        assertEquals(1, j.disc(core, "Zelda", "t1"))
+        assertNull(j.disc(core, "Zelda", "t2"))
+        assertEquals(StateIndex.Newer("\"n\"", meta), j.newer(core, "Zelda"))
+        assertEquals(StateIndex.Newer("\"o\"", null), j.newer(core, "Other"))
+        assertEquals("t1", j.announced(core, "Zelda"))
+        assertEquals("etag:\"x\"", j.without(core, "Zelda"))
+        assertEquals("t0", j.snapshot(core, "Zelda"))
+        assertTrue(j.isLeft(core, "Zelda", "rom", "q"))
+        assertFalse(j.isLeft(core, "Zelda", "rom", "r"))
+        assertEquals(meta.copy(disc = null), j.sidecar(core, "Zelda", "Zelda.m-1.state", "\"m\""))
+        assertNull(j.sidecar(core, "Zelda", "Zelda.m-1.state", "\"m2\""))
+        assertEquals("h", j.slotHash(core, "Zelda", ".state3")!!.sha)
+        assertEquals("sss", j.base(core, "Zelda")!!.sha)
+        assertEquals(setOf("kk"), j.knownManual(core, "Zelda"))
+        j.forget(core, "Zelda")
+        val k = StateIndex(f, "acct")
+        assertFalse(k.isUnsent(core, "Zelda"))
+        assertNull(k.newer(core, "Zelda"))
+        assertEquals(setOf("kk"), k.knownManual(core, "Zelda"))
+        k.retire() // the file belongs to the next account
+        k.setAnnounced(core, "Zelda", "zz")
+        assertFalse(f.readText().contains("zz"))
+    }
+}

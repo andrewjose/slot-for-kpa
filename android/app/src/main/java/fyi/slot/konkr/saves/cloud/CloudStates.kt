@@ -1061,7 +1061,10 @@ internal data class StateOffer(
 
 /** T6: why something of the state sync waits for the player. [code] goes into the index with LEAVE IT. */
 internal enum class StateNeedKind(val code: String) {
-    /** The state here is not sent: its save has a question, or is not in the cloud yet. */
+    /**
+     * The state here is not sent, because of its save. It waits for the player only when that save has a question
+     * ([CloudSync.pendingConflicts]); else slot sends it by itself once the save is there ([StateOwed.unsent]).
+     */
     HELD("held"),
 
     /** The state here is over [StateLimits.MAX_STATE_BYTES]. */
@@ -1094,8 +1097,8 @@ internal data class StateNeed(val game: LibraryGame, val kind: StateNeedKind, va
 internal data class StateAnnounced(val id: StateId, val meta: StateMeta, val serverMs: Long)
 
 /**
- * T6: what is owed without anybody doing something. A game that waits for the player ([CloudStates.needs], an open
- * question) is not in [unsent] or [newer]. Games that left the library may still be named.
+ * T6: what is owed without anybody doing something. A game that waits for the player ([CloudStates.needs] but
+ * [StateNeedKind.HELD], an open state question) is not in [unsent] or [newer]. Games that left the library may still be named.
  */
 internal data class StateOwed(
     val unsent: Set<StateId>,
@@ -1999,6 +2002,9 @@ internal class CloudStates(
         if (meta.sha256 == base?.sha || meta.sha256 == index.declined(core, stem)) return false
         if (meta.sha256 == index.hash(core, stem)?.sha) return false // the same moment as here
         if (meta.sha256 == index.pending(core, stem)?.sha) return false // this device's own upload, whose answer was lost
+        if (meta.size > StateLimits.MAX_STATE_BYTES) return false // no device takes it
+        val leftIt = meta.sha256 == index.without(core, stem) || index.isLeft(core, stem, StateNeedKind.OTHER_ROM.code, meta.sha256)
+        if (leftIt && meta.otherRom(knownRom(game))) return false // START FROM THE SAVE, or LEAVE IT
         return meta.save == (cloudSave(game) ?: return null)
     }
 
@@ -2036,7 +2042,8 @@ internal class CloudStates(
     /** What slot still does by itself. Reads the index and one private folder, no server. */
     fun owed(): StateOwed {
         if (retired || !enabled()) return StateOwed(emptySet(), emptySet(), emptySet(), emptyList())
-        val asked = index.questions().mapTo(HashSet()) { StateId(it.core, it.stem) } + memory { ejectNeeds.filter { it.value.isNotEmpty() }.keys.toSet() }
+        val asked = index.questions().mapTo(HashSet()) { StateId(it.core, it.stem) } + 
+            memory { ejectNeeds.filter { e -> e.value.any { it.kind != StateNeedKind.HELD } }.keys.toSet() }
         val announced = memory { announcements.keys.toList() }.mapNotNull { announcedFor(it) }
         return StateOwed(index.unsentGames() - asked, index.newerGames().keys - asked, waitingGames(), announced)
     }

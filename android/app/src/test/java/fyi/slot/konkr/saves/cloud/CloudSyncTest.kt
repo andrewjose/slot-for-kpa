@@ -3119,4 +3119,64 @@ class CloudSyncTest {
         assertTrue(queued.isEmpty())
         assertEquals(4, ended.size)
     }
+
+    // -- WP1b review ----------------------------------------------------------------------------
+
+    @Test fun st4AnOpenQuestionIsNotAnsweredByAFailedLookAtTheCloudsState() {
+        for (unknown in listOf(StateSides(false, null), null)) {
+            val dev = Device()
+            dev.establish(real(1))
+            dev.local(real(2), t0 + 10_000)
+            dev.sides = cloudAhead
+            val c = dev.done(dev.syncAll()).conflicts.single()
+            dev.sides = unknown
+            val report = dev.done(dev.sync.syncGame(dev.game))
+            assertTrue(report.pushed.isEmpty())
+            assertEquals(real(1), dev.remoteText())
+            assertEquals(Side.CLOUD, dev.sync.pendingConflicts().single().stateAhead)
+            assertEquals(ResolveResult.Done, dev.sync.resolve(c, Resolution.KeepDevice))
+            assertEquals(real(2), dev.remoteText())
+        }
+    }
+
+    @Test fun st2ASaveDeletedOnBothSidesDoesNotHoldTheStateForGood() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.folder.remove(dev.localPath())
+        assertNotNull(dev.sync.stateHold(dev.game)) // the cloud has it as far as this device knows
+        dev.remote("") // an empty file is no copy
+        dev.done(dev.syncAll())
+        assertNull(dev.sync.stateHold(dev.game))
+        dev.remote(real(3), g = dev.game) // and it counts again as soon as it is seen again
+        dev.sides = localAhead
+        dev.done(dev.syncAll())
+        assertNotNull(dev.sync.stateHold(dev.game))
+    }
+
+    @Test fun st2AnExtraFileSeenInTheCloudButNotHereHolds() {
+        val dev = Device()
+        val g = dev.addGame("Slug.neo", "Geolith")
+        dev.local(real(1), g = g)
+        dev.done(dev.syncAll(confirmed = true))
+        assertNull(dev.sync.stateHold(g))
+        dev.remote(real(2), t0 + 10_000, g, "nv")
+        dev.dav.fail = { m, p -> if (m == "GET" && p.endsWith(".nv")) DavFailure.ServerError(500) else null }
+        dev.done(dev.syncAll())
+        assertTrue(dev.sync.stateHold(g)!!.contains("(nv)"))
+        dev.dav.fail = { _, _ -> null }
+        dev.done(dev.syncAll())
+        assertNull(dev.sync.stateHold(g))
+    }
+
+    @Test fun aRenamedGameLeavesNoUnsentMarkBehind() {
+        val dev = Device()
+        dev.establish(real(1))
+        val renamed = dev.game.copy(saveStem = "Game (new)")
+        CloudEvents(dev.sync, { true }, { it() }, resolve = { renamed }).gameExited(dev.game)
+        assertFalse(dev.sync.isUnsent(dev.game))
+        // a second eject under the old name is still waiting: its mark stays until that push has run
+        dev.sync.exitPushQueued(dev.game)
+        CloudEvents(dev.sync, { true }, { it() }, resolve = { renamed }).gameExited(dev.game)
+        assertTrue(dev.sync.isUnsent(dev.game))
+    }
 }
