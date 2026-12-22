@@ -24,14 +24,18 @@ import java.util.Locale
 /**
  * Draws one [PageContent] in slot's look, on the 480-high canvas: heading at (32, 33), the note under it, rows on
  * a 52 pitch centred as the shelf's (six at most, then they scroll), values right-aligned, the gliding bar, the
- * legend at 427. It holds no state of its own; [bind] shows what it is given. Touch: a tap on a row is [onTap].
+ * legend at 427. It holds no state of its own; [bind] shows what it is given. Touch: a tap on a row is [onTap]
+ * with the row and the first one in view.
  */
-internal class SlotPageView(context: Context, private val onTap: (Int) -> Unit) : FrameLayout(context) {
+internal class SlotPageView(context: Context, private val onTap: (Int, Int) -> Unit) : FrameLayout(context) {
     private fun px(canvas: Int) = SlotUi.menuPixel(context, canvas)
 
     private var rowViews: List<View> = emptyList()
     private var selected = -1
     private var shape: List<Any?> = emptyList()
+    private var placed: PageCursor? = null
+    /** Rows of 52 each, six in view: what [cull] works out from the scroll. */
+    private var uniform = false
 
     private val page: SlotBarLayout = SlotBarLayout(context,
         selected = { rowViews.getOrNull(selected) },
@@ -55,7 +59,10 @@ internal class SlotPageView(context: Context, private val onTap: (Int) -> Unit) 
         isFocusable = false
         overScrollMode = View.OVER_SCROLL_NEVER
         addView(column, LayoutParams(-1, -2))
-        setOnScrollChangeListener { _, _, _, _, _ -> page.invalidate() }
+        setOnScrollChangeListener { _, _, _, _, _ ->
+            cull(scrollY / pitch())
+            page.invalidate()
+        }
     }
     private val legend = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -84,6 +91,8 @@ internal class SlotPageView(context: Context, private val onTap: (Int) -> Unit) 
 
     private var title: String? = null
 
+    private fun pitch() = px(SlotSkin.ROW_PITCH).coerceAtLeast(1)
+
     fun bind(content: PageContent, cursor: PageCursor, busy: Boolean, newPage: Boolean) {
         if (title != content.title) {
             title = content.title
@@ -92,9 +101,11 @@ internal class SlotPageView(context: Context, private val onTap: (Int) -> Unit) 
         }
         // A tick or a value changes a row in place; rows added, removed or moved are laid out again.
         val now = listOf(content.body, content.hasNote) + content.rows.map { Triple(it.kind, it.key, it.lines.size) }
-        if (newPage || now != shape) {
+        val rebuilt = newPage || now != shape
+        if (rebuilt) {
             shape = now
-            build(content)
+            build(content, cursor)
+            if (newPage) scroll.scrollTo(0, 0)
         }
         content.rows.forEachIndexed { i, row ->
             val view = rowViews[i]
@@ -108,9 +119,14 @@ internal class SlotPageView(context: Context, private val onTap: (Int) -> Unit) 
         selected = cursor.selected
         val row = cursor.row(content)
         note.text = content.noteFor(row).orEmpty()
+        note.setTextColor(if (content.problem != null) SlotUi.error else SlotUi.muted)
         bindLegend(content.legend(row))
         page.invalidate()
-        place(content, cursor)
+        // Only when something moved: a page updated by a timer stays where a finger (or nudge) scrolled it.
+        if (rebuilt || cursor != placed) {
+            placed = cursor
+            place(content, cursor)
+        }
         if (newPage) {
             page.reset()
             // As a page opens: 160 ms of slot's fade and rise.
@@ -121,9 +137,9 @@ internal class SlotPageView(context: Context, private val onTap: (Int) -> Unit) 
         }
     }
 
-    private fun build(content: PageContent) {
+    private fun build(content: PageContent, cursor: PageCursor) {
         column.removeAllViews()
-        val uniform = content.body == null && content.rows.none { it.kind == RowKind.CARD }
+        uniform = !content.flowing
         content.body?.let { text ->
             column.addView(SlotUi.label(context, text, 15f, SlotUi.muted, upper = false).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_PX, px(17).toFloat())
@@ -133,7 +149,9 @@ internal class SlotPageView(context: Context, private val onTap: (Int) -> Unit) 
         }
         rowViews = content.rows.mapIndexed { i, row ->
             val view = if (row.kind == RowKind.CARD) CardView(context, row.lines.size) else RowView(context)
-            view.setOnClickListener { onTap(i) }
+            view.setOnClickListener { onTap(i, (scroll.scrollY + pitch() / 2) / pitch()) }
+            // The page has the cursor: Android's focus (and its highlight, and Enter) stays off the rows.
+            view.isFocusable = false
             column.addView(view, LinearLayout.LayoutParams(-1,
                 if (row.kind == RowKind.CARD) -2 else px(SlotSkin.ROW_PITCH)))
             view
@@ -146,14 +164,25 @@ internal class SlotPageView(context: Context, private val onTap: (Int) -> Unit) 
             height = if (uniform) px(SlotSkin.ROW_PITCH) * content.rows.size.coerceAtMost(SlotPageRules.VISIBLE)
                 else px(424) - px(top)
         }
-        scroll.scrollTo(0, 0)
+        cull(cursor.offset)
+    }
+
+    /** Rows out of view are not drawn: a list of hundreds would rasterise every label at once. */
+    private fun cull(first: Int) {
+        if (!uniform) return
+        rowViews.forEachIndexed { i, view ->
+            val near = i >= first - 1 && i <= first + SlotPageRules.VISIBLE + 1
+            view.visibility = if (near) View.VISIBLE else View.INVISIBLE
+        }
     }
 
     private fun place(content: PageContent, cursor: PageCursor) {
-        val uniform = content.body == null && content.rows.none { it.kind == RowKind.CARD }
         scroll.post {
+            // A later page may be up by now.
+            if (cursor != placed) return@post
             if (uniform) {
-                scroll.scrollTo(0, cursor.offset * px(SlotSkin.ROW_PITCH))
+                scroll.scrollTo(0, cursor.offset * pitch())
+                cull(cursor.offset)
             } else {
                 val view = rowViews.getOrNull(cursor.selected)
                 val first = content.rows.indexOfFirst { it.selectable }
@@ -168,9 +197,30 @@ internal class SlotPageView(context: Context, private val onTap: (Int) -> Unit) 
         }
     }
 
-    /** Up / down where there is nothing to choose (a help page): scroll the text. */
-    fun scrollLines(delta: Int) {
-        scroll.scrollBy(0, delta * px(SlotSkin.ROW_PITCH))
+    /**
+     * Up / down on a flowing page, before the cursor moves: scrolls the text there is above the first row, below the
+     * last, or all of it when nothing can be chosen, and back to a selected row left out of sight. False: nothing to
+     * scroll that way, the cursor may move.
+     */
+    fun nudge(content: PageContent, delta: Int): Boolean {
+        val choices = content.rows.indices.filter { content.rows[it].selectable }
+        val row = rowViews.getOrNull(selected)
+        val hidden = row != null &&
+            if (delta < 0) row.top < scroll.scrollY else row.bottom > scroll.scrollY + scroll.height
+        val edge = choices.isEmpty() || selected == if (delta < 0) choices.first() else choices.last()
+        if (!hidden && !edge) return false
+        if (!scroll.canScrollVertically(delta)) return choices.isEmpty()
+        scroll.scrollBy(0, delta * pitch())
+        return true
+    }
+
+    /** Scrolls the selected row into view; false when it was (all of it, or all that fits). */
+    fun reveal(): Boolean {
+        val row = rowViews.getOrNull(selected) ?: return false
+        val from = scroll.scrollY
+        if (row.top < from + scroll.height && row.bottom > from) return false
+        scroll.scrollTo(0, if (row.top < from) row.top else row.bottom - scroll.height)
+        return true
     }
 
     private fun bindLegend(entries: List<LegendEntry>) {
@@ -213,6 +263,7 @@ internal class SlotPageView(context: Context, private val onTap: (Int) -> Unit) 
         private val scale = SlotUi.canvasScale(context)
 
         fun bind(next: PageRow, selected: Boolean) {
+            if (next === row && selected == chosen) return
             row = next
             chosen = selected
             contentDescription = listOfNotNull(next.label, next.value).joinToString(" ")
@@ -300,6 +351,7 @@ internal class SlotPageView(context: Context, private val onTap: (Int) -> Unit) 
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
         private val lines = ArrayList<TextView>()
+        private var row: PageRow? = null
 
         init {
             orientation = HORIZONTAL
@@ -316,8 +368,15 @@ internal class SlotPageView(context: Context, private val onTap: (Int) -> Unit) 
             addView(text, LayoutParams(0, -2, 1f))
         }
 
-        fun bind(row: PageRow) {
-            row.lines.forEachIndexed { i, line -> lines.getOrNull(i)?.text = line }
+        fun bind(next: PageRow) {
+            // Moving the cursor lays nothing out again.
+            if (next === row) return
+            row = next
+            bindLines(next)
+        }
+
+        private fun bindLines(row: PageRow) {
+            row.lines.forEachIndexed { i, line -> lines.getOrNull(i)?.let { if (it.text.toString() != line) it.text = line } }
             contentDescription = row.lines.joinToString(" ")
             val bitmap = row.picture as? Bitmap
             picture.setImageBitmap(bitmap)

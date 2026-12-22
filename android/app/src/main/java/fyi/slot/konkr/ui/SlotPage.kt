@@ -26,8 +26,20 @@ internal enum class RowKind(val code: String) {
 /** An extra key a page may name in its legend. A, B and the D-pad are the page's own; Y is taken by help(). */
 internal enum class PageKey { X, Y, L1, R1, START }
 
-/** What a row's action may do with the window it is in. All of it on the UI thread. */
+/**
+ * What a row's action may do with the window it is in. On the UI thread; called from another one, it is done there a
+ * little later.
+ */
 internal interface PageNav {
+    /**
+     * Whether this very [page] is the one showing. What a worker asks (on the UI thread) before it uses its result:
+     * the player may have gone back, or opened another page of the same id, while it ran.
+     *
+     *     val page = copiesPage(state); open(page)
+     *     worker { val found = list(); ui { if (isCurrent(page)) { state.copies = found; update() } } }
+     */
+    fun isCurrent(page: SlotPage): Boolean
+
     /**
      * Shows `page` in the same window, one level down; B comes back. If a page with its id is already on the way
      * back (or showing), returns to that level and shows `page` there instead, so nothing is stacked twice.
@@ -46,11 +58,14 @@ internal interface PageNav {
     /** Builds the page again: call after state changed behind its back (a worker's result, a timer, a picture). */
     fun update()
 
-    /** While true every key is ignored (B too) and the rows are dimmed. Set it around work that must not be left. */
+    /**
+     * While true every key is ignored (B too) and the rows are dimmed. Set it around work that must not be left or
+     * started twice, and clear it in a `finally`. It belongs to the page showing: another page starts with it off.
+     */
     var busy: Boolean
 
     /** Text entry over the page. [onDone] gets the text as typed; B gives nothing. The page is updated after it. */
-    fun prompt(title: String, initial: String, secret: Boolean, onDone: (String) -> Unit)
+    fun prompt(title: String, initial: String, secret: Boolean, hint: String = "", onDone: (String) -> Unit)
 }
 
 /** One row, as built: a snapshot. Make them with [SlotPageBuilder]. */
@@ -106,6 +121,8 @@ internal class PageContent(
     /** A question, confirmation or result: it never remembers its row. */
     val question: Boolean,
     val note: String?,
+    /** What is wrong with what was entered: takes the note's place, on every row, in the error colour. */
+    val problem: String?,
     /** Whole paragraphs that scroll with the rows, for wording that must be shown complete. */
     val body: String?,
     val help: String?,
@@ -131,21 +148,27 @@ internal class PageContent(
     }
 
     /** The line under the heading while `row` is selected. */
-    fun noteFor(row: PageRow?): String? = row?.note ?: note
+    fun noteFor(row: PageRow?): String? = problem ?: row?.note ?: note
+
+    /** Paragraphs or cards: one scrolling column of uneven heights, not six rows of 52 at a time. */
+    val flowing: Boolean get() = body != null || rows.any { it.kind == RowKind.CARD }
 
     /** Room is kept for the note on every row, so the rows don't move as the cursor does. */
-    val hasNote: Boolean get() = note != null || rows.any { it.note != null }
+    val hasNote: Boolean get() = note != null || problem != null || rows.any { it.note != null }
 
     /**
      * What breaks the house rules: the first row a danger one, a row label over [LABEL_CHARS], a note that needs
-     * more than two lines of [NOTE_CHARS]. Tests assert it is empty; debug builds log it.
+     * more than two lines of [NOTE_CHARS], two rows the cursor can't tell apart. Tests assert it is empty; debug
+     * builds log it.
      */
     fun faults(): List<String> {
         val out = ArrayList<String>()
         if (rows.firstOrNull { it.selectable }?.kind == RowKind.DANGER) out.add("$id: the first row is a danger row")
         rows.filter { it.kind != RowKind.CARD && it.label.length > LABEL_CHARS }
             .forEach { out.add("$id: label over $LABEL_CHARS characters: ${it.label}") }
-        (listOfNotNull(note) + rows.mapNotNull { it.note }).filter { wrappedLines(it, NOTE_CHARS) > 2 }
+        rows.filter { it.selectable }.groupBy { it.key }.filter { it.value.size > 1 }.keys
+            .forEach { out.add("$id: two rows with the key $it") }
+        (listOfNotNull(note, problem) + rows.mapNotNull { it.note }).filter { wrappedLines(it, NOTE_CHARS) > 2 }
             .forEach { out.add("$id: note over two lines: $it") }
         return out
     }
@@ -170,7 +193,7 @@ internal class PageContent(
         out.append(
             obj(
                 "id" to str(id), "title" to str(title), "question" to if (question) "true" else null,
-                "note" to note?.let { str(it) }, "body" to body?.let { str(it) }, "help" to help?.let { str(it) },
+                "note" to note?.let { str(it) }, "problem" to problem?.let { str(it) }, "body" to body?.let { str(it) }, "help" to help?.let { str(it) },
                 "start" to start?.let { str(it) }, "rows" to arr(rowsJson),
                 "keys" to extrasJson.takeIf { it.isNotEmpty() }?.let { arr(it) },
             ),
@@ -243,6 +266,7 @@ internal class SlotPage private constructor(
  */
 internal class SlotPageBuilder {
     private var note: String? = null
+    private var problem: String? = null
     private var body: String? = null
     private var help: String? = null
     private var start: String? = null
@@ -252,6 +276,12 @@ internal class SlotPageBuilder {
 
     /** One line under the heading, at most two of [PageContent.NOTE_CHARS] characters. */
     fun note(text: String) { note = text.ifBlank { null } }
+
+    /**
+     * What is wrong with what was entered ("Enter the user."), in place of the note while there is one. Keep it in
+     * your state and clear it when the player changes something.
+     */
+    fun problem(text: String?) { problem = text?.ifBlank { null } }
 
     /** A paragraph of any length above the rows, scrolling with them. For wording that may not be shortened. */
     fun body(text: String) { body = text.ifBlank { null } }
@@ -265,15 +295,18 @@ internal class SlotPageBuilder {
     /** B runs this instead of going back; call back() in it to go back after all. */
     fun onBack(action: PageNav.() -> Unit) { onBack = action }
 
-    /** A runs [press]. */
-    fun action(label: String, key: String = label, note: String? = null, enabled: Boolean = true,
-               press: PageNav.() -> Unit) =
-        add(RowKind.ACTION, key, label, note = note, enabled = enabled, press = press)
+    /**
+     * A runs [press]; [value] shows on the right. The page stays, so a second A runs it again: leave the page
+     * (close, open, replace) or set busy before handing work to a thread.
+     */
+    fun action(label: String, value: String? = null, key: String = label, note: String? = null,
+               enabled: Boolean = true, press: PageNav.() -> Unit) =
+        add(RowKind.ACTION, key, label, value = value, note = note, enabled = enabled, press = press)
 
-    /** A opens a sub-page (call open() in [press]); [count] shows on the right. */
-    fun nav(label: String, count: Int? = null, key: String = label, note: String? = null, enabled: Boolean = true,
-            press: PageNav.() -> Unit) =
-        add(RowKind.NAV, key, label, value = count?.toString(), note = note, enabled = enabled, press = press)
+    /** A opens a sub-page (call open() in [press]); [count], or a [value] in words, shows on the right. */
+    fun nav(label: String, count: Int? = null, value: String? = count?.toString(), key: String = label,
+            note: String? = null, enabled: Boolean = true, press: PageNav.() -> Unit) =
+        add(RowKind.NAV, key, label, value = value, note = note, enabled = enabled, press = press)
 
     /** ON / OFF; A, left and right flip it. */
     fun toggle(label: String, get: () -> Boolean, key: String = label, note: String? = null, enabled: Boolean = true,
@@ -285,6 +318,7 @@ internal class SlotPageBuilder {
 
     /**
      * One of [values]; [get] and [set] are its index. Left and right step (round the ends), A takes the next.
+     * What [set] starts, it starts for every value stepped over.
      * A [note] that explains the current value is just a string built from it.
      */
     fun choice(label: String, values: List<String>, get: () -> Int, key: String = label, note: String? = null,
@@ -322,13 +356,16 @@ internal class SlotPageBuilder {
             press = { set(!on) })
     }
 
-    /** A text field: the value shows the text (dots for a [secret]); A opens the prompt, titled [title]. */
+    /**
+     * A text field: the value shows the text (dots for a [secret]); A opens the prompt, titled [title], with [hint]
+     * in the empty field. Never give a stored password to [get]: start from "" and say in the hint that empty keeps it.
+     */
     fun text(label: String, get: () -> String, secret: Boolean = false, key: String = label, note: String? = null,
-             enabled: Boolean = true, title: String = label, set: (String) -> Unit) {
+             enabled: Boolean = true, title: String = label, hint: String = "", set: (String) -> Unit) {
         val now = get()
         val shown = if (!secret) now else if (now.isEmpty()) "" else DOTS
         add(RowKind.TEXT, key, label, value = shown, note = note, enabled = enabled,
-            press = { prompt(title, now, secret, set) })
+            press = { prompt(title, now, secret, hint, set) })
     }
 
     /** Work in progress: a pulsing line the cursor skips. */
@@ -339,7 +376,7 @@ internal class SlotPageBuilder {
         extras.add(PageExtra(key, word, press))
     }
 
-    fun content(page: SlotPage) = PageContent(page.id, page.title, page.question, note, body, help,
+    fun content(page: SlotPage) = PageContent(page.id, page.title, page.question, note, problem, body, help,
         rows.toList(), extras.toList(), start, onBack)
 
     private fun add(kind: RowKind, key: String, label: String, value: String? = null, lines: List<String> = emptyList(),

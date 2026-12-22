@@ -10,6 +10,7 @@ class SlotPageTest {
     private class Surface : PageSurface {
         var shown: PageContent? = null
         var newPages = 0
+        var clock = 0L
         var open = false
         var prompted: ((String) -> Unit)? = null
         override fun render(content: PageContent, cursor: PageCursor, busy: Boolean, newPage: Boolean) {
@@ -18,14 +19,16 @@ class SlotPageTest {
             if (newPage) newPages++
         }
         override fun dismiss() { open = false }
-        override fun prompt(title: String, initial: String, secret: Boolean, onDone: (String) -> Unit) {
+        override fun prompt(title: String, initial: String, secret: Boolean, hint: String, onDone: (String) -> Unit) {
             prompted = onDone
         }
+        override fun now() = clock
     }
 
     private var backedOut = 0
+    private var closed = 0
     private val surface = Surface()
-    private val session = SlotPageSession(surface) { backedOut++ }
+    private val session = SlotPageSession(surface, { closed++ }) { backedOut++ }
 
     @Before fun forget() = SlotPageMemory.clear()
 
@@ -307,5 +310,180 @@ class SlotPageTest {
         assertEquals(188, SlotPageRules.rowsTop(2, true))
         // Six rows under a note still end above the legend at 427.
         assertTrue(SlotPageRules.rowsTop(6, true) + 6 * SlotSkin.ROW_PITCH <= 427)
+    }
+
+    @Test fun aSecondPressNeverAnswersThePageTheFirstOpened() {
+        val done = ArrayList<String>()
+        session.open(SlotPage.menu("m", "M") {
+            action("Open") {
+                open(SlotPage.question("q", "Q") { action("Yes") { done.add("yes") } })
+            }
+        })
+        surface.clock = 1000
+        session.key(PageInput.A, 1000)
+        session.key(PageInput.A, 1000 + SlotPageSession.QUIET_MS - 1)
+        session.tap(0, at = 1000 + SlotPageSession.QUIET_MS - 1)
+        assertTrue(done.isEmpty())
+        session.key(PageInput.A, 1000 + SlotPageSession.QUIET_MS)
+        assertEquals(listOf("yes"), done)
+        session.key(PageInput.B, 0)
+        assertEquals("m", session.currentId)
+    }
+
+    @Test fun aRowThatTookTheCursorIsNotPressedByTheOldPress() {
+        var running = false
+        val done = ArrayList<String>()
+        session.open(SlotPage.menu("s", "S") {
+            action("Server") { done.add("server") }
+            action(if (running) "Cancel Sync" else "Sync Now", key = "sync") { running = !running; done.add("sync") }
+            action("Options") { done.add("options") }
+        })
+        session.key(PageInput.DOWN)
+        surface.clock = 5000
+        session.key(PageInput.A, 5000)
+        session.key(PageInput.A, 5100)
+        assertEquals(listOf("sync"), done)
+        // A value stepped with A, or a row the player moved to, is not held back.
+        session.key(PageInput.DOWN, 5100)
+        session.key(PageInput.A, 5300)
+        session.key(PageInput.A, 5310)
+        assertEquals(listOf("sync", "options", "options"), done)
+    }
+
+    @Test fun aWorkerKnowsWhetherItsPageIsStillShowing() {
+        fun copies() = SlotPage.menu("copies", "COPIES") { action("Back") {} }
+        val old = copies()
+        session.open(old)
+        assertTrue(session.isCurrent(old))
+        session.close()
+        assertEquals(false, session.isCurrent(old))
+        session.open(copies())
+        assertEquals("copies", session.currentId)
+        assertEquals(false, session.isCurrent(old))
+    }
+
+    @Test fun busyEndsWithItsPage() {
+        session.open(list("a", 2))
+        session.busy = true
+        session.replace(list("b", 2))
+        assertEquals(false, session.busy)
+        session.open(list("c", 2))
+        session.busy = true
+        session.back()
+        assertEquals("b", session.currentId)
+        assertEquals(false, session.busy)
+        session.close()
+        session.busy = true
+        assertEquals(false, session.busy)
+    }
+
+    @Test fun aReplacementThatCannotBeBuiltLeavesThePage() {
+        session.open(list("a", 1))
+        session.replace(SlotPage.menu("bad", "BAD") { error("no") })
+        assertEquals("a", session.currentId)
+        assertTrue(surface.open)
+        assertEquals(0, backedOut)
+    }
+
+    @Test fun aPageThatWasLoadingStartsAsIfItHadJustOpened() {
+        session.open(list("l", 4))
+        session.key(PageInput.DOWN)
+        session.close()
+        var loaded = false
+        session.open(SlotPage.menu("l", "LIST") {
+            if (loaded) repeat(4) { action("Row $it") {} } else busy("Reading")
+        })
+        assertEquals(null, label())
+        loaded = true
+        session.update()
+        assertEquals("Row 1", label())
+        session.close()
+
+        loaded = false
+        session.open(SlotPage.question("q", "Q") {
+            start("Later")
+            if (loaded) { action("Keep") {}; action("Later") {} } else busy("Reading")
+        })
+        loaded = true
+        session.update()
+        assertEquals("Later", label())
+    }
+
+    @Test fun closedRunsHoweverTheWindowGoes() {
+        session.open(list("a", 1))
+        session.close()
+        assertEquals(1 to 0, closed to backedOut)
+        session.open(list("a", 1))
+        session.back()
+        assertEquals(2 to 1, closed to backedOut)
+        session.open(list("a", 1))
+        session.dismissed()
+        session.close()
+        assertEquals(3 to 2, closed to backedOut)
+        session.open(SlotPage.menu("bad", "BAD") { error("no") })
+        assertEquals(4 to 3, closed to backedOut)
+    }
+
+    @Test fun aTapOnAListAFingerScrolledStaysWhereItIs() {
+        session.open(list("t", 40))
+        session.tap(33, top = 30)
+        assertEquals(PageCursor(33, 30), session.cursor)
+        session.tap(2)
+        assertEquals(PageCursor(2, 2), session.cursor)
+        session.tap(39, top = 60)
+        assertEquals(PageCursor(39, 34), session.cursor)
+    }
+
+    @Test fun aFlowingPageLeavesScrollingToItsView() {
+        session.open(SlotPage.question("f", "F") {
+            repeat(9) { card(listOf("Card $it")) }
+            action("OK") {}
+            action("Cancel") {}
+        })
+        session.key(PageInput.UP)
+        assertEquals("Cancel", label())
+        assertTrue(session.content!!.flowing)
+        assertEquals(false, list("u", 9).content().flowing)
+    }
+
+    @Test fun aProblemTakesTheNotesPlace() {
+        var wrong: String? = null
+        val page = SlotPage.menu("p", "P") {
+            note("Use https:// only.")
+            problem(wrong)
+            action("Save", note = "row") {}
+        }
+        assertEquals("row", page.content().let { it.noteFor(it.rows[0]) })
+        wrong = "Enter the user."
+        assertEquals("Enter the user.", page.content().let { it.noteFor(it.rows[0]) })
+    }
+
+    @Test fun twoRowsWithOneKeyAreAFault() {
+        val page = SlotPage.menu("k", "K") { repeat(2) { action("Same", value = "$it") {} } }
+        assertEquals(listOf("k: two rows with the key Same"), page.content().faults())
+    }
+
+    @Test fun anAnswerIsDroppedWhenItsPageWentAwayUnderThePrompt() {
+        var user = "old"
+        session.open(SlotPage.menu("t", "T") { text("User", { user }) { user = it } })
+        session.key(PageInput.A)
+        session.close()
+        surface.prompted!!.invoke("sam")
+        assertEquals("old", user)
+    }
+
+    @Test fun oneAnswerCountsAndNoneAfterTheWait() {
+        val first = OneAnswer<String?>("none")
+        first.give(null)
+        first.give("late")
+        assertNull(first.await(1000))
+        val nobody = OneAnswer("none")
+        assertEquals("none", nobody.await(1))
+        nobody.give("late")
+        assertEquals("none", nobody.await(1))
+        val interrupted = OneAnswer("none")
+        Thread.currentThread().interrupt()
+        assertEquals("none", interrupted.await(1000))
+        assertTrue(Thread.interrupted())
     }
 }

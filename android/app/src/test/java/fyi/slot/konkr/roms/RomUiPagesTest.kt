@@ -17,7 +17,8 @@ class RomUiPagesTest {
         override fun close() { done.add("close") }
         override fun update() {}
         override var busy = false
-        override fun prompt(title: String, initial: String, secret: Boolean, onDone: (String) -> Unit) {}
+        override fun prompt(title: String, initial: String, secret: Boolean, hint: String, onDone: (String) -> Unit) {}
+        override fun isCurrent(page: SlotPage) = true
     }
 
     private fun pressAll(page: SlotPage) = page.content().rows.forEach { it.press(nav) }

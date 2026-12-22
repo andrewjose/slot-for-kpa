@@ -34,8 +34,9 @@ internal data class PageCursor(val selected: Int, val offset: Int) {
         val max = (rows.size - SlotPageRules.VISIBLE).coerceAtLeast(0)
         val choices = rows.indices.filter { rows[it].selectable }
         if (choices.isEmpty()) return PageCursor(-1, (offset + delta).coerceIn(0, max))
-        if (delta < 0 && selected == choices.first() && offset > 0) return copy(offset = offset - 1)
-        if (delta > 0 && selected == choices.last() && offset < max) return copy(offset = offset + 1)
+        // A flowing page is scrolled by its view (SlotPageView.nudge): its rows have no fixed height.
+        if (!content.flowing && delta < 0 && selected == choices.first() && offset > 0) return copy(offset = offset - 1)
+        if (!content.flowing && delta > 0 && selected == choices.last() && offset < max) return copy(offset = offset + 1)
         val at = choices.indexOf(selected)
         val next = when {
             at >= 0 -> choices[(at + delta + choices.size) % choices.size]
@@ -103,17 +104,25 @@ internal interface PageSurface {
 
     fun dismiss()
 
-    fun prompt(title: String, initial: String, secret: Boolean, onDone: (String) -> Unit)
+    fun prompt(title: String, initial: String, secret: Boolean, hint: String, onDone: (String) -> Unit)
 
     fun failed(error: Exception) {}
+
+    /** Runs `block` on the UI thread: now if this is it. */
+    fun onUi(block: () -> Unit) = block()
+
+    /** Now, on the clock of key events (SystemClock.uptimeMillis). */
+    fun now(): Long = 0L
 }
 
 /**
  * The pages of one window. [onBackedOut] runs once when the player leaves by B (or back()) from the first page,
  * or the window goes away by anything but close(): what an old dialog's "dismissed without a choice" did.
+ * [onClosed] runs once every time the window is gone, close() included, before [onBackedOut].
  */
 internal class SlotPageSession(
     private val surface: PageSurface,
+    private val onClosed: () -> Unit = {},
     private val onBackedOut: () -> Unit = {},
 ) : PageNav {
     private class Level(var page: SlotPage, var content: PageContent, var cursor: PageCursor)
@@ -121,51 +130,68 @@ internal class SlotPageSession(
     private val levels = ArrayList<Level>()
     /** Counts pages shown and updated, to tell whether a row action already did. */
     private var drawn = 0
+    /** Presses made before this are not for what is showing now. */
+    private var quietUntil = Long.MIN_VALUE
 
     val isShowing: Boolean get() = levels.isNotEmpty()
     val currentId: String? get() = levels.lastOrNull()?.content?.id
     val content: PageContent? get() = levels.lastOrNull()?.content
     val cursor: PageCursor? get() = levels.lastOrNull()?.cursor
 
-    override var busy: Boolean = false
-        set(value) {
-            if (field == value) return
-            field = value
-            levels.lastOrNull()?.let { surface.render(it.content, it.cursor, value, false) }
+    private var working = false
+
+    override var busy: Boolean
+        get() = working
+        set(value) = surface.onUi {
+            if (working != value && levels.isNotEmpty()) {
+                working = value
+                levels.last().let { surface.render(it.content, it.cursor, value, false) }
+            }
         }
 
-    override fun open(page: SlotPage) {
-        val content = build(page) ?: return
+    override fun isCurrent(page: SlotPage): Boolean = levels.lastOrNull()?.page === page
+
+    override fun open(page: SlotPage) = surface.onUi { build(page)?.let { put(page, it) } }
+
+    private fun put(page: SlotPage, content: PageContent) {
+        working = false
         remember()
         val at = levels.indexOfFirst { it.content.id == content.id }
         if (at >= 0) {
             val level = levels[at]
+            val before = faceOf(level)
             val same = at == levels.size - 1
             while (levels.size > at + 1) levels.removeAt(levels.size - 1)
             level.cursor = if (content.question) PageCursor.first(content) else keep(level, content)
             level.page = page
             level.content = content
-            show(newPage = !same || content.question)
+            show(newPage = !same || content.question, changed = faceOf(level) != before)
         } else {
             levels.add(Level(page, content, SlotPageMemory.cursorFor(content)))
             show(newPage = true)
         }
     }
 
-    override fun replace(page: SlotPage) {
-        remember()
-        if (levels.isNotEmpty() && levels.last().content.id != page.id) levels.removeAt(levels.size - 1)
-        open(page)
+    override fun replace(page: SlotPage) = surface.onUi {
+        // Built first: a page that can't be leaves the one showing.
+        build(page)?.let { content ->
+            remember()
+            if (levels.isNotEmpty() && levels.last().content.id != page.id) levels.removeAt(levels.size - 1)
+            put(page, content)
+        }
     }
 
-    override fun back() {
+    override fun back() = surface.onUi { up() }
+
+    private fun up() {
         if (levels.isEmpty()) return
+        working = false
         remember()
         levels.removeAt(levels.size - 1)
         val below = levels.lastOrNull()
         if (below == null) {
-            busy = false
             surface.dismiss()
+            onClosed()
             onBackedOut()
             return
         }
@@ -177,41 +203,59 @@ internal class SlotPageSession(
         show(newPage = true)
     }
 
-    override fun close() {
-        if (levels.isEmpty()) return
-        remember()
-        levels.clear()
-        busy = false
-        surface.dismiss()
+    override fun close() = surface.onUi {
+        if (levels.isNotEmpty()) {
+            clear()
+            surface.dismiss()
+            onClosed()
+        }
     }
 
     /** The surface's window went away. Nothing if close() or back() did it. */
     fun dismissed() {
         if (levels.isEmpty()) return
-        remember()
-        levels.clear()
-        busy = false
+        clear()
+        onClosed()
         onBackedOut()
     }
 
-    override fun update() {
+    private fun clear() {
+        remember()
+        levels.clear()
+        working = false
+    }
+
+    override fun update() = surface.onUi { refresh() }
+
+    private fun refresh() {
         val level = levels.lastOrNull() ?: return
         val content = build(level.page) ?: return
+        val before = faceOf(level)
         level.cursor = keep(level, content)
         level.content = content
-        show(newPage = false)
+        show(newPage = false, changed = faceOf(level) != before)
     }
 
-    override fun prompt(title: String, initial: String, secret: Boolean, onDone: (String) -> Unit) {
-        surface.prompt(title, initial, secret) {
-            onDone(it)
-            update()
+    override fun prompt(title: String, initial: String, secret: Boolean, hint: String, onDone: (String) -> Unit) =
+        surface.onUi {
+            val from = levels.lastOrNull()
+            if (from != null) surface.prompt(title, initial, secret, hint) {
+                // Not for a page that went away under the prompt.
+                if (levels.lastOrNull() === from) {
+                    onDone(it)
+                    update()
+                }
+            }
         }
-    }
 
-    /** One key press. */
-    fun key(input: PageInput) {
+    /**
+     * One key press, made at `at` ([PageSurface.now]'s clock). A press on a row within [QUIET_MS] of the page (or
+     * the row under the cursor) being drawn was meant for what was there before, and does nothing: a double press
+     * never answers the question the first one opened. B and the D-pad always count.
+     */
+    fun key(input: PageInput, at: Long = Long.MAX_VALUE) {
         if (busy) return
+        if (at < quietUntil && input in PRESSES) return
         val level = levels.lastOrNull() ?: return
         val content = level.content
         val row = level.cursor.row(content)
@@ -235,12 +279,13 @@ internal class SlotPageSession(
         }
     }
 
-    /** A tap on row `index`. */
-    fun tap(index: Int) {
-        if (busy) return
+    /** A tap on row `index`; `top` is the first row then in view (a finger may have scrolled the list). */
+    fun tap(index: Int, top: Int = cursor?.offset ?: 0, at: Long = Long.MAX_VALUE) {
+        if (busy || at < quietUntil) return
         val level = levels.lastOrNull() ?: return
         val row = level.content.rows.getOrNull(index)?.takeIf { it.selectable } ?: return
-        level.cursor = PageCursor(index, level.cursor.offset)
+        val max = (level.content.rows.size - SlotPageRules.VISIBLE).coerceAtLeast(0)
+        level.cursor = PageCursor(index, top.coerceIn(index - SlotPageRules.VISIBLE + 1, index).coerceIn(0, max))
         show(newPage = false)
         act { row.press(this) }
     }
@@ -252,11 +297,17 @@ internal class SlotPageSession(
         if (drawn == before) update()
     }
 
-    private fun show(newPage: Boolean) {
+    /** [changed]: another row than before is under the cursor, and not because the player moved it. */
+    private fun show(newPage: Boolean, changed: Boolean = false) {
         val level = levels.lastOrNull() ?: return
         drawn++
         surface.render(level.content, level.cursor, busy, newPage)
+        if (newPage || changed) quietUntil = surface.now() + QUIET_MS
     }
+
+    /** What a press on the selected row would seem to do. */
+    private fun faceOf(level: Level): Pair<String, String>? =
+        level.cursor.row(level.content)?.let { it.key to it.label }
 
     private fun remember() {
         levels.lastOrNull()?.let { SlotPageMemory.remember(it.content, it.cursor) }
@@ -264,7 +315,8 @@ internal class SlotPageSession(
 
     private fun keep(level: Level, content: PageContent): PageCursor {
         val key = level.content.rows.getOrNull(level.cursor.selected)?.key
-        if (key == null) return PageCursor.first(content)
+        // Nothing could be chosen until now (a page that was loading): as if it opened with these rows.
+        if (key == null) return SlotPageMemory.cursorFor(content)
         val next = PageCursor.restore(content, key, level.cursor.selected)
         // Lines that were scrolled to stay in view.
         return if (next.selected == level.cursor.selected && content.rows.size == level.content.rows.size)
@@ -275,7 +327,44 @@ internal class SlotPageSession(
         page.content()
     } catch (e: Exception) {
         surface.failed(e)
-        if (levels.isEmpty()) onBackedOut()
+        if (levels.isEmpty()) {
+            onClosed()
+            onBackedOut()
+        }
         null
+    }
+
+    companion object {
+        /** Shorter than anyone presses twice on purpose, longer than a bounce or a double press. */
+        const val QUIET_MS = 200L
+
+        private val PRESSES = setOf(PageInput.A, PageInput.X, PageInput.Y, PageInput.L1, PageInput.R1, PageInput.START)
+    }
+}
+
+/**
+ * The answer a worker waits for: the first [give] counts, and once [await] has returned nothing does. [none] is no
+ * answer: given up, timed out, interrupted, or the question could not be shown.
+ */
+internal class OneAnswer<T>(private val none: T) {
+    /** Boxed: null may be an answer. */
+    private class Given<T>(val answer: T)
+
+    private val done = java.util.concurrent.CountDownLatch(1)
+    private val given = java.util.concurrent.atomic.AtomicReference<Given<T>?>(null)
+
+    fun give(answer: T) {
+        given.compareAndSet(null, Given(answer))
+        done.countDown()
+    }
+
+    fun await(timeoutMs: Long): T {
+        try {
+            done.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        give(none)
+        return given.get()!!.answer
     }
 }

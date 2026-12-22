@@ -2,6 +2,7 @@ package fyi.slot.konkr.ui
 
 import android.app.Activity
 import android.content.Context
+import android.view.ViewTreeObserver
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import fyi.slot.konkr.SlotModalDialog
@@ -13,12 +14,12 @@ import fyi.slot.konkr.SlotModalDialog
 internal object SlotPrompt {
     /**
      * UI thread. [onDone] gets the text as typed, after the prompt is gone; [onClosed] runs however it closed.
-     * A [secret] field is masked and cleared when the prompt closes.
+     * A [secret] field is masked and cleared when the prompt closes. Returns the prompt, to close it from outside.
      */
-    fun text(activity: Activity, title: String, initial: String, secret: Boolean = false,
-             onClosed: () -> Unit = {}, onDone: (String) -> Unit) {
+    fun text(activity: Activity, title: String, initial: String, secret: Boolean = false, hint: String = "",
+             onClosed: () -> Unit = {}, onDone: (String) -> Unit): SlotModalDialog {
         val dialog = SlotModalDialog(activity, title, "") { onClosed() }
-        val field = dialog.addInput(title, "", secret)
+        val field = dialog.addInput(title, hint, secret)
         field.setText(initial)
         field.setSelection(field.length())
         field.imeOptions = EditorInfo.IME_ACTION_DONE
@@ -36,10 +37,20 @@ internal object SlotPrompt {
         }
         dialog.addButton("OK") { accept() }
         dialog.addButton("CANCEL") { dialog.dismiss() }
+        // The keyboard opens only for a window that has the focus, which comes some time after show().
+        field.viewTreeObserver.addOnWindowFocusChangeListener(object : ViewTreeObserver.OnWindowFocusChangeListener {
+            private var asked = false
+
+            override fun onWindowFocusChanged(focused: Boolean) {
+                if (!focused || asked) return
+                asked = true
+                field.post {
+                    (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                        ?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+        })
         dialog.show()
-        field.post {
-            (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
-                ?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
-        }
+        return dialog
     }
 }
