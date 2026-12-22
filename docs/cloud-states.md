@@ -20,7 +20,7 @@ Status: **not verified on device.** The pure engine and the streaming HTTP are u
 - A snapshot is only used **with the save it was made with**: all of the game's save files, not just the main one (Neo Geo games also keep NVRAM and a memory card, Neo Geo Pocket games a flash save; these count too). If your other device has a different save for that game (for example you picked "Keep this device" in a save conflict), the cloud snapshot is left alone and the game starts from its save as usual. This stops a snapshot from quietly rolling your save back.
 - A snapshot is only used **by the same emulator** (mGBA snapshots go to mGBA, never to gpSP) and **for the same game** (same save name).
 - A snapshot on this device is **never replaced by the cloud's when both changed**: since 3.0.20 slot. asks which one to keep (section 7); the time a snapshot was made never decides.
-- Whenever a cloud snapshot replaces this device's, the old one is **kept on this device** (the last two). **Settings > Library > Cloud Saves > OPTIONS > UNDO CLOUD STATE (game)** puts it back with one tap.
+- Whenever a cloud snapshot replaces this device's, the old one is **kept on this device** (the last two). **Library > Saves > Cloud Saves > OPTIONS > UNDO CLOUD STATE (game)** puts it back with one tap.
 - If a cloud snapshot does not load on this device, the game simply starts from its save (nothing is changed) and you get a message; when you eject, slot. offers to put this device's previous snapshot back.
 - Nothing is ever deleted on the server.
 

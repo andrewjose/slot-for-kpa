@@ -1,20 +1,21 @@
 # RESUME: menu unification and notices (slot AJ)
 
-Follows `E:\Projects\_RESUME-STANDARD.md`. Last updated 2026-12-21.
+Follows `E:\Projects\_RESUME-STANDARD.md`. Last updated 2026-12-22.
 
 ## STATE
 
-- 2026-12-21 22:30: rounds 1 and 2 (R1, R2, M1, N1, K1, N2a-d, N3) are merged in `int/menu`, reviewed (`REVIEW-R2.md`), and shipped to Andrew as test10 (source ade901f6, build branch `test/menu-t10`, never merge). Not device-tested. Not released.
-- K2 (`SlotPage`) is reviewed and merged in `int/menu`; not device-tested. Next: K3a-d in parallel off `int/menu` (rules and file ownership: `SPEC.md` K2 "Rules for a page" and K3), then their review, D1, test11.
+- 2026-12-22: rounds 1 to 4 are merged in `int/menu` and reviewed (`REVIEW-R2.md`, `REVIEW-R4.md`). **Next: build test11 from the head of `int/menu`** (own build branch, as `test/menu-t10`; never merge it), then Andrew's device checklist (SPEC section 7). Not device-tested. Not released.
+- Docs at three levels: `docs/menus.md`. Changelog: "v3.1.0-test11".
+- test10 (rounds 1 and 2) was built from ade901f6.
+- Andrew, 2026-12-21: both conflict pages open on this device's card; Reset to Fresh Install opens on CANCEL (replaces RESET first of 2026-12-15).
 - Change from the spec: problem notices are kept until seen.
 - The deliverables are `SPEC.md`, `TOASTS.md`, `mockups/`, `tools/toast_inventory.py`.
 
 ## HOW TO RESUME
 
 - Repo: cloud `/home/claude/slot-for-kpa` (worktree `/home/claude/wt-menu-unify`), WSL `~/slot-for-kpa`, PC `E:\Projects\slot-for-kpa` = `/mnt/e/Projects/slot-for-kpa`.
-- `git fetch origin spec/menu-unify int/round-a && git switch spec/menu-unify` (the clone's refspec may be narrow: fetch the branch by name).
-- Read `SPEC.md` sections 1, 4, 5, then `TOASTS.md` section 4.
-- Start round 1: four packages, each on its own branch off `origin/int/round-a` and its own worktree, no file in common: `menu/r1` (R1, haiku), `menu/r2` (R2, sonnet), `menu/m1` (M1, sonnet), `menu/n1` (N1, sonnet). Integration branch: `int/menu-unify` off `int/round-a`. An Opus reviewer checks the round before round 2.
+- Work in `/home/claude/wt-int-menu` (branch `int/menu`), or `git fetch origin int/menu && git switch int/menu`.
+- Read `REVIEW-R4.md`, `docs/menus.md`, then `SPEC.md` K2 "Rules for a page".
 - Rust tests: `export PATH=$HOME/.cargo/bin:$PATH`; `RUSTFLAGS="-L /tmp/egllib" cargo +stable test --offline -p slot-android --features runtime-tests --lib`; `cargo +stable test --offline -p slot-ui --lib`. (`/tmp/egllib`: links named `libEGL.so`, `libGLESv2.so` to the system `.so.1` / `.so.2`. The pinned toolchain 1.96 cannot be downloaded here: use `+stable --offline`.)
 - Kotlin: Checks workflow only. `git push origin <branch>`, `gh api -X POST repos/andrewjose/slot-for-kpa/actions/workflows/398811044/dispatches -f ref=<branch>`, `gh run list -R andrewjose/slot-for-kpa --workflow checks.yml --branch <branch> -L 1`.
 - Toast tables: `python3 -I docs/menu-unify/tools/toast_inventory.py .` (rewrite), `... --check` (exit 1 on a call site with no entry). Needs `fontTools` for the size column. When a package moves lines, re-key the two `ann_*.txt` files (`ALIAS:line`).
@@ -39,6 +40,8 @@ Follows `E:\Projects\_RESUME-STANDARD.md`. Last updated 2026-12-21.
 - 2026-12-21: rendered mockups with slot-ui's own faces (the example was built in `/home/claude/wp-int-target`, source kept under `docs/menu-unify/mockups/src/`, nothing left in `crates/`).
 - 2026-12-21: wrote `TOASTS.md`, `SPEC.md`, this file; pushed `spec/menu-unify`.
 
+- 2026-12-21/22: rounds 1 to 3 built and reviewed; test10 shipped; K3a to K3d merged (fb35f7d9), reviewed and fixed.
+
 ## KNOWN ISSUES / DEAD ENDS
 
 - The Android "today" mockups are approximations drawn from layout constants, not screenshots.
@@ -50,6 +53,6 @@ Follows `E:\Projects\_RESUME-STANDARD.md`. Last updated 2026-12-21.
 
 ## CLAUDE-ONLY ITEMS
 
-- Project tracker row and Change log line (`E:\Projects\_PROJECT-TRACKER.md` and the online sheet): "slot AJ: menu unification and notices spec written (branch `spec/menu-unify`); next: Andrew's seven decisions, then round 1".
+- Project tracker row and Change log line (`E:\Projects\_PROJECT-TRACKER.md` and the online sheet): "slot AJ: menu round 4 merged and reviewed on `int/menu`; next: test11 APK, then the device checklist".
 - Context docs to update: `claude/slot-for-kpa-fork.md` (point to `docs/menu-unify/`), and note in `claude/slot-aj-next-release-decisions.md` that the menu work now comes before the remaining feature items.
 - The repo's top-level `RESUME.md` was not edited (other branches edit it); add a pointer to this file when `spec/menu-unify` is merged.

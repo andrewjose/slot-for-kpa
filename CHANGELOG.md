@@ -2,6 +2,19 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.1.0-test11 (test build, not released)
+
+Menus and messages, on top of everything under v3.1.2 below. **Not yet seen on a device.** Details at three levels: `docs/menus.md`.
+
+- **The fork's own pages now look and work like slot's menus:** Cloud Saves, Save Backups, Export / Import Saves, Clean Up Save Names, ROM Sync, Clean Up ROMs, folders, updates, sign-in. Values are on the right and change with left / right, one line explains the row you are on, Y opens longer help, and B goes back to the row you came from.
+- **Library is shorter:** Saves and ROM Sync are pages of their own.
+- **Messages are one or two short lines at the top of the screen.** A problem stays until you have seen it. Imports, syncs, clean-ups and folder copies end on a page with the counts.
+- **CHOOSE A SAVE and CHOOSE A SAVE STATE open on this device's card,** which asks once more, instead of on KEEP CLOUD. Words, order and what each answer does are unchanged.
+- **Safer starting rows:** Reset to Fresh Install and every restore or delete start on CANCEL; an import that would replace a save starts on SKIP EXISTING; an accidental second press of A never answers the next question.
+- **New pages** when an emulator is missing (with its store page), a game or core can't start, or damaged settings were repaired.
+- **"Launch Check Budget" is now "Launch Check Wait".** The setting is the same.
+- **The Debug Log no longer names your save server.**
+
 ## v3.1.2 (unreleased)
 
 Kotlin is built by CI only (not built locally) and nothing below has been run on a device. **The server part (`tools/save-server`) is updated on the PC, separately from the app:** copy `save_server.py`, `romsync_common.py`, `prune_versions.py` and `snapshot.py` together and restart. A brand new, empty ROM folder needs one start with `--roms-init` (or put a game in it first).

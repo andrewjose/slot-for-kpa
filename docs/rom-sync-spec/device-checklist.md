@@ -4,9 +4,9 @@ Nothing here has been run on a device yet; the Android side was only compiled by
 
 Before you start: the PC server is running with the new `save_server.py` **and** `romsync_common.py`, `tailscale serve` is up, `slot-roms status` works on the PC, and the PC's ROM folder has a few systems (a small GBA/NES ROM, a two-disc PSX game, one big file over 64 MiB).
 
-1. **Server address.** Settings > Library > Cloud Saves: enter `https://<pc>.<tailnet>.ts.net/`, user, password, a device name (for example `konkr`); Test Connection. Then open Settings > Library > ROM Sync. Expect: the page shows a status line and one card per system, with no "Set up Cloud Saves first" message.
+1. **Server address.** Library > Saves > Cloud Saves: enter `https://<pc>.<tailnet>.ts.net/`, user, password, a device name (for example `konkr`); Test Connection. Then open Library > ROM Sync > Sync Settings. Expect: the page shows a status line and one card per system, with no "Set up Cloud Saves first" message.
 2. **First sync / first look.** Press Check Now. Expect: the status line changes ("Idle. Last check ..."), systems show `On demand · N on server · M here`, and nothing downloads by itself (new systems start On demand).
-3. **Fetch one game.** Settings > Library > Server Library, pick a system, select one small ROM, Get. Expect: it starts without a question, the status-bar icon appears, the game shows `ON DEVICE` afterwards and appears on the shelf after a rescan.
+3. **Fetch one game.** Library > ROM Sync > Server Library, pick a system, select one small ROM, Get. Expect: it starts without a question, the status-bar icon appears, the game shows `ON DEVICE` afterwards and appears on the shelf after a rescan.
 4. **Two-disc game.** Get the PSX game. Expect: both discs download, and the game launches from disc 1; swap to disc 2 works.
 5. **Fetch missing.** In a system with several games you lack, press Fetch Missing. Expect: a plan with the games, total size and free space before and after; confirm; smallest games arrive first.
 6. **Sync a system.** Switch a system to Auto-sync, then Sync This System. Expect: missing games download, changed ones update, nothing is deleted anywhere.

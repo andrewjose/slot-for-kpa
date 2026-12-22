@@ -16,8 +16,8 @@ Status: **not verified on device.** The Kotlin is never compiled where it was wr
 
 **What it does, in order:**
 - When you **eject a game**, slot. uploads that game's save in the background.
-- When you **start a game**, slot. takes a quick look (up to 10 seconds by default, never longer; OPTIONS > LAUNCH CHECK BUDGET sets 2, 5, 10 or 20 s) to see whether the cloud has a newer save from another device. If it does and this device's save has not changed, it downloads it first. If the server cannot be reached, you see "Cloud saves not checked" and the game starts anyway. A dead server never stops you playing.
-- **Sync Now** (Settings > Library > Cloud Saves) does the same for every game in your library.
+- When you **start a game**, slot. takes a quick look (up to 10 seconds by default, never longer; OPTIONS > LAUNCH CHECK WAIT sets 2, 5, 10 or 20 s) to see whether the cloud has a newer save from another device. If it does and this device's save has not changed, it downloads it first. If the server cannot be reached, you see "Cloud saves not checked" and the game starts anyway. A dead server never stops you playing.
+- **Sync Now** (Library > Saves > Cloud Saves) does the same for every game in your library.
 - It **never deletes** anything, on either side. If a save is missing on one side it is copied across, not removed on the other.
 - It does nothing while a game is running.
 
@@ -25,7 +25,7 @@ Status: **not verified on device.** The Kotlin is never compiled where it was wr
 
 **First sync.** The first time, slot. shows a plan before it touches anything: "N saves on the server match games in your library. Restore N file(s) that are only on the server?" You confirm, then it runs.
 
-**Settings > Library > Cloud Saves.** Server address, user, password, device name, Sync Mode (Off / Manual / Automatic, see 1.1), Wait for cloud check (off by default: with it off the launch never waits, the check runs in the background and a newer cloud save is offered at the *next* launch), Test Connection, Sync Now, and a status line.
+**Library > Saves > Cloud Saves.** Server address, user, password, device name, Sync Mode (Off / Manual / Automatic, see 1.1), Wait for cloud check (off by default: with it off the launch never waits, the check runs in the background and a newer cloud save is offered at the *next* launch), Test Connection, Sync Now, and a status line.
 
 **Safety rules you can rely on.**
 - Only `https://` addresses work (the address `tailscale serve` gives your PC). A plain `http://` address is refused, except one that points at the device itself.
@@ -35,7 +35,7 @@ Status: **not verified on device.** The Kotlin is never compiled where it was wr
 
 ### 1.1 Sync Mode (3.0.18): Manual or Automatic
 
-Settings > Library > Cloud Saves > OPTIONS > **SYNC MODE** is one row that cycles **OFF, MANUAL, AUTOMATIC**.
+Library > Saves > Cloud Saves > OPTIONS > **SYNC MODE** is one row that cycles **OFF, MANUAL, AUTOMATIC**.
 - **MANUAL (the default for a new setup).** slot. talks to the server only when you press **SYNC NOW**, **TEST CONNECTION**, or answer a **CHOOSE SAVES** question. It never looks at the cloud when you start a game, never uploads when you eject, never syncs by itself after a library scan, and never offers a cloud save at launch. Good when you want full control or the server is often off.
 - **AUTOMATIC.** Everything in the list above: eject uploads, launch checks, restore offers, background sync.
 - **OFF.** Nothing at all, not even SYNC NOW.
@@ -49,7 +49,7 @@ When sync mode is MANUAL or AUTOMATIC and a server is set, a small cloud shows i
 - **Cloud with a check:** the last sync finished with no problems. It stays until the next sync or until you close the app.
 - **Cloud with a cross (3.0.21):** the server answered but refused the login, or some files failed. It stays until a later sync works.
 - **Cloud with a slash (3.0.21):** the server could not be reached at all (no answer, timeout, failed secure connection). It stays until a later sync works, so a slash after you came home means "your saves are not safely in the cloud yet". Before 3.0.21 both cases were the slash; see [cloud-unreachable-icon.md](cloud-unreachable-icon.md).
-- **Cloud with an exclamation mark:** the sync worked but some saves are waiting for your choice (Settings > Library > Cloud Saves > CHOOSE SAVES). It goes away when you have chosen for all of them.
+- **Cloud with an exclamation mark:** the sync worked but some saves are waiting for your choice (Library > Saves > Cloud Saves > CHOOSE SAVES). It goes away when you have chosen for all of them.
 - **No cloud:** sync mode is OFF, no server is set, or nothing has synced since the app started.
 - Save states (section 5) count too: dots while a state goes up or down, a cross (or the slashed cloud when the server could not be reached) if one failed.
 The icon is only a status light: you cannot press it. It also needs the status bar itself to be on (Settings > Status Bar).
@@ -158,7 +158,7 @@ First sync: while no SaveIndex entry has a `cloudBaseSha`, `syncAll` returns `Ne
 ### 3.4 Launch check
 
 `launchCheck(game, waitForCloud)` is for a game that **has** a local save (a game with none goes through `LaunchRestore`, where the cloud is the last `SaveSource`; precedence local, mirror, backup, cloud). Runs on `gameLoader` after `SaveUi.restoreOnLaunch`, before the normal import. `LocalIo` is re-entrant so it does not deadlock on that thread.
-- **Wait ON:** one `PROPFIND` depth 0 within the LAUNCH CHECK BUDGET (3.0.20 G: 2/5/10/20 s, 10 s default since 3.0.21; was the fixed `DavTimeouts.LAUNCH_CHECK`). Remote unchanged vs base: proceed. Remote changed and local equals base: sync that one game now (download; `Pulled`). Both changed: proceed, mark stale (next sync asks). Unreachable or lock not obtained: `NotChecked`, mark stale if there was a base. *Intended 3.0.17 behaviour:* one 2 s deadline for the whole check including the lock wait and the download, rather than separate budgets.
+- **Wait ON:** one `PROPFIND` depth 0 within the LAUNCH CHECK WAIT (3.0.20 G: 2/5/10/20 s, 10 s default since 3.0.21; was the fixed `DavTimeouts.LAUNCH_CHECK`). Remote unchanged vs base: proceed. Remote changed and local equals base: sync that one game now (download; `Pulled`). Both changed: proceed, mark stale (next sync asks). Unreachable or lock not obtained: `NotChecked`, mark stale if there was a base. *Intended 3.0.17 behaviour:* one 2 s deadline for the whole check including the lock wait and the download, rather than separate budgets.
 - **Wait OFF (default):** no network on the launch path; returns a pending offer left by an earlier `backgroundCheck` only if this device's save still equals the base (`Offer`: "use the cloud copy?"), else proceeds. `backgroundCheck` then runs off the game thread, writes nothing local, and either stores an offer (cloud changed, local unchanged), or marks the game stale (cloud changed, or the check failed).
 - Normal sync timeouts: `DavTimeouts.DEFAULT` connect 3 s, read 10 s, no total.
 
@@ -259,10 +259,10 @@ Stop the container. Copy `data/` and `config/` to the Unraid share (for example 
 ### 4.4 Device checklist (Andrew)
 
 Use a handheld with a few games that have real saves, and ideally a second device or a second install.
-1. **Connect.** Settings > Library > Cloud Saves > SERVER AND LOGIN: address `https://<pc>.<tailnet>.ts.net/`, user, password, device name (unique per device). Try an `http://` address once: it must be refused with the tailscale hint. TEST CONNECTION should say it works.
+1. **Connect.** Library > Saves > Cloud Saves > SERVER AND LOGIN: address `https://<pc>.<tailnet>.ts.net/`, user, password, device name (unique per device). Try an `http://` address once: it must be refused with the tailscale hint. TEST CONNECTION should say it works.
 2. **First sync plan.** Leave SYNC MODE on MANUAL (or AUTOMATIC), then SYNC NOW. Expect a plan dialog first ("N saves on the server match games in your library..."), nothing written yet. Confirm. Check `data/slot-saves/<Core>/` on the PC has your `.srm` files.
 3. **Conflict dialog.** On device A and B (or A plus an edited copy on the server) change the same game's save without syncing in between, then sync both. If a base exists the newer one wins and a toast names `_versions`/`_replaced`. For a never-synced file that differs on both sides expect the **Keep cloud / Keep this device / Keep both** dialog; try KEEP BOTH and check the loser is in `_versions/` on the server and `_replaced/` on the device.
-4. **Launch check with the server down.** Stop the container (or leave the tailnet). Start a game: it must start within the LAUNCH CHECK BUDGET (10 s by default) with "Cloud saves not checked". Then turn WAIT FOR CLOUD CHECK on and repeat: same, never longer. Save something, bring the server back, sync: expect a question rather than a silent overwrite.
+4. **Launch check with the server down.** Stop the container (or leave the tailnet). Start a game: it must start within the LAUNCH CHECK WAIT (10 s by default) with "Cloud saves not checked". Then turn WAIT FOR CLOUD CHECK on and repeat: same, never longer. Save something, bring the server back, sync: expect a question rather than a silent overwrite.
 5. **Pull before launch.** With WAIT ON, change a save on device B, sync it, start the game on A: it should download the newer save first (a `cloud` backup appears in Save Backups), then load it without the "folder save changed" question.
 6. **Exit push.** Play, save, eject; within a few seconds the server file's modified time and ETag change. Status line shows the sync.
 7. **Switching server clears baselines.** Change the server address or user: expect "New server or user: the first sync shows its plan first.", the password prompt (*intended 3.0.17 behaviour:* you must retype the password when the server or user changes, an empty field no longer keeps the old one), and a fresh first-sync plan on the next SYNC NOW.
@@ -409,7 +409,7 @@ Andrew could not finish Clean Up on the Thor: every game there already had files
 ## 8. Sync timeout and CANCEL SYNC (slot AJ 3.0.19)
 
 ### 8.1 Plain language
-Settings > Library > Cloud Saves > OPTIONS has a new row, **SYNC TIMEOUT**, that cycles 30 s, 1 min, 2 min (the default), 5 min, 10 min and NONE. It is the longest one sync run may take, whether you pressed SYNC NOW or slot. synced in the background; save states count too. When the time is up the sync stops between two games, tells you what it did and what is left ("Timed out after 2 min: 5 saves synced, 12 left, press SYNC NOW to continue."), and the next sync carries on from there. While a sync is running, the Cloud Saves page shows **CANCEL SYNC**, which stops it the same way at once. Nothing is lost or half written: a game that was not finished is simply not marked as synced. Starting a game or quitting one is never held up by this, and the setting stays on the device (it is not exported or backed up). The status bar icon takes no taps, so cancelling is done from the Cloud Saves page.
+Library > Saves > Cloud Saves > OPTIONS has a new row, **SYNC TIMEOUT**, that cycles 30 s, 1 min, 2 min (the default), 5 min, 10 min and NONE. It is the longest one sync run may take, whether you pressed SYNC NOW or slot. synced in the background; save states count too. When the time is up the sync stops between two games, tells you what it did and what is left ("Timed out after 2 min: 5 saves synced, 12 left, press SYNC NOW to continue."), and the next sync carries on from there. While a sync is running, the Cloud Saves page shows **CANCEL SYNC**, which stops it the same way at once. Nothing is lost or half written: a game that was not finished is simply not marked as synced. Starting a game or quitting one is never held up by this, and the setting stays on the device (it is not exported or backed up). The status bar icon takes no taps, so cancelling is done from the Cloud Saves page.
 
 ### 8.2 Engineer level
 One cancellation token (like Go's `context.Context` or Kotlin's `Job`) represents a run. The time cap and the cancel button are the same thing: both just make the token say "stopped". The engines never get interrupted in the middle of a file: they ask the token between games and simply stop starting new ones. A request that is already on the wire is cut off by closing its socket (the thread blocked in a read gets an exception right away instead of waiting for its own timeout), which the engine sees as an ordinary failed request: the download goes to a temporary file that is deleted, and no "synced" record is written for that game, so the next run decides it again from scratch. The token travels in a thread-local, so nothing in the WebDAV code had to change shape, and code outside a run (the launch check, an eject) has no token and is never affected.
@@ -433,7 +433,7 @@ An independent review of 3.0.19 found two ways a real save could be replaced wit
 - **Blank or resized saves** never replace a real one by themselves: a save that is almost all one byte (a wiped or fresh save) or a main save whose size changed is asked about.
 - **Save states wait for the save.** The resume state is not uploaded while its save has a question waiting, looks blank, or started without its synced save; and before a state replaces the cloud's, the cloud's is kept on the server under a name that is never overwritten.
 - **Your autosaves are kept.** slot. keeps the last 3 automatic resume states of each game on this device (Save Backups > RESTORE AUTOSAVE). See `docs/cloud-states.md` section 6.
-- **Launch check budget:** OPTIONS > LAUNCH CHECK BUDGET (2 s default, 5, 10, 20 s) is how long a launch waits for the cloud with Wait for cloud check on. When the check is skipped a toast says so ("Cloud check skipped (server did not answer in 2 s); your save is compared when you exit"), and the Cloud Saves page shows the last launch check and why.
+- **Launch check budget:** OPTIONS > LAUNCH CHECK WAIT (2 s default, 5, 10, 20 s) is how long a launch waits for the cloud with Wait for cloud check on. When the check is skipped a toast says so ("Cloud check skipped (server did not answer in 2 s); your save is compared when you exit"), and the Cloud Saves page shows the last launch check and why.
 - Downloads are checked against the server's checksum; a folder that cannot be read is reported instead of quietly using slot.'s private copy; an upload that changes the cloud copy's size or blankness says so on the device that uploaded.
 - Old copies on the server can be pruned with `tools/save-server/prune_versions.py` (dry run first).
 
@@ -461,7 +461,7 @@ The sync is a three-way merge per file (this device, the server, and the "base" 
 ### 9.4 Device checklist (3.0.20 stage 1)
 1. Odin and KPA both synced. Launch the same game on both (wait ON, check passes), save on both, exit Odin, then exit KPA: KPA must NOT upload; CHOOSE SAVES shows "Another device changed the cloud copy while you played here".
 2. Delete the save on one device (or start a new device), launch: the cloud copy is offered (first, before slot.'s own copy). Say NOT THIS ONE / START WITHOUT, play, save, exit: CHOOSE SAVES asks with "This device started without its synced save"; the cloud copy is unchanged.
-3. Turn the server off, launch with wait ON: one toast "Cloud check skipped (server did not answer in 2 s) ...", the Cloud Saves page shows the last launch check. Change OPTIONS > LAUNCH CHECK BUDGET to 10 s and repeat.
+3. Turn the server off, launch with wait ON: one toast "Cloud check skipped (server did not answer in 2 s) ...", the Cloud Saves page shows the last launch check. Change OPTIONS > LAUNCH CHECK WAIT to 10 s and repeat.
 4. While a save question is pending, eject a game with a state: the state is not uploaded (status line "left alone"); answer the question, SYNC NOW: the state goes up.
 5. Replace an eject state on the server from a second device: `_states/<Core>/<stem>.a-<hash>.state` appears next to it.
 
@@ -516,9 +516,9 @@ The sync is a three-way merge per file (this device, the server, and the "base" 
 - **U10:** when the cloud has no copy, CHOOSE A SAVE opens with LATER focused.
 
 ### 11.3 Group 3 (small)
-- `CloudSync.source` is built on use with the current LAUNCH CHECK BUDGET.
+- `CloudSync.source` is built on use with the current LAUNCH CHECK WAIT.
 - `prune_versions.py --states` also prunes the eject state pictures (`<stem>.p-<hash>.png`), newest `--keep` per game plus the largest.
-- The cloud-first offer (before slot.'s mirror/backup question) and the normal launch check each have the full LAUNCH CHECK BUDGET, so a launch that goes through both can wait up to twice the budget (plus the time the player takes to answer).
+- The cloud-first offer (before slot.'s mirror/backup question) and the normal launch check each have the full LAUNCH CHECK WAIT, so a launch that goes through both can wait up to twice the budget (plus the time the player takes to answer).
 
 ### 11.4 Mixed fleet: update every device
 3.0.19 devices still decide "both changed" by the newer time and push blank or resized saves; a 3.0.20 device protects only its own uploads and downloads. Update ALL devices that sync to the server to 3.0.20 before relying on these rules.

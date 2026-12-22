@@ -114,6 +114,8 @@ In **START → Settings → Controls**:
 - **Face Layout** (on each Port page) — *As Sent* or *Swap A-B X-Y*: reads that one controller's face buttons the other way round, in games and menus. See [docs/controls.md](docs/controls.md) for the Odin 3 recipe and how the two fit together.
 - **Reset to Default** — Back to slot.'s own controls.
 
+The menus and messages of this fork are described in [docs/menus.md](docs/menus.md) (plain, engineer and deep levels).
+
 A controller no longer loses Player 1 after a library rescan; see [docs/controller-list-fix.md](docs/controller-list-fix.md) (plain, engineer and deep levels).
 
 Each system has its own layout in **START → Settings → Systems → [system] → Controls**: which button plays each console button, and what X / Y and L1 / R1 do on consoles without them. In a game, **Settings → Controls** changes it for that game only.

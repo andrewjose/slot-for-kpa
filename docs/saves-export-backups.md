@@ -12,7 +12,7 @@ Status: **not verified on device.** The Kotlin is never compiled where it was wr
 
 **What it is for.** Your game progress (the "save") lives in files next to your games. If you wipe or move the games folder, reinstall slot., or get a new handheld, those files can go with it. 3.0.17 gives you four safety nets.
 
-**Export Saves / Import Saves** (Settings > Library). Export packs the saves of every game in your library into one zip file, `slot-saves-YYYYMMDD-HHMM.zip`, wherever you choose to put it. Import reads such a zip back.
+**Export Saves / Import Saves** (Library > Saves). Export packs the saves of every game in your library into one zip file, `slot-saves-YYYYMMDD-HHMM.zip`, wherever you choose to put it. Import reads such a zip back.
 - Save states (the big "freeze the game here" snapshots) are left out unless you switch INCLUDE STATES on. Export has no option to include backups.
 - Import first shows you what it would do ("3 new, 1 newer (will overwrite), 0 older (skip), 2 same, 1 no matching game", plus "N different (kept...)" when there are any) and then asks how to treat saves you already have: **Overwrite older only** (the default: only replaces a save when the file's copy is at least 2 minutes newer and does not look blank, much smaller or a different size; anything doubtful is kept and listed), **Skip existing**, or **Overwrite all**.
 - Import puts each save where that game's saves are *now*, even if you have since moved your saves folder. It never deletes anything, and before it touches a game it backs up that game's current save.
@@ -29,14 +29,14 @@ Status: **not verified on device.** The Kotlin is never compiled where it was wr
 
 **Restore on launch.** If you start a game and slot. finds no save for it anywhere on the device, but the mirror or a backup has one, it asks: "No save found for <game>. Use the copy from ...?" Choose **USE IT** or **START WITHOUT**. If you do not answer for two minutes it starts without restoring. Nothing is lost either way.
 
-**Next to my games.** Settings > Library > Save Folder now has a button **NEXT TO MY GAMES**. It sets up a `saves` folder beside your ROM folder (your games stay where they are), copies the saves you already have into it, and uses it from then on. slot.'s own latest saves are copied too and win over an older copy beside your ROMs. If the copy beside your ROMs was changed outside slot. (Syncthing, another emulator) since slot. last saw it, both are kept: slot.'s save is used, and the other one goes into the new folder if there is room for it or into that game's Save Backups as "from your games folder, changed outside slot.". It needs one extra tap, USE THIS FOLDER, in Android's folder picker. It never moves or deletes your old saves, and it is not switched on for fresh installs; you choose it.
+**Next to my games.** Library > Saves > Save Folder now has a button **NEXT TO MY GAMES**. It sets up a `saves` folder beside your ROM folder (your games stay where they are), copies the saves you already have into it, and uses it from then on. slot.'s own latest saves are copied too and win over an older copy beside your ROMs. If the copy beside your ROMs was changed outside slot. (Syncthing, another emulator) since slot. last saw it, both are kept: slot.'s save is used, and the other one goes into the new folder if there is room for it or into that game's Save Backups as "from your games folder, changed outside slot.". It needs one extra tap, USE THIS FOLDER, in Android's folder picker. It never moves or deletes your old saves, and it is not switched on for fresh installs; you choose it.
 
 **Reset to Fresh Install** now offers **EXPORT SAVES FIRST** as its first button, and takes an automatic backup of every game's save before it resets.
 
 **Uninstalling.** slot. now tells Android its data is valuable, so on uninstall Android offers to keep slot.'s data (this keeps the mirror and any backups stored privately).
 
 **Before you wipe the games folder, do this:**
-1. Settings > Library > Export Saves, and keep the zip somewhere other than the folder you are about to wipe.
+1. Library > Saves > Export Saves, and keep the zip somewhere other than the folder you are about to wipe.
 2. Do not assume the saves folder is safe: if your saves are "with the ROMs" they go with the folder. A saves folder somewhere else, or **Next to my games** with the games folder wiped, is separate from the games.
 3. After wiping and refilling, Import Saves, or just start the games and accept the restore offer.
 
@@ -158,16 +158,16 @@ The folder uses RetroArch's sort-saves-by-core layout and the same extensions, s
 Do these on the handheld with a few games that have real saves (one GBA, one with a core-specific extra if you have it).
 
 1. **Export, wipe, Import.**
-   - Settings > Library > Export Saves. Leave INCLUDE STATES off. Pick a place outside your games and saves folders. Expect a toast "Exported N saves." and a `slot-saves-YYYYMMDD-HHMM.zip`.
+   - Library > Saves > Export Saves. Leave INCLUDE STATES off. Pick a place outside your games and saves folders. Expect a toast "Exported N saves." and a `slot-saves-YYYYMMDD-HHMM.zip`.
    - Move one game's `.srm` out of the saves folder (or wipe the saves folder). In slot. start a game: depending on private data it may still have its save; that is expected (see 3.6).
-   - Settings > Library > Import Saves, pick the zip. Check the plan line looks right; choose OVERWRITE OLDER ONLY. Start the game: the save should be there, with no "folder save changed" question.
+   - Library > Saves > Import Saves, pick the zip. Check the plan line looks right; choose OVERWRITE OLDER ONLY. Start the game: the save should be there, with no "folder save changed" question.
    - Try importing during a running game: expect "Save and Eject first, then import saves."
 2. **Backup now and Restore with a resume state.**
    - Play a game, save in game, make a resume point (eject with the slot button). On the shelf press Select, then Y: Save Backups. BACK UP NOW. Open BACKUPS, confirm one entry.
    - Play more, save, eject. Then Restore the earlier backup from the shelf. Confirm the dialog; start the game: it should load the *restored* progress (the old resume point is set aside), without asking about the folder save.
    - Open Save Backups from the pause menu in a game: BACK UP NOW works ("as last saved"), RESTORE says to eject first. Rename and delete a backup.
 3. **Restore on launch.** Eject a game once so the mirror has it. Then make the game have no save anywhere local: delete its `.srm` from the saves folder and clear slot.'s app data while keeping the mirror is not possible, so the practical way is Reset to Fresh Install (or uninstall with keep-data, test 5) and then deleting the game's `.srm` from the saves folder. Start the game: expect "NO SAVE FOUND ... Use the copy from ..."; USE IT restores, START WITHOUT starts new. Also let it sit two minutes once to see it start without restoring.
-4. **Next to my games picker tap.** Settings > Library > Save Folder > NEXT TO MY GAMES. Expect the explanation of the extra tap; in Android's picker pick the folder next to your ROM folder and tap USE THIS FOLDER. Expect a plan ("USE IT AND COPY"), then a count toast. Check `saves/<Core>/` has your saves, and the old ones are still where they were.
+4. **Next to my games picker tap.** Library > Saves > Save Folder > NEXT TO MY GAMES. Expect the explanation of the extra tap; in Android's picker pick the folder next to your ROM folder and tap USE THIS FOLDER. Expect a plan ("USE IT AND COPY"), then a count toast. Check `saves/<Core>/` has your saves, and the old ones are still where they were.
 5. **Uninstall keep-data.** Uninstall slot. from system settings or the launcher: Android should offer to keep app data. Keep it, reinstall, and check that the mirror still lets a game restore (test 3). Fallback: `adb uninstall -k fyi.slot.konkr` (check the package id in the manifest).
 6. **Reset export-first.** Settings > Reset to Fresh Install: first button EXPORT SAVES FIRST (default). Export, then the reset question comes back. Cancel once to see nothing changed; once, accept and after the reset confirm each game's save has a `reset` backup (Save Backups list, or `_backups/` in the saves folder / `SaveBackups` privately).
 7. **Retention spot check (optional).** Turn BACK UP ON EXIT on, play and eject a game 12 times with a changed save; the list should show 10 automatic ones plus any manual ones.

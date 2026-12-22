@@ -12,13 +12,13 @@ ROM Sync keeps your ROM library on your PC and lets slot on a handheld browse it
 Your games normally sit in folders on your PC and on each handheld, and you copy them by hand. ROM Sync does the copying for you. The PC is the boss: it holds the full library. Each handheld can see that library, ask for the games it wants, and hand back games you added on the handheld itself.
 
 ## What you see
-- **Settings > Library > ROM Sync.** One card per system (PSX, GBA, ...) with a mode you tap to change: **Auto-sync** (the handheld keeps itself up to date), **On demand** (nothing downloads until you ask; this is where every system starts) or **Off**. Also Wi-Fi only (on by default), Only while charging (off by default), a place to write rules for files to skip, and two lists: games you removed on this device, and games you chose to keep on this device only.
-- **Settings > Library > Server Library.** Browse everything on the PC by system, search by name (typos are forgiven), tick games, and press **Get**. It shows each game's size, whether it is already on the handheld, and how much space is free before anything downloads. **Fetch Missing** downloads every game of a system the handheld lacks; **Sync This System** also sends your new games up. Downloads run one at a time, can be paused, resumed or cancelled, and carry on in the background. They pause by themselves while you play a game.
+- **Library > ROM Sync > Sync Settings.** One row per system (PSX, GBA, ...) with a mode you change with left and right: **Auto-sync** (the handheld keeps itself up to date), **On demand** (nothing downloads until you ask; this is where every system starts) or **Off**. Also Wi-Fi only (on by default), Only while charging (off by default), a place to write rules for files to skip, and two lists: games you removed on this device, and games you chose to keep on this device only.
+- **Library > ROM Sync > Server Library.** Browse everything on the PC by system, search by name (typos are forgiven), tick games, and press **Get**. It shows each game's size, whether it is already on the handheld, and how much space is free before anything downloads. **Fetch Missing** downloads every game of a system the handheld lacks; **Sync This System** also sends your new games up. Downloads run one at a time, can be paused, resumed or cancelled, and carry on in the background. They pause by themselves while you play a game.
 - **Small games first.** When many files wait, the smallest games go first (a game's discs and tracks stay together, and a `.cue` never arrives before its tracks) (downloads before uploads). A big disc image that is already running steps aside now and then so small games are not stuck behind it ("Paused for smaller files"); it carries on from where it stopped.
 - **Ignore from the Server Library.** Tick games and press **Ignore**: they stop syncing on this handheld (they show as HIDDEN; Show Hidden lists them). Save files (`.srm`), save states (`.state`, `.state1`, ...) and slot's `.before-slot` backups are never synced as ROMs.
 - **Systems only on the handheld** (for example PS2 when the PC has no PS2 folder yet) appear in the Server Library with 0 games, so **Sync This System** can send them up.
-- Tapping a system card on the ROM Sync page says what changed and offers **UNDO**. When the server is busy finishing an earlier upload of a file, the icon shows a pause, not a red cross, and it tries again.
-- **Settings > Library > Clean Up ROMs.** Lists games on the handheld that the PC no longer has, so you can choose what to remove. Nothing is removed unless you tick it.
+- Each system is a row on the ROM Sync page: left and right change its mode, and the same keys change it back. When the server is busy finishing an earlier upload of a file, the icon shows a pause, not a red cross, and it tries again.
+- **Library > ROM Sync > Clean Up ROMs.** Lists games on the handheld that the PC no longer has, so you can choose what to remove. Nothing is removed unless you tick it.
 - **A small icon in the status bar** while something downloads or uploads.
 - **On the PC:** a web page at `/roms/` on your server (search, direct download links, and what each handheld is doing), and a command line tool, `slot-roms`, that can list and fetch games to the PC and can ask a handheld to download a game.
 
@@ -34,7 +34,7 @@ Your games normally sit in folders on your PC and on each handheld, and you copy
 ## Setting it up
 1. Set up Cloud Saves first (same server address, user and password; ROM Sync has no separate account). See `docs/cloud-saves.md`.
 2. On the PC, start the server pointing at your ROM folder (`tools/save-server/README.md`).
-3. In slot, open Settings > Library > ROM Sync, then Server Library.
+3. In slot, open Library > ROM Sync > Sync Settings, then Server Library.
 
 ---
 
