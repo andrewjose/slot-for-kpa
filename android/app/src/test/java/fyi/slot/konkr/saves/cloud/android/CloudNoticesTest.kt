@@ -51,7 +51,7 @@ class CloudNoticesTest {
             CancelToken.Reason.values().map { CloudNotices.syncStopped(it, 120_000L) } +
             listOf(
                 CloudNotices.ejectFirst(), CloudNotices.alreadyRunning(), CloudNotices.firstSyncFirst(),
-                CloudNotices.cleanUpRunning(), CloudNotices.pullFailed("the copy is empty"),
+                CloudNotices.cleanUpRunning(), CloudNotices.cancelLater(), CloudNotices.pullFailed("the copy is empty"),
                 CloudNotices.restoreFailed("download failed"), CloudUiText.needsChoiceToast(),
                 CloudUiText.resolved(ResolveResult.Stale, longTitle, Resolution.KeepCloud),
                 CloudUiText.resolved(ResolveResult.Failed("a game is running"), longTitle, Resolution.KeepCloud),

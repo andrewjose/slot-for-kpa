@@ -272,6 +272,17 @@ class CloudPagesTest {
         assertFalse(view().let { CloudPages.main({ it }, mainActs).content().extras.any { e -> e.word == "Cancel Sync" } })
         assertTrue(p.content().rows.any { it.kind == RowKind.BUSY })
         sound(p)
+        // Review finding 11: nothing offers to cancel an answer that is being applied, whatever else runs.
+        for (syncing in listOf(true, false)) {
+            v = view(choices = 1, applying = true, syncing = syncing)
+            session.update()
+            assertEquals(emptyList<String>(), session.content!!.extras.map { it.word })
+            done.clear()
+            session.key(PageInput.A)
+            session.key(PageInput.X)
+            assertEquals(emptyList<String>(), done)
+            sound(p)
+        }
         v = view(choices = 1, applying = true, warnings = listOf("a", "b"))
         assertFalse(p.content().rows.last().enabled)
         assertEquals("2, see Help", p.content().rows[2].value)
@@ -280,6 +291,15 @@ class CloudPagesTest {
         for ((label, does) in listOf("SYNC NOW" to "sync", "TEST CONNECTION" to "test", "SERVER AND LOGIN" to "account", "OPTIONS" to "options")) {
             press(p, label); assertEquals(listOf(does), done)
         }
+    }
+
+    @Test fun onlyWorkThatMayStopOffersCancel() {
+        fun words(p: SlotPage) = p.content().also { sound(p) }.extras.map { it.word }
+        assertEquals(emptyList<String>(), words(CloudPages.applying("CHOOSE A SAVE", "q")))
+        assertEquals("APPLYING YOUR CHOICE", CloudPages.applying("CHOOSE A SAVE", "q").content().rows.single().label)
+        assertEquals(listOf("Cancel Sync"), words(CloudPages.progress("CLOUD SAVES", "SYNCING", cancel = {})))
+        assertEquals(listOf("Cancel"), words(CloudPages.progress("PULL THIS SAVE", "W", cancel = {}, cancelWord = "Cancel")))
+        assertEquals(listOf("Cancel"), words(CloudPages.copies(CloudPages.Copies(game), "", t, { false }, {}, {}, {})))
     }
 
     @Test fun notesOfTheCloudSavesPageFit() {
@@ -292,7 +312,8 @@ class CloudPagesTest {
         assertEquals("First sync pending: Sync Now shows its plan.", note(ok, first = true))
         val all = SyncMode.values().map { note(ok, mode = it) } + listOf(note("http://pc.ts.net"), note("ftp://pc"), note("https://a:b@pc/")) +
             listOf(true, false).flatMap { listOf(CloudUiText.waitNote(it), CloudUiText.statesNote(it), CloudUiText.pauseNote(it)) } +
-            SyncTimeouts.CHOICES.map { CloudUiText.timeoutNote(it) } + CloudUiText.BUDGET_NOTE + CloudUiText.UNDO_NOTE
+            SyncTimeouts.CHOICES.map { CloudUiText.timeoutNote(it) } + CloudUiText.BUDGET_NOTE + CloudUiText.UNDO_NOTE +
+            CloudUiText.RUNNING_NOTE + CloudUiText.APPLYING_NOTE
         for (n in all) assertTrue("$n", PageContent.wrappedLines(n, PageContent.NOTE_CHARS) <= 2)
     }
 

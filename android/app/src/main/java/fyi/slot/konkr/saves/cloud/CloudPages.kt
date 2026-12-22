@@ -64,7 +64,11 @@ internal object CloudPages {
         else if (v.warnings.size > 1) info("WARNINGS", "${v.warnings.size}, see Help")
         // The row stays, so the cursor does too, and does nothing meanwhile. Cancel is on X, as on the progress pages:
         // a second A on SYNC NOW must not stop the sync the first one started.
-        if (v.syncing) {
+        if (v.applying) {
+            // Nothing to cancel here: it would stop the answer half-way (review finding 11).
+            busy("APPLYING YOUR CHOICE")
+            action("SYNC NOW", value = "Waiting", key = "sync", note = CloudUiText.APPLYING_NOTE) {}
+        } else if (v.syncing) {
             busy("SYNCING CLOUD SAVES")
             action("SYNC NOW", value = "Running", key = "sync", note = CloudUiText.RUNNING_NOTE) {}
             legend(PageKey.X, "Cancel Sync") { act.cancel() }
@@ -145,14 +149,22 @@ internal object CloudPages {
 
     /**
      * Work somebody waits for: a pulsing line. B leaves (the work goes on), X cancels where [cancel] is given: not a
-     * row, so that the press that started the work can't also stop it.
+     * row, so that the press that started the work can't also stop it. [cancelWord] is its word in the legend.
      */
-    fun progress(title: String, label: String, id: String = "cloud-progress", cancel: (() -> Unit)? = null, note: String = "") =
+    fun progress(title: String, label: String, id: String = "cloud-progress", cancel: (() -> Unit)? = null, note: String = "",
+                 cancelWord: String = "Cancel Sync") =
         SlotPage.question(id, title) {
             note(note)
             busy(label)
-            if (cancel != null) legend(PageKey.X, "Cancel Sync") { cancel() }
+            if (cancel != null) legend(PageKey.X, cancelWord) { cancel() }
         }
+
+    /**
+     * While an answer to a save question ([id]: that question's) is applied. No X: cancelling would stop it between
+     * the server and this device. B leaves and it goes on; the Sync Timeout still ends one that hangs.
+     */
+    fun applying(title: String, id: String) =
+        progress(title, "APPLYING YOUR CHOICE", id = id, note = "It goes on if you leave this page.")
 
     /** Something to read; B goes back. */
     fun message(title: String, text: String) = SlotPage.question("cloud-message", title) { body(text) }
@@ -340,7 +352,7 @@ internal object CloudPages {
             val lists = state.lists
             if (lists == null) {
                 busy("LOOKING AT THE CLOUD COPIES")
-                legend(PageKey.X, "Cancel Sync") { cancel() }
+                legend(PageKey.X, "Cancel") { cancel() }
                 return@menu
             }
             val free = !pulling()

@@ -1050,6 +1050,11 @@ internal class CloudSync(
                 (conflict.remoteSha != null && k.remoteSha != null && k.remoteSha != conflict.remoteSha)
             ) {
                 if (run.report.errors.isNotEmpty()) return ResolveResult.Failed(run.report.errors.first())
+                // A look cut short by the Sync Timeout or a cancel is no error of the report, and not "it changed":
+                // the question stays open.
+                CancelScope.stopped()?.let {
+                    return ResolveResult.Failed(if (it == CancelToken.Reason.TIMED_OUT) "the sync timeout was reached" else "it was cancelled")
+                }
                 forget(conflict.key)
                 return ResolveResult.Stale
             }

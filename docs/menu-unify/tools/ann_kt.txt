@@ -139,42 +139,43 @@ CU:199|Save Backups: Cloud Sync row, save name cannot be stored|E|Can't pause th
 CU:729|Sync Now while playing|E|Eject the game first
 CU:730|Sync Now with mode OFF|E|Sync mode is Off / Change it in Options
 CU:731|Sync Now without a server|E|Set the server and login first
-CU:767|Cancel Sync|N|"Cancelling the sync" ; F "No sync is running"
-CU:787|Sync stopped before it listed the server|N|"Sync cancelled" or "Sync timed out after $t" / Nothing was changed|"Timed out after <t>: press SYNC NOW to continue." / "Cancelled: press SYNC NOW to continue."
-CU:810|First sync plan ready while a game runs|E|Do the first sync first / Cloud Saves > Sync Now
-CU:813|Sync refused: playing|E|Eject the game first
-CU:814|Sync refused: one is running|F|A sync is already running
-CU:818|Sync failed|E|Couldn't sync / (cause, one line; full cause in Sync Report)
-CU:856|Background sync finished: a replaced save, then what needs the player|E|"Cloud save replaced this device's / $game. Undo in Save Backups" (kept until seen), and beside it: "$n saves need your choice" or "Sync timed out" ; N "Cloud saves: $up up, $down down / Details: Library > Saves > Cloud Saves, Y"
-CU:864|Sync the player started finished, and its report page is not shown|N|a replaced save as above, then "Cloud saves: $up up, $down down / (rest)" ; E when something failed or needs a choice
-CU:898|Restore Previous while playing|E|Eject the game first
-CU:908|Restore Previous: nothing to restore|N|No earlier save to put back / $game
-CU:937|Restore Previous done / failed|N|"Previous save restored / $game" ; E "Couldn't restore the previous save / (reason)"
-CU:1003|Sync This Game: no usable server|E|Cloud sync is off or not set up
-CU:1007|Sync This Game before the first sync|E|Do the first sync first / Cloud Saves > Sync Now
-CU:1028|Sync This Game refused: playing|E|Eject the game first
-CU:1029|refused: running|F|A sync is already running
-CU:1030|refused: first sync pending|E|Do the first sync first / Cloud Saves > Sync Now
-CU:1031|failed|E|Couldn't sync / (cause, one line)
-CU:1032|refused: first sync pending (other path)|E|as 950
-CU:1074|Cloud Copies unreadable|E|Couldn't read the cloud copies / (cause, one line)
-CU:1130|Pull while playing, or while another one runs|E|Eject the game first ; A sync is already running|`why`
-CU:1153|Pull copy needs a second OK, but the player has left the page|E|Not pulled: it needs your OK / $game
-CU:1158|Copy pulled|N|Cloud copy is on this device / Undo: Save Backups > Backups
-CU:1162|Pull failed|E|Couldn't pull it / (reason)
-CU:1185|State pulled / failed / needs a second OK after the page was left|N|"State is in slot $n / $game" ; E "Couldn't pull it / (reason)" ; E "Not pulled: it needs your OK / $game"
-CU:1328|Answer a state question while playing|E|Eject the game first
-CU:1330|Answer while Clean Up Save Names runs|E|Clean Up Save Names is running / Answer again when it has finished
-CU:1356|State question answered|N|"Kept the cloud's save state" or "Kept this device's save state" / $game ; E "$game changed meanwhile / The next sync looks again" ; E "Couldn't apply the choice / (reason)"
-CU:1374|Answer with cloud sync off|E|Cloud sync is off or not set up
-CU:1386|Save question answered|N|"Kept the cloud save", "Kept this device's save" or "Kept both, using ..." / $game ; E "$game changed meanwhile / The next sync asks again" ; E "Couldn't apply the choice / (reason)"
-CU:1465|Launch: missing save restored from the cloud|N|Cloud save restored / $game
-CU:1471|Launch: cloud restore failed|E|Couldn't restore the cloud save / (reason)
-CU:1488|Launch check: server silent|N|Cloud check skipped: no answer in $t / Your save is compared when you exit
-CU:1499|Launch check not done (five causes)|N|Cloud check skipped: $cause / Your save is compared when you exit|"Cloud check skipped (<cause>); your save is compared when you exit." causes: "server did not answer in <t>", "another sync was running", "the check failed", "sync mode is Manual", "Wait for cloud check is off"
-CU:1504|Launch: newer cloud save used|N|Using the cloud save / It changed on another device
-CU:1513|Launch: cloud save needs a choice|N|Cloud save not used: needs your choice / Library > Saves > Cloud Saves|"The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)."
-CU:1581|Launch: synced save restored|N|Cloud save restored / $game
-CU:1614|Launch: cloud save used after the ask|N|Using the cloud save / $game
-CU:1617|Launch: cloud save download failed (two sentences joined)|E|Couldn't get the cloud save / Your save is compared when you exit
-CU:1622|Launch: needs a choice (second path)|N|as 1418
+CU:794|Sync stopped before it listed the server|N|"Sync cancelled" or "Sync timed out after $t" / Nothing was changed|"Timed out after <t>: press SYNC NOW to continue." / "Cancelled: press SYNC NOW to continue."
+CU:817|First sync plan ready while a game runs|E|Do the first sync first / Cloud Saves > Sync Now
+CU:820|Sync refused: playing|E|Eject the game first
+CU:821|Sync refused: one is running|F|A sync is already running
+CU:825|Sync failed|E|Couldn't sync / (cause, one line; full cause in Sync Report)
+CU:863|Background sync finished: a replaced save, then what needs the player|E|"Cloud save replaced this device's / $game. Undo in Save Backups" (kept until seen), and beside it: "$n saves need your choice" or "Sync timed out" ; N "Cloud saves: $up up, $down down / Details: Library > Saves > Cloud Saves, Y"
+CU:871|Sync the player started finished, and its report page is not shown|N|a replaced save as above, then "Cloud saves: $up up, $down down / (rest)" ; E when something failed or needs a choice
+CU:905|Restore Previous while playing|E|Eject the game first
+CU:915|Restore Previous: nothing to restore|N|No earlier save to put back / $game
+CU:944|Restore Previous done / failed|N|"Previous save restored / $game" ; E "Couldn't restore the previous save / (reason)"
+CU:1010|Sync This Game: no usable server|E|Cloud sync is off or not set up
+CU:1014|Sync This Game before the first sync|E|Do the first sync first / Cloud Saves > Sync Now
+CU:1035|Sync This Game refused: playing|E|Eject the game first
+CU:1036|refused: running|F|A sync is already running
+CU:1037|refused: first sync pending|E|Do the first sync first / Cloud Saves > Sync Now
+CU:1038|failed|E|Couldn't sync / (cause, one line)
+CU:1039|refused: first sync pending (other path)|E|as 950
+CU:1081|Cloud Copies unreadable|E|Couldn't read the cloud copies / (cause, one line)
+CU:1140|Pull while playing, or while another one runs|E|Eject the game first ; A sync is already running|`why`
+CU:1163|Pull copy needs a second OK, but the player has left the page|E|Not pulled: it needs your OK / $game
+CU:1168|Copy pulled|N|Cloud copy is on this device / Undo: Save Backups > Backups
+CU:1172|Pull failed|E|Couldn't pull it / (reason)
+CU:1195|State pulled / failed / needs a second OK after the page was left|N|"State is in slot $n / $game" ; E "Couldn't pull it / (reason)" ; E "Not pulled: it needs your OK / $game"
+CU:1338|Answer a state question while playing|E|Eject the game first
+CU:1340|Answer while Clean Up Save Names runs|E|Clean Up Save Names is running / Answer again when it has finished
+CU:1366|State question answered|N|"Kept the cloud's save state" or "Kept this device's save state" / $game ; E "$game changed meanwhile / The next sync looks again" ; E "Couldn't apply the choice / (reason)"
+CU:1384|Answer with cloud sync off|E|Cloud sync is off or not set up
+CU:1396|Save question answered|N|"Kept the cloud save", "Kept this device's save" or "Kept both, using ..." / $game ; E "$game changed meanwhile / The next sync asks again" ; E "Couldn't apply the choice / (reason)"
+CU:1475|Launch: missing save restored from the cloud|N|Cloud save restored / $game
+CU:1481|Launch: cloud restore failed|E|Couldn't restore the cloud save / (reason)
+CU:1498|Launch check: server silent|N|Cloud check skipped: no answer in $t / Your save is compared when you exit
+CU:1509|Launch check not done (five causes)|N|Cloud check skipped: $cause / Your save is compared when you exit|"Cloud check skipped (<cause>); your save is compared when you exit." causes: "server did not answer in <t>", "another sync was running", "the check failed", "sync mode is Manual", "Wait for cloud check is off"
+CU:1514|Launch: newer cloud save used|N|Using the cloud save / It changed on another device
+CU:1523|Launch: cloud save needs a choice|N|Cloud save not used: needs your choice / Library > Saves > Cloud Saves|"The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)."
+CU:1591|Launch: synced save restored|N|Cloud save restored / $game
+CU:1624|Launch: cloud save used after the ask|N|Using the cloud save / $game
+CU:1627|Launch: cloud save download failed (two sentences joined)|E|Couldn't get the cloud save / Your save is compared when you exit
+CU:1632|Launch: needs a choice (second path)|N|as 1418
+CU:770|Cancel pressed while an answer to a save question is being applied|E|Your choice is still being applied / Cancel again when it has finished
+CU:774|Cancel Sync|N|"Cancelling the sync" ("Cancelling" on a pull page) ; F "No sync is running"

@@ -761,10 +761,17 @@ internal class CloudUi(
      */
     private fun <T> runCapped(block: () -> T): T = CloudRuns.control.run(prefs.syncTimeoutMs) { block() }
 
-    /** CANCEL SYNC: stops every cloud run in progress, in-flight requests included, and what still [waiting] in the queue. */
-    private fun cancelSync(waiting: Boolean = true) {
+    /**
+     * CANCEL SYNC: stops every cloud run in progress, in-flight requests included, and what still [waiting] in the
+     * queue. Not while an answer to a save question is one of them. UI thread.
+     */
+    private fun cancelSync(waiting: Boolean = true, what: String = "Cancelling the sync") {
+        if (applying.isNotEmpty()) {
+            toast(CloudNotices.cancelLater())
+            return
+        }
         val n = CloudRuns.control.cancelAll()
-        toast(if (n > 0 || waiting) CloudNotices.news("Cancelling the sync") else CloudNotices.flash("No sync is running"))
+        toast(if (n > 0 || waiting) CloudNotices.news(what) else CloudNotices.flash("No sync is running"))
     }
 
     /**
@@ -1056,7 +1063,7 @@ internal class CloudUi(
     /** Opens the list, or shows it again (freshly read) when it is on the way back in [flow]. */
     private fun openCopies(flow: Flow, game: LibraryGame) {
         val state = CloudPages.Copies(game)
-        val page = CloudPages.copies(state, prefs.deviceName, ::timeText, { handBusy }, { cancelSync() },
+        val page = CloudPages.copies(state, prefs.deviceName, ::timeText, { handBusy }, { cancelSync(what = "Cancelling") },
             pull = { flow.host.open(pullPage(flow, game, it, emptyList())) },
             pullState = { flow.host.open(pullStatePage(flow, game, it, unknownRom = false)) })
         flow.host.open(page)
@@ -1120,6 +1127,9 @@ internal class CloudUi(
         }, "slot-cloud-copies").apply { isDaemon = true }.start()
     }
 
+    private fun pulling(title: String): SlotPage =
+        CloudPages.progress(title, "PUTTING IT ON THIS DEVICE", cancel = { cancelSync(what = "Cancelling") }, cancelWord = "Cancel")
+
     /** A pull may start now; else says why not. Sets [handBusy] when it may. */
     private fun startPull(): Boolean {
         val why = when {
@@ -1140,7 +1150,7 @@ internal class CloudUi(
     private fun pullPage(flow: Flow, game: LibraryGame, copy: SaveCopy, reasons: List<ConflictReason>): SlotPage =
         CloudPages.pullSave(game.title, copy, reasons, ::timeText) {
             if (startPull()) {
-                val wait = CloudPages.progress("PULL THIS SAVE", "PUTTING IT ON THIS DEVICE", cancel = { cancelSync() })
+                val wait = pulling("PULL THIS SAVE")
                 flow.host.replace(wait)
                 onNet("pull a cloud copy", {
                     engine(anyMode = true)?.let { e -> runCapped { e.sync.pullCopy(game, copy, confirmed = reasons.isNotEmpty()) } }
@@ -1170,7 +1180,7 @@ internal class CloudUi(
     private fun pullStatePage(flow: Flow, game: LibraryGame, copy: StateCopy, unknownRom: Boolean): SlotPage =
         CloudPages.pullState(game.title, copy, unknownRom) {
             if (startPull()) {
-                val wait = CloudPages.progress("PULL THIS STATE", "PUTTING IT ON THIS DEVICE", cancel = { cancelSync() })
+                val wait = pulling("PULL THIS STATE")
                 flow.host.replace(wait)
                 onNet("pull a cloud state", {
                     runCapped { states.pullStateCopy(game, copy, allowUnknownRom = unknownRom) }
@@ -1337,7 +1347,7 @@ internal class CloudUi(
      */
     private fun applyingPage(flow: Flow, id: String, title: String): SlotPage {
         applying.add(id)
-        return CloudPages.progress(title, "APPLYING YOUR CHOICE", id = id, cancel = { cancelSync() }).also { flow.host.open(it) }
+        return CloudPages.applying(title, id).also { flow.host.open(it) }
     }
 
     private fun resolveState(flow: Flow, list: List<Pair<LibraryGame, StateIndex.Question>>, index: Int, keepCloud: Boolean) {

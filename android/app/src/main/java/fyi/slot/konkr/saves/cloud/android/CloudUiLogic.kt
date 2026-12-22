@@ -131,6 +131,9 @@ internal object CloudNotices {
         "Nothing was changed",
     )
 
+    /** X on a page of another run: it would stop the answer being applied too. */
+    fun cancelLater(): String = problem("Your choice is still being applied", "Cancel again when it has finished")
+
     /** A refusal: a flash would be dropped behind the "Syncing..." line and the player would think it ran. */
     fun alreadyRunning(): String = problem("A sync is already running")
 
@@ -326,6 +329,8 @@ internal object CloudUiText {
         else "Off: a launch doesn't wait; the cloud is checked in the background."
 
     const val RUNNING_NOTE = "A sync is running. X cancels it."
+
+    const val APPLYING_NOTE = "Your choice is being applied. Sync again after it."
 
     const val BUDGET_NOTE = "How long a launch waits for the cloud with Wait for Cloud Check on."
 

@@ -1512,6 +1512,45 @@ class CloudSyncTest {
         for (g in gs) assertEquals("cloud-${g.saveStem}", d.localText(g))
     }
 
+    /** An answer cut off at any request (the Sync Timeout): both copies are still somewhere, and it can be given again. */
+    @Test fun anAnswerCutOffHalfWayLosesNoCopyAndCanBeGivenAgain() {
+        for (choice in listOf(Resolution.KeepCloud, Resolution.KeepDevice, Resolution.KeepBoth(Side.CLOUD), Resolution.KeepBoth(Side.DEVICE))) {
+            var cutAt = 1
+            while (true) {
+                val d = Device()
+                d.establish("A")
+                d.local("mine", t0 + 10_000)
+                d.remote("theirs", t0 + 20_000)
+                d.done(d.syncAll())
+                val control = RunControl()
+                var n = 0
+                d.dav.fail = { _, _ -> if (++n >= cutAt) { control.cancelAll(); DavFailure.Network("Socket closed") } else null }
+                val r = control.run(0) { d.sync.resolve(d.sync.pendingConflicts().single(), choice) }
+                d.dav.fail = { _, _ -> null }
+                val at = "$choice cut at request $cutAt: $r"
+                if (n < cutAt) { assertEquals(at, ResolveResult.Done, r); break }
+                if (r != ResolveResult.Done) {
+                    assertTrue(at, r is ResolveResult.Failed) // never "it changed meanwhile"
+                    assertEquals(at, "mine", d.localText())
+                    // Cut between the upload and its check, the cloud holds the new copy and keeps the old one.
+                    val uploaded = d.remoteText() == "mine"
+                    assertTrue(at, d.remoteText() == "theirs" || uploaded && "theirs" in d.versions())
+                    assertEquals(at, 1, d.sync.pendingConflicts().size)
+                    val again = d.sync.resolve(d.sync.pendingConflicts().single(), choice)
+                    assertEquals(at, if (uploaded) ResolveResult.Stale else ResolveResult.Done, again)
+                    d.done(d.syncAll())
+                    assertTrue(at, d.sync.pendingConflicts().isEmpty())
+                }
+                val want = if (choice == Resolution.KeepCloud || choice == Resolution.KeepBoth(Side.CLOUD)) "theirs" else "mine"
+                assertEquals(at, want, d.localText())
+                assertEquals(at, want, d.remoteText())
+                d.dav.assertSafe()
+                cutAt++
+            }
+            assertTrue("$choice made no request", cutAt > 1)
+        }
+    }
+
     @Test fun aStopBetweenTheSrmAndItsRtcInstallsNeitherOfThePair() {
         val d = Device()
         d.remote("cloud-srm", t0)
