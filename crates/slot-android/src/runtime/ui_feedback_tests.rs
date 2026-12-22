@@ -957,15 +957,13 @@ fn settings_pages_place_the_bar_by_their_own_row_count() {
 fn library_redo_all_labels_asks_android() {
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
-    assert_eq!(MENU_TEXT[LIBRARY_ROWS[6]], "Redo All Labels");
-    engine.overlay = ShelfOverlay::Library { row: 5 };
-    engine.handle(Input::Key(20, true));
-    engine.handle(Input::Key(20, false));
-    assert_eq!(engine.overlay, ShelfOverlay::Library { row: 6 });
-    assert_eq!(engine.menu_cursor(), (2, 6, LIBRARY_ROWS.len()));
+    assert_eq!(MENU_TEXT[LIBRARY_ROWS[5]], "Redo All Labels");
+    engine.overlay = ShelfOverlay::Library { row: 4 };
+    press(&mut engine, 20);
+    assert_eq!(engine.overlay, ShelfOverlay::Library { row: 5 });
+    assert_eq!(engine.menu_cursor(), (2, 5, LIBRARY_ROWS.len()));
     UI_ACTION.lock().unwrap().clear();
-    engine.handle(Input::Key(96, true));
-    engine.handle(Input::Key(96, false));
+    press(&mut engine, 96);
     assert!(UI_ACTION.lock().unwrap().contains(&50), "Android asks: keep his picks or not");
     assert_eq!(engine.overlay, ShelfOverlay::None);
 }
@@ -1286,62 +1284,167 @@ fn neo_geo_pocket_and_wonderswan_pages() {
     assert!(crate::runtime::handheld_core_60hz_for_display(75.47, 0.0));
 }
 
-#[test]
-fn library_save_rows_push_their_actions_and_older_rows_keep_theirs() {
-    let _surface = slot_gfx::TestEgl::new();
-    let mut engine = Engine::new(0, None).unwrap();
-    assert_eq!(MENU_TEXT[170], "Export Saves");
-    assert_eq!(MENU_TEXT[171], "Import Saves");
-    assert_eq!(MENU_TEXT[172], "Save Backups");
-    assert_eq!(MENU_TEXT[173], "Cloud Saves");
-    assert_eq!(MENU_TEXT[174], "Clean Up Save Names");
-    assert_eq!(MENU_TEXT[175], "ROM Sync");
-    assert_eq!(MENU_TEXT[176], "Server Library");
-    assert_eq!(MENU_TEXT[177], "Clean Up ROMs");
-    assert_eq!(MENU_TEXT.len(), 182);
-    assert_eq!(LIBRARY_ROWS.len(), 14);
-    assert_eq!(&LIBRARY_ROWS[7..], &[170, 171, 173, 174, 175, 176, 177]);
-    // Refresh Library is the first row; Share Saves is LIBRARY_SHARE_ROW.
-    assert_eq!(MENU_TEXT[LIBRARY_ROWS[0]], "Refresh Library");
-    assert_eq!(MENU_TEXT[LIBRARY_ROWS[LIBRARY_SHARE_ROW]], "Share Core Saves");
-    // Share Saves toggles in place and keeps its overlay; the others close it.
-    let expected = [(0, 2), (1, 1), (2, 4), (3, 5), (4, 6), (6, 50), (7, 55), (8, 56), (9, 57), (10, 59),
-        (11, 61), (12, 62), (13, 63)];
-    for (row, action) in expected {
-        engine.overlay = ShelfOverlay::Library { row };
-        UI_ACTION.lock().unwrap().clear();
-        engine.handle(Input::Key(96, true));
-        engine.handle(Input::Key(96, false));
-        let pushed = UI_ACTION.lock().unwrap().clone();
-        assert!(pushed.contains(&action), "row {row} pushes {action}, got {pushed:?}");
-        assert_eq!(engine.overlay, ShelfOverlay::None);
-    }
-    engine.overlay = ShelfOverlay::Library { row: LIBRARY_SHARE_ROW };
+fn library_row_texts(rows: &[usize]) -> Vec<&'static str> {
+    rows.iter().map(|&row| MENU_TEXT[row]).collect()
+}
+
+/// Presses A on one row and returns what Android was asked to do.
+fn library_a(engine: &mut Engine, overlay: ShelfOverlay) -> Vec<i32> {
+    engine.overlay = overlay;
     UI_ACTION.lock().unwrap().clear();
-    engine.handle(Input::Key(96, true));
-    assert!(UI_ACTION.lock().unwrap().contains(&17));
-    // The longer list scrolls: moving down from the last row wraps to the first.
-    engine.overlay = ShelfOverlay::Library { row: 13 };
-    assert_eq!(engine.menu_cursor(), (2, 13, 14));
-    engine.handle(Input::Key(20, true));
-    engine.handle(Input::Key(20, false));
-    assert_eq!(engine.overlay, ShelfOverlay::Library { row: 0 });
-    assert_eq!(crate::controls::scroll_offset(13, LIBRARY_ROWS.len()),
-        crate::controls::scroll_offset(13, 14));
+    press(engine, 96);
+    UI_ACTION.lock().unwrap().iter().copied().collect()
 }
 
 #[test]
-fn library_rom_sync_rows_map_to_actions_61_to_63() {
-    assert_eq!(MENU_TEXT.len(), 182);
-    assert_eq!(LIBRARY_ROWS.len(), 14);
-    assert_eq!((ROM_SYNC_ACTION, SERVER_LIBRARY_ACTION, CLEAN_UP_ROMS_ACTION), (61, 62, 63));
-    // Existing rows keep their place and the new ones come last.
-    assert_eq!(MENU_TEXT[LIBRARY_ROWS[0]], "Refresh Library");
-    assert_eq!(MENU_TEXT[LIBRARY_ROWS[LIBRARY_SHARE_ROW]], "Share Core Saves");
-    assert_eq!(MENU_TEXT[LIBRARY_ROWS[10]], "Clean Up Save Names");
-    assert_eq!(MENU_TEXT[LIBRARY_ROWS[11]], "ROM Sync");
-    assert_eq!(MENU_TEXT[LIBRARY_ROWS[12]], "Server Library");
-    assert_eq!(MENU_TEXT[LIBRARY_ROWS[13]], "Clean Up ROMs");
+fn library_pages_have_their_rows() {
+    assert_eq!(library_row_texts(&LIBRARY_ROWS), ["Refresh Library", "ROM Folder",
+        "BIOS Folder", "Saves", "ROM Sync", "Redo All Labels"]);
+    assert_eq!(library_row_texts(&SAVES_ROWS), ["Cloud Saves", "Export Saves", "Import Saves",
+        "Save Folder", "Save State Folder", "Share Core Saves", "Clean Up Save Names"]);
+    assert_eq!(library_row_texts(&ROM_SYNC_ROWS),
+        ["Sync Settings", "Server Library", "Clean Up ROMs"]);
+    assert_eq!(MENU_TEXT[SAVES_HEADING], "SAVES");
+    assert_eq!(MENU_TEXT[ROM_SYNC_HEADING], "ROM SYNC");
+    assert_eq!(MENU_TEXT[LIBRARY_ROWS[LIBRARY_SAVES_ROW]], "Saves");
+    assert_eq!(MENU_TEXT[LIBRARY_ROWS[LIBRARY_ROM_SYNC_ROW]], "ROM Sync");
+    assert_eq!(MENU_TEXT[SAVES_ROWS[SAVES_SHARE_ROW]], "Share Core Saves");
+}
+
+#[test]
+fn every_library_row_sends_its_old_ui_action() {
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    for (row, action) in [(0, 2), (1, 1), (2, 4), (5, 50)] {
+        assert_eq!(library_a(&mut engine, ShelfOverlay::Library { row }), [action]);
+        assert_eq!(engine.overlay, ShelfOverlay::None);
+    }
+    for (row, action) in [(0, 57), (1, 55), (2, 56), (3, 5), (4, 6), (6, 59)] {
+        assert_eq!(library_a(&mut engine, ShelfOverlay::LibrarySaves { row }), [action]);
+        assert_eq!(engine.overlay, ShelfOverlay::None);
+    }
+    for (row, action) in [(0, 61), (1, 62), (2, 63)] {
+        assert_eq!(library_a(&mut engine, ShelfOverlay::LibraryRomSync { row }), [action]);
+        assert_eq!(engine.overlay, ShelfOverlay::None);
+    }
+}
+
+#[test]
+fn library_sub_pages_open_at_the_top_and_b_returns_to_their_row() {
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    for (row, page) in [(LIBRARY_SAVES_ROW, ShelfOverlay::LibrarySaves { row: 0 }),
+        (LIBRARY_ROM_SYNC_ROW, ShelfOverlay::LibraryRomSync { row: 0 })] {
+        assert!(library_a(&mut engine, ShelfOverlay::Library { row }).is_empty());
+        assert_eq!(engine.overlay, page);
+        press(&mut engine, 20);
+        press(&mut engine, 97);
+        assert_eq!(engine.overlay, ShelfOverlay::Library { row });
+        // Select closes the whole menu, as on the Library page.
+        engine.overlay = page;
+        press(&mut engine, 108);
+        assert_eq!(engine.overlay, ShelfOverlay::None);
+    }
+    engine.overlay = ShelfOverlay::Library { row: LIBRARY_SAVES_ROW };
+    press(&mut engine, 97);
+    assert_eq!(engine.overlay, ShelfOverlay::Menu { row: 0 });
+}
+
+#[test]
+fn library_pages_wrap_up_and_down() {
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    let pages: [(fn(usize) -> ShelfOverlay, u8, usize); 3] = [
+        (|row| ShelfOverlay::Library { row }, 2, 6),
+        (|row| ShelfOverlay::LibrarySaves { row }, 44, 7),
+        (|row| ShelfOverlay::LibraryRomSync { row }, 45, 3),
+    ];
+    for (page, kind, rows) in pages {
+        engine.overlay = page(0);
+        press(&mut engine, 19);
+        assert_eq!(engine.overlay, page(rows - 1));
+        assert_eq!(engine.menu_cursor(), (kind, rows - 1, rows));
+        press(&mut engine, 20);
+        assert_eq!(engine.overlay, page(0));
+    }
+}
+
+#[test]
+fn share_core_saves_toggles_in_place_and_only_it_shows_the_change_legend() {
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    let share = ShelfOverlay::LibrarySaves { row: SAVES_SHARE_ROW };
+    for code in [21, 22, 96] {
+        engine.overlay = share;
+        UI_ACTION.lock().unwrap().clear();
+        press(&mut engine, code);
+        assert_eq!(UI_ACTION.lock().unwrap().iter().copied().collect::<Vec<i32>>(), [17]);
+        assert_eq!(engine.overlay, share);
+    }
+    // Left and right do nothing on the other rows.
+    UI_ACTION.lock().unwrap().clear();
+    engine.overlay = ShelfOverlay::LibrarySaves { row: 0 };
+    press(&mut engine, 21);
+    press(&mut engine, 22);
+    assert!(UI_ACTION.lock().unwrap().is_empty());
+
+    let change = engine.settings_hints.iter().map(|hint| hint.0).collect::<Vec<_>>();
+    let select = engine.menu_hints.iter().map(|hint| hint.0).collect::<Vec<_>>();
+    assert_ne!(change, select);
+    let mut check = |overlay: ShelfOverlay| {
+        engine.overlay = overlay;
+        let mut out = Vec::new();
+        engine.draw_overlay(&mut out);
+        let drawn = |tex| out.iter().any(|d| matches!(d, Draw::Tex { tex: t, .. } if *t == tex));
+        let changes = overlay == share;
+        assert_eq!(change.iter().all(|&t| drawn(t)), changes, "{overlay:?}");
+        assert_eq!(select.iter().all(|&t| drawn(t)), !changes, "{overlay:?}");
+        // The ON / OFF value is on the Saves page only.
+        let value = drawn(engine.setting_values[4].0) || drawn(engine.setting_values[5].0);
+        assert_eq!(value, matches!(overlay, ShelfOverlay::LibrarySaves { .. }), "{overlay:?}");
+    };
+    for row in 0..LIBRARY_ROWS.len() { check(ShelfOverlay::Library { row }); }
+    for row in 0..SAVES_ROWS.len() { check(ShelfOverlay::LibrarySaves { row }); }
+    for row in 0..ROM_SYNC_ROWS.len() { check(ShelfOverlay::LibraryRomSync { row }); }
+}
+
+#[test]
+fn menu_text_keeps_its_old_indices() {
+    // The table is addressed by index: entries are appended, never moved.
+    const OLD: [&str; 182] = [
+        "MENU", "Library", "Cart Studio", "RetroAchievements", "A Select     B Back", "LIBRARY",
+        "Choose ROM Folder", "Choose Save Folder", "Choose Save State Folder", "Refresh Library",
+        "RetroArch core folders", "CART STUDIO", "A: Open Cart Studio", "RETROACHIEVEMENTS",
+        "A: RA account / sign in", "SELECT CORE", "mGBA", "gpSP", "A Confirm     B Back",
+        "GAME MENU", "Resume", "Save and Eject", "Save States", "A Select     B Back",
+        "Choose BIOS Folder", "Settings", "SETTINGS", "Fast Forward", "Fast Forward Sound",
+        "Color Correction", "Rumble", "About", "SCREEN", "GAMEPLAY", "GBA Shader",
+        "GB / GBC Shader", "GB Palette", "Rewind", "X/Y Buttons", "Auto Save on Eject", "", "", "",
+        "Import Wallpaper", "", "Delete Wallpaper", "", "", "Apps", "Emulation", "EMULATION",
+        "Show Stats", "Frame pacing", "STANDARD", "RESPONSIVE", "Run-Ahead", "GAME EMULATION",
+        "Reset to global", "Status Bar", "STATUS BAR", "Wi-Fi", "Bluetooth", "App Integrations",
+        "Wi-Fi Icon", "Bluetooth Icon", "App Icons", "Multiplayer", "End Link", "", "", "", "", "",
+        "", "", "", "", "", "Eject to play solo", "Share Core Saves", "", "Interface", "INTERFACE",
+        "Wallpaper", "Wallpaper Tint", "Theme", "Recents", "Game Titles", "GBC Shader", "GB Shader",
+        "Bezel", "Game Boy Advance", "Game Boy Color", "Game Boy", "SOFTWARE UPDATE",
+        "Check for Updates", "Release Notes", "Download & Install", "Automatic Checks",
+        "Up to date", "New update available", "Checking for updates", "Downloading update",
+        "Unable to check", "OFF", "ON", "Update available", "SOFTWARE UPDATE  >",
+        "INSTALLED VERSION", "AVAILABLE VERSION", "Install Update", "UP TO DATE", "CHECKING...",
+        "CHECK FAILED", "DOWNLOADING...", "AVAILABLE", "Time Format", "SYSTEMS", "Default Core",
+        "Sun", "Screen Size", "NES", "Super Nintendo", "Mega Drive", "Shader", "Controls",
+        "Frame Blending", "Clock & Battery", "Icons", "Wi-Fi & Bluetooth", "Apps", "LCD Effect",
+        "Dither Blending", "Shelf", "Cheats", "PlayStation", "TurboGrafx-CD", "Change Disc",
+        "Black Frames", "BLACK FRAMES", "Brightness", "Dark Level", "Dark Frames", "Sensitivity",
+        "Orientation", "PS1 Controller", "PS1 Vibration", "PS1 Memory Card 1", "PS1 Memory Card 2",
+        "Curvature", "Redo All Labels", "Reset to Fresh Install", "Rewind Style",
+        "Lower Screen (Thor)", "Screen Timeout", "Neo Geo", "Band Colour", "System", "Region",
+        "Next Disk Side", "Switch Disk", "Debug Log", "Save Log", "Clear Log", "Previous Versions",
+        "Neo Geo Pocket", "WonderSwan", "Language", "Palette", "Audio Filter", "Export Saves",
+        "Import Saves", "Save Backups", "Cloud Saves", "Clean Up Save Names", "ROM Sync",
+        "Server Library", "Clean Up ROMs", "SAVE FAILED", "Retry", "Cancel", "Eject Without Saving",
+    ];
+    assert_eq!(&MENU_TEXT[..182], &OLD[..]);
 }
 
 #[test]
