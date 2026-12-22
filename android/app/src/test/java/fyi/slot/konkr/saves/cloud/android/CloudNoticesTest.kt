@@ -7,7 +7,9 @@ import fyi.slot.konkr.saves.cloud.CancelToken
 import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.NotCheckedWhy
 import fyi.slot.konkr.saves.cloud.PreviousSave
+import fyi.slot.konkr.saves.cloud.Resolution
 import fyi.slot.konkr.saves.cloud.ResolveResult
+import fyi.slot.konkr.saves.cloud.Side
 import fyi.slot.konkr.saves.cloud.CloudStates
 import fyi.slot.konkr.saves.cloud.StateReport
 import fyi.slot.konkr.saves.cloud.SyncMode
@@ -51,10 +53,10 @@ class CloudNoticesTest {
                 CloudNotices.ejectFirst(), CloudNotices.alreadyRunning(), CloudNotices.firstSyncFirst(),
                 CloudNotices.cleanUpRunning(), CloudNotices.pullFailed("the copy is empty"),
                 CloudNotices.restoreFailed("download failed"), CloudUiText.needsChoiceToast(),
-                CloudUiText.resolved(ResolveResult.Stale, longTitle),
-                CloudUiText.resolved(ResolveResult.Failed("a game is running"), longTitle),
-                CloudUiText.stateResolved(CloudStates.StateResolve.Stale, longTitle),
-                CloudUiText.stateResolved(CloudStates.StateResolve.Failed("a game is running"), longTitle),
+                CloudUiText.resolved(ResolveResult.Stale, longTitle, Resolution.KeepCloud),
+                CloudUiText.resolved(ResolveResult.Failed("a game is running"), longTitle, Resolution.KeepCloud),
+                CloudUiText.stateResolved(CloudStates.StateResolve.Stale, longTitle, true),
+                CloudUiText.stateResolved(CloudStates.StateResolve.Failed("a game is running"), longTitle, true),
                 CloudUiText.restorePreviousResult(PreviousSave.Result.Failed("a game is running"), longTitle),
             )
         for (wire in wires) {
@@ -68,8 +70,8 @@ class CloudNoticesTest {
     @Test fun confirmationsKeepTheTitleWithinALine() {
         val wires = listOf(
             CloudNotices.restored(longTitle), CloudNotices.using(longTitle), CloudNotices.stateInSlot("9", longTitle),
-            CloudUiText.resolved(ResolveResult.Done, longTitle),
-            CloudUiText.stateResolved(CloudStates.StateResolve.Done, longTitle),
+            CloudUiText.resolved(ResolveResult.Done, longTitle, Resolution.KeepCloud),
+            CloudUiText.stateResolved(CloudStates.StateResolve.Done, longTitle, true),
             CloudUiText.restorePreviousResult(PreviousSave.Result.NoPrevious, longTitle),
         )
         for (wire in wires) {
@@ -78,7 +80,17 @@ class CloudNoticesTest {
             assertTrue("news about a save is kept: $wire", n.kept)
             fits(n)
         }
-        assertEquals("Zelda's save state", parse(CloudUiText.stateResolved(CloudStates.StateResolve.Done, "Zelda")).hint)
+    }
+
+    @Test fun anAppliedAnswerSaysWhichCopyWasKept() {
+        for ((choice, title) in listOf(
+            Resolution.KeepCloud to "Kept the cloud save", Resolution.KeepDevice to "Kept this device's save",
+            Resolution.KeepBoth(Side.CLOUD) to "Kept both, using the cloud save",
+            Resolution.KeepBoth(Side.DEVICE) to "Kept both, using this device's save",
+        )) assertEquals(Notice(NoticeKind.NOTICE, title, "Zelda", kept = true), parse(CloudUiText.resolved(ResolveResult.Done, "Zelda", choice)))
+        for ((cloud, title) in listOf(true to "Kept the cloud's save state", false to "Kept this device's save state"))
+            assertEquals(Notice(NoticeKind.NOTICE, title, "Zelda", kept = true),
+                parse(CloudUiText.stateResolved(CloudStates.StateResolve.Done, "Zelda", cloud)))
     }
 
     private fun replacedReport(vararg titles: String) = SyncReport().apply {

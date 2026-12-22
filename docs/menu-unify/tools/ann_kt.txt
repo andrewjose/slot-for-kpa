@@ -165,9 +165,9 @@ CU:1162|Pull failed|E|Couldn't pull it / (reason)
 CU:1185|State pulled / failed / needs a second OK after the page was left|N|"State is in slot $n / $game" ; E "Couldn't pull it / (reason)" ; E "Not pulled: it needs your OK / $game"
 CU:1328|Answer a state question while playing|E|Eject the game first
 CU:1330|Answer while Clean Up Save Names runs|E|Clean Up Save Names is running / Answer again when it has finished
-CU:1356|State question answered|N|"Done / $game's save state" ; "It changed meanwhile / The next sync looks again" ; E "Couldn't apply the choice / (reason)"
+CU:1356|State question answered|N|"Kept the cloud's save state" or "Kept this device's save state" / $game ; E "$game changed meanwhile / The next sync looks again" ; E "Couldn't apply the choice / (reason)"
 CU:1374|Answer with cloud sync off|E|Cloud sync is off or not set up
-CU:1386|Save question answered|N|"Done / $game" ; "It changed meanwhile / The next sync asks again" ; E "Couldn't apply the choice / (reason)"
+CU:1386|Save question answered|N|"Kept the cloud save", "Kept this device's save" or "Kept both, using ..." / $game ; E "$game changed meanwhile / The next sync asks again" ; E "Couldn't apply the choice / (reason)"
 CU:1465|Launch: missing save restored from the cloud|N|Cloud save restored / $game
 CU:1471|Launch: cloud restore failed|E|Couldn't restore the cloud save / (reason)
 CU:1488|Launch check: server silent|N|Cloud check skipped: no answer in $t / Your save is compared when you exit

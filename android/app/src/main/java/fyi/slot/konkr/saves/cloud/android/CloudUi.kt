@@ -1353,7 +1353,7 @@ internal class CloudUi(
                 CloudStates.StateResolve.Failed(x.javaClass.simpleName)
             }
             Log.i(TAG, scrub("Cloud saves: state of ${game.title} -> ${if (keepCloud) "cloud" else "this device"}: $r"))
-            toast(CloudNotices.redacted(CloudUiText.stateResolved(r, game.title), ::scrub))
+            toast(CloudNotices.redacted(CloudUiText.stateResolved(r, game.title, keepCloud), ::scrub))
             engine(anyMode = true)?.let { CloudStatusHub.machine.setPending(pendingCount(it.sync)) }
         }) {
             applying.remove(id)
@@ -1383,7 +1383,7 @@ internal class CloudUi(
                 }
                 CloudStatusHub.machine.setPending(pendingCount(e.sync))
                 Log.i(TAG, scrub("Cloud saves: ${c.game.title} ${c.key.ext} -> $resolution: $r"))
-                toast(CloudNotices.redacted(CloudUiText.resolved(r, c.game.title), ::scrub))
+                toast(CloudNotices.redacted(CloudUiText.resolved(r, c.game.title, resolution), ::scrub))
                 r
             }
         }) { r ->

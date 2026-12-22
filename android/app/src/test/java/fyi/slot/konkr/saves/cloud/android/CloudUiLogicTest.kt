@@ -399,7 +399,7 @@ class CloudUiLogicTest {
         val (d, c) = CloudUiText.stateQuestionCards(q, "KPA") { "T$it" }
         assertEquals(listOf("THIS DEVICE'S STATE (KPA)", "Made T5 · 2 KiB"), d)
         assertEquals(listOf("CLOUD STATE (from Odin)", "Made T7 · 4 KiB"), c)
-        val stale = Notice.parse(CloudUiText.stateResolved(fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Stale, "Zelda"))
+        val stale = Notice.parse(CloudUiText.stateResolved(fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Stale, "Zelda", true))
         assertEquals(NoticeKind.PROBLEM, stale.kind)
         assertEquals("Zelda changed meanwhile", stale.title)
         assertTrue(stale.hint.contains("next sync"))

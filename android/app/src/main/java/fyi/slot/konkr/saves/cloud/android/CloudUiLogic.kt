@@ -27,7 +27,9 @@ import fyi.slot.konkr.saves.cloud.MiniHttp
 import fyi.slot.konkr.saves.cloud.PreconditionProbe
 import fyi.slot.konkr.saves.cloud.RemoteCheck
 import fyi.slot.konkr.saves.cloud.SyncMode
+import fyi.slot.konkr.saves.cloud.Resolution
 import fyi.slot.konkr.saves.cloud.ResolveResult
+import fyi.slot.konkr.saves.cloud.Side
 import fyi.slot.konkr.saves.cloud.SyncOutcome
 import fyi.slot.konkr.saves.cloud.SyncReport
 import fyi.slot.konkr.saves.cloud.StateReport
@@ -579,9 +581,9 @@ internal object CloudUiText {
         return device to cloud
     }
 
-    fun stateResolved(r: fyi.slot.konkr.saves.cloud.CloudStates.StateResolve, title: String): String = when (r) {
+    fun stateResolved(r: fyi.slot.konkr.saves.cloud.CloudStates.StateResolve, title: String, keepCloud: Boolean): String = when (r) {
         fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Done ->
-            CloudNotices.news("Done", CloudNotices.fit(title, suffix = "'s save state"))
+            CloudNotices.news(if (keepCloud) "Kept the cloud's save state" else "Kept this device's save state", CloudNotices.fit(title))
         fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Stale ->
             CloudNotices.problem(CloudNotices.fit(title, suffix = " changed meanwhile"), "The next sync looks again")
         is fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Failed ->
@@ -713,12 +715,20 @@ internal object CloudUiText {
         "WARNING: this server ignores conditional uploads: only new saves are added, nothing is replaced " +
             "(use save_server.py)."
 
-    fun resolved(result: ResolveResult, title: String): String = when (result) {
-        ResolveResult.Done -> CloudNotices.news("Done", CloudNotices.fit(title))
+    fun resolved(result: ResolveResult, title: String, choice: Resolution): String = when (result) {
+        ResolveResult.Done -> CloudNotices.news(kept(choice), CloudNotices.fit(title))
         ResolveResult.Stale ->
             CloudNotices.problem(CloudNotices.fit(title, suffix = " changed meanwhile"), "The next sync asks again")
         is ResolveResult.Failed ->
             CloudNotices.problem("Couldn't apply the choice", CloudNotices.gameReason(title, result.message))
+    }
+
+    /** Which copy is in use now. */
+    private fun kept(choice: Resolution): String = when (choice) {
+        Resolution.KeepCloud -> "Kept the cloud save"
+        Resolution.KeepDevice -> "Kept this device's save"
+        is Resolution.KeepBoth ->
+            if (choice.winner == Side.CLOUD) "Kept both, using the cloud save" else "Kept both, using this device's save"
     }
 
     /** G2: the conflict dialog's / report's button. */
