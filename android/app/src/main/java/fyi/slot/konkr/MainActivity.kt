@@ -3223,6 +3223,16 @@ open class MainActivity : Activity() {
 
     private fun newFolderHost() = SlotPageHost(this).also { folderHost = it }
 
+    private var folderPickerAt = 0L
+
+    /** From a folder page, which stays up: a double press must not open two pickers. */
+    private fun pickOnce(open: () -> Unit) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - folderPickerAt < 1_000L) return
+        folderPickerAt = now
+        open()
+    }
+
     private fun romFolderState(): RomFolderState {
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val all = prefs.getString(ROM_ROOT, null)
@@ -3245,8 +3255,8 @@ open class MainActivity : Activity() {
         }
         val host = newFolderHost()
         host.open(ShellPages.romFolders(::romFolderState,
-            pickAll = { openRomFolderPicker() },
-            addFolder = { openRomFolderPicker(more = true) },
+            pickAll = { pickOnce { openRomFolderPicker() } },
+            addFolder = { pickOnce { openRomFolderPicker(more = true) } },
             remove = { chooseRomFolderToRemove(host) },
             oneSystem = { chooseRomSystem(host) }))
     }
@@ -3278,7 +3288,7 @@ open class MainActivity : Activity() {
         val systems = RomFolders.System.entries
         host.open(ShellPages.chooseSystem("rom-systems", systems.map { it.name to it.label }) { key ->
             val system = systems.first { it.name == key }
-            if (prefs.getString(RomFolders.key(system), null) == null) openRomFolderPicker(system)
+            if (prefs.getString(RomFolders.key(system), null) == null) pickOnce { openRomFolderPicker(system) }
             else chooseRomSystemFolder(host, system)
         })
     }
@@ -3290,7 +3300,7 @@ open class MainActivity : Activity() {
             current = {
                 romFolderName(getSharedPreferences(PREFS, MODE_PRIVATE).getString(RomFolders.key(system), null))
             },
-            another = { openRomFolderPicker(system) },
+            another = { pickOnce { openRomFolderPicker(system) } },
             useAll = {
                 val saved = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                     .remove(RomFolders.key(system)).commit()
@@ -3335,7 +3345,7 @@ open class MainActivity : Activity() {
         }
         val host = newFolderHost()
         host.open(ShellPages.saveFolder(states, { saveFolderSummary(states) },
-            allSystems = { openSharedFolderPicker(SaveFolders.requestCode(states, null)) },
+            allSystems = { pickOnce { openSharedFolderPicker(SaveFolders.requestCode(states, null)) } },
             oneSystem = { chooseFolderConsole(host, states) },
             withRoms = {
                 // Each system's folder of the ROM folder, in its core's folder
@@ -3372,7 +3382,7 @@ open class MainActivity : Activity() {
         host.open(ShellPages.chooseSystem(id, consoles.map { it.name to it.label }) { key ->
             val console = consoles.first { it.name == key }
             if (prefs.getString(SaveFolders.key(base, console), null) == null) {
-                openSharedFolderPicker(SaveFolders.requestCode(states, console))
+                pickOnce { openSharedFolderPicker(SaveFolders.requestCode(states, console)) }
             } else chooseConsoleFolder(host, states, console)
         })
     }
@@ -3387,7 +3397,7 @@ open class MainActivity : Activity() {
                 folderName(getSharedPreferences(PREFS, MODE_PRIVATE)
                     .getString(SaveFolders.key(SaveFolders.base(states), console), null))
             },
-            another = { openSharedFolderPicker(SaveFolders.requestCode(states, console)) },
+            another = { pickOnce { openSharedFolderPicker(SaveFolders.requestCode(states, console)) } },
             useAll = {
                 val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
                 val saved = prefs.edit()
