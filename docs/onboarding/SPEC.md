@@ -674,6 +674,18 @@ Agreed between packages:
   - After **every** answer to a save question (KEEP CLOUD too, and any restore of a save outside a launch) call `syncChanged(library, setOf(game))`. Never `pushAfterExit(game, true)` or `noteEject` for that: only an eject or a sleep may pair a state with a save. `touched` is remembered when that run is BUSY or stops.
   - LEAVE IT on `OTHER_ROM` and `TINY` also ends the launch page for that content.
   - `owed().downloaded` leaves out games with an open question, like `unsent` and `newer`.
+- As built in WP6, for 8 and 7b. `CloudAuto.kt` (pure, new) decides when things run; `CloudOwed.kt` what is owed; `CloudActivity.kt` (new) names every transfer on `SyncActivity`. WP8 calls, all on `cloudUi` (CU) or `cloudUi.states`:
+  - **Launch** (`loadGameFromSaf`, game loader): `saveUi.restoreOnLaunch(...)`, `CU.beforeLaunch(...)`, `states.beforeLaunch(...)` with today's arguments now return `LaunchGo` (`saves.cloud.android.LaunchGo`). On `BACK` from any of them: `stopLaunch("Save choice cancelled")` and return, the later ones not called. An exception means START.
+  - **Eject** (`drainPendingSaveFlush`, `"exited": true`, game loader, after `saveUi.onGameExited`): `CU.onGameEjected(uri, coreKey, stateWritten, saveCopied)`. It does ST1, ST7, both uploads and their retry, in every mode. `stateWritten` = the payload's `state` and both folder copies worked; `saveCopied` = the save's copy worked, or there is no save folder. Delete the calls of `CU.onGameExited` (empty now) and `states.onGameExited` (forwards to it), then both functions.
+  - **Sleep** (`"suspended": true`, game loader): `CU.onGameSuspended(uri, coreKey, stateWritten, saveCopied)`, same meaning. Not for a Link session.
+  - `onResume`: `CU.onForeground()`. `onPause`, main thread, after the suspend export is queued: `CU.onBackground()` (it holds the service). `onDestroy`: `CU.close()`.
+  - **Game over**, however it ended (crash, failed launch after BACK excluded): `CU.onGameEnded()` when `nativeIsPlaying()` falls to false. Before or after the eject hook, both work.
+  - **Library** (B1): `CU.onLibraryReady(changed)`; delete `afterLibraryScan`.
+  - **Network** callback: `CU.onNetwork()` from `onAvailable` and from every `onCapabilitiesChanged` (it ignores what did not change), `CU.onNetworkLost()` from `onLost`. The default-network callback alone does not report a VPN that slot is left out of: register one for `TRANSPORT_VPN` too.
+  - **Idle shelf**, UI thread, from the pulse: `CU.onShelfIdle()` when `mayShowPage()` holds, no page or settings screen is open and the start screen is gone. Cheap; asks KEEP SAVES IN SYNC? once per start, then makes the notification channel. Without this call there is no channel, so no keep-alive.
+  - `RomTransferGate.gameLoaded` stays WP8's own.
+  - For 7b: the ROM icon reads `RomRuntime.checking` and `RomRuntime.work(ctx)` itself, so nothing has to set `RomStatusHub.checking`; put `SyncWork.RomCheck` and `SyncWork.rom(live)` on `SyncActivity` for the NOW row and the notification.
+  - Choices made here: a cancelled run waits for the next trigger; a game whose save could not be copied (ST10) is left out of every sync until a later copy works (`CloudPrefs.isUncopied`) and is a line of WAITING FOR YOU; a mode chosen in Options starts 2 s after the last step; what a whole good run left unsent becomes a line instead of endless dots; while something is still expected, another look after 60, 120, then every 300 s; a stopped run shows the plain cloud.
 - WP10 offers `SyncKeepAlive.hold/release`, `SyncNotifier.refresh()` and `SyncUploads.run: (() -> Boolean)?`; WP6 sets the last one.
 - `RomUi`: `onForeground()`, `onNetwork()`, `onFoldersChanged()`, constructor argument `chooseRomFolder`.
 - `RomTransferGate.gameLoaded` is added by WP7 and set by WP8.
@@ -691,7 +703,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 - [x] WP5 server scripts (branch `onboard/wp5`; tested under pwsh 7 and Python on Linux, not on Windows)
 - [ ] Round 1 Checks green
 - [x] WP4 Python names (branch `onboard/wp4`)
-- [ ] WP6 cloud glue; [ ] reviewed
+- [x] WP6 cloud glue (branch `onboard/wp6`; `CloudAuto`, `CloudOwed`, pages and texts have JVM tests, the Android classes are compiled by Checks only; nothing run on a device); [ ] reviewed
 - [x] WP7 ROM glue (branch `onboard/wp7`; Android classes compiled by Checks only, nothing run on a device)
 - [ ] Round 2 Checks green
 - [ ] WP8 wiring; [ ] reviewed

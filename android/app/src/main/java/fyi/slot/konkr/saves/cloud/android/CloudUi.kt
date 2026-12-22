@@ -8,7 +8,6 @@ import android.os.Handler
 import android.os.Looper
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.saves.Candidate
-import fyi.slot.konkr.saves.CompositeSaveEvents
 import fyi.slot.konkr.saves.FileSaveStore
 import fyi.slot.konkr.saves.LaunchRestore
 import fyi.slot.konkr.saves.LibraryGame
@@ -65,7 +64,6 @@ import fyi.slot.konkr.roms.android.RomRuntime
 import fyi.slot.konkr.saves.LibraryIndex
 import fyi.slot.konkr.saves.cloud.AutoResults
 import fyi.slot.konkr.saves.cloud.AutoSyncPolicy
-import fyi.slot.konkr.saves.cloud.CancelToken
 import fyi.slot.konkr.saves.cloud.CloudIndicator
 import fyi.slot.konkr.saves.cloud.CloudKnown
 import fyi.slot.konkr.saves.cloud.CloudNow
@@ -76,7 +74,6 @@ import fyi.slot.konkr.saves.cloud.PullMissingReport
 import fyi.slot.konkr.saves.cloud.PullWanted
 import fyi.slot.konkr.saves.cloud.Reach
 import fyi.slot.konkr.saves.cloud.ReachCause
-import fyi.slot.konkr.saves.cloud.ReachFacts
 import fyi.slot.konkr.saves.cloud.ReachNetwork
 import fyi.slot.konkr.saves.cloud.StateId
 import fyi.slot.konkr.saves.cloud.SyncMode
@@ -669,18 +666,15 @@ internal class CloudUi(
     // --- WAITING FOR YOU (T6) ----------------------------------------------------------------------------
 
     private fun waitingPage(flow: Flow): SlotPage {
-        var page: SlotPage? = null
-        val made = CloudPages.waiting({ owed.waiting }) { item ->
+        return CloudPages.waiting({ owed.waiting }) { item ->
             flow.host.open(CloudPages.waitItem(item, act = { waitAction(flow, item, it) }, leave = { need ->
                 states.leave(need)
                 // Off the list at once; the recount that follows confirms it.
-                owed = Owed(owed.byItself, owed.waiting.filter { it != item }, owed.notSent, owed.late, owed.expected)
-                page?.let { flow.host.back() }
+                owed = owed.let { o -> Owed(o.byItself, o.waiting.filter { it != item }, o.notSent, o.late, o.expected, o.unsent) }
+                flow.host.back()
                 reloadMain()
             }))
         }
-        page = made
-        return made
     }
 
     private fun waitAction(flow: Flow, item: WaitItem, action: CloudPages.WaitAction) {
@@ -724,6 +718,8 @@ internal class CloudUi(
         channelMade = true
         if (!SyncNotifier.hasChannel(activity)) SyncNotifier.createChannel(activity)
     }
+
+    private val modeSettled = Runnable { modeChanged() }
 
     /** The mode is another one now. */
     private fun modeChanged() {
@@ -849,7 +845,12 @@ internal class CloudUi(
         val options = CloudPages.options(prefs, { states.syncStates }, {
             states.syncStates = it
             if (it) auto.wantAll() else auto.recount()
-        }, { undo }, modeChanged = { modeChanged() }) {
+        }, { undo }, modeChanged = {
+            // The row steps through the modes: what Automatic starts (a first sync, even) starts for the one it stays on.
+            uiHandler.removeCallbacks(modeSettled)
+            uiHandler.postDelayed(modeSettled, MODE_SETTLES_MS)
+            auto.recount()
+        }) {
             undo = null
             val wait = CloudPages.progress("UNDO CLOUD STATE", "RESTORING THE STATE")
             host.open(wait)
@@ -1697,7 +1698,7 @@ internal class CloudUi(
     fun onLibraryReady(changed: Boolean) = onLoader("library", { libraryNow() }) { auto.onLibraryReady(changed) }
 
     /** Until WP8 calls [onLibraryReady]: the old hook, which can't say whether the library changed. */
-    fun afterLibraryScan() = onLibraryReady(changed = false)
+    fun afterLibraryScan() = onLibraryReady(changed = true)
 
     /** onDestroy. */
     fun close() {
@@ -1988,6 +1989,9 @@ internal class CloudUi(
 
     /** The uploads after one eject: [CloudAuto] hears of them once, when both are over. */
     private inner class Eject {
+        /** The save's upload was queued; it reports for itself. Game loader. */
+        var saveQueued = false
+
         private var save: AutoSyncPolicy.Result? = null
         private var state: AutoSyncPolicy.Result? = null
         private var told = false
@@ -2013,6 +2017,7 @@ internal class CloudUi(
      */
     private fun pushAfterEject(sync: CloudSync, task: () -> Unit) {
         val mine = eject
+        mine?.saveQueued = true
         val machine = CloudStatusHub.machine
         machine.begin()
         try {
@@ -2088,6 +2093,7 @@ internal class CloudUi(
                 try {
                     e.events.gameExited(game)
                 } finally {
+                    if (!uploads.saveQueued) uploads.save(AutoSyncPolicy.Result.OK) // the mode changed just now: nothing to wait for
                     // After the save is queued: the state waits for it by itself.
                     states.pushAfterEject(game, stateWritten) { uploads.state(AutoResults.of(it, online)) }
                 }
@@ -2161,14 +2167,13 @@ internal class CloudUi(
      * The save of each of [all] is another one now, by a restore or an import outside a launch: it is to be sent, and
      * its state must be looked at again. Only an eject or a sleep pairs a state with a save: nothing is paired here.
      */
-    private fun savesReplaced(all: List<LibraryGame>) = pacer.execute {
-        val sync = if (prefs.configured) engine()?.sync else null
-        val games = all.filter { !prefs.isPaused(it.core, it.saveStem) }
-        if (sync != null && games.isNotEmpty()) {
-            for (game in games) {
-                prefs.setUncopied(game.core, game.saveStem, false) // the save folder has the newest one now
-                sync.noteUnsent(game)
-            }
+    private fun savesReplaced(all: List<LibraryGame>) {
+        network("replaced saves") {
+            for (game in all) prefs.setUncopied(game.core, game.saveStem, false) // the save folder has the newest one now
+            val sync = if (prefs.configured) engine()?.sync else null
+            val games = all.filter { !prefs.isPaused(it.core, it.saveStem) }
+            if (sync == null || games.isEmpty()) return@network
+            for (game in games) sync.noteUnsent(game)
             if (prefs.automatic) {
                 auto.lookNow()
                 states.lookAt(games)
@@ -2555,6 +2560,9 @@ internal class CloudUi(
 
         /** How often the Cloud Saves page looks whether a sync started or ended. */
         private const val WATCH_MS = 500L
+
+        /** How long a mode must stay chosen before it starts anything. */
+        private const val MODE_SETTLES_MS = 2_000L
 
         /** T3: how long Tailscale gets to connect. */
         private const val TUNNEL_S = 8

@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * [AutoSyncPolicy], its one timer and the hold on the keep-alive service; [Env] (CloudUi) does the work. No Android
  * classes, so the tests drive it with a clock of their own.
  *
- * Everything happens on [pacer], one thread that never does network or file work. The public calls return at once.
+ * Everything happens on [pacer], one thread that never waits for the network or for the game loader. The public calls return at once.
  */
 internal class CloudAuto(
     private val env: Env,
@@ -223,7 +223,7 @@ internal class CloudAuto(
      */
     fun sendOwed(waitMs: Long = JOB_MS): Boolean {
         if (front || !env.automatic) return true
-        if (!env.network().any) return !env.unsent() && !env.asleep()
+        if (!env.network().any) return !sendable()
         val over = CountDownLatch(1)
         post { send { over.countDown() } }
         try {
@@ -231,8 +231,11 @@ internal class CloudAuto(
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
         }
-        return !env.unsent() && !env.asleep()
+        return !sendable()
     }
+
+    /** Something is to be sent and can be: with a game loaded, only what that game wrote when it was put to sleep. */
+    private fun sendable(): Boolean = env.asleep() || (env.unsent() && !env.playing())
 
     /** onDestroy. */
     fun close() {
@@ -340,8 +343,7 @@ internal class CloudAuto(
             back = later(BUSY_MS) { sendInBack(attempt) }
             return
         }
-        if (!env.unsent() && !env.asleep()) return over()
-        if (!env.network().any) return over()
+        if (!sendable() || !env.network().any) return over()
         send { r ->
             if (!front) {
                 val wait = RETRY_MS.getOrNull(attempt)
@@ -351,7 +353,7 @@ internal class CloudAuto(
     }
 
     private fun over() {
-        env.leftOver(env.unsent() || env.asleep())
+        env.leftOver(sendable())
         letGo()
     }
 
