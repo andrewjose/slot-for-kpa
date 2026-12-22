@@ -107,7 +107,7 @@ class CloudPagesTest {
         val cards = CloudPages.Cards()
         val p = CloudPages.conflict(conflict(), "Odin", cards, t, conflictActs)
         session.open(p)
-        session.key(PageInput.UP) // onto the cloud card
+        session.key(PageInput.DOWN) // onto the cloud card
         assertEquals("CLOUD", session.cursor!!.row(session.content!!)!!.label)
         cards.cloud = "picture"
         cards.cloudDevice = "KPA"
@@ -123,7 +123,7 @@ class CloudPagesTest {
         session.key(PageInput.A, 1_100L)
         assertEquals(emptyList<String>(), done)
         session.key(PageInput.A, 1_300L)
-        assertEquals(listOf("cloud"), done)
+        assertEquals(listOf("card false"), done) // this device's card, which only asks
     }
 
     @Test fun cardConfirmations() {
