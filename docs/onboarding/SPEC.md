@@ -460,7 +460,7 @@ Rules for every agent: commit after each step with the no-reply address and `[sk
 - [ ] WP1 save engine; [ ] reviewed
 - [ ] WP2 policies and causes
 - [ ] WP3 names, binding, planner; [ ] reviewed
-- [ ] WP5 server scripts
+- [x] WP5 server scripts (branch `onboard/wp5`; tested under pwsh 7 and Python on Linux, not on Windows)
 - [ ] Round 1 Checks green
 - [ ] WP4 Python names
 - [ ] WP6 cloud glue; [ ] reviewed
