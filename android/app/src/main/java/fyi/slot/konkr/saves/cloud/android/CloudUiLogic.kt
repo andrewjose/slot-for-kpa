@@ -223,7 +223,6 @@ internal object CloudUiText {
         savesStopped == null && (remainingMs == null || remainingMs >= 1_000L)
 
     const val TITLE = "CLOUD SAVES"
-    const val NOT_CHECKED = "Cloud saves not checked"
 
     /** The launch check (or USE CLOUD SAVE) found a choice to make: the cloud save was not used. */
     fun needsChoiceToast(): String =
