@@ -721,7 +721,7 @@ Added by the states review (2026-12-22, after WP1 to WP5 and WP7 were finished):
 - [x] WP1b save engine for states (branch `onboard/wp1b`); [x] reviewed
 - [x] WP10 notification and keep-alive (branch `onboard/wp10`; JVM tests in Checks, not run on a device)
 - [x] WP11 state engine (branch `onboard/wp11`; JVM tests, the trace with two devices in `CloudStatesTraceTest`; nothing run on a device); [x] reviewed (branch `onboard/wp11r`)
-- [ ] WP7b ROM side of T6 and T8
+- [x] WP7b ROM side of T6 and T8 (branch `onboard/wp7b`; `RomNow` has JVM tests, the service, runner and page glue are compiled by Checks only; nothing run on a device)
 
 ## 10. Device playtest
 

@@ -37,11 +37,13 @@ internal object RomPages {
 
     /**
      * The ROM Sync page: the live status, waiting requests, one row per system (left / right change how it syncs),
-     * then the switches and the sub-pages. Its block reads memory only, so the 2 s ticker can update() it.
+     * then the switches and the sub-pages. Its block reads memory only, so the ticker can update() it.
      */
     fun home(state: RomHomeState, act: RomHomeActions) = SlotPage.menu("rom-sync", RomUiText.TITLE) {
         note(state.serverLine)
         help(RomUiText.HOME_HELP)
+        val now = act.now()
+        if (now.isNotEmpty()) info("NOW", now)
         card(listOf(act.status()), key = "status") { act.refreshRequests() }
         val cause = act.checkFailure()
         if (cause != null) {
@@ -283,6 +285,8 @@ internal class RomHomeState(
 /** What the ROM Sync page's rows do and read. The reads are from memory. */
 internal interface RomHomeActions {
     fun status(): String
+    /** The NOW row ([RomNow]); empty: no row. */
+    fun now(): String = ""
     fun refreshRequests()
     fun answerRequest()
     fun mode(dir: String): RomMode
