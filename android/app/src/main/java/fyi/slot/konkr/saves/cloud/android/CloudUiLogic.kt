@@ -72,6 +72,9 @@ internal object CloudNotices {
 
     fun problem(title: String, hint: String = ""): String = wire(NoticeKind.PROBLEM, title, hint)
 
+    /** A save was replaced: it waits until it has been seen, and no other problem pushes it out. */
+    private fun keptProblem(title: String, hint: String): String = wire(Notice.KEPT_PROBLEM, title, hint)
+
     /** [redact] on the two shown fields only: a very short secret must not break the kind or the separators. */
     fun redacted(wire: String, redact: (String) -> String): String = wire.split(Notice.SEPARATOR)
         .mapIndexed { i, field -> if (i < 2) field else redact(field) }
@@ -158,21 +161,43 @@ internal object CloudNotices {
         "${report.pushed.size + report.pulled.size + report.recorded.size} synced, ${report.left} left: Sync Now goes on",
     )
 
-    private fun first(notices: List<String>): String =
-        notices.first() + if (notices.size > 1) " (+${notices.size - 1} more)" else ""
+    /** Where a run's long sentences ([SyncReport.notices]) can be read: the Cloud Saves page's Help. */
+    const val DETAILS_AT = "Details: Library > Saves > Cloud Saves, Y"
 
-    /** A sync nobody asked for: at most one notice, and none when nothing needs the player. */
-    fun backgroundSync(report: SyncReport, choices: Int): String? = report.stopped.let { reason ->
+    /** A sync downloaded over the save of [games] (titles, not empty). */
+    fun saveReplaced(games: List<String>): String =
+        if (games.size == 1) keptProblem("Cloud save replaced this device's", fit(games[0], suffix = ". Undo in Save Backups"))
+        else keptProblem("Cloud saves replaced ${games.size} of this device's", "Undo in each game's Save Backups")
+
+    /** The same in whole sentences, with what else the run has to say: for the Cloud Saves page's Help. */
+    fun syncNotes(report: SyncReport): List<String> = report.replaced.map {
+        "${it.title}: the cloud save replaced this device's. The one it had is in this game's Save Backups > Backups."
+    } + report.notices
+
+    /**
+     * A sync nobody asked for: nothing when nothing needs the player. A replaced save is told beside a time-out or
+     * a choice, never instead of it.
+     */
+    fun backgroundSync(report: SyncReport, choices: Int): List<String> {
+        val out = ArrayList<String>()
+        if (report.replaced.isNotEmpty()) out.add(saveReplaced(report.replaced.map { it.title }))
+        val reason = report.stopped
         when {
-            reason != null -> stopped(report, reason)
-            choices > 0 -> needChoice(choices)
-            report.notices.isNotEmpty() -> news("Cloud saves: " + moved(report.pushed.size, report.pulled.size), first(report.notices))
-            else -> null
+            reason != null -> out.add(stopped(report, reason))
+            choices > 0 -> out.add(needChoice(choices))
+            report.notices.isNotEmpty() -> out.add(news("Cloud saves: " + moved(report.pushed.size, report.pulled.size), DETAILS_AT))
         }
+        return out
     }
 
-    /** A sync the player started, when its report page is not shown: the same facts in one notice. */
-    fun syncDone(report: SyncReport, states: StateReport?, choices: Int): String {
+    /** A sync the player started, when its report page is not shown: the same facts, a replaced save first. */
+    fun syncDone(report: SyncReport, states: StateReport?, choices: Int): List<String> =
+        listOfNotNull(
+            if (report.replaced.isEmpty()) null else saveReplaced(report.replaced.map { it.title }),
+            syncSummary(report, states, choices),
+        )
+
+    private fun syncSummary(report: SyncReport, states: StateReport?, choices: Int): String {
         report.stopped?.let { return stopped(report, it) }
         val title = "Cloud saves: " + moved(report.pushed.size, report.pulled.size)
         val trouble = ArrayList<String>()
@@ -186,7 +211,7 @@ internal object CloudNotices {
             val down = states.pulled.size + states.manualPulled.size
             if (up + down > 0) rest.add("states " + moved(up, down))
         }
-        val hint = (trouble + rest).joinToString(", ").ifEmpty { if (report.notices.isEmpty()) "" else first(report.notices) }
+        val hint = (trouble + rest).joinToString(", ").ifEmpty { if (report.notices.isEmpty()) "" else DETAILS_AT }
         return if (trouble.isEmpty()) news(title, hint) else problem(title, hint)
     }
 
@@ -396,6 +421,8 @@ internal object CloudUiText {
         warnings: String = "",
         /** 3.0.20 (G): "Last launch check ..." ("" = none yet). */
         launchCheck: String = "",
+        /** [CloudPrefs.syncNotes]: what the last syncs replaced or changed, whole. */
+        notes: String = "",
     ): String {
         val lines = ArrayList<String>()
         if (url.isEmpty()) {
@@ -422,6 +449,7 @@ internal object CloudUiText {
             status.isNotEmpty() -> lines.add(status)
             url.isNotEmpty() -> lines.add("Not synced yet.")
         }
+        if (notes.isNotEmpty() && url.isNotEmpty()) lines.add("Notes of the last syncs:\n$notes")
         return lines.joinToString("\n")
     }
 

@@ -210,6 +210,18 @@ class SlotNoticeTest {
         assertEquals(listOf("Notice not shown: e1"), logged)
     }
 
+    /** "A save was replaced" is told even after a night of failed syncs. */
+    @Test fun aKeptProblemOutlivesTheOtherProblemsUntilItIsSeen() {
+        val replaced = Notice.parse("EK\u001f\u001fCloud save replaced this device's\u001fZelda")
+        assertEquals(Notice(NoticeKind.PROBLEM, "Cloud save replaced this device's", "Zelda", kept = true), replaced)
+        post(replaced)
+        listOf("e1", "e2", "e3", "e4").forEachIndexed { i, title -> post(problem(title), 1000L * i) }
+        front(8 * 3_600_000L)
+        assertEquals(replaced.title, shown(8 * 3_600_000L))
+        assertEquals("e3", shown(8 * 3_600_000L + 5000))
+        assertTrue("Notice not shown: ${replaced.title} Zelda" !in logged)
+    }
+
     // --- rule 6: not in front ------------------------------------------------------------------
 
     @Test fun nothingShowsWhileNotInFrontAndAProblemIsLogged() {

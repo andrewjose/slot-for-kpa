@@ -46,6 +46,8 @@ internal data class Notice(
         const val SEPARATOR = '\u001f'
         /** The wire kind of a NOTICE that is [kept]. */
         const val KEPT = "K"
+        /** The wire kind of a PROBLEM that is [kept]: when too much waits, the other problems give way first. */
+        const val KEPT_PROBLEM = "EK"
 
         private val NEEDS_ACTION = listOf(
             "can't", "cannot", "couldn't", "failed", "unavailable",
@@ -60,8 +62,13 @@ internal data class Notice(
         fun parse(wire: String, rewrite: (String) -> String = { it }): Notice {
             val parts = wire.split(SEPARATOR)
             if (parts.size == 4 && parts[2].isNotBlank()) {
-                val kept = parts[0] == KEPT
-                val kind = if (kept) NoticeKind.NOTICE else NoticeKind.values().firstOrNull { it.code == parts[0] }
+                val kept = parts[0] == KEPT || parts[0] == KEPT_PROBLEM
+                val code = when (parts[0]) {
+                    KEPT -> NoticeKind.NOTICE.code
+                    KEPT_PROBLEM -> NoticeKind.PROBLEM.code
+                    else -> parts[0]
+                }
+                val kind = NoticeKind.values().firstOrNull { it.code == code }
                 if (kind != null) {
                     return Notice(kind, rewrite(parts[2]), if (parts[3].isBlank()) "" else rewrite(parts[3]), parts[1],
                         kept = kept)
@@ -157,6 +164,7 @@ internal class NoticeQueue(var log: (String) -> Unit = {}) {
         if (waiting.size > MAX_WAITING) {
             var at = waiting.indexOfFirst { !it.notice.mustShow }
             if (at < 0) at = waiting.indexOfFirst { it.notice.kind != NoticeKind.PROBLEM }
+            if (at < 0) at = waiting.indexOfFirst { !it.notice.kept }
             val dropped = waiting.removeAt(if (at >= 0) at else 0)
             if (dropped.notice.mustShow) logDropped(dropped)
         }

@@ -65,6 +65,9 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         const val K_SYNC_TIMEOUT = "syncTimeoutMs"
         const val K_LAUNCH_BUDGET = "launchBudgetMs"
         const val K_LAUNCH_CHECK = "lastLaunchCheck"
+        const val K_SYNC_NOTES = "syncNotes"
+        /** Lines kept in [syncNotes]. */
+        const val SYNC_NOTES = 6
     }
 
     /** Server address, stored trimmed; trailing slashes are dropped. */
@@ -264,6 +267,21 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
         if (preset.deviceName.isNotEmpty() && store.getString(K_DEVICE).isNullOrBlank()) deviceName = preset.deviceName
         return true
     }
+
+    /**
+     * What the last syncs replaced or changed, in whole sentences, newest first, one a line: a notice has room only
+     * for the fact, the Cloud Saves page's Help has these.
+     */
+    val syncNotes: String get() = store.getString(K_SYNC_NOTES).orEmpty()
+
+    fun addSyncNotes(time: String, notes: List<String>) {
+        if (notes.isEmpty()) return
+        val lines = notes.map { time + " " + it.replace('\n', ' ') } + syncNotes.split('\n').filter { it.isNotEmpty() }
+        store.putString(K_SYNC_NOTES, lines.take(SYNC_NOTES).joinToString("\n"))
+    }
+
+    /** They were about the old server. */
+    fun clearSyncNotes() = store.remove(K_SYNC_NOTES)
 
     /** Forget the account (sign out), keeping device name and the toggles. */
     fun clearCredentials() {

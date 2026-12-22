@@ -159,16 +159,16 @@ class CloudUiLogicTest {
             CloudUiText.statusAfter(SyncOutcome.Unreachable(DavFailure.Unauthorized()), "T"))
         assertNull(CloudUiText.statusAfter(SyncOutcome.GameRunning, "T"))
         // background: quiet unless something needs the player
-        assertNull(CloudNotices.backgroundSync(SyncReport(), choices = 0))
-        assertEquals("2 saves need your choice", Notice.parse(CloudNotices.backgroundSync(SyncReport(), choices = 2)!!).title)
-        val done = Notice.parse(CloudNotices.syncDone(SyncReport(), null, choices = 0))
+        assertTrue(CloudNotices.backgroundSync(SyncReport(), choices = 0).isEmpty())
+        assertEquals("2 saves need your choice", Notice.parse(CloudNotices.backgroundSync(SyncReport(), choices = 2).single()).title)
+        val done = Notice.parse(CloudNotices.syncDone(SyncReport(), null, choices = 0).single())
         assertEquals("Cloud saves: 0 up, 0 down", done.title)
         assertEquals("", done.hint)
-        val trouble = Notice.parse(CloudNotices.syncDone(report, null, choices = 1))
+        val trouble = Notice.parse(CloudNotices.syncDone(report, null, choices = 1).single())
         assertEquals(NoticeKind.PROBLEM, trouble.kind)
         assertEquals("1 to choose, 1 failed", trouble.hint)
         val cut = SyncReport().apply { stopped = CancelToken.Reason.TIMED_OUT; timeoutMs = 120_000L; left = 4 }
-        assertEquals("Sync timed out after 2 min", Notice.parse(CloudNotices.backgroundSync(cut, choices = 3)!!).title)
+        assertEquals("Sync timed out after 2 min", Notice.parse(CloudNotices.backgroundSync(cut, choices = 3).single()).title)
         assertTrue(CloudUiText.describe(DavFailure.Tls("x")).contains("tailscale serve"))
     }
 

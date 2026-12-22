@@ -13,7 +13,7 @@ The two big tables (sections 6 and 7) are generated: `python3 -I docs/menu-unify
 ## 1. Summary
 
 <!-- GENERATED:COUNTS -->
-Call sites found: Kotlin 180, Rust 109 (98 messages, 11 HUD toast sites). By kind: DROP 1, E 140, F 44, N 68, P 5, PAGE 5, U 26.
+Call sites found: Kotlin 180, Rust 109 (98 messages, 11 HUD toast sites). By kind: DROP 1, E 141, F 44, N 67, P 5, PAGE 5, U 26.
 <!-- /GENERATED:COUNTS -->
 
 - (The counts above are current; the ones below are from before the work, at 78eeb111.) **323 call sites** showed a transient message: 209 in Kotlin, 102 Rust messages, 12 Rust HUD-toast sites (which show one of 119 fixed texts: 49 named, 49 GB palettes, 11 sun levels, 10 sensitivity levels). Plus the three other transient surfaces in section 2.4.
@@ -122,7 +122,7 @@ The sender names the kind. No keyword guessing.
 2. Each notice may carry a **topic** (for example `shader`, `sync`, `screen-size`). A new notice with the topic of the one showing replaces it at once; with the topic of a waiting one, it replaces that one. So cycling shaders shows only the last, and a result replaces its own progress line.
 3. The same text as the one showing restarts its time and is not queued. (A refused key pressed five times shows one notice.)
 4. A waiting F or N is dropped as stale when 4 s have passed since the notice before it ended (or since it arrived, if none was showing). So it is never dropped for having waited behind another one, only for being out of sight. Exception: news about saves (wire kind `K`: an N that is kept until its turn, and logged if it never gets one) is not dropped by this rule. An E is never dropped for an F or N.
-5. When the queue is full, the oldest F or N goes first.
+5. When the queue is full, the oldest F or N goes first, then the oldest E. Wire kind `EK` is an E about a replaced save: it is the last to go.
 6. Nothing is shown while slot is not in front; an E that arrives then is written to the Debug Log and waits until slot is back (changed: see `SPEC.md`, deviation under N1).
 
 ### 4.4 Carrier
@@ -310,48 +310,48 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `saves/cloud/android/CloudStatesUi.kt:973` | Autosave restore failed | `CloudNotices.problem("Couldn't restore the autosave", failureText(x))` | 3.5 s | 29 ch, 1 / 1 lines | E | Couldn't restore the autosave / (reason) |
 | `saves/cloud/android/CloudStatesUi.kt:1013` | States-only sync finished (report.summary()) | `CloudNotices.statesSummary(report)` | 3.5 s |  | N | States: $up up, $down down (zero parts left out) |
 | `saves/cloud/android/CloudUi.kt:199` | Save Backups: Cloud Sync row, save name cannot be stored | `CloudNotices.problem("Can't pause this game", "Its save name can't be stored")` | 3.5 s | 29 ch, 1 / 1 lines | E | Can't pause this game |
-| `saves/cloud/android/CloudUi.kt:726` | Sync Now while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
-| `saves/cloud/android/CloudUi.kt:727` | Sync Now with mode OFF | `CloudNotices.problem("Sync mode is Off", "Change it in Options")` | 3.5 s | 20 ch, 1 / 1 lines | E | Sync mode is Off / Change it in Options |
-| `saves/cloud/android/CloudUi.kt:728` | Sync Now without a server | `CloudNotices.problem("Set the server and login first")` | 3.5 s | 30 ch, 1 / 1 lines | E | Set the server and login first |
-| `saves/cloud/android/CloudUi.kt:764` | Cancel Sync | `if (n > 0 \|\| waiting) CloudNotices.news("Cancelling the sync") else CloudNotices.flash("No sync is running")` | 3.5 s | 19 ch, 1 / 1 lines | N | "Cancelling the sync" ; F "No sync is running" |
-| `saves/cloud/android/CloudUi.kt:784` | Sync stopped before it listed the server | "Timed out after <t>: press SYNC NOW to continue." / "Cancelled: press SYNC NOW to continue." | 3.5 s |  | N | "Sync cancelled" or "Sync timed out after $t" / Nothing was changed |
-| `saves/cloud/android/CloudUi.kt:807` | First sync plan ready while a game runs | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
-| `saves/cloud/android/CloudUi.kt:810` | Sync refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
-| `saves/cloud/android/CloudUi.kt:811` | Sync refused: one is running | `CloudNotices.alreadyRunning()` | 3.5 s |  | F | A sync is already running |
-| `saves/cloud/android/CloudUi.kt:815` | Sync failed | `CloudNotices.syncFailed(outcome.failure)` | 3.5 s |  | E | Couldn't sync / (cause, one line; full cause in Sync Report) |
-| `saves/cloud/android/CloudUi.kt:852` | Background sync finished with something to say (at most one) | `CloudNotices.redacted(it, ::scrub)` | 3.5 s |  | N | E "$n saves need your choice" or "Sync timed out" ; N "Cloud saves: $up up, $down down / (first note)" |
-| `saves/cloud/android/CloudUi.kt:860` | Sync the player started finished, and its report page is not shown | `CloudNotices.redacted(CloudNotices.syncDone(report, statesReport, choices), ::scrub)` | 3.5 s |  | N | "Cloud saves: $up up, $down down / (rest)" ; E when something failed or needs a choice |
-| `saves/cloud/android/CloudUi.kt:894` | Restore Previous while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
-| `saves/cloud/android/CloudUi.kt:904` | Restore Previous: nothing to restore | `CloudNotices.redacted(CloudUiText.restorePreviousResult(PreviousSave.Result.NoPrevious, game.title), ::scrub)` | 3.5 s |  | N | No earlier save to put back / $game |
-| `saves/cloud/android/CloudUi.kt:933` | Restore Previous done / failed | `CloudNotices.redacted(CloudUiText.restorePreviousResult(result, game.title), ::scrub)` | 3.5 s |  | N | "Previous save restored / $game" ; E "Couldn't restore the previous save / (reason)" |
-| `saves/cloud/android/CloudUi.kt:999` | Sync This Game: no usable server | `CloudNotices.problem("Cloud sync is off or not set up")` | 3.5 s | 31 ch, 1 / 1 lines | E | Cloud sync is off or not set up |
-| `saves/cloud/android/CloudUi.kt:1003` | Sync This Game before the first sync | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
-| `saves/cloud/android/CloudUi.kt:1024` | Sync This Game refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
-| `saves/cloud/android/CloudUi.kt:1025` | refused: running | `CloudNotices.alreadyRunning()` | 3.5 s |  | F | A sync is already running |
-| `saves/cloud/android/CloudUi.kt:1026` | refused: first sync pending | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
-| `saves/cloud/android/CloudUi.kt:1027` | failed | `CloudNotices.syncFailed(outcome.failure)` | 3.5 s |  | E | Couldn't sync / (cause, one line) |
-| `saves/cloud/android/CloudUi.kt:1028` | refused: first sync pending (other path) | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | as 950 |
-| `saves/cloud/android/CloudUi.kt:1070` | Cloud Copies unreadable | `if (found is Listed.Unreadable) CloudNotices.copiesUnreadable(found.failure) else CloudNotices.problem("Couldn't read the cloud copies")` | 3.5 s | 30 ch, 1 / 1 lines | E | Couldn't read the cloud copies / (cause, one line) |
-| `saves/cloud/android/CloudUi.kt:1126` | Pull while playing, or while another one runs | `why` | 3.5 s |  | E | Eject the game first ; A sync is already running |
-| `saves/cloud/android/CloudUi.kt:1149` | Pull copy needs a second OK, but the player has left the page | `CloudNotices.problem("Not pulled: it needs your OK", CloudNotices.fit(game.title))` | 3.5 s | 28 ch, 1 / 1 lines | E | Not pulled: it needs your OK / $game |
-| `saves/cloud/android/CloudUi.kt:1154` | Copy pulled | `CloudNotices.news("Cloud copy is on this device", "Undo: Save Backups > Restore Previous")` | 3.5 s | 37 ch, 1 / 1 lines | N | Cloud copy is on this device / Undo: Save Backups > Restore Previous |
-| `saves/cloud/android/CloudUi.kt:1158` | Pull failed | `CloudNotices.redacted(CloudNotices.pullFailed(why), ::scrub)` | 3.5 s |  | E | Couldn't pull it / (reason) |
-| `saves/cloud/android/CloudUi.kt:1181` | State pulled / failed / needs a second OK after the page was left | `when { slot != null -> CloudNotices.stateInSlot(CloudUiText.slotName(slot), game.title) why == ManualStateSync.UNKNOWN_ROM -> CloudNotices.problem("Not pulled: it needs your OK", CloudNotices.fit(game.title)) else -> CloudNotices.redacted(CloudNotices.pullFailed(why), ::scrub) },` | 3.5 s | 28 ch, 1 / 1 lines | N | "State is in slot $n / $game" ; E "Couldn't pull it / (reason)" ; E "Not pulled: it needs your OK / $game" |
-| `saves/cloud/android/CloudUi.kt:1324` | Answer a state question while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
-| `saves/cloud/android/CloudUi.kt:1326` | Answer while Clean Up Save Names runs | `CloudNotices.cleanUpRunning()` | 3.5 s |  | E | Clean Up Save Names is running / Answer again when it has finished |
-| `saves/cloud/android/CloudUi.kt:1352` | State question answered | `CloudNotices.redacted(CloudUiText.stateResolved(r, game.title), ::scrub)` | 3.5 s |  | N | "Done / $game's save state" ; "It changed meanwhile / The next sync looks again" ; E "Couldn't apply the choice / (reason)" |
-| `saves/cloud/android/CloudUi.kt:1370` | Answer with cloud sync off | `CloudNotices.problem("Cloud sync is off or not set up")` | 3.5 s | 31 ch, 1 / 1 lines | E | Cloud sync is off or not set up |
-| `saves/cloud/android/CloudUi.kt:1382` | Save question answered | `CloudNotices.redacted(CloudUiText.resolved(r, c.game.title), ::scrub)` | 3.5 s |  | N | "Done / $game" ; "It changed meanwhile / The next sync asks again" ; E "Couldn't apply the choice / (reason)" |
-| `saves/cloud/android/CloudUi.kt:1461` | Launch: missing save restored from the cloud | `CloudNotices.restored(game.title)` | 3.5 s |  | N | Cloud save restored / $game |
-| `saves/cloud/android/CloudUi.kt:1467` | Launch: cloud restore failed | `CloudNotices.redacted(CloudNotices.restoreFailed(missing.message), ::scrub)` | 3.5 s |  | E | Couldn't restore the cloud save / (reason) |
-| `saves/cloud/android/CloudUi.kt:1484` | Launch check: server silent | `CloudUiText.notCheckedToast(NotCheckedWhy.UNREACHABLE, prefs.launchBudgetMs)` | 3.5 s |  | N | Cloud check skipped: no answer in $t / Your save is compared when you exit |
-| `saves/cloud/android/CloudUi.kt:1495` | Launch check not done (five causes) | "Cloud check skipped (<cause>); your save is compared when you exit." causes: "server did not answer in <t>", "another sync was running", "the check failed", "sync mode is Manual", "Wait for cloud check is off" | 3.5 s |  | N | Cloud check skipped: $cause / Your save is compared when you exit |
-| `saves/cloud/android/CloudUi.kt:1500` | Launch: newer cloud save used | `CloudNotices.news("Using the cloud save", "It changed on another device")` | 3.5 s | 28 ch, 1 / 1 lines | N | Using the cloud save / It changed on another device |
-| `saves/cloud/android/CloudUi.kt:1509` | Launch: cloud save needs a choice | "The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)." | 3.5 s |  | N | Cloud save not used: needs your choice / Library > Saves > Cloud Saves |
-| `saves/cloud/android/CloudUi.kt:1577` | Launch: synced save restored | `CloudNotices.restored(game.title)` | 3.5 s |  | N | Cloud save restored / $game |
-| `saves/cloud/android/CloudUi.kt:1610` | Launch: cloud save used after the ask | `CloudNotices.using(game.title)` | 3.5 s |  | N | Using the cloud save / $game |
-| `saves/cloud/android/CloudUi.kt:1613` | Launch: cloud save download failed (two sentences joined) | `CloudNotices.problem("Couldn't get the cloud save", CloudNotices.COMPARED_AT_EXIT)` | 3.5 s | 27 ch, 1 / 1 lines | E | Couldn't get the cloud save / Your save is compared when you exit |
-| `saves/cloud/android/CloudUi.kt:1618` | Launch: needs a choice (second path) | `CloudUiText.needsChoiceToast()` | 3.5 s |  | N | as 1418 |
+| `saves/cloud/android/CloudUi.kt:729` | Sync Now while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:730` | Sync Now with mode OFF | `CloudNotices.problem("Sync mode is Off", "Change it in Options")` | 3.5 s | 20 ch, 1 / 1 lines | E | Sync mode is Off / Change it in Options |
+| `saves/cloud/android/CloudUi.kt:731` | Sync Now without a server | `CloudNotices.problem("Set the server and login first")` | 3.5 s | 30 ch, 1 / 1 lines | E | Set the server and login first |
+| `saves/cloud/android/CloudUi.kt:767` | Cancel Sync | `if (n > 0 \|\| waiting) CloudNotices.news("Cancelling the sync") else CloudNotices.flash("No sync is running")` | 3.5 s | 19 ch, 1 / 1 lines | N | "Cancelling the sync" ; F "No sync is running" |
+| `saves/cloud/android/CloudUi.kt:787` | Sync stopped before it listed the server | "Timed out after <t>: press SYNC NOW to continue." / "Cancelled: press SYNC NOW to continue." | 3.5 s |  | N | "Sync cancelled" or "Sync timed out after $t" / Nothing was changed |
+| `saves/cloud/android/CloudUi.kt:810` | First sync plan ready while a game runs | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
+| `saves/cloud/android/CloudUi.kt:813` | Sync refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:814` | Sync refused: one is running | `CloudNotices.alreadyRunning()` | 3.5 s |  | F | A sync is already running |
+| `saves/cloud/android/CloudUi.kt:818` | Sync failed | `CloudNotices.syncFailed(outcome.failure)` | 3.5 s |  | E | Couldn't sync / (cause, one line; full cause in Sync Report) |
+| `saves/cloud/android/CloudUi.kt:856` | Background sync finished: a replaced save, then what needs the player | `CloudNotices.redacted(n, ::scrub), always = true` | 3.5 s |  | E | "Cloud save replaced this device's / $game. Undo in Save Backups" (kept until seen), and beside it: "$n saves need your choice" or "Sync timed out" ; N "Cloud saves: $up up, $down down / Details: Library > Saves > Cloud Saves, Y" |
+| `saves/cloud/android/CloudUi.kt:864` | Sync the player started finished, and its report page is not shown | `CloudNotices.redacted(n, ::scrub), always = true` | 3.5 s |  | N | a replaced save as above, then "Cloud saves: $up up, $down down / (rest)" ; E when something failed or needs a choice |
+| `saves/cloud/android/CloudUi.kt:898` | Restore Previous while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:908` | Restore Previous: nothing to restore | `CloudNotices.redacted(CloudUiText.restorePreviousResult(PreviousSave.Result.NoPrevious, game.title), ::scrub)` | 3.5 s |  | N | No earlier save to put back / $game |
+| `saves/cloud/android/CloudUi.kt:937` | Restore Previous done / failed | `CloudNotices.redacted(CloudUiText.restorePreviousResult(result, game.title), ::scrub)` | 3.5 s |  | N | "Previous save restored / $game" ; E "Couldn't restore the previous save / (reason)" |
+| `saves/cloud/android/CloudUi.kt:1003` | Sync This Game: no usable server | `CloudNotices.problem("Cloud sync is off or not set up")` | 3.5 s | 31 ch, 1 / 1 lines | E | Cloud sync is off or not set up |
+| `saves/cloud/android/CloudUi.kt:1007` | Sync This Game before the first sync | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
+| `saves/cloud/android/CloudUi.kt:1028` | Sync This Game refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:1029` | refused: running | `CloudNotices.alreadyRunning()` | 3.5 s |  | F | A sync is already running |
+| `saves/cloud/android/CloudUi.kt:1030` | refused: first sync pending | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
+| `saves/cloud/android/CloudUi.kt:1031` | failed | `CloudNotices.syncFailed(outcome.failure)` | 3.5 s |  | E | Couldn't sync / (cause, one line) |
+| `saves/cloud/android/CloudUi.kt:1032` | refused: first sync pending (other path) | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | as 950 |
+| `saves/cloud/android/CloudUi.kt:1074` | Cloud Copies unreadable | `if (found is Listed.Unreadable) CloudNotices.copiesUnreadable(found.failure) else CloudNotices.problem("Couldn't read the cloud copies")` | 3.5 s | 30 ch, 1 / 1 lines | E | Couldn't read the cloud copies / (cause, one line) |
+| `saves/cloud/android/CloudUi.kt:1130` | Pull while playing, or while another one runs | `why` | 3.5 s |  | E | Eject the game first ; A sync is already running |
+| `saves/cloud/android/CloudUi.kt:1153` | Pull copy needs a second OK, but the player has left the page | `CloudNotices.problem("Not pulled: it needs your OK", CloudNotices.fit(game.title))` | 3.5 s | 28 ch, 1 / 1 lines | E | Not pulled: it needs your OK / $game |
+| `saves/cloud/android/CloudUi.kt:1158` | Copy pulled | `CloudNotices.news("Cloud copy is on this device", "Undo: Save Backups > Restore Previous")` | 3.5 s | 37 ch, 1 / 1 lines | N | Cloud copy is on this device / Undo: Save Backups > Restore Previous |
+| `saves/cloud/android/CloudUi.kt:1162` | Pull failed | `CloudNotices.redacted(CloudNotices.pullFailed(why), ::scrub)` | 3.5 s |  | E | Couldn't pull it / (reason) |
+| `saves/cloud/android/CloudUi.kt:1185` | State pulled / failed / needs a second OK after the page was left | `when { slot != null -> CloudNotices.stateInSlot(CloudUiText.slotName(slot), game.title) why == ManualStateSync.UNKNOWN_ROM -> CloudNotices.problem("Not pulled: it needs your OK", CloudNotices.fit(game.title)) else -> CloudNotices.redacted(CloudNotices.pullFailed(why), ::scrub) },` | 3.5 s | 28 ch, 1 / 1 lines | N | "State is in slot $n / $game" ; E "Couldn't pull it / (reason)" ; E "Not pulled: it needs your OK / $game" |
+| `saves/cloud/android/CloudUi.kt:1328` | Answer a state question while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:1330` | Answer while Clean Up Save Names runs | `CloudNotices.cleanUpRunning()` | 3.5 s |  | E | Clean Up Save Names is running / Answer again when it has finished |
+| `saves/cloud/android/CloudUi.kt:1356` | State question answered | `CloudNotices.redacted(CloudUiText.stateResolved(r, game.title), ::scrub)` | 3.5 s |  | N | "Done / $game's save state" ; "It changed meanwhile / The next sync looks again" ; E "Couldn't apply the choice / (reason)" |
+| `saves/cloud/android/CloudUi.kt:1374` | Answer with cloud sync off | `CloudNotices.problem("Cloud sync is off or not set up")` | 3.5 s | 31 ch, 1 / 1 lines | E | Cloud sync is off or not set up |
+| `saves/cloud/android/CloudUi.kt:1386` | Save question answered | `CloudNotices.redacted(CloudUiText.resolved(r, c.game.title), ::scrub)` | 3.5 s |  | N | "Done / $game" ; "It changed meanwhile / The next sync asks again" ; E "Couldn't apply the choice / (reason)" |
+| `saves/cloud/android/CloudUi.kt:1465` | Launch: missing save restored from the cloud | `CloudNotices.restored(game.title)` | 3.5 s |  | N | Cloud save restored / $game |
+| `saves/cloud/android/CloudUi.kt:1471` | Launch: cloud restore failed | `CloudNotices.redacted(CloudNotices.restoreFailed(missing.message), ::scrub)` | 3.5 s |  | E | Couldn't restore the cloud save / (reason) |
+| `saves/cloud/android/CloudUi.kt:1488` | Launch check: server silent | `CloudUiText.notCheckedToast(NotCheckedWhy.UNREACHABLE, prefs.launchBudgetMs)` | 3.5 s |  | N | Cloud check skipped: no answer in $t / Your save is compared when you exit |
+| `saves/cloud/android/CloudUi.kt:1499` | Launch check not done (five causes) | "Cloud check skipped (<cause>); your save is compared when you exit." causes: "server did not answer in <t>", "another sync was running", "the check failed", "sync mode is Manual", "Wait for cloud check is off" | 3.5 s |  | N | Cloud check skipped: $cause / Your save is compared when you exit |
+| `saves/cloud/android/CloudUi.kt:1504` | Launch: newer cloud save used | `CloudNotices.news("Using the cloud save", "It changed on another device")` | 3.5 s | 28 ch, 1 / 1 lines | N | Using the cloud save / It changed on another device |
+| `saves/cloud/android/CloudUi.kt:1513` | Launch: cloud save needs a choice | "The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)." | 3.5 s |  | N | Cloud save not used: needs your choice / Library > Saves > Cloud Saves |
+| `saves/cloud/android/CloudUi.kt:1581` | Launch: synced save restored | `CloudNotices.restored(game.title)` | 3.5 s |  | N | Cloud save restored / $game |
+| `saves/cloud/android/CloudUi.kt:1614` | Launch: cloud save used after the ask | `CloudNotices.using(game.title)` | 3.5 s |  | N | Using the cloud save / $game |
+| `saves/cloud/android/CloudUi.kt:1617` | Launch: cloud save download failed (two sentences joined) | `CloudNotices.problem("Couldn't get the cloud save", CloudNotices.COMPARED_AT_EXIT)` | 3.5 s | 27 ch, 1 / 1 lines | E | Couldn't get the cloud save / Your save is compared when you exit |
+| `saves/cloud/android/CloudUi.kt:1622` | Launch: needs a choice (second path) | `CloudUiText.needsChoiceToast()` | 3.5 s |  | N | as 1418 |
 <!-- /GENERATED:KOTLIN -->
 
 Not in the table: the six `toast(text)` helpers themselves (`SaveUi.kt:228`, `CloudUi.kt:331`, `CloudStatesUi.kt:546`, `RomUi.kt:132`, `RomCleanUpPage.kt:53`, `ServerLibraryActivity.kt:148`), which become calls into `SlotNotice`.

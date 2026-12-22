@@ -10,6 +10,9 @@ import fyi.slot.konkr.saves.cloud.PreviousSave
 import fyi.slot.konkr.saves.cloud.ResolveResult
 import fyi.slot.konkr.saves.cloud.CloudStates
 import fyi.slot.konkr.saves.cloud.StateReport
+import fyi.slot.konkr.saves.cloud.SyncMode
+import fyi.slot.konkr.saves.cloud.SyncReport
+import fyi.slot.konkr.saves.testutil.testGame
 import fyi.slot.konkr.ui.Notice
 import fyi.slot.konkr.ui.NoticeKind
 import org.junit.Assert.assertEquals
@@ -76,6 +79,41 @@ class CloudNoticesTest {
             fits(n)
         }
         assertEquals("Zelda's save state", parse(CloudUiText.stateResolved(CloudStates.StateResolve.Done, "Zelda")).hint)
+    }
+
+    private fun replacedReport(vararg titles: String) = SyncReport().apply {
+        for (t in titles) replaced.add(testGame("$t.gba", "mGBA"))
+    }
+
+    /** Review finding 1: short, a problem that waits until seen, and beside whatever else the sync has to say. */
+    @Test fun aReplacedSaveIsToldBesideAChoiceOrATimeOut() {
+        val report = replacedReport("Zelda")
+        fun told(wires: List<String>) = wires.map { parse(it).also(::fits) }
+        val alone = told(CloudNotices.backgroundSync(report, choices = 0)).single()
+        assertEquals(Notice(NoticeKind.PROBLEM, "Cloud save replaced this device's", "Zelda. Undo in Save Backups", kept = true), alone)
+        assertEquals(listOf(alone.title, "1 save needs your choice"), told(CloudNotices.backgroundSync(report, choices = 1)).map { it.title })
+        assertEquals(listOf(alone.title, "Cloud saves: 0 up, 0 down"), told(CloudNotices.syncDone(report, null, choices = 0)).map { it.title })
+        report.stopped = CancelToken.Reason.TIMED_OUT
+        report.timeoutMs = 120_000L
+        assertEquals(listOf(alone.title, "Sync timed out after 2 min"), told(CloudNotices.backgroundSync(report, choices = 1)).map { it.title })
+        val long = told(CloudNotices.backgroundSync(replacedReport(longTitle), choices = 0)).single()
+        assertTrue(long.hint, long.hint.endsWith("\u2026. Undo in Save Backups"))
+        val three = told(CloudNotices.backgroundSync(replacedReport("A", "B", "C"), choices = 0)).single()
+        assertEquals("Cloud saves replaced 3 of this device's", three.title)
+        assertEquals("Undo in each game's Save Backups", three.hint)
+    }
+
+    @Test fun theLongSentencesAreInTheHelpNotOnTheNotice() {
+        val report = replacedReport("Zelda")
+        report.notices.add("Zelda (srm): uploaded, and the cloud copy changed: its size changed from 8192 to 32768 bytes.")
+        for (wire in CloudNotices.backgroundSync(report, choices = 0) + CloudNotices.syncDone(report, null, choices = 0)) fits(parse(wire))
+        assertEquals(CloudNotices.DETAILS_AT, parse(CloudNotices.backgroundSync(report, choices = 0).last()).hint)
+        val notes = CloudNotices.syncNotes(report)
+        assertEquals("Zelda: the cloud save replaced this device's. The one it had is in this game's Save Backups > Backups.", notes[0])
+        assertEquals(report.notices, notes.drop(1))
+        fun help(notes: String) = CloudUiText.page("https://pc.ts.net", "a", "P", SyncMode.AUTOMATIC, false, "", false, 0, notes = notes)
+        assertTrue(help("T " + notes[0]).endsWith("Notes of the last syncs:\nT " + notes[0]))
+        assertFalse(help("").contains("Notes"))
     }
 
     @Test fun aRestoreWithAWarningIsAProblem() {

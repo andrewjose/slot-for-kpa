@@ -329,8 +329,9 @@ internal class CloudUi(
 
     private fun alive(): Boolean = !activity.isDestroyed && !activity.isFinishing
 
-    private fun toast(text: String) = ui {
-        if (alive()) SlotNotice.show(text)
+    /** [always]: also when this screen is gone; the next one of slot's shows it. */
+    private fun toast(text: String, always: Boolean = false) = ui {
+        if (always || alive()) SlotNotice.show(text)
     }
 
     /** Runs [block] on the network thread; a failure is logged (and swallowed). False when it could not be queued. */
@@ -522,6 +523,7 @@ internal class CloudUi(
                 status, m.first, choices,
                 preconditionsIgnored = ignored,
                 launchCheck = prefs.lastLaunchCheck,
+                notes = redact(prefs.syncNotes),
                 warnings = CloudUiText.warningsLine(prefs.clockWarning, prefs.storageWarning) +
                     (if (paused > 0) " $paused game${if (paused == 1) "" else "s"} paused (Save Backups)." else "") +
                     CloudUiText.hashedNamesNote(m.hashedNames),
@@ -577,6 +579,7 @@ internal class CloudUi(
             prefs.preconditions = null
             prefs.rememberClockCheck(null) // the old server's clock check says nothing about the new one
             prefs.storageWarning = ""
+            prefs.clearSyncNotes()
             storageChecked.set(false)
         }
         applySecrets()
@@ -835,8 +838,8 @@ internal class CloudUi(
     }
 
     /**
-     * After any finished sync: the status line, then either at most one notice (background) or, when the player
-     * asked, what they have to choose, else the report.
+     * After any finished sync: the status line, then either notices (background: a replaced save, and what needs the
+     * player) or, when the player asked, what they have to choose, else the report.
      */
     private fun finished(sync: CloudSync, report: SyncReport, asker: Asker?, statesReport: StateReport? = null) {
         try {
@@ -845,11 +848,12 @@ internal class CloudUi(
             prefs.clockWarning = clock
             prefs.lastStatus = CloudUiText.statusAfter(report, now()) +
                 (statesReport?.let { " | " + it.summary() } ?: "")
+            prefs.addSyncNotes(now(), CloudNotices.syncNotes(report))
             val pending = sync.pendingConflicts()
             val stateQs = states.questionCount()
             val choices = pending.size + stateQs
             if (asker == null) {
-                CloudNotices.backgroundSync(report, choices)?.let { toast(CloudNotices.redacted(it, ::scrub)) }
+                for (n in CloudNotices.backgroundSync(report, choices)) toast(CloudNotices.redacted(n, ::scrub), always = true)
                 return
             }
             ui {
@@ -857,7 +861,7 @@ internal class CloudUi(
                 if ((report.replaced.isNotEmpty() && asker.canShow()) || (choices == 0 && asker.waiting())) {
                     asker.show { f -> reportPage(f, report, statesReport, clock, choices, pending) }
                 } else {
-                    toast(CloudNotices.redacted(CloudNotices.syncDone(report, statesReport, choices), ::scrub))
+                    for (n in CloudNotices.syncDone(report, statesReport, choices)) toast(CloudNotices.redacted(n, ::scrub), always = true)
                     if (pending.isNotEmpty()) asker.show { f -> conflictPage(f, pending, 0) }
                     else if (stateQs > 0) asker.show { f -> stateQuestionsPage(f) }
                 }

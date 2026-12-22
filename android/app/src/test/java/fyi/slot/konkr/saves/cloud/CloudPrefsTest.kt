@@ -48,6 +48,17 @@ class CloudPrefsTest {
         assertEquals(listOf("pw"), p.logSecrets())
     }
 
+    @Test fun theLastSyncNotesAreKeptNewestFirst() {
+        val p = prefs()
+        assertEquals("", p.syncNotes)
+        p.addSyncNotes("T1", (1..5).map { "old $it" })
+        p.addSyncNotes("T2", emptyList())
+        p.addSyncNotes("T3", listOf("Zelda: a\nb", "Tetris"))
+        assertEquals(listOf("T3 Zelda: a b", "T3 Tetris", "T1 old 1", "T1 old 2", "T1 old 3", "T1 old 4"), p.syncNotes.split('\n'))
+        p.clearSyncNotes()
+        assertEquals("", p.syncNotes)
+    }
+
     @Test fun blankDeviceNameFallsBack() {
         val p = prefs()
         p.deviceName = "   "
