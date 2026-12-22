@@ -353,11 +353,14 @@ class CloudStatesRunTest {
         val a = Device(inner, "A")
         inner.seed("slot-saves/$core/Zelda.srm", "SAVE".toByteArray())
         a.eject(g, "T0")
+        var gone = false // from then on: the device is offline
         val lossy = object : WebDavApi by inner {
             override fun withTimeouts(timeouts: DavTimeouts): WebDavApi = this
+            override fun get(path: String, maxBytes: Int) = if (gone) DavFailure.Network("offline") else inner.get(path, maxBytes)
             override fun put(path: String, bytes: ByteArray, condition: PutCondition): DavResult<DavPutResult> {
                 val r = inner.put(path, bytes, condition)
-                return if (path.endsWith(".state.auto.meta")) DavFailure.Network("answer lost") else r
+                if (path.endsWith(".state.auto.meta")) gone = true
+                return if (gone) DavFailure.Network("answer lost") else r
             }
         }
         val states = CloudStates(lossy, a.index, a.local, LocalIo.DIRECT, tmp.newFolder(), { "A" }, "v", { false }, { true })

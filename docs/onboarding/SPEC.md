@@ -669,6 +669,11 @@ Agreed between packages:
   - T6: `owed()`, `needs()`, `leave(need)`. A `HELD` need waits for the player only while the save has a question. Both may name games that left the library or are paused: filter.
   - Account change: `states.retire()` before the engine for the new account is made.
   - UNDO CLOUD STATE does not know the disc of the state it puts back: keep it with the undo record.
+- Changed by the WP11 review (no signature changed), for 6 and 8:
+  - A state on the server without its sidecar (its device fell asleep between the two uploads) is described by the announcement when the ETag is the content's sha: the launch then gives `Newer`, not `UPLOADING`, and the next run of any device writes the missing sidecar. With opaque ETags, or without an announcement, it stays `UPLOADING` until its own device comes back, and this game's states of other devices stay owed until then.
+  - After **every** answer to a save question (KEEP CLOUD too, and any restore of a save outside a launch) call `syncChanged(library, setOf(game))`. Never `pushAfterExit(game, true)` or `noteEject` for that: only an eject or a sleep may pair a state with a save. `touched` is remembered when that run is BUSY or stops.
+  - LEAVE IT on `OTHER_ROM` and `TINY` also ends the launch page for that content.
+  - `owed().downloaded` leaves out games with an open question, like `unsent` and `newer`.
 - WP10 offers `SyncKeepAlive.hold/release`, `SyncNotifier.refresh()` and `SyncUploads.run: (() -> Boolean)?`; WP6 sets the last one.
 - `RomUi`: `onForeground()`, `onNetwork()`, `onFoldersChanged()`, constructor argument `chooseRomFolder`.
 - `RomTransferGate.gameLoaded` is added by WP7 and set by WP8.
@@ -698,7 +703,7 @@ Added by the states review (2026-12-22, after WP1 to WP5 and WP7 were finished):
 
 - [x] WP1b save engine for states (branch `onboard/wp1b`); [x] reviewed
 - [x] WP10 notification and keep-alive (branch `onboard/wp10`; JVM tests in Checks, not run on a device)
-- [x] WP11 state engine (branch `onboard/wp11`; JVM tests, the trace with two devices in `CloudStatesTraceTest`; nothing run on a device); [ ] reviewed
+- [x] WP11 state engine (branch `onboard/wp11`; JVM tests, the trace with two devices in `CloudStatesTraceTest`; nothing run on a device); [x] reviewed (branch `onboard/wp11r`)
 - [ ] WP7b ROM side of T6 and T8
 
 ## 10. Device playtest
