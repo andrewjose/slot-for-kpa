@@ -1,76 +1,76 @@
-A:502|Apps: star toggle could not be written|E|Couldn't save the star / Storage may be full
-A:516|Apps: A on an app that will not start|E|Couldn't open this app
-A:535|Apps: Set Home when slot is already Home|F|slot is already the Home app
+A:503|Apps: star toggle could not be written|E|Couldn't save the star / Storage may be full
+A:517|Apps: A on an app that will not start|E|Couldn't open this app
+A:536|Apps: Set Home when slot is already Home|F|slot is already the Home app
 A:546|Apps: Set Home, no chooser on this Android|E|No Home app chooser on this device / Set it in Android Settings > Apps
-L:244|Thor lower screen: Gun or Mouse tab on a game without one (plain Android toast, not SlotToast)|F|This game has no light gun (or: no mouse)
-M:740|Multiplayer: Share code|N|Code copied / Paste it in a message to your friend
-M:889|A on a Saturn game, emulator missing|PAGE|Page "YABASANSHIRO 2 NEEDED": Saturn games open in YabaSanshiro 2. Rows: Open Store Page, Back
-M:894|A on a Dreamcast game, emulator missing|PAGE|Same page for Flycast
+L:245|Thor lower screen: Gun or Mouse tab on a game without one (plain Android toast, not SlotToast)|F|This game has no light gun (or: no mouse)
+M:743|Multiplayer: Share code|N|Code copied / Paste it in a message to your friend
+M:891|A on a Saturn game, emulator missing|PAGE|Page "YABASANSHIRO 2 NEEDED": Saturn games open in YabaSanshiro 2. Rows: Open Store Page, Back
+M:895|A on a Dreamcast game, emulator missing|PAGE|Same page for Flycast
 M:899|A on an N64 game, emulator missing|PAGE|Same page for Joey64
-M:904|A on a PS2 game, emulator missing|PAGE|Same page for ARMSX2
-M:908|A on a PSP game, emulator missing|PAGE|Same page for PPSSPP
-M:931|Main menu: RetroAchievements row threw|E|Couldn't open RetroAchievements
-M:956|Main menu: Apps row threw|E|Couldn't open Apps
-M:1171|After a save: copies to the save folders failed or were deferred|N|"Game saved / The other core's copy is made later" ; failure: E "Game saved in slot / Some copies to your save folder failed"|"Game saved. The copy for the other core will be made later." / "Game saved, but some copies to your save folders failed."
-M:1477|Start-up: last RA sign-out did not finish|U|keep
-M:2216|Launch: save folder unreadable|E|Save folder can't be read / This game uses slot's own save for now
-M:2959|RA sign out while a game runs|U|keep
-M:3005|RA sign out, unlocks pending|U|keep
-M:3033|RA sign out failed|U|keep
-M:3054|RA signed out|U|keep
-M:3059|RA sign out unfinished|U|keep
-M:3133|RA signed in|U|keep
-M:3186|Library > Share Core Saves while a game is in|E|Eject the game first
-M:3193|Share Core Saves could not be written|E|Couldn't save this setting
-M:3198|Share Core Saves changed|N|"Share Core Saves: On / Cores that run the same game share its save" ; "Share Core Saves: Off / Each core keeps its own save"
-M:3207|Refresh Library with no ROM folder|E|No ROM folder yet / Library > ROM Folder
-M:3213|Refresh Library, folder permission lost|E|"$which" folder access expired / Choose it again in Library
-M:3250|ROM folder lookup failed while saves are With ROMs|E|ROM folder can't be read / Saves stay in slot until you choose it again
-M:3364|REMOVE A FOLDER answered|N|"$folder removed / Its saves and states stay" ; failure E "Couldn't save this setting"
-M:3404|System ROM folder: Use All Systems|N|$system uses the All Systems folder
-M:3434|Save folder row in the debug "Emulation Lab" build only (release builds return no message)|E|keep: a developer-only text|"Emulation Lab: external saves/states disabled to protect Slot data." (android/app/src/debug/java/fyi/slot/konkr/SlotBuildBehavior.kt:53)
-M:3461|Save / State folder: With ROMs chosen|N|"Saves go with the ROMs" (or States) / Each system's folder, by core
-M:3522|Console save folder: Use All Systems|N|$console uses the All Systems folder
-M:3536|same as 3438, from the picker|E|keep|"Emulation Lab: external saves/states disabled to protect Slot data."
-M:3548|Folder picker could not open|E|Couldn't open the folder picker
-M:3563|BIOS folder picker could not open|E|Couldn't open the folder picker
-M:3582|BIOS folder imported|N|BIOS ready / Used from the next game you start
-M:3601|BIOS import failed|E|Couldn't import BIOS files / Check the folder and try again
-M:3639|File picker could not open|E|Couldn't open the file picker
-M:3658|Interface > Save Log done|N|Log saved / $folder/logs
-M:3661|Save Log with no log|E|No Debug Log yet / Turn it on in Settings > Interface
-M:3697|Screenshot hotkey|F|"Screenshot saved" ; failure E "Couldn't save the screenshot"
-M:3717|Delete Wallpaper failed|E|Couldn't remove the wallpaper
-M:3765|Wallpaper / theme imported|F|Wallpaper updated
-M:3768|Wallpaper import failed|E|"Couldn't import this file" ; a "Wallpaper must ..." reason goes on line 2
-M:3785|Update: Android blocks installs from slot|PAGE|Page "ALLOW UPDATES": one line, row Open Android Settings, Back
-M:3811|Previous Versions opened|P|Busy line "Loading versions" on the page that opens, no toast
-M:3855|Roll back: settings backup failed|E|Couldn't back up settings / Nothing was changed
-M:3859|Roll back: download started|P|Busy row "Downloading $version" on the SWITCH TO page (with percent if cheap)
-M:3863|Roll back: download failed|E|Couldn't download $version / Nothing was changed
-M:3892|Reset to Fresh Install: backup started|P|Busy line on the reset page
-M:3899|Reset: backup done|N|"Backed up $made saves" ; "No saves needed a backup"
-M:3931|Settings reset|PAGE|The reset page ends on "Settings reset. Restart slot to apply." with one row: Restart Now
-M:3995|Redo All Labels failed|E|Couldn't redo the labels
-M:4000|Redo All Labels started|N|Redoing $n labels / Keeping your $kept picks
-M:4016|SELECT menu R1 (rescrape one label): five texts via say()|N|"Label kept: you picked it" ; "This label can't be rescraped" ; "No internet / The label can't be rescraped now" ; P "Rescraping label" ; "Couldn't rescrape this label"|"You picked this label yourself, so it was kept." / "This game's label can't be rescraped." / "No internet: the label can't be rescraped now." / "Rescraping label…" / "Couldn't rescrape this label."
-M:4035|Rescrape finished|N|"Label updated" ; "No label found / The old box art was removed" ; "No new label found / The label was not changed"
-M:4128|Cart Studio: picture picker failed|E|Couldn't open your pictures
-M:4186|Cart label picker with nothing selected|E|Select a game first
-M:4197|Remove custom label failed|E|Couldn't remove this label
-M:4203|Custom label removed|F|Label removed
-M:4251|Custom label imported|F|Label updated
-M:4254|Custom label import failed|E|"Couldn't import this label" ; a "Labels must ..." reason goes on line 2
-M:4320|System ROM folder picked|N|$system games come from this folder
-M:4336|Extra ROM folder already present|E|That folder is already in the library
-M:4340|Extra ROM folder added|N|$folder added / Its games join the shelves
-M:4354|Save / state folder picked, copy starts|P|Busy notice "Copying $what to the folder" until the result (4416) replaces it
-M:4366|Picked folder not usable|E|Couldn't use this folder / Choose it again
-M:4412|Copy to the new save folder finished (up to four sentences)|PAGE|Result page "SAVES COPIED": rows Copied n, Folder's old copies kept n (.before-transfer), Kept beside n (.slot), Failed n; OK. When nothing needed copying: N "Saves were already in the folder"
-M:4560|Library scan hit the ROM limit|E|ROM folder too big / $count games ready, the rest were skipped
-M:4564|Library scan done|F|$count games ready
-M:4622|Scan hit the limit (second path)|E|ROM folder too big / Some games were skipped
-M:4636|Refresh Library, nothing changed|F|Library is up to date
+M:903|A on a PS2 game, emulator missing|PAGE|Same page for ARMSX2
+M:906|A on a PSP game, emulator missing|PAGE|Same page for PPSSPP
+M:928|Main menu: RetroAchievements row threw|E|Couldn't open RetroAchievements
+M:952|Main menu: Apps row threw|E|Couldn't open Apps
+M:1163|After a save: copies to the save folders failed or were deferred|N|"Game saved / The other core's copy is made later" ; failure: E "Game saved in slot / Some copies to your save folder failed"|"Game saved. The copy for the other core will be made later." / "Game saved, but some copies to your save folders failed."
+M:1470|Start-up: last RA sign-out did not finish|U|keep
+M:2207|Launch: save folder unreadable|E|Save folder can't be read / This game uses slot's own save for now
+M:2947|RA sign out while a game runs|U|keep
+M:2992|RA sign out, unlocks pending|U|keep
+M:3018|RA sign out failed|U|keep
+M:3037|RA signed out|U|keep
+M:3040|RA sign out unfinished|U|keep
+M:3112|RA signed in|U|keep
+M:3163|Library > Share Core Saves while a game is in|E|Eject the game first
+M:3169|Share Core Saves could not be written|E|Couldn't save this setting
+M:3173|Share Core Saves changed|N|"Share Core Saves: On / Cores that run the same game share its save" ; "Share Core Saves: Off / Each core keeps its own save"
+M:3181|Refresh Library with no ROM folder|E|No ROM folder yet / Library > ROM Folder
+M:3189|Refresh Library, folder permission lost|E|"$which" folder access expired / Choose it again in Library
+M:3226|ROM folder lookup failed while saves are With ROMs|E|ROM folder can't be read / Saves stay in slot until you choose it again
+M:3338|REMOVE A FOLDER answered|N|"$folder removed / Its saves and states stay" ; failure E "Couldn't save this setting"
+M:3376|System ROM folder: Use All Systems|N|$system uses the All Systems folder
+M:3404|Save folder row in the debug "Emulation Lab" build only (release builds return no message)|E|keep: a developer-only text|"Emulation Lab: external saves/states disabled to protect Slot data." (android/app/src/debug/java/fyi/slot/konkr/SlotBuildBehavior.kt:53)
+M:3431|Save / State folder: With ROMs chosen|N|"Saves go with the ROMs" (or States) / Each system's folder, by core
+M:3489|Console save folder: Use All Systems|N|$console uses the All Systems folder
+M:3501|same as 3438, from the picker|E|keep|"Emulation Lab: external saves/states disabled to protect Slot data."
+M:3513|Folder picker could not open|E|Couldn't open the folder picker
+M:3528|BIOS folder picker could not open|E|Couldn't open the folder picker
+M:3547|BIOS folder imported|N|BIOS ready / Used from the next game you start
+M:3565|BIOS import failed|E|Couldn't import BIOS files / Check the folder and try again
+M:3602|File picker could not open|E|Couldn't open the file picker
+M:3621|Interface > Save Log done|N|Log saved / $folder/logs
+M:3622|Save Log with no log|E|No Debug Log yet / Turn it on in Settings > Interface
+M:3656|Screenshot hotkey|F|"Screenshot saved" ; failure E "Couldn't save the screenshot"
+M:3674|Delete Wallpaper failed|E|Couldn't remove the wallpaper
+M:3722|Wallpaper / theme imported|F|Wallpaper updated
+M:3725|Wallpaper import failed|E|"Couldn't import this file" ; a "Wallpaper must ..." reason goes on line 2
+M:3742|Update: Android blocks installs from slot|PAGE|Page "ALLOW UPDATES": one line, row Open Android Settings, Back
+M:3767|Previous Versions opened|P|Busy line "Loading versions" on the page that opens, no toast
+M:3811|Roll back: settings backup failed|E|Couldn't back up settings / Nothing was changed
+M:3814|Roll back: download started|P|Busy row "Downloading $version" on the SWITCH TO page (with percent if cheap)
+M:3818|Roll back: download failed|E|Couldn't download $version / Nothing was changed
+M:3845|Reset to Fresh Install: backup started|P|Busy line on the reset page
+M:3852|Reset: backup done|N|"Backed up $made saves" ; "No saves needed a backup"
+M:3881|Settings reset|PAGE|The reset page ends on "Settings reset. Restart slot to apply." with one row: Restart Now
+M:3944|Redo All Labels failed|E|Couldn't redo the labels
+M:3949|Redo All Labels started|N|Redoing $n labels / Keeping your $kept picks
+M:3963|SELECT menu R1 (rescrape one label): five texts via say()|N|"Label kept: you picked it" ; "This label can't be rescraped" ; "No internet / The label can't be rescraped now" ; P "Rescraping label" ; "Couldn't rescrape this label"|"You picked this label yourself, so it was kept." / "This game's label can't be rescraped." / "No internet: the label can't be rescraped now." / "Rescraping label…" / "Couldn't rescrape this label."
+M:3982|Rescrape finished|N|"Label updated" ; "No label found / The old box art was removed" ; "No new label found / The label was not changed"
+M:4071|Cart Studio: picture picker failed|E|Couldn't open your pictures
+M:4129|Cart label picker with nothing selected|E|Select a game first
+M:4140|Remove custom label failed|E|Couldn't remove this label
+M:4146|Custom label removed|F|Label removed
+M:4194|Custom label imported|F|Label updated
+M:4197|Custom label import failed|E|"Couldn't import this label" ; a "Labels must ..." reason goes on line 2
+M:4263|System ROM folder picked|N|$system games come from this folder
+M:4278|Extra ROM folder already present|E|That folder is already in the library
+M:4281|Extra ROM folder added|N|$folder added / Its games join the shelves
+M:4293|Save / state folder picked, copy starts|P|Busy notice "Copying $what to the folder" until the result (4416) replaces it
+M:4304|Picked folder not usable|E|Couldn't use this folder / Choose it again
+M:4350|Copy to the new save folder finished (up to four sentences)|PAGE|Result page "SAVES COPIED": rows Copied n, Folder's old copies kept n (.before-transfer), Kept beside n (.slot), Failed n; OK. When nothing needed copying: N "Saves were already in the folder"
+M:4498|Library scan hit the ROM limit|E|ROM folder too big / $count games ready, the rest were skipped
+M:4500|Library scan done|F|$count games ready
+M:4556|Scan hit the limit (second path)|E|ROM folder too big / Some games were skipped
+M:4568|Refresh Library, nothing changed|F|Library is up to date
 RC:58|Clean Up ROMs opened|P|Busy line on the page that opens
 RC:69|Clean Up ROMs: check failed|E|Couldn't check the server / Nothing was removed
 RC:185|Clean Up ROMs: removal finished (1 to 3 sentences)|PAGE|Result page: Removed n files, Freed n, Could not delete n, Kept (changed here) n; OK|"Removed N file(s), freed X." / "Removed N file(s); M could not be deleted and stay listed." + " Kept K game(s) changed on this device since the list; their files were not deleted."
