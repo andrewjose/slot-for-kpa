@@ -1,6 +1,7 @@
 package fyi.slot.konkr.roms.android
 
 import android.content.Context
+import android.os.SystemClock
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.roms.RomBoardToken
 import fyi.slot.konkr.roms.RomCancelFlags
@@ -8,6 +9,7 @@ import fyi.slot.konkr.roms.RomCurrent
 import fyi.slot.konkr.roms.RomIndexRecorder
 import fyi.slot.konkr.roms.RomQueueItem
 import fyi.slot.konkr.roms.RomRequestProcessor
+import fyi.slot.konkr.roms.RomRescanRule
 import fyi.slot.konkr.roms.RomRunResult
 import fyi.slot.konkr.roms.RomRunState
 import fyi.slot.konkr.roms.RomStatus
@@ -89,6 +91,13 @@ internal class RomQueueRunner(
         var finished = 0
         var replans = false
         var engineRef: RomTransferEngine? = null
+        // P8: games appear on the shelf while the queue runs; the scan at the end stays.
+        val rescanRule = RomRescanRule(SystemClock::elapsedRealtime)
+
+        fun rescanIfDue() {
+            if (!rescanRule.due(RomTransferGate.playing || RomTransferGate.gameLoaded)) return
+            try { RomSyncHooks.batchFinished?.invoke(LinkedHashSet(touched)) } catch (ex: Exception) { Log.w(TAG, "rescan hook failed: " + ex.javaClass.simpleName) }
+        }
 
         fun publish(state: RomRunState, reason: String?, force: Boolean) {
             try {
@@ -117,6 +126,7 @@ internal class RomQueueRunner(
                 RomRuntime.live.update { it.copy(path = item.path, op = item.op, done = done, total = total) }
                 activity.show(RomRuntime.live.get())
                 publish(RomRunState.RUNNING, null, false)
+                rescanIfDue()
             }
 
             override fun onItemDone(item: RomQueueItem) {
@@ -125,6 +135,8 @@ internal class RomQueueRunner(
                 wantSave(item)
                 try { recorder.record(item, files.mtimeOf(item.target)) } catch (e: Exception) { Log.w(TAG, "index not updated: " + e.javaClass.simpleName) }
                 processor.onQueue(queue.snapshot())
+                rescanRule.itemDone(item, queue.snapshot())
+                rescanIfDue()
             }
 
             override fun onItemFailed(item: RomQueueItem, error: String) {

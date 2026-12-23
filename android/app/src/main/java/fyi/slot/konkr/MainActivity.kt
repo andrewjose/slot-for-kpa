@@ -81,6 +81,8 @@ import fyi.slot.konkr.roms.RomTransferGate
 import fyi.slot.konkr.saves.android.LibraryCache
 import fyi.slot.konkr.roms.android.RomUi
 import fyi.slot.konkr.saves.cloud.android.CloudUi
+import fyi.slot.konkr.setup.SetupFolder
+import fyi.slot.konkr.setup.android.SetupUi
 import fyi.slot.konkr.saves.cloud.android.LaunchGo
 import fyi.slot.konkr.saves.SaveNameMove
 import fyi.slot.konkr.saves.SaveNameMoves
@@ -397,6 +399,19 @@ open class MainActivity : Activity() {
             { cloudUi.showPage() },
             chooseRomFolder = { openRomFolderPicker() })
     }
+    /** Guided setup from the server: its pages, over Cloud Saves' account and ROM Sync's queue. */
+    private val setupUi by lazy {
+        SetupUi(this, uiHandler, cloudUi, romUi,
+            romFolder = {
+                val all = getSharedPreferences(PREFS, MODE_PRIVATE).getString(ROM_ROOT, null)
+                SetupFolder(all != null, all != null && canReadFolder(all))
+            },
+            anyRomFolder = { romRoots().isNotEmpty() },
+            chooseRomFolder = { openRomFolderPicker() },
+            libraryBusy = { pendingLibraryIndex != null || scanSerial.get() != libraryReadySerial })
+    }
+    /** The last scan whose library is stored ([libraryReady]). */
+    @Volatile private var libraryReadySerial = 0
     /** [romUi] has started (its hooks are set): the triggers before that are its own start check. */
     private var romStarted = false
 
@@ -1124,6 +1139,10 @@ open class MainActivity : Activity() {
                 63 -> try { romUi.showCleanUp() } catch (error: Exception) {
                     Log.e(TAG, "Cannot open Clean Up ROMs", error)
                 }
+                // Library > Set Up From Server (round B, G).
+                65 -> try { setupUi.open() } catch (error: Exception) {
+                    Log.e(TAG, "Cannot open the setup", error)
+                }
                 // Library > Cloud Saves (3.0.17 G).
                 57 -> try { cloudUi.showPage() } catch (error: Exception) {
                     Log.e(TAG, "Cannot open Cloud Saves", error)
@@ -1286,6 +1305,8 @@ open class MainActivity : Activity() {
     private fun tellIdleShelf() {
         if (startupSplash != null || !mayShowPage() || !hasWindowFocus() || !nativeCarouselQuiet()) return
         try {
+            // The setup's welcome comes before Cloud Saves' own question, never over it.
+            if (setupUi.onShelfIdle()) return
             cloudUi.onShelfIdle()
         } catch (error: Exception) {
             Log.w(TAG, "Cloud question on the shelf skipped", error)
@@ -3520,6 +3541,7 @@ open class MainActivity : Activity() {
         val roots = romRoots()
         if (roots.isEmpty()) nativeSetShelfStatus(shelfNone) else scanLibrary(roots)
         romUi.onFoldersChanged()
+        setupUi.onFoldersChanged()
     }
 
     /** A chosen folder's short name, or null when it isn't a folder tree. */
@@ -4728,6 +4750,7 @@ open class MainActivity : Activity() {
      */
     private fun libraryReady(serial: Int, changed: Boolean) {
         if (scanSerial.get() != serial) return
+        libraryReadySerial = serial
         try {
             cloudUi.onLibraryReady(changed)
         } catch (error: Exception) {

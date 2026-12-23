@@ -14,7 +14,11 @@ import fyi.slot.konkr.roms.RomAutoPolicy
 import fyi.slot.konkr.roms.RomCheckShows
 import fyi.slot.konkr.roms.RomPassResult
 import fyi.slot.konkr.saves.cloud.Reach
+import fyi.slot.konkr.roms.RomFailCause
 import fyi.slot.konkr.roms.RomFirstPush
+import fyi.slot.konkr.roms.RomNow
+import fyi.slot.konkr.roms.romKey
+import fyi.slot.konkr.roms.serverShelfDirs
 import fyi.slot.konkr.roms.RomPages
 import fyi.slot.konkr.roms.RomRequestProcessor
 import fyi.slot.konkr.roms.RomRun
@@ -25,6 +29,12 @@ import fyi.slot.konkr.roms.RomSyncPrefs
 import fyi.slot.konkr.roms.RomSyncStore
 import fyi.slot.konkr.roms.RomUiText
 import fyi.slot.konkr.saves.cloud.CloudPrefs
+import fyi.slot.konkr.setup.SetupChoice
+import fyi.slot.konkr.setup.SetupFlow
+import fyi.slot.konkr.setup.SetupListing
+import fyi.slot.konkr.setup.SetupPick
+import fyi.slot.konkr.setup.SetupServerFiles
+import fyi.slot.konkr.setup.SetupTransfers
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
@@ -211,6 +221,82 @@ internal class RomUi(
         ui { if (alive()) rescan() }
     }
 
+    // ------------------------------------------------------------------------------------------ guided setup
+
+    /** Step 4's list: the server's games, the saves there and the free space. [then] on the UI thread. */
+    fun setupListing(then: (SetupListing, Long) -> Unit) = runNet {
+        var result: Pair<SetupListing, Long> = Pair(SetupListing.Failed(SETUP_NO_LIST), -1L)
+        try {
+            result = readOffer().let { Pair(it.listing, it.freeBytes) }
+        } finally {
+            ui { then(result.first, result.second) }
+        }
+    }
+
+    /**
+     * Sets the system modes of [choice] and queues its games (LET ME CHOOSE stored its modes as they were picked).
+     * [then] on the UI thread: null, or why nothing could be queued.
+     */
+    fun setupQueue(choice: SetupChoice, then: (String?) -> Unit) = runNet {
+        var failure: String? = "The downloads couldn't be queued."
+        try {
+            failure = queueChoice(choice)
+        } finally {
+            ui { then(failure) }
+        }
+    }
+
+    private fun queueChoice(choice: SetupChoice): String? {
+        if (choice == SetupChoice.NOTHING) return null
+        if (!configured()) return SETUP_OFF
+        if (choice == SetupChoice.CHOOSE) {
+            val r = core.pass(manual = false, start = true)
+            return r.cause?.let { it.text + "." }
+        }
+        val read = readOffer()
+        val offer = (read.listing as? SetupListing.Ready)?.offer ?: return (read.listing as SetupListing.Failed).sentence
+        for ((dir, mode) in SetupFlow.modes(choice, offer)) prefs.setMode(dir, mode)
+        val ids = if (choice == SetupChoice.EVERYTHING) offer.everything.unitIds else offer.withSaves.unitIds
+        if (ids.isNotEmpty()) {
+            core.enqueue(core.plan(RomRun.SYNC, null, ids, read.cache, true), null)
+            core.startTransfers(false)
+        }
+        return null
+    }
+
+    private class SetupRead(val listing: SetupListing, val freeBytes: Long = -1L, val cache: RomServerIndexCache? = null)
+
+    private fun readOffer(): SetupRead {
+        if (!configured()) return SetupRead(SetupListing.Failed(SETUP_OFF))
+        val (cache, fresh) = core.listing()
+        if (cache == null || !fresh) {
+            val cause = prefs.lastFailCause
+            return SetupRead(SetupListing.Failed(cause?.let { it.text + "." } ?: SETUP_NO_LIST,
+                tailscale = cause == RomFailCause.TAILSCALE))
+        }
+        val api = RomRuntime.api(ctx) ?: return SetupRead(SetupListing.Failed(SETUP_OFF))
+        val saves = SetupServerFiles.saves { api.propfind(it, 1) }
+            ?: return SetupRead(SetupListing.Failed("The server's saves can't be listed."))
+        val data = cache.data()
+        val device = core.deviceFolders(data, true)
+        val here = device.gather(ctx, serverShelfDirs(data.files)) { true }.local.mapTo(HashSet()) { romKey(it.path) }
+        var free = -1L
+        for (folder in device.folders.values) {
+            val bytes = try { RomRuntime.files(ctx).sinkFor(folder.target("x")).freeBytes() } catch (e: Exception) { -1L }
+            if (bytes >= 0 && (free < 0 || bytes < free)) free = bytes
+        }
+        return SetupRead(SetupListing.Ready(SetupPick.offer(data, saves, here)), free, cache)
+    }
+
+    /** The queue for the setup's progress page: cheap, the UI thread asks every second. */
+    fun setupTransfers(): SetupTransfers {
+        val queue = RomRuntime.queue(ctx)
+        val items = queue.snapshot()
+        val open = queue.counts().first
+        val line = if (open > 0) RomNow.line(null, RomRuntime.live.get(), RomRuntime.work(ctx), false, true) else ""
+        return SetupTransfers(items = items, busy = RomRuntime.queueGate.get(), romNow = line)
+    }
+
     // ------------------------------------------------------------------------------------------ small helpers
 
     fun ui(block: () -> Unit) {
@@ -377,5 +463,7 @@ internal class RomUi(
     private companion object {
         const val TAG = "RomUi"
         const val RECHECK_MS = 10L * 60 * 1000
+        const val SETUP_OFF = "Cloud Saves is Off. Turn it on in Cloud Saves."
+        const val SETUP_NO_LIST = "The server's list can't be read."
     }
 }
