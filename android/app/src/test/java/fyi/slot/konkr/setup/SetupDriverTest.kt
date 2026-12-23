@@ -198,6 +198,9 @@ class SetupDriverTest {
         go(); env.probes.last().second(SetupProbe.Passed)
         go(); env.names.last()(SetupName(false, false, ""))
         go()
+        assertTrue("the list comes first", env.queues.isEmpty())
+        env.listings.single()(SetupListing.Ready(offer), 1_000L)
+        go()
         assertEquals(SetupChoice.EVERYTHING, env.queues.single().first)
     }
 
