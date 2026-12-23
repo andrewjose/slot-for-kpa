@@ -666,7 +666,7 @@ internal class CloudUi(
         onNet("setup saves", {
             if (!prefs.configured) return@onNet true
             val e = engine()
-            if (isPlaying() || e == null) return@onNet false
+            if (isPlaying() || e == null || CloudRuns.control.namesPending) return@onNet false
             runCapped {
                 listing {
                     noteDeviceName(e.dav)
@@ -2155,6 +2155,10 @@ internal class CloudUi(
 
     /** One run by itself; the icon counts it from the moment it is queued. See [CloudAuto.Env.run]. */
     private fun autoRun(begin: () -> Boolean, ended: (AutoSyncPolicy.Result, Boolean, Boolean) -> Unit) {
+        if (CloudRuns.control.namesPending) { // the first scan is not that far: it is tried again in a moment
+            ended(AutoSyncPolicy.Result.BUSY, begin(), false)
+            return
+        }
         val machine = CloudStatusHub.machine
         machine.begin()
         val once = AtomicBoolean(false)

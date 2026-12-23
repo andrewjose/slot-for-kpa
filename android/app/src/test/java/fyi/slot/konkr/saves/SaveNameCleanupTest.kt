@@ -319,6 +319,7 @@ class SaveNameCleanupTest {
     fun cleanUpIsRefusedWhileACloudRunIsInProgress() {
         assertNotNull(SaveNameCleanupText.refusal(true))
         assertNull(SaveNameCleanupText.refusal(false))
+        assertEquals("before the update's own renaming", SaveNameCleanupText.NAMES_PENDING, SaveNameCleanupText.refusal(true, namesPending = true))
     }
 
     // --- round 3 ---

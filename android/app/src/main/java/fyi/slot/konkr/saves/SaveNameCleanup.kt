@@ -770,8 +770,14 @@ internal class FileCleanupJournal(private val file: File) : CleanupJournal {
 internal object SaveNameCleanupText {
     const val CLOUD_BUSY = "A cloud sync is running. Cancel it (Cloud Saves page) or wait for it to finish, then clean up save names."
 
-    /** Why Clean Up must not start now (a cloud run would read the names it renames), or null. */
-    fun refusal(cloudRunning: Boolean): String? = if (cloudRunning) CLOUD_BUSY else null
+    const val NAMES_PENDING = "slot. is still going through your games. Try again when the scan has finished."
+
+    /**
+     * Why Clean Up must not start now, or null: a cloud run would read the names it renames; before the first scan of
+     * this start ([namesPending]) the games that come along by themselves are not done, and it would offer those too.
+     */
+    fun refusal(cloudRunning: Boolean, namesPending: Boolean = false): String? =
+        if (namesPending) NAMES_PENDING else if (cloudRunning) CLOUD_BUSY else null
 
     const val NOTHING = "Nothing to clean up. Every game saves under the name its ROM file has."
 

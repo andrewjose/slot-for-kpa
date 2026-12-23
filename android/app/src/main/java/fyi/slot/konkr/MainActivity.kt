@@ -76,10 +76,12 @@ import fyi.slot.konkr.ui.SlotPageHost
 import fyi.slot.konkr.ui.VersionRow
 import fyi.slot.konkr.ui.toast
 import fyi.slot.konkr.saves.LaunchWindow
+import fyi.slot.konkr.saves.android.SaveBackupsCloud
 import fyi.slot.konkr.saves.android.SaveUi
 import fyi.slot.konkr.roms.RomTransferGate
 import fyi.slot.konkr.saves.android.LibraryCache
 import fyi.slot.konkr.roms.android.RomUi
+import fyi.slot.konkr.saves.cloud.CloudRuns
 import fyi.slot.konkr.saves.cloud.android.CloudUi
 import fyi.slot.konkr.setup.SetupFolder
 import fyi.slot.konkr.setup.android.SetupUi
@@ -104,6 +106,8 @@ open class MainActivity : Activity() {
     companion object {
         init { System.loadLibrary("slot_android") }
         private const val TAG = "SlotKonkr"
+        /** [followSaveNames] again when a cloud run was under way. */
+        private const val NAMES_AGAIN_MS = 10_000L
         // Same bits as slot_retro::sensors.
         private const val SENSOR_ACCELEROMETER = 1
         private const val SENSOR_GYROSCOPE = 2
@@ -1440,6 +1444,8 @@ open class MainActivity : Activity() {
         applyOrientation(SlotOrientation.saved(filesDir))
         SlotOrientation.useLauncher(this, SlotOrientation.saved(filesDir) ==
             android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+        // Until the first scan, or whatever comes in its place below, has settled the save names.
+        CloudRuns.control.holdForNames()
         // The personal build's own wallpaper, on a fresh install only.
         PersonalDefaults.seed(this)
         getSystemService(InputManager::class.java)
@@ -1726,6 +1732,7 @@ open class MainActivity : Activity() {
             }
         val roots = romRoots()
         val key = RomFolders.layoutKey(roots)
+        if (key == null || !roots.all { canReadFolder(it.uri) }) scanner.execute { settleNamesUnscanned() }
         if (key != null) {
             if (roots.all { canReadFolder(it.uri) }) {
                 if (restoreCachedLibrary(key)) {
@@ -4690,6 +4697,7 @@ open class MainActivity : Activity() {
                 if (partial && (result.count == 0 ||
                         (previous != null && RomLibrary.sameIndex(previous, result.json)))) {
                     Log.w(TAG, "Incomplete SAF ROM listing: retaining existing index")
+                    settleNamesUnscanned()
                     libraryReady(serial, changed = false)
                     runOnUiThread {
                         if (!isDestroyed && scanSerial.get() == serial && !quiet) {
@@ -4701,7 +4709,7 @@ open class MainActivity : Activity() {
                     return@execute
                 }
                 // Before the library is used: a sync must not write under a new id first.
-                followSaveNames(result.json, complete = !partial)
+                followSaveNames(result.json, complete = !partial && !(content.unfinished && content.compared > 0))
                 val pairs = RomCopies.newPairs(before, all)
                 if (pairs.isNotEmpty()) nativeCopiesTakenOver(filesDir.absolutePath,
                     JSONArray(pairs.map { JSONArray(listOf(it.first, it.second)) }).toString())
@@ -4734,6 +4742,7 @@ open class MainActivity : Activity() {
                 }
             } catch (error: Exception) {
                 Log.e(TAG, "SAF ROM scan failed; previous cache retained", error)
+                settleNamesUnscanned()
                 libraryReady(serial, changed = false)
                 runOnUiThread {
                     if (!isDestroyed && scanSerial.get() == serial && !quiet) {
@@ -4741,7 +4750,22 @@ open class MainActivity : Activity() {
                         nativeSetShelfStatus(shelfReadError)
                     }
                 }
+            } finally {
+                // However it ended, the cloud must not wait for good. A newer scan has its own end.
+                if (scanSerial.get() == serial) CloudRuns.control.namesDone()
             }
+        }
+    }
+
+    /** [followSaveNames] where no scan can say what is there now: for the games of the stored index. On the scanner. */
+    private fun settleNamesUnscanned() {
+        try {
+            if (!CloudRuns.control.namesPending) return // a scan of this start did it
+            lastIndex()?.let { followSaveNames(RomCopies.unread(it).toString(), complete = false) }
+        } catch (error: Exception) {
+            Log.w(TAG, "Private files not renamed without a scan", error)
+        } finally {
+            CloudRuns.control.namesDone()
         }
     }
 
@@ -4749,12 +4773,25 @@ open class MainActivity : Activity() {
      * On the scanner: slot.'s own files that an older version kept by the ROM's address follow the save name, and a save
      * that 3.2.0 kept as "Game (folder)" takes the game's name, before a sync can look at it. Safe while a
      * game runs: a name that was launched is left alone. Then, once a version, how many saves still have a coded name.
+     *
+     * No cloud run is under way meanwhile: none starts before the first time ([RunControl.holdForNames]). Later one can
+     * be, and then this is done after it.
      */
     private fun followSaveNames(gamesJson: String, complete: Boolean) {
         try {
             val names = saveUi.saves.namesJson(gamesJson)
-            val moved = nativeSaveNamesRekey(filesDir.absolutePath, names)
-            tellTakenOver()
+            val cloud = cloudUi.let { saveUi.cloud } // set when it is made
+            val moved = CloudRuns.control.exclusive {
+                nativeSaveNamesRekey(filesDir.absolutePath, names).also { tellTakenOver(cloud) }
+            }
+            if (moved == null) {
+                val serial = scanSerial.get()
+                uiHandler.postDelayed({
+                    if (!isDestroyed && scanSerial.get() == serial) scanner.execute { followSaveNames(gamesJson, complete) }
+                }, NAMES_AGAIN_MS)
+                return
+            }
+            CloudRuns.control.namesDone()
             if (moved != 0) Log.i(TAG, "Private files of $moved games follow their save names")
             val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
             val version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
@@ -4772,8 +4809,7 @@ open class MainActivity : Activity() {
     }
 
     /** Other saves of games that were saved as "Game (folder)" are in Save Backups now: said once for each. */
-    private fun tellTakenOver() {
-        val cloud = cloudUi.let { saveUi.cloud } // set when it is made
+    private fun tellTakenOver(cloud: SaveBackupsCloud? = cloudUi.let { saveUi.cloud }) {
         val kept = saveUi.saves.settleTakenOver { core, name -> cloud?.forgetState(core, name) }
         if (kept > 0) runOnUiThread { if (!isDestroyed) toast(ShellNotices.olderSavesKept(kept)) }
     }

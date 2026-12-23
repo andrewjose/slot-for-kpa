@@ -202,6 +202,52 @@ class CloudCancelTest {
         assertEquals(listOf("exclusive", "run"), order.toList())
     }
 
+    @Test fun noRunStartsBeforeTheSaveNamesAreSettled() {
+        val control = RunControl()
+        assertFalse(control.namesPending)
+        control.holdForNames()
+        assertTrue(control.namesPending)
+        val order = java.util.Collections.synchronizedList(ArrayList<String>())
+        val seen = java.util.concurrent.atomic.AtomicReference<CancelToken.Reason?>()
+        val t = Thread { control.run(20) { order.add("run"); seen.set(CancelScope.stopped()) } }
+        t.start()
+        Thread.sleep(150)
+        // The pass itself is an exclusive section: a run that waits is not in its way.
+        assertNotNull(control.exclusive { order.add("names") })
+        control.namesDone()
+        t.join(5000)
+        assertEquals(listOf("names", "run"), order.toList())
+        assertNull("the time cap did not run while it waited", seen.get())
+        // Once in a process: the screen that is made again does not hold it again.
+        control.holdForNames()
+        assertFalse(control.namesPending)
+    }
+
+    @Test fun aRunThatWaitsForTheSaveNamesCanBeCancelled() {
+        val control = RunControl()
+        control.holdForNames()
+        val seen = java.util.concurrent.atomic.AtomicReference<CancelToken.Reason?>()
+        val t = Thread { control.run(0) { seen.set(CancelScope.stopped()) } }
+        t.start()
+        while (!control.running) Thread.sleep(5)
+        control.cancelAll()
+        t.join(5000)
+        assertEquals(CancelToken.Reason.CANCELLED, seen.get())
+        assertTrue(control.namesPending)
+    }
+
+    @Test fun theSaveNamesNeverHoldTheCloudForGood() {
+        var now = 0L
+        val control = RunControl { now }
+        control.holdForNames()
+        now = (RunControl.NAMES_WAIT_MS - 1) * 1_000_000
+        control.holdForNames() // made again meanwhile: the wait goes on, it does not start over
+        assertTrue(control.namesPending)
+        now += 1_000_000
+        assertFalse(control.namesPending)
+        assertEquals("ran", control.run(0) { "ran" })
+    }
+
     @Test fun aRunWaitingForAnExclusiveSectionCanBeCancelled() {
         val control = RunControl()
         val seenStopped = java.util.concurrent.atomic.AtomicReference<CancelToken.Reason?>()

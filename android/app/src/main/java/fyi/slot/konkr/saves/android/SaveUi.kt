@@ -545,8 +545,8 @@ internal class SaveUi(
             pages().open(SavePages.message("clean-up-refused", "CLEAN UP SAVE NAMES", SaveUiText.BLOCKED_IMPORT))
             return
         }
-        SaveNameCleanupText.refusal(CloudRuns.control.running)?.let {
-            Log.i(TAG, "Clean up save names refused: a cloud sync is running")
+        SaveNameCleanupText.refusal(CloudRuns.control.running, CloudRuns.control.namesPending)?.let {
+            Log.i(TAG, "Clean up save names refused: $it")
             pages().open(SavePages.message("clean-up-refused", "CLEAN UP SAVE NAMES", it))
             return
         }
@@ -581,7 +581,7 @@ internal class SaveUi(
 
     private fun gateRefusal(): String? = when {
         isPlaying() -> SaveUiText.BLOCKED_IMPORT
-        else -> SaveNameCleanupText.refusal(CloudRuns.control.running)
+        else -> SaveNameCleanupText.refusal(CloudRuns.control.running, CloudRuns.control.namesPending)
     }
 
     /** A refusal over the page it came from; BACK returns there. */

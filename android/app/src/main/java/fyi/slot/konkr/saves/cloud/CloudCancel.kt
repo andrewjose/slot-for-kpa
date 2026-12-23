@@ -119,7 +119,8 @@ internal class RunControl(private val nano: () -> Long = System::nanoTime) {
                 token.restartClock()
                 if (token.reason() == CancelToken.Reason.CANCELLED) break
                 try {
-                    locked = gate.readLock().tryLock(50, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    if (namesPending) Thread.sleep(50)
+                    else locked = gate.readLock().tryLock(50, java.util.concurrent.TimeUnit.MILLISECONDS)
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt() // keep the flag for the caller
                     token.cancel() // an interrupted wait counts as cancelled
@@ -173,6 +174,27 @@ internal class RunControl(private val nano: () -> Long = System::nanoTime) {
         }
     }
 
+    /** nano() of [holdForNames]; null: never held. */
+    @Volatile private var namesHeld: Long? = null
+    @Volatile private var namesSettled = false
+
+    /**
+     * slot. starts: no run before [namesDone]. The first scan gives slot.'s own files of 3.2.0 and older the names of
+     * this version, and a run that is there first writes under those names. Once in a process.
+     */
+    @Synchronized
+    fun holdForNames() {
+        if (namesHeld == null) namesHeld = nano()
+    }
+
+    /** That is done, or can't be done now. */
+    fun namesDone() {
+        namesSettled = true
+    }
+
+    /** Runs wait for [namesDone]: [NAMES_WAIT_MS] at most, whatever happened to the scan. */
+    val namesPending: Boolean get() = !namesSettled && namesHeld?.let { nano() - it < NAMES_WAIT_MS * 1_000_000 } == true
+
     val running: Boolean get() = active.isNotEmpty()
 
     /** 3.0.20: Clean Up Save Names holds the exclusive side right now. */
@@ -184,6 +206,10 @@ internal class RunControl(private val nano: () -> Long = System::nanoTime) {
         val all = active.toList()
         for (t in all) t.cancel()
         return all.size
+    }
+
+    companion object {
+        const val NAMES_WAIT_MS = 10L * 60 * 1000
     }
 }
 
