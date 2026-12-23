@@ -1204,10 +1204,28 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeAudioSpeedPermille
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeFastAudioSupported(
-    _env: *mut c_void, _this: *mut c_void, supported: jboolean,
+    env: *mut c_void, this: *mut c_void, supported: jboolean,
 ) {
-    FF_AUDIO_SUPPORTED.store(supported != 0, Ordering::Release);
-    if supported == 0 { AUDIO.lock().unwrap_or_else(|e| e.into_inner()).clear(); }
+    let mode = if supported != 0 { FAST_AUDIO_ANDROID } else { FAST_AUDIO_MUTED };
+    Java_fyi_slot_konkr_MainActivity_nativeFastAudioMode(env, this, mode);
+}
+
+/// 0 muted, 1 Android's stretch, 2 raised pitch, 3 slot's stretch. True when
+/// slot's stretch has overrun and the caller should fall back to mode 2.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeFastAudioMode(
+    _env: *mut c_void, _this: *mut c_void, mode: jint,
+) -> jboolean {
+    let mode = match mode {
+        FAST_AUDIO_ANDROID | FAST_AUDIO_PITCHED | FAST_AUDIO_SLOT => mode,
+        _ => FAST_AUDIO_MUTED,
+    };
+    if FAST_AUDIO_MODE.swap(mode, Ordering::AcqRel) != mode {
+        SLOT_STRETCH_OVERRUN.store(false, Ordering::Release);
+        // What is queued was made for the other way of playing it.
+        AUDIO.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+    SLOT_STRETCH_OVERRUN.load(Ordering::Acquire) as jboolean
 }
 
 #[unsafe(no_mangle)]

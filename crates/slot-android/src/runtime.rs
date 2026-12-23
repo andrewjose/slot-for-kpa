@@ -507,7 +507,15 @@ static MGBA_CABLE_RECOVERY: AtomicBool = AtomicBool::new(true);
 // Android AudioTrack time-stretches 2x game audio while preserving pitch.
 // Expose the current transport speed separately from libretro's sample rate.
 static AUDIO_SPEED_PERMILLE: AtomicI32 = AtomicI32::new(1000);
-static FF_AUDIO_SUPPORTED: AtomicBool = AtomicBool::new(true);
+// How Kotlin's writer plays Fast Forward sound, and so what is queued for it:
+// muted, Android's stretch, a raised pitch, or slot's own stretch.
+const FAST_AUDIO_MUTED: i32 = 0;
+const FAST_AUDIO_ANDROID: i32 = 1;
+const FAST_AUDIO_PITCHED: i32 = 2;
+const FAST_AUDIO_SLOT: i32 = 3;
+static FAST_AUDIO_MODE: AtomicI32 = AtomicI32::new(FAST_AUDIO_ANDROID);
+// Set when slot's stretch overran the queue; read by Kotlin.
+static SLOT_STRETCH_OVERRUN: AtomicBool = AtomicBool::new(false);
 /// The koko preset a system starts on until the player picks one.
 const KOKO_DEFAULT_PRESET: &str = "tv-ntsc";
 static FF_AUDIO_ENABLED: AtomicBool = AtomicBool::new(true);
@@ -1689,6 +1697,9 @@ struct Engine {
     ra_sync_steps: crate::ra_sync::VsyncSteps,
     ra_resampler: crate::ra_sync::Resampler,
     ra_resampled: Vec<i16>,
+    ff_stretch: Option<crate::audio_stretch::Stretcher>,
+    ff_stretched: Vec<i16>,
+    ff_overrun: crate::audio_stretch::Overrun,
     ra_adjust: f64,
     /// Black Frame Insertion: refreshes counted since it began, and the
     /// picture gain chosen for this refresh (1.0 when off).
@@ -2454,6 +2465,9 @@ impl Engine {
             ra_sync_steps: crate::ra_sync::VsyncSteps::default(),
             ra_resampler: crate::ra_sync::Resampler::default(),
             ra_resampled: Vec::with_capacity(4096),
+            ff_stretch: None,
+            ff_stretched: Vec::new(),
+            ff_overrun: Default::default(),
             ra_adjust: 1.0,
             bfi_phase: 0,
             bfi_gain: 1.0,
@@ -9303,8 +9317,16 @@ impl Engine {
                     self.game_accum -= period;
                     stepped += 1;
                     let samples = session.take_audio();
+                    let fast_mode = FAST_AUDIO_MODE.load(Ordering::Acquire);
+                    let slot_stretch =
+                        fast && live.ff_sound && fast_mode == FAST_AUDIO_SLOT;
+                    // Nothing of one Fast Forward is carried into the next.
+                    if !slot_stretch {
+                        if let Some(stretcher) = self.ff_stretch.as_mut() { stretcher.reset(); }
+                        self.ff_overrun.clear();
+                    }
                     let queue_pcm = (!fast || (live.ff_sound &&
-                        FF_AUDIO_SUPPORTED.load(Ordering::Acquire)))
+                        fast_mode != FAST_AUDIO_MUTED))
                         && !samples.is_empty();
                     if queue_pcm {
                         // Only the committed timeline's PCM is forwarded.
@@ -9320,6 +9342,20 @@ impl Engine {
                                 self.ra_resampler.process(&samples, ra_ratio, &mut self.ra_resampled);
                                 &self.ra_resampled
                             } else { &samples };
+                            let pcm: &[i16] = if slot_stretch {
+                                let rate = SAMPLE_RATE.load(Ordering::Acquire).max(0) as u32;
+                                if self.ff_stretch.as_ref().is_none_or(|s| s.rate() != rate) {
+                                    self.ff_stretch =
+                                        Some(crate::audio_stretch::Stretcher::new(rate));
+                                }
+                                self.ff_stretched.clear();
+                                if let Some(stretcher) = self.ff_stretch.as_mut() {
+                                    let speed = AUDIO_SPEED_PERMILLE.load(Ordering::Acquire)
+                                        as f32 / 1000.0;
+                                    stretcher.process(pcm, speed, &mut self.ff_stretched);
+                                }
+                                &self.ff_stretched
+                            } else { pcm };
                             // RETROARCH keeps at most one output buffer
                             // waiting here, so audio can never lag the picture
                             // by more than that even if production runs fast.
@@ -9332,6 +9368,10 @@ impl Engine {
                             if dropped > 0 {
                                 AUDIO_FIFO_OVERFLOW_EVENTS.fetch_add(1, Ordering::Relaxed);
                                 AUDIO_FIFO_DROPPED_SHORTS.fetch_add(dropped as u64, Ordering::Relaxed);
+                                if slot_stretch && self.ff_overrun.note(
+                                    self.born.elapsed().as_millis() as u64) {
+                                    SLOT_STRETCH_OVERRUN.store(true, Ordering::Release);
+                                }
                             }
                         }
                         // The Android notification otherwise happens only

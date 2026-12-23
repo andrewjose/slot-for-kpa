@@ -212,7 +212,8 @@ open class MainActivity : Activity() {
     // Frame Pacing NATIVE: the game wants the swap-paced loop (RetroArch's own).
     external fun nativeRaSwapLoop(): Boolean
     external fun nativeAudioSpeedPermille(): Int
-    external fun nativeFastAudioSupported(supported: Boolean)
+    // 0 muted, 1 Android stretch, 2 raised pitch, 3 slot's stretch. True: mode 3 overran.
+    external fun nativeFastAudioMode(mode: Int): Boolean
     external fun nativeReadAudioInto(samples: ShortArray): Int
     external fun nativePollMessage(): String?
     external fun nativePollRaNotice(): String?
@@ -2531,6 +2532,9 @@ open class MainActivity : Activity() {
             var rate = 0
             var requestedSpeed = 0
             var stretchUnsupported = false
+            // Slot's own stretch stands in for Android's until it cannot keep up.
+            var slotStretchOverran = false
+            var slotStretching = false
             var observedUnderruns = 0
             var audioProbeAt = 0L
             var emptyAudioReads = 0
@@ -2632,8 +2636,15 @@ open class MainActivity : Activity() {
                     val speed = nativeAudioSpeedPermille().coerceIn(1000, 6000)
                     // A low-latency track always plays at 1x and may refuse
                     // playback parameters; Fast Forward recreates the track.
+                    if (slotStretching && speed > 1000 && !playerLowLatency &&
+                        nativeFastAudioMode(3)) {
+                        Log.w(TAG, "FF audio: slot stretch overran; falling back to a raised pitch")
+                        slotStretchOverran = true
+                        requestedSpeed = 0
+                    }
                     if (speed != requestedSpeed && !playerLowLatency) {
                         requestedSpeed = speed
+                        slotStretching = false
                         var stretched = false
                         if (!stretchUnsupported) try {
                             // Android time-stretches at the selected speed while preserving
@@ -2646,7 +2657,7 @@ open class MainActivity : Activity() {
                                 .setAudioFallbackMode(PlaybackParams.AUDIO_FALLBACK_MODE_MUTE)
                             player.playbackParams = params
                             stretched = true
-                            nativeFastAudioSupported(true)
+                            nativeFastAudioMode(1)
                             Log.i(TAG, "FF audio: speed=${speed / 1000f}x, pitch=1.0x")
                         } catch (error: Exception) {
                             // 3.0.21 (Andrew's Odin, 2026-12-15): some devices refuse the
@@ -2654,19 +2665,25 @@ open class MainActivity : Activity() {
                             // silent while the setting read On. Do not retry it every speed.
                             stretchUnsupported = true
                             Log.w(TAG, "Pitch-preserving FF unsupported at ${speed / 1000f}x; " +
-                                "falling back to a raised pitch", error)
+                                "falling back to slot stretch", error)
                         }
-                        if (!stretched) {
+                        if (!stretched && !slotStretchOverran) {
+                            // Slot shortens the PCM itself, so the track stays at 1x.
+                            try { player.setPlaybackRate(rate) } catch (_: Exception) { }
+                            nativeFastAudioMode(3)
+                            slotStretching = true
+                            Log.i(TAG, "FF audio: speed=${speed / 1000f}x, slot stretch")
+                        } else if (!stretched) {
                             // The plain resampler works on every device: the sped-up PCM
                             // plays at N times the rate, so it keeps up, with a raised pitch.
                             val pitched = (rate.toLong() * speed / 1000).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                             val status = try { player.setPlaybackRate(pitched) } catch (_: Exception) { AudioTrack.ERROR }
                             if (status == AudioTrack.SUCCESS) {
-                                nativeFastAudioSupported(true)
+                                nativeFastAudioMode(2)
                                 Log.i(TAG, "FF audio: speed=${speed / 1000f}x, pitch raised (no stretch)")
                             } else {
                                 Log.w(TAG, "FF audio: playback rate $pitched Hz refused ($status); silent fallback")
-                                nativeFastAudioSupported(false)
+                                nativeFastAudioMode(0)
                                 try { player.setPlaybackRate(rate) } catch (_: Exception) { }
                             }
                         }
