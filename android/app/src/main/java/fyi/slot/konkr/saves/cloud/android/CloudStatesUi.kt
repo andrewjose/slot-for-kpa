@@ -641,6 +641,7 @@ internal class CloudStatesUi(
             snapshotHold = { g -> sync.stateHold(g, gameLoaded = true) },
             otherCores = { g -> (Systems.coreFoldersFor(g.platform) - g.core).toList() },
             deviceTag = { deviceTag },
+            saveSynced = { g -> sync.saveSynced(g) },
         )
         engine = dav to states
         return states
@@ -848,8 +849,9 @@ internal class CloudStatesUi(
     fun checkResume(game: LibraryGame) = checkResumeFailed(game, exited = true)
 
     /** ST1 (game loader, before anything else of an eject or a sleep, in every mode). */
-    fun noteEject(game: LibraryGame, stateWritten: Boolean) {
-        if (enabled && !sharedGba(game)) engine()?.noteEject(game, stateWritten)
+    fun noteEject(game: LibraryGame, stateWritten: Boolean, asleep: Boolean = false) {
+        // Also with Sync Save States off: what is noted then stays on this device.
+        if (prefs.configured && !sharedGba(game)) engine(anyMode = true)?.noteEject(game, stateWritten, asleep)
     }
 
     /** ST7 (network thread, before the save's upload; AUTOMATIC). */

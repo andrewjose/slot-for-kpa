@@ -1032,6 +1032,9 @@ internal class CloudSync(
         return null
     }
 
+    /** Whether the save files of [game] here are the ones last synced: there is nothing new to send. Takes no engine lock. */
+    fun saveSynced(game: LibraryGame): Boolean = !retired && offBase(game, StatePairing.exts(game.core)) == null
+
     /**
      * Why the files [exts] of [game] are not what was last synced with the server, or null when every one is. A file
      * that is missing here counts when the server is known to have it: seen there at the last look, or, with no look

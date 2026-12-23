@@ -559,7 +559,7 @@ internal data class StateId(val core: String, val stem: String)
  * Lines added for ST1 to ST12 (older builds skip every line they do not know):
  * `S` eject state not sent, `V` manual states not looked at since an eject, `R` newer on the server, `O` announced by
  * this install, `W` started without it, `A` left as it is, `Z` uploaded while asleep, `K` disc of a state,
- * `C` manual sidecar, `G` manual slot hash.
+ * `C` manual sidecar, `G` manual slot hash, `T` with the states sync off: the state that came with its save.
  */
 internal class StateIndex(private val file: File?, val account: String) {
     data class Base(val sha: String, val etag: String?)
@@ -601,6 +601,7 @@ internal class StateIndex(private val file: File?, val account: String) {
     private val without = HashMap<String, String>()
     private val left = HashMap<String, LinkedHashSet<String>>()
     private val snapshots = HashMap<String, String>()
+    private val withSave = HashMap<String, String>()
     private val discs = HashMap<String, kotlin.Pair<String, Int>>()
     private val sidecars = HashMap<String, HashMap<String, Sidecar>>()
     private val slots = HashMap<String, HashMap<String, SlotHash>>()
@@ -711,6 +712,17 @@ internal class StateIndex(private val file: File?, val account: String) {
     fun snapshot(core: String, stem: String): String? = synchronized(lock) { snapshots[id(core, stem)] }
 
     fun setSnapshot(core: String, stem: String, sha: String?) = put(snapshots, core, stem, sha)
+
+    /**
+     * With the states sync off: the state (null: none) written by the eject that wrote the save [save], and that save.
+     * Another state with this save is play from a save state alone.
+     */
+    data class WithSave(val state: String?, val save: String)
+
+    fun withSave(core: String, stem: String): WithSave? = synchronized(lock) { withSave[id(core, stem)] }?.split(' ')
+        ?.takeIf { it.size == 2 }?.let { WithSave(it[0].takeIf { s -> s != "-" }, it[1]) }
+
+    fun setWithSave(core: String, stem: String, w: WithSave) = put(withSave, core, stem, "${w.state ?: "-"} ${w.save}")
 
     private fun put(map: HashMap<String, String>, core: String, stem: String, value: String?) {
         if (synchronized(lock) { map[id(core, stem)] } == value) return
@@ -846,7 +858,7 @@ internal class StateIndex(private val file: File?, val account: String) {
         pending.remove(id(core, stem))
         noRom.remove(id(core, stem))
         questions.remove(id(core, stem))
-        for (m in listOf(newer, announced, without, left, snapshots, discs, sidecars, slots)) m.remove(id(core, stem))
+        for (m in listOf(newer, announced, without, left, snapshots, withSave, discs, sidecars, slots)) m.remove(id(core, stem))
         unsent.remove(id(core, stem))
         unsentManual.remove(id(core, stem))
     }
@@ -914,6 +926,7 @@ internal class StateIndex(private val file: File?, val account: String) {
                 p.size == 4 && p[0] == "O" -> announced[id(p[1], p[2])] = p[3]
                 p.size == 4 && p[0] == "W" -> without[id(p[1], p[2])] = p[3]
                 p.size == 4 && p[0] == "Z" -> snapshots[id(p[1], p[2])] = p[3]
+                p.size == 4 && p[0] == "T" -> withSave[id(p[1], p[2])] = p[3]
                 p.size == 5 && p[0] == "A" -> left.getOrPut(id(p[1], p[2])) { LinkedHashSet() }.add(p[3] + "\t" + p[4])
                 p.size == 5 && p[0] == "K" -> p[4].toIntOrNull()?.let { discs[id(p[1], p[2])] = p[3] to it }
                 p.size == 5 + META_FIELDS && p[0] == "C" ->
@@ -960,6 +973,7 @@ internal class StateIndex(private val file: File?, val account: String) {
             for ((k, v) in announced) line("O", k, v)
             for ((k, v) in without) line("W", k, v)
             for ((k, v) in snapshots) line("Z", k, v)
+            for ((k, v) in withSave) line("T", k, v)
             for ((k, set) in left) for (v in set) line("A", k, v)
             for ((k, d) in discs) line("K", k, d.first, d.second)
             for ((k, m) in sidecars) for ((name, c) in m) line("C", k, name, c.etag, fields(c.meta))
@@ -1276,6 +1290,8 @@ internal class CloudStates(
     private val otherCores: (LibraryGame) -> List<String> = { emptyList() },
     /** [DeviceTag.of] this device; null: not known, then an announcement of an earlier install counts as another device's. */
     private val deviceTag: () -> String? = { null },
+    /** The save files here are the ones last synced ([CloudSync.saveSynced]). Only asked while the states sync is off. */
+    private val saveSynced: (LibraryGame) -> Boolean = { false },
 ) {
     private val lock = ReentrantLock()
 
@@ -1399,13 +1415,14 @@ internal class CloudStates(
      * ST1. An eject or a sleep of [game] is over ([stateWritten]: it wrote an eject state, and copied it to the states
      * folder). Call on the game loader, first of all: before any check of the mode, a lock or a running game. The
      * state is noted as owed together with the save it goes with, and stays owed until it is on the server, or was
-     * looked at and is stale. Does nothing while the states sync is off.
+     * looked at and is stale. While the states sync is off nothing is owed; only [noteWithSave] is.
      *
      * This is the only place where an eject state gets its save. When either can't be read (tried twice), the state stays
      * owed without one: it is not sent, and the next eject writes one that is.
      */
-    fun noteEject(game: LibraryGame, stateWritten: Boolean) {
-        if (retired || !enabled() || !StateLayout.syncable(game)) return
+    fun noteEject(game: LibraryGame, stateWritten: Boolean, asleep: Boolean = false) {
+        if (retired || !StateLayout.syncable(game)) return
+        if (!enabled()) return if (stateWritten) noteWithSave(game, asleep) else Unit
         var pair: StateIndex.Pair? = null
         var disc: Int? = null
         for (tries in 1..2) {
@@ -1424,6 +1441,35 @@ internal class CloudStates(
         }
         index.noteEject(game.core, game.saveStem, stateWritten, pair, disc)
         memory { looked.remove(id(game)) }
+    }
+
+    /** Games that went to sleep in the same sitting in which they wrote their save. */
+    private val savedAsleep = HashSet<StateId>()
+
+    /**
+     * ST4 with the states sync off: remembers, on this device only, whether the state an eject (or, [asleep], a sleep)
+     * wrote came with a new save. When it did not, the game was played on from a save state alone: a newer save from the
+     * cloud then asks before it sets that state aside ([localAhead]). A state that did come with its save does not ask:
+     * that save was sent, and it would ask at every hand-over. Game loader, before the save is sent.
+     */
+    private fun noteWithSave(game: LibraryGame, asleep: Boolean) {
+        val core = game.core
+        val stem = game.saveStem
+        try {
+            localIo.call {
+                val stat = local.stat(game) ?: return@call
+                val save = local.saveSha(game) ?: return@call
+                val sha = localSha(game, stat, StateReport(), forceRead = true) ?: return@call
+                val last = index.withSave(core, stem)?.takeIf { it.save == save }
+                val sameSitting = last != null && memory { id(game) in savedAsleep }
+                val saved = sameSitting || (last == null && save != StateMeta.NO_SAVE && !saveSynced(game))
+                memory { if (saved && asleep) savedAsleep.add(id(game)) else savedAsleep.remove(id(game)) }
+                if (saved) index.setWithSave(core, stem, StateIndex.WithSave(sha, save))
+                else if (last == null) index.setWithSave(core, stem, StateIndex.WithSave(null, save))
+            }
+        } catch (e: Exception) {
+            log("cloud states: ${game.title}: the eject state could not be read: ${e.javaClass.simpleName}")
+        }
     }
 
     /**
@@ -2049,22 +2095,27 @@ internal class CloudStates(
      * A state on the server counts only when it goes with the save that is on the server: when another device sent its
      * save but not its state, the state that is still there belongs to an older save, and replacing the save leaves
      * nothing behind. The usual case costs one stat; the sidecar and the save are read only for another state.
+     *
+     * With the states sync off only this device is looked at, and nothing is requested.
      */
     fun sides(game: LibraryGame, askServer: Boolean): StateSides {
-        if (retired || !enabled() || !StateLayout.syncable(game)) return StateSides.NEITHER
+        if (retired || !StateLayout.syncable(game)) return StateSides.NEITHER
+        if (!enabled()) return StateSides(localAhead(game, off = true), cloudAhead = false)
         return StateSides(localAhead(game), if (askServer) cloudAhead(game) else null)
     }
 
-    private fun localAhead(game: LibraryGame): Boolean? = try {
+    private fun localAhead(game: LibraryGame, off: Boolean = false): Boolean? = try {
         localIo.call {
             val stat = local.stat(game) ?: return@call false
             val save = local.saveSha(game) ?: return@call null
-            if (stat.size > StateLimits.MAX_STATE_BYTES) return@call local.stateMatchesSave(game, stat)
+            if (stat.size > StateLimits.MAX_STATE_BYTES) return@call !off && local.stateMatchesSave(game, stat)
             val sha = localSha(game, stat, StateReport()) ?: return@call null
             if (sha == index.base(game.core, game.saveStem)?.sha) return@call false
             // Not known which save it goes with: replacing the save would leave this moment behind, so it asks when in doubt.
             when (val pair = index.pair(game.core, game.saveStem)?.takeIf { it.stateSha == sha }?.save) {
-                null -> local.stateMatchesSave(game, stat)
+                // Sync off: a state from before this was noted does not ask (as before): it may be one that came with its save.
+                null -> if (off) index.withSave(game.core, game.saveStem)?.let { it.save == save && it.state != sha } ?: false
+                    else local.stateMatchesSave(game, stat)
                 UNDONE -> true // put back by the player
                 else -> pair == save
             }

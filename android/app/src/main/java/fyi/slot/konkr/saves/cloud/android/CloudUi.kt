@@ -2179,7 +2179,7 @@ internal class CloudUi(
             prefs.setUncopied(game.core, game.saveStem, !saveCopied)
             if (!prefs.configured) return
             loaded = game
-            states.noteEject(game, stateWritten && saveCopied)
+            states.noteEject(game, stateWritten && saveCopied, asleep = true)
             val e = engine() ?: return
             if (prefs.isPaused(game.core, game.saveStem)) return
             e.sync.noteUnsent(game)
