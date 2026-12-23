@@ -2,6 +2,22 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.1.0-test14 (test build, not released)
+
+Fixes from an independent review of test13's sync (`docs/onboarding/REVIEW-turnkey.md`: 7 high, 11 medium), then a second review of the fixes together. **Nothing here has been run on a device.** What to try: `docs/onboarding/PLAYTEST.txt`.
+
+- **An older or half-written save never replaces a newer cloud save by itself.** If the synced save is missing from your save folder, or only partly there, slot asks. Losing access to the ROM folder is an error, no longer a switch to slot's own copy.
+- **TWO VERSIONS OF THIS SAVE:** a game whose save changed on both devices no longer starts without a word. Go back and choose, or start with this device's; both are kept.
+- **Restored and undone save states are not sent to other devices** as if they went with your current save. They stay here until your next eject. The question page says when a state stays on this device.
+- **RESUME WHERE YOU LEFT OFF keeps the folder's save** beside yours (`.folder-` and the date), also when only the save state had failed to copy. If another emulator played on after a good copy, slot keeps its own older save too.
+- **A clock that was set back no longer hides a save or state that never reached the folder.**
+- **A power cut during a download or a copy:** saves are really on the storage before slot counts them as synced, a cut-off state is put right at the next look, and a damaged file in the folder no longer blocks later copies.
+- **The check mark means it again:** not after a sync that was cut off, had no time for save states, or left the save of a game that is no longer on the shelf (listed under WAITING FOR YOU, for example after a core switch).
+- **The ! stays visible when the server is away.** An expired certificate is named as such, not as Tailscale or the PC being off.
+- **Eject and sleep on a slow card:** slot stays awake until the copy and the uploads are over.
+- **A Polaroid is only replaced when its state is on the server now.**
+- **First start after the update:** a save state from before sync was set up is not sent until that game's next eject, and slot asks if the cloud has another one.
+
 ## v3.1.0-test13 (test build, not released)
 
 Turnkey sync. Checks was green on `71d518c2`. **Nothing here has been run on a device or on the server PC.** Details at three levels: `docs/turnkey-sync.md`; new and changed messages: `docs/turnkey-notices.md`.

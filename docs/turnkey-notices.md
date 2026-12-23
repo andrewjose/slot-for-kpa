@@ -1,4 +1,4 @@
-# Turnkey sync: new and changed messages (3.1.0-test13)
+# Turnkey sync: new and changed messages (3.1.0-test14)
 
 Strings copied from the code. `<Game>`, `<Device>`, `<n>` and similar stand for values filled in at run time; long titles are cut to fit the line. Background: [turnkey-sync.md](turnkey-sync.md). Not seen on a device.
 
@@ -61,6 +61,7 @@ ROM Sync uses its transfer lines, or: `Paused`, `Transfers are waiting`, `The la
 | `KEEP SAVES IN SYNC?` | `slot can get your newest saves whenever it starts or comes back, and upload them when you eject. A save that changed on two devices still asks you first. Now it syncs only when you press Sync Now.` | `SYNC AUTOMATICALLY`, `KEEP MANUAL` |
 | `CLOUD SAVE NOT REACHED` | `<cause sentence> <Game> has a save in the cloud and none on this device. Starting now begins a new game. Your cloud save stays, and slot asks before anything replaces it.` | `TRY AGAIN`, `BACK`, `START NEW ANYWAY`, `OPEN TAILSCALE` |
 | `CLOUD NOT CHECKED` | `<cause sentence> slot can't tell whether another device has a newer save or save state for <Game>. If both changed, slot asks which to keep.` | `TRY AGAIN`, `START ANYWAY`, `BACK`, `OPEN TAILSCALE` |
+| `TWO VERSIONS OF THIS SAVE` | `The save of <Game> on this device and the one in the cloud are different. Starting now plays this device's. Both are kept until you choose. To choose first, go back: Library > Saves > Cloud Saves.` When this device's may be an older one it begins: `The synced save of <Game> is missing on this device. Starting now plays slot.'s own copy, which may be older.` | `BACK`, `START WITH THIS DEVICE'S` |
 | `SAVE STATE NOT HERE YET` | `<Device> has a newer moment of <Game> (<time>)` then `It hasn't arrived on the server yet.` or `It couldn't be downloaded. <cause sentence>` | `TRY AGAIN`, `START WITHOUT IT`, `BACK` |
 | `TWO SAVE STATES` | `You played <Game> on this device and on <Device> since the last sync. Which moment do you want to resume? The other one is kept.` | `USE <DEVICE>'S`, `RESUME THIS ONE`, `BACK` |
 | `SAVE STATE FROM ANOTHER ROM VERSION` | `<the newer-moment sentence>, made with another version of this ROM. It may not load, or behave oddly.` | `START FROM THE SAVE`, `TRY THE STATE`, `BACK` |
@@ -69,7 +70,7 @@ ROM Sync uses its transfer lines, or: `Paused`, `Transfers are waiting`, `The la
 | `NO ROM FOLDER` | `Auto-sync needs a folder on this device to download into. slot makes one folder per system inside it.` | `CHOOSE ROM FOLDER`, `CLOSE` |
 | `ROM FOLDER NOT AVAILABLE` | `slot can't read the ROM folder for <SYSTEMS>. The card may be out, or access was lost.` | `CHOOSE ROM FOLDER`, `CLOSE` |
 
-Cause sentences: `This device has no network connection.`, `Tailscale isn't connected on this device.`, `The server isn't answering. The PC may be off, asleep or restarting.`, and when only another sync held things up, `slot is still syncing another game.`
+Cause sentences: `This device has no network connection.`, `Tailscale isn't connected on this device.`, `The server isn't answering. The PC may be off, asleep or restarting.`, `The server's secure connection failed. Its certificate may have expired, or this device's date is wrong.`, and when only another sync held things up, `slot is still syncing another game.`
 
 **Removed:** the launch page `NEWER SAVE STATE` (`USE CLOUD STATE` / `KEEP THIS DEVICE'S`).
 
@@ -82,6 +83,7 @@ Cause sentences: `This device has no network connection.`, `Tailscale isn't conn
 | Save | `A save is in the cloud and none is here. slot asks when you start the game.` | `CLOUD COPIES` |
 | Save | `The newest save isn't in your save folder yet. Play and eject once more.` | none |
 | Save / Save state | `It could not be sent. Sync This Game says why.` | `SYNC THIS GAME` |
+| Save / Save state | `Not sent: no game on the shelf uses it now (<core>).` Opened, it adds: `It is safe on this device. Choose that core again, or put the ROM back, and slot sends it.` | none |
 | Save state | `It is not sent before its save is in sync.` | `SYNC THIS GAME` |
 | Save state | `The state made at the eject is too big to sync.` | none |
 | Save state | `One of the two states is unusually small, so neither replaced the other.` | `CLOUD COPIES` |
@@ -96,3 +98,8 @@ Cause sentences: `This device has no network connection.`, `Tailscale isn't conn
 
 ## New save question reason
 `You played on here from a save state since the last sync.`, `Another device played on from a save state since.`, or `One device played on from a save state since the last sync.`; the cards add `played on from a save state`.
+
+`The synced save is missing here; slot.'s own copy may be older.`; the card adds `may be an older copy`.
+
+## CHOOSE A SAVE STATE, this device's card
+When slot can't tell which save this device's state goes with (after RESTORE AUTOSAVE or an undo, for example): `Keep this device's save state of <Game>? It stays on this device and isn't uploaded: slot can't tell which save it goes with. The cloud's state stays there. Your next eject here sends a new one.`

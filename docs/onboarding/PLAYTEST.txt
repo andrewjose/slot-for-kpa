@@ -48,11 +48,23 @@ PART 1: THE MOST IMPORTANT ONES (about 15 minutes)
        A: play the same game, save inside the game, eject, wait for the check.
        B: airplane mode off.
        Expect: B asks which one to keep. Nothing is replaced by itself.
+       B: before you answer, start the game. Expect: TWO VERSIONS OF THIS
+       SAVE. Press BACK. Then answer under Library > Saves > Cloud Saves.
 
 [ ] 5. Start fast.
        A: play, eject, wait for the check.
        B: open slot and start the game within two seconds.
        Expect: the same spot, or a message. Never an older spot in silence.
+
+[ ] 5b. Start the same game again at once.
+       A: eject, then start the same game again within two seconds. Do this
+       three times.
+       Expect: the same spot. It never says that there are two versions.
+
+[ ] 5c. The normal day.
+       Go back and forth between A and B five times: play, eject, wait for the
+       check, start on the other one.
+       Expect: no question at all. If one comes, write down its title.
 
 
 PART 2: THE SAVE FOLDER (new in this build)
@@ -65,6 +77,47 @@ PART 2: THE SAVE FOLDER (new in this build)
        Close slot, put the card back, start the game again.
        Expect: the spot where you just stopped, not the older one.
        Eject. Expect: the ! goes away and the check comes.
+
+For 6b to 6f, use a game you can lose, and a file manager on the device.
+"The save file" is the file with the game's name that ends in .srm, in your
+save folder, in the folder of its emulator.
+
+[ ] 6b. The newer save is gone from the folder.
+       B: play, save inside the game, eject, wait for the check.
+       A: open slot, wait for the check. Do not start the game. Close slot.
+       A: delete the save file of that game. Open slot, start the game.
+       Expect: TWO VERSIONS OF THIS SAVE. It says that the synced save is
+       missing here and slot's own copy may be older. Press BACK.
+       Library > Saves > Cloud Saves: choose the cloud's.
+       Start the game. Expect: the save from B.
+
+[ ] 6c. RESUME keeps the other save.
+       A: play and eject. Close slot. Copy the save file to another place.
+       A: play further, save inside the game, eject, close slot.
+       Put the older copy back over the save file. Start the game.
+       Expect: the SAVE FOLDER page. Choose RESUME WHERE YOU LEFT OFF.
+       Expect: the spot where you just stopped. Next to the save file there is
+       now one with .folder- and the date in its name.
+
+[ ] 6d. The clock was set back.
+       Set the date in Android to yesterday. Play, eject, start the game again.
+       Expect: the same spot, not an older one. slot may say that this
+       device's clock is off. Set the date right again.
+
+[ ] 6e. Power off on a slow card.
+       Best with a PlayStation game, saves on the SD card.
+       Save inside the game, eject, and hold the power button at once until
+       the device is off. Turn it on, start the game.
+       Expect: the spot where you stopped, or a page that asks. If TWO VERSIONS
+       comes, START WITH THIS DEVICE'S is the newest one here. Never an older
+       spot, or an empty save, without a page.
+
+[ ] 6f. Another core.
+       Airplane mode on. Play a Game Boy Advance game, eject.
+       Choose the other Game Boy Advance core in slot. Airplane mode off.
+       Expect: !, not the check. WAITING FOR YOU names the game and the core
+       it was played with. Choose the first core again.
+       Expect: it is sent and the check comes.
 
 
 PART 3: A NEW DEVICE
@@ -165,5 +218,6 @@ PART 8: THE PC
 
 IF SOMETHING LOOKS LOST
 Do not press Sync Now. Do not play that game any further.
-Look in Save Backups for the game first. The older copies are kept there, and
-the PC has the backup from the start.
+Look in Save Backups for the game first. The older copies are kept there. Look
+in the save folder for a file with .folder- in its name. And the PC has the
+backup from the start.
