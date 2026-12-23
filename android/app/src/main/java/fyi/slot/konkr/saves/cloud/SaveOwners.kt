@@ -131,6 +131,15 @@ internal sealed class OwnerVerdict(val row: Int) {
         override val goesOn get() = true
     }
 
+    /**
+     * Two ROMs here could own the name, and it has no file anywhere: nothing to ask about and nothing to sync. The
+     * caller writes NOTHING: no registry row, no record, no question. The first launch takes the plain name and then
+     * has a row; the other ROM gets its own name by the registry or by row 8. Not in the table (changes/A2.md, gap 1).
+     * It does not go on: a file that appears on the server between this check and the plan would be pulled for
+     * whichever ROM is looked at first. The next run sees that file and asks.
+     */
+    object Unclaimed : OwnerVerdict(0)
+
     /** Another game: this ROM gets a name of its own. [answered]: the player said so (else slot worked it out). */
     data class Different(val answered: Boolean) : OwnerVerdict(if (answered) 9 else 8)
 
@@ -145,10 +154,7 @@ internal enum class AskWhy(val row: Int) {
     /** Two ROMs here could own a save nobody claimed (the "Two games on this device" text). */
     CONTESTED(6),
 
-    /** As [CONTESTED] but the name has no file anywhere. Not in the table: see changes/A2.md, gap 1. */
-    CONTESTED_NO_SAVE(0),
-
-    /** This path held the name's ROM, and that ROM is still here under another path: moved or swapped, not updated. Gap 2. */
+    /** This path held the name's ROM, and that ROM is, or may be, still here under another path: moved or swapped, not updated. Gap 2. */
     SWAPPED(0),
 
     /** The player said DIFFERENT GAME here, and the record (or the eject state) says it is this ROM's. Gap 3. */
@@ -176,13 +182,15 @@ internal object SaveOwners {
      *   without a check. The caller leaves such a game out of the run.
      * @property record the ids of the name's record; null or empty = no (readable) record. A record whose state is not
      *   known (the listing failed) is not "absent": the caller leaves the game out of the run.
-     * @property hint the `rom=` of the name's eject state; null or [RomIdentity.NONE] = none.
+     * @property hint the `rom=` of the name's eject state; null or [RomIdentity.NONE] = none. With no
+     *   record this is the only sign that a device on 3.2.0 played another ROM, so it must be as fresh as the listing.
      * @property ownRow this URI has a registry row for this name.
      * @property prevId the id this URI was last accepted with under this name (the `U` line).
      * @property base this device has a cloud base for the name's primary file.
      * @property rivals the ids of the other library ROMs of the save family with the same plain stem; null for one whose
      *   id is not known. Copies of this same ROM may be in it, they do not count.
-     * @property data the name has a file here or on the server.
+     * @property data the name has a file here or on the server. False ONLY when both were looked at and there is none
+     *   (every save place of this device, and a listing of this account that succeeded); not known = true.
      * @property answeredDifferent a `D` line exists for this name and id.
      */
     data class Input(
@@ -193,7 +201,7 @@ internal object SaveOwners {
         val prevId: String? = null,
         val base: Boolean = false,
         val rivals: List<String?> = emptyList(),
-        val data: Boolean = false,
+        val data: Boolean = true,
         val answeredDifferent: Boolean = false,
     )
 
@@ -212,15 +220,16 @@ internal object SaveOwners {
         if (mine) return if (record != null) OwnerVerdict.Ok else OwnerVerdict.Adopt
 
         val rivals = input.rivals.filter { it != id }
-        // "Replaced in place" is only true when the ROM that was here is gone (gap 2).
-        if (input.ownRow && input.prevId != null && input.prevId in rivals) return OwnerVerdict.Ask(AskWhy.SWAPPED)
+        // "Replaced in place" is only true when the ROM that was here is gone (gap 2). A rival that is not known could be it.
+        val before = input.prevId?.takeIf { input.ownRow && it != id }
+        if (before != null && (before in rivals || null in rivals)) return OwnerVerdict.Ask(AskWhy.SWAPPED)
 
         if (listed == null) {
             return when {
                 input.ownRow || rivals.isEmpty() ->
                     OwnerVerdict.GoAndRecord(if (input.base) OwnerWhy.BACKFILL else OwnerWhy.FIRST)
                 input.data -> OwnerVerdict.Ask(AskWhy.CONTESTED)
-                else -> OwnerVerdict.Ask(AskWhy.CONTESTED_NO_SAVE)
+                else -> OwnerVerdict.Unclaimed
             }
         }
         if (input.ownRow && input.prevId != null && input.prevId in listed) {
@@ -308,6 +317,10 @@ internal class OwnersFile(private val file: File?) {
         private val d = LinkedHashSet<Answer>()
         private var b = false
         private val unknown = ArrayList<String>()
+
+        /** False: the file is there but could not be read. Open questions are then not known, so no game may move files. */
+        var readable = true
+            internal set
 
         fun record(core: String, stem: String): CachedRecord? = r[Name(core, stem)]
 
@@ -415,6 +428,9 @@ internal class OwnersFile(private val file: File?) {
             setHeld(uri, core, stem, null)
         }
 
+        /** A later check did not ask any more (its files are gone, or the ROM has another name now): the question is closed. */
+        fun release(uri: String, core: String, stem: String) = setHeld(uri, core, stem, null)
+
         fun firstPassDone() = setFirstPass(true)
 
         /** Another account or server: only the `U` lines (facts about this device) stay. */
@@ -423,13 +439,13 @@ internal class OwnersFile(private val file: File?) {
 
     private var memory = ""
 
-    /** What the file says now; empty when it cannot be read (then ROMs are looked at again, or asked about again). */
+    /** What the file says now; empty and not [View.readable] when it cannot be read. */
     fun view(): View = synchronized(LOCK) {
         View().also { v ->
             try {
                 v.load(read())
             } catch (e: IOException) {
-                // as an empty file
+                v.readable = false
             }
         }
     }

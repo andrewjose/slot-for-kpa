@@ -110,8 +110,36 @@ class SaveOwnersTest {
 
     // ---- what the table leaves open ----
 
-    @Test fun gap1ContestedNameWithoutAnySave() {
-        assertEquals(ask(AskWhy.CONTESTED_NO_SAVE), check(Input(y, rivals = listOf(x), data = false)))
+    @Test fun gap1ContestedNameWithoutAnySaveIsNotAQuestion() {
+        val i = Input(y, rivals = listOf(x), data = false)
+        assertSame(OwnerVerdict.Unclaimed, check(i))
+        assertSame(OwnerVerdict.Unclaimed, check(i.copy(rivals = listOf(null))))
+        assertFalse("nothing moves, or the first ROM looked at would take a save that appears meanwhile", OwnerVerdict.Unclaimed.goesOn)
+        assertEquals("not known is not none", ask(AskWhy.CONTESTED), check(Input(y, rivals = listOf(x))))
+        // Everything that knows more still comes first.
+        assertEquals(OwnerVerdict.Different(false), check(i.copy(record = setOf(x))))
+        assertEquals(OwnerVerdict.Different(false), check(i.copy(hint = x)))
+        assertSame(OwnerVerdict.Adopt, check(i.copy(hint = y)))
+        assertEquals(ask(AskWhy.OTHER_ROM), check(i.copy(record = setOf(z))))
+        assertEquals(OwnerVerdict.Different(true), check(i.copy(answeredDifferent = true)))
+        assertEquals("nobody else wants it", OwnerVerdict.GoAndRecord(OwnerWhy.FIRST), check(i.copy(rivals = emptyList())))
+    }
+
+    /** I1 for gap 1: what follows the silent first launch, on this device and on the others. */
+    @Test fun gap1TheFirstLaunchDoesNotOpenTheNameToTheOtherRom() {
+        val first = Input(x, rivals = listOf(y), data = false)
+        val other = Input(y, rivals = listOf(x), data = false)
+        assertSame(OwnerVerdict.Unclaimed, check(first))
+        assertSame(OwnerVerdict.Unclaimed, check(other))
+        // x is launched, has a row and a save, and makes the record.
+        assertEquals(OwnerVerdict.GoAndRecord(OwnerWhy.FIRST), check(first.copy(ownRow = true, data = true)))
+        assertEquals("before the record is there", ask(AskWhy.CONTESTED), check(other.copy(data = true)))
+        assertEquals("after", OwnerVerdict.Different(false), check(other.copy(record = setOf(x), data = true)))
+        // Another device launched y first and only then sees the record of x.
+        assertEquals(ask(AskWhy.OTHER_ROM), check(other.copy(ownRow = true, record = setOf(x), data = true)))
+        // Another device has launched neither: x's save waits for the answer, or goes to x by its record.
+        assertEquals(ask(AskWhy.CONTESTED), check(first.copy(data = true)))
+        assertSame(OwnerVerdict.Ok, check(first.copy(record = setOf(x), data = true)))
     }
 
     @Test fun gap2SwappedFilesAreNotAnUpdate() {
@@ -121,6 +149,12 @@ class SaveOwnersTest {
         assertEquals("no record yet (new account)", ask(AskWhy.SWAPPED), check(i))
         assertEquals("only the eject state", ask(AskWhy.SWAPPED), check(i.copy(hint = x)))
         assertSame("listed is listed", OwnerVerdict.Ok, check(i.copy(record = setOf(x, y))))
+        // A rival nobody hashed yet may be the ROM that was here.
+        val unknown = i.copy(rivals = listOf(null))
+        assertEquals(ask(AskWhy.SWAPPED), check(unknown.copy(record = setOf(x))))
+        assertEquals(ask(AskWhy.SWAPPED), check(unknown.copy(hint = x)))
+        assertEquals(ask(AskWhy.SWAPPED), check(unknown))
+        assertEquals("the same ROM as before", OwnerVerdict.GoAndRecord(OwnerWhy.BACKFILL), check(unknown.copy(prevId = y)))
     }
 
     @Test fun gap3TheAnswerDifferentHoldsInEveryRow() {
@@ -152,9 +186,10 @@ class SaveOwnersTest {
                             known.isEmpty() -> {
                                 assertTrue("$i", v is OwnerVerdict.GoAndRecord)
                                 assertTrue("$i", ownRow || others.isEmpty())
+                                if (ownRow && prev != null && prev != y) assertTrue("$i", prev !in others && null !in others)
                             }
                             else -> {
-                                assertTrue("$i", v is OwnerVerdict.Append && ownRow && prev in known && prev !in others)
+                                assertTrue("$i", v is OwnerVerdict.Append && ownRow && prev in known && prev !in others && null !in others)
                                 val made = SaveOwners.accept(null, (v as OwnerVerdict.Append).seed, y, v.why, "d", now)!!
                                 if (record.isNullOrEmpty()) assertEquals("the owner is not left out", setOf(hint, y), made.ids)
                                 else assertNull(v.seed)
@@ -163,6 +198,8 @@ class SaveOwnersTest {
                     }
                     if (v == OwnerVerdict.Different(false)) assertTrue("$i", !ownRow && !strict && others.any { it in known || it == hint })
                     if (v == OwnerVerdict.Different(true)) assertTrue("$i", d && y !in known)
+                    val nobody = known.isEmpty() && !ownRow && others.isNotEmpty() && !data && !d
+                    assertEquals("$i", nobody, v === OwnerVerdict.Unclaimed)
                 }
         assertEquals(7 * 5 * 2 * 4 * 2 * 8 * 2 * 2 * 2, n)
     }
@@ -294,6 +331,9 @@ class SaveOwnersTest {
         assertEquals(z, o.view().acceptedId("u", "mGBA", "Game"))
         o.edit { fetched("mGBA", "Game", "e", null); recordGone("mGBA", "Game") }
         assertNull(o.view().record("mGBA", "Game"))
+        o.edit { hold("u", "mGBA", "Game", y); hold("v", "mGBA", "Game", y); release("u", "mGBA", "Game") }
+        assertEquals("only that ROM's question", listOf("v"), o.view().held().map { it.uri })
+        assertEquals("releasing is no answer", z, o.view().acceptedId("u", "mGBA", "Game"))
     }
 
     @Test fun ownersDamagedAndUnknownLines() {
@@ -323,6 +363,8 @@ class SaveOwnersTest {
         val dir = tmp.newFolder("owners.tsv") // a folder: reading it fails
         assertFalse(OwnersFile(dir).edit { firstPassDone() })
         assertFalse(OwnersFile(dir).view().firstPassDone)
+        assertFalse("not the same as an empty file", OwnersFile(dir).view().readable)
+        assertTrue(OwnersFile(file()).view().readable)
         assertTrue(dir.isDirectory)
     }
 

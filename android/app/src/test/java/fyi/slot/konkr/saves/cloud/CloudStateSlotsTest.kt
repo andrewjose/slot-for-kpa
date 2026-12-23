@@ -398,6 +398,53 @@ class CloudStateSlotsTest {
         assertEquals((1..9).toList(), full.pulls.map { it.slot })
     }
 
+    // -- a state is moved only when it is safe, and only to a slot no sync has tied to another
+
+    @Test fun keepBothWaitsForAStateThatIsNotImported() {
+        val i = answer(SlotChoice.KEEP_BOTH).let { it.copy(local = local(2 to "mine", unchanged = false)) }
+        val p = SlotSync.plan(i)
+        assertTrue(p.idle() && p.asks.isEmpty())
+        assertEquals(SlotWait.NOT_IMPORTED, p.why(2))
+    }
+
+    @Test fun aStateMovesToItsNumberOnlyWhenItIsSafeAndTheNumberWaitsForIt() {
+        val i = input(local(0 to "b", unchanged = false), table = read(1 to "b"), remote = remote("b"))
+        val p = SlotSync.plan(i)
+        assertEquals(SlotWait.NOT_IMPORTED, p.why(0))
+        assertTrue("slot 1 is not filled with a second copy", p.idle())
+        assertEquals(listOf(SlotMove(0, 1, sha("b"))), SlotSync.plan(i.copy(local = local(0 to "b"))).moves)
+    }
+
+    @Test fun slotsThatWereSyncedBeforeAreAskedAboutAndNotSwapped() {
+        val p = SlotSync.plan(input(local(0 to "b", 1 to "n"), bases(0 to "a"), read(0 to "c", 1 to "b"), remote("a", "b", "c", "n")))
+        assertTrue(p.moves.isEmpty() && p.pulls.isEmpty() && p.table == null)
+        assertEquals(listOf(0, 1), p.asks.map { it.slot })
+    }
+
+    @Test fun aSlotEmptiedHereIsNotFilledByAMove() {
+        val p = SlotSync.plan(input(local(0 to "b"), bases(1 to "b"), read(1 to "b"), remote("b"), known = setOf(sha("b"))))
+        assertTrue(p.moves.isEmpty() && p.pulls.isEmpty())
+        assertEquals(mapOf(0 to k("b"), 1 to k("b")), p.heads())
+        assertEquals(setOf(1), p.forgotten)
+    }
+
+    @Test fun theLastFreeSlotIsKeptForAnOpenQuestion() {
+        val used = ten.filter { it.first != 2 && it.first != 9 }.toTypedArray()
+        val i = input(local(*used, 2 to "mine"), bases(*used, 2 to "old"), read(*used, 2 to "old", 2 to "theirs"),
+            remote(*used.map { it.second }.toTypedArray(), "old", "mine", "theirs") + SlotRemote(sha("extra"), 100, 999, SlotRom.SAME))
+        val p = SlotSync.plan(i)
+        assertEquals(listOf(SlotAsk(2, sha("mine"), sha("theirs"), 9)), p.asks)
+        assertEquals(listOf(sha("extra")), p.unplaced)
+        assertTrue(p.idle())
+    }
+
+    @Test fun aHeadThatIsTooBigIsNotPulled() {
+        val big = SlotRemote(sha("h"), StateLimits.MAX_STATE_BYTES + 1, 60, SlotRom.SAME, true)
+        val p = SlotSync.plan(input(bases = bases(0 to "z"), table = read(1 to "h"), remote = listOf(big)))
+        assertTrue(p.pulls.isEmpty())
+        assertEquals(SlotWait.TOO_BIG, p.why(1))
+    }
+
     // -- a 3.2.0 device beside it
 
     @Test fun statesOfOldBuildsGetAFreeSlotButThoseOfNewBuildsDoNot() {

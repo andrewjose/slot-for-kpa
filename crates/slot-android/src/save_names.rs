@@ -299,7 +299,9 @@ pub fn rebind(storage: &Path, core: &str, uri: &str, stem: &str, from: &str, to:
 }
 
 /// Gives `old_uri`'s row (of this family) to `new_uri`, which has no row of
-/// its own for the stem: the ROM moved and keeps its save name.
+/// its own for the stem: the ROM moved and keeps its save name. Refused when
+/// a third ROM holds that name as well (an old file may say so): the moved
+/// ROM would share its saves.
 pub fn retarget(storage: &Path, core: &str, old_uri: &str, new_uri: &str, stem: &str)
     -> Result<(), Taken> {
     if !askable(core, old_uri, stem) || !clean(new_uri) {
@@ -312,6 +314,11 @@ pub fn retarget(storage: &Path, core: &str, old_uri: &str, new_uri: &str, stem: 
         }
         let own = rows.iter().position(|r| r.uri == old_uri && r.stem == stem
             && same_family(&r.family, &family)).ok_or(Taken)?;
+        // The row keeps its family column, so look there too (as `rebind`).
+        if held(rows, &family, old_uri, &rows[own].assigned)
+            || held(rows, &rows[own].family, old_uri, &rows[own].assigned) {
+            return Err(Taken);
+        }
         rows[own].uri = new_uri.to_owned();
         Ok(true)
     })
@@ -917,6 +924,22 @@ mod tests {
         assert_eq!(retarget(dir.path(), "mGBA", "gone", "u3", "Game"), Err(Taken));
         assert_eq!(retarget(dir.path(), "FCEUmm", "u1", "u3", "Game"), Err(Taken));
         assert_eq!(text(dir.path()), before);
+    }
+
+    #[test]
+    fn retarget_is_refused_while_a_third_rom_holds_the_name_too() {
+        let dir = tempfile::tempdir().unwrap();
+        // Not written by this build, but a file may hold it: one name, two ROMs.
+        for (other, moved) in [("handheld", "handheld"), ("handheld", ""), ("", "handheld"), ("", "")] {
+            registry(dir.path(), &format!("{other}\tthird\tgame\tGAME\n{moved}\told\tGame\tGame\n"));
+            let before = text(dir.path());
+            assert_eq!(retarget(dir.path(), "mGBA", "old", "new", "Game"), Err(Taken), "{other:?} {moved:?}");
+            assert_eq!(text(dir.path()), before);
+        }
+        // The same name in another family is no reason.
+        registry(dir.path(), "nes\tthird\tGame\tGame\nhandheld\told\tGame\tGame\n");
+        retarget(dir.path(), "mGBA", "old", "new", "Game").unwrap();
+        assert_eq!(row(dir.path(), "mGBA", "new", "Game").as_deref(), Some("Game"));
     }
 
     #[test]
