@@ -220,7 +220,6 @@ internal class ManualStateSync(
             }
 
             if (plan.pull.isNotEmpty()) {
-                val knownNow = index.knownManual(core, stem)
                 val items = locals.map { ManualItem(it.sha, it.slot.size, it.slot.mtime) }
                 if (skewed) {
                     complete = false
@@ -228,13 +227,13 @@ internal class ManualStateSync(
                     report.skipped.add("${game.title}: ${plan.pull.size} cloud manual save state(s) not taken: this device's clock is off")
                 } else if (!canPull || isPlaying()) {
                     report.waiting.add("${game.title} (${plan.pull.size} manual save state(s))")
-                } else if (ManualDecide.pullEvictsUnsent(items, plan.pull.size, onServer, knownNow)) {
+                } else if (ManualDecide.pullEvictsUnsent(items, plan.pull.size, onServer)) {
                     // Importing would push a Polaroid that only this device has out of the ring: upload it first.
                     report.waiting.add("${game.title} (${plan.pull.size} manual save state(s): a state not on the server yet would be pushed out)")
                 } else {
                     for (item in plan.pull) {
                         if (stopped() || CancelScope.stopped() != null) break
-                        pull(game, item, report, needs, stopped)
+                        pull(game, item, onServer, report, needs, stopped)
                     }
                 }
             }
@@ -448,7 +447,10 @@ internal class ManualStateSync(
         }
     }
 
-    private fun pull(game: LibraryGame, item: ManualItem, report: StateReport, needs: MutableList<StateNeed>, stopped: () -> Boolean) {
+    /** [onServer]: what the server has now; only such a slot may be replaced. */
+    private fun pull(
+        game: LibraryGame, item: ManualItem, onServer: Set<String>, report: StateReport, needs: MutableList<StateNeed>, stopped: () -> Boolean,
+    ) {
         val core = game.core
         val stem = game.saveStem
         val tmp = tempFile("mdown")
@@ -481,9 +483,8 @@ internal class ManualStateSync(
             } catch (e: Exception) {
                 log("manual state picture not downloaded: ${e.javaClass.simpleName}")
             }
-            val known = index.knownManual(core, stem)
             val slot = if (isPlaying() || stopped()) null else localIo.call {
-                if (isPlaying() || stopped()) null else local.install(game, tmp, if (hasThumb) thumb else null, item.sha, known, item.madeMs)
+                if (isPlaying() || stopped()) null else local.install(game, tmp, if (hasThumb) thumb else null, item.sha, { it in onServer }, item.madeMs)
             }
             if (slot == null) {
                 if (stopped()) return
@@ -541,9 +542,9 @@ internal class ManualStateSync(
                     log("picture not downloaded: ${e.javaClass.simpleName}")
                 }
             }
-            val known = index.knownManual(core, stem)
+            val there = whatIsThere(game)
             val slot = localIo.call {
-                if (isPlaying()) null else local.install(game, tmp, if (hasThumb) thumb else null, meta.sha256, known, meta.madeMs)
+                if (isPlaying()) null else local.install(game, tmp, if (hasThumb) thumb else null, meta.sha256, { it.take(ManualLayout.HEX) in there }, meta.madeMs)
             } ?: return null to if (isPlaying()) "a game is running" else "no free state slot (every slot holds a state that is not on the server yet)"
             // U9: only a manual object is "known" (on the server as one); a pulled eject state is not.
             if (ManualLayout.shaPrefixOf(stem, path.substringAfterLast('/')) != null) index.addKnownManual(core, stem, meta.sha256, clock())
@@ -555,6 +556,13 @@ internal class ManualStateSync(
             tmp.delete()
             thumb.delete()
         }
+    }
+
+    /** The manual states the server has now, whole and with their sidecar ([ManualLayout.HEX] digits); none when it can't be asked. */
+    private fun whatIsThere(game: LibraryGame): Set<String> {
+        val entries = (dav.propfind(StateLayout.coreDir(game.core), 1) as? DavOk)?.value.orEmpty().filter { !it.isDir && it.size > 0L }
+        val names = entries.mapTo(HashSet()) { it.name }
+        return names.filter { it + StateLayout.META_SUFFIX in names }.mapNotNullTo(HashSet()) { ManualLayout.shaPrefixOf(game.saveStem, it) }
     }
 
     companion object {

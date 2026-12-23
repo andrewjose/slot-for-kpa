@@ -53,14 +53,14 @@ internal class FakeManual : LocalManualStates {
 
     override fun isUsable(src: File): Boolean = usableCheck(src.readBytes())
 
-    override fun install(game: LibraryGame, src: File, thumb: File?, sha: String, known: Set<String>, madeMs: Long): String? {
+    override fun install(game: LibraryGame, src: File, thumb: File?, sha: String, onServer: (String) -> Boolean, madeMs: Long): String? {
         if (failInstall) throw IOException("disk full")
         val present = slots.keys.toSet()
         val suffix = ManualSlotPick.pick(
             present,
             linked.mapValues { "00-${it.key}" }.filterKeys { it in present },
             { s -> linked[s] == sha256Hex(slots.getValue(s)) },
-            { s -> sha256Hex(slots.getValue(s)) in known },
+            { s -> onServer(sha256Hex(slots.getValue(s))) },
         ) ?: return null
         slots[suffix] = src.readBytes()
         mtimes[suffix] = if (madeMs > 0) madeMs else 777L
@@ -112,6 +112,33 @@ class CloudManualStatesTest {
         r.states.syncChanged(library, emptySet())
         assertTrue(r.dav.text(obj(sha256Hex(bytes("new")))) == String(bytes("new")))
         assertFalse(r.index.isManualUnsent(core, "Zelda"))
+    }
+
+    /** Review M6: all ten slots were on the server once; the player then removed the old ones there to make room. */
+    @Test
+    fun aSlotWhoseServerCopyIsGoneIsNeverEvicted() {
+        val dav = StateFakeDav()
+        val a = rig(dav, "A")
+        // Big enough that the game's share of the server is full with them: they can't simply go up again.
+        val big = (ManualLimits.MAX_GAME_TOTAL_BYTES / 10 - ManualLimits.OVERHEAD_BYTES).toInt()
+        fun big(i: Int) = ByteArray(big) { i.toByte() }
+        for (i in 0..9) a.manual.put(ManualSlotPick.SUFFIXES[i], big(i), 1_000L + i)
+        assertEquals(10, a.states.syncAll(library, automatic = true).manualPushed.size)
+        val oldest = sha256Hex(big(0))
+        dav.files.keys.filter { oldest.take(24) in it }.forEach { dav.files.remove(it) }
+        // Another device used the room.
+        val b = rig(dav, "B")
+        for (i in 1..9) b.index.addKnownManual(core, "Zelda", sha256Hex(big(i)), 1L)
+        b.manual.put(".state", big(99), 9_000)
+        assertEquals(1, b.states.syncAll(library, automatic = true).manualPushed.size)
+        val r = a.states.syncAll(library, automatic = true)
+        assertTrue(a.manual.slots.values.any { sha256Hex(it) == oldest }) // the only copy there is
+        assertEquals(10, a.manual.slots.size)
+        assertTrue(r.manualPulled.isEmpty())
+        // By hand (Cloud Copies) neither: the next oldest one goes, which is on the server.
+        val copy = (a.states.listStateCopies(game) as DavOk).value.single { it.meta?.sha256 == sha256Hex(big(99)) }
+        assertNotNull(a.states.pullStateCopy(game, copy).first)
+        assertTrue(a.manual.slots.values.any { sha256Hex(it) == oldest })
     }
 
     @Test
@@ -363,15 +390,14 @@ class CloudManualStatesTest {
     fun ringEvictionNeverPushesOutAnUnsentLocalState() {
         val local = (1..10).map { item("l$it", 100L + it) }
         // 10 local states, none on the server: one more in would evict the oldest, which only this device has
-        assertTrue(ManualDecide.pullEvictsUnsent(local, 1, emptySet(), emptySet()))
-        // once they are on the server (or known) it is fine
-        assertFalse(ManualDecide.pullEvictsUnsent(local, 1, local.map { it.sha }.toSet(), emptySet()))
-        assertFalse(ManualDecide.pullEvictsUnsent(local, 1, emptySet(), local.map { it.sha }.toSet()))
+        assertTrue(ManualDecide.pullEvictsUnsent(local, 1, emptySet()))
+        // once they are on the server it is fine (review M6: having been there once is not)
+        assertFalse(ManualDecide.pullEvictsUnsent(local, 1, local.map { it.sha }.toSet()))
         // a ring with room evicts nothing
-        assertFalse(ManualDecide.pullEvictsUnsent(local.take(5), 3, emptySet(), emptySet()))
+        assertFalse(ManualDecide.pullEvictsUnsent(local.take(5), 3, emptySet()))
         // only the OLDEST are evicted: an unsent newest state is not at risk
         val mixed = local.map { it.sha }.toSet() - local.last().sha
-        assertFalse(ManualDecide.pullEvictsUnsent(local, 1, mixed, emptySet()))
+        assertFalse(ManualDecide.pullEvictsUnsent(local, 1, mixed))
     }
 
     @Test
