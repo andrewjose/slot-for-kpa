@@ -6,81 +6,85 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.net.TailscaleLimit
+import fyi.slot.konkr.net.TailscaleWake
+import fyi.slot.konkr.roms.android.RomRuntime
+import fyi.slot.konkr.saves.BackupInfo
 import fyi.slot.konkr.saves.Candidate
 import fyi.slot.konkr.saves.FileSaveStore
 import fyi.slot.konkr.saves.LaunchRestore
 import fyi.slot.konkr.saves.LibraryGame
-import fyi.slot.konkr.saves.SaveEvents
-import fyi.slot.konkr.saves.android.AndroidSaves
-import fyi.slot.konkr.saves.android.SaveUi
-import fyi.slot.konkr.saves.BackupInfo
-import fyi.slot.konkr.saves.SaveNameCleanup
-import fyi.slot.konkr.saves.android.SaveBackupsCloud
-import fyi.slot.konkr.saves.cloud.ClockCheck
-import fyi.slot.konkr.saves.cloud.CloudConflict
-import fyi.slot.konkr.saves.cloud.PreviousSave
-import fyi.slot.konkr.saves.cloud.StorageCheck
-import fyi.slot.konkr.saves.cloud.CloudEvents
-import fyi.slot.konkr.saves.cloud.CloudLayout
-import fyi.slot.konkr.saves.cloud.CloudMarks
-import fyi.slot.konkr.saves.cloud.CloudPages
-import fyi.slot.konkr.saves.cloud.CloudStates
-import fyi.slot.konkr.saves.cloud.ConflictReason
-import fyi.slot.konkr.saves.cloud.ManualStateSync
-import fyi.slot.konkr.saves.cloud.ResolveResult
-import fyi.slot.konkr.saves.cloud.SaveCopy
-import fyi.slot.konkr.saves.cloud.StateCopy
-import fyi.slot.konkr.saves.cloud.StateIndex
-import fyi.slot.konkr.saves.cloud.StateLayout
-import fyi.slot.konkr.saves.cloud.CloudPreset
-import fyi.slot.konkr.saves.cloud.CloudPrefs
-import fyi.slot.konkr.saves.cloud.CloudStatusHub
-import fyi.slot.konkr.saves.cloud.HeldGames
-import fyi.slot.konkr.saves.cloud.CancelScope
-import fyi.slot.konkr.saves.cloud.CancelToken
-import fyi.slot.konkr.saves.cloud.CloudRuns
-import fyi.slot.konkr.saves.cloud.SyncTimeouts
-import fyi.slot.konkr.saves.cloud.CloudSync
-import fyi.slot.konkr.saves.cloud.DavFailure
-import fyi.slot.konkr.saves.cloud.DavOk
-import fyi.slot.konkr.saves.cloud.KeyValueStore
-import fyi.slot.konkr.saves.cloud.CloudProbe
-import fyi.slot.konkr.saves.cloud.LaunchCheck
-import fyi.slot.konkr.saves.cloud.LaunchMeter
-import fyi.slot.konkr.saves.cloud.LaunchBudget
-import fyi.slot.konkr.saves.cloud.NotCheckedWhy
-import fyi.slot.konkr.saves.cloud.PreconditionProbe
-import fyi.slot.konkr.saves.cloud.Redact
-import fyi.slot.konkr.saves.cloud.Resolution
-import fyi.slot.konkr.saves.cloud.SyncOutcome
-import fyi.slot.konkr.saves.cloud.StateReport
-import fyi.slot.konkr.saves.cloud.SyncReport
-import fyi.slot.konkr.saves.cloud.WebDavApi
-import fyi.slot.konkr.saves.cloud.WebDavClient
-import fyi.slot.konkr.saves.cloud.valueOrNull
-import android.os.SystemClock
-import fyi.slot.konkr.net.TailscaleLimit
-import fyi.slot.konkr.net.TailscaleWake
-import fyi.slot.konkr.roms.android.RomRuntime
 import fyi.slot.konkr.saves.LibraryIndex
+import fyi.slot.konkr.saves.SaveEvents
+import fyi.slot.konkr.saves.SaveNameCleanup
+import fyi.slot.konkr.saves.android.AndroidSaves
+import fyi.slot.konkr.saves.android.SaveBackupsCloud
+import fyi.slot.konkr.saves.android.SaveUi
 import fyi.slot.konkr.saves.cloud.AutoResults
 import fyi.slot.konkr.saves.cloud.AutoSyncPolicy
+import fyi.slot.konkr.saves.cloud.CancelScope
+import fyi.slot.konkr.saves.cloud.CancelToken
+import fyi.slot.konkr.saves.cloud.ClockCheck
+import fyi.slot.konkr.saves.cloud.CloudConflict
+import fyi.slot.konkr.saves.cloud.CloudEvents
 import fyi.slot.konkr.saves.cloud.CloudIndicator
 import fyi.slot.konkr.saves.cloud.CloudKnown
+import fyi.slot.konkr.saves.cloud.CloudLayout
+import fyi.slot.konkr.saves.cloud.CloudMarks
 import fyi.slot.konkr.saves.cloud.CloudNow
 import fyi.slot.konkr.saves.cloud.CloudOwed
+import fyi.slot.konkr.saves.cloud.CloudPages
+import fyi.slot.konkr.saves.cloud.CloudPrefs
+import fyi.slot.konkr.saves.cloud.CloudPreset
+import fyi.slot.konkr.saves.cloud.CloudProbe
+import fyi.slot.konkr.saves.cloud.CloudRuns
+import fyi.slot.konkr.saves.cloud.CloudStates
+import fyi.slot.konkr.saves.cloud.CloudStatusHub
+import fyi.slot.konkr.saves.cloud.CloudSync
+import fyi.slot.konkr.saves.cloud.ConflictReason
+import fyi.slot.konkr.saves.cloud.DavFailure
+import fyi.slot.konkr.saves.cloud.DavOk
+import fyi.slot.konkr.saves.cloud.HeldGames
+import fyi.slot.konkr.saves.cloud.KeyValueStore
+import fyi.slot.konkr.saves.cloud.LaunchBudget
+import fyi.slot.konkr.saves.cloud.LaunchCheck
+import fyi.slot.konkr.saves.cloud.LaunchMeter
+import fyi.slot.konkr.saves.cloud.ManualStateSync
+import fyi.slot.konkr.saves.cloud.NotCheckedWhy
 import fyi.slot.konkr.saves.cloud.Owed
 import fyi.slot.konkr.saves.cloud.OwedFacts
+import fyi.slot.konkr.saves.cloud.PreconditionProbe
+import fyi.slot.konkr.saves.cloud.PreviousSave
 import fyi.slot.konkr.saves.cloud.PullMissingReport
 import fyi.slot.konkr.saves.cloud.PullWanted
 import fyi.slot.konkr.saves.cloud.Reach
 import fyi.slot.konkr.saves.cloud.ReachCause
 import fyi.slot.konkr.saves.cloud.ReachNetwork
+import fyi.slot.konkr.saves.cloud.Redact
+import fyi.slot.konkr.saves.cloud.Resolution
+import fyi.slot.konkr.saves.cloud.ResolveResult
+import fyi.slot.konkr.saves.cloud.SaveCopy
+import fyi.slot.konkr.saves.cloud.SlotChoice
+import fyi.slot.konkr.saves.cloud.SlotQuestion
+import fyi.slot.konkr.saves.cloud.SlotQuestionList
+import fyi.slot.konkr.saves.cloud.SlotTarget
+import fyi.slot.konkr.saves.cloud.StateCopy
 import fyi.slot.konkr.saves.cloud.StateId
+import fyi.slot.konkr.saves.cloud.StateIndex
+import fyi.slot.konkr.saves.cloud.StateLayout
+import fyi.slot.konkr.saves.cloud.StateReport
+import fyi.slot.konkr.saves.cloud.StorageCheck
 import fyi.slot.konkr.saves.cloud.SyncMode
+import fyi.slot.konkr.saves.cloud.SyncOutcome
+import fyi.slot.konkr.saves.cloud.SyncReport
+import fyi.slot.konkr.saves.cloud.SyncTimeouts
 import fyi.slot.konkr.saves.cloud.TrackedDav
 import fyi.slot.konkr.saves.cloud.WaitItem
+import fyi.slot.konkr.saves.cloud.WebDavApi
+import fyi.slot.konkr.saves.cloud.WebDavClient
+import fyi.slot.konkr.saves.cloud.valueOrNull
 import fyi.slot.konkr.setup.SetupCheckFail
 import fyi.slot.konkr.setup.SetupFlow
 import fyi.slot.konkr.setup.SetupName
@@ -95,23 +99,23 @@ import fyi.slot.konkr.sync.SyncWork
 import fyi.slot.konkr.sync.android.SyncKeepAlive
 import fyi.slot.konkr.sync.android.SyncNotifier
 import fyi.slot.konkr.sync.android.SyncUploads
-import fyi.slot.konkr.ui.SlotPageSession
-import java.lang.ref.WeakReference
-import java.util.concurrent.ScheduledExecutorService
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executor
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import fyi.slot.konkr.ui.SlotAsk
 import fyi.slot.konkr.ui.SlotNotice
 import fyi.slot.konkr.ui.SlotPage
 import fyi.slot.konkr.ui.SlotPageHost
+import fyi.slot.konkr.ui.SlotPageSession
+import java.io.File
+import java.lang.ref.WeakReference
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** [KeyValueStore] over the private SharedPreferences file [CloudPrefs.FILE]. */
 internal class SharedPrefsStore(private val prefs: SharedPreferences) : KeyValueStore {
@@ -1529,7 +1533,7 @@ internal class CloudUi(
         val state = CloudPages.Copies(game)
         val page = CloudPages.copies(state, prefs.deviceName, ::timeText, { handBusy }, { cancelSync(what = "Cancelling") },
             pull = { flow.host.open(pullPage(flow, game, it, emptyList())) },
-            pullState = { flow.host.open(pullStatePage(flow, game, it, unknownRom = false)) })
+            pullState = { copy, slot -> pickSlot(flow, game, copy, slot) })
         flow.host.open(page)
         onNet("cloud copies", { listCopies(game) }) { found ->
             when (found) {
@@ -1555,7 +1559,9 @@ internal class CloudUi(
         val e = engine(anyMode = true) ?: return Listed.NoEngine
         if (e.sync.isFirstSync()) return Listed.FirstSync
         // The read side of the run gate: no Clean Up meanwhile, CANCEL SYNC stops it.
-        val (copies, stateCopies) = runCapped { e.sync.listCopies(game) to states.listStateCopies(game) }
+        val (copies, stateCopies, table) = runCapped {
+            Triple(e.sync.listCopies(game), states.listStateCopies(game), states.slotTable(game))
+        }
         val here = try {
             localIo.call { saves.locator.location(game)?.let { loc -> loc.store.stat(loc.path(game.primaryKey)) } }
         } catch (x: Exception) {
@@ -1567,7 +1573,7 @@ internal class CloudUi(
                 Listed.Unreadable(copies)
             }
             is DavOk -> Listed.Found(CloudPages.Copies.Lists(copies.value.current, copies.value.versions.take(MAX_VERSION_CARDS),
-                copies.value.versions.size, stateCopies, here?.takeIf { !it.isDir }?.let { it.size to it.mtime }))
+                copies.value.versions.size, stateCopies, here?.takeIf { !it.isDir }?.let { it.size to it.mtime }, table))
         }
     }
 
@@ -1642,24 +1648,44 @@ internal class CloudUi(
             }
         }
 
-    private fun pullStatePage(flow: Flow, game: LibraryGame, copy: StateCopy, unknownRom: Boolean): SlotPage =
-        CloudPages.pullState(game.title, copy, unknownRom) {
+    /** Round B: a state card was chosen: look at the ten slots, then ask which one. [own]: where the table has it. */
+    private fun pickSlot(flow: Flow, game: LibraryGame, copy: StateCopy, own: Int?) {
+        if (isPlaying()) return toast(CloudNotices.ejectFirst())
+        val wait = CloudPages.progress("PULL THIS STATE", "LOOKING AT THE SLOTS")
+        flow.host.open(wait)
+        onNet("slot targets", { runCapped { states.slotTargets(game) } }) { found ->
+            if (!flow.host.isCurrent(wait)) return@onNet
+            val targets = found?.first.orEmpty()
+            if (targets.isEmpty()) {
+                Log.i(TAG, "Cloud saves: ${game.title}: slots not known: " + scrub(found?.second.toString()))
+                toast(CloudNotices.redacted(CloudNotices.pullFailed(found?.second), ::scrub))
+                flow.step(wait, null)
+            } else {
+                flow.step(wait, CloudPages.pickSlot(targets, own, ::timeText) {
+                    flow.host.open(pullStatePage(flow, game, copy, it, unknownRom = false))
+                })
+            }
+        }
+    }
+
+    private fun pullStatePage(flow: Flow, game: LibraryGame, copy: StateCopy, target: SlotTarget, unknownRom: Boolean): SlotPage =
+        CloudPages.pullState(game.title, copy, target, unknownRom) {
             if (startPull()) {
                 val wait = pulling("PULL THIS STATE")
                 flow.host.replace(wait)
                 onNet("pull a cloud state", {
-                    runCapped { states.pullStateCopy(game, copy, allowUnknownRom = unknownRom) }
+                    runCapped { states.pullStateCopy(game, copy, allowUnknownRom = unknownRom, slot = target.slot) }
                 }) { r ->
                     handBusy = false
                     val slot = r?.first
                     val why = r?.second
                     if (slot == null && why == ManualStateSync.UNKNOWN_ROM && flow.host.isCurrent(wait)) {
-                        flow.step(wait, pullStatePage(flow, game, copy, unknownRom = true)) // E2: the second, named confirmation
+                        flow.step(wait, pullStatePage(flow, game, copy, target, unknownRom = true)) // E2: the second, named confirmation
                     } else {
                         if (slot == null) Log.i(TAG, "Cloud saves: ${game.title}: state not pulled: " + scrub(why.toString()))
                         toast(
                             when {
-                                slot != null -> CloudNotices.stateInSlot(CloudUiText.slotName(slot), game.title)
+                                slot != null -> CloudNotices.stateInSlot(CloudUiText.slotNumber(slot).toString(), game.title)
                                 why == ManualStateSync.UNKNOWN_ROM ->
                                     CloudNotices.problem("Not pulled: it needs your OK", CloudNotices.fit(game.title))
                                 else -> CloudNotices.redacted(CloudNotices.pullFailed(why), ::scrub)
@@ -1754,17 +1780,21 @@ internal class CloudUi(
     }
 
     private fun stateQuestions(flow: Flow, from: SlotPage) =
-        onLoader("state questions", { states.stateQuestions() }) { list ->
-            flow.step(from, statePage(flow, list.orEmpty(), 0))
+        onLoader("state questions", { states.stateQuestions() to states.slotQuestions() }) { found ->
+            flow.step(from, statePage(flow, found?.first.orEmpty(), 0, found?.second.orEmpty()))
             reloadMain()
         }
 
-    /** CHOOSE A SAVE STATE for the first question from [index] on, cards like CHOOSE A SAVE; null: none left. */
-    private fun statePage(flow: Flow, list: List<Pair<LibraryGame, StateIndex.Question>>, index: Int): SlotPage? {
-        val at = (index until list.size).firstOrNull { CloudPages.stateId(list[it].second) !in applying } ?: return null
+    /**
+     * CHOOSE A SAVE STATE for the first question from [index] on, cards like CHOOSE A SAVE; after the last one those
+     * about manual slots ([slots]); null: none left.
+     */
+    private fun statePage(flow: Flow, list: List<Pair<LibraryGame, StateIndex.Question>>, index: Int, slots: List<SlotQuestion>): SlotPage? {
+        val at = (index until list.size).firstOrNull { CloudPages.stateId(list[it].second) !in applying }
+            ?: return slotPage(flow, slots, 0)
         val (game, q) = list[at]
         val cards = CloudPages.Cards()
-        val answer: (Boolean) -> Unit = { resolveState(flow, list, at, it) }
+        val answer: (Boolean) -> Unit = { resolveState(flow, list, at, it, slots) }
         var page: SlotPage? = null
         fun shown(change: () -> Unit) = ui {
             change()
@@ -1774,7 +1804,7 @@ internal class CloudUi(
             // L2: a card asks once more, like the save cards.
             choose = { keepCloud -> flow.host.open(CloudPages.confirmState(game.title, keepCloud, sent = states.sendable(q)) { answer(keepCloud) }) },
             resolve = answer,
-            later = { page?.let { flow.step(it, statePage(flow, list, at + 1)) } }) // L1: on to the next question
+            later = { page?.let { flow.step(it, statePage(flow, list, at + 1, slots)) } }) // L1: on to the next question
         page = made
         onLoader("state picture", { decode(states.devicePicture(game)) }) { bmp ->
             if (bmp != null) shown { cards.device = bmp }
@@ -1808,7 +1838,88 @@ internal class CloudUi(
         return CloudPages.applying(title, id).also { flow.host.open(it) }
     }
 
-    private fun resolveState(flow: Flow, list: List<Pair<LibraryGame, StateIndex.Question>>, index: Int, keepCloud: Boolean) {
+    /** Round B: the question about one manual slot, for the first from [index] on; null: none left. */
+    private fun slotPage(flow: Flow, list: List<SlotQuestion>, index: Int): SlotPage? {
+        val at = (index until list.size).firstOrNull { CloudPages.slotId(list[it]) !in applying } ?: return null
+        val q = list[at]
+        val cards = CloudPages.Cards()
+        var page: SlotPage? = null
+        fun shown(change: () -> Unit) = ui {
+            change()
+            if (page?.let { flow.host.isCurrent(it) } == true) flow.host.update()
+        }
+        val answer: (SlotChoice) -> Unit = { choice ->
+            // LATER changes nothing: on to the next one.
+            if (choice == SlotChoice.LATER) page?.let { flow.step(it, slotPage(flow, list, at + 1)) }
+            else resolveSlot(flow, list, at, choice)
+        }
+        val made = CloudPages.slotQuestion(q, prefs.deviceName, cards, ::timeText,
+            choose = { keepCloud ->
+                flow.host.open(CloudPages.confirmSlot(q.game.title, keepCloud) {
+                    answer(if (keepCloud) SlotChoice.KEEP_CLOUD else SlotChoice.KEEP_DEVICE)
+                })
+            },
+            resolve = answer)
+        page = made
+        onLoader("slot picture", { decode(states.slotPicture(q.game, q.slot)) }) { bmp ->
+            if (bmp != null) shown { cards.device = bmp }
+        }
+        Thread({
+            val bmp = try {
+                decode(states.statePicture(q.headPicture))
+            } catch (e: Exception) {
+                null
+            }
+            if (bmp != null) shown { cards.cloud = bmp }
+        }, "slot-cloud-state-picture").apply { isDaemon = true }.start()
+        return made
+    }
+
+    private fun resolveSlot(flow: Flow, list: List<SlotQuestion>, index: Int, choice: SlotChoice) {
+        val q = list[index]
+        val id = CloudPages.slotId(q)
+        if (!canApply(id)) return
+        val wait = applyingPage(flow, id, "CHOOSE A SAVE STATE")
+        var result: CloudStates.StateResolve? = null
+        var fresh: List<SlotQuestion> = emptyList()
+        onNet("slot choice", {
+            val r = try {
+                runCapped { states.answerSlot(q, choice) }
+            } catch (x: Exception) {
+                Log.w(TAG, "Cloud saves: slot choice failed", x)
+                CloudStates.StateResolve.Failed(x.javaClass.simpleName)
+            }
+            Log.i(TAG, scrub("Cloud saves: a slot of ${q.game.title} -> $choice: $r"))
+            if (r === CloudStates.StateResolve.Stale) fresh = localIo.call { states.slotQuestions() }
+            result = r
+            auto.recount()
+        }) {
+            applying.remove(id)
+            when (val r = result) {
+                is CloudStates.StateResolve.Failed -> {
+                    // The engine's own words, on a page; a notice when the player has left.
+                    if (flow.host.isCurrent(wait)) {
+                        flow.step(wait, CloudPages.message("CHOOSE A SAVE STATE", scrub(CloudUiText.slotFailed(q.game.title, r.message))))
+                    } else {
+                        toast(CloudNotices.redacted(CloudUiText.slotResolved(r, q.game.title, choice), ::scrub))
+                    }
+                }
+                CloudStates.StateResolve.Stale -> {
+                    toast(CloudUiText.slotResolved(r, q.game.title, choice))
+                    flow.step(wait, slotPage(flow, SlotQuestionList.afterStale(list, index, fresh), 0))
+                }
+                CloudStates.StateResolve.Done -> {
+                    toast(CloudUiText.slotResolved(r, q.game.title, choice))
+                    flow.step(wait, slotPage(flow, list, index + 1))
+                }
+                null -> flow.step(wait, null)
+            }
+            reloadMain()
+        }
+    }
+
+    private fun resolveState(flow: Flow, list: List<Pair<LibraryGame, StateIndex.Question>>, index: Int, keepCloud: Boolean,
+                             slots: List<SlotQuestion>) {
         val (game, q) = list[index]
         val id = CloudPages.stateId(q)
         if (!canApply(id)) return
@@ -1825,7 +1936,7 @@ internal class CloudUi(
             auto.recount()
         }) {
             applying.remove(id)
-            flow.step(wait, statePage(flow, list, index + 1))
+            flow.step(wait, statePage(flow, list, index + 1, slots))
             reloadMain()
         }
     }
@@ -2131,7 +2242,7 @@ internal class CloudUi(
                 stateAway(r)
                 val both = AutoResults.worse(result, AutoResults.of(r, online))
                 try {
-                    if (r != null && r.asked.isNotEmpty() && !first) toast(CloudNotices.stateChoices(r.asked.distinct().size), always = true)
+                    if (r != null && !first) CloudNotices.newStateQuestions(r)?.let { toast(it, always = true) }
                     if (both == AutoSyncPolicy.Result.OK) wentThrough(report, first)
                 } finally {
                     over(both, moved || r?.progressed == true)

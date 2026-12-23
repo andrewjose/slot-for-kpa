@@ -34,7 +34,13 @@ import fyi.slot.konkr.saves.cloud.CloudSync
 import fyi.slot.konkr.saves.cloud.KeyValueStore
 import fyi.slot.konkr.saves.cloud.LocalStateStat
 import fyi.slot.konkr.saves.cloud.LocalStates
+import fyi.slot.konkr.saves.cloud.ManualSlotPick
 import fyi.slot.konkr.saves.cloud.NotCheckedWhy
+import fyi.slot.konkr.saves.cloud.SlotChoice
+import fyi.slot.konkr.saves.cloud.SlotQuestion
+import fyi.slot.konkr.saves.cloud.SlotQuestionList
+import fyi.slot.konkr.saves.cloud.SlotTable
+import fyi.slot.konkr.saves.cloud.SlotTarget
 import fyi.slot.konkr.saves.cloud.StateBackupRule
 import fyi.slot.konkr.saves.cloud.StateId
 import fyi.slot.konkr.saves.cloud.StateIndex
@@ -889,7 +895,7 @@ internal class CloudStatesUi(
 
     private fun sending(game: LibraryGame, push: () -> StateReport): StateReport {
         val r = push()
-        if (r.asked.isNotEmpty()) toast(CloudNotices.stateChoices(r.asked.distinct().size))
+        CloudNotices.newStateQuestions(r)?.let { toast(it) }
         if (r.errors.isNotEmpty()) Log.w(TAG, "Cloud state of ${game.title}: ${r.errors}")
         keepStatus(r)
         return r
@@ -1173,7 +1179,7 @@ internal class CloudStatesUi(
      * save states is off). Any thread (the library is read on the game loader).
      */
     fun questionCount(): Int = try {
-        if (!statePrefs.syncStates) 0 else localIo.call { stateQuestions().size }
+        if (!statePrefs.syncStates) 0 else localIo.call { stateQuestions().size + slotQuestions().size }
     } catch (e: Exception) {
         0
     }
@@ -1190,6 +1196,55 @@ internal class CloudStatesUi(
         return r.listed
     }
 
+    // --- round B: manual slot questions, and the slots as restore targets ---------------------------------------
+
+    /** The engine's questions, also in the modes where it only works by hand ([byHand]). Memory only. */
+    private fun openSlotQuestions(): List<SlotQuestion> =
+        if (!statePrefs.syncStates) emptyList() else byHand { engine(anyMode = true)?.slotQuestions().orEmpty() }
+
+    /** The open slot questions of games on the shelf (game loader). */
+    fun slotQuestions(): List<SlotQuestion> {
+        val open = openSlotQuestions()
+        if (open.isEmpty()) return open
+        return SlotQuestionList.filter(open, saves.library().games) { prefs.isPaused(it.core, it.saveStem) }
+    }
+
+    /** The player's answer to a slot question (network thread, inside a run). */
+    fun answerSlot(q: SlotQuestion, choice: SlotChoice): CloudStates.StateResolve = byHand {
+        engine(anyMode = true)?.answerSlot(q, choice) ?: CloudStates.StateResolve.Failed("cloud save states are off")
+    }
+
+    /** CLOUD COPIES: the game's slot table (network thread). Null: none, or it can't be had. */
+    fun slotTable(game: LibraryGame): SlotTable? = try {
+        (byHand { engine(anyMode = true)?.slotTable(game) } as? DavOk)?.value
+    } catch (e: Exception) {
+        null
+    }
+
+    /** CLOUD COPIES: the ten slots a state can be put into, or why that can't be told (network thread). */
+    fun slotTargets(game: LibraryGame): Pair<List<SlotTarget>, String?> = try {
+        byHand {
+            engine(anyMode = true)?.slotTargets(game)
+                ?: (emptyList<SlotTarget>() to "cloud save states are off (OPTIONS > SYNC SAVE STATES)")
+        }
+    } catch (x: Exception) {
+        emptyList<SlotTarget>() to x.javaClass.simpleName
+    }
+
+    /** The picture of the state in [slot] here, for a question's card (game loader inside; never throws). */
+    fun slotPicture(game: LibraryGame, slot: Int): ByteArray? = try {
+        localIo.call {
+            val tmp = File.createTempFile("slot-picture-", ".png", activity.cacheDir)
+            try {
+                if (localManual.thumbTo(game, ManualSlotPick.SUFFIXES[slot], tmp)) tmp.readBytes() else null
+            } finally {
+                tmp.delete()
+            }
+        }
+    } catch (e: Exception) {
+        null
+    }
+
     /** The player's answer (network thread, inside a run). */
     fun resolveStateQuestion(game: LibraryGame, q: StateIndex.Question, keepCloud: Boolean): CloudStates.StateResolve = byHand {
         engine(anyMode = true)?.resolveQuestion(game, q, keepCloud) ?: CloudStates.StateResolve.Failed("cloud save states are off")
@@ -1200,9 +1255,10 @@ internal class CloudStatesUi(
 
     // --- T6: what is owed (any thread; memory, the index and one private folder) -------------------------------
 
-    /** The games with an open state question. */
-    fun asking(): Set<StateId> =
-        if (!statePrefs.syncStates) emptySet() else engine(anyMode = true)?.questions().orEmpty().mapTo(HashSet()) { StateId(it.core, it.stem) }
+    /** The games with an open state question: about the eject state, or about a manual slot. */
+    fun asking(): Set<StateId> = if (!statePrefs.syncStates) emptySet() else
+        engine(anyMode = true)?.questions().orEmpty().mapTo(HashSet()) { StateId(it.core, it.stem) } +
+            openSlotQuestions().map { StateId(it.game.core, it.game.saveStem) }
 
     fun owed(): StateOwed = engine()?.owed() ?: StateOwed(emptySet(), emptySet(), emptySet(), emptyList())
 
@@ -1221,11 +1277,11 @@ internal class CloudStatesUi(
         emptyList()
     }
 
-    /** CLOUD COPIES: a listed state into a manual slot (network thread). The slot, or why not. */
-    fun pullStateCopy(game: LibraryGame, copy: StateCopy, allowUnknownRom: Boolean = false): Pair<String?, String?> {
+    /** CLOUD COPIES: a listed state into the chosen manual slot (network thread). The slot, or why not. */
+    fun pullStateCopy(game: LibraryGame, copy: StateCopy, allowUnknownRom: Boolean, slot: Int): Pair<String?, String?> {
         try {
             return byHand {
-                engine(anyMode = true)?.pullStateCopy(game, copy, allowUnknownRom)
+                engine(anyMode = true)?.pullStateCopy(game, copy, allowUnknownRom, slot)
                     ?: (null to "cloud save states are off (OPTIONS > SYNC SAVE STATES)")
             }
         } catch (x: Exception) {

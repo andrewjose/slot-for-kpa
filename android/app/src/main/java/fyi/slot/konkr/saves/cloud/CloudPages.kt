@@ -375,6 +375,32 @@ internal object CloudPages {
             action("BACK") { back() }
         }
 
+    // --- round B: one manual slot, changed here and on another device (the same title and cards) ------------------
+
+    fun slotId(q: SlotQuestion) = "cloud-slot:" + gameId(q.game) + ":" + q.slot
+
+    /** KEEP BOTH only with a place free on both sides. B and LATER change nothing. */
+    fun slotQuestion(q: SlotQuestion, deviceName: String, cards: Cards, time: (Long) -> String,
+                     choose: (keepCloud: Boolean) -> Unit, resolve: (SlotChoice) -> Unit) =
+        SlotPage.question(slotId(q), "CHOOSE A SAVE STATE") {
+            val (device, cloud) = CloudUiText.slotQuestionCards(q, deviceName, time)
+            body(CloudUiText.slotQuestionHeadline(q.game.title))
+            card(device, cards.device, key = "card-device") { choose(false) }
+            card(cloud, cards.cloud, key = "card-cloud") { choose(true) }
+            action("KEEP CLOUD") { resolve(SlotChoice.KEEP_CLOUD) }
+            action("KEEP THIS DEVICE") { resolve(SlotChoice.KEEP_DEVICE) }
+            if (q.freeSlot != null) action("KEEP BOTH", note = CloudUiText.KEEP_BOTH_STATES) { resolve(SlotChoice.KEEP_BOTH) }
+            action("LATER") { resolve(SlotChoice.LATER) }
+            start("card-device")
+        }
+
+    fun confirmSlot(title: String, keepCloud: Boolean, resolve: () -> Unit) =
+        SlotPage.question("cloud-slot-confirm", "CHOOSE A SAVE STATE") {
+            body(CloudUiText.slotCardConfirm(title, keepCloud))
+            action(if (keepCloud) "USE THE CLOUD STATE" else "KEEP THIS DEVICE'S STATE") { resolve() }
+            action("BACK") { back() }
+        }
+
     // --- questions a launch waits for (SlotAsk; no wording, order or default change) ---------------------------
 
     /** [yes] is the first row; B and no answer are the caller's `none`. */
@@ -529,7 +555,9 @@ internal object CloudPages {
     class Copies(val game: LibraryGame) {
         class Lists(val current: SaveCopy?, val versions: List<SaveCopy>, /** Those not listed too. */ val versionCount: Int, val states: List<StateCopy>,
                     /** Size and time of the save on this device. */
-                    val here: Pair<Long, Long>?)
+                    val here: Pair<Long, Long>?,
+                    /** Round B: which slot holds what; null = [states] are all shown as other states. */
+                    val table: SlotTable? = null)
 
         var lists: Lists? = null
         /** By the copy's path. */
@@ -540,7 +568,7 @@ internal object CloudPages {
 
     /** [pulling]: a copy is being pulled; none can be chosen until it is done. */
     fun copies(state: Copies, deviceName: String, time: (Long) -> String, pulling: () -> Boolean, cancel: () -> Unit,
-               pull: (SaveCopy) -> Unit, pullState: (StateCopy) -> Unit) =
+               pull: (SaveCopy) -> Unit, pullState: (StateCopy, Int?) -> Unit) =
         SlotPage.menu(copiesId(state.game), "CLOUD COPIES") {
             val lists = state.lists
             if (lists == null) {
@@ -553,8 +581,9 @@ internal object CloudPages {
             card(CloudUiText.copyCardHere(deviceName, lists.here, time), key = "here")
             for (c in listOfNotNull(lists.current) + lists.versions)
                 card(CloudUiText.copyCard(c, time), state.pictures[c.path], key = c.path, enabled = free) { pull(c) }
-            for (s in lists.states)
-                card(CloudUiText.stateCard(s, time), state.pictures[s.path], key = s.path, enabled = free) { pullState(s) }
+            for (s in CloudCopies.bySlot(state.game.saveStem, lists.states, lists.table))
+                card(CloudUiText.stateCard(s.copy, time, CloudCopies.heading(s)), state.pictures[s.copy.path],
+                    key = (s.slot?.let { "slot$it:" } ?: "") + s.copy.path, enabled = free) { pullState(s.copy, s.slot) }
         }
 
     /** [reasons]: what the guards found; empty the first time it is asked. */
@@ -566,10 +595,25 @@ internal object CloudPages {
             start("BACK")
         }
 
-    fun pullState(title: String, copy: StateCopy, unknownRom: Boolean, pull: () -> Unit) =
+    /**
+     * Round B: where a restored state goes. It starts on [own], the slot the table names it in; without one (or when
+     * that one can't be chosen) on the first empty slot, else on BACK.
+     */
+    fun pickSlot(targets: List<SlotTarget>, own: Int?, time: (Long) -> String, pick: (SlotTarget) -> Unit) =
+        SlotPage.question("cloud-pick-slot", "PULL THIS STATE") {
+            body(CloudUiText.PICK_SLOT)
+            for (t in targets) action("SLOT ${t.slot + 1}", value = CloudUiText.targetValue(t, time), key = "slot${t.slot}",
+                enabled = t.why == null) { pick(t) }
+            action("BACK") { back() }
+            val open = targets.filter { it.why == null }
+            val first = open.firstOrNull { it.slot == own } ?: open.firstOrNull { it.empty }
+            start(first?.let { "slot${it.slot}" } ?: "BACK")
+        }
+
+    fun pullState(title: String, copy: StateCopy, target: SlotTarget, unknownRom: Boolean, pull: () -> Unit) =
         SlotPage.question("cloud-pull-state", "PULL THIS STATE") {
-            body(if (unknownRom) CloudUiText.UNKNOWN_ROM_QUESTION else CloudUiText.pullStateQuestion(title, copy))
-            action(if (unknownRom) "PULL ANYWAY" else "PUT IN A STATE SLOT") { pull() }
+            body(if (unknownRom) CloudUiText.UNKNOWN_ROM_QUESTION else CloudUiText.pullStateQuestion(title, copy, target))
+            action(if (unknownRom) "PULL ANYWAY" else "PUT IN SLOT ${target.slot + 1}") { pull() }
             action("BACK") { back() }
             start("BACK")
         }
