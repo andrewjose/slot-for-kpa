@@ -720,7 +720,7 @@ class CloudStatesTest {
         // the player puts the previous state back (the glue writes it, then tells the engine)
         b.local.states["mGBA/Zelda"] = b.local.backups.last().second
         b.local.mtimes["mGBA/Zelda"] = 70_000L
-        b.states.forgetUndone(game)
+        b.states.noteUndone(game, sha256Hex("MINE".toByteArray()))
         val after = b.states.syncAll(library, true)
         assertTrue(after.pushed.isEmpty() && after.pulled.isEmpty())
         assertArrayEquals("MINE".toByteArray(), b.local.states["mGBA/Zelda"])

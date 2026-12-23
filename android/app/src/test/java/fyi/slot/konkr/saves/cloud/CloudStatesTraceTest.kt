@@ -273,6 +273,25 @@ class CloudStatesTraceTest {
         assertTrue(a.sync.pendingConflicts().isNotEmpty())
     }
 
+    // -- review M2: an undo is noted for the state it put back, not for whatever is there later -------------------
+
+    @Test fun m2AnUndoNotedLateDoesNotTouchTheNextEjectsState() = rows {
+        val (a, b) = pair()
+        b.eject(null, "T1")
+        a.comeBack()
+        assertEquals("T1", a.state())
+        a.states["mGBA/Zelda"] = "T0".toByteArray() to now // UNDO CLOUD STATE
+        tick()
+        a.ejectOnly(null, "T2")
+        a.engine.noteUndone(game, sha256Hex("T0".toByteArray()))
+        a.sync.syncGame(game)
+        a.sync.exitPushFinished(game)
+        a.engine.pushAfterExit(game, stateWritten = true)
+        assertEquals("T2", dav.text(statePath))
+        assertTrue(b.launch() is StateLaunch.Newer)
+        assertEquals("T2", b.state())
+    }
+
     @Test fun e1SleepWithoutAnEjectSendsTheMoment() = rows {
         val (a, b) = pair()
         a.playing = true

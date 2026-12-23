@@ -2169,25 +2169,20 @@ internal class CloudStates(
     }
 
     /**
-     * The player put this device's previous state back (undo): the cloud state that was undone is
-     * not taken again by itself, and the state put back is never uploaded as if it went with the
-     * current save (it goes with an older one) until the next eject pairs a new state.
+     * The player put this device's previous state [sha] back (undo): the cloud state that was undone is not taken again
+     * by itself, and the state put back is never uploaded as if it went with the current save (it goes with an older
+     * one) until the next eject pairs a new state. Game loader, right after the state is in place, like [noteRestored]:
+     * takes no lock, so that it never waits for a run (a run that looked at the old state changes nothing: it compares
+     * the content again before it sends or replaces a state). Another state that is there by now keeps its own note.
      */
-    fun forgetUndone(game: LibraryGame) {
-        // Without the lock too: an undone state without this note would be sent as if it went with the save here.
-        val locked = tryLock(StateLimits.EXIT_LOCK_WAIT_MS)
-        try {
-            index.base(game.core, game.saveStem)?.let { index.setDeclined(game.core, game.saveStem, it.sha) }
-            val report = StateReport()
-            localIo.call {
-                val stat = local.stat(game) ?: return@call
-                val sha = localSha(game, stat, report, forceRead = true) ?: return@call
-                index.setPair(game.core, game.saveStem, StateIndex.Pair(sha, UNDONE, stat.mtime))
-            }
-            memory { looked.remove(id(game)) } // the next run settles what was announced
-        } finally {
-            if (locked) lock.unlock()
+    fun noteUndone(game: LibraryGame, sha: String) {
+        index.base(game.core, game.saveStem)?.let { index.setDeclined(game.core, game.saveStem, it.sha) }
+        val here = try {
+            localIo.call { local.stat(game)?.let { localSha(game, it, StateReport(), forceRead = true) } }
+        } catch (e: Exception) {
+            null // not known what is there: then nothing is known about it, and it is not sent either
         }
+        if (here == sha) noteRestored(game, sha) else memory { looked.remove(id(game)) }
     }
 
     /**

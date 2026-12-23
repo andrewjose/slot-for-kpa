@@ -142,7 +142,7 @@ Inputs: local `L` (sha, size, made, paired save or null), remote `R` (from a tru
 | R.sha == B | PUSH / SKIP_UNPAIRED_LOCAL |
 | both differ from B (or no B), L.save == S and R.save == S | ASK (3.0.20: the player chooses; never by time) |
 | both differ, only L.save == S | PUSH (the cloud's kept as `.a-<sha24>` first) |
-| both differ, only R.save == S | PULL |
+| both differ, only R.save == S, L.save known | PULL |
 | only R.save == S, L.save unknown | ASK (review H2: a state nothing is known about is not replaced unseen) |
 | else | UNDECIDED (neither goes with this save; both kept) |
 

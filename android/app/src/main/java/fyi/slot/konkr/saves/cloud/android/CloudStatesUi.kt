@@ -431,8 +431,9 @@ internal class AndroidLocalStates(
      * Puts this device's previous resume state back (the cloud one is kept as a backup in turn).
      * The marker is not written: the next launch treats it as this device's own state again,
      * and the cloud state that was undone is not taken again automatically (declined).
+     * Returns the sha of the state put back, for [CloudStates.noteUndone].
      */
-    fun undo(game: LibraryGame, backup: File) {
+    fun undo(game: LibraryGame, backup: File): String {
         val copy = File.createTempFile("state-undo-", ".part", File(files, "SaveCloud/states/tmp").apply { mkdirs() })
         try {
             backup.inputStream().use { input -> copyCapped(input, copy) }
@@ -445,6 +446,7 @@ internal class AndroidLocalStates(
             cloudMarker(game).delete()
             resumeFailedMarker(game).delete()
             undoFile.delete()
+            return CloudStates.sha256Of(copy)
         } finally {
             copy.delete()
         }
@@ -1054,9 +1056,11 @@ internal class CloudStatesUi(
         }
         try {
             localIo.markCurrentThread()
-            local.undo(game, backup)
-            // Not taken again by itself: the cloud state stays on the server for the other devices.
-            engine()?.let { e -> background("forget the undone state") { e.forgetUndone(game) } }
+            val sha = local.undo(game, backup)
+            // Not taken again by itself: the cloud state stays on the server for the other devices. Here and now: queued
+            // behind a run, this note came after the next eject and hit the state of that one.
+            engine(anyMode = true)?.noteUndone(game, sha)
+            changed()
             toast(CloudNotices.news("Previous state is back", CloudNotices.fit(game.title)))
         } catch (e: Exception) {
             Log.w(TAG, "Cloud state undo failed", e)
