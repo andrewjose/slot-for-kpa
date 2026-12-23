@@ -511,6 +511,15 @@ internal object StateBackupRule {
         }
         return made ?: throw IOException("this device's current state could not be kept as a backup; nothing replaced")
     }
+
+    /** The name of a backup of the state of [stem] made at [ms]. */
+    fun name(stem: String, ms: Long, why: String): String = "$stem.$ms-$why.${StateLayout.EXT}"
+
+    /** Whether [name] is a backup of [stem] itself: "Super Mario Bros" is also how "Super Mario Bros. 3" begins. */
+    fun isOf(stem: String, name: String): Boolean =
+        name.startsWith("$stem.") && MADE.matches(name.substring(stem.length + 1))
+
+    private val MADE = Regex("[0-9]{10,}-[a-z-]+" + Regex.escape("." + StateLayout.EXT))
 }
 
 // ---------------------------------------------------------------------------------------------

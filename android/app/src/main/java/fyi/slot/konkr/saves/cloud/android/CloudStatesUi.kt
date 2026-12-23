@@ -440,7 +440,7 @@ internal class AndroidLocalStates(
         if (stat(game) == null) return null
         val dir = backupDir(game).apply { mkdirs() }
         if (!dir.isDirectory) return null
-        val f = File(dir, "${game.saveStem}.${System.currentTimeMillis()}-$why.${StateLayout.EXT}")
+        val f = File(dir, StateBackupRule.name(game.saveStem, System.currentTimeMillis(), why))
         val copied = try {
             copyTo(game, f)
         } catch (e: IOException) {
@@ -451,7 +451,7 @@ internal class AndroidLocalStates(
             f.delete()
             return null
         }
-        val mine = dir.listFiles()?.filter { it.name.startsWith("${game.saveStem}.") && it.name.endsWith(".${StateLayout.EXT}") }
+        val mine = dir.listFiles()?.filter { StateBackupRule.isOf(game.saveStem, it.name) }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
         mine.drop(StateLimits.KEEP_LOCAL_BACKUPS).forEach { it.delete() }
         return f

@@ -668,6 +668,18 @@ class CloudStatesTest {
     }
 
     @Test
+    fun aGamesBackupsAreNotThoseOfAGameWhoseNameBeginsTheSame() {
+        val ms = 1_800_000_000_000L
+        for (stem in listOf("Super Mario Bros", "Super Mario Bros. 3", "Super Mario Bros.", "Zelda (U) [!]")) for (why in listOf("before-cloud", "undone-cloud")) {
+            assertTrue(stem, StateBackupRule.isOf(stem, StateBackupRule.name(stem, ms, why)))
+        }
+        for (longer in listOf("Super Mario Bros. 3", "Super Mario Bros.", "Super Mario Bros.3", "Super Mario Bros. 1985-x")) {
+            assertFalse(longer, StateBackupRule.isOf("Super Mario Bros", StateBackupRule.name(longer, ms, "before-cloud")))
+        }
+        assertFalse(StateBackupRule.isOf("Super Mario Bros", "Super Mario Bros.state.auto"))
+    }
+
+    @Test
     fun noBackupOfTheCurrentStateMeansNothingIsReplaced() {
         // The pure rule.
         val tmp = File(work, "b").apply { writeBytes(byteArrayOf(1)) }
