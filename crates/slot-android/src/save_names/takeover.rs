@@ -20,7 +20,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use slot_store::{atomic_write, format_stamp, Core, Platform, RING_MAX};
 
 use super::{by_rule, coded, decide, old_answer, private_id, same_family, with_folder, write, render, Tables, FILE};
-use crate::moved_files::{rom_id, Index};
+use crate::moved_files::{join_links, rom_id, Index};
 
 const EXTS: [&str; 6] = ["srm", "rtc", "nv", "mcr", "flash", "ngf"];
 /// The library as 3.2.0 left it; the first scan replaces it. A title in it says what the game was last called.
@@ -190,6 +190,9 @@ pub(super) fn take_over(storage: &Path, tables: &mut Tables, files: &Index, fami
     let Some((won, stale)) = best.into_iter().rev().max_by_key(|(i, _)| (lines[*i].save.real, when(*i))) else { return Ok(false) };
     let (winner, plain) = (&lines[won], &lines[0]);
     let (from, taken) = (winner.rom, won != 0);
+    let new = private_id(family, target);
+    // A sync can have been first: with a state of the save that had this name, which is not this one now.
+    let synced = !files.is_empty(&new) && !ids.contains(&new);
 
     // First what must not be lost, and the note about it.
     let mut note = String::new();
@@ -213,7 +216,7 @@ pub(super) fn take_over(storage: &Path, tables: &mut Tables, files: &Index, fami
     // What was synced under the plain name is not this save, so no sync may take either for the newer one; another
     // copy's resume state is another one as well.
     for (_, core) in cores(family).filter(|_| taken) {
-        note += &format!("name\t{}\t{target}\t{}\n", core.text(), if from == owner { "save" } else { "all" });
+        note += &format!("name\t{}\t{target}\t{}\n", core.text(), if from == owner && !synced { "save" } else { "all" });
     }
     // The states in RetroArch's format have the name the app's side knew, or a disc set's.
     for name in [&winner.stem, &names[from]].into_iter().filter(|name| *name != target) {
@@ -263,9 +266,9 @@ pub(super) fn take_over(storage: &Path, tables: &mut Tables, files: &Index, fami
         tables.rows = before;
         return Err(error);
     }
-    let new = private_id(family, target);
-    let links: Vec<_> = if from == owner { Vec::new() } else { read_links(storage, family, &ids[owner]) };
-    files.carry(&ids[from], &new)?;
+    let mut links: Vec<_> = if from == owner { Vec::new() } else { read_links(storage, family, &ids[owner]) };
+    if synced { links.extend(read_links(storage, family, &new)); }
+    if taken || !files.only_synced(&new) { files.carry(&ids[from], &new)?; } else { files.join(&ids[from], &new)?; }
     if stale {
         for (_, core) in cores(family) {
             if resume_state_of(storage, core, &new)?.is_some() {
@@ -322,12 +325,9 @@ fn read_links(storage: &Path, family: &str, id: &str) -> Vec<(Core, String)> {
 /// new ones, which would push Polaroids out.
 fn add_links(storage: &Path, core: Core, id: &str, text: &str) -> io::Result<()> {
     let path = links_file(storage, core, id);
-    let slot = |line: &str| line.split('\t').next().unwrap_or_default().to_owned();
     let own = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut out: BTreeMap<String, &str> = own.lines().map(|l| (slot(l), l)).collect();
-    out.extend(text.lines().map(|l| (slot(l), l)));
     if let Some(folder) = path.parent() { std::fs::create_dir_all(folder)?; }
-    atomic_write(&path, out.values().map(|l| format!("{l}\n")).collect::<String>().as_bytes())
+    atomic_write(&path, join_links(&own, text).as_bytes())
 }
 
 /// Copies the Polaroids of the game `old`, and the place it was left at, to `new` while that has fewer than ten.

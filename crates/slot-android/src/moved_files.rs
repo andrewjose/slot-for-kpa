@@ -4,7 +4,7 @@
 //!
 //! The guards matter most: without `<id>.<core>.state-stale.once` a game would resume an auto-state
 //! that is older than its save, and write that old save back. Files are renamed, never deleted.
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -18,6 +18,8 @@ const JOURNAL: &str = "moved-from";
 /// more. Otherwise an old copy's resume state could come back once this one has none.
 const SETTLED: &str = "moved";
 const GENERATION: &str = "state-generation.active";
+/// All that a cloud sync writes under an id: notes for the next launch, which slot holds which state, the disc.
+const SYNCED: [&str; 6] = [".links", ".cloud-state.once", ".adopt-folder.once", ".state-stale.once", ".resume-failed.once", ".disc"];
 const ID_LEN: usize = 64;
 
 pub(crate) fn sha256_hex(text: &str) -> String {
@@ -66,6 +68,12 @@ impl Index {
     fn note(&self, id: &str, kind: &str) -> PathBuf { self.saves.join(format!("{id}.{kind}")) }
 
     pub(crate) fn is_empty(&self, id: &str) -> bool { self.of(id).is_empty() }
+
+    /// Nothing is under `id` but what a sync wrote there before the older files came.
+    pub(crate) fn only_synced(&self, id: &str) -> bool {
+        self.of(id).iter().all(|p| p.is_file() && p.file_name().and_then(|n| n.to_str())
+            .is_some_and(|n| SYNCED.iter().any(|end| n.ends_with(end))))
+    }
 
     /// When the newest file under `id` was written.
     pub(crate) fn newest(&self, id: &str) -> Option<SystemTime> {
@@ -130,23 +138,46 @@ impl Index {
 
     /// Gives `old`'s files to `new`. Cut off in the middle, a second call ends it.
     pub(crate) fn carry(&self, old: &str, new: &str) -> io::Result<()> {
-        if self.begin(old, new)? {
-            for path in self.of(old) {
-                let Some(rest) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.get(ID_LEN..))
-                    else { continue };
-                let target = path.with_file_name(format!("{new}{rest}"));
-                if rest.ends_with(GENERATION) {
-                    // It names the generation's files, which are renamed as well.
-                    let key = std::fs::read_to_string(&path)?;
-                    slot_store::atomic_write(&target, key.replace(old, new).as_bytes())?;
-                    std::fs::remove_file(&path)?;
-                } else {
-                    std::fs::rename(&path, &target)?;
-                }
-            }
+        if self.begin(old, new)? { self.rename(old, new)?; }
+        self.settle(new)
+    }
+
+    /// [`Self::carry`] beside what is under `new` already ([`Self::only_synced`]). A note that both have stays
+    /// `new`'s; `old`'s is left where it is.
+    pub(crate) fn join(&self, old: &str, new: &str) -> io::Result<()> {
+        if !self.of(old).is_empty() {
+            slot_store::atomic_write(&self.note(new, JOURNAL), old.as_bytes())?;
+            self.rename(old, new)?;
         }
         self.settle(new)
     }
+
+    fn rename(&self, old: &str, new: &str) -> io::Result<()> {
+        for path in self.of(old) {
+            let Some(rest) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.get(ID_LEN..))
+                else { continue };
+            let target = path.with_file_name(format!("{new}{rest}"));
+            if rest.ends_with(GENERATION) {
+                // It names the generation's files, which are renamed as well.
+                let key = std::fs::read_to_string(&path)?;
+                slot_store::atomic_write(&target, key.replace(old, new).as_bytes())?;
+                std::fs::remove_file(&path)?;
+            } else if target.symlink_metadata().is_err() {
+                std::fs::rename(&path, &target)?;
+            } else if rest.ends_with(".links") {
+                let links = join_links(&std::fs::read_to_string(&path)?, &std::fs::read_to_string(&target)?);
+                slot_store::atomic_write(&target, links.as_bytes())?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Two lists of which slot holds which state (ManualStateLinks.kt), a line for each slot: `over`'s where both have it.
+pub(crate) fn join_links(under: &str, over: &str) -> String {
+    let slot = |line: &str| line.split('\t').next().unwrap_or_default().to_owned();
+    under.lines().chain(over.lines()).map(|line| (slot(line), line)).collect::<BTreeMap<_, _>>()
+        .values().map(|line| format!("{line}\n")).collect()
 }
 
 /// A folder's entries; none when it does not exist or is a file.

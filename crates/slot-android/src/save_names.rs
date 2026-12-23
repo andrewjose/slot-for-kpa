@@ -291,7 +291,8 @@ fn name_for_launch(storage: &Path, core: &str, platform: &str, uri: &str, stem: 
         let carried = Index::read(storage).and_then(|files| {
             end_cut_off(&files, &tables.rows, &HashSet::from([family.as_str()]), &new)?;
             if Index::settled(storage, &new) { return Ok(()); }
-            if older && files.is_empty(&new) { files.carry(&rom_id(uri), &new) } else { files.settle(&new) }
+            // A sync can have been first with a note or two.
+            if older && files.only_synced(&new) { files.join(&rom_id(uri), &new) } else { files.settle(&new) }
         });
         if let Err(error) = carried {
             eprintln!("slot-konkr: private files of an older version not renamed: {error}");
@@ -336,7 +337,7 @@ fn end_cut_off(files: &Index, rows: &[Row], families: &HashSet<&str>, new: &str)
 }
 
 /// Renames slot.'s own files from the ROM's address to the save name, for every ROM of `library`; how
-/// many games had some. A name that has files, or was launched since, is left alone. Several copies
+/// many games had some. A name that was launched since, or has files that no sync wrote, is left alone. Several copies
 /// with files: the newest file wins, the others stay where they are. Nothing is deleted.
 ///
 /// First the games that 3.2.0 saved as "Game (folder)" ([`takeover`]), each with its identical copies: only
@@ -368,9 +369,9 @@ pub fn rekey(storage: &Path, library: &[LibEntry]) -> std::io::Result<usize> {
     for (new, from) in wanted {
         // Two systems that would share the name: the launches decide which one has it.
         if from.iter().any(|(system, _)| *system != from[0].0)
-            || Index::settled(storage, &new) || !files.is_empty(&new) { continue; }
+            || Index::settled(storage, &new) || !files.only_synced(&new) { continue; }
         let Some((_, old)) = from.iter().max_by_key(|(_, old)| files.newest(old)) else { continue };
-        match files.carry(old, &new) {
+        match files.join(old, &new) {
             Ok(()) => taken += 1,
             Err(error) => failed(error),
         }
@@ -728,6 +729,31 @@ mod tests {
     }
 
     #[test]
+    fn what_a_sync_wrote_under_the_new_id_first_does_not_leave_the_older_files_behind() {
+        for launch in [false, true] {
+            for wrote in ["Saves/{}.mgba.cloud-state.once", "Saves/{}.mgba.adopt-folder.once", "Saves/ManualLinks/{}.mgba.links"] {
+                let dir = dir();
+                let root = dir.path();
+                let (old, new) = (rom_id("a"), private_id("mGBA", "Game"));
+                put(root, &state(&old), "resume");
+                put(root, &format!("Saves/{old}.mgba.state-stale.once"), "1");
+                put(root, &format!("States/GBA/mgba/{old}/2026-12-01_10-00-00.state"), "polaroid");
+                put(root, &format!("Saves/ManualLinks/{old}.mgba.links"), ".state\told\n.state1\told\n");
+                put(root, &wrote.replace("{}", &new), ".state1\tsync\n.state2\tsync\n");
+                if launch { resolve(root, "mGBA", "GBA", "a", "Game"); }
+                else { assert_eq!(rekey(root, &[lib("mGBA", "GBA", "a", "Game")]).unwrap(), 1, "{wrote}"); }
+                assert_eq!(get(root, &state(&new)).as_deref(), Some("resume"), "{wrote}");
+                assert!(get(root, &format!("Saves/{new}.mgba.state-stale.once")).is_some(), "the guard comes along");
+                assert_eq!(get(root, &format!("States/GBA/mgba/{new}/2026-12-01_10-00-00.state")).as_deref(), Some("polaroid"));
+                assert_eq!(get(root, &format!("Saves/ManualLinks/{new}.mgba.links")).unwrap(), if wrote.contains("links") {
+                    ".state\told\n.state1\tsync\n.state2\tsync\n" } else { ".state\told\n.state1\told\n" });
+                assert!(get(root, &wrote.replace("{}", &new)).is_some());
+                assert!(Index::settled(root, &new));
+            }
+        }
+    }
+
+    #[test]
     fn a_game_that_cannot_be_renamed_does_not_stop_the_others() {
         let dir = dir();
         let root = dir.path();
@@ -1049,6 +1075,21 @@ mod tests {
             assert_eq!(get(root, &state(&private_id("mGBA", name))).unwrap(), resume);
         }
         assert_eq!(planned(root, &library).len(), 1, "the code is for Clean Up, as before");
+    }
+
+    #[test]
+    fn a_takeover_after_a_sync_forgets_the_state_that_was_synced_and_keeps_the_slots() {
+        let dir = dir();
+        let root = dir.path();
+        let library = two_folders(root);
+        let new = private_id("mGBA", "Game");
+        put(root, &format!("Saves/ManualLinks/{new}.mgba.links"), ".state3\tsync\n");
+        put(root, &format!("Saves/{new}.mgba.cloud-state.once"), "of another save");
+        assert_eq!(rekey(root, &library).unwrap(), 1);
+        assert_eq!(get(root, &state(&new)).unwrap(), "resume");
+        assert!(get(root, &format!("Saves/{new}.mgba.cloud-state.once")).is_none(), "it came with another save");
+        assert_eq!(get(root, &format!("Saves/ManualLinks/{new}.mgba.links")).as_deref(), Some(".state3\tsync\n"));
+        assert!(notes(root).contains("name\tmGBA\tGame\tall\n"));
     }
 
     #[test]
