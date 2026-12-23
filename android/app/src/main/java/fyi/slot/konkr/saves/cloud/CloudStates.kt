@@ -2478,7 +2478,19 @@ internal class CloudStates(
         if (isPlaying()) report.gameStarted = true
         if (done || needs.isNotEmpty() || outcome.asks != null) memory { if (!retired) manualNeeds[id(game)] = needs }
         outcome.asks?.let { asks ->
-            val before = memory { if (retired) null else slotAsks.put(id(game), asks) }.orEmpty()
+            val before = memory {
+                if (retired) return@memory emptyList<SlotQuestion>()
+                val old = slotAsks[id(game)].orEmpty()
+                // One that can't be answered right now is still a question while both sides hold what it showed.
+                val kept = old.mapNotNull { q ->
+                    outcome.held.firstOrNull {
+                        it.slot == q.slot && SlotDecide.key(it.localSha) == SlotDecide.key(q.localSha) &&
+                            SlotDecide.key(it.headSha) == SlotDecide.key(q.headSha)
+                    }?.takeIf { asks.none { a -> a.slot == q.slot } }?.let { q.copy(freeSlot = it.freeSlot) }
+                }
+                slotAsks[id(game)] = (asks + kept).sortedBy { it.slot }
+                old
+            }
             if (asks.any { a -> before.none { it.sameAs(a) } }) report.slotAsked.add(game.title)
         }
         report.needs.addAll(needs)
@@ -3280,7 +3292,9 @@ internal class CloudStates(
                 else -> null
             }
             log("cloud states: ${game.title}: slot ${q.slot + 1} answered ($choice): ${why ?: "done"}")
-            return if (why == null) StateResolve.Done else StateResolve.Failed(why)
+            if (why != null) return StateResolve.Failed(why)
+            memory { slotAsks[id(game)] = slotAsks[id(game)].orEmpty().filter { !it.sameAs(q) } }
+            return StateResolve.Done
         } catch (e: Exception) {
             return StateResolve.Failed(e.javaClass.simpleName)
         } finally {
@@ -3325,8 +3339,9 @@ internal class CloudStates(
 
     /**
      * 3.0.20 CLOUD COPIES: the game's states on the server (eject state first, then manual ones newest first), each
-     * with its sidecar when it describes the file, and where its picture would be. Read only (one PROPFIND and one
-     * small GET per state).
+     * with its sidecar when it describes the file, and where its picture would be. Every state the slot table names
+     * is listed; [MAX_LISTED_STATES] limits the rest. Read only (one PROPFIND, the slot table, and one small GET per
+     * state).
      */
     fun listStateCopies(game: LibraryGame): DavResult<List<StateCopy>> {
         if (!StateLayout.syncable(game)) return DavOk(emptyList())
@@ -3338,7 +3353,11 @@ internal class CloudStates(
         val out = ArrayList<StateCopy>()
         // U6: newest first BEFORE the cut (the eject state first, then manual states by server time).
         val found = CloudCopies.states(game.saveStem, game.core, entries).sortedWith(compareBy<kotlin.Pair<DavEntry, Boolean>> { it.second }.thenByDescending { it.first.mtime })
-        for ((e, manual) in found.take(MAX_LISTED_STATES)) {
+        // The table says which ones a slot needs, so it is read before anything is cut.
+        // One that can't be fetched or read names nothing, as on the page itself.
+        val listed = found.any { it.second } && entries.any { it.name == "${game.saveStem}.${SlotTable.EXT}" }
+        val table = if (listed) (slotTable(game) as? DavOk)?.value else null
+        for ((e, manual) in CloudCopies.cut(game.saveStem, found, table, MAX_LISTED_STATES)) {
             val meta = (dav.get(e.path + StateLayout.META_SUFFIX, StateLimits.MAX_META_BYTES) as? DavOk)?.value?.bytes
                 ?.let { StateMeta.parse(it) }
                 ?.takeIf { m -> m.core == game.core && (e.size < 0 || m.size == e.size) && (e.etag == null || m.etag == e.etag) }
@@ -3591,7 +3610,7 @@ internal class CloudStates(
         /** A run ends after this many games in a row that got no answer. */
         private const val MAX_UNANSWERED = 3
 
-        /** CLOUD COPIES lists at most this many states per game (the eject one and the newest manual ones). */
+        /** CLOUD COPIES: at most this many states per game that no slot names (the eject one and the newest manual ones). */
         const val MAX_LISTED_STATES = 12
 
         /** The save of a synced state is not remembered: never equal to a save's sha. */

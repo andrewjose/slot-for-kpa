@@ -255,6 +255,10 @@ internal object CloudNotices {
     /** "3 up, 1 down". */
     fun moved(up: Int, down: Int): String = "$up up, $down down"
 
+    /** The notice for the new save-state questions of a run, eject states and manual slots; null: there are none. */
+    fun newStateQuestions(report: StateReport): String? =
+        (report.asked + report.slotAsked).distinct().size.takeIf { it > 0 }?.let { stateChoices(it) }
+
     fun needChoice(count: Int): String = problem("$count save${if (count == 1) " needs" else "s need"} your choice", CHOOSE_AT)
 
     /** A run in the background found new save-state questions: one notice for all of them. */
@@ -330,7 +334,8 @@ internal object CloudNotices {
         }
         val other = ArrayList<String>()
         if (report.errors.isNotEmpty()) other.add("${report.errors.size} failed")
-        if (report.asked.isNotEmpty()) other.add("${report.asked.size} to choose")
+        val asked = report.asked.size + report.slotAsked.size
+        if (asked > 0) other.add("$asked to choose")
         report.stopped?.let {
             other.add((if (it == CancelToken.Reason.TIMED_OUT) "timed out" else "cancelled") + ", ${report.left} left")
         }
@@ -770,9 +775,10 @@ internal object CloudUiText {
         (if (c.savedMs > 0) "Saved ${time(c.savedMs)}" else "Saved: time unknown") + " · ${sizeText(c.size)}",
     )
 
-    fun stateCard(c: fyi.slot.konkr.saves.cloud.StateCopy, time: (Long) -> String): List<String> {
+    /** [heading]: what a manual state is called (its slot). */
+    fun stateCard(c: fyi.slot.konkr.saves.cloud.StateCopy, time: (Long) -> String, heading: String? = null): List<String> {
         val m = c.meta
-        val head = if (c.manual) "CLOUD SAVE STATE" else "CLOUD AUTOSAVE (resume state)"
+        val head = if (c.manual) heading ?: "CLOUD SAVE STATE" else "CLOUD AUTOSAVE (resume state)"
         val from = m?.device?.takeIf { it.isNotBlank() }?.let { " (from $it)" } ?: ""
         val made = if (m != null && m.madeMs > 0) "Made ${time(m.madeMs)}" else "Made: time unknown"
         return listOf(head + from, "$made · ${sizeText(c.size)}" + if (m == null) " · no description yet" else "")
@@ -786,9 +792,68 @@ internal object CloudUiText {
     /** The guards that apply to a pulled copy, as the question's first sentence. */
     fun pullGuardText(reasons: List<ConflictReason>): String = "Careful: " + reasons.joinToString(" ") { reasonText(it) }
 
-    fun pullStateQuestion(title: String, c: fyi.slot.konkr.saves.cloud.StateCopy): String =
-        "Put this cloud save state of $title in a free state slot (or one whose state is already on the server)? " +
-            "No slot with a state that is only on this device is used. Load it from the slot in game; it goes with the save it was made with."
+    // --- round B: manual slots ---------------------------------------------------------------------
+
+    const val PICK_SLOT = "Choose the slot on this device. A state that is not on the server is never replaced."
+
+    /** The value of one slot in the picker: what is in it, or why it can't be chosen. */
+    fun targetValue(t: fyi.slot.konkr.saves.cloud.SlotTarget, time: (Long) -> String): String = when (t.why) {
+        null -> if (t.empty) "Empty" else if (t.madeMs > 0) time(t.madeMs) else "In use"
+        fyi.slot.konkr.saves.cloud.SlotWait.NOT_SENT -> "Not sent yet"
+        fyi.slot.konkr.saves.cloud.SlotWait.NOT_IMPORTED -> "Start the game once"
+        fyi.slot.konkr.saves.cloud.SlotWait.OVER_CAP -> "Server full"
+        fyi.slot.konkr.saves.cloud.SlotWait.UNREADABLE -> "Can't be read"
+        fyi.slot.konkr.saves.cloud.SlotWait.TOO_BIG -> "Too big to send"
+        else -> "Not now"
+    }
+
+    fun pullStateQuestion(title: String, c: fyi.slot.konkr.saves.cloud.StateCopy, t: fyi.slot.konkr.saves.cloud.SlotTarget): String =
+        "Put this cloud save state of $title in slot ${t.slot + 1} on this device? " +
+            (if (t.empty) "The slot is empty here." else "What the slot holds now is on the server already.") +
+            " A later sync passes it on; another device may keep its own state or ask. " +
+            "It goes with the save it was made with."
+
+    fun slotQuestionHeadline(title: String): String =
+        "$title: the same Polaroid changed on this device and on another one. Which state should it be?"
+
+    fun slotQuestionCards(q: fyi.slot.konkr.saves.cloud.SlotQuestion, deviceName: String, time: (Long) -> String): Pair<List<String>, List<String>> {
+        fun made(ms: Long) = if (ms > 0) "Made ${time(ms)}" else "Made: time unknown"
+        val device = listOf("THIS DEVICE'S STATE" + if (deviceName.isNotBlank()) " ($deviceName)" else "", "${made(q.localMadeMs)} · ${sizeText(q.localSize)}")
+        val from = q.head?.device?.takeIf { it.isNotBlank() }
+        val cloud = listOf("CLOUD STATE" + if (from != null) " (from $from)" else "",
+            made(q.head?.madeMs ?: 0L) + (q.head?.let { " · ${sizeText(it.size)}" } ?: ""))
+        return device to cloud
+    }
+
+    const val KEEP_BOTH_STATES = "This device's moves to a free Polaroid."
+
+    fun slotCardConfirm(title: String, keepCloud: Boolean): String = if (keepCloud) {
+        "Use the cloud's save state of $title here? This device's state stays on the server, under Other states in Cloud Copies."
+    } else {
+        "Keep this device's save state of $title and send it? The cloud's stays on the server as an earlier state."
+    }
+
+    /** The notice after an answer. A failure's words are a page ([slotFailed]): they can be long. */
+    fun slotResolved(r: fyi.slot.konkr.saves.cloud.CloudStates.StateResolve, title: String, choice: fyi.slot.konkr.saves.cloud.SlotChoice): String = when (r) {
+        fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Done -> CloudNotices.news(
+            when (choice) {
+                fyi.slot.konkr.saves.cloud.SlotChoice.KEEP_CLOUD -> "Kept the cloud's save state"
+                fyi.slot.konkr.saves.cloud.SlotChoice.KEEP_DEVICE -> "Kept this device's save state"
+                else -> "Kept both save states"
+            },
+            CloudNotices.fit(title),
+        )
+        fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Stale ->
+            CloudNotices.problem(CloudNotices.fit(title, suffix = " changed meanwhile"), "The next sync looks again")
+        is fyi.slot.konkr.saves.cloud.CloudStates.StateResolve.Failed ->
+            CloudNotices.problem("Couldn't apply the choice", CloudNotices.gameReason(title, r.message))
+    }
+
+    fun slotFailed(title: String, why: String): String =
+        "Couldn't apply the choice for $title: $why. If it is still open after a sync, you can choose again."
+
+    /** ".state" -> 1, ".state3" -> 4: the number the pages call a slot by. */
+    fun slotNumber(suffix: String): Int = fyi.slot.konkr.saves.cloud.ManualSlotPick.SUFFIXES.indexOf(suffix) + 1
 
     /** ".state" -> "0", ".state3" -> "3". */
     fun slotName(suffix: String): String = suffix.removePrefix(".state").ifEmpty { "0" }

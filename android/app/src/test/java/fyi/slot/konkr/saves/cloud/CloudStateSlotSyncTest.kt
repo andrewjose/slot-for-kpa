@@ -358,6 +358,10 @@ class CloudStateSlotSyncTest {
         val r = a.answer(SlotChoice.KEEP_CLOUD) as CloudStates.StateResolve.Failed
         assertTrue(r.message, "no Polaroid yet" in r.message)
         assertEquals("mine", a.has(2))
+        // Refused is not answered: still listed, at once and after further looks, and not announced again.
+        assertEquals(sha("theirs"), a.states.slotQuestions().single().headSha)
+        assertTrue(a.full().slotAsked.isEmpty())
+        assertEquals(1, a.states.slotQuestions().size)
         a.manual.import()
         a.full()
         assertEquals(CloudStates.StateResolve.Done, a.answer(SlotChoice.KEEP_CLOUD))
@@ -367,6 +371,74 @@ class CloudStateSlotSyncTest {
         // B does not get the state that was turned down: it belongs to no slot.
         b.full()
         assertEquals(mapOf(2 to "theirs"), b.all())
+    }
+
+    @Test fun aRefusedKeepBothStaysListed() {
+        val dav = StateFakeDav()
+        val (a, _) = clash(dav)
+        a.manual.links = emptyMap()
+        assertTrue(a.answer(SlotChoice.KEEP_BOTH) is CloudStates.StateResolve.Failed)
+        assertEquals(1, a.states.slotQuestions().size)
+        assertEquals(mapOf(2 to "mine"), a.all())
+    }
+
+    @Test fun aQuestionStaysWhileItCannotBeAnswered() {
+        val dav = StateFakeDav()
+        val (a, _) = clash(dav)
+        a.skewed = true
+        assertTrue(a.answer(SlotChoice.KEEP_CLOUD) is CloudStates.StateResolve.Failed)
+        assertEquals(1, a.states.slotQuestions().size)
+        a.full()
+        assertEquals(1, a.states.slotQuestions().size)
+        a.skewed = false
+        assertEquals(CloudStates.StateResolve.Done, a.answer(SlotChoice.KEEP_CLOUD))
+        assertTrue(a.states.slotQuestions().isEmpty())
+    }
+
+    @Test fun aKeepCloudWhoseDownloadFailsStaysListed() {
+        val dav = StateFakeDav()
+        var fails = true
+        val store = object : WebDavApi by dav {
+            override fun withTimeouts(timeouts: DavTimeouts): WebDavApi = this
+            override fun getToFile(path: String, dest: File, maxBytes: Long): DavResult<DavEntry> =
+                if (fails) DavFailure.Unexpected(500, "no") else dav.getToFile(path, dest, maxBytes)
+        }
+        val c = Device(dav, "C", store)
+        val b = Device(dav, "B")
+        fails = false
+        b.put(2, "one", 1_000_000)
+        b.full()
+        c.full()
+        c.manual.import()
+        c.full()
+        b.put(2, "theirs", 2_000_000)
+        b.full()
+        c.put(2, "mine", 3_000_000)
+        c.full()
+        fails = true
+        assertEquals(sha("theirs"), c.states.slotQuestions().single().headSha)
+        assertTrue(c.answer(SlotChoice.KEEP_CLOUD) is CloudStates.StateResolve.Failed)
+        assertEquals(1, c.states.slotQuestions().size)
+        fails = false
+        assertEquals(CloudStates.StateResolve.Done, c.answer(SlotChoice.KEEP_CLOUD))
+        assertTrue(c.states.slotQuestions().isEmpty())
+        assertEquals("theirs", c.has(2))
+    }
+
+    @Test fun cloudCopiesListsEveryStateTheTableNames() {
+        val dav = StateFakeDav()
+        val (a, b) = pair(dav, *(0..9).map { it to "s$it" }.toTypedArray())
+        // Slots 0 to 3 get newer states: four of the first ones are history now.
+        for (i in 0..3) a.put(i, "n$i", 9_000_000L + i * 10_000)
+        a.full()
+        // Newer on the server than all of them, and in no slot.
+        for (i in 0..14) old(dav, "x$i", 20_000_000L + i)
+        val table = table(dav)
+        assertEquals(14, table.named().size)
+        val copies = (b.states.listStateCopies(game) as DavOk).value
+        val shas = copies.filter { it.manual }.map { it.meta!!.sha256 }
+        assertTrue(shas.map { SlotDecide.key(it) }.containsAll(table.named()))
+        assertEquals(CloudStates.MAX_LISTED_STATES, shas.count { SlotDecide.key(it) !in table.named() })
     }
 
     @Test fun keepThisDevice() {

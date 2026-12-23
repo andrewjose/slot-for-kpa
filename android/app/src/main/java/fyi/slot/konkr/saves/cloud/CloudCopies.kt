@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves.cloud
 
+import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.SaveKey
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -32,7 +33,70 @@ internal data class StateCopy(
     val picturePath: String?,
 )
 
+/** One state card of Cloud Copies. [slot] 0..9 as the slot table has it, null: none ([StateCopy.manual]: "Other states"). */
+internal data class GroupedState(val copy: StateCopy, val slot: Int?, val head: Boolean)
+
+/** Round B: the open questions about manual slots as the pages list them (the engine keeps them in memory only). */
+internal object SlotQuestionList {
+    /** Each with the game as the library has it now; one of a game that is gone or paused is not shown. */
+    fun filter(questions: List<SlotQuestion>, games: List<LibraryGame>, paused: (LibraryGame) -> Boolean): List<SlotQuestion> =
+        questions.mapNotNull { q ->
+            games.firstOrNull { it.core == q.game.core && it.saveStem == q.game.saveStem }
+                ?.takeUnless(paused)?.let { q.copy(game = it) }
+        }.sortedWith(compareBy<SlotQuestion> { it.game.title }.thenBy { it.slot })
+
+    private fun samePlace(a: SlotQuestion, b: SlotQuestion) =
+        a.game.core == b.game.core && a.game.saveStem == b.game.saveStem && a.slot == b.slot
+
+    /**
+     * After the answer to `list[index]` came back Stale: that place again if [fresh] has a question for it, then what
+     * was still to come, as it is now. One the player left for later does not come back.
+     */
+    fun afterStale(list: List<SlotQuestion>, index: Int, fresh: List<SlotQuestion>): List<SlotQuestion> =
+        list.drop(index).mapNotNull { old -> fresh.firstOrNull { samePlace(it, old) } }
+}
+
 internal object CloudCopies {
+    /**
+     * The order of the state cards: the eject state, then slot by slot what [table] names (the head, then its history),
+     * then the manual states it names nowhere. [table] null (none, or none that can be read): all of those are "other".
+     * A state the table names but [states] does not list is left out; one named by two slots shows in both.
+     */
+    fun bySlot(stem: String, states: List<StateCopy>, table: SlotTable?): List<GroupedState> {
+        val (manual, eject) = states.partition { it.manual }
+        fun sha(c: StateCopy) = ManualLayout.shaPrefixOf(stem, c.path.substringAfterLast('/'))
+        val bySha = HashMap<String, StateCopy>()
+        for (c in manual) sha(c)?.let { bySha[it] = c }
+        val named = table?.named().orEmpty()
+        val out = ArrayList<GroupedState>()
+        eject.forEach { out.add(GroupedState(it, null, false)) }
+        if (table != null) for (slot in SlotTable.SLOTS) table.entries(slot).forEachIndexed { i, e ->
+            bySha[e.sha24]?.let { out.add(GroupedState(it, slot, head = i == 0)) }
+        }
+        manual.filter { sha(it) !in named }.forEach { out.add(GroupedState(it, null, false)) }
+        return out
+    }
+
+    /**
+     * Which of [found] ([states], newest first) are listed: every manual state [table] names (the heads, then the
+     * history), and of the others the first [cap].
+     */
+    fun cut(stem: String, found: List<Pair<DavEntry, Boolean>>, table: SlotTable?, cap: Int): List<Pair<DavEntry, Boolean>> {
+        val bySha = found.filter { it.second }.associateBy { ManualLayout.shaPrefixOf(stem, it.first.name) }
+        val lines = table?.let { t -> SlotTable.SLOTS.map { t.entries(it) } }.orEmpty()
+        val wanted = lines.mapNotNull { it.firstOrNull() } + lines.flatMap { it.drop(1) }
+        val named = wanted.mapNotNull { bySha[it.sha24] }.distinct()
+        return named + found.filter { it !in named }.take(cap)
+    }
+
+    /** The first words of a card: which slot it belongs to. Null: the eject state keeps its own. */
+    fun heading(s: GroupedState): String? = when {
+        !s.copy.manual -> null
+        s.slot == null -> "OTHER STATE"
+        s.head -> "SLOT ${s.slot + 1}"
+        else -> "SLOT ${s.slot + 1}, EARLIER"
+    }
+
     private val VERSION = Regex("^(\\d{8}-\\d{6})-(.+)\\.([A-Za-z0-9]+)$")
     private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
 

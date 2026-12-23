@@ -210,6 +210,7 @@ class CloudPagesTest {
     @Test fun confirmationsStartOnTheRowThatChangesNothing() {
         val copy = SaveCopy("slot-saves/mGBA/Zelda.srm", true, 8192, 5L, null, null)
         val state = StateCopy("s", true, 100, null, null)
+        val slot = SlotTarget(2, ".state2", empty = true, madeMs = 0L, why = null)
         val pages = listOf(
             CloudPages.firstSync("plan") { done.add("ran") } to "NOT NOW",
             CloudPages.restorePrevious("q") { done.add("ran") } to "CANCEL",
@@ -217,8 +218,8 @@ class CloudPagesTest {
             CloudPages.syncPaused("Zelda") { done.add("ran") } to "CANCEL",
             CloudPages.pullSave("Zelda", copy, emptyList(), t) { done.add("ran") } to "BACK",
             CloudPages.pullSave("Zelda", copy, listOf(ConflictReason.BLANK), t) { done.add("ran") } to "BACK",
-            CloudPages.pullState("Zelda", state, unknownRom = false) { done.add("ran") } to "BACK",
-            CloudPages.pullState("Zelda", state, unknownRom = true) { done.add("ran") } to "BACK",
+            CloudPages.pullState("Zelda", state, slot, unknownRom = false) { done.add("ran") } to "BACK",
+            CloudPages.pullState("Zelda", state, slot, unknownRom = true) { done.add("ran") } to "BACK",
             CloudPages.putBackState("Zelda") { done.add("ran") } to "NOT NOW",
         )
         for ((p, safe) in pages) {
@@ -419,7 +420,7 @@ class CloudPagesTest {
         assertEquals("APPLYING YOUR CHOICE", CloudPages.applying("CHOOSE A SAVE", "q").content().rows.single().label)
         assertEquals(listOf("Cancel Sync"), words(CloudPages.progress("CLOUD SAVES", "SYNCING", cancel = {})))
         assertEquals(listOf("Cancel"), words(CloudPages.progress("PULL THIS SAVE", "W", cancel = {}, cancelWord = "Cancel")))
-        assertEquals(listOf("Cancel"), words(CloudPages.copies(CloudPages.Copies(game), "", t, { false }, {}, {}, {})))
+        assertEquals(listOf("Cancel"), words(CloudPages.copies(CloudPages.Copies(game), "", t, { false }, {}, {}, { _, _ -> })))
     }
 
     @Test fun notesOfTheCloudSavesPageFit() {
@@ -552,7 +553,7 @@ class CloudPagesTest {
     @Test fun cloudCopies() {
         val state = CloudPages.Copies(game)
         var pulling = false
-        val p = CloudPages.copies(state, "Odin", t, { pulling }, { done.add("cancel") }, { done.add("pull ${it.path}") }, { done.add("state ${it.path}") })
+        val p = CloudPages.copies(state, "Odin", t, { pulling }, { done.add("cancel") }, { done.add("pull ${it.path}") }, { c, slot -> done.add("state ${c.path} $slot") })
         session.open(p)
         session.key(PageInput.X)
         assertEquals(listOf("cancel"), done)
@@ -564,7 +565,7 @@ class CloudPagesTest {
         assertFalse(p.content().rows[0].selectable)
         assertEquals("picture", p.content().rows[3].picture)
         sound(p)
-        for ((row, does) in listOf(1 to "pull cur", 2 to "pull old", 3 to "state st")) {
+        for ((row, does) in listOf(1 to "pull cur", 2 to "pull old", 3 to "state st null")) {
             session.close(); session.open(p); done.clear(); session.tap(row)
             assertEquals(listOf(does), done)
         }
