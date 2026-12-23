@@ -71,6 +71,12 @@ internal object StateLimits {
     /** ST7: an announcement older than this (server time) is ignored. */
     const val ANNOUNCED_MS: Long = 14L * 24 * 60 * 60 * 1000
 
+    /**
+     * With the states sync off: a game that was opened and ejected within this long, without a save, was looked at, not
+     * played on ([CloudStates.noteLaunch]).
+     */
+    const val BRIEF_SITTING_MS: Long = 60_000L
+
     /** ST7: the announcement is a small request that must get out before the device sleeps. */
     val ANNOUNCE = DavTimeouts(connectMillis = 5_000, readMillis = 5_000, totalMillis = 10_000L)
 }
@@ -1292,6 +1298,8 @@ internal class CloudStates(
     private val deviceTag: () -> String? = { null },
     /** The save files here are the ones last synced ([CloudSync.saveSynced]). Only asked while the states sync is off. */
     private val saveSynced: (LibraryGame) -> Boolean = { false },
+    /** Milliseconds that only go forward and stand still while the device sleeps: how long a game was open. */
+    private val awake: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     private val lock = ReentrantLock()
 
@@ -1446,11 +1454,41 @@ internal class CloudStates(
     /** Games that went to sleep in the same sitting in which they wrote their save. */
     private val savedAsleep = HashSet<StateId>()
 
+    /** With the states sync off: when a game was launched ([awake]), and whether its state was ahead of its save then. */
+    private class Sitting(val at: Long, val ahead: Boolean?)
+
+    private val sittings = HashMap<StateId, Sitting>()
+
+    /**
+     * With the states sync off, at a launch of [game], after the save check: when the sitting begins, and whether the
+     * state it resumes already is play from a save state alone. [noteWithSave] needs both to tell a game that was only
+     * opened and ejected from one that was played on. Game loader; one stat, and the state is read only when it is not
+     * the one last looked at. Never throws.
+     */
+    fun noteLaunch(game: LibraryGame) {
+        try {
+            if (retired || !StateLayout.syncable(game)) return
+            if (enabled()) {
+                memory { sittings.remove(id(game)) }
+                return
+            }
+            val ahead = localAhead(game, off = true)
+            memory { sittings[id(game)] = Sitting(awake(), ahead) }
+        } catch (e: Exception) {
+            log("cloud states: ${game.title}: the launch was not noted: ${e.javaClass.simpleName}")
+        }
+    }
+
     /**
      * ST4 with the states sync off: remembers, on this device only, whether the state an eject (or, [asleep], a sleep)
      * wrote came with a new save. When it did not, the game was played on from a save state alone: a newer save from the
      * cloud then asks before it sets that state aside ([localAhead]). A state that did come with its save does not ask:
      * that save was sent, and it would ask at every hand-over. Game loader, before the save is sent.
+     *
+     * A game that was only opened and ejected again ([StateLimits.BRIEF_SITTING_MS] at most, counted while the device is
+     * awake, from a state that was not ahead itself) was not played on: its new state stands in for the one it resumed.
+     * Without this, a look at a game would make the next hand-over ask. Its state from before the launch is in the
+     * autosave backups all the same.
      */
     private fun noteWithSave(game: LibraryGame, asleep: Boolean) {
         val core = game.core
@@ -1464,7 +1502,10 @@ internal class CloudStates(
                 val sameSitting = last != null && memory { id(game) in savedAsleep }
                 val saved = sameSitting || (last == null && save != StateMeta.NO_SAVE && !saveSynced(game))
                 memory { if (saved && asleep) savedAsleep.add(id(game)) else savedAsleep.remove(id(game)) }
-                if (saved) index.setWithSave(core, stem, StateIndex.WithSave(sha, save))
+                // A sleep is not the end of the sitting: the eject that follows counts from the same launch.
+                val sitting = memory { if (asleep) sittings[id(game)] else sittings.remove(id(game)) }
+                val brief = sitting != null && sitting.ahead == false && (awake() - sitting.at) in 0 until StateLimits.BRIEF_SITTING_MS
+                if (saved || brief) index.setWithSave(core, stem, StateIndex.WithSave(sha, save))
                 else if (last == null) index.setWithSave(core, stem, StateIndex.WithSave(null, save))
             }
         } catch (e: Exception) {

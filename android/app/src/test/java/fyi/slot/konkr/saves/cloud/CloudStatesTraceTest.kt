@@ -123,6 +123,7 @@ class CloudStatesTraceTest {
                 enabled = { statesOn }, manualMode = { manual }, savesFirstSync = { sync.isFirstSync() }, clock = { now },
                 clockSkewMs = { 0L }, saveHold = { sync.stateHold(it, waitMs = 200) },
                 snapshotHold = { sync.stateHold(it, waitMs = 200, gameLoaded = true) }, otherCores = { cores }, deviceTag = { tag }, saveSynced = { sync.saveSynced(it) },
+                awake = { now },
             )
         }
 
@@ -191,6 +192,7 @@ class CloudStatesTraceTest {
             playing = true
             if (!anyMode) sync.launchCheck(game, wait)
             val r = engine.checkLaunch(game, network, System.nanoTime() + 2_000_000_000L, check = wait, anyMode = anyMode, lockWaitMs = lockMs)
+            engine.noteLaunch(game)
             if (r !is StateLaunch.Newer) return r
             return when (val t = engine.takeNewer(r.offer)) {
                 is StateTake.NotHere -> t.page
@@ -278,6 +280,7 @@ class CloudStatesTraceTest {
     @Test fun withStatesOffPlayOnADownloadedSaveAloneAsksToo() = rows {
         val (a, b) = savesOnly()
         b.launch()
+        tick() // played for a while
         b.eject(null, "B1") // never saved here: the save is the cloud's
         tick()
         a.eject("S1", "A1")
@@ -293,6 +296,66 @@ class CloudStatesTraceTest {
         a.sleep(null, "A1") // no new save in this sitting
         tick()
         a.eject(null, "A2")
+        tick()
+        b.eject("S1", "B1")
+        tick()
+        a.comeBack()
+        assertEquals(stateAhead, a.asked())
+    }
+
+    @Test fun withStatesOffAGameThatWasOnlyOpenedAndEjectedDoesNotAsk() {
+        for (download in listOf(false, true)) for (slept in listOf(false, true)) rows {
+            val (a, b) = savesOnly()
+            val (looks, plays) = if (download) b to a else a to b // B's save is the one it downloaded, A's its own
+            looks.launch()
+            tick(20_000)
+            if (slept) { looks.sleep(null, "asleep"); tick(15_000) }
+            looks.eject(null, "looked")
+            tick()
+            plays.eject("S1", "P1")
+            tick()
+            looks.comeBack()
+            assertEquals("$download $slept", emptyList<Any>(), looks.asked())
+            assertEquals("S1", looks.save())
+        }
+    }
+
+    @Test fun withStatesOffALookDoesNotHidePlayFromAStateBeforeIt() = rows {
+        val (a, b) = savesOnly()
+        a.launch()
+        tick(600_000)
+        a.eject(null, "A1") // played on without saving
+        tick()
+        a.launch()
+        tick(10_000)
+        a.eject(null, "A2") // only looked at: A1's play is still in it
+        tick()
+        b.eject("S1", "B1")
+        tick()
+        a.comeBack()
+        assertEquals(stateAhead, a.asked())
+        assertEquals("A2", a.state())
+    }
+
+    @Test fun withStatesOffASittingOfAMinuteOrWithALongPartAfterASleepIsPlay() {
+        for (slept in listOf(false, true)) rows {
+            val (a, b) = savesOnly()
+            a.launch()
+            if (slept) { tick(20_000); a.sleep(null, "asleep"); tick(StateLimits.BRIEF_SITTING_MS) } else tick(StateLimits.BRIEF_SITTING_MS)
+            a.eject(null, "A1")
+            tick()
+            b.eject("S1", "B1")
+            tick()
+            a.comeBack()
+            assertEquals("$slept", stateAhead, a.asked())
+        }
+    }
+
+    @Test fun withStatesOffAnEjectWithoutALaunchOfThisEngineIsNeverALook() = rows {
+        val (a, b) = savesOnly()
+        a.launch()
+        a.restart() // slot was ended and started again with the game's files as they were: nothing is known of the sitting
+        a.eject(null, "A1")
         tick()
         b.eject("S1", "B1")
         tick()

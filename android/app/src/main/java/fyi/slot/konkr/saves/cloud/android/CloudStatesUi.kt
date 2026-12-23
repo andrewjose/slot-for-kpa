@@ -937,6 +937,8 @@ internal class CloudStatesUi(
             val autosaveFlags = try { local.autosaveFlags(game) } catch (e: Exception) { "local" to true }
             local.resumeFailedMarker(game).delete() // only this launch's note counts
             if (!LaunchRestore.skipForSharedGba(romExt, shareGbaSaves) && cloudState(game, cloudCheckStartedMs) == LaunchGo.BACK) return LaunchGo.BACK
+            // Sync Save States off: when this sitting began ([CloudStates.noteLaunch]). The same games as [noteEject].
+            if (prefs.configured && !enabled && !sharedGba(game)) engine(anyMode = true)?.noteLaunch(game)
             // A state that was just put in place has flags of its own.
             val flags = try {
                 if (local.stat(game) != stateBefore) local.autosaveFlags(game) else autosaveFlags
