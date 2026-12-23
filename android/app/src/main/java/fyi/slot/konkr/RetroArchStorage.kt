@@ -289,10 +289,11 @@ internal object RetroArchStorage {
         val ext: String get() = file.name.substringAfterLast('.').lowercase(Locale.ROOT)
     }
 
-    /** Under which name writeSaf keeps the folder's [old] extra save file before it replaces it: a dated one when
-     *  it is not what slot. last saw there ([last]), else null (the usual .before-slot, once). */
-    internal fun changedExtraBackup(name: String, old: ByteArray, last: String?): String? =
-        if (!isExtraSave(name) || old.isEmpty() || digestOf(old) == last) null
+    /** Under which name writeSaf keeps the folder's [old] save file (.srm or an extra one) before [new] replaces it:
+     *  a dated one when it is not what slot. last saw there ([last]), so it changed while the game ran or could not be
+     *  read at launch. Else null (the usual .before-slot, once), also for a copy of [new] that was cut off. */
+    internal fun changedSaveBackup(name: String, old: ByteArray, new: ByteArray, last: String?): String? =
+        if (!(name.endsWith(".srm") || isExtraSave(name)) || digestOf(old) == last || FolderCopies.cutOff(old, new)) null
         else "$name.folder-${folderStamp()}"
 
     private fun isExtraSave(name: String) =
@@ -2073,7 +2074,7 @@ internal object RetroArchStorage {
             }
             // Never destroy the pre-Slot save on first sync. A backup is
             // retained in a dedicated subdirectory of the same core folder.
-            val backupName = backupAs ?: changedExtraBackup(name, old,
+            val backupName = backupAs ?: changedSaveBackup(name, old, bytes,
                 lastSynced(context.filesDir, root.toString(), core, name)) ?: (name + ".before-slot")
             if (backup && (!damaged || backupAs != null) && lookup(backupName) == null) {
                 val backup = DocumentsContract.createDocument(resolver, folder,

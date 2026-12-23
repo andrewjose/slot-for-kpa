@@ -311,16 +311,18 @@ class FolderSaveChangeTest {
         assertEquals(FolderCopies.StateUse.FOLDER, use(pasted, null, null, true))
     }
 
-    @Test fun ejectKeepsAnExtraSlotHasNotSeen() {
-        for (name in listOf("Game.nv", "Game.mcr", "Game.flash", "Game.ngf")) {
-            assertTrue(RetroArchStorage.changedExtraBackup(name, pasted, print(slotSave))!!
+    @Test fun ejectKeepsASaveSlotHasNotSeen() {
+        for (name in listOf("Game.srm", "Game.nv", "Game.mcr", "Game.flash", "Game.ngf")) {
+            assertTrue(RetroArchStorage.changedSaveBackup(name, pasted, slotSave, print(slotSave))!!
                 .matches(Regex(Regex.escape(name) + "\\.folder-\\d{8}-\\d{6}")))
-            assertTrue(RetroArchStorage.changedExtraBackup(name, pasted, null) != null)
-            assertNull(RetroArchStorage.changedExtraBackup(name, pasted, print(pasted)))
-            assertNull(RetroArchStorage.changedExtraBackup(name, ByteArray(0), null))
+            assertTrue(RetroArchStorage.changedSaveBackup(name, pasted, slotSave, null) != null)
+            assertNull(RetroArchStorage.changedSaveBackup(name, pasted, slotSave, print(pasted)))
+            assertNull(RetroArchStorage.changedSaveBackup(name, ByteArray(0), slotSave, null))
+            assertNull(RetroArchStorage.changedSaveBackup(name, slotSave.copyOf(100), slotSave, null)) // cut off
         }
-        // The .srm keeps its own rules.
-        assertNull(RetroArchStorage.changedExtraBackup("Game.srm", pasted, null))
+        // The clock changes at every launch, and states have their own rules.
+        assertNull(RetroArchStorage.changedSaveBackup("Game.rtc", pasted, slotSave, null))
+        assertNull(RetroArchStorage.changedSaveBackup("Game.state.auto", pasted, slotSave, null))
     }
 
     // Review N2: the marker names the extras Restore or Import wrote; only those are adopted.
