@@ -291,6 +291,7 @@ fn name_for_launch(storage: &Path, core: &str, platform: &str, uri: &str, stem: 
         let carried = Index::read(storage).and_then(|files| {
             end_cut_off(&files, &tables.rows, &HashSet::from([family.as_str()]), &new)?;
             if Index::settled(storage, &new) { return Ok(()); }
+            split_cores(storage, &files, &tables, &family, platform, uri, stem)?;
             // A sync can have been first with a note or two.
             if older && files.only_synced(&new) { files.join(&rom_id(uri), &new) } else { files.settle(&new) }
         });
@@ -336,6 +337,15 @@ fn end_cut_off(files: &Index, rows: &[Row], families: &HashSet<&str>, new: &str)
     if in_use { files.forget(new) } else { files.carry(&old, new) }
 }
 
+/// The two cores of the Neo Geo Pocket keep saves of their own, so a name has an id in each family. The older version
+/// had one id for the ROM: what is there of the core that is not selected goes to its own name.
+fn split_cores(storage: &Path, files: &Index, tables: &Tables, family: &str, platform: &str, uri: &str, stem: &str) -> std::io::Result<()> {
+    let other = match family { "mednafen_ngp" => "race", "race" => "mednafen_ngp", _ => return Ok(()) };
+    let new = private_id(other, &older_name(tables, other, platform, uri, stem));
+    if Index::settled(storage, &new) { return Ok(()); }
+    files.split(&rom_id(uri), &new, |core| self::family(core) == other)
+}
+
 /// Renames slot.'s own files from the ROM's address to the save name, for every ROM of `library`; how
 /// many games had some. A name that was launched since, or has files that no sync wrote, is left alone. Several copies
 /// with files: the newest file wins, the others stay where they are. Nothing is deleted.
@@ -362,6 +372,11 @@ pub fn rekey(storage: &Path, library: &[LibEntry]) -> std::io::Result<usize> {
         let old = rom_id(&entry.uri);
         if files.is_empty(&old) { continue; }
         let family = family(&entry.core);
+        if let Err(error) = split_cores(storage, &files, &tables, &family, &entry.system, &entry.uri, &entry.stem) {
+            failed(error);
+            continue;
+        }
+        if files.is_empty(&old) { continue; }
         let assigned = older_name(&tables, &family, &entry.system, &entry.uri, &entry.stem);
         wanted.entry(private_id(&entry.core, &assigned)).or_default()
             .push((system_of(&family, &entry.system), old));
@@ -767,6 +782,45 @@ mod tests {
         assert_eq!(rekey(root, &library).unwrap(), 1);
         for (uri, name) in [("a", "One"), ("b", "Two"), ("c", "Three")] {
             assert_eq!(get(root, &state(&private_id("mGBA", name))).as_deref(), Some(uri));
+        }
+    }
+
+    #[test]
+    fn both_neo_geo_pocket_cores_keep_their_state_and_polaroids() {
+        for (core, launch) in [("Beetle NeoPop", false), ("RACE", false), ("Beetle NeoPop", true), ("RACE", true)] {
+            let dir = dir();
+            let root = dir.path();
+            let old = rom_id("a.ngc");
+            for key in ["mednafen_ngp", "race"] {
+                put(root, &format!("Saves/{old}.{key}.state"), key);
+                put(root, &format!("Saves/ManualLinks/{old}.{key}.links"), key);
+                put(root, &format!("States/NGP/{key}/{old}/2026-12-01_10-00-00.state"), key);
+            }
+            if launch { resolve(root, core, "NGP", "a.ngc", "Game"); }
+            else { assert_eq!(rekey(root, &[lib(core, "NGP", "a.ngc", "Game")]).unwrap(), 1); }
+            for key in ["mednafen_ngp", "race"] {
+                let id = private_id(key, "Game");
+                for file in [format!("Saves/{id}.{key}.state"), format!("Saves/ManualLinks/{id}.{key}.links"),
+                    format!("States/NGP/{key}/{id}/2026-12-01_10-00-00.state")] {
+                    assert_eq!(get(root, &file).as_deref(), Some(key), "{core} launch={launch} {file}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_neo_geo_pocket_game_of_two_folders_goes_on_with_either_core() {
+        let dir = dir();
+        let root = dir.path();
+        put(root, FILE, "mednafen_ngp\ta/Game.ngc\tGame (SD)\tGame (SD)\nrace\ta/Game.ngc\tGame (SD)\tGame (SD)\n");
+        put(root, "Saves/Beetle NeoPop/Game (SD).flash", "neopop");
+        put(root, "Saves/RACE/Game (SD).ngf", "race");
+        for key in ["mednafen_ngp", "race"] { put(root, &format!("Saves/{}.{key}.state", rom_id("a/Game.ngc")), key); }
+        assert_eq!(rekey(root, &[lib("Beetle NeoPop", "NGP", "a/Game.ngc", "Game")]).unwrap(), 1);
+        assert_eq!(resolve(root, "RACE", "NGP", "a/Game.ngc", "Game"), "Game");
+        for (key, save) in [("mednafen_ngp", "Saves/Beetle NeoPop/Game.flash"), ("race", "Saves/RACE/Game.ngf")] {
+            assert_eq!(get(root, &format!("Saves/{}.{key}.state", private_id(key, "Game"))).as_deref(), Some(key));
+            assert!(get(root, save).is_some(), "{save}");
         }
     }
 

@@ -157,6 +157,7 @@ pub(super) fn take_over(storage: &Path, tables: &mut Tables, files: &Index, fami
         || decide(tables, family, platform, rom.uri, rom.stem) == target
         || unused_code(storage, tables, family, *rom)).map(|(_, rom)| rom).collect();
     if !roms.iter().any(|rom| has_rows(tables, family, *rom)) { return Ok(false); }
+    for rom in &roms { super::split_cores(storage, files, tables, family, platform, rom.uri, rom.stem)?; }
     let names: Vec<String> = roms.iter().map(|r| decide(tables, family, platform, r.uri, r.stem)).collect();
     let ids: Vec<String> = roms.iter().map(|r| id_now(files, tables, family, *r)).collect();
 

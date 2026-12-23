@@ -138,7 +138,7 @@ impl Index {
 
     /// Gives `old`'s files to `new`. Cut off in the middle, a second call ends it.
     pub(crate) fn carry(&self, old: &str, new: &str) -> io::Result<()> {
-        if self.begin(old, new)? { self.rename(old, new)?; }
+        if self.begin(old, new)? { self.rename(old, new, |_| true)?; }
         self.settle(new)
     }
 
@@ -147,13 +147,23 @@ impl Index {
     pub(crate) fn join(&self, old: &str, new: &str) -> io::Result<()> {
         if !self.of(old).is_empty() {
             slot_store::atomic_write(&self.note(new, JOURNAL), old.as_bytes())?;
-            self.rename(old, new)?;
+            self.rename(old, new, |_| true)?;
         }
         self.settle(new)
     }
 
-    fn rename(&self, old: &str, new: &str) -> io::Result<()> {
-        for path in self.of(old) {
+    /// Gives only the files of the cores that `mine` says yes to (key or folder name). Cut off, a second call goes on.
+    pub(crate) fn split(&self, old: &str, new: &str, mine: impl Fn(&str) -> bool) -> io::Result<()> {
+        let of = |path: &Path| path.file_name().and_then(|n| n.to_str()).and_then(|n| n.get(ID_LEN + 1..))
+            .and_then(|rest| rest.split('.').next()).is_some_and(&mine)
+            || path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).is_some_and(&mine);
+        if !self.of(old).iter().any(|p| of(p)) { return Ok(()); }
+        self.rename(old, new, of)?;
+        self.settle(new)
+    }
+
+    fn rename(&self, old: &str, new: &str, mine: impl Fn(&Path) -> bool) -> io::Result<()> {
+        for path in self.of(old).into_iter().filter(|p| mine(p)) {
             let Some(rest) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.get(ID_LEN..))
                 else { continue };
             let target = path.with_file_name(format!("{new}{rest}"));
