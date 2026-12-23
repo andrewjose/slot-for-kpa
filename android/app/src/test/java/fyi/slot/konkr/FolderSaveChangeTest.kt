@@ -288,6 +288,41 @@ class FolderSaveChangeTest {
         }
     }
 
+    // A newer extra in the folder was ignored at launch and written over at eject.
+
+    @Test fun aNewerExtraInTheFolderIsUsedOrAskedAboutNeverIgnored() {
+        val use = { folder: ByteArray?, own: ByteArray?, last: ByteArray?, resumes: Boolean ->
+            RetroArchStorage.extraUse(folder, own, last?.let(print)) { resumes }
+        }
+        val old = ByteArray(8192) { 3 }
+        // Only the folder's changed: used, or asked about when slot.'s state would cover it.
+        assertEquals(FolderCopies.StateUse.FOLDER, use(pasted, slotSave, slotSave, false))
+        assertEquals(FolderCopies.StateUse.ASK, use(pasted, slotSave, slotSave, true))
+        // Both changed, or slot. never saw this folder's: asked, with or without a state.
+        assertEquals(FolderCopies.StateUse.ASK, use(pasted, slotSave, old, false))
+        assertEquals(FolderCopies.StateUse.ASK, use(pasted, slotSave, null, false))
+        // Only slot.'s changed (the copy failed), the same, a cut-off copy, or none: slot.'s own.
+        assertEquals(FolderCopies.StateUse.OWN, use(old, slotSave, old, true))
+        assertEquals(FolderCopies.StateUse.OWN, use(slotSave, slotSave, null, true))
+        assertEquals(FolderCopies.StateUse.OWN, use(slotSave.copyOf(100), slotSave, old, true))
+        assertEquals(FolderCopies.StateUse.OWN, use(null, slotSave, old, true))
+        assertEquals(FolderCopies.StateUse.OWN, use(ByteArray(0), slotSave, old, true))
+        // None here yet: the folder's.
+        assertEquals(FolderCopies.StateUse.FOLDER, use(pasted, null, null, true))
+    }
+
+    @Test fun ejectKeepsAnExtraSlotHasNotSeen() {
+        for (name in listOf("Game.nv", "Game.mcr", "Game.flash", "Game.ngf")) {
+            assertTrue(RetroArchStorage.changedExtraBackup(name, pasted, print(slotSave))!!
+                .matches(Regex(Regex.escape(name) + "\\.folder-\\d{8}-\\d{6}")))
+            assertTrue(RetroArchStorage.changedExtraBackup(name, pasted, null) != null)
+            assertNull(RetroArchStorage.changedExtraBackup(name, pasted, print(pasted)))
+            assertNull(RetroArchStorage.changedExtraBackup(name, ByteArray(0), null))
+        }
+        // The .srm keeps its own rules.
+        assertNull(RetroArchStorage.changedExtraBackup("Game.srm", pasted, null))
+    }
+
     // Review N2: the marker names the extras Restore or Import wrote; only those are adopted.
 
     @Test fun theMarkerListsTheExtrasThatWereWritten() {

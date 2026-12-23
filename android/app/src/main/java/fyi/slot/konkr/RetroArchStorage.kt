@@ -268,6 +268,39 @@ internal object RetroArchStorage {
         return true
     }
 
+    /**
+     * Which copy of an extra save file (.nv, .mcr, .flash, .ngf) a launch uses, by content as for the .srm.
+     * [last]: the hash of what slot. last saw in this folder ([lastSynced]). [resumes]: slot. would resume its own
+     * state, which has the old file's content in its memory; only looked up when it matters.
+     */
+    internal fun extraUse(folder: ByteArray?, own: ByteArray?, last: String?,
+                          resumes: () -> Boolean): FolderCopies.StateUse = when {
+        folder == null || folder.isEmpty() -> FolderCopies.StateUse.OWN
+        own == null || own.isEmpty() -> FolderCopies.StateUse.FOLDER
+        own.contentEquals(folder) || FolderCopies.cutOff(folder, own) -> FolderCopies.StateUse.OWN
+        digestOf(folder) == last -> FolderCopies.StateUse.OWN
+        // Never seen here, or both changed, or slot.'s state would cover it: the player chooses.
+        last == null || digestOf(own) != last || resumes() -> FolderCopies.StateUse.ASK
+        else -> FolderCopies.StateUse.FOLDER
+    }
+
+    /** One extra save file at launch: the [folder]'s bytes and what to do with them. */
+    private class ExtraFile(val file: File, val folder: ByteArray?, val use: FolderCopies.StateUse) {
+        val ext: String get() = file.name.substringAfterLast('.').lowercase(Locale.ROOT)
+    }
+
+    /** Under which name writeSaf keeps the folder's [old] extra save file before it replaces it: a dated one when
+     *  it is not what slot. last saw there ([last]), else null (the usual .before-slot, once). */
+    internal fun changedExtraBackup(name: String, old: ByteArray, last: String?): String? =
+        if (!isExtraSave(name) || old.isEmpty() || digestOf(old) == last) null
+        else "$name.folder-${folderStamp()}"
+
+    private fun isExtraSave(name: String) =
+        name.endsWith(".nv") || name.endsWith(".mcr") || name.endsWith(".flash") || name.endsWith(".ngf")
+
+    private fun folderStamp(): String = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT)
+        .format(java.util.Date())
+
     /** slot.'s resume point is older than the battery save: the next launch
      *  starts a new state generation (game.rs). For a save written straight
      *  into the private working copy (no save folder). */
@@ -474,9 +507,9 @@ internal object RetroArchStorage {
         }
         // The marker's save is the StatePairing hash of ALL the game's save files: the SRAM in
         // use, plus (Geolith, Beetle NeoPop, RACE) the extra files this launch will use, which are
-        // the private copies unless there is none yet or Restore/Import just adopted the folder's
+        // the private copies unless there is none yet or the folder's is used
         // (the same rule as the bring-in below). A file that cannot be read: UNREADABLE, never PAIRED.
-        val adoptedExtrasForPairing = if (adopt) adoptMarkerExtras(adoptBytes) else emptySet()
+        var folderExtras = if (adopt) adoptMarkerExtras(adoptBytes) else emptySet()
         fun cloudState(usedSave: ByteArray?): fyi.slot.konkr.saves.cloud.StateMarker.Verdict {
             if (cloudMarkerBytes == null) return fyi.slot.konkr.saves.cloud.StateMarker.Verdict.NONE
             val state = try {
@@ -488,7 +521,7 @@ internal object RetroArchStorage {
                 files[fyi.slot.konkr.saves.SaveKinds.PRIMARY_EXT] = usedSave
                 for (file in target.extraLocals) {
                     val ext = file.name.substringAfterLast('.').lowercase(Locale.ROOT)
-                    val usePrivate = file.isFile && ext !in adoptedExtrasForPairing
+                    val usePrivate = file.isFile && ext !in folderExtras
                     files[ext] = if (usePrivate) file.readBytes() else target.savesTree?.let { root ->
                         readNamed(context, root, target.core, file.name, MAX_EXTRA_SAVE)
                     } ?: file.takeIf { it.isFile }?.readBytes()
@@ -570,6 +603,27 @@ internal object RetroArchStorage {
                 },
                 shared = shared, journal = journal, uncopied = saveUncopied)
         }
+        // The files beside the save (.nv, .mcr, .flash, .ngf): changed outside slot. too?
+        val extras = target.savesTree?.let { root ->
+            target.extraLocals.map { file ->
+                try {
+                    val folder = readNamed(context, root, target.core, file.name, MAX_EXTRA_SAVE)
+                    val ext = file.name.substringAfterLast('.').lowercase(Locale.ROOT)
+                    ExtraFile(file, folder, if (ext in folderExtras) FolderCopies.StateUse.FOLDER else extraUse(
+                        folder, file.takeIf { it.isFile }?.readBytes(),
+                        lastSynced(files, root.toString(), target.core, file.name)) {
+                            (asked || hasResumePoint(context, target) { stateRead.value }) &&
+                                !FolderCopies.bringsItsSave(stateUse) { stateOutside.value && folderState.value != null }
+                        })
+                } catch (error: Exception) {
+                    // Whatever is there is kept under another name when the game ends (writeSaf).
+                    Log.w(TAG, "${file.name} not brought in from the folder", error)
+                    ExtraFile(file, null, FolderCopies.StateUse.OWN)
+                }
+            }
+        }.orEmpty()
+        val extrasAsk = extras.any { it.use == FolderCopies.StateUse.ASK }
+        if (extrasAsk && folderChoice == null) throw FolderSaveChanged()
         val action = adoptAction(found, adopt)
         // A restored or downloaded save is used without asking, but not over
         // progress that is nowhere but here.
@@ -597,6 +651,14 @@ internal object RetroArchStorage {
             }
         }
         var keepSlotSave = false
+        // One answer counts for all the game's files.
+        folderExtras = extras.filter {
+            when (it.use) {
+                FolderCopies.StateUse.FOLDER -> folderChoice != FolderSaveChoice.RESUME || !it.file.isFile
+                FolderCopies.StateUse.ASK -> folderChoice == FolderSaveChoice.USE_FOLDER
+                FolderCopies.StateUse.OWN -> false
+            }
+        }.map { it.ext }.toSet()
         when (action) {
             FolderSaveAction.ASK -> when (choice) {
                 null -> throw FolderSaveChanged()
@@ -621,8 +683,7 @@ internal object RetroArchStorage {
                 }
                 FolderSaveChoice.RESUME -> {
                     // The folder's save stays beside slot.'s, under a dated name.
-                    val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT)
-                        .format(java.util.Date())
+                    val stamp = folderStamp()
                     writeSaf(context, target.savesTree!!, target.core, "$saveName.folder-$stamp",
                         folderSave!!, isState = false, createOnly = true, backup = false)
                     rememberSynced(files, saveTree!!, target.core, saveName, folderSave, FolderCopies.KEPT)
@@ -647,6 +708,14 @@ internal object RetroArchStorage {
                 !folderSave.contentEquals(ownPrivate) && !(shared && sameGbaRam(folderSave, ownPrivate))) {
                 stage(File(guardRoot, "FolderBackups/${target.core}/${target.stem}.${System.currentTimeMillis()}.srm"), ownPrivate)
             }
+        }
+        if (extrasAsk && folderChoice == FolderSaveChoice.USE_FOLDER &&
+            !(!adopt && stateOutside.value && folderState.value != null) &&
+            cloudState(if (keepSlotSave || folderSave == null) ownPrivate else folderSave) !=
+                fyi.slot.konkr.saves.cloud.StateMarker.Verdict.PAIRED) {
+            // As for the .srm: slot.'s state has the replaced file in its memory.
+            markStateStale(files, target.romUri, target.core)
+            Log.i(TAG, "Folder save files chosen for ${target.core}/${target.stem}; slot.'s resume point set aside")
         }
         if (shared) {
             importSharedGba(context, target, ownFolder = if (keepSlotSave) null else folderSave,
@@ -711,26 +780,32 @@ internal object RetroArchStorage {
                 }
             }
         }
-        // Geolith's NVRAM and memory card come from the folder only when
-        // this device has none yet (the private copy is the live one), or
-        // when Restore or Import just put that very file there (its extension
-        // is in the adopt marker): then the private copy is kept in
-        // FolderBackups first.
-        val adoptedExtras = if (adopt && !keepSlotSave) adoptMarkerExtras(adoptBytes) else emptySet()
+        // The extra save files: the folder's when this device has none, when Restore or Import just put it there,
+        // when only that one changed, or when the player chose it. slot.'s own goes to FolderBackups first. Otherwise
+        // slot.'s own stays, and a folder's that changed is kept beside it under a dated name, as for the .srm.
         target.savesTree?.let { root ->
-            val stamp = System.currentTimeMillis()
-            for (file in target.extraLocals) {
-                val adoptThis = file.name.substringAfterLast('.').lowercase(Locale.ROOT) in adoptedExtras
-                if (file.isFile && !adoptThis) continue
-                try {
-                    val folder = readNamed(context, root, target.core, file.name, MAX_EXTRA_SAVE)
-                    if (bringInFolderExtra(file, folder, adoptThis,
-                            File(guardRoot, "FolderBackups/${target.core}"), target.stem, stamp)) {
-                        Log.i(TAG, "${file.name} brought in from the folder" + (if (adoptThis) " (adopted)" else ""))
+            val now = System.currentTimeMillis()
+            val backups = File(guardRoot, "FolderBackups/${target.core}")
+            for (extra in extras) {
+                val folder = extra.folder?.takeIf { it.isNotEmpty() } ?: continue
+                val name = extra.file.name
+                if (extra.ext in folderExtras) {
+                    if (bringInFolderExtra(extra.file, folder, true, backups, target.stem, now)) {
+                        Log.i(TAG, "$name brought in from the folder")
                     }
-                } catch (error: Exception) {
-                    Log.w(TAG, "${file.name} not brought in from the folder", error)
+                } else {
+                    val own = extra.file.readBytes()
+                    if (!own.contentEquals(folder)) {
+                        // Not copied there yet, or only a part of it: the next eject writes it.
+                        if (extra.use == FolderCopies.StateUse.OWN) continue
+                        writeSaf(context, root, target.core, "$name.folder-${folderStamp()}", folder,
+                            isState = false, createOnly = true, backup = false)
+                        // A state from the folder may still resume, and its memory then replaces this file.
+                        stage(File(backups, "${target.stem}.$now.${extra.ext}"), own)
+                        Log.i(TAG, "slot.'s $name kept; the folder's kept as .folder-<date>")
+                    }
                 }
+                rememberSynced(files, root.toString(), target.core, name, folder)
             }
         }
         // RetroArch's manual slots, whatever happens to its auto-state.
@@ -1976,7 +2051,7 @@ internal object RetroArchStorage {
         }
         // What slot. leaves in the folder is what it saw last (issue #116).
         var before: ByteArray? = null
-        val printed = !createOnly && (name.endsWith(".srm") || name.endsWith(".rtc") || name.endsWith(".state.auto"))
+        val printed = !createOnly && (name.endsWith(".srm") || name.endsWith(".rtc") || name.endsWith(".state.auto") || isExtraSave(name))
         if (existing != null) {
             val old = read(context, existing, if (isState) MAX_STATE else MAX_SAVE)
             if (old.contentEquals(bytes)) {
@@ -1998,7 +2073,8 @@ internal object RetroArchStorage {
             }
             // Never destroy the pre-Slot save on first sync. A backup is
             // retained in a dedicated subdirectory of the same core folder.
-            val backupName = backupAs ?: (name + ".before-slot")
+            val backupName = backupAs ?: changedExtraBackup(name, old,
+                lastSynced(context.filesDir, root.toString(), core, name)) ?: (name + ".before-slot")
             if (backup && (!damaged || backupAs != null) && lookup(backupName) == null) {
                 val backup = DocumentsContract.createDocument(resolver, folder,
                     "application/octet-stream", backupName)
