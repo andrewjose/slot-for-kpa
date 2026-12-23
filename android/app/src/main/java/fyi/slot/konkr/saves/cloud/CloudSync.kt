@@ -548,6 +548,9 @@ internal class CloudMarks(private val file: File?) {
     /** Games whose exit push was queued and that have not synced cleanly since: a light sync looks at them. */
     private val unsent = LinkedHashSet<String>()
 
+    /** H5: [leaveGone]. */
+    private val left = LinkedHashSet<String>()
+
     init {
         load()
     }
@@ -588,7 +591,9 @@ internal class CloudMarks(private val file: File?) {
 
     fun markUnsent(core: String, stem: String) {
         synchronized(lock) {
-            if (storable(core, stem) && unsent.add(id(core, stem))) persist()
+            if (!storable(core, stem)) return
+            val again = left.remove(id(core, stem)) // played again: it counts again
+            if (unsent.add(id(core, stem)) || again) persist()
         }
     }
 
@@ -598,10 +603,28 @@ internal class CloudMarks(private val file: File?) {
         }
     }
 
+    /** H5: every game with the unsent mark, in the library or not. */
+    fun unsentIds(): Set<StateId> = synchronized(lock) { unsent.mapTo(LinkedHashSet()) { stateId(it) } }
+
+    /** H5: LEAVE IT for a game that is not in the library: nothing of it counts until it is played again. */
+    fun leaveGone(core: String, stem: String) {
+        synchronized(lock) {
+            if (!storable(core, stem)) return
+            val id = id(core, stem)
+            val was = unsent.remove(id)
+            if (left.add(id) || was) persist()
+        }
+    }
+
+    fun leftIds(): Set<StateId> = synchronized(lock) { left.mapTo(HashSet()) { stateId(it) } }
+
+    private fun stateId(id: String) = StateId(id.substringBefore('\t'), id.substringAfter('\t'))
+
     /** Forgets every mark and offer (the account changed: they described the old server). */
     fun clearAll() {
         synchronized(lock) {
-            if (stale.isEmpty() && offers.isEmpty() && fresh.isEmpty() && unsent.isEmpty()) return
+            if (stale.isEmpty() && offers.isEmpty() && fresh.isEmpty() && unsent.isEmpty() && left.isEmpty()) return
+            left.clear()
             stale.clear()
             offers.clear()
             fresh.clear()
@@ -641,6 +664,7 @@ internal class CloudMarks(private val file: File?) {
                 p.size == 3 && p[0] == "S" -> stale.add(id(p[1], p[2]))
                 p.size == 3 && p[0] == "F" -> fresh.add(id(p[1], p[2]))
                 p.size == 3 && p[0] == "P" -> unsent.add(id(p[1], p[2]))
+                p.size == 3 && p[0] == "L" -> left.add(id(p[1], p[2]))
                 p.size == 6 && p[0] == "O" -> {
                     val mtime = p[4].toLongOrNull() ?: continue
                     val size = p[5].toLongOrNull() ?: continue
@@ -657,6 +681,7 @@ internal class CloudMarks(private val file: File?) {
             for (s in stale) sb.append("S\t").append(s).append('\n')
             for (s in fresh) sb.append("F\t").append(s).append('\n')
             for (s in unsent) sb.append("P\t").append(s).append('\n')
+            for (s in left) sb.append("L\t").append(s).append('\n')
             for ((k, o) in offers) {
                 sb.append("O\t").append(k).append('\t').append(o.etag.orEmpty())
                     .append('\t').append(o.mtime).append('\t').append(o.size).append('\n')

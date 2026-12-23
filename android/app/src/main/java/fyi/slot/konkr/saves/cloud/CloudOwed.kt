@@ -27,6 +27,15 @@ internal sealed class WaitItem {
     /** A whole run went through and this is still not sent: too big, or something else that trying again won't change. */
     data class Stuck(override val game: LibraryGame, val state: Boolean) : WaitItem()
 
+    /**
+     * H5: not sent, and the library has no such game now: it was played with another core, or its ROM is gone. No run
+     * looks at it. LEAVE IT: [CloudMarks.leaveGone].
+     */
+    data class Gone(val id: StateId, val state: Boolean) : WaitItem() {
+        // The dot keeps "Dr. Mario" whole: a title is the file name without its extension.
+        override val game: LibraryGame get() = LibraryGame("", "${id.stem}.", "", "", id.core, id.stem)
+    }
+
     /** Something of the state sync ([StateNeed]). LEAVE IT: [CloudStates.leave]. */
     data class Need(val need: StateNeed) : WaitItem() {
         override val game: LibraryGame get() = need.game
@@ -36,7 +45,7 @@ internal sealed class WaitItem {
 internal class OwedFacts(
     /** AUTOMATIC. In MANUAL slot sends nothing by itself. */
     val automatic: Boolean,
-    /** The library's games whose cloud sync is not paused. Marks of any other game count for nothing. */
+    /** The library's games whose cloud sync is not paused. Marks of any other game count for nothing but [goneSaves]. */
     val library: Map<StateId, LibraryGame>,
     /** [CloudSync.isUnsent]. */
     val unsentSaves: Set<StateId> = emptySet(),
@@ -56,6 +65,9 @@ internal class OwedFacts(
     val settled: Boolean = false,
     /** Now, by the server's clock. */
     val now: Long = 0L,
+    /** H5 ([CloudOwed.gone]): unsent saves and eject states of games that are not in the library. */
+    val goneSaves: Set<StateId> = emptySet(),
+    val goneStates: Set<StateId> = emptySet(),
 )
 
 internal class Owed(
@@ -78,6 +90,13 @@ internal object CloudOwed {
     /** How long a state that another device announced is waited for. */
     const val ANNOUNCED_MS = 10L * 60 * 1000
 
+    /**
+     * H5: of [marks], those no game of the library answers to: [library] is every game, the paused ones too (a pause is
+     * the player's own word, and so is [left]). Null: the library is not known yet, so nothing is.
+     */
+    fun gone(marks: Set<StateId>, library: Set<StateId>?, left: Set<StateId>, paused: (StateId) -> Boolean): Set<StateId> =
+        if (library == null) emptySet() else marks.filterTo(LinkedHashSet()) { it !in library && it !in left && !paused(it) }
+
     fun of(f: OwedFacts): Owed {
         fun here(ids: Set<StateId>) = ids.filterTo(LinkedHashSet()) { it in f.library }
         val waiting = ArrayList<WaitItem>()
@@ -91,6 +110,8 @@ internal object CloudOwed {
         wait(stateQuestions) { WaitItem.StateQuestion(it) }
         wait(held) { WaitItem.Held(it) }
         wait(uncopied) { WaitItem.Uncopied(it) }
+        f.goneSaves.mapTo(waiting) { WaitItem.Gone(it, state = false) }
+        (f.goneStates - f.goneSaves).mapTo(waiting) { WaitItem.Gone(it, state = true) }
 
         val needs = f.needs.filter { StateId(it.game.core, it.game.saveStem) in f.library }
         needs.filter { it.kind != StateNeedKind.HELD && it.kind != StateNeedKind.CLOCK_OFF }.mapTo(waiting) { WaitItem.Need(it) }

@@ -387,19 +387,22 @@ class CloudPagesTest {
 
     @Test fun everythingThatWaitsHasAReasonAndOneAction() {
         val items = listOf(WaitItem.SaveQuestion(game), WaitItem.StateQuestion(game), WaitItem.Held(game), WaitItem.Uncopied(game),
-            WaitItem.Stuck(game, state = false), WaitItem.Stuck(game, state = true)) +
+            WaitItem.Stuck(game, state = false), WaitItem.Stuck(game, state = true),
+            WaitItem.Gone(StateId("Genesis Plus GX", "Zelda"), state = false), WaitItem.Gone(StateId("mGBA", "Zelda"), state = true)) +
             StateNeedKind.values().map { WaitItem.Need(StateNeed(game, it, "sha", "why")) }
         val list = CloudPages.waiting({ items }) { done.add(CloudPages.waitKey(it)) }
         sound(list)
         assertEquals(items.size, list.content().rows.size)
         for (item in items) {
             val left = ArrayList<StateNeed>()
-            val p = CloudPages.waitItem(item, { done.add("$it") }, { left.add(it) })
+            val gone = ArrayList<WaitItem.Gone>()
+            val p = CloudPages.waitItem(item, { done.add("$it") }, { left.add(it) }, { gone.add(it) })
             sound(p)
             val action = CloudPages.waitText(item).action
-            assertEquals(listOfNotNull(action?.row, if (item is WaitItem.Need) "LEAVE IT" else null, "BACK"), labels(p))
+            assertEquals(listOfNotNull(action?.row, if (item is WaitItem.Need || item is WaitItem.Gone) "LEAVE IT" else null, "BACK"), labels(p))
             if (action != null) { press(p, action.row); assertEquals(listOf("$action"), done) }
             if (item is WaitItem.Need) { press(p, "LEAVE IT"); assertEquals(listOf(item.need), left) }
+            if (item is WaitItem.Gone) { press(p, "LEAVE IT"); assertEquals(listOf(item), gone) }
         }
         assertEquals("Nothing is waiting any more.", CloudPages.waiting({ emptyList() }) {}.content().note)
     }

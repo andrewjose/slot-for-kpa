@@ -230,4 +230,37 @@ class CloudOwedTest {
         assertEquals("The server isn't answering", line(CloudIndicator.UNREACHABLE, ReachCause.SERVER_SILENT))
         assertEquals("The last sync had errors: see Help", line(CloudIndicator.ERROR, null))
     }
+
+    /** Review H5: an unsent save is never dropped from the count because its game left the library. */
+    @Test fun h5WhatIsUnsentOfAGameThatIsGoneWaitsForThePlayer() {
+        val lib = library.keys
+        assertEquals(setOf(gone), CloudOwed.gone(setOf(gone, z), lib, emptySet()) { false })
+        assertTrue(CloudOwed.gone(setOf(gone), null, emptySet()) { false }.isEmpty()) // the library is still being read
+        assertTrue(CloudOwed.gone(setOf(gone), lib, setOf(gone)) { false }.isEmpty())
+        assertTrue(CloudOwed.gone(setOf(gone), lib, emptySet()) { true }.isEmpty())
+        for (automatic in listOf(true, false)) for (settled in listOf(true, false)) {
+            val o = CloudOwed.of(OwedFacts(automatic, library, settled = settled, goneSaves = setOf(gone), goneStates = setOf(gone, StateId("mGBA", "Dr. Mario"))))
+            assertEquals(listOf(WaitItem.Gone(gone, state = false), WaitItem.Gone(StateId("mGBA", "Dr. Mario"), state = true)), o.waiting)
+            assertEquals("Dr. Mario", o.waiting[1].game.title)
+            assertFalse(o.nothing)
+        }
+    }
+
+    @Test fun h5LeaveItLastsUntilTheGameIsPlayedAgain() {
+        val file = java.io.File.createTempFile("marks", ".tsv").also { it.delete() }
+        try {
+            val marks = CloudMarks(file)
+            marks.markUnsent("gpSP", "Zelda")
+            assertEquals(setOf(StateId("gpSP", "Zelda")), marks.unsentIds())
+            marks.leaveGone("gpSP", "Zelda")
+            val again = CloudMarks(file)
+            assertTrue(again.unsentIds().isEmpty())
+            assertEquals(setOf(StateId("gpSP", "Zelda")), again.leftIds())
+            again.markUnsent("gpSP", "Zelda")
+            assertTrue(CloudMarks(file).leftIds().isEmpty())
+            assertEquals(1, CloudMarks(file).unsentIds().size)
+        } finally {
+            file.delete()
+        }
+    }
 }

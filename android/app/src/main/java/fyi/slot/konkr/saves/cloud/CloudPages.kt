@@ -115,6 +115,7 @@ internal object CloudPages {
         is WaitItem.Held -> WaitText("Save", "A save is in the cloud and none is here. slot asks when you start the game.", WaitAction.COPIES)
         is WaitItem.Uncopied -> WaitText("Save", "The newest save isn't in your save folder yet. Play and eject once more.", null)
         is WaitItem.Stuck -> WaitText(if (item.state) "Save state" else "Save", "It could not be sent. Sync This Game says why.", WaitAction.SYNC)
+        is WaitItem.Gone -> WaitText(if (item.state) "Save state" else "Save", "Not sent: no game on the shelf uses it now (${item.id.core}).", null)
         is WaitItem.Need -> when (item.need.kind) {
             StateNeedKind.HELD -> WaitText("Save state", "It is not sent before its save is in sync.", WaitAction.SYNC)
             StateNeedKind.TOO_BIG -> WaitText("Save state", "The state made at the eject is too big to sync.", null)
@@ -131,6 +132,7 @@ internal object CloudPages {
     fun waitKey(item: WaitItem): String = when (item) {
         is WaitItem.Need -> "need:${item.need.kind.code}:${gameId(item.game)}:${item.need.sha}"
         is WaitItem.Stuck -> "stuck:${item.state}:${gameId(item.game)}"
+        is WaitItem.Gone -> "gone:${item.state}:${item.id.core}/${item.id.stem}"
         else -> "${item.javaClass.simpleName}:${gameId(item.game)}"
     }
 
@@ -145,14 +147,18 @@ internal object CloudPages {
     }
 
     /** One entry: the whole reason, its one action, and LEAVE IT where there is no question to answer. */
-    fun waitItem(item: WaitItem, act: (WaitAction) -> Unit, leave: (StateNeed) -> Unit) =
+    fun waitItem(item: WaitItem, act: (WaitAction) -> Unit, leave: (StateNeed) -> Unit, leaveGone: (WaitItem.Gone) -> Unit = {}) =
         SlotPage.question("cloud-waiting-item", "WAITING FOR YOU") {
             val t = waitText(item)
             val detail = (item as? WaitItem.Need)?.need?.detail.orEmpty()
-            body("${item.game.title}: ${t.why}" + if (detail.isEmpty()) "" else " ($detail)")
+            body("${item.game.title}: ${t.why}" + (if (detail.isEmpty()) "" else " ($detail)") + if (item is WaitItem.Gone)
+                " It is safe on this device. Choose that core again, or put the ROM back, and slot sends it." else "")
             t.action?.let { action(it.row) { act(it) } }
             (item as? WaitItem.Need)?.let {
                 action("LEAVE IT", note = "It stops waiting for you. A newer one counts again.") { leave(it.need) }
+            }
+            (item as? WaitItem.Gone)?.let {
+                action("LEAVE IT", note = "It stays on this device. Playing it again counts again.") { leaveGone(it) }
             }
             action("BACK") { back() }
         }

@@ -336,6 +336,10 @@ internal class CloudUi(
                         }
                     }
                     marks.markStale(core, plain)
+                    if (marks.isUnsent(core, game.saveStem)) { // H5: or the old name would stay unsent for good
+                        marks.markUnsent(core, plain)
+                        marks.clearUnsent(core, game.saveStem)
+                    }
                     // ST10 goes with the game: the renamed file is still the older one.
                     if (prefs.isUncopied(core, game.saveStem)) {
                         prefs.setUncopied(core, plain, true)
@@ -677,12 +681,19 @@ internal class CloudUi(
 
     private fun waitingPage(flow: Flow): SlotPage {
         return CloudPages.waiting({ owed.waiting }) { item ->
-            flow.host.open(CloudPages.waitItem(item, act = { waitAction(flow, item, it) }, leave = { need ->
-                states.leave(need)
+            fun left() {
                 // Off the list at once; the recount that follows confirms it.
                 owed = owed.let { o -> Owed(o.byItself, o.waiting.filter { it != item }, o.notSent, o.late, o.expected, o.unsent) }
                 flow.host.back()
                 reloadMain()
+            }
+            flow.host.open(CloudPages.waitItem(item, act = { waitAction(flow, item, it) }, leave = { need ->
+                states.leave(need)
+                left()
+            }, leaveGone = { gone ->
+                marks.leaveGone(gone.id.core, gone.id.stem)
+                auto.recount()
+                left()
             }))
         }
     }
@@ -1817,6 +1828,10 @@ internal class CloudUi(
         try {
             val e = if (prefs.configured) engine() else null
             val next = if (e == null) Owed() else {
+                val owedStates = states.owed()
+                val all = library?.games?.mapTo(HashSet()) { StateId(it.core, it.saveStem) }
+                val left = marks.leftIds()
+                fun gone(ids: Set<StateId>) = CloudOwed.gone(ids, all, left) { prefs.isPaused(it.core, it.stem) } // H5
                 val games = library?.games.orEmpty().filter { !prefs.isPaused(it.core, it.saveStem) }.associateBy { StateId(it.core, it.saveStem) }
                 CloudOwed.of(OwedFacts(
                     automatic = prefs.automatic,
@@ -1826,7 +1841,9 @@ internal class CloudUi(
                     saveQuestions = e.sync.pendingConflicts().mapTo(HashSet()) { StateId(it.key.core, it.key.stem) },
                     stateQuestions = states.asking(),
                     heldSaves = held,
-                    states = states.owed(),
+                    states = owedStates,
+                    goneSaves = gone(marks.unsentIds()),
+                    goneStates = gone(owedStates.unsent),
                     needs = states.needs(),
                     wanted = wantedOpen,
                     retry = retry,
