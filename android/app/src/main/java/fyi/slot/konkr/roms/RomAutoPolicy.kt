@@ -82,6 +82,16 @@ internal class RomAutoPolicy(private val clock: () -> Long = System::currentTime
         }
     }
 
+    /**
+     * A check that was due could not run (Wi-Fi Only, Only While Charging, Pause): it stays due, and the next return,
+     * network change or eject runs it.
+     */
+    @Synchronized
+    fun skipped() {
+        waiting = false
+        deferred = true
+    }
+
     /** onPause: forget the timer. No timer is asked for until slot is at the front again. */
     @Synchronized
     fun background() {

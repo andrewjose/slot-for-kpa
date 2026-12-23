@@ -94,6 +94,78 @@ class CloudAutoTest {
         fun held() = log.filter { it == "hold" || it == "release" }
     }
 
+    @Test fun cancelSyncStaysCancelledUntilSomethingNewHappens() {
+        auto.onForeground()
+        env.owes = Owed(1)
+        env.finish(Result.CANCELLED)
+        assertTrue(auto.cancelled)
+        assertFalse(env.retry)
+        // No later look, and Android's mere word about the same network is nothing new.
+        pass(600_000); auto.onNetwork(); pass(600_000)
+        assertEquals(0, env.runs.size)
+        // A new eject still syncs.
+        auto.ejectBegan()
+        assertFalse(auto.cancelled)
+        auto.ejectEnded(Result.OK)
+        // A return to slot does too.
+        auto.onBackground(); auto.onForeground()
+        assertEquals(1, env.runs.size)
+    }
+
+    @Test fun cancelDropsALookThatWasAlreadySetAndARetry() {
+        auto.onForeground()
+        env.owes = Owed(1)
+        env.finish(Result.OK) // a later look is set
+        auto.cancel()
+        pass(600_000)
+        assertEquals(0, env.runs.size)
+        auto.ejectBegan(); auto.ejectEnded(Result.CANCELLED) // the upload itself was cancelled
+        pass(600_000)
+        assertEquals(0, env.runs.size)
+    }
+
+    @Test fun aCancelInTheBackgroundIsNotTriedAgainAndSetsNoJob() {
+        auto.onForeground()
+        env.finish(Result.OK)
+        env.toSend = true
+        auto.onBackground()
+        pass(CloudAuto.BACK_MS)
+        env.finish(Result.CANCELLED)
+        pass(600_000)
+        assertEquals(0, env.runs.size)
+        assertFalse(env.log.any { it.startsWith("job") })
+        assertEquals(listOf("hold", "release"), env.held())
+        assertTrue(auto.sendOwed(1))
+    }
+
+    @Test fun aRetiredOneDoesNothingAnyMore() {
+        auto.onForeground()
+        env.finish(Result.UNREACHABLE) // a retry is set
+        auto.retire()
+        pass(600_000)
+        auto.onForeground(); auto.onNetwork(); auto.lookNow(); auto.onGameEnded()
+        pass(600_000)
+        assertEquals(0, env.runs.size)
+        env.toSend = true
+        auto.onBackground { true }
+        pass(600_000)
+        assertEquals(0, env.runs.size)
+        assertTrue(env.held().isEmpty())
+        assertTrue(auto.sendOwed(1))
+    }
+
+    @Test fun closedStartsNothingInFrontButStillSendsWhatSlotLeft() {
+        auto.onForeground()
+        env.finish(Result.OK)
+        env.toSend = true
+        auto.onBackground()
+        auto.close()
+        auto.onGameEnded(); auto.onNetwork()
+        assertEquals(0, env.runs.size)
+        pass(CloudAuto.BACK_MS)
+        assertEquals(1, env.runs.size) // the upload is not delayed
+    }
+
     private val env = Fake()
     private val auto = CloudAuto(env, pacer) { now }
 

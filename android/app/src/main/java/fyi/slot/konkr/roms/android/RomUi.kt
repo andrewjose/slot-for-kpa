@@ -177,7 +177,10 @@ internal class RomUi(
             return
         }
         // Wi-Fi Only, Only While Charging and Pause apply as before.
-        if (RomRuntime.waitReason(ctx) != null) return
+        if (RomRuntime.waitReason(ctx) != null) {
+            policy.skipped()
+            return
+        }
         var result = RomAutoPolicy.Result.FAILED
         try {
             result = core.pass(manual = false, start = true).policyResult()

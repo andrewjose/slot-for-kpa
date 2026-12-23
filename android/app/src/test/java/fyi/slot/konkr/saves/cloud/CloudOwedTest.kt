@@ -33,6 +33,30 @@ class CloudOwedTest {
     private fun announced(ageMs: Long, id: StateId = z) =
         StateAnnounced(id, StateMeta("s", 1L, StateMeta.NO_ETAG, 1L, "Odin", "v", "mGBA", "none"), now - ageMs)
 
+    @Test fun manualShowsNoDotsForADownloadWithNothingScheduled() {
+        assertEquals(0, owed(automatic = false, wanted = 2).byItself)
+        assertEquals(2, owed(automatic = false, wanted = 2, retry = true).byItself)
+    }
+
+    @Test fun whatIsHeldStaysAfterARunThatDidNotLookAtEverything() {
+        val t = id(tetris)
+        val before = setOf(z, t)
+        fun after(change: SyncReport.() -> Unit) = HeldGames.after(before, SyncReport().apply(change))
+        assertEquals(before, after { gameStarted = true })
+        assertEquals(before, after { stopped = CancelToken.Reason.TIMED_OUT })
+        assertEquals(before, after { failure = DavFailure.Network("lost") })
+        assertEquals(setOf(t), after { gameStarted = true; pulled.add(zelda.primaryKey) })
+        assertEquals(emptySet<StateId>(), after {})
+        assertEquals(setOf(z), after { held.add(zelda) })
+    }
+
+    @Test fun afterCancelWhatIsUnsentIsSaidAndNotShownAsGoingOn() {
+        val o = CloudOwed.of(OwedFacts(true, library, unsentSaves = setOf(z), wanted = 1, cancelled = true))
+        assertEquals(0, o.byItself)
+        assertTrue(o.notSent)
+        assertEquals(1, o.unsent) // leaving slot still holds on and sends it
+    }
+
     @Test fun nothingOwed() {
         val o = owed(settled = true)
         assertTrue(o.nothing)
@@ -109,7 +133,7 @@ class CloudOwedTest {
         assertTrue(o.waiting.isEmpty())
         assertTrue(owed(automatic = false, states = none.copy(unsent = setOf(z))).notSent)
         assertFalse(owed(automatic = false, unsent = setOf(gone)).notSent)
-        assertEquals(1, owed(automatic = false, wanted = 1).byItself) // G1 goes on in Manual
+        assertEquals(1, owed(automatic = false, wanted = 1, retry = true).byItself) // G1 goes on in Manual
         assertFalse(owed(unsent = setOf(z)).notSent)
     }
 

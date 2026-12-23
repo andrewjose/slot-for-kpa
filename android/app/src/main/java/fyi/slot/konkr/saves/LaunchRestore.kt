@@ -46,9 +46,15 @@ internal object LaunchWindow {
     /** A launch that has not reached PLAYING within this long is treated as failed or cancelled. */
     const val WINDOW_MS = 60_000L
 
+    /** A frame that has run this long is no frame: the core is being started in it. */
+    const val LONG_FRAME_MS = 2_000L
+
     /**
      * @param preparingAt `elapsedRealtime` of the last launch step (queued or prepared), 0 when none.
+     * @param frameSince `elapsedRealtime` the GL thread entered the frame it is still in, 0 when it is in none. The
+     *   engine starts the core inside a frame, and a slow one must not look like a launch that failed.
      */
-    fun busy(playing: Boolean, preparingAt: Long, now: Long, windowMs: Long = WINDOW_MS): Boolean =
-        playing || (preparingAt > 0L && now >= preparingAt && now - preparingAt <= windowMs)
+    fun busy(playing: Boolean, preparingAt: Long, now: Long, windowMs: Long = WINDOW_MS, frameSince: Long = 0L): Boolean =
+        playing || (preparingAt > 0L && now >= preparingAt &&
+            (now - preparingAt <= windowMs || (frameSince > 0L && now - frameSince >= LONG_FRAME_MS)))
 }

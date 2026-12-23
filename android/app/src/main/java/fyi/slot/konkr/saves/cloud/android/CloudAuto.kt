@@ -98,6 +98,16 @@ internal class CloudAuto(
     private var running = 0
 
     @Volatile private var front = true
+    /**
+     * CANCEL SYNC was pressed: nothing goes on by itself until something new happens (a trigger that starts a run, an
+     * eject, a sleep, slot being left). [OwedFacts.cancelled].
+     */
+    @Volatile var cancelled = false
+        private set
+    /** [close] was called: the screen is gone, nothing new starts. An upload of what slot left behind still finishes. */
+    @Volatile private var closed = false
+    /** [retire] was called: another [CloudAuto] took over, this one does nothing any more. */
+    @Volatile private var retired = false
     private val held = AtomicBoolean(false)
 
     val inFront: Boolean get() = front
@@ -139,9 +149,12 @@ internal class CloudAuto(
      */
     fun onBackground(leaving: () -> Boolean = { false }) {
         front = false
+        if (retired) return
         if (env.automatic && (leaving() || env.playing() || env.unsent() || busy()) && env.network().any && held.compareAndSet(false, true)) env.hold()
         post {
             policy.background()
+            cancelled = false // leaving is a new occasion: what is unsent is not left on this device
+            refresh()
             cancel(timer)
             timer = null
             cancel(look)
@@ -160,6 +173,7 @@ internal class CloudAuto(
      * card can take longer than that, and then this starts it.
      */
     fun slept() = post {
+        cancelled = false
         settled = false
         refresh()
         if (!front && !inBack) {
@@ -218,12 +232,14 @@ internal class CloudAuto(
 
     /** Something changed here that is not on the server. */
     fun changed() = post {
+        cancelled = false
         settled = false
         refresh()
     }
 
     /** The uploads after an eject were queued; [ejectEnded] follows. */
     fun ejectBegan() = post {
+        cancelled = false
         ejects++
         settled = false
         refresh()
@@ -234,11 +250,23 @@ internal class CloudAuto(
         ejects = maxOf(0, ejects - 1)
         if (env.automatic) apply(policy.exitPushEnded(r))
         if (r == Result.UNREACHABLE || r == Result.UNREACHABLE_NO_NET) lastResult = r
-        step(Trigger.GAME_ENDED) // what waited for this game
+        if (r == Result.CANCELLED) {
+            halt()
+            refresh()
+        } else {
+            step(Trigger.GAME_ENDED) // what waited for this game
+        }
+    }
+
+    /** CANCEL SYNC ended a run that is not one of these: SYNC NOW. */
+    fun cancel() = post {
+        halt()
+        refresh()
     }
 
     /** SYNC NOW ended; [good]: with nothing left to try. */
     fun handRunEnded(good: Boolean) = post {
+        cancelled = false
         settled = good
         refresh()
     }
@@ -257,7 +285,7 @@ internal class CloudAuto(
      * the timers do it.
      */
     fun sendOwed(waitMs: Long = JOB_MS): Boolean {
-        if (front || !env.automatic) return true
+        if (retired || cancelled || front || !env.automatic) return true
         if (!env.network().any) return !sendable()
         val over = CountDownLatch(1)
         post { send { over.countDown() } }
@@ -272,8 +300,29 @@ internal class CloudAuto(
     /** Something is to be sent and can be: with a game loaded, only what that game wrote when it was put to sleep. */
     private fun sendable(): Boolean = env.asleep() || (env.unsent() && !env.playing())
 
-    /** onDestroy. */
+    /**
+     * onDestroy. No timer of the front starts anything any more. The send after slot left the screen is left to
+     * finish: stopping it would only delay the upload.
+     */
     fun close() {
+        closed = true
+        post {
+            cancel(timer)
+            timer = null
+            cancel(look)
+            look = null
+        }
+        letGo()
+        pacer.shutdown()
+    }
+
+    /** A newer one exists in this process (the screen was made again): nothing of this one runs any more. */
+    fun retire() {
+        retired = true
+        closed = true
+        cancel(timer)
+        cancel(look)
+        cancel(back)
         letGo()
         pacer.shutdown()
     }
@@ -281,6 +330,7 @@ internal class CloudAuto(
     // --- in front ------------------------------------------------------------------------------------
 
     private fun step(t: Trigger) {
+        if (closed) return
         val seen = env.network()
         lastNetwork = seen.key
         if (!env.configured) return refresh()
@@ -311,6 +361,8 @@ internal class CloudAuto(
     }
 
     private fun start(full: Boolean) {
+        if (closed) return
+        cancelled = false
         cancel(timer)
         timer = null
         cancel(look)
@@ -335,13 +387,24 @@ internal class CloudAuto(
 
     private fun ended(r: Result, full: Boolean, progressed: Boolean) {
         synchronized(queue) { running = maxOf(0, running - 1) }
+        if (retired) return
         lastResult = r
         lastEndMs = clock()
         env.starting(false)
         if (env.automatic) apply(policy.ended(r, full, progressed))
+        if (r == Result.CANCELLED) halt()
         settled = r == Result.OK && !scheduled()
         refresh()
         lookAgain()
+    }
+
+    /** Drops what was set to start by itself. */
+    private fun halt() {
+        cancelled = true
+        cancel(timer)
+        timer = null
+        cancel(look)
+        look = null
     }
 
     private fun busy(): Boolean = synchronized(queue) { running > 0 } || ejects > 0
@@ -356,7 +419,7 @@ internal class CloudAuto(
      */
     private fun lookAgain() {
         val owed = env.owed()
-        if (!front || !env.automatic || scheduled() || owed.byItself == 0) {
+        if (!front || !env.automatic || cancelled || scheduled() || owed.byItself == 0) {
             if (owed.byItself == 0) lookMs = LOOK_MS
             return
         }
@@ -372,7 +435,7 @@ internal class CloudAuto(
 
     /** The run, and two quick tries more; then what is left waits for the job, or for the next start. */
     private fun sendInBack(attempt: Int, mine: Int, copied: Boolean = false) {
-        if (front || mine != away) return
+        if (retired || front || mine != away) return
         back = null
         if (!env.automatic) {
             inBack = false
@@ -383,11 +446,22 @@ internal class CloudAuto(
             back = later(BUSY_MS) { sendInBack(attempt, mine) }
             return
         }
+        // CANCEL while a run under way was waited for.
+        if (cancelled) {
+            inBack = false
+            return letGo()
+        }
         // The copy may have ended just now: what it queued here ([ejectBegan]) goes before the verdict.
         if (!copied) return post { sendInBack(attempt, mine, copied = true) }
         if (!sendable() || !env.network().any) return over()
         send { r ->
-            if (!front && mine == away) {
+            if (r == Result.CANCELLED) {
+                // No quick try and no upload job: the next start, return or eject sends it.
+                halt()
+                inBack = false
+                letGo()
+                refresh()
+            } else if (!front && mine == away) {
                 val wait = RETRY_MS.getOrNull(attempt)
                 // Still asleep after a good one: the game wrote something newer while this was under way.
                 if ((r == Result.OK && !env.asleep()) || wait == null) over() else back = later(wait) { sendInBack(attempt + 1, mine) }
@@ -404,6 +478,7 @@ internal class CloudAuto(
     /** [then] on the pacer. */
     private fun send(then: (Result) -> Unit) {
         when {
+            retired -> then(Result.OK) // the newer one sends
             env.playing() -> if (env.asleep()) env.snapshot { r -> post { refresh(); then(r) } } else then(Result.OK)
             else -> {
                 synchronized(queue) { running++ }

@@ -45,10 +45,15 @@ internal object Reach {
     /** Wi-Fi, cellular or Ethernet. A network that is only a VPN does not count. */
     fun hasNetwork(networks: List<ReachNetwork>): Boolean = networks.any { it.wifi || it.cellular || it.ethernet }
 
-    /** `*.ts.net`, or an IPv4 address in 100.64.0.0/10. Nothing is looked up. */
+    /**
+     * `*.ts.net`, an IPv4 address in 100.64.0.0/10 or an IPv6 address in fd7a:115c:a1e0::/48. Nothing is looked up.
+     * Only for the words of a failure and for waking Tailscale: it allows nothing, http stays loopback only.
+     */
     fun isTailnetHost(host: String): Boolean {
         val h = host.trim().lowercase(Locale.ROOT).removeSuffix(".")
         if (h.endsWith(".ts.net")) return true
+        // [URI.getHost] keeps the brackets of an IPv6 address.
+        if (':' in h) return h.removePrefix("[").startsWith("fd7a:115c:a1e0:")
         val parts = h.split('.')
         if (parts.size != 4) return false
         val octets = parts.map { p ->
@@ -56,6 +61,15 @@ internal object Reach {
             p.toInt()
         }
         return octets.all { it <= 255 } && octets[0] == 100 && octets[1] in 64..127
+    }
+
+    /**
+     * A one-label name, as MagicDNS gives a machine of the tailnet ("gaming-pc"). A home network has such names too, so
+     * this counts only when the name did not resolve.
+     */
+    private fun isShortName(host: String): Boolean {
+        val h = host.trim().lowercase(Locale.ROOT).removeSuffix(".")
+        return h != "localhost" && h.any { it in 'a'..'z' } && h.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }
     }
 
     /** The host of the configured server URL; "" when it has none. */
@@ -69,6 +83,7 @@ internal object Reach {
         !hasNetwork(facts.networks) -> ReachCause.NO_NETWORK
         // Android does not say which VPN is up, so another VPN with an unresolved name counts too.
         isTailnetHost(facts.host) && (facts.unresolved || facts.networks.none { it.vpn }) -> ReachCause.TAILSCALE_DOWN
+        facts.unresolved && isShortName(facts.host) -> ReachCause.TAILSCALE_DOWN
         else -> ReachCause.SERVER_SILENT
     }
 

@@ -68,6 +68,8 @@ internal class OwedFacts(
     /** H5 ([CloudOwed.gone]): unsent saves and eject states of games that are not in the library. */
     val goneSaves: Set<StateId> = emptySet(),
     val goneStates: Set<StateId> = emptySet(),
+    /** CANCEL SYNC was pressed and nothing has started since: slot goes on with nothing by itself. */
+    val cancelled: Boolean = false,
 )
 
 internal class Owed(
@@ -122,7 +124,8 @@ internal object CloudOwed {
         val asked = saveQuestions + held + uncopied
         val saves = here(f.unsentSaves) - asked
         val states = here(f.states.unsent) - asked - stateQuestions
-        var own = f.wanted
+        // MANUAL has no retry timer: downloaded games are only dots while a run is queued for them.
+        var own = if (f.automatic || f.retry) f.wanted else 0
         val unsent = if (f.automatic && !f.settled) saves.size + states.size else 0
         if (f.automatic) {
             if (f.settled) {
@@ -141,18 +144,32 @@ internal object CloudOwed {
         val (late, expected) = announced.partition { f.now - it.serverMs >= ANNOUNCED_MS }
         if (f.automatic) own += expected.size
         if (own == 0 && f.retry) own = 1
-        return Owed(own, waiting, notSent = !f.automatic && (saves.isNotEmpty() || states.isNotEmpty()), late = late,
-            expected = f.automatic && expected.isNotEmpty(), unsent = unsent)
+        // Cancelled: no dots for what only waits, but what is unsent is said, and still counts when slot is left.
+        val halted = f.cancelled && !f.retry
+        return Owed(if (halted) 0 else own, waiting,
+            notSent = (!f.automatic || halted) && (saves.isNotEmpty() || states.isNotEmpty()), late = late,
+            expected = !halted && f.automatic && expected.isNotEmpty(), unsent = unsent)
+    }
+}
+
+/** Which games stay held for the launch question ([SyncReport.held]) after a run. */
+internal object HeldGames {
+    /**
+     * A run that went over everything says it all. One that was stopped, met a game or lost the server never looked at
+     * some games: what was held [before] stays, except what this run copied or found the same.
+     */
+    fun after(before: Set<StateId>, report: SyncReport): Set<StateId> {
+        val now = report.held.mapTo(HashSet()) { StateId(it.core, it.saveStem) }
+        if (report.stopped == null && !report.gameStarted && report.failure == null) return now
+        val settled = (report.pushed + report.pulled + report.recorded).mapTo(HashSet()) { StateId(it.core, it.stem) }
+        return now + (before - settled)
     }
 }
 
 /** What an automatic run tells [AutoSyncPolicy]. */
 internal object AutoResults {
-    /**
-     * A run the player cancelled: neither good nor to be started again at once. [AutoSyncPolicy.Result.UNREACHABLE_NO_NET]
-     * is the result that waits for the next trigger without counting as a good run.
-     */
-    private val CANCELLED = AutoSyncPolicy.Result.UNREACHABLE_NO_NET
+    /** A run the player cancelled. */
+    private val CANCELLED = AutoSyncPolicy.Result.CANCELLED
 
     /** H4, M9: what a run that was cut short, or had no time for its save states, is. */
     fun stopped(why: CancelToken.Reason): AutoSyncPolicy.Result =
@@ -196,7 +213,7 @@ internal object AutoResults {
 
     private val ORDER = listOf(
         AutoSyncPolicy.Result.OK, AutoSyncPolicy.Result.PARTIAL, AutoSyncPolicy.Result.BUSY, AutoSyncPolicy.Result.FAILED,
-        AutoSyncPolicy.Result.UNREACHABLE, AutoSyncPolicy.Result.UNREACHABLE_NO_NET,
+        AutoSyncPolicy.Result.UNREACHABLE, AutoSyncPolicy.Result.UNREACHABLE_NO_NET, AutoSyncPolicy.Result.CANCELLED,
     )
 
     fun worse(a: AutoSyncPolicy.Result, b: AutoSyncPolicy.Result): AutoSyncPolicy.Result =

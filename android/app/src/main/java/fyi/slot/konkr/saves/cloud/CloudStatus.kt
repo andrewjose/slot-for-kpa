@@ -37,7 +37,8 @@ internal enum class CloudIndicator {
  *  - The saves and the save states each keep their own result, and the icon shows the worse one: states that
  *    failed are not hidden by a save sync that worked, nor the other way round.
  *  - A result persists until the next whole run. The upload of one game (`whole` false) can make it worse, and shows
- *    that the server is there again, but says nothing about the games an earlier run failed at.
+ *    that the server is there again, but says nothing about the games an earlier run failed at: after a whole run
+ *    that failed, only a whole run that works brings DONE back.
  *  - UNREACHABLE is a failure without an answer (DavFailure.Network, or a launch check that ended
  *    NotCheckedWhy.UNREACHABLE) or no network ([setOnline]). A server that answered and refused (401, 403, 5xx,
  *    protocol), or whose certificate is not good (Tls), stays ERROR: waiting or Tailscale would not help.
@@ -59,11 +60,16 @@ internal class CloudStatusMachine(
     private var saves = Last.NONE
     private var states = Last.NONE
     private var unfinished = false
+    /** A whole run failed and no whole run has worked since: of the saves, of the states. */
+    private var savesLeft = false
+    private var statesLeft = false
     private var pending = 0
     private var byItself = 0
     private var notSent = false
     private var online = true
     private var starting = false
+    private var blocked = false
+    private var wantedFailed = false
 
     /** A sync started. Call [finish] or [abort] exactly once for it. */
     fun begin() = synchronized(lock) {
@@ -77,12 +83,12 @@ internal class CloudStatusMachine(
             is SyncOutcome.Done -> {
                 val r = outcome.report
                 when {
-                    r.errors.isNotEmpty() -> end(r.failure?.let { lastFor(it) } ?: Last.ERROR, pendingConflicts)
+                    r.errors.isNotEmpty() -> end(r.failure?.let { lastFor(it) } ?: Last.ERROR, pendingConflicts, whole)
                     r.stopped != null || r.gameStarted -> abort(unfinished = whole)
                     else -> good(pendingConflicts, whole)
                 }
             }
-            is SyncOutcome.Unreachable -> end(lastFor(outcome.failure), pendingConflicts)
+            is SyncOutcome.Unreachable -> end(lastFor(outcome.failure), pendingConflicts, whole)
             is SyncOutcome.NeedsFirstSyncConfirmation, SyncOutcome.GameRunning,
             SyncOutcome.AlreadyRunning, SyncOutcome.NotStarted -> abort()
         }
@@ -93,6 +99,7 @@ internal class CloudStatusMachine(
             whole -> {
                 saves = Last.DONE
                 unfinished = false
+                savesLeft = false
             }
             saves != Last.ERROR -> saves = Last.DONE
         }
@@ -111,7 +118,7 @@ internal class CloudStatusMachine(
     fun statesSkipped() = synchronized(lock) { unfinished = true }
 
     /** The sync threw: the same as a failure. */
-    fun failed() = end(Last.ERROR, null)
+    fun failed() = end(Last.ERROR, null, whole = true)
 
     /** A one-off check (launch check) that has no begin/finish got an answer. It clears no error. */
     fun reached() = synchronized(lock) {
@@ -147,8 +154,23 @@ internal class CloudStatusMachine(
     /** AUTOMATIC, from the start of the process until its first run has ended. */
     fun setStarting(value: Boolean) = synchronized(lock) { starting = value }
 
+    /**
+     * True: nothing can sync until something on this device works again (the old account's records could not be cleared).
+     * [reset] leaves it alone.
+     */
+    fun setBlocked(value: Boolean) = synchronized(lock) { blocked = value }
+
+    /**
+     * G1: the saves of downloaded games were looked for and something [failed]. Kept apart from [saves] and [states]:
+     * the run that follows says nothing about these.
+     */
+    fun wantedLooked(failed: Boolean) = synchronized(lock) { wantedFailed = failed }
+
     /** Sync Save States was turned off: what became of them no longer counts. */
-    fun statesOff() = synchronized(lock) { states = Last.NONE }
+    fun statesOff() = synchronized(lock) {
+        states = Last.NONE
+        statesLeft = false
+    }
 
     /**
      * Forget everything about the server (another server or account was saved). What still runs ends by itself, with
@@ -159,6 +181,9 @@ internal class CloudStatusMachine(
         saves = Last.NONE
         states = Last.NONE
         unfinished = false
+        savesLeft = false
+        statesLeft = false
+        wantedFailed = false
         pending = 0
         byItself = 0
         notSent = false
@@ -169,8 +194,8 @@ internal class CloudStatusMachine(
         begin()
         val outcome = try {
             block()
-        } catch (e: Exception) {
-            end(Last.ERROR, null)
+        } catch (e: Throwable) { // an OutOfMemoryError too, or SYNCING would stay on until the process dies
+            end(Last.ERROR, null, whole)
             throw e
         }
         if (outcome is SyncOutcome.Unreachable && CancelScope.stopped() == CancelToken.Reason.CANCELLED) {
@@ -187,16 +212,17 @@ internal class CloudStatusMachine(
         begin()
         val r = try {
             block()
-        } catch (e: Exception) {
-            endStates(Last.ERROR)
+        } catch (e: Throwable) {
+            endStates(Last.ERROR, whole)
             throw e
         }
         when {
-            r.errors.isNotEmpty() -> endStates(r.failure?.let { lastFor(it) } ?: Last.ERROR)
+            r.errors.isNotEmpty() -> endStates(r.failure?.let { lastFor(it) } ?: Last.ERROR, whole)
             r.stopped != null || r.gameStarted || r.busy -> abort(unfinished = whole)
             r.problems > 0 -> abort(unfinished = whole) // H4: its last request was cut off by a stop
             r.notRun != null -> abort() // off, manual mode or no state at this eject: nothing was to do
             else -> synchronized(lock) {
+                if (whole) statesLeft = false
                 if (whole || states != Last.ERROR) states = Last.DONE
                 close(null)
             }
@@ -210,13 +236,14 @@ internal class CloudStatusMachine(
         when {
             !enabled -> CloudIndicator.HIDDEN
             running > 0 || (holdUntil != 0L && clock() < holdUntil) -> CloudIndicator.SYNCING
+            blocked -> CloudIndicator.ERROR
             // M7: slot can't settle these by itself, and a server that is away or failing must not hide them.
             pending > 0 -> CloudIndicator.ATTENTION
             !online || either(Last.UNREACHABLE) -> CloudIndicator.UNREACHABLE
             starting -> CloudIndicator.SYNCING
-            either(Last.ERROR) -> CloudIndicator.ERROR
+            either(Last.ERROR) || wantedFailed -> CloudIndicator.ERROR
             byItself > 0 -> CloudIndicator.SYNCING
-            notSent || unfinished -> CloudIndicator.NOT_SENT
+            notSent || unfinished || savesLeft || statesLeft -> CloudIndicator.NOT_SENT
             either(Last.DONE) -> CloudIndicator.DONE
             else -> CloudIndicator.HIDDEN
         }
@@ -225,8 +252,9 @@ internal class CloudStatusMachine(
     /** M7: UNREACHABLE or ERROR while [indicator] shows something more urgent; null when the server is fine. */
     fun trouble(): CloudIndicator? = synchronized(lock) {
         when {
+            blocked -> CloudIndicator.ERROR
             !online || saves == Last.UNREACHABLE || states == Last.UNREACHABLE -> CloudIndicator.UNREACHABLE
-            saves == Last.ERROR || states == Last.ERROR -> CloudIndicator.ERROR
+            saves == Last.ERROR || states == Last.ERROR || wantedFailed -> CloudIndicator.ERROR
             else -> null
         }
     }
@@ -234,13 +262,16 @@ internal class CloudStatusMachine(
     private fun lastFor(failure: DavFailure) =
         if (failure is DavFailure.Network) Last.UNREACHABLE else Last.ERROR
 
-    private fun end(result: Last, pendingConflicts: Int?) = synchronized(lock) {
+    /** A failure. A [whole] one leaves games nobody got to: one game's success later says nothing about them. */
+    private fun end(result: Last, pendingConflicts: Int?, whole: Boolean) = synchronized(lock) {
         saves = result
+        if (whole) savesLeft = true
         close(pendingConflicts)
     }
 
-    private fun endStates(result: Last) = synchronized(lock) {
+    private fun endStates(result: Last, whole: Boolean) = synchronized(lock) {
         states = result
+        if (whole) statesLeft = true
         close(null)
     }
 

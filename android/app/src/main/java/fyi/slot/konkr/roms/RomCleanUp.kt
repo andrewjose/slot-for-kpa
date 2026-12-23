@@ -1,6 +1,7 @@
 package fyi.slot.konkr.roms
 
 import java.time.Instant
+import kotlin.math.abs
 
 /** One game (unit) the server no longer has: its local files from the sync index. */
 internal data class RomCleanUpItem(
@@ -100,6 +101,14 @@ internal object RomCleanUp {
         val t = try { Instant.parse(fetched).toEpochMilli() } catch (e: Exception) { return true }
         return nowMs - t > STALE_MS
     }
+
+    /** True when [fetched] is within [RECENT_MS] of [nowMs]: not worth asking the server again. */
+    fun isRecent(fetched: String, nowMs: Long): Boolean {
+        val t = try { Instant.parse(fetched).toEpochMilli() } catch (e: Exception) { return false }
+        return abs(nowMs - t) <= RECENT_MS // a clock that was set back hides nothing
+    }
+
+    private const val RECENT_MS = 5L * 60_000L
 
     /**
      * Builds the list. [cache] is the last stored listing (kept for the caller's signature; it is not used to
