@@ -86,6 +86,8 @@ internal class CloudAuto(
     private var lastEndMs = 0L
     /** Counts the times slot left the screen or came back: what an earlier time started must not go on in this one. */
     private var away = 0
+    /** An eject or a sleep is still being copied to its folders ([onBackground]). */
+    private var exporting: () -> Boolean = { false }
     /** The work after slot left the screen is not over. */
     private var inBack = false
 
@@ -132,11 +134,12 @@ internal class CloudAuto(
     /**
      * onPause, on the main thread, after the suspend export was queued. Android lets a foreground service start only
      * now, so it is held when there may be something to send; what there really is shows [BACK_MS] later.
-     * [leaving]: an eject or a sleep is still being exported, so nothing else can know yet that it is to be sent.
+     * [leaving]: an eject or a sleep is still being exported, so nothing else can know yet that it is to be sent. It is
+     * asked again later, on [pacer]: a slow card can take longer than [BACK_MS], and the hold must outlast the copy.
      */
-    fun onBackground(leaving: Boolean = false) {
+    fun onBackground(leaving: () -> Boolean = { false }) {
         front = false
-        if (env.automatic && (leaving || env.playing() || env.unsent() || busy()) && env.network().any && held.compareAndSet(false, true)) env.hold()
+        if (env.automatic && (leaving() || env.playing() || env.unsent() || busy()) && env.network().any && held.compareAndSet(false, true)) env.hold()
         post {
             policy.background()
             cancel(timer)
@@ -147,6 +150,7 @@ internal class CloudAuto(
             // Android's own dialogs and quick settings pause slot for a moment: nothing is sent before this is over.
             val mine = ++away
             inBack = true
+            exporting = leaving
             back = later(BACK_MS) { sendInBack(0, mine) }
         }
     }
@@ -367,17 +371,20 @@ internal class CloudAuto(
     // --- in the background ---------------------------------------------------------------------------
 
     /** The run, and two quick tries more; then what is left waits for the job, or for the next start. */
-    private fun sendInBack(attempt: Int, mine: Int) {
+    private fun sendInBack(attempt: Int, mine: Int, copied: Boolean = false) {
         if (front || mine != away) return
         back = null
         if (!env.automatic) {
             inBack = false
             return letGo()
         }
-        if (busy()) { // the uploads of an eject, or a run that was under way: they come first
+        // The copy of an eject or a sleep, its uploads, or a run that was under way: they come first.
+        if (exporting() || busy()) {
             back = later(BUSY_MS) { sendInBack(attempt, mine) }
             return
         }
+        // The copy may have ended just now: what it queued here ([ejectBegan]) goes before the verdict.
+        if (!copied) return post { sendInBack(attempt, mine, copied = true) }
         if (!sendable() || !env.network().any) return over()
         send { r ->
             if (!front && mine == away) {

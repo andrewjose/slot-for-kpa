@@ -168,7 +168,7 @@ A check or question before a launch counts as "launching" for as long as it runs
 
 The VPN callback watches `TRANSPORT_VPN` with other apps' networks included, because Tailscale can leave slot out of its tunnel.
 
-**Sleep (ST9):** `CloudAuto.onBackground` holds the service at once, sends after `BACK_MS`, and cancels if slot returns first.
+**Sleep (ST9):** `CloudAuto.onBackground` holds the service at once, sends after `BACK_MS`, and cancels if slot returns first. While the copy of an eject or sleep still runs (`leaving`, asked every second), nothing is decided: a slow card can take longer than `BACK_MS`, and the hold and the job must cover the uploads that follow.
 
 **Modes.** AUTOMATIC: everything. MANUAL: Sync Now, G1 (save and eject state of a game just downloaded) and G2 (launch with no local save); ejects only record *unsent*. OFF: no requests; a failed copy to the save folder is still remembered.
 

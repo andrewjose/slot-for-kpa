@@ -258,11 +258,57 @@ class CloudAutoTest {
 
     @Test fun anEjectThatIsStillBeingCopiedHoldsTheServiceToo() {
         started()
-        auto.onBackground(leaving = true) // the power button right after the eject: nothing else knows of it yet
+        var copying = true
+        auto.onBackground(leaving = { copying }) // the power button right after the eject: nothing else knows of it yet
         assertEquals(listOf("hold"), env.held())
-        auto.ejectBegan(); pass(5_000)
+        auto.ejectBegan(); copying = false; pass(5_000)
         assertEquals(listOf("hold"), env.held()) // its uploads run
         auto.ejectEnded(Result.OK); pass(1_000)
+        assertEquals(listOf("hold", "release"), env.held())
+    }
+
+    @Test fun aSlowCopyOfAnEjectKeepsTheServiceUntilItsUploadsAreOver() {
+        started()
+        var copying = true
+        auto.onBackground(leaving = { copying })
+        pass(7_000) // a slow card and a big state
+        assertEquals(listOf("hold"), env.log)
+        auto.ejectBegan(); copying = false; env.toSend = true
+        pass(5_000)
+        assertEquals(listOf("hold"), env.log)
+        auto.ejectEnded(Result.UNREACHABLE)
+        pass(1_000)
+        for (wait in listOf(0L, 5_000L, 15_000L)) { pass(wait); env.finish(Result.UNREACHABLE) }
+        assertEquals(listOf("hold", "job true", "release"), env.log.filter { !it.startsWith("starting") })
+    }
+
+    @Test fun aSlowCopyOfASleepingGameKeepsTheServiceToo() {
+        started()
+        env.game = true
+        var copying = true
+        auto.onBackground(leaving = { copying }); pass(8_000)
+        env.sleeping = true; auto.slept(); copying = false
+        pass(1_000)
+        assertEquals(1, env.snapshots.size)
+        assertEquals(listOf("hold"), env.log)
+        env.sleeping = false
+        env.snapshots.removeAt(0)(Result.OK)
+        assertEquals(listOf("hold", "job false", "release"), env.log)
+    }
+
+    @Test fun aCopyWithNothingToSendLetsTheServiceGo() {
+        started()
+        var copying = true
+        auto.onBackground(leaving = { copying }); pass(8_000)
+        copying = false; pass(1_000)
+        assertEquals(listOf("hold", "job false", "release"), env.log)
+        pass(60_000); assertEquals(0, env.runs.size)
+    }
+
+    @Test fun comingBackDuringASlowCopyEndsTheWait() {
+        started()
+        auto.onBackground(leaving = { true }); pass(8_000)
+        auto.onForeground(); pass(60_000)
         assertEquals(listOf("hold", "release"), env.held())
     }
 

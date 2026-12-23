@@ -1684,7 +1684,7 @@ internal class CloudUi(
     }
 
     /** onPause, on the main thread, after the suspend export was queued. [leaving]: the export of an eject or a sleep still runs. */
-    fun onBackground(leaving: Boolean = false) = auto.onBackground(leaving)
+    fun onBackground(leaving: () -> Boolean = { false }) = auto.onBackground(leaving)
 
     /** A network, or a VPN, is there or has changed. */
     fun onNetwork() = auto.onNetwork()
