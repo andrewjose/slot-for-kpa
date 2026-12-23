@@ -1,4 +1,4 @@
-# Turnkey sync: new and changed messages (3.1.0-test15)
+# Turnkey sync: new and changed messages (3.2.0)
 
 Strings copied from the code. `<Game>`, `<Device>`, `<n>` and similar stand for values filled in at run time; long titles are cut to fit the line. Background: [turnkey-sync.md](turnkey-sync.md). Not seen on a device.
 

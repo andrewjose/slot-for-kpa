@@ -1,4 +1,4 @@
-# Menus and notices (slot AJ, 3.1.0-test12; unreleased)
+# Menus and notices (slot AJ 3.2.0)
 
 What changed when this fork's own pages were made to look and work like slot's menus, and its messages were made readable. Three levels: **Plain** (what you see), **Engineer** (how it works, for software engineers who do not make games) and **Deep** (files, rules, numbers). The build spec is `docs/menu-unify/SPEC.md`, the message inventory `docs/menu-unify/TOASTS.md`, the reviews `docs/menu-unify/REVIEW-R2.md`, `REVIEW-R4.md` and `REVIEW-FABLE.md` (test12 has its fixes).
 

@@ -2,7 +2,20 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
-## v3.1.0-test15 (test build, not released)
+## v3.2.0 (2026-12-23)
+
+**Turnkey sync:** saves and save states sync by themselves, and the menus and messages of this fork are rebuilt in slot's style. The entries below down to v3.1.0 are all part of this release; three of them were test builds.
+
+- Saves and states sync when slot starts, comes back or gets a network, and after an eject or sleep. New setups are Automatic; Manual installs are asked once.
+- Eject on one device, continue on another. If both changed, slot asks, and keeps both.
+- Status icons show what sync is doing and what is waiting for you.
+- **Before you update:** take a server backup (`snapshot.bat`). Save states made before sync was set up are sent only after that game's next eject, so you may get a few "which one?" questions at first.
+- The server scripts in `tools/save-server` are updated on the PC, separately from the app. The app update does not require it.
+- **Limits:** if a device has no connection after an eject, the others cannot know a newer moment exists. If Android has closed slot completely, what is left is sent at the next start.
+
+Details: `docs/turnkey-sync.md`, `docs/menus.md`.
+
+## v3.1.0-test15 (test build, part of v3.2.0)
 
 The 16 short LOW items of the sync review (`docs/onboarding/REVIEW-turnkey.md`), then a review of those fixes. **Nothing here has been run on a device.** What to try: `docs/onboarding/PLAYTEST.txt`, part 2B.
 
@@ -17,7 +30,7 @@ The 16 short LOW items of the sync review (`docs/onboarding/REVIEW-turnkey.md`),
 - **Smaller:** games that wait for your answer stay under WAITING FOR YOU after a sync that was cut short; the mark of a save that never reached its folder is stored before Android can end slot; a core that takes over a minute to start is still a launch; save-state backups of "Super Mario Bros" are no longer cleaned up with those of "Super Mario Bros. 3"; running out of memory during a sync ends it as an error instead of dots forever.
 - **From the review of these fixes:** pressing CANCEL SYNC and leaving slot right away sends what is unsent every time, not only when the cancelled sync had already ended; a slow frame long after a failed launch no longer counts as "a game is starting".
 
-## v3.1.0-test14 (test build, not released)
+## v3.1.0-test14 (test build, part of v3.2.0)
 
 Fixes from an independent review of test13's sync (`docs/onboarding/REVIEW-turnkey.md`: 7 high, 11 medium), then a second review of the fixes together. **Nothing here has been run on a device.** What to try: `docs/onboarding/PLAYTEST.txt`.
 
@@ -33,7 +46,7 @@ Fixes from an independent review of test13's sync (`docs/onboarding/REVIEW-turnk
 - **A Polaroid is only replaced when its state is on the server now.**
 - **First start after the update:** a save state from before sync was set up is not sent until that game's next eject, and slot asks if the cloud has another one.
 
-## v3.1.0-test13 (test build, not released)
+## v3.1.0-test13 (test build, part of v3.2.0)
 
 Turnkey sync. Checks was green on `71d518c2`. **Nothing here has been run on a device or on the server PC.** Details at three levels: `docs/turnkey-sync.md`; new and changed messages: `docs/turnkey-notices.md`.
 
@@ -49,7 +62,7 @@ Turnkey sync. Checks was green on `71d518c2`. **Nothing here has been run on a d
 - **Server (`tools/save-server`, updated on the PC separately):** a watchdog task, a read-only `check-server.ps1`, and a boot task with no 72 hour limit.
 - **Limits:** if a device has no connection after an eject, the others can't know a newer moment exists. If Android has closed slot completely, what is left is sent at the next start.
 
-## v3.1.0-test12 (test build, not released)
+## v3.1.0-test12 (test build, part of v3.2.0)
 
 Fixes from an independent review of test11's menus and messages (`docs/menu-unify/REVIEW-FABLE.md`). **Not yet seen on a device.**
 
@@ -65,7 +78,7 @@ Fixes from an independent review of test11's menus and messages (`docs/menu-unif
 - A page that is working can no longer get stuck if its result page fails to open.
 - Answering an out-of-date save question no longer closes a newer one about the same game.
 
-## v3.1.0-test11 (test build, not released)
+## v3.1.0-test11 (test build, part of v3.2.0)
 
 Menus and messages, on top of everything under v3.1.2 below. **Not yet seen on a device.** Details at three levels: `docs/menus.md`.
 
@@ -78,7 +91,7 @@ Menus and messages, on top of everything under v3.1.2 below. **Not yet seen on a
 - **"Launch Check Budget" is now "Launch Check Wait".** The setting is the same.
 - **The Debug Log no longer names your save server.**
 
-## v3.1.2 (unreleased)
+## v3.1.2 (not released by itself; part of v3.2.0)
 
 Kotlin is built by CI only (not built locally) and nothing below has been run on a device. **The server part (`tools/save-server`) is updated on the PC, separately from the app:** copy `save_server.py`, `romsync_common.py`, `prune_versions.py` and `snapshot.py` together and restart. A brand new, empty ROM folder needs one start with `--roms-init` (or put a game in it first).
 
@@ -123,7 +136,7 @@ Kotlin is built by CI only (not built locally) and nothing below has been run on
 
 - The Checks workflow also runs Android Lint and keeps its report (it never blocks a build).
 
-## v3.1.1 (unreleased)
+## v3.1.1 (not released by itself; part of v3.2.0)
 
 - **Fix: a controller no longer drops to Player 2 mid-game.** After the game library was rescanned, slot forgot which controllers were connected, so Follow Menu Pad could move Player 1 to the built-in controls and leave your pad on Player 2. The list is now kept, and ports already swapped this way are put right once after the update (only with Follow Menu Pad on: Player 1 goes back to the built-in controls, and the next menu press on your pad takes it). The Debug Log now records controller changes. Not yet confirmed on a device. Details: `docs/controller-list-fix.md`.
 - **Pocket carts: a translated or hacked WonderSwan / Neo Geo Pocket game wears the original game's scan (personal build).** A cart whose checksum matches no official dump (a fan translation, hack or renamed dump) is matched by its file name against the official game list; when a name is close enough and the personal build holds that game's scan, the cart shows it and the shelf adds the file name (it is another dump's label). Close revisions of one game are tried together; a name that is not close stays a text label. On Andrew's 52 WonderSwan files this matches 45 (the other 7 have no scan or no close name). The public APK holds no scans and never runs this. Details: `docs/ws-ngp.md` (Labels, title match). Tested offline on pure-JVM `ArtGuess` + `PersonalLabelsTest`; the on-device flow is not tested yet.

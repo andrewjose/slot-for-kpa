@@ -1,4 +1,4 @@
-# ROM Sync (slot AJ, unreleased; planned for 3.1.0)
+# ROM Sync (slot AJ, released in 3.1.0)
 
 ROM Sync keeps your ROM library on your PC and lets slot on a handheld browse it, fetch games from it, and send new games back. This page has three levels: **Plain** (what you see), **Engineer** (how it works, for software engineers who do not know game development) and **Deep** (exact endpoints, formats and numbers). The design decisions are in `docs/rom-sync-spec/01-decisions.md` (they win over everything else); the full spec is `docs/rom-sync-spec/`.
 
