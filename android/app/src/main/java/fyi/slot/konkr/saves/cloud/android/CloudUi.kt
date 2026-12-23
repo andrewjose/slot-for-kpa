@@ -81,6 +81,13 @@ import fyi.slot.konkr.saves.cloud.StateId
 import fyi.slot.konkr.saves.cloud.SyncMode
 import fyi.slot.konkr.saves.cloud.TrackedDav
 import fyi.slot.konkr.saves.cloud.WaitItem
+import fyi.slot.konkr.setup.SetupCheckFail
+import fyi.slot.konkr.setup.SetupFlow
+import fyi.slot.konkr.setup.SetupName
+import fyi.slot.konkr.setup.SetupNameSeen
+import fyi.slot.konkr.setup.SetupPages
+import fyi.slot.konkr.setup.SetupProbe
+import fyi.slot.konkr.setup.SetupServerFiles
 import fyi.slot.konkr.sync.SyncActivity
 import fyi.slot.konkr.sync.SyncSource
 import fyi.slot.konkr.sync.SyncText
@@ -526,6 +533,145 @@ internal class CloudUi(
 
     /** UI thread: SYNC THIS GAME or a pull is at work; no other one starts. */
     private var handBusy = false
+
+    // --- guided setup (setup/android/SetupUi) --------------------------------------------------
+
+    /** Saves restored by the syncs of this process; the setup counts from where it started. */
+    @Volatile var savesRestored = 0
+        private set
+
+    /** Questions that wait for the player. */
+    val waitingCount: Int get() = owed.waiting.size
+
+    /** This build's server preset, or null (the published build). Reads an asset: not for every frame. */
+    fun setupPreset(): CloudPreset? = try {
+        CloudPreset.parse(activity.assets.open(CloudPreset.ASSET).use { String(it.readBytes(), Charsets.UTF_8) })
+    } catch (e: Exception) {
+        null
+    }
+
+    /** The server form of step 1. The stored password is not in it. */
+    fun accountForm(): CloudPages.AccountForm = SetupPages.form(
+        prefs.url, prefs.user, prefs.deviceName, hasPassword = prefs.password.isNotEmpty(), preset = setupPreset())
+
+    /** SAVE on [form]: null when it was stored, else why not (also set on the form). */
+    fun saveForm(form: CloudPages.AccountForm): String? {
+        form.problem = form.check(prefs.url, prefs.user)
+        if (form.problem == null) {
+            saveAccount(form.url.trim(), form.user.trim(), form.password, form.device.trim())
+            reloadMain()
+        }
+        return form.problem
+    }
+
+    /** Another name for this device (P7); everything else stays. */
+    fun setupDeviceName(name: String) = saveAccount(prefs.url, prefs.user, "", name)
+
+    /**
+     * The connection test without its page. [wake]: RETRY after Tailscale was down, so it is asked to connect first.
+     * [then] on the UI thread.
+     */
+    fun setupProbe(wake: Boolean, then: (SetupProbe) -> Unit) {
+        val url = prefs.url
+        onNet("setup check", {
+            if (CloudUiText.urlProblem(url) != null) {
+                // Refused here, without a request: cleartext only ever to this device.
+                SetupFlow.probeFailed(DavFailure.Refused("http"), Reach.hostOf(url), emptyList())
+            } else {
+                if (wake) wakeForPlayer()
+                val dav = WebDavClient(url, prefs.user, prefs.password)
+                val failure: DavFailure? = when (val o = dav.options()) {
+                    is DavFailure -> o
+                    is DavOk -> when (val s = dav.stat("${CloudLayout.ROOT}/")) {
+                        is DavOk -> null
+                        is DavFailure.NotFound -> null // the first sync makes it
+                        is DavFailure -> s
+                    }
+                }
+                if (failure != null) {
+                    SetupFlow.probeFailed(failure, Reach.hostOf(url), networks())
+                } else {
+                    val found = CloudProbe.run(dav)
+                    if (found != PreconditionProbe.UNKNOWN) prefs.preconditions = found
+                    SetupProbe.Passed
+                }
+            }
+        }) { result ->
+            then(result ?: SetupProbe.Failed(SetupCheckFail.OTHER, "The check didn't finish."))
+        }
+    }
+
+    private val setupStore by lazy { SharedPrefsStore(activity.getSharedPreferences(CloudPrefs.FILE, Context.MODE_PRIVATE)) }
+
+    private fun neverSynced(seen: Boolean?): Boolean =
+        SetupNameSeen.neverSynced(localIo.call { saves.index.all().any { it.cloudBaseSha != null } }, prefs.firstSyncDone, seen)
+
+    private fun seenName(name: String): Boolean? =
+        SetupNameSeen.decode(setupStore.getString(KEY_NAME_SEEN), SetupNameSeen.key(prefs.url, name))
+
+    /**
+     * P7: before this install's first sync writes `_devices/<name>.json`, notes whether another device's file is
+     * there. Network thread. A look that fails is made again next time.
+     */
+    private fun noteDeviceName(dav: WebDavApi) {
+        try {
+            val name = CloudLayout.safeDevice(prefs.deviceName)
+            if (seenName(name) != null || !neverSynced(null)) return
+            val taken = when (dav.stat(CloudLayout.deviceFile(name))) {
+                is DavOk -> true
+                is DavFailure.NotFound -> false
+                is DavFailure -> return
+            }
+            setupStore.putStringNow(KEY_NAME_SEEN, SetupNameSeen.encode(SetupNameSeen.key(prefs.url, name), taken))
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud saves: the device name was not looked up")
+        }
+    }
+
+    /** Step 2b: does another device sync under this name. [then] on the UI thread. */
+    fun setupNameLookup(then: (SetupName) -> Unit) {
+        onNet("setup device name", {
+            val dav = WebDavClient(prefs.url, prefs.user, prefs.password)
+            val name = CloudLayout.safeDevice(prefs.deviceName)
+            noteDeviceName(dav)
+            val seen = seenName(name)
+            if (!neverSynced(seen)) {
+                SetupName(neverSynced = false, taken = false, suggested = "")
+            } else if (seen == null) {
+                null // the server did not say
+            } else if (!seen) {
+                SetupName(neverSynced = true, taken = false, suggested = "")
+            } else {
+                SetupServerFiles.devices { dav.propfind(it, 1) }?.let { names ->
+                    SetupName(neverSynced = true, taken = true, suggested = SetupFlow.nextName(name, names + name))
+                }
+            }
+        }) { found ->
+            then(found ?: SetupName(true, false, "",
+                SetupProbe.Failed(SetupCheckFail.OTHER, "The server's devices can't be read.")))
+        }
+    }
+
+    /**
+     * Gets the saves of the downloaded games now, as a run by itself would (G1). [then] on the UI thread; false: the
+     * server was not reached or something else was in the way, so ask again. Nothing to do (sync Off) is true.
+     */
+    fun setupSync(then: (Boolean) -> Unit) {
+        onNet("setup saves", {
+            if (!prefs.configured) return@onNet true
+            val e = engine()
+            if (isPlaying() || e == null) return@onNet false
+            runCapped {
+                listing {
+                    noteDeviceName(e.dav)
+                    val result = getWanted(e, libraryNow())
+                    countOwed(retry = false, settled = false)
+                    result != AutoSyncPolicy.Result.UNREACHABLE && result != AutoSyncPolicy.Result.UNREACHABLE_NO_NET &&
+                        result != AutoSyncPolicy.Result.BUSY
+                }
+            }
+        }) { reached -> then(reached == true) }
+    }
 
     // --- the Cloud Saves page (action 57) ------------------------------------------------------
 
@@ -1062,6 +1208,7 @@ internal class CloudUi(
      */
     private fun syncAll(confirmed: Boolean, asker: Asker): Boolean {
         val e = engine() ?: return false
+        noteDeviceName(e.dav)
         checkStorageOnce(e.dav)
         val library = localIo.call { saves.library() }
         val outcome = listing {
@@ -1933,6 +2080,7 @@ internal class CloudUi(
             return true
         }
         listing {
+            noteDeviceName(e.dav)
             val library = libraryNow()
             val wanted = getWanted(e, library)
             if (!prefs.automatic) { // MANUAL, or switched while this waited: only that list goes on by itself
@@ -1969,6 +2117,7 @@ internal class CloudUi(
             val lost = report.failure
             if (lost == null) lastCause = null else if (stopped == null) noServer(lost, status = false)
             held = HeldGames.after(held, report)
+            savesRestored += report.pulled.size // one thread writes it
             finished(e.sync, report, asker = null, notices = !first)
             val moved = report.pushed.isNotEmpty() || report.pulled.isNotEmpty() || report.recorded.isNotEmpty()
             if (result == AutoSyncPolicy.Result.BUSY || !CloudUiText.statesFollow(report.stopped ?: stopped, CancelScope.current()?.remainingMs())) {
@@ -2049,6 +2198,7 @@ internal class CloudUi(
             m.entry in left && m.games.none { it.uri in waiting || prefs.isPaused(it.core, it.saveStem) || states.sharedGba(it) }
         }
         val titles = report.restored.map { it.title }
+        savesRestored += report.restored.size
         val stateTitles = stateReport?.pulled.orEmpty().distinct()
         if (titles.isNotEmpty()) toast(CloudNotices.savesRestored(titles), always = true)
         else if (stateTitles.isNotEmpty()) toast(CloudNotices.statesRestored(stateTitles), always = true)
@@ -2722,6 +2872,8 @@ internal class CloudUi(
 
         /** How long a mode must stay chosen before it starts anything. */
         private const val MODE_SETTLES_MS = 2_000L
+        /** P7: what [noteDeviceName] found, in the private preferences. */
+        private const val KEY_NAME_SEEN = "setupNameSeen"
 
         /** T3: how long Tailscale gets to connect. */
         private const val TUNNEL_S = 8
