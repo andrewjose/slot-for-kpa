@@ -131,7 +131,9 @@ class CloudStatesTraceTest {
             dest.writeBytes((states[k(game)] ?: return false).first)
             return true
         }
-        override fun saveSha(game: LibraryGame) = StatePairing.saveSha(game.core) { folder.bytes("${game.core}/${game.saveStem}.$it") }
+        /** This many reads of the save fail (the card is busy). */
+        var failReads = 0
+        override fun saveSha(game: LibraryGame) = if (failReads > 0) null.also { failReads-- } else StatePairing.saveSha(game.core) { folder.bytes("${game.core}/${game.saveStem}.$it") }
         override fun stateMatchesSave(game: LibraryGame, state: LocalStateStat) =
             state.mtime + 5_000 >= (folder.mtime("${game.core}/${game.saveStem}.srm") ?: 0L)
         override fun install(game: LibraryGame, src: File, sha: String, save: String) {
@@ -290,6 +292,43 @@ class CloudStatesTraceTest {
         assertEquals("T2", dav.text(statePath))
         assertTrue(b.launch() is StateLaunch.Newer)
         assertEquals("T2", b.state())
+    }
+
+    // -- review M11: only the eject itself ties its state to a save ----------------------------------------------
+
+    @Test fun m11AnEjectStateIsNeverTiedToTheSaveThatCameAfterIt() = rows {
+        val (a, b) = pair()
+        a.failReads = 99
+        a.ejectOnly(null, "TA")
+        a.failReads = 0
+        // B played on and sent its save, not its state yet; it is A's save too by the time A's state has its turn.
+        b.write("SB", "TB")
+        b.sync.syncGame(game)
+        a.folder.put("mGBA/Zelda.srm", "SB".toByteArray(), now)
+        a.sync.syncGame(game)
+        a.sync.exitPushFinished(game)
+        val r = a.engine.pushAfterExit(game, stateWritten = true)
+        assertTrue(r.pushed.isEmpty())
+        a.engine.syncAll(LibraryIndex(listOf(game)), automatic = true)
+        assertEquals("T0", dav.text(statePath))
+        assertEquals("TA", a.state())
+        // It is not on the server and says so, instead of counting as done.
+        assertTrue(StateId("mGBA", "Zelda") in a.engine.owed().unsent)
+        assertTrue(b.launch() is StateLaunch.UpToDate)
+        assertEquals("TB", b.state())
+        b.playing = false
+        // The next eject settles it.
+        tick()
+        a.eject("S2", "T2")
+        assertTrue(a.engine.owed().unsent.isEmpty())
+        assertEquals("T2", dav.text(statePath))
+    }
+
+    @Test fun m11OneFailedReadAtTheEjectIsTriedAgain() = rows {
+        val (a, _) = pair()
+        a.failReads = 1
+        a.eject(null, "TA")
+        assertEquals("TA", dav.text(statePath))
     }
 
     @Test fun e1SleepWithoutAnEjectSendsTheMoment() = rows {

@@ -595,7 +595,10 @@ internal class StateIndex(private val file: File?, val account: String) {
     /** Changes with every [noteEject]: a run clears only the marks that were there when it looked. */
     fun marksSet(core: String, stem: String): Int = synchronized(lock) { marksSet[id(core, stem)] ?: 0 }
 
-    /** An eject: what it wrote is owed ([state]: an eject state too), stored together with the state's pair. */
+    /**
+     * An eject: what it wrote is owed ([state]: an eject state too), stored together with the state's pair. No [pair]: it
+     * could not be read, and the one of the state before it is dropped.
+     */
     fun noteEject(core: String, stem: String, state: Boolean, pair: Pair?, disc: Int?) = update(core, stem) {
         val k = id(core, stem)
         marksSet.merge(k, 1, Int::plus)
@@ -604,6 +607,9 @@ internal class StateIndex(private val file: File?, val account: String) {
         if (pair != null) {
             pairs[k] = pair
             if (disc != null) discs[k] = pair.stateSha to disc else discs.remove(k)
+        } else if (state) {
+            pairs.remove(k)
+            discs.remove(k)
         }
     }
 
@@ -1362,12 +1368,16 @@ internal class CloudStates(
      * folder). Call on the game loader, first of all: before any check of the mode, a lock or a running game. The
      * state is noted as owed together with the save it goes with, and stays owed until it is on the server, or was
      * looked at and is stale. Does nothing while the states sync is off.
+     *
+     * This is the only place where an eject state gets its save. When either can't be read (tried twice), the state stays
+     * owed without one: it is not sent, and the next eject writes one that is.
      */
     fun noteEject(game: LibraryGame, stateWritten: Boolean) {
         if (retired || !enabled() || !StateLayout.syncable(game)) return
         var pair: StateIndex.Pair? = null
         var disc: Int? = null
-        if (stateWritten) {
+        for (tries in 1..2) {
+            if (!stateWritten || pair != null) break
             try {
                 localIo.call {
                     val stat = local.stat(game) ?: return@call
@@ -1631,8 +1641,9 @@ internal class CloudStates(
 
     /**
      * After an eject. [stateWritten]: the eject wrote a new resume state (the save-flush payload
-     * said so); only then is it uploaded. [noteEject] comes before it, on the game loader; without that call the state
-     * is paired here with the save that is in place now.
+     * said so); only then is it uploaded. [noteEject] comes before it, on the game loader. A state that has no note from
+     * there is not sent and not noted here (review M11): the save's own upload has been in between, and may have brought
+     * another device's save.
      */
     fun pushAfterExit(game: LibraryGame, stateWritten: Boolean, automatic: Boolean = true): StateReport {
         val report = StateReport()
@@ -1651,8 +1662,8 @@ internal class CloudStates(
                 log("cloud manual states after exit of ${game.title}: ${report.summary()}")
                 return report
             }
-            val learned = io(Look.RUN) { noted(game) || run { noteEject(game, stateWritten = true); noted(game) } }
-            if (learned) syncOne(game, report, Look.RUN) else report.notRun = "no resume state or save to pair"
+            val learned = io(Look.RUN) { noted(game) }
+            if (learned) syncOne(game, report, Look.RUN) else report.notRun = "the eject could not note which save its state goes with"
             syncManualFor(game, report)
             if (!learned && !report.isEmpty) report.notRun = null
         } catch (e: LaunchWaits) {
@@ -2402,6 +2413,14 @@ internal class CloudStates(
         } catch (e: Exception) {
             "its save could not be checked"
         }
+        /** The state here does not go with the save here. */
+        fun stale(): Ended = when {
+            save == null -> Ended.AGAIN
+            // Its eject could not note the save: it is not on the server, and that is not to look like "all done".
+            localSide != null && localSide.pairedSave == null && index.isUnsent(core, stem) &&
+                index.pair(core, stem)?.stateSha != localSide.sha -> Ended.LEFT
+            else -> Ended.STALE
+        }
         /** The state stays here, and is sent once its save is clean. */
         fun held(why: String): Ended {
             index.markUnsent(core, stem)
@@ -2461,8 +2480,11 @@ internal class CloudStates(
                 return if (save == null) Ended.AGAIN else Ended.DONE
             }
             StateAction.SKIP_UNPAIRED_LOCAL -> {
-                report.skipped.add("${game.title}: this device's state may be older than its save")
-                return if (save == null) Ended.AGAIN else Ended.STALE
+                report.skipped.add(
+                    if (localSide?.pairedSave == null) "${game.title}: it is not known which save this device's state goes with; the next eject sends a new one"
+                    else "${game.title}: this device's state may be older than its save",
+                )
+                return stale()
             }
             StateAction.SKIP_REMOTE_UNKNOWN -> {
                 report.skipped.add("${game.title}: the cloud state is being written or has no description")
@@ -2475,7 +2497,7 @@ internal class CloudStates(
             }
             StateAction.UNDECIDED -> {
                 report.skipped.add("${game.title}: neither state goes with this device's save")
-                return if (save == null) Ended.AGAIN else Ended.STALE
+                return stale()
             }
             StateAction.ASK -> {
                 // S-ASK: while the save itself is not clean (a question, a fresh start, its push not done) the
