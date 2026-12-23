@@ -120,6 +120,56 @@ save folder, in the folder of its emulator.
        Expect: it is sent and the check comes.
 
 
+PART 2B: NEW IN TEST15
+
+[ ] 6g. CANCEL SYNC stays cancelled.
+       Library > Saves > Cloud Saves. Press SYNC NOW, then CANCEL SYNC right
+       away.
+       Expect: it stops. Stay on the shelf for two minutes.
+       Expect: no dots in that time. It does not start again by itself.
+       If the icon is the plain cloud, something is not sent yet: press
+       Home, wait one minute, open slot. Expect: the check.
+
+[ ] 6h. Another states folder.
+       Only if you use a states folder. Use a game you can lose.
+       Play and eject. Library > Saves: choose a new, empty folder for the
+       save states and let slot copy its files. Start the game.
+       Expect: the same spot, no question.
+       Now with a file manager, put an older save state file of that game
+       into a second empty folder, and choose that one.
+       Start the game. Expect: the SAVE FOLDER page, once. RESUME WHERE YOU
+       LEFT OFF gives your newest spot. Start it again: no question.
+
+[ ] 6i. Sync Save States off (skip if you always leave it on).
+       On A and B: Cloud Saves > Options, Sync Save States off.
+       A: play, save inside the game, eject, wait for the check.
+       B: start the game. Expect: A's save, no question.
+       B: play at least two minutes, do NOT save inside the game, eject.
+       A: play, save inside the game, eject, wait for the check.
+       B: open slot. Expect: ! and a question that says one device played
+       on from a save state. Nothing is replaced before you answer.
+       Answer it. Then the other way round:
+       B: start the game and eject within 30 seconds. Do not save.
+       A: play, save inside the game, eject, wait for the check.
+       B: open slot. Expect: no question, the check, A's save.
+       Turn Sync Save States on again on both.
+
+[ ] 6j. The clock of a Pokemon game (Gold, Silver or Crystal).
+       Only together with step 6 (saves on an SD card). Do step 6 with this
+       game. Expect: after the card is back, the time in the game has not
+       gone back to the older one.
+
+[ ] 6k. The check after trouble.
+       Stop the server on the PC. Open slot. Expect: the slash.
+       Start the server. At once, play a game, save inside it and eject.
+       Expect: the check only after slot has synced everything (dots or the
+       plain cloud before that), not right after that one upload.
+
+[ ] 6l. The normal day once more (step 5c), ten times instead of five, with
+       a sleep (power button) instead of an eject now and then.
+       Expect: no question at all. If one comes, write down its title.
+
+
 PART 3: A NEW DEVICE
 
 [ ] 7. Set it up. Use a device without slot data, or clear slot's data on a

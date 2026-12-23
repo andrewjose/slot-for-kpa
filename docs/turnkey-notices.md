@@ -1,4 +1,4 @@
-# Turnkey sync: new and changed messages (3.1.0-test14)
+# Turnkey sync: new and changed messages (3.1.0-test15)
 
 Strings copied from the code. `<Game>`, `<Device>`, `<n>` and similar stand for values filled in at run time; long titles are cut to fit the line. Background: [turnkey-sync.md](turnkey-sync.md). Not seen on a device.
 
@@ -33,6 +33,7 @@ Strings copied from the code. `<Game>`, `<Device>`, `<n>` and similar stand for 
 - BACK on any launch question gives the existing `Launch cancelled`.
 - Options note for Automatic: `Automatic: syncs when slot starts or comes back, and after an eject.` New: `On: slot asks Tailscale to connect when the server needs it.` / `Off: slot never starts Tailscale.`
 - `First sync pending: Sync Now shows its plan.` now shows in Manual only.
+- test15: status line `New account: old sync records not cleared, not syncing`, with the cross icon, when the records of the account before could not be cleared. No other new text: the SAVE FOLDER page (a newly chosen states folder) and `One device played on from a save state since the last sync.` (now also with Sync Save States off) are the existing ones. After CANCEL SYNC the icon is the plain cloud while something is unsent.
 
 ## Notification
 Title `slot. sync` (the old ROM one said `ROM Sync`; its channel is replaced by `Sync`). One line:

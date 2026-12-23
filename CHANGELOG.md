@@ -2,6 +2,21 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.1.0-test15 (test build, not released)
+
+The 16 short LOW items of the sync review (`docs/onboarding/REVIEW-turnkey.md`), then a review of those fixes. **Nothing here has been run on a device.** What to try: `docs/onboarding/PLAYTEST.txt`, part 2B.
+
+- **CANCEL SYNC stays cancelled.** It no longer starts again after a minute. What is unsent shows as the plain cloud, and goes out at the next eject, network change, return to slot, or when you leave slot.
+- **The check mark is stricter:** after a sync that failed, one game's upload does not bring it back. Manual mode no longer shows endless dots for a failed save download, and its error shows. A stuck account change shows the cross instead of no icon.
+- **With Sync Save States off,** a newer cloud save asks before it replaces play that only exists in this device's save state. A game you only opened and ejected within a minute does not ask.
+- **A newly chosen states folder** no longer puts an older state from that folder over slot's own without asking. SAVE FOLDER asks once per game, only when nothing says which is newer.
+- **A game's clock file (`.rtc`)** is no longer set back at the next launch when its copy to the save folder had failed (Pokémon Gold, Silver, Crystal).
+- **After slot is installed again,** the device knows its own earlier "a state is coming" note and does not wait for it. For this the note carries a hashed install tag (see `docs/turnkey-sync.md`); it only goes to your own server.
+- **Tailscale is recognised by short MagicDNS names and its IPv6 addresses** for the message and for starting it. Nothing else changes: plain http is still refused.
+- **ROM Sync:** a check skipped for Wi-Fi Only or charging runs at the next chance, and a request from the PC uses a server list that is at most 5 minutes old (it was up to two days).
+- **Smaller:** games that wait for your answer stay under WAITING FOR YOU after a sync that was cut short; the mark of a save that never reached its folder is stored before Android can end slot; a core that takes over a minute to start is still a launch; save-state backups of "Super Mario Bros" are no longer cleaned up with those of "Super Mario Bros. 3"; running out of memory during a sync ends it as an error instead of dots forever.
+- **From the review of these fixes:** pressing CANCEL SYNC and leaving slot right away sends what is unsent every time, not only when the cancelled sync had already ended; a slow frame long after a failed launch no longer counts as "a game is starting".
+
 ## v3.1.0-test14 (test build, not released)
 
 Fixes from an independent review of test13's sync (`docs/onboarding/REVIEW-turnkey.md`: 7 high, 11 medium), then a second review of the fixes together. **Nothing here has been run on a device.** What to try: `docs/onboarding/PLAYTEST.txt`.
