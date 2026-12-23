@@ -249,16 +249,6 @@ open class MainActivity : Activity() {
     /** [nativeSaveStem] without remembering anything: the stored name, else the name a launch
      *  would give now. For the save library (backups, export, import): only a launch registers. */
     external fun nativeSaveStemPeek(storage: String, core: String, uri: String, stem: String): String?
-    /** The name in this ROM's row, or null when it has none. Never writes. */
-    external fun nativeSaveStemRow(storage: String, core: String, uri: String, stem: String): String?
-    /** [nativeSaveStem], naming a new collision after the ROM's content identity [id] when known. */
-    external fun nativeSaveStemWithId(storage: String, core: String, uri: String, stem: String, id: String?): String?
-    /** Gives a ROM with no row the name [assigned]; false when it is held or nothing could be written. */
-    external fun nativeSaveNameClaim(storage: String, core: String, uri: String, stem: String, assigned: String): Boolean
-    /** Changes a ROM's row from [from] to [to]; false when refused, and then nothing changed. */
-    external fun nativeSaveNameRebind(storage: String, core: String, uri: String, stem: String, from: String, to: String): Boolean
-    /** Moves a ROM's row to its new URI; false when refused, and then nothing changed. */
-    external fun nativeSaveNameRetarget(storage: String, core: String, oldUri: String, newUri: String, stem: String): Boolean
     /** Library > Saves > Clean Up Save Names, step 1: a JSON array of the games that hold a "Name [hash]" save
      *  name only because ROMs no longer in the library hold the plain one. Never writes. */
     external fun nativeSaveNamesPlan(storage: String, libraryJson: String): String
