@@ -22,6 +22,21 @@ class FolderCopiesTest {
         assertEquals(StateUse.ASK, FolderCopies.stateUse(same = false, unchanged = false, readable = true))
     }
 
+    @Test fun anUnknownStateInANewFolderIsAskedAbout() {
+        fun use(same: Boolean = false, putThere: Boolean = false, neverCopied: Boolean = false, ownSince: Boolean? = null, readable: Boolean = true) =
+            FolderCopies.unseenStateUse(same, putThere, neverCopied, ownSince, readable)
+        assertEquals(StateUse.ASK, use())
+        assertEquals(StateUse.ASK, use(neverCopied = true))
+        assertEquals(StateUse.OWN, use(readable = false))
+        // Nothing to ask: slot.'s very state, its own older one, one the player chose or the cloud brought.
+        assertEquals(StateUse.FOLDER, use(same = true, neverCopied = true))
+        assertEquals(StateUse.OWN, use(ownSince = true))
+        assertEquals(StateUse.FOLDER, use(ownSince = false))
+        assertEquals(StateUse.FOLDER, use(putThere = true))
+        // Progress that is nowhere but here is never replaced without asking.
+        assertEquals(StateUse.ASK, use(putThere = true, neverCopied = true))
+    }
+
     @Test fun aStateThatArrivedIsTheFolders() {
         for (unchanged in listOf(true, false)) {
             assertEquals(StateUse.FOLDER, FolderCopies.stateUse(same = true, unchanged = unchanged, readable = true))

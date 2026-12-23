@@ -302,6 +302,8 @@ internal object RetroArchStorage {
     private fun defaultStatePrint(files: File, target: Target) =
         syncPrint(files, target.core, target.stem + ".state.auto" + DEFAULT_PRINT)
     private const val DEFAULT_PRINT = ".slot"
+    /** The print of a folder's auto-state that the player chose over slot.'s when choosing the folder ([applyTransfer]). */
+    private const val CHOSEN_PRINT = ".chosen"
     private fun importPrintName(target: Target) = "${target.romIdentity}.import"
 
     /** Import [state] for the native side, and note which of slot.'s own states it goes before. */
@@ -316,6 +318,20 @@ internal object RetroArchStorage {
         if (lines != null && lines.size >= 2 && lines[0] == tree) lines[1].trim() else null
     } catch (_: Exception) {
         null
+    }
+
+    /** [lastSynced], whichever folder that was in. */
+    private fun lastSyncedAnywhere(files: File, core: String, name: String): String? = try {
+        syncPrint(files, core, name).takeIf { it.isFile }?.readLines()?.getOrNull(1)?.trim()
+    } catch (_: Exception) {
+        null
+    }
+
+    /** The folder's auto-state will not be resumed at this launch anyway (the same guards as at the end of the import). */
+    private fun stateSetAside(context: Context, target: Target): Boolean {
+        val key = File(context.filesDir, "Saves/${target.romIdentity}.${coreLower(target.core)}").path
+        return File("$key.skip-resume.once").isFile || File("$key.state-stale.once").isFile ||
+            (File("$key.state-export-protected").isFile && !retroArchAutoIsNewer(context, target))
     }
 
     /** Did the folder's .state.auto change outside slot.? Without a print
@@ -504,6 +520,31 @@ internal object RetroArchStorage {
                 stateUse = FolderCopies.stateUse(
                     same = whole != null && ownExport.readBytes().contentEquals(whole),
                     unchanged = stateTree == null || digestOf(there) == statePrint,
+                    readable = whole != null)
+            }
+        } else if (stateTree != null && statePrint == null && ownExport.isFile && !stateSetAside(context, target)) {
+            // A folder slot. never saw this state in: first use, or another folder was chosen. Its state can be an old one.
+            val there = stateRead.value
+            if (there != null) {
+                val whole = folderState.value
+                val digest = digestOf(there)
+                val before = syncPrint(files, target.core, stateName) // of the folder before this one, if any
+                val default = defaultStatePrint(files, target)
+                val prints = listOf(before, default).filter { it.isFile }
+                val ownCopy = target.stateDefaultLocal
+                stateUse = FolderCopies.unseenStateUse(
+                    same = whole != null && ownExport.readBytes().contentEquals(whole),
+                    putThere = adopt || lastSynced(files, stateTree, target.core, stateName + CHOSEN_PRINT) == digest ||
+                        fyi.slot.konkr.saves.cloud.StateMarker.verdict(cloudMarkerBytes, digest, null) !=
+                            fyi.slot.konkr.saves.cloud.StateMarker.Verdict.NONE,
+                    neverCopied = prints.isNotEmpty() && prints.all { FolderCopies.writtenSince(ownExport, it) },
+                    ownSince = when {
+                        lastSyncedAnywhere(files, target.core, stateName) == digest -> FolderCopies.writtenSince(ownExport, before)
+                        // Copied there from slot.'s own states folder when the folder was chosen (applyTransfer).
+                        ownCopy.isFile && ownCopy.readBytes().contentEquals(there) -> FolderCopies.writtenSince(ownExport,
+                            if (lastSynced(files, "", target.core, stateName + DEFAULT_PRINT) == digest) default else ownCopy)
+                        else -> null
+                    },
                     readable = whole != null)
             }
         }
@@ -1881,6 +1922,12 @@ internal object RetroArchStorage {
                 } else {
                     writeSaf(context, plan.root, item.core, "${item.name}.slot-$stamp", bytes,
                         item.state, createOnly = true, backup = false)
+                    // The next launch need not ask again which state it is.
+                    if (item.name.endsWith(".state.auto")) {
+                        readNamed(context, plan.root, item.core, item.name, MAX_STATE)?.let {
+                            rememberSynced(context.filesDir, plan.root.toString(), item.core, item.name + CHOSEN_PRINT, it)
+                        }
+                    }
                     kept++
                 }
             } catch (error: Exception) {

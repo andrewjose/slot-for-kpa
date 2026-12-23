@@ -70,6 +70,20 @@ internal object FolderCopies {
     }
 
     /**
+     * For an auto-state in a folder slot. has not seen this game's state in yet: the folder was just chosen. Which of
+     * the two is newer is only known when something says so; otherwise it is asked, once.
+     * @param same the folder has slot.'s very state. [putThere]: the player or a cloud download put this one there.
+     * @param neverCopied slot.'s own was written after its last copy anywhere.
+     * @param ownSince the folder's is a copy of one slot. knows (its own older one, or what it saw in the folder before
+     *   this one): whether slot.'s own was written since. Null: it is no such copy. [readable]: as for [stateUse].
+     */
+    fun unseenStateUse(same: Boolean, putThere: Boolean, neverCopied: Boolean, ownSince: Boolean?, readable: Boolean): StateUse = when {
+        same || (putThere && !neverCopied) || ownSince == false -> StateUse.FOLDER
+        ownSince == true || !readable -> StateUse.OWN
+        else -> StateUse.ASK
+    }
+
+    /**
      * Whether [folder], a save file in the folder, is a copy that was cut off (slot. was ended, or the power went, while
      * it was written): empty, or only the beginning of one of slot.'s own files. Nothing is in it that slot. lacks.
      */
