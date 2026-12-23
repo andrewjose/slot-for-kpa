@@ -841,14 +841,25 @@ internal class CloudUi(
                         if (!saves.index.flush()) throw java.io.IOException("the save index can't be written")
                         Log.i(TAG, "Cloud saves: account changed, $cleared sync records reset")
                     }
-                    if (done) auto.restart()
+                    if (done) {
+                        CloudStatusHub.machine.setBlocked(false)
+                        auto.restart()
+                    }
                 } catch (e: Exception) {
+                    resetFailed()
                     Log.w(TAG, "Cloud saves: could not reset sync records; nothing syncs until that works", e)
                 }
             }
         } catch (e: Exception) {
+            resetFailed()
             Log.w(TAG, "Cloud saves: could not reset sync records yet", e)
         }
+    }
+
+    /** The icon says so: without this it would just be gone, with nothing syncing. */
+    private fun resetFailed() {
+        CloudStatusHub.machine.setBlocked(true)
+        prefs.lastStatus = "New account: old sync records not cleared, not syncing"
     }
 
     /** SlotLog redacts the stored password and the server's name (call after either changes). */

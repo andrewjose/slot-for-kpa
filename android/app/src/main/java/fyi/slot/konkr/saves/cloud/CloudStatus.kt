@@ -64,6 +64,7 @@ internal class CloudStatusMachine(
     private var notSent = false
     private var online = true
     private var starting = false
+    private var blocked = false
 
     /** A sync started. Call [finish] or [abort] exactly once for it. */
     fun begin() = synchronized(lock) {
@@ -147,6 +148,12 @@ internal class CloudStatusMachine(
     /** AUTOMATIC, from the start of the process until its first run has ended. */
     fun setStarting(value: Boolean) = synchronized(lock) { starting = value }
 
+    /**
+     * True: nothing can sync until something on this device works again (the old account's records could not be cleared).
+     * [reset] leaves it alone.
+     */
+    fun setBlocked(value: Boolean) = synchronized(lock) { blocked = value }
+
     /** Sync Save States was turned off: what became of them no longer counts. */
     fun statesOff() = synchronized(lock) { states = Last.NONE }
 
@@ -210,6 +217,7 @@ internal class CloudStatusMachine(
         when {
             !enabled -> CloudIndicator.HIDDEN
             running > 0 || (holdUntil != 0L && clock() < holdUntil) -> CloudIndicator.SYNCING
+            blocked -> CloudIndicator.ERROR
             // M7: slot can't settle these by itself, and a server that is away or failing must not hide them.
             pending > 0 -> CloudIndicator.ATTENTION
             !online || either(Last.UNREACHABLE) -> CloudIndicator.UNREACHABLE
@@ -225,6 +233,7 @@ internal class CloudStatusMachine(
     /** M7: UNREACHABLE or ERROR while [indicator] shows something more urgent; null when the server is fine. */
     fun trouble(): CloudIndicator? = synchronized(lock) {
         when {
+            blocked -> CloudIndicator.ERROR
             !online || saves == Last.UNREACHABLE || states == Last.UNREACHABLE -> CloudIndicator.UNREACHABLE
             saves == Last.ERROR || states == Last.ERROR -> CloudIndicator.ERROR
             else -> null

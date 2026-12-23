@@ -174,6 +174,17 @@ class CloudStatusTest {
         r.notRun = notRun
     }
 
+    @Test fun aStuckAccountResetIsAnErrorAndNotAHiddenIcon() {
+        m.setBlocked(true)
+        m.reset()
+        m.setOwed(Owed())
+        assertEquals(CloudIndicator.ERROR, ind())
+        assertEquals(CloudIndicator.ERROR, m.trouble())
+        assertEquals(CloudIndicator.HIDDEN, ind(enabled = false))
+        m.setBlocked(false)
+        assertEquals(CloudIndicator.HIDDEN, ind())
+    }
+
     private fun part(r: StateReport, whole: Boolean = true): StateReport = m.trackedStates(whole) { r }
 
     @Test fun stateErrorsStayUntilTheStatesWork() {
