@@ -90,7 +90,7 @@ internal class AndroidLocalManualStates(
         return true
     }
 
-    override fun install(game: LibraryGame, src: File, thumb: File?, sha: String, known: Set<String>, madeMs: Long): String? {
+    override fun install(game: LibraryGame, src: File, thumb: File?, sha: String, onServer: (String) -> Boolean, madeMs: Long): String? {
         if (src.length() !in 1L..StateLimits.MAX_STATE_BYTES) throw IOException("bad state size")
         // Only what the launch import can read (the same decode it will run).
         try {
@@ -106,7 +106,7 @@ internal class AndroidLocalManualStates(
             present = present,
             linkStamp = linkMap.filterKeys { it in present }.mapValues { it.value.stamp },
             unchangedSinceLink = { it in unchanged },
-            isKnown = { s -> slotSha(game, s) in known },
+            isOnServer = { s -> slotSha(game, s)?.let(onServer) == true },
         ) ?: return null
         val name = slotName(game, suffix)
         write(game, name, src)

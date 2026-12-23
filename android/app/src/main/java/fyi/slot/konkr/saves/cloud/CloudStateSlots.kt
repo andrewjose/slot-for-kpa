@@ -185,14 +185,14 @@ internal object ManualDecide {
     /**
      * True when putting [pullCount] more states into the device's Polaroid ring ([ManualLimits.WANTED]
      * per game) would evict a local state that the server does not hold: the oldest local states go
-     * first. [onServer] = contents the server has (a pushed state counts), [known] = contents this device
-     * has seen on the server. Evaluate AFTER the uploads of the same run.
+     * first. [onServer] = contents the server has now (a pushed state counts). What this device once saw there does
+     * not count: the player removes old ones when the game's share is full. Evaluate AFTER the uploads of the same run.
      */
-    fun pullEvictsUnsent(local: List<ManualItem>, pullCount: Int, onServer: Set<String>, known: Set<String>): Boolean {
+    fun pullEvictsUnsent(local: List<ManualItem>, pullCount: Int, onServer: Set<String>): Boolean {
         val evicted = local.size + pullCount - ManualLimits.WANTED
         if (evicted <= 0) return false
         val oldestFirst = local.sortedWith(compareBy<ManualItem> { it.madeMs }.thenBy { it.sha })
-        return oldestFirst.take(evicted).any { it.sha !in onServer && it.sha !in known }
+        return oldestFirst.take(evicted).any { it.sha !in onServer }
     }
 }
 
@@ -367,12 +367,12 @@ internal interface LocalManualStates {
     /**
      * Puts [src] (sha [sha]) into a manual slot and returns its suffix, or null when there is no
      * room: a free slot first, else the slot of the oldest Polaroid that is unchanged since it was
-     * linked AND whose content is in [known] (so it is on the server, and the Polaroid itself stays
-     * in slot.'s own history). The slot file gets [madeMs] as its modification time when that is
+     * linked AND whose content (by its sha) is [onServer]: seen in the server's current listing, not only
+     * at some time (the Polaroid itself stays in slot.'s own history). The slot file gets [madeMs] as its modification time when that is
      * known and the store allows it, so the Polaroid made from it sorts where the state was really
      * taken and a pull never shows as the newest. Throws [IOException] when writing fails.
      */
-    fun install(game: LibraryGame, src: File, thumb: File?, sha: String, known: Set<String>, madeMs: Long = 0L): String?
+    fun install(game: LibraryGame, src: File, thumb: File?, sha: String, onServer: (String) -> Boolean, madeMs: Long = 0L): String?
 
     /**
      * The identity ([RomIdentity.of]) of the game's ROM file, or null when it cannot be read. A pulled state
@@ -394,16 +394,16 @@ internal object ManualSlotPick {
      * @param linkStamp slot -> the stamp of the Polaroid it was linked to when last synced (a slot
      *   without a link holds something slot. has not imported yet and is never replaced).
      * @param unchangedSinceLink the slot still holds exactly what its link says.
-     * @param isKnown the slot's current content is on the server.
+     * @param isOnServer the slot's current content is on the server now.
      */
     fun pick(
         present: Set<String>,
         linkStamp: Map<String, String>,
         unchangedSinceLink: (String) -> Boolean,
-        isKnown: (String) -> Boolean,
+        isOnServer: (String) -> Boolean,
     ): String? =
         SUFFIXES.firstOrNull { it !in present }
             ?: linkStamp.entries.filter { it.key in present }
                 .sortedBy { it.value }
-                .firstOrNull { unchangedSinceLink(it.key) && isKnown(it.key) }?.key
+                .firstOrNull { unchangedSinceLink(it.key) && isOnServer(it.key) }?.key
 }

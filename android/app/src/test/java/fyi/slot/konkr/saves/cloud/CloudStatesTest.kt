@@ -297,7 +297,7 @@ class CloudStatesTest {
         val r = rig()
         r.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
         r.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
-        val report = r.states.pushAfterExit(game, stateWritten = true)
+        val report = r.states.eject(game, stateWritten = true)
         assertEquals(listOf("Zelda"), report.pushed)
         assertArrayEquals("STATE-A".toByteArray(), r.dav.files[statePath]!!.bytes)
         val meta = StateMeta.parse(r.dav.files[metaPath]!!.bytes)!!
@@ -316,7 +316,7 @@ class CloudStatesTest {
         r.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
         r.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
         dav.failMetaPut = true
-        r.states.pushAfterExit(game, stateWritten = true)
+        r.states.eject(game, stateWritten = true)
         assertNotNull(dav.files[statePath])
         assertNull(dav.files[metaPath])
         assertNotNull(r.index.pending("mGBA", "Zelda"))
@@ -341,7 +341,7 @@ class CloudStatesTest {
         r.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
         r.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
         dav.failMetaPut = true
-        r.states.pushAfterExit(game, stateWritten = true)
+        r.states.eject(game, stateWritten = true)
         dav.failMetaPut = false
         dav.beforePut = { path -> if (path == metaPath) { dav.beforePut = null; dav.seed(metaPath, "OTHER DEVICE".toByteArray()) } }
         r.states.syncAll(library, automatic = false)
@@ -356,7 +356,7 @@ class CloudStatesTest {
         r.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
         r.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
         dav.failMetaPut = true
-        r.states.pushAfterExit(game, stateWritten = true)
+        r.states.eject(game, stateWritten = true)
         dav.failMetaPut = false
         dav.seed(statePath, "SOMEONE-ELSE".toByteArray()) // another device's file, same name, no sidecar yet
         val rep = r.states.syncAll(library, automatic = false)
@@ -373,10 +373,10 @@ class CloudStatesTest {
         r.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
         dav.down = true
         val control = RunControl()
-        val rep = control.run(0) { control.cancelAll(); r.states.pushAfterExit(game, stateWritten = true) }
+        val rep = control.run(0) { control.cancelAll(); r.states.eject(game, stateWritten = true) }
         assertTrue(rep.errors.isEmpty())
         assertTrue(rep.problems > 0 || rep.pushed.isEmpty())
-        val rep2 = r.states.pushAfterExit(game, stateWritten = true) // not stopped: a failure is listed
+        val rep2 = r.states.eject(game, stateWritten = true) // not stopped: a failure is listed
         assertTrue(rep2.errors.isNotEmpty())
     }
 
@@ -384,7 +384,7 @@ class CloudStatesTest {
     fun exitWithoutAStateUploadsNothing() {
         val r = rig()
         r.local.states["mGBA/Zelda"] = "OLD".toByteArray()
-        r.states.pushAfterExit(game, stateWritten = false)
+        r.states.eject(game, stateWritten = false)
         assertTrue(r.dav.requests.isEmpty())
     }
 
@@ -392,11 +392,11 @@ class CloudStatesTest {
     fun secondExitReplacesWithIfMatchAndNoVersions() {
         val r = rig()
         r.local.states["mGBA/Zelda"] = "ONE".toByteArray()
-        r.states.pushAfterExit(game, true)
+        r.states.eject(game, true)
         val first = r.dav.files[statePath]!!.etag
         r.local.states["mGBA/Zelda"] = "TWO".toByteArray()
         r.local.mtimes["mGBA/Zelda"] = 2
-        assertEquals(listOf("Zelda"), r.states.pushAfterExit(game, true).pushed)
+        assertEquals(listOf("Zelda"), r.states.eject(game, true).pushed)
         assertTrue(r.dav.requests.any { it == "PUT $statePath IfMatch(etag=$first)" })
         assertTrue(r.dav.files.keys.none { it.contains("_versions") })
         // 3.0.20 (E ii): the replaced cloud state is kept under its content name, with its sidecar
@@ -414,7 +414,7 @@ class CloudStatesTest {
         val r = rig()
         r.local.states["mGBA/Zelda"] = "ONE".toByteArray()
         hold = "the save needs your choice first (CHOOSE SAVES)"
-        val report = r.states.pushAfterExit(game, true)
+        val report = r.states.eject(game, true)
         assertTrue(report.pushed.isEmpty())
         assertTrue(report.skipped.single().contains("state not uploaded"))
         assertNull(r.dav.text(statePath))
@@ -428,7 +428,7 @@ class CloudStatesTest {
         val a = rig(dav, "A", now = 50_000L)
         a.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
         a.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
-        a.states.pushAfterExit(game, true)
+        a.states.eject(game, true)
         val b = rig(dav, "B", now = 60_000L)
         b.local.states["mGBA/Zelda"] = "STATE-B-OLD".toByteArray()
         b.local.mtimes["mGBA/Zelda"] = 10_000L
@@ -499,12 +499,13 @@ class CloudStatesTest {
         val r = rig()
         manual = true
         r.local.states["mGBA/Zelda"] = "S".toByteArray()
-        assertEquals("manual sync mode", r.states.pushAfterExit(game, true, automatic = true).notRun)
+        r.states.noteEject(game, stateWritten = true) // noted in every mode
+        assertEquals("manual sync mode", r.states.eject(game, true, automatic = true).notRun)
         assertEquals("manual sync mode", r.states.syncAll(library, automatic = true).notRun)
         assertTrue(r.dav.requests.isEmpty())
         val now = r.states.syncAll(library, automatic = false)
         assertNull(now.notRun)
-        assertEquals(listOf("Zelda"), now.pushed) // no stale guard on the fake: inferred pairing
+        assertEquals(listOf("Zelda"), now.pushed)
     }
 
     @Test
@@ -515,15 +516,14 @@ class CloudStatesTest {
         assertNotNull(r.states.syncAll(library, false).notRun)
         firstSync = false
         enabled = false
-        assertNotNull(r.states.pushAfterExit(game, true).notRun)
+        assertNotNull(r.states.eject(game, true).notRun)
         assertTrue(r.dav.requests.isEmpty())
     }
 
     @Test
     fun aStateOfUnknownPairingIsNotUploaded() {
         val r = rig()
-        r.local.matches = false // e.g. ejected without a state after saving in-game
-        r.local.states["mGBA/Zelda"] = "OLD".toByteArray()
+        r.local.states["mGBA/Zelda"] = "OLD".toByteArray() // no eject noted it: its file time (matches) proves nothing
         r.local.saves["mGBA/Zelda"] = "NEW-SAVE".toByteArray()
         val report = r.states.syncAll(library, true)
         assertTrue(report.pushed.isEmpty())
@@ -639,7 +639,7 @@ class CloudStatesTest {
         a.local.extraFiles["Geolith/kof98.nv"] = "NV-A".toByteArray()
         a.local.extraFiles["Geolith/kof98.mcr"] = "CARD".toByteArray()
         a.local.states["Geolith/kof98"] = "STATE-A".toByteArray()
-        assertEquals(listOf("kof98"), a.states.pushAfterExit(kof, true).pushed)
+        assertEquals(listOf("kof98"), a.states.eject(kof, true).pushed)
         val meta = StateMeta.parse(dav.files["$path.meta"]!!.bytes)!!
         assertEquals(a.local.saveSha(kof), meta.save)
         assertNotEquals(sha256Hex("SRAM".toByteArray()), meta.save) // not the .srm alone
@@ -686,7 +686,8 @@ class CloudStatesTest {
         r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
         r.local.states["mGBA/Zelda"] = "MINE".toByteArray()
         r.local.mtimes["mGBA/Zelda"] = 1L
-        r.local.matches = false
+        val old = StateIndex.Pair(sha256Hex("MINE".toByteArray()), sha256Hex("OLDER-SAVE".toByteArray()), 1L)
+        r.index.setPair("mGBA", "Zelda", old)
         r.local.failBackup = true
         seedRemote(r.dav, "CLOUD".toByteArray(), sha256Hex("SAVE".toByteArray()), 100)
         val report = r.states.syncAll(library, true)
@@ -695,7 +696,7 @@ class CloudStatesTest {
         assertEquals("MINE", String(r.local.states["mGBA/Zelda"]!!))
         assertTrue(r.local.markers.isEmpty())
         assertNull(r.index.base("mGBA", "Zelda"))
-        assertNull(r.index.pair("mGBA", "Zelda"))
+        assertEquals(old, r.index.pair("mGBA", "Zelda"))
         // With the backup working the same pull goes through and keeps the old state.
         r.local.failBackup = false
         assertEquals(listOf("Zelda"), r.states.syncAll(library, true).pulled)
@@ -708,7 +709,7 @@ class CloudStatesTest {
         val a = rig(dav, "A", now = 50_000L)
         a.local.states["mGBA/Zelda"] = "CLOUD".toByteArray()
         a.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
-        a.states.pushAfterExit(game, true)
+        a.states.eject(game, true)
         val b = rig(dav, "B", now = 60_000L)
         b.local.states["mGBA/Zelda"] = "MINE".toByteArray()
         b.local.mtimes["mGBA/Zelda"] = 1L
@@ -719,7 +720,7 @@ class CloudStatesTest {
         // the player puts the previous state back (the glue writes it, then tells the engine)
         b.local.states["mGBA/Zelda"] = b.local.backups.last().second
         b.local.mtimes["mGBA/Zelda"] = 70_000L
-        b.states.forgetUndone(game)
+        b.states.noteUndone(game, sha256Hex("MINE".toByteArray()))
         val after = b.states.syncAll(library, true)
         assertTrue(after.pushed.isEmpty() && after.pulled.isEmpty())
         assertArrayEquals("MINE".toByteArray(), b.local.states["mGBA/Zelda"])
@@ -743,7 +744,7 @@ class CloudStatesTest {
         val dir = Files.createTempDirectory("race").toFile()
         val states = CloudStates(racing, StateIndex(null, "a"), r.local, LocalIo.DIRECT, dir, { "A" }, "v",
             { false }, { true })
-        val report = states.pushAfterExit(game, true)
+        val report = states.eject(game, true)
         assertTrue(report.pushed.isEmpty())
         assertArrayEquals("OTHER".toByteArray(), inner.files[statePath]!!.bytes)
     }
@@ -858,7 +859,7 @@ class CloudStatesTest {
         seedRemote(r.dav, "STATE-R".toByteArray(), sha256Hex("SAVE-A".toByteArray()), 99_000L)
         r.dav.requests.clear()
         paused = true
-        val exit = r.states.pushAfterExit(game, stateWritten = true)
+        val exit = r.states.eject(game, stateWritten = true)
         assertEquals(listOf("Zelda"), exit.paused)
         assertNotNull(exit.notRun)
         val all = r.states.syncAll(library, automatic = false)
@@ -878,7 +879,7 @@ class CloudStatesTest {
         val r = rig()
         r.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
         r.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
-        val ok = r.states.pushAfterExit(game, stateWritten = true)
+        val ok = r.states.eject(game, stateWritten = true)
         assertEquals(listOf("Zelda"), ok.pushed)
         // checked by a STAT after the PUT, never by a GET of the state itself; the sidecar is read back
         val put = r.dav.requests.indexOfFirst { it.startsWith("PUT $statePath ") }
@@ -891,7 +892,7 @@ class CloudStatesTest {
         bad.dav.mangle = { path, bytes -> if (path == statePath) "CUT".toByteArray() else bytes }
         bad.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
         bad.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
-        val report = bad.states.pushAfterExit(game, stateWritten = true)
+        val report = bad.states.eject(game, stateWritten = true)
         assertTrue(report.pushed.isEmpty())
         assertTrue(report.errors.toString(), report.errors.single().contains("not recorded"))
         assertNull(bad.dav.files[metaPath])
@@ -901,7 +902,7 @@ class CloudStatesTest {
         badMeta.dav.mangle = { path, bytes -> if (path == metaPath) "slot-state-meta 1\n".toByteArray() else bytes }
         badMeta.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
         badMeta.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
-        val r2 = badMeta.states.pushAfterExit(game, stateWritten = true)
+        val r2 = badMeta.states.eject(game, stateWritten = true)
         assertTrue(r2.errors.toString(), r2.errors.single().contains("read back"))
         assertNull(badMeta.index.base("mGBA", "Zelda"))
     }
@@ -912,7 +913,7 @@ class CloudStatesTest {
         val a = rig(dav, "A", now = 50_000L)
         a.local.states["mGBA/Zelda"] = "STATE-A".toByteArray()
         a.local.saves["mGBA/Zelda"] = "SAVE-A".toByteArray()
-        a.states.pushAfterExit(game, true)
+        a.states.eject(game, true)
         val b = rig(dav, "B", now = 90_000L)
         b.local.states["mGBA/Zelda"] = "STATE-B".toByteArray()
         b.local.mtimes["mGBA/Zelda"] = 80_000L // newer than A's 50_000 by the clock
@@ -930,7 +931,7 @@ class CloudStatesTest {
         r.local.states["mGBA/Zelda"] = "ONE".toByteArray()
         r.local.saves["mGBA/Zelda"] = "SAVE-1".toByteArray()
         r.local.pictures["mGBA/Zelda"] = "PNG1".toByteArray()
-        assertEquals(listOf("Zelda"), r.states.pushAfterExit(game, true).pushed)
+        assertEquals(listOf("Zelda"), r.states.eject(game, true).pushed)
         val pic = StateLayout.picture("mGBA", "Zelda", sha256Hex("ONE".toByteArray()))
         assertEquals("PNG1", r.dav.text(pic))
         assertTrue(r.dav.requests.any { it == "PUT $pic CreateOnly" || it.startsWith("PUT $pic") && it.contains("CreateOnly") })
@@ -951,13 +952,13 @@ class CloudStatesTest {
         val odin = rig(dav, "Odin", now = 50_000L)
         odin.local.states["mGBA/Zelda"] = "S_O".toByteArray()
         odin.local.saves["mGBA/Zelda"] = "Y".toByteArray()
-        odin.states.pushAfterExit(game, true)
+        odin.states.eject(game, true)
         // KPA: its own newer state with save X; the save push (inside the hold) pulls Y
         val kpa = rig(dav, "KPA", now = 90_000L)
         kpa.local.states["mGBA/Zelda"] = "S_K".toByteArray()
         kpa.local.saves["mGBA/Zelda"] = "X".toByteArray()
         holdAction = { kpa.local.saves["mGBA/Zelda"] = "Y".toByteArray() }
-        val report = kpa.states.pushAfterExit(game, true)
+        val report = kpa.states.eject(game, true)
         assertTrue(report.pushed.isEmpty())
         assertTrue(report.skipped.toString(), report.skipped.any { it.contains("the save changed during this sync") })
         assertEquals("S_O", dav.text(statePath))
@@ -971,14 +972,14 @@ class CloudStatesTest {
         val odin = rig(dav, "Odin", now = 50_000L)
         odin.local.states["mGBA/Zelda"] = "S0".toByteArray()
         odin.local.saves["mGBA/Zelda"] = "Y".toByteArray()
-        odin.states.pushAfterExit(game, true)
+        odin.states.eject(game, true)
         val kpa = rig(dav, "KPA", now = 60_000L)
         kpa.local.saves["mGBA/Zelda"] = "Y".toByteArray()
         kpa.states.syncAll(library, automatic = true) // pulls S0: base S0 on both
         assertArrayEquals("S0".toByteArray(), kpa.local.states["mGBA/Zelda"])
         odin.local.states["mGBA/Zelda"] = "S_ODIN".toByteArray()
         odin.local.mtimes["mGBA/Zelda"] = 70_000L
-        assertEquals(listOf("Zelda"), odin.states.pushAfterExit(game, true).pushed)
+        assertEquals(listOf("Zelda"), odin.states.eject(game, true).pushed)
         kpa.local.states["mGBA/Zelda"] = "S_KPA".toByteArray()
         kpa.local.mtimes["mGBA/Zelda"] = 80_000L // newer by time: must still not win
         return kotlin.Triple(dav, odin, kpa)
@@ -987,7 +988,7 @@ class CloudStatesTest {
     @Test
     fun sa1BothChangedEjectStatesAskPersistAndUploadNothing() {
         val (dav, _, kpa) = bothChanged()
-        val r = kpa.states.pushAfterExit(game, true)
+        val r = kpa.states.eject(game, true)
         assertTrue(r.pushed.isEmpty() && r.pulled.isEmpty())
         assertEquals(listOf("Zelda"), r.asked)
         assertEquals("S_ODIN", dav.text(statePath))
@@ -1008,7 +1009,7 @@ class CloudStatesTest {
     @Test
     fun sa2KeepThisDeviceUploadsAndKeepsTheCloudsAsAKeptCopy() {
         val (dav, _, kpa) = bothChanged()
-        kpa.states.pushAfterExit(game, true)
+        kpa.states.eject(game, true)
         val q = kpa.states.questions().single()
         assertEquals(CloudStates.StateResolve.Done, kpa.states.resolveQuestion(game, q, keepCloud = false))
         assertEquals("S_KPA", dav.text(statePath))
@@ -1019,7 +1020,7 @@ class CloudStatesTest {
     @Test
     fun sa3KeepCloudInstallsItAndKeepsThisDevicesInTheBackups() {
         val (dav, _, kpa) = bothChanged()
-        kpa.states.pushAfterExit(game, true)
+        kpa.states.eject(game, true)
         assertEquals(CloudStates.StateResolve.Done, kpa.states.resolveQuestion(game, kpa.states.questions().single(), keepCloud = true))
         assertArrayEquals("S_ODIN".toByteArray(), kpa.local.states["mGBA/Zelda"])
         assertArrayEquals("S_KPA".toByteArray(), kpa.local.backups.last().second)
@@ -1031,7 +1032,7 @@ class CloudStatesTest {
     @Test
     fun sa4OneSideChangedDoesNotAskAndAStaleQuestionCloses() {
         val (dav, odin, kpa) = bothChanged()
-        kpa.states.pushAfterExit(game, true)
+        kpa.states.eject(game, true)
         val q = kpa.states.questions().single()
         // KPA's state goes back to what the cloud has: same content = recorded, question closed
         kpa.local.states["mGBA/Zelda"] = "S_ODIN".toByteArray()
@@ -1044,7 +1045,7 @@ class CloudStatesTest {
         // only Odin changes from here: a plain push, no question
         odin.local.states["mGBA/Zelda"] = "S_ODIN2".toByteArray()
         odin.local.mtimes["mGBA/Zelda"] = 95_000L
-        val o = odin.states.pushAfterExit(game, true)
+        val o = odin.states.eject(game, true)
         assertEquals(listOf("Zelda"), o.pushed)
         assertTrue(o.asked.isEmpty())
     }
@@ -1053,7 +1054,7 @@ class CloudStatesTest {
     fun sa5TheStateQuestionWaitsWhileTheSaveHasOne() {
         val (dav, _, kpa) = bothChanged()
         hold = "the save needs your choice first (CHOOSE SAVES)"
-        val r = kpa.states.pushAfterExit(game, true)
+        val r = kpa.states.eject(game, true)
         assertTrue(r.asked.isEmpty())
         assertTrue(r.skipped.toString(), r.skipped.any { it.contains("state question waits") })
         assertTrue(kpa.states.questions().isEmpty())
@@ -1068,7 +1069,7 @@ class CloudStatesTest {
     fun m1ADeclinedCloudStateIsNotAskedAboutAgainButThisDevicesGoesUp() {
         val (dav, _, kpa) = bothChanged()
         kpa.index.setDeclined("mGBA", "Zelda", sha256Hex("S_ODIN".toByteArray())) // turned down at the launch offer
-        val r = kpa.states.pushAfterExit(game, true)
+        val r = kpa.states.eject(game, true)
         assertTrue(r.asked.isEmpty())
         assertEquals(listOf("Zelda"), r.pushed)
         assertEquals("S_KPA", dav.text(statePath))
@@ -1088,7 +1089,7 @@ class CloudStatesTest {
         assertNotNull(kpa.states.launchCheck(game, network = false, deadlineNanos = 0L)) // the waiting copy is offered
         kpa.local.states["mGBA/Zelda"] = "S_KPA".toByteArray()
         kpa.local.mtimes["mGBA/Zelda"] = 80_000L
-        kpa.states.pushAfterExit(game, true)
+        kpa.states.eject(game, true)
         val incoming = File(kpa.dir, "work/incoming/mGBA")
         assertTrue(File(incoming, "Zelda.state.auto").isFile && File(incoming, "Zelda.state.auto.meta").isFile)
         assertEquals(CloudStates.StateResolve.Done, kpa.states.resolveQuestion(game, kpa.states.questions().single(), keepCloud = false))
@@ -1108,7 +1109,7 @@ class CloudStatesTest {
         playing = false
         kpa.local.states["mGBA/Zelda"] = "S_KPA".toByteArray()
         kpa.local.mtimes["mGBA/Zelda"] = 80_000L
-        kpa.states.pushAfterExit(game, true)
+        kpa.states.eject(game, true)
         val incoming = File(kpa.dir, "work/incoming/mGBA")
         assertTrue(File(incoming, "Zelda.state.auto").isFile)
         assertEquals(CloudStates.StateResolve.Done, kpa.states.resolveQuestion(game, kpa.states.questions().single(), keepCloud = true))
@@ -1120,7 +1121,7 @@ class CloudStatesTest {
     @Test
     fun m3AQuestionCannotBeAnsweredPastTheSavesHoldAndIsClosedByIt() {
         val (dav, _, kpa) = bothChanged()
-        kpa.states.pushAfterExit(game, true)
+        kpa.states.eject(game, true)
         val q = kpa.states.questions().single()
         hold = "the save needs your choice first (CHOOSE SAVES)"
         val r = kpa.states.resolveQuestion(game, q, keepCloud = false)
@@ -1135,7 +1136,7 @@ class CloudStatesTest {
     @Test
     fun m4ANewQuestionIsCountedOnceAndATransientSkipKeepsIt() {
         val (dav, _, kpa) = bothChanged()
-        assertEquals(listOf("Zelda"), kpa.states.pushAfterExit(game, true).asked)
+        assertEquals(listOf("Zelda"), kpa.states.eject(game, true).asked)
         val again = kpa.states.syncAll(library, automatic = false)
         assertTrue(again.asked.isEmpty())
         assertEquals(1, again.open)
@@ -1148,11 +1149,11 @@ class CloudStatesTest {
     @Test
     fun staleWhenTheCloudStateMovesWhileTheQuestionIsOpen() {
         val (dav, odin, kpa) = bothChanged()
-        kpa.states.pushAfterExit(game, true)
+        kpa.states.eject(game, true)
         val q = kpa.states.questions().single()
         odin.local.states["mGBA/Zelda"] = "S_ODIN2".toByteArray()
         odin.local.mtimes["mGBA/Zelda"] = 99_000L
-        odin.states.pushAfterExit(game, true)
+        odin.states.eject(game, true)
         assertEquals(CloudStates.StateResolve.Stale, kpa.states.resolveQuestion(game, q, keepCloud = true))
         assertArrayEquals("S_KPA".toByteArray(), kpa.local.states["mGBA/Zelda"])
         assertEquals("S_ODIN2", dav.text(statePath))
@@ -1164,6 +1165,7 @@ class CloudStatesTest {
         r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
         seedRemote(r.dav, "OTHER-STATE".toByteArray(), sha256Hex("OLD-SAVE".toByteArray()), made = 100)
         r.local.states["mGBA/Zelda"] = "MINE".toByteArray()
+        r.states.noteEject(game, stateWritten = true)
         val rep = r.states.syncAll(library, true)
         assertEquals(listOf("Zelda"), rep.pushed)
         assertTrue(rep.asked.isEmpty())
@@ -1179,7 +1181,7 @@ class CloudStatesTest {
         val odinSave = sha256Hex("Y".toByteArray())
         seedRemote(dav, big, odinSave, made = 99_000L)
         kpa.index.setDeclined("mGBA", "Zelda", sha256Hex(big))
-        val r = kpa.states.pushAfterExit(game, true)
+        val r = kpa.states.eject(game, true)
         assertTrue(r.pushed.isEmpty())
         assertTrue(r.skipped.toString(), r.skipped.any { it.contains("much smaller") })
         assertArrayEquals(big, dav.files[statePath]!!.bytes)
@@ -1188,7 +1190,7 @@ class CloudStatesTest {
     @Test
     fun n2AnAnswerIsRefusedWhenTheSaveGetsHeldAfterTheFirstCheck() {
         val (dav, _, kpa) = bothChanged()
-        kpa.states.pushAfterExit(game, true)
+        kpa.states.eject(game, true)
         val q = kpa.states.questions().single()
         var calls = 0
         holdAction = { calls++; if (calls >= 2) hold = "the save upload of this eject has not finished" }
@@ -1237,4 +1239,10 @@ class CloudStatesTest {
         assertNull(idx.setQuestion("mGBA", "Zelda", q.copy(remoteSha = "r2", remoteDevice = "bad\tname")))
         assertNull(idx.question("mGBA", "Zelda"))
     }
+}
+
+/** An eject as the glue does it: noted first, then sent. */
+private fun CloudStates.eject(game: LibraryGame, stateWritten: Boolean, automatic: Boolean = true): StateReport {
+    noteEject(game, stateWritten)
+    return pushAfterExit(game, stateWritten, automatic)
 }
