@@ -4,11 +4,15 @@ import android.content.ContentResolver
 import android.database.Cursor
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import fyi.slot.konkr.RetroArchStorage
 import fyi.slot.konkr.saves.SaveStore
 import fyi.slot.konkr.saves.SaveStorePaths
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 
@@ -202,11 +206,26 @@ internal class SafSaveStore(
         }
     }
 
+    /**
+     * H7: returns only once the bytes are on the storage, not just in Android's memory: the cloud sync then stores
+     * that this device has them, and a battery that dies in between would leave the old file (or half of one) here
+     * next to a record that says otherwise.
+     */
     private fun writeTo(uri: Uri, bytes: ByteArray, path: String) {
-        val out = resolver.openOutputStream(uri, "wt") ?: throw IOException("cannot open $path for writing")
-        out.use {
-            it.write(bytes)
-            it.flush()
+        val file = resolver.openFileDescriptor(uri, "wt") ?: throw IOException("cannot open $path for writing")
+        file.use {
+            // Not closed by itself: the descriptor is still needed for the sync, and [file] closes it.
+            val out = FileOutputStream(it.fileDescriptor)
+            out.write(bytes)
+            out.flush()
+            try {
+                Os.fsync(it.fileDescriptor)
+            } catch (e: ErrnoException) {
+                // A provider that hands out a pipe (a network folder) has nothing to sync; anything else is a failed write.
+                if (e.errno != OsConstants.EINVAL && e.errno != OsConstants.ENOTSUP && e.errno != OsConstants.EROFS) {
+                    throw IOException("$path could not be stored: ${e.message}", e)
+                }
+            }
         }
         val back = readUri(uri, bytes.size)
         if (back == null || !back.contentEquals(bytes)) throw IOException("$path did not read back the same")

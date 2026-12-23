@@ -1,6 +1,7 @@
 package fyi.slot.konkr.saves
 
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException
@@ -138,7 +139,10 @@ internal class FileSaveStore(private val root: File) : SaveStore {
             throw IOException("cannot create folder for $path")
         }
         val tmp = File(parent, file.name + TMP_SUFFIX)
-        tmp.writeBytes(bytes)
+        FileOutputStream(tmp).use {
+            it.write(bytes)
+            it.fd.sync() // H7: on the storage before anybody records that it is
+        }
         try {
             if (createOnly) {
                 try {
