@@ -36,6 +36,7 @@ import fyi.slot.konkr.saves.cloud.StateLayout
 import fyi.slot.konkr.saves.cloud.CloudPreset
 import fyi.slot.konkr.saves.cloud.CloudPrefs
 import fyi.slot.konkr.saves.cloud.CloudStatusHub
+import fyi.slot.konkr.saves.cloud.HeldGames
 import fyi.slot.konkr.saves.cloud.CancelScope
 import fyi.slot.konkr.saves.cloud.CancelToken
 import fyi.slot.konkr.saves.cloud.CloudRuns
@@ -1118,13 +1119,11 @@ internal class CloudUi(
 
     /** SYNC NOW went over every game: what is left is counted again, and what waited for the player may be gone. */
     private fun ranByHand(report: SyncReport, states: StateReport?) {
-        held = heldIds(report)
+        held = HeldGames.after(held, report)
         lastCause = null
         auto.handRunEnded(report.errors.isEmpty() && report.stopped == null && !report.gameStarted &&
             (states == null || states.result() == AutoSyncPolicy.Result.OK))
     }
-
-    private fun heldIds(report: SyncReport): Set<StateId> = report.held.mapTo(HashSet()) { StateId(it.core, it.saveStem) }
 
     /**
      * G6, once per session (and at TEST CONNECTION): the server's quota, else the sum of its
@@ -1962,7 +1961,7 @@ internal class CloudUi(
             }
             val lost = report.failure
             if (lost == null) lastCause = null else if (stopped == null) noServer(lost, status = false)
-            held = heldIds(report)
+            held = HeldGames.after(held, report)
             finished(e.sync, report, asker = null, notices = !first)
             val moved = report.pushed.isNotEmpty() || report.pulled.isNotEmpty() || report.recorded.isNotEmpty()
             if (result == AutoSyncPolicy.Result.BUSY || !CloudUiText.statesFollow(report.stopped ?: stopped, CancelScope.current()?.remainingMs())) {

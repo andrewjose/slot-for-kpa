@@ -147,6 +147,20 @@ internal object CloudOwed {
     }
 }
 
+/** Which games stay held for the launch question ([SyncReport.held]) after a run. */
+internal object HeldGames {
+    /**
+     * A run that went over everything says it all. One that was stopped, met a game or lost the server never looked at
+     * some games: what was held [before] stays, except what this run copied or found the same.
+     */
+    fun after(before: Set<StateId>, report: SyncReport): Set<StateId> {
+        val now = report.held.mapTo(HashSet()) { StateId(it.core, it.saveStem) }
+        if (report.stopped == null && !report.gameStarted && report.failure == null) return now
+        val settled = (report.pushed + report.pulled + report.recorded).mapTo(HashSet()) { StateId(it.core, it.stem) }
+        return now + (before - settled)
+    }
+}
+
 /** What an automatic run tells [AutoSyncPolicy]. */
 internal object AutoResults {
     /**

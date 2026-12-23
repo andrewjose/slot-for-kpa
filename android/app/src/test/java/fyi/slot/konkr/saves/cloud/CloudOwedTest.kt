@@ -38,6 +38,18 @@ class CloudOwedTest {
         assertEquals(2, owed(automatic = false, wanted = 2, retry = true).byItself)
     }
 
+    @Test fun whatIsHeldStaysAfterARunThatDidNotLookAtEverything() {
+        val t = id(tetris)
+        val before = setOf(z, t)
+        fun after(change: SyncReport.() -> Unit) = HeldGames.after(before, SyncReport().apply(change))
+        assertEquals(before, after { gameStarted = true })
+        assertEquals(before, after { stopped = CancelToken.Reason.TIMED_OUT })
+        assertEquals(before, after { failure = DavFailure.Network("lost") })
+        assertEquals(setOf(t), after { gameStarted = true; pulled.add(zelda.primaryKey) })
+        assertEquals(emptySet<StateId>(), after {})
+        assertEquals(setOf(z), after { held.add(zelda) })
+    }
+
     @Test fun nothingOwed() {
         val o = owed(settled = true)
         assertTrue(o.nothing)
