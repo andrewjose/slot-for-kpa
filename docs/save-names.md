@@ -17,7 +17,8 @@ which one to go on with. Nothing is deleted.
 
 **One thing that was broken in 3.2.0 is fixed.** A game that was in two All Systems folders was saved as
 "Game (folder)" inside slot., so that save never reached your save folder or the cloud. Clean Up Save Names finds
-those saves too.
+those saves too. **Run it before you play such a game again:** until then the game uses the normal name and can start
+without your latest save, resume point and Polaroids. They are not lost.
 
 **If you use saves "with the ROMs"** and the game is in two folders, the save lives in the first folder of your list.
 If the other folder holds a different save, slot. keeps a copy of it in Save Backups and tells you. It does not
@@ -81,6 +82,8 @@ Trade-offs:
 ([round-b-spec/changes/MOVE.md](round-b-spec/changes/MOVE.md)). The owner chose the plain file-name rule.
 
 **Known issues and limits.**
+- A "Game (folder)" save is not picked up by itself: `decide` matches rows by the file-name stem, so the launch uses
+  the plain name, and `older_name` keeps the private files under "Game (folder)" until Clean Up (`with_folder`).
 - Two files identical at every sample but different elsewhere, above 64 MiB, count as identical.
 - A `.ccd`, `.mds` or lone `.m3u` image is never taken for identical, so both copies show.
 - Names that differ only in case are one library entry but two private saves.

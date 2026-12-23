@@ -2,6 +2,49 @@
 
 This changelog covers the public releases of slot. for Android, an Android port born on the KONKR Pocket Advance (formerly slot. for KONKR Pocket Advance). Earlier development experiments are preserved in Git history.
 
+## v3.3.0 (not released)
+
+One save per file name, the same Polaroid slots on every device, and Set Up From Server. **Nothing here has been run on a device.** What to try: `docs/round-b-spec/PLAYTEST.txt`.
+
+**Before you update:** take a server backup, and update every device. If a game is in two All Systems folders, read the "Fixed" line under Save names first.
+
+### Save names and copies
+
+- **A game's save and states go by its ROM's file name wherever the file is.** The same game in two folders, moved, or on another device is one save. No more new "Name [1a2b3c4d]" names. A hack needs a file name of its own, or it shares the original's save.
+- The same name on two systems that share a save folder (Game Boy and GBA, NES and Disk System): the second one started gets the system in its save name, like "Tetris [GBA]".
+- Saves that still have a coded name keep it until you run **Library > Saves > Clean Up Save Names**. slot. tells you once if there are any.
+- **The same game in two ROM folders shows once** when the files are identical. A different version with the same name keeps its own cart, with its folder's name on the label. A different save in another copy's folder (saves with the ROMs) goes to Save Backups, and you are told.
+- **Fixed (3.2.0):** a game that was in two All Systems folders had "(folder)" in its save name inside slot., so its save never reached the save folder or the cloud. **Run Clean Up Save Names before you play such a game again:** until then it uses the normal name, so it can start without your latest save, resume point and Polaroids. They are still there, and Clean Up brings them over.
+
+Details: `docs/save-names.md`.
+
+### Save states
+
+- **A Polaroid keeps its slot on every device:** overwrite a state on one device and the same slot follows on the others. The state it replaces stays on your server. Deleting a state on one device still leaves it on the others.
+- A slot changed on two devices is asked about in **Cloud Saves > Choose Saves**: keep the cloud's, keep this device's, keep both (when a place is free) or decide later. A question stays listed while the answer can't be carried out yet.
+- **Cloud Copies** shows the states slot by slot, with the earlier ones of each slot, however many a game has; the rest show as Other State. Putting one back asks which slot it goes into.
+
+Details: `docs/cloud-states.md`, section 8.
+
+### Saves in your folders
+
+- **Neo Geo and Neo Geo Pocket saves from another device are no longer overwritten.** A newer `.nv`, `.mcr`, `.flash` or `.ngf` file in your save folder is used, or slot. asks which to keep. The other one is kept.
+- **A save that changes in your save folder while you play is kept** when you eject, for every system, as `<file>.folder-<date>` (not the `.rtc` clock file).
+- **ROM Sync ignore rules (side effect):** `*.folder-*`, `*.before-transfer-*` and `*.slot-*` are now ignored on the device, so slot.'s copies of saves are not uploaded as ROMs. A real ROM with one of these in its name is not synced either, unless a `!` rule brings it back.
+
+Details: `docs/saves-export-backups.md`, section 5.
+
+### Setup, sound and shader
+
+- **Library > Set Up From Server** sets up a device: server, check, ROM folder, what to get, progress. A build with a server address also shows it on a fresh install. It starts on the games you have saves for. Games appear on the shelf during a long download (every 10 games or 10 minutes), not only at its end. Details: `docs/guided-setup.md`.
+- **Fast Forward sound:** where Android refuses its pitch-keeping stretch, slot. now stretches the sound itself, so it no longer plays at a raised pitch. Fast Forward Sound keeps its default (Off on new installs). Details: `docs/ff-audio-stretch.md`.
+- **Shader Settings (personal builds only):** the Custom shader has a page for vignette, spotlight, mask, halo, bloom, gamma, temperature, saturation and NTSC artifacts, per system and per game, with Reset to Preset. Details: `docs/koko-mode-s.md`, section 4.
+
+### Going back to 3.2.0
+
+- Saves and by-name states are found. Resume states and Polaroid links made or renamed by 3.3.0 are not seen by 3.2.0 (they stay on disk).
+- Every other setting stays; the Shader Settings values go at 3.2.0's next save.
+
 ## v3.2.0 (2026-12-23)
 
 **Turnkey sync:** saves and save states sync by themselves, and the menus and messages of this fork are rebuilt in slot's style. The entries below down to v3.1.0 are all part of this release; three of them were test builds.
