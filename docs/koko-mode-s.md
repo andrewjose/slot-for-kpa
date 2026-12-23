@@ -43,3 +43,31 @@ Versions: koko-aio-slang `c175a679525d59c30685b0543ebf888c11367b8a`; bundle `kok
 **Settings.** `Shader::Custom` is last in `Shader::HOME`; `KOKO_AVAILABLE` (set by `nativeSetShaderRoot` when the bundle lists at least one preset) hides it otherwise. Per-system preset ids live in `Settings.koko_presets`; a per-game profile stores `screen_custom` and older builds read it as the built-in shader. L1/R1 on a Custom Shader row (pause Screen page, Settings > Systems > <system>) cycle presets; Y there stores `Settings.koko_default` ("Use for all systems"), the fallback for systems with no pick (order: own pick, default, TV NTSC, first); elsewhere they keep their meaning. SELECT shortcut on Custom shows a message instead of a toast.
 
 **Known gaps / not verified.** Everything above is desktop software-GL (Mesa llvmpipe) only: no real GPU, no ES driver quirks, no timings on the Thor/KONKR/RPC, no thermal behaviour, no Kotlin/APK run on a device. The pause Screen page L1/R1 arm needs a live game session and is untested. koko's frames 0-12 are erratic after a cold start (hidden by the warm-up). The runner deviates from RetroArch by using a fixed `FrameTimeDelta` of 1e6/fps.
+
+## 4. Shader Settings (the parameter page)
+
+### Plain language
+With the Shader set to Custom, a **Shader Settings** entry lets you adjust a few things about the look: vignette, spotlight, mask strength, halo, bloom, gamma, colour temperature, saturation and NTSC artifacts. Each starts as **Preset**, meaning whatever the preset chose. Left and right change it; stepping back to the preset's number shows Preset again. **Reset to Preset** puts the whole page back (it asks first). In a paused game (Screen, below Curvature) you change that game only; under Settings > Systems (the last row) you change the whole system. Hold Y in a game to see the picture while you adjust. Public builds have no Custom shader, so they have no such page. Some entries only show an effect when the preset has that feature on (halo strength does nothing in "koko Light", which has the halo off).
+
+### For software engineers
+A shader "parameter" is a number the GPU program reads each frame, like a config value with a default, a range and a step, all declared by the bundle's `manifest.json`. The value used is the first of these that exists, from the top: forced by Mode S, chosen by the player, set by the preset, the parameter's default. The page only writes the "chosen by the player" layer, as a sparse map, so "Preset" is simply "no entry". A game's profile is a second sparse map over the system's, with a third state (explicitly the preset's value) so a game can undo a system-wide change. Values are stored by parameter id, so a newer bundle that drops one ignores it.
+
+### Deep technical
+| Row | koko id |
+|---|---|
+| Vignette, Vignette Size | `DO_VIGNETTE`, `V_SIZE` |
+| Spotlight, Spotlight Power | `DO_SPOT`, `S_POWER` |
+| Mask Strength | `DO_PIXELGRID_W` (the horizontal RGB mask; `PIXELGRID_Y_MASK`, the slot mask, is not on the page) |
+| Halo, Bloom | `HALO_POWER`, `BLOOM_POWER` (not `BLOOM_MIX`) |
+| Gamma, Temperature, Saturation | `GAMMA_OUT`, `TEMPERATURE`, `SATURATION` |
+| NTSC Artifacts | `NTSC_MIX` |
+
+Ids read from `koko-c175a679-conv3`; `KOKO_BUNDLE=<dir> cargo test -p slot-android --lib the_page_names` checks them against a bundle. A row is shown only if the installed bundle has its id. `HALO_POWER` goes down to -50 in the manifest; koko reads negative values as ten times finer.
+
+- Accessors: `slot_gfx::koko_params`, `koko_preset_params` (manifest only). Page: `crates/slot-android/src/runtime/koko_page.rs`. Stepping: `settings::koko_step`, on a grid of `step` around the preset's value, clamped to `min..max`.
+- Storage: `Settings.koko_params[koko_key][id]`; per game `EmulationProfile.koko_params` (id to number, `null` = the preset's own), both left out of the files while empty.
+- Order handed to the runner: Curvature's values, then the page's. Curvature ids are not on the page.
+- A change goes through `apply_koko`: the programs are reused, the chain (targets, warm-up, black check) is rebuilt. Not timed on a device; a held arrow could stutter.
+- Rollback to 3.2.0: its `Settings` and `EmulationProfile` accept unknown keys and drop them at their next save (no `deny_unknown_fields`), so the page's values are lost after that save and nothing else is.
+
+Not verified: the look and speed on a device.

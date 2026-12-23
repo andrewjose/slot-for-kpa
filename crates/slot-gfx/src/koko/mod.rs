@@ -64,6 +64,34 @@ pub fn koko_presets(root: &Path) -> Result<Vec<KokoPresetInfo>, KokoError> {
         .collect())
 }
 
+/// One shader parameter the bundle declares.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KokoParamInfo {
+    pub id: String,
+    pub label: String,
+    pub default: f32,
+    pub min: f32,
+    pub max: f32,
+    pub step: f32,
+}
+
+/// The parameters of the bundle at `root`, in manifest order, without the
+/// header lines. Reads the manifest only.
+pub fn koko_params(root: &Path) -> Result<Vec<KokoParamInfo>, KokoError> {
+    Ok(manifest::load(root)?.parameters.into_iter().filter(|p| !p.header)
+        .map(|p| KokoParamInfo { step: p.step(), id: p.id, label: p.label,
+            default: p.default, min: p.min, max: p.max })
+        .collect())
+}
+
+/// What `preset` itself sets; every other parameter is at its default. Empty
+/// for an unknown preset or an unreadable bundle. Reads the manifest only.
+pub fn koko_preset_params(root: &Path, preset: &str) -> Vec<(String, f32)> {
+    let Ok(m) = manifest::load(root) else { return Vec::new() };
+    m.presets.into_iter().find(|p| p.id == preset)
+        .map_or_else(Vec::new, |p| p.params.into_iter().collect())
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum KokoEvent {
     Applied { preset: String, compile_ms: u32, build_ms: u32, warm_ms: u32, fbo_bytes: usize, input: (u32, u32), v: (u32, u32) },
@@ -565,6 +593,19 @@ mod tests {
 
     fn fixture() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/koko-mini")
+    }
+
+    #[test]
+    fn parameters_and_preset_values_come_from_the_manifest() {
+        let params = koko_params(&fixture()).unwrap();
+        assert_eq!(params[0].id, "PARAM_A");
+        assert_eq!((params[1].id.as_str(), params[1].default, params[1].min, params[1].max, params[1].step),
+            ("PARAM_B", 1.0, 0.0, 2.0, 0.1));
+        assert_eq!(koko_preset_params(&fixture(), "light"), [("PARAM_A".to_string(), 0.25)]);
+        assert!(koko_preset_params(&fixture(), "bare").is_empty());
+        assert!(koko_preset_params(&fixture(), "nope").is_empty());
+        assert!(koko_params(Path::new("/nonexistent/koko")).is_err());
+        assert!(koko_preset_params(Path::new("/nonexistent/koko"), "light").is_empty());
     }
 
     #[test]

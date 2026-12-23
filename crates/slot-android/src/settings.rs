@@ -266,6 +266,26 @@ impl Settings {
             }
         }
     }
+    /// The Shader Settings page's values for a system, in the page's order.
+    pub fn koko_page_params(&self, platform: slot_store::Platform) -> Vec<(String, f32)> {
+        let Some(values) = koko_key(platform).and_then(|key| self.koko_params.get(key)) else {
+            return Vec::new();
+        };
+        KOKO_PAGE_IDS.iter()
+            .filter_map(|&id| values.get(id).map(|&v| (id.to_string(), v)))
+            .collect()
+    }
+    /// Sets one of the system's page values, or (None) goes back to the preset's.
+    pub fn set_koko_param(&mut self, platform: slot_store::Platform, id: &str, value: Option<f32>) {
+        let Some(key) = koko_key(platform) else { return };
+        match value {
+            Some(v) => { self.koko_params.entry(key.to_string()).or_default().insert(id.to_string(), v); }
+            None => if let Some(values) = self.koko_params.get_mut(key) {
+                values.remove(id);
+                if values.is_empty() { self.koko_params.remove(key); }
+            },
+        }
+    }
     /// Curvature levels by saved value: 0 Off, 1 Light, 2 Medium, 3 Strong
     /// (the 3.0.16 values, unchanged), 4 Very Light, 5 Faint.
     pub const CURVE_AMOUNTS: [f32; 6] = [0.0, 0.5, 1.0, 1.6, 0.35, 0.2];
@@ -631,6 +651,27 @@ where T: serde::de::DeserializeOwned + Serialize {
 /// nativeSetShaderRoot). Public builds never set it: Custom never appears.
 pub static KOKO_AVAILABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The parameters of the Custom shader's Shader Settings page, in row order,
+/// as koko-aio names them. Curvature has its own row.
+pub const KOKO_PAGE_IDS: [&str; 11] = ["DO_VIGNETTE", "V_SIZE", "DO_SPOT", "S_POWER",
+    "DO_PIXELGRID_W", "HALO_POWER", "BLOOM_POWER", "GAMMA_OUT", "TEMPERATURE", "SATURATION",
+    "NTSC_MIX"];
+
+/// One step of a page value from `current` (None: the preset's own, `preset`),
+/// on a grid of `step` around `preset`, inside `min..=max`. None when the step
+/// lands on the preset's value again.
+pub fn koko_step(current: Option<f32>, preset: f32, min: f32, max: f32, step: f32,
+    right: bool) -> Option<f32> {
+    let from = current.unwrap_or(preset);
+    if !(step > 0.0 && min <= max) { return current; }
+    // Off the grid (at an end of the range): on to the nearest line.
+    let at = (from - preset) / step;
+    let line = if right { (at + 0.02).floor() + 1.0 } else { (at - 0.02).ceil() - 1.0 };
+    let value = (preset + line * step).clamp(min, max);
+    if (value - preset).abs() < step * 0.02 { return None; }
+    Some((f64::from(value) * 10_000.0).round() as f32 / 10_000.0)
+}
+
 /// The key of a system in `Settings::koko_presets` (NES and FDS share one).
 pub fn koko_key(platform: slot_store::Platform) -> Option<&'static str> {
     use slot_store::Platform as P;
@@ -808,7 +849,7 @@ impl Device {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub ff_speed: u8, pub ff_sound: bool, pub colour_correction: bool,
@@ -1029,6 +1070,11 @@ pub struct Settings {
     /// Faint, Very Light, Light, Medium, Strong (Medium is koko's own warp).
     #[serde(default)]
     pub koko_curve: u8,
+    /// The Custom shader's Shader Settings page, per `koko_key`: parameter id
+    /// to value. A parameter not listed is the preset's own. Left out of the
+    /// file while empty.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub koko_params: std::collections::BTreeMap<String, std::collections::BTreeMap<String, f32>>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -1078,7 +1124,8 @@ impl Default for Settings {
             dither_blend_md: false,
             lcd_params: crate::lcd_params::LcdSettings::default(),
             koko_presets: std::collections::BTreeMap::new(), koko_default: None,
-            koko_custom: std::collections::BTreeSet::new(), koko_curve: 0 }
+            koko_custom: std::collections::BTreeSet::new(), koko_curve: 0,
+            koko_params: std::collections::BTreeMap::new() }
     }
 }
 impl Settings {
@@ -1236,6 +1283,8 @@ impl Settings {
                 if usize::from(s.ws_palette) >= WS_PALETTES.len() { s.ws_palette = 0; }
                 if usize::from(s.curvature) >= Settings::CURVE_AMOUNTS.len() { s.curvature = 0; }
                 if s.koko_curve > 6 { s.koko_curve = 0; }
+                for values in s.koko_params.values_mut() { values.retain(|_, v| v.is_finite()); }
+                s.koko_params.retain(|_, values| !values.is_empty());
                 s.ngp_language = s.ngp_language.min(1);
                 s.ws_language = s.ws_language.min(1);
                 if s.gb_palette as usize >= GbPalette::COUNT { s.gb_palette = 1; }
@@ -2344,6 +2393,62 @@ pub(crate) mod tests {
     }
     /// Serialises the tests that flip the process-wide KOKO_AVAILABLE flag.
     pub(crate) static KOKO_FLAG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    #[test]
+    fn shader_settings_step_from_the_presets_value_and_back() {
+        use super::koko_step;
+        let step = |c, right| koko_step(c, 0.9, 0.0, 2.0, 0.1, right);
+        assert_eq!(step(None, true), Some(1.0));
+        assert_eq!(step(Some(1.0), false), None, "back on the preset's value");
+        assert_eq!(step(None, false), Some(0.8));
+        // Twenty steps up stop at the end, and the way back passes the preset.
+        let mut v = None;
+        for _ in 0..20 { v = step(v, true); }
+        assert_eq!(v, Some(2.0));
+        assert_eq!(step(v, true), Some(2.0));
+        let mut back = 0;
+        while v.is_some() { v = step(v, false); back += 1; assert!(back < 30); }
+        assert_eq!(back, 11);
+        // A preset between the grid lines of the range is still reachable.
+        let odd = |c, right| koko_step(c, 0.056, 0.01, 1.0, 0.01, right);
+        assert_eq!(odd(odd(None, true), false), None);
+        assert_eq!(koko_step(Some(0.01), 0.056, 0.01, 1.0, 0.01, false), Some(0.01));
+        assert_eq!(odd(Some(0.01), true), Some(0.016));
+        // A preset at an end of the range.
+        assert_eq!(koko_step(None, 0.0, 0.0, 1.0, 1.0, false), None);
+    }
+
+    #[test]
+    fn shader_settings_round_trip_per_system() {
+        use slot_store::Platform;
+        let dir = std::env::temp_dir().join(format!("slot-koko-params-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Settings::default();
+        assert!(!serde_json::to_string(&s).unwrap().contains("koko_params"));
+        s.set_koko_param(Platform::Snes, "SATURATION", Some(1.2));
+        s.set_koko_param(Platform::Snes, "DO_VIGNETTE", Some(0.0));
+        s.set_koko_param(Platform::Md, "NOT_ON_THE_PAGE", Some(3.0));
+        s.save(&dir).unwrap();
+        let read = Settings::load(&dir);
+        assert_eq!(read.koko_page_params(Platform::Snes),
+            [("DO_VIGNETTE".to_string(), 0.0), ("SATURATION".to_string(), 1.2)]);
+        assert!(read.koko_page_params(Platform::Md).is_empty());
+        assert!(read.koko_page_params(Platform::Nes).is_empty());
+        s.set_koko_param(Platform::Snes, "SATURATION", None);
+        s.set_koko_param(Platform::Snes, "DO_VIGNETTE", None);
+        assert!(!s.koko_params.contains_key("snes"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Every row of the page exists in the real bundle (KOKO_BUNDLE only).
+    #[test]
+    fn the_page_names_the_bundles_parameters() {
+        let Ok(root) = std::env::var("KOKO_BUNDLE") else { return };
+        let params = slot_gfx::koko_params(std::path::Path::new(&root)).unwrap();
+        for id in super::KOKO_PAGE_IDS {
+            assert!(params.iter().any(|p| p.id == id), "{id}");
+        }
+    }
+
     pub(crate) fn with_koko_available<R>(on: bool, f: impl FnOnce() -> R) -> R {
         let _g = KOKO_FLAG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let before = KOKO_AVAILABLE.swap(on, std::sync::atomic::Ordering::Relaxed);

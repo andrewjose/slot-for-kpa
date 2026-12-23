@@ -786,6 +786,9 @@ enum ShelfOverlay {
     /// A on an LCD Effect row: its parameter pages (`page` None), or one
     /// page's rows.
     LcdEffect { from: LcdFrom, page: Option<LcdPage>, row: usize },
+    /// The Custom shader's Shader Settings (runtime/koko_page.rs);
+    /// `confirm`: the Reset question's chosen row.
+    KokoPage { from: LcdFrom, row: usize, confirm: Option<usize> },
 }
 
 /// The page the LCD Effect menu returns to on B.
@@ -1031,6 +1034,7 @@ fn lcd_texts() -> impl Iterator<Item = &'static str> {
         .chain(LcdPage::ALL.map(LcdPage::title))
         .chain(LcdField::ALL.map(LcdField::label))
         .chain(["SHADER SETTINGS"])
+        .chain(koko_page::texts())
 }
 /// The home consoles' list heading (the even-scanline shaders' settings).
 const SCAN_HEADING: usize = LCD_TEXT + 2 + 2 * LcdPage::ALL.len() + LcdField::ALL.len();
@@ -1801,6 +1805,11 @@ struct Engine {
     // the bundle folder and screen width they were made for.
     koko_faces: Vec<(slot_gfx::TexId, u32, u32)>,
     koko_faces_for: Option<(Option<PathBuf>, u32)>,
+    // Shader Settings: the bundle's rows, the open preset's values and the
+    // value faces.
+    koko_page_rows: Vec<PageRow>,
+    koko_page_preset: Vec<(String, f32)>,
+    koko_value_faces: Vec<(slot_gfx::TexId, u32, u32)>,
     about_texture: Option<slot_gfx::TexId>,
     update_status: u8,
     update_auto: bool,
@@ -2277,6 +2286,10 @@ impl Engine {
             let tex = gpu.create_face(&face);
             (tex, face.w)
         });
+        let koko_value_faces = (0..crate::settings::KOKO_PAGE_IDS.len()).map(|_| {
+            let face = quick_value_face("Preset", true);
+            (gpu.create_face(&face), face.w, face.h)
+        }).collect();
         let lcd_value_faces = (0..6).map(|_| {
             let face = quick_value_face("0.00", true);
             (gpu.create_face(&face), face.w, face.h)
@@ -2533,6 +2546,9 @@ impl Engine {
             koko_warned: false,
             koko_faces: Vec::new(),
             koko_faces_for: None,
+            koko_page_rows: Vec::new(),
+            koko_page_preset: Vec::new(),
+            koko_value_faces,
             about_texture,
             update_status: 0,
             update_auto: true,
@@ -2828,6 +2844,7 @@ impl Engine {
                     | ShelfOverlay::LayoutPort { game: true, .. }
                     | ShelfOverlay::Cheats { .. }
                     | ShelfOverlay::LcdEffect { .. }
+                    | ShelfOverlay::KokoPage { .. }
                     | ShelfOverlay::States => ShelfOverlay::None,
                     _=>ShelfOverlay::GameMenu {row:0},
                 };
@@ -4633,6 +4650,10 @@ impl Engine {
                     self.lcd_menu_key(code, pressed);
                     return;
                 }
+                if matches!(self.overlay, ShelfOverlay::KokoPage { .. }) {
+                    self.koko_page_key(code, pressed);
+                    return;
+                }
                 if self.game.is_some() && matches!(self.overlay, ShelfOverlay::PauseSettings { .. }
                     | ShelfOverlay::PauseScreenSettings { .. }
                     | ShelfOverlay::PauseGameplaySettings { .. }
@@ -4707,6 +4728,8 @@ impl Engine {
                                 19 | 20 => self.overlay = ShelfOverlay::PauseScreenSettings {
                                     row: move_menu_row(row,code,self.pause_screen_page_rows().len()),
                                 },
+                                21 | 22 | 96 if self.pause_screen_page_key(row) == Some(KOKO_PAGE_KEY) =>
+                                    if code == 96 { self.open_koko_page(LcdFrom::Pause { row }) },
                                 96 if self.pause_screen_page_key(row)
                                     .is_some_and(|key| self.adjust_key(key, true)) =>
                                     self.open_lcd(LcdFrom::Pause { row }),
@@ -5096,8 +5119,10 @@ impl Engine {
                             },
                             ShelfOverlay::ScreenSystemSettings { platform,row } => match code {
                                 19 | 20 => self.overlay=ShelfOverlay::ScreenSystemSettings {
-                                    platform,row:move_menu_row(row,code,Self::system_page_rows(platform).len()),
+                                    platform,row:move_menu_row(row,code,self.shown_system_rows(platform).len()),
                                 },
+                                21 | 22 | 96 if self.shown_system_keys(platform).get(row) == Some(&KOKO_PAGE_KEY) =>
+                                    if code == 96 { self.open_koko_page(LcdFrom::Systems { platform, row }) },
                                 96 if row+1==Self::system_page_rows(platform).len() =>
                                     self.overlay=Self::layout_entry(platform, false),
                                 96 if Self::system_page_keys(platform).get(row).copied()
@@ -5223,7 +5248,8 @@ impl Engine {
                             ShelfOverlay::PauseSettings { .. } | ShelfOverlay::PauseScreenSettings { .. } |
                             ShelfOverlay::PauseGameplaySettings { .. } | ShelfOverlay::PauseEmulationSettings { .. } | ShelfOverlay::PauseBfiSettings { .. } |
                             ShelfOverlay::States | ShelfOverlay::Cheats { .. } |
-                            ShelfOverlay::LcdEffect { .. } | ShelfOverlay::None => {}
+                            ShelfOverlay::LcdEffect { .. } | ShelfOverlay::KokoPage { .. } |
+                            ShelfOverlay::None => {}
                         }
                     }
                     return;
@@ -5870,6 +5896,7 @@ impl Engine {
         if root != self.koko_list_root {
             self.koko_list = root.as_deref()
                 .and_then(|r| slot_gfx::koko_presets(r).ok()).unwrap_or_default();
+            self.koko_page_rows = root.as_deref().map_or_else(Vec::new, PageRow::of_bundle);
             self.koko_list_root = root.clone();
         }
         root
@@ -5934,7 +5961,10 @@ impl Engine {
         };
         let preset = self.koko_list[self.koko_index(platform)].id.clone();
         let original_fps = self.game.as_ref().map_or(60.0, |g| g.fps as f32);
-        self.gpu.set_koko(Some(slot_gfx::KokoSpec { root, preset, params: self.settings.koko_curve_params(), original_fps }));
+        // Curvature's values, then Shader Settings' (the game's own in game).
+        let mut params = self.settings.koko_curve_params();
+        params.extend(self.game_settings().koko_page_params(platform));
+        self.gpu.set_koko(Some(slot_gfx::KokoSpec { root, preset, params, original_fps }));
     }
     /// L1 / R1 on a Shader row set to Custom: the next or previous koko
     /// preset of the system, wrapping.
@@ -6068,7 +6098,8 @@ impl Engine {
         }
     }
     fn lcd_page_open(&self) -> bool {
-        matches!(self.overlay, ShelfOverlay::LcdEffect { page: Some(_), .. })
+        matches!(self.overlay, ShelfOverlay::LcdEffect { page: Some(_), .. }
+            | ShelfOverlay::KokoPage { .. })
     }
     /// New parameters for the GPU, and on the paused game behind the menu.
     fn push_lcd_params(&mut self) {
@@ -6243,7 +6274,7 @@ impl Engine {
             ShelfOverlay::PauseBfiSettings { row } => (42u8, row, BFI_ROWS.len()),
             ShelfOverlay::ScreenSettings { row } => (5u8, row, SYSTEM_ORDER.len()),
             ShelfOverlay::ScreenSystemSettings { platform,row } =>
-                (16u8,row,Self::system_page_rows(platform).len()),
+                (16u8,row,self.shown_system_rows(platform).len()),
             ShelfOverlay::GameplaySettings { row } => (6u8, row, SHELF_GAMEPLAY_KEYS.len()),
             // Counted from the lists the pages draw (lcd_list, fields), so the
             // highlight bar stays on its row. Ids 40, 49 and 50+ are free
@@ -6254,6 +6285,7 @@ impl Engine {
             }
             ShelfOverlay::LcdEffect { page: Some(page), row, .. } =>
                 (50u8 + page.index() as u8, row, page.fields().len()),
+            ShelfOverlay::KokoPage { row, confirm, .. } => self.koko_page_cursor(row, confirm),
             ShelfOverlay::CartStudio => (30u8, 0, 0),
             ShelfOverlay::CartLibrary => (31u8, 0, 0),
             ShelfOverlay::HexEntry => (32u8, 0, 0),
@@ -6523,6 +6555,7 @@ impl Engine {
     fn pause_screen_page_rows(&self) -> Vec<usize> {
         let mut rows = self.pause_screen_rows().to_vec();
         if self.shader_bends() || self.custom_curves() { rows.push(CURVE_ROW); }
+        if self.koko_page_offered(self.game_shader()) { rows.push(KOKO_ROW_TEXT); }
         rows.extend(Self::look_rows(self.current_cart_platform()).0);
         rows
     }
@@ -6533,7 +6566,11 @@ impl Engine {
         else if row < own + curve {
             Some(if self.custom_curves() { crate::settings::KOKO_CURVE_KEY } else { CURVE_KEY })
         }
-        else { Self::look_rows(self.current_cart_platform()).1.get(row - own - curve).copied() }
+        else {
+            let page = usize::from(self.koko_page_offered(self.game_shader()));
+            if page == 1 && row == own + curve { return Some(KOKO_PAGE_KEY); }
+            Self::look_rows(self.current_cart_platform()).1.get(row - own - curve - page).copied()
+        }
     }
     /// The game's shader bends the picture (Curvature): CRT-Pi, GDV
     /// Trinitron, CRT Geom Deluxe, Fakelottes, and the even-scanline
@@ -7811,10 +7848,16 @@ impl Engine {
         let in_game = matches!(self.overlay, ShelfOverlay::PauseScreenSettings { .. });
         let lcd_row = keys.get(row).copied().is_some_and(|key| self.adjust_key(key, in_game));
         let koko_row = keys.get(row).is_some_and(|&key| self.custom_shader_row(key).is_some());
+        let page_row = keys.get(row) == Some(&KOKO_PAGE_KEY);
+        if page_row && !self.screen_panel() {
+            self.draw_lcd_legend(&self.menu_hints, out);
+            return;
+        }
         if self.screen_panel() {
             // B Back | L1 R1 Size; where the screen already has the
             // system's shape there is no size: arrows Change.
-            let right = if lcd_row { self.lcd_row_hints[1] }
+            let right = if page_row { self.menu_hints[0] }
+                else if lcd_row { self.lcd_row_hints[1] }
                 else if koko_row && self.controls.hotkeys.hotkey_button() != 100 { self.koko_panel_hint }
                 else if self.screen_page_sizes() { self.screen_size_hint }
                 else { self.settings_hints[1] };
@@ -8313,8 +8356,8 @@ impl Engine {
                 self.draw_original_style_menu(117, &SYSTEM_TITLES, row, out);
             }
             ShelfOverlay::ScreenSystemSettings {platform,row} => {
-                let rows=Self::system_page_rows(platform);
-                let keys=Self::system_page_keys(platform);
+                let rows=self.shown_system_rows(platform);
+                let keys=self.shown_system_keys(platform);
                 self.draw_settings_menu(Self::screen_title(platform),&rows,row,&keys,out);
             }
             ShelfOverlay::LcdEffect { from, page: None, row } => {
@@ -8324,6 +8367,9 @@ impl Engine {
             }
             ShelfOverlay::LcdEffect { from, page: Some(page), row } => {
                 self.draw_lcd_page(from, page, row, out);
+            }
+            ShelfOverlay::KokoPage { from, row, confirm } => {
+                self.draw_koko_page(from, row, confirm, out);
             }
             ShelfOverlay::GameplaySettings { row } => {
                 self.draw_settings_menu(33, &SHELF_GAMEPLAY_ROWS, row, &SHELF_GAMEPLAY_KEYS, out);
@@ -9017,7 +9063,7 @@ impl Engine {
             ShelfOverlay::PauseSettings { .. } | ShelfOverlay::PauseScreenSettings { .. } |
             ShelfOverlay::PauseGameplaySettings { .. } | ShelfOverlay::PauseEmulationSettings { .. } | ShelfOverlay::PauseBfiSettings { .. } |
             ShelfOverlay::LayoutPorts { game: true, .. } | ShelfOverlay::LayoutPort { game: true, .. } |
-            ShelfOverlay::Cheats { .. } | ShelfOverlay::LcdEffect { .. }) {
+            ShelfOverlay::Cheats { .. } | ShelfOverlay::LcdEffect { .. } | ShelfOverlay::KokoPage { .. }) {
             // A paused game is drawn at full light (no Black Frame Insertion).
             self.gpu.set_picture_gain(1.0);
             self.bfi_gain = 1.0;
@@ -10316,6 +10362,8 @@ use notify::{cut, notify, text, Notice};
 mod cheats_ui;
 mod cart_studio;
 mod hex_entry;
+mod koko_page;
+use koko_page::{PageRow, KOKO_PAGE_KEY, KOKO_ROW_TEXT};
 mod cart_library;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use jni_exports::exercise_session_graphics_recovery;
