@@ -37,6 +37,7 @@ import fyi.slot.konkr.saves.cloud.CloudPreset
 import fyi.slot.konkr.saves.cloud.CloudPrefs
 import fyi.slot.konkr.saves.cloud.CloudStatusHub
 import fyi.slot.konkr.saves.cloud.CancelScope
+import fyi.slot.konkr.saves.cloud.CancelToken
 import fyi.slot.konkr.saves.cloud.CloudRuns
 import fyi.slot.konkr.saves.cloud.SyncTimeouts
 import fyi.slot.konkr.saves.cloud.CloudSync
@@ -1048,8 +1049,9 @@ internal class CloudUi(
                 }
                 return true
             } else {
-                finished(e.sync, outcome.report, asker)
-                ranByHand(outcome.report, null)
+                val skipped = statesLeftOut(outcome.report)
+                finished(e.sync, outcome.report, asker, statesReport = skipped)
+                ranByHand(outcome.report, skipped)
             }
             is SyncOutcome.NeedsFirstSyncConfirmation -> {
                 val plan = outcome.plan.message() + states.firstSyncPlanText(library)
@@ -1070,6 +1072,13 @@ internal class CloudUi(
             }
         }
         return false
+    }
+
+    /** M9: the saves went through, but the save states got no turn: said like states that timed out. Null: nothing to say. */
+    private fun statesLeftOut(report: SyncReport): StateReport? {
+        if (!states.enabled || report.stopped != null || report.gameStarted) return null
+        CloudStatusHub.machine.statesSkipped()
+        return StateReport().also { it.stopped = CancelScope.stopped() ?: CancelToken.Reason.TIMED_OUT }
     }
 
     /** SYNC NOW went over every game: what is left is counted again, and what waited for the player may be gone. */
@@ -1289,7 +1298,7 @@ internal class CloudUi(
                     // U2: the states get what is left of the same cap, and nothing when under 1 s is left.
                     val remaining = CancelScope.current()?.remainingMs()
                     if (!CloudUiText.statesFollow(report.stopped ?: CancelScope.stopped(), remaining)) {
-                        finished(e.sync, report, asker)
+                        finished(e.sync, report, asker, statesReport = statesLeftOut(report))
                         auto.recount()
                     } else {
                         states.syncThisGame(game, override, remaining?.coerceAtLeast(1L)) { statesReport ->
@@ -1906,7 +1915,10 @@ internal class CloudUi(
             finished(e.sync, report, asker = null, notices = !first)
             val moved = report.pushed.isNotEmpty() || report.pulled.isNotEmpty() || report.recorded.isNotEmpty()
             if (result == AutoSyncPolicy.Result.BUSY || !CloudUiText.statesFollow(report.stopped ?: stopped, CancelScope.current()?.remainingMs())) {
-                over(result, moved)
+                // M9: the saves went through and no time was left for the states: the run goes on, it is not done.
+                val skipped = states.enabled && result != AutoSyncPolicy.Result.BUSY && report.stopped == null
+                if (skipped) CloudStatusHub.machine.statesSkipped()
+                over(if (skipped) AutoResults.worse(result, AutoResults.stopped(stopped ?: CancelToken.Reason.TIMED_OUT)) else result, moved)
                 return true
             }
             states.follow(library, full || first, report.touched.toSet()) { r ->

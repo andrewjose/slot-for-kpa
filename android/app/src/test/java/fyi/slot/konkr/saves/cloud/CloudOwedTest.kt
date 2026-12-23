@@ -212,4 +212,14 @@ class CloudOwedTest {
         run.end()
         assertNull(board.current())
     }
+
+    @Test fun m9StatesThatGotNoTimeAreTriedAgainAndNotStuck() {
+        val policy = AutoSyncPolicy { 0L }
+        val r = AutoResults.worse(Result.OK, AutoResults.stopped(CancelToken.Reason.TIMED_OUT))
+        assertEquals(Result.PARTIAL, r)
+        policy.on(AutoSyncPolicy.Trigger.START, false, true)
+        assertTrue(policy.ended(r, full = true, progressed = false) is AutoSyncPolicy.Next.In)
+        assertEquals(AutoSyncPolicy.Next.Now(true), policy.ended(r, full = true, progressed = true))
+        assertEquals(AutoSyncPolicy.Next.None, policy.ended(AutoResults.stopped(CancelToken.Reason.CANCELLED), full = true))
+    }
 }
