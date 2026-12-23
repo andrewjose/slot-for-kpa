@@ -33,6 +33,11 @@ class CloudOwedTest {
     private fun announced(ageMs: Long, id: StateId = z) =
         StateAnnounced(id, StateMeta("s", 1L, StateMeta.NO_ETAG, 1L, "Odin", "v", "mGBA", "none"), now - ageMs)
 
+    @Test fun manualShowsNoDotsForADownloadWithNothingScheduled() {
+        assertEquals(0, owed(automatic = false, wanted = 2).byItself)
+        assertEquals(2, owed(automatic = false, wanted = 2, retry = true).byItself)
+    }
+
     @Test fun nothingOwed() {
         val o = owed(settled = true)
         assertTrue(o.nothing)
@@ -109,7 +114,7 @@ class CloudOwedTest {
         assertTrue(o.waiting.isEmpty())
         assertTrue(owed(automatic = false, states = none.copy(unsent = setOf(z))).notSent)
         assertFalse(owed(automatic = false, unsent = setOf(gone)).notSent)
-        assertEquals(1, owed(automatic = false, wanted = 1).byItself) // G1 goes on in Manual
+        assertEquals(1, owed(automatic = false, wanted = 1, retry = true).byItself) // G1 goes on in Manual
         assertFalse(owed(unsent = setOf(z)).notSent)
     }
 

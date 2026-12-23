@@ -122,7 +122,8 @@ internal object CloudOwed {
         val asked = saveQuestions + held + uncopied
         val saves = here(f.unsentSaves) - asked
         val states = here(f.states.unsent) - asked - stateQuestions
-        var own = f.wanted
+        // MANUAL has no retry timer: downloaded games are only dots while a run is queued for them.
+        var own = if (f.automatic || f.retry) f.wanted else 0
         val unsent = if (f.automatic && !f.settled) saves.size + states.size else 0
         if (f.automatic) {
             if (f.settled) {

@@ -2019,6 +2019,7 @@ internal class CloudUi(
     private fun getWanted(e: Engine, library: LibraryIndex): AutoSyncPolicy.Result {
         val ok = AutoSyncPolicy.Result.OK
         if (pullWanted.entries().isEmpty()) {
+            CloudStatusHub.machine.wantedLooked(failed = false)
             wantedOpen = 0
             return ok
         }
@@ -2026,6 +2027,7 @@ internal class CloudUi(
         val matches = pullWanted.match(library.games) { discs[it.uri].orEmpty() }
         val games = matches.flatMap { it.games }.distinctBy { it.uri }
         if (games.isEmpty()) {
+            CloudStatusHub.machine.wantedLooked(failed = false)
             wantedOpen = 0
             return ok
         }
@@ -2053,6 +2055,9 @@ internal class CloudUi(
             return AutoResults.of(failure, online)
         }
         val cut = CancelScope.stopped()
+        if (cut == null && report.blocked == null) {
+            CloudStatusHub.machine.wantedLooked(report.errors.isNotEmpty() || stateReport?.errors?.isNotEmpty() == true)
+        }
         return when {
             cut != null -> AutoResults.stopped(cut) // H4
             report.blocked != null -> AutoSyncPolicy.Result.BUSY

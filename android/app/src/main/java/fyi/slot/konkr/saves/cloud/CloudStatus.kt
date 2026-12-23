@@ -65,6 +65,7 @@ internal class CloudStatusMachine(
     private var online = true
     private var starting = false
     private var blocked = false
+    private var wantedFailed = false
 
     /** A sync started. Call [finish] or [abort] exactly once for it. */
     fun begin() = synchronized(lock) {
@@ -154,6 +155,12 @@ internal class CloudStatusMachine(
      */
     fun setBlocked(value: Boolean) = synchronized(lock) { blocked = value }
 
+    /**
+     * G1: the saves of downloaded games were looked for and something [failed]. Kept apart from [saves] and [states]:
+     * the run that follows says nothing about these.
+     */
+    fun wantedLooked(failed: Boolean) = synchronized(lock) { wantedFailed = failed }
+
     /** Sync Save States was turned off: what became of them no longer counts. */
     fun statesOff() = synchronized(lock) { states = Last.NONE }
 
@@ -166,6 +173,7 @@ internal class CloudStatusMachine(
         saves = Last.NONE
         states = Last.NONE
         unfinished = false
+        wantedFailed = false
         pending = 0
         byItself = 0
         notSent = false
@@ -222,7 +230,7 @@ internal class CloudStatusMachine(
             pending > 0 -> CloudIndicator.ATTENTION
             !online || either(Last.UNREACHABLE) -> CloudIndicator.UNREACHABLE
             starting -> CloudIndicator.SYNCING
-            either(Last.ERROR) -> CloudIndicator.ERROR
+            either(Last.ERROR) || wantedFailed -> CloudIndicator.ERROR
             byItself > 0 -> CloudIndicator.SYNCING
             notSent || unfinished -> CloudIndicator.NOT_SENT
             either(Last.DONE) -> CloudIndicator.DONE
@@ -235,7 +243,7 @@ internal class CloudStatusMachine(
         when {
             blocked -> CloudIndicator.ERROR
             !online || saves == Last.UNREACHABLE || states == Last.UNREACHABLE -> CloudIndicator.UNREACHABLE
-            saves == Last.ERROR || states == Last.ERROR -> CloudIndicator.ERROR
+            saves == Last.ERROR || states == Last.ERROR || wantedFailed -> CloudIndicator.ERROR
             else -> null
         }
     }

@@ -185,6 +185,15 @@ class CloudStatusTest {
         assertEquals(CloudIndicator.HIDDEN, ind())
     }
 
+    @Test fun aFailedDownloadOfADownloadedGamesSaveReachesTheIconUntilItWorks() {
+        m.wantedLooked(failed = true)
+        m.finish(done(), 0) // the whole run that follows says nothing about it
+        now += 10_000
+        assertEquals(CloudIndicator.ERROR, ind())
+        m.wantedLooked(failed = false)
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
     private fun part(r: StateReport, whole: Boolean = true): StateReport = m.trackedStates(whole) { r }
 
     @Test fun stateErrorsStayUntilTheStatesWork() {
