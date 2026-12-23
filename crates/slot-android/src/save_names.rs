@@ -16,6 +16,12 @@
 //! (`RetroArchStorage.target`) and the runtime both ask through [`resolve`],
 //! which gives the same answer.
 //!
+//! When the ROM's content identity is known ([`resolve_with`]), a new
+//! collision name is made from it instead of from the URI, so two devices
+//! give the same file the same name. [`claim`], [`rebind`] and [`retarget`]
+//! are the only ways a row is added or changed for a chosen name; none of
+//! them gives a ROM a name another ROM of the family holds.
+//!
 //! Known limit: the registry cannot tell which of two same-stem ROMs made
 //! the saves that already exist under the plain name. Whichever launches
 //! first after the update keeps them.
@@ -25,7 +31,10 @@ use std::sync::Mutex;
 const FILE: &str = "Saves/SaveNames.tsv";
 /// The longest save stem the runtime accepts is 200 characters.
 const MAX_STEM: usize = 200;
+#[cfg(test)]
 const SUFFIX_CHARS: usize = 11; // " [" + 8 hex + "]"
+/// A ROM content identity: a SHA-256 in hex.
+const ID_CHARS: usize = 64;
 /// Rows from the first format (no family column) collide with every family.
 const ANY_FAMILY: &str = "";
 
@@ -59,28 +68,60 @@ pub fn family(core: &str) -> String {
     }.to_owned()
 }
 
+fn sha256_hex(text: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
+    digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// " [8 hex]" from the ROM's URI.
 pub fn suffix(uri: &str) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, uri.as_bytes());
-    let hex: String = digest.as_ref().iter().take(4).map(|b| format!("{b:02x}")).collect();
-    format!(" [{hex}]")
+    format!(" [{}]", &sha256_hex(uri)[..8])
+}
+
+/// Whether a ROM of `family` other than `uri` holds the save name `name`.
+/// Compared without case: the save folder may be case-insensitive.
+fn held(rows: &[Row], family: &str, uri: &str, name: &str) -> bool {
+    let lower = name.to_lowercase();
+    rows.iter().any(|r| r.uri != uri
+        && same_family(&r.family, family)
+        && r.assigned.to_lowercase() == lower)
+}
+
+/// The name for a ROM whose plain stem is held: 8 then 12 hex of its content
+/// identity when that is known, else 8 hex of its URI's hash. A candidate
+/// another ROM holds is passed over (longer URI hashes are the last resort).
+fn collision_name(rows: &[Row], family: &str, uri: &str, stem: &str, id: Option<&str>) -> String {
+    let named = |hex: &str| {
+        let keep: String = stem.chars().take(MAX_STEM - hex.len() - " []".len()).collect();
+        format!("{keep} [{hex}]")
+    };
+    let id = id
+        .filter(|id| id.len() == ID_CHARS && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase);
+    let by_uri = sha256_hex(uri);
+    let free = id.iter()
+        .flat_map(|id| [&id[..8], &id[..12]])
+        .chain((8..=by_uri.len()).step_by(4).map(|n| &by_uri[..n]))
+        .map(named)
+        .find(|name| !held(rows, family, uri, name));
+    free.unwrap_or_else(|| named(&by_uri[..8]))
 }
 
 /// Pure decision. Returns the save stem and, when it is new, the row to
 /// remember.
 pub fn decide(rows: &[Row], family: &str, uri: &str, stem: &str) -> (String, Option<Row>) {
+    decide_with(rows, family, uri, stem, None)
+}
+
+/// [`decide`] with the ROM's content identity, when known.
+fn decide_with(rows: &[Row], family: &str, uri: &str, stem: &str, id: Option<&str>)
+    -> (String, Option<Row>) {
     // One URI is one system: its own earlier answer stands.
     if let Some(row) = rows.iter().find(|r| r.uri == uri && r.stem == stem) {
         return (row.assigned.clone(), None);
     }
-    // Compared without case: the save folder may be case-insensitive.
-    let lower = stem.to_lowercase();
-    let taken = rows.iter().any(|r| r.uri != uri
-        && (r.family == family || r.family == ANY_FAMILY)
-        && r.assigned.to_lowercase() == lower);
-    let assigned = if taken {
-        let keep: String = stem.chars().take(MAX_STEM - SUFFIX_CHARS).collect();
-        format!("{keep}{}", suffix(uri))
+    let assigned = if held(rows, family, uri, stem) {
+        collision_name(rows, family, uri, stem, id)
     } else { stem.to_owned() };
     (assigned.clone(), Some(Row {
         family: family.to_owned(), uri: uri.to_owned(), stem: stem.to_owned(), assigned,
@@ -116,40 +157,164 @@ fn clean(value: &str) -> bool {
     !value.is_empty() && !value.contains(['\t', '\n', '\r'])
 }
 
+/// Whether these can be a row: nothing that would break a line or a column.
+fn askable(core: &str, uri: &str, stem: &str) -> bool {
+    clean(uri) && clean(stem) && !core.contains(['\t', '\n', '\r'])
+}
+
+/// The registry's rows; none when there is no file yet. Call under [`LOCK`].
+fn load(storage: &Path) -> std::io::Result<Vec<Row>> {
+    match std::fs::read_to_string(storage.join(FILE)) {
+        Ok(text) => Ok(parse(&text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Rewritten whole through a temporary file: a crash leaves the old file or
+/// the new one, never a torn line. Call under [`LOCK`].
+fn store(storage: &Path, rows: &[Row]) -> std::io::Result<()> {
+    let path = storage.join(FILE);
+    path.parent().map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| slot_store::atomic_write(&path, render(rows).as_bytes()))
+}
+
 /// The save stem for `uri` (whose file stem is `stem`) run by `core` (its
 /// libretro key or RetroArch folder name). `storage` is the app's files
 /// folder. Never fails: on an I/O error it answers `stem` (the old
 /// behaviour) without remembering anything.
 pub fn resolve(storage: &Path, core: &str, uri: &str, stem: &str) -> String {
+    resolve_with(storage, core, uri, stem, None)
+}
+
+/// [`resolve`], naming a **new** collision after `id` (the ROM's content
+/// identity, 64 hex) when it is given. An existing row is answered as it is.
+pub fn resolve_with(storage: &Path, core: &str, uri: &str, stem: &str, id: Option<&str>) -> String {
     // Odd names are rejected later by the launch checks; leave them as they are.
-    if !clean(uri) || !clean(stem) || core.contains(['\t', '\n', '\r']) {
+    if !askable(core, uri, stem) {
         return stem.to_owned();
     }
     let family = family(core);
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let path = storage.join(FILE);
-    let mut rows = match std::fs::read_to_string(&path) {
-        Ok(text) => parse(&text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+    let mut rows = match load(storage) {
+        Ok(rows) => rows,
         // Unreadable: deciding without the rows could hand away a claimed name.
         Err(error) => {
             eprintln!("slot-konkr: save names unreadable: {error}");
             return stem.to_owned();
         }
     };
-    let (assigned, new) = decide(&rows, &family, uri, stem);
+    let (assigned, new) = decide_with(&rows, &family, uri, stem, id);
     if let Some(row) = new {
         rows.push(row);
-        // Rewritten whole through a temporary file: a crash leaves the old
-        // file or the new one, never a torn line.
-        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| slot_store::atomic_write(&path, render(&rows).as_bytes()));
-        if let Err(error) = written {
+        if let Err(error) = store(storage, &rows) {
             eprintln!("slot-konkr: save name not remembered: {error}");
             return stem.to_owned();
         }
     }
     assigned
+}
+
+/// The save name in this ROM's row, or none when it has none (or nothing can
+/// be read). Never writes.
+pub fn row(storage: &Path, core: &str, uri: &str, stem: &str) -> Option<String> {
+    if !askable(core, uri, stem) {
+        return None;
+    }
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    load(storage).ok()?.into_iter()
+        .find(|r| r.uri == uri && r.stem == stem)
+        .map(|r| r.assigned)
+}
+
+/// A change to the registry that was not made: the name is held, the rows are
+/// not as the caller said, or the file cannot be read or written. Nothing
+/// changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Taken;
+
+/// One change under [`LOCK`]; `change` says whether there is anything to write.
+fn edit(storage: &Path, change: impl FnOnce(&mut Vec<Row>) -> Result<bool, Taken>)
+    -> Result<(), Taken> {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut rows = load(storage).map_err(|error| {
+        eprintln!("slot-konkr: save names unreadable: {error}");
+        Taken
+    })?;
+    if change(&mut rows)? {
+        store(storage, &rows).map_err(|error| {
+            eprintln!("slot-konkr: save name not remembered: {error}");
+            Taken
+        })?;
+    }
+    Ok(())
+}
+
+fn nameable(assigned: &str) -> bool {
+    clean(assigned) && assigned.chars().count() <= MAX_STEM
+}
+
+/// Adds a row giving `uri`, which has none, the name `assigned`. Asking again
+/// for the name it already has succeeds.
+pub fn claim(storage: &Path, core: &str, uri: &str, stem: &str, assigned: &str)
+    -> Result<(), Taken> {
+    if !askable(core, uri, stem) || !nameable(assigned) {
+        return Err(Taken);
+    }
+    let family = family(core);
+    edit(storage, |rows| {
+        if let Some(own) = rows.iter().find(|r| r.uri == uri && r.stem == stem) {
+            return if own.assigned == assigned { Ok(false) } else { Err(Taken) };
+        }
+        if held(rows, &family, uri, assigned) {
+            return Err(Taken);
+        }
+        rows.push(Row { family: family.clone(), uri: uri.to_owned(),
+            stem: stem.to_owned(), assigned: assigned.to_owned() });
+        Ok(true)
+    })
+}
+
+/// Changes this ROM's row from the name `from` to `to`. A row that already
+/// says `to` succeeds (a repeat after a crash).
+pub fn rebind(storage: &Path, core: &str, uri: &str, stem: &str, from: &str, to: &str)
+    -> Result<(), Taken> {
+    if !askable(core, uri, stem) || !nameable(to) {
+        return Err(Taken);
+    }
+    let family = family(core);
+    edit(storage, |rows| {
+        let own = rows.iter().position(|r| r.uri == uri && r.stem == stem).ok_or(Taken)?;
+        if rows[own].assigned == to {
+            return Ok(false);
+        }
+        // The row keeps its family column, so the name must be free there too.
+        if rows[own].assigned != from || held(rows, &family, uri, to)
+            || held(rows, &rows[own].family, uri, to) {
+            return Err(Taken);
+        }
+        rows[own].assigned = to.to_owned();
+        Ok(true)
+    })
+}
+
+/// Gives `old_uri`'s row (of this family) to `new_uri`, which has no row of
+/// its own for the stem: the ROM moved and keeps its save name.
+pub fn retarget(storage: &Path, core: &str, old_uri: &str, new_uri: &str, stem: &str)
+    -> Result<(), Taken> {
+    if !askable(core, old_uri, stem) || !clean(new_uri) {
+        return Err(Taken);
+    }
+    let family = family(core);
+    edit(storage, |rows| {
+        if rows.iter().any(|r| r.uri == new_uri && r.stem == stem) {
+            return Err(Taken);
+        }
+        let own = rows.iter().position(|r| r.uri == old_uri && r.stem == stem
+            && same_family(&r.family, &family)).ok_or(Taken)?;
+        rows[own].uri = new_uri.to_owned();
+        Ok(true)
+    })
 }
 
 /// What [`resolve`] would answer for `uri`, without remembering anything:
@@ -276,6 +441,43 @@ pub fn apply(storage: &Path, fixes: &[Fix]) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `parse` exactly as release 3.2.0 (`1ef512f2`) shipped it, kept apart from the live one:
+    /// a rolled-back build reads `SaveNames.tsv` with this. Do not edit it to match new code.
+    fn parse_3_2_0(text: &str) -> Vec<Row> {
+        const ANY_FAMILY: &str = "";
+        text.lines().filter_map(|line| {
+            let parts: Vec<&str> = line.split('\t').collect();
+            let (family, uri, stem, assigned) = match parts.as_slice() {
+                [f, u, s, a] => (*f, *u, *s, *a),
+                [u, s, a] => (ANY_FAMILY, *u, *s, *a),
+                _ => return None,
+            };
+            (!uri.is_empty() && !stem.is_empty() && !assigned.is_empty()).then(|| Row {
+                family: family.to_owned(), uri: uri.to_owned(),
+                stem: stem.to_owned(), assigned: assigned.to_owned(),
+            })
+        }).collect()
+    }
+
+    /// The file as 3.2.0 reads it must be every line of it, and the same rows as today's.
+    fn assert_3_2_0_reads(dir: &Path) -> Vec<Row> {
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        let old = parse_3_2_0(&text);
+        assert_eq!(old.len(), text.lines().count(), "3.2.0 drops a line: {text}");
+        assert_eq!(old, parse(&text), "{text}");
+        assert!(text.lines().all(|l| l.split('\t').count() == 4), "{text}");
+        old
+    }
+
+    #[test]
+    fn the_3_2_0_parser_reads_what_resolve_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = resolve(dir.path(), "geolith", "content://a/Game.neo", "Game");
+        let b = resolve(dir.path(), "geolith", "content://b/Game.neo", "Game");
+        let rows = assert_3_2_0_reads(dir.path());
+        assert_eq!(rows.iter().map(|r| r.assigned.clone()).collect::<Vec<_>>(), [a, b]);
+    }
 
     #[test]
     fn first_game_keeps_the_plain_name_second_gets_suffix() {
@@ -546,5 +748,231 @@ mod tests {
         let rows = parse(&text);
         assert_eq!(rows.len(), 1, "{text}");
         assert_eq!(rows[0].assigned, "Game");
+    }
+
+    /// A content identity: `c` repeated to 64 hex.
+    fn id(c: char) -> String {
+        std::iter::repeat(c).take(64).collect()
+    }
+
+    fn text(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join(FILE)).unwrap()
+    }
+
+    fn registry(dir: &Path, rows: &str) {
+        std::fs::create_dir_all(dir.join("Saves")).unwrap();
+        std::fs::write(dir.join(FILE), rows).unwrap();
+    }
+
+    #[test]
+    fn a_content_suffix_is_the_same_for_two_uris_with_one_id() {
+        // Two devices: each has another ROM on the plain name, and this file at its own URI.
+        let names: Vec<String> = ["content://one/x", "content://two/y"].iter().map(|uri| {
+            let dir = tempfile::tempdir().unwrap();
+            resolve(dir.path(), "mGBA", "content://first", "Game");
+            resolve_with(dir.path(), "mGBA", uri, "Game", Some(&id('a')))
+        }).collect();
+        assert_eq!(names, ["Game [aaaaaaaa]", "Game [aaaaaaaa]"]);
+    }
+
+    #[test]
+    fn a_held_content_suffix_grows_to_twelve_and_is_never_shared() {
+        let dir = tempfile::tempdir().unwrap();
+        let ask = |uri: &str| resolve_with(dir.path(), "mGBA", uri, "Game", Some(&id('A')));
+        assert_eq!(ask("u1"), "Game", "the first keeps the plain name, id or not");
+        assert_eq!(ask("u2"), "Game [aaaaaaaa]");
+        assert_eq!(ask("u3"), "Game [aaaaaaaaaaaa]");
+        // A fourth copy: both id names are held, so its URI's hash.
+        assert_eq!(ask("u4"), format!("Game{}", suffix("u4")));
+    }
+
+    #[test]
+    fn without_a_usable_id_the_suffix_is_the_uri_hash() {
+        for bad in [None, Some(""), Some("abc"), Some("é")] {
+            let dir = tempfile::tempdir().unwrap();
+            resolve(dir.path(), "mGBA", "u1", "Game");
+            assert_eq!(resolve_with(dir.path(), "mGBA", "u2", "Game", bad),
+                format!("Game{}", suffix("u2")), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_a_moved_row_holds_is_not_given_out_again() {
+        let dir = tempfile::tempdir().unwrap();
+        resolve(dir.path(), "mGBA", "u1", "Game");
+        let hashed = resolve(dir.path(), "mGBA", "old", "Game");
+        retarget(dir.path(), "mGBA", "old", "new", "Game").unwrap();
+        // Another ROM at the old place would hash to the moved row's name.
+        let other = resolve(dir.path(), "mGBA", "old", "Game");
+        assert_ne!(other, hashed);
+        assert_eq!(other, format!("Game [{}]", &sha256_hex("old")[..12]));
+    }
+
+    #[test]
+    fn rows_that_exist_are_answered_as_they_are_and_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = "content://a\tOld\tOld\nnes\tn\tGame\tGame\nhandheld\tu1\tGame\tGame\n\
+                     handheld\tu2\tGame\tGame [11223344]\n";
+        registry(dir.path(), other);
+        // An existing row keeps its old suffix whatever id is given now.
+        assert_eq!(resolve_with(dir.path(), "mGBA", "u2", "Game", Some(&id('b'))),
+            "Game [11223344]");
+        assert_eq!(row(dir.path(), "mGBA", "u2", "Game").unwrap(), "Game [11223344]");
+        assert_eq!(text(dir.path()), other);
+        resolve_with(dir.path(), "mGBA", "u3", "Game", Some(&id('b')));
+        claim(dir.path(), "mGBA", "u4", "Game", "Game (hacks)").unwrap();
+        rebind(dir.path(), "mGBA", "u4", "Game", "Game (hacks)", "Game 2").unwrap();
+        retarget(dir.path(), "mGBA", "u4", "u5", "Game").unwrap();
+        // Every earlier line as it was (a 3-column one gains its empty family).
+        assert!(text(dir.path()).starts_with(&format!("\t{other}")), "{}", text(dir.path()));
+        assert_eq!(parse(&text(dir.path()))[..4], parse(other)[..]);
+    }
+
+    #[test]
+    fn row_answers_only_a_remembered_name_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(row(dir.path(), "mGBA", "u1", "Game"), None);
+        assert!(!dir.path().join("Saves").exists());
+        resolve(dir.path(), "mGBA", "u1", "Game");
+        assert_eq!(row(dir.path(), "mGBA", "u1", "Game").as_deref(), Some("Game"));
+        assert_eq!(row(dir.path(), "mGBA", "u2", "Game"), None);
+        assert_eq!(row(dir.path(), "mGBA", "u1", "Other"), None);
+    }
+
+    #[test]
+    fn claim_is_refused_when_held_and_repeats_when_it_is_ours() {
+        let dir = tempfile::tempdir().unwrap();
+        claim(dir.path(), "mGBA", "u1", "Game", "Game [aaaaaaaa]").unwrap();
+        let before = text(dir.path());
+        claim(dir.path(), "mGBA", "u1", "Game", "Game [aaaaaaaa]").unwrap();
+        // Held by another ROM of the family, without regard to case.
+        assert_eq!(claim(dir.path(), "gpSP", "u2", "Game", "game [AAAAAAAA]"), Err(Taken));
+        // A ROM that has a row is not renamed by a claim.
+        assert_eq!(claim(dir.path(), "mGBA", "u1", "Game", "Game"), Err(Taken));
+        assert_eq!(text(dir.path()), before);
+        // Free elsewhere, and free here under another name.
+        claim(dir.path(), "FCEUmm", "n1", "Game", "Game [aaaaaaaa]").unwrap();
+        claim(dir.path(), "mGBA", "u2", "Game", "Game").unwrap();
+        assert_eq!(resolve(dir.path(), "mGBA", "u2", "Game"), "Game");
+    }
+
+    #[test]
+    fn claim_and_rebind_refuse_names_that_cannot_be_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        claim(dir.path(), "mGBA", "u1", "Game", "Game").unwrap();
+        let before = text(dir.path());
+        for bad in ["", "a\tb", "a\nb", &"x".repeat(201)] {
+            assert_eq!(claim(dir.path(), "mGBA", "u2", "Game", bad), Err(Taken), "{bad:?}");
+            assert_eq!(rebind(dir.path(), "mGBA", "u1", "Game", "Game", bad), Err(Taken), "{bad:?}");
+        }
+        assert_eq!(claim(dir.path(), "mGBA", "u\t2", "Game", "Two"), Err(Taken));
+        assert_eq!(retarget(dir.path(), "mGBA", "u1", "u\n2", "Game"), Err(Taken));
+        assert_eq!(text(dir.path()), before);
+    }
+
+    #[test]
+    fn rebind_there_and_back() {
+        let dir = tempfile::tempdir().unwrap();
+        resolve(dir.path(), "mGBA", "u1", "Game");
+        let before = text(dir.path());
+        rebind(dir.path(), "mGBA", "u1", "Game", "Game", "Game [aaaaaaaa]").unwrap();
+        assert_eq!(row(dir.path(), "mGBA", "u1", "Game").as_deref(), Some("Game [aaaaaaaa]"));
+        // A repeat succeeds.
+        rebind(dir.path(), "mGBA", "u1", "Game", "Game", "Game [aaaaaaaa]").unwrap();
+        rebind(dir.path(), "mGBA", "u1", "Game", "Game [aaaaaaaa]", "Game").unwrap();
+        assert_eq!(text(dir.path()), before);
+    }
+
+    #[test]
+    fn rebind_is_refused_when_held_not_from_that_name_or_without_a_row() {
+        let dir = tempfile::tempdir().unwrap();
+        resolve(dir.path(), "mGBA", "u1", "Game");
+        claim(dir.path(), "mGBA", "u2", "Game", "Two").unwrap();
+        let before = text(dir.path());
+        assert_eq!(rebind(dir.path(), "mGBA", "u1", "Game", "Game", "TWO"), Err(Taken));
+        assert_eq!(rebind(dir.path(), "mGBA", "u1", "Game", "Else", "Three"), Err(Taken));
+        assert_eq!(rebind(dir.path(), "mGBA", "u3", "Game", "Game", "Three"), Err(Taken));
+        assert_eq!(text(dir.path()), before);
+    }
+
+    #[test]
+    fn retarget_there_and_back() {
+        let dir = tempfile::tempdir().unwrap();
+        resolve(dir.path(), "mGBA", "old", "Game");
+        let before = text(dir.path());
+        retarget(dir.path(), "mGBA", "old", "new", "Game").unwrap();
+        assert_eq!(row(dir.path(), "mGBA", "new", "Game").as_deref(), Some("Game"));
+        assert_eq!(row(dir.path(), "mGBA", "old", "Game"), None);
+        retarget(dir.path(), "mGBA", "new", "old", "Game").unwrap();
+        assert_eq!(text(dir.path()), before);
+    }
+
+    #[test]
+    fn retarget_needs_a_row_of_the_family_and_a_free_target() {
+        let dir = tempfile::tempdir().unwrap();
+        resolve(dir.path(), "mGBA", "u1", "Game");
+        resolve(dir.path(), "mGBA", "u2", "Game");
+        let before = text(dir.path());
+        assert_eq!(retarget(dir.path(), "mGBA", "u1", "u2", "Game"), Err(Taken));
+        assert_eq!(retarget(dir.path(), "mGBA", "gone", "u3", "Game"), Err(Taken));
+        assert_eq!(retarget(dir.path(), "FCEUmm", "u1", "u3", "Game"), Err(Taken));
+        assert_eq!(text(dir.path()), before);
+    }
+
+    #[test]
+    fn two_hundred_character_stems() {
+        let dir = tempfile::tempdir().unwrap();
+        let stem = "é".repeat(200);
+        let ask = |uri: &str| resolve_with(dir.path(), "mGBA", uri, &stem, Some(&id('c')));
+        assert_eq!(ask("u1"), stem);
+        let (eight, twelve, hashed) = (ask("u2"), ask("u3"), ask("u4"));
+        for (name, tail) in [(&eight, " [cccccccc]".to_owned()),
+            (&twelve, " [cccccccccccc]".to_owned()), (&hashed, suffix("u4"))] {
+            assert_eq!(name.chars().count(), 200, "{name}");
+            assert!(name.ends_with(&tail), "{name}");
+        }
+        claim(dir.path(), "mGBA", "u5", "Game", &"y".repeat(200)).unwrap();
+        rebind(dir.path(), "mGBA", "u5", "Game", &"y".repeat(200), &"z".repeat(200)).unwrap();
+        assert_3_2_0_reads(dir.path());
+    }
+
+    #[test]
+    fn the_3_2_0_parser_reads_what_the_new_functions_write() {
+        let dir = tempfile::tempdir().unwrap();
+        registry(dir.path(), "content://a\tOld\tOld\n");
+        resolve(dir.path(), "mGBA", "u1", "Game");
+        resolve_with(dir.path(), "mGBA", "u2", "Game", Some(&id('d')));
+        assert_3_2_0_reads(dir.path());
+        claim(dir.path(), "mGBA", "u3", "Game", "Game (hacks)").unwrap();
+        assert_3_2_0_reads(dir.path());
+        rebind(dir.path(), "mGBA", "u3", "Game", "Game (hacks)", "Game [dddddddddddd]").unwrap();
+        assert_3_2_0_reads(dir.path());
+        retarget(dir.path(), "mGBA", "u3", "u4", "Game").unwrap();
+        // What a rolled-back 3.2.0 answers: its own row's name, as it is.
+        let old = assert_3_2_0_reads(dir.path());
+        let named: Vec<(&str, &str)> = old.iter()
+            .map(|r| (r.uri.as_str(), r.assigned.as_str())).collect();
+        assert_eq!(named, [("content://a", "Old"), ("u1", "Game"), ("u2", "Game [dddddddd]"),
+            ("u4", "Game [dddddddddddd]")]);
+    }
+
+    #[test]
+    fn unwritable_or_unreadable_storage_changes_nothing() {
+        // Readable as empty, but Saves/ cannot be made: a link to nowhere.
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(dir.path().join("nowhere/at/all"), dir.path().join("Saves"))
+            .unwrap();
+        assert_eq!(claim(dir.path(), "mGBA", "u1", "Game", "Game"), Err(Taken));
+        assert_eq!(resolve_with(dir.path(), "mGBA", "u1", "Game", Some(&id('e'))), "Game");
+        assert!(!dir.path().join("nowhere").exists());
+        // Unreadable: the registry is a folder.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(FILE)).unwrap();
+        assert_eq!(row(dir.path(), "mGBA", "u1", "Game"), None);
+        assert_eq!(claim(dir.path(), "mGBA", "u1", "Game", "Game"), Err(Taken));
+        assert_eq!(rebind(dir.path(), "mGBA", "u1", "Game", "Game", "Two"), Err(Taken));
+        assert_eq!(retarget(dir.path(), "mGBA", "u1", "u2", "Game"), Err(Taken));
+        assert_eq!(resolve_with(dir.path(), "mGBA", "u1", "Game", None), "Game");
+        assert_eq!(std::fs::read_dir(dir.path().join(FILE)).unwrap().count(), 0);
     }
 }
