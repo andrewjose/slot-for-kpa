@@ -17,7 +17,7 @@
 //! which gives the same answer.
 //!
 //! A moved ROM (another folder, or another ROM folder chosen) has a new URI.
-//! After a complete library scan its row follows it ([`moves`], [`retarget`]),
+//! After a complete library scan its row follows it ([`moves`], [`retarget_all`]),
 //! so it keeps its save name.
 //!
 //! Known limit: the registry cannot tell which of two same-stem ROMs made
@@ -335,38 +335,60 @@ pub fn planned_moves(storage: &Path, library: &[LibEntry]) -> Vec<Move> {
     }
 }
 
-/// Gives `old_uri`'s row (of this family and stem) to `new_uri`, keeping its save name; no save file
-/// is touched. False, with nothing changed, when `new_uri` has a row for the stem, when there is no
-/// such row, when a third row of the family holds the name, or on any read or write error.
-pub fn retarget(storage: &Path, core: &str, old_uri: &str, new_uri: &str, stem: &str) -> bool {
-    if !askable(core, old_uri, stem) || !clean(new_uri) {
-        return false;
-    }
-    let family = family(core);
+/// Gives each `old_uri`'s row (of its family and stem) to `new_uri`, keeping its save name, and
+/// moves the private files kept under the ROM's id with it ([`crate::moved_files`]); the saves
+/// themselves stay. One write for all. The answers are in the order of `moves`: false, with nothing
+/// changed, when `new_uri` has a row for the stem, when there is no such row, when a third row of
+/// the family holds the name, or on any read or write error.
+pub fn retarget_all(storage: &Path, moves: &[Move]) -> Vec<bool> {
+    let mut done = vec![false; moves.len()];
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = storage.join(FILE);
-    let Ok(text) = std::fs::read_to_string(&path) else { return false };
+    let Ok(text) = std::fs::read_to_string(&path) else { return done };
     let mut rows = parse(&text);
-    if rows.iter().any(|r| r.uri == new_uri && r.stem == stem) {
-        return false;
+    let files = match crate::moved_files::Index::read(storage) {
+        Ok(files) => files,
+        Err(error) => {
+            eprintln!("slot-konkr: private files unreadable, no save name moved: {error}");
+            return done;
+        }
+    };
+    for (n, Move { core, stem, old_uri, new_uri }) in moves.iter().enumerate() {
+        let Some(own) = retargetable(&rows, core, old_uri, new_uri, stem) else { continue };
+        // The files first: a row without its guards could resume a state older than the save.
+        if let Err(error) = files.carry(old_uri, new_uri) {
+            eprintln!("slot-konkr: private files of a moved ROM not moved: {error}");
+            continue;
+        }
+        rows[own].uri = new_uri.clone();
+        done[n] = true;
     }
-    let Some(own) = rows.iter().position(|r| r.uri == old_uri && r.stem == stem
-        && same_family(&r.family, &family)) else { return false };
+    let moved = || moves.iter().zip(&done).filter(|(_, done)| **done).map(|(m, _)| m);
+    if moved().next().is_none() { return done; }
+    if let Err(error) = slot_store::atomic_write(&path, render(&rows).as_bytes()) {
+        // The next scan ends it: the carried files are noted, the rows are as they were.
+        eprintln!("slot-konkr: moved save names not remembered: {error}");
+        return vec![false; moves.len()];
+    }
+    for m in moved() { files.finish(&m.new_uri); }
+    done
+}
+
+/// The row that may move, by its index.
+fn retargetable(rows: &[Row], core: &str, old_uri: &str, new_uri: &str, stem: &str) -> Option<usize> {
+    if !askable(core, old_uri, stem) || !clean(new_uri)
+        || rows.iter().any(|r| r.uri == new_uri && r.stem == stem) {
+        return None;
+    }
+    let family = family(core);
+    let own = rows.iter().position(|r| r.uri == old_uri && r.stem == stem
+        && same_family(&r.family, &family))?;
     let lower = rows[own].assigned.to_lowercase();
     // A row without a family (first format) meets every family.
     let all = rows[own].family == ANY_FAMILY;
-    if rows.iter().enumerate().any(|(i, r)| i != own && (all || same_family(&r.family, &family))
-        && r.assigned.to_lowercase() == lower) {
-        return false;
-    }
-    rows[own].uri = new_uri.to_owned();
-    match slot_store::atomic_write(&path, render(&rows).as_bytes()) {
-        Ok(()) => true,
-        Err(error) => {
-            eprintln!("slot-konkr: moved save name not remembered: {error}");
-            false
-        }
-    }
+    let held = rows.iter().enumerate().any(|(i, r)| i != own
+        && (all || same_family(&r.family, &family)) && r.assigned.to_lowercase() == lower);
+    (!held).then_some(own)
 }
 
 #[cfg(test)]
@@ -653,6 +675,10 @@ mod tests {
         std::fs::read_to_string(dir.join(FILE)).unwrap()
     }
 
+    fn retarget(dir: &Path, core: &str, old: &str, new: &str, stem: &str) -> bool {
+        retarget_all(dir, &[Move { core: core.into(), ..moved(stem, old, new) }]) == [true]
+    }
+
     fn moved(stem: &str, old: &str, new: &str) -> Move {
         Move { core: "mGBA".into(), stem: stem.into(), old_uri: old.into(), new_uri: new.into() }
     }
@@ -708,6 +734,21 @@ mod tests {
         // A row without a family, wanted by two systems: neither takes it.
         let legacy = parse("old\tGame\tGame\n");
         assert!(moves(&legacy, &[lib("mGBA", "a", "Game"), lib("FCEUmm", "n", "Game")]).is_empty());
+    }
+
+    #[test]
+    fn a_batch_moves_what_it_can_and_the_stale_state_guard_goes_along() {
+        let dir = tempfile::tempdir().unwrap();
+        registry(dir.path(), "handheld\ta\tOne\tOne\nhandheld\tb\tTwo\tTwo\nhandheld\tb2\tTwo\tTwo [11223344]\n");
+        let guard = |uri: &str| dir.path().join("Saves")
+            .join(format!("{}.mgba.state-stale.once", crate::moved_files::rom_id(uri)));
+        std::fs::write(guard("a"), "1").unwrap();
+        std::fs::write(guard("b"), "1").unwrap();
+        let answers = retarget_all(dir.path(), &[moved("One", "a", "a2"), moved("Two", "b", "b2")]);
+        assert_eq!(answers, [true, false]);
+        assert!(guard("a2").exists() && !guard("a").exists());
+        assert!(guard("b").exists() && !guard("b2").exists(), "a refused move moves no file");
+        assert_eq!(peek(dir.path(), "mGBA", "a2", "One"), "One");
     }
 
     #[test]

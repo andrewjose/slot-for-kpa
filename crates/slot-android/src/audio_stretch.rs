@@ -15,6 +15,7 @@ pub(crate) const MAX_SPEED: f64 = 6.0;
 const DECIMATE: usize = 4;
 
 pub(crate) struct Stretcher {
+    /// As asked for, so a caller that compares it builds only one.
     rate: u32,
     /// Output frames per step; the window is twice this.
     hop: usize,
@@ -37,8 +38,8 @@ pub(crate) struct Stretcher {
 }
 
 impl Stretcher {
-    pub(crate) fn new(rate: u32) -> Self {
-        let rate = rate.clamp(8_000, 192_000);
+    pub(crate) fn new(asked: u32) -> Self {
+        let rate = asked.clamp(8_000, 192_000);
         // About 20 ms of window, a multiple of the decimation on both halves.
         let hop = (rate as usize / 100).div_ceil(DECIMATE) * DECIMATE;
         let search = (rate as usize / 200).div_ceil(DECIMATE) * DECIMATE;
@@ -49,7 +50,7 @@ impl Stretcher {
         // nominal place plus a window and two searches beyond it.
         let frames = (MAX_SPEED as usize + 6) * hop + 4 * search;
         Self {
-            rate,
+            rate: asked,
             hop,
             search,
             rise,
@@ -415,6 +416,46 @@ mod tests {
             assert!(queue.len() <= 96_000);
         }
         assert!(dropped > 0);
+    }
+
+    #[test]
+    fn any_rate_is_reported_as_asked_and_takes_sound() {
+        for rate in [0, 1, 7_999, 384_000, u32::MAX] {
+            let mut stretcher = Stretcher::new(rate);
+            assert_eq!(stretcher.rate(), rate, "else it is rebuilt every frame");
+            let mut out = Vec::new();
+            stretcher.process(&vec![5; 100_000], 6.0, &mut out);
+            assert!(!out.is_empty());
+        }
+    }
+
+    /// Full-scale noise, any chunk size and any speed: no panic, no overflow,
+    /// and always room for the next sample.
+    #[test]
+    fn noise_in_any_pieces_at_changing_speeds_stays_in_bounds() {
+        let mut seed = 0x9e37_79b9u32;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        for rate in [8_000, RATE, 48_000, 192_000] {
+            let mut stretcher = Stretcher::new(rate);
+            let mut out = Vec::new();
+            let (mut fed, mut got) = (0, 0);
+            while fed < rate as usize * 6 {
+                let chunk: Vec<i16> = (0..next() as usize % 9_000)
+                    .map(|_| if next() & 1 == 0 { i16::MIN } else { i16::MAX }).collect();
+                let speed = [0.0, 1.25, 1.5, 3.3, 6.0, 99.0][next() as usize % 6];
+                out.clear();
+                stretcher.process(&chunk, speed, &mut out);
+                assert!(stretcher.input.len() < stretcher.input.capacity());
+                fed += chunk.len();
+                got += out.len();
+            }
+            assert!(got > fed / 7 && got < fed, "{rate}: {got} of {fed}");
+        }
     }
 
     #[test]

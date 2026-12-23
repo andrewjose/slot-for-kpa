@@ -108,10 +108,15 @@ internal object SetupFlow {
         f.probe != SetupProbe.Passed -> SetupStep.CHECK
         nameOpen(f) -> if (f.nameTaken == null) SetupStep.CHECK else SetupStep.DEVICE_NAME
         !f.folderReadable -> SetupStep.ROM_FOLDER
-        f.choice == null -> SetupStep.WHAT_TO_GET
+        // A stored choice whose list cannot be read has nothing to queue: that page says so and has the ways on.
+        f.choice == null || (needsListing(f) && f.listing is SetupListing.Failed) -> SetupStep.WHAT_TO_GET
         f.queued && f.romOpen == 0 && f.syncEnded -> SetupStep.DONE
         else -> SetupStep.GO
     }
+
+    /** The stored choice still has to be turned into games, which takes the server's list (a second run has none yet). */
+    private fun needsListing(f: SetupFacts): Boolean =
+        !f.queued && (f.choice == SetupChoice.WITH_SAVES || f.choice == SetupChoice.EVERYTHING)
 
     fun work(f: SetupFacts): SetupWork? = when (step(f)) {
         SetupStep.CHECK -> when (f.probe) {
@@ -120,7 +125,12 @@ internal object SetupFlow {
             else -> null
         }
         SetupStep.WHAT_TO_GET -> if (f.listing == SetupListing.NotAsked) SetupWork.FETCH_LISTING else null
-        SetupStep.GO -> if (f.queued) null else SetupWork.QUEUE
+        SetupStep.GO -> when {
+            f.queued -> null
+            !needsListing(f) || f.listing is SetupListing.Ready -> SetupWork.QUEUE
+            f.listing == SetupListing.NotAsked -> SetupWork.FETCH_LISTING
+            else -> null
+        }
         else -> null
     }
 

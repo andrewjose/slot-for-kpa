@@ -814,21 +814,20 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesMoved(
     env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 
-/// Moves a ROM's row to its new URI; false when refused (see `save_names::retarget`).
+/// Moves the rows of `moves_json` (what `nativeSaveNamesMoved` gave, less what Android refused) to
+/// their new URIs; how many were moved (see `save_names::retarget_all`).
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNameRetarget(
-    mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, core: JString<'_>,
-    old_uri: JString<'_>, new_uri: JString<'_>, stem: JString<'_>,
-) -> jni::sys::jboolean {
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesRetarget(
+    mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, moves_json: JString<'_>,
+) -> jint {
     let get = |env: &mut JNIEnv<'_>, s: &JString<'_>| env.get_string(s).ok()
         .map(|s| s.to_string_lossy().into_owned());
-    let done = match (get(&mut env, &storage), get(&mut env, &core), get(&mut env, &old_uri),
-        get(&mut env, &new_uri), get(&mut env, &stem)) {
-        (Some(storage), Some(core), Some(old), Some(new), Some(stem)) =>
-            crate::save_names::retarget(std::path::Path::new(&storage), &core, &old, &new, &stem),
-        _ => false,
-    };
-    done.into()
+    let (storage, json) = (get(&mut env, &storage), get(&mut env, &moves_json));
+    (|| {
+        let moves: Vec<crate::save_names::Move> = serde_json::from_str(&json?).ok()?;
+        let done = crate::save_names::retarget_all(std::path::Path::new(&storage?), &moves);
+        Some(done.into_iter().filter(|done| *done).count() as jint)
+    })().unwrap_or(0)
 }
 
 /// Readable from the GL renderer without consulting Android preferences.

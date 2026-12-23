@@ -9384,10 +9384,6 @@ impl Engine {
                         // Drop AUDIO's lock before waking its Java writer;
                         // speculative Run-Ahead MUST never supply audio.
                         {
-                            let mut audio = AUDIO.lock().unwrap_or_else(|e| e.into_inner());
-                            // Extracted, host-tested copy of the beta8 FIFO
-                            // policy. The observed dropped-old count never
-                            // changes ordering, capacity or playback timing.
                             let pcm: &[i16] = if ra_sync {
                                 self.ra_resampled.clear();
                                 self.ra_resampler.process(&samples, ra_ratio, &mut self.ra_resampled);
@@ -9407,6 +9403,12 @@ impl Engine {
                                 }
                                 &self.ff_stretched
                             } else { pcm };
+                            // Locked only now: Kotlin's writer never waits for
+                            // the resampler or the stretch.
+                            let mut audio = AUDIO.lock().unwrap_or_else(|e| e.into_inner());
+                            // Extracted, host-tested copy of the beta8 FIFO
+                            // policy. The observed dropped-old count never
+                            // changes ordering, capacity or playback timing.
                             // RETROARCH keeps at most one output buffer
                             // waiting here, so audio can never lag the picture
                             // by more than that even if production runs fast.

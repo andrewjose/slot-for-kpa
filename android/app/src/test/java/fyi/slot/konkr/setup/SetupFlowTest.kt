@@ -48,6 +48,19 @@ class SetupFlowTest {
         at(reopened.copy(probe = SetupProbe.Passed, choice = SetupChoice.NOTHING), SetupStep.GO, SetupWork.QUEUE)
     }
 
+    @Test fun aStoredChoiceReadsTheListBeforeItQueues() {
+        for (choice in listOf(SetupChoice.WITH_SAVES, SetupChoice.EVERYTHING)) {
+            val again = folder.copy(choice = choice)
+            at(again, SetupStep.GO, SetupWork.FETCH_LISTING)
+            at(again.copy(listing = SetupListing.Loading), SetupStep.GO, null)
+            at(again.copy(listing = SetupListing.Failed("x")), SetupStep.WHAT_TO_GET, null)
+            at(again.copy(listing = SetupListing.Ready(offer)), SetupStep.GO, SetupWork.QUEUE)
+        }
+        at(folder.copy(choice = SetupChoice.CHOOSE), SetupStep.GO, SetupWork.QUEUE)
+        // Once handed over, a list that fails later changes nothing.
+        at(going.copy(listing = SetupListing.Failed("x")), SetupStep.GO, null)
+    }
+
     @Test fun serverNeedsAUserAndAnAllowedAddress() {
         for (bad in listOf("", "http://name.example.ts.net", "name.example.ts.net", "https://u:p@name.example.ts.net")) {
             assertEquals(bad, SetupStep.SERVER, SetupFlow.step(server.copy(url = bad)))

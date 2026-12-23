@@ -55,6 +55,13 @@ class SaveNameMovesTest {
         assertTrue(accepted(Fake(), listOf(move.copy(newUri = zip)), mapOf(zip to "Game (USA).zip")).isEmpty())
     }
 
+    @Test fun anUnknownOldFileNameNeedsTheSameContent() {
+        val m = move.copy(oldUri = "content://com.example.cloud/tree/x/document/msf%3A1234")
+        assertTrue(accepted(Fake(), listOf(m)).isEmpty())
+        assertTrue(accepted(Fake(cached = "a", now = "b"), listOf(m)).isEmpty())
+        assertEquals(listOf(m), accepted(Fake(cached = "a", now = "a"), listOf(m)))
+    }
+
     @Test fun theSameFileThroughAnotherFolderMovesThoughItIsStillThere() {
         val nested = uri("primary%3AROMs%2Fgba", "primary:ROMs/gba/Game (USA).gba")
         val m = move.copy(newUri = nested)
@@ -85,6 +92,7 @@ class SaveNameMovesTest {
     @Test fun rustsAnswerIsReadAndTheLibraryCarriesPlainStems() {
         val json = """[{"core":"mGBA","stem":"Game","old_uri":"o","new_uri":"n"}]"""
         assertEquals(listOf(SaveNameMove("mGBA", "Game", "o", "n")), SaveNameMoves.parse(json))
+        assertEquals(listOf(move), SaveNameMoves.parse(SaveNameMoves.json(listOf(move))))
         assertTrue(SaveNameMoves.parse("nope").isEmpty())
         val game = LibraryGame("u", "Set (Disc 1).chd", "chd", "PSX", "PCSX-ReARMed", "Set")
         assertTrue(SaveNameMoves.libraryJson(listOf(game)).contains("\"stem\":\"Set\""))

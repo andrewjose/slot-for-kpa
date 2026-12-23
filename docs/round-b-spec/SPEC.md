@@ -39,7 +39,7 @@ The larger design for same-named ROMs (server owner records, SAME GAME / DIFFERE
 
 Nothing moves (today's behaviour) when any of these holds: the scan was cut short or failed, or a chosen ROM folder cannot be opened; the old ROM's SD card is not mounted; the old document still exists in a still-chosen folder (unless it is the new entry, seen through another folder); the file name differs; more than one library ROM of the family has the stem, or more than one gone row does; a third row of the family holds the assigned name; the old ROM's content identity is cached and the new one differs or cannot be read.
 
-Code: `save_names::moves` / `retarget` (`R/save_names.rs`), `K/saves/SaveNameMoves.kt` (pure gates), `K/saves/android/AndroidSaveNameMoves.kt` (facts), `MainActivity.scanLibrary` / `publishPendingLibraryIfIdle` (the hook). Details: `changes/MOVE.md`.
+Code: `save_names::moves` / `retarget_all` (`R/save_names.rs`), `R/moved_files.rs` (the private files kept under the ROM's id go along), `K/saves/SaveNameMoves.kt` (pure gates), `K/saves/android/AndroidSaveNameMoves.kt` (facts), `MainActivity.scanLibrary` / `publishPendingLibraryIfIdle` (the hook). Details: `changes/MOVE.md`.
 
 ---
 

@@ -3,7 +3,7 @@
 ## STATE (2026-12-23)
 Proposed 3.3.0. Spec: SPEC.md. Integration branch: int/round-b.
 Done, merged, reviewed (GO), CI Checks green: B1 (review fixes af48ad2d), not wired into the app yet.
-Section A is now one small wired fix: a moved ROM keeps its save name (changes/MOVE.md). Not reviewed, not tried on a device. No work packages left for A.
+Section A is now one small wired fix: a moved ROM keeps its save name (changes/MOVE.md). Reviewed (Opus, review 2), not tried on a device. No work packages left for A.
 The larger same-named-ROM design (ownership records, questions, folder-based names) was dropped by the owner; parked at e782059f (A1/A2 code on wp/rb-a1, wp/rb-a2; A3/A4 stopped).
 Still open: Q3-Q6 defaults accepted 2026-12-23. RT and G1 were running when this was written. No release without the owner's go.
 
@@ -18,3 +18,4 @@ Still open: Q3-Q6 defaults accepted 2026-12-23. RT and G1 were running when this
 ## PROGRESS LOG
 - 12-23: spec; A1 b941b6af; A2 4af91617; B1 f702f818; merged f411583d; review af48ad2d.
 - 12-23: owner dropped the same-named-ROM design; section A replaced by the moved-ROM fix, implemented on int/round-b (changes/MOVE.md).
+- 12-23: review 2 (moved-ROM fix, RT, G1): a moved ROM's private files (stale-state guard, own states, Polaroids) now go with its row, one write per batch; stretcher outside the audio lock; a restarted setup reads the list before it queues. G2 must be merged before a test build: until then Library > Set Up From Server does nothing.

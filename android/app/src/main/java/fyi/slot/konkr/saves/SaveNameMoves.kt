@@ -39,7 +39,8 @@ internal object SaveNameMoves {
             if (oldName != null && !oldName.equals(newName, ignoreCase = true)) return@filter false
             if (roms.storageMissing(move.oldUri) || roms.stillThere(move.oldUri)) return@filter false
             val old = roms.cachedIdentity(move.oldUri)
-            old == null || old == roms.identity(move.newUri)
+            // Without the old file name or its content only the title speaks for it: not enough.
+            if (old == null) oldName != null else old == roms.identity(move.newUri)
         }
     }
 
@@ -71,6 +72,16 @@ internal object SaveNameMoves {
         }
     } catch (e: JSONException) {
         emptyList()
+    }
+
+    /** What [parse] reads. */
+    fun json(moves: List<SaveNameMove>): String {
+        val array = JSONArray()
+        for (move in moves) {
+            array.put(JSONObject().put("core", move.core).put("stem", move.stem)
+                .put("old_uri", move.oldUri).put("new_uri", move.newUri))
+        }
+        return array.toString()
     }
 
     /** `[{"core","uri","stem"}]` with each game's plain stem (given as its save stem here). */

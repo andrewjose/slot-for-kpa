@@ -83,6 +83,7 @@ import fyi.slot.konkr.roms.android.RomUi
 import fyi.slot.konkr.saves.cloud.android.CloudUi
 import fyi.slot.konkr.saves.cloud.android.LaunchGo
 import fyi.slot.konkr.saves.SaveNameMove
+import fyi.slot.konkr.saves.SaveNameMoves
 import fyi.slot.konkr.saves.android.AndroidSaveNameMoves
 import android.hardware.input.InputManager
 import android.view.InputDevice
@@ -254,8 +255,9 @@ open class MainActivity : Activity() {
     external fun nativeSaveStemPeek(storage: String, core: String, uri: String, stem: String): String?
     /** After a complete scan: a JSON array of the SaveNames.tsv rows that should follow a moved ROM. Never writes. */
     external fun nativeSaveNamesMoved(storage: String, libraryJson: String): String
-    /** Moves a ROM's row to its new URI, keeping its save name; false when refused, and then nothing changed. */
-    external fun nativeSaveNameRetarget(storage: String, core: String, oldUri: String, newUri: String, stem: String): Boolean
+    /** Moves those rows to their new URIs, keeping the save names, and slot.'s private files of these ROMs with
+     *  them; how many moved. A refused one changes nothing. */
+    external fun nativeSaveNamesRetarget(storage: String, movesJson: String): Int
     /** Library > Saves > Clean Up Save Names, step 1: a JSON array of the games that hold a "Name [hash]" save
      *  name only because ROMs no longer in the library hold the plain one. Never writes. */
     external fun nativeSaveNamesPlan(storage: String, libraryJson: String): String
@@ -4669,6 +4671,8 @@ open class MainActivity : Activity() {
                 // A moved ROM keeps its save name. Looked up here (it reads folders), written
                 // before the library is used: at once when unchanged, else as it is shown.
                 val moves = saveNameMoves.plan(result.json, roots.map { it.uri }, result.truncated)
+                // The ROM folders were changed meanwhile: what is gone is for that scan to say.
+                if (scanSerial.get() != serial) return@execute
                 if (previous != null && RomLibrary.sameIndex(previous, result.json)) {
                     moveSaveNames(moves)
                     Log.i(TAG, "ROM library unchanged: " + result.count +
@@ -4711,10 +4715,10 @@ open class MainActivity : Activity() {
     }
 
     private fun moveSaveNames(moves: List<SaveNameMove>) {
-        for (move in moves) {
-            val done = nativeSaveNameRetarget(filesDir.absolutePath, move.core, move.oldUri, move.newUri, move.stem)
-            Log.i(TAG, "Moved ROM ${move.stem.take(80)}: save name " + if (done) "kept" else "not moved")
-        }
+        if (moves.isEmpty()) return
+        val done = nativeSaveNamesRetarget(filesDir.absolutePath, SaveNameMoves.json(moves))
+        Log.i(TAG, "Moved ROMs: $done of ${moves.size} keep their save name (" +
+            moves.take(20).joinToString { it.stem.take(80) } + ")")
     }
 
     /**
