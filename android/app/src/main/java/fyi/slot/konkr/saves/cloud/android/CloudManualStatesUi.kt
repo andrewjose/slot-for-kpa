@@ -5,6 +5,7 @@ import android.provider.DocumentsContract
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import fyi.slot.konkr.PrivateId
 import fyi.slot.konkr.RetroArchCompression
 import fyi.slot.konkr.RetroArchStorage
 import fyi.slot.konkr.ManualStateLinks
@@ -66,7 +67,7 @@ internal class AndroidLocalManualStates(
 
     private fun linksFile(game: LibraryGame) = File(
         context.filesDir,
-        "Saves/ManualLinks/${RetroArchStorage.romIdentity(game.uri)}.${RetroArchStorage.coreLower(game.core)}.links",
+        "Saves/ManualLinks/${PrivateId.of(game.core, game.saveStem)}.${RetroArchStorage.coreLower(game.core)}.links",
     )
 
     private fun links(game: LibraryGame): Map<String, ManualStateLinks.Link> =

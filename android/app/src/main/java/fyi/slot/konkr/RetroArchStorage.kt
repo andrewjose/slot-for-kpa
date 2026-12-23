@@ -35,7 +35,6 @@ internal object RetroArchStorage {
     internal fun coreLower(core: String) = Systems.keyForFolder(core)
 
     data class Target(
-        val romUri: String,
         val stem: String,
         val core: String,
         val saveLocal: File,
@@ -51,7 +50,8 @@ internal object RetroArchStorage {
         val savesTree: Uri?,
         val statesTree: Uri?,
         val isGba: Boolean,
-        val romIdentity: String,
+        /** [PrivateId] of the core and stem: names slot.'s own files. */
+        val privateId: String,
         val shareGbaSaves: Boolean = false
     )
 
@@ -80,20 +80,19 @@ internal object RetroArchStorage {
         val name = scannedFileName?.takeIf { candidate ->
             candidate.substringAfterLast('.', "").lowercase(Locale.ROOT) in Systems.ROM_EXTENSIONS
         } ?: queryRomName(context, Uri.parse(rawUri))
-        // Two ROMs with one file stem: the later one gets a short hash
-        // (save_names.rs), the same name the native side uses.
+        // The save name (save_names.rs), the same one the native side uses.
         val stem = name.substringBeforeLast('.', name)
             .trim().take(200).let { base ->
                 if (base.isEmpty() || saveStem == null) base else saveStem(base)
             }
         require(stem.isNotEmpty() && stem !in setOf(".", "..") &&
             stem.none { it == '/' || it == '\\' || it.code < 32 })
-        val digest = romIdentity(rawUri)
+        val digest = PrivateId.of(core, stem)
         val prefix = File(context.filesDir, "Saves").apply { mkdirs() }
         val coreFolder = File(prefix, core).apply { mkdirs() }
         val defaultStates = File(File(context.filesDir, "States"), core).apply { mkdirs() }
         val coreLower = coreLower(core)
-        return Target(rawUri, stem, core,
+        return Target(stem, core,
             File(coreFolder, "$stem.srm"),
             File(coreFolder, "$stem.rtc"),
             extraSaveNames(core).map { File(coreFolder, "$stem.$it") },
@@ -120,17 +119,17 @@ internal object RetroArchStorage {
     fun hasCoreAutoState(context: Context, target: Target): Boolean {
         val lower = coreLower(target.core)
         val local = File(context.filesDir,
-            "Saves/${target.romIdentity}.$lower.state")
+            "Saves/${target.privateId}.$lower.state")
         if ((local.isFile && local.length() > 0) ||
             (target.stateImportLocal.isFile && target.stateImportLocal.length() > 0) ||
             (target.stateDefaultLocal.isFile && target.stateDefaultLocal.length() > 0)) {
             return true
         }
         val index = File(context.filesDir,
-            "Saves/${target.romIdentity}.$lower.state-generation.active")
+            "Saves/${target.privateId}.$lower.state-generation.active")
         if (index.isFile) {
             val key = index.readText()
-            if (key.startsWith("${target.romIdentity}.$lower.gen-") &&
+            if (key.startsWith("${target.privateId}.$lower.gen-") &&
                 key.matches(Regex("[a-zA-Z0-9.-]{1,180}")) &&
                 File(context.filesDir, "Saves/$key.state").isFile) return true
         }
@@ -175,15 +174,12 @@ internal object RetroArchStorage {
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
 
-    /** The private name of a ROM: SHA-256 hex of its URI (Target.romIdentity). */
-    internal fun romIdentity(uri: String): String = digestOf(uri.toByteArray(Charsets.UTF_8))
-
     /** Written by Restore or Import (saves/) after they put a save in the
      *  game's save location: the next launch uses that save without asking
-     *  and sets slot.'s resume point aside. One launch only. [core] is the
-     *  core's folder name (mGBA, gpSP, Gambatte...). */
-    internal fun adoptMarker(files: File, romUri: String, core: String): File =
-        File(files, "Saves/${romIdentity(romUri)}.${coreLower(core)}.adopt-folder.once")
+     *  and sets slot.'s resume point aside. One launch only. [id] is the
+     *  game's [PrivateId], [core] the core's folder name (mGBA, gpSP...). */
+    internal fun adoptMarker(files: File, id: String, core: String): File =
+        File(files, "Saves/$id.${coreLower(core)}.adopt-folder.once")
 
     /** The adopt marker's first line when no .srm was in the folder (an import of extras only). */
     internal const val ADOPT_NO_SRM = "none"
@@ -271,8 +267,8 @@ internal object RetroArchStorage {
     /** slot.'s resume point is older than the battery save: the next launch
      *  starts a new state generation (game.rs). For a save written straight
      *  into the private working copy (no save folder). */
-    internal fun markStateStale(files: File, romUri: String, core: String) =
-        stage(File(files, "Saves/${romIdentity(romUri)}.${coreLower(core)}.state-stale.once"),
+    internal fun markStateStale(files: File, id: String, core: String) =
+        stage(File(files, "Saves/$id.${coreLower(core)}.state-stale.once"),
             byteArrayOf(1))
 
     /** With the adopt marker, a folder save slot. would keep back is used. */
@@ -302,9 +298,9 @@ internal object RetroArchStorage {
     private fun defaultStatePrint(files: File, target: Target) =
         syncPrint(files, target.core, target.stem + ".state.auto" + DEFAULT_PRINT)
     private const val DEFAULT_PRINT = ".slot"
-    /** The print of a folder's auto-state that the player chose over slot.'s when choosing the folder ([applyTransfer]). */
+    /** The print of a folder's save or auto-state that the player chose over slot.'s when choosing the folder ([applyTransfer]). */
     private const val CHOSEN_PRINT = ".chosen"
-    private fun importPrintName(target: Target) = "${target.romIdentity}.import"
+    private fun importPrintName(target: Target) = "${target.privateId}.import"
 
     /** Import [state] for the native side, and note which of slot.'s own states it goes before. */
     private fun stageImport(context: Context, target: Target, state: ByteArray) {
@@ -329,7 +325,7 @@ internal object RetroArchStorage {
 
     /** The folder's auto-state will not be resumed at this launch anyway (the same guards as at the end of the import). */
     private fun stateSetAside(context: Context, target: Target): Boolean {
-        val key = File(context.filesDir, "Saves/${target.romIdentity}.${coreLower(target.core)}").path
+        val key = File(context.filesDir, "Saves/${target.privateId}.${coreLower(target.core)}").path
         return File("$key.skip-resume.once").isFile || File("$key.state-stale.once").isFile ||
             (File("$key.state-export-protected").isFile && !retroArchAutoIsNewer(context, target))
     }
@@ -349,11 +345,13 @@ internal object RetroArchStorage {
      *  still has what slot. last synced, so slot.'s own save is the newer one
      *  (an export that failed, after a Link trade for example).
      *  [uncopied]: [own] was written after slot. last saw the folder's and
-     *  never reached it ([FolderCopies]): never replaced without asking. */
+     *  never reached it ([FolderCopies]): never replaced without asking.
+     *  [elsewhere]: slot. last saw this save in another folder, so it cannot
+     *  tell which of two different ones is the newer: asked, state or not. */
     internal fun folderSaveAction(
         folder: ByteArray?, own: ByteArray?, last: String?, resumable: Boolean,
         stateOutside: Boolean, shared: Boolean = false, journal: ByteArray? = null,
-        uncopied: Boolean = false
+        uncopied: Boolean = false, elsewhere: Boolean = false
     ): FolderSaveAction {
         if (folder == null) return FolderSaveAction.NONE
         if (last != null) {
@@ -369,6 +367,8 @@ internal object RetroArchStorage {
             return FolderSaveAction.NONE
         } else if (shared && journal != null && sameGbaRam(folder, journal)) {
             return FolderSaveAction.NONE
+        } else if (elsewhere && own != null) {
+            return FolderSaveAction.ASK
         }
         return if (resumable && !stateOutside) FolderSaveAction.ASK else FolderSaveAction.NONE
     }
@@ -377,7 +377,7 @@ internal object RetroArchStorage {
     private fun hasResumePoint(context: Context, target: Target, folderState: () -> ByteArray?): Boolean {
         val saves = File(context.filesDir, "Saves")
         val lower = coreLower(target.core)
-        val id = target.romIdentity
+        val id = target.privateId
         if (File(saves, "$id.$lower.skip-resume.once").isFile ||
             File(saves, "$id.$lower.state-stale.once").isFile) return false
         if (target.statesTree == null && target.stateDefaultLocal.isFile) return true
@@ -415,7 +415,7 @@ internal object RetroArchStorage {
         // marker naming that state and the save it was taken with. PAIRED: the save in use is
         // that save, so the state resumes even though the save was just restored; UNPAIRED: the
         // save in use is another one, so the state is set aside and the game boots from its save.
-        val cloudMarker = File(guardRoot, "${target.romIdentity}.$coreLower.cloud-state.once")
+        val cloudMarker = File(guardRoot, "${target.privateId}.$coreLower.cloud-state.once")
         val cloudMarkerBytes = if (cloudMarker.isFile) try { cloudMarker.readBytes() } catch (_: Exception) { null } else null
         fun dropCloudMarker() {
             if (cloudMarker.isFile && !cloudMarker.delete()) Log.w(TAG, "Cloud state marker not cleared")
@@ -442,7 +442,7 @@ internal object RetroArchStorage {
         val ownPrivate = target.saveLocal.takeIf { it.isFile }?.readBytes()
         // Restore or Import put this save there: use it, without asking, but only while the
         // folder still holds the save they wrote (its hash is in the marker).
-        val adoptFile = adoptMarker(files, target.romUri, target.core)
+        val adoptFile = adoptMarker(files, target.privateId, target.core)
         val adoptBytes = if (adoptFile.isFile) readAdoptMarker(adoptFile) else null
         val folderSave = target.savesTree?.let { root ->
             val there = readNamed(context, root, target.core, saveName, MAX_SAVE)
@@ -550,6 +550,11 @@ internal object RetroArchStorage {
         }
         val asked = stateUse == FolderCopies.StateUse.ASK
         var saveUncopied = false
+        // Last seen in another folder, and not one the player just took over the other when choosing this folder.
+        val elsewhere = saveTree != null && folderSave != null &&
+            lastSynced(files, saveTree, target.core, saveName) == null &&
+            lastSyncedAnywhere(files, target.core, saveName) != null &&
+            lastSynced(files, saveTree, target.core, saveName + CHOSEN_PRINT) != digestOf(folderSave)
         val found = if (saveTree == null) FolderSaveAction.NONE else {
             val savePrint = lastSynced(files, saveTree, target.core, saveName)
             val journal = if (shared) sharedFiles(context, target).first.takeIf { it.isFile }?.readBytes()
@@ -561,14 +566,14 @@ internal object RetroArchStorage {
             // the state is read only when it did.
             val changed = folderSaveAction(folderSave, ownPrivate, savePrint,
                 resumable = true, stateOutside = false, shared = shared, journal = journal,
-                uncopied = saveUncopied)
+                uncopied = saveUncopied, elsewhere = elsewhere)
             if (changed != FolderSaveAction.ASK) changed else folderSaveAction(
                 folderSave, ownPrivate, savePrint,
                 asked || hasResumePoint(context, target) { stateRead.value },
                 stateOutside = !adopt && FolderCopies.bringsItsSave(stateUse) {
                     stateOutside.value && folderState.value != null
                 },
-                shared = shared, journal = journal, uncopied = saveUncopied)
+                shared = shared, journal = journal, uncopied = saveUncopied, elsewhere = elsewhere)
         }
         val action = adoptAction(found, adopt)
         // A restored or downloaded save is used without asking, but not over
@@ -581,7 +586,7 @@ internal object RetroArchStorage {
         if (stateUse != FolderCopies.StateUse.FOLDER) {
             when (if (action == FolderSaveAction.ASK) choice else folderChoice) {
                 FolderSaveChoice.USE_FOLDER -> {
-                    stage(File(guardRoot, "RetroArchBackups/${target.romIdentity}.$coreLower." +
+                    stage(File(guardRoot, "RetroArchBackups/${target.privateId}.$coreLower." +
                         "${System.currentTimeMillis()}.slot.state.auto"), ownExport.readBytes())
                     stateUse = FolderCopies.StateUse.FOLDER
                 }
@@ -608,13 +613,13 @@ internal object RetroArchStorage {
                         val stamp = System.currentTimeMillis()
                         stage(File(guardRoot, "FolderBackups/${target.core}/${target.stem}.$stamp.srm"), it)
                     }
-                    if ((saveUncopied || asked) && !adopt && stateOutside.value && folderState.value != null) {
+                    if ((saveUncopied || asked || elsewhere) && !adopt && stateOutside.value && folderState.value != null) {
                         Log.i(TAG, "Folder save and its own auto-state chosen for ${target.core}/${target.stem}")
                     } else if (cloudState(folderSave) == fyi.slot.konkr.saves.cloud.StateMarker.Verdict.PAIRED) {
                         Log.i(TAG, "Cloud save and the cloud state taken with it: resuming that state " +
                             "for ${target.core}/${target.stem}")
                     } else {
-                        stage(File(guardRoot, "${target.romIdentity}.$coreLower.state-stale.once"),
+                        stage(File(guardRoot, "${target.privateId}.$coreLower.state-stale.once"),
                             byteArrayOf(1))
                         Log.i(TAG, "Folder save chosen for ${target.core}/${target.stem}; slot.'s resume point set aside")
                     }
@@ -664,7 +669,7 @@ internal object RetroArchStorage {
             if (saveTree == null && ownPrivate != null &&
                 hasResumePoint(context, target) { stateRead.value } &&
                 cloudState(ownPrivate) != fyi.slot.konkr.saves.cloud.StateMarker.Verdict.PAIRED) {
-                markStateStale(files, target.romUri, target.core)
+                markStateStale(files, target.privateId, target.core)
             }
             if (!adoptFile.delete() && adoptFile.exists()) {
                 Log.w(TAG, "Adopt marker not cleared: ${adoptFile.name}")
@@ -676,7 +681,7 @@ internal object RetroArchStorage {
         val cloudVerdict = cloudState(if (keepSlotSave || folderSave == null) ownPrivate else folderSave)
         if (stateUse != FolderCopies.StateUse.OWN &&
             cloudVerdict == fyi.slot.konkr.saves.cloud.StateMarker.Verdict.UNPAIRED) {
-            markStateStale(files, target.romUri, target.core)
+            markStateStale(files, target.privateId, target.core)
             Log.i(TAG, "Cloud state set aside: the save in use is not the one it was taken with")
         }
         target.savesTree?.let { root ->
@@ -757,11 +762,11 @@ internal object RetroArchStorage {
         // guard will keep the original external auto-state unchanged.
         // Do not even restage an existing private import during this launch.
         val skipped = File(guardRoot,
-            "${target.romIdentity}.$coreLower.skip-resume.once").isFile ||
+            "${target.privateId}.$coreLower.skip-resume.once").isFile ||
             // Saved in-game, then ejected without a state: the auto-state is older.
-            File(guardRoot, "${target.romIdentity}.$coreLower.state-stale.once").isFile
+            File(guardRoot, "${target.privateId}.$coreLower.state-stale.once").isFile
         val stateProtected = File(guardRoot,
-            "${target.romIdentity}.$coreLower.state-export-protected").isFile
+            "${target.privateId}.$coreLower.state-export-protected").isFile
         // A state put in the folder since slot. last saw it, whatever its date
         // (a copy keeps the original's): RetroArch played on, or the player
         // pasted one (issue #116). Dates only before slot. kept a print.
@@ -780,7 +785,7 @@ internal object RetroArchStorage {
             // RetroArch played this game after slot.'s protected state: its
             // auto-state is the newest progress, so resume and sync it again.
             // slot.'s own state stays in its private generation.
-            check(File(guardRoot, "${target.romIdentity}.$coreLower.state-export-protected").delete()) {
+            check(File(guardRoot, "${target.privateId}.$coreLower.state-export-protected").delete()) {
                 "Cannot lift the RetroArch auto-state guard"
             }
             Log.i(TAG, "RetroArch auto-state is newer than the protected one; syncing it again")
@@ -806,7 +811,7 @@ internal object RetroArchStorage {
                 // A cloud state that cannot be read: slot.'s own older state may not go with the
                 // save in use either, so boot from the save (never roll it back).
                 if (cloudVerdict != fyi.slot.konkr.saves.cloud.StateMarker.Verdict.NONE) {
-                    markStateStale(files, target.romUri, target.core)
+                    markStateStale(files, target.privateId, target.core)
                 }
             }
         } else {
@@ -916,7 +921,7 @@ internal object RetroArchStorage {
         // two sync as usual, like RetroArch itself.
         val lower = coreLower(target.core)
         val guard = File(context.filesDir,
-            "Saves/${target.romIdentity}.$lower.state-export-protected")
+            "Saves/${target.privateId}.$lower.state-export-protected")
         val guarded = guard.isFile
         val export = activeExport(context, target)
         if (export.isFile) {
@@ -957,9 +962,9 @@ internal object RetroArchStorage {
     private fun activeExport(context: Context, target: Target): File {
         val lower = coreLower(target.core)
         val saves = File(context.filesDir, "Saves")
-        val key = File(saves, "${target.romIdentity}.$lower.state-generation.active")
+        val key = File(saves, "${target.privateId}.$lower.state-generation.active")
             .takeIf(File::isFile)?.readText()
-            ?.takeIf { it.startsWith("${target.romIdentity}.$lower.gen-") &&
+            ?.takeIf { it.startsWith("${target.privateId}.$lower.gen-") &&
                 it.matches(Regex("[a-zA-Z0-9.-]{1,180}")) }
         return key?.let { File(saves, "$it.retroarch-export.state.auto") } ?: target.stateExportLocal
     }
@@ -971,7 +976,7 @@ internal object RetroArchStorage {
         val old = stateDir(context, target).read(name) ?: return
         val lower = coreLower(target.core)
         stage(File(context.filesDir, "Saves/RetroArchBackups/" +
-            "${target.romIdentity}.$lower.${System.currentTimeMillis()}.state.auto"), old)
+            "${target.privateId}.$lower.${System.currentTimeMillis()}.state.auto"), old)
     }
 
     /** True when RetroArch saved this game's .state.auto after slot.'s
@@ -1022,8 +1027,8 @@ internal object RetroArchStorage {
 
     private fun sharedFiles(context: Context, target: Target): Pair<File, File> {
         val root = File(context.filesDir, "Saves/SharedGBA").apply { mkdirs() }
-        val snapshot = File(root, target.romIdentity + ".srm")
-        val loaded = File(root, target.romIdentity + ".loaded.srm")
+        val snapshot = File(root, target.privateId + ".srm")
+        val loaded = File(root, target.privateId + ".loaded.srm")
         return snapshot to loaded
     }
 
@@ -1118,7 +1123,7 @@ internal object RetroArchStorage {
         require(target.isGba && target.shareGbaSaves) { "Sharing disabled" }
         require(chosenCore == "mGBA" || chosenCore == "gpSP") { "Invalid core selection" }
         val root = File(context.filesDir, "Saves/SharedGBA")
-        val journal = File(root, "${target.romIdentity}.srm")
+        val journal = File(root, "${target.privateId}.srm")
         val privateFiles = listOf(
             File(context.filesDir, "Saves/mGBA/${target.stem}.srm"),
             File(context.filesDir, "Saves/gpSP/${target.stem}.srm")
@@ -1149,7 +1154,7 @@ internal object RetroArchStorage {
         val canonical = gbaRamAtSize(chosen, 131072)
             ?: error("Selected SRAM contains data beyond supported capacity")
 
-        val backupDir = File(root, "Conflicts/${target.romIdentity}/" +
+        val backupDir = File(root, "Conflicts/${target.privateId}/" +
             "choice-${System.currentTimeMillis()}-${System.nanoTime()}")
         check(backupDir.mkdirs()) { "Cannot allocate immutable SRAM recovery generation" }
         fun record(name: String, data: ByteArray?) {
@@ -1203,7 +1208,7 @@ internal object RetroArchStorage {
             for (core in cores) {
                 val lower = coreLower(core)
                 stage(File(context.filesDir,
-                    "Saves/${target.romIdentity}.$lower.skip-resume.once"), byteArrayOf(1))
+                    "Saves/${target.privateId}.$lower.skip-resume.once"), byteArrayOf(1))
             }
             stage(File(backupDir, "committed"), "validated".toByteArray())
         } catch (e: Exception) {
@@ -1318,7 +1323,7 @@ internal object RetroArchStorage {
             // A stale per-core .state.auto must NEVER roll back a newer SRAM
             // imported from the other emulator.
             val lower = coreLower(target.core)
-            val marker = File(context.filesDir, "Saves/${target.romIdentity}.$lower.skip-resume.once")
+            val marker = File(context.filesDir, "Saves/${target.privateId}.$lower.skip-resume.once")
             stage(marker, byteArrayOf(1))
         }
     }
@@ -1519,7 +1524,7 @@ internal object RetroArchStorage {
             ?: LocalStateDir(requireNotNull(target.stateDefaultLocal.parentFile))
 
     private fun linksFile(context: Context, target: Target) = File(context.filesDir,
-        "Saves/ManualLinks/${target.romIdentity}.${coreLower(target.core)}.links")
+        "Saves/ManualLinks/${target.privateId}.${coreLower(target.core)}.links")
 
     private fun readLinks(context: Context, target: Target) = linksFile(context, target)
         .takeIf(File::isFile)?.let { ManualStateLinks.parse(it.readText()) } ?: emptyMap()
@@ -1530,7 +1535,7 @@ internal object RetroArchStorage {
     /** Where slot. finds RetroArch's manual states for the next launch:
      *  <stamp>.rastate (uncompressed) and <stamp>.png, made into Polaroids. */
     private fun manualImports(context: Context, target: Target) = File(context.filesDir,
-        "Saves/ManualImports/${target.romIdentity}.${coreLower(target.core)}")
+        "Saves/ManualImports/${target.privateId}.${coreLower(target.core)}")
 
     /** Bring every manual state RetroArch wrote since the last sync into the
      *  Polaroids. A state RetroArch deleted leaves its Polaroid alone. */
@@ -1922,8 +1927,8 @@ internal object RetroArchStorage {
                 } else {
                     writeSaf(context, plan.root, item.core, "${item.name}.slot-$stamp", bytes,
                         item.state, createOnly = true, backup = false)
-                    // The next launch need not ask again which state it is.
-                    if (item.name.endsWith(".state.auto")) {
+                    // The next launch need not ask again which one it is.
+                    if (item.name.endsWith(".state.auto") || item.name.endsWith(".srm")) {
                         readNamed(context, plan.root, item.core, item.name, MAX_STATE)?.let {
                             rememberSynced(context.filesDir, plan.root.toString(), item.core, item.name + CHOSEN_PRINT, it)
                         }

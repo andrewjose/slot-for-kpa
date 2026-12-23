@@ -2290,8 +2290,8 @@ internal class CloudUi(
             return ok
         }
         val discs = discNames()
-        val matches = pullWanted.match(library.games) { discs[it.uri].orEmpty() }
-        val games = matches.flatMap { it.games }.distinctBy { it.uri }
+        val matches = pullWanted.match(library.copies) { discs[it.uri].orEmpty() }
+        val games = matches.flatMap { it.games }.distinctBy { it.primaryKey }
         if (games.isEmpty()) {
             CloudStatusHub.machine.wantedLooked(failed = false)
             wantedOpen = 0
@@ -2304,9 +2304,9 @@ internal class CloudUi(
         if (stateReport != null) report.settled.retainAll(stateReport.settled)
         pullWanted.settle(matches, report)
         val left = pullWanted.entries().toSet()
-        val waiting = report.held.mapTo(HashSet()) { it.uri }
+        val waiting = report.held.mapTo(HashSet()) { it.primaryKey }
         wantedOpen = matches.count { m ->
-            m.entry in left && m.games.none { it.uri in waiting || prefs.isPaused(it.core, it.saveStem) || states.sharedGba(it) }
+            m.entry in left && m.games.none { it.primaryKey in waiting || prefs.isPaused(it.core, it.saveStem) || states.sharedGba(it) }
         }
         val titles = report.restored.map { it.title }
         savesRestored += report.restored.size

@@ -1,7 +1,7 @@
 package fyi.slot.konkr.saves
 
 /**
- * One game of the player's library as the save code sees it. The glue (AndroidSaves) builds
+ * One ROM of the player's library as the save code sees it. The glue (AndroidSaves) builds
  * these from the ROM cache.
  *
  * @property uri the ROM's document URI (identity; differs between devices).
@@ -10,8 +10,10 @@ package fyi.slot.konkr.saves
  * @property platform the platform name as Systems uses it ("GBA").
  * @property core the save folder name of the core that runs it: the folder under Saves/
  *   ("mGBA", "Geolith", "Beetle NeoPop"), NOT the libretro key.
- * @property saveStem the stem its saves have: the ROM's stem, or "Stem [xxxxxxxx]" when the
- *   SaveNames registry gave the plain name to another ROM.
+ * @property saveStem the stem its saves have: the ROM's stem wherever the file is, with a tag
+ *   ("Stem [GBA]") when another system has that name in the same folders, or an older version's
+ *   "Stem [xxxxxxxx]" until Clean Up Save Names (save_names.rs).
+ * @property plainStem the stem the ROM file gives, before that.
  */
 internal data class LibraryGame(
     val uri: String,
@@ -20,6 +22,7 @@ internal data class LibraryGame(
     val platform: String,
     val core: String,
     val saveStem: String,
+    val plainStem: String = filename.substringBeforeLast('.', filename).trim().take(200),
 ) {
     /** The ROM's file name without its extension. */
     val romStem: String get() = filename.substringBeforeLast('.')
@@ -40,30 +43,45 @@ internal data class LibraryGame(
 /** A loose save file found beside a ROM, and the library games its name can belong to. */
 internal data class LooseMatch(val stem: String, val ext: String, val games: List<LibraryGame>)
 
-/** Lookup tables over the library. Names compare without case (the save folder may be case-insensitive). */
-internal class LibraryIndex(val games: List<LibraryGame>) {
-    private val bySaveStem: Map<String, List<LibraryGame>> =
-        games.groupBy { it.saveStem.lowercase() }
-    private val byRomStem: Map<String, List<LibraryGame>> =
-        games.groupBy { it.romStem.lowercase() }
+/**
+ * Lookup tables over the library. Names compare without case (the save folder may be case-insensitive).
+ *
+ * [copies] is every ROM. Several can be one game, with one save; [games] has one of them for each save, the first.
+ */
+internal class LibraryIndex(val copies: List<LibraryGame>) {
     private val byCoreStemMap: Map<Pair<String, String>, LibraryGame> =
         LinkedHashMap<Pair<String, String>, LibraryGame>().also { map ->
-            for (game in games) {
-                map.putIfAbsent(game.core.lowercase() to game.saveStem.lowercase(), game)
-            }
+            for (game in copies) map.putIfAbsent(saveOf(game), game)
         }
+    val games: List<LibraryGame> = byCoreStemMap.values.toList()
+    private val bySaveStem: Map<String, List<LibraryGame>> =
+        copies.groupBy { it.saveStem.lowercase() }
+    private val byRomStem: Map<String, List<LibraryGame>> =
+        copies.groupBy { it.romStem.lowercase() }
     private val byUriMap: Map<String, LibraryGame> =
         LinkedHashMap<String, LibraryGame>().also { map ->
-            for (game in games) map.putIfAbsent(game.uri, game)
+            for (game in copies) map.putIfAbsent(game.uri, game)
         }
 
+    private fun saveOf(game: LibraryGame) = game.core.lowercase() to game.saveStem.lowercase()
+
+    /** The entries of [games] that stand for [copies]. */
+    private fun games(copies: List<LibraryGame>): List<LibraryGame> = copies.map { byCoreStemMap.getValue(saveOf(it)) }.distinct()
+
     /** Every game whose save stem is [stem]. */
-    fun byStem(stem: String): List<LibraryGame> = bySaveStem[stem.lowercase()].orEmpty()
+    fun byStem(stem: String): List<LibraryGame> = games(bySaveStem[stem.lowercase()].orEmpty())
+
+    /** Every ROM whose saves are named [stem] in the folders of [core]'s save family. */
+    fun copiesOf(core: String, stem: String): List<LibraryGame> {
+        val cores = SaveNameCleanup.familyFolders(core)
+        return bySaveStem[stem.lowercase()].orEmpty().filter { it.core in cores }
+    }
 
     /** The game that uses [stem] in [core]'s folder (core name compared without case). */
     fun byCoreStem(core: String, stem: String): LibraryGame? =
         byCoreStemMap[core.lowercase() to stem.lowercase()]
 
+    /** The ROM at [uri], also when another copy stands for its save in [games]. */
     fun byUri(uri: String): LibraryGame? = byUriMap[uri]
 
     /**
@@ -77,14 +95,13 @@ internal class LibraryIndex(val games: List<LibraryGame>) {
         val lower = name.stem.lowercase()
         val hits = bySaveStem[lower].orEmpty().ifEmpty { byRomStem[lower].orEmpty() }
         if (hits.isEmpty()) return null
-        return LooseMatch(name.stem, name.ext, hits)
+        return LooseMatch(name.stem, name.ext, games(hits))
     }
 
     /**
      * [matchLoose] for a file in one ROM folder: only games whose ROM document sits in that
      * folder ([here]) count, so "Zelda.srm" beside the SNES ROMs never goes into the Game Boy
-     * Zelda in another folder, and "Game.srm" beside the second of two same-named ROMs belongs
-     * to that second one. Save stems are tried first, then ROM stems, each among [here]'s games.
+     * Zelda in another folder. Save stems are tried first, then ROM stems, each among [here]'s games.
      * Null when [fileName] is not a save name or no game in the whole library has that name;
      * an EMPTY [LooseMatch.games] means the name fits games only in other folders (the caller
      * counts it and leaves it out).
@@ -96,7 +113,7 @@ internal class LibraryIndex(val games: List<LibraryGame>) {
         val byRom = byRomStem[lower].orEmpty()
         if (bySave.isEmpty() && byRom.isEmpty()) return null
         val hits = bySave.filter(here).ifEmpty { byRom.filter(here) }
-        return LooseMatch(name.stem, name.ext, hits)
+        return LooseMatch(name.stem, name.ext, games(hits))
     }
 }
 

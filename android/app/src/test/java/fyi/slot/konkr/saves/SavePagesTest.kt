@@ -121,7 +121,7 @@ class SavePagesTest {
     }
 
     @Test fun cleanUpChoiceStartsOnBack() {
-        val item = SaveNameCleanup.Item(game, SaveNameCleanup.Fix("GBA", "u", "G", "G [1]", "G", emptyList()), emptyList(), true)
+        val item = SaveNameCleanup.Item(game, SaveNameCleanup.Fix("GBA", "u", "u", "G", "G [1]", "G"), emptyList(), true)
         val content = SavePages.cleanUpChoice(item, { "t" }) {}.content()
         assertEquals(listOf("USE THE CODE-NAME COPY", "KEEP THE PLAIN COPY", "KEEP BOTH", "BACK"), labels(content))
         assertEquals("BACK", selected(content))

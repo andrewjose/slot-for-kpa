@@ -453,6 +453,48 @@ class CloudSyncTest {
         return dev
     }
 
+    /** Two copies of a game in two ROM folders: one save, in the home folder, whichever copy was played. */
+    @Test fun theSecondCopysProgressIsSentAndNoOlderSaveComesBack() {
+        val d = Device()
+        d.local("s1", t0 - 10_000)
+        d.done(d.syncAll(confirmed = true))
+        val copy = d.game.copy(uri = "content://roms2/Game.gba")
+        d.games.add(copy)
+        d.locator.map[copy.uri] = d.locator.map.getValue(d.game.uri)
+        // The other folder still has an old save of that name: nothing reads it.
+        d.folder.put("other/mGBA/Game.srm", "s0".toByteArray(), t0 + 90_000)
+        d.now = t0 + 60_000
+        d.local("s2")
+        assertEquals(copy, d.library().byUri(copy.uri))
+        assertTrue(d.done(d.sync.syncGame(d.library().byUri(copy.uri)!!)).conflicts.isEmpty())
+        assertEquals("s2", d.remoteText())
+        repeat(2) {
+            d.now += 60_000
+            assertTrue(d.done(d.syncAll()).conflicts.isEmpty())
+            assertEquals("s2" to "s2", d.localText() to d.remoteText())
+        }
+    }
+
+    /** Clean Up renamed a coded save to a name the cloud has: asked, and the coded file on the server stays. */
+    @Test fun aCleanedUpNameIsAskedAboutAndTheCodedCloudFileStays() {
+        val d = Device()
+        val coded = d.game.copy(uri = "content://roms2/Game.gba", saveStem = "Game [1a2b3c4d]")
+        d.games[0] = coded
+        d.locator.map[coded.uri] = d.locator.map.getValue(d.game.uri)
+        d.local("mine", t0 - 10_000, coded)
+        d.done(d.syncAll(confirmed = true))
+        d.remote("theirs", t0 - 5_000)
+        // The name is switched: the file is copied, the plain name has no base (SaveBackupsCloud.nameCleaned).
+        d.games[0] = coded.copy(saveStem = "Game")
+        for (mtime in listOf(t0 - 10_000, t0 + 90_000)) {
+            d.local("mine", mtime)
+            val report = d.done(d.syncAll())
+            assertEquals(1, report.conflicts.size)
+            assertEquals("mine" to "theirs", d.localText() to d.remoteText())
+        }
+        assertEquals("mine", d.remoteText(coded))
+    }
+
     @Test fun keepCloud() {
         val dev = conflicted()
         assertEquals(ResolveResult.Done, dev.sync.resolve(dev.sync.pendingConflicts()[0], Resolution.KeepCloud))

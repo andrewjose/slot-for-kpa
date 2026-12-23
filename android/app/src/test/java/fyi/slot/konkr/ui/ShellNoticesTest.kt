@@ -9,6 +9,7 @@ class ShellNoticesTest {
     private val name = "A very long folder name that would never fit on one line of a notice"
 
     private val problems = listOf(
+        n.oldSaveNames(1), n.oldSaveNames(99999),
         n.starNotSaved(), n.appNotOpened(), n.noHomeChooser(), n.raNotOpened(), n.appsNotOpened(), n.storeNotOpened(),
         n.saveCopyFailed(), n.saveFolderUnreadable(), n.romFolderReadOnly(), n.ejectFirst(),
         n.settingNotSaved(), n.settingsBackupFailed(), n.downloadFailed(name), n.folderAlreadyInLibrary(),

@@ -26,6 +26,9 @@ internal data class RomFolderState(val folders: List<String>, val hasAll: Boolea
 /** A release the Previous Versions page offers. */
 internal data class VersionRow(val key: String, val label: String, val date: String)
 
+/** A save of a game with copies in several folders: where it is and when it was written. */
+internal data class SaveSide(val folder: String, val time: String)
+
 /** What a folder copy did (RetroArchStorage's counts). */
 internal data class CopyCounts(val moved: Int, val replaced: Int, val kept: Int, val failed: Int)
 
@@ -64,6 +67,13 @@ internal object ShellPages {
             body(ShellText.FOLDER_SAVE_CHANGED)
             action("USE THE FOLDER'S SAVE") { useFolder() }
             action("RESUME WHERE YOU LEFT OFF") { resume() }
+        }
+
+    /** Two copies of a game, each with a save in its own folder: one is used for both. B starts nothing. */
+    fun saveHome(sides: List<SaveSide>, use: (Int) -> Unit) =
+        SlotPage.question("save-home", "ONE GAME, TWO SAVES") {
+            body(ShellText.SAVE_HOME)
+            sides.forEachIndexed { i, side -> action(side.folder, value = side.time, key = "$i") { use(i) } }
         }
 
     fun coreState(core: String, cancel: () -> Unit, inGameSave: () -> Unit, state: () -> Unit) =

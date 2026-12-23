@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves
 
+import fyi.slot.konkr.Systems
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -8,10 +9,10 @@ import java.io.IOException
 /**
  * Library > Saves > Clean Up Save Names.
  *
- * SaveNames.tsv never forgets a ROM, so a game whose plain save name was once taken by a ROM that
- * has since been moved or deleted keeps a "Name [1a2b3c4d]" save name forever (and then does not
- * match the same game on another device). The Rust side ([plan]) finds the games that only have
- * the hashed name because of such absent ROMs; this class does the file part:
+ * Up to 3.2.0 a second ROM with a file name (another folder, or the same ROM moved) got the save name
+ * "Name [1a2b3c4d]". The save name is the ROM's file name now, wherever it is; a game that has such a coded
+ * name keeps it until this. The Rust side ([plan]) finds them, and the coded saves of ROMs that are gone; this
+ * class does the file part:
  *
  *  - [preview] asks for the plan and checks, per game, whether anything already exists under the
  *    plain name in ANY folder that can hold it: saves in the save folder or slot.'s private
@@ -45,8 +46,18 @@ internal class SaveNameCleanup(
     /** 3.0.20 (K): log lines (folders read, each game's verdict, why it is blocked). No credentials ever reach here. */
     private val log: (String) -> Unit = {},
     /** 5a: the family's OTHER system folders (saves "with the ROMs"): [Place.checkOnly] places, looked at, never written. */
-    private val siblings: (LibraryGame, Fix) -> List<Place> = { _, _ -> emptyList() },
+    private val siblings: (LibraryGame) -> List<Place> = { emptyList() },
+    private val homes: Homes = object : Homes {},
 ) {
+    /** The save folder that every copy of a game shares when saves go with the ROMs ([SaveHomes]). */
+    interface Homes {
+        /** The saves under the plain name are in another copy's folder, not in [game]'s own. */
+        fun apart(game: LibraryGame, fix: Fix): Boolean = false
+
+        /** Just before the name is switched: the plain name's home is the folder of the side that won. */
+        fun settle(game: LibraryGame, fix: Fix, codedWins: Boolean) {}
+    }
+
     /**
      * A folder that can hold a game's files. [states] picks the state-file naming rule; [core] is
      * the save folder name of the core whose files live there (its extras, such as Geolith's .nv,
@@ -65,14 +76,21 @@ internal class SaveNameCleanup(
         fun key(name: String) = "${store.identity.ifEmpty { label }}|$dir/$name"
     }
 
-    /** What the native planner returns for one game. */
+    /** What the native planner returns for one coded save (save_names.rs `Fix`). */
     data class Fix(
         val family: String,
+        /** The library game it belongs to. */
         val uri: String,
+        /** The ROM the coded name was given to: [uri], or one that is gone. */
+        val rowUri: String,
         val stem: String,
         val hashed: String,
+        /** The name it gets: the plain stem, or "Name [GBA]" when another system has that. */
         val plain: String,
-        val stale: List<String>,
+        /** slot. has states of its own under [plain] already. */
+        val taken: Boolean = false,
+        /** Told to [apply]: the coded save goes on, so slot.'s own files of it go along. */
+        val codedWins: Boolean = false,
     )
 
     /** [overwrite]: [to] is a leftover of ours from an earlier run (journal): replaced by a fresh copy. */
@@ -123,9 +141,6 @@ internal class SaveNameCleanup(
     class Preview(val items: List<Item>) {
         val ready: List<Item> get() = items.filter { !it.blocked }
         val needsChoice: List<Item> get() = items.filter { it.blocked }
-
-        /** How many forgotten ROMs the ready games would drop. */
-        val forgotten: Int get() = ready.flatMap { it.fix.stale }.toSet().size
     }
 
     class Result(
@@ -136,13 +151,15 @@ internal class SaveNameCleanup(
         val gameRunning: Boolean = false,
     )
 
+    /** @param games every copy of the library ([LibraryIndex.copies]). */
     fun preview(games: List<LibraryGame>): Preview {
         val fixes = parseFixes(plan(libraryJson(games)))
-        log("clean up: the planner found ${fixes.size} game(s) with a code in the save name only because of forgotten ROMs")
+        log("clean up: the planner found ${fixes.size} save(s) with a code in the name")
         val items = ArrayList<Item>()
         for (fix in fixes) {
-            val game = games.firstOrNull { it.uri == fix.uri }
-            if (game == null || game.saveStem != fix.hashed) {
+            val game = games.firstOrNull { it.uri == fix.uri }?.takeIf { fix.rowUri != fix.uri || it.saveStem == fix.hashed }
+                ?.copy(saveStem = fix.hashed) // the save of a ROM that is gone: this game has the plain name already
+            if (game == null) {
                 log("clean up: '${fix.hashed}' skipped (no library game uses that name now)")
                 continue
             }
@@ -162,10 +179,11 @@ internal class SaveNameCleanup(
         val plainKeys = ArrayList<String>()
         val clashes = ArrayList<Clash>()
         val reasons = ArrayList<String>()
-        var blocked = false
+        var blocked = fix.taken
         var unreadable = false
+        if (fix.taken) reasons.add("slot. has states of its own under the plain name")
         val mine = journal.load()
-        for (place in places(game) + siblings(game, fix)) {
+        for (place in places(game) + siblings(game)) {
             val entries = try {
                 place.store.list(place.dir).filter { !it.isDir }
             } catch (e: Exception) {
@@ -291,11 +309,15 @@ internal class SaveNameCleanup(
         if (fresh.unreadable) return ChoiceResult.Failed(game, fresh.reasons.joinToString("; "))
         if (signature(fresh) != signature(item)) return ChoiceResult.Failed(game, "its files changed since you looked; open Clean Up again")
         val fix = fresh.fix
+        val plainSrm = "${fix.plain}.${SaveKinds.PRIMARY_EXT}"
+        val codeSrmComesIn = fresh.copies.any { it.to.equals(plainSrm, ignoreCase = true) }
+        // The plain side goes on, but its save is in another copy's folder, or is only a state in slot.: a coded file
+        // under the plain name would be taken for that save's (NAMES-SPEC R2, sequence 8).
+        val nothingComesIn = choice != Choice.USE_HASHED && (homes.apart(game, fix) || (fix.taken && codeSrmComesIn))
         // F2: the plain name has only a resume state / picture / clock of its own (no save to go with it) while the
         // code-name save would come in: no choice can pair them, so one message for all three choices.
         val plainOnlyPairedAll = fresh.clashes.filter { !it.place.checkOnly && it.twin == null && pairedWithSave(it.plain, fix.plain) }
-        val codeSrmComesIn = fresh.copies.any { it.to.equals("${fix.plain}.${SaveKinds.PRIMARY_EXT}", ignoreCase = true) }
-        if (plainOnlyPairedAll.isNotEmpty() && codeSrmComesIn) return ChoiceResult.Failed(game, strayText(plainOnlyPairedAll))
+        if (!nothingComesIn && plainOnlyPairedAll.isNotEmpty() && codeSrmComesIn) return ChoiceResult.Failed(game, strayText(plainOnlyPairedAll))
         // C1: a resume state (and its picture) or a real-time clock file belongs to ITS save. Under USE_HASHED a
         // plain-only one would stay next to the code-name save it does not match: refused, with what to do.
         if (choice == Choice.USE_HASHED) {
@@ -306,7 +328,6 @@ internal class SaveNameCleanup(
                     "or move that file out of the folder by hand and try again")
             }
         }
-        val plainSrm = "${fix.plain}.${SaveKinds.PRIMARY_EXT}"
         // D2: USE_HASHED with a save file that exists only under the plain name while the code-name side brings a
         // resume state / picture / clock: that state would be resumed over the plain save (and its SRAM written over
         // the plain .srm with no kept-aside copy). Refused with the reason.
@@ -322,7 +343,7 @@ internal class SaveNameCleanup(
         // C1: KEEP_PLAIN / KEEP_BOTH never copy the code-name side's resume state or clock into the plain name
         // (KEEP_BOTH keeps them under the "(code ...)" name instead) ... D2: unless the code-name .srm itself is copied
         // in (the plain side had none): then its own resume state and clock come with it, so the pair stays together.
-        val srmComesIn = fresh.copies.any { it.to.equals(plainSrm, ignoreCase = true) }
+        val srmComesIn = codeSrmComesIn && !nothingComesIn
         if (choice != Choice.USE_HASHED && srmComesIn) {
             val plainPaired = fresh.clashes.filter { !it.place.checkOnly && pairedWithSave(it.plain, fix.plain) }
             if (plainPaired.isNotEmpty()) {
@@ -330,7 +351,7 @@ internal class SaveNameCleanup(
                     "code-name save cannot be copied next to it; choose USE THE CODE-NAME COPY, or move that file out of the folder by hand")
             }
         }
-        val held = if (choice == Choice.USE_HASHED || srmComesIn) emptyList() else fresh.copies.filter { pairedWithSave(it.to, fix.plain) }
+        val held = if (nothingComesIn) fresh.copies else if (choice == Choice.USE_HASHED || srmComesIn) emptyList() else fresh.copies.filter { pairedWithSave(it.to, fix.plain) }
         val toCopy = Item(fresh.game, fix, fresh.copies - held.toSet(), fresh.blocked, fresh.plainKeys, fresh.clashes, fresh.unreadable, fresh.reasons)
         val kept = ArrayList<String>()
         val alternates = ArrayList<String>()
@@ -378,7 +399,9 @@ internal class SaveNameCleanup(
             }
         }
         val done = try {
-            parseUris(apply(fixesJson(listOf(fix))))
+            val codedWins = choice == Choice.USE_HASHED || srmComesIn
+            homes.settle(game, fix, codedWins)
+            parseUris(apply(fixesJson(listOf(fix.copy(codedWins = codedWins)))))
         } catch (e: Exception) {
             try { onRenamed(game, fix) } catch (x: Exception) { /* bookkeeping only */ }
             return ChoiceResult.Failed(game, "the save name list could not be updated" + keptNote(kept))
@@ -469,7 +492,8 @@ internal class SaveNameCleanup(
         }
         if (fixes.isNotEmpty()) {
             val done = try {
-                parseUris(apply(fixesJson(fixes)))
+                for (item in fixed) homes.settle(item.game, item.fix, codedWins = true)
+                parseUris(apply(fixesJson(fixes.map { it.copy(codedWins = true) })))
             } catch (e: Exception) {
                 // SaveNames.tsv may or may not have been written: the games count as failed, but each one may have
                 // been renamed, so the cloud bookkeeping runs for all of them (it only makes the next sync ask).
@@ -568,10 +592,8 @@ internal class SaveNameCleanup(
     }
 
     companion object {
-        // Copies of LibraryCache.baseStem / validStem / StateNames.matches (saves/android/AndroidSaves.kt,
+        // Copies of LibraryCache.validStem / StateNames.matches (saves/android/AndroidSaves.kt,
         // which needs a Context to compile): this file stays testable on the JVM.
-        private fun baseStem(filename: String): String = filename.substringBeforeLast('.', filename).trim().take(200)
-
         private fun validStem(stem: String): Boolean =
             stem.isNotEmpty() && stem != "." && stem != ".." &&
                 stem.none { it == '/' || it == '\\' || it.code < 32 }
@@ -599,19 +621,16 @@ internal class SaveNameCleanup(
 
         /**
          * 5a: the games whose save folders can hold a file under [game]'s plain name: every library game of its
-         * save family, the forgotten ROMs ([Fix.stale], which owned that name), and a stand-in inside each of the
-         * family's own system folders ([systemDocs]: document URI to extension), even one with no ROM left.
+         * save family, and a stand-in inside each of the family's own system folders ([systemDocs]: document URI to extension), even one with no ROM left.
          */
         fun familyProbes(
             game: LibraryGame,
-            stale: List<String>,
             library: List<LibraryGame>,
             systemDocs: List<Pair<String, String>>,
         ): List<LibraryGame> {
             val cores = familyFolders(game.core)
-            val gone = stale.map { it to it.substringAfterLast('.', "") }
             return library.filter { it.core in cores } +
-                (gone + systemDocs).map { (uri, ext) -> game.copy(uri = uri, romExt = ext) }
+                systemDocs.map { (uri, ext) -> game.copy(uri = uri, romExt = ext) }
         }
 
         /** 5a: [roots] without [own], one per real folder ([folderOf]; two tree URIs can name the same one). */
@@ -629,12 +648,13 @@ internal class SaveNameCleanup(
             return "${fix.plain} (code $code)${if (n > 1) " $n" else ""}" + plainName.substring(fix.plain.length)
         }
 
+        /** Every copy, as save_names.rs `LibEntry`. */
         fun libraryJson(games: List<LibraryGame>): String {
             val array = JSONArray()
             for (game in games) {
                 array.put(
-                    JSONObject().put("core", game.core).put("uri", game.uri)
-                        .put("stem", baseStem(game.filename)),
+                    JSONObject().put("core", game.core).put("system", Systems.saveSystem(game.romExt, game.platform))
+                        .put("uri", game.uri).put("stem", game.plainStem),
                 )
             }
             return array.toString()
@@ -645,11 +665,9 @@ internal class SaveNameCleanup(
             val out = ArrayList<Fix>()
             for (i in 0 until array.length()) {
                 val o = array.optJSONObject(i) ?: continue
-                val stale = o.optJSONArray("stale") ?: JSONArray()
                 val fix = Fix(
-                    o.optString("family"), o.optString("uri"), o.optString("stem"),
-                    o.optString("hashed"), o.optString("plain"),
-                    (0 until stale.length()).map { stale.optString(it) },
+                    o.optString("family"), o.optString("uri"), o.optString("row_uri"), o.optString("stem"),
+                    o.optString("hashed"), o.optString("plain"), o.optBoolean("taken"), o.optBoolean("coded_wins"),
                 )
                 if (fix.uri.isEmpty() || fix.hashed.isEmpty() || fix.plain.isEmpty() || fix.hashed == fix.plain) continue
                 if (!validStem(fix.plain)) continue
@@ -662,8 +680,8 @@ internal class SaveNameCleanup(
             val array = JSONArray()
             for (f in fixes) {
                 array.put(
-                    JSONObject().put("family", f.family).put("uri", f.uri).put("stem", f.stem)
-                        .put("hashed", f.hashed).put("plain", f.plain).put("stale", JSONArray().also { a -> f.stale.forEach { a.put(it) } }),
+                    JSONObject().put("family", f.family).put("uri", f.uri).put("row_uri", f.rowUri).put("stem", f.stem)
+                        .put("hashed", f.hashed).put("plain", f.plain).put("taken", f.taken).put("coded_wins", f.codedWins),
                 )
             }
             return array.toString()
@@ -746,7 +764,7 @@ internal object SaveNameCleanupText {
     /** Why Clean Up must not start now (a cloud run would read the names it renames), or null. */
     fun refusal(cloudRunning: Boolean): String? = if (cloudRunning) CLOUD_BUSY else null
 
-    const val NOTHING = "Nothing to clean up. Every game keeps the name its ROM file has, or shares it with a ROM that is still in your library."
+    const val NOTHING = "Nothing to clean up. Every game saves under the name its ROM file has."
 
     private const val MAX_LISTED = 8
 
@@ -762,10 +780,8 @@ internal object SaveNameCleanupText {
         val text = StringBuilder()
         if (ready.isNotEmpty()) {
             text.append("${ready.size} game${if (ready.size == 1) "" else "s"} ")
-            text.append("save under a name with a code in it (like Game [1a2b3c4d]) only because ")
-            text.append("${preview.forgotten} ROM${if (preview.forgotten == 1) "" else "s"} ")
-            text.append("you no longer have used the plain name. Clean up gives them the plain name back, ")
-            text.append("so they match the same game on your other devices.\n\n")
+            text.append("save under a name with a code in it (like Game [1a2b3c4d]). Clean up gives them the name ")
+            text.append("of their ROM file, so they match the same game on your other devices.\n\n")
             text.append(titles(ready.map { it.game }))
             text.append("\n\nYour saves and states are copied to the plain name. Nothing is overwritten or deleted; ")
             text.append("the old files stay where they are.")
@@ -819,7 +835,8 @@ internal object SaveNameCleanupText {
             srmComesIn -> " First move ${plainOnly.joinToString(", ") { it.plain }} out of its folder by hand (it belongs to no save under the plain name), then open Clean Up again."
             else -> " USE THE CODE-NAME COPY is not possible while ${plainOnly.joinToString(", ") { it.plain }} exists only under the plain name."
         }
-        return "${item.game.title} has files under both names. $shown$more. Nothing is deleted whatever you pick: " +
+        val what = if (shown.isEmpty()) "slot. has states of its own under the plain name." else "$shown$more."
+        return "${item.game.title} has files under both names. $what Nothing is deleted whatever you pick: " +
             "a replaced plain file is kept aside as <name>.kept-<time>. The resume state and clock of the code-name copy are only kept under its \"(code ...)\" name (KEEP BOTH).$warn"
     }
 

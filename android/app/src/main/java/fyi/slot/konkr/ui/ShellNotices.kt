@@ -50,6 +50,7 @@ internal object ShellNotices {
     fun saveCopyFailed() = problem("Game saved in slot", "Some copies to your save folder failed")
     fun saveFolderUnreadable() = problem("Save folder can't be read", "This game uses slot's own save for now")
     fun romFolderReadOnly() = problem("ROM folder is read-only", "Saves stay in slot until you choose it again")
+    fun oldSaveNames(n: Int) = problem(count(n, "old save name", "old save names"), "Library > Saves > Clean Up Save Names")
     fun savesWithRoms(states: Boolean) =
         notice((if (states) "States" else "Saves") + " go with the ROMs", "Each system's folder, by core")
     fun usesAllSystems(system: String) = notice(line("", system, " uses the All Systems folder"))
@@ -129,6 +130,10 @@ internal object ShellText {
     fun coreSaveConflict(core: String, other: String) =
         "$core and $other both have newer saves for this game. Choose which one to keep. " +
             "The other is backed up."
+    const val SAVE_HOME =
+        "This game is in more than one folder, and each has a different save. slot. uses one save for all of them. " +
+        "Which one? The other stays in its folder, unchanged and unused."
+
     const val FOLDER_SAVE_CHANGED =
         "Your save folder has a different game save from where you left off in slot."
     fun coreState(core: String) =

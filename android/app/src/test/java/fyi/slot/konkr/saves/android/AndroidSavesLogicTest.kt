@@ -97,7 +97,7 @@ class LibraryCacheTest {
         ]""",
     )
 
-    private fun parse(stemOf: (String, String, String) -> String = { _, _, stem -> stem }) = LibraryCache.parse(
+    private fun parse(stemOf: (String, String, String, String) -> String = { _, _, _, stem -> stem }) = LibraryCache.parse(
         games,
         coreFolder = { _, ext -> if (ext == "iso") null else if (ext == "sfc") throw IllegalStateException("boom") else "mGBA" },
         saveStem = stemOf,
@@ -108,8 +108,8 @@ class LibraryCacheTest {
         assertEquals(listOf("content://a/1", "content://a/2", "content://a/5"), list.map { it.uri })
     }
 
-    @Test fun duplicateSaveStemsInOneCoreAreDropped() {
-        assertEquals(1, parse().count { it.saveStem == "Game One" })
+    @Test fun everyCopyIsParsedAndOneStandsForTheSave() {
+        assertEquals(1, LibraryIndex(parse()).games.count { it.saveStem == "Game One" })
     }
 
     @Test fun romExtFallsBackToTheFileExtension() {

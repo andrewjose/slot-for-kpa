@@ -47,6 +47,19 @@ class LibraryGamesTest {
         assertNull(index.byUri("content://zz"))
     }
 
+    @Test fun twoCopiesOfAGameAreOneSaveAndBothAreFound() {
+        val a2 = game("content://e/hacks/Tetris.gba", "Tetris.gba", "mGBA")
+        val gp = game("content://f/Tetris.gba", "Tetris.gba", "gpSP")
+        val index = LibraryIndex(listOf(a, a2, b, c, gp))
+        assertEquals(listOf(a, b, c, gp), index.games)
+        assertSame(a2, index.byUri(a2.uri))
+        assertEquals(listOf(a, a2, gp), index.copiesOf("mGBA", "tetris"))
+        assertEquals(listOf(c), index.copiesOf("Nestopia", "Tetris"))
+        // A save beside the second copy belongs to the same game, and it is not ambiguous.
+        assertEquals(listOf(a), index.matchLoose("Tetris.srm") { it.uri == a2.uri }!!.games)
+        assertEquals(listOf(a), LibraryIndex(listOf(a, a2)).byStem("Tetris"))
+    }
+
     @Test fun looseMatchByNameBesideRoms() {
         val m = index.matchLoose("Fight.srm")!!
         assertEquals("Fight", m.stem)

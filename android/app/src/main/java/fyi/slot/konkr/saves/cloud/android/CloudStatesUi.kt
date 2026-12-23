@@ -8,6 +8,7 @@ import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.Settings
 import fyi.slot.konkr.DiscGroups
+import fyi.slot.konkr.PrivateId
 import fyi.slot.konkr.RetroArchCompression
 import fyi.slot.konkr.RetroArchStorage
 import fyi.slot.konkr.SlotLog as Log
@@ -15,6 +16,7 @@ import fyi.slot.konkr.Systems
 import fyi.slot.konkr.saves.LaunchRestore
 import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.LibraryIndex
+import fyi.slot.konkr.saves.SaveKey
 import fyi.slot.konkr.saves.SaveKinds
 import fyi.slot.konkr.saves.android.AndroidSaves
 import fyi.slot.konkr.saves.android.SafSaveStore
@@ -108,7 +110,7 @@ internal class AndroidLocalStates(
 
     private fun privateFile(game: LibraryGame) = File(files, "States/${game.core}/${stateName(game)}")
 
-    private fun id(game: LibraryGame) = "${RetroArchStorage.romIdentity(game.uri)}.${RetroArchStorage.coreLower(game.core)}"
+    private fun id(game: LibraryGame) = "${PrivateId.of(game.core, game.saveStem)}.${RetroArchStorage.coreLower(game.core)}"
 
     fun cloudMarker(game: LibraryGame) = File(files, "Saves/${id(game)}.cloud-state.once")
 
@@ -119,7 +121,7 @@ internal class AndroidLocalStates(
     // --- ST8: the disc in the drive ------------------------------------------------------------------
 
     /** Where the native side remembers the disc of a multi-disc game: its number from 0, as text. */
-    private fun discFile(game: LibraryGame) = File(files, "Saves/${RetroArchStorage.romIdentity(game.uri)}.disc")
+    private fun discFile(game: LibraryGame) = File(files, "Saves/${PrivateId.of(game.core, game.saveStem)}.disc")
 
     /** The disc [game] is on, from 0; null for a game of one disc. */
     override fun disc(game: LibraryGame): Int? {
@@ -600,7 +602,7 @@ internal class CloudStatesUi(
     private var engine: Pair<WebDavApi, CloudStates>? = null
 
     /** Games whose launch used a cloud state: checked for the native "did not load" note. */
-    private val watching = HashSet<String>()
+    private val watching = HashSet<SaveKey>()
 
     val enabled: Boolean get() = prefs.configured && statePrefs.syncStates
 
@@ -1060,7 +1062,7 @@ internal class CloudStatesUi(
 
     /** A launch that used a cloud state: look for the native "did not load" note a few seconds in. */
     private fun watch(game: LibraryGame) {
-        synchronized(watching) { watching.add(game.uri) }
+        synchronized(watching) { watching.add(game.primaryKey) }
         for (delay in longArrayOf(4_000L, 10_000L)) {
             uiHandler.postDelayed({
                 try {
@@ -1079,31 +1081,31 @@ internal class CloudStatesUi(
      * pointless: the eject writes a new state). The UNDO CLOUD STATE row on the options page does the same.
      */
     private fun checkResumeFailed(game: LibraryGame, exited: Boolean) {
-        val watched = synchronized(watching) { game.uri in watching }
+        val watched = synchronized(watching) { game.primaryKey in watching }
         val note = local.resumeFailedMarker(game)
         if (watched && note.isFile) {
             note.delete()
-            synchronized(watching) { watching.remove(game.uri) }
+            synchronized(watching) { watching.remove(game.primaryKey) }
             Log.w(TAG, "Cloud state of ${game.title} did not load on this device")
-            pendingUndo = game.uri
+            pendingUndo = game.primaryKey
             if (!exited) {
                 toast(CloudNotices.problem("Cloud state didn't load", "Started from the save. Eject to undo"))
             }
         }
         if (exited) {
-            synchronized(watching) { watching.remove(game.uri) }
-            if (pendingUndo == game.uri) {
+            synchronized(watching) { watching.remove(game.primaryKey) }
+            if (pendingUndo == game.primaryKey) {
                 pendingUndo = null
                 offerUndo(game)
             }
         }
     }
 
-    @Volatile private var pendingUndo: String? = null
+    @Volatile private var pendingUndo: SaveKey? = null
 
     /** Called through [checkResumeFailed] at an eject, or after it for a pending note. */
     private fun offerUndo(game: LibraryGame) {
-        val (undoGame, backup) = local.undoable()?.takeIf { it.first.uri == game.uri } ?: return
+        val (undoGame, backup) = local.undoable()?.takeIf { it.first.primaryKey == game.primaryKey } ?: return
         ui {
             if (alive()) SlotPageHost(activity).open(CloudPages.putBackState(game.title) {
                 gameLoader.execute { undo(undoGame, backup) }

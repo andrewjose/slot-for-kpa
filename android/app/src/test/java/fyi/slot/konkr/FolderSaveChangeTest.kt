@@ -134,22 +134,13 @@ class FolderSaveChangeTest {
     // 3.0.17 WP5: a save put in the folder by Restore or Import is adopted
     // at the next launch, without asking and without resuming over it.
 
-    @Test fun theRomIdentityIsTheSha256OfTheUri() {
-        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-            RetroArchStorage.romIdentity("abc"))
-        val uri = "content://com.android.externalstorage.documents/tree/primary%3AROMs/document/x.gba"
-        assertEquals(RetroArchStorage.digestOf(uri.toByteArray(Charsets.UTF_8)),
-            RetroArchStorage.romIdentity(uri))
-    }
-
     @Test fun theAdoptMarkerSitsBesideTheOtherLaunchMarkers() {
         val files = File("/files")
-        val uri = "content://x/tree/a/document/Game.gba"
-        val id = RetroArchStorage.romIdentity(uri)
+        val id = "ab".repeat(32) // PrivateId of the save name: the same for every copy of the game
         assertEquals(File(files, "Saves/$id.mgba.adopt-folder.once"),
-            RetroArchStorage.adoptMarker(files, uri, "mGBA"))
+            RetroArchStorage.adoptMarker(files, id, "mGBA"))
         assertEquals(File(files, "Saves/$id.genesis_plus_gx.adopt-folder.once"),
-            RetroArchStorage.adoptMarker(files, uri, "Genesis Plus GX"))
+            RetroArchStorage.adoptMarker(files, id, "Genesis Plus GX"))
     }
 
     @Test fun withoutTheMarkerNothingChanges() {
@@ -187,8 +178,8 @@ class FolderSaveChangeTest {
     @Test fun theMarkerIsConsumedByOneLaunch() {
         val files = Files.createTempDirectory("slot-files").toFile()
         try {
-            val uri = "content://x/tree/a/document/Game.gba"
-            val marker = RetroArchStorage.adoptMarker(files, uri, "mGBA")
+            val id = "ab".repeat(32)
+            val marker = RetroArchStorage.adoptMarker(files, id, "mGBA")
             RetroArchStorage.stage(marker, RetroArchStorage.adoptMarkerContent(pasted))
             // The same steps importBeforeLaunch takes (the folder still holds the restored save).
             fun launch(found: FolderSaveAction): Pair<FolderSaveAction, FolderSaveChoice?> {
@@ -206,7 +197,7 @@ class FolderSaveChangeTest {
                 launch(FolderSaveAction.KEEP_SLOT_SAVE))
             assertEquals(FolderSaveAction.ASK to null, launch(FolderSaveAction.ASK))
             // Another core's marker for the same ROM is its own.
-            RetroArchStorage.stage(RetroArchStorage.adoptMarker(files, uri, "gpSP"),
+            RetroArchStorage.stage(RetroArchStorage.adoptMarker(files, id, "gpSP"),
                 RetroArchStorage.adoptMarkerContent(pasted))
             assertFalse(marker.exists())
         } finally {
@@ -343,14 +334,26 @@ class FolderSaveChangeTest {
         }
     }
 
+    @Test fun aSaveLastSeenInAnotherFolderIsAskedAboutWithOrWithoutAResumePoint() {
+        for (resumable in listOf(false, true)) for (stateOutside in listOf(false, true)) {
+            fun action(folder: ByteArray?, own: ByteArray?) = RetroArchStorage.folderSaveAction(folder, own, null,
+                resumable, stateOutside, elsewhere = true)
+            assertEquals(FolderSaveAction.ASK, action(pasted, slotSave))
+            assertEquals(FolderSaveAction.NONE, action(slotSave, slotSave))
+            assertEquals(FolderSaveAction.NONE, action(null, slotSave))
+        }
+        // Nothing of slot.'s own to lose, and as before when it was never seen anywhere.
+        assertEquals(FolderSaveAction.NONE, RetroArchStorage.folderSaveAction(pasted, null, null, false, false, elsewhere = true))
+        assertEquals(FolderSaveAction.NONE, RetroArchStorage.folderSaveAction(pasted, slotSave, null, false, false))
+    }
+
     @Test fun markStateStaleWritesTheMarkerTheNativeSideReads() {
         val files = Files.createTempDirectory("slot-files").toFile()
         try {
-            val uri = "content://x/tree/a/document/Game.gb"
-            RetroArchStorage.markStateStale(files, uri, "Gambatte")
-            val id = RetroArchStorage.romIdentity(uri)
+            val id = "ab".repeat(32)
+            RetroArchStorage.markStateStale(files, id, "Gambatte")
             assertTrue(File(files, "Saves/$id.gambatte.state-stale.once").isFile)
-            RetroArchStorage.markStateStale(files, uri, "Gambatte") // idempotent
+            RetroArchStorage.markStateStale(files, id, "Gambatte") // idempotent
             assertTrue(File(files, "Saves/$id.gambatte.state-stale.once").isFile)
         } finally {
             files.deleteRecursively()

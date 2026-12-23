@@ -167,6 +167,9 @@ internal object Systems {
         else -> null
     }
 
+    /** The system a game's saves are filed under (save_names.rs): by the cart's own extension, else its shelf. */
+    fun saveSystem(ext: String, platform: String): String = platformFor(ext) ?: platform
+
     /** Cartridge systems whose extension alone names the shelf, outside the
      *  Game Boy family and the home consoles' header reads. */
     private val OWN_SHELF = setOf(N64, NEOGEO, FDS)

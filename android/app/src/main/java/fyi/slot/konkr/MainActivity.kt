@@ -69,6 +69,7 @@ import fyi.slot.konkr.ui.CopyCounts
 import fyi.slot.konkr.ui.Emulator
 import fyi.slot.konkr.ui.RaSignInForm
 import fyi.slot.konkr.ui.RomFolderState
+import fyi.slot.konkr.ui.SaveSide
 import fyi.slot.konkr.ui.ShellPages
 import fyi.slot.konkr.ui.ShellText
 import fyi.slot.konkr.ui.SlotAsk
@@ -84,9 +85,7 @@ import fyi.slot.konkr.saves.cloud.android.CloudUi
 import fyi.slot.konkr.setup.SetupFolder
 import fyi.slot.konkr.setup.android.SetupUi
 import fyi.slot.konkr.saves.cloud.android.LaunchGo
-import fyi.slot.konkr.saves.SaveNameMove
-import fyi.slot.konkr.saves.SaveNameMoves
-import fyi.slot.konkr.saves.android.AndroidSaveNameMoves
+import fyi.slot.konkr.saves.SaveHomes
 import android.hardware.input.InputManager
 import android.view.InputDevice
 import android.view.InputEvent
@@ -126,6 +125,8 @@ open class MainActivity : Activity() {
         private const val BIOS_ROOT = "bios_root_uri"
         private const val SAVE_ROOT = SaveFolders.SAVE_ROOT
         private const val SHARE_GBA_SAVES = "share_gba_saves"
+        /** The version that told of saves under a coded name (Clean Up Save Names). */
+        private const val OLD_NAMES_TOLD = "old_save_names_told"
         private const val STATE_ROOT = SaveFolders.STATE_ROOT
         private const val ROM_CACHE_NAME = "rom-library-cache-v1.json"
         private const val ROM_CACHE_SCHEMA = 1
@@ -248,20 +249,18 @@ open class MainActivity : Activity() {
     external fun nativeSensorsWanted(): Int
     external fun nativeSensorEvent(sensor: Int, x: Float, y: Float, z: Float, timestampNs: Long)
     external fun nativeCoreForUri(uri: String): String
-    /** The name a ROM's saves go by: its file stem, plus a short hash when another ROM
-     *  whose saves would meet it (same save family as `core`, a RetroArch core folder)
-     *  has the same stem. Null only when the native side cannot make the string. */
-    external fun nativeSaveStem(storage: String, core: String, uri: String, stem: String): String?
-    /** [nativeSaveStem] without remembering anything: the stored name, else the name a launch
-     *  would give now. For the save library (backups, export, import): only a launch registers. */
-    external fun nativeSaveStemPeek(storage: String, core: String, uri: String, stem: String): String?
-    /** After a complete scan: a JSON array of the SaveNames.tsv rows that should follow a moved ROM. Never writes. */
-    external fun nativeSaveNamesMoved(storage: String, libraryJson: String): String
-    /** Moves those rows to their new URIs, keeping the save names, and slot.'s private files of these ROMs with
-     *  them; how many moved. A refused one changes nothing. */
-    external fun nativeSaveNamesRetarget(storage: String, movesJson: String): Int
-    /** Library > Saves > Clean Up Save Names, step 1: a JSON array of the games that hold a "Name [hash]" save
-     *  name only because ROMs no longer in the library hold the plain one. Never writes. */
+    /** The name a ROM's saves go by: its file stem, with a tag when another system ([Systems.saveSystem])
+     *  has that name in the same folders. `core`: a RetroArch core folder. Null only when the native side
+     *  cannot make the string. A launch asks this; it remembers. */
+    external fun nativeSaveStem(storage: String, core: String, system: String, uri: String, stem: String): String?
+    /** [nativeSaveStem] without remembering anything. For the save library (backups, export,
+     *  import): only a launch registers. */
+    external fun nativeSaveStemPeek(storage: String, core: String, system: String, uri: String, stem: String): String?
+    /** After a scan: slot.'s own files of an older version get the save name's id (save_names.rs `rekey`); how
+     *  many games had some, -1 on an error. `libraryJson`: AndroidSaves.namesJson. */
+    external fun nativeSaveNamesRekey(storage: String, libraryJson: String): Int
+    /** Library > Saves > Clean Up Save Names, step 1: a JSON array of the saves that still have a "Name [hash]"
+     *  name of an older version. Never writes. */
     external fun nativeSaveNamesPlan(storage: String, libraryJson: String): String
     /** Step 2: edits SaveNames.tsv for fixes whose files the caller already copied; returns the changed URIs. */
     external fun nativeSaveNamesApply(storage: String, fixesJson: String): String
@@ -291,9 +290,7 @@ open class MainActivity : Activity() {
         val key: String, val json: String, val prepared: String,
         val serial: Int, val quiet: Boolean,
         /** The ROM folder was over slot.'s bounds: some games were skipped. */
-        val partial: Boolean = false,
-        /** Save names that follow a moved ROM, applied as this library is shown. */
-        val moves: List<SaveNameMove> = emptyList()
+        val partial: Boolean = false
     )
     private var pendingLibraryIndex: PendingLibraryIndex? = null
     private lateinit var taskIndicators: SlotShelfTaskIndicators
@@ -377,7 +374,7 @@ open class MainActivity : Activity() {
         SaveUi(this, gameLoader, uiHandler,
             { launchBusy() },
             { nativeCoreForUri(it) },
-            { dir, core, uri, stem -> nativeSaveStemPeek(dir, core, uri, stem) },
+            { dir, core, system, uri, stem -> nativeSaveStemPeek(dir, core, system, uri, stem) },
             { json -> nativeSaveNamesPlan(filesDir.absolutePath, json) },
             { json -> nativeSaveNamesApply(filesDir.absolutePath, json) })
     }
@@ -2144,6 +2141,17 @@ open class MainActivity : Activity() {
                 resume = { answer(RetroArchStorage.FolderSaveChoice.RESUME) })
         }
 
+    /** Which copy's save a game with copies in several folders goes on with. Null: B, the game doesn't start. */
+    private fun askSaveHome(sides: List<SaveHomes.Side>): SaveHomes.Side? = launchStep {
+        val times = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+        SlotAsk.blocking<SaveHomes.Side?>(this, none = null) { answer ->
+            ShellPages.saveHome(sides.map { side ->
+                SaveSide(if (side.own) "SLOT.'S OWN" else SaveFolders.shortName(RetroArchStorage.rootId(Uri.parse(side.root))),
+                    if (side.mtime > 0L) times.format(java.util.Date(side.mtime)) else "")
+            }) { answer(sides[it]) }
+        }
+    }
+
     private enum class CoreStateChoice { EXISTING, SHARED, CANCEL }
 
     /** This question is deliberately rare: only Share Saves ON, actual core
@@ -2262,20 +2270,10 @@ open class MainActivity : Activity() {
                 val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
                 // A system's own save / state folder, else the all-systems one.
                 val read = { key: String -> prefs.getString(key, null) }
-                // With the ROMs (the default): the game's system folder of
-                // its ROM folder, when slot. may write there.
-                val withRoms = { folder: String? ->
-                    if (folder == SaveFolders.WITH_ROMS) romFolderRoot(uri) else folder
-                }
-                val storage = SlotBuildBehavior.storagePolicy(
-                    packageName,
-                    withRoms(SaveFolders.resolve(read, SAVE_ROOT, ext, core)),
-                    withRoms(SaveFolders.resolve(read, STATE_ROOT, ext, core)),
-                    prefs.getBoolean(SHARE_GBA_SAVES, false)
-                )
-                val saves = storage.savesRoot?.let(Uri::parse)
-                val states = storage.statesRoot?.let(Uri::parse)
-                val shared = RetroArchStorage.target(this, rawUri, core, saves, states,
+                val saveSetting = SaveFolders.resolve(read, SAVE_ROOT, ext, core)
+                val stateSetting = SaveFolders.resolve(read, STATE_ROOT, ext, core)
+                // The name first: the folder can depend on it.
+                val named = RetroArchStorage.target(this, rawUri, core, null, null,
                     scannedFileName = when {
                         RomSource.isContainer(name) -> RomSource.archiveSaveFilename(name, ext)
                         // One memory card for all the discs, named after
@@ -2283,8 +2281,30 @@ open class MainActivity : Activity() {
                         discSet != null -> LibraryCache.discFileName(discSet.title)
                         else -> null
                     },
-                    shareGbaSaves = storage.shareGbaSaves,
-                    saveStem = { stem -> nativeSaveStem(filesDir.absolutePath, core, rawUri, stem) ?: stem })
+                    saveStem = { stem -> nativeSaveStem(filesDir.absolutePath, core,
+                        Systems.saveSystem(ext, ""), rawUri, stem) ?: stem })
+                // With the ROMs (the default): the game's system folder of its ROM folder, when slot. may
+                // write there; one for all the copies of a game (SaveHomes).
+                var home: String? = null
+                if (saveSetting == SaveFolders.WITH_ROMS || stateSetting == SaveFolders.WITH_ROMS) {
+                    val game = saveUi.saves.gameForLaunch(rawUri, name, ext, core, named.stem)
+                    val found = game?.let {
+                        saveUi.saves.locator.homeAtLaunch(it, saveSetting == SaveFolders.WITH_ROMS, ::askSaveHome) { at, written ->
+                            saveUi.saves.adoptMarker.mark(it, at, written)
+                        }
+                    }
+                    if (found?.back == true) {
+                        stopLaunch("Save choice cancelled")
+                        return@execute
+                    }
+                    home = found?.root
+                    if (home == null) tellRomFolderReadOnly(uri)
+                }
+                val withRoms = { folder: String? -> if (folder == SaveFolders.WITH_ROMS) home else folder }
+                val storage = SlotBuildBehavior.storagePolicy(packageName, withRoms(saveSetting),
+                    withRoms(stateSetting), prefs.getBoolean(SHARE_GBA_SAVES, false))
+                val shared = named.copy(savesTree = storage.savesRoot?.let(Uri::parse),
+                    statesTree = storage.statesRoot?.let(Uri::parse), shareGbaSaves = storage.shareGbaSaves)
                 if (discSet != null) DiscGroups.adoptDiscSave(shared.saveLocal, discSet.discs.map { it.second })
                 // No save anywhere for this game but slot.'s mirror or a
                 // backup has one: offer it (3.0.17). Never stops a launch.
@@ -2386,8 +2406,10 @@ open class MainActivity : Activity() {
                 // Share Saves never silently chooses an old same-core state
                 // over freshly imported cross-core SRAM. A direct same-core
                 // launch has no dialogue and behaves exactly as before.
+                // Up to 3.2.0 it was kept by the ROM's address.
+                val lastCore = "last_gba_core_${shared.privateId}"
                 val previous = if (ext == "gba")
-                    prefs.getString("last_gba_core_$digest", null) else null
+                    prefs.getString(lastCore, null) ?: prefs.getString("last_gba_core_$digest", null) else null
                 val switched = !folderFailed && ext == "gba" && shared.shareGbaSaves &&
                     previous != null && previous != core
                 var resumeChoice = -1 // Existing default Slot behavior.
@@ -2416,10 +2438,10 @@ open class MainActivity : Activity() {
                                 // state must not be masked by that empty
                                 // redirect. Completed generations stay valid.
                                 val genIndex = File(filesDir,
-                                    "Saves/$digest.$lower.state-generation.active")
+                                    "Saves/${shared.privateId}.$lower.state-generation.active")
                                 if (genIndex.isFile) {
                                     val name = genIndex.readText()
-                                    val valid = name.startsWith("$digest.$lower.gen-") &&
+                                    val valid = name.startsWith("${shared.privateId}.$lower.gen-") &&
                                         name.matches(Regex("[a-zA-Z0-9.-]{1,180}"))
                                     val genState = File(filesDir, "Saves/$name.state")
                                     if (!valid) error("Invalid protected state generation")
@@ -2428,14 +2450,14 @@ open class MainActivity : Activity() {
                                             error("Cannot select existing state over empty generation")
                                         }
                                         val hold = File(filesDir,
-                                            "Saves/$digest.$lower.state-export-protected")
+                                            "Saves/${shared.privateId}.$lower.state-export-protected")
                                         if (hold.isFile && !hold.delete()) {
                                             error("Cannot clear empty generation export guard")
                                         }
                                     }
                                 }
                                 val skipped = File(filesDir,
-                                    "Saves/$digest.$lower.skip-resume.once")
+                                    "Saves/${shared.privateId}.$lower.skip-resume.once")
                                 if (skipped.isFile && !skipped.delete()) {
                                     error("Cannot restore existing state while SRAM guard is active")
                                 }
@@ -2444,7 +2466,7 @@ open class MainActivity : Activity() {
                             CoreStateChoice.SHARED -> {
                                 val lower = RetroArchStorage.coreLower(core)
                                 RetroArchStorage.stage(File(filesDir,
-                                    "Saves/$digest.$lower.skip-resume.once"), byteArrayOf(1))
+                                    "Saves/${shared.privateId}.$lower.skip-resume.once"), byteArrayOf(1))
                                 resumeChoice = 0
                             }
                         }
@@ -2469,7 +2491,7 @@ open class MainActivity : Activity() {
                 // Prepared, not PLAYING yet: import and restore still wait.
                 launchPreparingAt = SystemClock.elapsedRealtime()
                 nativeGameReady(rawUri, target.absolutePath)
-                if (ext == "gba") prefs.edit().putString("last_gba_core_$digest", core).apply()
+                if (ext == "gba") prefs.edit().putString(lastCore, core).apply()
             } catch (error: Exception) {
                 Log.e(TAG, "Could not prepare ROM ($step)", error)
                 launchPreparingAt = 0L
@@ -3380,35 +3402,10 @@ open class MainActivity : Activity() {
      *  with the ROMs, so it may only read there. */
     @Volatile private var romFolderReadOnlyTold = false
 
-    /**
-     * Where a game's saves and states go With the ROMs: the folder of its
-     * system in the ROM folder it came from (gba/ in ROMs/, or a system's
-     * own ROM folder), as a folder inside that ROM folder's tree. Null, and
-     * slot. keeps them itself, when the ROM folder only grants reading or
-     * its provider doesn't name documents by path.
-     */
-    private fun romFolderRoot(game: Uri): String? = try {
-        val treeId = DocumentsContract.getTreeDocumentId(game)
-        val tree = DocumentsContract.buildTreeDocumentUri(game.authority, treeId)
-        val writable = contentResolver.persistedUriPermissions
-            .any { it.uri == tree && it.isWritePermission }
-        if (!writable) {
-            if (!romFolderReadOnlyTold) {
-                romFolderReadOnlyTold = true
-                runOnUiThread { toast(ShellNotices.romFolderReadOnly()) }
-            }
-            null
-        } else {
-            val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-            val systemTree = RomFolders.System.entries.any {
-                prefs.getString(RomFolders.key(it), null)?.let(Uri::parse) == tree
-            }
-            SaveFolders.romFolderId(treeId, DocumentsContract.getDocumentId(game), systemTree)
-                ?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it).toString() }
-        }
-    } catch (error: IllegalArgumentException) {
-        Log.w(TAG, "No ROM folder for this game's saves", error)
-        null
+    private fun tellRomFolderReadOnly(game: Uri) {
+        if (romFolderReadOnlyTold || saveUi.saves.locator.canWrite(game)) return
+        romFolderReadOnlyTold = true
+        runOnUiThread { toast(ShellNotices.romFolderReadOnly()) }
     }
 
     /** Asked once a run: discs need All files access (DiscSource.realPath). */
@@ -4607,8 +4604,6 @@ open class MainActivity : Activity() {
             scanner.execute { libraryReady(next.serial, changed = false) }
             return
         }
-        // Still on the UI thread: no launch or sync sees the new library under the old rows.
-        moveSaveNames(next.moves)
         shelfCarts = count
         nativeSetShelfStatus(if (count == 0) shelfEmpty else shelfNone)
         // Index persistence and RA diagnostics remain on background workers.
@@ -4690,13 +4685,9 @@ open class MainActivity : Activity() {
                     }
                     return@execute
                 }
-                // A moved ROM keeps its save name. Looked up here (it reads folders), written
-                // before the library is used: at once when unchanged, else as it is shown.
-                val moves = saveNameMoves.plan(result.json, roots.map { it.uri }, result.truncated)
-                // The ROM folders were changed meanwhile: what is gone is for that scan to say.
-                if (scanSerial.get() != serial) return@execute
+                // Before the library is used: a sync must not write under a new id first.
+                followSaveNames(result.json, complete = !partial)
                 if (previous != null && RomLibrary.sameIndex(previous, result.json)) {
-                    moveSaveNames(moves)
                     Log.i(TAG, "ROM library unchanged: " + result.count +
                         " carts; no renderer rebuild")
                     libraryReady(serial, changed = false)
@@ -4715,7 +4706,7 @@ open class MainActivity : Activity() {
                 runOnUiThread {
                     if (isDestroyed || scanSerial.get() != serial) return@runOnUiThread
                     pendingLibraryIndex = PendingLibraryIndex(
-                        key, result.json, prepared, serial, quiet, partial = partial, moves = moves)
+                        key, result.json, prepared, serial, quiet, partial = partial)
                     publishPendingLibraryIfIdle()
                 }
             } catch (error: Exception) {
@@ -4731,16 +4722,28 @@ open class MainActivity : Activity() {
         }
     }
 
-    private val saveNameMoves by lazy {
-        AndroidSaveNameMoves(this, { nativeCoreForUri(it) },
-            { json -> nativeSaveNamesMoved(filesDir.absolutePath, json) })
-    }
-
-    private fun moveSaveNames(moves: List<SaveNameMove>) {
-        if (moves.isEmpty()) return
-        val done = nativeSaveNamesRetarget(filesDir.absolutePath, SaveNameMoves.json(moves))
-        Log.i(TAG, "Moved ROMs: $done of ${moves.size} keep their save name (" +
-            moves.take(20).joinToString { it.stem.take(80) } + ")")
+    /**
+     * On the scanner: slot.'s own files that an older version kept by the ROM's address follow the save name. Safe while a
+     * game runs: a name that was launched is left alone. Then, once a version, how many saves still have a coded name.
+     */
+    private fun followSaveNames(gamesJson: String, complete: Boolean) {
+        try {
+            val names = saveUi.saves.namesJson(gamesJson)
+            val moved = nativeSaveNamesRekey(filesDir.absolutePath, names)
+            if (moved != 0) Log.i(TAG, "Private files of $moved games follow their save names")
+            val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+            val version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+            if (!complete || prefs.getString(OLD_NAMES_TOLD, null) == version) return
+            val old = JSONArray(nativeSaveNamesPlan(filesDir.absolutePath, names)).length()
+            if (old == 0) return
+            runOnUiThread {
+                if (isDestroyed || launchBusy()) return@runOnUiThread // the next scan says it
+                prefs.edit().putString(OLD_NAMES_TOLD, version).apply()
+                toast(ShellNotices.oldSaveNames(old))
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Private files not renamed after the scan", error)
+        }
     }
 
     /**

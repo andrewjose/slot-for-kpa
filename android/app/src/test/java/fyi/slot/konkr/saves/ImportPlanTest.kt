@@ -237,9 +237,9 @@ class ImportPlanTest {
     }
 
     @Test fun ambiguousNamesAreFlaggedNotGuessed() {
-        // Two Game Boy games with one name, neither on Gambatte: either could be its save.
-        val a = testGame("Tetris.gb", "mGBA", platform = "GB")
-        val b = testGame("Tetris.gbc", "mGBA", platform = "GBC", uri = "content://roms/other/Tetris.gbc")
+        // Two Game Boy games that still have coded names: the plain one could be either's save.
+        val a = testGame("Tetris.gb", "mGBA", stem = "Tetris [11111111]", platform = "GB")
+        val b = testGame("Tetris.gbc", "mGBA", stem = "Tetris [22222222]", platform = "GBC", uri = "content://roms/other/Tetris.gbc")
         place(a)
         place(b)
         val contents = SaveArchiveReader.inspect(
@@ -254,6 +254,9 @@ class ImportPlanTest {
         assertNull(item.game)
         assertEquals(1, p.ambiguousItems.size)
         assertTrue(p.itemsToWrite(ConflictPolicy.OVERWRITE_ALL).isEmpty())
+        // With one save name they are one game.
+        val copies = listOf(a, b).map { it.copy(saveStem = "Tetris") }
+        assertEquals(copies[0], ImportPlanner(LibraryIndex(copies), locator).plan(contents).items.single().game)
     }
 
     // Review M4: a name-only match never crosses systems.

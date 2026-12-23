@@ -361,7 +361,7 @@ internal class SaveUi(
     private val uiHandler: Handler,
     private val isPlaying: () -> Boolean,
     coreForUri: (String) -> String,
-    saveStem: (filesDir: String, core: String, uri: String, stem: String) -> String?,
+    saveStem: (filesDir: String, core: String, system: String, uri: String, stem: String) -> String?,
     private val namesPlan: (String) -> String = { "[]" },
     private val namesApply: (String) -> String = { "[]" },
 ) {
@@ -552,7 +552,7 @@ internal class SaveUi(
                 val hook = cloud
                 if (hook != null) hook.nameCleaned(game, fix.plain) else renameAutosavesLocally(game, fix.plain)
             }
-            val preview = cleanup.preview(saves.library().games)
+            val preview = cleanup.preview(saves.library().copies)
             ui { pages().let { host -> host.open(cleanupHome(host, cleanup, preview)) } }
         }
     }
@@ -628,7 +628,7 @@ internal class SaveUi(
                 val done = SavePages.message("clean-up-result", "CLEAN UP SAVE NAMES", text) {
                     // Look again: the game left the list, or still needs a choice.
                     busyWork(host, "looking for old save names") {
-                        val next = cleanup.preview(saves.library().games)
+                        val next = cleanup.preview(saves.library().copies)
                         ui { if (host.isShowing) host.replace(cleanupHome(host, cleanup, next)) }
                     }
                 }
@@ -1170,7 +1170,7 @@ internal class SaveUi(
             val rootUri = LinkedHashMap<String, String>() // tree document id -> tree uri
             for (uri in saves.romRootUris()) saves.treeIdOf(uri)?.let { rootUri.putIfAbsent(it, uri) }
             val counts = HashMap<String, Int>()
-            for (game in saves.library().games) {
+            for (game in saves.library().copies) {
                 val id = saves.treeIdOf(game.uri) ?: continue
                 if (id in rootUri) counts[id] = (counts[id] ?: 0) + 1
             }

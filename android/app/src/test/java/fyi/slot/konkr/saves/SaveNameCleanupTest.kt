@@ -24,8 +24,8 @@ class SaveNameCleanupTest {
         SaveNameCleanup.Place(states, g.core, true),
     )
 
-    private fun fixJson(plain: String = "Game", stale: String = "content://old/Game.gba") =
-        """[{"family":"handheld","uri":"${game.uri}","stem":"Game","hashed":"$hashed","plain":"$plain","stale":["$stale"]}]"""
+    private fun fixJson(plain: String = "Game", rowUri: String = game.uri, taken: Boolean = false) =
+        """[{"family":"handheld","uri":"${game.uri}","stem":"Game","hashed":"$hashed","plain":"$plain","row_uri":"$rowUri","taken":$taken}]"""
 
     private val applied = ArrayList<String>()
 
@@ -49,7 +49,6 @@ class SaveNameCleanupTest {
         val c = cleanup()
         val preview = c.preview(listOf(game))
         assertEquals(1, preview.ready.size)
-        assertEquals(1, preview.forgotten)
         val result = c.execute(preview)
         assertEquals(listOf(game), result.renamed)
         assertEquals("SRAM", text(saves, "mGBA/Game.srm"))
@@ -802,7 +801,7 @@ class SaveNameCleanupTest {
             applyTo.add(json)
             SaveNameCleanup.parseFixes(json).joinToString(",", "[", "]") { "\"${it.uri}\"" }
         },
-        siblings = { _, _ -> listOf(SaveNameCleanup.Place(gbc, "Gambatte", false, "Gambatte", "gbc", checkOnly = true)) },
+        siblings = { listOf(SaveNameCleanup.Place(gbc, "Gambatte", false, "Gambatte", "gbc", checkOnly = true)) },
     )
 
     @Test fun aPlainSaveInASiblingSystemFolderNeedsAChoice() {
@@ -836,13 +835,13 @@ class SaveNameCleanupTest {
         assertNull(text(gbc, "Gambatte/Game.srm"))
     }
 
-    @Test fun familyProbesCoverSiblingsForgottenRomsAndSystemFolders() {
+    @Test fun familyProbesCoverSiblingsAndSystemFolders() {
         val gb = LibraryGame("content://rom/gb/A.gb", "A.gb", "gb", "GB", "Gambatte", "A")
         val nes = LibraryGame("content://rom/nes/B.nes", "B.nes", "nes", "NES", "FCEUmm", "B")
         val probes = SaveNameCleanup.familyProbes(
-            game, listOf("content://rom/gbc/Game.gbc"), listOf(game, gb, nes), listOf("content://tree/gbc/x" to "gbc"),
+            game, listOf(game, gb, nes), listOf("content://tree/gbc/x" to "gbc"),
         )
-        assertEquals(listOf(game.uri, gb.uri, "content://rom/gbc/Game.gbc", "content://tree/gbc/x"), probes.map { it.uri })
+        assertEquals(listOf(game.uri, gb.uri, "content://tree/gbc/x"), probes.map { it.uri })
         assertEquals("gbc", probes[2].romExt)
     }
 
@@ -852,5 +851,112 @@ class SaveNameCleanupTest {
             listOf("a#gbc", "a#gb"),
             SaveNameCleanup.otherRoots("a#gba", listOf("b#gba", "a#gbc", "b#gbc", "a#gb"), folder),
         )
+    }
+
+    // --- round B: a second copy of the game is alive ---
+
+    /** The coded game's folder is [saves], the plain copy's is [other]. */
+    private val other by lazy { FileSaveStore(tmp.newFolder("other")) }
+    private val settled = ArrayList<Boolean>()
+
+    private fun twoCopies(apart: Boolean, fix: String = fixJson()) = SaveNameCleanup(
+        ::places, { fix },
+        { json ->
+            applied.add(json)
+            SaveNameCleanup.parseFixes(json).joinToString(",", "[", "]") { "\"${it.uri}\"" }
+        },
+        siblings = { if (apart) listOf(SaveNameCleanup.Place(other, "mGBA", false, "mGBA", "other", checkOnly = true)) else emptyList() },
+        homes = object : SaveNameCleanup.Homes {
+            override fun apart(game: LibraryGame, fix: SaveNameCleanup.Fix) = apart
+            override fun settle(game: LibraryGame, fix: SaveNameCleanup.Fix, codedWins: Boolean) { settled.add(codedWins) }
+        },
+    )
+
+    private fun codedWon() = SaveNameCleanup.parseFixes(applied.single()).single().codedWins
+
+    @Test fun inTwoFoldersTheChosenSideGetsTheHomeAndARejectedSaveNeverGetsThePlainName() {
+        for (choice in SaveNameCleanup.Choice.entries) {
+            applied.clear(); settled.clear()
+            for (store in listOf(saves, states, other)) for (e in store.list("mGBA")) File(tmp.root.resolve(when (store) {
+                saves -> "saves"; states -> "states"; else -> "other" }), "mGBA/${e.name}").delete()
+            put(saves, "mGBA/$hashed.srm", "CODED")
+            put(states, "mGBA/$hashed.state.auto", "CODED STATE")
+            put(other, "mGBA/Game.srm", "PLAIN")
+            val c = twoCopies(apart = true)
+            val r = c.choose(c.preview(listOf(game)).needsChoice.single(), choice)
+            assertTrue("$choice $r", r is SaveNameCleanup.ChoiceResult.Renamed)
+            val coded = choice == SaveNameCleanup.Choice.USE_HASHED
+            assertEquals(listOf(coded), settled)
+            assertEquals(coded, codedWon())
+            assertEquals("$choice", if (coded) "CODED" else null, text(saves, "mGBA/Game.srm"))
+            assertEquals(if (coded) "CODED STATE" else null, text(states, "mGBA/Game.state.auto"))
+            assertEquals("PLAIN", text(other, "mGBA/Game.srm"))
+            assertEquals("CODED", text(saves, "mGBA/$hashed.srm"))
+            assertEquals(if (choice == SaveNameCleanup.Choice.KEEP_BOTH) "CODED" else null, text(saves, "mGBA/Game (code 1a2b3c4d).srm"))
+        }
+    }
+
+    @Test fun inOneFolderEachChoiceTellsWhichSaveWentOn() {
+        for ((choice, coded) in listOf(SaveNameCleanup.Choice.KEEP_PLAIN to false, SaveNameCleanup.Choice.KEEP_BOTH to false,
+            SaveNameCleanup.Choice.USE_HASHED to true)) {
+            applied.clear()
+            put(saves, "mGBA/$hashed.srm", "CODED")
+            put(saves, "mGBA/Game.srm", "PLAIN")
+            val c = twoCopies(apart = false)
+            assertTrue(c.choose(c.preview(listOf(game)).needsChoice.single(), choice) is SaveNameCleanup.ChoiceResult.Renamed)
+            assertEquals(coded, codedWon())
+            assertEquals(if (coded) "CODED" else "PLAIN", text(saves, "mGBA/Game.srm"))
+        }
+    }
+
+    @Test fun aReadyGameTakesItsPrivateFilesAlong() {
+        put(saves, "mGBA/$hashed.srm", "CODED")
+        val c = twoCopies(apart = false)
+        assertEquals(1, c.execute(c.preview(listOf(game))).renamed.size)
+        assertTrue(codedWon())
+        assertEquals(listOf(true), settled)
+    }
+
+    @Test fun statesOfSlotsOwnUnderThePlainNameNeedAChoice() {
+        for (choice in SaveNameCleanup.Choice.entries) {
+            applied.clear()
+            File(tmp.root, "saves/mGBA/Game.srm").delete()
+            put(saves, "mGBA/$hashed.srm", "CODED")
+            val c = twoCopies(apart = false, fix = fixJson(taken = true))
+            val item = c.preview(listOf(game)).needsChoice.single()
+            assertTrue(SaveNameCleanupText.choiceText(item) { "" }.contains("states of its own"))
+            assertTrue(c.choose(item, choice) is SaveNameCleanup.ChoiceResult.Renamed)
+            // The plain game has a state but no battery save: the coded save must not come in under it.
+            val coded = choice == SaveNameCleanup.Choice.USE_HASHED
+            assertEquals(if (coded) "CODED" else null, text(saves, "mGBA/Game.srm"))
+            assertEquals(coded, codedWon())
+        }
+    }
+
+    @Test fun theCodedSaveOfARomThatIsGoneGoesToTheLibrarysGame() {
+        put(saves, "mGBA/$hashed.srm", "CODED")
+        val here = game.copy(saveStem = "Game")
+        val old = ArrayList<String>()
+        val c = SaveNameCleanup(::places, { fixJson(rowUri = "content://gone/Game.gba") },
+            { """["${game.uri}"]""" }, onRenamed = { g, _ -> old.add(g.saveStem) })
+        assertEquals(1, c.execute(c.preview(listOf(here))).renamed.size)
+        assertEquals("CODED", text(saves, "mGBA/Game.srm"))
+        assertEquals("the cloud is told the old name", listOf(hashed), old)
+    }
+
+    @Test fun twoCodedSavesForOneNameAreTwoRuns() {
+        val second = "Game [55667788]"
+        put(saves, "mGBA/$hashed.srm", "ONE")
+        put(saves, "mGBA/$second.srm", "TWO")
+        assertEquals(1, twoCopies(apart = false).let { it.execute(it.preview(listOf(game))) }.renamed.size)
+        val b = game.copy(uri = "content://b/Game.gba", saveStem = second)
+        val c = twoCopies(apart = false, fix = fixJson(rowUri = b.uri).replace(hashed, second).replace(game.uri, b.uri))
+        assertEquals(b, c.preview(listOf(game.copy(saveStem = "Game"), b)).needsChoice.single().game)
+        assertEquals("ONE", text(saves, "mGBA/Game.srm"))
+    }
+
+    @Test fun libraryJsonHasTheSystem() {
+        val json = SaveNameCleanup.libraryJson(listOf(game, LibraryGame("u", "Zelda.zip", "zip", "GBC", "mGBA", "Zelda [GB]", "Zelda")))
+        assertTrue(json, json.contains("\"system\":\"GBA\"") && json.contains("\"system\":\"GBC\"") && !json.contains("[GB]"))
     }
 }
