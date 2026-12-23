@@ -98,6 +98,10 @@ internal class CloudAuto(
     private var running = 0
 
     @Volatile private var front = true
+    /** [close] was called: the screen is gone, nothing new starts. An upload of what slot left behind still finishes. */
+    @Volatile private var closed = false
+    /** [retire] was called: another [CloudAuto] took over, this one does nothing any more. */
+    @Volatile private var retired = false
     private val held = AtomicBoolean(false)
 
     val inFront: Boolean get() = front
@@ -139,6 +143,7 @@ internal class CloudAuto(
      */
     fun onBackground(leaving: () -> Boolean = { false }) {
         front = false
+        if (retired) return
         if (env.automatic && (leaving() || env.playing() || env.unsent() || busy()) && env.network().any && held.compareAndSet(false, true)) env.hold()
         post {
             policy.background()
@@ -257,7 +262,7 @@ internal class CloudAuto(
      * the timers do it.
      */
     fun sendOwed(waitMs: Long = JOB_MS): Boolean {
-        if (front || !env.automatic) return true
+        if (retired || front || !env.automatic) return true
         if (!env.network().any) return !sendable()
         val over = CountDownLatch(1)
         post { send { over.countDown() } }
@@ -272,8 +277,29 @@ internal class CloudAuto(
     /** Something is to be sent and can be: with a game loaded, only what that game wrote when it was put to sleep. */
     private fun sendable(): Boolean = env.asleep() || (env.unsent() && !env.playing())
 
-    /** onDestroy. */
+    /**
+     * onDestroy. No timer of the front starts anything any more. The send after slot left the screen is left to
+     * finish: stopping it would only delay the upload.
+     */
     fun close() {
+        closed = true
+        post {
+            cancel(timer)
+            timer = null
+            cancel(look)
+            look = null
+        }
+        letGo()
+        pacer.shutdown()
+    }
+
+    /** A newer one exists in this process (the screen was made again): nothing of this one runs any more. */
+    fun retire() {
+        retired = true
+        closed = true
+        cancel(timer)
+        cancel(look)
+        cancel(back)
         letGo()
         pacer.shutdown()
     }
@@ -281,6 +307,7 @@ internal class CloudAuto(
     // --- in front ------------------------------------------------------------------------------------
 
     private fun step(t: Trigger) {
+        if (closed) return
         val seen = env.network()
         lastNetwork = seen.key
         if (!env.configured) return refresh()
@@ -311,6 +338,7 @@ internal class CloudAuto(
     }
 
     private fun start(full: Boolean) {
+        if (closed) return
         cancel(timer)
         timer = null
         cancel(look)
@@ -335,6 +363,7 @@ internal class CloudAuto(
 
     private fun ended(r: Result, full: Boolean, progressed: Boolean) {
         synchronized(queue) { running = maxOf(0, running - 1) }
+        if (retired) return
         lastResult = r
         lastEndMs = clock()
         env.starting(false)
@@ -372,7 +401,7 @@ internal class CloudAuto(
 
     /** The run, and two quick tries more; then what is left waits for the job, or for the next start. */
     private fun sendInBack(attempt: Int, mine: Int, copied: Boolean = false) {
-        if (front || mine != away) return
+        if (retired || front || mine != away) return
         back = null
         if (!env.automatic) {
             inBack = false
@@ -404,6 +433,7 @@ internal class CloudAuto(
     /** [then] on the pacer. */
     private fun send(then: (Result) -> Unit) {
         when {
+            retired -> then(Result.OK) // the newer one sends
             env.playing() -> if (env.asleep()) env.snapshot { r -> post { refresh(); then(r) } } else then(Result.OK)
             else -> {
                 synchronized(queue) { running++ }

@@ -94,6 +94,34 @@ class CloudAutoTest {
         fun held() = log.filter { it == "hold" || it == "release" }
     }
 
+    @Test fun aRetiredOneDoesNothingAnyMore() {
+        auto.onForeground()
+        env.finish(Result.UNREACHABLE) // a retry is set
+        auto.retire()
+        pass(600_000)
+        auto.onForeground(); auto.onNetwork(); auto.lookNow(); auto.onGameEnded()
+        pass(600_000)
+        assertEquals(0, env.runs.size)
+        env.toSend = true
+        auto.onBackground { true }
+        pass(600_000)
+        assertEquals(0, env.runs.size)
+        assertTrue(env.held().isEmpty())
+        assertTrue(auto.sendOwed(1))
+    }
+
+    @Test fun closedStartsNothingInFrontButStillSendsWhatSlotLeft() {
+        auto.onForeground()
+        env.finish(Result.OK)
+        env.toSend = true
+        auto.onBackground()
+        auto.close()
+        auto.onGameEnded(); auto.onNetwork()
+        assertEquals(0, env.runs.size)
+        pass(CloudAuto.BACK_MS)
+        assertEquals(1, env.runs.size) // the upload is not delayed
+    }
+
     private val env = Fake()
     private val auto = CloudAuto(env, pacer) { now }
 

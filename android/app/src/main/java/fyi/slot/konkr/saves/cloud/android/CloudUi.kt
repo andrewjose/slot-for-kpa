@@ -88,6 +88,7 @@ import fyi.slot.konkr.sync.android.SyncKeepAlive
 import fyi.slot.konkr.sync.android.SyncNotifier
 import fyi.slot.konkr.sync.android.SyncUploads
 import fyi.slot.konkr.ui.SlotPageSession
+import java.lang.ref.WeakReference
 import java.util.concurrent.ScheduledExecutorService
 import java.io.File
 import java.text.SimpleDateFormat
@@ -224,7 +225,9 @@ internal class CloudUi(
     private val auto = CloudAuto(AutoWork(), pacer, SystemClock::elapsedRealtime)
 
     /** Cloud save states (3.0.18): the resume state after an eject, on its own thread. */
-    val states: CloudStatesUi by lazy {
+    val states: CloudStatesUi get() = statesLazy.value
+
+    private val statesLazy = lazy {
         CloudStatesUi(activity, gameLoader, uiHandler, isPlaying, saveUi, prefs,
             CloudStatePrefs(SharedPrefsStore(activity.getSharedPreferences(CloudPrefs.FILE, Context.MODE_PRIVATE))),
             localIo = localIo,
@@ -245,6 +248,9 @@ internal class CloudUi(
     private val storageChecked = AtomicBoolean(false)
 
     init {
+        // The screen was made again in this process: the one before must not go on beside this one, with its own lock.
+        live?.get()?.supersede()
+        live = WeakReference(this)
         // The status bar's cloud icon shows only while sync is MANUAL or AUTOMATIC with a server set.
         CloudStatusHub.enabled = { prefs.configured }
         hookSaveBackups()
@@ -366,13 +372,15 @@ internal class CloudUi(
     )
 
     private var engine: Engine? = null
+    /** A newer [CloudUi] exists in this process: no engine of this one's is made again. */
+    @Volatile private var superseded = false
 
     /** The engine for the current account, or null when sync is off or not usable. */
     @Synchronized
     private fun engine(anyMode: Boolean = false): Engine? {
         // 3.0.20: SYNC THIS GAME and CLOUD COPIES work in every Sync Mode (OFF included) once a server is set.
         if (!prefs.configured && !(anyMode && prefs.url.isNotEmpty() && prefs.user.isNotEmpty())) return null
-        if (reset.pending) return null // the old server's bases are still being cleared
+        if (reset.pending || superseded) return null // the old server's bases are still being cleared
         val url = prefs.url
         if (CloudUiText.urlProblem(url) != null) return null
         val user = prefs.user
@@ -1743,6 +1751,16 @@ internal class CloudUi(
     /** After a library scan, once a changed library is stored ([changed]). Any thread. */
     fun onLibraryReady(changed: Boolean) = onLoader("library", { libraryNow() }) { auto.onLibraryReady(changed) }
 
+    private fun supersede() {
+        superseded = true
+        auto.retire()
+        synchronized(this) {
+            engine?.sync?.retire()
+            engine = null
+        }
+        if (statesLazy.isInitialized()) states.retire()
+    }
+
     /** onDestroy. */
     fun close() {
         if (SyncUploads.run === uploads) SyncUploads.run = null
@@ -2672,6 +2690,9 @@ internal class CloudUi(
     }
 
     companion object {
+        /** The newest one of this process ([supersede]). */
+        private var live: WeakReference<CloudUi>? = null
+
         private const val TAG = "SlotCloud"
 
         /** How often the Cloud Saves page looks whether a sync started or ended. */
