@@ -147,6 +147,25 @@ class RomSyncPagesTest {
         assertTrue(c.faults().toString(), c.faults().isEmpty())
     }
 
+    @Test fun theIgnorePageShowsThePcListFirst() {
+        val state = RomIgnoreState(emptyList(), emptyList())
+        state.pc = RomUiText.pcCard("KPA", RomPcList("KPA", ".slotignore", "/ps2/"))
+        var opened = 0
+        val c = RomPages.ignore(state, object : RomIgnoreActions {
+            override fun pcList(nav: PageNav) { opened++ }
+            override fun add() {}
+            override fun test(nav: PageNav) {}
+            override fun askRemove(nav: PageNav, rule: String) {}
+            override fun serverList(nav: PageNav) {}
+            override fun builtInList(nav: PageNav) {}
+            override fun leave(nav: PageNav) {}
+        }).content()
+        assertEquals(listOf("PC list for KPA", "1 rule(s) in effect"), c.row("pc-rules").lines)
+        c.row("pc-rules").press(nav)
+        assertEquals(1, opened)
+        assertTrue(c.faults().toString(), c.faults().isEmpty())
+    }
+
     @Test fun aLongTestResultGetsItsOwnPage() {
         val state = RomIgnoreState(emptyList(), emptyList())
         RomPages.showTest(nav, state, "gba/A.sav: kept (no rule matches)")

@@ -540,6 +540,10 @@ class ServerLibraryActivity : Activity() {
                         r is DavFailure.TooLarge -> note = "The server list is too big to load at once."
                         else -> note = null // offline: the cache note below
                     }
+                    // this device's list on the PC comes along with the listing; never read and unreadable: not fresh
+                    if (r is DavOk<DavFetched> && api != null && !RomRuntime.core(applicationContext).refreshPcRules(api).known) {
+                        note = "This device's ignore list on the PC could not be read."
+                    }
                     if (note == null && (r == null || r is DavFailure)) {
                         note = cache?.let { ServerLibraryModel.OFFLINE_PREFIX + displayTime(it.fetched) }
                             ?: "The server can't be reached and nothing is cached yet."
@@ -618,7 +622,7 @@ class ServerLibraryActivity : Activity() {
             run = run, systems = sysList, index = idx, listingOk = true, local = local, localSheets = sheets,
             rootStatus = got.rootStatus, siblings = got.siblings, deviceDirs = device.deviceDirs(),
             state = state, removedHere = store.loadRemoved().value, localOnly = store.loadLocalOnly().value,
-            pushAnswered = answered, ignore = IgnoreRules.deviceLayered(idx.serverRules, deviceRules()), modes = modes,
+            pushAnswered = answered, ignore = IgnoreRules.deviceLayered(idx.serverRules, deviceRules(), core.pcRulesText()), modes = modes,
             device = RomRuntime.cloudPrefs(applicationContext).deviceName, freeBytes = free, localHash = { core.planHash(it, state) },
             // the listing [idx] came from: a file synced after it is never "gone from the server" (FIX-KOTLIN C)
             listingFetched = try { store.loadServerIndex().value?.fetched } catch (e: Exception) { null },

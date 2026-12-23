@@ -169,6 +169,17 @@ internal class RomSettingsPage(
             fun deviceRules() = romUi.prefs.deviceRules.split('\n').map { it.trimEnd('\r') }.filter { it.isNotBlank() }
             fun invalid() = IgnoreRules.parse(romUi.prefs.deviceRules, "device").errors
             val rules = RomIgnoreState(deviceRules(), invalid())
+            fun deviceName() = RomRuntime.cloudPrefs(activity.applicationContext).deviceName
+            fun pcCard() = RomUiText.pcCard(deviceName(), romUi.core.pcList())
+            rules.pc = pcCard()
+            // read the PC's file again now, so a file just made there shows without waiting for a check
+            romUi.runNet {
+                val api = RomRuntime.api(activity.applicationContext) ?: return@runNet
+                if (!romUi.configured()) return@runNet
+                romUi.core.refreshPcRules(api)
+                romUi.core.dropIgnoredFromQueue()
+                romUi.ui { if (alive() && host.isShowing) { rules.pc = pcCard(); host.update() } }
+            }
             fun save(lines: List<String>) {
                 romUi.prefs.deviceRules = lines.joinToString("\n")
                 rules.rules = deviceRules()
@@ -176,6 +187,11 @@ internal class RomSettingsPage(
                 rules.message = null
             }
             nav.open(RomPages.ignore(rules, object : RomIgnoreActions {
+                override fun pcList(nav: PageNav) {
+                    nav.open(RomPages.rulesText("rom-rules-pc", "PC LIST FOR THIS DEVICE",
+                        RomUiText.pcPage(deviceName(), romUi.core.pcList())))
+                }
+
                 override fun add() {
                     val t = rules.newRule.trim()
                     if (t.isEmpty()) { rules.message = RomUiText.TYPE_RULE; return }
