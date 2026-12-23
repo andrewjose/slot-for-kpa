@@ -7,12 +7,47 @@ import java.io.File
  * card, a lost permission), and it never runs when Android ends slot. right after an eject. The folder then holds
  * an older file, and the next launch must not take that for the newest one.
  *
- * No extra record is kept: each copy, and each launch that uses the folder's file, touches the folder's print
- * ([RetroArchStorage.syncPrint]), so a private file written after its print has not been copied.
+ * Each copy, and each launch that uses the folder's file, writes into the folder's print ([RetroArchStorage.syncPrint])
+ * which private file that was: its name, time and size ([mark]). A private file that is another one now was written
+ * since, whatever the device's clock said then: it can be set back, and a copy can end after the next eject began.
  */
 internal object FolderCopies {
-    fun writtenSince(own: File, print: File): Boolean =
-        own.isFile && print.isFile && own.lastModified() > print.lastModified()
+    private const val OWN = "own="
+
+    /** What a print holds: the folder, the hash of the file there, and the [mark] of slot.'s own, if known. */
+    fun print(tree: String, digest: String, own: String?): String =
+        "$tree\n$digest" + (if (own == null) "" else "\n$OWN$own")
+
+    /** For a print: slot.'s own file is to stay the newer one, whatever its time ("Resume where you left off"). */
+    const val KEPT = "kept"
+
+    /** Which file [own] is now. Taken before it is read: one that is written during the copy is not the copied one. */
+    fun mark(own: File): String = "${own.lastModified()} ${own.length()} ${own.name}"
+
+    private fun marked(print: File): String? = try {
+        if (print.length() > MAX_PRINT) null
+        else print.readLines().drop(2).firstOrNull { it.startsWith(OWN) }?.removePrefix(OWN)
+    } catch (_: java.io.IOException) {
+        null
+    }
+
+    /** The player chose slot.'s file over the folder's, and it has not been copied there yet. */
+    fun kept(print: File): Boolean = print.isFile && marked(print) == KEPT
+
+    fun writtenSince(own: File, print: File): Boolean {
+        if (!own.isFile || !print.isFile) return false
+        val seen = marked(print)
+        return when {
+            seen == null -> own.lastModified() > print.lastModified() // a print from an earlier version, or another file in its place
+            seen == KEPT -> true
+            seen.substringAfter(' ').substringAfter(' ') == own.name -> seen != mark(own)
+            // A new state generation (game.rs) is always the newest one; going back to the plain file is not.
+            else -> GENERATION in own.name || own.lastModified() > print.lastModified()
+        }
+    }
+
+    private const val GENERATION = ".gen-"
+    private const val MAX_PRINT = 65_536L
 
     enum class StateUse {
         /** The folder's auto-state is the one to resume, as always. */

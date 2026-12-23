@@ -52,4 +52,59 @@ class FolderCopiesTest {
             dir.deleteRecursively()
         }
     }
+
+    private fun withPrint(name: String = "Game.srm", test: (own: File, print: File, seen: (String?) -> Unit) -> Unit) {
+        val dir = Files.createTempDirectory("slot-copies").toFile()
+        try {
+            val own = File(dir, name).apply { writeText("first"); setLastModified(9_000_000L) }
+            val print = File(dir, "Game.seen")
+            test(own, print) { mark -> print.writeText(FolderCopies.print("tree", "00", mark)) }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun aClockThatWasSetBackHidesNothing() = withPrint { own, print, seen ->
+        seen(FolderCopies.mark(own))
+        assertFalse(FolderCopies.writtenSince(own, print))
+        own.writeText("later"); own.setLastModified(1_000_000L)
+        assertTrue(FolderCopies.writtenSince(own, print))
+        // Copied, still with the old clock.
+        seen(FolderCopies.mark(own))
+        assertFalse(FolderCopies.writtenSince(own, print))
+    }
+
+    @Test fun aFileWrittenDuringTheCopyOfTheOneBeforeIsNotCopied() = withPrint { own, print, seen ->
+        val copied = FolderCopies.mark(own)
+        own.writeText("second"); own.setLastModified(9_000_500L)
+        seen(copied) // the print itself is newer than both
+        assertTrue(print.lastModified() > own.lastModified())
+        assertTrue(FolderCopies.writtenSince(own, print))
+    }
+
+    @Test fun slotsOwnThatThePlayerKeptWaitsForItsCopy() = withPrint { own, print, seen ->
+        seen(FolderCopies.KEPT)
+        assertTrue(FolderCopies.kept(print))
+        assertTrue(FolderCopies.writtenSince(own, print))
+        seen(FolderCopies.mark(own))
+        assertFalse(FolderCopies.kept(print))
+        assertFalse(FolderCopies.writtenSince(own, print))
+    }
+
+    @Test fun aNewStateGenerationIsNewer() = withPrint("id.mgba.gen-5.retroarch-export.state.auto") { own, print, seen ->
+        seen(FolderCopies.mark(File(own.parentFile, "id.mgba.retroarch-export.state.auto")))
+        assertTrue(FolderCopies.writtenSince(own, print))
+    }
+
+    @Test fun goingBackToThePlainStateIsNot() = withPrint("id.mgba.retroarch-export.state.auto") { own, print, seen ->
+        seen(FolderCopies.mark(File(own.parentFile, "id.mgba.gen-5.retroarch-export.state.auto")))
+        assertFalse(FolderCopies.writtenSince(own, print))
+    }
+
+    @Test fun aPrintWithoutTheMarkGoesByTheTime() = withPrint { own, print, seen ->
+        seen(null)
+        assertFalse(FolderCopies.writtenSince(own, print))
+        print.setLastModified(8_000_000L)
+        assertTrue(FolderCopies.writtenSince(own, print))
+    }
 }
