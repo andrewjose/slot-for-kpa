@@ -310,6 +310,9 @@ internal interface SaveBackupsCloud {
      */
     fun nameCleaned(game: LibraryGame, plain: String) {}
 
+    /** Another copy's resume state has this save name now: the next sync asks about it. */
+    fun forgetState(core: String, name: String) {}
+
     /**
      * 3.0.20 (A): called at launch BEFORE the mirror/backup copy is offered for a game with no
      * save here. When the game was synced before, the cloud copy is offered first. USE: it was restored (the

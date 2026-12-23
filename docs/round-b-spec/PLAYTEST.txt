@@ -12,14 +12,23 @@ BEFORE YOU INSTALL
 [ ] On each device: Library > Saves > Export Saves, with INCLUDE STATES on.
 [ ] On A, still on 3.2.0, note for two or three games where you are. Eject them
     so they have a resume state. Take a few Polaroids.
-[ ] Is a game in TWO All Systems folders? Note which. Do not play it on 3.3.0
-    before step 3.
+[ ] Is a game in TWO All Systems folders ("Game (folder)" on the shelf)? Note
+    where you are in it, eject it with a resume state, take a Polaroid.
 
 
 PART 1: YOUR EXISTING SAVES
 
 [ ] 1. Update over 3.2.0 (do not uninstall). Start each game you noted.
        Expect: the same spot, and all its Polaroids.
+
+[ ] 1b. The game from two All Systems folders. Do NOT run Clean Up. Start it.
+        Expect: the same spot, all its Polaroids. If it also had an older
+        save, one notice "Kept another save", and that one is in Save Backups.
+        Eject: the save is in the save folder under the plain name. Try one
+        game with a save folder and one with saves inside slot.
+[ ] 1c. The same, but B already has a save of that game in the cloud.
+        Expect: A asks at the sync (or at the start, if the save came down
+        into the folder first). Neither save is overwritten before you answer.
 
 [ ] 2. The old-names notice.
        Expect: if any save has a "Name [1a2b3c4d]" name, one notice with the
@@ -31,8 +40,7 @@ PART 1: YOUR EXISTING SAVES
        both asks. Try each answer on a different game: USE THE CODE-NAME COPY,
        KEEP THE PLAIN COPY, KEEP BOTH. Then start the game: the progress you
        chose. Nothing is deleted.
-       A game from two All Systems folders is offered here; after it, your
-       latest save, resume point and Polaroids are back.
+       A game from step 1b is not offered here any more.
 
 [ ] 4. Move a ROM to another folder, let slot scan, start it.
        Expect: same spot, same Polaroids.

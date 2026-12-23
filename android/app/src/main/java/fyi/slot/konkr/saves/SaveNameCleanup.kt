@@ -601,7 +601,7 @@ internal class SaveNameCleanup(
                 stem.none { it == '/' || it == '\\' || it.code < 32 }
 
         /** A state file of [stem] or its picture (Game.state1.png): same rule as StateNames.matches plus ".png". */
-        private fun stateMatches(stem: String, name: String): Boolean {
+        fun stateMatches(stem: String, name: String): Boolean {
             val body = if (name.endsWith(".png", ignoreCase = true)) name.dropLast(4) else name
             if (body == "$stem.state" || body == "$stem.state.auto") return true
             if (!body.startsWith("$stem.state")) return false
@@ -653,12 +653,13 @@ internal class SaveNameCleanup(
         }
 
         /** Every copy, as save_names.rs `LibEntry`. */
-        fun libraryJson(games: List<LibraryGame>): String {
+        /** [copyOf]: for the address of a hidden copy, that of the ROM shown in its place. */
+        fun libraryJson(games: List<LibraryGame>, copyOf: Map<String, String> = emptyMap()): String {
             val array = JSONArray()
             for (game in games) {
                 array.put(
                     JSONObject().put("core", game.core).put("system", Systems.saveSystem(game.romExt, game.platform))
-                        .put("uri", game.uri).put("stem", game.plainStem),
+                        .put("uri", game.uri).put("stem", game.plainStem).put("copy_of", copyOf[game.uri].orEmpty()),
                 )
             }
             return array.toString()

@@ -51,6 +51,8 @@ internal object ShellNotices {
     fun saveFolderUnreadable() = problem("Save folder can't be read", "This game uses slot's own save for now")
     fun romFolderReadOnly() = problem("ROM folder is read-only", "Saves stay in slot until you choose it again")
     fun otherSaveKept(folder: String) = notice("Kept another save", line("The one in ", folder, " is in Save Backups"))
+    fun olderSavesKept(n: Int) = notice(if (n == 1) "Kept another save" else "Kept ${count(n, "other save", "other saves")}",
+        "The latest one goes on; see Save Backups")
     fun oldSaveNames(n: Int) = problem(count(n, "old save name", "old save names"), "Library > Saves > Clean Up Save Names")
     fun savesWithRoms(states: Boolean) =
         notice((if (states) "States" else "Saves") + " go with the ROMs", "Each system's folder, by core")

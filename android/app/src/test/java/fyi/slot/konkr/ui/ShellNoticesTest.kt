@@ -26,7 +26,7 @@ class ShellNoticesTest {
         n.libraryUpToDate(), n.screenshot(true), n.wallpaperUpdated(), n.labelRemoved(), n.labelUpdated(),
     )
     private val news = listOf(
-        n.codeCopied(), n.otherCoreCopyLater(), n.otherSaveKept("SD card"), n.otherSaveKept(name), n.savesWithRoms(true), n.savesWithRoms(false),
+        n.codeCopied(), n.otherCoreCopyLater(), n.otherSaveKept("SD card"), n.otherSaveKept(name), n.olderSavesKept(1), n.olderSavesKept(99999), n.savesWithRoms(true), n.savesWithRoms(false),
         n.usesAllSystems("Famicom Disk System"), n.usesAllSystems(name), n.savesAlreadyCopied("save"),
         n.savesAlreadyCopied("state"), n.shareCoreSaves(true), n.shareCoreSaves(false),
         n.resetBackups(0), n.resetBackups(1), n.resetBackups(99999), n.folderRemoved(name),

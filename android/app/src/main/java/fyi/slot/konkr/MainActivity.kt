@@ -2272,7 +2272,10 @@ open class MainActivity : Activity() {
                         else -> null
                     },
                     saveStem = { stem -> nativeSaveStem(filesDir.absolutePath, core,
-                        Systems.saveSystem(ext, ""), rawUri, stem) ?: stem })
+                        Systems.saveSystem(ext, ""), rawUri, stem)?.also {
+                            check(it.isNotEmpty()) { "This game's save from before the update couldn't be brought along. Nothing was lost; free some space and try again" }
+                        } ?: stem })
+                tellTakenOver()
                 // With the ROMs (the default): the system folder of the ROM folder, when slot. may write
                 // there; for a game with copies, that of the first one (AndroidSaveLocator.home).
                 var home: String? = null
@@ -4743,13 +4746,15 @@ open class MainActivity : Activity() {
     }
 
     /**
-     * On the scanner: slot.'s own files that an older version kept by the ROM's address follow the save name. Safe while a
+     * On the scanner: slot.'s own files that an older version kept by the ROM's address follow the save name, and a save
+     * that 3.2.0 kept as "Game (folder)" takes the game's name, before a sync can look at it. Safe while a
      * game runs: a name that was launched is left alone. Then, once a version, how many saves still have a coded name.
      */
     private fun followSaveNames(gamesJson: String, complete: Boolean) {
         try {
             val names = saveUi.saves.namesJson(gamesJson)
             val moved = nativeSaveNamesRekey(filesDir.absolutePath, names)
+            tellTakenOver()
             if (moved != 0) Log.i(TAG, "Private files of $moved games follow their save names")
             val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
             val version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
@@ -4764,6 +4769,13 @@ open class MainActivity : Activity() {
         } catch (error: Exception) {
             Log.w(TAG, "Private files not renamed after the scan", error)
         }
+    }
+
+    /** Other saves of games that were saved as "Game (folder)" are in Save Backups now: said once for each. */
+    private fun tellTakenOver() {
+        val cloud = cloudUi.let { saveUi.cloud } // set when it is made
+        val kept = saveUi.saves.settleTakenOver { core, name -> cloud?.forgetState(core, name) }
+        if (kept > 0) runOnUiThread { if (!isDestroyed) toast(ShellNotices.olderSavesKept(kept)) }
     }
 
     /**

@@ -8,7 +8,8 @@
 //!
 //! `Saves/SaveNames.tsv` (`family<TAB>uri<TAB>stem<TAB>save stem`) is what 3.2.0 and older kept per ROM
 //! address. A second ROM with a name got `Game [1a2b3c4d]` there. Such a game keeps that name until
-//! Library > Saves > Clean Up Save Names ([`plan`], [`apply`]); launches no longer write the file.
+//! Library > Saves > Clean Up Save Names ([`plan`], [`apply`]). Launches and scans write the file only
+//! to bring along a game that 3.2.0 saved as "Game (folder)" ([`takeover`]).
 //!
 //! Known limit: which of two systems keeps the plain name is first come, so two devices can differ.
 use std::collections::{BTreeMap, HashSet};
@@ -16,6 +17,9 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use crate::moved_files::{rom_id, sha256_hex, Index};
+
+mod takeover;
+use takeover::Rom;
 
 const FILE: &str = "Saves/SaveNames.tsv";
 const SYSTEMS_FILE: &str = "Saves/SaveSystems.tsv";
@@ -25,6 +29,11 @@ const MAX_STEM: usize = 200;
 const ANY_FAMILY: &str = "";
 
 static LOCK: Mutex<()> = Mutex::new(());
+
+/// A launch: the app's files folder, the family, the ROM and the name [`launch`] gave it.
+type Launch = (std::path::PathBuf, String, String, String);
+/// The last launch, and whether the engine has asked for its name ([`launched`]).
+static LAUNCH: Mutex<Option<(Launch, bool)>> = Mutex::new(None);
 
 /// One remembered decision of 3.2.0 or older, or of Clean Up.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +111,7 @@ fn tagged(stem: &str, system: &str) -> String {
 
 /// Up to 3.2.0 the engine named the saves of a game that was in two All Systems folders by the title on
 /// the shelf, "Game (folder)"; the app's side knew it as "Game", so they were never copied anywhere.
+/// [`takeover`] brings them along; when the game was launched under "Game" before that, Clean Up offers them.
 fn with_folder(row: &Row, uri: &str, stem: &str) -> bool {
     row.uri == uri && row.assigned != stem && row.stem.strip_prefix(stem)
         .and_then(|rest| rest.strip_prefix(" (")).and_then(|rest| rest.strip_suffix(')'))
@@ -214,17 +224,44 @@ pub fn private_id(core: &str, save_stem: &str) -> String {
 /// The save name for the ROM at `uri` (whose file stem is `stem`, of `platform`) run by `core` (its
 /// libretro key or RetroArch folder name). `storage` is the app's files folder. A launch asks this: it
 /// remembers which system has the name, and brings along slot.'s own files that an older version kept
-/// under the ROM's address. Never fails: when the tables cannot be read it answers `stem`.
-pub fn resolve(storage: &Path, core: &str, platform: &str, uri: &str, stem: &str) -> String {
+/// under the ROM's address, and the save of a "Game (folder)" ([`takeover`]). An error when that save
+/// could not be brought along: the game must not start without it. When the tables cannot be read it
+/// answers `stem`.
+pub fn launch(storage: &Path, core: &str, platform: &str, uri: &str, stem: &str) -> std::io::Result<String> {
+    let name = name_for_launch(storage, core, platform, uri, stem)?;
+    *LAUNCH.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(((storage.to_owned(), family(core), uri.to_owned(), name.clone()), false));
+    Ok(name)
+}
+
+/// For the engine: the name [`launch`] just gave this ROM, else [`peek`]. The library on the shelf can be
+/// one of 3.2.0 until the first scan ends, with "Game (folder)" as the stem.
+pub fn launched(storage: &Path, core: &str, platform: &str, uri: &str, stem: &str) -> String {
+    if let Some(((root, of, rom, name), asked)) = LAUNCH.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        if !*asked && root == storage && *of == family(core) && rom == uri {
+            *asked = true;
+            return name.clone();
+        }
+    }
+    peek(storage, core, platform, uri, stem)
+}
+
+/// [`launch`], in tests that are not about its errors.
+#[cfg(test)]
+fn resolve(storage: &Path, core: &str, platform: &str, uri: &str, stem: &str) -> String {
+    launch(storage, core, platform, uri, stem).unwrap()
+}
+
+fn name_for_launch(storage: &Path, core: &str, platform: &str, uri: &str, stem: &str) -> std::io::Result<String> {
     // Odd names are rejected later by the launch checks; leave them as they are.
-    if !askable(core, uri, stem) { return stem.to_owned(); }
+    if !askable(core, uri, stem) { return Ok(stem.to_owned()); }
     let family = family(core);
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut tables = match read(storage) {
         Ok(tables) => tables,
         Err(error) => {
             eprintln!("slot-konkr: save names unreadable: {error}");
-            return stem.to_owned();
+            return Ok(stem.to_owned());
         }
     };
     let assigned = decide(&tables, &family, platform, uri, stem);
@@ -243,6 +280,12 @@ pub fn resolve(storage: &Path, core: &str, platform: &str, uri: &str, stem: &str
         }
     }
     let new = private_id(core, &assigned);
+    let rom = Rom { uri, stem };
+    if takeover::has_rows(&tables, &family, rom) && !Index::settled(storage, &new) {
+        let files = Index::read(storage)?;
+        takeover::take_over(storage, &mut tables, &files, &family, platform, &[rom], &assigned, &takeover::titles(storage))?;
+        return Ok(assigned);
+    }
     let older = older_name(&tables, &family, platform, uri, stem) == assigned;
     if !Index::settled(storage, &new) {
         let carried = Index::read(storage).and_then(|files| {
@@ -254,10 +297,10 @@ pub fn resolve(storage: &Path, core: &str, platform: &str, uri: &str, stem: &str
             eprintln!("slot-konkr: private files of an older version not renamed: {error}");
         }
     }
-    assigned
+    Ok(assigned)
 }
 
-/// What [`resolve`] would answer, without remembering or moving anything. For everything that is not
+/// What [`launch`] would answer, without remembering or moving anything. For everything that is not
 /// a launch.
 pub fn peek(storage: &Path, core: &str, platform: &str, uri: &str, stem: &str) -> String {
     if !askable(core, uri, stem) { return stem.to_owned(); }
@@ -267,13 +310,16 @@ pub fn peek(storage: &Path, core: &str, platform: &str, uri: &str, stem: &str) -
 }
 
 /// A ROM of the library: its save folder name (or core key), its platform, its document URI and its
-/// plain file stem (what [`resolve`] is asked with). Every copy of a game is one.
+/// plain file stem (what [`launch`] is asked with). Every copy of a game is one.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LibEntry {
     pub core: String,
     pub system: String,
     pub uri: String,
     pub stem: String,
+    /// The identical ROM that is shown in its place, or empty.
+    #[serde(default)]
+    pub copy_of: String,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -292,9 +338,13 @@ fn end_cut_off(files: &Index, rows: &[Row], families: &HashSet<&str>, new: &str)
 /// Renames slot.'s own files from the ROM's address to the save name, for every ROM of `library`; how
 /// many games had some. A name that has files, or was launched since, is left alone. Several copies
 /// with files: the newest file wins, the others stay where they are. Nothing is deleted.
+///
+/// First the games that 3.2.0 saved as "Game (folder)" ([`takeover`]), each with its identical copies: only
+/// one of those is on the shelf now, so what was played last of any of them goes on.
 pub fn rekey(storage: &Path, library: &[LibEntry]) -> std::io::Result<usize> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let tables = read(storage)?;
+    let mut tables = read(storage)?;
+    let (mut taken, waiting) = take_over_all(storage, &mut tables, library)?;
     let files = Index::read(storage)?;
     let families: Vec<String> = library.iter().map(|e| family(&e.core)).collect::<HashSet<_>>()
         .into_iter().collect();
@@ -303,7 +353,7 @@ pub fn rekey(storage: &Path, library: &[LibEntry]) -> std::io::Result<usize> {
     // new id -> (the system, the ROMs' old ids)
     let mut wanted: BTreeMap<String, Vec<(Option<&'static str>, String)>> = BTreeMap::new();
     for entry in library {
-        if !askable(&entry.core, &entry.uri, &entry.stem) { continue; }
+        if !askable(&entry.core, &entry.uri, &entry.stem) || waiting.contains(&entry.uri) { continue; }
         let old = rom_id(&entry.uri);
         if files.is_empty(&old) { continue; }
         let family = family(&entry.core);
@@ -311,16 +361,53 @@ pub fn rekey(storage: &Path, library: &[LibEntry]) -> std::io::Result<usize> {
         wanted.entry(private_id(&entry.core, &assigned)).or_default()
             .push((system_of(&family, &entry.system), old));
     }
-    let mut count = 0;
     for (new, from) in wanted {
         // Two systems that would share the name: the launches decide which one has it.
         if from.iter().any(|(system, _)| *system != from[0].0)
             || Index::settled(storage, &new) || !files.is_empty(&new) { continue; }
         let Some((_, old)) = from.iter().max_by_key(|(_, old)| files.newest(old)) else { continue };
         files.carry(old, &new)?;
-        count += 1;
+        taken += 1;
     }
-    Ok(count)
+    Ok(taken)
+}
+
+/// How many games were taken over, and the ROMs whose launch does it: one that failed now, and the ROM that was
+/// launched last, which may be running.
+fn take_over_all(storage: &Path, tables: &mut Tables, library: &[LibEntry]) -> std::io::Result<(usize, HashSet<String>)> {
+    let (mut count, mut waiting) = (0, HashSet::new());
+    let mut read_once = None;
+    let titled: HashSet<&str> = tables.rows.iter().filter(|r| r.stem.ends_with(')')).map(|r| r.uri.as_str()).collect();
+    let titled: HashSet<&str> = library.iter().filter(|e| titled.contains(e.uri.as_str()))
+        .map(|e| if e.copy_of.is_empty() { &e.uri } else { &e.copy_of }.as_str()).collect();
+    for shown in library.iter().filter(|e| titled.contains(e.uri.as_str())) {
+        let family = family(&shown.core);
+        let copies: Vec<&LibEntry> = std::iter::once(shown).chain(library.iter()
+            .filter(|e| e.copy_of == shown.uri && self::family(&e.core) == family)).collect();
+        let roms: Vec<Rom> = copies.iter().filter(|e| askable(&e.core, &e.uri, &e.stem))
+            .map(|e| Rom { uri: &e.uri, stem: &e.stem }).collect();
+        if roms.first().is_none_or(|r| r.uri != shown.uri)
+            || !roms.iter().any(|r| takeover::has_rows(tables, &family, *r)) { continue; }
+        let plain = by_rule(tables, &family, &shown.system, &shown.stem);
+        let elsewhere = library.iter().any(|e| roms.iter().all(|r| r.uri != e.uri) && self::family(&e.core) == family
+            && decide(tables, &family, &e.system, &e.uri, &e.stem).to_lowercase() == plain.to_lowercase());
+        let target = takeover::target(storage, tables, &family, &shown.system, &roms, elsewhere);
+        if Index::settled(storage, &private_id(&family, &target)) { continue; }
+        let running = LAUNCH.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            .is_some_and(|((root, _, uri, _), _)| root == storage && roms.iter().any(|r| r.uri == uri));
+        if read_once.is_none() { read_once = Some((Index::read(storage)?, takeover::titles(storage))); }
+        let Some((files, titles)) = &read_once else { continue };
+        match if running { Ok(false) } else {
+            takeover::take_over(storage, tables, files, &family, &shown.system, &roms, &target, titles)
+        } {
+            Ok(true) => count += 1,
+            other => {
+                if let Err(error) = other { eprintln!("slot-konkr: {} not brought along yet: {error}", shown.stem); }
+                waiting.extend(roms.iter().map(|r| r.uri.to_owned()));
+            }
+        }
+    }
+    Ok((count, waiting))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -471,7 +558,7 @@ mod tests {
     }
     fn get(root: &Path, name: &str) -> Option<String> { std::fs::read_to_string(root.join(name)).ok() }
     fn lib(core: &str, system: &str, uri: &str, stem: &str) -> LibEntry {
-        LibEntry { core: core.into(), system: system.into(), uri: uri.into(), stem: stem.into() }
+        LibEntry { core: core.into(), system: system.into(), uri: uri.into(), stem: stem.into(), copy_of: String::new() }
     }
     fn state(id: &str) -> String { format!("Saves/{id}.mgba.state") }
     const CODED: &str = "Game [11223344]";
@@ -721,25 +808,284 @@ mod tests {
         assert!(plan(root, &gba).unwrap().is_empty());
     }
 
+    /// What 3.2.0 left for `a/Game.gba` while its shelf title was "Game (SD)".
+    fn two_folders(root: &Path) -> [LibEntry; 1] {
+        put(root, FILE, "handheld\ta/Game.gba\tGame\tGame\nhandheld\ta/Game.gba\tGame (SD)\tGame (SD)\n");
+        put(root, "Saves/mGBA/Game (SD).srm", "latest");
+        put(root, "Saves/mGBA/Game (SD).rtc", "clock");
+        put(root, &state(&rom_id("a/Game.gba")), "resume");
+        put(root, &format!("States/GBA/mgba/{}/2026-12-01_10-00-00.state", rom_id("a/Game.gba")), "polaroid");
+        [lib("mGBA", "GBA", "a/Game.gba", "Game")]
+    }
+
     #[test]
-    fn a_name_with_the_folder_in_it_is_offered_and_its_files_are_not_the_plain_games() {
+    fn after_the_update_a_game_of_two_folders_goes_on_where_it_was() {
+        for scanned in [true, false] {
+            let dir = dir();
+            let root = dir.path();
+            let library = two_folders(root);
+            if scanned { rekey(root, &library).unwrap(); }
+            assert_eq!(resolve(root, "mGBA", "GBA", "a/Game.gba", "Game"), "Game");
+            let id = private_id("mGBA", "Game");
+            assert_eq!(get(root, "Saves/mGBA/Game.srm").as_deref(), Some("latest"), "scanned={scanned}");
+            assert_eq!(get(root, "Saves/mGBA/Game.rtc").as_deref(), Some("clock"));
+            assert_eq!(get(root, &state(&id)).as_deref(), Some("resume"));
+            assert_eq!(get(root, &format!("States/GBA/mgba/{id}/2026-12-01_10-00-00.state")).as_deref(), Some("polaroid"));
+            assert_eq!(get(root, "Saves/mGBA/Game (SD).srm").as_deref(), Some("latest"), "the old file stays");
+            assert!(plan(root, &library).unwrap().is_empty(), "nothing left for Clean Up");
+        }
+    }
+
+    #[test]
+    fn a_name_with_the_folder_in_it_is_offered_once_the_plain_one_was_launched() {
         let dir = dir();
         let root = dir.path();
-        put(root, FILE, "handheld\ta/Game.gba\tGame\tGame\nhandheld\ta/Game.gba\tGame (SD)\tGame (SD)\n\
-            handheld\tp/Set.gba\tSet (Disc 1)\tSet (Disc 1)\nhandheld\tb/Game.gba\tGame (ROMs)\tGame (ROMs)\n");
-        put(root, "Saves/mGBA/Game (SD).srm", "x");
-        put(root, &state(&rom_id("a/Game.gba")), "with folder");
-        let library = [lib("mGBA", "GBA", "a/Game.gba", "Game"), lib("mGBA", "GBA", "b/Game.gba", "Game"), lib("mGBA", "GBA", "p/Set.gba", "Set")];
-        assert_eq!(rekey(root, &library).unwrap(), 1);
+        let library = two_folders(root);
+        put(root, &format!("Saves/{}.moved", private_id("mGBA", "Game")), "");
+        put(root, "Saves/mGBA/Game.srm", "new line");
+        rekey(root, &library).unwrap();
         assert_eq!(resolve(root, "mGBA", "GBA", "a/Game.gba", "Game"), "Game");
-        assert!(get(root, &state(&private_id("mGBA", "Game"))).is_none());
-        assert_eq!(get(root, &state(&private_id("mGBA", "Game (SD)"))).unwrap(), "with folder");
+        assert_eq!(get(root, "Saves/mGBA/Game.srm").unwrap(), "new line");
         assert_eq!(planned(root, &library), [("a/Game.gba".into(), "Game (SD)".into(), "Game".into())]);
         let mut fix = plan(root, &library).unwrap();
         fix[0].coded_wins = true;
         apply(root, &fix).unwrap();
-        assert_eq!(get(root, &state(&private_id("mGBA", "Game"))).unwrap(), "with folder");
+        assert_eq!(get(root, &state(&private_id("mGBA", "Game"))).unwrap(), "resume");
         assert!(planned(root, &library).is_empty());
+    }
+
+    /// Everything kept anywhere under Saves/ of a file with this content.
+    fn kept(root: &Path, text: &str) -> usize {
+        fn walk(dir: &Path, text: &str) -> usize {
+            std::fs::read_dir(dir).unwrap().flatten().map(|e| if e.path().is_dir() { walk(&e.path(), text) }
+                else { usize::from(std::fs::read(e.path()).unwrap() == text.as_bytes()) }).sum()
+        }
+        walk(&root.join("Saves"), text)
+    }
+    fn age(root: &Path, name: &str, secs: u64) {
+        std::fs::File::options().write(true).open(root.join(name)).unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs)).unwrap();
+    }
+    fn notes(root: &Path) -> String {
+        std::fs::read_dir(root.join("Saves/TakenOver")).into_iter().flatten().flatten()
+            .map(|e| std::fs::read_to_string(e.path()).unwrap()).collect()
+    }
+    fn note(root: &Path) -> Option<String> { get(root, "FolderSync/mGBA/Game.taken-over") }
+
+    #[test]
+    fn an_older_plain_save_is_kept_and_told_about() {
+        let dir = dir();
+        let root = dir.path();
+        let library = two_folders(root);
+        put(root, "Saves/mGBA/Game.srm", "from before the second folder");
+        put(root, "Saves/Shared/GBA/Game.srm", "agreed");
+        put(root, "Cheats/GBA/Game (SD).cht", "cheats");
+        age(root, "Saves/mGBA/Game.srm", 90);
+        age(root, "Saves/mGBA/Game (SD).srm", 50);
+        rekey(root, &library).unwrap();
+        assert_eq!(get(root, "Saves/mGBA/Game.srm").unwrap(), "latest");
+        let at = |n: &str| root.join(n).metadata().unwrap().modified().unwrap();
+        assert_eq!(at("Saves/mGBA/Game.srm"), at("Saves/mGBA/Game (SD).srm"));
+        assert_eq!(kept(root, "from before the second folder"), 1);
+        assert_eq!((kept(root, "agreed"), get(root, "Saves/Shared/GBA/Game.srm")), (1, None));
+        assert_eq!(get(root, "Cheats/GBA/Game.cht").unwrap(), "cheats");
+        assert_eq!(note(root).unwrap(), "newer");
+        let notes = notes(root);
+        let line = notes.lines().find(|l| l.starts_with("save\t")).unwrap().split('\t').collect::<Vec<_>>();
+        assert_eq!(line[..5], ["save", "mGBA", "Game", "Game", "srm"]);
+        assert_eq!(get(root, line[5]).unwrap(), "from before the second folder");
+    }
+
+    #[test]
+    fn the_same_content_is_not_told_about() {
+        let dir = dir();
+        let library = two_folders(dir.path());
+        put(dir.path(), "Saves/mGBA/Game.srm", "latest");
+        put(dir.path(), "Saves/mGBA/Game.rtc", "clock");
+        rekey(dir.path(), &library).unwrap();
+        assert!(!notes(dir.path()).contains("save\t"));
+        assert!(!dir.path().join("Saves/FolderBackups").exists());
+    }
+
+    #[test]
+    fn a_newer_plain_save_goes_on_unless_the_game_was_last_called_by_its_folder() {
+        for (title, wins) in [("Game", "plain"), ("Game (SD)", "latest")] {
+            let dir = dir();
+            let root = dir.path();
+            let library = two_folders(root);
+            put(root, "Saves/mGBA/Game.srm", "plain");
+            age(root, "Saves/mGBA/Game (SD).srm", 50);
+            put(root, "rom-library-cache-v1.json", &format!(r#"{{"schema":1,"games":[{{"uri":"a/Game.gba","title":"{title}"}}]}}"#));
+            rekey(root, &library).unwrap();
+            assert_eq!(get(root, "Saves/mGBA/Game.srm").unwrap(), wins);
+            assert_eq!(notes(root).contains("name\tmGBA\tGame\tsave\n"), wins == "latest");
+            assert_eq!(note(root).as_deref(), (wins == "latest").then_some("ask"));
+            assert!(kept(root, "plain") > 0 && kept(root, "latest") > 0);
+            assert_eq!(notes(root).lines().filter(|l| l.starts_with("save\t")).count(), if wins == "plain" { 2 } else { 1 });
+            assert_eq!(get(root, &state(&private_id("mGBA", "Game"))).unwrap(), "resume");
+        }
+    }
+
+    #[test]
+    fn a_blank_save_is_none_and_its_resume_state_does_not_go_over_the_real_one() {
+        let dir = dir();
+        let root = dir.path();
+        let library = two_folders(root);
+        std::fs::write(root.join("Saves/mGBA/Game (SD).srm"), [0xFF; 64]).unwrap();
+        put(root, "Saves/mGBA/Game.srm", "real");
+        put(root, "rom-library-cache-v1.json", r#"{"games":[{"uri":"a/Game.gba","title":"Game (SD)"}]}"#);
+        rekey(root, &library).unwrap();
+        assert_eq!(get(root, "Saves/mGBA/Game.srm").unwrap(), "real");
+        assert!(get(root, &format!("Saves/{}.mgba.state-stale.once", private_id("mGBA", "Game"))).is_some());
+    }
+
+    #[test]
+    fn with_only_a_resume_state_the_plain_save_stays_and_is_kept() {
+        let dir = dir();
+        let root = dir.path();
+        let library = two_folders(root);
+        for ext in ["srm", "rtc"] { std::fs::remove_file(root.join(format!("Saves/mGBA/Game (SD).{ext}"))).unwrap(); }
+        put(root, "Saves/mGBA/Game.srm", "plain");
+        put(root, "rom-library-cache-v1.json", r#"{"games":[{"uri":"a/Game.gba","title":"Game (SD)"}]}"#);
+        rekey(root, &library).unwrap();
+        assert_eq!((get(root, "Saves/mGBA/Game.srm").as_deref(), kept(root, "plain")), (Some("plain"), 2));
+        let id = private_id("mGBA", "Game");
+        assert_eq!(get(root, &state(&id)).unwrap(), "resume");
+        assert!(get(root, &format!("Saves/{id}.mgba.state-stale.once")).is_none());
+    }
+
+    #[test]
+    fn the_extra_save_files_of_every_core_come_along() {
+        for (core, exts) in [("Geolith", vec!["nv", "mcr"]), ("Beetle NeoPop", vec!["flash"]), ("RACE", vec!["ngf"])] {
+            let dir = dir();
+            let root = dir.path();
+            let family = family(core);
+            put(root, FILE, &format!("{family}\ta/G.x\tG\tG\n{family}\ta/G.x\tG (SD)\tG (SD)\n"));
+            for ext in &exts { put(root, &format!("Saves/{core}/G (SD).{ext}"), ext); }
+            put(root, &format!("Saves/{core}/G.srm"), "no part of it");
+            age(root, &format!("Saves/{core}/G.srm"), 90);
+            resolve(root, core, "NEOGEO", "a/G.x", "G");
+            for ext in &exts { assert_eq!(get(root, &format!("Saves/{core}/G.{ext}")).unwrap(), *ext); }
+            assert_eq!((get(root, &format!("Saves/{core}/G.srm")), kept(root, "no part of it")), (None, 1));
+        }
+    }
+
+    /// 3.2.0 with the same ROM in two folders, both played: the app's side gave the second one a code.
+    fn two_copies(root: &Path) -> [LibEntry; 2] {
+        let [a] = two_folders(root);
+        let rows = get(root, FILE).unwrap();
+        put(root, FILE, &format!("{rows}handheld\tb/Game.gba\tGame\t{CODED}\nhandheld\tb/Game.gba\tGame (ROMs)\tGame (ROMs)\n"));
+        put(root, "Saves/mGBA/Game (ROMs).srm", "b's");
+        put(root, &state(&rom_id("b/Game.gba")), "b resume");
+        put(root, &format!("States/GBA/mgba/{}/2026-12-02_10-00-00.state", rom_id("b/Game.gba")), "b polaroid");
+        put(root, &format!("Saves/ManualLinks/{}.mgba.links", rom_id("a/Game.gba")), ".state\ta-link\n");
+        put(root, &format!("Saves/ManualLinks/{}.mgba.links", rom_id("b/Game.gba")), ".state\tb-link\n.state1\tb-link\n");
+        [a, lib("mGBA", "GBA", "b/Game.gba", "Game")]
+    }
+
+    #[test]
+    fn of_two_identical_copies_the_one_played_last_goes_on_and_the_other_is_kept() {
+        for (old, wins) in [("a", "b's"), ("b", "latest")] {
+            let dir = dir();
+            let root = dir.path();
+            let mut library = two_copies(root);
+            library[1].copy_of = "a/Game.gba".into();
+            for name in [format!("Saves/mGBA/Game ({}).srm", if old == "a" { "SD" } else { "ROMs" }), state(&rom_id(&format!("{old}/Game.gba"))),
+                format!("States/GBA/mgba/{}/{}", rom_id(&format!("{old}/Game.gba")), if old == "a" { "2026-12-01_10-00-00.state" } else { "2026-12-02_10-00-00.state" }),
+                format!("Saves/ManualLinks/{}.mgba.links", rom_id(&format!("{old}/Game.gba")))] { age(root, &name, 500); }
+            assert_eq!(rekey(root, &library).unwrap(), 1);
+            for uri in ["a/Game.gba", "b/Game.gba"] { assert_eq!(peek(root, "mGBA", "GBA", uri, "Game"), "Game"); }
+            assert_eq!(get(root, "Saves/mGBA/Game.srm").unwrap(), wins);
+            assert!(kept(root, "latest") > 0 && kept(root, "b's") > 0);
+            assert_eq!(notes(root).lines().filter(|l| l.starts_with("save\t") && l.contains(".srm")).count(), 1);
+            let id = private_id("mGBA", "Game");
+            assert_eq!(get(root, &state(&id)).unwrap(), if old == "a" { "b resume" } else { "resume" });
+            // Both games' Polaroids, and the place the other one was left at.
+            let ring: Vec<String> = std::fs::read_dir(root.join(format!("States/GBA/mgba/{id}"))).unwrap().flatten()
+                .map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+            for text in ["polaroid", "b polaroid", if old == "a" { "resume" } else { "b resume" }] { assert!(ring.iter().any(|s| s == text), "{text}"); }
+            assert_eq!(get(root, &format!("Saves/ManualLinks/{id}.mgba.links")).unwrap(),
+                if old == "a" { ".state\ta-link\n.state1\tb-link\n" } else { ".state\ta-link\n" });
+            assert!(plan(root, &library).unwrap().is_empty());
+            assert!(notes(root).contains(if old == "a" { "name\tmGBA\tGame\tall\n" } else { "name\tmGBA\tGame\tsave\n" }));
+            let before = (get(root, FILE), kept(root, "latest"));
+            assert_eq!(rekey(root, &library).unwrap(), 0);
+            assert_eq!((get(root, FILE), kept(root, "latest")), before);
+        }
+    }
+
+    #[test]
+    fn two_versions_with_one_name_each_go_on_with_their_own() {
+        let dir = dir();
+        let root = dir.path();
+        let library = two_copies(root);
+        assert_eq!(rekey(root, &library).unwrap(), 2);
+        for (uri, name, save, resume) in [("a/Game.gba", "Game", "latest", "resume"), ("b/Game.gba", CODED, "b's", "b resume")] {
+            assert_eq!(resolve(root, "mGBA", "GBA", uri, "Game"), name);
+            assert_eq!(get(root, &format!("Saves/mGBA/{name}.srm")).unwrap(), save);
+            assert_eq!(get(root, &state(&private_id("mGBA", name))).unwrap(), resume);
+        }
+        assert_eq!(planned(root, &library).len(), 1, "the code is for Clean Up, as before");
+    }
+
+    #[test]
+    fn no_more_polaroids_than_there_is_room_for() {
+        let dir = dir();
+        let root = dir.path();
+        let mut library = two_copies(root);
+        library[1].copy_of = "a/Game.gba".into();
+        age(root, "Saves/mGBA/Game (ROMs).srm", 500);
+        age(root, &state(&rom_id("b/Game.gba")), 500);
+        age(root, &format!("States/GBA/mgba/{}/2026-12-02_10-00-00.state", rom_id("b/Game.gba")), 500);
+        age(root, &format!("Saves/ManualLinks/{}.mgba.links", rom_id("b/Game.gba")), 500);
+        for n in 1..10 { put(root, &format!("States/GBA/mgba/{}/2026-11-0{n}_10-00-00.state", rom_id("a/Game.gba")), "own"); }
+        rekey(root, &library).unwrap();
+        let count = |id: String| std::fs::read_dir(root.join(format!("States/GBA/mgba/{id}"))).unwrap().count();
+        assert_eq!((count(private_id("mGBA", "Game")), count(rom_id("b/Game.gba"))), (10, 1));
+    }
+
+    #[test]
+    fn a_launch_before_the_first_scan_gives_both_sides_one_name() {
+        let dir = dir();
+        let root = dir.path();
+        // Never launched: the shelf still says "New (SD)", and there is no row.
+        assert_eq!(resolve(root, "mGBA", "GBA", "a/New.gba", "New"), "New");
+        assert_eq!(launched(root, "mgba", "GBA", "a/New.gba", "New (SD)"), "New");
+        two_folders(root);
+        assert_eq!(resolve(root, "mGBA", "GBA", "a/Game.gba", "Game"), "Game");
+        assert_eq!(launched(root, "gpsp", "GBA", "a/Game.gba", "Game (SD)"), "Game");
+        assert_eq!(launched(root, "mgba", "GBA", "a/Game.gba", "Game (SD)"), "Game", "the row says so as well");
+    }
+
+    #[test]
+    fn a_scan_leaves_the_game_that_was_launched_last_alone() {
+        let dir = dir();
+        let root = dir.path();
+        let library = two_folders(root);
+        // A disc set: both sides knew it by its title until the scan.
+        assert_eq!(resolve(root, "mGBA", "GBA", "a/Game.gba", "Game (SD)"), "Game (SD)");
+        assert_eq!(rekey(root, &library).unwrap(), 0);
+        assert_eq!(get(root, &state(&private_id("mGBA", "Game (SD)"))).unwrap(), "resume");
+        assert_eq!(resolve(root, "mGBA", "GBA", "a/Game.gba", "Game"), "Game");
+        assert_eq!(get(root, &state(&private_id("mGBA", "Game"))).unwrap(), "resume");
+        assert_eq!(get(root, "Saves/mGBA/Game.srm").unwrap(), "latest");
+    }
+
+    #[test]
+    fn a_takeover_that_fails_is_an_error_loses_nothing_and_is_done_later() {
+        let dir = dir();
+        let root = dir.path();
+        let library = two_folders(root);
+        put(root, "Saves/mGBA/Game.srm", "plain");
+        age(root, "Saves/mGBA/Game.srm", 90);
+        put(root, "Saves/FolderBackups", "in the way");
+        assert_eq!(rekey(root, &library).unwrap(), 0);
+        assert!(launch(root, "mGBA", "GBA", "a/Game.gba", "Game").is_err());
+        assert_eq!(get(root, "Saves/mGBA/Game.srm").unwrap(), "plain");
+        assert_eq!(get(root, &state(&rom_id("a/Game.gba"))).unwrap(), "resume");
+        std::fs::remove_file(root.join("Saves/FolderBackups")).unwrap();
+        assert_eq!(resolve(root, "mGBA", "GBA", "a/Game.gba", "Game"), "Game");
+        assert_eq!((get(root, "Saves/mGBA/Game.srm").as_deref(), kept(root, "plain")), (Some("latest"), 1));
     }
 
     #[test]

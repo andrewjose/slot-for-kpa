@@ -16,9 +16,14 @@ both show, and the label says which folder each is from. They still share one sa
 which one to go on with. Nothing is deleted.
 
 **One thing that was broken in 3.2.0 is fixed.** A game that was in two All Systems folders was saved as
-"Game (folder)" inside slot., so that save never reached your save folder or the cloud. Clean Up Save Names finds
-those saves too. **Run it before you play such a game again:** until then the game uses the normal name and can start
-without your latest save, resume point and Polaroids. They are not lost.
+"Game (folder)" inside slot., so that save never reached your save folder or the cloud. After the update you just go on:
+the game starts where you left it, with its Polaroids, and from then on its save has the normal name. You need not run
+anything.
+- If there was also an older save with the normal name, it goes to Save Backups and slot. tells you.
+- If your save folder has a save of that game that slot. did not put there, slot. asks which one to use, and keeps the
+  other. slot.'s own older copy is replaced, and kept beside it as `.folder-<date>`.
+- If the cloud has a different one (from another device, or an older one), the next sync asks. Nothing is overwritten.
+- If storage is full, the game does not start and slot. says why. Your saves are untouched; free some space and try again.
 
 **If you use saves "with the ROMs"** and the game is in two folders, the save lives in the first folder of your list.
 If the other folder holds a different save, slot. keeps a copy of it in Save Backups and tells you. It does not
@@ -31,7 +36,7 @@ No ROM file is ever renamed, moved or deleted by any of this.
 Up to 3.2.0 the save name came from a registry keyed by the ROM's address (on Android a document URI, a path-like
 id). The address changes when a file moves, so a moved file looked like a second game with a clashing name and got a
 suffix, like a new primary key for the same record. Now the name is a pure function of file name and system. Three
-problems follow from that.
+problems follow from that, and a fourth from a bug in 3.2.0.
 
 1. **Private files.** Besides the save, slot. keeps its own files per game: resume states, Polaroids, and one-shot
    guard flags such as "the resume state is older than the save". If two copies shared the save but not the guards,
@@ -45,6 +50,12 @@ problems follow from that.
 
 Comparing file contents is I/O, so it is bounded: names first, then sizes, then a cached hash. A scan spends at most
 8 seconds comparing and the next scan carries on. Until a pair has been compared, both show.
+
+4. **The names of 3.2.0's "Game (folder)" saves.** This is a one-time data migration: it runs after the first scan and
+   before any sync, or at the launch if that comes first. "What was played last" comes from the old library's title for
+   the game, else from file times. It copies before it replaces, can be repeated after a crash at any point, and does not
+   decide about data outside slot.: it leaves a note that makes the save folder question come up and clears the
+   cloud's merge base, so that a differing cloud save is a conflict and not a fast-forward.
 
 Trade-offs:
 - Two systems can share a save folder (Game Boy / Game Boy Color / GBA, and NES / Famicom Disk). The first one started
@@ -67,10 +78,12 @@ Trade-offs:
 | Home folder; a different save in another copy's folder | `AndroidSaveLocator.home`, `AndroidSaves.keepOtherSaves` |
 | Clean Up | `saves/SaveNameCleanup.kt` |
 | Rekey after a scan, one-time notice | `MainActivity.followSaveNames` |
+| Takeover of "Game (folder)" | `crates/slot-android/src/save_names/takeover.rs`, `saves/TakenOver.kt`, `RetroArchStorage.takenOver` |
+| One name for app and engine at a launch | `save_names::launch` / `launched` |
 
 - `private_id = sha256("slot-save-name\n" + family + "\n" + save stem)`; it replaces `sha256(ROM URI)`.
-- `Saves/SaveNames.tsv` keeps its 4 columns (family, uri, stem, assigned) so 3.2.0 can read it. Launches no longer
-  write it; Clean Up does.
+- `Saves/SaveNames.tsv` keeps its 4 columns (family, uri, stem, assigned) so 3.2.0 can read it. Launches do
+  not write it, except for a takeover; Clean Up does.
 - Order of copies: place of the ROM folder in the list, then the shallower path, then the address. Never scan order.
 - Content: every file of a set, not only the cue or playlist. Images above 64 MiB are compared by samples (16 for a
   CHD, whose header carries checksums; 257 of 64 KiB for others).
@@ -82,8 +95,9 @@ Trade-offs:
 ([round-b-spec/changes/MOVE.md](round-b-spec/changes/MOVE.md)). The owner chose the plain file-name rule.
 
 **Known issues and limits.**
-- A "Game (folder)" save is not picked up by itself: `decide` matches rows by the file-name stem, so the launch uses
-  the plain name, and `older_name` keeps the private files under "Game (folder)" until Clean Up (`with_folder`).
+- Takeover: details, order of steps and limits are in [NAMES.md](round-b-spec/changes/NAMES.md). In short: of two
+  identical copies that were both played, the last one goes on and the other's save is in Save Backups; a taken over
+  game that has a cloud save asks once.
 - Two files identical at every sample but different elsewhere, above 64 MiB, count as identical.
 - A `.ccd`, `.mds` or lone `.m3u` image is never taken for identical, so both copies show.
 - Names that differ only in case are one library entry but two private saves.
@@ -92,8 +106,8 @@ Trade-offs:
 - A cloud state write that was cut off just before the update keeps the old id and is not finished.
 - `keepOtherSaves`, `RomFiles` and the `MainActivity` hooks have only been compiled.
 
-Tests: Rust `save_names`, `moved_files`, `library`, `cart`; JVM `RomCopiesTest`, `RomFoldersTest`, `LibraryGamesTest`,
-`SaveNameCleanupTest`, `FolderSaveChangeTest`, `CloudSyncTest`.
+Tests: Rust `save_names` (with the takeover), `moved_files`, `library`, `cart`; JVM `RomCopiesTest`, `RomFoldersTest`, `LibraryGamesTest`,
+`SaveNameCleanupTest`, `TakenOverTest`, `FolderSaveChangeTest`, `CloudSyncTest`.
 
 Spec and build notes: [round-b-spec/changes/NAMES-SPEC.md](round-b-spec/changes/NAMES-SPEC.md),
 [NAMES.md](round-b-spec/changes/NAMES.md).

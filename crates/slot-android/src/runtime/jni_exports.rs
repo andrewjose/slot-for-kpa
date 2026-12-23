@@ -723,15 +723,19 @@ fn java_string(env: &JNIEnv<'_>, text: Option<String>) -> jni::sys::jstring {
 }
 
 /// The name this ROM's saves go by: its file stem, wherever the file is, or with a tag when another
-/// system has that name in the same save folders (`save_names::resolve`). `system` is the platform name.
-/// A launch asks this; it remembers. Null when a string cannot be read or made.
+/// system has that name in the same save folders (`save_names::launch`). `system` is the platform name.
+/// A launch asks this; it remembers. Null when a string cannot be read or made; empty when the game's save
+/// from before the update could not be brought along: it must not start then.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveStem(
     mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, core: JString<'_>,
     system: JString<'_>, uri: JString<'_>, stem: JString<'_>,
 ) -> jni::sys::jstring {
     let name = strings(&mut env, [&storage, &core, &system, &uri, &stem]).map(|[storage, core, system, uri, stem]|
-        crate::save_names::resolve(Path::new(&storage), &core, &system, &uri, &stem));
+        crate::save_names::launch(Path::new(&storage), &core, &system, &uri, &stem).unwrap_or_else(|error| {
+            eprintln!("slot-konkr: the save of {stem} was not brought along: {error}");
+            String::new()
+        }));
     java_string(&env, name)
 }
 
@@ -758,7 +762,7 @@ pub extern "system" fn Java_fyi_slot_konkr_PrivateId_nativeSavePrivateId(
 }
 
 /// After a scan: names slot.'s own files by the save name (`save_names::rekey`) for `library_json`
-/// (`[{"core","system","uri","stem"}]`, plain stems, every copy); how many games had some, -1 on an error.
+/// (`[{"core","system","uri","stem","copy_of"}]`, plain stems, every copy); how many games had some, -1 on an error.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesRekey(
     mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, library_json: JString<'_>,

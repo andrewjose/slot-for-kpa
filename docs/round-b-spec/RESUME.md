@@ -14,7 +14,7 @@ Docs: ../save-names.md, ../guided-setup.md, ../cloud-states.md (section 8), ../s
 
 ## RULES AND DECISIONS
 - B2 must follow the notes in changes/B1.md.
-- Save names: SaveNames.tsv stays 4 columns (3.2.0 reads it). Same file name and same system = one save, in any folder on any device; different file name = separate save. Coded names ("Name [hash]") stay until Clean Up; never delete or overwrite them. Launches do not write SaveNames.tsv.
+- Save names: SaveNames.tsv stays 4 columns (3.2.0 reads it). Same file name and same system = one save, in any folder on any device; different file name = separate save. Coded names ("Name [hash]") stay until Clean Up; never delete or overwrite them. Launches do not write SaveNames.tsv, except to take over a "Game (folder)" save.
 
 ## PROGRESS LOG
 - 12-23: spec; A1 b941b6af; A2 4af91617; B1 f702f818; merged f411583d; review af48ad2d.
@@ -24,9 +24,8 @@ Docs: ../save-names.md, ../guided-setup.md, ../cloud-states.md (section 8), ../s
 - 12-23: section A built anew: save names follow the file name, one private id and one save folder for each name, identical copies show once, other versions with their folder on the label, Clean Up for all coded names (changes/NAMES.md). The moved-ROM fix is removed.
 - 12-23: wp/rb-extras merged (changes/EXTRAS.md): a newer .nv/.mcr/.flash/.ngf in the save folder is used or asked about, and eject keeps a file it has not seen under a dated name. Its guard uses the private id, Clean Up forgets its records, and ROM Sync ignores the dated copies.
 - 12-23: DOC: toast inventory annotations fixed (ae3fd023), docs, CHANGELOG, PLAYTEST.txt. Docs commits carry [skip ci].
+- 12-23: a "Game (folder)" save of 3.2.0 is taken over by itself at the first scan or launch (save_names/takeover.rs, saves/TakenOver.kt; NAMES.md "Takeover"). keepOtherSaves keeps the .rtc with the save.
 
 ## KNOWN ISSUES (for the review)
-- A game that was in two All Systems folders uses the plain name after the update until Clean Up: its latest save, resume point and Polaroids stay under "Game (folder)" meanwhile (save_names.rs decide / older_name). Not lost, but looks lost; consider whether to take them over automatically.
-- RomFolders.kt's header still says such copies show twice (comment only).
 - A local tag v3.3.0 already exists from upstream (7cfc205a); origin has none. Mind it when tagging a release.
 

@@ -206,6 +206,52 @@ class CloudSyncTest {
     }
 
     // ---------------------------------------------------------------------------------------
+    // 3.3.0: the save of a "Game (folder)" of 3.2.0 takes the plain name (save_names/takeover.rs)
+    // ---------------------------------------------------------------------------------------
+
+    /** What the takeover leaves: slot.'s own copy has the latest save, and the base is forgotten (AndroidSaves). */
+    private fun takenOver(kind: SaveLocationKind, text: String, before: String?): Device {
+        val dev = Device(kind = kind)
+        val loc = dev.locator.map.getValue(dev.game.uri)
+        if (before != null) { // the older plain save, synced; then a second device went on from it, or not
+            loc.store.write("mGBA/Game.srm", before.toByteArray())
+            dev.done(dev.syncAll(confirmed = true))
+            dev.index.update(dev.game.primaryKey) { it.copy(cloudBaseSha = null, cloudEtag = null, cloudSyncedAt = 0L) }
+        }
+        // With a save folder the older one stays there until the launch.
+        File(loc.privateDir, "Game.srm").writeText(text)
+        if (kind == SaveLocationKind.PRIVATE_ONLY) loc.store.write("mGBA/Game.srm", text.toByteArray())
+        return dev
+    }
+
+    @Test fun aSaveThatTookThePlainNameIsAskedAboutNeverOverwrittenNorUploadedOverAnother() {
+        for (kind in listOf(SaveLocationKind.PRIVATE_ONLY, SaveLocationKind.FOLDER)) {
+            val dev = takenOver(kind, real(5), null)
+            dev.remote(real(9))
+            val outcome = dev.syncAll(confirmed = true)
+            assertEquals("$kind", 1, dev.done(outcome).conflicts.size)
+            assertEquals(ConflictReason.NEVER_SYNCED, dev.sync.pendingConflicts().single().reason)
+            assertEquals(real(9), dev.remoteText())
+            assertEquals(real(5), File(dev.locator.map.getValue(dev.game.uri).privateDir, "Game.srm").readText())
+            assertNull(dev.localText())
+        }
+    }
+
+    @Test fun aSyncedPlainSaveIsAskedAboutBeforeTheOneThatTookItsNameGoesUp() {
+        val dev = takenOver(SaveLocationKind.PRIVATE_ONLY, real(5), real(1))
+        assertEquals(1, dev.done(dev.syncAll()).conflicts.size)
+        assertEquals(real(1), dev.remoteText())
+    }
+
+    @Test fun withNothingOnTheServerItGoesUp() {
+        for (kind in listOf(SaveLocationKind.PRIVATE_ONLY, SaveLocationKind.FOLDER)) {
+            val dev = takenOver(kind, real(5), null)
+            dev.done(dev.syncAll(confirmed = true))
+            assertEquals("$kind", real(5), dev.remoteText())
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
     // One-sided changes
     // ---------------------------------------------------------------------------------------
 

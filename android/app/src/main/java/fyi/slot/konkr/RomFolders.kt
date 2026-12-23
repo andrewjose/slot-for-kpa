@@ -8,8 +8,9 @@ import org.json.JSONArray
  * replaces the All Systems folder for that system's games: the All Systems
  * scan drops them, and the system's folder gives only them. The library is
  * every folder's games together. Several All Systems folders can be chosen
- * (Add Another Folder): their shelves merge, and a game found in two of
- * them shows twice, each marked with its folder.
+ * (Add Another Folder): their shelves merge. A game found in two of them
+ * shows once when the files are identical, else each version shows with
+ * its folder on the label ([RomCopies]). Titles never get a folder's name.
  */
 internal object RomFolders {
     /** The All Systems folder: slot.'s original ROM folder setting. */

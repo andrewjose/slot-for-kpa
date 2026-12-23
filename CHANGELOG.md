@@ -14,7 +14,7 @@ One save per file name, the same Polaroid slots on every device, and Set Up From
 - The same name on two systems that share a save folder (Game Boy and GBA, NES and Disk System): the second one started gets the system in its save name, like "Tetris [GBA]".
 - Saves that still have a coded name keep it until you run **Library > Saves > Clean Up Save Names**. slot. tells you once if there are any.
 - **The same game in two ROM folders shows once** when the files are identical. A different version with the same name keeps its own cart, with its folder's name on the label. A different save in another copy's folder (saves with the ROMs) goes to Save Backups, and you are told.
-- **Fixed (3.2.0):** a game that was in two All Systems folders had "(folder)" in its save name inside slot., so its save never reached the save folder or the cloud. **Run Clean Up Save Names before you play such a game again:** until then it uses the normal name, so it can start without your latest save, resume point and Polaroids. They are still there, and Clean Up brings them over.
+- **Fixed (3.2.0):** a game that was in two All Systems folders had "(folder)" in its save name inside slot., so its save never reached the save folder or the cloud. After the update it goes on where you left it, with its resume point and Polaroids; there is nothing to run. An older save of the same game goes to Save Backups, and slot. tells you. If the save folder (from elsewhere) or the cloud has a different save of it, slot. asks before anything is replaced.
 
 Details: `docs/save-names.md`.
 

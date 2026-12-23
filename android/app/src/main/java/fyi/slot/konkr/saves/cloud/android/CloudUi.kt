@@ -345,6 +345,8 @@ internal class CloudUi(
                 launchFlags.set(LaunchFlags(game.core, game.saveStem, restoredLocalCopy = true, declinedCloud = launchFlagsFor(game)?.declinedCloud == true))
             }
 
+            override fun forgetState(core: String, name: String) = states.forgetKey(core, name)
+
             override fun nameCleaned(game: LibraryGame, plain: String) {
                 // D4: the local autosave backups follow the rename whether or not cloud sync is set up.
                 states.renameAutosaves(SaveNameCleanup.familyFolders(game.core).let { if (game.core in it) it else it + game.core }, game.saveStem, plain)

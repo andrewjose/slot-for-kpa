@@ -47,6 +47,7 @@ import fyi.slot.konkr.saves.SaveStore
 import fyi.slot.konkr.saves.SaveStorePaths
 import fyi.slot.konkr.saves.StateData
 import fyi.slot.konkr.saves.StateProvider
+import fyi.slot.konkr.saves.TakenOver
 import fyi.slot.konkr.saves.sha256Hex
 import org.json.JSONArray
 import org.json.JSONException
@@ -510,8 +511,36 @@ internal class AndroidSaves(
         LibraryCache.parse(games, { uri, ext -> Systems.coreFolder(coreForUri(uri), ext) }, saveStem)
 
     /** The library of a scan ([gamesJson]) as save_names.rs takes it. */
-    fun namesJson(gamesJson: String): String =
-        SaveNameCleanup.libraryJson(parse(JSONArray(gamesJson)) { _, _, _, stem -> stem })
+    fun namesJson(gamesJson: String): String {
+        val games = JSONArray(gamesJson)
+        val copyOf = (0 until games.length()).mapNotNull { games.optJSONObject(it) }.filter(RomCopies::isHidden)
+            .associate { it.optString("uri") to it.optString(RomCopies.COPY_OF) }
+        return SaveNameCleanup.libraryJson(parse(games) { _, _, _, stem -> stem }, copyOf)
+    }
+
+    /** After save_names.rs brought games of 3.2.0 along: their other saves go to Save Backups. How many did. */
+    @Synchronized
+    fun settleTakenOver(forgetState: (core: String, name: String) -> Unit): Int =
+        TakenOver(filesDir,
+            keep = { core, name, files, label ->
+                val game = library().copiesOf(core, name).firstOrNull()?.copy(core = core)
+                    ?: LibraryGame("", name, "", "", core, name)
+                backups.keep(game, files, BackupReason.IMPORT, label) is BackupOutcome.Created
+            },
+            stateStores = { core, name ->
+                library().copiesOf(core, name).firstOrNull()?.copy(core = core)?.let { game ->
+                    listOf(FileSaveStore(File(filesDir, "States").apply { mkdirs() })) + listOfNotNull(locator.statesStoreStrict(game))
+                }
+            },
+            forgetSynced = { core, name, all ->
+                for (entry in index.all()) {
+                    if (entry.key.core == core && entry.key.stem.equals(name, ignoreCase = true)) {
+                        index.update(entry.key) { it.copy(cloudBaseSha = null, cloudEtag = null, cloudSyncedAt = 0L) }
+                    }
+                }
+                if (all) forgetState(core, name)
+            },
+            log = { Log.w(TAG, it) }).settle()
 
     /** All the core folder names, for the importer's zip checks. */
     val knownCores: Set<String> get() = Systems.CORE_FOLDERS
@@ -741,8 +770,8 @@ internal class AndroidSaves(
 
     /**
      * Before the import of a launch: a save of [game] in the folder of another copy that is not slot.'s own, and not the
-     * one in use, goes to Save Backups. Once for each such save; the file itself stays. The folder's name when there was
-     * one, else null.
+     * one in use, goes to Save Backups, with its clock (.rtc). Once for each such save; the file itself stays. A clock alone
+     * is none: it changes whenever the game runs. The folder's name when there was one, else null.
      */
     fun keepOtherSaves(game: LibraryGame): String? {
         var kept: String? = null
@@ -763,8 +792,9 @@ internal class AndroidSaves(
                         RetroArchStorage.lastSynced(filesDir, root, game.core, otherPrint(name(ext), root)) != sha
                 }
                 if (new.isEmpty()) continue
+                val clock = store.read("${game.core}/${name("rtc")}", MAX_CLOCK)?.takeIf { it.isNotEmpty() }
                 val label = SaveFolders.shortName(RetroArchStorage.rootId(Uri.parse(root)))
-                if (backups.keep(game, files, BackupReason.IMPORT, "from the copy in $label") !is BackupOutcome.Created) continue
+                if (backups.keep(game, files + listOfNotNull(clock?.let { "rtc" to it }), BackupReason.IMPORT, "from the copy in $label") !is BackupOutcome.Created) continue
                 for ((ext, bytes) in new) RetroArchStorage.rememberSynced(filesDir, root, game.core, otherPrint(name(ext), root), bytes)
                 Log.i(TAG, "Another save of ${game.title} in $label is in Save Backups")
                 kept = label
@@ -839,6 +869,8 @@ internal class AndroidSaves(
         const val ROM_CACHE_NAME = "rom-library-cache-v1.json"
 
         const val KEY_EXIT_SNAPSHOT = "save_backup_on_exit"
+        /** The biggest .rtc a launch or an eject takes. */
+        private const val MAX_CLOCK = 4096
         private const val LIBRARY_TTL_MS = 60_000L
     }
 }

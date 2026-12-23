@@ -170,6 +170,14 @@ internal object RetroArchStorage {
     internal fun syncPrint(files: File, core: String, name: String): File =
         File(files, "FolderSync/$core/$name.seen")
 
+    /**
+     * Written when a save from before 3.3.0 took this name (save_names/takeover.rs): slot.'s own save did not come from
+     * the save folder, so another one there is asked about, unless it is the one slot. last saw. "ask": that one too,
+     * it is newer. Gone after the first launch that found a save in the folder.
+     */
+    internal fun takenOver(files: File, core: String, stem: String): File =
+        File(files, "FolderSync/$core/$stem.taken-over")
+
     internal fun digestOf(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes)
             .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
@@ -333,6 +341,7 @@ internal object RetroArchStorage {
         for (kind in listOf("srm", "rtc", "state.auto") + extraSaveNames(core)) for (end in listOf("", DEFAULT_PRINT, CHOSEN_PRINT)) {
             syncPrint(files, core, "$stem.$kind$end").delete()
         }
+        takenOver(files, core, stem).delete()
     }
 
     /** slot. wrote an auto-state of its own for the game [id]. */
@@ -487,6 +496,12 @@ internal object RetroArchStorage {
         // directly, without listing its siblings. Other providers retain the
         // existing safe directory-enumeration fallback.
         val shared = target.isGba && target.shareGbaSaves
+        val takenOverNote = takenOver(files, target.core, target.stem)
+        val takenOver = saveTree != null && takenOverNote.isFile
+        val askTakenOver = takenOver && takenOverNote.readText() == "ask"
+        fun lastSave(tree: String, name: String) = if (askTakenOver) null else lastSynced(files, tree, target.core, name)
+        // slot.'s older copy in the folder is replaced by the save that took the name: kept beside it.
+        fun besideIt(name: String) = if (takenOver) "$name.folder-${folderStamp()}" else null
         val ownMark = FolderCopies.mark(target.saveLocal)
         val ownPrivate = target.saveLocal.takeIf { it.isFile }?.readBytes()
         // Restore or Import put this save there: use it, without asking, but only while the
@@ -600,15 +615,17 @@ internal object RetroArchStorage {
         val asked = stateUse == FolderCopies.StateUse.ASK
         var saveUncopied = false
         // Last seen in another folder, and not one the player just took over the other when choosing this folder.
+        // Or slot.'s own took this name just now.
         val elsewhere = saveTree != null && folderSave != null &&
-            lastSynced(files, saveTree, target.core, saveName) == null &&
-            lastSyncedAnywhere(files, target.core, saveName) != null &&
+            lastSave(saveTree, saveName) == null &&
+            (takenOver || lastSyncedAnywhere(files, target.core, saveName) != null) &&
             lastSynced(files, saveTree, target.core, saveName + CHOSEN_PRINT) != digestOf(folderSave)
         val found = if (saveTree == null) FolderSaveAction.NONE else {
-            val savePrint = lastSynced(files, saveTree, target.core, saveName)
-            val journal = if (shared) sharedFiles(context, target).first.takeIf { it.isFile }?.readBytes()
+            val savePrint = lastSave(saveTree, saveName)
+            val journal = if (shared && !takenOver) sharedFiles(context, target).first.takeIf { it.isFile }?.readBytes()
                 else null
-            saveUncopied = savePrint != null && ownPrivate != null && digestOf(ownPrivate) != savePrint &&
+            saveUncopied = if (takenOver) ownPrivate != null && folderSave != null && !ownPrivate.contentEquals(folderSave) else
+                savePrint != null && ownPrivate != null && digestOf(ownPrivate) != savePrint &&
                 FolderCopies.writtenSince(target.saveLocal, syncPrint(files, target.core, saveName)) &&
                 (!shared || FolderCopies.kept(syncPrint(files, target.core, saveName)) || (journal != null && !sameGbaRam(ownPrivate, journal)))
             // Whether the folder's save changed outside slot. needs no state:
@@ -630,9 +647,9 @@ internal object RetroArchStorage {
                 try {
                     val folder = readNamed(context, root, target.core, file.name, MAX_EXTRA_SAVE)
                     val ext = file.name.substringAfterLast('.').lowercase(Locale.ROOT)
-                    ExtraFile(file, folder, if (ext in folderExtras) FolderCopies.StateUse.FOLDER else extraUse(
+                    ExtraFile(file, folder, if (ext in folderExtras && !(takenOver && file.isFile)) FolderCopies.StateUse.FOLDER else extraUse(
                         folder, file.takeIf { it.isFile }?.readBytes(),
-                        lastSynced(files, root.toString(), target.core, file.name)) {
+                        lastSave(root.toString(), file.name)) {
                             (asked || hasResumePoint(context, target) { stateRead.value }) &&
                                 !FolderCopies.bringsItsSave(stateUse) { stateOutside.value && folderState.value != null }
                         })
@@ -718,7 +735,7 @@ internal object RetroArchStorage {
                     "${target.core}/${target.stem}")
                 try {
                     writeSaf(context, target.savesTree!!, target.core, saveName, ownPrivate!!,
-                        isState = false, own = ownMark)
+                        isState = false, backupAs = besideIt(saveName), own = ownMark)
                 } catch (error: Exception) {
                     Log.w(TAG, "slot.'s save not sent back to the folder yet", error)
                 }
@@ -785,15 +802,15 @@ internal object RetroArchStorage {
                     FolderCopies.cutOff(bytes, ownClock) -> {}
                     uncopied && ownSave && digestOf(bytes) == last -> try {
                         Log.i(TAG, "slot.'s own clock is newer than the folder's; copied again: ${target.core}/$name")
-                        writeSaf(context, root, target.core, name, ownClock!!, isState = false, own = mark)
+                        writeSaf(context, root, target.core, name, ownClock!!, isState = false, backupAs = besideIt(name), own = mark)
                     } catch (error: Exception) {
                         Log.w(TAG, "slot.'s clock not sent back to the folder yet", error)
                     }
                     // The clock goes with the save in use.
                     keepSlotSave && ownClock != null -> {}
                     else -> {
-                        if (uncopied) {
-                            stage(File(guardRoot, "FolderBackups/${target.core}/${target.stem}.${System.currentTimeMillis()}.rtc"), ownClock!!)
+                        if (ownClock != null && (uncopied || (takenOver && !ownClock.contentEquals(bytes)))) {
+                            stage(File(guardRoot, "FolderBackups/${target.core}/${target.stem}.${System.currentTimeMillis()}.rtc"), ownClock)
                         }
                         stage(target.rtcLocal, bytes)
                         rememberSynced(files, root.toString(), target.core, name, bytes, FolderCopies.mark(target.rtcLocal))
@@ -818,7 +835,10 @@ internal object RetroArchStorage {
                     val own = extra.file.readBytes()
                     if (!own.contentEquals(folder)) {
                         // Not copied there yet, or only a part of it: the next eject writes it.
-                        if (extra.use == FolderCopies.StateUse.OWN) continue
+                        if (extra.use == FolderCopies.StateUse.OWN) {
+                            besideIt(name)?.let { writeSaf(context, root, target.core, it, folder, isState = false, createOnly = true, backup = false) }
+                            continue
+                        }
                         writeSaf(context, root, target.core, "$name.folder-${folderStamp()}", folder,
                             isState = false, createOnly = true, backup = false)
                         // A state from the folder may still resume, and its memory then replaces this file.
@@ -829,6 +849,8 @@ internal object RetroArchStorage {
                 rememberSynced(files, root.toString(), target.core, name, folder)
             }
         }
+        // Every question about them was answered.
+        if (takenOver && (folderSave != null || extras.any { it.folder?.isNotEmpty() == true })) takenOverNote.delete()
         // RetroArch's manual slots, whatever happens to its auto-state.
         val manualAt = SystemClock.elapsedRealtime()
         try {
