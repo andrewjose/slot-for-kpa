@@ -1,0 +1,148 @@
+SLOT 3.3.0: WHAT TO TEST
+
+Most data-risky first. Do part 1 before you rely on the build.
+A and B are two devices. Use games you can afford to lose for parts 1 to 3.
+If a step goes wrong, write down its number and what the screen said.
+
+
+BEFORE YOU INSTALL
+
+[ ] On the PC, run snapshot.bat (backup of all cloud saves). No server update
+    is needed.
+[ ] On each device: Library > Saves > Export Saves, with INCLUDE STATES on.
+[ ] On A, still on 3.2.0, note for two or three games where you are. Eject them
+    so they have a resume state. Take a few Polaroids.
+[ ] Is a game in TWO All Systems folders? Note which. Do not play it on 3.3.0
+    before step 3.
+
+
+PART 1: YOUR EXISTING SAVES
+
+[ ] 1. Update over 3.2.0 (do not uninstall). Start each game you noted.
+       Expect: the same spot, and all its Polaroids.
+
+[ ] 2. The old-names notice.
+       Expect: if any save has a "Name [1a2b3c4d]" name, one notice with the
+       count and "Library > Saves > Clean Up Save Names". Not again after a
+       restart.
+
+[ ] 3. Clean Up Save Names.
+       Expect: games where only the coded save exists are cleaned. A game with
+       both asks. Try each answer on a different game: USE THE CODE-NAME COPY,
+       KEEP THE PLAIN COPY, KEEP BOTH. Then start the game: the progress you
+       chose. Nothing is deleted.
+       A game from two All Systems folders is offered here; after it, your
+       latest save, resume point and Polaroids are back.
+
+[ ] 4. Move a ROM to another folder, let slot scan, start it.
+       Expect: same spot, same Polaroids.
+
+[ ] 5. The same file in two ROM folders.
+       Expect: one cart, with its favorite star, label and core. Remove the
+       first folder: the other copy shows, same save and resume point.
+
+[ ] 6. Same name, different content (two revisions) in two folders.
+       Expect: two carts, the folder name on each label, also over box art.
+       Play one, eject, play the other: progress carries on, no question.
+       With saves "with the ROMs": put a different save in the second folder
+       and start the game. Expect: "Kept another save", once, and that save is
+       in Save Backups.
+
+
+PART 2: SAVE FILES CHANGED IN THE FOLDER
+
+For each: play and eject once, then replace the file in the save folder with an
+older or different one of the same game.
+
+[ ] 7. .flash (Neo Geo Pocket, NeoPop). Start the game.
+       Expect: it asks. Try both answers on separate runs. The file you did not
+       pick is still there (.folder-<date> beside it, or in slot's backups).
+[ ] 8. .mcr (Neo Geo memory card). Same.
+[ ] 9. .ngf (Neo Geo Pocket, RACE). Same.
+[ ] 10. .srm: replace it WHILE the game runs, then eject.
+        Expect: the replaced file is kept as <name>.srm.folder-<date>.
+[ ] 11. Play and eject several times with no outside change.
+        Expect: never a question, no new .folder- files.
+
+
+PART 3: TWO DEVICES AND THE CLOUD
+
+[ ] 12. Update A, let it sync and finish. Then update B and let it sync.
+        Expect: no question while a slot is free; both end up with the same
+        states in the same slots. No state missing.
+[ ] 13. After Clean Up on A only, sync B.
+        Expect: it asks before anything replaces a save.
+[ ] 14. Overwrite a Polaroid on A (take an 11th). Sync A, then B.
+        Expect: the same slot changes on B. Cloud Copies shows the old one as
+        "SLOT n, EARLIER".
+[ ] 15. Both devices offline. Change the same slot on each. Go online.
+        Expect: Cloud Saves > Choose Saves asks, with two pictures. Try LATER
+        first: both stay. Then KEEP BOTH with a free slot.
+[ ] 16. Delete a Polaroid on A, sync both.
+        Expect: B keeps it, and it does not return to A.
+[ ] 17. Save Backups > CLOUD COPIES: put an earlier state into a slot.
+        Expect: a list of SLOT 1 to 10, unsent ones greyed. After it, the
+        state is in that slot on both devices.
+[ ] 18. Turn Wi-Fi off in the middle of a sync, or close slot, then sync again.
+        Expect: nothing lost. An extra copy of a Polaroid is acceptable; write
+        it down.
+
+
+PART 4: SD CARD FOLDER
+
+[ ] 19. Saves and states folder on the SD card. Play, eject, check the files.
+[ ] 20. Take the card out, open slot, sync.
+        Expect: a message, no crash, no game's slots emptied on the server or
+        the other device. Put it back: everything is as before.
+[ ] 21. With ROMs on the card and saves "with the ROMs": repeat step 4.
+
+
+PART 5: FAST FORWARD SOUND (Odin 3; turn Fast Forward Sound On)
+
+[ ] 22. A GBA and a SNES game at 2x, 3x, 4x, 6x.
+        Expect: normal pitch, no crackle, no growing delay after 60 s. Rougher
+        above 4x is expected. Debug Log: "FF audio: speed=..., slot stretch".
+[ ] 23. A device where Android stretches by itself: sounds as before.
+        With the setting Off: silent fast forward, as before.
+
+
+PART 6: SET UP FROM SERVER (use a spare device or a fresh install)
+
+[ ] 24. Fresh install of your build.
+        Expect: the welcome page. Server, check, ROM folder, "Games I have
+        saves for", progress, done. A game with a save plays with it while
+        others still download.
+[ ] 25. Tailscale off: the check page says so and recovers with RETRY.
+[ ] 26. Close slot during the download, reopen, Library > Set Up From Server.
+        Expect: it carries on; nothing is downloaded twice.
+[ ] 27. Start a game before its save arrived.
+        Expect: a question. START WITHOUT starts fresh; the cloud save is still
+        there afterwards.
+[ ] 28. A second device with the same model name: it asks about the name.
+[ ] 29. On your normal device: Library > Set Up From Server.
+        Expect: it does not change your system modes by itself.
+
+
+PART 7: SHADER SETTINGS AND MENUS (personal build)
+
+[ ] 30. Shader Custom, pause > Screen > Shader Settings. Left/right on each
+        row, hold Y to see the picture, step back to "Preset".
+        Expect: visible changes (some need the preset to have the feature on),
+        no stutter or black screen.
+[ ] 31. Reset to Preset: it asks, starting on Cancel.
+[ ] 32. Change one value under Settings > Systems and another in a game.
+        Expect: the game's own wins in that game only. Both survive a restart.
+[ ] 33. Choose Saves and Cloud Copies with pad and touch: nothing cut off, B
+        goes back.
+
+
+NOT TESTED WITHOUT A DEVICE
+
+Nothing in 3.3.0 has run on a device. The logic has tests on a PC (Rust, and
+the Kotlin tests in CI). The Android parts are only compiled: folder access
+(including the SD card and the slot file moves), the folder picker, Tailscale,
+the setup pages, the hooks after a library scan, how fast forward sounds, how
+the shader looks and how fast it is, and two real devices against your server.
+
+Going back to 3.2.0: saves are found; resume states and Polaroids that 3.3.0
+made or renamed are not shown there (they stay on the device).
