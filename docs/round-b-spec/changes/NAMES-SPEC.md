@@ -1,6 +1,6 @@
 # Spec: save names follow the file name (slot AJ 3.3.0)
 
-Status: spec only, no code changed. Written from reading `int/round-b` at `f3f5b050`; nothing here was run or tried on a device. Points marked **check** were not traced to the end and the implementer must confirm them first.
+Status: spec only, no code changed. Written from reading `int/round-b` at `f3f5b050`; nothing here was run or tried on a device. The two points marked **check** were traced in step 1 (by reading only): see "Step 1 results" at the end. The sections below are already adjusted to them.
 
 Short paths: `R/` = `crates/slot-android/src/`, `K/` = `android/app/src/main/java/fyi/slot/konkr/`.
 
@@ -57,9 +57,31 @@ New id, same shape (64 hex), so every file pattern and `moved_files::Index` keep
 
 `private_id = sha256("slot-save-name\n" + family + "\n" + save stem)`
 
-One Rust function, `save_names::private_id(core, save_stem)`, exported by one JNI call; Kotlin does not reimplement it. `R/game.rs:860` computes it from `which` and `rom_stem` instead of the cache file name. The ROM cache file itself stays named by the uri (two different files must not share a cache entry). **check**: every other use of `id` in `game.rs` (state ring, rewind, link, RetroAchievements) is a private-file name and not a cache key.
+One Rust function, `save_names::private_id(core, save_stem)`, exported by one JNI call; Kotlin does not reimplement it. `R/game.rs:860` computes it from `which` and `rom_stem` instead of the cache file name. The ROM cache file itself stays named by the uri (two different files must not share a cache entry). Checked in step 1: every use of `id` in `game.rs` is a private-file name, none is a cache key. `MainActivity.kt` uses one `digest` for both jobs and must be split (R1.3).
 
-Not changed, still per ROM address: the per-game core choice (`core_selection::key`), per-game options, `last_gba_core`, `rom-identity.tsv`. Two copies set to different cores have different save files unless Share Core Saves is on.
+`last_gba_core_<id>` moves to the private id too (R1.3). Not changed, still per ROM address: the per-game core choice (`core_selection::key`), per-game options, `rom-identity.tsv`, the ROM and disc caches. Two copies set to different cores have different save files unless Share Core Saves is on.
+
+### 1.4 One save name, one save folder (added by step 1)
+
+With saves or states "with the ROMs", two copies can have two different system folders. One name with two folders does not work (sequences in R2). So a save name has one **home**: the system folder that "with the ROMs" means for every copy of that name, for saves and for states.
+
+`home(family, save stem)`; candidates are the writable `romFolderRoot`s of all library copies with that family and save stem, plus the copy being launched:
+
+1. One candidate: that one. Nothing is stored or read. This is every game without a second copy in another system folder, and it behaves as in 3.2.0.
+2. A row in `Saves/SaveHomes.tsv` (`family <TAB> stem <TAB> root`, Kotlin-owned, `AtomicText`) that names a candidate: that one.
+3. Otherwise, the folder named in the newest `FolderSync/<Core>/<stem>.srm.seen` of the family's cores (where slot. last saved it), if it is a candidate; else the only candidate that holds a save of that name; else the launching copy's own. A launch writes the row; every other caller only looks.
+
+A chosen save or states folder is not affected: it is one folder already.
+
+- When a launch first writes the row and another candidate holds a **different** plain save, slot. asks once which one to use (existing two-way question, both sides with time). The one not used stays in its folder, untouched and unread.
+- When the home is no longer a candidate (card removed, that copy deleted), step 3 picks a new one. The private copy goes along. If the new folder has a different save, slot. must ask even without a resume point: `importBeforeLaunch` treats "a print exists, but for another folder, and the folder's save differs from slot.'s own" as ASK. Today it silently takes the folder's file.
+- `romFolderRoot` exists twice (`MainActivity.kt:3390`, `AndroidSaves.kt:228`). Both become one function that takes the save name. In `loadGameFromSaf` the save stem must then be resolved before the folders.
+
+Accepted limits: the second copy's saves are not beside that ROM; a save that RetroArch or a sync puts into the folder that is not the home is not noticed after the first question.
+
+### 1.5 The library must keep both copies (added by step 1)
+
+`LibraryCache.parse` drops the second entry with the same (core, save stem). Today that hardly happens; with shared names it happens for every second copy, **with any save location**. `LibraryIndex.byUri` must find every copy (parse all, keep an alias table); `games` stays one entry per save for the cloud and backup loops. The rekey, `home` and the Clean Up planner get all copies.
 
 ## 2. What a normal update does (no coded names on the device)
 
@@ -95,6 +117,7 @@ The target name is what `decide` answers without step 1 (the plain name, or the 
   - USE THE CODE-NAME SAVE: each plain file is first kept aside as `<name>.kept-<time>`, read back, then replaced.
   - KEEP THE PLAIN SAVE: plain files stay; only missing ones are copied.
   - KEEP BOTH: plain stays, the coded files are also copied to `<plain> (code xxxx)`.
+- Saves "with the ROMs" and the two copies in different system folders: the choice also sets the home (1.4). USE THE CODE-NAME SAVE makes the coded game's folder the home. KEEP THE PLAIN SAVE and KEEP BOTH make the plain save's folder the home **and copy nothing to a plain name in the coded game's folder**. Without this, KEEP THE PLAIN SAVE creates the coded save under the plain name in the second folder, and that copy's next launch can load it (R2, sequence 8).
 - Two coded saves for one target: one is handled per run; the next preview shows the other as a choice.
 
 ### 3.3 Apply (`save_names::apply`)
@@ -119,6 +142,9 @@ Already done by `SaveBackupsCloud.nameCleaned` (`K/saves/cloud/android/CloudUi.k
 | `RetroArchStorage.target` | `saveStem` callback unchanged in shape. `romIdentity(rawUri)` (line 91) becomes the private id from (core, save stem); `adoptMarker` and the `state-stale` staging (lines 186, 275) take that id instead of a uri. `romIdentity(uri)` stays only where a ROM address is really meant. |
 | Other id users | `CloudStatesUi.kt:105,116`, `CloudManualStatesUi.kt:69`, `CloudStateSlotSync` use `romIdentity(game.uri)`; they have `game.core` and `game.saveStem`, so they switch to the private id. **These files are being changed on `wp/rb-b3`: do this step after that branch is merged.** |
 | `peek` / `resolve` | Both stay. `resolve` writes only in the two-system families, so most launches write nothing. `AndroidSaves` must also watch `SaveSystems.tsv` for its library cache (`AndroidSaves.kt:435`). |
+| Save home (1.4) | New `SaveHomes` (table and choice), one shared `romFolderRoot`, `MainActivity.loadGameFromSaf` (stem before folders), `AndroidSaveLocator.resolveRoot`, `siblingPlaces`, one more ASK case in `importBeforeLaunch`. |
+| Library (1.5) | `LibraryCache.parse` / `LibraryIndex`: every copy found by uri, one per save in `games`. |
+| `MainActivity` `digest` | Split: uri digest for caches, private id for `Saves/` files and `last_gba_core_` (R1.3). |
 | ROM Sync | No code change. A ROM pulled into another folder layout now has the same save name on both devices. One line in `docs/rom-sync.md`. |
 | Share Core Saves / Share GBA Saves | No naming change: they pair by save stem across the family's folders (`gb_core_switch`), and a tag is part of the stem. `Saves/SharedGBA/<id>.*` follows the rekey. |
 | Export / Import | `SaveNamesTsv` (read-only Kotlin copy) and `ImportPlan` stay. A tagged name in an archive matches only on a device that has the same tag; otherwise it is listed as unmatched, not guessed. |
@@ -129,7 +155,7 @@ Size, estimated from the files read: about 330 Kotlin lines and 300 Rust lines (
 ## 5. Risks
 
 1. **A hack or another revision with the same file name as the original** shares the battery save, resume state and Polaroids. A state made by other ROM content can crash or corrupt on load. Cloud states already refuse another ROM (`StateMeta.otherRom`); local ones do not. Accepted by the owner's request; see D4.
-2. **Saves "with the ROMs"** (`SaveFolders.WITH_ROMS`): the save file lives in each ROM folder, so two copies in two ROM folders have two files with one name, one private mirror (`Saves/<Core>/<stem>.srm`) and one cloud key. **check** that the launch import/export (`RetroArchStorage` folder prints, `FolderSync/<Core>/<id>.import.seen`, `SaveConflict`) asks rather than copies the mirror over the other folder's newer file. This is the least understood part of the change.
+2. **Saves "with the ROMs"** with copies in two system folders: traced in step 1, and not safe without a change. The existing prints and questions do **not** protect it. Fixed by 1.4 and 1.5; both must ship together with the shared names.
 3. **Rollback to 3.2.0** after the rekey: battery saves and by-name states are found; resume states, guards and Polaroids are under the new id and are not seen (still on disk). `SaveNames.tsv` is still valid for 3.2.0.
 4. **Rekey picks the wrong copy** when two ROMs with private files map to one id (only possible for names that were already shared before the registry existed, or a `.zip` beside the plain file). Newest wins; the other stays on disk.
 5. **Cross-system first-come** differs between devices (1.2 limits).
@@ -150,7 +176,13 @@ Rust (`save_names`, `moved_files`):
 Kotlin:
 - `SaveNameCleanup`: target private id not empty makes "needs your choice"; each of the three choices with a live second copy; two coded saves for one target over two runs; existing tests updated for the dropped stale-holder condition;
 - cloud (`CloudSyncTest`): after a clean-up the first sync of the plain name asks and never auto-pulls or auto-pushes; coded cloud objects are not deleted;
-- launch with saves "with the ROMs" and two copies (risk 2);
+- `SaveHomes`: one candidate writes no row; the row wins; print, then only holder, then own folder; home gone picks a new one; saves and states get the same folder; `MainActivity` and `AndroidSaveLocator` answer the same;
+- play copy A, then B, then A: A continues B's progress with no question (with and without a resume point, with Share GBA Saves, and for a `.flash` / `.nv` game);
+- a different save in the second folder: asked once, neither file changed by the question;
+- print of another folder and a different save, no resume point: ASK;
+- library: `byUri` finds both copies, `games` has one; an eject of the second copy updates the mirror and is sent;
+- cloud: after playing the second copy, a full sync does not upload the first folder's older save;
+- Clean Up with two folders: each choice sets the home; KEEP THE PLAIN SAVE creates no plain file in the coded folder;
 - one test that `Target.romIdentity` is equal for two uris of one name.
 
 Device (owner playtest, cannot be done headless): update over 3.2.0 with a resume state and Polaroids present; a moved ROM; Clean Up with two copies; two devices' first sync.
@@ -159,11 +191,12 @@ Device (owner playtest, cannot be done headless): update over 3.2.0 with a resum
 
 | # | Step | Model |
 |---|---|---|
-| 1 | Confirm the **check** items (game.rs `id` uses; saves with the ROMs) and adjust this spec | Opus |
+| 1 | Confirm the **check** items (game.rs `id` uses; saves with the ROMs) and adjust this spec. **Done**, see "Step 1 results" | Opus |
 | 2 | `save_names`: `decide`, `SaveSystems.tsv`, `private_id`, deletions, tests | Sonnet |
 | 3 | `moved_files` by id, `rekey`, lazy carry in `resolve`, tests | Opus |
 | 4 | JNI changes; `runtime.rs` and Kotlin callers pass the system | Sonnet |
 | 5 | Private id through `game.rs` and `RetroArchStorage` (guards, adopt marker, Share GBA journal) | Opus |
+| 5b | Save home (1.4) and the library with every copy (1.5), with tests. Before 7 and 8; not to be released without it | Opus |
 | 6 | Delete the moved-ROM Kotlin and hook plumbing; call the rekey at the two sites | Sonnet |
 | 7 | Clean Up: new `plan`/`apply`, private-id check in `classify`, private carry on the winning side, notice | Opus |
 | 8 | Cloud id users (after `wp/rb-b3` is merged) and cloud tests | Sonnet |
@@ -178,3 +211,86 @@ Device (owner playtest, cannot be done headless): update over 3.2.0 with a resum
 | D2 | Two systems with one name in one folder | **First to launch keeps the plain name, the other gets a system tag (`Tetris [GBA]`).** The alternative that is the same on every device without exception is to always tag one system (for example every GB game under mGBA), which renames every existing save of that system; not recommended. |
 | D3 | Games that have a coded name today | **Keep using it until you run Clean Up Save Names**, with a one-time notice. The alternative (switch to the plain name at once) would show another copy's progress without asking. |
 | D4 | A hack with the same file name as the original | **Share everything, as RetroArch does**; rename the hack's file if you want it separate. Optional extra, not in this spec: refuse to resume a local state made by different ROM content. |
+| D5 | Saves "with the ROMs" and the same game in two system folders | **One folder holds the save for both copies: the one where slot. last saved it** (1.4). The alternative is to write every save into both folders; more writes, and a card that is removed or a failed write leaves the two different again. |
+
+## Step 1 results
+
+Traced by reading `int/round-b` at `ff8d6280`. Nothing was built, run or tried on a device. No code changed.
+
+### R1. Uses of `id`
+
+**Answer: in `game.rs` every use is a private-file name; none is a cache key.** No use there needs to stay per address. In Kotlin, one variable (`digest` in `MainActivity.loadGameFromSaf`) is both, and one preference key is neither.
+
+#### R1.1 `R/game.rs` (all follow the save name)
+
+| Line | Use |
+|---|---|
+| 860 | where `id` is read from the ROM cache file name; becomes `private_id(which, rom_stem)`. The hex check on the file name can go |
+| 876 | Link session folder `Saves/Multiplayer/<core>/<id>/<role>/sessions/` |
+| 900, 215, 289 | `<id>.<core>.state-generation.active` and the export name it leads to |
+| 924, 925, 931 | `<id>.<core>.state`, `.retroarch-export.state.auto`, `.retroarch-import.state.auto` |
+| 929, 930 | `.state-generation.active`, `.state-export-protected` |
+| 934 | `ManualExports/<id>.<core>.<stamp>` |
+| 935-937 | `StateRing`: the folder `States/<system>/<core>/<id>/` (Polaroids) |
+| 940 | `ManualImports/<id>.<core>/` |
+| 1162 | `<id>.disc` (disc in the drive) |
+| 1215, 1218 | very old battery saves `<id>.<core>.srm`, `<id>.srm`, read only when there is no named save |
+| 1227, 1285, 1288 | `.skip-resume.once`, `.state-stale.once` |
+| 1298, 1316 | new and current state generation |
+| 1341, 1351 | old `<id>.state` (mGBA), and the test for "a generation is in use" |
+| 1375, 278 | `.resume-failed.once` |
+
+Not using `id` at all: rewind (`RewindThread::spawn` takes only a size), Run-Ahead's copy (gets the ROM path and the `.disc` path), RetroAchievements (`wrap_for_console` gets no id), cheats (by system and save stem), `named_rom_alias` (by save stem, made again at each launch), link fingerprints (hash of the ROM content).
+
+#### R1.2 Kotlin, private-file names (follow the save name)
+
+- `RetroArchStorage.kt`: 91 (source of `Target.romIdentity`), 101-103, 123, 130-133, 186 (`adoptMarker`), 275 (`markStateStale`, defined at 274; called at 667, 679, 809 and `AndroidSaves.kt:407`), 307 (`FolderSync/<Core>/<id>.import.seen`), 332, 380-389, 418 (`.cloud-state.once`), 584 and 974 (`RetroArchBackups/<id>...`), 617, 760-764, 783, 919, 960-962, 1025-1026 and 1121 (`SharedGBA/<id>.srm`, `.loaded.srm`), 1152 (`SharedGBA/Conflicts/<id>/`), 1206, 1321, 1522 (`ManualLinks`), 1533 (`ManualImports`). All but 186 and 275 go through `Target.romIdentity`, so they change in one place.
+- `CloudStatesUi.kt`: 105 (`id(game)`: `.cloud-state.once` 107, `.resume-failed.once` 109, guards 111, the `StateReplace` record key in `install`), 116 (`.disc`).
+- `CloudManualStatesUi.kt:69` (`ManualLinks`).
+- `AndroidSaves.kt:402` (adopt marker).
+- `CloudStateSlotSync.kt:523, 1112` call a different `romIdentity(game)`: the hash of the ROM **content**. It must not become the private id.
+
+#### R1.3 Must stay per address, or needs a decision
+
+| Call site | What it is | Do |
+|---|---|---|
+| `MainActivity.kt:2210-2224, 2231` | `rom-cache/<digest>.<ext>`, its `.tmp`, `DiscSource.link` / `linkSet` names | stay per uri (cache) |
+| `RomWarmCache.kt:41-49` | the same cache file, filled in advance | stay per uri; must equal the line above |
+| `MainActivity.kt:2419, 2422, 2431, 2438, 2447` | `Saves/<digest>...` guards and generation, **same variable** | switch to `shared.romIdentity`. If missed, "existing state" / "in-game save" after a core switch edits files the engine no longer reads |
+| `MainActivity.kt:2390, 2472` | preference `last_gba_core_<digest>` | not a file, but it says which core wrote this save last, so it belongs to the save: use the private id, read the old key once as fallback. Per address, copy B can be told "core switched" although copy A already played on the right core, and with no state found slot. then starts without resuming |
+| `activeTargets`, `folderlessGames` (`MainActivity.kt:329, 342`) | in-memory, by raw uri | stay per uri |
+| `core_selection::key`, `GameEmulation/`, labels, `rom-identity.tsv` | other hashes of the uri | stay per uri |
+
+Small points for steps 3 and 5: `moved_files::Index` does not carry `Multiplayer/<core>/<id>/`, `RetroArchBackups/<id>...` and `SharedGBA/Conflicts/<id>/`. These are history that nothing reads back, so leaving them is fine. A `.gb` and a `.gbc` copy share the private id, but the Polaroid folder also has the system in its path, so their Polaroids stay apart while `ManualLinks` is shared; a RetroArch slot already linked by one copy is then not shown in the other. Accepted, or put the GB folder in the path for both.
+
+### R2. Two copies, one name, saves "with the ROMs"
+
+When it applies: the copies have **different system folders** (`SaveFolders.romFolderId`). That is two ROM folders, and also one ROM folder with `gb/Game.gb` and `gbc/Game.gbc`. Copies in subfolders of one system folder (`gba/Game.gba`, `gba/hacks/Game.gba`) share one save file already and have no folder problem, but they do have problem 5.
+
+Why the existing protection fails: slot. keeps one print per (core, file name), `FolderSync/<Core>/<stem>.srm.seen`, and it names one folder. After copy B is played, the print is B's. At copy A's launch `lastSynced` finds nothing for A's folder, so slot. can no longer tell "A's file is my own older copy" from "someone changed A's file". The tests that depend on the print (`KEEP_SLOT_SAVE`, `uncopied`) are off.
+
+A = `ROMs1/gba/Game.gba`, B = `ROMs2/gba/Game.gba`; "private" = `Saves/<Core>/Game.srm`.
+
+1. **The normal case fails, with no outside change.** Play A: A's folder = s1. Play B: its folder is empty, so B continues from s1 (good) and writes s2 to B's folder. Play A again: A's folder has s1, private has s2, no print for A. With a resume point slot. asks "folder's save or resume", though nothing changed outside; "use the folder's save" goes back to s1. **Without a resume point (eject without a state, or the state set aside) it takes s1 without asking.** s2 survives in B's folder and `Saves/FolderBackups/`. The next eject of A makes s1' and the two folders have parted for good. With both copies played in turn this repeats every time.
+2. **A failed copy is forgotten.** Play A to s2, but the copy to A's folder fails (card full). At A's next launch the print would have saved it. Launch B first, whose folder has an older save: the print no longer applies, so without a resume point B's older save is taken; s2 is then only in `FolderBackups`.
+3. **Newer flash, NVRAM and memory card files are overwritten.** For `.flash`, `.ngf`, `.nv`, `.mcr` the folder's file is read only when there is no private one. If B's folder has a newer `Game.flash` (RetroArch, a sync), launching B ignores it and the eject writes over it. `.before-slot` keeps only the first file ever replaced. For Neo Geo Pocket games this file is the save. (Today the same can happen in one folder; shared names add the second folder to it.)
+4. **The cloud can go backwards.** The sync reads one copy's folder. Library order A, B. Play B: s2 is uploaded and becomes the base. The next full sync reads A's folder: s1 differs from the base, the cloud equals the base, so `CloudDecide` answers PUSH and the older s1 replaces s2 with no question (s2 stays in `_versions`). The size, blank, old-copy and save-state checks do not catch a normal s1 when A's folder has a save of the same size and no newer state is involved. The other device then downloads s1. In today's code sequence 5 comes first and hides this one: B is never uploaded. Fixing 5 alone would expose it.
+5. **The second copy drops out of the library (any save location).** `LibraryCache.parse` keeps one entry per (core, stem), so `byUri(B)` is null and `gameForExit(B)` is null. After an eject of B: no mirror, no exit backup, no upload, no "not sent" mark, and nothing says so.
+6. **A restore or a download can miss.** Restore (or a cloud pull) writes to A's folder and leaves the adopt marker, which is now shared. Launch B first: the marker does not match B's folder, so it is deleted and ignored, and B plays on from the save before the restore.
+7. **Share GBA Saves, Polaroids, clock.** Shared journal: as sequence 1; both of A's core files agree on s1, so the newer journal is not used. `ManualLinks`: launching B drops the links to A's RetroArch slots; at A's next launch they are imported again, a deleted Polaroid returns, and two folders with up to 10 slots each compete for 10 places. `.rtc`: without a print the folder's clock replaces the private one, with no copy kept.
+8. **Clean Up, KEEP THE PLAIN SAVE.** Private and A's folder have `Game`, B's folder has only `Game [hash]`. A's folder is a check-only place, and in B's folder the plain name is free, so the coded save is copied there as `Game.srm`. B's next launch then finds the save the owner rejected, and loads it (asked or not, as in sequence 1).
+
+What is already safe: a `RESUME` answer keeps the folder's save as `.folder-<time>`; the private save is copied to `FolderBackups` before a folder save replaces it; an auto-state in a folder slot. has not seen is asked about when slot. has one of its own. So the `.srm` cases lose no bytes; they load the wrong save. Sequence 3 can lose bytes.
+
+### R3. Fix
+
+One home folder per save name (1.4) and a library that knows every copy (1.5). With one folder there is one file, one print, one cloud side, one set of links and one marker target, so sequences 1, 2, 4, 6 and 7 become the case that works today with a chosen save folder. Sequence 5 is 1.5, sequence 8 is the addition to 3.2. Sequence 3 keeps the exposure it has today in a single folder; asking about a changed extra file there would be a separate change.
+
+Considered and not chosen:
+- **One print per folder.** Fixes 1 and 2 for `.srm`, but `.flash`/`.nv`, the shared GBA journal, `ManualLinks`, the adopt marker and the cloud would each need their own second-folder rule.
+- **Write to every copy's folder at eject.** More writes, and one failed write brings all of it back.
+- **Keep a code for the second folder.** That is what this spec removes.
+
+Order: 1.4 and 1.5 are step 5b. Shared names must not be released without them.
+
+Left open: whether an upload of a cloud save state for a name with two **different** ROM contents is labelled with the right copy's content hash (`CloudStates.knownRom` uses the library entry that stands for the save). It matters only for D4; check it in step 8.
