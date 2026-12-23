@@ -1069,6 +1069,7 @@ internal class CloudUi(
             val text = SyncTimeouts.stoppedText(stoppedBy, prefs.syncTimeoutMs, 0, 0).replace(": 0 saves synced, 0 left, press", ": press")
             prefs.lastStatus = text
             toast(CloudNotices.syncStopped(stoppedBy, prefs.syncTimeoutMs))
+            if (stoppedBy == CancelToken.Reason.CANCELLED) auto.cancel()
             return false
         }
         CloudUiText.statusAfter(outcome, now())?.let { prefs.lastStatus = it }
@@ -1123,6 +1124,7 @@ internal class CloudUi(
         lastCause = null
         auto.handRunEnded(report.errors.isEmpty() && report.stopped == null && !report.gameStarted &&
             (states == null || states.result() == AutoSyncPolicy.Result.OK))
+        if (report.stopped == CancelToken.Reason.CANCELLED || states?.stopped == CancelToken.Reason.CANCELLED) auto.cancel()
     }
 
     /**
@@ -1876,6 +1878,7 @@ internal class CloudUi(
                     wanted = wantedOpen,
                     retry = retry,
                     settled = settled,
+                    cancelled = auto.cancelled,
                     now = System.currentTimeMillis() + (e.sync.clockSkewMs ?: 0L),
                 ))
             }

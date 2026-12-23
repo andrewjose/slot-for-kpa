@@ -68,6 +68,8 @@ internal class OwedFacts(
     /** H5 ([CloudOwed.gone]): unsent saves and eject states of games that are not in the library. */
     val goneSaves: Set<StateId> = emptySet(),
     val goneStates: Set<StateId> = emptySet(),
+    /** CANCEL SYNC was pressed and nothing has started since: slot goes on with nothing by itself. */
+    val cancelled: Boolean = false,
 )
 
 internal class Owed(
@@ -142,8 +144,11 @@ internal object CloudOwed {
         val (late, expected) = announced.partition { f.now - it.serverMs >= ANNOUNCED_MS }
         if (f.automatic) own += expected.size
         if (own == 0 && f.retry) own = 1
-        return Owed(own, waiting, notSent = !f.automatic && (saves.isNotEmpty() || states.isNotEmpty()), late = late,
-            expected = f.automatic && expected.isNotEmpty(), unsent = unsent)
+        // Cancelled: no dots for what only waits, but what is unsent is said, and still counts when slot is left.
+        val halted = f.cancelled && !f.retry
+        return Owed(if (halted) 0 else own, waiting,
+            notSent = (!f.automatic || halted) && (saves.isNotEmpty() || states.isNotEmpty()), late = late,
+            expected = !halted && f.automatic && expected.isNotEmpty(), unsent = unsent)
     }
 }
 
@@ -163,11 +168,8 @@ internal object HeldGames {
 
 /** What an automatic run tells [AutoSyncPolicy]. */
 internal object AutoResults {
-    /**
-     * A run the player cancelled: neither good nor to be started again at once. [AutoSyncPolicy.Result.UNREACHABLE_NO_NET]
-     * is the result that waits for the next trigger without counting as a good run.
-     */
-    private val CANCELLED = AutoSyncPolicy.Result.UNREACHABLE_NO_NET
+    /** A run the player cancelled. */
+    private val CANCELLED = AutoSyncPolicy.Result.CANCELLED
 
     /** H4, M9: what a run that was cut short, or had no time for its save states, is. */
     fun stopped(why: CancelToken.Reason): AutoSyncPolicy.Result =
@@ -211,7 +213,7 @@ internal object AutoResults {
 
     private val ORDER = listOf(
         AutoSyncPolicy.Result.OK, AutoSyncPolicy.Result.PARTIAL, AutoSyncPolicy.Result.BUSY, AutoSyncPolicy.Result.FAILED,
-        AutoSyncPolicy.Result.UNREACHABLE, AutoSyncPolicy.Result.UNREACHABLE_NO_NET,
+        AutoSyncPolicy.Result.UNREACHABLE, AutoSyncPolicy.Result.UNREACHABLE_NO_NET, AutoSyncPolicy.Result.CANCELLED,
     )
 
     fun worse(a: AutoSyncPolicy.Result, b: AutoSyncPolicy.Result): AutoSyncPolicy.Result =

@@ -50,6 +50,13 @@ class CloudOwedTest {
         assertEquals(setOf(z), after { held.add(zelda) })
     }
 
+    @Test fun afterCancelWhatIsUnsentIsSaidAndNotShownAsGoingOn() {
+        val o = CloudOwed.of(OwedFacts(true, library, unsentSaves = setOf(z), wanted = 1, cancelled = true))
+        assertEquals(0, o.byItself)
+        assertTrue(o.notSent)
+        assertEquals(1, o.unsent) // leaving slot still holds on and sends it
+    }
+
     @Test fun nothingOwed() {
         val o = owed(settled = true)
         assertTrue(o.nothing)

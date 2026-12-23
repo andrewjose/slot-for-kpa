@@ -26,9 +26,10 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
 
     /**
      * How a run ended. PARTIAL: Sync Timeout was hit. UNREACHABLE_NO_NET: [ReachCause.NO_NETWORK].
-     * UNREACHABLE: the two other causes. BUSY: another sync holds the lock, or a game started.
+     * UNREACHABLE: the two other causes. BUSY: another sync holds the lock, or a game started. CANCELLED: the player
+     * pressed CANCEL: neither good nor to be started again by a timer, the next trigger looks again.
      */
-    enum class Result { OK, PARTIAL, UNREACHABLE_NO_NET, UNREACHABLE, BUSY, FAILED }
+    enum class Result { OK, PARTIAL, UNREACHABLE_NO_NET, UNREACHABLE, BUSY, FAILED, CANCELLED }
 
     sealed class Next {
         /** Run at once. [full]: every game is read; else only what the listing shows as changed. */
@@ -97,7 +98,7 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
                 pushLate = false
                 Next.Now(full)
             }
-            r == Result.UNREACHABLE_NO_NET -> Next.None
+            r == Result.UNREACHABLE_NO_NET || r == Result.CANCELLED -> Next.None
             r == Result.BUSY -> retry(BUSY_MS)
             else -> backOff()
         }
@@ -113,7 +114,7 @@ internal class AutoSyncPolicy(private val clock: () -> Long = System::currentTim
         if (r == Result.OK) return Next.None
         pushOwed = true
         pushLate = true
-        if (waiting || r == Result.UNREACHABLE_NO_NET) return Next.None
+        if (waiting || r == Result.UNREACHABLE_NO_NET || r == Result.CANCELLED) return Next.None
         return if (r == Result.BUSY) retry(BUSY_MS) else backOff()
     }
 
