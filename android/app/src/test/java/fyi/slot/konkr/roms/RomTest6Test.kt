@@ -250,6 +250,8 @@ class RomTest6Test {
         }
         // the copies slot. keeps beside and under the saves
         for (p in listOf("neogeo/Geolith/mslug.mcr.kept-20261220-101500", "gba/Game.srm.kept-20261220-101500",
+            "neogeo/Geolith/mslug.nv.folder-20261223-101500", "gba/mGBA/Game.srm.folder-20261223-101500",
+            "ngpc/Beetle NeoPop/Game.flash.before-transfer-20261223-101500", "gba/mGBA/Game.srm.slot-20261223-101500",
             "gba/mGBA/_replaced/Game.srm", "gba/mGBA/_backups/Game.srm", "gba/_versions/Game.srm", "gba/Game.sync-conflict-20261220.srm")) {
             assertTrue(p, dev.check(p, false).ignored)
         }

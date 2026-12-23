@@ -279,6 +279,78 @@ class FolderSaveChangeTest {
         }
     }
 
+    // A newer extra in the folder was ignored at launch and written over at eject.
+
+    @Test fun aNewerExtraInTheFolderIsUsedOrAskedAboutNeverIgnored() {
+        val use = { folder: ByteArray?, own: ByteArray?, last: ByteArray?, resumes: Boolean ->
+            RetroArchStorage.extraUse(folder, own, last?.let(print)) { resumes }
+        }
+        val old = ByteArray(8192) { 3 }
+        // Only the folder's changed: used, or asked about when slot.'s state would cover it.
+        assertEquals(FolderCopies.StateUse.FOLDER, use(pasted, slotSave, slotSave, false))
+        assertEquals(FolderCopies.StateUse.ASK, use(pasted, slotSave, slotSave, true))
+        // Both changed, or slot. never saw this folder's: asked, with or without a state.
+        assertEquals(FolderCopies.StateUse.ASK, use(pasted, slotSave, old, false))
+        assertEquals(FolderCopies.StateUse.ASK, use(pasted, slotSave, null, false))
+        // Only slot.'s changed (the copy failed), the same, a cut-off copy, or none: slot.'s own.
+        assertEquals(FolderCopies.StateUse.OWN, use(old, slotSave, old, true))
+        assertEquals(FolderCopies.StateUse.OWN, use(slotSave, slotSave, null, true))
+        assertEquals(FolderCopies.StateUse.OWN, use(slotSave.copyOf(100), slotSave, old, true))
+        assertEquals(FolderCopies.StateUse.OWN, use(null, slotSave, old, true))
+        assertEquals(FolderCopies.StateUse.OWN, use(ByteArray(0), slotSave, old, true))
+        // None here yet: the folder's.
+        assertEquals(FolderCopies.StateUse.FOLDER, use(pasted, null, null, true))
+    }
+
+    // Round B: one save name for the copies in two folders, and Clean Up.
+
+    @Test fun anExtraSeenInAnotherCopysFolderIsAskedAbout() {
+        val files = Files.createTempDirectory("slot-files").toFile()
+        try {
+            RetroArchStorage.rememberSynced(files, "tree-a", "Geolith", "Game.nv", slotSave)
+            val use = { tree: String -> RetroArchStorage.extraUse(pasted, slotSave,
+                RetroArchStorage.lastSynced(files, tree, "Geolith", "Game.nv")) { false } }
+            assertEquals(FolderCopies.StateUse.FOLDER, use("tree-a"))
+            // The first copy is in another folder now: which of the two is newer is not known.
+            assertEquals(FolderCopies.StateUse.ASK, use("tree-b"))
+        } finally { files.deleteRecursively() }
+    }
+
+    @Test fun cleanUpForgetsWhatWasSeenOfEverySaveFile() {
+        val files = Files.createTempDirectory("slot-files").toFile()
+        try {
+            for ((core, exts) in mapOf("Geolith" to listOf("nv", "mcr"), "Beetle NeoPop" to listOf("flash"),
+                "RACE" to listOf("ngf"), "mGBA" to listOf("srm", "rtc", "state.auto"))) {
+                for (ext in exts) for (stem in listOf("Game", "Game [1a2b3c4d]")) {
+                    RetroArchStorage.rememberSynced(files, "tree", core, "$stem.$ext", slotSave)
+                }
+                RetroArchStorage.forgetSynced(files, core, "Game")
+                for (ext in exts) {
+                    assertNull("$core $ext", RetroArchStorage.lastSynced(files, "tree", core, "Game.$ext"))
+                    assertEquals(print(slotSave), RetroArchStorage.lastSynced(files, "tree", core, "Game [1a2b3c4d].$ext"))
+                }
+            }
+            // The coded save won and the folder's was kept aside: slot.'s own replaces it, without a question.
+            RetroArchStorage.keepOwn(files, "tree", "Geolith", "Game.nv", pasted)
+            assertEquals(FolderCopies.StateUse.OWN, RetroArchStorage.extraUse(pasted, slotSave,
+                RetroArchStorage.lastSynced(files, "tree", "Geolith", "Game.nv")) { true })
+        } finally { files.deleteRecursively() }
+    }
+
+    @Test fun ejectKeepsASaveSlotHasNotSeen() {
+        for (name in listOf("Game.srm", "Game.nv", "Game.mcr", "Game.flash", "Game.ngf")) {
+            assertTrue(RetroArchStorage.changedSaveBackup(name, pasted, slotSave, print(slotSave))!!
+                .matches(Regex(Regex.escape(name) + "\\.folder-\\d{8}-\\d{6}")))
+            assertTrue(RetroArchStorage.changedSaveBackup(name, pasted, slotSave, null) != null)
+            assertNull(RetroArchStorage.changedSaveBackup(name, pasted, slotSave, print(pasted)))
+            assertNull(RetroArchStorage.changedSaveBackup(name, ByteArray(0), slotSave, null))
+            assertNull(RetroArchStorage.changedSaveBackup(name, slotSave.copyOf(100), slotSave, null)) // cut off
+        }
+        // The clock changes at every launch, and states have their own rules.
+        assertNull(RetroArchStorage.changedSaveBackup("Game.rtc", pasted, slotSave, null))
+        assertNull(RetroArchStorage.changedSaveBackup("Game.state.auto", pasted, slotSave, null))
+    }
+
     // Review N2: the marker names the extras Restore or Import wrote; only those are adopted.
 
     @Test fun theMarkerListsTheExtrasThatWereWritten() {

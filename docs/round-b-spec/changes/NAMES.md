@@ -73,7 +73,6 @@ Coded names are not switched silently, because that would show another copy's pr
 - Two images above 64 MiB that differ only between the samples (16 for a CHD, whose header has checksums; 257 of 64 KiB for others) are taken for identical.
 - With another set of ROM folders the hidden copies are found anew; what was remembered under a copy that is gone still counts.
 - Two copies with **different** content (D4): an upload after an eject has the played copy's content hash. An upload that a later full sync makes has the hash of the copy that stands for the save. A wrong label only makes another device refuse the state.
-- `.nv` / `.mcr` / `.flash` written over at an eject: a separate fix, not part of this.
 
 ### Tests
 - Rust: `save_names` (23), `moved_files` (3).
@@ -93,4 +92,4 @@ Coded names are not switched silently, because that would show another copy's pr
 6. Two devices after a Clean Up on one: the first sync asks.
 
 ## Resume
-All steps done; review (step 10) is open. Rust: `cargo +stable test -p slot-android --lib --offline` (also `--features runtime-tests`, `RUSTFLAGS="-L /tmp/egllib"`, about 8 minutes). Kotlin: CI Checks (dispatch on the branch). Local harness in the build container: `/home/claude/rbn-kt/run.sh` (JVM tests), `and.sh` (types of the Android glue, except `MainActivity`), `/home/claude/rbn-saf/go.sh`.
+All steps done; review (step 10) is open. Rust: `cargo +stable test -p slot-android --lib --offline` (also `--features runtime-tests`, `RUSTFLAGS="-L /tmp/egllib"`, about 8 minutes). Kotlin: CI Checks (dispatch on the branch). Local harness in the build container: `/home/claude/rbn-kt/run.sh` (JVM tests), `and.sh` (types of the Android glue, except `MainActivity`), `/home/claude/rbn-saf/go.sh`; with the extra save files (`EXTRAS.md`): `/home/claude/rbm-saf/go.sh`.

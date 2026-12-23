@@ -125,6 +125,9 @@ object IgnoreRules {
         "*.before-slot",
         // the copies slot. keeps of saves (kept-aside, replaced, backed up, versions, conflicts)
         "*.kept-*",
+        "*.folder-*",
+        "*.before-transfer-*",
+        "*.slot-*",
         "*.sync-conflict*",
         "_replaced/",
         "_backups/",
