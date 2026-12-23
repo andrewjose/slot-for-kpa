@@ -456,16 +456,19 @@ internal object RetroArchStorage {
         val stateSeen = if (stateTree == null) target.stateDefaultLocal
             else syncPrint(files, target.core, stateName).takeIf { statePrint != null }
         var stateUse = FolderCopies.StateUse.FOLDER
+        var folderStateWhole = true
         if (stateSeen != null && FolderCopies.writtenSince(ownExport, stateSeen)) {
             val there = if (stateTree != null) stateRead.value else target.stateDefaultLocal.readBytes()
             if (there != null) {
                 val whole = try { RetroArchCompression.decode(there) } catch (_: Exception) { null }
+                folderStateWhole = whole != null
                 stateUse = FolderCopies.stateUse(
                     same = whole != null && ownExport.readBytes().contentEquals(whole),
                     unchanged = stateTree == null || digestOf(there) == statePrint,
                     readable = whole != null)
             }
         }
+        val asked = stateUse == FolderCopies.StateUse.ASK
         var saveUncopied = false
         val found = if (saveTree == null) FolderSaveAction.NONE else {
             val savePrint = lastSynced(files, saveTree, target.core, saveName)
@@ -481,8 +484,9 @@ internal object RetroArchStorage {
                 uncopied = saveUncopied)
             if (changed != FolderSaveAction.ASK) changed else folderSaveAction(
                 folderSave, ownPrivate, savePrint,
-                hasResumePoint(context, target) { stateRead.value }, !adopt && stateOutside.value,
-                shared, journal, saveUncopied)
+                asked || hasResumePoint(context, target) { stateRead.value },
+                stateOutside = !adopt && FolderCopies.bringsItsSave(stateUse) { stateOutside.value },
+                shared = shared, journal = journal, uncopied = saveUncopied)
         }
         val action = adoptAction(found, adopt)
         // A restored or downloaded save is used without asking, but not over
@@ -523,7 +527,7 @@ internal object RetroArchStorage {
                         val stamp = System.currentTimeMillis()
                         stage(File(guardRoot, "FolderBackups/${target.core}/${target.stem}.$stamp.srm"), it)
                     }
-                    if (saveUncopied && !adopt && stateOutside.value) {
+                    if ((saveUncopied || asked) && !adopt && folderStateWhole && stateOutside.value) {
                         Log.i(TAG, "Folder save and its own auto-state chosen for ${target.core}/${target.stem}")
                     } else if (cloudState(folderSave) == fyi.slot.konkr.saves.cloud.StateMarker.Verdict.PAIRED) {
                         Log.i(TAG, "Cloud save and the cloud state taken with it: resuming that state " +

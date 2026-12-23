@@ -28,6 +28,14 @@ class FolderCopiesTest {
         }
     }
 
+    @Test fun theFoldersSaveIsAskedAboutWhenSlotsStateMayResume() {
+        assertTrue(FolderCopies.bringsItsSave(StateUse.FOLDER) { true })
+        assertFalse(FolderCopies.bringsItsSave(StateUse.FOLDER) { false })
+        // RESUME WHERE YOU LEFT OFF, or a folder state that is only half there: the folder's save must be kept beside.
+        assertFalse(FolderCopies.bringsItsSave(StateUse.ASK) { true })
+        assertFalse(FolderCopies.bringsItsSave(StateUse.OWN) { true })
+    }
+
     @Test fun onlyAFileWrittenAfterThePrintIsNotCopied() {
         val dir = Files.createTempDirectory("slot-copies").toFile()
         try {

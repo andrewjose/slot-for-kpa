@@ -33,4 +33,10 @@ internal object FolderCopies {
         unchanged || !readable -> StateUse.OWN
         else -> StateUse.ASK
     }
+
+    /**
+     * Whether the folder's changed save needs no question of its own, because the folder's changed auto-state resumes
+     * with it. Not when slot.'s own state resumes, or may: its memory would then replace that save.
+     */
+    fun bringsItsSave(use: StateUse, stateChanged: () -> Boolean): Boolean = use == StateUse.FOLDER && stateChanged()
 }
