@@ -92,8 +92,9 @@ PART 4: SD CARD FOLDER
 
 [ ] 19. Saves and states folder on the SD card. Play, eject, check the files.
 [ ] 20. Take the card out, open slot, sync.
-        Expect: a message, no crash, no game's slots emptied on the server or
-        the other device. Put it back: everything is as before.
+        Expect: no crash, no game's slots emptied on the server or the other
+        device. Starting a game says if its save folder can't be read. Put the
+        card back: everything is as before.
 [ ] 21. With ROMs on the card and saves "with the ROMs": repeat step 4.
 
 
