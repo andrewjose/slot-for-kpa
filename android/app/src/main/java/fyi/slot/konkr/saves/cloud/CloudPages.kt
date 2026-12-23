@@ -445,6 +445,13 @@ internal object CloudPages {
     /** The sentence of [notChecked] when only the lock was held. */
     const val BUSY_SENTENCE = "slot is still syncing another game."
 
+    /** Why the cloud was not checked. M8: a certificate problem by its own name. */
+    fun uncheckedSentence(cause: ReachCause?, failure: DavFailure?): String = when {
+        failure is DavFailure.Tls -> "The server's secure connection failed. Its certificate may have expired, or this device's date is wrong."
+        cause != null -> Reach.sentence(cause)
+        else -> BUSY_SENTENCE
+    }
+
     private fun moment(device: String?, game: String, madeMs: Long, time: (Long) -> String): String =
         "${device?.ifBlank { null } ?: "Another device"} has a newer moment of $game" + if (madeMs > 0L) " (${time(madeMs)})" else ""
 

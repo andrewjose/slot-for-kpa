@@ -303,9 +303,13 @@ class CloudStatusTest {
         assertEquals(CloudIndicator.UNREACHABLE, ind()) // persists
     }
 
-    @Test fun tlsAndTimeoutFailuresAreUnreachable() {
+    /** Review M8: an expired certificate is not a server that is away. */
+    @Test fun aBadCertificateIsAnError() {
         m.begin(); m.finish(SyncOutcome.Unreachable(DavFailure.Tls("bad cert")), 0); now += 2_000
-        assertEquals(CloudIndicator.UNREACHABLE, ind())
+        assertEquals(CloudIndicator.ERROR, ind())
+        m.checkFailed(DavFailure.Network("x"))
+        m.checkFailed(DavFailure.Tls("bad cert"))
+        assertEquals(CloudIndicator.ERROR, ind())
     }
 
     @Test fun aServerThatAnsweredStaysError() {

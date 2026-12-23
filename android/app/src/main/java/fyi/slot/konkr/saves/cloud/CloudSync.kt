@@ -483,7 +483,11 @@ internal sealed class LaunchCheck {
      * The check failed or ran out of time: toast "Cloud check skipped", then launch.
      * 3.0.20 (G): [why] says why, for the toast and the Cloud Saves page.
      */
-    data class NotChecked(val why: NotCheckedWhy = NotCheckedWhy.UNREACHABLE) : LaunchCheck()
+    data class NotChecked(
+        val why: NotCheckedWhy = NotCheckedWhy.UNREACHABLE,
+        /** M8: the request that failed, so that the page names the real cause (null: none did). */
+        val failure: DavFailure? = null,
+    ) : LaunchCheck()
 
     /** A newer cloud save was downloaded before the launch (backup taken, adopt marker written). */
     data class Pulled(val keys: List<SaveKey>) : LaunchCheck()
@@ -1502,7 +1506,7 @@ internal class CloudSync(
             val entry = when (val r = statLookup(budget, key)) {
                 is RemoteLookup.Failed -> {
                     if (base?.cloudBaseSha != null) markStale(game)
-                    return LaunchCheck.NotChecked(whyOf(r.failure))
+                    return LaunchCheck.NotChecked(whyOf(r.failure), r.failure)
                 }
                 RemoteLookup.Absent -> return LaunchCheck.Proceed
                 is RemoteLookup.Found -> if (r.entry.isDir) return LaunchCheck.Proceed else r.entry
@@ -1540,7 +1544,7 @@ internal class CloudSync(
                 if (run.report.conflicts.isNotEmpty() && run.report.errors.isEmpty()) {
                     return LaunchCheck.Asks(run.report.conflicts.toList())
                 }
-                return if (run.report.problems > 0) LaunchCheck.NotChecked(NotCheckedWhy.ERROR) else LaunchCheck.Proceed
+                return if (run.report.problems > 0) LaunchCheck.NotChecked(NotCheckedWhy.ERROR, run.report.failure) else LaunchCheck.Proceed
             } finally {
                 lock.unlock()
             }

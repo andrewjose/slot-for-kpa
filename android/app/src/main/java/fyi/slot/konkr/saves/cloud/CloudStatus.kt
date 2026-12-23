@@ -17,7 +17,7 @@ internal enum class CloudIndicator {
     /** The server answered and something failed, saves or states. Stays until the retry works. */
     ERROR,
 
-    /** No network, or the last try got no answer at all (DNS, connect, timeout, TLS). Stays until a run works. */
+    /** No network, or the last try got no answer at all (DNS, connect, timeout). Stays until a run works. */
     UNREACHABLE,
 
     /** Something waits for the player ([Owed.waiting]). */
@@ -38,9 +38,9 @@ internal enum class CloudIndicator {
  *    failed are not hidden by a save sync that worked, nor the other way round.
  *  - A result persists until the next whole run. The upload of one game (`whole` false) can make it worse, and shows
  *    that the server is there again, but says nothing about the games an earlier run failed at.
- *  - UNREACHABLE is a network-class failure (DavFailure.Network / Tls, or a launch check that ended
+ *  - UNREACHABLE is a failure without an answer (DavFailure.Network, or a launch check that ended
  *    NotCheckedWhy.UNREACHABLE) or no network ([setOnline]). A server that answered and refused (401, 403, 5xx,
- *    protocol) stays ERROR.
+ *    protocol), or whose certificate is not good (Tls), stays ERROR: waiting or Tailscale would not help.
  *  - What is owed comes from [setOwed] after every run, eject, answer and network change ([CloudOwed]).
  *  - A run that was stopped, or did not start because a game or another run was in its way, never counts as DONE.
  *  - `enabled` false (mode OFF, no server or login) hides everything; the state is kept.
@@ -126,7 +126,7 @@ internal class CloudStatusMachine(
         }
     }
 
-    /** A failed one-off request: a network-class failure gives the unreachable icon. */
+    /** A failed one-off request: one without an answer gives the unreachable icon. */
     fun checkFailed(failure: DavFailure) = synchronized(lock) { saves = lastFor(failure) }
 
     /** The player resolved (or a sync found) questions: [count] choices now wait. [setOwed] knows the rest. */
@@ -220,7 +220,7 @@ internal class CloudStatusMachine(
     }
 
     private fun lastFor(failure: DavFailure) =
-        if (failure is DavFailure.Network || failure is DavFailure.Tls) Last.UNREACHABLE else Last.ERROR
+        if (failure is DavFailure.Network) Last.UNREACHABLE else Last.ERROR
 
     private fun end(result: Last, pendingConflicts: Int?) = synchronized(lock) {
         saves = result

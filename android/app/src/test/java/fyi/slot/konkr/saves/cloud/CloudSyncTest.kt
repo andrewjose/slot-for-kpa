@@ -3396,4 +3396,17 @@ class CloudSyncTest {
         assertEquals(CancelToken.Reason.CANCELLED, d.done(outcome).stopped)
         assertTrue(d.sync.isUnsent(d.game))
     }
+
+    /** Turnkey review: M8, a launch check says which failure it was. */
+    @Test fun m8AnUncheckedLaunchKeepsItsFailure() {
+        for (f in listOf(DavFailure.Tls("expired"), DavFailure.Network("dns", unresolved = true), DavFailure.Unauthorized())) {
+            val dev = Device()
+            dev.establish(real(1))
+            dev.dav.fail = { _, _ -> f }
+            assertEquals(f, (dev.sync.launchCheck(dev.game, waitForCloud = true) as LaunchCheck.NotChecked).failure)
+        }
+        val tls = CloudPages.uncheckedSentence(null, DavFailure.Tls("expired"))
+        assertFalse(tls, tls.contains("Tailscale isn't") || tls.contains("PC may be off") || tls == CloudPages.BUSY_SENTENCE)
+        assertEquals(Reach.sentence(ReachCause.TAILSCALE_DOWN), CloudPages.uncheckedSentence(ReachCause.TAILSCALE_DOWN, DavFailure.Network("x")))
+    }
 }

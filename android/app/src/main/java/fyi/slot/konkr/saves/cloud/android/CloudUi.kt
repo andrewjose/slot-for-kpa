@@ -2407,10 +2407,10 @@ internal class CloudUi(
         when (val check = meter.charge { listing { e.sync.launchCheck(game, wait, meter.leftMs(prefs.launchBudgetMs)) } }) {
             LaunchCheck.Proceed -> noteLaunch(game.title, if (wait) null else NotCheckedWhy.WAIT_OFF)
             is LaunchCheck.NotChecked -> {
-                CloudStatusHub.machine.checkFailed(check.why)
-                noteLaunch(game.title, check.why)
+                if (check.failure != null) CloudStatusHub.machine.checkFailed(check.failure) else CloudStatusHub.machine.checkFailed(check.why)
+                noteLaunch(game.title, if (check.failure is DavFailure.Tls) NotCheckedWhy.ERROR else check.why)
                 launchNotes = LaunchNotes(network = check.why != NotCheckedWhy.UNREACHABLE, anyMode = launchNotes.anyMode)
-                val answer = askUnchecked(game, check.why, null)
+                val answer = askUnchecked(game, check.why, check.failure)
                 if (answer != go) return answer
             }
             is LaunchCheck.Pulled -> {
@@ -2492,8 +2492,10 @@ internal class CloudUi(
      */
     private fun askUnchecked(game: LibraryGame, why: NotCheckedWhy, failure: DavFailure?): CloudPages.LaunchAnswer {
         val go = CloudPages.LaunchAnswer.START
+        // M8: a certificate that is not good is neither Tailscale nor a PC that is off, and has no cause of T3.
+        val badTls = failure is DavFailure.Tls
         val cause = when (why) {
-            NotCheckedWhy.UNREACHABLE -> causeOf(failure as? DavFailure.Network ?: DavFailure.Network("no answer"))
+            NotCheckedWhy.UNREACHABLE -> if (badTls) null else causeOf(failure as? DavFailure.Network ?: DavFailure.Network("no answer"))
             NotCheckedWhy.BUSY -> null
             NotCheckedWhy.ERROR -> {
                 toast(CloudUiText.notCheckedToast(why, prefs.launchBudgetMs))
@@ -2509,11 +2511,11 @@ internal class CloudUi(
         val synced = saves.index.get(game.primaryKey)?.cloudBaseSha != null
         if (cause == ReachCause.NO_NETWORK || !synced) {
             if (cause != null) sayReach(cause, askTailscale(cause), launching = true)
-            else toast(CloudUiText.notCheckedToast(why, prefs.launchBudgetMs))
+            else toast(CloudUiText.notCheckedToast(if (badTls) NotCheckedWhy.ERROR else why, prefs.launchBudgetMs))
             return go
         }
         if (cause != null && reconnected(cause)) return CloudPages.LaunchAnswer.RETRY
-        val sentence = if (cause == null) CloudPages.BUSY_SENTENCE else Reach.sentence(cause)
+        val sentence = CloudPages.uncheckedSentence(cause, failure)
         val answer = askPlayer(cause) { tailscale, give -> CloudPages.notChecked(game.title, sentence, tailscale, give) }
         if (answer == go) quietUntilFront = true // C6: once, until slot next comes to the front
         return answer
