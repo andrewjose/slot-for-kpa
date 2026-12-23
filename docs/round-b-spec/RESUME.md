@@ -3,8 +3,8 @@
 ## STATE (2026-12-23)
 Proposed 3.3.0. Spec: SPEC.md. Integration branch: int/round-b.
 Done, merged, reviewed (GO), CI Checks green: A1, A2, B1 (review fixes af48ad2d). Nothing is wired into the app yet.
-Waiting on the owner: SPEC.md questions Q1-Q7, plus Q8 (ask at migration when a cloud save changed and no record exists; default no).
-Next: round 2 (A3, A4 after Q2, RT), then G1/round 3 onward per SPEC.md "Work packages". No release without the owner's go.
+Owner accepted all defaults for Q1-Q8 (2026-12-23). Open: whether a differently named copy may ever take another name (SaveOwners.nameFor); recommended no.
+Running: A3 (wp/rb-a3), A4 (wp/rb-a4), RT (wp/rb-rt), G1 (wp/rb-g1). Then review, rounds 3-5 per SPEC.md. No release without the owner's go.
 
 ## HOW TO RESUME
 - Rust: cargo +stable test -p slot-android --lib --offline (also --features runtime-tests, RUSTFLAGS="-L <egl stub dir>")
