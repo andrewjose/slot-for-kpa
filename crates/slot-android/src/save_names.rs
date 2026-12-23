@@ -100,6 +100,21 @@ fn tagged(stem: &str, system: &str) -> String {
     keep + &tag
 }
 
+/// Up to 3.2.0 the engine named the saves of a game that was in two All Systems folders by the title on
+/// the shelf, "Game (folder)"; the app's side knew it as "Game", so they were never copied anywhere.
+fn with_folder(row: &Row, uri: &str, stem: &str) -> bool {
+    row.uri == uri && row.assigned != stem && row.stem.strip_prefix(stem)
+        .and_then(|rest| rest.strip_prefix(" (")).and_then(|rest| rest.strip_suffix(')'))
+        // Not a disc that is part of a set now.
+        .is_some_and(|label| !["disc", "disk", "cd"].iter().any(|d| label.to_lowercase().starts_with(d)))
+}
+
+/// The name whose private files an older version kept under this ROM's address.
+fn older_name(tables: &Tables, family: &str, platform: &str, uri: &str, stem: &str) -> String {
+    tables.rows.iter().find(|r| with_folder(r, uri, stem) && same_family(&r.family, family))
+        .map_or_else(|| decide(tables, family, platform, uri, stem), |row| row.assigned.clone())
+}
+
 fn same_family(row_family: &str, family: &str) -> bool {
     row_family == family || row_family == ANY_FAMILY
 }
@@ -228,11 +243,12 @@ pub fn resolve(storage: &Path, core: &str, platform: &str, uri: &str, stem: &str
         }
     }
     let new = private_id(core, &assigned);
+    let older = older_name(&tables, &family, platform, uri, stem) == assigned;
     if !Index::settled(storage, &new) {
         let carried = Index::read(storage).and_then(|files| {
             end_cut_off(&files, &tables.rows, &HashSet::from([family.as_str()]), &new)?;
             if Index::settled(storage, &new) { return Ok(()); }
-            if files.is_empty(&new) { files.carry(&rom_id(uri), &new) } else { files.settle(&new) }
+            if older && files.is_empty(&new) { files.carry(&rom_id(uri), &new) } else { files.settle(&new) }
         });
         if let Err(error) = carried {
             eprintln!("slot-konkr: private files of an older version not renamed: {error}");
@@ -291,7 +307,7 @@ pub fn rekey(storage: &Path, library: &[LibEntry]) -> std::io::Result<usize> {
         let old = rom_id(&entry.uri);
         if files.is_empty(&old) { continue; }
         let family = family(&entry.core);
-        let assigned = decide(&tables, &family, &entry.system, &entry.uri, &entry.stem);
+        let assigned = older_name(&tables, &family, &entry.system, &entry.uri, &entry.stem);
         wanted.entry(private_id(&entry.core, &assigned)).or_default()
             .push((system_of(&family, &entry.system), old));
     }
@@ -343,15 +359,17 @@ fn coded(row: &Row) -> bool {
 /// fix for each target name; the next run finds the others.
 fn fixes(tables: &Tables, library: &[LibEntry]) -> Vec<Fix> {
     let live: HashSet<&str> = library.iter().map(|e| e.uri.as_str()).collect();
-    let coded: Vec<&Row> = tables.rows.iter().filter(|r| coded(r)).collect();
     let mut out: Vec<Fix> = Vec::new();
     let mut targets = HashSet::new();
     for orphans in [false, true] {
         for entry in library.iter().filter(|e| askable(&e.core, &e.uri, &e.stem)) {
             let family = family(&entry.core);
-            for row in coded.iter().filter(|r| r.stem == entry.stem && same_family(&r.family, &family)) {
-                let belongs = if !orphans { row.uri == entry.uri } else {
-                    !live.contains(row.uri.as_str())
+            for row in tables.rows.iter().filter(|r| same_family(&r.family, &family)) {
+                let belongs = if !orphans {
+                    (row.uri == entry.uri && row.stem == entry.stem && coded(row))
+                        || with_folder(row, &entry.uri, &entry.stem)
+                } else {
+                    row.stem == entry.stem && coded(row) && !live.contains(row.uri.as_str())
                         && (row.family != ANY_FAMILY || extension(&row.uri) == extension(&entry.uri))
                         && (systems(&family).is_empty() || system_of_uri(&family, &row.uri)
                             .is_some_and(|system| Some(system) == system_of(&family, &entry.system)))
@@ -378,9 +396,10 @@ pub fn plan(storage: &Path, library: &[LibEntry]) -> std::io::Result<Vec<Fix>> {
         || !files.is_empty(&rom_id(&fix.row_uri)) || files.saved_as(&fix.hashed);
     // Unused rows go first: they must not stand before another save for the same name.
     let tables = Tables { claims: tables.claims, rows: tables.rows.into_iter().filter(|row|
-        !coded(row) || library.iter().any(|e| e.uri == row.uri) || {
+        (coded(row) && library.iter().any(|e| e.uri == row.uri && e.stem == row.stem))
+            || (!coded(row) && !library.iter().any(|e| with_folder(row, &e.uri, &e.stem))) || {
             let family = if row.family == ANY_FAMILY { library.iter()
-                .find(|e| e.stem == row.stem).map_or(String::new(), |e| self::family(&e.core))
+                .find(|e| e.stem == row.stem || e.uri == row.uri).map_or(String::new(), |e| self::family(&e.core))
             } else { row.family.clone() };
             used(&Fix { family, uri: String::new(), row_uri: row.uri.clone(), stem: String::new(),
                 hashed: row.assigned.clone(), plain: String::new(), taken: false, coded_wins: false })
@@ -700,6 +719,27 @@ mod tests {
         assert!(plan(root, &[lib("FCEUmm", "NES", "new/Game.nes", "Game")]).unwrap().is_empty());
         assert_eq!(apply(root, &fix).unwrap(), ["new/Game.gba"]);
         assert!(plan(root, &gba).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_name_with_the_folder_in_it_is_offered_and_its_files_are_not_the_plain_games() {
+        let dir = dir();
+        let root = dir.path();
+        put(root, FILE, "handheld\ta/Game.gba\tGame\tGame\nhandheld\ta/Game.gba\tGame (SD)\tGame (SD)\n\
+            handheld\tp/Set.gba\tSet (Disc 1)\tSet (Disc 1)\nhandheld\tb/Game.gba\tGame (ROMs)\tGame (ROMs)\n");
+        put(root, "Saves/mGBA/Game (SD).srm", "x");
+        put(root, &state(&rom_id("a/Game.gba")), "with folder");
+        let library = [lib("mGBA", "GBA", "a/Game.gba", "Game"), lib("mGBA", "GBA", "b/Game.gba", "Game"), lib("mGBA", "GBA", "p/Set.gba", "Set")];
+        assert_eq!(rekey(root, &library).unwrap(), 1);
+        assert_eq!(resolve(root, "mGBA", "GBA", "a/Game.gba", "Game"), "Game");
+        assert!(get(root, &state(&private_id("mGBA", "Game"))).is_none());
+        assert_eq!(get(root, &state(&private_id("mGBA", "Game (SD)"))).unwrap(), "with folder");
+        assert_eq!(planned(root, &library), [("a/Game.gba".into(), "Game (SD)".into(), "Game".into())]);
+        let mut fix = plan(root, &library).unwrap();
+        fix[0].coded_wins = true;
+        apply(root, &fix).unwrap();
+        assert_eq!(get(root, &state(&private_id("mGBA", "Game"))).unwrap(), "with folder");
+        assert!(planned(root, &library).is_empty());
     }
 
     #[test]

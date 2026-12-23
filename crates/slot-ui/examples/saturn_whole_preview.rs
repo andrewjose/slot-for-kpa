@@ -24,7 +24,7 @@ fn main() {
                 title: stem.into(),
                 code: String::new(),
                 shell: slot_ui::home_shell(Platform::Saturn, stem, "", ""),
-                battery: false,
+                battery: false, copy_folder: None,
             };
             let face = slot_ui::cart_face_with_material(&cart, None);
             let file = std::io::BufWriter::new(std::fs::File::create(dir.join(format!("case-{name}-{tag}.png"))).unwrap());

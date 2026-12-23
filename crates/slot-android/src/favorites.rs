@@ -9,7 +9,8 @@ pub fn load(root: &Path) -> Vec<String> {
         .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
         .unwrap_or_default();
     let mut unique = Vec::new();
-    for uri in entries {
+    // A copy that is not on the shelf counts as the one that is.
+    for uri in entries.into_iter().map(|uri| crate::library::shown(&uri)) {
         if !uri.is_empty() && !unique.contains(&uri) { unique.push(uri); }
     }
     unique

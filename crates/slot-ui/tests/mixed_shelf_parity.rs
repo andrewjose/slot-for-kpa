@@ -13,7 +13,7 @@ fn shelf() -> Shelf {
         rom: format!("Games/Game {i}").into(),
         label: None,
         code: String::new(),
-        shell: None, battery: false,
+        shell: None, battery: false, copy_folder: None,
         title: format!("GAME {i}"),
     }).collect())
 }

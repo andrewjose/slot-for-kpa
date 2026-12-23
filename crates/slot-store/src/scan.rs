@@ -16,6 +16,8 @@ pub struct Cart {
     /// The cart keeps its save on a battery: its board shows the cell,
     /// otherwise only the bare pads.
     pub battery: bool,
+    /// The folder that tells this cart from another one with the same name and other content.
+    pub copy_folder: Option<String>,
 }
 
 impl Cart {
@@ -101,7 +103,7 @@ pub fn scan(root: &Path) -> Result<Vec<Cart>, StoreError> {
                 shell: shells.get(&crate::cart_shell::key(stem)).copied(),
                 label: label.is_file().then_some(label),
                 rom,
-                battery: false,
+                battery: false, copy_folder: None,
             });
         }
     }

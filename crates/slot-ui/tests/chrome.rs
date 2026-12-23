@@ -18,7 +18,7 @@ fn cart() -> Cart {
         rom: "Games/GBA/Emerald.gba".into(),
         label: None,
         code: String::new(),
-        shell: None, battery: false,
+        shell: None, battery: false, copy_folder: None,
         title: "POKEMON EMER".into(),
     }
 }
@@ -30,7 +30,7 @@ fn pak() -> Cart {
         rom: "Games/GB/Tetris.gb".into(),
         label: None,
         code: String::new(),
-        shell: None, battery: false,
+        shell: None, battery: false, copy_folder: None,
         title: "TETRIS".into(),
     }
 }

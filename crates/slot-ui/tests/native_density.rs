@@ -13,7 +13,7 @@ fn cart(platform: Platform, stem: &str) -> Cart {
         rom: format!("Games/{stem}.gba").into(),
         label: None,
         code: "AGSE".into(),
-        shell: None, battery: false,
+        shell: None, battery: false, copy_folder: None,
         title: stem.to_uppercase(),
     }
 }

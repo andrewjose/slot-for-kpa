@@ -570,7 +570,7 @@ mod tests {
             title: "Game".into(),
             code: String::new(),
             shell: None,
-            battery: false,
+            battery: false, copy_folder: None,
         }
     }
 
@@ -782,7 +782,7 @@ mod tests {
             title: "Test".into(),
             code: String::new(),
             shell: Some(shell),
-            battery: false,
+            battery: false, copy_folder: None,
         };
         for c in [cart(Platform::Ws, ws), cart(Platform::Ws, ShellChoice { outline: Outline::WonderSwanColor, ..ws }), cart(Platform::Ngp, ngp)] {
             let face = crate::board_face(&c);

@@ -292,12 +292,15 @@ fn mask_of(s: &Spec) -> std::borrow::Cow<'static, [u8]> {
 /// The cart's own label, at its well's size in texels. A label borrowed
 /// from another game (Android's guess for a hack: a `.title` marker beside
 /// the label file) carries the cart's own file name along its bottom, so
-/// a shelf of one game's hacks still tells them apart.
+/// a shelf of one game's hacks still tells them apart. So does the folder
+/// of one of two carts with the same name, whatever its label.
 fn label_art(cart: &Cart, w: u32, h: u32) -> Option<Vec<u8>> {
     let path = cart.label.as_deref()?;
     let mut art = plain_label_art(cart, w, h)?;
     if borrowed_label(path) {
-        title_band(&mut art, w, h, &band_text(cart.display()));
+        title_band(&mut art, w, h, &name_band_text(cart));
+    } else if let Some(folder) = &cart.copy_folder {
+        title_band(&mut art, w, h, folder);
     }
     Some(art)
 }
@@ -365,7 +368,17 @@ pub fn label_file_art(cart: &Cart) -> Option<Vec<u8>> {
 /// Cart Studio: the name band on a label at the cart's well size.
 pub fn label_name_band(cart: &Cart, rgba: &mut [u8]) {
     let (w, h) = label_size(cart);
-    title_band(rgba, px(w), px(h), &band_text(cart.display()));
+    title_band(rgba, px(w), px(h), &name_band_text(cart));
+}
+
+/// The file name, after the folder where that is what tells two carts apart
+/// (first: the band cuts a long name).
+fn name_band_text(cart: &Cart) -> String {
+    let name = band_text(cart.display());
+    match &cart.copy_folder {
+        Some(folder) => format!("{folder}: {name}"),
+        None => name,
+    }
 }
 
 /// The words of a name band: the file name without its plain dump tags
@@ -718,7 +731,11 @@ pub fn label_colour(title: &str) -> [u8; 3] {
 }
 
 pub fn label_text(cart: &Cart) -> String {
-    clean_label(cart.display())
+    let name = clean_label(cart.display());
+    match &cart.copy_folder {
+        Some(folder) => format!("{name} ({folder})"),
+        None => name,
+    }
 }
 
 pub fn clean_label(stem: &str) -> String {
@@ -1053,7 +1070,7 @@ mod disc_tests {
                 colour: HomeMould::Disc.art().colour,
                 finish: ShellFinish::Solid,
             }),
-            battery: false,
+            battery: false, copy_folder: None,
         }
     }
 
@@ -1168,6 +1185,32 @@ mod disc_tests {
 mod saturn_whole_box_tests {
     use super::*;
 
+    #[test]
+    fn a_copy_says_its_folder_on_its_label_and_over_its_art() {
+        let mut a = cart(Platform::Gba, "Game (USA)");
+        assert_eq!(label_text(&a), "Game");
+        a.copy_folder = Some("Hacks".into());
+        assert_eq!(label_text(&a), "Game (Hacks)");
+        assert_eq!(name_band_text(&a), "Hacks: Game");
+        // The band is drawn over a picture of its own, without the borrowed mark.
+        let dir = std::env::temp_dir().join(format!("slot-copy-band-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("label.png");
+        let white = vec![255u8; 64 * 64 * 4];
+        let mut png = png::Encoder::new(std::fs::File::create(&path).unwrap(), 64, 64);
+        png.set_color(png::ColorType::Rgba);
+        png.set_depth(png::BitDepth::Eight);
+        png.write_header().unwrap().write_image_data(&white).unwrap();
+        a.label = Some(path);
+        let (w, h) = label_size(&a);
+        let (w, h) = (px(w), px(h));
+        let bottom = |cart: &Cart| label_art(cart, w, h).unwrap()[((h * w - w / 2 - w) * 4) as usize];
+        assert!(bottom(&a) < 200, "dark band");
+        a.copy_folder = None;
+        assert!(bottom(&a) > 240);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     fn cart(platform: Platform, stem: &str) -> Cart {
         Cart {
             platform,
@@ -1177,7 +1220,7 @@ mod saturn_whole_box_tests {
             title: String::new(),
             code: String::new(),
             shell: None,
-            battery: false,
+            battery: false, copy_folder: None,
         }
     }
 

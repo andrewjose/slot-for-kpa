@@ -30,7 +30,7 @@ fn cart(platform: Platform, label: Option<std::path::PathBuf>) -> Cart {
         title: "Test".into(),
         code: String::new(),
         shell: None,
-        battery: false,
+        battery: false, copy_folder: None,
     }
 }
 

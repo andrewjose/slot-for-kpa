@@ -34,7 +34,9 @@ impl DiskCache {
     pub fn key(&self, cart: &Cart) -> String {
         // Rust Cart debug covers URI, platform, name, code, label and shell.
         // The revision invalidates old faces when rendering algorithms change.
-        let mut input = format!("KONKR-cart-r102-v8-hd6:{cart:?}").into_bytes();
+        // A cart without a copy keeps the key it had before there were folder names.
+        let mut input = format!("KONKR-cart-r102-v8-hd6:{cart:?}")
+            .replace(", copy_folder: None", "").into_bytes();
         input.extend_from_slice(&self.theme);
         for path in [Some(cart.rom.as_path()), cart.label.as_deref()].into_iter().flatten() {
             if let Ok(metadata)=fs::metadata(path) {
@@ -143,7 +145,7 @@ mod tests {
             title:"Metroid Fusion".into(),
             code:"AMTE".into(),
             rom:"content://roms/metroid.gba".into(),
-            shell:None, battery: false,label:None,
+            shell:None, battery: false, copy_folder: None,label:None,
         }
     }
     #[test]
@@ -181,9 +183,10 @@ mod tests {
         }
         // Other systems keep their faces.
         let gba=sample();
-        let input=format!("KONKR-cart-r102-v8-hd6:{gba:?}").into_bytes();
+        let input=format!("KONKR-cart-r102-v8-hd6:{gba:?}").replace(", copy_folder: None", "").into_bytes();
         let old:String=digest(&SHA256,&input).as_ref().iter().map(|b|format!("{b:02x}")).collect();
         assert_eq!(cache.key(&gba),old);
+        assert_ne!(cache.key(&Cart { copy_folder: Some("Hacks".into()), ..sample() }),old);
     }
     #[test]
     fn the_key_changes_when_the_label_file_disappears() {

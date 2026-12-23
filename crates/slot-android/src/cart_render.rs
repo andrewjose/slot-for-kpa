@@ -270,7 +270,7 @@ mod tests {
             platform: slot_store::Platform::Ngp,
             stem: "Game".into(), title: String::new(), code: String::new(),
             rom: std::path::PathBuf::from("content://roms/game.ngp"),
-            label: Some(label.clone()), shell: None, battery: false,
+            label: Some(label.clone()), shell: None, battery: false, copy_folder: None,
         };
         let face = || CartFace { rgba: vec![255; 4], w: 1, h: 1 };
         // The label lands between the key and the draw: shown, not stored.
@@ -304,7 +304,7 @@ mod tests {
             stem: "Tetris".into(),
             title: String::new(), code: String::new(),
             rom: std::path::PathBuf::from("content://roms/tetris.gba"),
-            label: None, shell: None, battery: false,
+            label: None, shell: None, battery: false, copy_folder: None,
         };
         renderer.request((4, 0), &favorite, false);
         assert!(renderer.queued((4, 0)));
@@ -337,7 +337,7 @@ mod tests {
             platform:slot_store::Platform::Gba, stem:"Tetris".into(),
             title:String::new(),code:String::new(),
             rom:std::path::PathBuf::from("content://roms/tetris.gba"),
-            label:None,shell:None, battery: false,
+            label:None,shell:None, battery: false, copy_folder: None,
         };
         renderer.prioritize(&[(0,0),(0,1),(1,0)]);
         renderer.request((0,0),&cart,false);
@@ -394,7 +394,7 @@ mod tests {
             platform: slot_store::Platform::Snes,
             stem: "Game".into(), title: String::new(), code: String::new(),
             rom: std::path::PathBuf::from(uri),
-            label: None, shell: None, battery: false,
+            label: None, shell: None, battery: false, copy_folder: None,
         };
         renderer.request((2, 0), &cart("content://a"), false);
         renderer.request((2, 1), &cart("content://b"), false);

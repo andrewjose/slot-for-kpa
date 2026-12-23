@@ -9,7 +9,7 @@ fn game_cart() -> Cart {
         rom: "test.gba".into(),
         label: None,
         code: String::new(),
-        shell: None, battery: false,
+        shell: None, battery: false, copy_folder: None,
         title: "TEST".into(),
     }
 }

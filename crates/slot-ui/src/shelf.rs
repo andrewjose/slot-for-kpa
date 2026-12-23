@@ -533,7 +533,9 @@ impl Shelf {
                 continue;
             };
             let cart = &self.carts[i];
-            if hidden == Some(cart.stem.as_str()) {
+            // By place too: another cart can have the same name.
+            if hidden == Some(cart.stem.as_str()) && (i == self.index
+                || self.carts.get(self.index).map(|c| c.stem.as_str()) != hidden) {
                 continue;
             }
             let offset = target + slot as f32 - self.scroll;
@@ -624,7 +626,7 @@ mod konkr_navigation_tests {
             stem: name.to_string(),
             title: String::new(), code: String::new(),
             rom: std::path::PathBuf::from(format!("{name}.gba")),
-            label: None, shell: None, battery: false,
+            label: None, shell: None, battery: false, copy_folder: None,
         }
     }
 

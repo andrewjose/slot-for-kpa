@@ -54,7 +54,7 @@ fn main() {
             title: stem.to_string(),
             code: String::new(),
             shell,
-            battery: *battery,
+            battery: *battery, copy_folder: None,
         };
         let closed = slot_ui::cart_face_with_material(&cart, None);
         save(&dir, &format!("{i:02}_closed.png"), &closed);
@@ -94,7 +94,7 @@ fn main() {
                 title: stem.to_string(),
                 code: String::new(),
                 shell: None,
-                battery: false,
+                battery: false, copy_folder: None,
             };
             slot_ui::refresh_disc_shell(&mut cart);
             save(&dir, &format!("disc_{i}_closed.png"), &slot_ui::cart_face_with_material(&cart, None));

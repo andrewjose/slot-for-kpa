@@ -552,7 +552,7 @@ mod tests {
     fn shelf(stems: &[&str]) -> Vec<Cart> {
         stems.iter().map(|stem| Cart {
             platform: Platform::Gb, stem: (*stem).into(), title: (*stem).into(), code: String::new(),
-            rom: std::path::PathBuf::from(*stem), label: None, shell: None, battery: false,
+            rom: std::path::PathBuf::from(*stem), label: None, shell: None, battery: false, copy_folder: None,
         }).collect()
     }
 

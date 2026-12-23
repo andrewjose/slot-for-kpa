@@ -458,13 +458,13 @@ fn empty_shelves_are_skipped_in_both_directions() {
     assert_eq!(next_nonempty_shelf(&shelves, 0, 1), 0);
     shelves[0].carts.push(Cart {
         platform: Platform::Gba, stem: "Test".into(), title: "Test".into(),
-        code: String::new(), rom: PathBuf::new(), label: None, shell: None, battery: false,
+        code: String::new(), rom: PathBuf::new(), label: None, shell: None, battery: false, copy_folder: None,
     });
     assert_eq!(next_nonempty_shelf(&shelves, 0, 1), 0);
     assert_eq!(next_nonempty_shelf(&shelves, 0, -1), 0);
     shelves[2].carts.push(Cart {
         platform: Platform::Gbc, stem: "Color".into(), title: "Color".into(),
-        code: String::new(), rom: PathBuf::new(), label: None, shell: None, battery: false,
+        code: String::new(), rom: PathBuf::new(), label: None, shell: None, battery: false, copy_folder: None,
     });
     assert_eq!(next_nonempty_shelf(&shelves, 0, 1), 2);
     assert_eq!(next_nonempty_shelf(&shelves, 0, -1), 2);
@@ -558,7 +558,7 @@ fn playstation_pages_and_its_rewind_default() {
     engine.active = 0;
     engine.shelves[0].carts = vec![Cart {
         platform: Platform::Psx, stem: "Vagrant Story (USA)".into(), title: "Vagrant Story".into(),
-        code: String::new(), rom: PathBuf::new(), label: None, shell: None, battery: false,
+        code: String::new(), rom: PathBuf::new(), label: None, shell: None, battery: false, copy_folder: None,
     }];
     engine.shelves[0].index = 0;
     engine.settings.rewind = true;
@@ -582,7 +582,7 @@ fn an_lcd_effect_does_not_force_integer() {
     let mut engine = Engine::new(0, None).unwrap();
     let cart = |platform, stem: &str| Cart {
         platform, stem: stem.into(), title: stem.into(),
-        code: String::new(), rom: PathBuf::new(), label: None, shell: None, battery: false,
+        code: String::new(), rom: PathBuf::new(), label: None, shell: None, battery: false, copy_folder: None,
     };
     engine.active = 0;
     engine.shelves[0].carts = vec![cart(Platform::Gbc, "Color")];
@@ -1494,7 +1494,7 @@ fn y_on_the_select_menu_opens_save_backups_for_slot_managed_carts_only() {
     let mut engine = Engine::new(0, None).unwrap();
     let cart = |platform, uri: &str| Cart {
         platform, stem: "Game".into(), title: "Game".into(),
-        code: String::new(), rom: PathBuf::from(uri), label: None, shell: None, battery: false,
+        code: String::new(), rom: PathBuf::from(uri), label: None, shell: None, battery: false, copy_folder: None,
     };
     let open = |engine: &mut Engine| {
         engine.picker = Some(crate::core_picker::CorePicker::open_between(
@@ -1575,7 +1575,7 @@ fn koko_engine(platform: Platform) -> Engine {
     engine.active = 0;
     engine.shelves[0].carts = vec![Cart {
         platform, stem: "Test".into(), title: "Test".into(),
-        code: String::new(), rom: PathBuf::new(), label: None, shell: None, battery: false,
+        code: String::new(), rom: PathBuf::new(), label: None, shell: None, battery: false, copy_folder: None,
     }];
     engine.shelves[0].index = 0;
     engine
@@ -1819,7 +1819,7 @@ fn a_long_preset_name_is_shortened_with_an_ellipsis() {
 fn picker_test_cart(platform: Platform, uri: &str, label: Option<PathBuf>) -> Cart {
     Cart {
         platform, stem: "Game".into(), title: "Game".into(), code: String::new(),
-        rom: PathBuf::from(uri), label, shell: None, battery: false,
+        rom: PathBuf::from(uri), label, shell: None, battery: false, copy_folder: None,
     }
 }
 

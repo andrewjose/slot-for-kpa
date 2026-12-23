@@ -56,7 +56,7 @@ fn shelf_of(names: &[&str]) -> Shelf {
                 rom: format!("Games/GBA/{n}.gba").into(),
                 label: None,
                 code: String::new(),
-                shell: None, battery: false,
+                shell: None, battery: false, copy_folder: None,
                 title: n.to_uppercase(),
             })
             .collect(),

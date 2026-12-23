@@ -770,6 +770,18 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesRekey(
     }).map_or(-1, |count| count as jint)
 }
 
+/// After a scan: `library::take_over` for `pairs_json` (`[[shown, copy]]`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeCopiesTakenOver(
+    mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, pairs_json: JString<'_>,
+) {
+    let Some([storage, json]) = strings(&mut env, [&storage, &pairs_json]) else { return };
+    let Ok(pairs) = serde_json::from_str::<Vec<(String, String)>>(&json) else { return };
+    if let Err(error) = crate::library::take_over(Path::new(&storage), &pairs) {
+        eprintln!("slot-konkr: settings of a copy not taken over: {error}");
+    }
+}
+
 /// Library > Clean Up Save Names, step 1: the JSON of `save_names::plan` for `library_json` (as for the
 /// rekey); `[]` when nothing qualifies or anything is unreadable. Never writes.
 #[unsafe(no_mangle)]

@@ -28,7 +28,7 @@ fn live_rack(saved: usize) -> Option<usize> {
 pub fn load(root: &Path) -> Option<Focus> {
     std::fs::read(root.join(FILE)).ok()
         .and_then(|bytes|serde_json::from_slice::<Focus>(&bytes).ok())
-        .and_then(|focus| Some(Focus { rack: live_rack(focus.rack)?, uri: focus.uri }))
+        .and_then(|focus| Some(Focus { rack: live_rack(focus.rack)?, uri: crate::library::shown(&focus.uri) }))
         .filter(|focus|focus.rack<slot_store::Platform::ALL.len()+2 && !focus.uri.is_empty())
 }
 pub fn store(root: &Path, focus: &Focus) -> std::io::Result<()> {

@@ -48,6 +48,48 @@ pub struct RomEntry {
     /// The ROM's own extension inside a ZIP (the scan's rom_ext).
     #[serde(default)]
     pub rom_ext: String,
+    /// The document URIs of identical copies that are not on the shelf (RomCopies.kt), and of this
+    /// game's copies that are gone. What is remembered under one of them is this cart's.
+    #[serde(default)]
+    pub copies: Vec<String>,
+    /// The folder that tells it from another cart with the same name.
+    #[serde(default)]
+    pub copy_folder: String,
+}
+
+/// The cart on the shelf that stands for the ROM at `uri`: itself, or the copy that is shown.
+pub fn shown(uri: &str) -> String {
+    let state = LIBRARY.lock().unwrap_or_else(|e| e.into_inner());
+    state.entries.as_ref().and_then(|entries| entries.iter().find(|e| e.copies.iter().any(|c| c == uri)))
+        .map_or_else(|| uri.to_owned(), |entry| entry.uri.clone())
+}
+
+/// The files and settings kept by a ROM's address (chosen core, per-game options, label, shell) that
+/// a cart takes over from a copy that is not shown any more, where it has none of its own.
+/// `pairs`: (shown, copy). Nothing is removed from the copy.
+pub fn take_over(root: &std::path::Path, pairs: &[(String, String)]) -> std::io::Result<()> {
+    use crate::core_selection::key;
+    let list = |folder: &str| std::fs::read_dir(root.join(folder)).into_iter().flatten().flatten()
+        .filter_map(|e| e.file_name().into_string().ok()).collect::<Vec<_>>();
+    let folders = ["GameEmulation", "Labels", "Studio"].map(|name| (name, list(name)));
+    for (shown, copy) in pairs {
+        let (to, from) = (key(shown), key(copy));
+        let cores = slot_store::SELECTED_CORE_FILE;
+        if slot_store::ini::value(root, cores, &to).is_none() {
+            if let Some(core) = slot_store::ini::value(root, cores, &from) {
+                slot_store::ini::write(root, cores, &to, &core)?;
+            }
+        }
+        for (folder, names) in &folders {
+            // A label and its marks belong together.
+            if names.iter().any(|n| n.starts_with(&format!("{to}."))) { continue; }
+            for name in names.iter().filter(|n| n.starts_with(&format!("{from}."))) {
+                let target = root.join(folder).join(name.replacen(&from, &to, 1));
+                std::fs::copy(root.join(folder).join(name), target)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub struct LibraryState {
@@ -206,6 +248,7 @@ pub fn carts_by_platform(entries: &[RomEntry]) -> [Vec<Cart>; Platform::ALL.len(
             label: None,
             shell,
             battery: entry.home_battery,
+            copy_folder: Some(entry.copy_folder.clone()).filter(|f| !f.is_empty()),
         });
     }
     for shelf in &mut groups {
@@ -251,13 +294,38 @@ mod tests {
     }
 
     #[test]
+    fn a_shown_cart_takes_over_what_its_copy_had_and_keeps_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let key = crate::core_selection::key;
+        let put = |name: String, text: &str| {
+            std::fs::create_dir_all(root.join(&name).parent().unwrap()).unwrap();
+            std::fs::write(root.join(name), text).unwrap();
+        };
+        crate::core_selection::choose(root, "copy", Platform::Gba, slot_store::Core::Gpsp).unwrap();
+        put(format!("GameEmulation/{}.gpsp.json", key("copy")), "options");
+        put(format!("Labels/{}.png", key("copy")), "label");
+        put(format!("Labels/{}.title", key("copy")), "");
+        put(format!("Studio/{}.shell", key("copy")), "theirs");
+        put(format!("Studio/{}.shell", key("shown")), "own");
+        for _ in 0..2 { take_over(root, &[("shown".into(), "copy".into())]).unwrap(); }
+        assert_eq!(crate::core_selection::selected_for(root, "shown", Platform::Gba), slot_store::Core::Gpsp);
+        let get = |name: String| std::fs::read_to_string(root.join(name)).ok();
+        assert_eq!(get(format!("GameEmulation/{}.gpsp.json", key("shown"))).unwrap(), "options");
+        assert_eq!(get(format!("Labels/{}.png", key("shown"))).unwrap(), "label");
+        assert!(get(format!("Labels/{}.title", key("shown"))).is_some());
+        assert_eq!(get(format!("Studio/{}.shell", key("shown"))).unwrap(), "own");
+        assert!(get(format!("Labels/{}.png", key("copy"))).is_some());
+    }
+
+    #[test]
     fn sorts_and_rejects_non_saf_entries() {
         let example = |platform: &str, title: &str, uri: &str| RomEntry {
             platform: platform.into(), title: title.into(), uri: uri.into(),
             code: String::new(), color_only: false, shell_override: None,
             gb_title: String::new(), gb_code: String::new(),
             gb_japan: false, gb_cgb_flag: None,
-            home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(),
+            home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(), copies: Vec::new(), copy_folder: String::new(),
         };
         let grouped = carts_by_platform(&[
             example("GBA", "Zelda", "content://roms/z"),
@@ -279,7 +347,7 @@ mod tests {
             color_only: false, shell_override: None,
             gb_title: String::new(), gb_code: String::new(),
             gb_japan: false, gb_cgb_flag: None,
-            home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(),
+            home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(), copies: Vec::new(), copy_folder: String::new(),
         };
         let grouped = carts_by_platform(&[
             entry("GBA", "gba"), entry("GB", "gb"), entry("GBC", "gbc"),
@@ -325,7 +393,7 @@ mod tests {
             color_only: false, shell_override: None,
             gb_title: String::new(), gb_code: String::new(),
             gb_japan: false, gb_cgb_flag: None,
-            home_title: header.into(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(),
+            home_title: header.into(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(), copies: Vec::new(), copy_folder: String::new(),
         };
         let grouped = carts_by_platform(&[
             neo("mslug", ""), neo("garou", "Garou - Mark of the"), neo("kof98", ""),
@@ -362,7 +430,7 @@ mod tests {
             code: String::new(), color_only: false, shell_override: None,
             gb_title: String::new(), gb_code: String::new(), gb_japan: false, gb_cgb_flag: None,
             home_title: String::new(), home_region: String::new(), home_battery: false,
-            home_maker: String::new(), filename: filename.into(), rom_ext: rom_ext.into(),
+            home_maker: String::new(), filename: filename.into(), rom_ext: rom_ext.into(), copies: Vec::new(), copy_folder: String::new(),
         };
         // A zipped game: its ROM's own extension decides.
         assert_eq!(colour_swan(black, &entry("Final Fantasy (Japan).zip", "")).outline, Outline::WonderSwan);
@@ -385,7 +453,7 @@ mod tests {
             platform: platform.into(), title: title.into(), uri: "content://roms/x".into(),
             code: String::new(), color_only: false, shell_override: shell.map(str::to_owned),
             gb_title: String::new(), gb_code: String::new(), gb_japan: false, gb_cgb_flag: None,
-            home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(),
+            home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(), copies: Vec::new(), copy_folder: String::new(),
         };
         carts_by_platform(&[entry]).into_iter().flatten().next().unwrap()
     }
@@ -427,7 +495,7 @@ mod tests {
                 color_only: flag == 0xc0, shell_override: None,
                 gb_title: title.into(), gb_code: code.into(),
                 gb_japan: false, gb_cgb_flag: Some(flag),
-                home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(),
+                home_title: String::new(), home_region: String::new(), home_battery: false, home_maker: String::new(), filename: String::new(), rom_ext: String::new(), copies: Vec::new(), copy_folder: String::new(),
             }
         };
         let mut manual = entry("GB", "Manual", "POKEMON RED", "", 0);

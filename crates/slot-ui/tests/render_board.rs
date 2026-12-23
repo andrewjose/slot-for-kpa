@@ -12,7 +12,7 @@ fn render_board() {
         rom: "Games/GBA/Emerald.gba".into(),
         label: None,
         code: "BPEE".into(),
-        shell: None, battery: false,
+        shell: None, battery: false, copy_folder: None,
         title: "POKEMON EMER".into(),
     });
     let f = std::fs::File::create(&out).unwrap();

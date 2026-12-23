@@ -5,11 +5,16 @@ use slot_store::Cart;
 const FILE: &str = "konkr-recents.json";
 const MAX: usize = 10;
 
+/// A copy that is not on the shelf counts as the one that is.
 pub fn load(root: &Path) -> Vec<String> {
-    std::fs::read(root.join(FILE)).ok()
+    let mut list = Vec::new();
+    for uri in std::fs::read(root.join(FILE)).ok()
         .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
-        .unwrap_or_default().into_iter().filter(|v| !v.is_empty())
-        .take(MAX).collect()
+        .unwrap_or_default().into_iter().filter(|v| !v.is_empty()).map(|v| crate::library::shown(&v)) {
+        if !list.contains(&uri) { list.push(uri); }
+    }
+    list.truncate(MAX);
+    list
 }
 pub fn append_previous(previous: &[String], uri: &str) -> Vec<String> {
     let mut output=Vec::with_capacity(MAX);
