@@ -219,6 +219,8 @@ The safeguards in `docs/cloud-saves.md` section 6 also cover states. **Plain:** 
 
 ## 5. Manual save states (Polaroids), slot AJ 3.0.19
 
+**Changed in 3.3.0: a state now keeps its slot on every device. See section 8, which wins over this section.**
+
 ### 5.1 Plain language
 
 The save states you take yourself now follow you between devices: every one is uploaded, and the newest 10 per game are copied to your other devices. Take one on the phone, press SYNC NOW (or just play and quit in AUTOMATIC mode), and it shows up on the handheld the next time you start that game, with its picture, as a new Polaroid. Nothing is ever deleted from the server, and a state you delete on a device does not come back to it. States only arrive between games (never while one is running), only for the same ROM (a hack or another region with the same file name is left alone), and never when taking one would push out a state this device has not uploaded yet. Loading a state from another device rolls the game back to that moment, and when you quit, that moment's save replaces the current one (the save server keeps the old save: RESTORE PREVIOUS). Same rules as before for the mode: MANUAL moves them only on SYNC NOW, OFF does nothing, and a game with cloud sync paused is skipped.
@@ -285,3 +287,84 @@ The eject state uses the same three-way merge idea as the saves: the base is the
 - Mixed fleet: 3.0.19 devices still decide both-changed eject states by time; update every device.
 
 - Notes (second review): each NEW eject while a question is still unanswered changes this device's sha, so the question is new and toasts again (one toast per eject, by design). `StateReport.open` (questions already open and unchanged) is diagnostic and used by tests; the page shows the total count. An answer checks the save hold before the state lock, after it, after a KEEP CLOUD download and right before the upload, and re-reads the save before writing (N2). A declined cloud state that comes back as a question goes up from this device only through the same tiny-state guard (N1). A question that can no longer be stored closes the old one (N5).
+
+## 8. One slot, one state on every device (3.3.0)
+
+Not tried on a device. This replaces the "set union" rule of section 5 for devices on 3.3.0.
+
+### 8.1 Plain language
+
+Each of your ten Polaroid slots now means the same on every device. Overwrite a state on one device and the same slot
+follows on the others. The state it replaced stays on your server.
+
+- A state here is only replaced when you have not changed it **and** it is safe on the server.
+- If the same slot changed on two devices, slot. asks in **Cloud Saves > Choose Saves**, with both pictures:
+  **Keep Cloud**, **Keep This Device**, **Keep Both** (only when a slot is free on both sides) or **Later**. Both stay
+  until you choose.
+- Deleting a state on one device leaves it on the others.
+- **Cloud Copies** (from Save Backups) shows what is in each slot and its earlier states; the rest are listed as
+  **Other State**. Putting one back asks which slot it goes into. A slot that can't be replaced says why.
+
+Update every device. A 3.2.0 device still syncs, but it does not know the slots: what it uploads shows as Other State
+until an updated device places it.
+
+### 8.2 Engineer level
+
+The states themselves stay immutable, content-addressed objects (section 5). New is one small file per game that says
+which object each slot holds, now and before. Think of a branch ref with a reflog over git objects.
+
+Sync is a **three-way merge per slot**: what this device has, what it last synced (the base) and what the table says.
+One side changed: that side wins. Both changed: ask. The table is updated with compare-and-swap (HTTP `If-Match`), so
+two devices cannot both overwrite it.
+
+Android's folder access can neither rename nor replace a file in one step. So moving or replacing a slot file first
+copies the contents to private storage with a note of what was where (a **write-ahead journal**). After a crash, a
+complete change gets its bookkeeping finished and an incomplete one is put back.
+
+Trade-off: history is kept on the server and never deleted, so the 64 MiB per game fills faster. A full share stops
+uploads, and a slot whose new state is not uploaded is not replaced anywhere.
+
+### 8.3 Deep technical
+
+**Table** `slot-saves/_states/<Core>/<stem>.slots`: header `slot-state-slots 1`, lines `slot, sha24, made, device,
+set-at` (tabs, times in epoch ms), at most 10 entries per slot, 32 KiB read cap. Parsing is strict; a table that
+can't be read allows uploads only. A cut exactly at the end of a line is not detectable.
+
+**Code** (`saves/cloud/`): `CloudStateSlots.kt` (`SlotTable`, `SlotDecide.decide(local, base, head)`,
+`SlotSync.plan`), `CloudStateSlotSync.kt` (`ManualStateSync.Run`, `SlotMover`), `CloudStates.kt` (`slotQuestions`,
+`answerSlot`, `slotTargets`, `slotTable`), `CloudCopies.kt` (`bySlot`, `cut`), `CloudPages.kt`, `android/CloudUi.kt`,
+`android/CloudStatesUi.kt`, `android/CloudManualStatesUi.kt`.
+
+**Order of a run:** recover the journal and list > hash > ROM id > sidecars > table > plan > uploads > list again >
+plan again > write the table (`If-None-Match: *` or `If-Match`; on 412 read and plan again, once) > moves > bases >
+pulls. A stop anywhere is picked up by the next plan.
+
+**Index lines** (`SaveCloud/states/index.tsv`): `X core stem slot sha` (base of a slot), `Y core stem folder
+table-etag` (what was last looked at), `E core stem sha` (a state deleted here, 60 per game). 3.2.0 skips all three.
+Sidecars of 3.3.0 carry `slot=`. Bases are dropped when the save name, the account or the states folder changes.
+
+**Journal:** `files/SaveCloud/states/slot-changes/<sha24 of core+stem>-<folder>/` with `<sha>.state`, `<sha>.png` and
+`journal` (`slot-journal 1`).
+
+**The rule that is never bent:** a slot is replaced only when it is unchanged since its Polaroid was linked and its
+content is on the server now. It is checked in the plan, with a stat after the download, and by hashing the real file
+right before the write. An answer from the player does not get past it.
+
+**Other rules.** After 3.2.0 two devices often hold the same states in another order; when both contents are on the
+server and unchanged the plan swaps the slots. A deleted state does not return to an empty slot by itself; a slot in
+use still follows its head. A head from another ROM is never taken. A states folder that can't be opened skips the
+game. Slot questions are held in memory and found again by the next run.
+
+**Known limits.** A launch between a stop and the next sync may add a second Polaroid of a state. A replaced state
+keeps its old Polaroid without a RetroArch slot, and the ring may later drop its oldest one (only when it is on the
+server). It cannot be told apart from a deletion when a state was replaced under 3.2.0, or an old state of a slot is
+put back into that same slot while it is empty: the slot then stays empty. The Android folder code is compile-checked
+only.
+
+**Dead ends.** Recording bases before the moves put a wrong base on a slot after a stop (found by the random test).
+Treating "known here, in no slot" as always deleted stopped a restored copy from reaching other devices.
+
+**Tests:** `CloudStateSlotsTest`, `CloudStateSlotSyncTest` (every cut point of a move, swap and replace; random runs
+of three devices), `CloudManualStatesTest`, `ManualStateLinksTest`, `tools/save-server/test_prune_versions.py`.
+Build notes: [round-b-spec/changes/B1.md](round-b-spec/changes/B1.md), [B2.md](round-b-spec/changes/B2.md),
+[B3.md](round-b-spec/changes/B3.md).

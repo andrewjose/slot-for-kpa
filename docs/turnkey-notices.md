@@ -104,3 +104,24 @@ Cause sentences: `This device has no network connection.`, `Tailscale isn't conn
 
 ## CHOOSE A SAVE STATE, this device's card
 When slot can't tell which save this device's state goes with (after RESTORE AUTOSAVE or an undo, for example): `Keep this device's save state of <Game>? It stays on this device and isn't uploaded: slot can't tell which save it goes with. The cloud's state stays there. Your next eject here sends a new one.`
+
+## Added in 3.3.0
+
+Copied from the code. Not seen on a device.
+
+| Line 1 | Line 2 | When |
+|---|---|---|
+| `<n> game(s) need(s) your choice` | `Library > Saves > Cloud Saves` | new questions, now also for a Polaroid slot |
+| `Kept the cloud's save state` / `Kept this device's save state` / `Kept both save states` | `<Game>` | a slot question was answered |
+| `<Game> changed meanwhile` | `The next sync looks again` | the answer came too late |
+| `Couldn't apply the choice` | `<Game>: <reason>` | the answer failed and the page was left |
+| `State is in slot <n>` | `<Game>` | a state was put back from Cloud Copies (slots count 1 to 10; 3.2.0 said 0 to 9) |
+| `Kept another save` | `The one in <folder> is in Save Backups` | another copy's ROM folder holds a different save (saves with the ROMs) |
+| `<n> old save name(s)` | `Library > Saves > Clean Up Save Names` | once per app version, after a scan |
+| `Shader settings reset` | | Shader Settings, Reset to Preset |
+| `Set up from your server` | `<n> game(s), <n> save(s)` | guided setup finished |
+
+The full list of message sites is generated into [menu-unify/TOASTS.md](menu-unify/TOASTS.md)
+(`python3 -I docs/menu-unify/tools/toast_inventory.py .`; `--check` fails on a site without an entry). Notices posted
+with `SlotNotice.post` (such as the setup's) are not in it.
+
