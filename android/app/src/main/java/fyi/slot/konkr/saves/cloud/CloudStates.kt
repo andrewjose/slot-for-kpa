@@ -149,6 +149,11 @@ internal data class StateMeta(
     val rom: String = RomIdentity.NONE,
     /** ST8: the disc (from 0) in the drive when the state was made; null for a game on one disc, or not known. */
     val disc: Int? = null,
+    /**
+     * Round B: the slot (0..9) a manual state was in when it was uploaded. For information, and the mark of a build that
+     * knows the [SlotTable]; null in what 3.2.0 or older sent.
+     */
+    val slot: Int? = null,
 ) {
     /** ST8: both ROMs are known and they are not the same one. */
     fun otherRom(mine: String?): Boolean = mine != null && mine != RomIdentity.NONE && rom != RomIdentity.NONE && rom != mine
@@ -165,6 +170,7 @@ internal data class StateMeta(
         append("save=").append(save).append('\n')
         append("rom=").append(rom).append('\n')
         if (disc != null) append("disc=").append(disc).append('\n')
+        if (slot != null) append("slot=").append(slot).append('\n')
     }
 
     companion object {
@@ -208,7 +214,8 @@ internal data class StateMeta(
             val save = map["save"]?.takeIf { it == NO_SAVE || isSha(it) } ?: return null
             val rom = map["rom"]?.takeIf { it == RomIdentity.NONE || isSha(it) } ?: RomIdentity.NONE
             val disc = map["disc"]?.toIntOrNull()?.takeIf { it in 0..99 }
-            return StateMeta(sha, size, etag, made, map["device"].orEmpty(), map["app"].orEmpty(), core, save, rom, disc)
+            val slot = map["slot"]?.toIntOrNull()?.takeIf { it in SlotTable.SLOTS }
+            return StateMeta(sha, size, etag, made, map["device"].orEmpty(), map["app"].orEmpty(), core, save, rom, disc, slot)
         }
     }
 }
@@ -566,6 +573,7 @@ internal data class StateId(val core: String, val stem: String)
  * `S` eject state not sent, `V` manual states not looked at since an eject, `R` newer on the server, `O` announced by
  * this install, `W` started without it, `A` left as it is, `Z` uploaded while asleep, `K` disc of a state,
  * `C` manual sidecar, `G` manual slot hash, `T` with the states sync off: the state that came with its save.
+ * Round B: `X` the base of a manual slot ([SlotBaseLine]), `Y` the slot table last looked at, and the states folder then.
  */
 internal class StateIndex(private val file: File?, val account: String) {
     data class Base(val sha: String, val etag: String?)
@@ -611,6 +619,11 @@ internal class StateIndex(private val file: File?, val account: String) {
     private val discs = HashMap<String, kotlin.Pair<String, Int>>()
     private val sidecars = HashMap<String, HashMap<String, Sidecar>>()
     private val slots = HashMap<String, HashMap<String, SlotHash>>()
+    private val slotBases = HashMap<String, Map<Int, String>>()
+    private val slotsSeen = HashMap<String, SlotsSeen>()
+
+    /** Round B: the states folder ([SlotsHere.place]) the bases of a game belong to, and the ETag of the table when nothing was left to do. */
+    data class SlotsSeen(val place: String, val tableEtag: String?)
 
     /** Caches changed since the last write; [flush] or the next real change stores them. */
     private var dirty = false
@@ -767,6 +780,35 @@ internal class StateIndex(private val file: File?, val account: String) {
     fun setSlotHash(core: String, stem: String, suffix: String, h: SlotHash) =
         update(core, stem, suffix, lazy = true) { slots.getOrPut(id(core, stem)) { HashMap() }[suffix] = h }
 
+    // Round B: unified manual states
+
+    /** slot -> what both sides held in it at its last sync. */
+    fun slotBases(core: String, stem: String): Map<Int, String> = synchronized(lock) { slotBases[id(core, stem)] } ?: emptyMap()
+
+    fun setSlotBases(core: String, stem: String, bases: Map<Int, String>) {
+        if (slotBases(core, stem) == bases) return
+        update(core, stem) { if (bases.isEmpty()) slotBases.remove(id(core, stem)) else slotBases[id(core, stem)] = bases.toMap() }
+    }
+
+    fun slotsSeen(core: String, stem: String): SlotsSeen? = synchronized(lock) { slotsSeen[id(core, stem)] }
+
+    /**
+     * The game's slots are in [place] now. The bases of another folder say nothing about the files here: they go, and the
+     * game starts again as a first unified sync.
+     */
+    fun slotsAt(core: String, stem: String, place: String) {
+        if (slotsSeen(core, stem)?.place == place) return
+        update(core, stem, place) {
+            slotBases.remove(id(core, stem))
+            slotsSeen[id(core, stem)] = SlotsSeen(place, null)
+        }
+    }
+
+    fun setTableSeen(core: String, stem: String, etag: String?) {
+        val before = slotsSeen(core, stem) ?: return
+        if (before.tableEtag != etag) update(core, stem, etag.orEmpty(), lazy = true) { slotsSeen[id(core, stem)] = before.copy(tableEtag = etag) }
+    }
+
     /** 3.0.20 (S-ASK): an open eject-state question (persisted: it survives a restart). */
     data class Question(
         val core: String,
@@ -854,7 +896,8 @@ internal class StateIndex(private val file: File?, val account: String) {
 
     /**
      * Drops what is known about a game's eject state on the server (base, pairing, local hash, declined
-     * choice) so its next sync starts from "never synced" and asks. Known manual states are kept.
+     * choice) so its next sync starts from "never synced" and asks. Known manual states are kept; the bases of its slots
+     * are not (the name may have been another game's).
      */
     fun forget(core: String, stem: String) = update(core, stem) {
         bases.remove(id(core, stem))
@@ -864,7 +907,7 @@ internal class StateIndex(private val file: File?, val account: String) {
         pending.remove(id(core, stem))
         noRom.remove(id(core, stem))
         questions.remove(id(core, stem))
-        for (m in listOf(newer, announced, without, left, snapshots, withSave, discs, sidecars, slots)) m.remove(id(core, stem))
+        for (m in listOf(newer, announced, without, left, snapshots, withSave, discs, sidecars, slots, slotBases, slotsSeen)) m.remove(id(core, stem))
         unsent.remove(id(core, stem))
         unsentManual.remove(id(core, stem))
     }
@@ -935,8 +978,16 @@ internal class StateIndex(private val file: File?, val account: String) {
                 p.size == 4 && p[0] == "T" -> withSave[id(p[1], p[2])] = p[3]
                 p.size == 5 && p[0] == "A" -> left.getOrPut(id(p[1], p[2])) { LinkedHashSet() }.add(p[3] + "\t" + p[4])
                 p.size == 5 && p[0] == "K" -> p[4].toIntOrNull()?.let { discs[id(p[1], p[2])] = p[3] to it }
-                p.size == 5 + META_FIELDS && p[0] == "C" ->
-                    metaOf(p, 5, p[1])?.let { sidecars.getOrPut(id(p[1], p[2])) { HashMap() }[p[3]] = Sidecar(p[4], it) }
+                // One more field when the sidecar has a slot=; 3.2.0 skips such a line and reads the sidecar again.
+                (p.size == 5 + META_FIELDS || p.size == 6 + META_FIELDS) && p[0] == "C" ->
+                    metaOf(p, 5, p[1])?.let {
+                        sidecars.getOrPut(id(p[1], p[2])) { HashMap() }[p[3]] = Sidecar(p[4], it.copy(slot = p.getOrNull(5 + META_FIELDS)?.toIntOrNull()))
+                    }
+                p[0] == SlotBaseLine.LETTER -> SlotBaseLine.parse(p)?.let {
+                    val k = id(it.core, it.stem)
+                    slotBases[k] = slotBases[k].orEmpty() + (it.slot to it.sha)
+                }
+                p.size == 5 && p[0] == "Y" -> slotsSeen[id(p[1], p[2])] = SlotsSeen(p[3], p[4].ifEmpty { null })
                 p.size == 7 && p[0] == "G" -> {
                     val size = p[4].toLongOrNull() ?: continue
                     val mtime = p[5].toLongOrNull() ?: continue
@@ -982,8 +1033,10 @@ internal class StateIndex(private val file: File?, val account: String) {
             for ((k, v) in withSave) line("T", k, v)
             for ((k, set) in left) for (v in set) line("A", k, v)
             for ((k, d) in discs) line("K", k, d.first, d.second)
-            for ((k, m) in sidecars) for ((name, c) in m) line("C", k, name, c.etag, fields(c.meta))
+            for ((k, m) in sidecars) for ((name, c) in m) line("C", k, name, c.etag, fields(c.meta) + (c.meta.slot?.let { "\t$it" } ?: ""))
             for ((k, m) in slots) for ((suffix, h) in m) line("G", k, suffix, h.size, h.mtime, h.sha)
+            for ((k, m) in slotBases) for ((slot, sha) in m) SlotBaseLine(stateId(k).core, stateId(k).stem, slot, sha).format()?.let { sb.append(it).append('\n') }
+            for ((k, y) in slotsSeen) line("Y", k, y.place, y.tableEtag.orEmpty())
             for ((k, m) in known) for ((sha, at) in m) sb.append("M\t").append(k).append('\t').append(sha).append('\t').append(at).append('\n')
             AtomicText.write(f, sb.toString())
         } catch (e: IOException) {
@@ -1096,6 +1149,9 @@ internal class StateReport {
     /** 3.0.20 (S-ASK): games whose eject state got a NEW question in this run (CHOOSE SAVES; one toast each). */
     val asked = ArrayList<String>()
 
+    /** Round B: games with a NEW question about a manual slot ([CloudStates.slotQuestions]). */
+    val slotAsked = ArrayList<String>()
+
     /** M4: questions that were already open and still are (counted, never toasted again). */
     var open: Int = 0
 
@@ -1116,6 +1172,7 @@ internal class StateReport {
         stopped?.let { append(if (it == CancelToken.Reason.TIMED_OUT) ", timed out" else ", cancelled").append(", $left left") }
         if (waiting.isNotEmpty()) append(", ${waiting.size} waiting")
         if (asked.isNotEmpty()) append(", ${asked.size} to choose")
+        if (slotAsked.isNotEmpty()) append(", ${slotAsked.size} manual to choose")
         if (skipped.isNotEmpty()) append(", ${skipped.size} left alone")
         if (paused.isNotEmpty()) append(", ${paused.size} paused")
         if (errors.isNotEmpty()) append(", ${errors.size} failed")
@@ -1282,12 +1339,12 @@ internal class CloudStates(
     /** 3.0.19: server time minus device time in ms from the saves engine's last clock check, null = unknown. */
     private val clockSkewMs: () -> Long? = { null },
     /** 3.0.19: the manual save states (Polaroid slots) on this device; null = manual states are not synced. */
-    manualLocal: LocalManualStates? = null,
+    manualLocal: LocalSlotStates? = null,
     /**
      * 3.0.20 (E i/iii): why the game's eject state must not be uploaded now (its save has a
      * question waiting, a fresh-start or unchecked mark, looks blank, or its exit push has not run
-     * yet), or null. The saves engine's [CloudSync.stateHold]. Manual states (create-only,
-     * content-addressed, never replace anything) are not held.
+     * yet), or null. The saves engine's [CloudSync.stateHold]. Manual states are not held: none is ever resumed
+     * by itself, and one is only replaced here while it is on the server.
      */
     private val saveHold: (LibraryGame) -> String? = { null },
     /** ST9: the same for a game that is asleep but loaded: [CloudSync.stateHold] with `gameLoaded = true`. */
@@ -1328,6 +1385,9 @@ internal class CloudStates(
     private val ejectNeeds = HashMap<StateId, List<StateNeed>>()
     private val manualNeeds = HashMap<StateId, List<StateNeed>>()
 
+    /** Round B: the open slot questions of each game, as its last look left them. Every look at a game with one asks again. */
+    private val slotAsks = HashMap<StateId, List<SlotQuestion>>()
+
     private fun <T> memory(block: () -> T): T = synchronized(memory) { block() }
 
     private fun id(game: LibraryGame) = StateId(game.core, game.saveStem)
@@ -1356,6 +1416,7 @@ internal class CloudStates(
             listedStems.clear()
             ejectNeeds.clear()
             manualNeeds.clear()
+            slotAsks.clear()
         }
     }
 
@@ -1364,7 +1425,7 @@ internal class CloudStates(
         index.forget(core, stem)
         memory {
             val id = StateId(core, stem)
-            for (m in listOf(looked, lastRemote, announcements, ejectNeeds, manualNeeds)) m.remove(id)
+            for (m in listOf(looked, lastRemote, announcements, ejectNeeds, manualNeeds, slotAsks)) m.remove(id)
         }
         manual?.forget(core, stem)
     }
@@ -2383,7 +2444,9 @@ internal class CloudStates(
     }
 
     /** False when the game's manual states must be looked at again. */
-    private fun syncManual(game: LibraryGame, listing: ManualStateSync.Listing, report: StateReport, canPush: Boolean = true): Boolean {
+    private fun syncManual(
+        game: LibraryGame, listing: ManualStateSync.Listing, report: StateReport, canPush: Boolean = true, outcome: SlotOutcome = SlotOutcome(),
+    ): Boolean {
         val m = manual ?: return true
         if (retired) return false
         val marks = index.marksSet(game.core, game.saveStem)
@@ -2396,9 +2459,13 @@ internal class CloudStates(
             null
         }
         val needs = ArrayList<StateNeed>()
-        val done = m.sync(game, listing, report, canPull = !isPlaying(), saveSha = save, canPush = canPush, needs = needs) { retired }
+        val done = m.sync(game, listing, report, canPull = !isPlaying(), saveSha = save, canPush = canPush, needs = needs, outcome = outcome) { retired }
         if (isPlaying()) report.gameStarted = true
-        if (done || needs.isNotEmpty()) memory { if (!retired) manualNeeds[id(game)] = needs }
+        if (done || needs.isNotEmpty() || outcome.asks != null) memory { if (!retired) manualNeeds[id(game)] = needs }
+        outcome.asks?.let { asks ->
+            val before = memory { if (retired) null else slotAsks.put(id(game), asks) }.orEmpty()
+            if (asks.any { a -> before.none { it.sameAs(a) } }) report.slotAsked.add(game.title)
+        }
         report.needs.addAll(needs)
         if (done && canPush) index.clearManualUnsent(game.core, game.saveStem, marks)
         return done
@@ -3155,6 +3222,78 @@ internal class CloudStates(
         }
     }
 
+    // -- round B: manual slots ---------------------------------------------------------------------
+
+    /** The open questions about manual slots. In memory: after a restart the next look at such a game finds them again. */
+    fun slotQuestions(): List<SlotQuestion> = if (retired || !enabled()) emptyList() else memory { slotAsks.values.flatten() }
+
+    /**
+     * Applies the player's answer to [q]: the game is synced once more with it, by the same rules (what is not on the
+     * server now, or has no Polaroid yet, is not replaced after an answer either). Stale: one side holds something else
+     * by now; nothing was done and the next sync looks again.
+     */
+    fun answerSlot(q: SlotQuestion, choice: SlotChoice): StateResolve {
+        if (choice == SlotChoice.LATER) return StateResolve.Done
+        val game = q.game
+        fun blocked(): String? = when {
+            retired -> "the server account changed"
+            isPlaying() -> "a game is running"
+            savesFirstSync() -> "the first cloud sync is not confirmed yet"
+            else -> null
+        }
+        blocked()?.let { return StateResolve.Failed(it) }
+        if (manual == null) return StateResolve.Failed("manual save states are not set up on this device")
+        if (!tryLock(StateLimits.EXIT_LOCK_WAIT_MS)) return StateResolve.Failed("a state sync is running")
+        try {
+            blocked()?.let { return StateResolve.Failed(it) }
+            val listing = when (val l = listing(game.core)) {
+                is DavOk -> l.value
+                is DavFailure -> return StateResolve.Failed(l.toString())
+            }
+            val report = StateReport()
+            val outcome = SlotOutcome(mapOf(q.slot to SlotAnswer(q.localSha, q.headSha, choice)))
+            val done = syncManual(game, listing, report, outcome = outcome)
+            if (outcome.stale) {
+                memory { slotAsks[id(game)] = slotAsks[id(game)].orEmpty().filter { !it.sameAs(q) } }
+                return StateResolve.Stale
+            }
+            val open = outcome.asks?.firstOrNull { it.slot == q.slot }
+            val why = outcome.blocked[q.slot] ?: when {
+                open != null && !open.sameAs(q) -> return StateResolve.Stale
+                open != null -> "no slot is free on both sides"
+                !done && outcome.asks == null -> report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "not finished"
+                else -> null
+            }
+            log("cloud states: ${game.title}: slot ${q.slot + 1} answered ($choice): ${why ?: "done"}")
+            return if (why == null) StateResolve.Done else StateResolve.Failed(why)
+        } catch (e: Exception) {
+            return StateResolve.Failed(e.javaClass.simpleName)
+        } finally {
+            index.flush()
+            lock.unlock()
+        }
+    }
+
+    /** The slot table of [game] for Cloud Copies: null = none, or none that can be read. One GET. */
+    fun slotTable(game: LibraryGame): DavResult<SlotTable?> = when (val r = manual?.table(game)) {
+        null -> DavOk(null)
+        is DavFailure -> r
+        is DavOk -> DavOk((r.value.read as? SlotTableRead.Ok)?.table)
+    }
+
+    /** The ten slots as targets of a restore ([pullStateCopy]); one listing. An error text instead when they can't be told. */
+    fun slotTargets(game: LibraryGame): Pair<List<SlotTarget>, String?> {
+        val m = manual ?: return emptyList<SlotTarget>() to "manual save states are not set up on this device"
+        if (isPlaying()) return emptyList<SlotTarget>() to "a game is running"
+        if (!tryLock(StateLimits.EXIT_LOCK_WAIT_MS)) return emptyList<SlotTarget>() to "a state sync is running"
+        try {
+            return m.targets(game)
+        } finally {
+            index.flush()
+            lock.unlock()
+        }
+    }
+
     /** 3.0.20 (H): best effort, create-only: the state's picture for the CHOOSE A SAVE cards of other devices. */
     private fun putPicture(game: LibraryGame, stateSha: String) {
         try {
@@ -3198,14 +3337,14 @@ internal class CloudStates(
         return DavOk(out.sortedWith(compareBy<StateCopy> { it.manual }.thenByDescending { it.meta?.madeMs ?: 0L }))
     }
 
-    /** 3.0.20 CLOUD COPIES: [copy] into a manual slot (see [ManualStateSync.pullByHand]); the slot, or why not. */
-    fun pullStateCopy(game: LibraryGame, copy: StateCopy, allowUnknownRom: Boolean = false): Pair<String?, String?> {
+    /** 3.0.20 CLOUD COPIES: [copy] into a manual slot (see [ManualStateSync.pullByHand]; [slot] 0..9, null = slot picks); the slot, or why not. */
+    fun pullStateCopy(game: LibraryGame, copy: StateCopy, allowUnknownRom: Boolean = false, slot: Int? = null): Pair<String?, String?> {
         val m = manual ?: return null to "manual save states are not set up on this device"
         val meta = copy.meta ?: return null to "it has no description on the server (still being uploaded?)"
         if (isPlaying()) return null to "a game is running"
         if (!tryLock(StateLimits.EXIT_LOCK_WAIT_MS)) return null to "a state sync is running"
         try {
-            return m.pullByHand(game, copy.path, meta, copy.picturePath, allowUnknownRom)
+            return m.pullByHand(game, copy.path, meta, copy.picturePath, allowUnknownRom, slot)
         } finally {
             lock.unlock()
         }

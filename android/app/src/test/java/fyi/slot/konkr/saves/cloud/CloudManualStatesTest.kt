@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves.cloud
 
+import fyi.slot.konkr.ManualStateLinks
 import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.LibraryIndex
 import fyi.slot.konkr.saves.sha256Hex
@@ -13,61 +14,131 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 
-/** A device's manual slot files (".state", ".state1" .. ".state9") with the install rule of the glue. */
-internal class FakeManual : LocalManualStates {
+/** A device's manual slot files (".state", ".state1" .. ".state9"), changed by the real [SlotMover] as in the glue. */
+internal class FakeManual : LocalSlotStates {
     val slots = HashMap<String, ByteArray>()
     val mtimes = HashMap<String, Long>()
     val thumbs = HashMap<String, ByteArray>()
 
-    /** slot -> the sha it was linked at (an unlinked slot is never replaced). */
-    val linked = HashMap<String, String>()
+    /** slot -> its Polaroid (a slot without one is never replaced). */
+    var links: Map<String, ManualStateLinks.Link> = emptyMap()
     var failInstall = false
     var installs = 0
     var rom: String? = sha256Hex("rom-A".toByteArray())
     var usableCheck: (ByteArray) -> Boolean = { true }
+    var place = "folder"
+    var unmounted = false
+
+    /** Slots that exist but cannot be read. */
+    val unreadable = HashSet<String>()
+
+    /** SAF: a written file gets the time of now, whatever was asked for. */
+    var saf = false
+    var clock = 777L
+
+    /** The change of a slot file that never comes to its end: the process is gone. A write leaves [tornAt] bytes. */
+    var stopAfter = Int.MAX_VALUE
+    var tornAt = 0
+
+    class Killed : Error()
+
+    val home: File = Files.createTempDirectory("slots").toFile()
 
     fun put(suffix: String, bytes: ByteArray, mtime: Long, link: Boolean = true, thumb: ByteArray? = null) {
         slots[suffix] = bytes
         mtimes[suffix] = mtime
-        if (link) linked[suffix] = sha256Hex(bytes)
+        if (link) import(suffix)
         if (thumb != null) thumbs[suffix] = thumb
     }
 
+    /** A launch: every slot that is no Polaroid yet becomes one. */
+    fun import(vararg only: String = slots.keys.toTypedArray()) {
+        links = links.filterKeys { it in slots }
+        for (s in only) {
+            val sha = sha256Hex(slots.getValue(s))
+            if (links[s]?.let { it.hash == sha && it.modified == mtimes[s] } == true) continue
+            links = links + (s to ManualStateLinks.Link(sha, ManualStateLinks.stampFor(mtimes[s] ?: 0L, links.values.mapTo(HashSet()) { it.stamp }), mtimes[s] ?: 0L, slots.getValue(s).size.toLong()))
+        }
+    }
+
+    private val files = object : SlotFiles {
+        private fun step() {
+            if (stopAfter-- <= 0) throw Killed()
+        }
+
+        override fun stat(name: String) = if (name.endsWith(".png")) thumbs[name.dropLast(4)]?.let { ManualStateLinks.Seen(1, it.size.toLong()) }
+        else slots[name]?.takeIf { it.isNotEmpty() }?.let { ManualStateLinks.Seen(mtimes[name] ?: 0L, it.size.toLong()) }
+
+        override fun copyTo(name: String, dest: File): Boolean {
+            if (name in unreadable) throw IOException("unreadable")
+            val b = (if (name.endsWith(".png")) thumbs[name.dropLast(4)] else slots[name]) ?: return false
+            dest.writeBytes(b)
+            return true
+        }
+
+        override fun write(name: String, src: File, mtime: Long) {
+            if (name.endsWith(".png")) {
+                step()
+                thumbs[name.dropLast(4)] = src.readBytes()
+                return
+            }
+            if (failInstall) throw IOException("disk full")
+            if (stopAfter <= 0) {
+                slots[name] = src.readBytes().take(tornAt).toByteArray()
+                mtimes[name] = ++clock
+            }
+            step()
+            slots[name] = src.readBytes()
+            mtimes[name] = if (mtime > 0 && !saf) mtime else ++clock
+        }
+
+        override fun delete(name: String) {
+            step()
+            if (name.endsWith(".png")) thumbs.remove(name.dropLast(4)) else slots.remove(name)
+        }
+
+        override fun links() = this@FakeManual.links
+
+        override fun setLinks(links: Map<String, ManualStateLinks.Link>) {
+            step()
+            this@FakeManual.links = links
+        }
+    }
+
+    val mover get() = SlotMover(files, File(home, "change"))
+
     override fun list(game: LibraryGame) = ManualSlotPick.SUFFIXES.mapNotNull { s ->
-        slots[s]?.let { LocalSlot(s, it.size.toLong(), mtimes[s] ?: 0L) }
+        files.stat(s)?.let { LocalSlot(s, it.size, it.modified) }
     }
 
-    override fun copyTo(game: LibraryGame, suffix: String, dest: File): Boolean {
-        val b = slots[suffix] ?: return false
-        dest.writeBytes(b)
-        return true
+    override fun slots(game: LibraryGame): SlotsHere {
+        if (unmounted) throw IOException("no card")
+        mover.recover()
+        return SlotsHere(place, list(game).map { s ->
+            val l = links[s.suffix]?.takeIf { it.modified == s.mtime && it.size == s.size }
+            SlotFile(s.suffix, s.size, s.mtime, l?.hash, l?.let { ManualStateLinks.millisOf(it.stamp) })
+        })
     }
 
-    override fun thumbTo(game: LibraryGame, suffix: String, dest: File): Boolean {
-        val b = thumbs[suffix] ?: return false
-        dest.writeBytes(b)
-        return true
-    }
+    override fun move(game: LibraryGame, m: SlotMove) = mover.move(ManualSlotPick.SUFFIXES[m.from], ManualSlotPick.SUFFIXES[m.to], m.sha, m.other)
+
+    override fun replace(
+        game: LibraryGame, suffix: String, src: File, thumb: File?, sha: String, replaces: String?, onServer: (String) -> Boolean, madeMs: Long,
+    ): Boolean = mover.replace(suffix, src, thumb, sha, replaces, onServer, madeMs).also { if (it) installs++ }
+
+    override fun copyTo(game: LibraryGame, suffix: String, dest: File) = files.copyTo(suffix, dest)
+
+    override fun thumbTo(game: LibraryGame, suffix: String, dest: File) = files.copyTo("$suffix.png", dest)
 
     override fun romIdentity(game: LibraryGame): String? = rom
 
     override fun isUsable(src: File): Boolean = usableCheck(src.readBytes())
 
     override fun install(game: LibraryGame, src: File, thumb: File?, sha: String, onServer: (String) -> Boolean, madeMs: Long): String? {
-        if (failInstall) throw IOException("disk full")
-        val present = slots.keys.toSet()
-        val suffix = ManualSlotPick.pick(
-            present,
-            linked.mapValues { "00-${it.key}" }.filterKeys { it in present },
-            { s -> linked[s] == sha256Hex(slots.getValue(s)) },
-            { s -> onServer(sha256Hex(slots.getValue(s))) },
-        ) ?: return null
-        slots[suffix] = src.readBytes()
-        mtimes[suffix] = if (madeMs > 0) madeMs else 777L
-        thumbs.remove(suffix)
-        if (thumb != null) thumbs[suffix] = thumb.readBytes()
-        installs++
-        return suffix
+        val present = list(game).mapTo(HashSet()) { it.suffix }
+        fun at(s: String) = sha256Hex(slots.getValue(s))
+        val suffix = ManualSlotPick.pick(present, links.filterKeys { it in present }.mapValues { it.value.stamp }, { links[it]?.hash == at(it) }, { onServer(at(it)) }) ?: return null
+        return suffix.takeIf { replace(game, suffix, src, thumb, sha, if (suffix in present) at(suffix) else null, onServer, madeMs) }
     }
 }
 
@@ -297,7 +368,10 @@ class CloudManualStatesTest {
         val before = b.manual.slots.toMap()
         val rep = b.states.syncAll(library, automatic = false)
         assertTrue(rep.manualPulled.isEmpty())
-        assertTrue(rep.skipped.any { it.contains("no free slot") })
+        assertEquals(listOf("Zelda"), rep.slotAsked) // slot 1 is taken on both sides and no slot is free: the player is asked
+        assertEquals(0, b.states.slotQuestions().single().slot)
+        // KEEP CLOUD does not get past the rule either: the state here is no Polaroid yet.
+        assertTrue(b.states.answerSlot(b.states.slotQuestions().single(), SlotChoice.KEEP_CLOUD) is CloudStates.StateResolve.Failed)
         assertEquals(before.keys, b.manual.slots.keys)
         for ((k, v) in before) assertTrue(v.contentEquals(b.manual.slots[k]))
     }
@@ -401,7 +475,7 @@ class CloudManualStatesTest {
     }
 
     @Test
-    fun localStatesOutsideTheWindowAreUploadedAndReported() {
+    fun localStatesOutsideTheWindowAreUploaded() {
         val dav = StateFakeDav()
         val a = rig(dav, "A")
         // another device already has 10 newer states
@@ -415,7 +489,6 @@ class CloudManualStatesTest {
         assertEquals(2, rep.manualPushed.size)
         assertTrue(dav.files.containsKey(obj(sha256Hex(bytes("old1")))))
         assertTrue(dav.files.containsKey(obj(sha256Hex(bytes("old2")))))
-        assertTrue(rep.skipped.any { it.contains("older manual save state") })
     }
 
     @Test
@@ -428,8 +501,9 @@ class CloudManualStatesTest {
         for ((i, s) in ManualSlotPick.SUFFIXES.withIndex()) b.manual.put(s, ByteArray(300 * 1024) { (i + 1).toByte() }, 100L + i)
         val rep = b.states.syncAll(library, automatic = false)
         assertTrue(rep.manualPulled.isEmpty())
-        assertTrue(rep.waiting.any { it.contains("pushed out") })
+        assertEquals(StateNeedKind.MANUAL_GAME_CAP, rep.needs.first().kind)
         assertEquals(10, b.manual.slots.size)
+        assertEquals(0, b.manual.installs)
     }
 
     @Test

@@ -69,6 +69,24 @@ internal object ManualStateLinks {
         return stamp
     }
 
+    /** When the Polaroid [stamp] was taken, or null for anything that is no stamp. */
+    fun millisOf(stamp: String): Long? = try {
+        SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.ROOT).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+            isLenient = false
+        }.parse(stamp)?.time
+    } catch (_: java.text.ParseException) {
+        null
+    }
+
+    /**
+     * The links after the file of [link] was put in slot [suffix], where its folder lists it as [now]: the Polaroid
+     * stays the same one, only its slot is another. Null [link] or [now]: the slot has no Polaroid.
+     */
+    fun follow(links: Map<String, Link>, suffix: String, link: Link?, now: Seen?): Map<String, Link> =
+        if (link == null || now == null) links - suffix
+        else links + (suffix to link.copy(modified = now.modified, size = now.size))
+
     fun hash(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(Locale.ROOT, it.toInt() and 255) }
 }

@@ -1,20 +1,31 @@
 package fyi.slot.konkr.saves.cloud.android
 
 import android.content.Context
+import android.provider.DocumentsContract
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import fyi.slot.konkr.RetroArchCompression
 import fyi.slot.konkr.RetroArchStorage
 import fyi.slot.konkr.ManualStateLinks
 import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.saves.AtomicText
 import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.android.AndroidSaves
 import fyi.slot.konkr.saves.android.SafSaveStore
 import fyi.slot.konkr.saves.cloud.CloudStates
-import fyi.slot.konkr.saves.cloud.LocalManualStates
 import fyi.slot.konkr.saves.cloud.LocalSlot
+import fyi.slot.konkr.saves.cloud.LocalSlotStates
 import fyi.slot.konkr.saves.cloud.RomIdentity
 import fyi.slot.konkr.saves.cloud.RomIdentityCache
 import fyi.slot.konkr.saves.cloud.ManualSlotPick
+import fyi.slot.konkr.saves.cloud.SlotFile
+import fyi.slot.konkr.saves.cloud.SlotFiles
+import fyi.slot.konkr.saves.cloud.SlotMove
+import fyi.slot.konkr.saves.cloud.SlotMover
+import fyi.slot.konkr.saves.cloud.SlotsHere
 import fyi.slot.konkr.saves.cloud.StateLimits
+import fyi.slot.konkr.saves.sha256Hex
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -30,12 +41,22 @@ import java.io.OutputStream
  * A pulled state is only written into a slot file; the next launch's `importManualStates`
  * turns it into a Polaroid (that code is unchanged). It never touches a slot that holds
  * something slot. has not imported yet, or that RetroArch changed after the last link.
+ *
+ * Round B: every change of a slot goes through [SlotMover] (copies and a journal in private storage first). A chosen
+ * states folder that cannot be opened is an error here, never slot.'s private folder instead: other files are in there.
  */
 internal class AndroidLocalManualStates(
     private val context: Context,
     private val saves: AndroidSaves,
-) : LocalManualStates {
-    private fun safStore(game: LibraryGame): SafSaveStore? = saves.locator.statesStore(game) as? SafSaveStore
+) : LocalSlotStates {
+    /** Null: no states folder is chosen. */
+    private fun safStore(game: LibraryGame): SafSaveStore? = try {
+        saves.locator.statesStoreStrict(game) as? SafSaveStore
+    } catch (e: IOException) {
+        throw e
+    } catch (e: Exception) {
+        throw IOException("the states folder can't be opened", e)
+    }
 
     private fun slotName(game: LibraryGame, suffix: String) = game.saveStem + suffix
 
@@ -55,10 +76,26 @@ internal class AndroidLocalManualStates(
         val saf = safStore(game)
         if (saf != null) {
             val e = saf.stat(path(game, name)) ?: return null
-            return if (e.isDir || e.size <= 0L) null else LocalSlot(name, e.size, e.mtime)
+            if (e.isDir) throw IOException("$name is a folder")
+            if (e.size > 0L) return LocalSlot(name, e.size, e.mtime)
+            // Empty, or a provider that names no sizes: only an empty file is an empty slot. Without a time it never counts as unchanged.
+            val size = open(game, name)?.use { counted(it) } ?: throw IOException("$name can't be opened")
+            return if (size == 0L) null else LocalSlot(name, size, 0L)
         }
         val f = privateFile(game, name)
         return if (f.isFile && f.length() > 0L) LocalSlot(name, f.length(), f.lastModified()) else null
+    }
+
+    /** The size of [input], up to one byte over the cap. */
+    private fun counted(input: InputStream): Long {
+        val buf = ByteArray(64 * 1024)
+        var total = 0L
+        while (total <= StateLimits.MAX_STATE_BYTES) {
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+        }
+        return total
     }
 
     private fun open(game: LibraryGame, name: String): InputStream? {
@@ -98,6 +135,8 @@ internal class AndroidLocalManualStates(
         } catch (e: RuntimeException) {
             throw IOException("not a usable state: ${e.message}")
         }
+        requireFolder(game)
+        mover(game).recover()
         val present = list(game).map { it.suffix }.toSet()
         val linkMap = links(game)
         val seen = list(game).associate { it.suffix to ManualStateLinks.Seen(it.mtime, it.size) }
@@ -108,28 +147,97 @@ internal class AndroidLocalManualStates(
             unchangedSinceLink = { it in unchanged },
             isOnServer = { s -> slotSha(game, s)?.let(onServer) == true },
         ) ?: return null
-        val name = slotName(game, suffix)
-        write(game, name, src)
-        // Stamp the file with when the state was really taken, so the Polaroid made from it sorts there and a
-        // pull never shows as the newest. Only slot.'s own folder allows it; SAF has no way to set a time.
-        if (madeMs > 0L) {
-            val priv = privateFile(game, name)
-            if (safStore(game) == null && priv.isFile) priv.setLastModified(madeMs)
+        val replaces = if (suffix in present) slotSha(game, suffix) ?: return null else null
+        return suffix.takeIf { mover(game).replace(suffix, src, thumb.usable(), sha, replaces, onServer, madeMs) }
+    }
+
+    private fun File?.usable(): File? = this?.takeIf { it.isFile && it.length() in 1L..ManualThumbCap }
+
+    // -- round B ------------------------------------------------------------------------------------
+
+    private fun place(game: LibraryGame): String =
+        sha256Hex((safStore(game)?.identity ?: "private").toByteArray(Charsets.UTF_8)).take(16)
+
+    /** One journal per game and folder: what was cut off in one folder is put right in that one only. */
+    private fun mover(game: LibraryGame): SlotMover {
+        val id = sha256Hex("${game.core}\t${game.saveStem}".toByteArray(Charsets.UTF_8)).take(24)
+        return SlotMover(Files(game), File(context.filesDir, "SaveCloud/states/slot-changes/$id-${place(game)}"))
+    }
+
+    private inner class Files(private val game: LibraryGame) : SlotFiles {
+        private fun full(name: String) = slotName(game, name)
+
+        override fun stat(name: String): ManualStateLinks.Seen? = statOf(game, full(name))?.let { ManualStateLinks.Seen(it.mtime, it.size) }
+
+        override fun copyTo(name: String, dest: File): Boolean {
+            val input = open(game, full(name)) ?: return false
+            input.use { copyCapped(it, dest) }
+            return true
         }
-        val back = File.createTempFile("manual-verify-", ".part", File(context.filesDir, "SaveCloud/states/tmp").apply { mkdirs() })
-        try {
-            if (!copyTo(game, suffix, back) || CloudStates.sha256Of(back) != sha) {
-                throw IOException("the manual state did not read back the same")
+
+        override fun write(name: String, src: File, mtime: Long) {
+            this@AndroidLocalManualStates.write(game, full(name), src)
+            // Stamp the file with when the state was really taken, so the Polaroid made from it sorts there and a
+            // pull never shows as the newest. Only slot.'s own folder allows it; SAF has no way to set a time.
+            if (mtime > 0L && safStore(game) == null) privateFile(game, full(name)).setLastModified(mtime)
+        }
+
+        override fun delete(name: String) {
+            val saf = safStore(game)
+            if (saf == null) {
+                val f = privateFile(game, full(name))
+                if (f.exists() && !f.delete()) throw IOException("cannot remove ${f.name}")
+                return
             }
-        } finally {
-            back.delete()
+            if (saf.stat(path(game, full(name))) == null) return
+            val uri = saf.documentUri(path(game, full(name))) ?: throw IOException("cannot open ${full(name)}")
+            val gone = try {
+                DocumentsContract.deleteDocument(context.contentResolver, uri)
+            } catch (e: Exception) {
+                throw IOException("cannot remove ${full(name)}", e)
+            }
+            if (!gone) throw IOException("cannot remove ${full(name)}")
         }
-        try {
-            if (thumb != null && thumb.isFile && thumb.length() in 1L..ManualThumbCap) write(game, "$name.png", thumb)
-        } catch (e: IOException) {
-            Log.w(TAG, "Manual state picture not written", e) // the picture is optional
+
+        override fun links() = this@AndroidLocalManualStates.links(game)
+
+        override fun setLinks(links: Map<String, ManualStateLinks.Link>) = AtomicText.write(linksFile(game), ManualStateLinks.format(links))
+    }
+
+    /**
+     * An SD card that is out answers "no such file" for every slot. Ten empty slots would be filled, or taken for deleted
+     * states, so the folder itself is asked first.
+     */
+    private fun requireFolder(game: LibraryGame) {
+        val saf = safStore(game) ?: return
+        val there = try {
+            val uri = saf.documentUri("")
+            uri != null && context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.moveToFirst() } == true
+        } catch (e: Exception) {
+            throw IOException("the states folder can't be opened", e)
         }
-        return suffix
+        if (!there) throw IOException("the states folder can't be opened")
+    }
+
+    override fun slots(game: LibraryGame): SlotsHere {
+        requireFolder(game)
+        if (mover(game).recover()) Log.i(TAG, "Manual states of ${game.title}: a change of slots that was cut off was cleaned up")
+        val linkMap = links(game)
+        val files = list(game).map { s ->
+            val link = linkMap[s.suffix]?.takeIf { it.modified == s.mtime && it.size == s.size }
+            SlotFile(s.suffix, s.size, s.mtime, link?.hash, link?.let { ManualStateLinks.millisOf(it.stamp) })
+        }
+        return SlotsHere(place(game), files)
+    }
+
+    override fun move(game: LibraryGame, m: SlotMove): Boolean =
+        mover(game).move(ManualSlotPick.SUFFIXES[m.from], ManualSlotPick.SUFFIXES[m.to], m.sha, m.other)
+
+    override fun replace(
+        game: LibraryGame, suffix: String, src: File, thumb: File?, sha: String, replaces: String?, onServer: (String) -> Boolean, madeMs: Long,
+    ): Boolean {
+        if (!isUsable(src)) throw IOException("not a usable state")
+        return mover(game).replace(suffix, src, thumb.usable(), sha, replaces, onServer, madeMs)
     }
 
     override fun isUsable(src: File): Boolean {
@@ -229,8 +337,20 @@ internal class AndroidLocalManualStates(
             val p = path(game, name)
             if (saf.stat(p) == null) saf.write(p, ByteArray(0), createOnly = true)
             val uri = saf.documentUri(p) ?: throw IOException("cannot open $p")
-            val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("cannot write $p")
-            out.use { o -> FileInputStream(src).use { copy(it, o) } }
+            val file = context.contentResolver.openFileDescriptor(uri, "wt") ?: throw IOException("cannot write $p")
+            file.use {
+                // Not closed by itself: [file] closes the descriptor. Synced, because the copies of what was here go next.
+                val out = FileOutputStream(it.fileDescriptor)
+                FileInputStream(src).use { i -> copy(i, out) }
+                try {
+                    Os.fsync(it.fileDescriptor)
+                } catch (e: ErrnoException) {
+                    // As in SafSaveStore: a provider that hands out a pipe has nothing to sync.
+                    if (e.errno != OsConstants.EINVAL && e.errno != OsConstants.ENOTSUP && e.errno != OsConstants.EROFS) {
+                        throw IOException("$p could not be stored", e)
+                    }
+                }
+            }
             return
         }
         val f = privateFile(game, name)
