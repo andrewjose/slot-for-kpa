@@ -22,6 +22,9 @@ pub struct EmulationProfile {
     // reads the profile and shows the system's builtin shader instead.
     // Some(false) clears a Custom the system default has.
     pub screen_custom: Option<bool>,
+    // This game's Shader Settings, over its system's.
+    #[serde(skip_serializing_if = "KokoOverrides::is_empty")]
+    pub koko_params: KokoOverrides,
     pub screen_bezel: Option<Bezel>,
     pub colour_correction_override: Option<bool>,
     pub gb_palettes_override: Option<bool>,
@@ -45,6 +48,55 @@ pub struct EmulationProfile {
     // Tilt and gyro games' sensitivity, MOTION_MIN..=MOTION_MAX; None is
     // MOTION_DEFAULT, the sensors as they read (upstream v2.3.0).
     pub motion: Option<u8>,
+}
+
+/// A game's own Shader Settings, one entry per `KOKO_PAGE_IDS`: inherit the
+/// system's, the preset's own, or a value (kept in ten-thousandths so the
+/// profile stays `Copy + Eq`). In the file: id to number, null for the preset's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KokoOverrides([Option<Option<i32>>; settings::KOKO_PAGE_IDS.len()]);
+
+const KOKO_SCALE: f64 = 10_000.0;
+
+impl KokoOverrides {
+    pub fn is_empty(&self) -> bool { self.0.iter().all(Option::is_none) }
+    /// Records what `settings` (the system's) has to become for this game:
+    /// `value`, or with None the preset's own.
+    pub fn set(&mut self, system: &Settings, platform: Platform, id: &str, value: Option<f32>) {
+        let Some(at) = settings::KOKO_PAGE_IDS.iter().position(|&i| i == id) else { return };
+        let inherited = system.koko_page_params(platform).iter().any(|(i, _)| i == id);
+        self.0[at] = match value {
+            Some(v) => Some(Some((f64::from(v) * KOKO_SCALE).round() as i32)),
+            None if inherited => Some(None),
+            None => None,
+        };
+    }
+    fn apply(&self, target: &mut Settings, platform: Platform) {
+        for (&id, entry) in settings::KOKO_PAGE_IDS.iter().zip(self.0) {
+            if let Some(value) = entry {
+                target.set_koko_param(platform, id,
+                    value.map(|v| (f64::from(v) / KOKO_SCALE) as f32));
+            }
+        }
+    }
+}
+
+impl Serialize for KokoOverrides {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(settings::KOKO_PAGE_IDS.iter().zip(self.0)
+            .filter_map(|(id, entry)| entry.map(|v| (id, v.map(|v| f64::from(v) / KOKO_SCALE)))))
+    }
+}
+
+impl<'de> Deserialize<'de> for KokoOverrides {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let file = std::collections::BTreeMap::<String, Option<f64>>::deserialize(deserializer)?;
+        let mut out = Self::default();
+        for (slot, id) in out.0.iter_mut().zip(settings::KOKO_PAGE_IDS) {
+            *slot = file.get(id).map(|v| v.map(|v| (v * KOKO_SCALE).round() as i32));
+        }
+        Ok(out)
+    }
 }
 
 pub const MOTION_MIN: u8 = 1;
@@ -138,7 +190,8 @@ impl EmulationProfile {
             show_fps_override: None,
             responsive_loop: settings.responsive_loop,
             run_ahead_frames: settings.run_ahead_frames,
-            screen_shader: None, screen_custom: None, screen_bezel: None,
+            screen_shader: None, screen_custom: None, koko_params: KokoOverrides::default(),
+            screen_bezel: None,
             colour_correction_override: None,
             gb_palettes_override: None, ff_speed_override: None,
             ff_sound_override: None, rewind_override: None,
@@ -169,6 +222,7 @@ impl EmulationProfile {
                 _ => {}
             }
         }
+        self.koko_params.apply(settings, platform);
         if let Some(value)=self.colour_correction_override {
             settings.set_colour_for(platform,value);
         }
@@ -382,6 +436,30 @@ impl EmulationProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_games_shader_settings_sit_over_its_systems() {
+        let mut system = Settings::default();
+        system.set_koko_param(Platform::Snes, "SATURATION", Some(1.2));
+        system.set_koko_param(Platform::Snes, "GAMMA_OUT", Some(0.4));
+        let mut game = EmulationProfile::from_settings(&system);
+        assert!(!serde_json::to_string(&game).unwrap().contains("koko_params"));
+        game.koko_params.set(&system, Platform::Snes, "SATURATION", Some(0.8));
+        // The preset's own, though the system has a value.
+        game.koko_params.set(&system, Platform::Snes, "GAMMA_OUT", None);
+        // The preset's own where the system has none: nothing to remember.
+        game.koko_params.set(&system, Platform::Snes, "NTSC_MIX", None);
+        let json = serde_json::to_string(&game).unwrap();
+        assert!(json.contains(r#""koko_params":{"GAMMA_OUT":null,"SATURATION":0.8}"#), "{json}");
+        let read: EmulationProfile = serde_json::from_str(&json).unwrap();
+        assert_eq!(read, game);
+        let mut view = system.clone();
+        read.apply_visual_and_gameplay(&mut view, Platform::Snes);
+        assert_eq!(view.koko_page_params(Platform::Snes), [("SATURATION".to_string(), 0.8)]);
+        assert_eq!(system.koko_page_params(Platform::Snes).len(), 2, "the system's own is untouched");
+        let other: EmulationProfile = serde_json::from_str(r#"{"koko_params":{"GONE":1}}"#).unwrap();
+        assert!(other.koko_params.is_empty());
+    }
+
     #[test]
     fn motion_sensitivity_steps_between_its_ends() {
         let mut profile = EmulationProfile::default();

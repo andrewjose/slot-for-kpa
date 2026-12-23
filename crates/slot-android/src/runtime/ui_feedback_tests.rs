@@ -1307,14 +1307,14 @@ fn library_a(engine: &mut Engine, overlay: ShelfOverlay) -> Vec<i32> {
 
 /// What waits for Android, without what other tests' engines may push.
 fn library_actions() -> Vec<i32> {
-    const LIBRARY: [i32; 14] = [1, 2, 4, 5, 6, 17, 50, 55, 56, 57, 59, 61, 62, 63];
+    const LIBRARY: [i32; 15] = [1, 2, 4, 5, 6, 17, 50, 55, 56, 57, 59, 61, 62, 63, SET_UP_ACTION];
     UI_ACTION.lock().unwrap().iter().copied().filter(|a| LIBRARY.contains(a)).collect()
 }
 
 #[test]
 fn library_pages_have_their_rows() {
     assert_eq!(library_row_texts(&LIBRARY_ROWS), ["Refresh Library", "ROM Folder",
-        "BIOS Folder", "Saves", "ROM Sync", "Redo All Labels"]);
+        "BIOS Folder", "Saves", "ROM Sync", "Redo All Labels", "Set Up From Server"]);
     assert_eq!(library_row_texts(&SAVES_ROWS), ["Cloud Saves", "Export Saves", "Import Saves",
         "Save Folder", "Save State Folder", "Share Core Saves", "Clean Up Save Names"]);
     assert_eq!(library_row_texts(&ROM_SYNC_ROWS),
@@ -1331,7 +1331,7 @@ fn every_library_row_sends_its_old_ui_action() {
     let _actions = lock_ui_actions();
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
-    for (row, action) in [(0, 2), (1, 1), (2, 4), (5, 50)] {
+    for (row, action) in [(0, 2), (1, 1), (2, 4), (5, 50), (6, SET_UP_ACTION)] {
         assert_eq!(library_a(&mut engine, ShelfOverlay::Library { row }), [action]);
         assert_eq!(engine.overlay, ShelfOverlay::None);
     }
@@ -1372,7 +1372,7 @@ fn library_pages_wrap_up_and_down() {
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     let pages: [(fn(usize) -> ShelfOverlay, u8, usize); 3] = [
-        (|row| ShelfOverlay::Library { row }, 2, 6),
+        (|row| ShelfOverlay::Library { row }, 2, 7),
         (|row| ShelfOverlay::LibrarySaves { row }, 44, 7),
         (|row| ShelfOverlay::LibraryRomSync { row }, 45, 3),
     ];
@@ -1934,4 +1934,195 @@ fn refusals_reach_the_notice_queue() {
     engine.change_disc();
     assert_eq!(notify::take(), Some(text::change_disc().wire()));
     assert_eq!(notify::take(), None);
+}
+
+// ---- Shader Settings (runtime/koko_page.rs) ----
+
+/// The fixture bundle with three of the page's parameters added; the "bare"
+/// preset sets Saturation itself.
+fn koko_page_bundle(dir: &Path) {
+    let fixture = Path::new(KOKO_FIXTURE);
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.path().is_dir() { copy(&entry.path(), &target); }
+            else { std::fs::copy(entry.path(), target).unwrap(); }
+        }
+    }
+    copy(fixture, dir);
+    let path = dir.join("manifest.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let list = manifest["parameters"].as_array_mut().unwrap();
+    for (id, default, min, max, step) in [("SATURATION", 1.0, 0.0, 2.0, 0.1),
+        ("TEMPERATURE", 6500.0, 3000.0, 14000.0, 50.0), ("DO_VIGNETTE", 0.0, 0.0, 1.0, 1.0)] {
+        list.push(serde_json::json!({"id": id, "label": "koko's own words",
+            "default": default, "min": min, "max": max, "step": step}));
+    }
+    for preset in manifest["presets"].as_array_mut().unwrap() {
+        if preset["id"] == "bare" { preset["params"]["SATURATION"] = serde_json::json!(0.9); }
+    }
+    std::fs::write(path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+}
+
+/// A Super Nintendo cart on Custom "bare" with that bundle installed.
+fn with_koko_page(f: impl FnOnce(&mut Engine)) {
+    use crate::settings::Shader;
+    with_koko_fixture(|| {
+        let bundle = tempfile::tempdir().unwrap();
+        koko_page_bundle(bundle.path());
+        assert!(set_koko_root(Some(bundle.path().to_path_buf())));
+        let _surface = slot_gfx::TestEgl::new();
+        let mut engine = koko_engine(Platform::Snes);
+        engine.settings.set_shader_for(Platform::Snes, Shader::Custom);
+        engine.settings.set_koko_preset_for(Platform::Snes, "bare");
+        engine.prepare_koko_faces();
+        f(&mut engine);
+        engine.game = None;
+    });
+}
+
+fn draw_count(engine: &Engine) -> usize {
+    let mut out = Vec::new();
+    engine.draw_overlay(&mut out);
+    out.len()
+}
+
+fn spec_params(engine: &Engine) -> Vec<(String, f32)> {
+    // What apply_koko hands the chain runner.
+    let mut params = engine.settings.koko_curve_params();
+    params.extend(engine.game_settings().koko_page_params(engine.current_cart_platform()));
+    params
+}
+
+#[test]
+fn systems_shader_settings_edit_the_systems_values() {
+    with_koko_page(|engine| {
+        let platform = Platform::Snes;
+        let rows = engine.shown_system_rows(platform);
+        assert_eq!(last_row_text(&rows), "Shader Settings");
+        let row = rows.len() - 1;
+        engine.overlay = ShelfOverlay::ScreenSystemSettings { platform, row };
+        assert_eq!(engine.menu_cursor().2, rows.len());
+        assert!(draw_count(engine) > 0);
+        // Left and right do nothing on the row, A opens the page.
+        press(engine, 22);
+        press(engine, 96);
+        let from = LcdFrom::Systems { platform, row };
+        assert_eq!(engine.overlay, ShelfOverlay::KokoPage { from, row: 0, confirm: None });
+        // Only what the bundle has, in the page's order, then Reset.
+        assert_eq!(engine.koko_page_texts(from), ["Preset", "Preset", "Preset"]);
+        assert_eq!(engine.menu_cursor(), (70, 0, 4));
+        assert!(draw_count(engine) > 0);
+        // Vignette: the default is 0, one step is 1, left of it the preset.
+        press(engine, 22);
+        assert_eq!(engine.koko_page_texts(from)[0], "1");
+        press(engine, 21);
+        assert_eq!(engine.koko_page_texts(from)[0], "Preset");
+        assert!(engine.settings.koko_params.is_empty(), "back on the preset removes the entry");
+        // Temperature steps by the manifest's 50.
+        press(engine, 20);
+        press(engine, 21);
+        assert_eq!(engine.koko_page_texts(from)[1], "6450");
+        // Saturation starts from the preset's own 0.9.
+        press(engine, 20);
+        press(engine, 22);
+        assert_eq!(engine.koko_page_texts(from)[2], "1.0");
+        engine.settings.koko_curve = 1;
+        assert_eq!(spec_params(engine), [("DO_CURVATURE".to_string(), 0.0),
+            ("TEMPERATURE".to_string(), 6450.0), ("SATURATION".to_string(), 1.0)]);
+        // Reset asks, on Cancel.
+        press(engine, 20);
+        press(engine, 96);
+        assert_eq!(engine.overlay, ShelfOverlay::KokoPage { from, row: 3, confirm: Some(0) });
+        assert_eq!(engine.menu_cursor(), (71, 0, 2));
+        assert!(draw_count(engine) > 0);
+        press(engine, 96);
+        assert_eq!(engine.koko_page_texts(from)[2], "1.0", "Cancel keeps them");
+        press(engine, 96);
+        press(engine, 20);
+        press(engine, 96);
+        assert_eq!(engine.koko_page_texts(from), ["Preset", "Preset", "Preset"]);
+        assert!(engine.settings.koko_params.is_empty());
+        press(engine, 97);
+        assert_eq!(engine.overlay, ShelfOverlay::ScreenSystemSettings { platform, row });
+    });
+}
+
+fn last_row_text(rows: &[usize]) -> &'static str {
+    let at = *rows.last().unwrap();
+    MENU_TEXT.iter().copied().chain(lcd_texts()).nth(at).unwrap()
+}
+
+#[test]
+fn the_paused_games_shader_settings_are_its_own() {
+    with_koko_page(|engine| {
+        let dir = tempfile::tempdir().unwrap();
+        engine.game = Some(crate::game::runahead_tests::plain_session(dir.path()));
+        engine.settings.set_koko_param(Platform::Snes, "SATURATION", Some(1.5));
+        let rows = engine.pause_screen_page_rows();
+        let row = (0..rows.len()).find(|&r| engine.pause_screen_page_key(r) == Some(KOKO_PAGE_KEY))
+            .unwrap();
+        // Right below Curvature.
+        assert_eq!(rows[row - 1], CURVE_ROW);
+        assert_eq!(engine.pause_screen_page_key(row - 1), Some(crate::settings::KOKO_CURVE_KEY));
+        assert_eq!(engine.pause_screen_page_key(rows.len()), None);
+        engine.overlay = ShelfOverlay::PauseScreenSettings { row };
+        assert!(draw_count(engine) > 0);
+        press(engine, 96);
+        let from = LcdFrom::Pause { row };
+        assert_eq!(engine.koko_page_texts(from), ["Preset", "Preset", "1.5"]);
+        press(engine, 19);
+        press(engine, 19);
+        assert_eq!(engine.menu_cursor(), (70, 2, 4));
+        press(engine, 22);
+        assert_eq!(engine.koko_page_texts(from)[2], "1.6");
+        assert_eq!(engine.settings.koko_page_params(Platform::Snes),
+            [("SATURATION".to_string(), 1.5)], "the system's is not touched");
+        assert_eq!(spec_params(engine), [("SATURATION".to_string(), 1.6)]);
+        // Held Y shows the row alone over the game.
+        engine.handle(Input::Key(100, true));
+        assert!(engine.lcd_preview);
+        assert!(draw_count(engine) > 0);
+        engine.handle(Input::Key(100, false));
+        assert!(!engine.lcd_preview);
+        // Reset: the preset's own, whatever the system has.
+        press(engine, 20);
+        press(engine, 96);
+        press(engine, 20);
+        press(engine, 96);
+        assert_eq!(engine.koko_page_texts(from), ["Preset", "Preset", "Preset"]);
+        assert!(spec_params(engine).is_empty());
+        assert_eq!(engine.settings.koko_page_params(Platform::Snes).len(), 1);
+        press(engine, 97);
+        assert_eq!(engine.overlay, ShelfOverlay::PauseScreenSettings { row });
+    });
+}
+
+#[test]
+fn shader_settings_need_custom_and_a_bundle_with_its_parameters() {
+    use crate::settings::Shader;
+    let has_row = |engine: &Engine| {
+        engine.shown_system_keys(Platform::Snes).contains(&KOKO_PAGE_KEY)
+    };
+    with_koko_page(|engine| {
+        assert!(has_row(engine));
+        engine.settings.set_shader_for(Platform::Snes, Shader::ZfastCrt);
+        assert!(!has_row(engine));
+        engine.settings.set_shader_for(Platform::Snes, Shader::Custom);
+        // The plain fixture has none of the page's parameters.
+        set_koko_root(Some(PathBuf::from(KOKO_FIXTURE)));
+        engine.prepare_koko_faces();
+        assert!(!has_row(engine));
+        // No bundle (the public build): no row anywhere.
+        set_koko_root(None);
+        engine.prepare_koko_faces();
+        assert!(!has_row(engine));
+        let dir = tempfile::tempdir().unwrap();
+        engine.game = Some(crate::game::runahead_tests::plain_session(dir.path()));
+        assert!((0..engine.pause_screen_page_rows().len())
+            .all(|r| engine.pause_screen_page_key(r) != Some(KOKO_PAGE_KEY)));
+    });
 }

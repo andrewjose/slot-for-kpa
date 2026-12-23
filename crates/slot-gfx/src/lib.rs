@@ -28,7 +28,8 @@ pub use grade::{blue_light_gain, BLUE_LIGHT_MAX};
 pub use headless::HeadlessSurface;
 #[cfg(feature = "host")]
 pub use host::HostSurface;
-pub use koko::{koko_presets, KokoError, KokoEvent, KokoPresetInfo, KokoSpec};
+pub use koko::{koko_params, koko_preset_params, koko_presets, KokoError, KokoEvent, KokoParamInfo,
+    KokoPresetInfo, KokoSpec};
 #[cfg(feature = "test-support")]
 pub use koko::KokoStats;
 pub use lcd3x::{lcd3x_factors, lcd3x_mask, LcdEffect, ScreenEffect};

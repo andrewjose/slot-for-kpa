@@ -685,7 +685,6 @@ pub(crate) fn validate(m: Manifest) -> Result<Checked, KokoError> {
 
 impl Param {
     /// Missing or non-positive step: a hundredth of the range (plan 1.4).
-    #[allow(dead_code)]
     pub fn step(&self) -> f32 {
         if self.step > 0.0 { self.step } else { (self.max - self.min) / 100.0 }
     }
