@@ -331,9 +331,12 @@ open class MainActivity : Activity() {
     /** Exports of an eject or a sleep that are queued: their uploads are still to come. */
     private val leavingExports = AtomicInteger()
 
+    /** elapsedRealtime the GL thread entered the frame it is in, 0 between frames. */
+    @Volatile private var frameSince = 0L
+
     /** A game is loaded or on its way. Any thread. */
     private fun launchBusy(): Boolean = launchChecking ||
-        LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime())
+        LaunchWindow.busy(nativeIsPlaying(), launchPreparingAt, SystemClock.elapsedRealtime(), frameSince = frameSince)
 
     /** On the game loader: the launch goes on, however long [step] takes. */
     private fun <T> launchStep(step: () -> T): T {
@@ -1514,8 +1517,10 @@ open class MainActivity : Activity() {
                     val beginNativeNs = SystemClock.elapsedRealtimeNanos()
                     // Swap-paced loop: this call's start time, right after
                     // the previous blocking swap, stands in for the VSync.
+                    frameSince = SystemClock.elapsedRealtime()
                     nativeDrawFrame(if (raSwapLoopApplied) System.nanoTime()
                         else if (displaySyncApplied) latestVsyncFrameNs else 0L)
+                    frameSince = 0L
                     a12NativeUs = (SystemClock.elapsedRealtimeNanos() - beginNativeNs) / 1000L
                     if (nativeIsPlaying()) LaunchBoost.frame(a12NativeUs * 1000L)
                     // Notify the existing AudioTrack worker that libretro

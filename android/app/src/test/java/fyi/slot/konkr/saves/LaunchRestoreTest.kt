@@ -130,6 +130,11 @@ class LaunchRestoreTest {
     }
 
     @Test fun launchWindowCoversPlayingAndARecentPreparedLaunch() {
+        // A core that is still starting after the window: the frame it starts in has not returned.
+        val late = 1_000L + LaunchWindow.WINDOW_MS + 30_000L
+        assertTrue(LaunchWindow.busy(false, 1_000L, late, frameSince = 2_000L))
+        assertFalse(LaunchWindow.busy(false, 1_000L, late, frameSince = late - 16L)) // an ordinary frame
+        assertFalse(LaunchWindow.busy(false, 0L, late, frameSince = 2_000L)) // no launch at all
         assertTrue(LaunchWindow.busy(true, 0L, 1_000L))
         assertFalse(LaunchWindow.busy(false, 0L, 1_000L))
         assertTrue(LaunchWindow.busy(false, 1_000L, 1_000L))
