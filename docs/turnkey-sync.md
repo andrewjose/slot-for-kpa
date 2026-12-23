@@ -202,6 +202,12 @@ With SYNC SAVE STATES off there is no state request, mark or announcement.
 - **Writes.** An empty folder `.srm` is ignored, an empty `.rtc` no longer stops the import. A save over the size limit is a reported failure, not a silent skip. A write that throws or fails verification puts the old bytes back, or deletes the new file.
 - **Unreadable folder.** `dropOlderImport` removes an earlier import that is older than slot's export.
 
+## 3.4b States: fixes from the review (REVIEW-turnkey.md)
+
+- **H2, a state is never tied to a save by its file time.** RESTORE AUTOSAVE and UNDO CLOUD STATE make an old moment look new. It was sent as "made with the save of now", and another device took it without a question. The save of a state is now only what an eject, a sleep or a taken cloud state noted (`CloudStates.side`). A state without a note stays on its device: it is not uploaded, and when the cloud has another one that goes with the save, slot asks (TWO SAVE STATES, Choose Saves). KEEP THIS DEVICE then keeps it here without sending it. RESTORE AUTOSAVE is noted in the same step on the game loader (`noteRestored`).
+  - *First start after the update:* states whose eject was noted (every eject since 3.0.18 with cloud sync and Sync Save States on) behave as before. Others (from before the sync was set up, made with Sync Save States off, renamed by Clean Up, after switching to another account and back) are no longer sent by the first sync; the next eject of that game sends its state. Where the cloud has a different one, slot asks.
+  - *Limit:* a wrong pair that an older build already put on the server cannot be told from a right one.
+
 ## 3.5 Owed and icon
 `CloudStatusMachine.indicator`, first match: HIDDEN (off or no server), SYNCING (something runs), UNREACHABLE (offline or no answer), SYNCING (process start in AUTOMATIC), ERROR, ATTENTION (`pending > 0`), SYNCING (`byItself > 0`), NOT_SENT (`notSent` or an unfinished run), DONE, else HIDDEN.
 

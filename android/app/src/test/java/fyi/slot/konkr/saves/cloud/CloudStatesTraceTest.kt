@@ -212,6 +212,67 @@ class CloudStatesTraceTest {
         return a to b
     }
 
+    // -- review H2: a state that no eject of this device noted is never tied to a save by its file time ----------
+
+    @Test fun h2ARestoredAutosaveIsNeverSentWithTheSaveOfNow() = rows {
+        val (a, b) = pair()
+        a.states["mGBA/Zelda"] = "R0".toByteArray() to now // RESTORE AUTOSAVE: an old moment with a fresh file time
+        assertTrue(a.engine.syncAll(LibraryIndex(listOf(game)), automatic = true).pushed.isEmpty())
+        a.comeBack()
+        assertEquals("T0", dav.text(statePath))
+        assertEquals("R0", a.state()) // and it stays here
+        assertTrue(b.launch() is StateLaunch.UpToDate)
+        assertEquals("T0", b.state())
+    }
+
+    @Test fun h2ARestoredAutosaveIsNotReplacedByANewerCloudStateWithoutAsking() = rows {
+        val (a, b) = pair()
+        a.states["mGBA/Zelda"] = "R0".toByteArray() to now
+        tick()
+        b.eject(null, "T1") // the same save: nothing for the save check to ask
+        val r = a.engine.syncAll(LibraryIndex(listOf(game)), automatic = true)
+        assertTrue(r.pulled.isEmpty())
+        assertEquals(listOf("Zelda"), r.asked)
+        assertEquals("R0", a.state())
+        assertTrue(a.launch() is StateLaunch.Both)
+        a.playing = false
+        // KEEP THIS DEVICE'S: it stays here, but it is still not sent as a moment of this save.
+        assertEquals(CloudStates.StateResolve.Done, a.engine.resolveQuestion(game, a.engine.questions().single(), keepCloud = false))
+        assertEquals("T1", dav.text(statePath))
+        assertTrue(a.engine.syncAll(LibraryIndex(listOf(game)), automatic = true).let { it.pushed.isEmpty() && it.pulled.isEmpty() && it.asked.isEmpty() })
+        assertTrue(a.launch() is StateLaunch.UpToDate)
+        assertEquals("R0", a.state())
+        // Played on from it: that moment goes with the save, and goes up.
+        tick()
+        a.eject("S9", "T9")
+        assertEquals("T9", dav.text(statePath))
+    }
+
+    @Test fun h2AStateFromBeforeTheSyncIsNotSentUntilTheNextEject() = rows {
+        val a = Device("A")
+        a.write("S0", "OLD")
+        a.sync.syncAll(LibraryIndex(listOf(game)))
+        a.engine.syncAll(LibraryIndex(listOf(game)), automatic = true)
+        assertEquals("S0", dav.text("slot-saves/mGBA/Zelda.srm"))
+        assertEquals(null, dav.text(statePath))
+        assertEquals("OLD", a.state())
+        tick()
+        a.eject(null, "T1")
+        assertEquals("T1", dav.text(statePath))
+    }
+
+    @Test fun h2ANewerCloudSaveStillAsksWhenTheStateHereMayBeAhead() = rows {
+        val (a, b) = pair()
+        a.states["mGBA/Zelda"] = "R0".toByteArray() to now - 60_000 // older than the save, but put back on purpose
+        a.engine.noteRestored(game, sha256Hex("R0".toByteArray()))
+        tick()
+        b.eject("S1", "T1")
+        a.comeBack()
+        assertEquals("S0", a.save())
+        assertEquals("R0", a.state())
+        assertTrue(a.sync.pendingConflicts().isNotEmpty())
+    }
+
     @Test fun e1SleepWithoutAnEjectSendsTheMoment() = rows {
         val (a, b) = pair()
         a.playing = true
@@ -869,6 +930,7 @@ class CloudStatesTraceTest {
         val (a, _) = pair()
         a.write(null, "T1")
         a.stateIndex.setHash("mGBA", "Zelda", StateIndex.Hash(2, now, sha256Hex("T0".toByteArray() + 1)))
+        a.stateIndex.setPair("mGBA", "Zelda", StateIndex.Pair(sha256Hex("T1".toByteArray()), sha256Hex("S0".toByteArray()), now))
         a.stateIndex.markUnsent("mGBA", "Zelda")
         a.comeBack()
         a.comeBack()

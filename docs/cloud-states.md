@@ -143,11 +143,12 @@ Inputs: local `L` (sha, size, made, paired save or null), remote `R` (from a tru
 | both differ from B (or no B), L.save == S and R.save == S | ASK (3.0.20: the player chooses; never by time) |
 | both differ, only L.save == S | PUSH (the cloud's kept as `.a-<sha24>` first) |
 | both differ, only R.save == S | PULL |
+| only R.save == S, L.save unknown | ASK (review H2: a state nothing is known about is not replaced unseen) |
 | else | UNDECIDED (neither goes with this save; both kept) |
 
 After the table: a PULL of a sha the player declined (offer declined, or undone) becomes NOTHING. `S == null` (save unreadable) never pulls or pushes.
 
-Local pairing (`CloudStates.side`): the `P` record (state sha -> save sha, made) written by `pushAfterExit(stateWritten = true)` from the native `"state": true` flag, or by an install; else `LocalStates.stateMatchesSave` (no `state-stale.once`, `skip-resume.once`, `state-export-protected` in `filesDir/Saves/<rom id>.<core key>.*`, and state mtime + 5 s >= the newest mtime of the pairing save files, all known); else unknown. After an undo the pairing is `undone`, which never equals a save hash.
+Local pairing (`CloudStates.side`): only the `P` record (state sha -> save sha, made), written at an eject or sleep (`noteEject`) or by an install. Without a record, or with the record `undone` (UNDO CLOUD STATE, RESTORE AUTOSAVE), the pairing is unknown (null): the state is never uploaded, and never replaced without asking (3.4b in [turnkey-sync.md](turnkey-sync.md)). Until the turnkey review (H2) it was inferred from the file times (`LocalStates.stateMatchesSave`); that rule now only decides whether a newer cloud save asks first (ST4) and whether a picture is shown.
 
 ### 3.4 Index (`filesDir/SaveCloud/states/index.tsv`)
 

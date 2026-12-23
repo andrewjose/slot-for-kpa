@@ -499,12 +499,13 @@ class CloudStatesTest {
         val r = rig()
         manual = true
         r.local.states["mGBA/Zelda"] = "S".toByteArray()
+        r.states.noteEject(game, stateWritten = true) // noted in every mode
         assertEquals("manual sync mode", r.states.pushAfterExit(game, true, automatic = true).notRun)
         assertEquals("manual sync mode", r.states.syncAll(library, automatic = true).notRun)
         assertTrue(r.dav.requests.isEmpty())
         val now = r.states.syncAll(library, automatic = false)
         assertNull(now.notRun)
-        assertEquals(listOf("Zelda"), now.pushed) // no stale guard on the fake: inferred pairing
+        assertEquals(listOf("Zelda"), now.pushed)
     }
 
     @Test
@@ -522,8 +523,7 @@ class CloudStatesTest {
     @Test
     fun aStateOfUnknownPairingIsNotUploaded() {
         val r = rig()
-        r.local.matches = false // e.g. ejected without a state after saving in-game
-        r.local.states["mGBA/Zelda"] = "OLD".toByteArray()
+        r.local.states["mGBA/Zelda"] = "OLD".toByteArray() // no eject noted it: its file time (matches) proves nothing
         r.local.saves["mGBA/Zelda"] = "NEW-SAVE".toByteArray()
         val report = r.states.syncAll(library, true)
         assertTrue(report.pushed.isEmpty())
@@ -686,7 +686,8 @@ class CloudStatesTest {
         r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
         r.local.states["mGBA/Zelda"] = "MINE".toByteArray()
         r.local.mtimes["mGBA/Zelda"] = 1L
-        r.local.matches = false
+        val old = StateIndex.Pair(sha256Hex("MINE".toByteArray()), sha256Hex("OLDER-SAVE".toByteArray()), 1L)
+        r.index.setPair("mGBA", "Zelda", old)
         r.local.failBackup = true
         seedRemote(r.dav, "CLOUD".toByteArray(), sha256Hex("SAVE".toByteArray()), 100)
         val report = r.states.syncAll(library, true)
@@ -695,7 +696,7 @@ class CloudStatesTest {
         assertEquals("MINE", String(r.local.states["mGBA/Zelda"]!!))
         assertTrue(r.local.markers.isEmpty())
         assertNull(r.index.base("mGBA", "Zelda"))
-        assertNull(r.index.pair("mGBA", "Zelda"))
+        assertEquals(old, r.index.pair("mGBA", "Zelda"))
         // With the backup working the same pull goes through and keeps the old state.
         r.local.failBackup = false
         assertEquals(listOf("Zelda"), r.states.syncAll(library, true).pulled)
@@ -1164,6 +1165,7 @@ class CloudStatesTest {
         r.local.saves["mGBA/Zelda"] = "SAVE".toByteArray()
         seedRemote(r.dav, "OTHER-STATE".toByteArray(), sha256Hex("OLD-SAVE".toByteArray()), made = 100)
         r.local.states["mGBA/Zelda"] = "MINE".toByteArray()
+        r.states.noteEject(game, stateWritten = true)
         val rep = r.states.syncAll(library, true)
         assertEquals(listOf("Zelda"), rep.pushed)
         assertTrue(rep.asked.isEmpty())

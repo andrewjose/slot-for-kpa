@@ -362,7 +362,7 @@ internal object StateDecide {
      * | L     | R      | R == base (only this device changed)   | PUSH / SKIP_UNPAIRED_LOCAL |
      * | L     | R      | both changed / no base, both with this save | ASK (3.0.20: the player chooses) |
      * | L     | R      | both changed / no base, only L with it | PUSH (the cloud's kept as .a- first) |
-     * | L     | R      | both changed / no base, only R with it | PULL                 |
+     * | L     | R      | both changed / no base, only R with it | PULL; ASK when it is not known which save L goes with |
      * | L     | R      | both changed / no base, neither        | UNDECIDED            |
      * | L     | R      | the winner is tiny, the loser not (G1) | SKIP_SMALLER         |
      *
@@ -372,6 +372,8 @@ internal object StateDecide {
      * "Pairing": a state carries the battery save it was taken with. A cloud state is only
      * taken when this device's save is exactly that save (so loading the state cannot roll the
      * save back), and only a state known to go with this device's current save is uploaded.
+     * A local state nothing is known about ([StateSide.pairedSave] null: put back by RESTORE AUTOSAVE or an undo, or
+     * from before the sync) is never uploaded, and never replaced without the player's word.
      */
     fun decide(
         local: StateSide?,
@@ -426,6 +428,7 @@ internal object StateDecide {
         return when {
             localPaired && remotePaired -> StateAction.ASK
             localPaired -> push(new = false)
+            remotePaired && local.pairedSave == null -> StateAction.ASK
             remotePaired -> pull()
             else -> StateAction.UNDECIDED
         }
@@ -460,8 +463,10 @@ internal interface LocalStates {
     fun saveSha(game: LibraryGame): String?
 
     /**
-     * For a state not seen at an eject: true when it was evidently made with the current save
-     * (no "state older than the save" guard, and it is not older than the save file).
+     * For a state not seen at an eject: true when, by the file times, it may have been made with the current save
+     * (no "state older than the save" guard, and it is not older than the save file). A file time proves nothing (a
+     * restore makes an old state new): this is only good for asking more often and for a picture, never for sending or
+     * taking a state.
      */
     fun stateMatchesSave(game: LibraryGame, state: LocalStateStat): Boolean
 
@@ -1811,7 +1816,7 @@ internal class CloudStates(
     private fun readLocal(game: LibraryGame): Here? {
         val save = local.saveSha(game) ?: return null
         val stat = local.stat(game) ?: return Here(save, null)
-        return Here(save, side(game, stat, shaHere(game, stat) ?: return null, save))
+        return Here(save, side(game, stat, shaHere(game, stat) ?: return null))
     }
 
     /** The state here by content; one over the cap is never synced and has no hash ([TOO_BIG]). Null: unreadable. */
@@ -2011,7 +2016,13 @@ internal class CloudStates(
             val save = local.saveSha(game) ?: return@call null
             if (stat.size > StateLimits.MAX_STATE_BYTES) return@call local.stateMatchesSave(game, stat)
             val sha = localSha(game, stat, StateReport()) ?: return@call null
-            side(game, stat, sha, save).pairedSave == save && sha != index.base(game.core, game.saveStem)?.sha
+            if (sha == index.base(game.core, game.saveStem)?.sha) return@call false
+            // Not known which save it goes with: replacing the save would leave this moment behind, so it asks when in doubt.
+            when (val pair = index.pair(game.core, game.saveStem)?.takeIf { it.stateSha == sha }?.save) {
+                null -> local.stateMatchesSave(game, stat)
+                UNDONE -> true // put back by the player
+                else -> pair == save
+            }
         }
     } catch (e: Exception) {
         null
@@ -2094,7 +2105,7 @@ internal class CloudStates(
                 val report = StateReport()
                 val save = local.saveSha(game) ?: return null
                 val stat = local.stat(game)
-                val localSide = stat?.let { s -> localSha(game, s, report)?.let { side(game, s, it, save) } }
+                val localSide = stat?.let { s -> localSha(game, s, report)?.let { side(game, s, it) } }
                 // 1. A state downloaded while a game ran.
                 waiting(game)?.let { (meta, file) ->
                     if (file.length() == meta.size && offerable(localSide, meta, game, save)) {
@@ -2142,6 +2153,19 @@ internal class CloudStates(
     fun declineOffer(offer: StateOffer) {
         index.setDeclined(offer.game.core, offer.game.saveStem, offer.meta.sha256)
         clearWaiting(offer.game)
+    }
+
+    /**
+     * RESTORE AUTOSAVE has put state [sha] in place (game loader, in the same go: no eject can come in between). Noted as put
+     * back by the player: it is not sent, and nothing replaces it or its save without asking. A state that is known to go with a
+     * save (the one in place, restored over itself) keeps that. Killed before this note, the state is one
+     * nothing is known about, which is not sent either.
+     */
+    fun noteRestored(game: LibraryGame, sha: String) {
+        if (index.pair(game.core, game.saveStem)?.stateSha != sha) {
+            index.setPair(game.core, game.saveStem, StateIndex.Pair(sha, UNDONE, clock()))
+        }
+        memory { looked.remove(id(game)) }
     }
 
     /**
@@ -2315,14 +2339,17 @@ internal class CloudStates(
 
         val (save, stat, sha) = io(look) {
             val stat = local.stat(game)
-            Triple(local.saveSha(game), stat, stat?.let { localSha(game, it, report) })
+            var sha = stat?.let { localSha(game, it, report) }
+            // Owed, but not the state its eject noted: the remembered hash may be wrong (same size, same time), so it is read.
+            if (sha != null && index.isUnsent(core, stem) && index.pair(core, stem)?.stateSha != sha) sha = localSha(game, stat!!, report, forceRead = true)
+            Triple(local.saveSha(game), stat, sha)
         }
         if (stat != null && sha == null) { // unreadable or too big: reported
             if (stat.size <= StateLimits.MAX_STATE_BYTES) return Ended.AGAIN
             need(StateNeedKind.TOO_BIG, "${stat.size}-${stat.mtime}", "this device's save state is over ${StateLimits.MAX_STATE_BYTES shr 20} MiB")
             return Ended.DONE
         }
-        val localSide = if (stat != null && sha != null) side(game, stat, sha, save) else null
+        val localSide = if (stat != null && sha != null) side(game, stat, sha) else null
         val first = when (val r = remote(game, dav)) {
             is Remote.Failed -> {
                 report.fail("${game.title}: ${r.failure}", r.failure)
@@ -2346,7 +2373,9 @@ internal class CloudStates(
         // stands, so it is this device's state that goes up (with the hold and S2 checks; the cloud's kept as .a-).
         if (action == StateAction.ASK && declined) {
             // N1: the same tiny-state guard (G1) as any push.
-            action = if (localSide != null && remoteSide != null && ShrinkGuard.stateShrinks(remoteSide.size, localSide.size)) {
+            action = if (localSide?.pairedSave == null) {
+                StateAction.SKIP_UNPAIRED_LOCAL // kept here, never sent as a moment of this save
+            } else if (localSide != null && remoteSide != null && ShrinkGuard.stateShrinks(remoteSide.size, localSide.size)) {
                 StateAction.SKIP_SMALLER
             } else {
                 StateAction.PUSH
@@ -2610,12 +2639,14 @@ internal class CloudStates(
         index.setPending(game.core, game.saveStem, null)
     }
 
-    /** The local side: its pairing from the eject record, else inferred, else unknown. */
-    private fun side(game: LibraryGame, stat: LocalStateStat, sha: String, save: String?): StateSide {
+    /**
+     * The local side. Its save is only what an eject, a sleep or a taken cloud state noted; never guessed from the file
+     * times: a restored autosave is an old moment in a new file, and was sent as if it went with the save of now.
+     */
+    private fun side(game: LibraryGame, stat: LocalStateStat, sha: String): StateSide {
         val pair = index.pair(game.core, game.saveStem)?.takeIf { it.stateSha == sha }
-        if (pair != null) return StateSide(sha, stat.size, pair.madeMs, pair.save)
-        val inferred = if (save != null && local.stateMatchesSave(game, stat)) save else null
-        return StateSide(sha, stat.size, stat.mtime, inferred)
+            ?: return StateSide(sha, stat.size, stat.mtime, null)
+        return StateSide(sha, stat.size, pair.madeMs, pair.save.takeIf { it != UNDONE })
     }
 
     /** A cloud state worth offering at launch: a PULL by the decision table (only the cloud changed) and not declined. */
@@ -2749,7 +2780,7 @@ internal class CloudStates(
             if (remote != null && !ownSnapshot && !keepReplaced(game, remote, client, report)) return false
             if (retired) return false
             val madeMs = side.madeMs.takeIf { it > 0 } ?: clock()
-            val paired = side.pairedSave ?: StateMeta.NO_SAVE
+            val paired = side.pairedSave ?: return false // never sent without the save it goes with
             index.setPending(core, stem, StateIndex.Pending(sha, tmp.length(), madeMs, paired, remote?.entry?.etag.orEmpty()))
             var put = client.putFile(StateLayout.file(core, stem), tmp, condition)
             if (put is DavFailure.Conflict) {
@@ -2916,7 +2947,7 @@ internal class CloudStates(
                 val st = local.stat(game)
                 Triple(sv, st, st?.let { localSha(game, it, report, forceRead = true) })
             }
-            val localSide = if (stat != null && sha != null) side(game, stat, sha, save) else null
+            val localSide = if (stat != null && sha != null) side(game, stat, sha) else null
             val remote = when (val r = remote(game, dav)) {
                 is Remote.Found -> r
                 is Remote.Failed -> return StateResolve.Failed(r.failure.toString())
@@ -2953,7 +2984,8 @@ internal class CloudStates(
                     index.setQuestion(core, stem, null)
                     return StateResolve.Stale
                 }
-                if (!push(game, localSide!!, remote, report)) {
+                // One that is not known to go with the save here stays here; the next eject writes one that does.
+                if (localSide!!.pairedSave != null && !push(game, localSide, remote, report)) {
                     return StateResolve.Failed(report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "upload failed")
                 }
                 // M2: the cloud state the player turned down is not offered or asked about again.
@@ -3264,7 +3296,7 @@ internal class CloudStates(
         /** The save of a synced state is not remembered: never equal to a save's sha. */
         private const val UNKNOWN_SAVE = "unknown"
 
-        /** The pairing of a state put back by undo: never equal to a save's sha, so never uploaded as current. */
+        /** The pairing of a state put back by an undo or RESTORE AUTOSAVE: never equal to a save's sha, so never uploaded as current. */
         const val UNDONE = "undone"
 
         /**

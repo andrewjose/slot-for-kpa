@@ -1224,6 +1224,8 @@ internal class CloudStatesUi(
             try {
                 if (isPlaying()) throw IOException("a game is running")
                 local.restoreAutosave(game, e)
+                engine(anyMode = true)?.noteRestored(game, e.sha) // here, not on the network thread: before anything can look at it
+                changed()
                 toast(CloudNotices.news(
                     "Autosave restored", CloudNotices.fit(game.title, suffix = ", ${autosaveTime(e.madeMs)}")))
             } catch (x: Exception) {
