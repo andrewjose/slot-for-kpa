@@ -117,6 +117,10 @@ internal class SharedPrefsStore(private val prefs: SharedPreferences) : KeyValue
     override fun remove(key: String) {
         prefs.edit().remove(key).apply()
     }
+    override fun putStringNow(key: String, value: String?) {
+        val stored = prefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.commit()
+        if (!stored) Log.w("SlotCloud", "$key kept in memory only: the settings could not be written")
+    }
 }
 
 /**

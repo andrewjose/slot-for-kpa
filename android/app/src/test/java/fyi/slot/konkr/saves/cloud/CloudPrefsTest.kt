@@ -161,6 +161,27 @@ class CloudPrefsTest {
         assertFalse(prefs(store).waitBeforeLaunch)
     }
 
+    @Test fun uncopiedGamesAreOnTheStorageAtOnce() {
+        val disk = HashMap<String, String?>()
+        val store = object : KeyValueStore by MemoryKeyValueStore() {
+            override fun putStringNow(key: String, value: String?) {
+                putString(key, value)
+                disk[key] = value
+            }
+        }
+        val p = prefs(store)
+        assertTrue(p.setUncopied("mGBA", "Zelda", true))
+        assertEquals("mGBA\tZelda", disk[CloudPrefs.K_UNCOPIED])
+        p.setUncopied("mGBA", "Tetris", true)
+        p.setUncopied("mGBA", "Zelda", false)
+        assertEquals("mGBA\tTetris", disk[CloudPrefs.K_UNCOPIED])
+        p.setUncopied("mGBA", "Tetris", false)
+        assertTrue(CloudPrefs.K_UNCOPIED in disk && disk[CloudPrefs.K_UNCOPIED] == null)
+        assertFalse(p.isUncopied("mGBA", "Tetris"))
+        p.setPaused("mGBA", "Zelda", true) // chosen on a page: nothing is lost there
+        assertFalse(CloudPrefs.K_PAUSED in disk)
+    }
+
     @Test fun uncopiedGamesAreKeptApartFromPausedOnes() {
         val store = MemoryKeyValueStore()
         val p = prefs(store)
