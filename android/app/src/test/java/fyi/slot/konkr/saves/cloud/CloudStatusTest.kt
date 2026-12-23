@@ -194,6 +194,22 @@ class CloudStatusTest {
         assertEquals(CloudIndicator.DONE, ind())
     }
 
+    @Test fun oneUploadOrLaunchCheckAfterAFailedRunIsNotDone() {
+        for (oneOff in listOf<() -> Unit>({ m.reached() }, { m.begin(); m.finish(done(), 0, whole = false) })) {
+            m.begin(); m.finish(down(), 0)
+            oneOff()
+            now += 10_000
+            assertEquals(CloudIndicator.NOT_SENT, ind())
+            m.begin(); m.finish(done(), 0) // only a whole run says that all is well
+            now += 10_000
+            assertEquals(CloudIndicator.DONE, ind())
+        }
+        // Nothing failed but the one request: its success is enough.
+        m.checkFailed(DavFailure.Network("down"))
+        m.reached()
+        assertEquals(CloudIndicator.DONE, ind())
+    }
+
     private fun part(r: StateReport, whole: Boolean = true): StateReport = m.trackedStates(whole) { r }
 
     @Test fun stateErrorsStayUntilTheStatesWork() {
@@ -239,7 +255,7 @@ class CloudStatusTest {
     @Test fun anUploadAfterAnEjectClearsUnreachableButNotAnError() {
         m.begin(); m.finish(down(), 0); now += 2_000
         m.begin(); m.finish(done(), null, whole = false); now += 2_000
-        assertEquals(CloudIndicator.DONE, ind())
+        assertEquals(CloudIndicator.NOT_SENT, ind()) // the server is there; the run that failed is still to come
         m.begin(); m.finish(fail(), 0); now += 2_000
         m.begin(); m.finish(done(), null, whole = false); now += 2_000
         assertEquals(CloudIndicator.ERROR, ind())
