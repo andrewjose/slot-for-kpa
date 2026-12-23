@@ -71,6 +71,23 @@ class ReachTest {
     }
 
     @Test
+    fun tailscaleIpv6AndMagicDnsShortNames() {
+        for (h in listOf("[fd7a:115c:a1e0::1]", "[FD7A:115C:A1E0:ab12::5]", "fd7a:115c:a1e0::1")) {
+            assertEquals(h, ReachCause.TAILSCALE_DOWN, cause(h, wifi))
+        }
+        for (h in listOf("[fd7a:115c:a1e1::1]", "[fd00::1]", "[::1]")) assertEquals(h, ReachCause.SERVER_SILENT, cause(h, wifi))
+        assertEquals(ReachCause.TAILSCALE_DOWN, cause("gaming-pc", wifi, unresolved = true))
+        // A home network's name that resolves and does not answer is the server, not Tailscale.
+        assertEquals(ReachCause.SERVER_SILENT, cause("gaming-pc", wifi))
+        assertEquals(ReachCause.SERVER_SILENT, cause("localhost", wifi, unresolved = true))
+        assertEquals("[fd7a:115c:a1e0::1]", Reach.hostOf("https://[fd7a:115c:a1e0::1]:8443/"))
+        // None of this allows http.
+        for (h in listOf("pc.example.ts.net", "gaming-pc", "100.64.0.1", "[fd7a:115c:a1e0::1]")) {
+            assertFalse(h, MiniHttp.isLoopbackHost(h))
+        }
+    }
+
+    @Test
     fun hostOfTheConfiguredAddress() {
         assertEquals("pc.example.ts.net", Reach.hostOf(" https://pc.example.ts.net:8443/dav/ "))
         assertEquals("", Reach.hostOf("not an address"))
