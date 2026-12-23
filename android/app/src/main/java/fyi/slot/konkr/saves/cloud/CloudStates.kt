@@ -305,6 +305,27 @@ internal object StateMarker {
     }
 }
 
+/**
+ * Tells a device's own announcement from another device's, also after slot was installed again (its index is gone then,
+ * and two devices can have the same name). One more line, `install=`, in the announcement only; older builds ignore it.
+ * It holds a hash of the id Android gives this app on this device: no permission is needed, it is another one for every
+ * app maker and after a factory reset, and the id can't be had back from it.
+ */
+internal object DeviceTag {
+    private const val KEY = "install="
+    private val TAG = Regex("[0-9a-f]{24}")
+
+    /** Null without an id. [app]: the package, for two builds of slot side by side. */
+    fun of(androidId: String?, app: String): String? =
+        androidId?.trim()?.takeIf { it.isNotEmpty() }?.let { sha256Hex("slot-install\n$app\n$it".toByteArray(Charsets.UTF_8)).take(24) }
+
+    fun line(tag: String?): String = if (tag == null) "" else "$KEY$tag\n"
+
+    /** The tag of the announcement [bytes], or null. */
+    fun read(bytes: ByteArray): String? =
+        String(bytes, Charsets.UTF_8).lineSequence().map { it.trim() }.firstOrNull { it.startsWith(KEY) }?.removePrefix(KEY)?.takeIf { TAG.matches(it) }
+}
+
 /** What to do with one game's state. */
 internal enum class StateAction {
     NOTHING,
@@ -1253,6 +1274,8 @@ internal class CloudStates(
     private val snapshotHold: (LibraryGame) -> String? = saveHold,
     /** The other cores slot can run the game with (E20): only looked at, never taken from. */
     private val otherCores: (LibraryGame) -> List<String> = { emptyList() },
+    /** [DeviceTag.of] this device; null: not known, then an announcement of an earlier install counts as another device's. */
+    private val deviceTag: () -> String? = { null },
 ) {
     private val lock = ReentrantLock()
 
@@ -1271,7 +1294,7 @@ internal class CloudStates(
     private val lastRemote = HashMap<StateId, String>()
 
     /** ST7: the announcement last read of each game (null: withdrawn, or nothing readable), and its ETag. */
-    private class Announcement(val etag: String?, val serverMs: Long, val meta: StateMeta?)
+    private class Announcement(val etag: String?, val serverMs: Long, val meta: StateMeta?, val device: String?)
 
     private val announcements = HashMap<StateId, Announcement>()
 
@@ -1420,7 +1443,7 @@ internal class CloudStates(
             val meta = sidecarOf(game, pair.stateSha, size, StateMeta.NO_ETAG, pair.madeMs, pair.save)
             val client = dav.withTimeouts(StateLimits.ANNOUNCE)
             val path = StateLayout.next(core, stem)
-            val bytes = meta.format().toByteArray(Charsets.UTF_8)
+            val bytes = (meta.format() + DeviceTag.line(deviceTag())).toByteArray(Charsets.UTF_8)
             index.announcing(core, stem, pair.stateSha)
             var r = client.put(path, bytes, PutCondition.Unconditional)
             if (r is DavFailure.Conflict) {
@@ -1609,7 +1632,7 @@ internal class CloudStates(
     /** Reads the announcement of [game]; null when there is none (kept in memory either way), or the failure. */
     private fun readAnnouncement(game: LibraryGame, client: WebDavApi): DavFailure? {
         val a = when (val r = client.get(StateLayout.next(game.core, game.saveStem), StateLimits.MAX_META_BYTES)) {
-            is DavOk -> Announcement(r.value.etag, r.value.mtime, StateMeta.parse(r.value.bytes)?.takeIf { it.core == game.core })
+            is DavOk -> Announcement(r.value.etag, r.value.mtime, StateMeta.parse(r.value.bytes)?.takeIf { it.core == game.core }, DeviceTag.read(r.value.bytes))
             is DavFailure.NotFound, is DavFailure.TooLarge -> null
             is DavFailure -> return r
         }
@@ -1619,14 +1642,16 @@ internal class CloudStates(
 
     /**
      * ST7: the state another device announced and has not sent, or null. Settled: the server's state is that one, or
-     * was that one when this device last took it. Not counted: this install's own, a state turned down here, one older
-     * than 14 days by the server's clock.
+     * was that one when this device last took it. Not counted: this install's own, one that slot sent from this device
+     * before it was installed again (what it named is gone with that install: it will never arrive), a state turned down
+     * here, one older than 14 days by the server's clock.
      */
     private fun announcedFor(id: StateId): StateAnnounced? {
         val a = memory { announcements[id] } ?: return null
         val meta = a.meta ?: return null
         if (meta.sha256 == index.base(id.core, id.stem)?.sha || meta.sha256 == memory { lastRemote[id] }) return null
         if (meta.sha256 in index.announcedAll(id.core, id.stem) || meta.sha256 == index.pair(id.core, id.stem)?.stateSha) return null
+        if (a.device != null && a.device == deviceTag()) return null
         if (meta.sha256 == index.declined(id.core, id.stem)) return null
         val skew = try {
             clockSkewMs()

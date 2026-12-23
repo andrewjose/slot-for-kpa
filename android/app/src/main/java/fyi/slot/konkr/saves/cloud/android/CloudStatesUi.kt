@@ -1,10 +1,12 @@
 package fyi.slot.konkr.saves.cloud.android
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.provider.Settings
 import fyi.slot.konkr.DiscGroups
 import fyi.slot.konkr.RetroArchCompression
 import fyi.slot.konkr.RetroArchStorage
@@ -19,6 +21,7 @@ import fyi.slot.konkr.saves.android.SafSaveStore
 import fyi.slot.konkr.saves.android.SaveUi
 import fyi.slot.konkr.saves.cloud.AutosaveBackups
 import fyi.slot.konkr.saves.cloud.DavFailure
+import fyi.slot.konkr.saves.cloud.DeviceTag
 import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.StateCopy
 import fyi.slot.konkr.saves.cloud.CancelScope
@@ -637,6 +640,7 @@ internal class CloudStatesUi(
             saveHold = { g -> sync.stateHold(g) },
             snapshotHold = { g -> sync.stateHold(g, gameLoaded = true) },
             otherCores = { g -> (Systems.coreFoldersFor(g.platform) - g.core).toList() },
+            deviceTag = { deviceTag },
         )
         engine = dav to states
         return states
@@ -671,6 +675,17 @@ internal class CloudStatesUi(
             }
         } catch (e: Exception) {
             Log.w(TAG, "Cloud states: could not flag $core/$stem after a rename", e)
+        }
+    }
+
+    /** Only a hash of it leaves the device, and only to the player's own server ([DeviceTag]). */
+    private val deviceTag: String? by lazy {
+        try {
+            @SuppressLint("HardwareIds")
+            val id = Settings.Secure.getString(activity.contentResolver, Settings.Secure.ANDROID_ID)
+            DeviceTag.of(id, activity.packageName)
+        } catch (e: Exception) {
+            null
         }
     }
 

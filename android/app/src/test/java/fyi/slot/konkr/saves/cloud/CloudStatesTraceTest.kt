@@ -65,7 +65,7 @@ class CloudStatesTraceTest {
         }
     }
 
-    private inner class Device(val name: String, val games: List<LibraryGame> = listOf(game)) : LocalStates {
+    private inner class Device(val name: String, val games: List<LibraryGame> = listOf(game), val tag: String? = null) : LocalStates {
         val folder = MemorySaveStore(t0)
         val locator = FakeLocator()
         val states = HashMap<String, Pair<ByteArray, Long>>()
@@ -120,7 +120,7 @@ class CloudStatesTraceTest {
                 mine, stateIndex, this, LocalIo.DIRECT, File(dir, "work"), { name }, "3.0.24", isPlaying = { playing },
                 enabled = { true }, manualMode = { manual }, savesFirstSync = { sync.isFirstSync() }, clock = { now },
                 clockSkewMs = { 0L }, saveHold = { sync.stateHold(it, waitMs = 200) },
-                snapshotHold = { sync.stateHold(it, waitMs = 200, gameLoaded = true) }, otherCores = { cores },
+                snapshotHold = { sync.stateHold(it, waitMs = 200, gameLoaded = true) }, otherCores = { cores }, deviceTag = { tag },
             )
         }
 
@@ -212,6 +212,58 @@ class CloudStatesTraceTest {
         assertEquals("T0", b.state())
         tick()
         return a to b
+    }
+
+    // -- an announcement of this very device, from before slot was installed again ----------------------------------
+
+    private val tagA = DeviceTag.of("0123456789abcdef", "slot")
+
+    @Test fun anAnnouncementFromBeforeAReinstallIsNotAnotherDevices() = rows {
+        val old = Device("Handheld", tag = tagA)
+        old.eject("S0", "T0")
+        tick()
+        old.ejectOnly("S0", "T1") // announced, never sent; then slot is removed
+        assertTrue(dav.text("$statePath.next")!!.contains("install=$tagA\n"))
+        assertFalse(dav.text("$statePath.meta")!!.contains("install="))
+        assertFalse(dav.text("$statePath.next")!!.contains("0123456789abcdef"))
+        tick()
+        val again = Device("Handheld", tag = tagA) // the same device, everything of slot is gone
+        again.comeBack()
+        assertTrue(again.engine.owed().announced.isEmpty())
+        assertTrue("${again.launch()}", again.launch() is StateLaunch.UpToDate)
+        assertEquals("S0", again.save())
+        assertEquals("T0", again.state())
+        // The others still hear of it, also one with the very same name, and one whose id is not known.
+        for (tag in listOf(DeviceTag.of("fedcba9876543210", "slot"), null)) {
+            val b = Device("Handheld", tag = tag)
+            b.comeBack()
+            assertEquals(1, b.engine.owed().announced.size)
+            assertEquals(StateLaunch.Missing.ANNOUNCED, (b.launch() as StateLaunch.NotHere).why)
+        }
+    }
+
+    @Test fun afterAReinstallAnotherDevicesAnnouncementStillCounts() = rows {
+        val old = Device("Handheld", tag = tagA)
+        old.eject("S0", "T0")
+        tick()
+        val b = Device("Handheld", tag = DeviceTag.of("fedcba9876543210", "slot"))
+        b.comeBack()
+        b.ejectOnly("S0", "T5")
+        tick()
+        val again = Device("Handheld", tag = tagA)
+        again.comeBack()
+        assertEquals(StateLaunch.Missing.ANNOUNCED, (again.launch() as StateLaunch.NotHere).why)
+    }
+
+    @Test fun theDeviceTagIsAHashOfTheIdAndTheApp() {
+        assertNull(DeviceTag.of(null, "slot"))
+        assertNull(DeviceTag.of(" ", "slot"))
+        val t = DeviceTag.of("0123456789abcdef", "slot")!!
+        assertEquals(24, t.length)
+        assertFalse(t == DeviceTag.of("0123456789abcdef", "slot.diag"))
+        assertEquals(t, DeviceTag.read("x=1\n${DeviceTag.line(t)}".toByteArray()))
+        assertNull(DeviceTag.read("install=not a tag\n".toByteArray()))
+        assertEquals("", DeviceTag.line(null))
     }
 
     // -- review H2: a state that no eject of this device noted is never tied to a save by its file time ----------
