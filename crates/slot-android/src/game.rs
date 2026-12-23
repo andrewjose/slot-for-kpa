@@ -857,16 +857,14 @@ impl GameSession {
         }
         let root = storage.join("Saves");
         std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        let id = rom.file_stem().and_then(|v| v.to_str())
-            .filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_hexdigit()))
-            .ok_or_else(|| "Unsafe ROM cache file name".to_owned())?;
         // Canonical private layout matches RetroArch's per-core filenames.
-        // The opaque ROM URI hash is retained for internal cache / state-ring IDs.
         if rom_stem.is_empty() || rom_stem.chars().count() > 200 ||
             rom_stem == "." || rom_stem == ".." ||
             rom_stem.chars().any(|c| c == '/' || c == '\\' || c.is_control()) {
             return Err("Unsafe ROM save filename".into());
         }
+        // slot.'s own files (states, guards, Polaroids) follow the save name, not the ROM's address.
+        let id = &crate::save_names::private_id(which.as_str(), rom_stem);
         let solo_core_root = root.join(which.text());
         // Every Link attempt starts from live SOLO progress and gets a
         // unique private save timeline. Existing pre-a6 Multiplayer

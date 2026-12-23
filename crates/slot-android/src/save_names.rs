@@ -1,41 +1,32 @@
-//! Save names for ROMs that share a file stem.
+//! The name a game's saves go by: its ROM's file name without the extension, wherever the file is.
+//! The same name and system in any folder, on any device, is one game: one battery save, one set of
+//! states, one set of slot.'s own files ([`private_id`]). As in RetroArch.
 //!
-//! Saves, states, .nv/.mcr and .rtc are named by the ROM's file stem inside
-//! a core's folder (like RetroArch), so `Game.neo` in two ROM folders, or
-//! `Game.gb` and `Game.gba` (both in Saves/mGBA), used to share one save.
-//! The first game to launch with a stem keeps the plain name (existing saves
-//! are untouched); a later game with the same stem gets ` [xxxxxxxx]` (8 hex
-//! of its URI's SHA-256) appended. Only games whose saves can meet collide:
-//! the stems are compared within a save family (the cores that share save
-//! folders or carry saves between them, [`family`]), so `Tetris.gb` and
-//! `Tetris.nes` both keep their names and their existing saves.
+//! Two save families hold more than one system in one folder ([`systems`]): GB(C) and GBA, NES and
+//! FDS. There the first system to launch a name keeps it; another gets a tag, `Tetris [GBA]`. That is
+//! remembered in `Saves/SaveSystems.tsv` (`family<TAB>system<TAB>stem<TAB>save stem`).
 //!
-//! The decision is written to `Saves/SaveNames.tsv`
-//! (`family<TAB>uri<TAB>stem<TAB>save stem`, rewritten atomically), so it is
-//! stable across launches and independent of library order. Kotlin
-//! (`RetroArchStorage.target`) and the runtime both ask through [`resolve`],
-//! which gives the same answer.
+//! `Saves/SaveNames.tsv` (`family<TAB>uri<TAB>stem<TAB>save stem`) is what 3.2.0 and older kept per ROM
+//! address. A second ROM with a name got `Game [1a2b3c4d]` there. Such a game keeps that name until
+//! Library > Saves > Clean Up Save Names ([`plan`], [`apply`]); launches no longer write the file.
 //!
-//! A moved ROM (another folder, or another ROM folder chosen) has a new URI.
-//! After a complete library scan its row follows it ([`moves`], [`retarget_all`]),
-//! so it keeps its save name.
-//!
-//! Known limit: the registry cannot tell which of two same-stem ROMs made
-//! the saves that already exist under the plain name. Whichever launches
-//! first after the update keeps them.
+//! Known limit: which of two systems keeps the plain name is first come, so two devices can differ.
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 
+use crate::moved_files::{rom_id, sha256_hex, Index};
+
 const FILE: &str = "Saves/SaveNames.tsv";
+const SYSTEMS_FILE: &str = "Saves/SaveSystems.tsv";
 /// The longest save stem the runtime accepts is 200 characters.
 const MAX_STEM: usize = 200;
-const SUFFIX_CHARS: usize = 11; // " [" + 8 hex + "]"
-/// Rows from the first format (no family column) collide with every family.
+/// Rows from the first format (no family column) belong to an unknown family.
 const ANY_FAMILY: &str = "";
 
 static LOCK: Mutex<()> = Mutex::new(());
 
-/// One remembered decision.
+/// One remembered decision of 3.2.0 or older, or of Clean Up.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub family: String,
@@ -43,6 +34,19 @@ pub struct Row {
     pub stem: String,
     pub assigned: String,
 }
+
+/// The name a system has for a stem, in a family of several systems.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Claim {
+    pub family: String,
+    pub system: String,
+    pub stem: String,
+    pub assigned: String,
+}
+
+/// Both tables.
+#[derive(Default)]
+struct Tables { rows: Vec<Row>, claims: Vec<Claim> }
 
 /// The save family of a core, by its libretro key (`mgba`) or its RetroArch
 /// folder name (`mGBA`): cores that write into one folder (GB, GBC and GBA
@@ -63,32 +67,69 @@ pub fn family(core: &str) -> String {
     }.to_owned()
 }
 
-/// " [8 hex]" from the ROM's URI.
-pub fn suffix(uri: &str) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, uri.as_bytes());
-    let hex: String = digest.as_ref().iter().take(4).map(|b| format!("{b:02x}")).collect();
-    format!(" [{hex}]")
+/// The systems whose saves meet in a family, with their ROM extensions; empty for a family of one.
+fn systems(family: &str) -> &'static [(&'static str, &'static [&'static str])] {
+    match family {
+        "handheld" => &[("GB", &["gb", "gbc"]), ("GBA", &["gba"])],
+        "nes" => &[("NES", &["nes", "fc", "unf", "unif"]), ("FDS", &["fds", "qd"])],
+        _ => &[],
+    }
 }
 
-/// Pure decision. Returns the save stem and, when it is new, the row to
-/// remember.
-pub fn decide(rows: &[Row], family: &str, uri: &str, stem: &str) -> (String, Option<Row>) {
-    // One URI is one system: its own earlier answer stands.
-    if let Some(row) = rows.iter().find(|r| r.uri == uri && r.stem == stem) {
-        return (row.assigned.clone(), None);
-    }
+/// [`systems`]' name for a platform (`Platform::dir_name`, Kotlin's `Systems.GBA`); None when the
+/// family has one system or the platform is not of it.
+fn system_of(family: &str, platform: &str) -> Option<&'static str> {
+    let platform = if platform.eq_ignore_ascii_case("GBC") { "GB" } else { platform };
+    systems(family).iter().map(|(name, _)| *name).find(|name| name.eq_ignore_ascii_case(platform))
+}
+
+fn extension(uri: &str) -> String {
+    let name = uri.rsplit('/').next().unwrap_or(uri);
+    name.rsplit_once('.').map_or(String::new(), |(_, ext)| ext.to_ascii_lowercase())
+}
+
+/// The system a ROM address says it is, by its extension.
+fn system_of_uri(family: &str, uri: &str) -> Option<&'static str> {
+    let ext = extension(uri);
+    systems(family).iter().find(|(_, exts)| exts.contains(&ext.as_str())).map(|(name, _)| *name)
+}
+
+fn tagged(stem: &str, system: &str) -> String {
+    let tag = format!(" [{system}]");
+    let keep: String = stem.chars().take(MAX_STEM - tag.len()).collect();
+    keep + &tag
+}
+
+fn same_family(row_family: &str, family: &str) -> bool {
+    row_family == family || row_family == ANY_FAMILY
+}
+
+/// What an older version, or Clean Up, gave this very ROM.
+fn old_answer<'a>(rows: &'a [Row], family: &str, uri: &str, stem: &str) -> Option<&'a Row> {
+    rows.iter().find(|r| r.uri == uri && r.stem == stem && same_family(&r.family, family))
+}
+
+/// The name by the rule: the plain stem, or the system's tag when another system has that.
+fn by_rule(tables: &Tables, family: &str, platform: &str, stem: &str) -> String {
+    let Some(system) = system_of(family, platform) else { return stem.to_owned() };
     // Compared without case: the save folder may be case-insensitive.
     let lower = stem.to_lowercase();
-    let taken = rows.iter().any(|r| r.uri != uri
-        && (r.family == family || r.family == ANY_FAMILY)
-        && r.assigned.to_lowercase() == lower);
-    let assigned = if taken {
-        let keep: String = stem.chars().take(MAX_STEM - SUFFIX_CHARS).collect();
-        format!("{keep}{}", suffix(uri))
-    } else { stem.to_owned() };
-    (assigned.clone(), Some(Row {
-        family: family.to_owned(), uri: uri.to_owned(), stem: stem.to_owned(), assigned,
-    }))
+    if let Some(own) = tables.claims.iter().find(|c| c.family == family && c.system == system
+        && c.stem.to_lowercase() == lower) {
+        return own.assigned.clone();
+    }
+    let taken = tables.claims.iter().any(|c| c.family == family && c.system != system
+            && c.assigned.to_lowercase() == lower)
+        || tables.rows.iter().any(|r| same_family(&r.family, family)
+            && r.assigned.to_lowercase() == lower
+            && system_of_uri(family, &r.uri).is_some_and(|other| other != system));
+    if taken { tagged(stem, system) } else { stem.to_owned() }
+}
+
+/// The save name of the ROM at `uri`: the older answer, else the rule.
+fn decide(tables: &Tables, family: &str, platform: &str, uri: &str, stem: &str) -> String {
+    old_answer(&tables.rows, family, uri, stem).map_or_else(
+        || by_rule(tables, family, platform, stem), |row| row.assigned.clone())
 }
 
 /// Rows of either format; a line with any other number of fields (a torn
@@ -108,12 +149,35 @@ fn parse(text: &str) -> Vec<Row> {
     }).collect()
 }
 
-/// [`parse`] for the cleanup's JNI entry point.
-pub fn parse_rows(text: &str) -> Vec<Row> { parse(text) }
-
 fn render(rows: &[Row]) -> String {
     rows.iter().map(|r| format!("{}\t{}\t{}\t{}\n", r.family, r.uri, r.stem, r.assigned))
         .collect()
+}
+
+fn read_or_empty(path: &Path) -> std::io::Result<String> {
+    match std::fs::read_to_string(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        other => other,
+    }
+}
+
+/// Both tables; an error when one exists but cannot be read.
+fn read(storage: &Path) -> std::io::Result<Tables> {
+    let rows = parse(&read_or_empty(&storage.join(FILE))?);
+    let claims = read_or_empty(&storage.join(SYSTEMS_FILE))?.lines()
+        .filter_map(|line| match line.split('\t').collect::<Vec<_>>().as_slice() {
+            [family, system, stem, assigned] if !stem.is_empty() && !assigned.is_empty() =>
+                Some(Claim { family: (*family).into(), system: (*system).into(),
+                    stem: (*stem).into(), assigned: (*assigned).into() }),
+            _ => None,
+        }).collect();
+    Ok(Tables { rows, claims })
+}
+
+/// Rewritten whole through a temporary file: a crash leaves the old file or the new one.
+fn write(storage: &Path, file: &str, text: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(storage.join("Saves"))?;
+    slot_store::atomic_write(&storage.join(file), text.as_bytes())
 }
 
 fn clean(value: &str) -> bool {
@@ -125,348 +189,247 @@ fn askable(core: &str, uri: &str, stem: &str) -> bool {
     clean(uri) && clean(stem) && !core.contains(['\t', '\n', '\r'])
 }
 
-/// The save stem for `uri` (whose file stem is `stem`) run by `core` (its
-/// libretro key or RetroArch folder name). `storage` is the app's files
-/// folder. Never fails: on an I/O error it answers `stem` (the old
-/// behaviour) without remembering anything.
-pub fn resolve(storage: &Path, core: &str, uri: &str, stem: &str) -> String {
+/// The id slot.'s own files of a game go by (resume states, guards, Polaroids, links): one per save
+/// name, so every copy of a game, and a moved one, has the same. 64 hex, as the SHA-256 of the ROM's
+/// address was up to 3.2.0.
+pub fn private_id(core: &str, save_stem: &str) -> String {
+    sha256_hex(&format!("slot-save-name\n{}\n{save_stem}", family(core)))
+}
+
+/// The save name for the ROM at `uri` (whose file stem is `stem`, of `platform`) run by `core` (its
+/// libretro key or RetroArch folder name). `storage` is the app's files folder. A launch asks this: it
+/// remembers which system has the name, and brings along slot.'s own files that an older version kept
+/// under the ROM's address. Never fails: when the tables cannot be read it answers `stem`.
+pub fn resolve(storage: &Path, core: &str, platform: &str, uri: &str, stem: &str) -> String {
     // Odd names are rejected later by the launch checks; leave them as they are.
-    if !clean(uri) || !clean(stem) || core.contains(['\t', '\n', '\r']) {
-        return stem.to_owned();
-    }
+    if !askable(core, uri, stem) { return stem.to_owned(); }
     let family = family(core);
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let path = storage.join(FILE);
-    let mut rows = match std::fs::read_to_string(&path) {
-        Ok(text) => parse(&text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        // Unreadable: deciding without the rows could hand away a claimed name.
+    let mut tables = match read(storage) {
+        Ok(tables) => tables,
         Err(error) => {
             eprintln!("slot-konkr: save names unreadable: {error}");
             return stem.to_owned();
         }
     };
-    let (assigned, new) = decide(&rows, &family, uri, stem);
-    if let Some(row) = new {
-        rows.push(row);
-        // Rewritten whole through a temporary file: a crash leaves the old
-        // file or the new one, never a torn line.
-        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| slot_store::atomic_write(&path, render(&rows).as_bytes()));
-        if let Err(error) = written {
-            eprintln!("slot-konkr: save name not remembered: {error}");
-            return stem.to_owned();
+    let assigned = decide(&tables, &family, platform, uri, stem);
+    if let Some(system) = system_of(&family, platform) {
+        let claimed = tables.claims.iter().any(|c| c.family == family && c.system == system
+            && c.stem.to_lowercase() == stem.to_lowercase());
+        // Not a game that still has a coded name: its plain name is not its own yet.
+        if !claimed && (assigned == stem || assigned == tagged(stem, system)) {
+            tables.claims.push(Claim { family: family.clone(), system: system.into(),
+                stem: stem.into(), assigned: assigned.clone() });
+            let text: String = tables.claims.iter().map(|c| format!("{}\t{}\t{}\t{}\n",
+                c.family, c.system, c.stem, c.assigned)).collect();
+            if let Err(error) = write(storage, SYSTEMS_FILE, &text) {
+                eprintln!("slot-konkr: save name not remembered: {error}");
+            }
+        }
+    }
+    let new = private_id(core, &assigned);
+    if !Index::settled(storage, &new) {
+        let carried = Index::read(storage).and_then(|files| {
+            end_cut_off(&files, &tables.rows, &HashSet::from([family.as_str()]), &new)?;
+            if Index::settled(storage, &new) { return Ok(()); }
+            if files.is_empty(&new) { files.carry(&rom_id(uri), &new) } else { files.settle(&new) }
+        });
+        if let Err(error) = carried {
+            eprintln!("slot-konkr: private files of an older version not renamed: {error}");
         }
     }
     assigned
 }
 
-/// What [`resolve`] would answer for `uri`, without remembering anything:
-/// the stored save stem for this uri and stem, else the name a launch would
-/// give now (the plain stem, or the stem plus hash when another ROM of the
-/// family already holds it). Never writes `SaveNames.tsv`, never creates
-/// `Saves/`: only a real launch registers a game. On any read error it
-/// answers `stem`.
-pub fn peek(storage: &Path, core: &str, uri: &str, stem: &str) -> String {
-    if !clean(uri) || !clean(stem) || core.contains(['\t', '\n', '\r']) {
-        return stem.to_owned();
-    }
-    let family = family(core);
+/// What [`resolve`] would answer, without remembering or moving anything. For everything that is not
+/// a launch.
+pub fn peek(storage: &Path, core: &str, platform: &str, uri: &str, stem: &str) -> String {
+    if !askable(core, uri, stem) { return stem.to_owned(); }
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let rows = match std::fs::read_to_string(storage.join(FILE)) {
-        Ok(text) => parse(&text),
-        Err(_) => return stem.to_owned(),
-    };
-    decide(&rows, &family, uri, stem).0
+    read(storage).map_or_else(|_| stem.to_owned(),
+        |tables| decide(&tables, &family(core), platform, uri, stem))
 }
 
-// ---------------------------------------------------------------------------------------------
-// Cleanup of stale claims (3.0.19)
-// ---------------------------------------------------------------------------------------------
-
-/// A game of the library as the cleanup sees it: its save folder name (or core key), the
-/// ROM's document URI and its plain file stem (what `resolve` is asked with).
+/// A ROM of the library: its save folder name (or core key), its platform, its document URI and its
+/// plain file stem (what [`resolve`] is asked with). Every copy of a game is one.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LibEntry {
     pub core: String,
+    pub system: String,
     pub uri: String,
     pub stem: String,
 }
 
-/// One game that holds a hashed save name only because ROMs that are no longer in the
-/// library hold the plain one: giving it back needs the claimants' rows removed and this
-/// game's row pointed at the plain name.
+// ---------------------------------------------------------------------------------------------
+// slot.'s own files: from the ROM's address (3.2.0 and older) to the save name
+// ---------------------------------------------------------------------------------------------
+
+/// Ends a carry into `new` that was cut off. When the name it comes from is still in use, Clean Up
+/// was stopped before it switched the name, and nothing has been renamed yet: forgotten.
+fn end_cut_off(files: &Index, rows: &[Row], families: &HashSet<&str>, new: &str) -> std::io::Result<()> {
+    let Some(old) = files.cut_off(new) else { return Ok(()) };
+    let in_use = rows.iter().any(|r| families.iter().any(|family|
+        same_family(&r.family, family) && private_id(family, &r.assigned) == old));
+    if in_use { files.forget(new) } else { files.carry(&old, new) }
+}
+
+/// Renames slot.'s own files from the ROM's address to the save name, for every ROM of `library`; how
+/// many games had some. A name that has files, or was launched since, is left alone. Several copies
+/// with files: the newest file wins, the others stay where they are. Nothing is deleted.
+pub fn rekey(storage: &Path, library: &[LibEntry]) -> std::io::Result<usize> {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let tables = read(storage)?;
+    let files = Index::read(storage)?;
+    let families: Vec<String> = library.iter().map(|e| family(&e.core)).collect::<HashSet<_>>()
+        .into_iter().collect();
+    let families: HashSet<&str> = families.iter().map(String::as_str).collect();
+    for new in files.all_cut_off() { end_cut_off(&files, &tables.rows, &families, &new)?; }
+    // new id -> (the system, the ROMs' old ids)
+    let mut wanted: BTreeMap<String, Vec<(Option<&'static str>, String)>> = BTreeMap::new();
+    for entry in library {
+        if !askable(&entry.core, &entry.uri, &entry.stem) { continue; }
+        let old = rom_id(&entry.uri);
+        if files.is_empty(&old) { continue; }
+        let family = family(&entry.core);
+        let assigned = decide(&tables, &family, &entry.system, &entry.uri, &entry.stem);
+        wanted.entry(private_id(&entry.core, &assigned)).or_default()
+            .push((system_of(&family, &entry.system), old));
+    }
+    let mut count = 0;
+    for (new, from) in wanted {
+        // Two systems that would share the name: the launches decide which one has it.
+        if from.iter().any(|(system, _)| *system != from[0].0)
+            || Index::settled(storage, &new) || !files.is_empty(&new) { continue; }
+        let Some((_, old)) = from.iter().max_by_key(|(_, old)| files.newest(old)) else { continue };
+        files.carry(old, &new)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Clean Up Save Names: from a coded name (3.2.0 and older) to the name by the rule
+// ---------------------------------------------------------------------------------------------
+
+/// A save under a coded name, and the library game it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Fix {
     pub family: String,
+    /// The library game.
     pub uri: String,
+    /// The ROM the row was written for: the same, or one that is no longer in the library.
+    pub row_uri: String,
     pub stem: String,
-    /// The name the game's saves have now ("Game [1a2b3c4d]").
+    /// The name the saves have now ("Game [1a2b3c4d]").
     pub hashed: String,
-    /// The name they get back (the plain stem).
+    /// The name they get: the plain stem, or the system's tag.
     pub plain: String,
-    /// URIs of the stale ROMs whose rows hold `plain`; every one is absent from the library.
-    pub stale: Vec<String>,
+    /// slot. has files of its own (a resume state, Polaroids) under `plain` already.
+    #[serde(default)]
+    pub taken: bool,
+    /// For [`apply`]: the saves under `hashed` are the ones that go on, so slot.'s own files go along.
+    #[serde(default)]
+    pub coded_wins: bool,
 }
 
-fn same_family(row_family: &str, family: &str) -> bool {
-    row_family == family || row_family == ANY_FAMILY
+/// Whether `value` is a name 3.2.0 or older gave a second ROM: the stem and 8 hex of its address.
+fn coded(row: &Row) -> bool {
+    row.assigned.strip_suffix(']').and_then(|s| s.rsplit_once(" [")).is_some_and(|(_, code)|
+        code.len() == 8 && code.bytes().all(|b| b.is_ascii_hexdigit())) && row.assigned != row.stem
 }
 
-/// Pure plan. A fix is offered for a library game only when its own row says it was given a
-/// suffix, and EVERY row that holds the plain name in its family belongs to a ROM that is
-/// not in `library`. A game whose plain name is held by a ROM that is still in the library
-/// is left alone, as is a plain name two library games would both want (ambiguous).
-pub fn plan(rows: &[Row], library: &[LibEntry]) -> Vec<Fix> {
-    let live: std::collections::HashSet<&str> = library.iter().map(|e| e.uri.as_str()).collect();
-    let mut fixes: Vec<Fix> = Vec::new();
-    for entry in library {
-        if !clean(&entry.uri) || !clean(&entry.stem) || entry.core.contains(['\t', '\n', '\r']) {
-            continue;
-        }
-        let family = family(&entry.core);
-        let Some(own) = rows.iter().find(|r| r.uri == entry.uri && r.stem == entry.stem
-            && same_family(&r.family, &family)) else { continue };
-        if own.assigned == entry.stem { continue; }
-        let lower = entry.stem.to_lowercase();
-        let holders: Vec<&Row> = rows.iter().filter(|r| r.uri != entry.uri
-            && same_family(&r.family, &family) && r.assigned.to_lowercase() == lower).collect();
-        if holders.is_empty() || holders.iter().any(|r| live.contains(r.uri.as_str())) {
-            continue;
-        }
-        let mut stale: Vec<String> = holders.iter().map(|r| r.uri.clone()).collect();
-        stale.sort();
-        stale.dedup();
-        fixes.push(Fix {
-            family: family.clone(), uri: entry.uri.clone(), stem: entry.stem.clone(),
-            hashed: own.assigned.clone(), plain: entry.stem.clone(), stale,
-        });
-    }
-    // Two library games that would both take the same plain name: neither does.
-    let mut seen: std::collections::HashMap<(String, String), usize> = std::collections::HashMap::new();
-    for f in &fixes {
-        *seen.entry((family(&f.family), f.plain.to_lowercase())).or_default() += 1;
-    }
-    fixes.retain(|f| seen[&(family(&f.family), f.plain.to_lowercase())] == 1);
-    fixes
-}
-
-/// Applies fixes the caller has already made safe (the saves are copied to the plain name):
-/// under the registry lock it re-reads the rows, checks each fix still holds, removes the
-/// stale claimants' rows and points the game's row at the plain name, then rewrites the
-/// file once, atomically. Returns the URIs of the games that were changed. A fix whose rows
-/// changed in the meantime is skipped, never forced.
-pub fn apply(storage: &Path, fixes: &[Fix]) -> Result<Vec<String>, String> {
-    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let path = storage.join(FILE);
-    let mut rows = parse(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?);
-    let mut done = Vec::new();
-    for fix in fixes {
-        let lower = fix.plain.to_lowercase();
-        // `fix.family` is the game's family (not its row's column, which is empty in a 3-column row).
-        let fam = family(&fix.family);
-        let Some(own) = rows.iter().position(|r| r.uri == fix.uri && r.stem == fix.stem
-            && r.assigned == fix.hashed && same_family(&r.family, &fam)) else { continue };
-        let holders: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| r.uri != fix.uri
-            && same_family(&r.family, &fam) && r.assigned.to_lowercase() == lower)
-            .map(|(i, _)| i).collect();
-        if holders.is_empty() || holders.iter().any(|&i| !fix.stale.contains(&rows[i].uri)) {
-            continue;
-        }
-        rows[own].assigned = fix.plain.clone();
-        for &i in holders.iter().rev() { rows.remove(i); }
-        done.push(fix.uri.clone());
-    }
-    if done.is_empty() { return Ok(done); }
-    slot_store::atomic_write(&path, render(&rows).as_bytes()).map_err(|e| e.to_string())?;
-    Ok(done)
-}
-
-// ---------------------------------------------------------------------------------------------
-// A moved ROM keeps its save name
-// ---------------------------------------------------------------------------------------------
-
-/// A row that belongs to `new_uri` now: the ROM at `old_uri` is no longer in the library.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Move {
-    pub core: String,
-    pub stem: String,
-    pub old_uri: String,
-    pub new_uri: String,
-}
-
-/// Pure plan, from the rows and a COMPLETE library (`stem`: the plain stem). A move is offered for a
-/// game with no row when exactly one library ROM of its family has the stem (without case) and exactly
-/// one row of that family and stem belongs to a URI that is not in the library. Anything else is
-/// left to [`resolve`]. The caller still has to decide that the old ROM is really gone.
-pub fn moves(rows: &[Row], library: &[LibEntry]) -> Vec<Move> {
-    let live: std::collections::HashSet<&str> = library.iter().map(|e| e.uri.as_str()).collect();
-    let mut out: Vec<Move> = Vec::new();
-    for entry in library {
-        if !askable(&entry.core, &entry.uri, &entry.stem)
-            || rows.iter().any(|r| r.uri == entry.uri && r.stem == entry.stem) {
-            continue;
-        }
-        let family = family(&entry.core);
-        let lower = entry.stem.to_lowercase();
-        if library.iter().any(|other| other.uri != entry.uri
-            && self::family(&other.core) == family && other.stem.to_lowercase() == lower) {
-            continue;
-        }
-        let gone: Vec<&Row> = rows.iter().filter(|r| r.stem == entry.stem
-            && same_family(&r.family, &family) && !live.contains(r.uri.as_str())).collect();
-        if let [row] = gone.as_slice() {
-            out.push(Move { core: entry.core.clone(), stem: entry.stem.clone(),
-                old_uri: row.uri.clone(), new_uri: entry.uri.clone() });
+/// Pure plan: every library ROM whose own row has a coded name, then every coded row whose ROM is no
+/// longer in the library but whose name and system a library game has: that save is that game's. One
+/// fix for each target name; the next run finds the others.
+fn fixes(tables: &Tables, library: &[LibEntry]) -> Vec<Fix> {
+    let live: HashSet<&str> = library.iter().map(|e| e.uri.as_str()).collect();
+    let coded: Vec<&Row> = tables.rows.iter().filter(|r| coded(r)).collect();
+    let mut out: Vec<Fix> = Vec::new();
+    let mut targets = HashSet::new();
+    for orphans in [false, true] {
+        for entry in library.iter().filter(|e| askable(&e.core, &e.uri, &e.stem)) {
+            let family = family(&entry.core);
+            for row in coded.iter().filter(|r| r.stem == entry.stem && same_family(&r.family, &family)) {
+                let belongs = if !orphans { row.uri == entry.uri } else {
+                    !live.contains(row.uri.as_str())
+                        && (row.family != ANY_FAMILY || extension(&row.uri) == extension(&entry.uri))
+                        && (systems(&family).is_empty() || system_of_uri(&family, &row.uri)
+                            .is_some_and(|system| Some(system) == system_of(&family, &entry.system)))
+                };
+                let plain = by_rule(tables, &family, &entry.system, &entry.stem);
+                if !belongs || plain == row.assigned
+                    || !targets.insert((family.clone(), plain.to_lowercase())) { continue; }
+                out.push(Fix { family: family.clone(), uri: entry.uri.clone(), row_uri: row.uri.clone(),
+                    stem: row.stem.clone(), hashed: row.assigned.clone(), plain,
+                    taken: false, coded_wins: false });
+            }
         }
     }
-    // A row without a family could be claimed by games of two systems: by neither.
-    let claims = out.clone();
-    out.retain(|m| claims.iter().filter(|o| o.old_uri == m.old_uri && o.stem == m.stem).count() == 1);
     out
 }
 
-/// [`moves`] over the stored registry; nothing when it cannot be read. Never writes.
-pub fn planned_moves(storage: &Path, library: &[LibEntry]) -> Vec<Move> {
+/// [`fixes`] over the stored tables. A row of a ROM that is gone is only offered when something was
+/// saved under its name. Never writes.
+pub fn plan(storage: &Path, library: &[LibEntry]) -> std::io::Result<Vec<Fix>> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    match std::fs::read_to_string(storage.join(FILE)) {
-        Ok(text) => moves(&parse(&text), library),
-        Err(_) => Vec::new(),
-    }
+    let tables = read(storage)?;
+    let files = Index::read(storage)?;
+    let used = |fix: &Fix| !files.is_empty(&private_id(&fix.family, &fix.hashed))
+        || !files.is_empty(&rom_id(&fix.row_uri)) || files.saved_as(&fix.hashed);
+    // Unused rows go first: they must not stand before another save for the same name.
+    let tables = Tables { claims: tables.claims, rows: tables.rows.into_iter().filter(|row|
+        !coded(row) || library.iter().any(|e| e.uri == row.uri) || {
+            let family = if row.family == ANY_FAMILY { library.iter()
+                .find(|e| e.stem == row.stem).map_or(String::new(), |e| self::family(&e.core))
+            } else { row.family.clone() };
+            used(&Fix { family, uri: String::new(), row_uri: row.uri.clone(), stem: String::new(),
+                hashed: row.assigned.clone(), plain: String::new(), taken: false, coded_wins: false })
+        }).collect() };
+    let mut out = fixes(&tables, library);
+    for fix in &mut out { fix.taken = !files.is_empty(&private_id(&fix.family, &fix.plain)); }
+    Ok(out)
 }
 
-/// Gives each `old_uri`'s row (of its family and stem) to `new_uri`, keeping its save name, and
-/// moves the private files kept under the ROM's id with it ([`crate::moved_files`]); the saves
-/// themselves stay. One write for all. The answers are in the order of `moves`: false, with nothing
-/// changed, when `new_uri` has a row for the stem, when there is no such row, when a third row of
-/// the family holds the name, or on any read or write error.
-pub fn retarget_all(storage: &Path, moves: &[Move]) -> Vec<bool> {
-    let mut done = vec![false; moves.len()];
+/// Switches the names of fixes whose saves the caller has already copied to `plain`; the `uri`s that
+/// were changed. A fix whose row changed in the meantime is skipped, never forced. Where the coded
+/// save won, slot.'s own files go to the new name with it, and what was there is set aside.
+pub fn apply(storage: &Path, fixes: &[Fix]) -> std::io::Result<Vec<String>> {
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let path = storage.join(FILE);
-    let Ok(text) = std::fs::read_to_string(&path) else { return done };
-    let mut rows = parse(&text);
-    let files = match crate::moved_files::Index::read(storage) {
-        Ok(files) => files,
-        Err(error) => {
-            eprintln!("slot-konkr: private files unreadable, no save name moved: {error}");
-            return done;
+    let mut rows = parse(&std::fs::read_to_string(storage.join(FILE))?);
+    let mut done = Vec::new();
+    for fix in fixes {
+        if !clean(&fix.plain) { continue; }
+        let Some(own) = rows.iter().position(|r| r.uri == fix.row_uri && r.stem == fix.stem
+            && r.assigned == fix.hashed && same_family(&r.family, &fix.family)) else { continue };
+        let new = private_id(&fix.family, &fix.plain);
+        let mut old = private_id(&fix.family, &fix.hashed);
+        let files = Index::read(storage)?;
+        if files.is_empty(&old) { old = rom_id(&fix.row_uri); }
+        // Noted before the name is switched and renamed after: see `end_cut_off`.
+        if fix.coded_wins {
+            if let Err(error) = files.begin(&old, &new) {
+                eprintln!("slot-konkr: {} not cleaned up: {error}", fix.hashed);
+                continue;
+            }
         }
-    };
-    for (n, Move { core, stem, old_uri, new_uri }) in moves.iter().enumerate() {
-        let Some(own) = retargetable(&rows, core, old_uri, new_uri, stem) else { continue };
-        // The files first: a row without its guards could resume a state older than the save.
-        if let Err(error) = files.carry(old_uri, new_uri) {
-            eprintln!("slot-konkr: private files of a moved ROM not moved: {error}");
-            continue;
+        rows[own].assigned = fix.plain.clone();
+        if let Err(error) = write(storage, FILE, &render(&rows)) {
+            let _ = files.forget(&new);
+            return if done.is_empty() { Err(error) } else { Ok(done) };
         }
-        rows[own].uri = new_uri.clone();
-        done[n] = true;
+        if fix.coded_wins {
+            if let Err(error) = files.carry(&old, &new) {
+                eprintln!("slot-konkr: private files of a cleaned up name not renamed yet: {error}");
+            }
+        }
+        done.push(fix.uri.clone());
     }
-    let moved = || moves.iter().zip(&done).filter(|(_, done)| **done).map(|(m, _)| m);
-    if moved().next().is_none() { return done; }
-    if let Err(error) = slot_store::atomic_write(&path, render(&rows).as_bytes()) {
-        // The next scan ends it: the carried files are noted, the rows are as they were.
-        eprintln!("slot-konkr: moved save names not remembered: {error}");
-        return vec![false; moves.len()];
-    }
-    for m in moved() { files.finish(&m.new_uri); }
-    done
-}
-
-/// The row that may move, by its index.
-fn retargetable(rows: &[Row], core: &str, old_uri: &str, new_uri: &str, stem: &str) -> Option<usize> {
-    if !askable(core, old_uri, stem) || !clean(new_uri)
-        || rows.iter().any(|r| r.uri == new_uri && r.stem == stem) {
-        return None;
-    }
-    let family = family(core);
-    let own = rows.iter().position(|r| r.uri == old_uri && r.stem == stem
-        && same_family(&r.family, &family))?;
-    let lower = rows[own].assigned.to_lowercase();
-    // A row without a family (first format) meets every family.
-    let all = rows[own].family == ANY_FAMILY;
-    let held = rows.iter().enumerate().any(|(i, r)| i != own
-        && (all || same_family(&r.family, &family)) && r.assigned.to_lowercase() == lower);
-    (!held).then_some(own)
+    Ok(done)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn first_game_keeps_the_plain_name_second_gets_suffix() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = resolve(dir.path(), "geolith", "content://a/Game.neo", "Game");
-        let b = resolve(dir.path(), "geolith", "content://b/Game.neo", "Game");
-        assert_eq!(a, "Game");
-        assert_ne!(b, "Game");
-        assert!(b.starts_with("Game [") && b.ends_with(']'), "{b}");
-        assert_eq!(b.len(), "Game".len() + SUFFIX_CHARS);
-    }
-
-    #[test]
-    fn stable_across_launches_and_order() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = resolve(dir.path(), "geolith", "content://a/Game.neo", "Game");
-        let b = resolve(dir.path(), "geolith", "content://b/Game.neo", "Game");
-        // Asking again, in the other order, changes nothing.
-        assert_eq!(resolve(dir.path(), "geolith", "content://b/Game.neo", "Game"), b);
-        assert_eq!(resolve(dir.path(), "geolith", "content://a/Game.neo", "Game"), a);
-        assert_eq!(b, format!("Game{}", suffix("content://b/Game.neo")));
-    }
-
-    #[test]
-    fn unique_stems_are_untouched() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(resolve(dir.path(), "geolith", "content://a/One", "One"), "One");
-        assert_eq!(resolve(dir.path(), "geolith", "content://a/Two", "Two"), "Two");
-        assert_eq!(resolve(dir.path(), "geolith", "content://a/One", "One"), "One");
-    }
-
-    #[test]
-    fn case_only_difference_collides() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(resolve(dir.path(), "geolith", "content://a/x", "Game"), "Game");
-        assert_ne!(resolve(dir.path(), "geolith", "content://b/x", "GAME"), "GAME");
-    }
-
-    #[test]
-    fn long_stems_stay_within_the_limit() {
-        let stem = "x".repeat(200);
-        let rows = vec![Row { family: "nes".into(), uri: "u1".into(),
-            stem: stem.clone(), assigned: stem.clone() }];
-        let (assigned, _) = decide(&rows, "nes", "u2", &stem);
-        assert_eq!(assigned.chars().count(), 200);
-    }
-
-    #[test]
-    fn unwritable_storage_falls_back_to_the_plain_stem() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("blocker");
-        std::fs::write(&file, b"x").unwrap();
-        // Saves/ would have to live under a regular file.
-        assert_eq!(resolve(&file, "geolith", "content://a", "Game"), "Game");
-    }
-
-    #[test]
-    fn same_uri_with_a_new_stem_is_a_new_claim() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(resolve(dir.path(), "geolith", "content://a", "Old"), "Old");
-        assert_eq!(resolve(dir.path(), "geolith", "content://a", "New"), "New");
-        assert_eq!(resolve(dir.path(), "geolith", "content://a", "Old"), "Old");
-    }
-
-    #[test]
-    fn other_systems_keep_their_names() {
-        // Saves/FCEUmm/Tetris.srm and Saves/mGBA/Tetris.srm never meet.
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(resolve(dir.path(), "gambatte", "content://a/Tetris.gb", "Tetris"), "Tetris");
-        assert_eq!(resolve(dir.path(), "FCEUmm", "content://a/Tetris.nes", "Tetris"), "Tetris");
-        // GB and GBA share mGBA's folder: they do meet.
-        assert_ne!(resolve(dir.path(), "mGBA", "content://a/Tetris.gba", "Tetris"), "Tetris");
-    }
 
     #[test]
     fn kotlin_folder_names_and_native_keys_agree() {
@@ -482,291 +445,313 @@ mod tests {
         assert_ne!(family("snes9x"), family("fceumm"));
     }
 
+    fn dir() -> tempfile::TempDir { tempfile::tempdir().unwrap() }
+    fn put(root: &Path, name: &str, text: &str) {
+        std::fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+        std::fs::write(root.join(name), text).unwrap();
+    }
+    fn get(root: &Path, name: &str) -> Option<String> { std::fs::read_to_string(root.join(name)).ok() }
+    fn lib(core: &str, system: &str, uri: &str, stem: &str) -> LibEntry {
+        LibEntry { core: core.into(), system: system.into(), uri: uri.into(), stem: stem.into() }
+    }
+    fn state(id: &str) -> String { format!("Saves/{id}.mgba.state") }
+    const CODED: &str = "Game [11223344]";
+
     #[test]
-    fn first_format_rows_still_count_and_torn_lines_are_skipped() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("Saves")).unwrap();
-        std::fs::write(dir.path().join(FILE),
-            "content://a\tGame\tGame\ncontent://c\tTorn").unwrap();
-        assert_eq!(resolve(dir.path(), "geolith", "content://a", "Game"), "Game");
-        assert_ne!(resolve(dir.path(), "fceumm", "content://b", "Game"), "Game");
-        let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert!(text.ends_with('\n') && !text.contains("Torn"), "{text}");
-        assert_eq!(parse(&text).len(), 2);
+    fn one_name_in_two_folders_is_one_save_and_nothing_is_stored() {
+        let dir = dir();
+        for (core, system, ext) in [("geolith", "NEOGEO", "neo"), ("Snes9x", "SNES", "sfc"), ("snes9x", "SNES", "smc")] {
+            for folder in ["a", "b"] {
+                let uri = format!("content://{folder}/Game.{ext}");
+                assert_eq!(resolve(dir.path(), core, system, &uri, "Game"), "Game");
+                assert_eq!(peek(dir.path(), core, system, &uri, "Game"), "Game");
+            }
+        }
+        assert!(!dir.path().join(FILE).exists() && !dir.path().join(SYSTEMS_FILE).exists());
     }
 
     #[test]
-    fn peek_never_writes_the_registry() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(peek(dir.path(), "geolith", "content://a/Game.neo", "Game"), "Game");
+    fn the_second_system_in_a_folder_gets_its_tag() {
+        for (first, second, tag) in [(("GB", "gb"), ("GBA", "gba"), "Tetris [GBA]"),
+            (("GBA", "gba"), ("GB", "gb"), "Tetris [GB]"), (("GBA", "gba"), ("GBC", "gbc"), "Tetris [GB]")] {
+            let dir = dir();
+            let ask = |(system, ext): (&str, &str), folder: &str|
+                resolve(dir.path(), "mGBA", system, &format!("content://{folder}/Tetris.{ext}"), "Tetris");
+            assert_eq!(ask(first, "a"), "Tetris");
+            assert_eq!(ask(second, "a"), tag);
+            // The same in another folder, with another case, and again.
+            assert_eq!(ask(second, "b"), tag);
+            assert_eq!(ask(first, "b"), "Tetris");
+            assert_eq!(resolve(dir.path(), "gpSP", second.0, "x", "TETRIS"), tag);
+        }
+        let dir = dir();
+        assert_eq!(resolve(dir.path(), "fceumm", "FDS", "a/Zelda.fds", "Zelda"), "Zelda");
+        assert_eq!(resolve(dir.path(), "Nestopia", "NES", "a/Zelda.nes", "Zelda"), "Zelda [NES]");
+        assert_eq!(get(dir.path(), SYSTEMS_FILE).unwrap(),
+            "nes\tFDS\tZelda\tZelda\nnes\tNES\tZelda\tZelda [NES]\n");
+        // Another family's name does not meet these.
+        assert_eq!(resolve(dir.path(), "mGBA", "GB", "a/Zelda.gb", "Zelda"), "Zelda");
+    }
+
+    #[test]
+    fn gb_and_gbc_are_one_system() {
+        let dir = dir();
+        assert_eq!(resolve(dir.path(), "mGBA", "GB", "a/Game.gb", "Game"), "Game");
+        assert_eq!(resolve(dir.path(), "Gambatte", "GBC", "a/Game.gbc", "Game"), "Game");
+    }
+
+    #[test]
+    fn a_tag_stays_within_the_limit() {
+        let dir = dir();
+        let stem = "x".repeat(200);
+        resolve(dir.path(), "mGBA", "GB", "a.gb", &stem);
+        let tag = resolve(dir.path(), "mGBA", "GBA", "a.gba", &stem);
+        assert!(tag.chars().count() == 200 && tag.ends_with(" [GBA]"), "{tag}");
+    }
+
+    #[test]
+    fn peek_writes_nothing_and_answers_as_a_launch() {
+        let dir = dir();
+        assert_eq!(peek(dir.path(), "mGBA", "GB", "a.gb", "Game"), "Game");
         assert!(!dir.path().join("Saves").exists());
-        assert_eq!(resolve(dir.path(), "geolith", "content://a/Game.neo", "Game"), "Game");
-        let before = std::fs::read(dir.path().join(FILE)).unwrap();
-        // Unregistered games, colliding or not: still nothing written.
-        peek(dir.path(), "geolith", "content://b/Game.neo", "Game");
-        peek(dir.path(), "geolith", "content://c/Other.neo", "Other");
-        assert_eq!(std::fs::read(dir.path().join(FILE)).unwrap(), before);
+        resolve(dir.path(), "mGBA", "GB", "a.gb", "Game");
+        let before = get(dir.path(), SYSTEMS_FILE);
+        assert_eq!(peek(dir.path(), "mGBA", "GBA", "a.gba", "Game"), "Game [GBA]");
+        assert_eq!(get(dir.path(), SYSTEMS_FILE), before);
     }
 
     #[test]
-    fn peek_matches_resolve_for_registered_rows() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = resolve(dir.path(), "geolith", "content://a/Game.neo", "Game");
-        let b = resolve(dir.path(), "geolith", "content://b/Game.neo", "Game");
-        assert_eq!(peek(dir.path(), "geolith", "content://a/Game.neo", "Game"), a);
-        assert_eq!(peek(dir.path(), "geolith", "content://b/Game.neo", "Game"), b);
-        assert_ne!(a, b);
+    fn older_answers_stand_and_older_rows_are_never_rewritten() {
+        let dir = dir();
+        let old = format!("handheld\tcontent://a/Game.gb\tGame\tGame\nhandheld\tcontent://b/Game.gb\tGame\t{CODED}\ntorn\tline\n");
+        put(dir.path(), FILE, &old);
+        assert_eq!(resolve(dir.path(), "mGBA", "GB", "content://b/Game.gb", "Game"), CODED);
+        // The older plain row of a .gb is the other system for a .gba, before any launch.
+        assert_eq!(resolve(dir.path(), "mGBA", "GBA", "content://a/Game.gba", "Game"), "Game [GBA]");
+        // A third copy is the plain game.
+        assert_eq!(resolve(dir.path(), "mGBA", "GB", "content://c/Game.gb", "Game"), "Game");
+        assert_eq!(resolve(dir.path(), "mGBA", "GB", "content://a/Game.gb", "Game"), "Game");
+        assert_eq!(get(dir.path(), FILE).unwrap(), old);
     }
 
     #[test]
-    fn peek_of_an_unregistered_stem_is_the_plain_stem() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(peek(dir.path(), "mGBA", "content://a/Zelda.gba", "Zelda"), "Zelda");
-        resolve(dir.path(), "mGBA", "content://a/Zelda.gba", "Zelda");
-        assert_eq!(peek(dir.path(), "FCEUmm", "content://n/Other.nes", "Other"), "Other");
-        // Another family's stem does not meet it.
-        assert_eq!(peek(dir.path(), "FCEUmm", "content://n/Zelda.nes", "Zelda"), "Zelda");
-        // The same family would get the hash at launch, and peek says so.
-        assert_eq!(peek(dir.path(), "Gambatte", "content://g/Zelda.gb", "Zelda"),
-            format!("Zelda{}", suffix("content://g/Zelda.gb")));
-    }
-
-    fn lib(core: &str, uri: &str, stem: &str) -> LibEntry {
-        LibEntry { core: core.into(), uri: uri.into(), stem: stem.into() }
-    }
-
-    /// Old ROM claimed "Game", it is gone, the ROM now in the library got "Game [hash]".
-    fn stale_setup(dir: &Path) -> (String, String) {
-        let old = resolve(dir, "mGBA", "content://old/Game.gba", "Game");
-        let new = resolve(dir, "mGBA", "content://new/Game.gba", "Game");
-        (old, new)
+    fn a_launch_of_an_older_plain_row_claims_the_name() {
+        let dir = dir();
+        // A .zip does not say which system it is; the launch does.
+        put(dir.path(), FILE, "handheld\ta/Game.zip\tGame\tGame\n");
+        assert_eq!(peek(dir.path(), "mGBA", "GBA", "a/Game.gba", "Game"), "Game");
+        assert_eq!(resolve(dir.path(), "mGBA", "GB", "a/Game.zip", "Game"), "Game");
+        assert_eq!(resolve(dir.path(), "mGBA", "GBA", "a/Game.gba", "Game"), "Game [GBA]");
     }
 
     #[test]
-    fn cleanup_plan_hands_the_plain_name_back_when_the_claimant_is_gone() {
-        let dir = tempfile::tempdir().unwrap();
-        let (old, new) = stale_setup(dir.path());
-        assert_eq!(old, "Game");
-        assert_ne!(new, "Game");
-        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
-        let fixes = plan(&rows, &[lib("mGBA", "content://new/Game.gba", "Game")]);
-        assert_eq!(fixes.len(), 1);
-        assert_eq!(fixes[0].hashed, new);
-        assert_eq!(fixes[0].plain, "Game");
-        assert_eq!(fixes[0].stale, vec!["content://old/Game.gba".to_string()]);
+    fn three_column_rows_count() {
+        let dir = dir();
+        put(dir.path(), FILE, "a/Game.gb\tGame\tGame\nb/Game.gb\tGame\tGame [11223344]\n");
+        assert_eq!(peek(dir.path(), "mGBA", "GB", "b/Game.gb", "Game"), CODED);
+        assert_eq!(peek(dir.path(), "mGBA", "GBA", "a/Game.gba", "Game"), "Game [GBA]");
+        // A .gb row says nothing in a family without that system.
+        assert_eq!(peek(dir.path(), "FCEUmm", "NES", "a/Game.nes", "Game"), "Game");
     }
 
     #[test]
-    fn cleanup_plan_leaves_games_alone_while_the_claimant_is_still_in_the_library() {
-        let dir = tempfile::tempdir().unwrap();
-        stale_setup(dir.path());
-        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
-        let both = [lib("mGBA", "content://old/Game.gba", "Game"), lib("mGBA", "content://new/Game.gba", "Game")];
-        assert!(plan(&rows, &both).is_empty());
+    fn an_unreadable_table_or_storage_answers_the_stem() {
+        let dir = dir();
+        std::fs::create_dir_all(dir.path().join(FILE)).unwrap();
+        assert_eq!(resolve(dir.path(), "mGBA", "GB", "a.gb", "Game"), "Game");
+        assert!(!dir.path().join(SYSTEMS_FILE).exists());
+        let file = dir.path().join("blocker");
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(resolve(&file, "geolith", "NEOGEO", "a", "Game"), "Game");
+        assert_eq!(resolve(dir.path(), "geolith", "NEOGEO", "a\tb", "Game"), "Game");
     }
 
     #[test]
-    fn cleanup_plan_ignores_plain_games_other_families_and_case() {
-        let dir = tempfile::tempdir().unwrap();
-        // A NES row holding "Game" never blocks a handheld game: not a claimant at all.
-        resolve(dir.path(), "FCEUmm", "content://nes/Game.nes", "Game");
-        let hashed = resolve(dir.path(), "mGBA", "content://a/Game.gba", "Game");
-        assert_eq!(hashed, "Game");
-        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
-        assert!(plan(&rows, &[lib("mGBA", "content://a/Game.gba", "Game")]).is_empty());
-        // A case-only claimant counts, like decide().
-        let d2 = tempfile::tempdir().unwrap();
-        resolve(d2.path(), "mGBA", "content://old/GAME.gba", "GAME");
-        let h = resolve(d2.path(), "mGBA", "content://new/Game.gba", "Game");
-        assert_ne!(h, "Game");
-        let rows = parse(&std::fs::read_to_string(d2.path().join(FILE)).unwrap());
-        assert_eq!(plan(&rows, &[lib("mGBA", "content://new/Game.gba", "Game")]).len(), 1);
+    fn the_private_id_follows_the_save_name() {
+        let id = private_id("mGBA", "Game");
+        assert_eq!(id, sha256_hex("slot-save-name\nhandheld\nGame"));
+        assert_eq!(id, private_id("gpsp", "Game"));
+        for other in [private_id("mgba", CODED), private_id("mgba", "Game [GBA]"), private_id("FCEUmm", "Game")] {
+            assert_ne!(id, other);
+        }
+        assert!(id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()));
     }
 
     #[test]
-    fn cleanup_plan_skips_a_name_two_library_games_would_both_take() {
-        let dir = tempfile::tempdir().unwrap();
-        resolve(dir.path(), "mGBA", "content://old/Game.gba", "Game");
-        resolve(dir.path(), "mGBA", "content://b/Game.gba", "Game");
-        resolve(dir.path(), "mGBA", "content://c/Game.gba", "Game");
-        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
-        let library = [lib("mGBA", "content://b/Game.gba", "Game"), lib("mGBA", "content://c/Game.gba", "Game")];
-        assert!(plan(&rows, &library).is_empty());
+    fn rekey_renames_once_and_only_to_an_empty_name() {
+        let dir = dir();
+        let root = dir.path();
+        put(root, FILE, &format!("handheld\tb\tGame\t{CODED}\n"));
+        put(root, &state(&rom_id("a")), "plain");
+        put(root, &state(&rom_id("b")), "coded");
+        put(root, &state(&rom_id("c")), "old");
+        put(root, &state(&private_id("mGBA", "Taken")), "new");
+        let library = [lib("mGBA", "GBA", "a", "Game"), lib("gpSP", "GBA", "b", "Game"), lib("mGBA", "GBA", "c", "Taken")];
+        assert_eq!(rekey(root, &library).unwrap(), 2);
+        assert_eq!(get(root, &state(&private_id("mGBA", "Game"))).unwrap(), "plain");
+        assert_eq!(get(root, &state(&private_id("mGBA", CODED))).unwrap(), "coded");
+        assert_eq!(get(root, &state(&private_id("mGBA", "Taken"))).unwrap(), "new");
+        assert_eq!(get(root, &state(&rom_id("c"))).unwrap(), "old");
+        assert_eq!(rekey(root, &library).unwrap(), 0);
     }
 
     #[test]
-    fn cleanup_apply_rewrites_rows_and_is_idempotent() {
-        let dir = tempfile::tempdir().unwrap();
-        let (_, new) = stale_setup(dir.path());
-        resolve(dir.path(), "FCEUmm", "content://nes/Zelda.nes", "Zelda");
-        let library = [lib("mGBA", "content://new/Game.gba", "Game")];
-        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
-        let fixes = plan(&rows, &library);
-        assert_eq!(apply(dir.path(), &fixes).unwrap(), vec!["content://new/Game.gba".to_string()]);
-        assert_eq!(resolve(dir.path(), "mGBA", "content://new/Game.gba", "Game"), "Game");
-        // The old ROM's row is gone; unrelated rows stay.
-        let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert!(!text.contains("content://old/"), "{text}");
-        assert!(text.contains("content://nes/Zelda.nes") && !text.contains(&new), "{text}");
-        // Second run: nothing to plan, nothing to apply.
-        let rows = parse(&text);
-        assert!(plan(&rows, &library).is_empty());
-        assert!(apply(dir.path(), &fixes).unwrap().is_empty());
-        assert_eq!(std::fs::read_to_string(dir.path().join(FILE)).unwrap(), text);
+    fn of_two_copies_the_newest_is_taken_and_the_other_never_comes_back() {
+        let dir = dir();
+        let root = dir.path();
+        put(root, &state(&rom_id("b")), "newer");
+        put(root, &state(&rom_id("a")), "older");
+        std::fs::File::options().write(true).open(root.join(state(&rom_id("a")))).unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
+        let library = [lib("mGBA", "GBA", "a", "Game"), lib("mGBA", "GBA", "b", "Game")];
+        assert_eq!(rekey(root, &library).unwrap(), 1);
+        let new = state(&private_id("mGBA", "Game"));
+        assert_eq!(get(root, &new).unwrap(), "newer");
+        assert_eq!(get(root, &state(&rom_id("a"))).unwrap(), "older");
+        // Without a state of its own now, the game must not resume the other copy's old one.
+        std::fs::remove_file(root.join(&new)).unwrap();
+        assert_eq!(rekey(root, &library).unwrap(), 0);
+        resolve(root, "mGBA", "GBA", "a", "Game");
+        assert!(get(root, &new).is_none());
     }
 
     #[test]
-    fn cleanup_apply_skips_a_fix_whose_rows_changed() {
-        let dir = tempfile::tempdir().unwrap();
-        stale_setup(dir.path());
-        let library = [lib("mGBA", "content://new/Game.gba", "Game")];
-        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
-        let fixes = plan(&rows, &library);
-        // A ROM that was not in the library when planned claims the name meanwhile.
-        let mut forged = fixes[0].clone();
-        forged.stale = vec!["content://other/Game.gba".to_string()];
-        let before = std::fs::read(dir.path().join(FILE)).unwrap();
-        assert!(apply(dir.path(), &[forged]).unwrap().is_empty());
-        assert_eq!(std::fs::read(dir.path().join(FILE)).unwrap(), before);
-        // A missing registry is an error, never a creation.
-        let empty = tempfile::tempdir().unwrap();
-        assert!(apply(empty.path(), &fixes).is_err());
+    fn two_systems_with_one_name_wait_for_their_launches() {
+        let dir = dir();
+        let root = dir.path();
+        put(root, &state(&rom_id("Game.gb")), "gb");
+        put(root, &state(&rom_id("Game.gba")), "gba");
+        let library = [lib("mGBA", "GB", "Game.gb", "Game"), lib("mGBA", "GBA", "Game.gba", "Game")];
+        assert_eq!(rekey(root, &library).unwrap(), 0);
+        assert_eq!(resolve(root, "mGBA", "GBA", "Game.gba", "Game"), "Game");
+        assert_eq!(resolve(root, "mGBA", "GB", "Game.gb", "Game"), "Game [GB]");
+        assert_eq!(get(root, &state(&private_id("mGBA", "Game"))).unwrap(), "gba");
+        assert_eq!(get(root, &state(&private_id("mGBA", "Game [GB]"))).unwrap(), "gb");
     }
 
     #[test]
-    fn cleanup_apply_keeps_legacy_three_column_claimants_blocking_until_stale() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("Saves")).unwrap();
-        // First-format rows have no family and meet every family.
-        std::fs::write(dir.path().join(FILE),
-            "content://old/Game.gba\tGame\tGame\nhandheld\tcontent://new/Game.gba\tGame\tGame [11223344]\n").unwrap();
-        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
-        let fixes = plan(&rows, &[lib("mGBA", "content://new/Game.gba", "Game")]);
-        assert_eq!(fixes.len(), 1);
-        assert_eq!(apply(dir.path(), &fixes).unwrap().len(), 1);
-        let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert_eq!(parse(&text).len(), 1, "{text}");
+    fn a_rekey_that_was_cut_off_is_ended_by_the_next_or_by_a_launch() {
+        for launch in [false, true] {
+            let dir = dir();
+            let root = dir.path();
+            let (old, new) = (rom_id("a"), private_id("mGBA", "Game"));
+            put(root, &format!("Saves/{new}.moved-from"), &old);
+            put(root, &format!("Saves/{new}.mgba.state-stale.once"), "1");
+            put(root, &state(&old), "state");
+            if launch { resolve(root, "mGBA", "GBA", "a", "Game"); }
+            else { rekey(root, &[lib("mGBA", "GBA", "a", "Game")]).unwrap(); }
+            assert_eq!(get(root, &state(&new)).unwrap(), "state");
+            assert!(get(root, &format!("Saves/{new}.mgba.state-stale.once")).is_some());
+            assert!(get(root, &format!("Saves/{new}.moved-from")).is_none());
+        }
     }
 
     #[test]
-    fn cleanup_apply_works_for_a_three_column_own_row_with_a_family_claimant() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join("Saves")).unwrap();
-        // The game's own row is the legacy 3-column format; the stale claimant has a family.
-        std::fs::write(dir.path().join(FILE),
-            "handheld\tcontent://old/Game.gba\tGame\tGame\ncontent://new/Game.gba\tGame\tGame [11223344]\n").unwrap();
-        let rows = parse(&std::fs::read_to_string(dir.path().join(FILE)).unwrap());
-        let fixes = plan(&rows, &[lib("mGBA", "content://new/Game.gba", "Game")]);
-        assert_eq!(fixes.len(), 1);
-        assert_eq!(fixes[0].family, "handheld", "the fix carries the game's family");
-        assert_eq!(apply(dir.path(), &fixes).unwrap(), vec!["content://new/Game.gba".to_string()]);
-        let text = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
-        let rows = parse(&text);
-        assert_eq!(rows.len(), 1, "{text}");
-        assert_eq!(rows[0].assigned, "Game");
+    fn a_launch_brings_its_own_older_files_before_the_first_scan() {
+        let dir = dir();
+        put(dir.path(), &state(&rom_id("a")), "state");
+        resolve(dir.path(), "geolith", "NEOGEO", "a", "Game");
+        assert_eq!(get(dir.path(), &state(&private_id("geolith", "Game"))).unwrap(), "state");
     }
 
-    fn registry(dir: &Path, text: &str) {
-        std::fs::create_dir_all(dir.join("Saves")).unwrap();
-        std::fs::write(dir.join(FILE), text).unwrap();
-    }
-
-    fn stored(dir: &Path) -> String {
-        std::fs::read_to_string(dir.join(FILE)).unwrap()
-    }
-
-    fn retarget(dir: &Path, core: &str, old: &str, new: &str, stem: &str) -> bool {
-        retarget_all(dir, &[Move { core: core.into(), ..moved(stem, old, new) }]) == [true]
-    }
-
-    fn moved(stem: &str, old: &str, new: &str) -> Move {
-        Move { core: "mGBA".into(), stem: stem.into(), old_uri: old.into(), new_uri: new.into() }
+    fn planned(root: &Path, library: &[LibEntry]) -> Vec<(String, String, String)> {
+        plan(root, library).unwrap().into_iter().map(|f| (f.row_uri, f.hashed, f.plain)).collect()
     }
 
     #[test]
-    fn a_moved_rom_keeps_its_name_in_four_columns() {
-        let dir = tempfile::tempdir().unwrap();
-        resolve(dir.path(), "mGBA", "old", "Game");
-        resolve(dir.path(), "FCEUmm", "n", "Zelda");
-        let found = planned_moves(dir.path(), &[lib("gpSP", "new", "Game")]);
-        assert_eq!(found, [Move { core: "gpSP".into(), ..moved("Game", "old", "new") }]);
-        assert!(retarget(dir.path(), "gpSP", "old", "new", "Game"));
-        assert_eq!(resolve(dir.path(), "mGBA", "new", "Game"), "Game");
-        assert_eq!(stored(dir.path()), "handheld\tnew\tGame\tGame\nnes\tn\tZelda\tZelda\n");
+    fn a_coded_game_is_offered_the_plain_name_also_beside_a_living_copy() {
+        let dir = dir();
+        let root = dir.path();
+        put(root, FILE, &format!("handheld\ta/Game.gba\tGame\tGame\nhandheld\tb/Game.gba\tGame\t{CODED}\nhandheld\tc/Game.gba\tGame\tGame [55667788]\n"));
+        let library = [lib("mGBA", "GBA", "a/Game.gba", "Game"), lib("mGBA", "GBA", "b/Game.gba", "Game"), lib("mGBA", "GBA", "c/Game.gba", "Game")];
+        // One for each target; the other one is offered next time.
+        assert_eq!(planned(root, &library), [("b/Game.gba".into(), CODED.into(), "Game".into())]);
+        let fix = plan(root, &library).unwrap().remove(0);
+        assert!(!fix.taken);
+        assert_eq!(apply(root, &[fix.clone()]).unwrap(), ["b/Game.gba"]);
+        assert_eq!(planned(root, &library), [("c/Game.gba".into(), "Game [55667788]".into(), "Game".into())]);
+        assert!(apply(root, &[fix]).unwrap().is_empty(), "a changed row is skipped");
+        assert!(get(root, FILE).unwrap().lines().all(|l| l.split('\t').count() == 4));
     }
 
     #[test]
-    fn a_moved_rom_keeps_a_hashed_name_and_a_three_column_row_moves() {
-        let dir = tempfile::tempdir().unwrap();
-        registry(dir.path(), "handheld\told\tGame\tGame [11223344]\nkeep\tOld\tOld\n");
-        assert!(retarget(dir.path(), "mGBA", "old", "new", "Game"));
-        assert_eq!(peek(dir.path(), "mGBA", "new", "Game"), "Game [11223344]");
-        assert!(retarget(dir.path(), "mGBA", "keep", "kept", "Old"));
-        assert_eq!(stored(dir.path()),
-            "handheld\tnew\tGame\tGame [11223344]\n\tkept\tOld\tOld\n");
+    fn the_target_is_the_tag_when_another_system_has_the_plain_name() {
+        let dir = dir();
+        put(dir.path(), FILE, &format!("handheld\ta/Game.gb\tGame\tGame\nhandheld\ta/Game.gba\tGame\t{CODED}\n"));
+        let library = [lib("mGBA", "GB", "a/Game.gb", "Game"), lib("mGBA", "GBA", "a/Game.gba", "Game")];
+        assert_eq!(planned(dir.path(), &library), [("a/Game.gba".into(), CODED.into(), "Game [GBA]".into())]);
+        let fix = plan(dir.path(), &library).unwrap();
+        apply(dir.path(), &fix).unwrap();
+        assert!(planned(dir.path(), &library).is_empty(), "a tag is not a code");
+        assert_eq!(resolve(dir.path(), "mGBA", "GBA", "a/Game.gba", "Game"), "Game [GBA]");
     }
 
     #[test]
-    fn no_move_for_a_game_with_a_row_or_while_the_old_rom_is_in_the_library() {
-        let rows = parse("handheld\told\tGame\tGame\n");
-        assert!(moves(&rows, &[lib("mGBA", "old", "Game"), lib("mGBA", "new", "Game")]).is_empty());
-        let with_own = parse("handheld\told\tGame\tGame\nhandheld\tnew\tGame\tGame [11223344]\n");
-        assert!(moves(&with_own, &[lib("mGBA", "new", "Game")]).is_empty());
+    fn a_coded_save_of_a_rom_that_is_gone_belongs_to_the_game_of_that_name_and_system() {
+        let dir = dir();
+        let root = dir.path();
+        put(root, FILE, &format!("handheld\told/Game.gba\tGame\t{CODED}\nhandheld\told/None.gba\tNone\tNone [11223344]\n"));
+        put(root, "Saves/mGBA/Game [11223344].srm", "x");
+        let gba = [lib("mGBA", "GBA", "new/Game.gba", "Game"), lib("mGBA", "GBA", "new/None.gba", "None")];
+        let fix = plan(root, &gba).unwrap();
+        assert_eq!(fix.len(), 1, "nothing was saved as None [...]");
+        assert_eq!((fix[0].uri.as_str(), fix[0].row_uri.as_str()), ("new/Game.gba", "old/Game.gba"));
+        assert!(plan(root, &[lib("mGBA", "GB", "new/Game.gb", "Game")]).unwrap().is_empty());
+        assert!(plan(root, &[lib("FCEUmm", "NES", "new/Game.nes", "Game")]).unwrap().is_empty());
+        assert_eq!(apply(root, &fix).unwrap(), ["new/Game.gba"]);
+        assert!(plan(root, &gba).unwrap().is_empty());
     }
 
     #[test]
-    fn no_move_when_two_roms_or_two_gone_rows_have_the_stem() {
-        let one = parse("handheld\told\tGame\tGame\n");
-        // Two library ROMs of the family with the stem, case aside.
-        assert!(moves(&one, &[lib("mGBA", "a", "Game"), lib("Gambatte", "b", "GAME")]).is_empty());
-        // The same stem in another system does not count against it.
-        assert_eq!(moves(&one, &[lib("mGBA", "a", "Game"), lib("FCEUmm", "n", "Game")]),
-            [moved("Game", "old", "a")]);
-        let two = parse("handheld\told\tGame\tGame\nhandheld\tolder\tGame\tGame [11223344]\n");
-        assert!(moves(&two, &[lib("mGBA", "a", "Game")]).is_empty());
+    fn private_files_go_along_only_when_the_coded_save_won() {
+        for coded_wins in [false, true] {
+            let dir = dir();
+            let root = dir.path();
+            let (old, new) = (private_id("mGBA", CODED), private_id("mGBA", "Game"));
+            // The coded row is a three-column one, and the plain game has files too.
+            put(root, FILE, &format!("b\tGame\t{CODED}\nkeep\tK\tK\n"));
+            put(root, &state(&old), "coded");
+            put(root, &state(&new), "plain");
+            put(root, &format!("Saves/{new}.mgba.state-stale.once"), "1");
+            let mut fix = plan(root, &[lib("mGBA", "GBA", "b", "Game")]).unwrap();
+            assert!(fix[0].taken);
+            fix[0].coded_wins = coded_wins;
+            assert_eq!(apply(root, &fix).unwrap(), ["b"]);
+            assert_eq!(get(root, FILE).unwrap(), "\tb\tGame\tGame\n\tkeep\tK\tK\n");
+            assert_eq!(get(root, &state(&new)).unwrap(), if coded_wins { "coded" } else { "plain" });
+            assert_eq!(get(root, &state(&old)).is_none(), coded_wins);
+            assert_eq!(get(root, &format!("Saves/{new}.mgba.state-stale.once")).is_none(), coded_wins);
+            assert_eq!(root.join("Saves/RetroArchBackups").exists(), coded_wins, "set aside, not deleted");
+        }
     }
 
     #[test]
-    fn no_move_across_stems_or_families() {
-        let rows = parse("nes\told\tGame\tGame\nhandheld\tx\tOther\tOther\n");
-        assert!(moves(&rows, &[lib("mGBA", "a", "Game")]).is_empty());
-        assert!(moves(&rows, &[lib("mGBA", "a", "Renamed")]).is_empty());
-        // A row without a family, wanted by two systems: neither takes it.
-        let legacy = parse("old\tGame\tGame\n");
-        assert!(moves(&legacy, &[lib("mGBA", "a", "Game"), lib("FCEUmm", "n", "Game")]).is_empty());
+    fn a_coded_row_that_was_never_rekeyed_brings_the_files_of_its_address() {
+        let dir = dir();
+        let root = dir.path();
+        put(root, FILE, &format!("handheld\tb\tGame\t{CODED}\n"));
+        put(root, &state(&rom_id("b")), "coded");
+        let mut fix = plan(root, &[lib("mGBA", "GBA", "b", "Game")]).unwrap();
+        fix[0].coded_wins = true;
+        apply(root, &fix).unwrap();
+        assert_eq!(get(root, &state(&private_id("mGBA", "Game"))).unwrap(), "coded");
     }
 
     #[test]
-    fn a_batch_moves_what_it_can_and_the_stale_state_guard_goes_along() {
-        let dir = tempfile::tempdir().unwrap();
-        registry(dir.path(), "handheld\ta\tOne\tOne\nhandheld\tb\tTwo\tTwo\nhandheld\tb2\tTwo\tTwo [11223344]\n");
-        let guard = |uri: &str| dir.path().join("Saves")
-            .join(format!("{}.mgba.state-stale.once", crate::moved_files::rom_id(uri)));
-        std::fs::write(guard("a"), "1").unwrap();
-        std::fs::write(guard("b"), "1").unwrap();
-        let answers = retarget_all(dir.path(), &[moved("One", "a", "a2"), moved("Two", "b", "b2")]);
-        assert_eq!(answers, [true, false]);
-        assert!(guard("a2").exists() && !guard("a").exists());
-        assert!(guard("b").exists() && !guard("b2").exists(), "a refused move moves no file");
-        assert_eq!(peek(dir.path(), "mGBA", "a2", "One"), "One");
-    }
-
-    #[test]
-    fn retarget_is_refused_and_changes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        // A third row holds the name, case aside.
-        let held = "handheld\told\tGame\tGame\nhandheld\tother\tElse\tGAME\nhandheld\tb\tTwo\tTwo\n";
-        registry(dir.path(), held);
-        assert!(!retarget(dir.path(), "mGBA", "old", "new", "Game"));
-        assert!(!retarget(dir.path(), "mGBA", "gone", "new", "Game"));
-        assert!(!retarget(dir.path(), "FCEUmm", "old", "new", "Game"));
-        assert!(!retarget(dir.path(), "mGBA", "old", "b", "Two"));
-        assert!(!retarget(dir.path(), "mGBA", "old", "n\tw", "Game"));
-        assert_eq!(stored(dir.path()), held);
-        // No registry: nothing is planned or created.
-        let empty = tempfile::tempdir().unwrap();
-        assert!(planned_moves(empty.path(), &[lib("mGBA", "a", "Game")]).is_empty());
-        assert!(!retarget(empty.path(), "mGBA", "old", "new", "Game"));
-        assert!(!empty.path().join("Saves").exists());
+    fn a_clean_up_stopped_before_the_name_was_switched_moves_nothing() {
+        let dir = dir();
+        let root = dir.path();
+        let (old, new) = (private_id("mGBA", CODED), private_id("mGBA", "Game"));
+        put(root, FILE, &format!("handheld\tb\tGame\t{CODED}\n"));
+        put(root, &state(&old), "coded");
+        put(root, &format!("Saves/{new}.moved-from"), &old);
+        rekey(root, &[lib("mGBA", "GBA", "b", "Game")]).unwrap();
+        assert_eq!(get(root, &state(&old)).unwrap(), "coded");
+        assert!(get(root, &format!("Saves/{new}.moved-from")).is_none());
+        // Stopped after it: ended.
+        put(root, FILE, "handheld\tb\tGame\tGame\n");
+        put(root, &format!("Saves/{new}.moved-from"), &old);
+        rekey(root, &[lib("mGBA", "GBA", "b", "Game")]).unwrap();
+        assert_eq!(get(root, &state(&new)).unwrap(), "coded");
     }
 }

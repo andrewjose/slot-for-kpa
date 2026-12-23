@@ -5673,9 +5673,9 @@ impl Engine {
             let cart_stem = self.shelves[self.active].carts
                 .get(self.shelves[self.active].index)
                 .map_or("", |cart| cart.stem.as_str());
-            // A later ROM with the same file stem gets its own save name.
-            let rom_stem = crate::save_names::resolve(
-                &storage, core.as_str(), self.requested_uri.as_deref().unwrap_or_default(), cart_stem);
+            // Kotlin's launch asked `resolve` just before, which remembers.
+            let rom_stem = crate::save_names::peek(
+                &storage, core.as_str(), platform.dir_name(), self.requested_uri.as_deref().unwrap_or_default(), cart_stem);
             let rom_stem = rom_stem.as_str();
             let effective_settings = self.game_settings();
             crate::game::set_neogeo_bios(crate::game::NeoGeoBios {

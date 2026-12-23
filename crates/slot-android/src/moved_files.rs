@@ -1,28 +1,34 @@
-//! The private files a game keeps under its ROM's id (SHA-256 of the document URI), for a ROM
-//! whose row in the save-name registry moves to a new URI ([`crate::save_names::retarget_all`]).
+//! slot.'s own files of a game: resume states, guards, Polaroids and their links. They are named by an
+//! id, [`crate::save_names::private_id`]; up to 3.2.0 that was the SHA-256 of the ROM's address. This
+//! renames them from one id to another ([`crate::save_names::rekey`], and Clean Up Save Names).
 //!
-//! The battery save is named by the save name and stays. The guards beside it are not: without
-//! `<id>.<core>.state-stale.once` a moved game would resume an auto-state (named by the save
-//! name) that is older than its save, and write that old save back. So the guards, slot.'s own
-//! states, the Polaroids and their links go with the row. Files are renamed, never deleted.
+//! The guards matter most: without `<id>.<core>.state-stale.once` a game would resume an auto-state
+//! that is older than its save, and write that old save back. Files are renamed, never deleted.
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 const SAVES: &str = "Saves";
-/// Folders under `Saves/` whose entries start with a ROM id.
+/// Folders under `Saves/` whose entries start with an id.
 const SAVES_FOLDERS: [&str; 4] = ["ManualLinks", "ManualImports", "ManualExports", "SharedGBA"];
-/// Holds the id of the ROM the files of this one are coming from, until the row has moved too.
+/// Holds the id the files of this one are coming from, while they are being renamed.
 const JOURNAL: &str = "moved-from";
+/// This id has been launched, or got its files: nothing an older version left is brought to it any
+/// more. Otherwise an old copy's resume state could come back once this one has none.
+const SETTLED: &str = "moved";
 const GENERATION: &str = "state-generation.active";
 const ID_LEN: usize = 64;
 
-pub(crate) fn rom_id(uri: &str) -> String {
-    ring::digest::digest(&ring::digest::SHA256, uri.as_bytes()).as_ref().iter()
+pub(crate) fn sha256_hex(text: &str) -> String {
+    ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref().iter()
         .map(|b| format!("{b:02x}")).collect()
 }
 
-/// Every per-ROM entry by id, read once for a whole batch of moves.
+/// The id of 3.2.0 and older, from the ROM's document URI.
+pub(crate) fn rom_id(uri: &str) -> String { sha256_hex(uri) }
+
+/// Every entry by id, read once.
 pub(crate) struct Index {
     saves: PathBuf,
     by_id: HashMap<String, Vec<PathBuf>>,
@@ -50,55 +56,96 @@ impl Index {
         Ok(Index { saves, by_id })
     }
 
-    /// What is there now under `id`, without the journal.
+    /// What was there under `id`, and still is, without the two notes.
     fn of(&self, id: &str) -> Vec<PathBuf> {
-        let journal = self.journal(id);
+        let notes = [self.note(id, JOURNAL), self.note(id, SETTLED)];
         self.by_id.get(id).into_iter().flatten()
-            .filter(|p| **p != journal && p.symlink_metadata().is_ok()).cloned().collect()
+            .filter(|p| !notes.contains(p) && p.symlink_metadata().is_ok()).cloned().collect()
     }
 
-    fn journal(&self, id: &str) -> PathBuf { self.saves.join(format!("{id}.{JOURNAL}")) }
+    fn note(&self, id: &str, kind: &str) -> PathBuf { self.saves.join(format!("{id}.{kind}")) }
 
-    /// Gives `old_uri`'s files to `new_uri`. Older files left under the new id are set aside first.
-    /// Cut off in the middle, a second call ends it. Call [`Index::finish`] once the row is written.
-    pub(crate) fn carry(&self, old_uri: &str, new_uri: &str) -> io::Result<()> {
-        let (old, new) = (rom_id(old_uri), rom_id(new_uri));
-        let journal = self.journal(&new);
-        let begun = std::fs::read_to_string(&journal).is_ok_and(|from| from == old);
-        if !begun {
-            let left = self.of(&new);
-            if !left.is_empty() {
-                let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_nanos());
-                let aside = self.saves.join("RetroArchBackups").join(format!("moved-{nonce}"));
-                for (n, path) in left.iter().enumerate() {
-                    // Numbered: two folders can hold the same name.
-                    let folder = aside.join(n.to_string());
-                    std::fs::create_dir_all(&folder)?;
-                    std::fs::rename(path, folder.join(path.file_name().unwrap_or_default()))?;
+    pub(crate) fn is_empty(&self, id: &str) -> bool { self.of(id).is_empty() }
+
+    /// When the newest file under `id` was written.
+    pub(crate) fn newest(&self, id: &str) -> Option<SystemTime> {
+        self.of(id).iter().filter_map(|p| p.metadata().and_then(|m| m.modified()).ok()).max()
+    }
+
+    /// See [`SETTLED`].
+    pub(crate) fn settled(storage: &Path, id: &str) -> bool {
+        storage.join(SAVES).join(format!("{id}.{SETTLED}")).exists()
+    }
+
+    pub(crate) fn settle(&self, id: &str) -> io::Result<()> {
+        std::fs::create_dir_all(&self.saves)?;
+        std::fs::write(self.note(id, SETTLED), b"")?;
+        self.forget(id)
+    }
+
+    /// The id a carry into `new` that did not finish was coming from.
+    pub(crate) fn cut_off(&self, new: &str) -> Option<String> {
+        std::fs::read_to_string(self.note(new, JOURNAL)).ok().filter(|old| old.len() == ID_LEN)
+    }
+
+    /// Every id with such a carry.
+    pub(crate) fn all_cut_off(&self) -> Vec<String> {
+        self.by_id.keys().filter(|id| self.note(id, JOURNAL).exists()).cloned().collect()
+    }
+
+    pub(crate) fn forget(&self, new: &str) -> io::Result<()> {
+        match std::fs::remove_file(self.note(new, JOURNAL)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether a battery save or a state has the save name `stem` in slot.'s own folders.
+    pub(crate) fn saved_as(&self, stem: &str) -> bool {
+        let prefix = format!("{stem}.");
+        [self.saves.clone(), self.saves.with_file_name("States")].iter().flat_map(|root| list(root).unwrap_or_default())
+            .flat_map(|core| list(&core).unwrap_or_default())
+            .any(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefix)))
+    }
+
+    /// Sets files under `new` aside and notes that `old`'s are coming; false when there are none.
+    pub(crate) fn begin(&self, old: &str, new: &str) -> io::Result<bool> {
+        if self.cut_off(new).as_deref() == Some(old) { return Ok(true); }
+        let left = self.of(new);
+        if !left.is_empty() {
+            let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let aside = self.saves.join("RetroArchBackups").join(format!("moved-{nonce}"));
+            for (n, path) in left.iter().enumerate() {
+                // Numbered: two folders can hold the same name.
+                let folder = aside.join(n.to_string());
+                std::fs::create_dir_all(&folder)?;
+                std::fs::rename(path, folder.join(path.file_name().unwrap_or_default()))?;
+            }
+        }
+        if self.of(old).is_empty() { return Ok(false); }
+        slot_store::atomic_write(&self.note(new, JOURNAL), old.as_bytes())?;
+        Ok(true)
+    }
+
+    /// Gives `old`'s files to `new`. Cut off in the middle, a second call ends it.
+    pub(crate) fn carry(&self, old: &str, new: &str) -> io::Result<()> {
+        if self.begin(old, new)? {
+            for path in self.of(old) {
+                let Some(rest) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.get(ID_LEN..))
+                    else { continue };
+                let target = path.with_file_name(format!("{new}{rest}"));
+                if rest.ends_with(GENERATION) {
+                    // It names the generation's files, which are renamed as well.
+                    let key = std::fs::read_to_string(&path)?;
+                    slot_store::atomic_write(&target, key.replace(old, new).as_bytes())?;
+                    std::fs::remove_file(&path)?;
+                } else {
+                    std::fs::rename(&path, &target)?;
                 }
             }
-            if self.of(&old).is_empty() { return Ok(()); }
-            slot_store::atomic_write(&journal, old.as_bytes())?;
         }
-        for path in self.of(&old) {
-            let Some(rest) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.get(ID_LEN..))
-                else { continue };
-            let target = path.with_file_name(format!("{new}{rest}"));
-            if rest.ends_with(GENERATION) {
-                // It names the generation's files, which are renamed as well.
-                let key = std::fs::read_to_string(&path)?;
-                slot_store::atomic_write(&target, key.replace(&old, &new).as_bytes())?;
-                std::fs::remove_file(&path)?;
-            } else {
-                std::fs::rename(&path, &target)?;
-            }
-        }
-        Ok(())
-    }
-
-    pub(crate) fn finish(&self, new_uri: &str) {
-        let _ = std::fs::remove_file(self.journal(&rom_id(new_uri)));
+        self.settle(new)
     }
 }
 
@@ -123,7 +170,7 @@ mod tests {
     fn get(root: &Path, name: &str) -> Option<String> { std::fs::read_to_string(root.join(name)).ok() }
 
     #[test]
-    fn guards_states_polaroids_and_links_go_with_the_rom() {
+    fn guards_states_polaroids_and_links_go_along() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let (a, b, other) = (rom_id("old"), rom_id("new"), rom_id("other"));
@@ -137,8 +184,7 @@ mod tests {
         put(root, &format!("States/gba/mgba/{a}/1.state"), "polaroid");
         put(root, &format!("Saves/{other}.mgba.state"), "not its");
         let index = Index::read(root).unwrap();
-        index.carry("old", "new").unwrap();
-        index.finish("new");
+        index.carry(&a, &b).unwrap();
         for (name, text) in [(format!("Saves/{b}.mgba.state-stale.once"), "1".to_owned()),
             (format!("Saves/{b}.mgba.state-generation.active"), format!("{b}.mgba.gen-12")),
             (format!("Saves/{b}.mgba.gen-12.state"), "state".into()),
@@ -152,7 +198,7 @@ mod tests {
         }
         let after = Index::read(root).unwrap();
         assert!(after.of(&a).is_empty());
-        assert!(!after.journal(&b).exists());
+        assert!(after.all_cut_off().is_empty() && Index::settled(root, &b));
     }
 
     #[test]
@@ -163,7 +209,7 @@ mod tests {
         put(root, &format!("Saves/{a}.mgba.state"), "current");
         put(root, &format!("Saves/{b}.mgba.state"), "ancient");
         put(root, &format!("Saves/{b}.mgba.state-export-protected"), "x");
-        Index::read(root).unwrap().carry("old", "new").unwrap();
+        Index::read(root).unwrap().carry(&a, &b).unwrap();
         assert_eq!(get(root, &format!("Saves/{b}.mgba.state")).unwrap(), "current");
         assert!(!root.join(format!("Saves/{b}.mgba.state-export-protected")).exists());
         let aside = list(&list(&root.join("Saves/RetroArchBackups")).unwrap()[0]).unwrap();
@@ -179,7 +225,7 @@ mod tests {
         put(root, &format!("Saves/{b}.moved-from"), &a);
         put(root, &format!("Saves/{b}.mgba.state-stale.once"), "1");
         put(root, &format!("Saves/{a}.mgba.state"), "state");
-        Index::read(root).unwrap().carry("old", "new").unwrap();
+        Index::read(root).unwrap().carry(&a, &b).unwrap();
         assert!(root.join(format!("Saves/{b}.mgba.state-stale.once")).exists());
         assert_eq!(get(root, &format!("Saves/{b}.mgba.state")).unwrap(), "state");
         assert!(!root.join("Saves/RetroArchBackups").exists());

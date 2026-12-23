@@ -711,70 +711,77 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeCoreForUri(
     env.new_string(name).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 
-/// The name this ROM's saves go by: its file stem, or the stem plus a short
-/// hash when another ROM whose saves would meet it (same save family as
-/// `core`, a RetroArch core folder name) already has that stem
-/// (see save_names.rs). Null only if a Java string cannot be made.
+/// Java strings to Rust ones; None when one cannot be read.
+fn strings<const N: usize>(env: &mut JNIEnv<'_>, from: [&JString<'_>; N]) -> Option<[String; N]> {
+    let read: Vec<String> = from.iter()
+        .map_while(|s| env.get_string(s).ok().map(|s| s.to_string_lossy().into_owned())).collect();
+    read.try_into().ok()
+}
+
+fn java_string(env: &JNIEnv<'_>, text: Option<String>) -> jni::sys::jstring {
+    text.and_then(|text| env.new_string(text).ok()).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
+/// The name this ROM's saves go by: its file stem, wherever the file is, or with a tag when another
+/// system has that name in the same save folders (`save_names::resolve`). `system` is the platform name.
+/// A launch asks this; it remembers. Null when a string cannot be read or made.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveStem(
     mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, core: JString<'_>,
-    uri: JString<'_>, stem: JString<'_>,
+    system: JString<'_>, uri: JString<'_>, stem: JString<'_>,
 ) -> jni::sys::jstring {
-    let get = |env: &mut JNIEnv<'_>, s: &JString<'_>| env.get_string(s).ok()
-        .map(|s| s.to_string_lossy().into_owned());
-    let (storage, core, uri, stem) = (get(&mut env, &storage), get(&mut env, &core),
-        get(&mut env, &uri), get(&mut env, &stem));
-    let Some(stem) = stem else { return std::ptr::null_mut() };
-    let name = match (storage, core, uri) {
-        (Some(storage), Some(core), Some(uri)) =>
-            crate::save_names::resolve(std::path::Path::new(&storage), &core, &uri, &stem),
-        _ => stem,
-    };
-    env.new_string(name).map_or(std::ptr::null_mut(), |s| s.into_raw())
+    let name = strings(&mut env, [&storage, &core, &system, &uri, &stem]).map(|[storage, core, system, uri, stem]|
+        crate::save_names::resolve(Path::new(&storage), &core, &system, &uri, &stem));
+    java_string(&env, name)
 }
 
-/// [`Java_fyi_slot_konkr_MainActivity_nativeSaveStem`] without the write:
-/// the name this ROM's saves go by (or would go by if it launched now),
-/// leaving `SaveNames.tsv` untouched. For the save library, backups and
-/// export, which must not register games that were never launched.
+/// [`Java_fyi_slot_konkr_MainActivity_nativeSaveStem`] without the write, for the save library,
+/// backups and export: only a launch registers a game.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveStemPeek(
     mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, core: JString<'_>,
-    uri: JString<'_>, stem: JString<'_>,
+    system: JString<'_>, uri: JString<'_>, stem: JString<'_>,
 ) -> jni::sys::jstring {
-    let get = |env: &mut JNIEnv<'_>, s: &JString<'_>| env.get_string(s).ok()
-        .map(|s| s.to_string_lossy().into_owned());
-    let (storage, core, uri, stem) = (get(&mut env, &storage), get(&mut env, &core),
-        get(&mut env, &uri), get(&mut env, &stem));
-    let Some(stem) = stem else { return std::ptr::null_mut() };
-    let name = match (storage, core, uri) {
-        (Some(storage), Some(core), Some(uri)) =>
-            crate::save_names::peek(std::path::Path::new(&storage), &core, &uri, &stem),
-        _ => stem,
-    };
-    env.new_string(name).map_or(std::ptr::null_mut(), |s| s.into_raw())
+    let name = strings(&mut env, [&storage, &core, &system, &uri, &stem]).map(|[storage, core, system, uri, stem]|
+        crate::save_names::peek(Path::new(&storage), &core, &system, &uri, &stem));
+    java_string(&env, name)
 }
 
-/// Library > Clean Up Save Names, step 1: which games hold a hashed save name only
-/// because ROMs that are no longer in the library hold the plain one.
-/// `library_json` is `[{"core","uri","stem"}]`; the answer is the JSON of
-/// `save_names::plan` (`[]` when nothing qualifies or anything is unreadable).
-/// Never writes.
+/// The id slot.'s own files of a game go by, from its core and save name (`save_names::private_id`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_PrivateId_nativeSavePrivateId(
+    mut env: JNIEnv<'_>, _this: JObject<'_>, core: JString<'_>, save_stem: JString<'_>,
+) -> jni::sys::jstring {
+    let id = strings(&mut env, [&core, &save_stem])
+        .map(|[core, stem]| crate::save_names::private_id(&core, &stem));
+    java_string(&env, id)
+}
+
+/// After a scan: names slot.'s own files by the save name (`save_names::rekey`) for `library_json`
+/// (`[{"core","system","uri","stem"}]`, plain stems, every copy); how many games had some, -1 on an error.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesRekey(
+    mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, library_json: JString<'_>,
+) -> jint {
+    strings(&mut env, [&storage, &library_json]).and_then(|[storage, json]| {
+        let library: Vec<crate::save_names::LibEntry> = serde_json::from_str(&json).ok()?;
+        crate::save_names::rekey(Path::new(&storage), &library)
+            .map_err(|e| eprintln!("slot-konkr: private files not renamed: {e}")).ok()
+    }).map_or(-1, |count| count as jint)
+}
+
+/// Library > Clean Up Save Names, step 1: the JSON of `save_names::plan` for `library_json` (as for the
+/// rekey); `[]` when nothing qualifies or anything is unreadable. Never writes.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesPlan(
     mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, library_json: JString<'_>,
 ) -> jni::sys::jstring {
-    let get = |env: &mut JNIEnv<'_>, s: &JString<'_>| env.get_string(s).ok()
-        .map(|s| s.to_string_lossy().into_owned());
-    let (storage, json) = (get(&mut env, &storage), get(&mut env, &library_json));
-    let out = (|| {
-        let storage = storage?;
-        let library: Vec<crate::save_names::LibEntry> = serde_json::from_str(&json?).ok()?;
-        let text = std::fs::read_to_string(std::path::Path::new(&storage).join("Saves/SaveNames.tsv")).ok()?;
-        let rows = crate::save_names::parse_rows(&text);
-        serde_json::to_string(&crate::save_names::plan(&rows, &library)).ok()
-    })().unwrap_or_else(|| "[]".to_owned());
-    env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
+    let out = strings(&mut env, [&storage, &library_json]).and_then(|[storage, json]| {
+        let library: Vec<crate::save_names::LibEntry> = serde_json::from_str(&json).ok()?;
+        let fixes = crate::save_names::plan(Path::new(&storage), &library).ok()?;
+        serde_json::to_string(&fixes).ok()
+    });
+    java_string(&env, Some(out.unwrap_or_else(|| "[]".to_owned())))
 }
 
 /// Step 2: applies fixes whose saves the caller has already copied to the plain name.
@@ -784,50 +791,12 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesPlan(
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesApply(
     mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, fixes_json: JString<'_>,
 ) -> jni::sys::jstring {
-    let get = |env: &mut JNIEnv<'_>, s: &JString<'_>| env.get_string(s).ok()
-        .map(|s| s.to_string_lossy().into_owned());
-    let (storage, json) = (get(&mut env, &storage), get(&mut env, &fixes_json));
-    let out = (|| {
-        let storage = storage?;
-        let fixes: Vec<crate::save_names::Fix> = serde_json::from_str(&json?).ok()?;
-        let done = crate::save_names::apply(std::path::Path::new(&storage), &fixes).ok()?;
+    let out = strings(&mut env, [&storage, &fixes_json]).and_then(|[storage, json]| {
+        let fixes: Vec<crate::save_names::Fix> = serde_json::from_str(&json).ok()?;
+        let done = crate::save_names::apply(Path::new(&storage), &fixes).ok()?;
         serde_json::to_string(&done).ok()
-    })().unwrap_or_else(|| "[]".to_owned());
-    env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
-}
-
-/// After a complete scan: the games whose rows should follow a moved ROM, as the JSON of
-/// `save_names::moves` for `library_json` (`[{"core","uri","stem"}]`, plain stems). Never writes.
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesMoved(
-    mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, library_json: JString<'_>,
-) -> jni::sys::jstring {
-    let get = |env: &mut JNIEnv<'_>, s: &JString<'_>| env.get_string(s).ok()
-        .map(|s| s.to_string_lossy().into_owned());
-    let (storage, json) = (get(&mut env, &storage), get(&mut env, &library_json));
-    let out = (|| {
-        let storage = storage?;
-        let library: Vec<crate::save_names::LibEntry> = serde_json::from_str(&json?).ok()?;
-        serde_json::to_string(&crate::save_names::planned_moves(
-            std::path::Path::new(&storage), &library)).ok()
-    })().unwrap_or_else(|| "[]".to_owned());
-    env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
-}
-
-/// Moves the rows of `moves_json` (what `nativeSaveNamesMoved` gave, less what Android refused) to
-/// their new URIs; how many were moved (see `save_names::retarget_all`).
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesRetarget(
-    mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, moves_json: JString<'_>,
-) -> jint {
-    let get = |env: &mut JNIEnv<'_>, s: &JString<'_>| env.get_string(s).ok()
-        .map(|s| s.to_string_lossy().into_owned());
-    let (storage, json) = (get(&mut env, &storage), get(&mut env, &moves_json));
-    (|| {
-        let moves: Vec<crate::save_names::Move> = serde_json::from_str(&json?).ok()?;
-        let done = crate::save_names::retarget_all(std::path::Path::new(&storage?), &moves);
-        Some(done.into_iter().filter(|done| *done).count() as jint)
-    })().unwrap_or(0)
+    });
+    java_string(&env, Some(out.unwrap_or_else(|| "[]".to_owned())))
 }
 
 /// Readable from the GL renderer without consulting Android preferences.
