@@ -277,6 +277,43 @@ pub fn apply(storage: &Path, fixes: &[Fix]) -> Result<Vec<String>, String> {
 mod tests {
     use super::*;
 
+    /// `parse` exactly as release 3.2.0 (`1ef512f2`) shipped it, kept apart from the live one:
+    /// a rolled-back build reads `SaveNames.tsv` with this. Do not edit it to match new code.
+    fn parse_3_2_0(text: &str) -> Vec<Row> {
+        const ANY_FAMILY: &str = "";
+        text.lines().filter_map(|line| {
+            let parts: Vec<&str> = line.split('\t').collect();
+            let (family, uri, stem, assigned) = match parts.as_slice() {
+                [f, u, s, a] => (*f, *u, *s, *a),
+                [u, s, a] => (ANY_FAMILY, *u, *s, *a),
+                _ => return None,
+            };
+            (!uri.is_empty() && !stem.is_empty() && !assigned.is_empty()).then(|| Row {
+                family: family.to_owned(), uri: uri.to_owned(),
+                stem: stem.to_owned(), assigned: assigned.to_owned(),
+            })
+        }).collect()
+    }
+
+    /// The file as 3.2.0 reads it must be every line of it, and the same rows as today's.
+    fn assert_3_2_0_reads(dir: &Path) -> Vec<Row> {
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        let old = parse_3_2_0(&text);
+        assert_eq!(old.len(), text.lines().count(), "3.2.0 drops a line: {text}");
+        assert_eq!(old, parse(&text), "{text}");
+        assert!(text.lines().all(|l| l.split('\t').count() == 4), "{text}");
+        old
+    }
+
+    #[test]
+    fn the_3_2_0_parser_reads_what_resolve_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = resolve(dir.path(), "geolith", "content://a/Game.neo", "Game");
+        let b = resolve(dir.path(), "geolith", "content://b/Game.neo", "Game");
+        let rows = assert_3_2_0_reads(dir.path());
+        assert_eq!(rows.iter().map(|r| r.assigned.clone()).collect::<Vec<_>>(), [a, b]);
+    }
+
     #[test]
     fn first_game_keeps_the_plain_name_second_gets_suffix() {
         let dir = tempfile::tempdir().unwrap();
