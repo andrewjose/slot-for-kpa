@@ -22,7 +22,8 @@ KT_ALIAS = {"A": "AppsActivity.kt", "L": "LowerScreenPanel.kt", "M": "MainActivi
             "SU": "saves/android/SaveUi.kt", "CS": "saves/cloud/android/CloudStatesUi.kt",
             "CU": "saves/cloud/android/CloudUi.kt"}
 RS_ALIAS = {"R": "runtime.rs", "CL": "runtime/cart_library.rs", "CSt": "runtime/cart_studio.rs",
-            "CH": "runtime/cheats_ui.rs", "CO": "runtime/controls_ui.rs"}
+            "CH": "runtime/cheats_ui.rs", "CO": "runtime/controls_ui.rs",
+            "runtime/koko_page.rs": "runtime/koko_page.rs"}
 KT_PAT = re.compile(r'(SlotToast\.make(?:Ra)?Text\(|(?<![A-Za-z])Toast\.makeText\(|(?<![A-Za-z_])toast\()')
 RS_PAT = re.compile(r'(?<![A-Za-z_:])(notify\(|set_error_message\(|hud\.toast\()')
 NEEDS_ACTION = ("can't", "cannot", "couldn't", "failed", "unavailable", "paused", "mismatch", "needs", "check", "retry")
