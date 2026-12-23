@@ -142,7 +142,7 @@ The folder uses RetroArch's sort-saves-by-core layout and the same extensions, s
 - Shared GBA saves (mGBA and gpSP with Share Core Saves) are not special-cased by restore-on-launch, mirror, backups or export: they follow the game's own core folder; only the adopt marker knows about the shared path at launch.
 - Loose-folder scanning works only where document ids are paths (internal storage and SD card); other providers get only the core folders.
 - `SaveNames.tsv` is keyed by ROM URI, so it is information in the zip; import matches by stem (and the SaveNames-suffix mapping), not by URI.
-- Two library games with the same core folder and the same save stem (`LibraryIndex.byCoreStem`, e.g. a copy of one ROM in two folders that the SaveNames registry has not split yet): the first one listed wins the exact match, silently; the other shares that save file anyway, as it does at launch.
+- Copies of one ROM in several folders are one game with one save (3.3.0): `LibraryIndex.games` has one of them, `copies` all. An import matches that game.
 - A folder reachable through two chosen ROM trees (All Systems plus a system's own) is scanned once per tree; a loose save there can be counted as "in another folder" by the tree whose games do not include it.
 - The sync record is per core and file name and remembers one tree; a ROM-folder copy whose game's save root changed since the last sync has no matching record and is kept as a changed-outside copy (safe, maybe one extra backup).
 - Archive states are never imported; a zip made with states still imports saves.

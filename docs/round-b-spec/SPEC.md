@@ -4,7 +4,7 @@ Written 2026-12-23 on `spec/round-b`, base `1ef512f2` (release 3.2.0). Spec only
 
 Scope, in the owner's words "have Fable spec items 1 and 2":
 
-1. Round B, decided earlier: **(A)** a moved ROM keeps its save name (this replaces the same-named-ROM design, dropped by the owner); **(B)** unified manual save states; **(C)** audio time-stretching for fast-forward, default Off; **(D)** a koko shader parameter page.
+1. Round B, decided earlier: **(A)** save names follow the file name (`changes/NAMES-SPEC.md`); **(B)** unified manual save states; **(C)** audio time-stretching for fast-forward, default Off; **(D)** a koko shader parameter page.
 2. **(G)** Guided setup from the server on a fresh device.
 
 Conventions
@@ -29,17 +29,9 @@ Conventions
 
 ---
 
-## A. A moved ROM keeps its save name
+## A. Save names follow the file name
 
-The larger design for same-named ROMs (server owner records, SAME GAME / DIFFERENT GAME, rebinding, folder-based names) was dropped by the owner. It is parked at commit `e782059f` (code of its first two packages on `wp/rb-a1`, `wp/rb-a2`). Same-named ROMs behave as in 3.2.0: the second one launched gets ` [8 hex]`.
-
-**Problem.** `Saves/SaveNames.tsv` is keyed by the ROM's document URI. A ROM moved to another folder, or found through another chosen ROM folder, has a new URI while the old row holds the plain name, so it got `Name [hash]`.
-
-**Fix.** After a complete scan of every ROM folder, before the library is shown or synced: a library game with no row takes over the row of the same save family and stem whose URI has left the library, keeping its assigned name. No save file is copied or deleted; the file stays 4 columns.
-
-Nothing moves (today's behaviour) when any of these holds: the scan was cut short or failed, or a chosen ROM folder cannot be opened; the old ROM's SD card is not mounted; the old document still exists in a still-chosen folder (unless it is the new entry, seen through another folder); the file name differs; more than one library ROM of the family has the stem, or more than one gone row does; a third row of the family holds the assigned name; the old ROM's content identity is cached and the new one differs or cannot be read.
-
-Code: `save_names::moves` / `retarget_all` (`R/save_names.rs`), `R/moved_files.rs` (the private files kept under the ROM's id go along), `K/saves/SaveNameMoves.kt` (pure gates), `K/saves/android/AndroidSaveNameMoves.kt` (facts), `MainActivity.scanLibrary` / `publishPendingLibraryIfIdle` (the hook). Details: `changes/MOVE.md`.
+**Replaced on 2026-12-23** by `changes/NAMES-SPEC.md`; as built in `changes/NAMES.md`. The moved-ROM fix that stood here (`changes/MOVE.md`) is removed: a name no longer depends on where the file is. The still older design (server owner records, SAME GAME / DIFFERENT GAME) is parked at commit `e782059f`.
 
 ---
 

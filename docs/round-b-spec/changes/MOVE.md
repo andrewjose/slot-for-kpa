@@ -1,5 +1,7 @@
 # A moved ROM keeps its save name (round B, section A)
 
+> **Superseded** by `NAMES.md` (2026-12-23). This code is gone; kept for the reasoning. Its changelog line is not to be used.
+
 ## Changelog lines
 - A ROM you move to another folder, or reach through another ROM folder, keeps its save name instead of getting a "Name [1a2b3c4d]" save.
 

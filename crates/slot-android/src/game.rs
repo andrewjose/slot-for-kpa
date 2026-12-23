@@ -272,7 +272,7 @@ fn adopt_retroarch_manual_states(ring: &StateRing, staged: &Path) {
 }
 
 
-/// `Saves/<rom id>.<core>.resume-failed.once`: the resume state did not load
+/// `Saves/<id>.<core>.resume-failed.once`: the resume state did not load
 /// (libretro refused it, e.g. a state from another core build). Android reads
 /// it after a launch that used a cloud state and offers the previous one.
 pub(crate) fn resume_failed_marker(root: &Path, id: &str, which: Core) -> PathBuf {

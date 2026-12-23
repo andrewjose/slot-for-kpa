@@ -80,29 +80,9 @@ Limits, plainly:
 - The export to the chosen save folder still happens only when the game closes
   (after the core unload, which rewrites both files itself); the pause menu
   itself does not trigger an export. Unverified on a device.
-- Saves are named by the ROM's file stem, as for every core. Same-stem
-  collisions (two `.neo` files with one stem in different ROM folders, or
-  `Game.gb` and `Game.gba`, which both save into `Saves/mGBA`): from this
-  change (`save_names.rs`) the first game launched with a stem keeps the
-  plain name, so existing saves are not renamed; a later game with the same
-  stem (compared without case) in the same save family is saved as
-  `<stem> [xxxxxxxx]` (8 hex of its URI's SHA-256): `.srm`, `.rtc`, `.nv`,
-  `.mcr` and states alike. Save families are the cores that share folders or
-  carry saves between them (mGBA/gpSP/Gambatte, FCEUmm/Nestopia,
-  Snes9x/bsnes, Genesis Plus GX/PicoDrive, PCSX ReARMed, Beetle PCE Fast,
-  Geolith), so `Tetris.gb` and `Tetris.nes` both keep their names. The choice
-  is remembered in `Saves/SaveNames.tsv`
-  (`family<TAB>uri<TAB>stem<TAB>save stem`, rewritten atomically; first-format
-  rows without the family column count against every family), so it does not
-  depend on library order or later additions. Kotlin (`RetroArchStorage.target`,
-  via `nativeSaveStem`) and the runtime both ask `save_names::resolve`.
-  Limits: games that already shared one save before this change still share
-  it for whichever launches first (the other starts fresh under its suffixed
-  name; copy the plain files to the suffixed name to split them by hand);
-  a renamed or removed ROM keeps its claim on the old stem; the suffix shows
-  in the save folder and in the Link room-share text; no on-screen warning
-  names the colliding file; the Kotlin side is uncompiled and untested on a
-  device. Only ROM-stem-named files change: per-URI state ids already differ.
+- Saves are named by the ROM's file stem, as for every core, wherever the file is
+  (3.3.0, [round-b-spec/changes/NAMES.md](round-b-spec/changes/NAMES.md)); up to
+  3.2.0 a second file with the same stem got ` [xxxxxxxx]`.
 
 ## 3.0.7 summary
 System (Auto/AES/MVS/Universe) and Region (Auto/Japan/USA/Europe) rows (keys 106/107; menu rows 157/158; value names 172–178). Auto prefers Universe (`uni-bios_4_0.rom` inside neogeo.zip), then MVS, then AES; `aes.zip` alone launches. The system folder `CoreLinks/geolith-system` links neogeo.zip, aes.zip and irrmaze.zip. `.nv`/`.mcr` sync with the chosen save folder (Kotlin, unverified on device). Run-ahead is off by default including per-game profiles; the pause menu has no Cheats row. Opus review fixes are in commits 52bb891..9a4d782.

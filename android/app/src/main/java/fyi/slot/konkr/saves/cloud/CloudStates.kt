@@ -280,7 +280,7 @@ internal object StatePairing {
 }
 
 /**
- * The one-shot marker slot. leaves in `Saves/<rom id>.<core>.cloud-state.once` when it puts a
+ * The one-shot marker slot. leaves in `Saves/<id>.<core>.cloud-state.once` when it puts a
  * cloud state in place: RetroArchStorage.importBeforeLaunch reads it to tell "this folder state
  * came from the cloud WITH this save" (resume it, even though the save was just restored) from
  * "a cloud state, but the save in use is another one" (set the state aside, boot from the save).
