@@ -100,11 +100,12 @@ internal class CloudAuto(
     @Volatile private var front = true
     /**
      * CANCEL SYNC was pressed: nothing goes on by itself until something new happens (a trigger that starts a run, an
-     * eject, a sleep, slot being left). [OwedFacts.cancelled].
+     * eject, a sleep, slot being left). [OwedFacts.cancelled]. Leaving slot is such an occasion whether the cancelled
+     * run has ended by then or not: only a run that was started after slot left, and is cancelled, stays cancelled.
      */
     @Volatile var cancelled = false
         private set
-    /** [close] was called: the screen is gone, nothing new starts. An upload of what slot left behind still finishes. */
+    /** [close] was called: the screen is gone, nothing new starts. A request that is under way is not stopped. */
     @Volatile private var closed = false
     /** [retire] was called: another [CloudAuto] took over, this one does nothing any more. */
     @Volatile private var retired = false
@@ -251,7 +252,7 @@ internal class CloudAuto(
         if (env.automatic) apply(policy.exitPushEnded(r))
         if (r == Result.UNREACHABLE || r == Result.UNREACHABLE_NO_NET) lastResult = r
         if (r == Result.CANCELLED) {
-            halt()
+            if (front) halt()
             refresh()
         } else {
             step(Trigger.GAME_ENDED) // what waited for this game
@@ -260,7 +261,7 @@ internal class CloudAuto(
 
     /** CANCEL SYNC ended a run that is not one of these: SYNC NOW. */
     fun cancel() = post {
-        halt()
+        if (front) halt()
         refresh()
     }
 
@@ -301,8 +302,9 @@ internal class CloudAuto(
     private fun sendable(): Boolean = env.asleep() || (env.unsent() && !env.playing())
 
     /**
-     * onDestroy. No timer of the front starts anything any more. The send after slot left the screen is left to
-     * finish: stopping it would only delay the upload.
+     * onDestroy: the game loader and the screen are gone, so no run can be started any more, in front or for what slot
+     * left behind. A request that is already under way is not stopped. What is unsent stays marked, and the next start
+     * of slot sends it (not built: sending without slot, turnkey-sync 3.12).
      */
     fun close() {
         closed = true
@@ -311,6 +313,10 @@ internal class CloudAuto(
             timer = null
             cancel(look)
             look = null
+            // It could do nothing after the shutdown but look at a game loader that is no longer there.
+            cancel(back)
+            back = null
+            inBack = false
         }
         letGo()
         pacer.shutdown()
@@ -392,7 +398,8 @@ internal class CloudAuto(
         lastEndMs = clock()
         env.starting(false)
         if (env.automatic) apply(policy.ended(r, full, progressed))
-        if (r == Result.CANCELLED) halt()
+        // Pressed in front, ended after slot was left: leaving sends what is unsent all the same ([onBackground]).
+        if (r == Result.CANCELLED && front) halt()
         settled = r == Result.OK && !scheduled()
         refresh()
         lookAgain()
@@ -435,7 +442,7 @@ internal class CloudAuto(
 
     /** The run, and two quick tries more; then what is left waits for the job, or for the next start. */
     private fun sendInBack(attempt: Int, mine: Int, copied: Boolean = false) {
-        if (retired || front || mine != away) return
+        if (retired || closed || front || mine != away) return
         back = null
         if (!env.automatic) {
             inBack = false

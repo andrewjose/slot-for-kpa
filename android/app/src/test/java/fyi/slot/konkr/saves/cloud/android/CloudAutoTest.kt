@@ -12,6 +12,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Delayed
 import java.util.concurrent.FutureTask
 import java.util.concurrent.RunnableScheduledFuture
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -28,14 +29,17 @@ class CloudAutoTest {
 
     private inner class Pacer : AbstractExecutorService(), ScheduledExecutorService {
         val tasks = ArrayList<Task>()
-        override fun execute(r: Runnable) = r.run()
-        override fun schedule(r: Runnable, delay: Long, unit: TimeUnit): ScheduledFuture<*> = Task(now + unit.toMillis(delay), r).also { tasks.add(it) }
+        /** As the real one: after [shutdown] nothing new is taken, and what was already set for later still runs. */
+        var down = false
+        override fun execute(r: Runnable) = if (down) throw RejectedExecutionException() else r.run()
+        override fun schedule(r: Runnable, delay: Long, unit: TimeUnit): ScheduledFuture<*> =
+            if (down) throw RejectedExecutionException() else Task(now + unit.toMillis(delay), r).also { tasks.add(it) }
         override fun <V> schedule(c: Callable<V>, delay: Long, unit: TimeUnit): ScheduledFuture<V> = throw UnsupportedOperationException()
         override fun scheduleAtFixedRate(r: Runnable, a: Long, b: Long, unit: TimeUnit): ScheduledFuture<*> = throw UnsupportedOperationException()
         override fun scheduleWithFixedDelay(r: Runnable, a: Long, b: Long, unit: TimeUnit): ScheduledFuture<*> = throw UnsupportedOperationException()
-        override fun shutdown() {}
+        override fun shutdown() { down = true }
         override fun shutdownNow(): List<Runnable> = emptyList()
-        override fun isShutdown() = false
+        override fun isShutdown() = down
         override fun isTerminated() = false
         override fun awaitTermination(t: Long, unit: TimeUnit) = true
     }
@@ -154,16 +158,57 @@ class CloudAutoTest {
         assertTrue(auto.sendOwed(1))
     }
 
-    @Test fun closedStartsNothingInFrontButStillSendsWhatSlotLeft() {
+    @Test fun closedStartsNothingAnyMore() {
         auto.onForeground()
         env.finish(Result.OK)
         env.toSend = true
         auto.onBackground()
-        auto.close()
-        auto.onGameEnded(); auto.onNetwork()
+        auto.close() // onDestroy: the game loader is gone
+        auto.onGameEnded(); auto.onNetwork(); auto.lookNow()
+        pass(600_000)
         assertEquals(0, env.runs.size)
-        pass(CloudAuto.BACK_MS)
-        assertEquals(1, env.runs.size) // the upload is not delayed
+        assertEquals(listOf("hold", "release"), env.held())
+        assertTrue(pacer.tasks.none { !it.isCancelled }) // nothing is left that would look at the game loader
+    }
+
+    @Test fun aRunThatIsUnderWayWhenSlotIsClosedStillEndsQuietly() {
+        auto.onForeground()
+        auto.onBackground()
+        auto.close()
+        env.finish(Result.OK) // its end finds the pacer shut down
+        pass(600_000)
+        assertEquals(0, env.runs.size)
+    }
+
+    @Test fun cancelThenLeavingSendsWhatIsUnsentWhicheverComesFirst() {
+        for (endsFirst in listOf(true, false)) {
+            val env = Fake()
+            val auto = CloudAuto(env, pacer) { now }
+            auto.onForeground()
+            env.toSend = true
+            if (endsFirst) env.finish(Result.CANCELLED) // CANCEL SYNC, and the run has ended
+            auto.onBackground()
+            if (!endsFirst) env.finish(Result.CANCELLED) // its end arrives after slot was left
+            pass(CloudAuto.BACK_MS + 2_000)
+            assertEquals("ends first: $endsFirst", 1, env.runs.size)
+            assertFalse(auto.cancelled)
+            env.finish(Result.OK)
+            env.toSend = false
+            pass(600_000)
+            assertEquals(listOf("hold", "release"), env.held())
+        }
+    }
+
+    @Test fun aCancelledEjectOrSyncNowThatEndsAfterSlotWasLeftDoesNotStopTheSend() {
+        auto.onForeground()
+        env.finish(Result.OK)
+        env.toSend = true
+        auto.ejectBegan()
+        auto.onBackground()
+        auto.ejectEnded(Result.CANCELLED)
+        auto.cancel()
+        pass(CloudAuto.BACK_MS + 2_000)
+        assertEquals(1, env.runs.size)
     }
 
     private val env = Fake()
