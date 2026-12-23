@@ -70,6 +70,14 @@ internal object FolderCopies {
     }
 
     /**
+     * Whether [folder], a save file in the folder, is a copy that was cut off (slot. was ended, or the power went, while
+     * it was written): empty, or only the beginning of one of slot.'s own files. Nothing is in it that slot. lacks.
+     */
+    fun cutOff(folder: ByteArray, vararg own: ByteArray?): Boolean = folder.isEmpty() || own.any { whole ->
+        whole != null && whole.size > folder.size && folder.indices.all { folder[it] == whole[it] }
+    }
+
+    /**
      * Whether the folder's changed save needs no question of its own, because the folder's changed auto-state resumes
      * with it. Not when slot.'s own state resumes, or may: its memory would then replace that save.
      */

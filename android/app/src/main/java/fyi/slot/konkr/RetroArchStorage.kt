@@ -388,8 +388,12 @@ internal object RetroArchStorage {
         // to decide the save below, and to import it at the end. Never when
         // slot. sets it aside anyway.
         val stateRead = lazy {
+            // An empty file is a copy that was cut off, never a state.
             target.statesTree?.let { root -> readNamed(context, root, target.core, stateName, MAX_STATE) }
+                ?.takeIf { it.isNotEmpty() }
         }
+        // The folder's auto-state unpacked, or null when it is none that could resume.
+        val folderState = lazy { stateRead.value?.let(::wholeState) }
         val statePrint = stateTree?.let { lastSynced(files, it, target.core, stateName) }
         // Cloud Saves (3.0.18): a resume state slot. took from the cloud leaves a one-shot
         // marker naming that state and the save it was taken with. PAIRED: the save in use is
@@ -418,12 +422,25 @@ internal object RetroArchStorage {
         // directly, without listing its siblings. Other providers retain the
         // existing safe directory-enumeration fallback.
         val shared = target.isGba && target.shareGbaSaves
-        val folderSave = target.savesTree?.let { root ->
-            // An empty file is a copy that was cut off, never a save.
-            readNamed(context, root, target.core, saveName, MAX_SAVE)?.takeIf { it.isNotEmpty() }
-        }
         val ownMark = FolderCopies.mark(target.saveLocal)
         val ownPrivate = target.saveLocal.takeIf { it.isFile }?.readBytes()
+        val folderSave = target.savesTree?.let { root ->
+            val there = readNamed(context, root, target.core, saveName, MAX_SAVE)
+            // A copy that was cut off is no save: slot.'s own has all of it, and goes back there.
+            val cutOff = there != null && digestOf(there) != lastSynced(files, saveTree!!, target.core, saveName) &&
+                FolderCopies.cutOff(there, ownPrivate, if (shared) otherPrivate(context, target)
+                    .takeIf { it.isFile }?.readBytes() else null)
+            if (cutOff && ownPrivate != null && FolderCopies.cutOff(there!!, ownPrivate)) {
+                Log.w(TAG, "The folder has only a part of slot.'s save (${there.size} bytes); copied again: $saveName")
+                try {
+                    writeSaf(context, root, target.core, saveName, ownPrivate, isState = false,
+                        backup = false, own = ownMark)
+                } catch (error: Exception) {
+                    Log.w(TAG, "slot.'s save not sent back to the folder yet", error)
+                }
+            }
+            there?.takeUnless { cutOff }
+        }
         // Restore or Import put this save there: use it, without asking, but only while the
         // folder still holds the save they wrote (its hash is in the marker).
         val adoptFile = adoptMarker(files, target.romUri, target.core)
@@ -478,13 +495,11 @@ internal object RetroArchStorage {
             } ?: target.stateDefaultLocal
             else syncPrint(files, target.core, stateName).takeIf { statePrint != null }
         var stateUse = FolderCopies.StateUse.FOLDER
-        var folderStateWhole = true
         if (stateSeen != null && FolderCopies.writtenSince(ownExport, stateSeen)) {
             val there = if (stateTree != null) stateRead.value
                 else target.stateDefaultLocal.takeIf { it.isFile }?.readBytes()
             if (there != null) {
-                val whole = try { RetroArchCompression.decode(there) } catch (_: Exception) { null }
-                folderStateWhole = whole != null
+                val whole = if (stateTree != null) folderState.value else wholeState(there)
                 stateUse = FolderCopies.stateUse(
                     same = whole != null && ownExport.readBytes().contentEquals(whole),
                     unchanged = stateTree == null || digestOf(there) == statePrint,
@@ -508,7 +523,9 @@ internal object RetroArchStorage {
             if (changed != FolderSaveAction.ASK) changed else folderSaveAction(
                 folderSave, ownPrivate, savePrint,
                 asked || hasResumePoint(context, target) { stateRead.value },
-                stateOutside = !adopt && FolderCopies.bringsItsSave(stateUse) { stateOutside.value },
+                stateOutside = !adopt && FolderCopies.bringsItsSave(stateUse) {
+                    stateOutside.value && folderState.value != null
+                },
                 shared = shared, journal = journal, uncopied = saveUncopied)
         }
         val action = adoptAction(found, adopt)
@@ -549,7 +566,7 @@ internal object RetroArchStorage {
                         val stamp = System.currentTimeMillis()
                         stage(File(guardRoot, "FolderBackups/${target.core}/${target.stem}.$stamp.srm"), it)
                     }
-                    if ((saveUncopied || asked) && !adopt && folderStateWhole && stateOutside.value) {
+                    if ((saveUncopied || asked) && !adopt && stateOutside.value && folderState.value != null) {
                         Log.i(TAG, "Folder save and its own auto-state chosen for ${target.core}/${target.stem}")
                     } else if (cloudState(folderSave) == fyi.slot.konkr.saves.cloud.StateMarker.Verdict.PAIRED) {
                         Log.i(TAG, "Cloud save and the cloud state taken with it: resuming that state " +
@@ -620,7 +637,8 @@ internal object RetroArchStorage {
                 ?.let { bytes ->
                     // The clock goes with the save in use; an empty file is a
                     // copy that was cut off.
-                    if (bytes.isNotEmpty() && !(keepSlotSave && target.rtcLocal.isFile)) {
+                    val ownClock = target.rtcLocal.takeIf { it.isFile }?.readBytes()
+                    if (!FolderCopies.cutOff(bytes, ownClock) && !(keepSlotSave && target.rtcLocal.isFile)) {
                         stage(target.rtcLocal, bytes)
                     }
                 }
@@ -923,7 +941,8 @@ internal object RetroArchStorage {
             .takeIf { it.isFile }?.readBytes()
         val inFolder = readNamed(context, tree, other, name, MAX_SAVE)
         if (inFolder != null && !inFolder.contentEquals(data) &&
-            (replaced == null || !inFolder.contentEquals(replaced))) {
+            (replaced == null || !inFolder.contentEquals(replaced)) &&
+            !FolderCopies.cutOff(inFolder, data, replaced)) {
             return "Shared save sync deferred: $other's save in your folder changed outside slot."
         }
         if (inFolder == null || !inFolder.contentEquals(data)) {
@@ -1185,7 +1204,7 @@ internal object RetroArchStorage {
         val ownExternal = ownFolder
         val peerExternal = target.savesTree?.let {
             readNamed(context, it, otherCore(target.core), target.stem + ".srm", MAX_SAVE)
-        }
+        }?.takeUnless { cutOffGba(it, ownPrivate, peerPrivate, previous) }
         // External RetroArch saves are authoritative if the user edited
         // either one; private caches only fill genuine external absences.
         val own = ownExternal ?: ownPrivate
@@ -1234,6 +1253,10 @@ internal object RetroArchStorage {
             stage(marker, byteArrayOf(1))
         }
     }
+
+    /** [FolderCopies.cutOff] for a mirror, whose size can be another one than that of the save it was made from. */
+    private fun cutOffGba(folder: ByteArray, vararg saves: ByteArray?): Boolean = saves.none { sameGbaRam(folder, it) } &&
+        FolderCopies.cutOff(folder, *saves.map { it?.let { save -> gbaRamAtSize(save, 131072) } }.toTypedArray())
 
     private fun exportSharedGba(context: Context, target: Target) {
         val own = FolderCopies.mark(target.saveLocal)
@@ -1285,6 +1308,7 @@ internal object RetroArchStorage {
             // to overwrite the other core's progress.
             for (core in arrayOf(target.core, otherCore(target.core))) {
                 val old = readNamed(context, external, core, target.stem + ".srm", MAX_SAVE)
+                    ?.takeUnless { cutOffGba(it, current, atLaunch, baseline, otherOld) }
                 if (old != null && !validGbaRam(old)) {
                     error("$core SRAM has an unrecognized size; mirroring cancelled")
                 }
@@ -1547,6 +1571,14 @@ internal object RetroArchStorage {
             }
         }
         error("Cannot read ROM filename from Android document provider")
+    }
+
+    /** The unpacked state in [file], or null when it is damaged or none that slot. knows. */
+    private fun wholeState(file: ByteArray): ByteArray? = try {
+        if (RetroArchCompression.isDamaged(file)) null
+        else RetroArchCompression.decode(file).takeIf { it.startsWithRASTATE() }
+    } catch (_: Exception) {
+        null
     }
 
     private fun ByteArray.startsWithRASTATE(): Boolean =
@@ -1877,15 +1909,22 @@ internal object RetroArchStorage {
                 return
             }
             before = old
-            if (isState && old.isNotEmpty()) {
-                // Never overwrite unsupported or damaged RetroArch states,
+            val damaged = isState && RetroArchCompression.isDamaged(old)
+            if (damaged && old.isNotEmpty()) {
+                // Half a state, from a copy that was cut off: nothing can resume it, and it must not stop every later
+                // copy. Kept all the same.
+                stage(File(context.filesDir, "Saves/RetroArchBackups/$core/" +
+                    "$name.${System.currentTimeMillis()}.damaged"), old)
+                Log.w(TAG, "$core/$name in the folder is damaged (${old.size} bytes); kept in RetroArchBackups, replaced")
+            } else if (isState && !damaged) {
+                // Never overwrite unsupported RetroArch states,
                 // including legacy raw files we cannot validate.
                 RetroArchCompression.requireSupportedContainer(old)
             }
             // Never destroy the pre-Slot save on first sync. A backup is
             // retained in a dedicated subdirectory of the same core folder.
             val backupName = backupAs ?: (name + ".before-slot")
-            if (backup && lookup(backupName) == null) {
+            if (backup && (!damaged || backupAs != null) && lookup(backupName) == null) {
                 val backup = DocumentsContract.createDocument(resolver, folder,
                     "application/octet-stream", backupName)
                     ?: error("Cannot back up existing RetroArch file")

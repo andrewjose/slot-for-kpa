@@ -187,4 +187,25 @@ class RetroArchCompressionTest {
             RetroArchCompression.decode(badSize)
         }
     }
+
+    @Test fun aStateThatWasCutOffIsDamagedAndAnUnknownOneIsNot() {
+        val memory = ByteArray(300_000) { (it * 31 % 253).toByte() }
+        val size = ByteArray(4) { (memory.size shr (8 * it)).toByte() }
+        val raw = "RASTATE".toByteArray() + byteArrayOf(1) + "MEM ".toByteArray() + size + memory +
+            "END ".toByteArray() + ByteArray(4)
+        val packed = RetroArchCompression.encode(raw)
+        for (whole in listOf(raw, packed)) {
+            assertFalse(RetroArchCompression.isDamaged(whole))
+            for (cut in listOf(0, 3, 12, 20, 22, 100, whole.size / 2, whole.size - 9)) {
+                assertTrue("$cut of ${whole.size}", RetroArchCompression.isDamaged(whole.copyOf(cut)))
+            }
+        }
+        // The size is right, but the power went before all of it was written.
+        assertTrue(RetroArchCompression.isDamaged(packed.copyOf(packed.size / 2).copyOf(packed.size)))
+        assertTrue(RetroArchCompression.isDamaged(ByteArray(5000)))
+        // Another version's, or no RetroArch state at all: maybe good, so never replaced.
+        assertFalse(RetroArchCompression.isDamaged(packed.copyOf().also { it[6] = 9 }))
+        assertFalse(RetroArchCompression.isDamaged(raw.copyOf().also { it[7] = 2 }))
+        assertFalse(RetroArchCompression.isDamaged("some other emulator's state".toByteArray()))
+    }
 }

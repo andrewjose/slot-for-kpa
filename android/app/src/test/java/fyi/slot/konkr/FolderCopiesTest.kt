@@ -91,6 +91,16 @@ class FolderCopiesTest {
         assertFalse(FolderCopies.writtenSince(own, print))
     }
 
+    @Test fun aSaveThatWasCutOffIsOnlyTheBeginningOfSlots() {
+        val own = ByteArray(8192) { (it % 251).toByte() }
+        assertTrue(FolderCopies.cutOff(ByteArray(0), null))
+        assertTrue(FolderCopies.cutOff(own.copyOf(4096), null, own))
+        assertFalse(FolderCopies.cutOff(own.copyOf(), own))
+        assertFalse(FolderCopies.cutOff(own.copyOf(4096).also { it[7] = 0 }, own))
+        assertFalse("a longer one is another save", FolderCopies.cutOff(own, own.copyOf(4096)))
+        assertFalse(FolderCopies.cutOff(own.copyOf(4096), null))
+    }
+
     @Test fun aNewStateGenerationIsNewer() = withPrint("id.mgba.gen-5.retroarch-export.state.auto") { own, print, seen ->
         seen(FolderCopies.mark(File(own.parentFile, "id.mgba.retroarch-export.state.auto")))
         assertTrue(FolderCopies.writtenSince(own, print))
