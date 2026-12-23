@@ -1978,7 +1978,7 @@ class CloudSyncTest {
         val dev = Device()
         dev.establish(real(1))
         dev.dav.networkDown = true
-        assertEquals(LaunchCheck.NotChecked(NotCheckedWhy.UNREACHABLE), dev.sync.launchCheck(dev.game, waitForCloud = true))
+        assertEquals(NotCheckedWhy.UNREACHABLE, (dev.sync.launchCheck(dev.game, waitForCloud = true) as LaunchCheck.NotChecked).why)
     }
 
     @Test fun g2TheLaunchCheckUsesTheChosenBudget() {
