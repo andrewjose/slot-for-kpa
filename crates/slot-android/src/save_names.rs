@@ -16,6 +16,10 @@
 //! (`RetroArchStorage.target`) and the runtime both ask through [`resolve`],
 //! which gives the same answer.
 //!
+//! A moved ROM (another folder, or another ROM folder chosen) has a new URI.
+//! After a complete library scan its row follows it ([`moves`], [`retarget`]),
+//! so it keeps its save name.
+//!
 //! Known limit: the registry cannot tell which of two same-stem ROMs made
 //! the saves that already exist under the plain name. Whichever launches
 //! first after the update keeps them.
@@ -114,6 +118,11 @@ fn render(rows: &[Row]) -> String {
 
 fn clean(value: &str) -> bool {
     !value.is_empty() && !value.contains(['\t', '\n', '\r'])
+}
+
+/// Whether these can be a row: nothing that would break a line or a column.
+fn askable(core: &str, uri: &str, stem: &str) -> bool {
+    clean(uri) && clean(stem) && !core.contains(['\t', '\n', '\r'])
 }
 
 /// The save stem for `uri` (whose file stem is `stem`) run by `core` (its
@@ -271,6 +280,93 @@ pub fn apply(storage: &Path, fixes: &[Fix]) -> Result<Vec<String>, String> {
     if done.is_empty() { return Ok(done); }
     slot_store::atomic_write(&path, render(&rows).as_bytes()).map_err(|e| e.to_string())?;
     Ok(done)
+}
+
+// ---------------------------------------------------------------------------------------------
+// A moved ROM keeps its save name
+// ---------------------------------------------------------------------------------------------
+
+/// A row that belongs to `new_uri` now: the ROM at `old_uri` is no longer in the library.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Move {
+    pub core: String,
+    pub stem: String,
+    pub old_uri: String,
+    pub new_uri: String,
+}
+
+/// Pure plan, from the rows and a COMPLETE library (`stem`: the plain stem). A move is offered for a
+/// game with no row when exactly one library ROM of its family has the stem (without case) and exactly
+/// one row of that family and stem belongs to a URI that is not in the library. Anything else is
+/// left to [`resolve`]. The caller still has to decide that the old ROM is really gone.
+pub fn moves(rows: &[Row], library: &[LibEntry]) -> Vec<Move> {
+    let live: std::collections::HashSet<&str> = library.iter().map(|e| e.uri.as_str()).collect();
+    let mut out: Vec<Move> = Vec::new();
+    for entry in library {
+        if !askable(&entry.core, &entry.uri, &entry.stem)
+            || rows.iter().any(|r| r.uri == entry.uri && r.stem == entry.stem) {
+            continue;
+        }
+        let family = family(&entry.core);
+        let lower = entry.stem.to_lowercase();
+        if library.iter().any(|other| other.uri != entry.uri
+            && self::family(&other.core) == family && other.stem.to_lowercase() == lower) {
+            continue;
+        }
+        let gone: Vec<&Row> = rows.iter().filter(|r| r.stem == entry.stem
+            && same_family(&r.family, &family) && !live.contains(r.uri.as_str())).collect();
+        if let [row] = gone.as_slice() {
+            out.push(Move { core: entry.core.clone(), stem: entry.stem.clone(),
+                old_uri: row.uri.clone(), new_uri: entry.uri.clone() });
+        }
+    }
+    // A row without a family could be claimed by games of two systems: by neither.
+    let claims = out.clone();
+    out.retain(|m| claims.iter().filter(|o| o.old_uri == m.old_uri && o.stem == m.stem).count() == 1);
+    out
+}
+
+/// [`moves`] over the stored registry; nothing when it cannot be read. Never writes.
+pub fn planned_moves(storage: &Path, library: &[LibEntry]) -> Vec<Move> {
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    match std::fs::read_to_string(storage.join(FILE)) {
+        Ok(text) => moves(&parse(&text), library),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Gives `old_uri`'s row (of this family and stem) to `new_uri`, keeping its save name; no save file
+/// is touched. False, with nothing changed, when `new_uri` has a row for the stem, when there is no
+/// such row, when a third row of the family holds the name, or on any read or write error.
+pub fn retarget(storage: &Path, core: &str, old_uri: &str, new_uri: &str, stem: &str) -> bool {
+    if !askable(core, old_uri, stem) || !clean(new_uri) {
+        return false;
+    }
+    let family = family(core);
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = storage.join(FILE);
+    let Ok(text) = std::fs::read_to_string(&path) else { return false };
+    let mut rows = parse(&text);
+    if rows.iter().any(|r| r.uri == new_uri && r.stem == stem) {
+        return false;
+    }
+    let Some(own) = rows.iter().position(|r| r.uri == old_uri && r.stem == stem
+        && same_family(&r.family, &family)) else { return false };
+    let lower = rows[own].assigned.to_lowercase();
+    // A row without a family (first format) meets every family.
+    let all = rows[own].family == ANY_FAMILY;
+    if rows.iter().enumerate().any(|(i, r)| i != own && (all || same_family(&r.family, &family))
+        && r.assigned.to_lowercase() == lower) {
+        return false;
+    }
+    rows[own].uri = new_uri.to_owned();
+    match slot_store::atomic_write(&path, render(&rows).as_bytes()) {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("slot-konkr: moved save name not remembered: {error}");
+            false
+        }
+    }
 }
 
 #[cfg(test)]
@@ -546,5 +642,90 @@ mod tests {
         let rows = parse(&text);
         assert_eq!(rows.len(), 1, "{text}");
         assert_eq!(rows[0].assigned, "Game");
+    }
+
+    fn registry(dir: &Path, text: &str) {
+        std::fs::create_dir_all(dir.join("Saves")).unwrap();
+        std::fs::write(dir.join(FILE), text).unwrap();
+    }
+
+    fn stored(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join(FILE)).unwrap()
+    }
+
+    fn moved(stem: &str, old: &str, new: &str) -> Move {
+        Move { core: "mGBA".into(), stem: stem.into(), old_uri: old.into(), new_uri: new.into() }
+    }
+
+    #[test]
+    fn a_moved_rom_keeps_its_name_in_four_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        resolve(dir.path(), "mGBA", "old", "Game");
+        resolve(dir.path(), "FCEUmm", "n", "Zelda");
+        let found = planned_moves(dir.path(), &[lib("gpSP", "new", "Game")]);
+        assert_eq!(found, [Move { core: "gpSP".into(), ..moved("Game", "old", "new") }]);
+        assert!(retarget(dir.path(), "gpSP", "old", "new", "Game"));
+        assert_eq!(resolve(dir.path(), "mGBA", "new", "Game"), "Game");
+        assert_eq!(stored(dir.path()), "handheld\tnew\tGame\tGame\nnes\tn\tZelda\tZelda\n");
+    }
+
+    #[test]
+    fn a_moved_rom_keeps_a_hashed_name_and_a_three_column_row_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        registry(dir.path(), "handheld\told\tGame\tGame [11223344]\nkeep\tOld\tOld\n");
+        assert!(retarget(dir.path(), "mGBA", "old", "new", "Game"));
+        assert_eq!(peek(dir.path(), "mGBA", "new", "Game"), "Game [11223344]");
+        assert!(retarget(dir.path(), "mGBA", "keep", "kept", "Old"));
+        assert_eq!(stored(dir.path()),
+            "handheld\tnew\tGame\tGame [11223344]\n\tkept\tOld\tOld\n");
+    }
+
+    #[test]
+    fn no_move_for_a_game_with_a_row_or_while_the_old_rom_is_in_the_library() {
+        let rows = parse("handheld\told\tGame\tGame\n");
+        assert!(moves(&rows, &[lib("mGBA", "old", "Game"), lib("mGBA", "new", "Game")]).is_empty());
+        let with_own = parse("handheld\told\tGame\tGame\nhandheld\tnew\tGame\tGame [11223344]\n");
+        assert!(moves(&with_own, &[lib("mGBA", "new", "Game")]).is_empty());
+    }
+
+    #[test]
+    fn no_move_when_two_roms_or_two_gone_rows_have_the_stem() {
+        let one = parse("handheld\told\tGame\tGame\n");
+        // Two library ROMs of the family with the stem, case aside.
+        assert!(moves(&one, &[lib("mGBA", "a", "Game"), lib("Gambatte", "b", "GAME")]).is_empty());
+        // The same stem in another system does not count against it.
+        assert_eq!(moves(&one, &[lib("mGBA", "a", "Game"), lib("FCEUmm", "n", "Game")]),
+            [moved("Game", "old", "a")]);
+        let two = parse("handheld\told\tGame\tGame\nhandheld\tolder\tGame\tGame [11223344]\n");
+        assert!(moves(&two, &[lib("mGBA", "a", "Game")]).is_empty());
+    }
+
+    #[test]
+    fn no_move_across_stems_or_families() {
+        let rows = parse("nes\told\tGame\tGame\nhandheld\tx\tOther\tOther\n");
+        assert!(moves(&rows, &[lib("mGBA", "a", "Game")]).is_empty());
+        assert!(moves(&rows, &[lib("mGBA", "a", "Renamed")]).is_empty());
+        // A row without a family, wanted by two systems: neither takes it.
+        let legacy = parse("old\tGame\tGame\n");
+        assert!(moves(&legacy, &[lib("mGBA", "a", "Game"), lib("FCEUmm", "n", "Game")]).is_empty());
+    }
+
+    #[test]
+    fn retarget_is_refused_and_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        // A third row holds the name, case aside.
+        let held = "handheld\told\tGame\tGame\nhandheld\tother\tElse\tGAME\nhandheld\tb\tTwo\tTwo\n";
+        registry(dir.path(), held);
+        assert!(!retarget(dir.path(), "mGBA", "old", "new", "Game"));
+        assert!(!retarget(dir.path(), "mGBA", "gone", "new", "Game"));
+        assert!(!retarget(dir.path(), "FCEUmm", "old", "new", "Game"));
+        assert!(!retarget(dir.path(), "mGBA", "old", "b", "Two"));
+        assert!(!retarget(dir.path(), "mGBA", "old", "n\tw", "Game"));
+        assert_eq!(stored(dir.path()), held);
+        // No registry: nothing is planned or created.
+        let empty = tempfile::tempdir().unwrap();
+        assert!(planned_moves(empty.path(), &[lib("mGBA", "a", "Game")]).is_empty());
+        assert!(!retarget(empty.path(), "mGBA", "old", "new", "Game"));
+        assert!(!empty.path().join("Saves").exists());
     }
 }

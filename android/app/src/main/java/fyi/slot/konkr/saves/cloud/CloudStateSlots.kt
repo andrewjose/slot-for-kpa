@@ -328,6 +328,12 @@ internal class RomIdentityCache(private val file: File?) {
         }
     }
 
+    /** The identity last seen at [uri], whatever the file is now (or whether it is still there). */
+    @Synchronized fun lastKnown(uri: String): String? {
+        ensure()
+        return map[uri]?.id
+    }
+
     /** Identities of ROMs whose provider gives no mtime: kept in memory only (hashed once per app session, never persisted). */
     private val session = HashMap<String, Entry>()
 

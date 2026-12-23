@@ -116,12 +116,14 @@ internal object LibraryCache {
      *   extension, or null when slot. does not manage its saves (PSP, N64, ...).
      * @param saveStem the stem the SaveNames registry gives (core, uri, plain stem).
      * An entry of a shelf slot. has no core for (PSP, PS2, Saturn, ...) is skipped, whatever its extension.
-     * One game per (core, stem): a second entry with the same save files is dropped.
+     * One game per (core, stem): a second entry with the same save files is dropped (unless [onePerStem]
+     * is false).
      */
     fun parse(
         games: JSONArray,
         coreFolder: (uri: String, ext: String) -> String?,
         saveStem: (core: String, uri: String, stem: String) -> String,
+        onePerStem: Boolean = true,
     ): List<LibraryGame> {
         val out = ArrayList<LibraryGame>()
         val seen = HashSet<String>()
@@ -149,7 +151,7 @@ internal object LibraryCache {
                 base
             }
             if (!validStem(stem)) continue
-            if (!seen.add(core.lowercase() + "\u0000" + stem.lowercase())) continue
+            if (!seen.add(core.lowercase() + "\u0000" + stem.lowercase()) && onePerStem) continue
             out.add(LibraryGame(uri, filename, ext, platform, core, stem))
         }
         return out

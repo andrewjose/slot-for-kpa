@@ -796,6 +796,41 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesApply(
     env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 
+/// After a complete scan: the games whose rows should follow a moved ROM, as the JSON of
+/// `save_names::moves` for `library_json` (`[{"core","uri","stem"}]`, plain stems). Never writes.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesMoved(
+    mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, library_json: JString<'_>,
+) -> jni::sys::jstring {
+    let get = |env: &mut JNIEnv<'_>, s: &JString<'_>| env.get_string(s).ok()
+        .map(|s| s.to_string_lossy().into_owned());
+    let (storage, json) = (get(&mut env, &storage), get(&mut env, &library_json));
+    let out = (|| {
+        let storage = storage?;
+        let library: Vec<crate::save_names::LibEntry> = serde_json::from_str(&json?).ok()?;
+        serde_json::to_string(&crate::save_names::planned_moves(
+            std::path::Path::new(&storage), &library)).ok()
+    })().unwrap_or_else(|| "[]".to_owned());
+    env.new_string(out).map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
+/// Moves a ROM's row to its new URI; false when refused (see `save_names::retarget`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNameRetarget(
+    mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, core: JString<'_>,
+    old_uri: JString<'_>, new_uri: JString<'_>, stem: JString<'_>,
+) -> jni::sys::jboolean {
+    let get = |env: &mut JNIEnv<'_>, s: &JString<'_>| env.get_string(s).ok()
+        .map(|s| s.to_string_lossy().into_owned());
+    let done = match (get(&mut env, &storage), get(&mut env, &core), get(&mut env, &old_uri),
+        get(&mut env, &new_uri), get(&mut env, &stem)) {
+        (Some(storage), Some(core), Some(old), Some(new), Some(stem)) =>
+            crate::save_names::retarget(std::path::Path::new(&storage), &core, &old, &new, &stem),
+        _ => false,
+    };
+    done.into()
+}
+
 /// Readable from the GL renderer without consulting Android preferences.
 /// Android persists the opt-in first and then updates this display flag.
 #[unsafe(no_mangle)]
