@@ -398,4 +398,27 @@ class CloudStatusTest {
         now += 2_000
         assertEquals(CloudIndicator.UNREACHABLE, ind())
     }
+
+    // --- turnkey review ------------------------------------------------------------------------------------
+
+    @Test fun h4StatesCutOffInTheirLastRequestAreNotDone() {
+        m.begin(); m.finish(done(), 0)
+        part(StateReport().also { it.problems = 1 }); now += 2_000
+        assertEquals(CloudIndicator.NOT_SENT, ind())
+    }
+
+    @Test fun h4ACancelledFirstRequestDoesNotSayTheServerIsAway() {
+        m.begin(); m.finish(done(), 0); now += 2_000
+        val control = RunControl()
+        control.run(0) { m.tracked({ 0 }) { control.cancelAll(); down() } }
+        now += 2_000
+        assertEquals(CloudIndicator.NOT_SENT, ind())
+    }
+
+    @Test fun m9StatesWithNoTimeLeftAreNotDone() {
+        m.begin(); m.finish(done(), 0); m.statesSkipped(); now += 2_000
+        assertEquals(CloudIndicator.NOT_SENT, ind())
+        m.begin(); m.finish(done(), 0); part(states()); now += 2_000
+        assertEquals(CloudIndicator.DONE, ind())
+    }
 }

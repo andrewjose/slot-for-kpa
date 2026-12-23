@@ -133,6 +133,10 @@ internal object AutoResults {
      */
     private val CANCELLED = AutoSyncPolicy.Result.UNREACHABLE_NO_NET
 
+    /** H4, M9: what a run that was cut short, or had no time for its save states, is. */
+    fun stopped(why: CancelToken.Reason): AutoSyncPolicy.Result =
+        if (why == CancelToken.Reason.CANCELLED) CANCELLED else AutoSyncPolicy.Result.PARTIAL
+
     /** [stopped]: [CancelScope.stopped] at the end of the run (a cut-off request also fails as a network failure). */
     fun of(outcome: SyncOutcome?, hasNetwork: Boolean, stopped: CancelToken.Reason? = null): AutoSyncPolicy.Result = when {
         stopped == CancelToken.Reason.CANCELLED -> CANCELLED

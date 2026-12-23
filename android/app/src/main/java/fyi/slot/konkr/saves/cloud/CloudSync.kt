@@ -1144,6 +1144,7 @@ internal class CloudSync(
             val run = Run(dav, forLaunch = false)
             run.report.clockSkewMs = clockSkewMs
             syncOneGame(game, run, dav)
+            noteCut(run)
             lastReport = run.report
             log("cloud sync ${game.title}: ${run.report.summary()}")
             return SyncOutcome.Done(run.report)
@@ -1179,6 +1180,7 @@ internal class CloudSync(
                 marks.clearStale(game.core, game.saveStem)
                 clearUnsent(game, exits)
             }
+            noteCut(run)
             log("cloud snapshot ${game.title}: ${run.report.summary()}")
             return SyncOutcome.Done(run.report)
         } catch (e: Exception) {
@@ -2890,6 +2892,7 @@ internal class CloudSync(
                         // With no root listing, the first request tells whether the server is there at all.
                         if (changedOnly && !listed && serverGone(l)) return SyncOutcome.Unreachable(l)
                         run.error("$core: $l", l)
+                        CancelScope.stopped()?.let { return stopRun(run, it, remaining) } // H4: cut off, not failed
                         run.coresFailed++
                         remaining -= games.size
                         continue
@@ -2935,9 +2938,13 @@ internal class CloudSync(
                     afterGame(game, run, before, exits)
                 }
                 if (run.gameStarted) return SyncOutcome.Done(run.report) // this game is not done: nor is its core
+                // H4: the stop may have cut this game's own request, and it may be the last one.
+                if (run.report.problems > before) CancelScope.stopped()?.let { return stopRun(run, it, remaining + 1) }
             }
             run.coresHandled++
         }
+        // H4: every game had its turn, but what follows (the states) has not: no run that went through.
+        CancelScope.stopped()?.let { return stopRun(run, it, 0) }
         return SyncOutcome.Done(run.report)
     }
 
@@ -2952,6 +2959,11 @@ internal class CloudSync(
             val base = index.get(key)
             if (base?.cloudBaseSha == null) entry.size != 0L else !remoteMatchesBase(entry, base)
         }
+    }
+
+    /** H4: a run of one game whose request was cut off is not finished ([Run.error] lists no error for it). */
+    private fun noteCut(run: Run) {
+        if (run.report.problems > 0) CancelScope.stopped()?.let { stopRun(run, it, 1) }
     }
 
     /** The run was cancelled or hit its time cap: stop between games, report what is left (nothing half done). */

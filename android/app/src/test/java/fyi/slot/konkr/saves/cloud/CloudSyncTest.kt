@@ -3344,4 +3344,56 @@ class CloudSyncTest {
         dev.dav.fail = { m, _ -> if (m == "GET") DavFailure.Network("gone") else null }
         assertEquals(LaunchCheck.Asks(emptyList()), dev.sync.launchCheck(dev.game, waitForCloud = true))
     }
+
+    // ---------------------------------------------------------------------------------------
+    // Turnkey review: H4, a run cut off in its last request is not a good run
+    // ---------------------------------------------------------------------------------------
+
+    private fun cutAt(d: Device, control: RunControl, method: String) {
+        d.dav.fail = { m, p -> if (m == method && p.endsWith(".srm")) { control.cancelAll(); DavFailure.Network("cut") } else null }
+    }
+
+    @Test fun h4TheLastDownloadCutOffIsAStoppedRun() {
+        val d = Device()
+        d.establish(real(1))
+        d.remote(real(2), t0 + 10_000)
+        val control = RunControl()
+        cutAt(d, control, "GET")
+        for (light in listOf(false, true)) {
+            val machine = CloudStatusMachine { 10_000L }
+            val outcome = control.run(0) {
+                machine.tracked({ null }) { if (light) d.sync.syncChanged(d.library()) else d.syncAll() }
+            }
+            val report = d.done(outcome)
+            assertEquals(CancelToken.Reason.CANCELLED, report.stopped)
+            assertEquals(1, report.left)
+            assertTrue(report.errors.isEmpty())
+            assertFalse(AutoResults.of(outcome, true) == AutoSyncPolicy.Result.OK)
+            assertEquals(real(1), d.localText())
+        }
+    }
+
+    @Test fun h4TheTimeLimitInTheLastRequestIsPartial() {
+        val d = Device()
+        d.establish(real(1))
+        d.remote(real(2), t0 + 10_000)
+        var ns = 0L
+        val control = RunControl { ns }
+        d.dav.fail = { m, _ -> if (m == "GET") { ns += 60_000_000_000L; DavFailure.Network("cut") } else null }
+        val outcome = control.run(30_000) { d.syncAll() }
+        assertEquals(CancelToken.Reason.TIMED_OUT, d.done(outcome).stopped)
+        assertEquals(AutoSyncPolicy.Result.PARTIAL, AutoResults.of(outcome, true))
+    }
+
+    @Test fun h4AnEjectUploadCutOffIsNotSentAndNotDone() {
+        val d = Device()
+        d.establish(real(1))
+        d.local(real(2), t0 + 10_000)
+        d.sync.noteUnsent(d.game)
+        val control = RunControl()
+        cutAt(d, control, "PUT")
+        val outcome = control.run(0) { d.sync.syncGame(d.game) }
+        assertEquals(CancelToken.Reason.CANCELLED, d.done(outcome).stopped)
+        assertTrue(d.sync.isUnsent(d.game))
+    }
 }

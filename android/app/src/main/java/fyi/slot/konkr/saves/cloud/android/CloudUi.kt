@@ -1989,7 +1989,9 @@ internal class CloudUi(
             }
             return AutoResults.of(failure, online)
         }
+        val cut = CancelScope.stopped()
         return when {
+            cut != null -> AutoResults.stopped(cut) // H4
             report.blocked != null -> AutoSyncPolicy.Result.BUSY
             report.errors.isNotEmpty() -> AutoSyncPolicy.Result.FAILED
             else -> AutoResults.of(stateReport, online)

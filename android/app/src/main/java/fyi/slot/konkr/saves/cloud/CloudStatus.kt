@@ -105,6 +105,9 @@ internal class CloudStatusMachine(
         if (unfinished) this.unfinished = true
     }
 
+    /** M9: a run had no time left for the save states: they are still owed. */
+    fun statesSkipped() = synchronized(lock) { unfinished = true }
+
     /** The sync threw: the same as a failure. */
     fun failed() = end(Last.ERROR, null)
 
@@ -168,6 +171,10 @@ internal class CloudStatusMachine(
             end(Last.ERROR, null)
             throw e
         }
+        if (outcome is SyncOutcome.Unreachable && CancelScope.stopped() == CancelToken.Reason.CANCELLED) {
+            abort(unfinished = whole) // H4: the player cut the request off; the server is not away
+            return outcome
+        }
         val count = try { pendingConflicts() } catch (e: Exception) { null }
         finish(outcome, count, whole)
         return outcome
@@ -185,6 +192,7 @@ internal class CloudStatusMachine(
         when {
             r.errors.isNotEmpty() -> endStates(r.failure?.let { lastFor(it) } ?: Last.ERROR)
             r.stopped != null || r.gameStarted || r.busy -> abort(unfinished = whole)
+            r.problems > 0 -> abort(unfinished = whole) // H4: its last request was cut off by a stop
             r.notRun != null -> abort() // off, manual mode or no state at this eject: nothing was to do
             else -> synchronized(lock) {
                 if (whole || states != Last.ERROR) states = Last.DONE
