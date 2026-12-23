@@ -4,6 +4,16 @@ Status: spec only, no code changed. Written from reading `int/round-b` at `f3f5b
 
 Short paths: `R/` = `crates/slot-android/src/`, `K/` = `android/app/src/main/java/fyi/slot/konkr/`.
 
+## 0. Changed by the owner on 2026-12-23, after step 1
+
+This replaces 1.4, 1.5, D5 and the `SaveHomes` parts of sections 3, 4 and 6 below.
+
+- **Identical copies show once.** Same file name (without extension), same shelf, same bytes: one cart, that of the first ROM folder in the list; inside one folder the less deep one, then by address. Never by when it was found. ROM files are not touched. When the shown one is gone, the next one shows, with the same save, states, favorite and settings.
+- **Other content with the same name** (a revision) shows as its own cart, with its folder's name on the label. They still share one save and one set of states.
+- Compared by size, then by hash, off the UI thread, and the hash is kept. Images above 64 MiB by samples. A cue or GDI sheet and a multi-disc set are compared with all their files. Not readable or not sure: both show.
+- **The save folder** ("with the ROMs") of a name is that of its first copy, by the same order. Nothing is stored: `Saves/SaveHomes.tsv` is not made.
+- A save that differs in another copy's folder is not ignored: it goes to Save Backups once, and the player is told.
+
 ## 1. The rule
 
 **The save name of a game is its ROM's file name without the extension. Where the file is does not matter.**
