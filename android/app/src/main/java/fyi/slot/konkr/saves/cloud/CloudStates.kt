@@ -305,6 +305,27 @@ internal object StateMarker {
     }
 }
 
+/**
+ * Tells a device's own announcement from another device's, also after slot was installed again (its index is gone then,
+ * and two devices can have the same name). One more line, `install=`, in the announcement only; older builds ignore it.
+ * It holds a hash of the id Android gives this app on this device: no permission is needed, it is another one for every
+ * app maker and after a factory reset, and the id can't be had back from it.
+ */
+internal object DeviceTag {
+    private const val KEY = "install="
+    private val TAG = Regex("[0-9a-f]{24}")
+
+    /** Null without an id. [app]: the package, for two builds of slot side by side. */
+    fun of(androidId: String?, app: String): String? =
+        androidId?.trim()?.takeIf { it.isNotEmpty() }?.let { sha256Hex("slot-install\n$app\n$it".toByteArray(Charsets.UTF_8)).take(24) }
+
+    fun line(tag: String?): String = if (tag == null) "" else "$KEY$tag\n"
+
+    /** The tag of the announcement [bytes], or null. */
+    fun read(bytes: ByteArray): String? =
+        String(bytes, Charsets.UTF_8).lineSequence().map { it.trim() }.firstOrNull { it.startsWith(KEY) }?.removePrefix(KEY)?.takeIf { TAG.matches(it) }
+}
+
 /** What to do with one game's state. */
 internal enum class StateAction {
     NOTHING,
@@ -511,6 +532,15 @@ internal object StateBackupRule {
         }
         return made ?: throw IOException("this device's current state could not be kept as a backup; nothing replaced")
     }
+
+    /** The name of a backup of the state of [stem] made at [ms]. */
+    fun name(stem: String, ms: Long, why: String): String = "$stem.$ms-$why.${StateLayout.EXT}"
+
+    /** Whether [name] is a backup of [stem] itself: "Super Mario Bros" is also how "Super Mario Bros. 3" begins. */
+    fun isOf(stem: String, name: String): Boolean =
+        name.startsWith("$stem.") && MADE.matches(name.substring(stem.length + 1))
+
+    private val MADE = Regex("[0-9]{10,}-[a-z-]+" + Regex.escape("." + StateLayout.EXT))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -529,7 +559,7 @@ internal data class StateId(val core: String, val stem: String)
  * Lines added for ST1 to ST12 (older builds skip every line they do not know):
  * `S` eject state not sent, `V` manual states not looked at since an eject, `R` newer on the server, `O` announced by
  * this install, `W` started without it, `A` left as it is, `Z` uploaded while asleep, `K` disc of a state,
- * `C` manual sidecar, `G` manual slot hash.
+ * `C` manual sidecar, `G` manual slot hash, `T` with the states sync off: the state that came with its save.
  */
 internal class StateIndex(private val file: File?, val account: String) {
     data class Base(val sha: String, val etag: String?)
@@ -571,6 +601,7 @@ internal class StateIndex(private val file: File?, val account: String) {
     private val without = HashMap<String, String>()
     private val left = HashMap<String, LinkedHashSet<String>>()
     private val snapshots = HashMap<String, String>()
+    private val withSave = HashMap<String, String>()
     private val discs = HashMap<String, kotlin.Pair<String, Int>>()
     private val sidecars = HashMap<String, HashMap<String, Sidecar>>()
     private val slots = HashMap<String, HashMap<String, SlotHash>>()
@@ -681,6 +712,17 @@ internal class StateIndex(private val file: File?, val account: String) {
     fun snapshot(core: String, stem: String): String? = synchronized(lock) { snapshots[id(core, stem)] }
 
     fun setSnapshot(core: String, stem: String, sha: String?) = put(snapshots, core, stem, sha)
+
+    /**
+     * With the states sync off: the state (null: none) written by the eject that wrote the save [save], and that save.
+     * Another state with this save is play from a save state alone.
+     */
+    data class WithSave(val state: String?, val save: String)
+
+    fun withSave(core: String, stem: String): WithSave? = synchronized(lock) { withSave[id(core, stem)] }?.split(' ')
+        ?.takeIf { it.size == 2 }?.let { WithSave(it[0].takeIf { s -> s != "-" }, it[1]) }
+
+    fun setWithSave(core: String, stem: String, w: WithSave) = put(withSave, core, stem, "${w.state ?: "-"} ${w.save}")
 
     private fun put(map: HashMap<String, String>, core: String, stem: String, value: String?) {
         if (synchronized(lock) { map[id(core, stem)] } == value) return
@@ -816,7 +858,7 @@ internal class StateIndex(private val file: File?, val account: String) {
         pending.remove(id(core, stem))
         noRom.remove(id(core, stem))
         questions.remove(id(core, stem))
-        for (m in listOf(newer, announced, without, left, snapshots, discs, sidecars, slots)) m.remove(id(core, stem))
+        for (m in listOf(newer, announced, without, left, snapshots, withSave, discs, sidecars, slots)) m.remove(id(core, stem))
         unsent.remove(id(core, stem))
         unsentManual.remove(id(core, stem))
     }
@@ -884,6 +926,7 @@ internal class StateIndex(private val file: File?, val account: String) {
                 p.size == 4 && p[0] == "O" -> announced[id(p[1], p[2])] = p[3]
                 p.size == 4 && p[0] == "W" -> without[id(p[1], p[2])] = p[3]
                 p.size == 4 && p[0] == "Z" -> snapshots[id(p[1], p[2])] = p[3]
+                p.size == 4 && p[0] == "T" -> withSave[id(p[1], p[2])] = p[3]
                 p.size == 5 && p[0] == "A" -> left.getOrPut(id(p[1], p[2])) { LinkedHashSet() }.add(p[3] + "\t" + p[4])
                 p.size == 5 && p[0] == "K" -> p[4].toIntOrNull()?.let { discs[id(p[1], p[2])] = p[3] to it }
                 p.size == 5 + META_FIELDS && p[0] == "C" ->
@@ -930,6 +973,7 @@ internal class StateIndex(private val file: File?, val account: String) {
             for ((k, v) in announced) line("O", k, v)
             for ((k, v) in without) line("W", k, v)
             for ((k, v) in snapshots) line("Z", k, v)
+            for ((k, v) in withSave) line("T", k, v)
             for ((k, set) in left) for (v in set) line("A", k, v)
             for ((k, d) in discs) line("K", k, d.first, d.second)
             for ((k, m) in sidecars) for ((name, c) in m) line("C", k, name, c.etag, fields(c.meta))
@@ -1244,6 +1288,10 @@ internal class CloudStates(
     private val snapshotHold: (LibraryGame) -> String? = saveHold,
     /** The other cores slot can run the game with (E20): only looked at, never taken from. */
     private val otherCores: (LibraryGame) -> List<String> = { emptyList() },
+    /** [DeviceTag.of] this device; null: not known, then an announcement of an earlier install counts as another device's. */
+    private val deviceTag: () -> String? = { null },
+    /** The save files here are the ones last synced ([CloudSync.saveSynced]). Only asked while the states sync is off. */
+    private val saveSynced: (LibraryGame) -> Boolean = { false },
 ) {
     private val lock = ReentrantLock()
 
@@ -1262,7 +1310,7 @@ internal class CloudStates(
     private val lastRemote = HashMap<StateId, String>()
 
     /** ST7: the announcement last read of each game (null: withdrawn, or nothing readable), and its ETag. */
-    private class Announcement(val etag: String?, val serverMs: Long, val meta: StateMeta?)
+    private class Announcement(val etag: String?, val serverMs: Long, val meta: StateMeta?, val device: String?)
 
     private val announcements = HashMap<StateId, Announcement>()
 
@@ -1367,13 +1415,14 @@ internal class CloudStates(
      * ST1. An eject or a sleep of [game] is over ([stateWritten]: it wrote an eject state, and copied it to the states
      * folder). Call on the game loader, first of all: before any check of the mode, a lock or a running game. The
      * state is noted as owed together with the save it goes with, and stays owed until it is on the server, or was
-     * looked at and is stale. Does nothing while the states sync is off.
+     * looked at and is stale. While the states sync is off nothing is owed; only [noteWithSave] is.
      *
      * This is the only place where an eject state gets its save. When either can't be read (tried twice), the state stays
      * owed without one: it is not sent, and the next eject writes one that is.
      */
-    fun noteEject(game: LibraryGame, stateWritten: Boolean) {
-        if (retired || !enabled() || !StateLayout.syncable(game)) return
+    fun noteEject(game: LibraryGame, stateWritten: Boolean, asleep: Boolean = false) {
+        if (retired || !StateLayout.syncable(game)) return
+        if (!enabled()) return if (stateWritten) noteWithSave(game, asleep) else Unit
         var pair: StateIndex.Pair? = null
         var disc: Int? = null
         for (tries in 1..2) {
@@ -1394,6 +1443,35 @@ internal class CloudStates(
         memory { looked.remove(id(game)) }
     }
 
+    /** Games that went to sleep in the same sitting in which they wrote their save. */
+    private val savedAsleep = HashSet<StateId>()
+
+    /**
+     * ST4 with the states sync off: remembers, on this device only, whether the state an eject (or, [asleep], a sleep)
+     * wrote came with a new save. When it did not, the game was played on from a save state alone: a newer save from the
+     * cloud then asks before it sets that state aside ([localAhead]). A state that did come with its save does not ask:
+     * that save was sent, and it would ask at every hand-over. Game loader, before the save is sent.
+     */
+    private fun noteWithSave(game: LibraryGame, asleep: Boolean) {
+        val core = game.core
+        val stem = game.saveStem
+        try {
+            localIo.call {
+                val stat = local.stat(game) ?: return@call
+                val save = local.saveSha(game) ?: return@call
+                val sha = localSha(game, stat, StateReport(), forceRead = true) ?: return@call
+                val last = index.withSave(core, stem)?.takeIf { it.save == save }
+                val sameSitting = last != null && memory { id(game) in savedAsleep }
+                val saved = sameSitting || (last == null && save != StateMeta.NO_SAVE && !saveSynced(game))
+                memory { if (saved && asleep) savedAsleep.add(id(game)) else savedAsleep.remove(id(game)) }
+                if (saved) index.setWithSave(core, stem, StateIndex.WithSave(sha, save))
+                else if (last == null) index.setWithSave(core, stem, StateIndex.WithSave(null, save))
+            }
+        } catch (e: Exception) {
+            log("cloud states: ${game.title}: the eject state could not be read: ${e.javaClass.simpleName}")
+        }
+    }
+
     /**
      * ST7. Tells the other devices which state of [game] this one is about to send, so that a launch there does not
      * take silence for "nothing new". Network thread, right after [noteEject] and before the save's upload; takes no
@@ -1411,7 +1489,7 @@ internal class CloudStates(
             val meta = sidecarOf(game, pair.stateSha, size, StateMeta.NO_ETAG, pair.madeMs, pair.save)
             val client = dav.withTimeouts(StateLimits.ANNOUNCE)
             val path = StateLayout.next(core, stem)
-            val bytes = meta.format().toByteArray(Charsets.UTF_8)
+            val bytes = (meta.format() + DeviceTag.line(deviceTag())).toByteArray(Charsets.UTF_8)
             index.announcing(core, stem, pair.stateSha)
             var r = client.put(path, bytes, PutCondition.Unconditional)
             if (r is DavFailure.Conflict) {
@@ -1600,7 +1678,7 @@ internal class CloudStates(
     /** Reads the announcement of [game]; null when there is none (kept in memory either way), or the failure. */
     private fun readAnnouncement(game: LibraryGame, client: WebDavApi): DavFailure? {
         val a = when (val r = client.get(StateLayout.next(game.core, game.saveStem), StateLimits.MAX_META_BYTES)) {
-            is DavOk -> Announcement(r.value.etag, r.value.mtime, StateMeta.parse(r.value.bytes)?.takeIf { it.core == game.core })
+            is DavOk -> Announcement(r.value.etag, r.value.mtime, StateMeta.parse(r.value.bytes)?.takeIf { it.core == game.core }, DeviceTag.read(r.value.bytes))
             is DavFailure.NotFound, is DavFailure.TooLarge -> null
             is DavFailure -> return r
         }
@@ -1610,14 +1688,16 @@ internal class CloudStates(
 
     /**
      * ST7: the state another device announced and has not sent, or null. Settled: the server's state is that one, or
-     * was that one when this device last took it. Not counted: this install's own, a state turned down here, one older
-     * than 14 days by the server's clock.
+     * was that one when this device last took it. Not counted: this install's own, one that slot sent from this device
+     * before it was installed again (what it named is gone with that install: it will never arrive), a state turned down
+     * here, one older than 14 days by the server's clock.
      */
     private fun announcedFor(id: StateId): StateAnnounced? {
         val a = memory { announcements[id] } ?: return null
         val meta = a.meta ?: return null
         if (meta.sha256 == index.base(id.core, id.stem)?.sha || meta.sha256 == memory { lastRemote[id] }) return null
         if (meta.sha256 in index.announcedAll(id.core, id.stem) || meta.sha256 == index.pair(id.core, id.stem)?.stateSha) return null
+        if (a.device != null && a.device == deviceTag()) return null
         if (meta.sha256 == index.declined(id.core, id.stem)) return null
         val skew = try {
             clockSkewMs()
@@ -2015,22 +2095,27 @@ internal class CloudStates(
      * A state on the server counts only when it goes with the save that is on the server: when another device sent its
      * save but not its state, the state that is still there belongs to an older save, and replacing the save leaves
      * nothing behind. The usual case costs one stat; the sidecar and the save are read only for another state.
+     *
+     * With the states sync off only this device is looked at, and nothing is requested.
      */
     fun sides(game: LibraryGame, askServer: Boolean): StateSides {
-        if (retired || !enabled() || !StateLayout.syncable(game)) return StateSides.NEITHER
+        if (retired || !StateLayout.syncable(game)) return StateSides.NEITHER
+        if (!enabled()) return StateSides(localAhead(game, off = true), cloudAhead = false)
         return StateSides(localAhead(game), if (askServer) cloudAhead(game) else null)
     }
 
-    private fun localAhead(game: LibraryGame): Boolean? = try {
+    private fun localAhead(game: LibraryGame, off: Boolean = false): Boolean? = try {
         localIo.call {
             val stat = local.stat(game) ?: return@call false
             val save = local.saveSha(game) ?: return@call null
-            if (stat.size > StateLimits.MAX_STATE_BYTES) return@call local.stateMatchesSave(game, stat)
+            if (stat.size > StateLimits.MAX_STATE_BYTES) return@call !off && local.stateMatchesSave(game, stat)
             val sha = localSha(game, stat, StateReport()) ?: return@call null
             if (sha == index.base(game.core, game.saveStem)?.sha) return@call false
             // Not known which save it goes with: replacing the save would leave this moment behind, so it asks when in doubt.
             when (val pair = index.pair(game.core, game.saveStem)?.takeIf { it.stateSha == sha }?.save) {
-                null -> local.stateMatchesSave(game, stat)
+                // Sync off: a state from before this was noted does not ask (as before): it may be one that came with its save.
+                null -> if (off) index.withSave(game.core, game.saveStem)?.let { it.save == save && it.state != sha } ?: false
+                    else local.stateMatchesSave(game, stat)
                 UNDONE -> true // put back by the player
                 else -> pair == save
             }

@@ -8,6 +8,9 @@ interface KeyValueStore {
     fun putString(key: String, value: String?)
     fun putBoolean(key: String, value: Boolean)
     fun remove(key: String)
+
+    /** [putString] (null removes) that is on the storage when it returns, for what must survive a kill right after. */
+    fun putStringNow(key: String, value: String?) = putString(key, value)
 }
 
 /** A plain in-memory store (tests, previews). */
@@ -228,20 +231,22 @@ class CloudPrefs(private val store: KeyValueStore, private val defaultDeviceName
 
     /**
      * ST10: the save of this game could not be copied to the save folder after it was played: the file there is
-     * older than what the player has. Nothing of the game is synced until a later copy works.
+     * older than what the player has. Nothing of the game is synced until a later copy works. Stored before
+     * [setUncopied] returns: Android often ends slot right after an eject.
      */
     fun isUncopied(core: String, stem: String): Boolean = ids(K_UNCOPIED).contains(pauseId(core, stem))
 
-    fun setUncopied(core: String, stem: String, uncopied: Boolean): Boolean = setId(K_UNCOPIED, core, stem, uncopied)
+    fun setUncopied(core: String, stem: String, uncopied: Boolean): Boolean = setId(K_UNCOPIED, core, stem, uncopied, now = true)
 
     /** The game loader and the network threads both write these lists. */
     @Synchronized
-    private fun setId(key: String, core: String, stem: String, on: Boolean): Boolean {
+    private fun setId(key: String, core: String, stem: String, on: Boolean, now: Boolean = false): Boolean {
         if ((core + stem).any { it == '\t' || it == '\n' || it == '\r' } || core.isEmpty() || stem.isEmpty()) return false
         val ids = LinkedHashSet(ids(key))
         val changed = if (on) ids.add(pauseId(core, stem)) else ids.remove(pauseId(core, stem))
         if (changed) {
-            if (ids.isEmpty()) store.remove(key) else store.putString(key, ids.joinToString("\n"))
+            val list = ids.joinToString("\n").ifEmpty { null }
+            if (now) store.putStringNow(key, list) else store.putString(key, list)
         }
         return true
     }

@@ -1,10 +1,12 @@
 package fyi.slot.konkr.saves.cloud.android
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
+import android.provider.Settings
 import fyi.slot.konkr.DiscGroups
 import fyi.slot.konkr.RetroArchCompression
 import fyi.slot.konkr.RetroArchStorage
@@ -19,6 +21,7 @@ import fyi.slot.konkr.saves.android.SafSaveStore
 import fyi.slot.konkr.saves.android.SaveUi
 import fyi.slot.konkr.saves.cloud.AutosaveBackups
 import fyi.slot.konkr.saves.cloud.DavFailure
+import fyi.slot.konkr.saves.cloud.DeviceTag
 import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.StateCopy
 import fyi.slot.konkr.saves.cloud.CancelScope
@@ -440,7 +443,7 @@ internal class AndroidLocalStates(
         if (stat(game) == null) return null
         val dir = backupDir(game).apply { mkdirs() }
         if (!dir.isDirectory) return null
-        val f = File(dir, "${game.saveStem}.${System.currentTimeMillis()}-$why.${StateLayout.EXT}")
+        val f = File(dir, StateBackupRule.name(game.saveStem, System.currentTimeMillis(), why))
         val copied = try {
             copyTo(game, f)
         } catch (e: IOException) {
@@ -451,7 +454,7 @@ internal class AndroidLocalStates(
             f.delete()
             return null
         }
-        val mine = dir.listFiles()?.filter { it.name.startsWith("${game.saveStem}.") && it.name.endsWith(".${StateLayout.EXT}") }
+        val mine = dir.listFiles()?.filter { StateBackupRule.isOf(game.saveStem, it.name) }
             ?.sortedByDescending { it.lastModified() }.orEmpty()
         mine.drop(StateLimits.KEEP_LOCAL_BACKUPS).forEach { it.delete() }
         return f
@@ -637,6 +640,8 @@ internal class CloudStatesUi(
             saveHold = { g -> sync.stateHold(g) },
             snapshotHold = { g -> sync.stateHold(g, gameLoaded = true) },
             otherCores = { g -> (Systems.coreFoldersFor(g.platform) - g.core).toList() },
+            deviceTag = { deviceTag },
+            saveSynced = { g -> sync.saveSynced(g) },
         )
         engine = dav to states
         return states
@@ -671,6 +676,17 @@ internal class CloudStatesUi(
             }
         } catch (e: Exception) {
             Log.w(TAG, "Cloud states: could not flag $core/$stem after a rename", e)
+        }
+    }
+
+    /** Only a hash of it leaves the device, and only to the player's own server ([DeviceTag]). */
+    private val deviceTag: String? by lazy {
+        try {
+            @SuppressLint("HardwareIds")
+            val id = Settings.Secure.getString(activity.contentResolver, Settings.Secure.ANDROID_ID)
+            DeviceTag.of(id, activity.packageName)
+        } catch (e: Exception) {
+            null
         }
     }
 
@@ -833,8 +849,9 @@ internal class CloudStatesUi(
     fun checkResume(game: LibraryGame) = checkResumeFailed(game, exited = true)
 
     /** ST1 (game loader, before anything else of an eject or a sleep, in every mode). */
-    fun noteEject(game: LibraryGame, stateWritten: Boolean) {
-        if (enabled && !sharedGba(game)) engine()?.noteEject(game, stateWritten)
+    fun noteEject(game: LibraryGame, stateWritten: Boolean, asleep: Boolean = false) {
+        // Also with Sync Save States off: what is noted then stays on this device.
+        if (prefs.configured && !sharedGba(game)) engine(anyMode = true)?.noteEject(game, stateWritten, asleep)
     }
 
     /** ST7 (network thread, before the save's upload; AUTOMATIC). */

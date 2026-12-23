@@ -117,6 +117,10 @@ internal class SharedPrefsStore(private val prefs: SharedPreferences) : KeyValue
     override fun remove(key: String) {
         prefs.edit().remove(key).apply()
     }
+    override fun putStringNow(key: String, value: String?) {
+        val stored = prefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.commit()
+        if (!stored) Log.w("SlotCloud", "$key kept in memory only: the settings could not be written")
+    }
 }
 
 /**
@@ -2175,7 +2179,7 @@ internal class CloudUi(
             prefs.setUncopied(game.core, game.saveStem, !saveCopied)
             if (!prefs.configured) return
             loaded = game
-            states.noteEject(game, stateWritten && saveCopied)
+            states.noteEject(game, stateWritten && saveCopied, asleep = true)
             val e = engine() ?: return
             if (prefs.isPaused(game.core, game.saveStem)) return
             e.sync.noteUnsent(game)

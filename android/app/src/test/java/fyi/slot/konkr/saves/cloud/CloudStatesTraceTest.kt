@@ -65,7 +65,7 @@ class CloudStatesTraceTest {
         }
     }
 
-    private inner class Device(val name: String, val games: List<LibraryGame> = listOf(game)) : LocalStates {
+    private inner class Device(val name: String, val games: List<LibraryGame> = listOf(game), val tag: String? = null) : LocalStates {
         val folder = MemorySaveStore(t0)
         val locator = FakeLocator()
         val states = HashMap<String, Pair<ByteArray, Long>>()
@@ -74,6 +74,8 @@ class CloudStatesTraceTest {
         var rom: String? = null
         var playing = false
         var manual = false
+        /** Sync Save States. */
+        var statesOn = true
         var firstDone: Boolean? = true
         private val dir = tmp.newFolder()
         private val indexFile = File(dir, "index.tsv")
@@ -118,9 +120,9 @@ class CloudStatesTraceTest {
             stateIndex = StateIndex(File(dir, "states.tsv"), account)
             engine = CloudStates(
                 mine, stateIndex, this, LocalIo.DIRECT, File(dir, "work"), { name }, "3.0.24", isPlaying = { playing },
-                enabled = { true }, manualMode = { manual }, savesFirstSync = { sync.isFirstSync() }, clock = { now },
+                enabled = { statesOn }, manualMode = { manual }, savesFirstSync = { sync.isFirstSync() }, clock = { now },
                 clockSkewMs = { 0L }, saveHold = { sync.stateHold(it, waitMs = 200) },
-                snapshotHold = { sync.stateHold(it, waitMs = 200, gameLoaded = true) }, otherCores = { cores },
+                snapshotHold = { sync.stateHold(it, waitMs = 200, gameLoaded = true) }, otherCores = { cores }, deviceTag = { tag }, saveSynced = { sync.saveSynced(it) },
             )
         }
 
@@ -171,7 +173,7 @@ class CloudStatesTraceTest {
 
         fun sleep(save: String?, state: String): StateReport {
             write(save, state)
-            engine.noteEject(game, stateWritten = true)
+            engine.noteEject(game, stateWritten = true, asleep = true)
             engine.announce(game)
             sync.pushSnapshot(game)
             return engine.pushSnapshot(game)
@@ -212,6 +214,152 @@ class CloudStatesTraceTest {
         assertEquals("T0", b.state())
         tick()
         return a to b
+    }
+
+    // -- Sync Save States off ----------------------------------------------------------------------------------------
+
+    private fun savesOnly(): Pair<Device, Device> {
+        val a = Device("A").apply { statesOn = false }
+        val b = Device("B").apply { statesOn = false }
+        a.eject("S0", "A0")
+        tick()
+        b.comeBack()
+        assertEquals("S0", b.save())
+        tick()
+        return a to b
+    }
+
+    private fun Device.asked() = sync.pendingConflicts().map { it.reason to it.stateAhead }
+
+    private val stateAhead = listOf(ConflictReason.STATE_AHEAD to Side.DEVICE)
+
+    @Test fun withStatesOffPlayFromAStateAloneIsNotSetAsideWithoutAsking() {
+        for (relaunch in listOf(false, true)) for (keepCloud in listOf(true, false)) rows {
+            val (a, b) = savesOnly()
+            a.eject(null, "A1") // played on without saving in the game
+            if (relaunch) a.restart()
+            tick()
+            b.eject("S1", "B1")
+            tick()
+            if (relaunch) a.launch() else a.comeBack()
+            a.playing = false
+            assertEquals(stateAhead, a.asked())
+            assertEquals("S0", a.save())
+            assertEquals("A1", a.state())
+            assertEquals(ResolveResult.Done, a.sync.resolve(a.sync.pendingConflicts().single(), if (keepCloud) Resolution.KeepCloud else Resolution.KeepDevice))
+            assertEquals(if (keepCloud) "S1" else "S0", a.save())
+            // Answered: not again.
+            tick()
+            a.comeBack()
+            assertEquals(emptyList<Any>(), a.asked())
+            assertTrue("${dav.requests}", dav.requests.none { "_states" in it })
+        }
+    }
+
+    @Test fun withStatesOffAnOrdinaryHandOverDoesNotAsk() = rows {
+        val (a, b) = savesOnly()
+        for (i in 1..3) {
+            for ((from, to) in listOf(b to a, a to b)) {
+                from.launch()
+                if (i == 2) { from.sleep("S$i${from.name}", "asleep $i"); tick() } // saved, slept, played on, ejected
+                from.eject(if (i == 2) null else "S$i${from.name}", "T$i${from.name}")
+                if (i == 3) from.restart()
+                tick()
+                if (i == 1) to.comeBack() else { to.launch(); to.playing = false }
+                assertEquals("$i ${to.name}", emptyList<Any>(), to.asked())
+                assertEquals("S$i${from.name}", to.save())
+                tick()
+            }
+        }
+        assertTrue("${dav.requests}", dav.requests.none { "_states" in it })
+        assertTrue(a.stateIndex.unsentGames().isEmpty())
+    }
+
+    @Test fun withStatesOffPlayOnADownloadedSaveAloneAsksToo() = rows {
+        val (a, b) = savesOnly()
+        b.launch()
+        b.eject(null, "B1") // never saved here: the save is the cloud's
+        tick()
+        a.eject("S1", "A1")
+        tick()
+        b.comeBack()
+        assertEquals(stateAhead, b.asked())
+        assertEquals("S0", b.save())
+    }
+
+    @Test fun withStatesOffTheSleepOfAnEarlierSaveDoesNotHideWhatFollows() = rows {
+        val (a, b) = savesOnly()
+        a.launch()
+        a.sleep(null, "A1") // no new save in this sitting
+        tick()
+        a.eject(null, "A2")
+        tick()
+        b.eject("S1", "B1")
+        tick()
+        a.comeBack()
+        assertEquals(stateAhead, a.asked())
+    }
+
+    @Test fun turningTheStatesSyncOffKeepsWhatWasSynced() = rows {
+        val (a, b) = pair()
+        a.statesOn = false
+        b.eject("S1", "T1")
+        tick()
+        a.comeBack() // its state is the synced one
+        assertEquals(emptyList<Any>(), a.asked())
+        assertEquals("S1", a.save())
+    }
+
+    // -- an announcement of this very device, from before slot was installed again ----------------------------------
+
+    private val tagA = DeviceTag.of("0123456789abcdef", "slot")
+
+    @Test fun anAnnouncementFromBeforeAReinstallIsNotAnotherDevices() = rows {
+        val old = Device("Handheld", tag = tagA)
+        old.eject("S0", "T0")
+        tick()
+        old.ejectOnly("S0", "T1") // announced, never sent; then slot is removed
+        assertTrue(dav.text("$statePath.next")!!.contains("install=$tagA\n"))
+        assertFalse(dav.text("$statePath.meta")!!.contains("install="))
+        assertFalse(dav.text("$statePath.next")!!.contains("0123456789abcdef"))
+        tick()
+        val again = Device("Handheld", tag = tagA) // the same device, everything of slot is gone
+        again.comeBack()
+        assertTrue(again.engine.owed().announced.isEmpty())
+        assertTrue("${again.launch()}", again.launch() is StateLaunch.UpToDate)
+        assertEquals("S0", again.save())
+        assertEquals("T0", again.state())
+        // The others still hear of it, also one with the very same name, and one whose id is not known.
+        for (tag in listOf(DeviceTag.of("fedcba9876543210", "slot"), null)) {
+            val b = Device("Handheld", tag = tag)
+            b.comeBack()
+            assertEquals(1, b.engine.owed().announced.size)
+            assertEquals(StateLaunch.Missing.ANNOUNCED, (b.launch() as StateLaunch.NotHere).why)
+        }
+    }
+
+    @Test fun afterAReinstallAnotherDevicesAnnouncementStillCounts() = rows {
+        val old = Device("Handheld", tag = tagA)
+        old.eject("S0", "T0")
+        tick()
+        val b = Device("Handheld", tag = DeviceTag.of("fedcba9876543210", "slot"))
+        b.comeBack()
+        b.ejectOnly("S0", "T5")
+        tick()
+        val again = Device("Handheld", tag = tagA)
+        again.comeBack()
+        assertEquals(StateLaunch.Missing.ANNOUNCED, (again.launch() as StateLaunch.NotHere).why)
+    }
+
+    @Test fun theDeviceTagIsAHashOfTheIdAndTheApp() {
+        assertNull(DeviceTag.of(null, "slot"))
+        assertNull(DeviceTag.of(" ", "slot"))
+        val t = DeviceTag.of("0123456789abcdef", "slot")!!
+        assertEquals(24, t.length)
+        assertFalse(t == DeviceTag.of("0123456789abcdef", "slot.diag"))
+        assertEquals(t, DeviceTag.read("x=1\n${DeviceTag.line(t)}".toByteArray()))
+        assertNull(DeviceTag.read("install=not a tag\n".toByteArray()))
+        assertEquals("", DeviceTag.line(null))
     }
 
     // -- review H2: a state that no eject of this device noted is never tied to a save by its file time ----------
