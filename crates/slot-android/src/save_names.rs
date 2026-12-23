@@ -349,7 +349,11 @@ pub fn rekey(storage: &Path, library: &[LibEntry]) -> std::io::Result<usize> {
     let families: Vec<String> = library.iter().map(|e| family(&e.core)).collect::<HashSet<_>>()
         .into_iter().collect();
     let families: HashSet<&str> = families.iter().map(String::as_str).collect();
-    for new in files.all_cut_off() { end_cut_off(&files, &tables.rows, &families, &new)?; }
+    // A game that can't be renamed now does not keep the others from it. The next scan, or its launch, tries again.
+    let failed = |error| eprintln!("slot-konkr: private files of a game not renamed yet: {error}");
+    for new in files.all_cut_off() {
+        if let Err(error) = end_cut_off(&files, &tables.rows, &families, &new) { failed(error); }
+    }
     // new id -> (the system, the ROMs' old ids)
     let mut wanted: BTreeMap<String, Vec<(Option<&'static str>, String)>> = BTreeMap::new();
     for entry in library {
@@ -366,8 +370,10 @@ pub fn rekey(storage: &Path, library: &[LibEntry]) -> std::io::Result<usize> {
         if from.iter().any(|(system, _)| *system != from[0].0)
             || Index::settled(storage, &new) || !files.is_empty(&new) { continue; }
         let Some((_, old)) = from.iter().max_by_key(|(_, old)| files.newest(old)) else { continue };
-        files.carry(old, &new)?;
-        taken += 1;
+        match files.carry(old, &new) {
+            Ok(()) => taken += 1,
+            Err(error) => failed(error),
+        }
     }
     Ok(taken)
 }
@@ -719,6 +725,23 @@ mod tests {
         assert_eq!(rekey(root, &library).unwrap(), 0);
         resolve(root, "mGBA", "GBA", "a", "Game");
         assert!(get(root, &new).is_none());
+    }
+
+    #[test]
+    fn a_game_that_cannot_be_renamed_does_not_stop_the_others() {
+        let dir = dir();
+        let root = dir.path();
+        let library = [lib("mGBA", "GBA", "a", "One"), lib("mGBA", "GBA", "b", "Two"), lib("mGBA", "GBA", "c", "Three")];
+        for uri in ["a", "b", "c"] { put(root, &state(&rom_id(uri)), uri); }
+        // The note of this one's rename has no place to go.
+        let bad = ["One", "Two", "Three"].map(|n| private_id("mGBA", n)).into_iter().min().unwrap();
+        put(root, &format!("Saves/{bad}.moved-from/x"), "in the way");
+        assert_eq!(rekey(root, &library).unwrap(), 2);
+        std::fs::remove_dir_all(root.join(format!("Saves/{bad}.moved-from"))).unwrap();
+        assert_eq!(rekey(root, &library).unwrap(), 1);
+        for (uri, name) in [("a", "One"), ("b", "Two"), ("c", "Three")] {
+            assert_eq!(get(root, &state(&private_id("mGBA", name))).as_deref(), Some(uri));
+        }
     }
 
     #[test]
