@@ -4815,7 +4815,7 @@ open class MainActivity : Activity() {
         drainPendingSaveFlush()
         // After the export is queued: this may hold the keep-alive service.
         try {
-            cloudUi.onBackground(leaving = leavingExports.get() > 0)
+            cloudUi.onBackground(leaving = { leavingExports.get() > 0 })
             romUi.onBackground()
         } catch (error: Exception) {
             Log.w(TAG, "Sync not told that slot. left the screen", error)

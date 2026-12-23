@@ -154,7 +154,7 @@ internal object RetroArchStorage {
         }
         if (bytes != null) {
             require(bytes.isNotEmpty() && bytes.size <= MAX_STATE) { "Existing state is invalid" }
-            stage(target.stateImportLocal, RetroArchCompression.decode(bytes))
+            stageImport(context, target, RetroArchCompression.decode(bytes))
         }
     }
 
@@ -284,16 +284,31 @@ internal object RetroArchStorage {
                              asked: FolderSaveChoice?): FolderSaveChoice? =
         if (markerPresent && action == FolderSaveAction.ASK) FolderSaveChoice.USE_FOLDER else asked
 
+    /** [own]: the [FolderCopies.mark] of slot.'s private file that is now in the folder, or that the folder's replaced;
+     *  null when the caller does not know it: then the time counts. */
     internal fun rememberSynced(files: File, tree: String, core: String, name: String,
-                                bytes: ByteArray) {
+                                bytes: ByteArray, own: String? = null) {
         try {
             val print = syncPrint(files, core, name)
-            stage(print, "$tree\n${digestOf(bytes)}".toByteArray())
+            stage(print, FolderCopies.print(tree, digestOf(bytes), own).toByteArray())
             // Seen now, also when it says the same as before ([FolderCopies]).
             print.setLastModified(System.currentTimeMillis())
         } catch (error: Exception) {
             Log.w(TAG, "Folder sync print not kept for $core/$name", error)
         }
+    }
+
+    /** The print of the auto-state in slot.'s own states folder, and of the state imported for the native side. */
+    private fun defaultStatePrint(files: File, target: Target) =
+        syncPrint(files, target.core, target.stem + ".state.auto" + DEFAULT_PRINT)
+    private const val DEFAULT_PRINT = ".slot"
+    private fun importPrintName(target: Target) = "${target.romIdentity}.import"
+
+    /** Import [state] for the native side, and note which of slot.'s own states it goes before. */
+    private fun stageImport(context: Context, target: Target, state: ByteArray) {
+        val own = FolderCopies.mark(activeExport(context, target))
+        stage(target.stateImportLocal, state)
+        rememberSynced(context.filesDir, "", target.core, importPrintName(target), state, own)
     }
 
     internal fun lastSynced(files: File, tree: String, core: String, name: String): String? = try {
@@ -373,8 +388,12 @@ internal object RetroArchStorage {
         // to decide the save below, and to import it at the end. Never when
         // slot. sets it aside anyway.
         val stateRead = lazy {
+            // An empty file is a copy that was cut off, never a state.
             target.statesTree?.let { root -> readNamed(context, root, target.core, stateName, MAX_STATE) }
+                ?.takeIf { it.isNotEmpty() }
         }
+        // The folder's auto-state unpacked, or null when it is none that could resume.
+        val folderState = lazy { stateRead.value?.let(::wholeState) }
         val statePrint = stateTree?.let { lastSynced(files, it, target.core, stateName) }
         // Cloud Saves (3.0.18): a resume state slot. took from the cloud leaves a one-shot
         // marker naming that state and the save it was taken with. PAIRED: the save in use is
@@ -403,11 +422,25 @@ internal object RetroArchStorage {
         // directly, without listing its siblings. Other providers retain the
         // existing safe directory-enumeration fallback.
         val shared = target.isGba && target.shareGbaSaves
-        val folderSave = target.savesTree?.let { root ->
-            // An empty file is a copy that was cut off, never a save.
-            readNamed(context, root, target.core, saveName, MAX_SAVE)?.takeIf { it.isNotEmpty() }
-        }
+        val ownMark = FolderCopies.mark(target.saveLocal)
         val ownPrivate = target.saveLocal.takeIf { it.isFile }?.readBytes()
+        val folderSave = target.savesTree?.let { root ->
+            val there = readNamed(context, root, target.core, saveName, MAX_SAVE)
+            // A copy that was cut off is no save: slot.'s own has all of it, and goes back there.
+            val cutOff = there != null && digestOf(there) != lastSynced(files, saveTree!!, target.core, saveName) &&
+                FolderCopies.cutOff(there, ownPrivate, if (shared) otherPrivate(context, target)
+                    .takeIf { it.isFile }?.readBytes() else null)
+            if (cutOff && ownPrivate != null && FolderCopies.cutOff(there!!, ownPrivate)) {
+                Log.w(TAG, "The folder has only a part of slot.'s save (${there.size} bytes); copied again: $saveName")
+                try {
+                    writeSaf(context, root, target.core, saveName, ownPrivate, isState = false,
+                        backup = false, own = ownMark)
+                } catch (error: Exception) {
+                    Log.w(TAG, "slot.'s save not sent back to the folder yet", error)
+                }
+            }
+            there?.takeUnless { cutOff }
+        }
         // Restore or Import put this save there: use it, without asking, but only while the
         // folder still holds the save they wrote (its hash is in the marker).
         val adoptFile = adoptMarker(files, target.romUri, target.core)
@@ -453,19 +486,27 @@ internal object RetroArchStorage {
         }
         // slot.'s own auto-state that never reached the folder ([FolderCopies]).
         val ownExport = activeExport(context, target)
-        val stateSeen = if (stateTree == null) target.stateDefaultLocal
+        val ownStateMark = FolderCopies.mark(ownExport)
+        // slot.'s own states folder: its print counts while the file is the one it was written for. After a cloud
+        // state was put there the times decide, as before.
+        val stateSeen = if (stateTree == null) defaultStatePrint(files, target).takeIf {
+                val last = lastSynced(files, "", target.core, stateName + DEFAULT_PRINT)
+                last != null && target.stateDefaultLocal.isFile && digestOf(target.stateDefaultLocal.readBytes()) == last
+            } ?: target.stateDefaultLocal
             else syncPrint(files, target.core, stateName).takeIf { statePrint != null }
         var stateUse = FolderCopies.StateUse.FOLDER
         if (stateSeen != null && FolderCopies.writtenSince(ownExport, stateSeen)) {
-            val there = if (stateTree != null) stateRead.value else target.stateDefaultLocal.readBytes()
+            val there = if (stateTree != null) stateRead.value
+                else target.stateDefaultLocal.takeIf { it.isFile }?.readBytes()
             if (there != null) {
-                val whole = try { RetroArchCompression.decode(there) } catch (_: Exception) { null }
+                val whole = if (stateTree != null) folderState.value else wholeState(there)
                 stateUse = FolderCopies.stateUse(
                     same = whole != null && ownExport.readBytes().contentEquals(whole),
                     unchanged = stateTree == null || digestOf(there) == statePrint,
                     readable = whole != null)
             }
         }
+        val asked = stateUse == FolderCopies.StateUse.ASK
         var saveUncopied = false
         val found = if (saveTree == null) FolderSaveAction.NONE else {
             val savePrint = lastSynced(files, saveTree, target.core, saveName)
@@ -473,7 +514,7 @@ internal object RetroArchStorage {
                 else null
             saveUncopied = savePrint != null && ownPrivate != null && digestOf(ownPrivate) != savePrint &&
                 FolderCopies.writtenSince(target.saveLocal, syncPrint(files, target.core, saveName)) &&
-                (!shared || (journal != null && !sameGbaRam(ownPrivate, journal)))
+                (!shared || FolderCopies.kept(syncPrint(files, target.core, saveName)) || (journal != null && !sameGbaRam(ownPrivate, journal)))
             // Whether the folder's save changed outside slot. needs no state:
             // the state is read only when it did.
             val changed = folderSaveAction(folderSave, ownPrivate, savePrint,
@@ -481,8 +522,11 @@ internal object RetroArchStorage {
                 uncopied = saveUncopied)
             if (changed != FolderSaveAction.ASK) changed else folderSaveAction(
                 folderSave, ownPrivate, savePrint,
-                hasResumePoint(context, target) { stateRead.value }, !adopt && stateOutside.value,
-                shared, journal, saveUncopied)
+                asked || hasResumePoint(context, target) { stateRead.value },
+                stateOutside = !adopt && FolderCopies.bringsItsSave(stateUse) {
+                    stateOutside.value && folderState.value != null
+                },
+                shared = shared, journal = journal, uncopied = saveUncopied)
         }
         val action = adoptAction(found, adopt)
         // A restored or downloaded save is used without asking, but not over
@@ -503,8 +547,7 @@ internal object RetroArchStorage {
                     backUpAutoState(context, target)
                     // Seen, so it is not asked about again; slot.'s own stays the newer one.
                     stateRead.value?.let { seen ->
-                        rememberSynced(files, stateTree!!, target.core, stateName, seen)
-                        syncPrint(files, target.core, stateName).setLastModified(ownExport.lastModified() - 1000L)
+                        rememberSynced(files, stateTree!!, target.core, stateName, seen, FolderCopies.KEPT)
                     }
                     stateUse = FolderCopies.StateUse.OWN
                 }
@@ -523,7 +566,7 @@ internal object RetroArchStorage {
                         val stamp = System.currentTimeMillis()
                         stage(File(guardRoot, "FolderBackups/${target.core}/${target.stem}.$stamp.srm"), it)
                     }
-                    if (saveUncopied && !adopt && stateOutside.value) {
+                    if ((saveUncopied || asked) && !adopt && stateOutside.value && folderState.value != null) {
                         Log.i(TAG, "Folder save and its own auto-state chosen for ${target.core}/${target.stem}")
                     } else if (cloudState(folderSave) == fyi.slot.konkr.saves.cloud.StateMarker.Verdict.PAIRED) {
                         Log.i(TAG, "Cloud save and the cloud state taken with it: resuming that state " +
@@ -540,7 +583,7 @@ internal object RetroArchStorage {
                         .format(java.util.Date())
                     writeSaf(context, target.savesTree!!, target.core, "$saveName.folder-$stamp",
                         folderSave!!, isState = false, createOnly = true, backup = false)
-                    rememberSynced(files, saveTree!!, target.core, saveName, folderSave)
+                    rememberSynced(files, saveTree!!, target.core, saveName, folderSave, FolderCopies.KEPT)
                     keepSlotSave = true
                     Log.i(TAG, "Resuming slot.'s ${target.core}/${target.stem}; folder save kept as .folder-$stamp")
                 }
@@ -551,7 +594,7 @@ internal object RetroArchStorage {
                     "${target.core}/${target.stem}")
                 try {
                     writeSaf(context, target.savesTree!!, target.core, saveName, ownPrivate!!,
-                        isState = false)
+                        isState = false, own = ownMark)
                 } catch (error: Exception) {
                     Log.w(TAG, "slot.'s save not sent back to the folder yet", error)
                 }
@@ -565,7 +608,9 @@ internal object RetroArchStorage {
             folderSave?.let { stage(target.saveLocal, it) }
         }
         if (folderSave != null && saveTree != null && action != FolderSaveAction.KEEP_SLOT_SAVE) {
-            rememberSynced(files, saveTree, target.core, saveName, folderSave)
+            // After "Resume where you left off" slot.'s own is still to be copied; otherwise it is the folder's now.
+            rememberSynced(files, saveTree, target.core, saveName, folderSave,
+                if (keepSlotSave) FolderCopies.KEPT else FolderCopies.mark(target.saveLocal))
         }
         if (adopt) {
             // No save folder: the restored save is the private copy itself.
@@ -592,7 +637,8 @@ internal object RetroArchStorage {
                 ?.let { bytes ->
                     // The clock goes with the save in use; an empty file is a
                     // copy that was cut off.
-                    if (bytes.isNotEmpty() && !(keepSlotSave && target.rtcLocal.isFile)) {
+                    val ownClock = target.rtcLocal.takeIf { it.isFile }?.readBytes()
+                    if (!FolderCopies.cutOff(bytes, ownClock) && !(keepSlotSave && target.rtcLocal.isFile)) {
                         stage(target.rtcLocal, bytes)
                     }
                 }
@@ -656,7 +702,7 @@ internal object RetroArchStorage {
         if (skipped || (stateProtected && !folderStateNewer)) {
             // What slot. saw of the folder's state stays what it saw.
             stateRead.takeIf { it.isInitialized() }?.value?.let { seen ->
-                if (stateTree != null) rememberSynced(files, stateTree, target.core, stateName, seen)
+                if (stateTree != null) rememberSynced(files, stateTree, target.core, stateName, seen, ownStateMark)
             }
             Log.i(TAG, "Deferred stale RetroArch state import; SRAM / existing states preserved")
             dropCloudMarker()
@@ -674,16 +720,18 @@ internal object RetroArchStorage {
         val savesAt = SystemClock.elapsedRealtime()
         val incoming = if (target.statesTree != null) {
             stateRead.value?.also { seen ->
-                rememberSynced(files, stateTree!!, target.core, stateName, seen)
+                rememberSynced(files, stateTree!!, target.core, stateName, seen, ownStateMark)
             }
         } else if (target.stateDefaultLocal.isFile) {
-            target.stateDefaultLocal.readBytes()
+            target.stateDefaultLocal.readBytes().also { seen ->
+                rememberSynced(files, "", target.core, stateName + DEFAULT_PRINT, seen, ownStateMark)
+            }
         } else null
         val readAt = SystemClock.elapsedRealtime()
         if (incoming != null) {
             try {
                 // Rust validates RASTATE before passing the memory to libretro.
-                stage(target.stateImportLocal, RetroArchCompression.decode(incoming))
+                stageImport(context, target, RetroArchCompression.decode(incoming))
             } catch (error: Exception) {
                 Log.w(TAG, "RetroArch state not importable; private fallback preserved", error)
                 target.stateImportLocal.delete()
@@ -708,7 +756,10 @@ internal object RetroArchStorage {
      * folder must then not come before the state slot. wrote since.
      */
     fun dropOlderImport(context: Context, target: Target) {
-        if (!FolderCopies.writtenSince(activeExport(context, target), target.stateImportLocal)) return
+        if (!target.stateImportLocal.isFile) return
+        val print = syncPrint(context.filesDir, target.core, importPrintName(target))
+        // Without a print (from an earlier version) the times of the two files decide.
+        if (!FolderCopies.writtenSince(activeExport(context, target), if (print.isFile) print else target.stateImportLocal)) return
         if (!target.stateImportLocal.delete()) Log.w(TAG, "Older imported state not removed")
     }
 
@@ -748,11 +799,12 @@ internal object RetroArchStorage {
             }
         } else if (target.savesTree != null && target.saveLocal.isFile) {
             try {
+                val own = FolderCopies.mark(target.saveLocal)
                 val data = target.saveLocal.readBytes()
                 check(data.size <= MAX_SAVE) { "the save is too big to copy" }
                 if (data.isNotEmpty()) {
                     writeSaf(context, target.savesTree, target.core,
-                        target.stem + ".srm", data, isState = false)
+                        target.stem + ".srm", data, isState = false, own = own)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "RetroArch SRAM export failed for ${target.core}/${target.stem}", e)
@@ -801,6 +853,7 @@ internal object RetroArchStorage {
         if (export.isFile) {
             try {
                 if (guarded) backUpAutoState(context, target)
+                val own = FolderCopies.mark(export)
                 val bytes = export.readBytes()
                 require(bytes.size in 16..MAX_STATE && bytes.startsWithRASTATE()) {
                     "Invalid uncompressed RASTATE export"
@@ -809,13 +862,15 @@ internal object RetroArchStorage {
                 val compressed = RetroArchCompression.encode(bytes)
                 if (target.statesTree != null) {
                     writeSaf(context, target.statesTree, target.core,
-                        target.stem + ".state.auto", compressed, isState = true)
+                        target.stem + ".state.auto", compressed, isState = true, own = own)
                 } else {
                     // Private defaults use the same per-core RZIP layout as RetroArch.
                     stage(target.stateDefaultLocal, compressed)
                     check(target.stateDefaultLocal.readBytes().contentEquals(compressed)) {
                         "Default state verification failed"
                     }
+                    rememberSynced(context.filesDir, "", target.core,
+                        target.stem + ".state.auto" + DEFAULT_PRINT, compressed, own)
                 }
                 if (guarded && !guard.delete()) Log.w(TAG, "RetroArch auto-state guard not lifted yet")
             } catch (e: Exception) {
@@ -879,17 +934,19 @@ internal object RetroArchStorage {
         val tree = target.savesTree ?: return null
         val name = target.stem + ".srm"
         val private = File(context.filesDir, "Saves/$other/$name")
+        val own = FolderCopies.mark(private)
         val data = private.takeIf { it.isFile }?.readBytes() ?: return null
         if (data.isEmpty() || data.size > MAX_SAVE) return null
         val replaced = File(context.filesDir, "Saves/$other/$name.before-${coreLower(target.core)}")
             .takeIf { it.isFile }?.readBytes()
         val inFolder = readNamed(context, tree, other, name, MAX_SAVE)
         if (inFolder != null && !inFolder.contentEquals(data) &&
-            (replaced == null || !inFolder.contentEquals(replaced))) {
+            (replaced == null || !inFolder.contentEquals(replaced)) &&
+            !FolderCopies.cutOff(inFolder, data, replaced)) {
             return "Shared save sync deferred: $other's save in your folder changed outside slot."
         }
         if (inFolder == null || !inFolder.contentEquals(data)) {
-            writeSaf(context, tree, other, name, data, isState = false)
+            writeSaf(context, tree, other, name, data, isState = false, own = own)
         }
         return null
     }
@@ -1147,7 +1204,7 @@ internal object RetroArchStorage {
         val ownExternal = ownFolder
         val peerExternal = target.savesTree?.let {
             readNamed(context, it, otherCore(target.core), target.stem + ".srm", MAX_SAVE)
-        }
+        }?.takeUnless { cutOffGba(it, ownPrivate, peerPrivate, previous) }
         // External RetroArch saves are authoritative if the user edited
         // either one; private caches only fill genuine external absences.
         val own = ownExternal ?: ownPrivate
@@ -1197,7 +1254,12 @@ internal object RetroArchStorage {
         }
     }
 
+    /** [FolderCopies.cutOff] for a mirror, whose size can be another one than that of the save it was made from. */
+    private fun cutOffGba(folder: ByteArray, vararg saves: ByteArray?): Boolean = saves.none { sameGbaRam(folder, it) } &&
+        FolderCopies.cutOff(folder, *saves.map { it?.let { save -> gbaRamAtSize(save, 131072) } }.toTypedArray())
+
     private fun exportSharedGba(context: Context, target: Target) {
+        val own = FolderCopies.mark(target.saveLocal)
         val current = target.saveLocal.takeIf { it.isFile }?.readBytes() ?: return
         if (!validGbaRam(current)) error("unsupported GBA SRAM size, keeping existing mirrors")
         val (journal, loadedFile) = sharedFiles(context, target)
@@ -1206,7 +1268,7 @@ internal object RetroArchStorage {
             // destroy the other emulator's differing SRAM.
             target.savesTree?.let {
                 writeSaf(context, it, target.core, target.stem + ".srm",
-                    current, isState = false)
+                    current, isState = false, own = own)
             }
             error("mGBA and gpSP saves conflict; both folders kept separate")
         }
@@ -1246,6 +1308,7 @@ internal object RetroArchStorage {
             // to overwrite the other core's progress.
             for (core in arrayOf(target.core, otherCore(target.core))) {
                 val old = readNamed(context, external, core, target.stem + ".srm", MAX_SAVE)
+                    ?.takeUnless { cutOffGba(it, current, atLaunch, baseline, otherOld) }
                 if (old != null && !validGbaRam(old)) {
                     error("$core SRAM has an unrecognized size; mirroring cancelled")
                 }
@@ -1266,7 +1329,7 @@ internal object RetroArchStorage {
         if (external != null) {
             for ((core, data) in writes) {
                 writeSaf(context, external, core, target.stem + ".srm",
-                    data, isState = false)
+                    data, isState = false, own = own.takeIf { core == target.core })
             }
         }
         if (otherOld != null && !otherOld.contentEquals(peerData)) {
@@ -1510,6 +1573,14 @@ internal object RetroArchStorage {
         error("Cannot read ROM filename from Android document provider")
     }
 
+    /** The unpacked state in [file], or null when it is damaged or none that slot. knows. */
+    private fun wholeState(file: ByteArray): ByteArray? = try {
+        if (RetroArchCompression.isDamaged(file)) null
+        else RetroArchCompression.decode(file).takeIf { it.startsWithRASTATE() }
+    } catch (_: Exception) {
+        null
+    }
+
     private fun ByteArray.startsWithRASTATE(): Boolean =
         size >= 8 && copyOfRange(0, 7).contentEquals("RASTATE".toByteArray()) && this[7] == 1.toByte()
 
@@ -1697,6 +1768,8 @@ internal object RetroArchStorage {
     /** One file slot. keeps that a newly chosen folder is to get. */
     class TransferItem(val core: String, val file: File, val state: Boolean) {
         val name: String get() = file.name
+        /** Taken before the file is read. A state's own file is the native side's export, not this one: the time counts. */
+        internal fun mark(): String? = if (name.endsWith(".srm")) FolderCopies.mark(file) else null
     }
 
     /** What a transfer would do: files the folder lacks, has the same, or
@@ -1771,10 +1844,11 @@ internal object RetroArchStorage {
         }
         for (item in plan.different) {
             try {
+                val own = item.mark()
                 val bytes = item.file.readBytes()
                 if (keepSlot) {
                     writeSaf(context, plan.root, item.core, item.name, bytes, item.state,
-                        backupAs = "${item.name}.before-transfer-$stamp")
+                        backupAs = "${item.name}.before-transfer-$stamp", own = own)
                     replaced++
                 } else {
                     writeSaf(context, plan.root, item.core, "${item.name}.slot-$stamp", bytes,
@@ -1794,7 +1868,8 @@ internal object RetroArchStorage {
     private fun writeSaf(context: Context, root: Uri, core: String,
                          name: String, bytes: ByteArray, isState: Boolean,
                          createOnly: Boolean = false, backup: Boolean = true,
-                         backupAs: String? = null) {
+                         backupAs: String? = null,
+                         own: String? = null) { // [FolderCopies.mark] of the private file [bytes] are from
         val resolver = context.contentResolver
         // ExternalStorageProvider: open the core folder and the files
         // directly instead of listing folders that hold every game's saves
@@ -1830,19 +1905,26 @@ internal object RetroArchStorage {
         if (existing != null) {
             val old = read(context, existing, if (isState) MAX_STATE else MAX_SAVE)
             if (old.contentEquals(bytes)) {
-                if (printed) rememberSynced(context.filesDir, root.toString(), core, name, bytes)
+                if (printed) rememberSynced(context.filesDir, root.toString(), core, name, bytes, own)
                 return
             }
             before = old
-            if (isState && old.isNotEmpty()) {
-                // Never overwrite unsupported or damaged RetroArch states,
+            val damaged = isState && RetroArchCompression.isDamaged(old)
+            if (damaged && old.isNotEmpty()) {
+                // Half a state, from a copy that was cut off: nothing can resume it, and it must not stop every later
+                // copy. Kept all the same.
+                stage(File(context.filesDir, "Saves/RetroArchBackups/$core/" +
+                    "$name.${System.currentTimeMillis()}.damaged"), old)
+                Log.w(TAG, "$core/$name in the folder is damaged (${old.size} bytes); kept in RetroArchBackups, replaced")
+            } else if (isState && !damaged) {
+                // Never overwrite unsupported RetroArch states,
                 // including legacy raw files we cannot validate.
                 RetroArchCompression.requireSupportedContainer(old)
             }
             // Never destroy the pre-Slot save on first sync. A backup is
             // retained in a dedicated subdirectory of the same core folder.
             val backupName = backupAs ?: (name + ".before-slot")
-            if (backup && lookup(backupName) == null) {
+            if (backup && (!damaged || backupAs != null) && lookup(backupName) == null) {
                 val backup = DocumentsContract.createDocument(resolver, folder,
                     "application/octet-stream", backupName)
                     ?: error("Cannot back up existing RetroArch file")
@@ -1896,6 +1978,6 @@ internal object RetroArchStorage {
             }
             throw error
         }
-        if (printed) rememberSynced(context.filesDir, root.toString(), core, name, bytes)
+        if (printed) rememberSynced(context.filesDir, root.toString(), core, name, bytes, own)
     }
 }

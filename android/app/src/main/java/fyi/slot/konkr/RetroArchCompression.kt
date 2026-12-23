@@ -110,6 +110,39 @@ internal object RetroArchCompression {
         error("Missing RetroArch END block; preserved")
     }
 
+    /**
+     * A state file that no emulator can read because its writing was cut off, or what it holds was damaged since. Not a
+     * format slot. does not know: that may be a good state of another version, and is never replaced.
+     */
+    fun isDamaged(data: ByteArray): Boolean {
+        fun begins(head: ByteArray) = (0 until minOf(head.size, data.size)).all { data[it] == head[it] }
+        fun size32(at: Int): Long = (0..3).fold(0L) { v, k -> v or ((data[at + k].toLong() and 255L) shl (8 * k)) }
+        if (data.all { it == 0.toByte() }) return true
+        if (data.size < 20) return begins(marker) || begins(rawMarker)
+        if (isRzip(data)) {
+            val version = data[6].toInt() and 255
+            val block = size32(8)
+            val total = size32(12) or (size32(16) shl 32)
+            if (version !in 1..2 || block !in 1..(64L * 1024 * 1024) || total !in 1..LIMIT.toLong()) return false
+            var at = 20L
+            repeat(((total + block - 1) / block).toInt()) {
+                if (at + 4 > data.size) return true
+                at += 4 + size32(at.toInt())
+                if (at > data.size) return true
+            }
+            // Its zstd decoder may be missing on a device: that says nothing about the file.
+            return version == 1 && runCatching { decode(data) }.isFailure
+        }
+        if (!begins(rawMarker) || data[7] != 1.toByte()) return false
+        var at = 8L
+        while (at + 8 <= data.size) {
+            if (String(data, at.toInt(), 4, Charsets.US_ASCII) == "END ") return false
+            at = (at + 8 + size32(at.toInt() + 4) + 7) and -8L
+        }
+        return true
+    }
+    private val rawMarker = "RASTATE".toByteArray()
+
     fun decode(data: ByteArray): ByteArray {
         if (!isRzip(data)) return data
         val version=data[6].toInt() and 255
