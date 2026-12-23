@@ -47,6 +47,14 @@ class RomCleanUpTest {
         assertTrue(ign.items.isEmpty())
     }
 
+    @Test fun onlyAListingOfTheLastFiveMinutesIsUsedAsItIs() {
+        val at = java.time.Instant.parse("2026-12-19T12:00:00Z").toEpochMilli()
+        assertTrue(RomCleanUp.isRecent("2026-12-19T11:56:00Z", at))
+        for (old in listOf("2026-12-19T11:54:00Z", "2026-12-18T13:00:00Z", "2026-12-20T00:00:00Z", "not a date")) {
+            assertFalse(old, RomCleanUp.isRecent(old, at))
+        }
+    }
+
     @Test fun staleListingRefreshesFirstAndOfflineShowsNothing() {
         val idx = index(entry("psx/Gone.chd"), entry("psx/Kept.chd"))
         val stale = listing(listOf("psx/Gone.chd", "psx/Kept.chd"), fetched = "2026-12-18T08:00:00Z") // 28 h old

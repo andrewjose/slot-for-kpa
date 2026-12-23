@@ -19,6 +19,17 @@ class RomAutoPolicyTest {
     }
 
     @Test
+    fun aCheckSkippedForWifiOrChargingStaysDue() {
+        goodStart()
+        p.skipped()
+        assertEquals(Next.Now, on(Trigger.NETWORK))
+        p.ended(Result.OK)
+        assertEquals(Next.None, on(Trigger.NETWORK))
+        p.skipped()
+        assertEquals(Next.Now, on(Trigger.RESUME))
+    }
+
+    @Test
     fun everyStartChecks() {
         goodStart()
         assertEquals(Next.Now, on(Trigger.START))

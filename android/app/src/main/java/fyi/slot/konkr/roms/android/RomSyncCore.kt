@@ -203,7 +203,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
     /** A stored listing fetched less than five minutes ago, else a fresh one. */
     private fun recentListing(): Pair<RomServerIndexCache?, Boolean> {
         val stored = try { store.loadServerIndex().value } catch (e: Exception) { null }
-        if (stored != null && !fyi.slot.konkr.roms.RomCleanUp.isStale(stored.fetched, System.currentTimeMillis() - (24L * 3600_000L - 5L * 60_000L))) {
+        if (stored != null && fyi.slot.konkr.roms.RomCleanUp.isRecent(stored.fetched, System.currentTimeMillis())) {
             return Pair(stored, true)
         }
         return listing()
