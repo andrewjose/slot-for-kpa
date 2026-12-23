@@ -101,6 +101,7 @@ internal object RomPages {
         problem(state.message)
         help(RomUiText.IGNORE_HELP)
         onBack { act.leave(this) }
+        state.pc?.let { card(it, key = "pc-rules") { act.pcList(this) } }
         text("New Rule", { state.newRule }, hint = "for example *.sav or /Hacks/") {
             state.newRule = it
             state.message = null
@@ -315,9 +316,12 @@ internal class RomIgnoreState(var rules: List<String>, var invalid: List<String>
     var newRule = ""
     var testPath = ""
     var message: String? = null
+    /** The card of this device's list on the PC ([RomUiText.pcCard]), or null. */
+    var pc: List<String>? = null
 }
 
 internal interface RomIgnoreActions {
+    fun pcList(nav: PageNav) {}
     fun add()
     fun test(nav: PageNav)
     fun askRemove(nav: PageNav, rule: String)

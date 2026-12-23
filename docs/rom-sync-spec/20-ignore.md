@@ -31,7 +31,8 @@ _to_delete/
 ```
    Line numbers for messages count the comment line above them in the reference (`built-in:2 Thumbs.db` ... `built-in:24 _to_delete/`).
 2. **Server**: `slot-roms/.slotignore` on the PC (the server applies it; devices and the CLI download it with the index, `server_rules.text`).
-3. **Device** (app: Settings > Library > ROM Sync > Ignore Rules on this device; CLI: `ignore` in `config.ini` and `--ignore` options).
+3. **This device's list on the PC** (app only, 3.3.0): `slot-roms/_devices/<device>/.slotignore` (or `.slotignore.txt`), read with GET; the app keeps the last good copy (`round-b-spec/changes/DEVRULES.md`).
+4. **Device** (app: Settings > Library > ROM Sync > Ignore Rules on this device; CLI: `ignore` in `config.ini` and `--ignore` options).
 
 The device layer adds to the server layer (A4): it comes last, so a device rule can ignore more, and a device `!` rule can re-include something the server or built-in layer ignored (D8).
 

@@ -209,12 +209,16 @@ object IgnoreRules {
         return IgnoreSet(all)
     }
 
-    /** The app's rule set: built-in, then [DEVICE_DEFAULTS], then server, then device rules. */
-    fun deviceLayered(server: String, device: String): IgnoreSet {
+    /**
+     * The app's rule set: built-in, then [DEVICE_DEFAULTS], then server, then this device's list on the PC
+     * ([RomPcRules]), then the rules typed on the device.
+     */
+    fun deviceLayered(server: String, device: String, pc: String = ""): IgnoreSet {
         val all = ArrayList<IgnoreRule>()
         all.addAll(parse(BUILT_IN, "built-in").rules)
         all.addAll(parse(DEVICE_DEFAULTS, "device-default").rules)
         all.addAll(parse(server, "server").rules)
+        all.addAll(parse(pc, RomPcRules.SOURCE).rules)
         all.addAll(parse(device, "device").rules)
         return IgnoreSet(all)
     }

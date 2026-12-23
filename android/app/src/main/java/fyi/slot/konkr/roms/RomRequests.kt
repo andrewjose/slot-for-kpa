@@ -128,6 +128,20 @@ internal class RomRequestTracker(private val file: File? = null) {
     fun statusRows(): List<RomRequestStatus> = all().filter { !it.cleared }.map { RomRequestStatus(it.id, it.state.wire, it.summary) }
 }
 
+/**
+ * Queue items an ignore rule took out ([RomQueue.dropIgnored]): their requests expect that many fewer, so they are
+ * not reported as "no longer on the server"; a request with nothing left is done.
+ */
+internal fun RomRequestTracker.skipped(items: List<RomQueueItem>) {
+    for ((id, n) in items.filter { it.state != RomQState.FAILED }.groupingBy { it.requestId }.eachCount()) {
+        val e = get(id ?: continue) ?: continue
+        if (e.state.terminal) continue
+        val left = e.expected - n
+        put(if (left > 0) e.copy(expected = left)
+            else e.copy(state = RomReqState.DONE, summary = e.summary.substringBefore(": ") + ": skipped by an ignore rule", expected = 0))
+    }
+}
+
 /** What the app's planner did for a request (implemented by the Android glue / RomUi; a fake in tests). */
 internal class RomHostResult(val items: Int, val bytes: Long, val error: String? = null)
 

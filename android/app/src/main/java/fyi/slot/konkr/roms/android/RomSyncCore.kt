@@ -6,6 +6,12 @@ import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.roms.IgnoreRules
 import fyi.slot.konkr.roms.IgnoreSet
 import fyi.slot.konkr.roms.RomAction
+import fyi.slot.konkr.roms.RomCancelFlags
+import fyi.slot.konkr.roms.RomPcList
+import fyi.slot.konkr.roms.RomPcRefresh
+import fyi.slot.konkr.roms.RomPcRules
+import fyi.slot.konkr.roms.RomQState
+import fyi.slot.konkr.roms.skipped
 import fyi.slot.konkr.roms.RomFailCause
 import fyi.slot.konkr.roms.RomPassResult
 import fyi.slot.konkr.roms.RomSystems
@@ -53,6 +59,7 @@ import fyi.slot.konkr.saves.cloud.DavOk
 import fyi.slot.konkr.saves.cloud.android.SharedPrefsStore
 import fyi.slot.konkr.sync.SyncActivity
 import fyi.slot.konkr.sync.SyncWork
+import java.io.File
 import java.util.Locale
 
 /** What the ROM Sync page shows (read on a background thread). */
@@ -98,6 +105,33 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
 
     private val lock = Any()
 
+    /** This device's list on the PC, its last good copy. */
+    private val pcRules = RomPcRules(File(RomRuntime.stateDir(ctx), "pc-rules.json"))
+
+    fun pcList(): RomPcList? = pcRules.load()
+
+    fun pcRulesText(): String = pcList()?.text.orEmpty()
+
+    /** Reads the list again (off the UI thread); a failure keeps the copy. */
+    fun refreshPcRules(api: WebDavApi): RomPcRefresh = pcRules.refresh(api, cloudPrefs.deviceName)
+
+    /**
+     * Takes what the rules now skip out of the queue, and stops it if it is running. Nothing is deleted: part files,
+     * games on the device and games on the PC stay. Returns how many items left.
+     */
+    fun dropIgnoredFromQueue(): Int = try {
+        val set = ignoreSet()
+        val ignored: (String) -> Boolean = { set.check(it, false).ignored }
+        val queue = RomRuntime.queue(ctx)
+        for (i in queue.snapshot()) if (i.state == RomQState.RUNNING && ignored(i.path)) RomCancelFlags.request(i.id)
+        val gone = queue.dropIgnored(ignored)
+        RomRuntime.tracker(ctx).skipped(gone)
+        gone.size
+    } catch (e: Exception) {
+        Log.w(TAG, "queue not checked against the rules: " + e.javaClass.simpleName)
+        0
+    }
+
     @Volatile var stats: Map<String, RomSystemStatus> = emptyMap()
         private set
 
@@ -126,7 +160,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
 
     private fun nowIso(): String = RomTime.iso(System.currentTimeMillis())
 
-    fun ignoreSet(): IgnoreSet = IgnoreRules.deviceLayered(serverRules(), prefs.deviceRules)
+    fun ignoreSet(): IgnoreSet = IgnoreRules.deviceLayered(serverRules(), prefs.deviceRules, pcRulesText())
 
     fun serverRules(): String = try {
         store.loadServerIndex().value?.data()?.serverRules.orEmpty()
@@ -161,6 +195,10 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             if (r is DavFailure) Log.w(TAG, "listing failed: " + r.javaClass.simpleName + " " + r.status)
             return Pair(null, r as? DavFailure)
         }
+        // Every listing brings this device's list along. Never read and unreadable now: not a usable check, so
+        // nothing the list might skip starts downloading.
+        val pc = refreshPcRules(api)
+        if (!pc.known) return Pair(null, pc.failure)
         return Pair(when (val v = r.value) {
             is DavFetched.NotModified -> prior?.let { RomServerIndexCache(it.etag, nowIso(), it.body) }
             is DavFetched.Changed -> parseCache(v.bytes, v.etag)
@@ -288,7 +326,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             removedHere = store.loadRemoved().value,
             localOnly = store.loadLocalOnly().value,
             pushAnswered = prefs.pushAnswered(),
-            ignore = IgnoreRules.deviceLayered(data?.serverRules ?: "", prefs.deviceRules),
+            ignore = IgnoreRules.deviceLayered(data?.serverRules ?: "", prefs.deviceRules, pcRulesText()),
             modes = modes,
             rootStatus = got.rootStatus,
             device = cloudPrefs.deviceName,
@@ -455,6 +493,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             val listed = check()
             val cache = listed.cache ?: return RomPassResult(0, false, false, cause = listed.cause)
             val queue = RomRuntime.queue(ctx)
+            dropIgnoredFromQueue()
             if (listed.fresh) queue.requeueNetworkFailures()
             val p = plan(RomRun.AUTO, null, null, cache, listed.fresh)
             val n = enqueue(p, null)
@@ -468,7 +507,10 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
 
     private fun result(queued: Int, p: RomPlanned, listed: Listing): RomPassResult {
         val data = p.server
-        val serverDirs = serverShelfDirs(data?.files ?: emptyList()).filter { RomSystems.platformOf(it) != null }.sorted()
+        // a system this device skips as a whole (PS2 on a small handheld) is not nagged about
+        val set = ignoreSet()
+        val kept = data?.files.orEmpty().filter { !set.check(it.path, false).ignored }
+        val serverDirs = serverShelfDirs(kept).filter { RomSystems.platformOf(it) != null }.sorted()
         val unreadable = serverDirs.filter {
             prefs.mode(it) != RomMode.OFF &&
                 (RomSystems.platformOf(it) in p.device.unreadable || p.input.rootStatus[it]?.readable == false)

@@ -143,6 +143,35 @@ internal object RomUiText {
     const val TYPE_PATH = "Type a path first."
     const val NO_SERVER_LIST = "No server list loaded yet, or the server's .slotignore is empty. It is edited on the PC only."
 
+    /** The Ignore Rules card for this device's list on the PC ([RomPcRules]); [list] null: not read yet. */
+    fun pcCard(deviceName: String, list: RomPcList?): List<String> {
+        val dev = RomPcRules.folderOf(deviceName)
+        val mine = list?.takeIf { it.device == dev }
+        val n = mine?.let { IgnoreRules.parse(it.text, RomPcRules.SOURCE).rules.size } ?: 0
+        val line = when {
+            mine == null -> "Not read from the PC yet"
+            mine.problem != null -> "The file on the PC can't be used"
+            mine.file == null -> "No file on the PC"
+            else -> "$n rule(s) in effect"
+        }
+        return listOf("PC list for $dev", line)
+    }
+
+    /** The page behind the card: the path to create, what is in effect and what is wrong with it. */
+    fun pcPage(deviceName: String, list: RomPcList?): String {
+        val dev = RomPcRules.folderOf(deviceName)
+        val out = StringBuilder("This device is \"$dev\". On the PC, in your ROM folder:\n" +
+            RomPcRules.shownPath(dev) + "\n")
+        if (list == null) return out.append("Not read from the PC yet. Tap Check Now on the ROM Sync page.").toString()
+        if (list.device != dev) out.append("\nThe copy below is from the old name \"${list.device}\".")
+        if (list.problem != null) out.append("\n${list.file}: not used, ${list.problem}. The last good rules stay.")
+        else if (list.file == null) out.append("\nNo file there now, so nothing extra is skipped.")
+        else out.append("\nIn effect (${list.file}):")
+        if (list.text.isNotBlank()) out.append("\n").append(list.text.trimEnd())
+        for (e in IgnoreRules.parse(list.text, RomPcRules.SOURCE).errors) out.append("\nSkipped, ").append(e)
+        return out.toString()
+    }
+
     fun ignoreNote(rules: Int, invalid: Int): String =
         "$rules rule(s)" + (if (invalid == 0) "." else ", $invalid invalid and ignored.") + " Tap a rule to remove it."
 

@@ -246,6 +246,21 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
     }
 
     /**
+     * Takes every unfinished or failed item whose path [ignored] matches out of the queue (an ignore rule appeared after
+     * it was queued). A running one is left to its cancel flag. Part files stay. Returns what left.
+     */
+    fun dropIgnored(ignored: (String) -> Boolean): List<RomQueueItem> = synchronized(lock) {
+        val gone = items.filter { it.state != RomQState.DONE && it.state != RomQState.RUNNING && ignored(it.path) }
+        if (gone.isNotEmpty()) {
+            val ids = gone.mapTo(HashSet()) { it.id }
+            items.removeAll { it.id in ids }
+            failOrphanSheetsLocked(gone)
+            persistLocked()
+        }
+        gone
+    }
+
+    /**
      * test5: a data file that leaves the queue unfinished (a Cancel, Clear Finished on a failed one, a 404 drop) must not
      * release the sheets that waited for it: those sheets fail with a reason naming the file, so a cue never reaches
      * the server or the shelf without its bins. Likewise a cue/gdi/ccd/mds that leaves unfinished fails the `.m3u` of its

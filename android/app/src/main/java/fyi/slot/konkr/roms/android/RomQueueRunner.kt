@@ -163,6 +163,10 @@ internal class RomQueueRunner(
         } catch (e: Exception) {
             Log.w(TAG, "requests not read: " + e.javaClass.simpleName)
         }
+        // Files queued before the PC list changed: a resumed queue reads it again (offline keeps the copy).
+        try { core.refreshPcRules(api) } catch (e: Exception) { Log.w(TAG, "PC list not read: " + e.javaClass.simpleName) }
+        core.dropIgnoredFromQueue()
+        batchTotal = queue.pending()
         val e = RomTransferEngine(
             api, files, queue, listener,
             sleep = { ms -> sleepInterruptibly(ms) },

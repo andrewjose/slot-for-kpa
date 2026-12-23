@@ -194,6 +194,22 @@ class Policy(RomsBase):
         r, _ = self.req("PROPFIND", "/slot-roms/.slotignore", headers={"Depth": "0"})
         self.assertEqual(r.status, 207)
 
+    def test_a_device_ignore_list_under_devices_is_read_only_and_never_content(self):
+        """What the app's RomPcRules relies on (also true of the 538813ce server)."""
+        for dev in ("KPA", "AYN Thor"):
+            os.makedirs(os.path.join(self.roms, "_devices", dev))
+            wr(os.path.join(self.roms, "_devices", dev, ".slotignore"), "/ps2/\n", "w")
+        for url in ("/slot-roms/_devices/KPA/.slotignore", "/slot-roms/_devices/AYN%20Thor/.slotignore"):
+            r, body = self.req("GET", url)
+            self.assertEqual((r.status, body), (200, b"/ps2/\n"), url)
+            r, _ = self.req("PUT", url, b"*")
+            self.assertEqual(r.status, 403, url)
+        r, _ = self.req("GET", "/slot-roms/_devices/nobody/.slotignore")
+        self.assertEqual(r.status, 404)
+        r, body = self.req("GET", "/roms/index.json?include_ignored=1")
+        self.assertEqual(r.status, 200)
+        self.assertNotIn(b"_devices", body)
+
     def test_delete_and_move_are_405(self):
         self.mk("/slot-roms/psx")
         self.create("/slot-roms/psx/a", b"1")
