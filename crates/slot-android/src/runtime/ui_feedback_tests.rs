@@ -1307,14 +1307,14 @@ fn library_a(engine: &mut Engine, overlay: ShelfOverlay) -> Vec<i32> {
 
 /// What waits for Android, without what other tests' engines may push.
 fn library_actions() -> Vec<i32> {
-    const LIBRARY: [i32; 14] = [1, 2, 4, 5, 6, 17, 50, 55, 56, 57, 59, 61, 62, 63];
+    const LIBRARY: [i32; 15] = [1, 2, 4, 5, 6, 17, 50, 55, 56, 57, 59, 61, 62, 63, SET_UP_ACTION];
     UI_ACTION.lock().unwrap().iter().copied().filter(|a| LIBRARY.contains(a)).collect()
 }
 
 #[test]
 fn library_pages_have_their_rows() {
     assert_eq!(library_row_texts(&LIBRARY_ROWS), ["Refresh Library", "ROM Folder",
-        "BIOS Folder", "Saves", "ROM Sync", "Redo All Labels"]);
+        "BIOS Folder", "Saves", "ROM Sync", "Redo All Labels", "Set Up From Server"]);
     assert_eq!(library_row_texts(&SAVES_ROWS), ["Cloud Saves", "Export Saves", "Import Saves",
         "Save Folder", "Save State Folder", "Share Core Saves", "Clean Up Save Names"]);
     assert_eq!(library_row_texts(&ROM_SYNC_ROWS),
@@ -1331,7 +1331,7 @@ fn every_library_row_sends_its_old_ui_action() {
     let _actions = lock_ui_actions();
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
-    for (row, action) in [(0, 2), (1, 1), (2, 4), (5, 50)] {
+    for (row, action) in [(0, 2), (1, 1), (2, 4), (5, 50), (6, SET_UP_ACTION)] {
         assert_eq!(library_a(&mut engine, ShelfOverlay::Library { row }), [action]);
         assert_eq!(engine.overlay, ShelfOverlay::None);
     }
@@ -1372,7 +1372,7 @@ fn library_pages_wrap_up_and_down() {
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     let pages: [(fn(usize) -> ShelfOverlay, u8, usize); 3] = [
-        (|row| ShelfOverlay::Library { row }, 2, 6),
+        (|row| ShelfOverlay::Library { row }, 2, 7),
         (|row| ShelfOverlay::LibrarySaves { row }, 44, 7),
         (|row| ShelfOverlay::LibraryRomSync { row }, 45, 3),
     ];

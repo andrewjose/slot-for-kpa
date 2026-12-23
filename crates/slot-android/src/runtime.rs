@@ -800,7 +800,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 190] = [
+const MENU_TEXT: [&str; 191] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -991,6 +991,7 @@ const MENU_TEXT: [&str; 190] = [
     "Save Folder",                        // 187, Library > Saves
     "Save State Folder",                  // 188, Library > Saves
     "Sync Settings",                      // 189, Library > ROM Sync
+    "Set Up From Server",                 // 190, Library
 ];
 const EJECT_FAILED_TEXT: usize = 178;
 const EJECT_FAILED_ROWS: [usize; 3] = [179, 180, 181];
@@ -1183,8 +1184,10 @@ const BAND_PICTURES: usize = 4 + 3 * slot_ui::bitmaps::CONSOLE_SLOTS * 2;
 /// SETTING_VALUE_NAMES' Integer (No Crop), then 4:3.
 const SCREEN_FIT_VALUE: usize = 148;
 /// Library's rows (MENU_TEXT): Refresh Library (first since 3.0.23), ROM
-/// and BIOS folders, Saves, ROM Sync, Redo All Labels.
-const LIBRARY_ROWS: [usize; 6] = [9, 185, 186, 184, 175, 150];
+/// and BIOS folders, Saves, ROM Sync, Redo All Labels, Set Up From Server.
+const LIBRARY_ROWS: [usize; 7] = [9, 185, 186, 184, 175, 150, 190];
+/// UI_ACTION for Library > Set Up From Server (guided setup).
+const SET_UP_ACTION: i32 = 65;
 /// LIBRARY_ROWS' rows that open a sub-page (B there returns to them).
 const LIBRARY_SAVES_ROW: usize = 3;
 const LIBRARY_ROM_SYNC_ROW: usize = 4;
@@ -4981,12 +4984,14 @@ impl Engine {
                                         self.overlay = ShelfOverlay::LibraryRomSync { row: 0 },
                                     _ => {
                                         // Refresh, ROM, BIOS, Redo All Labels
-                                        // (Android asks about his picks).
+                                        // (Android asks about his picks), Set
+                                        // Up From Server.
                                         let action = match row {
                                             0 => 2,
                                             1 => 1,
                                             2 => 4,
                                             5 => 50,
+                                            6 => SET_UP_ACTION,
                                             _ => return,
                                         };
                                         UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
