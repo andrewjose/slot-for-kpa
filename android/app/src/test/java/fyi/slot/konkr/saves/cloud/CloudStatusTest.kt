@@ -210,6 +210,17 @@ class CloudStatusTest {
         assertEquals(CloudIndicator.DONE, ind())
     }
 
+    @Test fun anErrorThrownInATrackedRunDoesNotLeaveSyncingOn() {
+        for (run in listOf<() -> Unit>(
+            { m.tracked({ null }) { throw OutOfMemoryError("x") } },
+            { m.trackedStates { throw OutOfMemoryError("x") } },
+        )) {
+            try { run(); throw AssertionError("not thrown") } catch (e: OutOfMemoryError) {}
+            now += 10_000
+            assertEquals(CloudIndicator.ERROR, ind())
+        }
+    }
+
     private fun part(r: StateReport, whole: Boolean = true): StateReport = m.trackedStates(whole) { r }
 
     @Test fun stateErrorsStayUntilTheStatesWork() {

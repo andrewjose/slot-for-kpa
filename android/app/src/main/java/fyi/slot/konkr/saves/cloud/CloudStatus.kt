@@ -194,7 +194,7 @@ internal class CloudStatusMachine(
         begin()
         val outcome = try {
             block()
-        } catch (e: Exception) {
+        } catch (e: Throwable) { // an OutOfMemoryError too, or SYNCING would stay on until the process dies
             end(Last.ERROR, null, whole)
             throw e
         }
@@ -212,7 +212,7 @@ internal class CloudStatusMachine(
         begin()
         val r = try {
             block()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             endStates(Last.ERROR, whole)
             throw e
         }
