@@ -154,7 +154,7 @@ Local pairing (`CloudStates.side`): only the `P` record (state sha -> save sha, 
 
 Header `#slot-cloud-states 1<TAB><url|user>`; another account's file loads empty (a server or user change starts over, like the saves' bases). Records: `B core stem baseSha remoteEtag`, `P core stem stateSha save madeMs`, `H core stem size mtime sha` (local hash cache: a state is re-hashed only when its size or mtime changes), `D core stem sha` (declined). Atomic temp-file rename.
 
-Other private files: `SaveCloud/states/tmp/` (transfers, deleted after use), `SaveCloud/states/incoming/<Core>/<stem>.state.auto(.meta)` (downloaded during play, offered at the next launch), `SaveCloud/states/replaced/<Core>/<stem>.<ms>-<why>.state.auto` (undo; newest 2 per game), `SaveCloud/states/undo.tsv` (the last install: game and backup path).
+Other private files: `SaveCloud/states/tmp/` (transfers, deleted after use), `SaveCloud/states/incoming/<Core>/<stem>.state.auto(.meta)` (downloaded during play, offered at the next launch), `SaveCloud/states/replaced/<Core>/<stem>.<ms>-<why>.state.auto` (undo; newest 2 per game), `SaveCloud/states/replacing/` (a replacement under way, 3.4b in turnkey-sync.md), `SaveCloud/states/undo.tsv` (the last install: game and backup path).
 
 ### 3.5 Launch marker and `importBeforeLaunch`
 

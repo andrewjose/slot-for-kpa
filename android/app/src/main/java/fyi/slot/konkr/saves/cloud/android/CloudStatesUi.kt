@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import fyi.slot.konkr.DiscGroups
 import fyi.slot.konkr.RetroArchCompression
 import fyi.slot.konkr.RetroArchStorage
@@ -42,6 +43,7 @@ import fyi.slot.konkr.saves.cloud.StatePairing
 import fyi.slot.konkr.saves.cloud.StateNeed
 import fyi.slot.konkr.saves.cloud.StateOffer
 import fyi.slot.konkr.saves.cloud.StateOwed
+import fyi.slot.konkr.saves.cloud.StateReplace
 import fyi.slot.konkr.saves.cloud.StateReport
 import fyi.slot.konkr.saves.cloud.StateSides
 import fyi.slot.konkr.saves.cloud.StateTake
@@ -226,23 +228,72 @@ internal class AndroidLocalStates(
     /** 3.0.20 (J): puts backup [entry] back as the autosave (the current one is kept first). Game loader. */
     fun restoreAutosave(game: LibraryGame, entry: AutosaveBackups.Entry) {
         autosaves.restore(entry, { keepAutosave(game, "before-restore") }) { copy ->
-            write(game, copy)
-            // C5: read it back (SAF included) and compare before it counts as restored.
-            val back = File.createTempFile("autosave-verify-", ".part", File(files, "SaveCloud/states/tmp").apply { mkdirs() })
-            try {
-                if (!copyTo(game, back) || CloudStates.sha256Of(back) != entry.sha) {
-                    throw IOException("the restored autosave did not read back the same (the previous one is in the autosave backups)")
-                }
-            } finally {
-                back.delete()
-            }
+            // C5: it is read back (SAF included) and compared before it counts as restored.
+            val before = if (stat(game) == null) null else File(replacingDir.apply { mkdirs() }, "${id(game)}.before")
+            if (before != null && !copyTo(game, before)) throw IOException("the current autosave could not be kept first; nothing replaced")
+            // This device's own state again: no cloud pairing marker, no "did not load" note.
+            replacing.replace(id(game), target(game), copy, StateReplace.Job(entry.sha, null, before, null)) { ownAgain(game) }
+            before?.delete()
         }
-        // This device's own state again: no cloud pairing marker, no "did not load" note.
+    }
+
+    /** The state in place is this device's own again. */
+    private fun ownAgain(game: LibraryGame) {
         cloudMarker(game).delete()
         resumeFailedMarker(game).delete()
     }
 
+    // --- M5: a replacement that was cut off ----------------------------------------------------------
+
+    private val replacingDir = File(files, "SaveCloud/states/replacing")
+    private val replacing = StateReplace(replacingDir) { Log.w(TAG, "Cloud states: $it") }
+    private var settling = false
+
+    private fun target(game: LibraryGame) = object : StateReplace.Target {
+        override fun copyTo(dest: File): Boolean = this@AndroidLocalStates.copyTo(game, dest) && dest.length() > 0L
+
+        override fun write(src: File) = this@AndroidLocalStates.write(game, src)
+
+        override fun remove() {
+            val saf = safStore(game)
+            if (saf == null) {
+                privateFile(game).delete()
+            } else {
+                saf.documentUri(statePath(game))?.let { DocumentsContract.deleteDocument(context.contentResolver, it) }
+            }
+        }
+
+        override fun isWhole(file: File): Boolean = try {
+            RetroArchCompression.requireSupportedContainer(file.readBytes())
+            true
+        } catch (e: RuntimeException) {
+            false
+        }
+    }
+
+    /** Before anything looks at the game's state: ends what a kill cut off. Throws [IOException] when it can't. */
+    private fun settle(game: LibraryGame) {
+        if (settling || !replacing.isOpen(id(game))) return
+        settling = true
+        try {
+            replacing.settle(
+                id(game), target(game),
+                finish = { job ->
+                    if (job.save != null) installed(game, job.sha, job.save, job.before, job.disc) else ownAgain(game)
+                },
+                back = { job -> if (job.disc != null && disc(game) != job.disc) setDisc(game, job.disc) },
+            )
+            File(replacingDir, "${id(game)}.before").delete()
+            discChange = null
+        } catch (e: RuntimeException) {
+            throw IOException("a state replacement that was cut off could not be ended", e)
+        } finally {
+            settling = false
+        }
+    }
+
     override fun stat(game: LibraryGame): LocalStateStat? {
+        settle(game)
         val saf = safStore(game)
         if (saf != null) {
             val e = saf.stat(statePath(game)) ?: return null
@@ -318,31 +369,20 @@ internal class AndroidLocalStates(
         // 2. Undo: keep this device's current state first; without that copy nothing is replaced.
         keepAutosave(game, "before-cloud") // J: also in the rolling autosave set (best effort)
         val backup = StateBackupRule.backUpOrAbort(stat(game)) { backUpCurrent(game, "before-cloud") }
-        // 3. Write, then read back and compare.
-        try {
-            write(game, src)
-            val back = File.createTempFile("state-verify-", ".part", File(files, "SaveCloud/states/tmp").apply { mkdirs() })
-            try {
-                if (!copyTo(game, back) || CloudStates.sha256Of(back) != sha) throw IOException("the state did not read back the same")
-            } finally {
-                back.delete()
-            }
-        } catch (e: IOException) {
-            if (backup != null) {
-                try {
-                    write(game, backup)
-                } catch (again: IOException) {
-                    Log.w(TAG, "Previous state not put back; it is kept in ${backup.path}", again)
-                }
-            }
-            throw e
+        // 3. Write, then read back and compare. Noted first (M5): killed in the middle, the next look ends it.
+        val before = discBefore(game)
+        replacing.replace(id(game), target(game), src, StateReplace.Job(sha, save, backup, before)) {
+            installed(game, sha, save, backup, before)
         }
-        // 4. Tell the next launch this state came with that save, and lift "state older than save".
+        discChange = null
+    }
+
+    /** 4. Tells the next launch this state came with that save, lifts "state older than save", and keeps the undo. */
+    private fun installed(game: LibraryGame, sha: String, save: String, backup: File?, disc: Int?) {
         RetroArchStorage.stage(cloudMarker(game), StateMarker.content(sha, save))
         guard(game, "state-stale.once").delete()
         resumeFailedMarker(game).delete()
-        recordUndo(game, backup)
-        discChange = null
+        recordUndo(game, backup, disc)
     }
 
     private fun write(game: LibraryGame, src: File) {
@@ -351,6 +391,25 @@ internal class AndroidLocalStates(
             val path = statePath(game)
             if (saf.stat(path) == null) saf.write(path, ByteArray(0), createOnly = true)
             val uri = saf.documentUri(path) ?: throw IOException("cannot open $path")
+            // On the storage before the note about it is closed, where the provider has a real file.
+            val file = try {
+                context.contentResolver.openFileDescriptor(uri, "rwt")
+            } catch (e: Exception) {
+                null
+            }
+            if (file != null) {
+                file.use { f ->
+                    FileOutputStream(f.fileDescriptor).use { o ->
+                        FileInputStream(src).use { copy(it, o) }
+                        try {
+                            o.fd.sync()
+                        } catch (e: IOException) {
+                            Log.w(TAG, "Save state written, but the folder can't be synced", e)
+                        }
+                    }
+                }
+                return
+            }
             val out = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException("cannot write $path")
             out.use { o -> FileInputStream(src).use { copy(it, o) } }
             return
@@ -401,13 +460,13 @@ internal class AndroidLocalStates(
     private val undoFile: File get() = File(files, "SaveCloud/states/undo.tsv")
 
     /** The last cloud state put in place: game uri, core, stem, title, this device's previous state and its disc ("" for one disc). */
-    private fun recordUndo(game: LibraryGame, backup: File?) {
+    private fun recordUndo(game: LibraryGame, backup: File?, disc: Int?) {
         try {
             if (backup == null) {
                 undoFile.delete()
                 return
             }
-            val line = listOf(game.uri, game.filename, game.romExt, game.platform, game.core, game.saveStem, backup.path, discBefore(game)?.toString().orEmpty())
+            val line = listOf(game.uri, game.filename, game.romExt, game.platform, game.core, game.saveStem, backup.path, disc?.toString().orEmpty())
             if (line.any { p -> p.any { it == '\t' || it == '\n' } }) return
             undoFile.parentFile?.mkdirs()
             undoFile.writeText(line.joinToString("\t"))
@@ -439,14 +498,13 @@ internal class AndroidLocalStates(
             backup.inputStream().use { input -> copyCapped(input, copy) }
             val disc = undoFile.takeIf { it.isFile }?.readText()?.split('\t')?.getOrNull(7)?.toIntOrNull()
             keepAutosave(game, "before-undo") // J
-            StateBackupRule.backUpOrAbort(stat(game)) { backUpCurrent(game, "undone-cloud") }
-            write(game, copy)
+            val before = StateBackupRule.backUpOrAbort(stat(game)) { backUpCurrent(game, "undone-cloud") }
+            val sha = CloudStates.sha256Of(copy)
+            replacing.replace(id(game), target(game), copy, StateReplace.Job(sha, null, before, null)) { ownAgain(game) }
             if (disc != null) setDisc(game, disc)
             discChange = null
-            cloudMarker(game).delete()
-            resumeFailedMarker(game).delete()
             undoFile.delete()
-            return CloudStates.sha256Of(copy)
+            return sha
         } finally {
             copy.delete()
         }
@@ -856,10 +914,11 @@ internal class CloudStatesUi(
         try {
             localIo.markCurrentThread()
             val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return LaunchGo.START
+            // M5: first of all, a replacement of the state that was cut off is ended (it has markers of its own).
+            val stateBefore = try { local.stat(game) } catch (e: IOException) { null }
             // D5: the autosave's origin and "suspect" flags are read before this launch removes or uses up the markers.
             val autosaveFlags = try { local.autosaveFlags(game) } catch (e: Exception) { "local" to true }
             local.resumeFailedMarker(game).delete() // only this launch's note counts
-            val stateBefore = try { local.stat(game) } catch (e: IOException) { null }
             if (!LaunchRestore.skipForSharedGba(romExt, shareGbaSaves) && cloudState(game, cloudCheckStartedMs) == LaunchGo.BACK) return LaunchGo.BACK
             // A state that was just put in place has flags of its own.
             val flags = try {
