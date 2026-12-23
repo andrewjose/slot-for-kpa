@@ -72,8 +72,12 @@ class CloudStatusTest {
         assertEquals(CloudIndicator.DONE, ind())
     }
 
-    @Test fun conflictsNeverHideAnError() {
+    /** Review M7: what needs the player is never hidden by what slot retries by itself. */
+    @Test fun anErrorNeverHidesWhatWaitsForThePlayer() {
         m.begin(); m.finish(fail(), 3); now += 2_000
+        assertEquals(CloudIndicator.ATTENTION, ind())
+        assertEquals(CloudIndicator.ERROR, m.trouble())
+        m.setPending(0)
         assertEquals(CloudIndicator.ERROR, ind())
     }
 
@@ -247,12 +251,12 @@ class CloudStatusTest {
         assertEquals(CloudIndicator.NOT_SENT, ind())
         owed(own = 1, notSent = true)
         assertEquals(CloudIndicator.SYNCING, ind())
-        owed(own = 1, waiting = 1)
-        assertEquals(CloudIndicator.ATTENTION, ind())
         m.checkFailed(DavFailure.Unauthorized())
         assertEquals(CloudIndicator.ERROR, ind())
         m.setOnline(false)
         assertEquals(CloudIndicator.UNREACHABLE, ind())
+        owed(own = 1, waiting = 1)
+        assertEquals(CloudIndicator.ATTENTION, ind())
         m.begin()
         assertEquals(CloudIndicator.SYNCING, ind())
         assertEquals(CloudIndicator.HIDDEN, ind(enabled = false))
@@ -269,6 +273,7 @@ class CloudStatusTest {
         m.begin(); m.finish(done(), 2); now += 2_000
         part(states()); now += 2_000
         assertEquals(CloudIndicator.ATTENTION, ind())
+        assertEquals(null, m.trouble())
     }
 
     @Test fun statePartShowsSyncingAndCountsAsDoneWhenNothingRanBefore() {
@@ -335,11 +340,13 @@ class CloudStatusTest {
         assertEquals(CloudIndicator.UNREACHABLE, ind())
     }
 
-    @Test fun pendingConflictsNeverHideUnreachable() {
+    @Test fun anAwayServerNeverHidesWhatWaitsForThePlayer() {
         m.begin(); m.finish(down(), 3); now += 2_000
-        assertEquals(CloudIndicator.UNREACHABLE, ind())
-        m.setPending(2)
-        assertEquals(CloudIndicator.UNREACHABLE, ind())
+        assertEquals(CloudIndicator.ATTENTION, ind())
+        assertEquals(CloudIndicator.UNREACHABLE, m.trouble())
+        m.setOnline(false)
+        assertEquals(CloudIndicator.ATTENTION, ind())
+        m.setOnline(true)
         m.begin(); m.finish(done(), 2); now += 2_000
         assertEquals(CloudIndicator.ATTENTION, ind())
     }

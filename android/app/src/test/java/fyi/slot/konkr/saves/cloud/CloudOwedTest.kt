@@ -222,4 +222,12 @@ class CloudOwedTest {
         assertEquals(AutoSyncPolicy.Next.Now(true), policy.ended(r, full = true, progressed = true))
         assertEquals(AutoSyncPolicy.Next.None, policy.ended(AutoResults.stopped(CancelToken.Reason.CANCELLED), full = true))
     }
+
+    @Test fun m7TheNowLineStillNamesAServerThatIsAway() {
+        val waiting = Owed(waiting = listOf(WaitItem.Uncopied(zelda)))
+        fun line(trouble: CloudIndicator?, cause: ReachCause?) = CloudNow.line(null, CloudIndicator.ATTENTION, waiting, cause, false, trouble)
+        assertEquals("1 waiting for you", line(null, null))
+        assertEquals("The server isn't answering", line(CloudIndicator.UNREACHABLE, ReachCause.SERVER_SILENT))
+        assertEquals("The last sync had errors: see Help", line(CloudIndicator.ERROR, null))
+    }
 }

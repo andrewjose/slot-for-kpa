@@ -639,14 +639,19 @@ internal class CloudUi(
             applying = applying.isNotEmpty(),
             now = if (url.isEmpty()) "" else nowLine(),
             waiting = owed.waiting.size,
-            unreachable = if (CloudStatusHub.indicator() == CloudIndicator.UNREACHABLE) away() else null,
+            unreachable = CloudStatusHub.indicator().let { icon ->
+                // M7: an ATTENTION icon covers it; TRY AGAIN stays.
+                val hidden = icon == CloudIndicator.ATTENTION && CloudStatusHub.machine.trouble() == CloudIndicator.UNREACHABLE
+                if (icon == CloudIndicator.UNREACHABLE || hidden) away() else null
+            },
         )
     }
 
     /** NOW: what runs, else what the status bar's icon means at this moment. */
     private fun nowLine(): String {
         if (!prefs.configured) return if (prefs.url.isEmpty()) "" else "Sync is off"
-        return CloudNow.line(SyncActivity.current(SyncSource.CLOUD)?.let { SyncText.line(it) }, CloudStatusHub.indicator(), owed, away(), isPlaying())
+        return CloudNow.line(SyncActivity.current(SyncSource.CLOUD)?.let { SyncText.line(it) }, CloudStatusHub.indicator(), owed, away(), isPlaying(),
+            CloudStatusHub.machine.trouble())
     }
 
     /** Why the server can't be reached, as far as it is known. */

@@ -107,9 +107,9 @@ Two icons stay, side by side: the **cloud** (saves, eject states, manual states)
 |---|---|---|
 | Hidden | Off, or no server | |
 | SYNCING (dots) | A save or state run, push or launch check runs or is queued; at process start in Automatic until the first run ends | the run ends |
+| ATTENTION (!) | Something in *needs you* (review M7: before the two below, which slot retries by itself; the page's NOW line and TRY AGAIN still name them) | answered, or `LEAVE IT` (below) |
 | UNREACHABLE (slash) | No network, or the last try got no answer. At once on network loss, owed or not: offline, slot cannot know what is newest | the next run that works; T1 retries |
-| ERROR (cross) | The server answered and something failed | the retry works (T1), or the login is fixed |
-| ATTENTION (!) | Something in *needs you* | answered, or `LEAVE IT` (below) |
+| ERROR (cross) | The server answered and something failed, or its certificate is not good (review M8) | the retry works (T1), or the login is fixed |
 | SYNCING | Something *by itself* is owed and none of the above | it is done, or becomes one of the above |
 | NOT SENT (plain cloud, new `CLOUD_PLAIN`) | Manual only: something changed here since the last Sync Now | Sync Now |
 | DONE (check) | Nothing owed and the last run completed | |

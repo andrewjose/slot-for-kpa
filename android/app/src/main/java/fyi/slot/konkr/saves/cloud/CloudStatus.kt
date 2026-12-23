@@ -41,6 +41,8 @@ internal enum class CloudIndicator {
  *  - UNREACHABLE is a failure without an answer (DavFailure.Network, or a launch check that ended
  *    NotCheckedWhy.UNREACHABLE) or no network ([setOnline]). A server that answered and refused (401, 403, 5xx,
  *    protocol), or whose certificate is not good (Tls), stays ERROR: waiting or Tailscale would not help.
+ *  - What waits for the player comes before what is wrong with the server: slot retries that one by itself. The page
+ *    says both ([trouble]).
  *  - What is owed comes from [setOwed] after every run, eject, answer and network change ([CloudOwed]).
  *  - A run that was stopped, or did not start because a game or another run was in its way, never counts as DONE.
  *  - `enabled` false (mode OFF, no server or login) hides everything; the state is kept.
@@ -208,14 +210,24 @@ internal class CloudStatusMachine(
         when {
             !enabled -> CloudIndicator.HIDDEN
             running > 0 || (holdUntil != 0L && clock() < holdUntil) -> CloudIndicator.SYNCING
+            // M7: slot can't settle these by itself, and a server that is away or failing must not hide them.
+            pending > 0 -> CloudIndicator.ATTENTION
             !online || either(Last.UNREACHABLE) -> CloudIndicator.UNREACHABLE
             starting -> CloudIndicator.SYNCING
             either(Last.ERROR) -> CloudIndicator.ERROR
-            pending > 0 -> CloudIndicator.ATTENTION
             byItself > 0 -> CloudIndicator.SYNCING
             notSent || unfinished -> CloudIndicator.NOT_SENT
             either(Last.DONE) -> CloudIndicator.DONE
             else -> CloudIndicator.HIDDEN
+        }
+    }
+
+    /** M7: UNREACHABLE or ERROR while [indicator] shows something more urgent; null when the server is fine. */
+    fun trouble(): CloudIndicator? = synchronized(lock) {
+        when {
+            !online || saves == Last.UNREACHABLE || states == Last.UNREACHABLE -> CloudIndicator.UNREACHABLE
+            saves == Last.ERROR || states == Last.ERROR -> CloudIndicator.ERROR
+            else -> null
         }
     }
 

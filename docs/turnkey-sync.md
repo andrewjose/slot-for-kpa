@@ -203,7 +203,7 @@ With SYNC SAVE STATES off there is no state request, mark or announcement.
 - **Unreadable folder.** `dropOlderImport` removes an earlier import that is older than slot's export.
 
 ## 3.5 Owed and icon
-`CloudStatusMachine.indicator`, first match: HIDDEN (off or no server), SYNCING (something runs), UNREACHABLE (offline or no answer), SYNCING (process start in AUTOMATIC), ERROR, ATTENTION (`pending > 0`), SYNCING (`byItself > 0`), NOT_SENT (`notSent` or an unfinished run), DONE, else HIDDEN.
+`CloudStatusMachine.indicator`, first match: HIDDEN (off or no server), SYNCING (something runs), ATTENTION (`pending > 0`; the page still names a server that is away, `trouble()`), UNREACHABLE (offline or no answer), SYNCING (process start in AUTOMATIC), ERROR (also a bad certificate), SYNCING (`byItself > 0`), NOT_SENT (`notSent` or an unfinished run), DONE, else HIDDEN.
 
 `CloudOwed.of` sorts into *by itself* (unsent, newer, downloaded, wanted, announced under 10 min, scheduled retry), *waiting* (`SaveQuestion`, `StateQuestion`, `Held`, `Uncopied`, `Stuck`, `Need`) and, in MANUAL, `notSent`. LEAVE IT stores one content sha (`A`).
 

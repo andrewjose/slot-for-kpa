@@ -56,10 +56,12 @@ internal class TrackedDav(private val base: WebDavApi, private val board: SyncBo
 internal object CloudNow {
     /**
      * [work]: the line of what runs now ([SyncText.line]), null when nothing does. [cause]: of an UNREACHABLE icon,
-     * when it is known. [playing]: a game is loaded, so nothing moves.
+     * when it is known. [playing]: a game is loaded, so nothing moves. [trouble]: [CloudStatusMachine.trouble], which an
+     * ATTENTION icon does not show (M7); what waits has a row of its own on the same page.
      */
-    fun line(work: String?, icon: CloudIndicator, owed: Owed, cause: ReachCause?, playing: Boolean): String = when {
+    fun line(work: String?, icon: CloudIndicator, owed: Owed, cause: ReachCause?, playing: Boolean, trouble: CloudIndicator? = null): String = when {
         work != null -> work
+        icon == CloudIndicator.ATTENTION && trouble != null -> line(null, trouble, owed, cause, playing)
         icon == CloudIndicator.HIDDEN -> "Not synced yet"
         icon == CloudIndicator.UNREACHABLE -> when (cause) {
             ReachCause.NO_NETWORK -> SyncText.line(SyncWork.WaitingForConnection)
