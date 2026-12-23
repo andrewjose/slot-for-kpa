@@ -207,6 +207,27 @@ class CloudStateSlotsTest {
         assertEquals(setOf(1), both.forgotten)
     }
 
+    /** "a" was overwritten in slot 1 by "b", and then somebody restored it into slot 5, which is empty here. */
+    @Test fun aRestoredStateReachesADeviceThatHadItOnceButADeletedOneStaysDeleted() {
+        val t = SlotTableRead.Ok(SlotTable.EMPTY.withHead(entry(1, "a")).withHead(entry(1, "b")).withHead(entry(5, "a")))
+        val i = input(local(1 to "b"), bases(1 to "b"), t, remote("a", "b"), known = setOf(sha("a"), sha("b")))
+        assertEquals(listOf(5 to sha("a")), SlotSync.plan(i).pulls.map { it.slot to it.sha })
+        fun stays(why: String, x: SlotInput) {
+            val p = SlotSync.plan(x)
+            assertTrue(why, p.pulls.isEmpty())
+            assertEquals(why, sha("a"), p.bases[5])
+            assertTrue(why, 5 in p.forgotten)
+        }
+        stays("deleted here before slot 2 was used again", i.copy(deleted = setOf(sha("a"))))
+        stays("the same, and too long ago for the known list", i.copy(deleted = setOf(sha("a")), known = setOf(sha("b"))))
+        stays("deleted from another slot here", i.copy(bases = bases(1 to "b", 7 to "a")))
+        stays("a first sync cannot tell", i.copy(bases = emptyMap(), first = true))
+        // Another states folder: a first sync again, with a state of its own in that slot. It gets a free one, and "a" stays away.
+        val clash = SlotSync.plan(input(local(5 to "own"), table = read(5 to "a"), remote = remote("a", "own"), known = setOf(sha("a"))).copy(deleted = setOf(sha("a"))))
+        assertEquals(listOf(SlotMove(5, 0, sha("own"))), clash.moves)
+        assertTrue(clash.pulls.isEmpty() && clash.asks.isEmpty())
+    }
+
     @Test fun aStateDeletedUnderAnOldVersionStaysDeletedAndItsSlotCanBeUsedAgain() {
         val p = SlotSync.plan(input(table = read(3 to "gone"), remote = remote("gone"), known = setOf(sha("gone"))))
         assertTrue(p.pulls.isEmpty() && p.table == null)

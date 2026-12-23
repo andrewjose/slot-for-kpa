@@ -50,7 +50,7 @@ import java.io.IOException
  *
  * Round B (unified manual states): the objects stay as they are; [SlotTable], one small file per game,
  * says which object each of the ten slots holds, and [SlotSync] plans a three-way sync per slot from it
- * (bottom of this file). Pure logic: the engine does not use it yet.
+ * (bottom of this file). Pure logic; [ManualStateSync] runs it.
  */
 
 /** Limits for manual states. */
@@ -671,6 +671,8 @@ internal data class SlotInput(
     val answers: Map<Int, SlotAnswer> = emptyMap(),
     /** This game's first unified sync here: a clash moves to a free slot instead of asking. */
     val first: Boolean = bases.isEmpty(),
+    /** The index's `E` lines: contents that were deleted here, also when their slot was used again since. */
+    val deleted: Set<String> = emptySet(),
 )
 
 /** The slot file [from] goes to slot [to]; [swap]: [to] holds [other], which goes to [from]. Then base of [to] = [sha], [from] has none. */
@@ -727,7 +729,10 @@ internal object SlotSync {
         private val cur = HashMap(i.local.filterKeys { it in SlotTable.SLOTS })
         private val base = HashMap(i.bases)
         private val remote = i.remote.associateBy { key(it.sha) }
-        private val known = i.known.mapTo(HashSet()) { key(it) }
+        private val known = (i.known + i.deleted).mapTo(HashSet()) { key(it) }
+
+        /** Deleted here for sure: an empty slot whose base says what it held, now or at an earlier run. */
+        private val deleted = (i.deleted + i.bases.filterKeys { it !in i.local }.values).mapTo(HashSet()) { key(it) }
         private val before = (i.table as? SlotTableRead.Ok)?.table ?: SlotTable.EMPTY
         private var table = before
 
@@ -745,7 +750,7 @@ internal object SlotSync {
         private val items = ManualDecide.plan(
             i.local.values.filter { it.sha != null }.map { ManualItem(it.sha!!, it.size, it.madeMs) },
             i.remote.filter { r -> r.rom == SlotRom.SAME || i.local.values.any { it.sha == r.sha } }.map { ManualItem(it.sha, it.size, it.madeMs) },
-            i.known,
+            i.known + i.deleted,
             i.serverBytes,
         )
 
@@ -830,8 +835,8 @@ internal object SlotSync {
                 SlotStep.PUSH -> push(slot)
                 SlotStep.PULL -> {
                     val k = head(slot)!!
-                    if (slot !in cur && k in known && cur.values.none { it.sha?.let(key) == k }) {
-                        // Had here once, and gone: deleted here, only not with this slot number. From now on the base says so.
+                    if (slot !in cur && deletedHere(slot, k)) {
+                        // From now on the base says so.
                         bases[slot] = remote[k]?.sha ?: k
                         forgotten.add(slot)
                     } else {
@@ -841,6 +846,14 @@ internal object SlotSync {
                 SlotStep.ASK -> clash(slot)
             }
         }
+
+        /**
+         * [k] is the head of the empty [slot] and was here once. Deleted here, only not with this slot number? Not when the
+         * table has it in another slot too: then it was replaced there, and somebody put it into this slot since (a restore
+         * from Cloud Copies). A first sync cannot tell the two apart, and a delete must stay one.
+         */
+        private fun deletedHere(slot: Int, k: String): Boolean = k in known && cur.values.none { it.sha?.let(key) == k } &&
+            (i.first || k in deleted || SlotTable.SLOTS.none { s -> s != slot && table.entries(s).any { it.sha24 == k } })
 
         private fun notSent(l: SlotLocal): SlotWait? = when {
             onServer(key(l.sha!!)) -> null
@@ -898,7 +911,8 @@ internal object SlotSync {
                     if (why != null) return wait(slot, why)
                     setHead(free, l.sha!!)
                     move(slot, free)
-                    pull(slot)
+                    // Nobody asked for the cloud's state here: one that was deleted here stays deleted.
+                    if (answer == null && k in deleted) settle(slot) else pull(slot)
                 }
                 else -> asks.add(SlotAsk(slot, l.sha!!, remote.getValue(k).sha, null))
             }

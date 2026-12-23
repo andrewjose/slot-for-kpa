@@ -43,6 +43,9 @@ internal interface LocalSlotStates : LocalManualStates {
 
 /** The files of one game's manual slots, by their name after the game's (".state3", and its picture ".state3.png"). */
 internal interface SlotFiles {
+    /** Throws [IOException] when the folder cannot be opened: with the card out every file looks deleted. */
+    fun requireFolder()
+
     /** Null when there is no such file, or an empty one. */
     fun stat(name: String): ManualStateLinks.Seen?
     fun copyTo(name: String, dest: File): Boolean
@@ -109,6 +112,7 @@ internal class SlotMover(private val files: SlotFiles, private val dir: File) {
             return false
         }
         val entries = read()
+        files.requireFolder()
         val now = entries.associate { it.slot to shaOf(it.slot) }
         if (entries.all { now[it.slot] == it.new }) {
             for (e in entries) if (e.new != null) putPicture(e.slot, e.new)
@@ -116,6 +120,7 @@ internal class SlotMover(private val files: SlotFiles, private val dir: File) {
         } else {
             putBack(entries, HashMap(now))
         }
+        files.requireFolder() // gone in between: nothing above can be trusted, and the copies stay
         drop()
         return true
     }
@@ -144,6 +149,7 @@ internal class SlotMover(private val files: SlotFiles, private val dir: File) {
             for (e in entries) if (e.new != null) put(e.slot, e.new, e.newTime)
             for (e in entries) if (e.new == null) remove(e.slot)
             relink(entries)
+            files.requireFolder() // a card pulled out now would make a file that is still there look removed
         } catch (e: Exception) {
             try {
                 recover()
@@ -289,20 +295,17 @@ internal class SlotMover(private val files: SlotFiles, private val dir: File) {
         return if (seen.size > StateLimits.MAX_STATE_BYTES) TOO_LARGE else withCopy(slot) { CloudStates.sha256Of(it) }
     }
 
-    /** Is what [slot] holds a write of [whole] that was cut off? */
+    /** Is what [slot] holds a write of [whole] that was cut off? After a power loss the rest can be there as zeros. */
     private fun isStartOf(slot: String, whole: File): Boolean {
         val seen = files.stat(slot) ?: return true
         if (seen.size > StateLimits.MAX_STATE_BYTES || !whole.isFile) return false
         return withCopy(slot) { part ->
-            part.length() < whole.length() && part.inputStream().buffered().use { a ->
+            part.length() <= whole.length() && part.inputStream().buffered().use { a ->
                 whole.inputStream().buffered().use { b ->
-                    var same = true
-                    while (same) {
-                        val x = a.read()
-                        if (x < 0) break
-                        same = x == b.read()
-                    }
-                    same
+                    var x = a.read()
+                    while (x >= 0 && x == b.read()) x = a.read()
+                    while (x == 0) x = a.read()
+                    x < 0
                 }
             }
         }
@@ -511,6 +514,7 @@ internal class ManualStateSync(
 
         fun sync(listing: Listing): Boolean {
             if (!hashLocals(game, report, needs, locals)) return false
+            index.noteDeleted(core, stem, locals.mapValues { it.value.sha })
             if (locals.isEmpty() && listing.manualOf(stem).isEmpty()) {
                 outcome.asks = emptyList()
                 tableEtag = listing.table(stem)?.etag
@@ -632,6 +636,7 @@ internal class ManualStateSync(
                 canPush = canPush,
                 pullBlocked = if (!canPull || isPlaying()) SlotWait.PLAYING else SlotWait.CLOCK_OFF.takeIf { skewed },
                 answers = outcome.answers,
+                deleted = index.deletedManual(core, stem),
             ),
         )
 

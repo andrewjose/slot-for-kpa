@@ -573,7 +573,8 @@ internal data class StateId(val core: String, val stem: String)
  * `S` eject state not sent, `V` manual states not looked at since an eject, `R` newer on the server, `O` announced by
  * this install, `W` started without it, `A` left as it is, `Z` uploaded while asleep, `K` disc of a state,
  * `C` manual sidecar, `G` manual slot hash, `T` with the states sync off: the state that came with its save.
- * Round B: `X` the base of a manual slot ([SlotBaseLine]), `Y` the slot table last looked at, and the states folder then.
+ * Round B: `X` the base of a manual slot ([SlotBaseLine]), `Y` the slot table last looked at, and the states folder then,
+ * `E` a manual state that was deleted here.
  */
 internal class StateIndex(private val file: File?, val account: String) {
     data class Base(val sha: String, val etag: String?)
@@ -621,6 +622,7 @@ internal class StateIndex(private val file: File?, val account: String) {
     private val slots = HashMap<String, HashMap<String, SlotHash>>()
     private val slotBases = HashMap<String, Map<Int, String>>()
     private val slotsSeen = HashMap<String, SlotsSeen>()
+    private val deletedManual = HashMap<String, Set<String>>()
 
     /** Round B: the states folder ([SlotsHere.place]) the bases of a game belong to, and the ETag of the table when nothing was left to do. */
     data class SlotsSeen(val place: String, val tableEtag: String?)
@@ -790,6 +792,17 @@ internal class StateIndex(private val file: File?, val account: String) {
         update(core, stem) { if (bases.isEmpty()) slotBases.remove(id(core, stem)) else slotBases[id(core, stem)] = bases.toMap() }
     }
 
+    /** Contents that were deleted from a slot here: one never comes back by itself, whatever slot it gets elsewhere. */
+    fun deletedManual(core: String, stem: String): Set<String> = synchronized(lock) { deletedManual[id(core, stem)] } ?: emptySet()
+
+    /** The slots hold [here] now: a slot with a base that is not among them was emptied by the player. A state that is here again is not deleted. */
+    fun noteDeleted(core: String, stem: String, here: Map<Int, String?>) {
+        val before = deletedManual(core, stem)
+        val held = here.values.mapNotNullTo(HashSet()) { it?.let(SlotDecide::key) } // a base can be the table's 24 digits
+        val now = (before + slotBases(core, stem).filterKeys { it !in here }.values).filter { SlotDecide.key(it) !in held }.takeLast(ManualLimits.KNOWN_PER_GAME).toSet()
+        if (now != before) update(core, stem) { if (now.isEmpty()) deletedManual.remove(id(core, stem)) else deletedManual[id(core, stem)] = now }
+    }
+
     fun slotsSeen(core: String, stem: String): SlotsSeen? = synchronized(lock) { slotsSeen[id(core, stem)] }
 
     /**
@@ -907,7 +920,7 @@ internal class StateIndex(private val file: File?, val account: String) {
         pending.remove(id(core, stem))
         noRom.remove(id(core, stem))
         questions.remove(id(core, stem))
-        for (m in listOf(newer, announced, without, left, snapshots, withSave, discs, sidecars, slots, slotBases, slotsSeen)) m.remove(id(core, stem))
+        for (m in listOf(newer, announced, without, left, snapshots, withSave, discs, sidecars, slots, slotBases, slotsSeen, deletedManual)) m.remove(id(core, stem))
         unsent.remove(id(core, stem))
         unsentManual.remove(id(core, stem))
     }
@@ -987,6 +1000,7 @@ internal class StateIndex(private val file: File?, val account: String) {
                     val k = id(it.core, it.stem)
                     slotBases[k] = slotBases[k].orEmpty() + (it.slot to it.sha)
                 }
+                p.size == 4 && p[0] == "E" -> deletedManual[id(p[1], p[2])] = deletedManual[id(p[1], p[2])].orEmpty() + p[3]
                 p.size == 5 && p[0] == "Y" -> slotsSeen[id(p[1], p[2])] = SlotsSeen(p[3], p[4].ifEmpty { null })
                 p.size == 7 && p[0] == "G" -> {
                     val size = p[4].toLongOrNull() ?: continue
@@ -1036,6 +1050,7 @@ internal class StateIndex(private val file: File?, val account: String) {
             for ((k, m) in sidecars) for ((name, c) in m) line("C", k, name, c.etag, fields(c.meta) + (c.meta.slot?.let { "\t$it" } ?: ""))
             for ((k, m) in slots) for ((suffix, h) in m) line("G", k, suffix, h.size, h.mtime, h.sha)
             for ((k, m) in slotBases) for ((slot, sha) in m) SlotBaseLine(stateId(k).core, stateId(k).stem, slot, sha).format()?.let { sb.append(it).append('\n') }
+            for ((k, set) in deletedManual) for (v in set) line("E", k, v)
             for ((k, y) in slotsSeen) line("Y", k, y.place, y.tableEtag.orEmpty())
             for ((k, m) in known) for ((sha, at) in m) sb.append("M\t").append(k).append('\t').append(sha).append('\t').append(at).append('\n')
             AtomicText.write(f, sb.toString())

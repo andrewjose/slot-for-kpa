@@ -40,6 +40,9 @@ internal class FakeManual : LocalSlotStates {
     var stopAfter = Int.MAX_VALUE
     var tornAt = 0
 
+    /** The change of a slot file during which the card is pulled out: from then on no file is seen and nothing is written. */
+    var pullCardAfter = Int.MAX_VALUE
+
     class Killed : Error()
 
     val home: File = Files.createTempDirectory("slots").toFile()
@@ -64,9 +67,14 @@ internal class FakeManual : LocalSlotStates {
     private val files = object : SlotFiles {
         private fun step() {
             if (stopAfter-- <= 0) throw Killed()
+            if (pullCardAfter-- == 0) unmounted = true
         }
 
-        override fun stat(name: String) = if (name.endsWith(".png")) thumbs[name.dropLast(4)]?.let { ManualStateLinks.Seen(1, it.size.toLong()) }
+        override fun requireFolder() {
+            if (unmounted) throw IOException("no card")
+        }
+
+        override fun stat(name: String) = if (unmounted) null else if (name.endsWith(".png")) thumbs[name.dropLast(4)]?.let { ManualStateLinks.Seen(1, it.size.toLong()) }
         else slots[name]?.takeIf { it.isNotEmpty() }?.let { ManualStateLinks.Seen(mtimes[name] ?: 0L, it.size.toLong()) }
 
         override fun copyTo(name: String, dest: File): Boolean {
@@ -83,17 +91,21 @@ internal class FakeManual : LocalSlotStates {
                 return
             }
             if (failInstall) throw IOException("disk full")
-            if (stopAfter <= 0) {
+            if (unmounted) throw IOException("no card")
+            if (stopAfter <= 0 || pullCardAfter == 0) {
                 slots[name] = src.readBytes().take(tornAt).toByteArray()
                 mtimes[name] = ++clock
             }
             step()
+            if (unmounted) throw IOException("no card")
             slots[name] = src.readBytes()
             mtimes[name] = if (mtime > 0 && !saf) mtime else ++clock
         }
 
         override fun delete(name: String) {
+            if (unmounted) return // as in the glue: a file that is not seen needs no removing
             step()
+            if (unmounted) return
             if (name.endsWith(".png")) thumbs.remove(name.dropLast(4)) else slots.remove(name)
         }
 

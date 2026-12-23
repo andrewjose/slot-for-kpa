@@ -56,7 +56,7 @@ class CloudStateSlotSyncTest {
         fun full(): StateReport = states.syncAll(library, automatic = true)
         fun light(): StateReport = states.syncChanged(library, emptySet())
         fun put(slot: Int, tag: String, at: Long, link: Boolean = true) = manual.put(sfx(slot), bytes(tag), at, link)
-        fun has(slot: Int): String? = manual.slots[sfx(slot)]?.let { String(it).split('-')[1] }
+        fun has(slot: Int): String? = manual.slots[sfx(slot)]?.let { String(it).split("-").getOrElse(1) { "torn" } }
         fun all() = (0..9).mapNotNull { s -> has(s)?.let { s to it } }.toMap()
         fun answer(c: SlotChoice) = states.answerSlot(states.slotQuestions().single(), c)
     }
@@ -559,6 +559,19 @@ class CloudStateSlotSyncTest {
         assertTrue(a.index.slotBases(core, "Zelda").isEmpty())
     }
 
+    @Test fun indexKeepsWhatWasDeletedUntilItIsHereAgain() {
+        val f = File(tmp.newFolder(), "index.tsv")
+        val i = StateIndex(f, "acct")
+        i.setSlotBases(core, "Zelda", mapOf(1 to k("a"), 2 to sha("b"), 3 to sha("c")))
+        i.noteDeleted(core, "Zelda", mapOf(3 to null)) // slot 4 is there and could not be read
+        assertEquals(setOf(k("a"), sha("b")), StateIndex(f, "acct").deletedManual(core, "Zelda"))
+        i.setSlotBases(core, "Zelda", emptyMap())
+        i.noteDeleted(core, "Zelda", mapOf(6 to sha("a")))
+        assertEquals(setOf(sha("b")), StateIndex(f, "acct").deletedManual(core, "Zelda"))
+        i.forget(core, "Zelda")
+        assertTrue(StateIndex(f, "acct").deletedManual(core, "Zelda").isEmpty())
+    }
+
     /** The states folder was changed: what is in the slots there says nothing about what this device did to the old ones. */
     @Test fun anotherStatesFolderStartsAsAFirstSyncAndTakesNoHead() {
         val dav = StateFakeDav()
@@ -604,12 +617,85 @@ class CloudStateSlotSyncTest {
         assertEquals(k("one"), heads(dav)[5])
         assertEquals(listOf(k("one"), k("zero")), table(dav).entries(0).map { it.sha24 })
         assertEquals("one", b.has(0))
-        // B had that state once, and its slot 6 is empty: the plan (B1) takes it for one that was deleted there. See changes/B2.md.
-        assertNull(b.has(5))
+        assertEquals("one", b.has(5)) // B had that state once, but it was replaced there, not deleted
         assertEquals("one", Device(dav, "C").apply { full() }.has(5))
     }
 
+    /** The third device is updated late and still has the state: it gets a slot again, but not where it was deleted. */
+    @Test fun aDeletedStateDoesNotComeBackThroughADeviceThatWasUpdatedLate() {
+        val dav = StateFakeDav()
+        val (a, b) = pair(dav, 2 to "one", 4 to "four")
+        b.manual.slots.remove(sfx(2))
+        a.put(2, "two", 2_000_000) // before B even looked
+        a.full()
+        b.full()
+        assertEquals(mapOf(2 to "two", 4 to "four"), b.all())
+        b.restart()
+        assertEquals(setOf(sha("one")), b.index.deletedManual(core, "Zelda"))
+        val late = Device(dav, "Late")
+        late.put(2, "one", 1_000_000)
+        late.index.addKnownManual(core, "Zelda", sha("one"), 1)
+        late.full()
+        assertEquals(k("one"), heads(dav)[0])
+        a.full()
+        b.full()
+        assertEquals("one", a.has(0)) // only replaced here
+        assertNull(b.has(0))
+        b.full()
+        assertEquals(mapOf(2 to "two", 4 to "four"), b.all())
+        // The player takes it back by hand: it is not a deleted one any more.
+        val copy = (b.states.listStateCopies(game) as DavOk).value.single { it.meta?.sha256 == sha("one") }
+        assertEquals(sfx(6) to null, b.states.pullStateCopy(game, copy, slot = 6))
+        b.full()
+        assertTrue(b.index.deletedManual(core, "Zelda").isEmpty())
+        assertEquals("one", b.has(6))
+    }
+
     // -- a change that is cut off
+
+    /** With the card out no file is seen: that is no reason to take a half-done change for a finished or an empty one. */
+    @Test fun aCardPulledOutDuringAChangeKeepsTheCopiesUntilItIsBack() {
+        for (saf in listOf(false, true)) for (torn in listOf(0, 7)) for (at in 0..9) for (what in 0..3) {
+            val m = FakeManual().apply { this.saf = saf; tornAt = torn }
+            if (what != 3) m.put(sfx(0), bytes("a"), 1_000_000)
+            if (what == 1) m.put(sfx(3), bytes("b"), 2_000_000)
+            m.pullCardAfter = at
+            val ok = try {
+                when (what) {
+                    0 -> m.move(game, SlotMove(0, 3, sha("a")))
+                    1 -> m.move(game, SlotMove(0, 3, sha("a"), true, sha("b")))
+                    else -> m.replace(game, sfx(0), file("new"), null, sha("new"), if (what == 2) sha("a") else null, { true }, 5_000_000)
+                }
+            } catch (e: java.io.IOException) {
+                false
+            }
+            assertEquals("$what at $at", !m.unmounted, ok)
+            m.unmounted = false
+            m.pullCardAfter = Int.MAX_VALUE
+            m.mover.recover()
+            val now = m.slots.mapValues { sha256Hex(it.value) }
+            val before = listOf(mapOf(0 to "a"), mapOf(0 to "a", 3 to "b"), mapOf(0 to "a"), emptyMap())[what]
+            val after = listOf(mapOf(3 to "a"), mapOf(3 to "a", 0 to "b"), mapOf(0 to "new"), mapOf(0 to "new"))[what]
+            fun of(l: Map<Int, String>) = l.entries.associate { sfx(it.key) to sha(it.value) }
+            assertTrue("$what at $at: $now", now == of(before) || now == of(after))
+            for ((s, h) in now) if (h != sha("new")) assertEquals("$what at $at", h, m.links[s]?.hash)
+            assertEquals(emptyList<String>(), m.home.list()!!.toList())
+        }
+    }
+
+    @Test fun aWriteThatEndsInZerosAfterAPowerLossIsNotThePlayers() {
+        for (whole in listOf(true, false)) {
+            val m = FakeManual().apply { tornAt = 9 }
+            m.put(sfx(0), bytes("a"), 1_000_000)
+            m.stopAfter = 0
+            try { m.replace(game, sfx(0), file("new"), null, sha("new"), sha("a"), { true }, 5_000_000) } catch (e: FakeManual.Killed) { }
+            m.stopAfter = Int.MAX_VALUE
+            m.slots[sfx(0)] = bytes("new").copyOf(9).copyOf(if (whole) bytes("new").size else 200)
+            m.mover.recover()
+            assertEquals(sha("a"), sha256Hex(m.slots.getValue(sfx(0))))
+            assertEquals(sha("a"), m.links.getValue(sfx(0)).hash)
+        }
+    }
 
     private fun file(tag: String) = File(tmp.root, "f-$tag").apply { writeBytes(bytes(tag)) }
 
@@ -738,7 +824,7 @@ class CloudStateSlotSyncTest {
 
     /** Whole devices, play, deletes, old builds, and stops at any request or slot write: nothing is ever lost, and they end up equal. */
     @Test fun randomPlayOnThreeDevicesLosesNothing() {
-        for (seed in 0 until 150L) {
+        for (seed in 0 until 300L) {
             val rnd = Random(seed)
             val dav = StateFakeDav()
             var left = Int.MAX_VALUE
@@ -756,6 +842,11 @@ class CloudStateSlotSyncTest {
             val devices = (0..2).map { Device(dav, "D$it", store).apply { manual.saf = rnd.nextBoolean(); manual.tornAt = rnd.nextInt(30) } }
             val made = HashSet<String>()
             val deleted = HashSet<String>()
+            // [deletedOn]: from a slot that was synced with it. Before that, a deleted state looks like one that was replaced.
+            val deletedOn = devices.associateWith { HashSet<String>() }
+            val deletedAny = devices.associateWith { HashSet<String>() }
+            /** A slot that is used again before a sync saw it empty: that is an overwrite, not a delete. */
+            fun reused(d: Device, slot: Int) = d.index.slotBases(core, "Zelda")[slot]?.let { b -> if (b !in d.index.deletedManual(core, "Zelda")) deletedOn.getValue(d).removeAll { sha(it) == b } }
             var n = 0
             var at = 1_000_000L
             fun lost(): List<String> {
@@ -767,6 +858,7 @@ class CloudStateSlotSyncTest {
                 return made.filter { sha(it) !in there && it !in deleted }
             }
             fun sync(d: Device, stop: Boolean) {
+                val before = d.all().keys
                 if (stop) if (rnd.nextBoolean()) left = rnd.nextInt(25) else d.manual.stopAfter = rnd.nextInt(8)
                 try {
                     if (rnd.nextBoolean()) d.full() else d.light()
@@ -776,25 +868,51 @@ class CloudStateSlotSyncTest {
                 left = Int.MAX_VALUE
                 d.manual.stopAfter = Int.MAX_VALUE
                 if (stop) d.restart()
+                else {
+                    val gone = deletedOn.getValue(d)
+                    for ((slot, tag) in d.all()) if (slot !in before) assertFalse("seed $seed ${d.name} slot $slot: $tag was deleted here", tag in gone)
+                    gone.removeAll(d.all().values) // restored elsewhere into a slot that is in use here too: that slot follows
+                }
                 assertEquals("seed $seed", emptyList<String>(), lost())
             }
             repeat(25) {
                 val d = devices[rnd.nextInt(3)]
                 at += 10_000
-                when (rnd.nextInt(8)) {
+                when (rnd.nextInt(9)) {
                     0, 1 -> {
                         // A Polaroid: the first free slot, else the oldest one's. Only one that is on the server is given up here.
                         d.manual.mover.recover()
                         val s = (0..9).firstOrNull { d.has(it) == null } ?: rnd.nextInt(10).takeIf { dav.files.containsKey(obj(d.has(it)!!)) }
-                        if (s != null) { d.put(s, "n${++n}", at); made.add("n$n") }
+                        if (s != null) {
+                            d.has(s)?.let { deletedAny.getValue(d).add(it) }
+                            reused(d, s)
+                            d.put(s, "n${++n}", at)
+                            made.add("n$n")
+                        }
                     }
                     2 -> d.also { it.manual.mover.recover() }.all().entries.toList().takeIf { it.isNotEmpty() }?.let { l ->
                         val e = l[rnd.nextInt(l.size)]
                         d.manual.slots.remove(sfx(e.key))
                         d.manual.thumbs.remove(sfx(e.key))
                         deleted.add(e.value)
+                        deletedAny.getValue(d).add(e.value)
+                        if (e.value !in d.all().values && d.index.slotBases(core, "Zelda")[e.key] == sha(e.value)) deletedOn.getValue(d).add(e.value)
                     }
                     3 -> { d.manual.mover.recover(); d.manual.import() }
+                    8 -> { // Cloud Copies: an old state into any slot that may be replaced
+                        d.manual.mover.recover()
+                        d.manual.import()
+                        (d.states.listStateCopies(game) as DavOk).value.filter { it.manual && it.meta != null }.takeIf { it.isNotEmpty() }?.let { l ->
+                            val copy = l[rnd.nextInt(l.size)]
+                            val slot = rnd.nextInt(10)
+                            val old = d.has(slot)
+                            if (d.states.pullStateCopy(game, copy, slot = slot).first != null) {
+                                if (old != null) deletedAny.getValue(d).add(old)
+                                reused(d, slot)
+                                deletedOn.getValue(d).removeAll { sha(it) == copy.meta!!.sha256 }
+                            }
+                        }
+                    }
                     4 -> { old(dav, "o${++n}", at); made.add("o$n") }
                     else -> sync(d, rnd.nextInt(3) == 0)
                 }
@@ -804,13 +922,20 @@ class CloudStateSlotSyncTest {
                     d.manual.mover.recover()
                     d.manual.import()
                     sync(d, false)
-                    for (q in d.states.slotQuestions()) d.states.answerSlot(q, SlotChoice.values()[rnd.nextInt(3)])
+                    for (q in d.states.slotQuestions()) {
+                        d.has(q.slot)?.let { deletedAny.getValue(d).add(it) } // KEEP CLOUD turns it down
+                        d.states.answerSlot(q, SlotChoice.values()[rnd.nextInt(3)])
+                    }
                     assertEquals("seed $seed", emptyList<String>(), lost())
                 }
             }
-            val heads = heads(dav)
+            val heads = if (tablePath in dav.files) heads(dav) else emptyMap() // everything was deleted before a sync
             for (d in devices) for ((s, tag) in d.all()) assertEquals("seed $seed ${d.name} slot $s of ${d.all()}", heads[s], k(tag))
             assertTrue("seed $seed", devices.all { it.states.slotQuestions().isEmpty() })
+            // A slot is empty only where its state was deleted (or given up before a sync tied it to a slot), or is in another slot too.
+            for (d in devices) for ((s, h) in heads) if (d.has(s) == null) {
+                assertTrue("seed $seed ${d.name} slot $s", deletedAny.getValue(d).any { k(it) == h } || d.all().values.any { k(it) == h })
+            }
         }
     }
 }

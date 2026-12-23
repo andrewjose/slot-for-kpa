@@ -167,6 +167,8 @@ internal class AndroidLocalManualStates(
     private inner class Files(private val game: LibraryGame) : SlotFiles {
         private fun full(name: String) = slotName(game, name)
 
+        override fun requireFolder() = this@AndroidLocalManualStates.requireFolder(game)
+
         override fun stat(name: String): ManualStateLinks.Seen? = statOf(game, full(name))?.let { ManualStateLinks.Seen(it.mtime, it.size) }
 
         override fun copyTo(name: String, dest: File): Boolean {
