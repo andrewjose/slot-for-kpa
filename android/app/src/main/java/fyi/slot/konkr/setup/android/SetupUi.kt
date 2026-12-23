@@ -53,7 +53,7 @@ internal class SetupUi(
     private val env = object : SetupEnv {
         override fun server() = cloudUi.prefs.let { SetupServer(it.url, it.user, it.password.isNotEmpty(), it.deviceName) }
         override fun folder() = romFolder()
-        override fun metered() = !RomRuntime.onUnmetered(activity.applicationContext)
+        override fun metered() = romUi.prefs.wifiOnly && !RomRuntime.onUnmetered(activity.applicationContext)
         override var choice: SetupChoice?
             get() = SetupChoice.parse(store.getString(KEY_CHOICE, null))
             set(value) = store.edit().putString(KEY_CHOICE, value?.name).apply()
