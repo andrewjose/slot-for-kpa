@@ -25,7 +25,9 @@ You should not have to press Sync Now any more.
 - **WAITING FOR YOU** on the Cloud Saves page lists what slot can't settle alone, each with its reason.
 - **One silent notification** while slot finishes sending after you leave it. No sound, no vibration, no pop-up. On Android 13 or newer, Android asks once whether slot may show notifications; this comes on the shelf, never during a game. Uploads are still attempted if you say no.
 - **Three different messages for trouble:** no network, Tailscale not connected, and server not answering. For Tailscale, slot asks the Tailscale app to connect.
-- **Some new questions at launch,** only when something is at stake: the cloud has a save and this device has none, a newer moment has not arrived, both devices moved on, or the state was made with another version of the ROM.
+- **Some new questions at launch,** only when something is at stake: the cloud has a save and this device has none, a newer moment has not arrived, both devices moved on, or the state was made with another version of the ROM. If the save itself has two versions, slot says so before the game starts; you can go back and choose, or start anyway.
+- **An older copy never replaces a newer cloud save by itself.** If a save is missing from your save folder and slot only has its own, possibly older, copy, it asks.
+- **A game that left the shelf still counts.** If its last save was never sent (you changed the core, or moved the ROM), WAITING FOR YOU says so.
 
 ## What does not change
 slot still asks when a save changed on both sides. It never deletes or renames anything on the server. The guards against blank, tiny and fresh-start saves stay.
@@ -205,7 +207,15 @@ With SYNC SAVE STATES off there is no state request, mark or announcement.
 ## 3.5 Owed and icon
 `CloudStatusMachine.indicator`, first match: HIDDEN (off or no server), SYNCING (something runs), ATTENTION (`pending > 0`; the page still names a server that is away, `trouble()`), UNREACHABLE (offline or no answer), SYNCING (process start in AUTOMATIC), ERROR (also a bad certificate), SYNCING (`byItself > 0`), NOT_SENT (`notSent` or an unfinished run), DONE, else HIDDEN.
 
-`CloudOwed.of` sorts into *by itself* (unsent, newer, downloaded, wanted, announced under 10 min, scheduled retry), *waiting* (`SaveQuestion`, `StateQuestion`, `Held`, `Uncopied`, `Stuck`, `Need`) and, in MANUAL, `notSent`. LEAVE IT stores one content sha (`A`).
+`CloudOwed.of` sorts into *by itself* (unsent, newer, downloaded, wanted, announced under 10 min, scheduled retry), *waiting* (`SaveQuestion`, `StateQuestion`, `Held`, `Uncopied`, `Stuck`, `Need`) and, in MANUAL, `notSent`. LEAVE IT stores one content sha (`A`). `Gone` (review H5) is an unsent mark whose `(core, stem)` no library game has; its LEAVE IT is an `L` line in `marks.tsv`, dropped at the next eject.
+
+**A stopped run (review H4, M9).** A request cut off by CANCEL or the time limit is counted in `problems` but not listed. `runAll` looks at `CancelScope.stopped()` after each game with a new problem and once after the last one, and `syncGame`/`pushSnapshot` do the same, so `report.stopped` is always set and the result is PARTIAL or CANCELLED, never OK. States that got no time make an OK run PARTIAL.
+
+## 3.5a Old private copies and two versions (review H1, H6, H7)
+- A download writes the save folder only; `Saves/<Core>/` follows at the next launch. `CloudSync.oldCopy`: the local save is not the base and is either that private copy standing in for a missing or empty folder file, or a folder file equal to it while the mirror still has the base (a newly chosen folder filled from private storage). With the unsent mark and a mirror equal to it, it is the latest and goes up. Otherwise every upload of it becomes `ConflictReason.OLD_COPY`, and a launch from it sets the FRESH_START mark.
+- Saves with the ROMs and no grant at all for the ROM tree: `resolveRoot` throws, the game is an error. It used to turn into `PRIVATE_ONLY`.
+- `launchCheck` returns `Asks` when both sides changed, when two never-synced copies differ, or for an old copy; the question is pending at once. An open question gives the page `TWO VERSIONS OF THIS SAVE` in every mode, also offline. B is BACK. After START the same cloud save gives a notice instead of the page until slot is restarted.
+- `SafSaveStore.writeTo` and `FileSaveStore.write` fsync before they return, so the base is never durable before the save. EINVAL, ENOTSUP and EROFS (a provider that hands out a pipe) are accepted.
 
 ## 3.6 First sync, G1, G2, repair
 - **A1:** `firstSyncDone` is stored. Null (older install) falls back to "any base exists". It is set false before a G1 or G2 record and before a new account address. In AUTOMATIC the first sync shows no plan; differing files become questions.
