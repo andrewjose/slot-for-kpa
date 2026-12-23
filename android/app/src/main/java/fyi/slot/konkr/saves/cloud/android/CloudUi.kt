@@ -1601,7 +1601,7 @@ internal class CloudUi(
         }
         val made = CloudPages.stateQuestion(game.title, q, prefs.deviceName, cards, ::timeText,
             // L2: a card asks once more, like the save cards.
-            choose = { keepCloud -> flow.host.open(CloudPages.confirmState(game.title, keepCloud) { answer(keepCloud) }) },
+            choose = { keepCloud -> flow.host.open(CloudPages.confirmState(game.title, keepCloud, sent = states.sendable(q)) { answer(keepCloud) }) },
             resolve = answer,
             later = { page?.let { flow.step(it, statePage(flow, list, at + 1)) } }) // L1: on to the next question
         page = made

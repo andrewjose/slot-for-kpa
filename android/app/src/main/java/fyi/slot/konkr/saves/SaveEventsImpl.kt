@@ -38,7 +38,30 @@ internal class MirrorEvents(
     private val mirror: SaveMirror,
     private val locator: SaveLocator,
 ) : SaveEvents {
-    override fun gameExited(game: LibraryGame) = refresh(game, preferPrivate = true, only = null)
+    override fun gameExited(game: LibraryGame) {
+        refresh(game, preferPrivate = true, only = null)
+        shared(game)
+    }
+
+    /**
+     * Share Core Saves: the eject may have put its save into another core's private copy as well. That one is then the
+     * latest there too, and the cloud sync must know it, or it takes it for an old copy after a core switch.
+     */
+    private fun shared(game: LibraryGame) {
+        val name = game.primaryKey.fileName
+        val mine = locator.location(game)?.privateDir ?: return
+        val saved = File(mine, name).takeIf { it.isFile && it.length() in 1..SaveKinds.MAX_SAVE.toLong() }?.readBytes() ?: return
+        for (dir in mine.parentFile?.listFiles { f: File -> f.isDirectory && f.name != mine.name }.orEmpty()) {
+            val copy = File(dir, name).takeIf { it.isFile && it.length() in 1..SaveKinds.MAX_SAVE.toLong() }?.readBytes() ?: continue
+            if (sameSave(saved, copy)) mirror.update(game.copy(core = dir.name), mapOf(SaveKinds.PRIMARY_EXT to copy))
+        }
+    }
+
+    /** Equal, or only longer by erased memory: cores keep a cartridge's save in different sizes. */
+    private fun sameSave(a: ByteArray, b: ByteArray): Boolean {
+        val (small, large) = if (a.size <= b.size) a to b else b to a
+        return large.indices.all { if (it < small.size) large[it] == small[it] else large[it] == 0xFF.toByte() }
+    }
 
     override fun restoreDone(game: LibraryGame, keys: List<SaveKey>) =
         refresh(game, preferPrivate = false, only = keys.map { it.ext }.toSet())

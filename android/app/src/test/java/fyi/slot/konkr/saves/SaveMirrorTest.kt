@@ -56,6 +56,22 @@ class SaveMirrorTest {
         assertEquals("fresh-private", text(env.mirror(), env, "srm"))
     }
 
+    /** Share Core Saves: the other core's copy of the same save is its latest one too. Another save there is not touched. */
+    @Test fun gameExitedMirrorsTheOtherCoresCopyOfTheSameSave() {
+        val env = SaveTestEnv(tmp)
+        val save = ByteArray(512) { 3 }
+        val saves = env.privateDir.parentFile!!
+        java.io.File(env.privateDir, "Game.srm").writeBytes(save)
+        java.io.File(saves, "gpSP").mkdirs()
+        java.io.File(saves, "gpSP/Game.srm").writeBytes(save + ByteArray(512) { -1 }) // the same, in a bigger chip
+        java.io.File(saves, "VBA-M").mkdirs()
+        java.io.File(saves, "VBA-M/Game.srm").writeBytes(ByteArray(512) { 4 })
+        val mirror = env.mirror()
+        MirrorEvents(mirror, env.locator).gameExited(env.game)
+        assertEquals(1024, mirror.read(env.game.copy(core = "gpSP").primaryKey)?.size)
+        assertNull(mirror.read(env.game.copy(core = "VBA-M").primaryKey))
+    }
+
     @Test fun restoreDoneAndImportDoneMirrorTheLocationFilesOfTheirKeys() {
         val env = SaveTestEnv(tmp)
         env.putFolder("srm", "restored")

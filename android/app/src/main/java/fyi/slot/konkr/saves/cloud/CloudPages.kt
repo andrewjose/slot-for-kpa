@@ -368,9 +368,9 @@ internal object CloudPages {
             start("card-device")
         }
 
-    fun confirmState(title: String, keepCloud: Boolean, resolve: () -> Unit) =
+    fun confirmState(title: String, keepCloud: Boolean, sent: Boolean = true, resolve: () -> Unit) =
         SlotPage.question("cloud-state-confirm", "CHOOSE A SAVE STATE") {
-            body(CloudUiText.stateCardConfirm(title, keepCloud))
+            body(CloudUiText.stateCardConfirm(title, keepCloud, sent))
             action(if (keepCloud) "USE THE CLOUD STATE" else "KEEP THIS DEVICE'S STATE") { resolve() }
             action("BACK") { back() }
         }

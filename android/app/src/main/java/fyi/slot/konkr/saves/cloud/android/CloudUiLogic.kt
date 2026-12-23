@@ -723,9 +723,12 @@ internal object CloudUiText {
             CloudNotices.problem("Couldn't apply the choice", CloudNotices.gameReason(title, r.message))
     }
 
-    /** L2: the confirmation after a state card was tapped. */
-    fun stateCardConfirm(title: String, keepCloud: Boolean): String = if (keepCloud) {
+    /** L2: the confirmation after a state card was tapped. [sent]: this device's state goes up ([CloudStates.sendable]). */
+    fun stateCardConfirm(title: String, keepCloud: Boolean, sent: Boolean = true): String = if (keepCloud) {
         "Use the cloud's save state of $title on this device? This device's state is kept in the autosave backups (RESTORE AUTOSAVE)."
+    } else if (!sent) {
+        "Keep this device's save state of $title? It stays on this device and isn't uploaded: slot can't tell which save it goes with. " +
+            "The cloud's state stays there. Your next eject here sends a new one."
     } else {
         "Keep this device's save state of $title and upload it? The cloud's state is kept on the server as a copy that is never overwritten."
     }

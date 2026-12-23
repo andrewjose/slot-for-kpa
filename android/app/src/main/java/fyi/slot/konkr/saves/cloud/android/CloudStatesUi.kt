@@ -1176,6 +1176,9 @@ internal class CloudStatesUi(
         engine(anyMode = true)?.resolveQuestion(game, q, keepCloud) ?: CloudStates.StateResolve.Failed("cloud save states are off")
     }
 
+    /** KEEP THIS DEVICE'S would upload it ([CloudStates.sendable]; memory and the index). */
+    fun sendable(q: StateIndex.Question): Boolean = engine(anyMode = true)?.sendable(q) != false
+
     // --- T6: what is owed (any thread; memory, the index and one private folder) -------------------------------
 
     /** The games with an open state question. */

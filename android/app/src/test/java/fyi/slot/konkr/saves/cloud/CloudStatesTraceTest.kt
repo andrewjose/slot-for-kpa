@@ -238,6 +238,7 @@ class CloudStatesTraceTest {
         assertEquals("R0", a.state())
         assertTrue(a.launch() is StateLaunch.Both)
         a.playing = false
+        assertFalse(a.engine.sendable(a.engine.questions().single())) // the page says that it stays here
         // KEEP THIS DEVICE'S: it stays here, but it is still not sent as a moment of this save.
         assertEquals(CloudStates.StateResolve.Done, a.engine.resolveQuestion(game, a.engine.questions().single(), keepCloud = false))
         assertEquals("T1", dav.text(statePath))

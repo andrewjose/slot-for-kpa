@@ -174,6 +174,12 @@ class CloudPagesTest {
         assertEquals(listOf("USE THE CLOUD STATE", "BACK"), labels(yes))
         assertEquals("Use the cloud's save state of Zelda on this device? This device's state is kept in the autosave backups (RESTORE AUTOSAVE).", yes.content().body)
         assertEquals(listOf("KEEP THIS DEVICE'S STATE", "BACK"), labels(CloudPages.confirmState("Zelda", false) {}))
+        assertTrue("and upload it" in CloudPages.confirmState("Zelda", false) {}.content().body.orEmpty())
+        // A state that is not known to go with a save stays here, and the page says so.
+        val stays = CloudPages.confirmState("Zelda", false, sent = false) {}
+        assertEquals(listOf("KEEP THIS DEVICE'S STATE", "BACK"), labels(stays))
+        assertTrue("isn't uploaded" in stays.content().body.orEmpty())
+        sound(stays)
     }
 
     @Test fun launchQuestions() {

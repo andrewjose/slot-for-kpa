@@ -2921,6 +2921,10 @@ internal class CloudStates(
     /** The open eject-state questions (persisted). */
     fun questions(): List<StateIndex.Question> = index.questions()
 
+    /** KEEP THIS DEVICE'S would upload the state of [q]: it is known which save it goes with. Reads the index only. */
+    fun sendable(q: StateIndex.Question): Boolean =
+        index.pair(q.core, q.stem)?.let { it.stateSha == q.localSha && it.save != UNDONE } == true
+
     /** M5: closes a question (its game left the library); the next sync asks again if it still applies. */
     fun closeQuestion(core: String, stem: String) {
         index.setQuestion(core, stem, null)

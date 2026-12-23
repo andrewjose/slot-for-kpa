@@ -3317,6 +3317,67 @@ class CloudSyncTest {
         assertTrue(dev.sync.questionsOf(dev.game).isEmpty())
     }
 
+    /** The game is started again while the upload of its own eject is just ending: that is no second version. */
+    @Test fun h6AQuickRelaunchDuringTheOwnUploadDoesNotAsk() {
+        for (style in listOf(FakeWebDav.EtagStyle.SHA256, FakeWebDav.EtagStyle.OPAQUE)) {
+            val dev = Device(dav = FakeWebDav(t0, style))
+            dev.establish(real(1))
+            dev.local(real(2), t0 + 10_000)
+            val stored = java.util.concurrent.CountDownLatch(1)
+            val go = java.util.concurrent.CountDownLatch(1)
+            dev.dav.lost = { method, path ->
+                if (method == "PUT" && path == dev.remotePath()) {
+                    stored.countDown()
+                    go.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                null
+            }
+            val upload = kotlin.concurrent.thread { dev.sync.syncGame(dev.game) }
+            assertTrue(stored.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            val check = dev.sync.launchCheck(dev.game, waitForCloud = true)
+            go.countDown()
+            upload.join()
+            // Without a sha in the ETag it can't be told apart in time: "not checked", never "two versions".
+            assertEquals(if (style == FakeWebDav.EtagStyle.SHA256) LaunchCheck.Proceed else LaunchCheck.NotChecked(NotCheckedWhy.BUSY), check)
+            assertTrue(dev.sync.questionsOf(dev.game).isEmpty())
+            assertEquals(LaunchCheck.Proceed, dev.sync.launchCheck(dev.game, waitForCloud = true))
+        }
+    }
+
+    // -- M4 and H1: the save folder has only the beginning of slot.'s own save ---------------------------------
+
+    @Test fun m4HalfASaveInTheFolderIsNeverSent() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.private(real(2))
+        dev.local(real(2).dropLast(3), t0 + 20_000) // the power went during the copy
+        val report = dev.done(dev.syncAll())
+        assertTrue(report.pushed.isEmpty())
+        val c = report.conflicts.single()
+        assertEquals(ConflictReason.OLD_COPY, c.reason)
+        assertEquals(real(1), dev.remoteText())
+        // KEEP THIS DEVICE sends the whole one
+        assertEquals(ResolveResult.Done, dev.sync.resolve(c, Resolution.KeepDevice))
+        assertEquals(real(2), dev.remoteText())
+        assertTrue(dev.done(dev.syncAll()).conflicts.isEmpty())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun m4AShorterSaveThatASyncOrARestorePutThereIsWhole() {
+        val short = real(2).dropLast(3)
+        for (restored in listOf(false, true)) {
+            val dev = Device()
+            dev.establish(if (restored) real(1) else short)
+            dev.private(real(2))
+            dev.local(short, t0 + 20_000)
+            if (restored) dev.mirror(short)
+            val report = dev.done(dev.syncAll())
+            assertTrue(report.conflicts.none { ConflictReason.OLD_COPY == it.reason || ConflictReason.OLD_COPY in it.notes })
+            assertEquals(short, dev.localText())
+            if (!restored) assertEquals(short, dev.remoteText())
+        }
+    }
+
     @Test fun h6TwoSavesThatWereNeverSyncedAskToo() {
         val dev = Device()
         dev.establish(real(1))

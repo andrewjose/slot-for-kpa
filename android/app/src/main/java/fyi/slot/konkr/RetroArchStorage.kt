@@ -424,10 +424,15 @@ internal object RetroArchStorage {
         val shared = target.isGba && target.shareGbaSaves
         val ownMark = FolderCopies.mark(target.saveLocal)
         val ownPrivate = target.saveLocal.takeIf { it.isFile }?.readBytes()
+        // Restore or Import put this save there: use it, without asking, but only while the
+        // folder still holds the save they wrote (its hash is in the marker).
+        val adoptFile = adoptMarker(files, target.romUri, target.core)
+        val adoptBytes = if (adoptFile.isFile) readAdoptMarker(adoptFile) else null
         val folderSave = target.savesTree?.let { root ->
             val there = readNamed(context, root, target.core, saveName, MAX_SAVE)
-            // A copy that was cut off is no save: slot.'s own has all of it, and goes back there.
-            val cutOff = there != null && digestOf(there) != lastSynced(files, saveTree!!, target.core, saveName) &&
+            // A copy that was cut off is no save: slot.'s own has all of it, and goes back there. Not one that Restore
+            // or a download put there whole: it can be shorter than slot.'s.
+            val cutOff = there != null && !adoptMarkerMatches(adoptBytes, there) && digestOf(there) != lastSynced(files, saveTree!!, target.core, saveName) &&
                 FolderCopies.cutOff(there, ownPrivate, if (shared) otherPrivate(context, target)
                     .takeIf { it.isFile }?.readBytes() else null)
             if (cutOff && ownPrivate != null && FolderCopies.cutOff(there!!, ownPrivate)) {
@@ -441,10 +446,6 @@ internal object RetroArchStorage {
             }
             there?.takeUnless { cutOff }
         }
-        // Restore or Import put this save there: use it, without asking, but only while the
-        // folder still holds the save they wrote (its hash is in the marker).
-        val adoptFile = adoptMarker(files, target.romUri, target.core)
-        val adoptBytes = if (adoptFile.isFile) readAdoptMarker(adoptFile) else null
         val adopt = adoptFile.isFile && run {
             val matches = adoptMarkerMatches(adoptBytes, folderSave)
             if (!matches) {
@@ -599,7 +600,12 @@ internal object RetroArchStorage {
                     Log.w(TAG, "slot.'s save not sent back to the folder yet", error)
                 }
             }
-            FolderSaveAction.NONE -> {}
+            // Played on outside slot. after its last copy, save and state: the folder's are used, slot.'s save is kept.
+            FolderSaveAction.NONE -> if (!adopt && saveTree != null && folderSave != null && ownPrivate != null &&
+                digestOf(folderSave) != lastSynced(files, saveTree, target.core, saveName) &&
+                !folderSave.contentEquals(ownPrivate) && !(shared && sameGbaRam(folderSave, ownPrivate))) {
+                stage(File(guardRoot, "FolderBackups/${target.core}/${target.stem}.${System.currentTimeMillis()}.srm"), ownPrivate)
+            }
         }
         if (shared) {
             importSharedGba(context, target, ownFolder = if (keepSlotSave) null else folderSave,

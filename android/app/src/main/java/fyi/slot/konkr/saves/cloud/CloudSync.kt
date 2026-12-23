@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves.cloud
 
+import fyi.slot.konkr.FolderCopies
 import fyi.slot.konkr.saves.AtomicText
 import fyi.slot.konkr.saves.BackupOutcome
 import fyi.slot.konkr.saves.BackupReason
@@ -1550,6 +1551,9 @@ internal class CloudSync(
             }
             val localSha = localPrimarySha(game) ?: return LaunchCheck.Proceed // no local save: LaunchRestore
             if (localSha != baseSha) {
+                // Started again while its own upload is just ending: the cloud has this very save, only the base is not
+                // noted yet. Seen without the lock, which that upload holds.
+                if (CloudLayout.shaFromEtag(entry.etag) == localSha) return LaunchCheck.Proceed
                 // Both changed: the player is told before the game starts on one of the two.
                 if (entry.size != 0L) return askBeforeLaunch(game, entry, budget, budgetMs)
                 markStale(game)
@@ -1588,7 +1592,8 @@ internal class CloudSync(
         val unasked = LaunchCheck.Asks(emptyList())
         if (!tryLock(minOf(LaunchBudget.lockWaitMs(budgetMs), budget.leftMillis().coerceAtLeast(0L)))) {
             markStale(game)
-            return unasked
+            // No sha in the ETag: it may be this very save, by an upload that is just ending. Not checked, then.
+            return if (CloudLayout.shaFromEtag(entry.etag) != null) unasked else LaunchCheck.NotChecked(NotCheckedWhy.BUSY)
         }
         try {
             val run = Run(budget, forLaunch = true)
@@ -1897,7 +1902,7 @@ internal class CloudSync(
         override fun withTimeouts(timeouts: DavTimeouts): WebDavApi = this
     }
 
-    /** [fallback]: the save folder has no such file (or an empty one); this is slot.'s private working copy. */
+    /** [fallback]: the save folder has no such file (or an empty or cut-off one); this is slot.'s private working copy. */
     private class LocalCopy(val bytes: ByteArray, val sha: String, val mtime: Long, val fallback: Boolean = false)
 
     private sealed class LocalRead {
@@ -2042,14 +2047,29 @@ internal class CloudSync(
     private fun syncableGames(library: LibraryIndex): List<LibraryGame> =
         library.games.filter { CloudLayout.syncable(it.primaryKey) }.distinctBy { it.core to it.saveStem }
 
-    /** Reads this device's copy of [key]: the location's file, else the private working copy. */
+    /**
+     * The folder's file is only the beginning of slot.'s own copy: its writing was cut off (a power cut, a kill). Not when
+     * a sync, an eject or a restore put exactly this there: a real save can be a shorter one.
+     */
+    private fun cutOff(location: SaveLocation, key: SaveKey, folder: ByteArray): Boolean {
+        val own = File(location.privateDir, key.fileName)
+        if (location.kind == SaveLocationKind.PRIVATE_ONLY || own.length() <= folder.size || own.length() > SaveKinds.MAX_SAVE) return false
+        val entry = index.get(key)
+        val sha = sha256Hex(folder)
+        return sha != entry?.cloudBaseSha && sha != entry?.mirrorSha && FolderCopies.cutOff(folder, own.readBytes())
+    }
+
+    /**
+     * Reads this device's copy of [key]: the location's file, else (none, an empty one or one that was cut off) the
+     * private working copy.
+     */
     private fun readLocal(location: SaveLocation, key: SaveKey, run: Run): LocalRead {
         try {
             val entry = run.localEntries(location)[key.fileName]
             if (entry != null && !entry.isDir && entry.size > 0) {
                 if (entry.size > SaveKinds.MAX_SAVE) return LocalRead.TooBig
                 val bytes = location.store.read(location.path(key))
-                if (bytes != null && bytes.isNotEmpty()) {
+                if (bytes != null && bytes.isNotEmpty() && !cutOff(location, key, bytes)) {
                     return LocalRead.Present(LocalCopy(bytes, sha256Hex(bytes), entry.mtime))
                 }
             }
