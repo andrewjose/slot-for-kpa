@@ -579,4 +579,14 @@ class CloudPagesTest {
         val c = CloudPages.confirmAutosave(q) {}.content()
         assertEquals(listOf(RowKind.ACTION, RowKind.DANGER), c.rows.map { it.kind })
     }
+
+    /** Review H6: B and the first row go back; starting is never what silence or a stray A does. */
+    @Test fun twoSavesAtALaunchStartsOnBack() {
+        val both = CloudPages.twoSaves("Zelda", oldCopy = false, answer = say)
+        assertEquals("TWO VERSIONS OF THIS SAVE", both.title)
+        assertEquals("The save of Zelda on this device and the one in the cloud are different. Starting now plays this device's. " +
+            "Both are kept until you choose. To choose first, go back: Library > Saves > Cloud Saves.", both.content().body)
+        launchRows(both, "BACK" to CloudPages.LaunchAnswer.BACK, "START WITH THIS DEVICE'S" to CloudPages.LaunchAnswer.START)
+        assertTrue(CloudPages.twoSaves("Zelda", oldCopy = true, answer = say).content().body.orEmpty().contains("which may be older"))
+    }
 }

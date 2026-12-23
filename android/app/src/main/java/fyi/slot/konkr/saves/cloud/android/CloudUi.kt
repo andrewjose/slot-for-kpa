@@ -1709,6 +1709,10 @@ internal class CloudUi(
         launchNotes = LaunchNotes()
         loaded = null
         auto.onGameEnded()
+        if (lookAfterStop) {
+            lookAfterStop = false
+            auto.lookNow()
+        }
     }
 
     /** After a library scan, once a changed library is stored ([changed]). Any thread. */
@@ -2360,6 +2364,18 @@ internal class CloudUi(
                 CloudMissingSave.Result.NotNeeded -> note(declined = false)
             }
         }
+        if (mine?.cloudRestored != true) {
+            // H6: a question that is already open, with or without a server.
+            val open = e.sync.questionsOf(game)
+            if (open.isNotEmpty()) {
+                val answer = askTwoSaves(game, open)
+                if (answer == go) {
+                    marks.markStale(game.core, game.saveStem)
+                    noteLaunch(game.title, if (prefs.automatic) null else NotCheckedWhy.MANUAL)
+                }
+                return answer
+            }
+        }
         if (!prefs.automatic) {
             noteLaunch(game.title, NotCheckedWhy.MANUAL) // G: the page says why
             return go
@@ -2390,13 +2406,15 @@ internal class CloudUi(
             }
             is LaunchCheck.Offer -> {
                 noteLaunch(game.title, NotCheckedWhy.WAIT_OFF)
-                offer(e.sync, game, check.candidate)
+                val answer = offer(e.sync, game, check.candidate)
+                if (answer != go) return answer
             }
             is LaunchCheck.Asks -> {
                 CloudStatusHub.machine.reached()
                 auto.recount()
-                toast(CloudUiText.needsChoiceToast())
                 noteLaunch(game.title, null)
+                val answer = askTwoSaves(game, check.conflicts)
+                if (answer != go) return answer
             }
         }
         if (!wait) network("background check") {
@@ -2405,6 +2423,28 @@ internal class CloudUi(
         }
         return go
     }
+
+    /** H6: [twoSavesId] of what the player started anyway: the page does not come twice for the same cloud save. */
+    private val startedAnyway = HashSet<String>()
+
+    /**
+     * H6: the save of [game] waits for a choice. A page the first time, a notice after START for as long as the
+     * cloud's stays the same. BLOCKS (game loader). START or BACK.
+     */
+    private fun askTwoSaves(game: LibraryGame, open: List<CloudConflict>): CloudPages.LaunchAnswer {
+        val ids = open.map { CloudPages.twoSavesId(it) }
+        if (ids.isNotEmpty() && startedAnyway.containsAll(ids)) {
+            toast(CloudUiText.needsChoiceToast())
+            return CloudPages.LaunchAnswer.START
+        }
+        val old = open.any { it.reason == ConflictReason.OLD_COPY || ConflictReason.OLD_COPY in it.notes }
+        val answer = ask(CloudPages.LaunchAnswer.BACK) { give -> CloudPages.twoSaves(game.title, old, give) }
+        if (answer == CloudPages.LaunchAnswer.START) startedAnyway.addAll(ids) else lookAfterStop = true
+        return answer
+    }
+
+    /** The launch ends for a choice: the next look raises the question if none is open yet. */
+    @Volatile private var lookAfterStop = false
 
     /** The server was silent within the last minute. */
     private fun justSilent(): Boolean = lastSilent > 0L && SystemClock.elapsedRealtime() - lastSilent < SILENT_MS
@@ -2569,11 +2609,12 @@ internal class CloudUi(
     }
 
     /** An offer from an earlier background check: asked once; no answer keeps this device's save. */
-    private fun offer(sync: CloudSync, game: LibraryGame, candidate: Candidate) {
+    private fun offer(sync: CloudSync, game: LibraryGame, candidate: Candidate): CloudPages.LaunchAnswer {
+        val go = CloudPages.LaunchAnswer.START
         val take = ask(false) { answer -> CloudPages.cloudSaveChanged(game.title, candidate.label, answer) }
         if (!take) {
             sync.declineOffer(game)
-            return
+            return go
         }
         // The same download the "wait" check does (forLaunch: allowed inside the launch window).
         when (val check = sync.launchCheck(game, waitForCloud = true)) {
@@ -2585,10 +2626,11 @@ internal class CloudUi(
             is LaunchCheck.Asks -> {
                 // Same as beforeLaunch: the player said yes, but the files now need a choice.
                 auto.recount()
-                toast(CloudUiText.needsChoiceToast())
+                return askTwoSaves(game, check.conflicts)
             }
             else -> {}
         }
+        return go
     }
 
     companion object {

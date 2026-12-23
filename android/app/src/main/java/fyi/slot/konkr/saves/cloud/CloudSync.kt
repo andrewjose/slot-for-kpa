@@ -496,8 +496,9 @@ internal sealed class LaunchCheck {
 
     /**
      * 3.0.18 (G1/G4): the cloud copy was NOT taken because it needs the player's choice (much
-     * smaller, or the clocks cannot be compared). The game starts with this device's save; the
-     * question waits in CHOOSE SAVES.
+     * smaller, or the clocks cannot be compared). H6: also when both sides changed, or this device's save is an
+     * older copy ([ConflictReason.OLD_COPY]). slot. says so before the game starts with this device's save; the
+     * question waits in CHOOSE SAVES. [conflicts] is empty when the next sync has still to ask it.
      */
     data class Asks(val conflicts: List<CloudConflict>) : LaunchCheck()
 }
@@ -1042,6 +1043,10 @@ internal class CloudSync(
      */
     fun isFirstSync(): Boolean = storedFirstSync()?.not() ?: !anyBase()
 
+    /** H6: the open questions about the save of [game]. */
+    fun questionsOf(game: LibraryGame): List<CloudConflict> =
+        pendingConflicts().filter { it.key.core == game.core && it.key.stem == game.saveStem }
+
     /** Conflicts waiting for the player's choice (from any sync), oldest first. */
     fun pendingConflicts(): List<CloudConflict> = synchronized(pending) { pending.values.toList() }
 
@@ -1501,16 +1506,21 @@ internal class CloudSync(
                 is RemoteLookup.Found -> if (r.entry.isDir) return LaunchCheck.Proceed else r.entry
             }
             entry.etag?.let { seenAtLaunch[key] = it } // D: what this session started from
-            if (base == null) return LaunchCheck.Proceed
-            val baseSha = base.cloudBaseSha ?: return LaunchCheck.Proceed // never synced: the sync asks
+            val baseSha = base?.cloudBaseSha
+            if (base == null || baseSha == null) { // never synced: two copies that differ are a question
+                if (entry.size == 0L || localPrimarySha(game) == null) return LaunchCheck.Proceed
+                return askBeforeLaunch(game, entry, budget, budgetMs)
+            }
             if (remoteMatchesBase(entry, base)) {
+                if (startsFromOldCopy(game)) return askBeforeLaunch(game, entry, budget, budgetMs)
                 marks.clearStale(game.core, game.saveStem)
                 setOffer(game, null)
                 return LaunchCheck.Proceed
             }
             val localSha = localPrimarySha(game) ?: return LaunchCheck.Proceed // no local save: LaunchRestore
             if (localSha != baseSha) {
-                // Both changed: the player plays this device's save; the next sync must ask.
+                // Both changed: the player is told before the game starts on one of the two.
+                if (entry.size != 0L) return askBeforeLaunch(game, entry, budget, budgetMs)
                 markStale(game)
                 return LaunchCheck.Proceed
             }
@@ -1535,6 +1545,31 @@ internal class CloudSync(
         } catch (e: Exception) {
             log("cloud launch check failed: ${e.javaClass.simpleName}")
             return LaunchCheck.NotChecked(NotCheckedWhy.ERROR)
+        }
+    }
+
+    /**
+     * H6: this device's main save and the cloud's ([entry]) are not the same and neither may replace the other:
+     * raises the question now, so that it is there when the player goes back to choose. Nothing is moved. Proceed
+     * only when a closer look finds the same content.
+     */
+    private fun askBeforeLaunch(game: LibraryGame, entry: DavEntry, budget: BudgetedDav, budgetMs: Long): LaunchCheck {
+        val unasked = LaunchCheck.Asks(emptyList())
+        if (!tryLock(minOf(LaunchBudget.lockWaitMs(budgetMs), budget.leftMillis().coerceAtLeast(0L)))) {
+            markStale(game)
+            return unasked
+        }
+        try {
+            val run = Run(budget, forLaunch = true)
+            val plan = planGame(game, run, { RemoteLookup.Found(entry) }, only = setOf(SaveKinds.PRIMARY_EXT))
+            val k = plan?.keys?.singleOrNull()
+            if (k?.action == FileAction.RECORD_BASE || k?.action == FileAction.NOTHING) return LaunchCheck.Proceed
+            markStale(game)
+            if (k?.action != FileAction.ASK) return unasked
+            ask(conflictOf(game, k, k.reason), run)
+            return LaunchCheck.Asks(run.report.conflicts.toList())
+        } finally {
+            lock.unlock()
         }
     }
 

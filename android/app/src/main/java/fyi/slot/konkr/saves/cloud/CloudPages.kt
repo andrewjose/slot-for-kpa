@@ -303,6 +303,9 @@ internal object CloudPages {
 
     fun conflictId(c: CloudConflict) = "cloud-conflict:" + c.key.path
 
+    /** H6: the question of [c] as long as the cloud's copy stays the same. */
+    fun twoSavesId(c: CloudConflict) = c.key.path + "|" + (c.remoteSha ?: c.remoteEtag.orEmpty())
+
     interface ConflictActions {
         /** A card was chosen: ask once more. */
         fun card(cloud: Boolean)
@@ -424,6 +427,19 @@ internal object CloudPages {
             action("START ANYWAY") { answer(LaunchAnswer.START) }
             action("BACK") { answer(LaunchAnswer.BACK) }
             tailscaleRow(tailscale, answer)
+        }
+
+    /**
+     * H6: the save has two versions and nobody chose yet. B and BACK go to the shelf, where CHOOSE SAVES has the
+     * question; START plays this device's and leaves the question open. [oldCopy]: this device's may be an older one.
+     */
+    fun twoSaves(game: String, oldCopy: Boolean, answer: (LaunchAnswer) -> Unit) =
+        SlotPage.question("cloud-launch-two-saves", "TWO VERSIONS OF THIS SAVE") {
+            body((if (oldCopy) "The synced save of $game is missing on this device. Starting now plays slot.'s own copy, which may be older. "
+                else "The save of $game on this device and the one in the cloud are different. Starting now plays this device's. ") +
+                "Both are kept until you choose. To choose first, go back: Library > Saves > Cloud Saves.")
+            action("BACK") { answer(LaunchAnswer.BACK) }
+            action("START WITH THIS DEVICE'S") { answer(LaunchAnswer.START) }
         }
 
     /** The sentence of [notChecked] when only the lock was held. */

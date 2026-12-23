@@ -3285,4 +3285,63 @@ class CloudSyncTest {
         assertEquals(1, report.errors.size)
         assertTrue(report.pushed.isEmpty())
     }
+
+    // ---------------------------------------------------------------------------------------
+    // Turnkey review: H6, no launch on one of two saves without a word
+    // ---------------------------------------------------------------------------------------
+
+    @Test fun h6ALaunchWithBothSidesChangedAsksFirstAndTheQuestionIsThere() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.local(real(2), t0 + 10_000)
+        dev.remote(real(3), t0 + 20_000)
+        val check = dev.sync.launchCheck(dev.game, waitForCloud = true)
+        val c = (check as LaunchCheck.Asks).conflicts.single()
+        assertEquals(listOf(c), dev.sync.questionsOf(dev.game))
+        assertEquals(real(2), dev.localText())
+        assertEquals(real(3), dev.remoteText())
+        assertTrue(dev.dav.methods().none { it == "PUT" || it == "COPY" })
+        // back on the shelf the answer works at once
+        assertEquals(ResolveResult.Done, dev.sync.resolve(c, Resolution.KeepCloud))
+        assertEquals(real(3), dev.localText())
+        assertTrue(dev.sync.questionsOf(dev.game).isEmpty())
+        dev.dav.assertSafe()
+    }
+
+    @Test fun h6BothChangedToTheSameSaveJustLaunches() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.local(real(2), t0 + 10_000)
+        dev.remote(real(2), t0 + 20_000)
+        assertEquals(LaunchCheck.Proceed, dev.sync.launchCheck(dev.game, waitForCloud = true))
+        assertTrue(dev.sync.questionsOf(dev.game).isEmpty())
+    }
+
+    @Test fun h6TwoSavesThatWereNeverSyncedAskToo() {
+        val dev = Device()
+        dev.establish(real(1))
+        val other = dev.addGame("Other.gba", "mGBA")
+        dev.local(real(4), g = other)
+        assertEquals(LaunchCheck.Proceed, dev.sync.launchCheck(other, waitForCloud = true))
+        dev.remote(real(5), g = other)
+        val check = dev.sync.launchCheck(other, waitForCloud = true)
+        assertEquals(ConflictReason.NEVER_SYNCED, (check as LaunchCheck.Asks).conflicts.single().reason)
+    }
+
+    @Test fun h6ALaunchFromAnOldCopySaysSo() {
+        val dev = pulledButNotPlayed()
+        dev.folder.remove(dev.localPath())
+        val check = dev.sync.launchCheck(dev.game, waitForCloud = true)
+        assertEquals(ConflictReason.OLD_COPY, (check as LaunchCheck.Asks).conflicts.single().reason)
+        assertEquals(real(2), dev.remoteText())
+    }
+
+    @Test fun h6AServerThatDropsOutMeanwhileStillAsks() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.local(real(2), t0 + 10_000)
+        dev.remote(real(3), t0 + 20_000)
+        dev.dav.fail = { m, _ -> if (m == "GET") DavFailure.Network("gone") else null }
+        assertEquals(LaunchCheck.Asks(emptyList()), dev.sync.launchCheck(dev.game, waitForCloud = true))
+    }
 }
