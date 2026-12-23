@@ -3409,4 +3409,22 @@ class CloudSyncTest {
         assertFalse(tls, tls.contains("Tailscale isn't") || tls.contains("PC may be off") || tls == CloudPages.BUSY_SENTENCE)
         assertEquals(Reach.sentence(ReachCause.TAILSCALE_DOWN), CloudPages.uncheckedSentence(ReachCause.TAILSCALE_DOWN, DavFailure.Network("x")))
     }
+
+    /** Turnkey review: M3, an eject upload that throws is a failure that is tried again, not "nothing to do". */
+    @Test fun m3AnEjectUploadThatThrowsIsAFailure() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.local(real(2), t0 + 10_000)
+        val ended = ArrayList<SyncOutcome?>()
+        for (inPause in listOf(true, false)) {
+            CloudEvents(dev.sync, { true }, { it() },
+                paused = { if (inPause) throw IllegalStateException("prefs") else false },
+                resolve = { if (inPause) it else throw IllegalStateException("library") },
+                onPushEnded = { _, o -> ended.add(o) }).gameExited(dev.game)
+        }
+        assertEquals(2, ended.size)
+        for (o in ended) assertEquals(AutoSyncPolicy.Result.FAILED, AutoResults.of(o, true))
+        assertTrue(dev.sync.isUnsent(dev.game))
+        assertEquals(real(1), dev.remoteText())
+    }
 }

@@ -3110,7 +3110,8 @@ internal class CloudEvents(
     private val manual: () -> Boolean = { false },
     /**
      * How each queued push ended, called once for each on the thread it ran on. Null: it did not run (the mode
-     * changed, a pause, the game is gone, the queue is closed); the game then keeps its unsent mark.
+     * changed, a pause, the game is gone, the queue is closed); the game then keeps its unsent mark. One that threw
+     * is a failure, not null.
      */
     private val onPushEnded: (LibraryGame, SyncOutcome?) -> Unit = { _, _ -> },
 ) : SaveEvents {
@@ -3126,7 +3127,7 @@ internal class CloudEvents(
                 var game = queuedGame
                 var outcome: SyncOutcome? = null
                 try {
-                    game = try { resolve(queuedGame) } catch (e: Exception) { null } ?: return@runAsync
+                    game = resolve(queuedGame) ?: return@runAsync
                     // The push may wait behind other work: a switch to MANUAL or OFF, or a pause,
                     // made since it was queued cancels it (SYNC NOW does not go through here).
                     if (!enabled() || paused(game)) return@runAsync
@@ -3135,7 +3136,8 @@ internal class CloudEvents(
                     outcome = if (status == null) sync.syncGame(game)
                     else status.tracked({ sync.pendingConflicts().size }) { sync.syncGame(game) }
                 } catch (e: Exception) {
-                    // a failing push never reaches the player or the eject path
+                    // Never into the eject path, but it is a failure (M3): the game is still unsent and is tried again.
+                    outcome = SyncOutcome.Unreachable(DavFailure.Protocol(0, e.javaClass.simpleName))
                 } finally {
                     sync.exitPushFinished(queuedGame)
                     ended(game, outcome)
