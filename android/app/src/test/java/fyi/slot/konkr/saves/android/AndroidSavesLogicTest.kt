@@ -5,6 +5,7 @@ import fyi.slot.konkr.saves.BackupInfo
 import fyi.slot.konkr.saves.BackupOutcome
 import fyi.slot.konkr.saves.BackupReason
 import fyi.slot.konkr.saves.FileSaveStore
+import fyi.slot.konkr.saves.LibraryIndex
 import fyi.slot.konkr.saves.RestoreResult
 import fyi.slot.konkr.saves.SaveStore
 import fyi.slot.konkr.ui.Notice
@@ -105,7 +106,7 @@ class LibraryCacheTest {
 
     @Test fun keepsManagedGamesOnly() {
         val list = parse()
-        assertEquals(listOf("content://a/1", "content://a/2", "content://a/5"), list.map { it.uri })
+        assertEquals(listOf("content://a/1", "content://a/2", "content://a/4", "content://a/5"), list.map { it.uri })
     }
 
     @Test fun everyCopyIsParsedAndOneStandsForTheSave() {
@@ -117,13 +118,13 @@ class LibraryCacheTest {
     }
 
     @Test fun stemComesFromTheRegistry() {
-        val list = parse { _, uri, stem -> if (uri.endsWith("/2")) "$stem [1a2b3c4d]" else stem }
+        val list = parse { _, _, uri, stem -> if (uri.endsWith("/2")) "$stem [1a2b3c4d]" else stem }
         assertEquals("Zipped [1a2b3c4d]", list.first { it.uri == "content://a/2" }.saveStem)
         assertEquals("Zipped", list.first { it.uri == "content://a/2" }.romStem)
     }
 
     @Test fun aFailingRegistryKeepsThePlainStem() {
-        val list = parse { _, _, _ -> throw IllegalStateException("boom") }
+        val list = parse { _, _, _, _ -> throw IllegalStateException("boom") }
         assertEquals("Game One", list.first().saveStem)
     }
 

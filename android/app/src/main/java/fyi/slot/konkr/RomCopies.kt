@@ -67,7 +67,10 @@ internal object RomCopies {
         }
         // One cart for each address: a copy that is hidden under another now belongs to that one.
         val hidden = all.filter(::isHidden).associate { it.optString("uri") to it.optString(COPY_OF) }
-        for ((uri, list) in copies) shown[uri]?.put(COPIES, JSONArray(list.filter { hidden[it] == null || hidden[it] == uri }.sorted()))
+        for ((uri, list) in copies) {
+            val mine = list.filter { hidden[it] == null || hidden[it] == uri }.sorted()
+            if (mine.isNotEmpty()) shown[uri]?.put(COPIES, JSONArray(mine))
+        }
         return JSONArray(all)
     }
 

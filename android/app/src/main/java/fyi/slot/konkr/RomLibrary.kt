@@ -37,7 +37,9 @@ internal object RomLibrary {
         val gbJapan: Boolean = false, val gbCgbFlag: Int = -1,
         val homeTitle: String = "", val homeRegion: String = "",
         val homeBattery: Boolean = false, val homeMaker: String = "",
-        val romExt: String = "", val homeRegionV: Int = 0
+        val romExt: String = "", val homeRegionV: Int = 0,
+        /** [RomCopies]' marks: a copy that hides or shows changes the shelf. */
+        val copies: String = ""
     )
     internal fun equivalentEntries(left: List<IndexEntry>, right: List<IndexEntry>): Boolean {
         if (left.size != right.size) return false
@@ -58,7 +60,8 @@ internal object RomLibrary {
                 obj.optBoolean("gb_japan"), obj.optInt("gb_cgb_flag", -1),
                 obj.optString("home_title"), obj.optString("home_region"),
                 obj.optBoolean("home_battery"), obj.optString("home_maker"),
-                obj.optString("rom_ext"), obj.optInt("home_region_v", 0))
+                obj.optString("rom_ext"), obj.optInt("home_region_v", 0),
+                listOf(RomCopies.COPY_OF, RomCopies.COPIES, RomCopies.COPY_FOLDER).joinToString("|") { obj.optString(it) })
         }
     }
     internal fun sameIndex(before: String, after: String): Boolean =

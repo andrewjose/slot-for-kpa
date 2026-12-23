@@ -69,7 +69,6 @@ import fyi.slot.konkr.ui.CopyCounts
 import fyi.slot.konkr.ui.Emulator
 import fyi.slot.konkr.ui.RaSignInForm
 import fyi.slot.konkr.ui.RomFolderState
-import fyi.slot.konkr.ui.SaveSide
 import fyi.slot.konkr.ui.ShellPages
 import fyi.slot.konkr.ui.ShellText
 import fyi.slot.konkr.ui.SlotAsk
@@ -85,7 +84,6 @@ import fyi.slot.konkr.saves.cloud.android.CloudUi
 import fyi.slot.konkr.setup.SetupFolder
 import fyi.slot.konkr.setup.android.SetupUi
 import fyi.slot.konkr.saves.cloud.android.LaunchGo
-import fyi.slot.konkr.saves.SaveHomes
 import android.hardware.input.InputManager
 import android.view.InputDevice
 import android.view.InputEvent
@@ -259,6 +257,9 @@ open class MainActivity : Activity() {
     /** After a scan: slot.'s own files of an older version get the save name's id (save_names.rs `rekey`); how
      *  many games had some, -1 on an error. `libraryJson`: AndroidSaves.namesJson. */
     external fun nativeSaveNamesRekey(storage: String, libraryJson: String): Int
+    /** After a scan: a cart that stands for a copy now takes over the copy's core, options, label and shell where it
+     *  has none (library.rs `take_over`). `pairsJson`: [[shown, copy]]. */
+    external fun nativeCopiesTakenOver(storage: String, pairsJson: String)
     /** Library > Saves > Clean Up Save Names, step 1: a JSON array of the saves that still have a "Name [hash]"
      *  name of an older version. Never writes. */
     external fun nativeSaveNamesPlan(storage: String, libraryJson: String): String
@@ -2141,17 +2142,6 @@ open class MainActivity : Activity() {
                 resume = { answer(RetroArchStorage.FolderSaveChoice.RESUME) })
         }
 
-    /** Which copy's save a game with copies in several folders goes on with. Null: B, the game doesn't start. */
-    private fun askSaveHome(sides: List<SaveHomes.Side>): SaveHomes.Side? = launchStep {
-        val times = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
-        SlotAsk.blocking<SaveHomes.Side?>(this, none = null) { answer ->
-            ShellPages.saveHome(sides.map { side ->
-                SaveSide(if (side.own) "SLOT.'S OWN" else SaveFolders.shortName(RetroArchStorage.rootId(Uri.parse(side.root))),
-                    if (side.mtime > 0L) times.format(java.util.Date(side.mtime)) else "")
-            }) { answer(sides[it]) }
-        }
-    }
-
     private enum class CoreStateChoice { EXISTING, SHARED, CANCEL }
 
     /** This question is deliberately rare: only Share Saves ON, actual core
@@ -2283,22 +2273,17 @@ open class MainActivity : Activity() {
                     },
                     saveStem = { stem -> nativeSaveStem(filesDir.absolutePath, core,
                         Systems.saveSystem(ext, ""), rawUri, stem) ?: stem })
-                // With the ROMs (the default): the game's system folder of its ROM folder, when slot. may
-                // write there; one for all the copies of a game (SaveHomes).
+                // With the ROMs (the default): the system folder of the ROM folder, when slot. may write
+                // there; for a game with copies, that of the first one (AndroidSaveLocator.home).
                 var home: String? = null
                 if (saveSetting == SaveFolders.WITH_ROMS || stateSetting == SaveFolders.WITH_ROMS) {
                     val game = saveUi.saves.gameForLaunch(rawUri, name, ext, core, named.stem)
-                    val found = game?.let {
-                        saveUi.saves.locator.homeAtLaunch(it, saveSetting == SaveFolders.WITH_ROMS, ::askSaveHome) { at, written ->
-                            saveUi.saves.adoptMarker.mark(it, at, written)
-                        }
-                    }
-                    if (found?.back == true) {
-                        stopLaunch("Save choice cancelled")
-                        return@execute
-                    }
-                    home = found?.root
+                    home = game?.let { saveUi.saves.locator.homeAtLaunch(it) }
                     if (home == null) tellRomFolderReadOnly(uri)
+                    if (home != null && saveSetting == SaveFolders.WITH_ROMS && game != null) {
+                        val kept = saveUi.saves.keepOtherSaves(game)
+                        if (kept != null) runOnUiThread { toast(ShellNotices.otherSaveKept(kept)) }
+                    }
                 }
                 val withRoms = { folder: String? -> if (folder == SaveFolders.WITH_ROMS) home else folder }
                 val storage = SlotBuildBehavior.storagePolicy(packageName, withRoms(saveSetting),
@@ -4523,7 +4508,15 @@ open class MainActivity : Activity() {
         emptyList()
     }
 
-    /** Read only a cache that belongs to these ROM folders (layout key). */
+    /** Every entry of a stored index: the carts, then the copies that don't show ([RomCopies]). */
+    private fun indexOf(cache: JSONObject): String? {
+        val games = cache.optJSONArray("games") ?: return null
+        val hidden = cache.optJSONArray("hidden") ?: return games.toString()
+        for (i in 0 until hidden.length()) games.put(hidden.get(i))
+        return games.toString()
+    }
+
+    /** Read only a cache that belongs to these ROM folders (layout key), hidden copies and all. */
     private fun cachedLibraryGames(key: String): String? {
         val file = File(filesDir, ROM_CACHE_NAME)
         if (!file.isFile || file.length() !in 1L..ROM_CACHE_MAX_BYTES.toLong()) return null
@@ -4531,18 +4524,27 @@ open class MainActivity : Activity() {
             val metadata = JSONObject(file.readText(Charsets.UTF_8))
             if (metadata.optInt("schema") != ROM_CACHE_SCHEMA ||
                 metadata.optString("root") != key) null
-            else metadata.optJSONArray("games")?.toString()
+            else indexOf(metadata)
         } catch (error: Exception) {
             Log.w(TAG, "Invalid ROM cache; scanning without replacing it first", error)
             null
         }
     }
 
+    /** The entries of the last stored index, whichever ROM folders it was for. */
+    private fun lastIndex(): JSONArray? = try {
+        val file = File(filesDir, ROM_CACHE_NAME)
+        if (!file.isFile || file.length() !in 1L..ROM_CACHE_MAX_BYTES.toLong()) null
+        else indexOf(JSONObject(file.readText(Charsets.UTF_8)))?.let(::JSONArray)
+    } catch (_: Exception) {
+        null
+    }
+
     /** Reuse cached labels immediately without rescanning on the UI thread. */
     private fun restoreCachedLibrary(key: String): Boolean {
         val games = cachedLibraryGames(key) ?: return false
         return try {
-            val count = setStudioOverrides(games)
+            val count = setStudioOverrides(RomCopies.part(JSONArray(games), hidden = false).toString())
             if (count < 0) return false
             nativeSetShelfStatus(if (count == 0) shelfEmpty else shelfNone)
             Log.i(TAG, "Restored $count cached ROMs without SAF rescan")
@@ -4555,10 +4557,12 @@ open class MainActivity : Activity() {
 
     /** AtomicFile retains the previous library if the write fails. */
     private fun storeCachedLibrary(key: String, json: String) {
+        val all = JSONArray(json)
         val payload = JSONObject()
             .put("schema", ROM_CACHE_SCHEMA)
             .put("root", key)
-            .put("games", JSONArray(json))
+            .put("games", RomCopies.part(all, hidden = false))
+            .put("hidden", RomCopies.part(all, hidden = true))
             .toString().toByteArray(Charsets.UTF_8)
         if (payload.size > ROM_CACHE_MAX_BYTES) {
             Log.w(TAG, "ROM library cache exceeds safe limit")
@@ -4660,11 +4664,19 @@ open class MainActivity : Activity() {
         scanner.execute {
             try {
                 val previous = cachedLibraryGames(key)
-                val result = scanRoots(roots, previous, progress)
+                val found = scanRoots(roots, previous, progress)
+                if (scanSerial.get() != serial) return@execute
+                val content = RomContent(File(filesDir, "rom-copies.tsv"), RomFiles(this))
+                val before = lastIndex()
+                val all = RomCopies.mark(JSONArray(found.json), before, roots.map { it.uri }, content::same)
+                content.save()
+                val shown = RomCopies.part(all, hidden = false)
+                val result = RomLibrary.ScanResult(all.toString(), shown.length(), found.truncated)
                 Log.i(TAG, "Library scan: " + roots.joinToString { root ->
                     "${root.system?.short ?: "All Systems"}=${romFolderName(root.uri) ?: "?"}"
                 } + " -> ${result.count} games" + (if (result.truncated) " (incomplete)" else "") +
-                    ": " + RomFolders.countsByPlatform(result.json))
+                    ": " + RomFolders.countsByPlatform(shown.toString()) +
+                    (if (all.length() > shown.length()) "; ${all.length() - shown.length()} copies hidden" else ""))
                 if (scanSerial.get() != serial) return@execute
                 // A bounded/incomplete SAF scan is not evidence that a ROM
                 // was removed: every earlier cart was kept. What it found is
@@ -4687,6 +4699,14 @@ open class MainActivity : Activity() {
                 }
                 // Before the library is used: a sync must not write under a new id first.
                 followSaveNames(result.json, complete = !partial)
+                val pairs = RomCopies.newPairs(before, all)
+                if (pairs.isNotEmpty()) nativeCopiesTakenOver(filesDir.absolutePath,
+                    JSONArray(pairs.map { JSONArray(listOf(it.first, it.second)) }).toString())
+                // Many copies are compared over several scans; each one keeps what it read.
+                if (content.unfinished && content.compared > 0) uiHandler.postDelayed({
+                    if (!isDestroyed && resumed && scanSerial.get() == serial && !launchBusy() && pendingLibraryIndex == null)
+                        scanLibrary(romRoots(), quiet = true)
+                }, 5_000L)
                 if (previous != null && RomLibrary.sameIndex(previous, result.json)) {
                     Log.i(TAG, "ROM library unchanged: " + result.count +
                         " carts; no renderer rebuild")
@@ -4702,7 +4722,7 @@ open class MainActivity : Activity() {
                 }
                 // Process artwork metadata before handing a changed index
                 // to the UI. No game/ROM bytes or state files are touched.
-                val prepared = CartStudioCatalog.withOverrides(this, result.json)
+                val prepared = CartStudioCatalog.withOverrides(this, shown.toString())
                 runOnUiThread {
                     if (isDestroyed || scanSerial.get() != serial) return@runOnUiThread
                     pendingLibraryIndex = PendingLibraryIndex(
@@ -4791,13 +4811,7 @@ open class MainActivity : Activity() {
         // A partial read never removes a cart: the last index's carts that
         // no folder reached stay, after the ones found (upstream #122).
         if (truncated && previous != null) parts.add(previous)
-        // Several All Systems folders: a game in two of them is marked with
-        // its folder's name.
-        val allSystems = roots.count { it.system == null }
-        val labels = roots.map { root ->
-            if (root.system == null && allSystems > 1) romFolderName(root.uri) else null
-        }
-        val merged = JSONArray(RomFolders.merge(parts, labels))
+        val merged = JSONArray(RomFolders.merge(parts))
         // The library's bound (RomLibrary.indexEntries) holds across folders:
         // over it, the first MAX_ROMS stay rather than an empty shelf.
         if (merged.length() <= RomLibrary.MAX_ROMS)

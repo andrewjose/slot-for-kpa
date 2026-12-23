@@ -103,44 +103,19 @@ internal object RomFolders {
     /** Every folder's games as one library, each game once. A file inside
      *  two chosen folders (a system's folder within the All Systems one)
      *  has a different URI in each tree: the first folder's entry stays,
-     *  and roots() lists the system folders first. */
-    fun merge(parts: List<String>, labels: List<String?> = emptyList()): String {
+     *  and roots() lists the system folders first. Copies of a game in two
+     *  folders both stay ([RomCopies] decides which of them show). */
+    fun merge(parts: List<String>): String {
         val out = JSONArray()
-        val from = ArrayList<Int>()
         val seen = HashSet<String>()
-        for ((index, part) in parts.withIndex()) {
+        for (part in parts) {
             val games = JSONArray(part)
             for (i in 0 until games.length()) {
                 val game = games.optJSONObject(i) ?: continue
-                if (seen.add(document(game.optString("uri")))) {
-                    out.put(game)
-                    from.add(index)
-                }
+                if (seen.add(document(game.optString("uri")))) out.put(game)
             }
         }
-        markDuplicates(out, from, labels)
         return out.toString()
-    }
-
-    /** The same game in two ROM folders shows twice (Andrew, 2026-12-01),
-     *  each title marked with the folder it comes from: "Title (folder)".
-     *  Only folders with a label mark (the All Systems folders, when there
-     *  are several); the same title within one folder stays as it was. */
-    private fun markDuplicates(games: JSONArray, from: List<Int>, labels: List<String?>) {
-        if (labels.count { it != null } < 2) return
-        fun key(game: org.json.JSONObject) =
-            game.optString("platform") + "\u0000" + game.optString("title").trim().lowercase()
-        val folders = HashMap<String, MutableSet<Int>>()
-        for (i in 0 until games.length()) {
-            val game = games.optJSONObject(i) ?: continue
-            folders.getOrPut(key(game)) { HashSet() }.add(from[i])
-        }
-        for (i in 0 until games.length()) {
-            val game = games.optJSONObject(i) ?: continue
-            val label = labels.getOrNull(from[i]) ?: continue
-            if ((folders[key(game)]?.size ?: 0) < 2) continue
-            game.put("title", "${game.optString("title")} ($label)")
-        }
     }
 
     /** A library's games per shelf, for the Debug Log: "GBA 120, N64 30". */

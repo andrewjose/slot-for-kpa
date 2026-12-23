@@ -49,12 +49,12 @@ internal class SaveNameCleanup(
     private val siblings: (LibraryGame) -> List<Place> = { emptyList() },
     private val homes: Homes = object : Homes {},
 ) {
-    /** The save folder that every copy of a game shares when saves go with the ROMs ([SaveHomes]). */
+    /** The save folder that every copy of a game shares when saves go with the ROMs. */
     interface Homes {
-        /** The saves under the plain name are in another copy's folder, not in [game]'s own. */
+        /** The saves under the plain name go to another copy's folder, not to [game]'s own. */
         fun apart(game: LibraryGame, fix: Fix): Boolean = false
 
-        /** Just before the name is switched: the plain name's home is the folder of the side that won. */
+        /** Just before the name is switched: the side that won is the one the next launch goes on with. */
         fun settle(game: LibraryGame, fix: Fix, codedWins: Boolean) {}
     }
 
@@ -157,8 +157,10 @@ internal class SaveNameCleanup(
         log("clean up: the planner found ${fixes.size} save(s) with a code in the name")
         val items = ArrayList<Item>()
         for (fix in fixes) {
-            val game = games.firstOrNull { it.uri == fix.uri }?.takeIf { fix.rowUri != fix.uri || it.saveStem == fix.hashed }
-                ?.copy(saveStem = fix.hashed) // the save of a ROM that is gone: this game has the plain name already
+            val game = games.firstOrNull { it.uri == fix.uri }
+                // Another ROM's save, or one named "Game (folder)": this game has the plain name already.
+                ?.takeIf { fix.rowUri != fix.uri || it.saveStem == fix.hashed || !CODE.containsMatchIn(fix.hashed) }
+                ?.copy(saveStem = fix.hashed)
             if (game == null) {
                 log("clean up: '${fix.hashed}' skipped (no library game uses that name now)")
                 continue
@@ -639,12 +641,14 @@ internal class SaveNameCleanup(
             return roots.filter { folderOf(it) != mine }.distinctBy(folderOf)
         }
 
+        private val CODE = Regex("\\[([0-9a-fA-F]{8})]\\s*$")
+
         /** C2: KEEP BOTH tries at most this many "(code x) n" names. */
         private const val MAX_ALTERNATES = 5
 
         /** 3.0.20 (K): KEEP BOTH's visible name for a code-name file: "Game (code 1a2b3c4d).srm" (n > 1: "... 2"). */
         fun alternateName(fix: Fix, plainName: String, n: Int = 1): String {
-            val code = Regex("\\[([0-9a-fA-F]{8})]\\s*$").find(fix.hashed)?.groupValues?.get(1) ?: "old"
+            val code = CODE.find(fix.hashed)?.groupValues?.get(1) ?: "old"
             return "${fix.plain} (code $code)${if (n > 1) " $n" else ""}" + plainName.substring(fix.plain.length)
         }
 

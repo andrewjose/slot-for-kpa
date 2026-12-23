@@ -55,12 +55,6 @@ class ShellPagesTest {
         "Your save folder has a different game save from where you left off in slot.",
         "USE THE FOLDER'S SAVE", "RESUME WHERE YOU LEFT OFF")
 
-    @Test fun saveHome() {
-        val sides = listOf(SaveSide("ROMs/gba", "2026-12-01 10:00"), SaveSide("SD/gba", ""))
-        assertDialog(ShellPages.saveHome(sides) {}, "ONE GAME, TWO SAVES", ShellText.SAVE_HOME, "ROMs/gba", "SD/gba")
-        assertEquals("2026-12-01 10:00", ShellPages.saveHome(sides) {}.content().rows[0].value)
-    }
-
     @Test fun coreState() = assertDialog(ShellPages.coreState("mGBA", {}, {}, {}), "SAVE STATE",
         "The mGBA save state may be older than your in-game save. Choose which one to load.",
         "CANCEL", "IN-GAME SAVE", "mGBA SAVE STATE")

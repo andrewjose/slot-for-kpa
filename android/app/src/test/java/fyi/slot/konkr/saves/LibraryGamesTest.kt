@@ -137,7 +137,7 @@ class LibraryGamesDiscSetTest {
     private fun parse(json: String) = LibraryCache.parse(
         JSONArray(json),
         coreFolder = { _, ext -> Systems.coreFolder("", ext) },
-        saveStem = { _, _, stem -> stem },
+        saveStem = { _, _, _, stem -> stem },
     )
 
     /** MainActivity's launch: RetroArchStorage.target's stem of `discFileName(discSet.title)`. */

@@ -39,19 +39,10 @@ class RomFoldersTest {
         assertNull(RomFolders.request(RomFolders.REQUEST_MORE))
     }
 
-    @Test fun theSameGameInTwoFoldersShowsTwiceMarkedWithItsFolder() {
-        fun game(title: String, platform: String, uri: String) =
-            JSONObject().put("title", title).put("platform", platform).put("uri", uri)
-        val first = JSONArray().put(game("Mario", "snes", "$all/document/primary%3AROMs%2Fa.sfc"))
-            .put(game("Zelda", "snes", "$all/document/primary%3AROMs%2Fz.sfc")).toString()
-        val second = JSONArray().put(game("Mario", "snes", "$card/document/1234-5678%3AGBA%2Fa.sfc"))
-            .put(game("Mario", "nes", "$card/document/1234-5678%3AGBA%2Fm.nes")).toString()
-        val merged = JSONArray(RomFolders.merge(listOf(first, second), listOf("ROMs", "SD card")))
-        val titles = (0 until merged.length()).map { merged.getJSONObject(it).getString("title") }
-        assertEquals(listOf("Mario (ROMs)", "Zelda", "Mario (SD card)", "Mario"), titles)
-        // One labelled folder (or none): titles stay as they were.
-        val plain = JSONArray(RomFolders.merge(listOf(first, second)))
-        assertEquals("Mario", plain.getJSONObject(0).getString("title"))
+    @Test fun aGameInTwoFoldersKeepsItsTitleSoItsSavesKeepTheirName() {
+        fun game(uri: String) = JSONArray().put(JSONObject().put("title", "Mario").put("platform", "SNES").put("uri", uri)).toString()
+        val merged = JSONArray(RomFolders.merge(listOf(game("$all/document/primary%3AROMs%2Fa.sfc"), game("$card/document/1234-5678%3AGBA%2Fa.sfc"))))
+        assertEquals(listOf("Mario", "Mario"), (0 until merged.length()).map { merged.getJSONObject(it).getString("title") })
     }
 
     @Test fun eachSystemHasItsOwnPickerRequest() {

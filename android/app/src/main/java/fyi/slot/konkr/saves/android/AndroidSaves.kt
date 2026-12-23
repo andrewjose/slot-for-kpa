@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.provider.DocumentsContract
 import fyi.slot.konkr.PrivateId
 import fyi.slot.konkr.RetroArchStorage
+import fyi.slot.konkr.RomCopies
 import fyi.slot.konkr.RomFolders
 import fyi.slot.konkr.RomLibrary
 import fyi.slot.konkr.SaveFolders
@@ -15,6 +16,8 @@ import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.Systems
 import fyi.slot.konkr.saves.AdoptMarker
 import fyi.slot.konkr.saves.AtomicText
+import fyi.slot.konkr.saves.BackupOutcome
+import fyi.slot.konkr.saves.BackupReason
 import fyi.slot.konkr.saves.BackupSource
 import fyi.slot.konkr.saves.CompositeSaveEvents
 import fyi.slot.konkr.saves.ExitSnapshotEvents
@@ -30,7 +33,6 @@ import fyi.slot.konkr.saves.SaveArchiveReader
 import fyi.slot.konkr.saves.SaveBackups
 import fyi.slot.konkr.saves.SaveExporter
 import fyi.slot.konkr.saves.SaveImporter
-import fyi.slot.konkr.saves.SaveHomes
 import fyi.slot.konkr.saves.SaveIndex
 import fyi.slot.konkr.saves.SaveKey
 import fyi.slot.konkr.saves.SaveKinds
@@ -45,7 +47,7 @@ import fyi.slot.konkr.saves.SaveStore
 import fyi.slot.konkr.saves.SaveStorePaths
 import fyi.slot.konkr.saves.StateData
 import fyi.slot.konkr.saves.StateProvider
-import fyi.slot.konkr.saves.cloud.StatePairing
+import fyi.slot.konkr.saves.sha256Hex
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -187,12 +189,15 @@ internal class DynamicSaveStore(private val current: () -> SaveStore) : SaveStor
 // Where a game's saves are now (a straight extraction of loadGameFromSaf's resolution)
 // ---------------------------------------------------------------------------------------------
 
-/** @param copiesOf every ROM of the library with a save name, in a core's save family. */
+/**
+ * @param copiesOf every ROM of the library with a save name, in a core's save family, hidden copies too.
+ * @param romRoots the ROM folders in their order.
+ */
 internal class AndroidSaveLocator(
     private val context: Context,
     private val copiesOf: (core: String, saveStem: String) -> List<LibraryGame>,
+    private val romRoots: () -> List<String>,
 ) : SaveLocator {
-    val homes = SaveHomes(context.filesDir, ::folderOf)
     private val stores = ConcurrentHashMap<String, SafSaveStore>()
 
     @Volatile private var permissionsAt = 0L
@@ -252,68 +257,26 @@ internal class AndroidSaveLocator(
         null
     }
 
-    /** The other copies' folders for [game]'s save name, and its own. */
-    private fun roots(game: LibraryGame): List<String> =
-        copiesOf(game.core, game.saveStem).filter { it.uri != game.uri }.mapNotNull { romFolderRoot(it.uri) }
-
-    /** Where the saves and states of [game]'s name go "with the ROMs" ([SaveHomes]), or null. */
-    fun home(game: LibraryGame): String? = homes.find(game.core, game.saveStem, romFolderRoot(game.uri), roots(game)) { root ->
-        SaveNameCleanup.familyFolders(game.core).any { core ->
-            SaveKinds.extsFor(core).any { it != "rtc" && (store(root).stat("$core/${game.saveStem}.$it")?.size ?: 0L) > 0L }
-        }
-    }
-
-    /** What a launch found: the home, or [back] when the player answered nothing. */
-    class LaunchHome(val root: String?, val back: Boolean = false)
+    /** Every ROM with [game]'s save name, itself too, the first ROM folder's first. */
+    private fun copies(game: LibraryGame): List<LibraryGame> =
+        (copiesOf(game.core, game.saveStem) + game).distinctBy { it.uri }.sortedWith(compareBy(RomCopies.order(romRoots())) { it.uri })
 
     /**
-     * [home] for a launch, which remembers it. When it is settled for the first time and another copy's folder has a
-     * different save, [ask] says which one to use (null: none, and nothing changes); [adopt] then makes the next import
-     * take it. Without [withSaves] only the states go with the ROMs, and nothing is asked.
+     * Where the saves and states of [game]'s name go "with the ROMs", or null: one folder for all copies of a game,
+     * that of the first copy whose folder slot. may write to. With a folder each, slot. could not tell its own older
+     * copy from a changed one.
      */
-    fun homeAtLaunch(
-        game: LibraryGame,
-        withSaves: Boolean,
-        ask: (List<SaveHomes.Side>) -> SaveHomes.Side?,
-        adopt: (SaveLocation, List<SaveKey>) -> Unit,
-    ): LaunchHome {
-        permissionsAt = 0L // a folder chosen just now counts
-        val own = romFolderRoot(game.uri)
-        val roots = (listOfNotNull(own) + roots(game)).distinct()
-        val home = home(game)
-        if (home == null || roots.size < 2 || homes.stored(game.core, game.saveStem, roots) != null) return LaunchHome(home)
-        val exts = SaveKinds.extsFor(game.core).filter { it != "rtc" }
-        val names = exts.map { "${game.saveStem}.$it" }
-        val sides = try {
-            if (!withSaves) emptyList() else roots.distinctBy(::folderOf).mapNotNull { root ->
-                val found = names.mapNotNull { store(root).stat("${game.core}/$it") }.filter { it.size > 0L }
-                if (found.isEmpty()) null
-                else SaveHomes.Side(root, StatePairing.saveSha(game.core) { ext -> store(root).read("${game.core}/${game.saveStem}.$ext", SaveKinds.MAX_SAVE) }
-                    ?: throw IOException("a save can't be read"), found.maxOf { it.mtime })
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "A copy's folder can't be read; its save folder is settled another time", e)
-            return LaunchHome(home)
-        }
-        val privateDir = File(context.filesDir, "Saves/${game.core}")
-        val mine = names.map { File(privateDir, it) }.filter { it.isFile && it.length() > 0L }
-        val slots = if (mine.isEmpty()) null
-            else StatePairing.saveSha(game.core) { ext -> File(privateDir, "${game.saveStem}.$ext").takeIf { it.isFile }?.readBytes() }
-                ?.let { SaveHomes.Side(home, it, mine.maxOf { f -> f.lastModified() }, own = true) }
-        val choices = homes.choices(home, slots, sides)
-        val chosen = if (choices.size < 2) choices.firstOrNull() else ask(choices) ?: return LaunchHome(null, back = true)
-        val root = chosen?.root ?: home
-        // The answer is the answer to "the folder has a different save" too.
-        if (choices.size > 1 && chosen != null && !chosen.own && chosen.sha != slots?.sha &&
-            homes.lastSeen(game.core, game.saveStem)?.let(::folderOf) != folderOf(root)
-        ) {
-            val written = exts.filter { (store(root).stat("${game.core}/${game.saveStem}.$it")?.size ?: 0L) > 0L }
-            adopt(SaveLocation(store(root), game.core, privateDir, SaveLocationKind.WITH_ROMS), written.map { game.key(it) })
-        }
-        homes.keep(game.core, game.saveStem, root)
-        Log.i(TAG, "${game.title} has copies in ${roots.size} folders; saves of all of them are in ${folderOf(root)}")
-        return LaunchHome(root)
+    fun home(game: LibraryGame): String? = copies(game).firstNotNullOfOrNull { romFolderRoot(it.uri) }
+
+    /** [home], with folder access as it is this moment. */
+    fun homeAtLaunch(game: LibraryGame): String? {
+        permissionsAt = 0L
+        return home(game)
     }
+
+    /** The folders of [game]'s copies that are not its [home]. */
+    fun otherRoots(game: LibraryGame): List<String> =
+        SaveNameCleanup.otherRoots(home(game), copies(game).mapNotNull { romFolderRoot(it.uri) }, ::folderOf)
 
     /**
      * The folder URI string a game's saves go to (null: slot.'s own storage), and whether it is the ROM folder.
@@ -420,7 +383,8 @@ internal class AndroidSaves(
     private val coreForUri: (String) -> String,
     private val saveStem: (filesDir: String, core: String, system: String, uri: String, stem: String) -> String?,
 ) {
-    val locator: AndroidSaveLocator = AndroidSaveLocator(context) { core, stem -> library(anyAge = true).copiesOf(core, stem) }
+    val locator: AndroidSaveLocator = AndroidSaveLocator(context,
+        { core, stem -> library(anyAge = true).copiesOf(core, stem) }, { romRootUris() })
 
     init {
         AtomicText.warn = { Log.w(TAG, it) }
@@ -528,9 +492,14 @@ internal class AndroidSaves(
         cachedDiscTitles = emptyMap()
         if (!cache.isFile || cache.length() !in 1L..RomLibrary.CACHE_MAX_BYTES.toLong()) return emptyList()
         return try {
-            val games = JSONObject(cache.readText(Charsets.UTF_8)).optJSONArray("games") ?: return emptyList()
+            val stored = JSONObject(cache.readText(Charsets.UTF_8))
+            val games = stored.optJSONArray("games") ?: return emptyList()
+            // A copy that doesn't show can have been the one that was played, and its folder can have a save.
+            stored.optJSONArray("hidden")?.let { hidden -> for (i in 0 until hidden.length()) games.put(hidden.get(i)) }
             cachedDiscTitles = LibraryCache.discTitles(games)
             parse(games) { core, system, uri, stem -> saveStem(filesDir.absolutePath, core, system, uri, stem) ?: stem }
+                // The first copy stands for the save.
+                .sortedWith(compareBy(RomCopies.order(romRootUris())) { it.uri })
         } catch (e: Exception) {
             Log.w(TAG, "No library for saves", e)
             emptyList()
@@ -736,25 +705,77 @@ internal class AndroidSaves(
     fun nameCleanup(plan: (String) -> String, apply: (String) -> String, isPlaying: () -> Boolean = { false }, onRenamed: (LibraryGame, SaveNameCleanup.Fix) -> Unit = { _, _ -> }) =
         SaveNameCleanup(::cleanupPlaces, plan, apply, isPlaying, onRenamed, FileCleanupJournal(File(filesDir, "Saves/CleanupJournal.txt")),
             log = { Log.i(TAG, it) }, siblings = ::siblingPlaces, homes = object : SaveNameCleanup.Homes {
-                override fun apart(game: LibraryGame, fix: SaveNameCleanup.Fix): Boolean {
-                    val plain = plainHome(game, fix) ?: return false
-                    return locator.folderOf(plain) != locator.romFolderRoot(game.uri)?.let(locator::folderOf)
-                }
+                override fun apart(game: LibraryGame, fix: SaveNameCleanup.Fix): Boolean =
+                    withRoms(game) && plainHome(game, fix)?.let(locator::folderOf) != locator.romFolderRoot(game.uri)?.let(locator::folderOf)
 
                 override fun settle(game: LibraryGame, fix: SaveNameCleanup.Fix, codedWins: Boolean) {
-                    val plain = plainHome(game, fix)
-                    val home = if (codedWins) locator.romFolderRoot(game.uri) else plain
-                    if (plain != null && home != null) locator.homes.keep(game.core, fix.plain, home)
-                    // Not when the plain save's folder stays the home: what was seen there says that slot.'s is newer.
-                    if (codedWins && (plain == null || home != null)) locator.homes.forgetSeen(game.core, fix.plain)
+                    if (!codedWins) return
+                    val home = if (apart(game, fix)) plainHome(game, fix) else null
+                    for (core in SaveNameCleanup.familyFolders(game.core)) {
+                        RetroArchStorage.forgetSynced(filesDir, core, fix.plain)
+                        // The coded save was copied to slot.'s own storage, not to the folder the name saves in. What is
+                        // there is kept aside, and the next launch puts slot.'s in its place.
+                        if (home != null) setAside(home, core, fix.plain, fix.hashed)
+                    }
                 }
             })
 
-    /** The folder of the saves under [fix]'s plain name, when they go with the ROMs and a ROM has that name. */
-    private fun plainHome(game: LibraryGame, fix: SaveNameCleanup.Fix): String? {
-        if (!locator.withRoms(game, states = false) && !locator.withRoms(game, states = true)) return null
-        return library().copiesOf(game.core, fix.plain).firstOrNull()?.let { locator.home(it) }
+    private fun withRoms(game: LibraryGame) = locator.withRoms(game, states = false) || locator.withRoms(game, states = true)
+
+    /** The folder the saves under [fix]'s plain name go to. */
+    private fun plainHome(game: LibraryGame, fix: SaveNameCleanup.Fix): String? = locator.home(game.copy(saveStem = fix.plain))
+
+    private fun setAside(root: String, core: String, stem: String, coded: String) {
+        val store = locator.store(root)
+        for (name in SaveKinds.extsFor(core).map { "$stem.$it" } + "$stem.state.auto") {
+            val state = name.endsWith(".state.auto")
+            val bytes = store.read("$core/$name", if (state) SaveArchiveReader.MAX_STATE else SaveKinds.MAX_SAVE)?.takeIf { it.isNotEmpty() } ?: continue
+            if (!store.write("$core/$name.kept-${System.currentTimeMillis()}", bytes, createOnly = true)) throw IOException("$name could not be kept aside")
+            RetroArchStorage.keepOwn(filesDir, root, core, name, bytes)
+            // Without a state of its own the coded save must not go on from this one.
+            if (state && !RetroArchStorage.hasOwnAutoState(filesDir, PrivateId.of(core, coded), core)) {
+                RetroArchStorage.markStateStale(filesDir, PrivateId.of(core, coded), core)
+            }
+        }
     }
+
+    /**
+     * Before the import of a launch: a save of [game] in the folder of another copy that is not slot.'s own, and not the
+     * one in use, goes to Save Backups. Once for each such save; the file itself stays. The folder's name when there was
+     * one, else null.
+     */
+    fun keepOtherSaves(game: LibraryGame): String? {
+        var kept: String? = null
+        try {
+            val exts = SaveKinds.extsFor(game.core).filter { it != "rtc" }
+            fun name(ext: String) = game.key(ext).fileName
+            val others = locator.otherRoots(game)
+            if (others.isEmpty()) return null
+            val home = locator.home(game)?.let(locator::store)
+            val own = exts.flatMap { listOf(File(filesDir, "Saves/${game.core}/${name(it)}").takeIf(File::isFile)?.readBytes(),
+                home?.read("${game.core}/${name(it)}", SaveKinds.MAX_SAVE)) }.filterNotNull().mapTo(HashSet()) { sha256Hex(it) }
+            for (root in others) {
+                val store = locator.store(root)
+                val files = exts.mapNotNull { ext -> store.read("${game.core}/${name(ext)}", SaveKinds.MAX_SAVE)?.takeIf { it.isNotEmpty() }?.let { ext to it } }.toMap()
+                val new = files.filter { (ext, bytes) ->
+                    val sha = sha256Hex(bytes)
+                    sha !in own && RetroArchStorage.lastSynced(filesDir, root, game.core, name(ext)) != sha &&
+                        RetroArchStorage.lastSynced(filesDir, root, game.core, otherPrint(name(ext), root)) != sha
+                }
+                if (new.isEmpty()) continue
+                val label = SaveFolders.shortName(RetroArchStorage.rootId(Uri.parse(root)))
+                if (backups.keep(game, files, BackupReason.IMPORT, "from the copy in $label") !is BackupOutcome.Created) continue
+                for ((ext, bytes) in new) RetroArchStorage.rememberSynced(filesDir, root, game.core, otherPrint(name(ext), root), bytes)
+                Log.i(TAG, "Another save of ${game.title} in $label is in Save Backups")
+                kept = label
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "The other copies' folders were not looked at", e) // the next launch
+        }
+        return kept
+    }
+
+    private fun otherPrint(name: String, root: String) = "$name.${sha256Hex(root.toByteArray()).take(8)}"
 
     /** Save states of a game: slot.'s private States/<Core>/ first, then a chosen states folder. */
     fun stateProvider(): StateProvider = StateProvider { game ->

@@ -959,4 +959,14 @@ class SaveNameCleanupTest {
         val json = SaveNameCleanup.libraryJson(listOf(game, LibraryGame("u", "Zelda.zip", "zip", "GBC", "mGBA", "Zelda [GB]", "Zelda")))
         assertTrue(json, json.contains("\"system\":\"GBA\"") && json.contains("\"system\":\"GBC\"") && !json.contains("[GB]"))
     }
+
+    @Test fun aSaveNamedWithItsFolderIsOfferedThoughTheGameHasThePlainName() {
+        put(saves, "mGBA/Game (SD card).srm", "MORE")
+        put(saves, "mGBA/Game.srm", "PLAIN")
+        val c = twoCopies(apart = false, fix = fixJson().replace(hashed, "Game (SD card)"))
+        val item = c.preview(listOf(game.copy(saveStem = "Game"))).needsChoice.single()
+        assertTrue(c.choose(item, SaveNameCleanup.Choice.USE_HASHED) is SaveNameCleanup.ChoiceResult.Renamed)
+        assertEquals("MORE", text(saves, "mGBA/Game.srm"))
+        assertTrue(saves.list("mGBA").any { it.name.startsWith("Game.srm.kept-") })
+    }
 }

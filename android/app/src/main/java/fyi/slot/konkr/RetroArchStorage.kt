@@ -294,6 +294,21 @@ internal object RetroArchStorage {
         }
     }
 
+    /** Another save took this name (Clean Up): what was seen under it says nothing about that one. */
+    internal fun forgetSynced(files: File, core: String, stem: String) {
+        for (kind in listOf("srm", "rtc", "state.auto")) for (end in listOf("", DEFAULT_PRINT, CHOSEN_PRINT)) {
+            syncPrint(files, core, "$stem.$kind$end").delete()
+        }
+    }
+
+    /** slot. wrote an auto-state of its own for the game [id]. */
+    internal fun hasOwnAutoState(files: File, id: String, core: String): Boolean =
+        File(files, "Saves").list().orEmpty().any { it.startsWith("$id.${coreLower(core)}.") && it.endsWith(".retroarch-export.state.auto") }
+
+    /** slot.'s own file is to replace [folder], what [tree] has now, at the next launch. */
+    internal fun keepOwn(files: File, tree: String, core: String, name: String, folder: ByteArray) =
+        rememberSynced(files, tree, core, name, folder, FolderCopies.KEPT)
+
     /** The print of the auto-state in slot.'s own states folder, and of the state imported for the native side. */
     private fun defaultStatePrint(files: File, target: Target) =
         syncPrint(files, target.core, target.stem + ".state.auto" + DEFAULT_PRINT)
