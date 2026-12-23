@@ -62,6 +62,29 @@ class RomCopiesTest {
         assertTrue(uris(other).none { entry(other, it).has(RomCopies.COPY_FOLDER) })
     }
 
+    private fun unknown(all: JSONArray) = (0 until all.length()).map { all.getJSONObject(it) }
+        .filter { it.optBoolean(RomCopies.UNCOMPARED) }.map { it.getString("uri") }.toSet()
+
+    @Test fun copiesThatWereNotComparedSaySoUntilTheyAre() {
+        val first = mark(game(a), game(b, "?"))
+        assertEquals(setOf(a, b), unknown(first))
+        assertEquals("the next scan could tell", emptySet<String>(), unknown(mark(game(a), game(b), before = first)))
+        assertEquals("two versions are known to be two", emptySet<String>(), unknown(mark(game(a, "v1"), game(b, "v2"))))
+        // The third is a copy of the first; only the second is not known.
+        val c = uri(inside, "gba/hacks/Game.gba")
+        val all = mark(game(a), game(b, "?"), game(c))
+        assertEquals(setOf(a, b), unknown(all))
+        assertEquals(a, entry(all, c).getString(RomCopies.COPY_OF))
+    }
+
+    @Test fun anIndexThatNoScanComparedNowSaysSoToo() {
+        // As 3.2.0 stored it: no marks at all.
+        assertEquals(setOf(a, b), unknown(RomCopies.unread(JSONArray(listOf(game(a), game(b), game(uri(card, "gba/Other.gba"), title = "Other"))))))
+        val marked = RomCopies.unread(mark(game(a), game(b)))
+        assertEquals("what an earlier scan found stands", emptySet<String>(), unknown(marked))
+        assertEquals(a, entry(marked, b).getString(RomCopies.COPY_OF))
+    }
+
     @Test fun twoVersionsWithACopyOfOne() {
         val c = uri(inside, "gba/hacks/Game.gba")
         val all = mark(game(a, "v1"), game(b, "v2"), game(c, "v1"))
@@ -133,6 +156,15 @@ class RomCopiesTest {
         assertEquals("kept from the last scan", read, disk.opened)
         content().same(disk.game("a/G.gba", modified = 6L), disk.game("b/G.gba"))
         assertEquals("a changed file is read again", read + 1, disk.opened)
+    }
+
+    @Test fun withoutFileDatesNoOtherScanIsAskedForAgainAndAgain() {
+        disk.files += mapOf("a/G.gba" to byteArrayOf(1), "b/G.gba" to byteArrayOf(1), "c/G.gba" to byteArrayOf(1))
+        var now = 0L
+        val c = content(budget = 1L) { now++ }
+        c.same(disk.game("a/G.gba", modified = -1L), disk.game("b/G.gba", modified = -1L))
+        assertTrue(c.unfinished)
+        assertEquals("nothing that the next scan could use", 0, c.compared)
     }
 
     @Test fun whatCannotBeReadIsNotTheSame() {

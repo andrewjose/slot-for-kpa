@@ -322,6 +322,9 @@ pub struct LibEntry {
     /// The identical ROM that is shown in its place, or empty.
     #[serde(default)]
     pub copy_of: String,
+    /// Another ROM with its name was not compared with it (yet): they can be one game or two.
+    #[serde(default)]
+    pub uncompared: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -394,8 +397,9 @@ pub fn rekey(storage: &Path, library: &[LibEntry]) -> std::io::Result<usize> {
     Ok(taken)
 }
 
-/// How many games were taken over, and the ROMs whose launch does it: one that failed now, and the ROM that was
-/// launched last, which may be running.
+/// How many games were taken over, and the ROMs that wait: for the next scan, those that were not compared with another
+/// one of their name (taken for two versions, the older save could go on); for their launch, one that failed now, and the
+/// ROM that was launched last, which may be running.
 fn take_over_all(storage: &Path, tables: &mut Tables, library: &[LibEntry]) -> std::io::Result<(usize, HashSet<String>)> {
     let (mut count, mut waiting) = (0, HashSet::new());
     let mut read_once = None;
@@ -415,6 +419,12 @@ fn take_over_all(storage: &Path, tables: &mut Tables, library: &[LibEntry]) -> s
             && decide(tables, &family, &e.system, &e.uri, &e.stem).to_lowercase() == plain.to_lowercase());
         let target = takeover::target(storage, tables, &family, &shown.system, &roms, elsewhere);
         if Index::settled(storage, &private_id(&family, &target)) { continue; }
+        let same_name = |e: &&LibEntry| self::family(&e.core) == family && e.stem.to_lowercase() == shown.stem.to_lowercase();
+        if copies.iter().any(|e| e.uncompared) {
+            waiting.extend(library.iter().filter(same_name).filter(|e| e.uncompared || copies.iter().any(|c| c.uri == e.uri))
+                .map(|e| e.uri.clone()));
+            continue;
+        }
         let running = LAUNCH.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
             .is_some_and(|((root, _, uri, _), _)| root == storage && roms.iter().any(|r| r.uri == uri));
         if read_once.is_none() { read_once = Some((Index::read(storage)?, takeover::titles(storage))); }
@@ -580,7 +590,7 @@ mod tests {
     }
     fn get(root: &Path, name: &str) -> Option<String> { std::fs::read_to_string(root.join(name)).ok() }
     fn lib(core: &str, system: &str, uri: &str, stem: &str) -> LibEntry {
-        LibEntry { core: core.into(), system: system.into(), uri: uri.into(), stem: stem.into(), copy_of: String::new() }
+        LibEntry { core: core.into(), system: system.into(), uri: uri.into(), stem: stem.into(), copy_of: String::new(), uncompared: false }
     }
     fn state(id: &str) -> String { format!("Saves/{id}.mgba.state") }
     const CODED: &str = "Game [11223344]";
@@ -1129,6 +1139,43 @@ mod tests {
             assert_eq!(get(root, &state(&private_id("mGBA", name))).unwrap(), resume);
         }
         assert_eq!(planned(root, &library).len(), 1, "the code is for Clean Up, as before");
+    }
+
+    #[test]
+    fn copies_that_were_not_compared_yet_wait_for_the_next_scan_or_a_launch() {
+        let dir = dir();
+        let root = dir.path();
+        let mut library = two_copies(root).to_vec();
+        for e in &mut library { e.uncompared = true; }
+        library.push(lib("mGBA", "GBA", "c/Other.gba", "Other"));
+        put(root, &state(&rom_id("c/Other.gba")), "other");
+        let before = get(root, FILE);
+        age(root, "Saves/mGBA/Game (SD).srm", 500);
+        assert_eq!(rekey(root, &library).unwrap(), 1, "only the other game");
+        assert_eq!((get(root, FILE), get(root, "Saves/mGBA/Game.srm")), (before, None));
+        for uri in ["a/Game.gba", "b/Game.gba"] { assert!(get(root, &state(&rom_id(uri))).is_some(), "{uri} is where it was"); }
+        // Compared: they are the same game, and the one played last goes on.
+        for e in &mut library { e.uncompared = false; }
+        library[1].copy_of = "a/Game.gba".into();
+        for uri in ["a/Game.gba"] {
+            for f in [state(&rom_id(uri)), format!("States/GBA/mgba/{}/2026-12-01_10-00-00.state", rom_id(uri)),
+                format!("Saves/ManualLinks/{}.mgba.links", rom_id(uri))] { age(root, &f, 500); }
+        }
+        assert_eq!(rekey(root, &library).unwrap(), 1);
+        assert_eq!(get(root, "Saves/mGBA/Game.srm").unwrap(), "b's");
+    }
+
+    #[test]
+    fn a_copy_without_a_name_of_its_own_waits_with_the_other_one() {
+        let dir = dir();
+        let root = dir.path();
+        let mut library = vec![two_folders(root)[0].clone(), lib("mGBA", "GBA", "b/Game.gba", "Game")];
+        put(root, &state(&rom_id("b/Game.gba")), "b resume");
+        for e in &mut library { e.uncompared = true; }
+        assert_eq!(rekey(root, &library).unwrap(), 0);
+        assert!(!Index::settled(root, &private_id("mGBA", "Game")));
+        assert_eq!(resolve(root, "mGBA", "GBA", "a/Game.gba", "Game"), "Game", "a launch takes the started one alone");
+        assert_eq!(get(root, "Saves/mGBA/Game.srm").unwrap(), "latest");
     }
 
     #[test]

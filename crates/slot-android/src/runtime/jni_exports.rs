@@ -762,7 +762,7 @@ pub extern "system" fn Java_fyi_slot_konkr_PrivateId_nativeSavePrivateId(
 }
 
 /// After a scan: names slot.'s own files by the save name (`save_names::rekey`) for `library_json`
-/// (`[{"core","system","uri","stem","copy_of"}]`, plain stems, every copy); how many games had some, -1 on an error.
+/// (`[{"core","system","uri","stem","copy_of","uncompared"}]`, plain stems, every copy); how many games had some, -1 on an error.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeSaveNamesRekey(
     mut env: JNIEnv<'_>, _this: JObject<'_>, storage: JString<'_>, library_json: JString<'_>,

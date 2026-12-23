@@ -955,6 +955,12 @@ class SaveNameCleanupTest {
         assertEquals("ONE", text(saves, "mGBA/Game.srm"))
     }
 
+    @Test fun libraryJsonSaysWhichCopiesWereNotCompared() {
+        val json = org.json.JSONArray(SaveNameCleanup.libraryJson(listOf(game, game.copy(uri = "u")), uncompared = setOf("u")))
+        assertFalse(json.getJSONObject(0).getBoolean("uncompared"))
+        assertTrue(json.getJSONObject(1).getBoolean("uncompared"))
+    }
+
     @Test fun libraryJsonHasTheSystem() {
         val json = SaveNameCleanup.libraryJson(listOf(game, LibraryGame("u", "Zelda.zip", "zip", "GBC", "mGBA", "Zelda [GB]", "Zelda")))
         assertTrue(json, json.contains("\"system\":\"GBA\"") && json.contains("\"system\":\"GBC\"") && !json.contains("[GB]"))

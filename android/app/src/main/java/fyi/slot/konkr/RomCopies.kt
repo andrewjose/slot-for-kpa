@@ -21,6 +21,8 @@ internal object RomCopies {
     const val COPIES = "copies"
     /** On a shown entry: the folder that tells it from another cart with its name. */
     const val COPY_FOLDER = "copy_folder"
+    /** On a shown entry: whether it and another one with its name are the same is not known (yet). */
+    const val UNCOMPARED = "copy_uncompared"
 
     fun isHidden(game: JSONObject): Boolean = game.optString(COPY_OF).isNotEmpty()
 
@@ -41,15 +43,18 @@ internal object RomCopies {
      */
     fun mark(games: JSONArray, before: JSONArray?, roots: List<String>, same: (JSONObject, JSONObject) -> Boolean?): JSONArray {
         val all = (0 until games.length()).mapNotNull { games.optJSONObject(it) }
-        for (game in all) for (mark in listOf(COPY_OF, COPIES, COPY_FOLDER)) game.remove(mark)
+        for (game in all) for (mark in listOf(COPY_OF, COPIES, COPY_FOLDER, UNCOMPARED)) game.remove(mark)
         val order = order(roots)
         val copies = HashMap<String, LinkedHashSet<String>>()
         for (group in all.groupBy(::name).values.filter { it.size > 1 }) {
             val shown = ArrayList<JSONObject>()
             for (game in group.sortedWith(compareBy(order) { it.optString("uri") })) {
-                val first = shown.firstOrNull { same(it, game) == true }
-                if (first == null) shown.add(game)
-                else {
+                val unknown = ArrayList<JSONObject>()
+                val first = shown.firstOrNull { other -> same(other, game).also { if (it == null) unknown.add(other) } == true }
+                if (first == null) {
+                    shown.add(game)
+                    if (unknown.isNotEmpty()) for (one in unknown + game) one.put(UNCOMPARED, true)
+                } else {
                     game.put(COPY_OF, first.optString("uri"))
                     copies.getOrPut(first.optString("uri")) { LinkedHashSet() }.add(game.optString("uri"))
                 }
@@ -72,6 +77,13 @@ internal object RomCopies {
             if (mine.isNotEmpty()) shown[uri]?.put(COPIES, JSONArray(mine))
         }
         return JSONArray(all)
+    }
+
+    /** A stored index that no scan compared again: what an earlier one did not hide is not known. */
+    fun unread(games: JSONArray): JSONArray {
+        val shown = (0 until games.length()).mapNotNull { games.optJSONObject(it) }.filterNot(::isHidden)
+        for (group in shown.groupBy(::name).values.filter { it.size > 1 }) for (game in group) game.put(UNCOMPARED, true)
+        return games
     }
 
     /** The (shown, copy) pairs of [after] that [before] did not have: the cart takes over the copy's settings once. */
@@ -135,7 +147,7 @@ internal class RomContent(private val cache: File, private val files: Files, pri
 
     private class FilePart(val uri: String, val size: Long, val modified: Long)
 
-    /** Some copies were not compared for lack of time; [compared]: others were, so another scan gets further. */
+    /** Some copies were not compared for lack of time; [compared]: others were, and are kept, so another scan gets further. */
     var unfinished = false; private set
     var compared = 0; private set
 
@@ -240,7 +252,7 @@ internal class RomContent(private val cache: File, private val files: Files, pri
         } finally {
             spent += clock() - started
         }
-        compared++
+        if (part.modified > 0) compared++ // without a date it is not kept
         val hash = md.digest().joinToString("") { "%02x".format(it) }
         used[part.uri] = stamp + hash
         return hash

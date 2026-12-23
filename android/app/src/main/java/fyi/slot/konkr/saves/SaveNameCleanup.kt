@@ -653,13 +653,17 @@ internal class SaveNameCleanup(
         }
 
         /** Every copy, as save_names.rs `LibEntry`. */
-        /** [copyOf]: for the address of a hidden copy, that of the ROM shown in its place. */
-        fun libraryJson(games: List<LibraryGame>, copyOf: Map<String, String> = emptyMap()): String {
+        /**
+         * [copyOf]: for the address of a hidden copy, that of the ROM shown in its place. [uncompared]: the addresses of
+         * those that can be copies of another one with their name, or not.
+         */
+        fun libraryJson(games: List<LibraryGame>, copyOf: Map<String, String> = emptyMap(), uncompared: Set<String> = emptySet()): String {
             val array = JSONArray()
             for (game in games) {
                 array.put(
                     JSONObject().put("core", game.core).put("system", Systems.saveSystem(game.romExt, game.platform))
-                        .put("uri", game.uri).put("stem", game.plainStem).put("copy_of", copyOf[game.uri].orEmpty()),
+                        .put("uri", game.uri).put("stem", game.plainStem).put("copy_of", copyOf[game.uri].orEmpty())
+                        .put("uncompared", game.uri in uncompared),
                 )
             }
             return array.toString()

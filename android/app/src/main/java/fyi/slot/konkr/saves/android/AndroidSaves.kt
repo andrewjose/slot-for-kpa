@@ -513,9 +513,10 @@ internal class AndroidSaves(
     /** The library of a scan ([gamesJson]) as save_names.rs takes it. */
     fun namesJson(gamesJson: String): String {
         val games = JSONArray(gamesJson)
-        val copyOf = (0 until games.length()).mapNotNull { games.optJSONObject(it) }.filter(RomCopies::isHidden)
-            .associate { it.optString("uri") to it.optString(RomCopies.COPY_OF) }
-        return SaveNameCleanup.libraryJson(parse(games) { _, _, _, stem -> stem }, copyOf)
+        val all = (0 until games.length()).mapNotNull { games.optJSONObject(it) }
+        val copyOf = all.filter(RomCopies::isHidden).associate { it.optString("uri") to it.optString(RomCopies.COPY_OF) }
+        val uncompared = all.filter { it.optBoolean(RomCopies.UNCOMPARED) }.mapTo(HashSet()) { it.optString("uri") }
+        return SaveNameCleanup.libraryJson(parse(games) { _, _, _, stem -> stem }, copyOf, uncompared)
     }
 
     /** After save_names.rs brought games of 3.2.0 along: their other saves go to Save Backups. How many did. */
