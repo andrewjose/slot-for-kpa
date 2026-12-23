@@ -262,6 +262,12 @@ internal enum class ConflictReason {
      * ([StateSides], [CloudConflict.stateAhead] says which): replacing its save would leave that progress behind.
      */
     STATE_AHEAD,
+
+    /**
+     * H1: what this device would upload is slot.'s own copy, and the save folder's (the one last synced) is gone or
+     * was replaced by it: it may be older than the cloud's.
+     */
+    OLD_COPY,
 }
 
 /** A file whose cloud and device copies both exist and differ and that the player must decide. */
@@ -895,7 +901,7 @@ internal class CloudSync(
         } else {
             if (declinedCloud) markStale(game)
             val localSha = localPrimarySha(game)
-            val fresh = localSha == null || ((restoredLocalCopy || declinedCloud) && localSha != baseSha)
+            val fresh = localSha == null || ((restoredLocalCopy || declinedCloud) && localSha != baseSha) || startsFromOldCopy(game)
             if (fresh) {
                 markFresh(game)
                 log("cloud: ${game.title} started without its synced save; its next upload asks")
@@ -1596,6 +1602,13 @@ internal class CloudSync(
         return LaunchCheck.Offer(CloudSource.candidateOf(game.primaryKey, entry))
     }
 
+    /** H1: the launch would play [oldCopy]: what it saves must not replace the cloud's by itself. */
+    private fun startsFromOldCopy(game: LibraryGame): Boolean = localIo.call {
+        val location = locator.location(game) ?: return@call false
+        val read = readLocal(location, game.primaryKey, Run(dav, forLaunch = true))
+        read is LocalRead.Present && oldCopy(location, game.primaryKey, read.copy)
+    }
+
     private fun localPrimarySha(game: LibraryGame): String? = localPrimaryBytes(game)?.let { sha256Hex(it) }
 
     private fun localPrimaryBytes(game: LibraryGame): ByteArray? = (localPrimary(game) as? LocalRead.Present)?.copy?.bytes
@@ -1818,7 +1831,8 @@ internal class CloudSync(
         override fun withTimeouts(timeouts: DavTimeouts): WebDavApi = this
     }
 
-    private class LocalCopy(val bytes: ByteArray, val sha: String, val mtime: Long)
+    /** [fallback]: the save folder has no such file (or an empty one); this is slot.'s private working copy. */
+    private class LocalCopy(val bytes: ByteArray, val sha: String, val mtime: Long, val fallback: Boolean = false)
 
     private sealed class LocalRead {
         class Present(val copy: LocalCopy) : LocalRead()
@@ -1980,13 +1994,37 @@ internal class CloudSync(
                 if (file.length() > SaveKinds.MAX_SAVE) return LocalRead.TooBig
                 val bytes = file.readBytes()
                 if (bytes.size > SaveKinds.MAX_SAVE) return LocalRead.TooBig
-                if (bytes.isNotEmpty()) return LocalRead.Present(LocalCopy(bytes, sha256Hex(bytes), file.lastModified()))
+                if (bytes.isNotEmpty()) return LocalRead.Present(
+                    LocalCopy(bytes, sha256Hex(bytes), file.lastModified(), fallback = location.kind != SaveLocationKind.PRIVATE_ONLY),
+                )
             }
             return LocalRead.Absent
         } catch (e: IOException) {
             return LocalRead.Unreadable(e.message ?: "read failed")
         } catch (e: IllegalArgumentException) {
             return LocalRead.Unreadable("unsafe path")
+        }
+    }
+
+    /**
+     * H1: [local] is not the synced save and may well be an older one. A download writes the save folder only; the
+     * private working copy follows at the game's next launch. So a private copy that stands in for a missing file, or
+     * that was copied into a newly chosen folder, can be from before the last download, and must not go up by itself.
+     * Not when slot. knows that it was played here and is its latest: the unsent mark, and the mirror (which follows
+     * every download, eject and restore).
+     */
+    private fun oldCopy(location: SaveLocation, key: SaveKey, local: LocalCopy): Boolean {
+        val entry = index.get(key) ?: return false
+        val base = entry.cloudBaseSha ?: return false
+        if (local.sha == base || location.kind == SaveLocationKind.PRIVATE_ONLY) return false
+        val unsent = marks.isUnsent(key.core, key.stem)
+        if (local.fallback) return !(unsent && entry.mirrorSha == local.sha)
+        if (unsent || entry.mirrorSha != base) return false
+        val own = File(location.privateDir, key.fileName)
+        return try {
+            own.isFile && own.length() == local.bytes.size.toLong() && own.readBytes().contentEquals(local.bytes)
+        } catch (e: IOException) {
+            true // not known: ask
         }
     }
 
@@ -2024,7 +2062,8 @@ internal class CloudSync(
             }
         }
         if (location == null) {
-            run.report.skipped.add("${game.title}: no save location")
+            // H1: never "nothing to do": the save could not be looked at.
+            run.error("${game.title}: its save folder can't be opened")
             return null
         }
         val stale = marks.isStale(game.core, game.saveStem)
@@ -2038,7 +2077,11 @@ internal class CloudSync(
                 run.error("${game.title}: a game is running")
                 return null
             }
-            val local: LocalCopy? = when (val read = localIo.call { readLocal(location, key, run) }) {
+            var old = false
+            val seenHere = localIo.call {
+                readLocal(location, key, run).also { old = it is LocalRead.Present && oldCopy(location, key, it.copy) }
+            }
+            val local: LocalCopy? = when (val read = seenHere) {
                 is LocalRead.Present -> read.copy
                 LocalRead.Absent -> null
                 LocalRead.TooBig -> {
@@ -2136,6 +2179,7 @@ internal class CloudSync(
             ) {
                 reasons.add(ConflictReason.FRESH_START)
             }
+            if (old && (action in PUSHING || action == FileAction.ASK)) reasons.add(ConflictReason.OLD_COPY)
             // G1 (shrink), C (size), B (blank): a replace (either way) is checked against both copies.
             // The sizes must be known: a listing without a size is completed by one GET (capped like any save).
             if (local != null && present != null && action in REPLACING) {
@@ -2547,6 +2591,10 @@ internal class CloudSync(
                 if (current !is LocalRead.Present) {
                     return@call RestoreResult.Failed("no ${game.key(primary).fileName} to go with the download")
                 }
+                // H1: written to the folder, slot.'s older copy would pass for this device's save from then on.
+                if (oldCopy(location, game.key(primary), current.copy)) {
+                    return@call RestoreResult.Failed("${game.key(primary).fileName} is missing from the save folder")
+                }
                 files[primary] = current.copy.bytes
             }
             for ((ext, p) in pulls) files[ext] = p.bytes
@@ -2582,7 +2630,12 @@ internal class CloudSync(
                 if (hadLocal && run.report.replaced.none { it.uri == game.uri }) run.report.replaced.add(game)
                 result.warning?.let { run.report.notices.add("${game.title}: $it") }
             }
-            is RestoreResult.Failed -> run.error("${game.title}: download not applied: ${result.message}")
+            is RestoreResult.Failed -> {
+                // H1: a failed write into a folder without the file puts slot.'s own copy there ([SaveWrites]).
+                val missing = plan.keys.any { it.key == game.primaryKey && (it.local == null || it.local.fallback) }
+                if (missing && index.get(game.primaryKey)?.cloudBaseSha != null) markFresh(game)
+                run.error("${game.title}: download not applied: ${result.message}")
+            }
         }
     }
 
@@ -2969,6 +3022,7 @@ internal class CloudSync(
          * the others as notes. The content guards and the fresh start explain the most.
          */
         val REASON_ORDER: List<ConflictReason> = listOf(
+            ConflictReason.OLD_COPY,
             ConflictReason.FRESH_START,
             ConflictReason.BLANK,
             ConflictReason.SHRINKS,

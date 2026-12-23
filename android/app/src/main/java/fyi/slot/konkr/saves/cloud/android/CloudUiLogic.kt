@@ -601,6 +601,8 @@ internal object CloudUiText {
                 "both changed: the cloud copy was replaced by another device while you played here. Both hold new progress."
             ConflictReason.STATE_AHEAD ->
                 "differ. ${reasonText(c)} Your choice counts for the save state too."
+            ConflictReason.OLD_COPY ->
+                "differ. The synced save is missing from your save folder and this is slot.'s own copy, which may be older."
         }
         // MANUAL_MODE's wording already asks for the choice.
         val question = if (c.reason == ConflictReason.MANUAL_MODE) "" else " Which one should be kept?"
@@ -620,6 +622,7 @@ internal object CloudUiText {
         ConflictReason.SIZE_CHANGED -> "The save changed size."
         ConflictReason.CONCURRENT -> "Another device changed the cloud copy while you played here."
         ConflictReason.STATE_AHEAD -> "One device played on from a save state since the last sync."
+        ConflictReason.OLD_COPY -> "The synced save is missing here; slot.'s own copy may be older."
     }
 
     /** ST4: [reasonText] of the question's own reason, which for STATE_AHEAD says who played on. */
@@ -680,6 +683,7 @@ internal object CloudUiText {
         val dNotes = ArrayList<String>()
         if (c.localBlank) dNotes.add("looks blank")
         if (c.reason == ConflictReason.FRESH_START || ConflictReason.FRESH_START in c.notes) dNotes.add("started without the synced save")
+        if (c.reason == ConflictReason.OLD_COPY || ConflictReason.OLD_COPY in c.notes) dNotes.add("may be an older copy")
         if (c.stateAhead == Side.DEVICE) dNotes.add("played on from a save state")
         if (dNotes.isNotEmpty()) device.add(dNotes.joinToString(", ").replaceFirstChar { it.uppercase() })
         val cloud = ArrayList<String>()

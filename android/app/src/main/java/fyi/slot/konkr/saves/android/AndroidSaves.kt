@@ -213,6 +213,15 @@ internal class AndroidSaveLocator(private val context: Context) : SaveLocator {
         false
     }
 
+    /** H1: slot. has no access at all any more to the folder tree that holds [gameUri] (the grant was revoked or lost). */
+    private fun accessLost(gameUri: String): Boolean = try {
+        val game = Uri.parse(gameUri)
+        val tree = DocumentsContract.buildTreeDocumentUri(game.authority, DocumentsContract.getTreeDocumentId(game))
+        grants().none { it.first == tree }
+    } catch (e: IllegalArgumentException) {
+        false // not in a folder tree
+    }
+
     /** loadGameFromSaf's romFolderRoot: the game's system folder in its ROM folder, or null. */
     fun romFolderRoot(gameUri: String): String? = try {
         val game = Uri.parse(gameUri)
@@ -239,6 +248,8 @@ internal class AndroidSaveLocator(private val context: Context) : SaveLocator {
         val setting = SaveFolders.resolve(read, base, game.romExt, game.core)
         val withRoms = setting == SaveFolders.WITH_ROMS
         val chosen = if (withRoms) romFolderRoot(game.uri) else setting
+        // H1: "with the ROMs" and the folder can't be reached: its saves are there, not in slot.'s own storage.
+        if (withRoms && chosen == null && accessLost(game.uri)) throw IOException("no access to the ROM folder any more")
         val policy = SlotBuildBehavior.storagePolicy(
             context.packageName,
             if (states) null else chosen,

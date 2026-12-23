@@ -3179,4 +3179,110 @@ class CloudSyncTest {
         CloudEvents(dev.sync, { true }, { it() }, resolve = { renamed }).gameExited(dev.game)
         assertTrue(dev.sync.isUnsent(dev.game))
     }
+
+    // ---------------------------------------------------------------------------------------
+    // Turnkey review: H1, an old private copy never goes up by itself
+    // ---------------------------------------------------------------------------------------
+
+    private fun Device.private(text: String, g: LibraryGame = game, ext: String = "srm") =
+        File(locator.map.getValue(g.uri).privateDir, "${g.saveStem}.$ext").writeText(text)
+
+    private fun Device.mirror(text: String, g: LibraryGame = game) =
+        index.update(g.primaryKey) { it.copy(mirrorSha = sha256Hex(text.toByteArray())) }
+
+    /** Save 1 was played here; save 2 came from the other device and is what both sides have now. */
+    private fun pulledButNotPlayed(): Device = Device().also { dev ->
+        dev.establish(real(1))
+        dev.private(real(1))
+        dev.remote(real(2), t0 + 10_000)
+        assertEquals(listOf(dev.game.primaryKey), dev.done(dev.syncAll()).pulled)
+        dev.mirror(real(2))
+        dev.dav.clearLog()
+    }
+
+    @Test fun h1AMissingOrEmptyFolderSaveNeverSendsTheOldPrivateCopy() {
+        for (empty in listOf(false, true)) {
+            val dev = pulledButNotPlayed()
+            if (empty) dev.local("", t0 + 20_000) else dev.folder.remove(dev.localPath())
+            val report = dev.done(dev.syncAll())
+            assertTrue(report.pushed.isEmpty())
+            assertEquals(ConflictReason.OLD_COPY, report.conflicts.single().reason)
+            assertEquals(real(2), dev.remoteText())
+            // the answer still works: the cloud's comes back
+            assertEquals(ResolveResult.Done, dev.sync.resolve(report.conflicts.single(), Resolution.KeepCloud))
+            assertEquals(real(2), dev.localText())
+            assertTrue(dev.done(dev.syncAll()).conflicts.isEmpty())
+            dev.dav.assertSafe()
+        }
+    }
+
+    @Test fun h1TheOldCopyCanStillBeChosen() {
+        val dev = pulledButNotPlayed()
+        dev.folder.remove(dev.localPath())
+        val c = dev.done(dev.syncAll()).conflicts.single()
+        assertEquals(ResolveResult.Done, dev.sync.resolve(c, Resolution.KeepDevice))
+        assertEquals(real(1), dev.remoteText())
+        assertTrue(real(2) in dev.versions())
+    }
+
+    @Test fun h1AnOldCopyMovedIntoANewFolderAsksToo() {
+        val dev = pulledButNotPlayed()
+        dev.local(real(1), t0 + 20_000) // the new folder was filled from slot.'s own storage
+        val report = dev.done(dev.syncAll())
+        assertTrue(report.pushed.isEmpty())
+        assertEquals(ConflictReason.OLD_COPY, report.conflicts.single().reason)
+        assertEquals(real(2), dev.remoteText())
+    }
+
+    @Test fun h1WhatWasPlayedOrChangedHereStillGoesUp() {
+        val played = pulledButNotPlayed()
+        played.private(real(3))
+        played.local(real(3), t0 + 20_000)
+        played.sync.noteUnsent(played.game) // asleep, then slot was ended: no eject, so no mirror
+        assertEquals(1, played.done(played.syncAll()).pushed.size)
+        val lost = pulledButNotPlayed()
+        lost.private(real(3))
+        lost.mirror(real(3))
+        lost.sync.noteUnsent(lost.game)
+        lost.folder.remove(lost.localPath()) // slot knows that its own copy is the latest
+        assertEquals(1, lost.done(lost.syncAll()).pushed.size)
+        val other = pulledButNotPlayed()
+        other.local(real(4), t0 + 20_000) // another emulator, or Syncthing
+        assertEquals(1, other.done(other.syncAll()).pushed.size)
+    }
+
+    @Test fun h1ALaunchFromTheOldCopyIsMarkedSoItsUploadAsks() {
+        val dev = pulledButNotPlayed()
+        dev.folder.remove(dev.localPath())
+        assertTrue(dev.sync.noteLaunchStart(dev.game, restoredLocalCopy = false, declinedCloud = false))
+        dev.private(real(5))
+        dev.local(real(5), t0 + 50_000)
+        dev.mirror(real(5))
+        dev.sync.noteUnsent(dev.game)
+        assertEquals(ConflictReason.FRESH_START, dev.done(dev.sync.syncGame(dev.game)).conflicts.single().reason)
+        assertEquals(real(2), dev.remoteText())
+    }
+
+    @Test fun h1ADownloadOfAnExtraDoesNotPutTheOldCopyInTheFolder() {
+        val dev = Device()
+        dev.local(real(1), t0)
+        dev.local("clock 1", t0, ext = "rtc")
+        dev.done(dev.syncAll(confirmed = true))
+        dev.private(real(9))
+        dev.folder.remove(dev.localPath())
+        dev.remote("clock 2", t0 + 10_000, ext = "rtc")
+        val report = dev.done(dev.syncAll())
+        assertTrue(report.pushed.isEmpty() && report.pulled.isEmpty())
+        assertNull(dev.localText())
+        assertEquals(real(1), dev.remoteText())
+    }
+
+    @Test fun h1ASaveFolderThatCantBeOpenedIsAnErrorNotNothingToDo() {
+        val dev = Device()
+        dev.establish(real(1))
+        dev.locator.map.remove(dev.game.uri)
+        val report = dev.done(dev.syncAll())
+        assertEquals(1, report.errors.size)
+        assertTrue(report.pushed.isEmpty())
+    }
 }
