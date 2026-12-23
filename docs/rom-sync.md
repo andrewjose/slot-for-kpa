@@ -121,6 +121,11 @@ DELETE and MOVE: **405** everywhere. COPY onto an existing file: **412**; COPY b
 ## D6. Ignore engine (`vectors/ignore.json`, 38 cases)
 Built-in list (24 lines, `built-in:2 Thumbs.db` ... `built-in:24 _to_delete/`), then `slot-roms/.slotignore` (UTF-8, BOM skipped, <= 64 KiB and 2,000 rules, reloaded when its mtime changes, checked at most every 5 s; bad lines skipped and listed in `server_rules.errors`), then the device list. Server-side the ignore set is applied to `index.json`, the HTML page and `Depth: infinity`; it does **not** hide files from GET or `Depth: 0/1`. Syntax: `#`, `!`, trailing `/`, `*`, `?`, `[..]`, `**`, `\` escapes; a pattern without a slash matches a name at any depth, with a slash it is anchored to `slot-roms/`. Precedence: reserved, then the last matching rule on each ancestor folder from the top (non-`!` ends the search as ignored), then the last matching rule on the path. Case-insensitive.
 
+**3.3.0, device rules only:** `*.folder-*`, `*.before-transfer-*` and `*.slot-*` joined the app's built-in device
+rules (`IgnoreRules.DEVICE_DEFAULTS`, with `*.kept-*`), so the copies slot. keeps beside saves are not uploaded as
+ROMs. Side effect: any file whose name contains `.folder-`, `.before-transfer-` or `.slot-` is not synced by the app,
+even a real ROM; a `!` rule brings it back. The server's and the CLI's rules did not change.
+
 ## D7. Requests and status
 - Append: `POST /slot-roms/_requests/<device>.json`, body <= 16 KiB (413): `{"op":"get|missing|sync","args":{...},"yes":false,"dry_run":false,"from":"...","note":""}`; `args`: get `{"query","all"}`, missing `{"system"}`, sync `{"system"}`. Server sets `id` (`r-<UTC stamp>-<4 hex>`) and `at`; answers **201** `{"id": ...}` + file ETag. 200 queued per device else **507**; unknown `op` or bad args **400**; any other POST **405**.
 - File: `{"version":1,"device":"odin3","requests":[...]}`; ETag `"sha256-<hex>"`.

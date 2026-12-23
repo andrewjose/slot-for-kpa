@@ -173,3 +173,65 @@ Do these on the handheld with a few games that have real saves (one GBA, one wit
 7. **Retention spot check (optional).** Turn BACK UP ON EXIT on, play and eject a game 12 times with a changed save; the list should show 10 automatic ones plus any manual ones.
 
 Report what failed with the toast text and, where available, the debug log lines tagged `SlotSaves`.
+
+---
+
+## 5. Dated copies at eject, and newer Neo Geo / Neo Geo Pocket saves (3.3.0)
+
+Not tried on a device.
+
+### Plain language
+
+**A save that changes in your save folder while you play is kept.** When you eject, slot. writes its save to the
+folder. If the file there is no longer what slot. last saw (a sync tool or another emulator changed it, or slot.
+couldn't read it at launch), it is first kept next to it with the date in its name, for example
+`Game.srm.folder-20261223-141500`. There is no question at eject.
+
+**Neo Geo and Neo Geo Pocket saves from elsewhere are no longer written over.** These games save in other files
+(`.nv`, `.mcr`, `.flash`, `.ngf`). If only the folder's file is newer and there is nothing to resume, it is used. If
+you would resume where you left off, or both changed, slot. asks: use the folder's save, or resume. The one you do not
+pick is kept. After the update it asks once for a game whose two files already differ.
+
+The dated copies are not cleaned up by slot.
+
+### For software engineers
+
+This is optimistic concurrency. slot. records a hash of each file as it last saw it in the folder. At launch that
+gives a three-way comparison (last seen, folder, slot.'s own copy), which tells which side changed without trusting
+file dates (sync tools rewrite them). At eject the same hash acts as a precondition check: if the file changed
+underneath, the old bytes are preserved before the write.
+
+The cause of the Neo Geo bug: the main `.srm` had such a record, the extra save files did not. They were read only
+when slot. had no private copy, and written back at every eject.
+
+A save state contains the save memory it was made with, so taking the folder's file also sets the resume state aside;
+loading it would put the old save back.
+
+### Deep technical
+
+All in `RetroArchStorage.kt`; no native change and no new file format.
+
+| Folder's file | slot.'s own | Result |
+|---|---|---|
+| as last seen, missing, empty, or a cut-off start of slot.'s own | any | slot.'s own, written at eject |
+| changed | as last seen, nothing to resume | folder's is used; own goes to `FolderBackups` |
+| changed, with its own newer auto-state | as last seen | both of the folder's are used; own goes to `FolderBackups` |
+| changed | as last seen, slot. has a state to resume | ask |
+| changed | changed too | ask |
+| different, never seen in this folder | any | ask |
+
+- `extraUse(folder, own, last, resumes)` decides; `importBeforeLaunch` plans the extras before applying anything and
+  throws `FolderSaveChanged` for the existing question. One answer covers all files of the game.
+- `writeSaf` calls `changedSaveBackup(name, old, new, last)`: `<file>.folder-<yyyyMMdd-HHmmss>` for `.srm`, `.nv`,
+  `.mcr`, `.flash`, `.ngf` when the old bytes are not the last print. Not for an empty file or the cut-off start of
+  the new one. Otherwise the usual `.before-slot`, once.
+- Prints: `FolderSync/<Core>/<stem>.<ext>.seen`, per core and save name.
+- Restore, Import and cloud downloads still go in without a question (adopt marker).
+- A failed write while applying the choice counts as "save folder unreadable": the game starts with slot.'s own files
+  and nothing is exported.
+
+**Not covered:** `.rtc` clock files and auto-states. **Dead end avoided:** taking the folder's file for an unknown
+difference (as `.srm` does) could bring back an older save left by a copy that failed before the update, so extras ask.
+
+Tests: `FolderSaveChangeTest`. Device checks: [round-b-spec/PLAYTEST.txt](round-b-spec/PLAYTEST.txt).
+
