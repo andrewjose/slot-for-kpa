@@ -77,6 +77,18 @@ internal object CloudCopies {
         return out
     }
 
+    /**
+     * Which of [found] ([states], newest first) are listed: every manual state [table] names (the heads, then the
+     * history), and of the others the first [cap].
+     */
+    fun cut(stem: String, found: List<Pair<DavEntry, Boolean>>, table: SlotTable?, cap: Int): List<Pair<DavEntry, Boolean>> {
+        val bySha = found.filter { it.second }.associateBy { ManualLayout.shaPrefixOf(stem, it.first.name) }
+        val lines = table?.let { t -> SlotTable.SLOTS.map { t.entries(it) } }.orEmpty()
+        val wanted = lines.mapNotNull { it.firstOrNull() } + lines.flatMap { it.drop(1) }
+        val named = wanted.mapNotNull { bySha[it.sha24] }.distinct()
+        return named + found.filter { it !in named }.take(cap)
+    }
+
     /** The first words of a card: which slot it belongs to. Null: the eject state keeps its own. */
     fun heading(s: GroupedState): String? = when {
         !s.copy.manual -> null

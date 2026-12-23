@@ -707,6 +707,11 @@ internal data class SlotPlan(
     val unplaced: List<String> = emptyList(),
     /** The table could not be read: only [uploads] and [overCap] are filled. */
     val unreadable: String? = null,
+    /**
+     * Slots that both sides still have changed but that are not in [asks]: it cannot be asked or done now, or an answer
+     * is being carried out. A question already listed for one stays; none of these is a new question.
+     */
+    val held: List<SlotAsk> = emptyList(),
 )
 
 /**
@@ -740,6 +745,7 @@ internal object SlotSync {
         private val moves = ArrayList<SlotMove>()
         private val pulls = ArrayList<SlotPull>()
         private val asks = ArrayList<SlotAsk>()
+        private val held = ArrayList<SlotAsk>()
         private val waiting = ArrayList<SlotWaiting>()
         private val forgotten = LinkedHashSet<Int>()
 
@@ -776,6 +782,7 @@ internal object SlotSync {
             return SlotPlan(
                 uploads, items.overCap, table.takeIf { it != before }, bases, moves, pulls,
                 asks.map { it.copy(freeSlot = free) }, waiting, forgotten, unplaced,
+                held = held.map { it.copy(freeSlot = free) },
             )
         }
 
@@ -899,16 +906,29 @@ internal object SlotSync {
         private fun clash(slot: Int) {
             val l = cur.getValue(slot)
             val k = head(slot)!!
+            fun hold() {
+                held.add(SlotAsk(slot, l.sha!!, remote[k]?.sha ?: k, null))
+            }
             // Neither a question nor a move while one side could not be kept or taken.
-            (whyNotTake(slot) ?: notSent(l))?.let { return wait(slot, it) }
+            (whyNotTake(slot) ?: notSent(l))?.let {
+                hold()
+                return wait(slot, it)
+            }
             val answer = i.answers[slot]?.takeIf { key(it.localSha) == key(l.sha!!) && key(it.headSha) == k }?.choice
             val free = freeSlot()
             when {
-                answer == SlotChoice.KEEP_CLOUD -> pull(slot)
+                // The pull can still be refused, or fail: the question stands until it has happened.
+                answer == SlotChoice.KEEP_CLOUD -> {
+                    hold()
+                    pull(slot)
+                }
                 answer == SlotChoice.KEEP_DEVICE -> push(slot)
                 free != null && (answer == SlotChoice.KEEP_BOTH || (answer == null && i.first)) -> {
                     val why = if (!i.canPush) SlotWait.NO_PUSH else SlotDecide.whyNotReplace(l, ::onServer)
-                    if (why != null) return wait(slot, why)
+                    if (why != null) {
+                        hold()
+                        return wait(slot, why)
+                    }
                     setHead(free, l.sha!!)
                     move(slot, free)
                     // Nobody asked for the cloud's state here: one that was deleted here stays deleted.

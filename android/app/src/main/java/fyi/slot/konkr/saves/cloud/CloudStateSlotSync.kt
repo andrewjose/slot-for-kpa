@@ -343,6 +343,9 @@ internal class SlotOutcome(val answers: Map<Int, SlotAnswer> = emptyMap()) {
     /** The questions that are open now; null = the look did not get that far, and those of the last one stand. */
     var asks: List<SlotQuestion>? = null
 
+    /** [SlotPlan.held] of the look: the listed questions of these stay. */
+    var held: List<SlotAsk> = emptyList()
+
     /** slot -> why nothing could be done with it now. */
     val blocked = HashMap<Int, String>()
 
@@ -785,6 +788,7 @@ internal class ManualStateSync(
 
         /** The questions, and what waits: for the player, for a launch, or for a later run. */
         private fun finish(plan: SlotPlan, there: There) {
+            outcome.held = plan.held
             outcome.asks = if (plan.unreadable != null) emptyList() else plan.asks.mapNotNull { a ->
                 val mine = locals.values.firstOrNull { it.sha == a.localSha } ?: return@mapNotNull null // by content: it may just have moved
                 SlotQuestion(game, a.slot, a.localSha, mine.slot.size, mine.madeMs, a.headSha, there.sidecars[a.headSha]?.second,
