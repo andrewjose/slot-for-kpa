@@ -639,15 +639,36 @@ internal object RetroArchStorage {
             Log.i(TAG, "Cloud state set aside: the save in use is not the one it was taken with")
         }
         target.savesTree?.let { root ->
-            readNamed(context, root, target.core, target.stem + ".rtc", 4096)
-                ?.let { bytes ->
-                    // The clock goes with the save in use; an empty file is a
-                    // copy that was cut off.
-                    val ownClock = target.rtcLocal.takeIf { it.isFile }?.readBytes()
-                    if (!FolderCopies.cutOff(bytes, ownClock) && !(keepSlotSave && target.rtcLocal.isFile)) {
+            val name = target.stem + ".rtc"
+            readNamed(context, root, target.core, name, 4096)?.let { bytes ->
+                val mark = FolderCopies.mark(target.rtcLocal)
+                val ownClock = target.rtcLocal.takeIf { it.isFile }?.readBytes()
+                // slot.'s own never reached the folder, by the same test as for the save.
+                val last = lastSynced(files, root.toString(), target.core, name)
+                val uncopied = last != null && ownClock != null && !ownClock.contentEquals(bytes) &&
+                    FolderCopies.writtenSince(target.rtcLocal, syncPrint(files, target.core, name))
+                val ownSave = keepSlotSave || folderSave == null ||
+                    (!adopt && target.saveLocal.takeIf { it.isFile }?.readBytes().let { it != null && it.contentEquals(ownPrivate) })
+                when {
+                    // An empty file, or the beginning of slot.'s own, is a copy that was cut off.
+                    FolderCopies.cutOff(bytes, ownClock) -> {}
+                    uncopied && ownSave && digestOf(bytes) == last -> try {
+                        Log.i(TAG, "slot.'s own clock is newer than the folder's; copied again: ${target.core}/$name")
+                        writeSaf(context, root, target.core, name, ownClock!!, isState = false, own = mark)
+                    } catch (error: Exception) {
+                        Log.w(TAG, "slot.'s clock not sent back to the folder yet", error)
+                    }
+                    // The clock goes with the save in use.
+                    keepSlotSave && ownClock != null -> {}
+                    else -> {
+                        if (uncopied) {
+                            stage(File(guardRoot, "FolderBackups/${target.core}/${target.stem}.${System.currentTimeMillis()}.rtc"), ownClock!!)
+                        }
                         stage(target.rtcLocal, bytes)
+                        rememberSynced(files, root.toString(), target.core, name, bytes, FolderCopies.mark(target.rtcLocal))
                     }
                 }
+            }
         }
         // Geolith's NVRAM and memory card come from the folder only when
         // this device has none yet (the private copy is the live one), or
@@ -820,10 +841,11 @@ internal object RetroArchStorage {
         }
         if (target.savesTree != null && target.rtcLocal.isFile) {
             try {
+                val own = FolderCopies.mark(target.rtcLocal)
                 val data = target.rtcLocal.readBytes()
                 require(data.size in 1..4096) { "Invalid RTC size" }
                 writeSaf(context, target.savesTree, target.core,
-                    target.stem + ".rtc", data, isState = false)
+                    target.stem + ".rtc", data, isState = false, own = own)
             } catch (e: Exception) {
                 Log.e(TAG, "RetroArch RTC export failed for ${target.core}/${target.stem}", e)
                 failures.add("RTC sync failed (${target.core}): " + (e.message ?: "access denied"))
@@ -1775,7 +1797,7 @@ internal object RetroArchStorage {
     class TransferItem(val core: String, val file: File, val state: Boolean) {
         val name: String get() = file.name
         /** Taken before the file is read. A state's own file is the native side's export, not this one: the time counts. */
-        internal fun mark(): String? = if (name.endsWith(".srm")) FolderCopies.mark(file) else null
+        internal fun mark(): String? = if (name.endsWith(".srm") || name.endsWith(".rtc")) FolderCopies.mark(file) else null
     }
 
     /** What a transfer would do: files the folder lacks, has the same, or
@@ -1907,7 +1929,7 @@ internal object RetroArchStorage {
         }
         // What slot. leaves in the folder is what it saw last (issue #116).
         var before: ByteArray? = null
-        val printed = !createOnly && (name.endsWith(".srm") || name.endsWith(".state.auto"))
+        val printed = !createOnly && (name.endsWith(".srm") || name.endsWith(".rtc") || name.endsWith(".state.auto"))
         if (existing != null) {
             val old = read(context, existing, if (isState) MAX_STATE else MAX_SAVE)
             if (old.contentEquals(bytes)) {
