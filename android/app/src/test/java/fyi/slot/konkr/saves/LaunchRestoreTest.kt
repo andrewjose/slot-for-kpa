@@ -135,6 +135,11 @@ class LaunchRestoreTest {
         assertTrue(LaunchWindow.busy(false, 1_000L, late, frameSince = 2_000L))
         assertFalse(LaunchWindow.busy(false, 1_000L, late, frameSince = late - 16L)) // an ordinary frame
         assertFalse(LaunchWindow.busy(false, 0L, late, frameSince = 2_000L)) // no launch at all
+        // After a launch that never reached PLAYING, a stall on the shelf long after it is not that launch.
+        val stall = 1_000L + LaunchWindow.WINDOW_MS + 600_000L
+        assertFalse(LaunchWindow.busy(false, 1_000L, stall + 5_000L, frameSince = stall))
+        // A frame that was already running when the launch was prepared counts.
+        assertTrue(LaunchWindow.busy(false, 1_000L, late, frameSince = 900L))
         assertTrue(LaunchWindow.busy(true, 0L, 1_000L))
         assertFalse(LaunchWindow.busy(false, 0L, 1_000L))
         assertTrue(LaunchWindow.busy(false, 1_000L, 1_000L))

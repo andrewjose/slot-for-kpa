@@ -52,9 +52,12 @@ internal object LaunchWindow {
     /**
      * @param preparingAt `elapsedRealtime` of the last launch step (queued or prepared), 0 when none.
      * @param frameSince `elapsedRealtime` the GL thread entered the frame it is still in, 0 when it is in none. The
-     *   engine starts the core inside a frame, and a slow one must not look like a launch that failed.
+     *   engine starts the core inside a frame, and a slow one must not look like a launch that failed. Only a frame
+     *   that began within the window counts: after a launch that never reached PLAYING, [preparingAt] stays set, and
+     *   a slow frame much later (a stall on the shelf) is not that launch.
      */
     fun busy(playing: Boolean, preparingAt: Long, now: Long, windowMs: Long = WINDOW_MS, frameSince: Long = 0L): Boolean =
         playing || (preparingAt > 0L && now >= preparingAt &&
-            (now - preparingAt <= windowMs || (frameSince > 0L && now - frameSince >= LONG_FRAME_MS)))
+            (now - preparingAt <= windowMs ||
+                (frameSince > 0L && frameSince - preparingAt <= windowMs && now - frameSince >= LONG_FRAME_MS)))
 }
