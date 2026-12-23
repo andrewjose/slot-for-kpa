@@ -134,7 +134,9 @@ class CloudStatesRunTest {
         val lastEject = dav.requests.indexOfLast { it.startsWith("GET") && it.endsWith(".state.auto") }
         val firstManual = dav.requests.indexOfFirst { ".m-" in it }
         assertTrue("${dav.requests}", firstManual > lastEject)
-        assertEquals(1, dav.requests.count { it.startsWith("PROPFIND") })
+        // One listing for all of them; a game whose slots change is listed again just before that.
+        assertEquals(1, dav.requests.take(firstManual).count { it.startsWith("PROPFIND") })
+        assertEquals(2, dav.requests.count { it.startsWith("PROPFIND") })
     }
 
     @Test fun aLaunchBetweenTwoGamesEndsTheRunAndKeepsTheMarks() {
@@ -457,7 +459,7 @@ class CloudStatesRunTest {
         val b = Device(dav, "B", withManual = true)
         a.manual.put(".state", bytes("1"), 1_000)
         a.eject(g, "T1")
-        b.manual.put(".state", bytes("own"), 900)
+        b.manual.put(".state1", bytes("own"), 900)
         b.local.saves["$core/Zelda"] = "SAVE".toByteArray()
         dav.requests.clear()
         val r = b.states.pullFor(listOf(g))

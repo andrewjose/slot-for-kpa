@@ -77,6 +77,29 @@ class PruneTest(unittest.TestCase):
         for p in (live, new, manual):
             self.assertTrue(os.path.exists(p))
 
+    def test_everything_a_slot_table_names_is_kept(self):
+        """Round B: <stem>.slots names manual states (heads and history); none of them may go, however old."""
+        sdir = os.path.join(self.root, "slot-saves", "_states", "mGBA")
+        table = os.path.join(sdir, "Zelda.slots")
+        names, lines = [], ["slot-state-slots 1"]
+        for slot in range(2):
+            for n in range(3):
+                sha = "%d%d" % (slot, n) + "e" * 22
+                lines.append("%d\t%s\t1\tOdin\t%d" % (slot, sha, 9 - n))
+                for ext in (".state", ".state.meta", ".state.png"):
+                    p = os.path.join(sdir, "Zelda.m-" + sha + ext)
+                    write(p, b"m", mtime=1000 + n)
+                    names.append(p)
+        write(table, ("\n".join(lines) + "\n").encode(), mtime=1000)
+        kept_old = os.path.join(sdir, "Zelda.a-" + "0" * 24 + ".state")
+        kept_new = os.path.join(sdir, "Zelda.a-" + "1" * 24 + ".state")
+        write(kept_old, b"o", mtime=1000)
+        write(kept_new, b"n", mtime=2000)
+        drop = prune_versions.run(self.root, 1, True, True, io.StringIO())
+        self.assertEqual(drop, [kept_old])
+        for p in names + [table, kept_new]:
+            self.assertTrue(os.path.exists(p), p)
+
     def test_state_pictures_are_pruned_with_states_only(self):
         sdir = os.path.join(self.root, "slot-saves", "_states", "mGBA")
         old = os.path.join(sdir, "Zelda.p-" + "0" * 24 + ".png")

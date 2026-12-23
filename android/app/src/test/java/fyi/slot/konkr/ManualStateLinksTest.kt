@@ -53,4 +53,17 @@ class ManualStateLinksTest {
         assertEquals("2025-10-31_08-40-02", ManualStateLinks.stampFor(at,
             setOf("2025-10-31_08-40-00", "2025-10-31_08-40-01")))
     }
+
+    @Test fun aLinkFollowsItsMovedSlot() {
+        val links = mapOf(".state" to link("2026-10-01_00-00-00", 5L), ".state3" to link("2026-10-02_00-00-00", 6L))
+        val moved = ManualStateLinks.follow(ManualStateLinks.follow(links, ".state7", links[".state"], Seen(9L, 10L)), ".state", null, null)
+        assertEquals(mapOf(".state3" to links.getValue(".state3"), ".state7" to links.getValue(".state").copy(modified = 9L)), moved)
+        // At its new place it still counts as unchanged: the next launch makes no second Polaroid of it.
+        assertEquals(setOf(".state7"), ManualStateLinks.unchanged(moved, mapOf(".state7" to Seen(9L, 10L))))
+    }
+
+    @Test fun aStampSaysWhenItWasTaken() {
+        assertEquals(1_761_900_000_000L, ManualStateLinks.millisOf("2025-10-31_08-40-00"))
+        assertNull(ManualStateLinks.millisOf("yesterday"))
+    }
 }
