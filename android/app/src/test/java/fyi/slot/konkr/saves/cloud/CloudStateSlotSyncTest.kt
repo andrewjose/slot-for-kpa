@@ -711,6 +711,27 @@ class CloudStateSlotSyncTest {
         assertFalse(m.move(game, SlotMove(0, 3, sha("b"))))
     }
 
+    @Test fun theDeviceItselfRefusesASlotThatIsNoPolaroidOrWasChanged() {
+        val m = FakeManual()
+        fun refused() {
+            val before = m.slots.mapValues { sha256Hex(it.value) }
+            assertFalse(m.replace(game, sfx(0), file("new"), null, sha("new"), sha("a"), { true }, 0))
+            assertFalse(m.move(game, SlotMove(0, 3, sha("a"))))
+            assertEquals(before, m.slots.mapValues { sha256Hex(it.value) })
+        }
+        m.put(sfx(0), bytes("a"), 1_000_000, link = false)
+        refused()
+        m.import()
+        m.mtimes[sfx(0)] = 2_000_000 // written since
+        refused()
+        m.put(sfx(0), bytes("b"), 1_000_000, link = false) // other content with the old time and size
+        refused()
+        m.put(sfx(0), bytes("a"), 1_000_000)
+        m.put(sfx(3), bytes("taken"), 1_000_000)
+        assertFalse(m.move(game, SlotMove(0, 3, sha("a"))))
+        assertTrue(m.replace(game, sfx(0), file("new"), null, sha("new"), sha("a"), { true }, 0))
+    }
+
     // -- everything at once
 
     private class Cut : Error()

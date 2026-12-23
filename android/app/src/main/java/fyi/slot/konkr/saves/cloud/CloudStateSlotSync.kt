@@ -385,8 +385,6 @@ internal class ManualStateSync(
     /** What the server has of one game. */
     private class There(val serverBytes: Long, val states: List<SlotRemote>, val sidecars: Map<String, Pair<DavEntry, StateMeta>>) {
         val shas: Set<String> = states.mapTo(HashSet()) { it.sha }
-        private val keys = states.mapTo(HashSet()) { SlotDecide.key(it.sha) }
-        fun has(sha: String) = SlotDecide.key(sha) in keys
     }
 
     /** ST3: per game, the server's manual states (name and sidecar ETag) that were looked at and rightly not taken. */
