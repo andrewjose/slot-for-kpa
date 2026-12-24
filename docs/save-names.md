@@ -33,6 +33,15 @@ delete or move your file.
 
 No ROM file is ever renamed, moved or deleted by any of this.
 
+**Replacing a ROM with a new build.** Give the new file the same name and it goes on with the same save. Do it in the
+PC's ROM folder: every device then gets it. If you replace it on a device instead, ROM Sync leaves it alone and lists it
+under Needs You, because the PC still has the old one.
+
+**Known limit: renaming a ROM.** A ROM renamed on the PC is a new game for slot.: it starts with an empty save, and the
+save stays under the old name. The old file on the device is offered by Clean Up ROMs. Nothing is lost: rename the file
+back and the save is there again. Moving a ROM to another folder of the same
+system without renaming it is fine.
+
 ## For software engineers
 
 Up to 3.2.0 the save name came from a registry keyed by the ROM's address (on Android a document URI, a path-like

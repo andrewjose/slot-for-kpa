@@ -41,6 +41,16 @@ Details: `docs/cloud-states.md`, section 8.
 
 - **Skip games on one device:** a `.slotignore` file under `_devices\<device name>\` in the PC's ROM folder holds rules for that handheld only, for example no PS2 on a small one. Nothing is deleted, and the server needs no update.
 - **Clean Up ROMs** leaves a game whole when an ignore rule skips one of its files.
+
+### ROM Sync
+
+- **A ROM you changed or replaced on the device is never renamed or replaced unasked.** Before, Auto-sync, Sync and Set Up From Server renamed it ("Game (from odin3)") and put the server's older copy back under its name, so the save stayed with the old copy. Now both copies are left alone and the game is listed under **Library > ROM Sync > Sync Settings > Needs You**. To keep both, use Get in the Server Library; it says what happens and asks first.
+- A game you did not touch still follows the PC by itself.
+- When you keep both, this device's copy is uploaded only after you allowed uploads for that system. In a system where you chose "Keep on this device only" it stays on the device.
+- **Files of other emulators are not synced as ROMs:** saves and memory cards (`.sav`, `.eep`, `.sra`, `.mcd`, ...), states (`.ss1`, `.st0`, ...), cheats, patches (`.ips`, `.bps`, `.xdelta`, ...), `SAVEDATA/` and `PPSSPP_STATE/`. Copies already on the PC stay there. A `!` rule brings a kind back.
+- **A big ROM patched on the PC without changing its size is found** (over 64 MB). This works from the first check after the update on, for changes made after it.
+- **Sync This System** reads the server's list again when it is older than five minutes, and stops when it can't. Get still works with an old list.
+- Server: temp files left by a killed upload are removed at the next start.
 - **Fixed, Share GBA Saves:** after "Resume" at the question about a changed save in the folder, slot.'s save is copied to the folder again when you eject.
 
 Details: `docs/saves-export-backups.md`, section 5.

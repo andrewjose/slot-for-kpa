@@ -158,6 +158,27 @@ The server on the PC needs no update. The most important ones: 21d and 21f.
 [ ] 21e. Airplane mode, reopen slot. Expect: the row still says it is in effect.
 [ ] 21f. Delete the file, Get a PS2 game, pause it. Make the file again, Check
          Now. Expect: it leaves Transfers. Nothing on the handheld is removed.
+
+
+PART 4C: A ROM THAT DIFFERS ON THE HANDHELD AND ON THE PC
+
+[ ] 21g. Use a hack that is synced, its system on Auto-sync. On the handheld put
+         another build of it over the file, same name. Check Now.
+         Expect: "1 game differs on the server". The file keeps its name and
+         plays with its save. Library > ROM Sync > Sync Settings > Needs You (1)
+         lists it. No "(from <device>)" file anywhere.
+[ ] 21h. Tap it (Server Library opens), pick the game, Get.
+         Expect: it says the copy here gets a new name and starts without a
+         save. Cancel changes nothing. Get: both are there.
+[ ] 21i. Replace a hack in the PC's ROM folder instead, Check Now.
+         Expect: the handheld gets it by itself, same save.
+[ ] 21j. A PSP or PS2 .iso over 64 MB: Check Now once, then patch it on the PC
+         (same size), wait two minutes, Check Now. Expect: it downloads again,
+         once. A second Check Now downloads nothing.
+[ ] 21k. Put a file Test.sav beside your GBA ROMs, Check Now.
+         Expect: it is not uploaded and not counted as "new here".
+[ ] 21l. Server Library in airplane mode, Sync This System.
+         Expect: "Sync needs a new server list". Get of a missing game queues.
 [ ] 21g. Delete the file, Check Now.
          Expect: "No file on the PC", and PS2 is offered again.
 [ ] 21h. The other handheld, without a file: as before.

@@ -25,11 +25,11 @@ Let S be the server file (may be absent), L the local file (may be absent), B th
 |---|---|---|---|---|
 | yes | no | path in `removed-here` | REMOVED_HERE | skip |
 | yes | no | otherwise | MISSING | download |
-| yes | yes | size and hash equal | SAME | record base = hash (if none) |
+| yes | yes | size and hash equal | SAME | record base = hash (if none, or another one); app: `samp1` with another ETag than stored: UPDATED_ON_SERVER, or CONFLICT when touched here |
 | yes | yes | hash unknown on server (`null`), sizes equal | SAME_UNVERIFIED | nothing; recheck next run |
 | yes | yes | differ; B exists and L's hash == B | UPDATED_ON_SERVER | download, replace local |
-| yes | yes | differ; B exists and S's hash == B | CHANGED_HERE | conflict (keep both) |
-| yes | yes | differ; otherwise (no B, or both moved off B) | CONFLICT | conflict (keep both) |
+| yes | yes | differ; B exists and S's hash == B | CHANGED_HERE | the person decides; keep both when confirmed (section 6) |
+| yes | yes | differ; otherwise (no B, or both moved off B) | CONFLICT | the person decides; keep both when confirmed (section 6) |
 | no | yes | B exists | GONE_FROM_SERVER | nothing; listed in Clean Up "No longer on the server" (D6) |
 | no | yes | no B, path in `local-only` | LOCAL_ONLY | nothing |
 | no | yes | no B | NEW_HERE | upload (create-only), mode allowing (D4) |
@@ -104,6 +104,8 @@ Local sync index (app: `files/rom-sync/index.json`; CLI: `<dest>/.slot-roms/stat
 - Written atomically (temp + rename) after every finished file. A server address change (another server) clears every `base` (as Cloud Saves does on an account change), so nothing is treated as GONE_FROM_SERVER by mistake.
 
 ## 6. Conflicts (keep both, A13)
+**App, since 3.3.0:** only a plan the person confirms in the Server Library (Get, Sync This System) does what follows. In automatic passes, requests and Set Up From Server the game is NEEDS_YOU and nothing of it is renamed, fetched, replaced or uploaded. The copy is uploaded only as the first-upload answer (section 7) allows.
+
 A conflict keeps the server's copy at the original path on the device and keeps the device's copy under a new name, which is then pushed (create-only) so both exist everywhere:
 - **Single-file unit**: device copy renamed to `<stem> (from <device>).<ext>` in the same folder. If that name is taken: `<stem> (from <device> 2).<ext>`, then 3, and so on. A `(Disc N)` tag stays where it was, so `DiscGroups` still groups the renamed discs (`Game (Disc 1) (from odin3).chd` groups as `Game (from odin3)`).
 - **Sheet units** (cue/bin, gdi, m3u sets): renaming one file would break the sheet, so the device's whole set moves into a new folder beside it, `<folder>/<unit title> (from <device>)/`, keeping the members' relative layout (sheets reference relative paths, so nothing inside changes). If a member lies outside the sheet's folder, the conflict is not resolved automatically: the plan shows NEEDS_YOU ("move or rename this game's files by hand") and skips the unit.
