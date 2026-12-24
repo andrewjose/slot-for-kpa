@@ -18,14 +18,29 @@ BEFORE YOU INSTALL
 
 PART 1: YOUR EXISTING SAVES
 
-[ ] 1. Update over 3.2.0 (do not uninstall). Start each game you noted.
-       Expect: the same spot, and all its Polaroids.
+[ ] 1. Do this one with Cloud Saves on Automatic and Sync Save States on.
+       First, still on 3.2.0: play one of the noted games on B, take a Polaroid
+       there, let B sync. Leave slot closed on A meanwhile.
+       Now update A over 3.2.0 (do not uninstall) with Wi-Fi on, open slot and
+       wait until the scan and the sync are over. Start each game you noted,
+       above all the one from B.
+       Expect: the same spot (or the question about B's), and all of A's own
+       Polaroids. The sync starts only after the scan; a Sync Now before that
+       waits.
+[ ] 1a. Another device, or another game: update, and start a noted game at
+        once, before the scan has ended.
+        Expect: the same spot, and all its Polaroids.
 
 [ ] 1b. The game from two All Systems folders. Do NOT run Clean Up. Start it.
         Expect: the same spot, all its Polaroids. If it also had an older
         save, one notice "Kept another save", and that one is in Save Backups.
         Eject: the save is in the save folder under the plain name. Try one
         game with a save folder and one with saves inside slot.
+        Best with a game where you played BOTH copies on 3.2.0, the one in the
+        second folder last. Expect the place of the last one. With many copies
+        wait a few minutes after the update (slot compares them, 8 seconds in
+        each scan). Until a game is compared, two carts show; the one you start
+        goes on with its own save, and nothing of the other is lost.
 [ ] 1c. The same, but B already has a save of that game in the cloud.
         Expect: A asks at the sync (or at the start, if the save came down
         into the folder first). Neither save is overwritten before you answer.
@@ -39,11 +54,17 @@ PART 1: YOUR EXISTING SAVES
        Expect: games where only the coded save exists are cleaned. A game with
        both asks. Try each answer on a different game: USE THE CODE-NAME COPY,
        KEEP THE PLAIN COPY, KEEP BOTH. Then start the game: the progress you
-       chose. Nothing is deleted.
+       chose. slot may ask once more at the start, when the save folder has the
+       other save: neither is lost. Nothing is deleted.
        A game from step 1b is not offered here any more.
 
 [ ] 4. Move a ROM to another folder, let slot scan, start it.
        Expect: same spot, same Polaroids.
+
+[ ] 4b. "Tetris.gb" beside "Tetris.gba" (the same file name on two systems).
+        Expect: two saves; the second one you start is "Tetris [GBA]" (or
+        "[GB]") in the save folder. Known limit: start the one that has a save
+        in the cloud first.
 
 [ ] 5. The same file in two ROM folders.
        Expect: one cart, with its favorite star, label and core. Remove the
@@ -69,6 +90,7 @@ older or different one of the same game.
 [ ] 9. .ngf (Neo Geo Pocket, RACE). Same.
 [ ] 10. .srm: replace it WHILE the game runs, then eject.
         Expect: the replaced file is kept as <name>.srm.folder-<date>.
+        Once more with a .flash or .mcr: the same.
 [ ] 11. Play and eject several times with no outside change.
         Expect: never a question, no new .folder- files.
 
@@ -78,6 +100,9 @@ PART 3: TWO DEVICES AND THE CLOUD
 [ ] 12. Update A, let it sync and finish. Then update B and let it sync.
         Expect: no question while a slot is free; both end up with the same
         states in the same slots. No state missing.
+[ ] 12b. For a day: A on 3.3.0, B still on 3.2.0. Play the same game on both in
+         turn, Polaroids too.
+         Expect: progress carries on or it asks. No state missing on either.
 [ ] 13. After Clean Up on A only, sync B.
         Expect: it asks before anything replaces a save.
 [ ] 14. Overwrite a Polaroid on A (take an 11th). Sync A, then B.
@@ -104,6 +129,29 @@ PART 4: SD CARD FOLDER
         device. Starting a game says if its save folder can't be read. Put the
         card back: everything is as before.
 [ ] 21. With ROMs on the card and saves "with the ROMs": repeat step 4.
+
+
+PART 4B: IGNORE RULES FOR ONE DEVICE, KEPT ON THE PC
+
+The server on the PC needs no update. The most important ones: 21d and 21f.
+
+[ ] 21a. Library > ROM Sync > Sync Settings > Ignore Rules.
+         Expect: the first row is "PC list for <name>", "No file on the PC".
+[ ] 21b. On the PC make _devices\<name>\.slotignore in the ROM folder, with the
+         line /ps2/ in it. Open Ignore Rules again.
+         Expect: "1 rule(s) in effect". Tap it: the path and the rule.
+[ ] 21c. Test a Path: ps2/x.iso.
+         Expect: skipped, by a PC device rule.
+[ ] 21d. Check Now.
+         Expect: no PS2 downloads. Server Library shows PS2 games as HIDDEN. PS2
+         games already on the handheld are STILL THERE and play. Clean Up ROMs
+         offers none of them.
+[ ] 21e. Airplane mode, reopen slot. Expect: the row still says it is in effect.
+[ ] 21f. Delete the file, Get a PS2 game, pause it. Make the file again, Check
+         Now. Expect: it leaves Transfers. Nothing on the handheld is removed.
+[ ] 21g. Delete the file, Check Now.
+         Expect: "No file on the PC", and PS2 is offered again.
+[ ] 21h. The other handheld, without a file: as before.
 
 
 PART 5: FAST FORWARD SOUND (Odin 3; turn Fast Forward Sound On)

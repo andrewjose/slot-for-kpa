@@ -59,12 +59,20 @@ Coded names are not switched silently, because that would show another copy's pr
 - *Names.* A coded name that only the app's side gave (`Game [code]` with no save under it) becomes the plain name, unless a ROM with other content has that: then each version goes on under its own name.
 - *Files.* `.srm .rtc .nv .mcr .flash .ngf` of every core of the family, with their dates (two cores' saves are compared by date), the record of what two cores agreed on (`Saves/Shared`), and the cheats. A replaced file goes to `Saves/FolderBackups/<core>/Game.<ms>.<ext>` first. The "Game (SD)" files stay.
 - *slot.'s own files* go to the plain id (`Index::carry`). When the save that goes on is not the one last played (that was blank), `state-stale.once` is set. Another copy's Polaroids and its resume point are copied in as Polaroids while there are fewer than ten.
-- *Notes for Kotlin.* `Saves/TakenOver/<id>.tsv` (`save`, `name`, `states` lines) and `FolderSync/<core>/Game.taken-over` (`newer` or `ask`). `name` clears the cloud base: the server's save and this one, when they differ, are a question (NEVER_SYNCED), in both save-folder settings.
+- *Notes for Kotlin.* `Saves/TakenOver/<id>.tsv` (`save`, `name`, `states` lines) and `FolderSync/<core>/Game.taken-over` (`newer` or `ask`). `name` clears the cloud base: the server's save and this one, when they differ, are a question (NEVER_SYNCED). With a save folder the question may not come: until the game's first launch a sync reads the folder's file, which is still slot.'s own older copy. When the cloud has that same one, the sync records the base again, and the eject after the first launch sends the save that was taken over without a question. The older one is kept (`.folder-<date>`, Save Backups, the server's `_versions`).
 - *At the launch, with a save folder.* Nothing there: slot.'s goes there at eject. The file slot. last saw there: replaced, kept beside it as `.folder-<date>`. Anything else, one that a sync just downloaded, or one newer than the save that goes on (`ask`): the question. The note is dropped after the first launch that found a file.
 - *Order.* Copies and notes, files, rows (`SaveNames.tsv`), slot.'s own files. Cut off anywhere, it starts over. Not for a name that was launched (`.moved`), nor, at a scan, for the ROM launched last: it can be running.
 - `SaveNames.tsv` then says `Game (SD)` -> `Game`, so 3.2.0 finds the save too after going back.
 
 **Clean Up order in Rust:** set files under the target id aside and write the journal, switch the row, rename the files. A journal whose source name is still in a row was stopped before the switch: it is dropped, nothing was renamed.
+
+**No sync before the names are settled.** `RunControl.holdForNames` (from `onCreate`) makes every cloud run wait, and `namesDone` opens it: after `followSaveNames` of the first scan, or `settleNamesUnscanned` (the stored index) when there is no ROM folder, no access, a failed scan or an incomplete one that is not kept; in a `finally`; and by itself after 10 minutes. Automatic runs answer BUSY and come again after 5 s; Sync Now and the uploads after an eject wait and can be cancelled. Once in a process. A later pass takes the exclusive side of the same lock; when a run is under way it tries again after 10 s. Clean Up is refused until then. A file that a sync did write under a new id first (`moved_files::SYNCED`) no longer keeps the older ones away: they are put beside it (`Index::join`).
+
+**Neo Geo Pocket.** NeoPop and RACE are two save families, but 3.2.0 had one private id for the ROM: the files of the core that is not selected go to its own name first (`split_cores`).
+
+**After a Clean Up** where the coded save won, `RetroArchStorage.nameTaken` leaves the note of a takeover ("ask"): the save folder and slot.'s own storage can hold different saves then, and without it the launch would take the folder's. KEEP THE PLAIN COPY and KEEP BOTH never copy a file to slot.'s own storage that the plain name has in the save folder.
+
+**A save that was put there for the next launch follows the game** (`saves/DownloadedSave.kt`): with the ROMs, when the name's home is another folder by the time it is started.
 
 ### Deviations from the spec
 1. **`<id>.moved` note.** Written when an id got its files and at every first launch. Without it the losing copy's old private files would be brought in later, once the id has none (a guard is used up by one launch), and an old resume state could write an old save back. It also makes the rekey safe while a game runs, so there is **one call site** (on the scanner, both paths), not two.
@@ -84,9 +92,12 @@ Coded names are not switched silently, because that would show another copy's pr
 - Two copies whose names differ only in case are one entry in the library but have two private saves.
 - Saves "with the ROMs": of a ROM that is gone, Clean Up takes slot.'s private copy, not a file in that ROM's old folder.
 - A cloud state write cut off just before the update (`SaveCloud/states/replacing`) keeps the old id and is not ended.
-- Takeover: of identical copies that were both played, the one that was not last keeps only what fits: its save in Save Backups, its resume point and Polaroids while there is room (all stay on disk). A launch before the first scan ends knows only the started copy; the other one is then for Clean Up. The same when the first scan had no time to compare the copies.
+- Takeover: of identical copies that were both played, the one that was not last keeps only what fits: its save in Save Backups, its resume point and Polaroids while there is room (all stay on disk). A launch before the first scan ends knows only the started copy; the other one is then for Clean Up. Copies that a scan could not compare (no time left, or unreadable) wait: nothing of them is renamed until a later scan has compared them, or until one is started. Such a launch takes the started copy alone.
 - Takeover of a disc set: RetroArch's state files are copied to the new name; the cloud's states under "Set (folder)" stay there under that name.
-- Every taken over game that also has a cloud save asks once at the next sync, also when the cloud's is only the older one of this device.
+- A taken over game that also has a cloud save usually asks once at the next sync, also when the cloud's is only the older one of this device. With a save folder it may not ask in that last case ("Notes for Kotlin").
+- `Game.gb` and `Game.gba` (or `Game.nes` and `Game.fds`), neither started on this device yet: a save that a sync got for one of them is loaded by whichever is started first, and goes up as that one's after the eject. The older one stays in Save Backups and on the server.
+- Copies on a storage provider without file dates are compared again at every scan.
+- Clean Up with a coded and a plain save in two ROM folders: when the coded one was just downloaded and not started since, the choice goes on with slot.'s own copy of it; the downloaded one goes to Save Backups with the notice.
 - Going back to 3.2.0 and then to 3.3.0 again: resume states made in between stay under the old id.
 - A `.ccd`, `.mds` or lone `.m3u` image is never taken for identical: both show.
 - Two images above 64 MiB that differ only between the samples (16 for a CHD, whose header has checksums; 257 of 64 KiB for others) are taken for identical.
@@ -94,10 +105,10 @@ Coded names are not switched silently, because that would show another copy's pr
 - Two copies with **different** content (D4): an upload after an eject has the played copy's content hash. An upload that a later full sync makes has the hash of the copy that stands for the save. A wrong label only makes another device refuse the state.
 
 ### Tests
-- Rust: `save_names` (36), `moved_files` (3).
+- Rust: `save_names` (43), `moved_files` (3).
 - `slot-android` `library` (settings taken over), `slot-ui` `cart` (folder on the label and over a picture).
 - JVM: `RomCopiesTest`, `RomFoldersTest`, `LibraryGamesTest`, `SaveNameCleanupTest` (round B part), `FolderSaveChangeTest`, `CloudSyncTest` (second copy, cleaned up name), `ImportPlanTest`, `TakenOverTest`, page and notice tests.
-- Local only, not in the repo (`/home/claude/rbn-saf`, the real `RetroArchStorage` over a fake SAF tree): copies played in turn, with and without a resume point, Share GBA Saves, `.nv`, `.flash`; a failed copy; the home gone; a restore; a new first folder, empty or with a save; Clean Up into the other folder. `/home/claude/rbt-saf` adds the first launch after a takeover (157 checks: both Share GBA Saves settings, with and without a resume point, each extra file, a download before the launch).
+- Local only, not in the repo (`/home/claude/rbn-saf`, the real `RetroArchStorage` over a fake SAF tree): copies played in turn, with and without a resume point, Share GBA Saves, `.nv`, `.flash`; a failed copy; the home gone; a restore; a new first folder, empty or with a save; Clean Up into the other folder. `/home/claude/rbt-saf` adds the first launch after a takeover and after a Clean Up (205 checks: both Share GBA Saves settings, with and without a resume point, each extra file, a download before the launch).
 - **Not run on a device.** `AndroidSaves.keepOtherSaves` / `settle` / `settleTakenOver`, `RomFiles` and the calls in `MainActivity` are only compiled.
 
 ### To check on a device

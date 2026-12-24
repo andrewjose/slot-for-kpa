@@ -3,7 +3,7 @@
 ## STATE (2026-12-23)
 Proposed 3.3.0 (versionName still 3.2.0). Spec: SPEC.md. Integration branch: int/round-b.
 Built and merged: B1, B2, B3 (unified manual states), C, D (RT), G1, G2 (guided setup), section A as save names by file name (changes/NAMES.md), extra save files (changes/EXTRAS.md). Documentation done: see below. Nothing has been run on a device.
-Next: review of the merged result (diff against SPEC.md, section 0 guarantees, mixed-version and rollback), then a personal test APK on the owner's go; the owner tests with PLAYTEST.txt. No release without the owner's go.
+Next: a personal test APK on the owner's go (the final review and its fixes are in, see REVIEW-final.md); the owner tests with PLAYTEST.txt. No release without the owner's go.
 The larger same-named-ROM design is parked at e782059f (A1/A2 code on wp/rb-a1, wp/rb-a2).
 Docs: ../save-names.md, ../guided-setup.md, ../cloud-states.md (section 8), ../saves-export-backups.md (section 5), ../ff-audio-stretch.md, ../koko-mode-s.md (section 4), ../turnkey-notices.md (3.3.0), ../../CHANGELOG.md (v3.3.0, not released), PLAYTEST.txt.
 
@@ -25,7 +25,8 @@ Docs: ../save-names.md, ../guided-setup.md, ../cloud-states.md (section 8), ../s
 - 12-23: wp/rb-extras merged (changes/EXTRAS.md): a newer .nv/.mcr/.flash/.ngf in the save folder is used or asked about, and eject keeps a file it has not seen under a dated name. Its guard uses the private id, Clean Up forgets its records, and ROM Sync ignores the dated copies.
 - 12-23: DOC: toast inventory annotations fixed (ae3fd023), docs, CHANGELOG, PLAYTEST.txt. Docs commits carry [skip ci].
 - 12-23: a "Game (folder)" save of 3.2.0 is taken over by itself at the first scan or launch (save_names/takeover.rs, saves/TakenOver.kt; NAMES.md "Takeover"). keepOtherSaves keeps the .rtc with the save.
+- 12-23: final review (REVIEW-final.md) and its fixes: the cloud waits for the first name pass (F1), uncompared copies wait (F2), PLAYTEST.txt completed (F3), F4, F6, the scan loop of F8, F9's sentence. Then Clean Up Save Names and ROM removal traced end to end, six more fixes (C1-C4, R1, R2, same file). Local harness: /home/claude/rbt-saf/go.sh (3104 checks, with cleaned.kt). Toast keys follow the code again.
 
 ## KNOWN ISSUES (for the review)
 - A local tag v3.3.0 already exists from upstream (7cfc205a); origin has none. Mind it when tagging a release.
-
+- Open from the final review: F5 (a takeover that can't be written always says "free some space"), F7 (same file name on GB and GBA before either was started), pairs without file dates are compared at every scan, Clean Up with a just downloaded coded save in another ROM folder.

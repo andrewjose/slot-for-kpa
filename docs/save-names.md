@@ -23,6 +23,8 @@ anything.
 - If your save folder has a save of that game that slot. did not put there, slot. asks which one to use, and keeps the
   other. slot.'s own older copy is replaced, and kept beside it as `.folder-<date>`.
 - If the cloud has a different one (from another device, or an older one), the next sync asks. Nothing is overwritten.
+- If slot. has not yet compared the two copies, both show and nothing of them is changed, until a later scan or until
+  you start one.
 - If storage is full, the game does not start and slot. says why. Your saves are untouched; free some space and try again.
 
 **If you use saves "with the ROMs"** and the game is in two folders, the save lives in the first folder of your list.
@@ -57,6 +59,11 @@ Comparing file contents is I/O, so it is bounded: names first, then sizes, then 
    decide about data outside slot.: it leaves a note that makes the save folder question come up and clears the
    cloud's merge base, so that a differing cloud save is a conflict and not a fast-forward.
 
+   Cloud runs are held behind a gate until this is done once per process: a sync that ran first would write under the new
+   key and make the migration look finished. The gate opens on every way out of the scan (also none, failed, incomplete)
+   and by itself after 10 minutes. As a second line, files that a sync did write first are merged, not taken for a
+   finished migration.
+
 Trade-offs:
 - Two systems can share a save folder (Game Boy / Game Boy Color / GBA, and NES / Famicom Disk). The first one started
   keeps the plain name, the other gets a tag: `Tetris [GBA]`. Two devices that started them in opposite order disagree,
@@ -79,6 +86,9 @@ Trade-offs:
 | Clean Up | `saves/SaveNameCleanup.kt` |
 | Rekey after a scan, one-time notice | `MainActivity.followSaveNames` |
 | Takeover of "Game (folder)" | `crates/slot-android/src/save_names/takeover.rs`, `saves/TakenOver.kt`, `RetroArchStorage.takenOver` |
+| No cloud run before that | `RunControl.holdForNames` / `namesDone` (`saves/cloud/CloudCancel.kt`), `MainActivity.settleNamesUnscanned` |
+| A downloaded save follows the game to another home folder | `saves/DownloadedSave.kt` |
+| Save folder and slot. differ after a Clean Up: ask | `RetroArchStorage.nameTaken` |
 | One name for app and engine at a launch | `save_names::launch` / `launched` |
 
 - `private_id = sha256("slot-save-name\n" + family + "\n" + save stem)`; it replaces `sha256(ROM URI)`.
@@ -97,7 +107,11 @@ Trade-offs:
 **Known issues and limits.**
 - Takeover: details, order of steps and limits are in [NAMES.md](round-b-spec/changes/NAMES.md). In short: of two
   identical copies that were both played, the last one goes on and the other's save is in Save Backups; a taken over
-  game that has a cloud save asks once.
+  game that has a cloud save usually asks once (with a save folder not when the cloud has slot.'s own older copy).
+- The same file name on Game Boy and GBA (or NES and Disk System) is one save until one of the two is started on the
+  device: a cloud save of one can be loaded by the other. The older one stays in Save Backups and on the server.
+- A takeover that can't be written (any storage error) stops the launch with "free some space", also when the cause is
+  another one.
 - Two files identical at every sample but different elsewhere, above 64 MiB, count as identical.
 - A `.ccd`, `.mds` or lone `.m3u` image is never taken for identical, so both copies show.
 - Names that differ only in case are one library entry but two private saves.
@@ -107,7 +121,7 @@ Trade-offs:
 - `keepOtherSaves`, `RomFiles` and the `MainActivity` hooks have only been compiled.
 
 Tests: Rust `save_names` (with the takeover), `moved_files`, `library`, `cart`; JVM `RomCopiesTest`, `RomFoldersTest`, `LibraryGamesTest`,
-`SaveNameCleanupTest`, `TakenOverTest`, `FolderSaveChangeTest`, `CloudSyncTest`.
+`SaveNameCleanupTest`, `TakenOverTest`, `DownloadedSaveTest`, `CloudCancelTest` (the gate), `FolderSaveChangeTest`, `CloudSyncTest`.
 
 Spec and build notes: [round-b-spec/changes/NAMES-SPEC.md](round-b-spec/changes/NAMES-SPEC.md),
 [NAMES.md](round-b-spec/changes/NAMES.md).

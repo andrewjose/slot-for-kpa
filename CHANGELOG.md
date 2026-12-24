@@ -18,6 +18,11 @@ One save per file name, the same Polaroid slots on every device, and Set Up From
 
 Details: `docs/save-names.md`.
 
+- After the update, Cloud Saves waits for the first scan of your games, so that nothing is synced under a name that is not settled yet. Sync Now waits too, and can be cancelled.
+- Neo Geo Pocket: the resume point and Polaroids of both cores (NeoPop and RACE) come along.
+- Clean Up Save Names: "Keep the Plain Copy" keeps the plain save also when only the save folder has it, and slot. asks at the next start when the save folder and slot. have different saves. A game whose sync was paused stays paused.
+- Saves with the ROMs: a save that was downloaded comes along when you move the game's ROM to another folder before you start it.
+
 ### Save states
 
 - **A Polaroid keeps its slot on every device:** overwrite a state on one device and the same slot follows on the others. The state it replaces stays on your server. Deleting a state on one device still leaves it on the others.
@@ -31,6 +36,10 @@ Details: `docs/cloud-states.md`, section 8.
 - **Neo Geo and Neo Geo Pocket saves from another device are no longer overwritten.** A newer `.nv`, `.mcr`, `.flash` or `.ngf` file in your save folder is used, or slot. asks which to keep. The other one is kept.
 - **A save that changes in your save folder while you play is kept** when you eject, for every system, as `<file>.folder-<date>` (not the `.rtc` clock file).
 - **ROM Sync ignore rules (side effect):** `*.folder-*`, `*.before-transfer-*` and `*.slot-*` are now ignored on the device, so slot.'s copies of saves are not uploaded as ROMs. A real ROM with one of these in its name is not synced either, unless a `!` rule brings it back.
+
+- **Skip games on one device:** a `.slotignore` file under `_devices\<device name>\` in the PC's ROM folder holds rules for that handheld only, for example no PS2 on a small one. Nothing is deleted, and the server needs no update.
+- **Clean Up ROMs** leaves a game whole when an ignore rule skips one of its files.
+- **Fixed, Share GBA Saves:** after "Resume" at the question about a changed save in the folder, slot.'s save is copied to the folder again when you eject.
 
 Details: `docs/saves-export-backups.md`, section 5.
 
