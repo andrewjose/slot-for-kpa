@@ -57,9 +57,9 @@ class CloudSyncReviewTest {
         val indexFile = File(tmp.newFolder(), "index.tsv")
         var index: SaveIndex = SaveIndex.open(indexFile)
         val markers = ArrayList<String>()
-        var onMarker: () -> Unit = {}
-        val restore = SaveRestore(backups, locator, NoSaveEvents) { g, l, _ ->
-            onMarker()
+        var onMarked: (List<SaveKey>) -> Unit = {}
+        val restore = SaveRestore(backups, locator, NoSaveEvents) { g, l, keys ->
+            onMarked(keys)
             // what the folder holds when the adopt marker is written
             markers.add(l.store.read(l.path(g.primaryKey))?.let { String(it) } ?: "<none>")
         }
@@ -385,6 +385,78 @@ class CloudSyncReviewTest {
         assertTrue("an old one from the folder the saves moved to", shared("S0", s1, moved = true))
         assertFalse("the other core's, played offline", shared("S2", s1, moved = true, unsentOther = true, latestOther = "S2"))
         assertFalse("not moved: changed outside slot., the player's own", shared("S9", s1, moved = false))
+    }
+
+    // --- A2: Nestopia's Disk System saves --------------------------------------------------------------------
+
+    @Test fun a2ADiskSystemSaveOfNestopiaIsSyncedAndACartridgesStaysAsItWas() {
+        val dev = Device()
+        val disk = dev.addGame("Disk.fds", "Nestopia")
+        val cart = dev.addGame("Cart.nes", "Nestopia")
+        dev.local("DISK-1", g = disk, ext = "sav")
+        dev.local("CART-1", g = cart)
+        dev.done(dev.syncAll(confirmed = true))
+        assertEquals("DISK-1", dev.remoteText(disk, "sav"))
+        dev.now += 60_000
+        dev.remote("DISK-2", g = disk, ext = "sav")
+        dev.remote("CART-2", g = cart)
+        for (g in listOf(disk, cart)) assertTrue(dev.sync.launchCheck(g, waitForCloud = true) is LaunchCheck.Pulled)
+        assertEquals("DISK-2", dev.localText(disk, "sav"))
+        assertEquals("CART-2", dev.localText(cart))
+        // The states a cartridge already has in the cloud still go with its save.
+        val cartSha = sha256Hex("CART-2".toByteArray())
+        assertEquals(cartSha, StatePairing.combine("Nestopia", mapOf("srm" to "CART-2".toByteArray())))
+        assertFalse(cartSha == StatePairing.combine("Nestopia", mapOf("srm" to "CART-2".toByteArray(), "sav" to byteArrayOf(1))))
+    }
+
+    @Test fun a2AnotherEmulatorsSavBesideARomIsNotASave() {
+        val index = LibraryIndex(listOf(testGame("Game.gba", "mGBA"), testGame("Disk.fds", "Nestopia")))
+        assertNull(index.matchLoose("Game.sav"))
+        assertEquals("Disk", index.matchLoose("Disk.sav")!!.games.single().saveStem)
+    }
+
+    // --- D1: a new clock is no new save ----------------------------------------------------------------------
+
+    @Test fun d1ADownloadOfTheClockAloneDoesNotTouchTheSave() {
+        for (kind in listOf(SaveLocationKind.PRIVATE_ONLY, SaveLocationKind.FOLDER)) {
+            val dev = Device(kind = kind)
+            val store = dev.locator.map.getValue(dev.game.uri).store as MemorySaveStore
+            store.put(dev.localPath(), "SAVE".toByteArray(), t0)
+            store.put(dev.localPath(ext = "rtc"), "clock 0".toByteArray(), t0)
+            dev.done(dev.syncAll(confirmed = true))
+            dev.now += 60_000
+            store.now = dev.now
+            dev.remote("clock B", ext = "rtc")
+            val marked = ArrayList<List<SaveKey>>()
+            dev.onMarked = { marked.add(it) }
+            assertEquals(listOf(dev.game.key("rtc")), dev.done(dev.syncAll()).pulled)
+            assertEquals("clock B", String(store.bytes(dev.localPath(ext = "rtc"))!!))
+            assertEquals("not written again", t0, store.mtime(dev.localPath()))
+            // Without a save folder the marker sets the resume point aside: only for another save.
+            assertEquals("$kind", if (kind == SaveLocationKind.PRIVATE_ONLY) listOf("rtc") else listOf("srm", "rtc"), marked.single().map { it.ext })
+        }
+    }
+
+    // --- E1: no part of a save at a launch ---------------------------------------------------------------------
+
+    @Test fun e1AFileThatCantBeDownloadedFailsTheRestore() {
+        for ((core, file, exts) in listOf(Triple("Gambatte", "Clock.gbc", listOf("srm", "rtc")), Triple("Geolith", "Fight.neo", listOf("nv", "mcr")))) {
+            val dev = Device()
+            val g = dev.addGame(file, core)
+            for (ext in exts) dev.remote("cloud $ext", g = g, ext = ext)
+            fun run() = CloudMissingSave(dev.dav, dev.index).run(g, dev.locator, emptyList(), dev.restore, askNetwork = true, recordBase = true) { MissingAnswer.USE }
+            dev.dav.fail = { method, path -> if (method == "GET" && path.endsWith(exts[1])) DavFailure.ServerError(500) else null }
+            assertTrue(run() is CloudMissingSave.Result.Failed)
+            for (ext in exts) assertNull(dev.localText(g, ext))
+            assertNull(dev.base(g.key(exts[0])))
+            dev.dav.fail = { _, _ -> null }
+            assertEquals(exts, (run() as CloudMissingSave.Result.Restored).keys.map { it.ext })
+        }
+        // No clock in the cloud is no failure.
+        val dev = Device()
+        dev.remote("SAVE")
+        val r = CloudMissingSave(dev.dav, dev.index).run(dev.game, dev.locator, emptyList(), dev.restore, askNetwork = true, recordBase = true) { MissingAnswer.USE }
+        assertEquals(listOf("srm"), (r as CloudMissingSave.Result.Restored).keys.map { it.ext })
     }
 
     // --- B1: games whose save is not an .srm ------------------------------------------------------------------

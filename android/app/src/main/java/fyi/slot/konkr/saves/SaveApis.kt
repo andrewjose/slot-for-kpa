@@ -92,7 +92,10 @@ internal interface SaveSource {
     /** The newest copy this source has for the game of [key] (core + stem; ext ignored), or null. */
     fun latest(key: SaveKey): Candidate?
 
-    /** All files of [candidate] by extension ("srm" -> bytes, "rtc" -> bytes, ...). Empty when gone. */
+    /**
+     * All files of [candidate] by extension ("srm" -> bytes, "rtc" -> bytes, ...). Empty when gone. Throws when one of
+     * them is there and could not be had: a part of a save is never restored.
+     */
     fun fetch(candidate: Candidate): Map<String, ByteArray>
 }
 

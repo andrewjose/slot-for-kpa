@@ -4,6 +4,7 @@ import fyi.slot.konkr.saves.Candidate
 import fyi.slot.konkr.saves.SaveKey
 import fyi.slot.konkr.saves.SaveKinds
 import fyi.slot.konkr.saves.SaveSource
+import java.io.IOException
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -86,6 +87,7 @@ internal class CloudSource(
         val out = LinkedHashMap<String, ByteArray>()
         for (ext in SaveKinds.extsFor(candidate.key.core)) {
             val r = dav.get(CloudLayout.file(candidate.key.withExt(ext)), SaveKinds.MAX_SAVE)
+            if (r is DavFailure && r !is DavFailure.NotFound && r !is DavFailure.TooLarge) throw IOException("the .$ext could not be downloaded")
             if (r is DavOk) {
                 val bytes = r.value.bytes
                 if (bytes.isNotEmpty() && bytes.size <= SaveKinds.MAX_SAVE) out[ext] = bytes

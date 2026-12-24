@@ -42,6 +42,7 @@ import fyi.slot.konkr.ui.NoticeKind
 import fyi.slot.konkr.saves.cloud.WebDavApi
 import fyi.slot.konkr.saves.cloud.WebDavClient
 import fyi.slot.konkr.saves.sha256Hex
+import java.io.IOException
 import java.net.URI
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
@@ -1097,11 +1098,13 @@ internal class CloudMissingSave(
             val out = LinkedHashMap<String, ByteArray>()
             for (ext in SaveKinds.extsFor(candidate.key.core)) {
                 val r = client.get(CloudLayout.file(candidate.key.withExt(ext)), SaveKinds.MAX_SAVE)
+                // E1: a file that could not be had is not "no such file": the game would start with a part of its save.
+                if (r is DavFailure && r !is DavFailure.NotFound && r !is DavFailure.TooLarge) throw IOException("the .$ext could not be downloaded")
                 if (r is DavOk) {
                     val bytes = r.value.bytes
                     // 3.0.20 (F): a "sha256-" ETag must match the bytes; a file that does not is not used.
                     val want = CloudLayout.shaFromEtag(r.value.etag)
-                    if (want != null && want != sha256Hex(bytes)) continue
+                    if (want != null && want != sha256Hex(bytes)) throw IOException("the .$ext does not match the server's checksum")
                     if (bytes.isNotEmpty() && bytes.size <= SaveKinds.MAX_SAVE) {
                         out[ext] = bytes
                         fetched[ext] = Fetched(bytes, r.value.etag)

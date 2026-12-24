@@ -19,8 +19,9 @@ internal sealed class RestoreResult {
  * @param adoptMarker writes WP5's marker for the game ("the next launch uses the folder's
  *   save"): for FOLDER/WITH_ROMS `RetroArchStorage.adoptMarker(files, uri, core)`, for
  *   PRIVATE_ONLY it writes the private copy's state-stale marker (`markStateStale`) instead.
- *   It receives the location so it can tell which, and the keys written (only those extras
- *   are adopted at the next launch). Called after ALL the files are in place.
+ *   It receives the location so it can tell which, and the keys that are in place now (only those extras
+ *   are adopted at the next launch); for PRIVATE_ONLY only the ones that were not there before. Called after ALL
+ *   the files are in place.
  */
 internal class SaveRestore(
     private val backups: BackupsApi,
@@ -42,7 +43,7 @@ internal class SaveRestore(
         val fetched = try {
             source.fetch(candidate)
         } catch (e: Exception) {
-            emptyMap<String, ByteArray>()
+            return RestoreResult.Failed("the copy could not be read: ${e.message ?: e.javaClass.simpleName}")
         }
         val allowed = SaveKinds.extsFor(game.core)
         val files = LinkedHashMap<String, ByteArray>()
@@ -68,19 +69,31 @@ internal class SaveRestore(
         }
 
         val written = ArrayList<SaveKey>()
+        val changed = ArrayList<SaveKey>()
         for ((ext, bytes) in files) { // srm first (extsFor order)
             val key = game.key(ext)
+            // D1: a download passes the .srm that is here along with a new clock. A file that is right is not written again.
+            val same = try {
+                location.store.read(location.path(key))?.contentEquals(bytes) == true
+            } catch (e: Exception) {
+                false
+            }
+            if (same) {
+                written.add(key)
+                continue
+            }
             // A failed write puts the file's previous content back (no cut-off save is left).
             val error = SaveWrites.replace(location, key, bytes)
             if (error != null) {
-                return RestoreResult.Failed("could not write ${key.fileName}: $error", partial = written.isNotEmpty())
+                return RestoreResult.Failed("could not write ${key.fileName}: $error", partial = changed.isNotEmpty())
             }
             written.add(key)
+            changed.add(key)
         }
 
         var warning: String? = (outcome as? BackupOutcome.Created)?.warning
         try {
-            adoptMarker(game, location, written.toList())
+            adoptMarker(game, location, if (location.kind == SaveLocationKind.PRIVATE_ONLY) changed.toList() else written.toList())
         } catch (e: Exception) {
             val w = "the restored save may not be picked up on the next launch: ${e.message}"
             warning = if (warning == null) w else "$warning; $w"

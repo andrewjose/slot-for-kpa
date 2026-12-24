@@ -453,8 +453,10 @@ internal class AndroidSaves(
                     RetroArchStorage.adoptMarkerContent(srm, written.map { it.ext }),
                 )
             }
-            SaveLocationKind.PRIVATE_ONLY ->
+            // D1: the resume point is older than another save, not than another clock.
+            SaveLocationKind.PRIVATE_ONLY -> if (written.any { it.ext in SaveKinds.mainExts(game.core) }) {
                 RetroArchStorage.markStateStale(filesDir, id, game.core)
+            }
         }
     }
 
