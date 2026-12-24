@@ -66,8 +66,9 @@ internal interface SaveLocator {
  * One available copy of a game's save.
  *
  * @property source the [SaveSource.name] that produced it ("mirror", "backup", later "cloud").
- * @property key identifies the game (core + stem; the extension is the primary "srm").
- * @property sha256 content hash of the primary (srm) file.
+ * @property key identifies the game (core + stem) and its main file: "srm", or for a core that writes none the first
+ *   of [SaveKinds.mainExts] the copy has.
+ * @property sha256 content hash of that main file, "" when unknown.
  * @property mtime when that copy was made or last changed, milliseconds, 0 unknown.
  * @property size size of the primary file.
  * @property ref opaque handle only the producing [SaveSource] understands (a backup folder id, a remote path).
@@ -155,6 +156,14 @@ internal data class BackupInfo(
 ) {
     val manual: Boolean get() = reason == BackupReason.MANUAL
     val totalSize: Long get() = files.sumOf { it.size }
+
+    /** The game's main save file in this backup ([SaveKinds.mainExts]); null: it holds none. */
+    val main: BackupFile? get() = SaveKinds.mainExts(id.core).firstNotNullOfOrNull { ext -> files.firstOrNull { it.ext == ext } }
+
+    /** What restores this backup ([BackupSource]); null when it holds no save. */
+    fun candidate(label: String): Candidate? = main?.let {
+        Candidate(BackupSource.NAME, SaveKey(id.core, id.stem, it.ext), it.sha256, createdMs, it.size, id.path, label)
+    }
 }
 
 /** Result of asking for a backup before something changes a save. */

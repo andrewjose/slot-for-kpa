@@ -228,46 +228,27 @@ internal object PreviousSave {
 
     /**
      * The newest [BackupReason.CLOUD] backup (not the private-copy twin) with a main save that
-     * differs from [currentSha] (the save the game has now), or null. [list] is newest first.
+     * differs from [current] (the save files the game has now, extension -> sha256), or null. [list] is newest first.
      */
-    fun pick(list: List<BackupInfo>, currentSha: String?): BackupInfo? =
+    fun pick(list: List<BackupInfo>, current: Map<String, String>): BackupInfo? =
         list.asSequence()
             .filter { it.reason == BackupReason.CLOUD && !it.privateCopy }
             .firstOrNull { info ->
-                val srm = info.files.firstOrNull { it.ext == SaveKinds.PRIMARY_EXT }
-                srm != null && srm.sha256 != currentSha
+                info.files.any { it.ext in SaveKinds.mainExts(info.id.core) && it.sha256 != current[it.ext] }
             }
 
-    /** The sha256 of the game's main save as it is now (folder first), or null. */
-    fun currentSha(game: LibraryGame, locator: SaveLocator): String? = try {
-        val location = locator.location(game)
-        if (location == null) {
-            null
-        } else {
-            CurrentSave.read(game, location, preferPrivate = false, only = setOf(SaveKinds.PRIMARY_EXT))[SaveKinds.PRIMARY_EXT]
-                ?.let { sha256Hex(it) }
-        }
+    /** The sha256 of each of the game's save files as they are now (folder first). */
+    fun current(game: LibraryGame, locator: SaveLocator): Map<String, String> = try {
+        locator.location(game)?.let { location ->
+            CurrentSave.read(game, location, preferPrivate = false, only = SaveKinds.mainExts(game.core).toSet()).mapValues { sha256Hex(it.value) }
+        }.orEmpty()
     } catch (e: IOException) {
-        null
+        emptyMap()
     }
 
     /** What [restore] would put back for [game], without changing anything (for the question). */
     fun find(game: LibraryGame, backups: BackupsApi, locator: SaveLocator): BackupInfo? =
-        pick(backups.list(game), currentSha(game, locator))
-
-    /** The [Candidate] for [info] (a [BackupSource] reference, as the Save Backups menu builds it). */
-    fun candidate(game: LibraryGame, info: BackupInfo, label: String): Candidate? {
-        val srm = info.files.firstOrNull { it.ext == SaveKinds.PRIMARY_EXT } ?: return null
-        return Candidate(
-            source = BackupSource.NAME,
-            key = game.primaryKey,
-            sha256 = srm.sha256,
-            mtime = info.createdMs,
-            size = srm.size,
-            ref = info.id.path,
-            label = label,
-        )
-    }
+        pick(backups.list(game), current(game, locator))
 
     /**
      * Puts back [expected] (what the player confirmed; re-checked so a newer download in between
@@ -284,7 +265,7 @@ internal object PreviousSave {
     ): Result {
         val now = find(game, backups, locator) ?: return Result.NoPrevious
         if (now.id != expected.id) return Result.Failed("the saves changed meanwhile; open it again")
-        val candidate = candidate(game, now, "save from before the cloud download")
+        val candidate = now.candidate("save from before the cloud download")
             ?: return Result.NoPrevious
         return when (val r = restore.restore(game, candidate, source)) {
             is RestoreResult.Done -> Result.Done(now, r.warning)

@@ -51,8 +51,10 @@ internal class SaveRestore(
             if (bytes.isEmpty() || bytes.size > SaveKinds.MAX_SAVE) continue
             files[ext] = bytes
         }
-        val srm = files[SaveKinds.PRIMARY_EXT] ?: return RestoreResult.Failed("the copy has no save file")
-        if (candidate.sha256.isNotEmpty() && sha256Hex(srm) != candidate.sha256) {
+        // A clock alone is no save; the extras of a core that writes no .srm are.
+        if (SaveKinds.mainExts(game.core).none { it in files }) return RestoreResult.Failed("the copy has no save file")
+        val main = files[candidate.key.ext] ?: return RestoreResult.Failed("the copy changed since it was listed")
+        if (candidate.sha256.isNotEmpty() && sha256Hex(main) != candidate.sha256) {
             return RestoreResult.Failed("the copy changed since it was listed")
         }
 

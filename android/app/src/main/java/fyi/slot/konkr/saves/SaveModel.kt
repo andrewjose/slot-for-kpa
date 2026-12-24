@@ -91,6 +91,12 @@ internal object SaveKinds {
         else -> emptyList()
     }
 
+    /**
+     * The files that ARE a game's save, the first one it has being its main one: the SRAM, then the core's extras. The
+     * Neo Geo and Neo Geo Pocket cores write their extras only and no .srm. The clock (.rtc) is never one.
+     */
+    fun mainExts(core: String): List<String> = listOf(PRIMARY_EXT) + extraSaveExts(core)
+
     /** All extensions a game of [core] can have: srm, rtc, then the extras. */
     fun extsFor(core: String): List<String> = listOf("srm", "rtc") + extraSaveExts(core)
 

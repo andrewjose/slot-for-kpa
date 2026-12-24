@@ -103,11 +103,9 @@ internal class LaunchRestoreEvents(
 ) : SaveEvents {
     override fun beforeLaunch(game: LibraryGame): LaunchDecision {
         val location = locator.location(game) ?: return LaunchDecision.Proceed
-        val primary = game.primaryKey
-        val folderPath = location.path(primary)
-        val hasFolder = location.store.stat(folderPath)?.let { !it.isDir && it.size > 0 } ?: false
-        val priv = File(location.privateDir, primary.fileName)
-        val hasPrivate = priv.isFile && priv.length() > 0
+        val names = SaveKinds.mainExts(game.core).map { game.key(it).fileName }
+        val hasFolder = names.any { name -> location.store.stat(location.path(name))?.let { !it.isDir && it.size > 0 } ?: false }
+        val hasPrivate = names.any { File(location.privateDir, it).run { isFile && length() > 0 } }
         return LaunchRestore.decide(game, hasFolder, hasPrivate, sources)
     }
 }

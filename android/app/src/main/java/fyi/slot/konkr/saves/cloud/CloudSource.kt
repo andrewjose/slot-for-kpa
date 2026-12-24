@@ -30,8 +30,9 @@ internal sealed class RemoteCheck {
  * [SaveSource] "cloud" over [dav]. [enabled] is the Sync ON/OFF setting: when off, [latest]
  * answers null without any network request.
  *
- * [latest] is a single PROPFIND depth 0 (WebDavApi.stat) on `slot-saves/<Core>/<stem>.srm`
- * through `dav.withTimeouts(LAUNCH_CHECK)`, so a launch never waits more than about 2 s for it.
+ * [latest] is a single request through `dav.withTimeouts(LAUNCH_CHECK)`, so a launch never waits more than about 2 s
+ * for it: a PROPFIND depth 0 (WebDavApi.stat) on `slot-saves/<Core>/<stem>.srm`, or for a core with extra save files
+ * (which may write no .srm at all) a listing of the core's folder ([checkSave]).
  * Empty files and files over [SaveKinds.MAX_SAVE] are not offered. The candidate's sha256 is
  * known only when the server's ETag carries it (`"sha256-<hex>"`); otherwise it is "" and
  * SaveRestore skips its "changed since listed" check.
@@ -56,13 +57,28 @@ internal class CloudSource(
         }
     }
 
+    /** The main save file of the game of [key] on the server ([SaveKinds.mainExts]) and what the look at it found. */
+    fun checkSave(key: SaveKey): Pair<SaveKey, RemoteCheck> {
+        val primary = key.withExt(SaveKinds.PRIMARY_EXT)
+        val exts = SaveKinds.mainExts(key.core)
+        if (exts.size == 1 || !CloudLayout.syncable(primary)) return primary to check(primary)
+        return when (val r = launchDav.propfind(CloudLayout.coreDir(key.core), 1)) {
+            is DavOk -> {
+                val files = r.value.filter { !it.isDir && it.size != 0L }.associateBy { it.name }
+                exts.firstNotNullOfOrNull { ext -> files[key.withExt(ext).fileName]?.let { key.withExt(ext) to RemoteCheck.Found(it) } }
+                    ?: (primary to RemoteCheck.Absent)
+            }
+            is DavFailure.NotFound -> primary to RemoteCheck.Absent
+            is DavFailure -> primary to RemoteCheck.Unreachable(r)
+        }
+    }
+
     override fun latest(key: SaveKey): Candidate? {
         if (!enabled()) return null
-        val primary = key.withExt(SaveKinds.PRIMARY_EXT)
-        val found = check(primary) as? RemoteCheck.Found ?: return null
-        val entry = found.entry
+        val (main, look) = checkSave(key)
+        val entry = (look as? RemoteCheck.Found)?.entry ?: return null
         if (entry.size == 0L || entry.size > SaveKinds.MAX_SAVE) return null
-        return candidateOf(primary, entry)
+        return candidateOf(main, entry)
     }
 
     override fun fetch(candidate: Candidate): Map<String, ByteArray> {

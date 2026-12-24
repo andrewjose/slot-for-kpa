@@ -785,7 +785,8 @@ internal object CloudUiText {
             if (here == null) "No save here" else (if (here.second > 0) "Saved ${time(here.second)}" else "Saved: time unknown") + " · ${sizeText(here.first)}")
 
     fun copyCard(c: fyi.slot.konkr.saves.cloud.SaveCopy, time: (Long) -> String): List<String> = listOf(
-        if (c.current) "CLOUD (current)" else "OLDER CLOUD COPY" + (c.device?.let { " (from $it)" } ?: ""),
+        (if (c.current) "CLOUD (current)" else "OLDER CLOUD COPY" + (c.device?.let { " (from $it)" } ?: "")) +
+            if (c.ext in SaveKinds.SAVE_EXTS - SaveKinds.PRIMARY_EXT) " .${c.ext}" else "",
         (if (c.savedMs > 0) "Saved ${time(c.savedMs)}" else "Saved: time unknown") + " · ${sizeText(c.size)}",
     )
 
@@ -1083,12 +1084,11 @@ internal class CloudMissingSave(
         override val name: String = CloudSource.NAME
 
         override fun latest(key: SaveKey): Candidate? {
-            val primary = key.withExt(SaveKinds.PRIMARY_EXT)
-            val r = check.check(primary)
+            val (main, r) = check.checkSave(key)
             lastCheck = r
             val entry = (r as? RemoteCheck.Found)?.entry ?: return null
             if (entry.size == 0L || entry.size > SaveKinds.MAX_SAVE) return null
-            return CloudSource.candidateOf(primary, entry)
+            return CloudSource.candidateOf(main, entry)
         }
 
         override fun fetch(candidate: Candidate): Map<String, ByteArray> {

@@ -82,7 +82,7 @@ class CloudSlotPagesTest {
     @Test fun theCopiesPageHandsTheSlotOn() {
         val state = CloudPages.Copies(game)
         val table = SlotTable.EMPTY.withHead(entry(1, 1)).withHead(entry(3, 1))
-        state.lists = CloudPages.Copies.Lists(null, emptyList(), 0, listOf(manual(1), manual(2)), null, table)
+        state.lists = CloudPages.Copies.Lists(emptyList(), emptyList(), 0, listOf(manual(1), manual(2)), null, table)
         val p = CloudPages.copies(state, "Odin", t, { false }, {}, {}, { c, slot -> done.add("${c.meta!!.sha256.take(1)} $slot") })
         sound(p) // the same state in two slots: two rows with keys of their own
         assertEquals(4, p.content().rows.size)

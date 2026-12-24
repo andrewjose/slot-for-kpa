@@ -666,7 +666,16 @@ internal object RetroArchStorage {
                 try {
                     val folder = readNamed(context, root, target.core, file.name, MAX_EXTRA_SAVE)
                     val ext = file.name.substringAfterLast('.').lowercase(Locale.ROOT)
-                    ExtraFile(file, folder, if (ext in folderExtras && !(takenOver && file.isFile)) FolderCopies.StateUse.FOLDER else extraUse(
+                    ExtraFile(file, folder, if (ext in folderExtras && !(takenOver && file.isFile)) {
+                        // Restore or a download put it there: used unasked, but as for the .srm not over progress that
+                        // is nowhere but here (slot.'s own file or state that never reached the folder).
+                        val own = file.takeIf { it.isFile }?.readBytes()?.takeIf { it.isNotEmpty() }
+                        val last = lastSynced(files, root.toString(), target.core, file.name)
+                        val uncopied = own != null && folder != null && !own.contentEquals(folder) &&
+                            (stateUse != FolderCopies.StateUse.FOLDER || (last != null && digestOf(own) != last &&
+                                FolderCopies.writtenSince(file, syncPrint(files, target.core, file.name))))
+                        if (uncopied) FolderCopies.StateUse.ASK else FolderCopies.StateUse.FOLDER
+                    } else extraUse(
                         folder, file.takeIf { it.isFile }?.readBytes(),
                         lastSave(root.toString(), file.name)) {
                             (asked || hasResumePoint(context, target) { stateRead.value }) &&
@@ -773,6 +782,15 @@ internal object RetroArchStorage {
             // As for the .srm: slot.'s state has the replaced file in its memory.
             markStateStale(files, target.privateId, target.core)
             Log.i(TAG, "Folder save files chosen for ${target.core}/${target.stem}; slot.'s resume point set aside")
+        } else if (adopt && !extrasAsk && extras.any { extra ->
+                extra.ext in folderExtras && extra.folder?.isNotEmpty() == true && extra.file.isFile &&
+                    !extra.file.readBytes().contentEquals(extra.folder)
+            } && hasResumePoint(context, target) { stateRead.value } &&
+            cloudState(if (keepSlotSave || folderSave == null) ownPrivate else folderSave) !=
+                fyi.slot.konkr.saves.cloud.StateMarker.Verdict.PAIRED) {
+            // Also when nothing was asked: a Neo Geo or Neo Geo Pocket game has no .srm that would say so.
+            markStateStale(files, target.privateId, target.core)
+            Log.i(TAG, "Restored save files used for ${target.core}/${target.stem}; slot.'s resume point set aside")
         }
         if (shared) {
             importSharedGba(context, target, ownFolder = if (keepSlotSave) null else folderSave,

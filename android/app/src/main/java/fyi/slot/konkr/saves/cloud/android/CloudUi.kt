@@ -18,6 +18,7 @@ import fyi.slot.konkr.saves.LaunchRestore
 import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.LibraryIndex
 import fyi.slot.konkr.saves.SaveEvents
+import fyi.slot.konkr.saves.SaveKinds
 import fyi.slot.konkr.saves.SaveNameCleanup
 import fyi.slot.konkr.saves.android.AndroidSaves
 import fyi.slot.konkr.saves.android.SaveBackupsCloud
@@ -1353,7 +1354,7 @@ internal class CloudUi(
             CloudPages.reportRows(report, statesReport, choices),
             scrub(CloudPages.reportText(report, statesReport, report.replaced.toList(), shown.size, clock)),
             shown,
-            restore = { game -> restorePrevious(flow, game, null) },
+            restore = { game -> restorePrevious(flow, game) },
         ) {
             val next = if (pending.isEmpty()) null else conflictPage(flow, pending, 0)
             if (next != null) replace(next) else back()
@@ -1364,7 +1365,7 @@ internal class CloudUi(
      * G2: RESTORE PREVIOUS for [game], over the page it was chosen on: finds the newest "cloud" backup that differs
      * from the current save, asks, then restores it (backing up the current save first). Never deletes anything.
      */
-    private fun restorePrevious(flow: Flow, game: LibraryGame, currentSha: String?) {
+    private fun restorePrevious(flow: Flow, game: LibraryGame) {
         if (isPlaying()) {
             toast(CloudNotices.ejectFirst())
             return
@@ -1372,14 +1373,14 @@ internal class CloudUi(
         val wait = CloudPages.progress(CloudUiText.RESTORE_PREVIOUS, "FINDING THE PREVIOUS SAVE")
         flow.host.open(wait)
         onLoader("previous save lookup", {
-            PreviousSave.pick(saves.backups.list(game), currentSha ?: PreviousSave.currentSha(game, saves.locator))
+            PreviousSave.pick(saves.backups.list(game), PreviousSave.current(game, saves.locator))
         }) { info ->
             if (!flow.host.isCurrent(wait)) return@onLoader
             if (info == null) {
                 toast(CloudNotices.redacted(CloudUiText.restorePreviousResult(PreviousSave.Result.NoPrevious, game.title), ::scrub))
                 flow.step(wait, null)
             } else {
-                val size = info.files.firstOrNull { it.ext == "srm" }?.size ?: info.totalSize
+                val size = info.main?.size ?: info.totalSize
                 flow.step(wait, CloudPages.restorePrevious(CloudUiText.restorePreviousQuestion(game.title, timeText(info.createdMs), size)) {
                     applyPrevious(flow, game, info)
                 })
@@ -1567,7 +1568,7 @@ internal class CloudUi(
             Triple(e.sync.listCopies(game), states.listStateCopies(game), states.slotTable(game))
         }
         val here = try {
-            localIo.call { saves.locator.location(game)?.let { loc -> loc.store.stat(loc.path(game.primaryKey)) } }
+            localIo.call { saves.locator.location(game)?.let { loc -> SaveKinds.mainExts(game.core).firstNotNullOfOrNull { loc.store.stat(loc.path(game.key(it))) } } }
         } catch (x: Exception) {
             null
         }
@@ -1584,7 +1585,7 @@ internal class CloudUi(
     /** Best effort, one after the other, for as long as the window is there. */
     private fun loadCopyPictures(flow: Flow, page: SlotPage, state: CloudPages.Copies, lists: CloudPages.Copies.Lists) {
         val wanted = ArrayList<Pair<String, () -> ByteArray?>>()
-        lists.current?.let { cur ->
+        for (cur in lists.current) {
             wanted.add(cur.path to { states.cloudCopyInfo(state.game, CloudLayout.shaFromEtag(cur.etag)).picture })
         }
         for (st in lists.states) st.picturePath?.let { path -> wanted.add(st.path to { states.statePicture(path) }) }
@@ -1718,7 +1719,7 @@ internal class CloudUi(
             override fun card(cloud: Boolean) = flow.host.open(CloudPages.confirmCard(c, cloud, answer))
             override fun resolve(resolution: Resolution) = answer(resolution)
             override fun keepBoth() = flow.host.open(CloudPages.keepBoth(c, answer))
-            override fun restorePrevious() = this@CloudUi.restorePrevious(flow, c.game, c.localSha)
+            override fun restorePrevious() = this@CloudUi.restorePrevious(flow, c.game)
         })
         loadCardPictures(flow, page, c, cards)
         return page
@@ -2732,7 +2733,7 @@ internal class CloudUi(
         val wait = prefs.waitBeforeLaunch
         // Nobody to ask: no request, no wait. The game is marked, so a later clash asks.
         if (wait && (!connected || (quietUntilFront && justSilent()))) {
-            if (saves.index.get(game.primaryKey)?.cloudBaseSha != null) marks.markStale(game.core, game.saveStem)
+            if (saves.index.synced(game)) marks.markStale(game.core, game.saveStem)
             noteLaunch(game.title, NotCheckedWhy.UNREACHABLE)
             launchNotes = LaunchNotes(network = false, anyMode = launchNotes.anyMode)
             if (!connected) sayReach(ReachCause.NO_NETWORK, starting = false, launching = true)
@@ -2842,7 +2843,7 @@ internal class CloudUi(
             lastSilent = SystemClock.elapsedRealtime()
         }
         if (quietUntilFront) return go
-        val synced = saves.index.get(game.primaryKey)?.cloudBaseSha != null
+        val synced = saves.index.synced(game)
         if (cause == ReachCause.NO_NETWORK || !synced) {
             if (cause != null) sayReach(cause, askTailscale(cause), launching = true)
             else toast(CloudUiText.notCheckedToast(if (badTls) NotCheckedWhy.ERROR else why, prefs.launchBudgetMs))
@@ -2914,7 +2915,7 @@ internal class CloudUi(
             if (!prefs.configured || prefs.isPaused(game.core, game.saveStem) || prefs.isUncopied(game.core, game.saveStem)) return no
             localIo.markCurrentThread()
             val e = engine() ?: return no
-            if (saves.index.get(game.primaryKey)?.cloudBaseSha == null || !Reach.hasNetwork(networks())) return no
+            if (!saves.index.synced(game) || !Reach.hasNetwork(networks())) return no
             val meter = LaunchMeter()
             pendingMeter = meter
             e.sync.holdFirstSyncOpen()

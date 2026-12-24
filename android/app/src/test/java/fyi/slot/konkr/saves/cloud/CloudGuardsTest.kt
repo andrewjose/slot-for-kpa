@@ -57,10 +57,10 @@ class CloudGuardsTest {
             info("5", BackupReason.CLOUD, "old"),
             info("4", BackupReason.CLOUD, "older"),
         )
-        assertEquals("5", PreviousSave.pick(list, "cur")!!.id.folder)
-        assertEquals("8", PreviousSave.pick(list, null)!!.id.folder)
-        assertNull(PreviousSave.pick(list.filter { it.reason != BackupReason.CLOUD }, "cur"))
-        assertNull(PreviousSave.pick(emptyList(), "cur"))
+        assertEquals("5", PreviousSave.pick(list, mapOf("srm" to "cur"))!!.id.folder)
+        assertEquals("8", PreviousSave.pick(list, emptyMap())!!.id.folder)
+        assertNull(PreviousSave.pick(list.filter { it.reason != BackupReason.CLOUD }, mapOf("srm" to "cur")))
+        assertNull(PreviousSave.pick(emptyList(), mapOf("srm" to "cur")))
     }
 
     @Test fun g3EtagCheck() {

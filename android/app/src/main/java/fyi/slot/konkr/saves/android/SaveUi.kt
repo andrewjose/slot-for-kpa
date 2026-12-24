@@ -974,26 +974,13 @@ internal class SaveUi(
     private fun confirmRestore(flow: BackupsFlow, view: BackupsView, info: BackupInfo): SlotPage =
         SavePages.confirmRestore(view.game.title) { doRestore(flow, view, info) }
 
-    private fun candidateOf(game: LibraryGame, info: BackupInfo): Candidate? {
-        val srm = info.files.firstOrNull { it.ext == SaveKinds.PRIMARY_EXT } ?: return null
-        return Candidate(
-            source = BackupSource.NAME,
-            key = game.primaryKey,
-            sha256 = srm.sha256,
-            mtime = info.createdMs,
-            size = srm.size,
-            ref = info.id.path,
-            label = "backup of ${timeText(info.createdMs)}",
-        )
-    }
-
     private fun doRestore(flow: BackupsFlow, view: BackupsView, info: BackupInfo) {
         changeBackups(flow, view, null, "the restore") {
             if (isPlaying()) {
                 toast(SaveUiText.BLOCKED_RESTORE)
                 return@changeBackups
             }
-            val candidate = candidateOf(view.game, info)
+            val candidate = info.candidate("backup of ${timeText(info.createdMs)}")
             if (candidate == null) {
                 toast(SaveUiText.BACKUP_EMPTY)
                 return@changeBackups

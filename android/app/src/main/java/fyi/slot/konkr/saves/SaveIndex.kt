@@ -44,6 +44,9 @@ internal class SaveIndex private constructor(private val file: File) {
 
     fun get(key: SaveKey): SaveIndexEntry? = synchronized(lock) { entries[key] }
 
+    /** A save file of [game] (not its clock) was synced with the server before. */
+    fun synced(game: LibraryGame): Boolean = SaveKinds.mainExts(game.core).any { get(game.key(it))?.cloudBaseSha != null }
+
     /** A snapshot of all entries. */
     fun all(): List<SaveIndexEntry> = synchronized(lock) { entries.values.toList() }
 

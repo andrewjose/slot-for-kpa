@@ -7,7 +7,7 @@ package fyi.slot.konkr.saves
  */
 internal object LaunchRestore {
     /**
-     * @param hasFolderSave the game's save file exists in its save location.
+     * @param hasFolderSave a save file of the game ([SaveKinds.mainExts]) exists in its save location.
      * @param hasPrivateCopy the private working copy (or, for shared GBA, the shared one) exists.
      * @param sources in precedence order: mirror, backup, later cloud.
      */

@@ -558,7 +558,7 @@ class CloudPagesTest {
         session.key(PageInput.X)
         assertEquals(listOf("cancel"), done)
         val cur = SaveCopy("cur", true, 8192, 5L, null, null)
-        state.lists = CloudPages.Copies.Lists(cur, listOf(cur.copy(path = "old", current = false)), 9, listOf(StateCopy("st", true, 100, null, null)), 8192L to 3L)
+        state.lists = CloudPages.Copies.Lists(listOf(cur), listOf(cur.copy(path = "old", current = false)), 9, listOf(StateCopy("st", true, 100, null, null)), 8192L to 3L)
         state.pictures["st"] = "picture"
         assertTrue(p.content().body!!.contains("9 older cloud copies and 1 save state."))
         assertEquals(listOf("here", "cur", "old", "st"), p.content().rows.map { it.key })

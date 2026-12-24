@@ -2135,7 +2135,7 @@ class CloudSyncTest {
         dev.local(real(3), t0 + 20_000) // this device moved on (not synced)
         dev.dav.clearLog()
         val copies = (dev.sync.listCopies(dev.game) as DavOk).value
-        assertEquals(real(2).length.toLong(), copies.current!!.size)
+        assertEquals(real(2).length.toLong(), copies.current.single().size)
         assertEquals(1, copies.versions.size)
         assertTrue(dev.dav.requests.toString(), dev.dav.methods().all { it == "STAT" || it == "PROPFIND" })
         val baseBefore = dev.base()
@@ -2151,7 +2151,7 @@ class CloudSyncTest {
         assertEquals(fyi.slot.konkr.saves.BackupReason.CLOUD, backup.reason)
         assertEquals(real(3), String(dev.backups.read(backup.id)!!.getValue("srm")))
         // the current one records the base (as a sync pull would)
-        assertEquals(CloudSync.PullCopyResult.Done, dev.sync.pullCopy(dev.game, copies.current!!, confirmed = false))
+        assertEquals(CloudSync.PullCopyResult.Done, dev.sync.pullCopy(dev.game, copies.current.single(), confirmed = false))
         assertEquals(sha256Hex(real(2).toByteArray()), dev.base())
         dev.dav.assertSafe()
     }
@@ -2215,12 +2215,12 @@ class CloudSyncTest {
         dev.local(real(3), t0 + 10_000)
         dev.done(dev.syncAll()) // both changed: a question
         assertEquals(1, dev.sync.pendingConflicts().size)
-        val cur = (dev.sync.listCopies(dev.game) as DavOk).value.current!!
+        val cur = (dev.sync.listCopies(dev.game) as DavOk).value.current.single()
         dev.remote(real(4), t0 + 20_000) // another device uploads after the list was shown
         val r = dev.sync.pullCopy(dev.game, cur, confirmed = true)
         assertTrue(r is CloudSync.PullCopyResult.Failed)
         assertEquals(real(3), dev.localText())
-        val now = (dev.sync.listCopies(dev.game) as DavOk).value.current!!
+        val now = (dev.sync.listCopies(dev.game) as DavOk).value.current.single()
         assertEquals(CloudSync.PullCopyResult.Done, dev.sync.pullCopy(dev.game, now, confirmed = true))
         assertEquals(real(4), dev.localText())
         assertTrue(dev.sync.pendingConflicts().isEmpty())
@@ -2717,7 +2717,7 @@ class CloudSyncTest {
         val dev = Device()
         dev.establish("A")
         dev.remote("B", dev.now + 1)
-        val current = (dev.sync.listCopies(dev.game) as DavOk).value.current!!
+        val current = (dev.sync.listCopies(dev.game) as DavOk).value.current.single()
         dev.folder.failReads = { true }
         assertTrue(dev.sync.pullCopy(dev.game, current, confirmed = true) is CloudSync.PullCopyResult.Failed)
         dev.folder.failReads = { false }

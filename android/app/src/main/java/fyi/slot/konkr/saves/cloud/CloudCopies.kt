@@ -22,7 +22,10 @@ internal data class SaveCopy(
     val savedMs: Long,
     val device: String?,
     val etag: String?,
-)
+) {
+    /** Which of the game's save files it is a copy of. */
+    val ext: String get() = path.substringAfterLast('.').lowercase()
+}
 
 /** One save state on the server. [manual] false = the eject state. [meta] null = no usable sidecar. */
 internal data class StateCopy(

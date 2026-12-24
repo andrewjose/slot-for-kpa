@@ -65,8 +65,8 @@ internal class SaveMirror(
         return out
     }
 
-    /** When the srm of [key] was last mirrored, 0 when unknown. */
-    fun mirroredAt(key: SaveKey): Long = index.get(key.withExt(SaveKinds.PRIMARY_EXT))?.mirroredAt ?: 0L
+    /** When [key] was last mirrored, 0 when unknown. */
+    fun mirroredAt(key: SaveKey): Long = index.get(key)?.mirroredAt ?: 0L
 }
 
 /** The mirror as a [SaveSource]. */
@@ -74,8 +74,9 @@ internal class MirrorSource(private val mirror: SaveMirror) : SaveSource {
     override val name: String = NAME
 
     override fun latest(key: SaveKey): Candidate? {
-        val primary = key.withExt(SaveKinds.PRIMARY_EXT)
-        val bytes = mirror.read(primary)?.takeIf { it.isNotEmpty() } ?: return null
+        val (primary, bytes) = SaveKinds.mainExts(key.core).firstNotNullOfOrNull { ext ->
+            mirror.read(key.withExt(ext))?.takeIf { it.isNotEmpty() }?.let { key.withExt(ext) to it }
+        } ?: return null
         return Candidate(
             source = NAME,
             key = primary,
@@ -102,18 +103,8 @@ internal class BackupSource(private val backups: SaveBackups) : SaveSource {
     override val name: String = NAME
 
     override fun latest(key: SaveKey): Candidate? {
-        val info = backups.listByKey(key.core, key.stem)
-            .firstOrNull { b -> b.files.any { it.ext == SaveKinds.PRIMARY_EXT } } ?: return null
-        val srm = info.files.first { it.ext == SaveKinds.PRIMARY_EXT }
-        return Candidate(
-            source = NAME,
-            key = key.withExt(SaveKinds.PRIMARY_EXT),
-            sha256 = srm.sha256,
-            mtime = info.createdMs,
-            size = srm.size,
-            ref = info.id.path,
-            label = "backup of ${LABEL_TIME.format(Instant.ofEpochMilli(info.createdMs))} UTC",
-        )
+        val info = backups.listByKey(key.core, key.stem).firstOrNull { it.main != null } ?: return null
+        return info.candidate("backup of ${LABEL_TIME.format(Instant.ofEpochMilli(info.createdMs))} UTC")
     }
 
     override fun fetch(candidate: Candidate): Map<String, ByteArray> {

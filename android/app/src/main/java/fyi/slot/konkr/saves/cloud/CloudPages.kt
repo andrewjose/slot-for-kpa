@@ -562,7 +562,7 @@ internal object CloudPages {
 
     /** [lists] is null until the server answered. */
     class Copies(val game: LibraryGame) {
-        class Lists(val current: SaveCopy?, val versions: List<SaveCopy>, /** Those not listed too. */ val versionCount: Int, val states: List<StateCopy>,
+        class Lists(val current: List<SaveCopy>, val versions: List<SaveCopy>, /** Those not listed too. */ val versionCount: Int, val states: List<StateCopy>,
                     /** Size and time of the save on this device. */
                     val here: Pair<Long, Long>?,
                     /** Round B: which slot holds what; null = [states] are all shown as other states. */
@@ -588,7 +588,7 @@ internal object CloudPages {
             val free = !pulling()
             body(CloudUiText.copiesHeadline(state.game.title, lists.versionCount, lists.states.size))
             card(CloudUiText.copyCardHere(deviceName, lists.here, time), key = "here")
-            for (c in listOfNotNull(lists.current) + lists.versions)
+            for (c in lists.current + lists.versions)
                 card(CloudUiText.copyCard(c, time), state.pictures[c.path], key = c.path, enabled = free) { pull(c) }
             for (s in CloudCopies.bySlot(state.game.saveStem, lists.states, lists.table))
                 card(CloudUiText.stateCard(s.copy, time, CloudCopies.heading(s)), state.pictures[s.copy.path],
