@@ -69,40 +69,42 @@ M:4816|After a library scan, once per version: saves with a code in the name (3.
 RC:80|Clean Up ROMs: check failed|E|Couldn't check the server / Nothing was removed
 RC:120|Removal threw|E|Something went wrong / Some files may not have been removed
 RC:126|Clean Up ROMs: removal finished, but its page is gone|PAGE|Result page (RomPages.cleanUpResult); this notice only when the window went away
-RS:134|Tap on a server folder slot has no shelf for|E|slot has no shelf for this folder
-RS:202|Ignore rule saved but matches nothing|N|Rule saved / It matches no file yet
-RS:244|Removed On This Device: Forget|N|Forgot $file / It can download again
-RU:110|ROM Sync core message: a conflict copy could not be moved aside|E|Couldn't move $file aside / It was left alone|"Couldn't move <file> aside; it was left alone." (RomSyncCore.kt:368)
-RU:208|ROM Sync page: OPEN TAILSCALE, app not found|E|keep|Couldn't open Tailscale
-RU:210|ROM Sync page: OPEN TAILSCALE failed|E|keep|Couldn't open Tailscale
-RU:342|Server Library missing from the build|E|Server Library is not in this build
-RU:345|Server Library failed to open|E|Couldn't open the Server Library
-RU:393|Check Now: server not reached|E|keep|Server can't be reached / (cause)
-RU:396|Check Now: the smallest download does not fit|E|keep|Not enough space / $needed needed, $free free
-RU:398|Check Now: no ROM folder and no Auto-sync system|E|keep|No ROM folder yet / Library > ROM Folder
-RU:399|Check Now: nothing to transfer|N|keep|Nothing to transfer
-RU:410|ROM Sync: folder picker not available|E|keep|No ROM folder yet / Library > ROM Folder
-SL:327|Server Library: Cancel on the running file|N|File cancelled / Its part is kept 7 days and resumes
-SL:334|Server Library: Cancel on a waiting file|N|$file removed from the queue
-SL:336|Cancel with nothing running|F|Nothing is transferring
-SL:343|Clear queue|F|Transfer queue cleared
-SL:785|Ignore: already ignored|F|Already ignored on this device
-SL:798|Ignore applied|N|$n games ignored on this device
-SL:807|Fetch Missing: nothing missing|F|Nothing is missing for $SYS
-SL:814|Get: planning|P|Planning, until the plan is ready
-SL:821|Server Library: fetch, the system's ROM folder can't be read|E|keep|Can't read the ROM folder for $SYSTEM / Library > ROM Folder
-SL:826|Get: no ROM folder for a system|E|No ROM folder for $SYS / Library > ROM Folder
-SL:839|Get: nothing to do|N|plan note, else "Already on this device"
-SL:848|Get: planning failed|E|Couldn't plan that / Nothing was changed
-SL:863|Sync folder: planning|P|Planning, until the plan is ready
-SL:867|Server Library: Sync This System, ROM folder can't be read|E|keep|Can't read the ROM folder for $SYSTEM / Library > ROM Folder
-SL:871|Sync folder: no ROM folder|E|No ROM folder for $SYS / Library > ROM Folder
-SL:882|Sync folder: in step|F|$SYS matches the server
-SL:888|Sync folder: planning failed|E|Couldn't plan that / Nothing was changed
-SL:943|Run plan: conflict copies could not be renamed|E|$n files could not be renamed / They were left alone
-SL:975|Run plan: nothing to do|F|Nothing to transfer
-SL:977|Run plan: queued|N|$n files added to the queue
-SL:988|Run plan: start failed|E|Couldn't start the transfers
+RS:135|Tap on a server folder slot has no shelf for|E|slot has no shelf for this folder
+RS:203|Ignore rule saved but matches nothing|N|Rule saved / It matches no file yet
+RS:245|Removed On This Device: Forget|N|Forgot $file / It can download again
+RU:207|ROM Sync page: OPEN TAILSCALE, app not found|E|keep|Couldn't open Tailscale
+RU:209|ROM Sync page: OPEN TAILSCALE failed|E|keep|Couldn't open Tailscale
+RU:266|Set Up From Server: ROMs here that differ from the server were left alone|N|keep|$n games differ on the server / See Needs You in ROM Sync > Sync Settings
+RU:346|Server Library missing from the build|E|Server Library is not in this build
+RU:349|Server Library failed to open|E|Couldn't open the Server Library
+RU:397|Check Now: server not reached|E|keep|Server can't be reached / (cause)
+RU:400|Check Now: the smallest download does not fit|E|keep|Not enough space / $needed needed, $free free
+RU:402|Check Now: games differ here and on the server|N|keep|$n games differ on the server / See Needs You in ROM Sync > Sync Settings
+RU:403|Check Now: no ROM folder and no Auto-sync system|E|keep|No ROM folder yet / Library > ROM Folder
+RU:404|Check Now: nothing to transfer|N|keep|Nothing to transfer
+RU:415|ROM Sync: folder picker not available|E|keep|No ROM folder yet / Library > ROM Folder
+SL:332|Server Library: Cancel on the running file|N|File cancelled / Its part is kept 7 days and resumes
+SL:339|Server Library: Cancel on a waiting file|N|$file removed from the queue
+SL:341|Cancel with nothing running|F|Nothing is transferring
+SL:348|Clear queue|F|Transfer queue cleared
+SL:802|Ignore: already ignored|F|Already ignored on this device
+SL:815|Ignore applied|N|$n games ignored on this device
+SL:824|Fetch Missing: nothing missing|F|Nothing is missing for $SYS
+SL:832|Get: planning|P|Planning, until the plan is ready
+SL:839|Server Library: fetch, the system's ROM folder can't be read|E|keep|Can't read the ROM folder for $SYSTEM / Library > ROM Folder
+SL:844|Get: no ROM folder for a system|E|No ROM folder for $SYS / Library > ROM Folder
+SL:858|Get: nothing to do|N|plan note, else "Already on this device"; with an old list: Server list is out of date / Only safe downloads were planned
+SL:868|Get: planning failed|E|Couldn't plan that / Nothing was changed
+SL:886|Sync This System: the server list is old and can't be read again|E|keep|Sync needs a new server list / The server can't be read now. Get still works
+SL:891|Sync folder: planning|P|Planning, until the plan is ready
+SL:895|Server Library: Sync This System, ROM folder can't be read|E|keep|Can't read the ROM folder for $SYSTEM / Library > ROM Folder
+SL:899|Sync folder: no ROM folder|E|No ROM folder for $SYS / Library > ROM Folder
+SL:910|Sync folder: in step|F|$SYS matches the server
+SL:916|Sync folder: planning failed|E|Couldn't plan that / Nothing was changed
+SL:973|Run plan: conflict copies could not be renamed|E|$n files could not be renamed / They were left alone
+SL:997|Run plan: nothing to do|F|Nothing to transfer
+SL:999|Run plan: queued|N|$n files added to the queue
+SL:1010|Run plan: start failed|E|Couldn't start the transfers
 SU:407|Any save job threw (export, import, clean up, backups)|E|Something went wrong / No save was deleted. See the Debug Log
 SU:488|Export: file picker failed|E|Couldn't open the file picker
 SU:504|Export: zip write failed|E|Couldn't write the zip / (reason, one line)

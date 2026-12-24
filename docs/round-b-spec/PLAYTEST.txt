@@ -216,6 +216,26 @@ The server on the PC needs no update. The most important ones: 21d and 21f.
 [ ] 21h. The other handheld, without a file: as before.
 
 
+PART 4C: A ROM THAT DIFFERS ON THE HANDHELD AND ON THE PC
+
+[ ] 21i. Use a hack that is synced, its system on Auto-sync. On the handheld put
+         another build of it over the file, same name. Check Now.
+         Expect: "1 game differs on the server". The file keeps its name and
+         plays with its save. Library > ROM Sync > Sync Settings > Needs You (1)
+         lists it. No "(from <device>)" file anywhere.
+[ ] 21j. Tap it (Server Library opens), pick the game, Get.
+         Expect: it says the copy here gets a new name and starts without a
+         save. Cancel changes nothing. Get: both are there.
+[ ] 21k. Replace a hack in the PC's ROM folder instead, Check Now.
+         Expect: the handheld gets it by itself, same save.
+[ ] 21l. A PSP or PS2 .iso over 64 MB: Check Now once, then patch it on the PC
+         (same size), wait two minutes, Check Now. Expect: it downloads again,
+         once. A second Check Now downloads nothing.
+[ ] 21m. Put a file Test.sav beside your GBA ROMs, Check Now.
+         Expect: it is not uploaded and not counted as "new here".
+[ ] 21n. Server Library in airplane mode, Sync This System.
+         Expect: "Sync needs a new server list". Get of a missing game queues.
+
 PART 5: FAST FORWARD SOUND (Odin 3; turn Fast Forward Sound On)
 
 [ ] 22. A GBA and a SNES game at 2x, 3x, 4x, 6x.

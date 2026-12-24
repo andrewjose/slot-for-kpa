@@ -183,6 +183,14 @@ internal object RomUiText {
         if (empty) "Nothing is kept back. Files you chose to keep here would be listed here."
         else "These are never uploaded. Tap one to allow upload (it goes up on the next pass)."
 
+    /** The page behind Needs You. */
+    fun needsYouBody(empty: Boolean): String =
+        if (empty) "Nothing is waiting for you."
+        else "These games differ on this device and on the server, so ROM Sync left both copies alone.\n\n" +
+            "To keep both: Server Library, pick the game, Get. The server's copy takes the name and its save; this device's " +
+            "copy gets a new name and starts without a save.\n\n" +
+            "To use this device's copy everywhere: put it in the PC's ROM folder."
+
     fun transfersNote(count: Int): String =
         if (count == 0) "No transfers." else "$count transfer(s). Tap one for its actions."
 
@@ -264,6 +272,13 @@ internal object RomUiText {
     fun noSpace(needed: Long, free: Long): String =
         wire("E", "Not enough space", RomSyncPlan.fmt(needed) + " needed, " + RomSyncPlan.fmt(free.coerceAtLeast(0L)) + " free")
 
+    /** A check or the setup left games alone; Needs You lists them. */
+    fun needsYou(games: Int): String =
+        wire("N", "$games ${if (games == 1) "game differs" else "games differ"} on the server", "See Needs You in ROM Sync > Sync Settings")
+
+    /** Server Library: Sync needs a list the server gave just now. */
+    fun listTooOld(): String = wire("E", "Sync needs a new server list", "The server can't be read now. Get still works")
+
     /** Check Now with no ROM folder at all. */
     fun noFolderYet(): String = wire("E", "No ROM folder yet", "Library > ROM Folder")
 
@@ -277,9 +292,6 @@ internal object RomUiText {
     fun automaticNothing(listingOk: Boolean): String =
         if (listingOk) wire("N", "Nothing to transfer")
         else wire("N", "Server list is out of date", "Only safe downloads were planned")
-
-    /** A conflict copy could not be moved aside (RomSyncCore). */
-    fun asideFailed(file: String): String = wire("E", "Couldn't move $file aside", "It was left alone")
 
     /** Server Library: Cancel on the running file (ServerLibraryActivity). */
     fun cancelledFile(): String = wire("N", "File cancelled", "Its part is kept 7 days and resumes")

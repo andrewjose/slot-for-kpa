@@ -57,6 +57,21 @@ internal enum class GetDecision { NOTHING, START, CONFIRM, BLOCKED }
 internal object ServerLibraryModel {
     const val OFFLINE_PREFIX = "Offline, list from "
 
+    /**
+     * True when Sync may plan with the shown list: its last refresh worked ([refreshed]) and it was fetched less than
+     * five minutes ago. Otherwise the screen reads the list again first, and refuses when that fails.
+     */
+    fun listForSync(refreshed: Boolean, fetched: String?, nowMs: Long): Boolean =
+        refreshed && fetched != null && RomCleanUp.isRecent(fetched, nowMs)
+
+    /** What a confirmation says first when it renames ROMs of this device ([RomOp.CONFLICT]); "" when it does not. */
+    fun conflictWarning(plan: RomPlan): String {
+        val n = plan.count(RomOp.CONFLICT)
+        if (n == 0) return ""
+        return (if (n == 1) "1 game differs" else "$n games differ") + " here and on the server. This device's copy gets a new " +
+            "name (from this device) and starts without a save; the server's copy takes the name and its save.\n\n"
+    }
+
     /** Sort key: the title with its article moved to the front, folded (`Legend of Zelda, The` sorts as `The Legend of Zelda`). */
     fun sortKeyOf(title: String): String = RomNames.fold(RomNames.moveArticle(title))
 
@@ -235,7 +250,7 @@ internal object ServerLibraryModel {
             val size = if (a.size > 0) "  " + RomSyncPlan.fmt(a.size) else ""
             lines.add(verb + " " + a.path.substringAfterLast('/') + size + (if (a.reason.isNotEmpty()) "  (" + a.reason + ")" else ""))
         }
-        val sb = StringBuilder()
+        val sb = StringBuilder(conflictWarning(plan))
         for ((i, l) in lines.withIndex()) {
             if (i >= maxLines) { sb.append("... and ${lines.size - maxLines} more\n"); break }
             sb.append(l).append('\n')

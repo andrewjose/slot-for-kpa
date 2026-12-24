@@ -114,6 +114,11 @@ internal class RomPlanInput(
     val siblings: List<RomLocalFile> = emptyList(),
     /** By lower-case server folder: the folder's name on the device, where it differs; used in messages only. */
     val deviceDirs: Map<String, String> = emptyMap(),
+    /**
+     * True only when the person sees this plan and confirms it before it runs (Get and Sync in the Server Library).
+     * Otherwise a file that differs here is NEEDS_YOU: nothing of its game is renamed, replaced, fetched or uploaded.
+     */
+    val confirmConflicts: Boolean = false,
 )
 
 internal data class RomAction(
@@ -154,7 +159,14 @@ internal data class RomFileClass(val path: String, val cls: RomClass, val reason
 
 internal enum class RomUnitRoll { MISSING, INCOMPLETE, SAME, REMOVED_HERE, OTHER }
 
-internal data class RomNewBase(val path: String, val hash: String)
+internal data class RomNewBase(val path: String, val hash: String, val etag: String? = null)
+
+/** A server ETag for an entry that has none yet ([RomIndexEntry.etag]). */
+internal data class RomNewEtag(val path: String, val etag: String)
+
+/** A game ROM Sync left alone because the person has to decide; shown on the ROM Sync page. */
+internal data class RomNeedsYou(val path: String, val reason: String)
+
 internal data class RomHashNote(val path: String, val size: Long, val mtime: Long, val hash: String)
 
 /**
@@ -198,7 +210,13 @@ internal class RomPlan(
     val deferredDownloads: List<RomAction>,
     val freeBytes: Long,
     val neededBytes: Long,
+    val newEtags: List<RomNewEtag> = emptyList(),
+    /** CONFLICT copies (new names) that stay on this device only, by the first-upload answer ([RomSyncPlan.keepMoved]). */
+    val keepLocal: List<String> = emptyList(),
 ) {
+    /** The games that wait for the person. */
+    val needsYou: List<RomNeedsYou> get() = actions.filter { it.op == RomOp.NEEDS_YOU }.map { RomNeedsYou(it.path, it.reason) }
+
     fun count(op: RomOp): Int = actions.count { it.op == op }
     fun bytes(op: RomOp): Long = actions.filter { it.op == op }.sumOf { it.size }
     fun classOf(path: String): RomClass? = classes.firstOrNull { romKey(it.path) == romKey(path) }?.cls
@@ -262,6 +280,8 @@ internal val ROM_SLOT_SYSTEMS: Set<String> = setOf(
 internal object RomSyncPlan {
     const val SPACE_MARGIN: Long = 256L * 1024 * 1024
     private val SHEET_KINDS = setOf("m3u", "cue", "gdi", "ccd", "mds")
+    const val CHANGED_REASON = "changed on this device since the last sync"
+    const val DIFFERENT_REASON = "different here and on the server"
 
     /**
      * True when a server path may be used as a local path: relative, `/`-separated, no empty, `.` or `..` segment, no
@@ -364,28 +384,40 @@ internal object RomSyncPlan {
     fun planGet(inp: RomPlanInput, unitIds: Set<String>): RomPlan = Planner(inp, unitIds).run()
 
     /**
-     * The CONFLICT actions whose local renames may run for a request whose [filter] selects actions (test5): only a
-     * conflict the request picks itself, or whose server copy (GET/UPDATE of a moved path) or moved copy (PUSH of a
-     * new path) it picks. A `missing` request never picks one, so it never renames a game it does not fetch or push.
+     * Records in [index] what [plan] learned about files that are the same on both sides: bases and server ETags.
+     * [localOf] finds the device file of a path. [stamp]: the sync time of a new base, or null to keep the entry's own.
+     * Returns true when something changed.
      */
-    fun conflictsToApply(actions: List<RomAction>, filter: (RomAction) -> Boolean): List<RomAction> {
-        val getKeys = HashSet<String>()
-        val pushKeys = HashSet<String>()
-        for (a in actions) {
-            if (!filter(a)) continue
-            if (a.op == RomOp.GET || a.op == RomOp.UPDATE) getKeys.add(romKey(a.path))
-            if (a.op == RomOp.PUSH) pushKeys.add(romKey(a.path))
+    fun applyMatches(index: RomSyncIndex, plan: RomPlan, localOf: (String) -> RomLocalFile?, stamp: String? = null): Boolean {
+        var any = false
+        for (b in plan.newBases) {
+            val l = localOf(b.path) ?: continue
+            val cur = index.get(b.path)
+            index.put(RomIndexEntry(b.path, l.ref, l.size, l.mtime, b.hash, b.hash, cur?.origin ?: "matched", stamp ?: cur?.synced, b.etag))
+            any = true
         }
-        return actions.filter { a ->
-            a.op == RomOp.CONFLICT && (filter(a) || a.moves.any { (from, to) -> romKey(from) in getKeys || romKey(to) in pushKeys })
+        for (n in plan.newEtags) {
+            val cur = index.get(n.path) ?: continue
+            if (cur.base == null || cur.etag != null) continue // synced again meanwhile
+            index.put(cur.copy(etag = n.etag))
+            any = true
         }
+        return any
+    }
+
+    /** The conflict copies of [moves] (renames that succeeded) that [plan] keeps on this device only. */
+    fun keepMoved(localOnly: RomLocalOnly, plan: RomPlan, moves: List<Pair<String, String>>): Boolean {
+        val keep = plan.keepLocal.mapTo(HashSet()) { romKey(it) }
+        val mine = moves.filter { romKey(it.second) in keep }
+        for ((_, to) in mine) localOnly.add(to)
+        return mine.isNotEmpty()
     }
 
     /**
      * After a conflict rename moved [moves] aside: drops the index entries of the old paths (test5). The file there is
      * gone until the server copy lands (the download records a fresh entry), so the next pass sees it as missing,
-     * never as removed on this device. Returns true when an entry went. Both rename paths (sync passes and the Server
-     * Library) call it for the moves that succeeded.
+     * never as removed on this device. Returns true when an entry went. The Server Library calls it for the moves that
+     * succeeded.
      */
     fun forgetMoved(index: RomSyncIndex, moves: List<Pair<String, String>>): Boolean {
         var any = false
@@ -417,6 +449,8 @@ internal object RomSyncPlan {
         val gone = ArrayList<String>()
         val newlyRemoved = ArrayList<RomRemovedEntry>()
         val newBases = ArrayList<RomNewBase>()
+        val newEtags = ArrayList<RomNewEtag>()
+        val keepLocal = ArrayList<String>()
         val hashNotes = ArrayList<RomHashNote>()
         val asks = ArrayList<RomFirstPush>()
         val clears = ArrayList<String>()
@@ -593,10 +627,14 @@ internal object RomSyncPlan {
                         val lh = lhash(l)
                         cls = when {
                             s.hash == null || lh == null -> RomClass.SAME_UNVERIFIED
-                            lh == s.hash -> RomClass.SAME
+                            lh == s.hash -> sampled(s, l, lh)
                             else -> differ(s, l, b)
                         }
-                        if (cls == RomClass.SAME && b == null && lh != null) newBases.add(RomNewBase(shown, lh))
+                        if (cls == RomClass.SAME && lh != null) {
+                            // no base yet, or the player put this device's changed copy on the server: it is the base now
+                            if (b == null || (listingOk && !b.equals(lh, ignoreCase = true))) newBases.add(RomNewBase(shown, lh, s.etag))
+                            else if (isSampled(lh)) noteEtag(s, l)
+                        }
                     } else {
                         cls = differ(s, l, b)
                     }
@@ -607,7 +645,7 @@ internal object RomSyncPlan {
                     when (cls) {
                         RomClass.UPDATED_ON_SERVER ->
                             if (allowUpdate) updates.add(RomAction(RomOp.UPDATE, s.path, s.unit, s.size, "server copy changed"))
-                        RomClass.CHANGED_HERE, RomClass.CONFLICT -> if (allowDown) conflicts.add(s to l)
+                        RomClass.CHANGED_HERE, RomClass.CONFLICT -> conflicts.add(s to l)
                         else -> {}
                     }
                 } else {
@@ -644,8 +682,49 @@ internal object RomSyncPlan {
                 }
             }
             if (allowDown) downloads.addAll(updates) else downloads.addAll(wholeUpdates(updates, keys))
-            resolveConflicts(sys, conflicts, S, L, allowPush)
-            planPushes(sys, pushCandidates, allowPush)
+            // Only a plan the person confirms may rename; every other one leaves the whole game alone.
+            val copies = ArrayList<RomLocalFile>()
+            val held = if (inp.confirmConflicts && allowDown) resolveConflicts(sys, conflicts, S, L, allowPush, copies)
+                else leaveToPerson(sys, conflicts)
+            if (held.isNotEmpty()) downloads.removeAll { romKey(it.path) in held }
+            planPushes(sys, pushCandidates.filter { romKey(it.path) !in held }, copies, allowPush)
+        }
+
+        /** NEEDS_YOU once per game of [conflicts]. Returns every path of those games, here and on the server. */
+        private fun leaveToPerson(sys: String, conflicts: List<Pair<RomServerFile, RomLocalFile>>): Set<String> {
+            val held = HashSet<String>()
+            for ((s, l) in conflicts) {
+                if (romKey(l.path) in held) continue
+                val here = localUnit(sys, l.path)
+                val there = serverUnits[romKey(s.path)]
+                held.add(romKey(l.path))
+                for (u in listOfNotNull(here, there)) u.files.mapTo(held) { romKey(it) }
+                val sheet = here?.takeIf { it.kind != "single" && it.kind != "discs" }
+                skips.add(RomAction(RomOp.NEEDS_YOU, sheet?.primary ?: s.path, s.unit, 0,
+                    if (classByKey[romKey(s.path)] == RomClass.CHANGED_HERE) CHANGED_REASON else DIFFERENT_REASON))
+            }
+            return held
+        }
+
+        private fun isSampled(hash: String?): Boolean = hash != null && hash.startsWith("samp1:", ignoreCase = true)
+
+        /**
+         * The class of a file whose hash [lh] equals the server's. A sampled hash reads a few blocks of a big file, so a
+         * same-size patch on the server can leave it equal; the server's ETag (which carries the file's time) tells.
+         * An entry with no ETag yet, or one synced after this listing was fetched, says nothing.
+         */
+        private fun sampled(s: RomServerFile, l: RomLocalFile, lh: String): RomClass {
+            val e = inp.state.get(l.path) ?: return RomClass.SAME
+            if (!isSampled(lh) || !lh.equals(e.base, ignoreCase = true)) return RomClass.SAME
+            if (e.etag == null || s.etag == null || e.etag == s.etag || isoAfter(e.synced, inp.listingFetched)) return RomClass.SAME
+            val untouched = e.size == l.size && e.mtime > 0L && e.mtime == l.mtime
+            return if (untouched) RomClass.UPDATED_ON_SERVER else RomClass.CONFLICT
+        }
+
+        /** An entry from before ETags were stored takes the listed one, so the next change on the server shows. */
+        private fun noteEtag(s: RomServerFile, l: RomLocalFile) {
+            val e = inp.state.get(l.path) ?: return
+            if (e.etag == null && s.etag != null && listingOk && !isoAfter(e.synced, inp.listingFetched)) newEtags.add(RomNewEtag(l.path, s.etag))
         }
 
         /**
@@ -803,9 +882,23 @@ internal object RomSyncPlan {
             return RomClass.CONFLICT
         }
 
+        /**
+         * Keep both, for a plan the person confirms. The renamed copies follow the first-upload answer: kept here when the
+         * file or anything of the system is kept on this device only, else into [copies] while the question is open.
+         * Returns the paths of games that can't be moved as a whole: nothing of them is fetched.
+         */
         fun resolveConflicts(sys: String, conflicts: List<Pair<RomServerFile, RomLocalFile>>,
-                             S: Map<String, RomServerFile>, L: Map<String, RomLocalFile>, allowPush: Boolean) {
-            if (conflicts.isEmpty()) return
+                             S: Map<String, RomServerFile>, L: Map<String, RomLocalFile>, allowPush: Boolean,
+                             copies: MutableList<RomLocalFile>): Set<String> {
+            val held = HashSet<String>()
+            if (conflicts.isEmpty()) return held
+            val answered = inp.pushAnswered.any { it.equals(sys, true) }
+            val keepsHere = inp.localOnly.paths.keys.any { it.startsWith("$sys/") }
+            fun copy(from: String, to: String, lf: RomLocalFile, why: String) {
+                if (keepsHere || inp.localOnly.has(from)) keepLocal.add(to)
+                else if (allowPush && !answered) copies.add(lf.copy(path = to))
+                else if (allowPush) pushes.add(RomAction(RomOp.PUSH, to, null, lf.size, why))
+            }
             val sheetTexts = inp.localSheets
             val localUnits = inp.localUnits?.filter { it.system.lowercase(Locale.ROOT) == sys }
                 ?: RomUnits.group(inp.local.filter { sysOf(it.path).lowercase(Locale.ROOT) == sys }.map { it.path }, sheetTexts)
@@ -823,7 +916,7 @@ internal object RomSyncPlan {
                     taken.add(romKey(to))
                     renames.add(RomAction(RomOp.CONFLICT, l.path, s.unit, l.size, "keep both: server copy here, this device's copy as \"${to.substringAfterLast('/')}\"", listOf(l.path to to)))
                     downloads.add(RomAction(RomOp.GET, s.path, s.unit, s.size, "conflict: server copy"))
-                    if (allowPush) pushes.add(RomAction(RomOp.PUSH, to, null, l.size, "renamed copy of ${l.path.substringAfterLast('/')}"))
+                    copy(l.path, to, l, "renamed copy of ${l.path.substringAfterLast('/')}")
                     actioned.add(romKey(s.path))
                     continue
                 }
@@ -832,7 +925,7 @@ internal object RomSyncPlan {
                 val outside = u.files.any { dir.isNotEmpty() && !romKey(it).startsWith(romKey(dir) + "/") }
                 if (outside) {
                     skips.add(RomAction(RomOp.NEEDS_YOU, u.primary, s.unit, 0, "move or rename this game's files by hand"))
-                    for (f in u.files) actioned.add(romKey(f))
+                    for (f in u.files) { actioned.add(romKey(f)); held.add(romKey(f)) }
                     continue
                 }
                 val folder = conflictFolder(dir, u.title, inp.device, taken)
@@ -851,18 +944,21 @@ internal object RomSyncPlan {
                     val sv = S[romKey(from)]
                     if (sv != null && actioned.add(romKey(from))) downloads.add(RomAction(RomOp.GET, sv.path, sv.unit, sv.size, "conflict: server copy"))
                     val lf = L[romKey(from)]
-                    if (lf != null && allowPush) pushes.add(RomAction(RomOp.PUSH, to, null, lf.size, "moved copy of ${from.substringAfterLast('/')}"))
+                    if (lf != null) copy(from, to, lf, "moved copy of ${from.substringAfterLast('/')}")
                 }
             }
+            return held
         }
 
-        fun planPushes(sys: String, cands: List<RomLocalFile>, allowPush: Boolean) {
-            if (cands.isEmpty() || !allowPush) return
+        /** [copies]: conflict copies under their new names, only while the first-upload question is open. */
+        fun planPushes(sys: String, cands: List<RomLocalFile>, copies: List<RomLocalFile>, allowPush: Boolean) {
+            if ((cands.isEmpty() && copies.isEmpty()) || !allowPush) return
             // Only the stored answer counts (prefs `push_answered`): an earlier upload (for example a conflict copy)
             // is not an answer to "upload new ROMs of this system?".
             val answered = inp.pushAnswered.any { it.equals(sys, true) }
             if (!answered) {
-                asks.add(RomFirstPush(sys, cands.map { it.path }, cands.sumOf { it.size }))
+                val all = cands + copies
+                asks.add(RomFirstPush(sys, all.map { it.path }, all.sumOf { it.size }))
                 return
             }
             val sizeOf = cands.associateBy { romKey(it.path) }
@@ -923,7 +1019,7 @@ internal object RomSyncPlan {
             all.addAll(skips.filter { it.op != RomOp.NEEDS_YOU })
             val roll = rollUp(units) { classByKey[romKey(it)] }
             return RomPlan(all, classes, roll, gone, newlyRemoved, newBases, hashNotes, asks, clears,
-                notes, blocked, deferredDownloads, inp.freeBytes, needed)
+                notes, blocked, deferredDownloads, inp.freeBytes, needed, newEtags, keepLocal)
         }
     }
 }

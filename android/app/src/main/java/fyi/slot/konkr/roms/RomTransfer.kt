@@ -80,6 +80,11 @@ internal class RomTransferEngine(
      * file. Null (tests without an index): the re-check of the local copy is skipped.
      */
     private val baseOf: ((String) -> String?)? = null,
+    /**
+     * The index's mtime of a server path. A sampled (`samp1:`) base can't show a same-size patch, so an `update` replaces
+     * such a file only while its mtime is the recorded one. Null (tests without an index): hash only.
+     */
+    private val syncedMtimeOf: ((String) -> Long?)? = null,
     /** A transfer bigger than this may step aside for smaller waiting files (test4). */
     private val yieldBig: Long = YIELD_BIG,
     /** Waiting files smaller than this make a big transfer step aside. */
@@ -415,7 +420,9 @@ internal class RomTransferEngine(
                     val lh = sink.openRead(finalName)?.use { RomHash.contentHash(it) }
                     val unchanged = lh != null && ((base != null && lh.equals(base, ignoreCase = true)) ||
                         (item.hash != null && lh.equals(item.hash, ignoreCase = true)))
-                    if (!unchanged) {
+                    val sampled = lh != null && lh.startsWith("samp1:", ignoreCase = true)
+                    val then = if (sampled) syncedMtimeOf?.let { it(item.path) ?: 0L } else null
+                    if (!unchanged || (then != null && (then <= 0L || files.mtimeOf(item.target) != then))) {
                         return Step.Replan(finalName + " changed on this device since the plan, so it was not replaced; checking again")
                     }
                 }

@@ -30,6 +30,7 @@ internal class RomSyncPrefs(private val store: KeyValueStore, private val sets: 
         const val K_PUSH_ANSWERED = "push_answered"
         internal const val K_MODE = "mode_"
         internal const val K_PUSH_SNOOZE = "push_snooze_"
+        internal const val K_NEEDS_YOU = "needs_you"
         const val K_LAST_FAIL = "last_fail_ms"
         const val K_LAST_FAIL_CAUSE = "last_fail_cause"
         internal const val K_OWN_DIR = "own_dir_"
@@ -68,6 +69,28 @@ internal class RomSyncPrefs(private val store: KeyValueStore, private val sets: 
     var lastCheckMs: Long?
         get() = store.getString(K_LAST_CHECK)?.toLongOrNull()
         set(v) { if (v == null) store.remove(K_LAST_CHECK) else store.putString(K_LAST_CHECK, v.toString()) }
+
+    /** The games ROM Sync left alone (different here and on the server), as of the last pass with a complete list. */
+    var needsYou: List<RomNeedsYou>
+        get() = store.getString(K_NEEDS_YOU).orEmpty().split('\n').filter { it.isNotEmpty() }
+            .map { RomNeedsYou(it.substringBefore('\t'), it.substringAfter('\t', "")) }
+        set(v) {
+            if (v.isEmpty()) store.remove(K_NEEDS_YOU)
+            else store.putString(K_NEEDS_YOU, v.distinctBy { romKey(it.path) }.joinToString("\n") { it.path + "\t" + it.reason })
+        }
+
+    /** Adds [more] (a plan of some games only). */
+    @Synchronized fun addNeedsYou(more: List<RomNeedsYou>) {
+        if (more.isNotEmpty()) needsYou = more + needsYou
+    }
+
+    /** The person decided about [paths]. */
+    @Synchronized fun decided(paths: Collection<String>) {
+        val keys = paths.mapTo(HashSet()) { romKey(it) }
+        val now = needsYou
+        val left = now.filter { romKey(it.path) !in keys }
+        if (left.size != now.size) needsYou = left
+    }
 
     /** When the last check got no fresh list, or null when the latest one did. */
     val lastFailMs: Long? get() = store.getString(K_LAST_FAIL)?.toLongOrNull()

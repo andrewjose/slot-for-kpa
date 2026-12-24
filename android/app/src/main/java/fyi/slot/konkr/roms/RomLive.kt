@@ -57,7 +57,7 @@ internal class RomIndexRecorder(private val store: RomSyncStore, private val ser
         if (item.state != RomQState.DONE) return
         if (item.isPush && item.hash == null) return
         val origin = if (item.isPush) "uploaded" else "downloaded"
-        val entry = RomIndexEntry(item.path, item.target, item.size, mtime, item.hash, item.hash, origin, RomTime.iso(now()))
+        val entry = RomIndexEntry(item.path, item.target, item.size, mtime, item.hash, item.hash, origin, RomTime.iso(now()), item.etag)
         // Only this one entry changes, on the current file under the state folder's lock (test4, 7a).
         store.editIndex(server) { it.put(entry); true }
         if (item.isDownload) store.editRemoved { it.forget(item.path) }

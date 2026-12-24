@@ -255,52 +255,6 @@ internal object RomLocal {
         return DocumentsContract.buildDocumentUriUsingTree(tree, id)
     }
 
-    /** A folder at [rel] under [tree], created (with its parents) when missing. */
-    private fun ensureDir(ctx: Context, tree: Uri, rel: String): Uri? {
-        var cur = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        for (seg in rel.split('/').filter { it.isNotEmpty() }) {
-            val hit = pick(children(ctx, tree, DocumentsContract.getDocumentId(cur)), seg, dirOnly = true)
-            cur = if (hit != null) DocumentsContract.buildDocumentUriUsingTree(tree, hit.id)
-            else DocumentsContract.createDocument(ctx.contentResolver, cur, DocumentsContract.Document.MIME_TYPE_DIR, seg) ?: return null
-        }
-        return cur
-    }
-
-    /**
-     * Moves the local file [fromTarget] to [toTarget] (both from [RomSystemFolder.target]). True when it is there
-     * afterwards. A move that cannot be done leaves the file where it was: the caller must then not download over it.
-     */
-    fun move(ctx: Context, fromTarget: String, toTarget: String): Boolean {
-        return try {
-            val from = RomTargets.parse(fromTarget)
-            val to = RomTargets.parse(toTarget)
-            if (!from.saf && !to.saf) {
-                val dst = File(toTarget)
-                dst.parentFile?.mkdirs()
-                return !dst.exists() && File(fromTarget).renameTo(dst)
-            }
-            if (from.saf != to.saf || from.root != to.root) return false
-            val tree = Uri.parse(from.root)
-            val src = resolve(ctx, tree, from.rel) ?: return false
-            if (resolve(ctx, tree, to.rel) != null) return false
-            val fromDir = from.rel.substringBeforeLast('/', "")
-            val toDir = to.rel.substringBeforeLast('/', "")
-            val toName = to.rel.substringAfterLast('/')
-            var cur: Uri = src
-            if (fromDir != toDir) {
-                val srcParent = ensureDir(ctx, tree, fromDir) ?: return false
-                val dstParent = ensureDir(ctx, tree, toDir) ?: return false
-                cur = DocumentsContract.moveDocument(ctx.contentResolver, src, srcParent, dstParent) ?: return false
-            }
-            if (from.rel.substringAfterLast('/') != toName) {
-                DocumentsContract.renameDocument(ctx.contentResolver, cur, toName) ?: return false
-            }
-            true
-        } catch (e: Exception) {
-            false
-        }
-    }
-
     /**
      * Deletes part files (`.<name>.slot-part`) older than 7 days under the system folder [f] whose final file no
      * queued item will resume ([keep], lower-case targets; see [RomPartSweep]). Returns how many went. Never throws.

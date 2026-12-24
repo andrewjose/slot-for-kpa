@@ -54,6 +54,7 @@ internal object RomPages {
         for (p in state.pending) {
             card(listOf("Request: " + p.summary, "Tap to answer"), key = "request:" + p.id) { act.answerRequest() }
         }
+        if (state.needsYou.isNotEmpty()) nav("Needs You", count = state.needsYou.size) { act.openNeedsYou(this) }
         for (r in state.rows) {
             val name = r.dir.uppercase(Locale.ROOT)
             if (!r.known) {
@@ -164,6 +165,18 @@ internal object RomPages {
             for (p in list) {
                 card(listOf(p, "Tap to allow upload")) { allow(p) }
             }
+            action("BACK") { leave() }
+        }
+
+    /** The games ROM Sync left alone; a tap on one opens the Server Library, where Get keeps both. */
+    fun needsYou(list: List<RomNeedsYou>, openLibrary: () -> Unit, leave: PageNav.() -> Unit) =
+        SlotPage.menu("rom-needs-you", "NEEDS YOU") {
+            body(RomUiText.needsYouBody(list.isEmpty()))
+            onBack(leave)
+            for (e in list) {
+                card(listOf(e.path, e.reason), key = "needs:" + e.path) { openLibrary() }
+            }
+            action("OPEN SERVER LIBRARY") { openLibrary() }
             action("BACK") { leave() }
         }
 
@@ -281,6 +294,8 @@ internal class RomHomeState(
     var localOnlyCount: Int,
     /** Folders on this device that are left out of sync, one sentence each. */
     var folderNotes: List<String> = emptyList(),
+    /** Games that differ here and on the server. */
+    var needsYou: List<RomNeedsYou> = emptyList(),
 )
 
 /** What the ROM Sync page's rows do and read. The reads are from memory. */
@@ -305,6 +320,7 @@ internal interface RomHomeActions {
     fun openRemoved(nav: PageNav)
     fun openLocalOnly(nav: PageNav)
     fun openTransfers(nav: PageNav)
+    fun openNeedsYou(nav: PageNav) {}
 
     /** Why the last check got no fresh list, or null. */
     fun checkFailure(): RomFailCause? = null

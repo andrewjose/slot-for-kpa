@@ -43,6 +43,7 @@ class RomSyncPlanTest {
         run = run, systems = systems, index = index, listingOk = listingOk, local = local, localSheets = sheets,
         state = state, removedHere = removed, localOnly = localOnly, pushAnswered = answered, ignore = ignore,
         rootStatus = roots, localUnits = units, device = "odin3", freeBytes = free, localHash = { hashes[it.path] },
+        confirmConflicts = true, // the Server Library's plans; RomReviewFixTest has the unconfirmed ones
     )
 
     @Test fun everyRowOfTheClassificationTable() {
@@ -78,7 +79,9 @@ class RomSyncPlanTest {
         assertEquals(listOf("nes/b.nes"), ops(RomOp.GET).filter { it == "nes/b.nes" })
         assertEquals(listOf("nes/e.nes"), ops(RomOp.UPDATE))
         assertEquals(listOf("nes/f.nes", "nes/g.nes"), ops(RomOp.CONFLICT))
-        assertTrue(ops(RomOp.PUSH).containsAll(listOf("nes/j.nes", "nes/f (from odin3).nes", "nes/g (from odin3).nes")))
+        // "Keep on this device only" was answered for this system (i.nes): the conflict copies stay here too
+        assertEquals(listOf("nes/j.nes"), ops(RomOp.PUSH))
+        assertEquals(listOf("nes/f (from odin3).nes", "nes/g (from odin3).nes"), plan.keepLocal)
         assertEquals(listOf("nes/a.nes", "nes/k.sav"), ops(RomOp.SKIP))
         assertFalse(ops(RomOp.PUSH).contains("nes/i.nes"))
         assertFalse(ops(RomOp.PUSH).contains("nes/h.nes"))

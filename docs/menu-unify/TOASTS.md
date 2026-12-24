@@ -13,7 +13,7 @@ The two big tables (sections 6 and 7) are generated: `python3 -I docs/menu-unify
 ## 1. Summary
 
 <!-- GENERATED:COUNTS -->
-Call sites found: Kotlin 209, Rust 112 (101 messages, 11 HUD toast sites). By kind: DROP 1, E 162, F 45, N 75, P 7, PAGE 5, U 26.
+Call sites found: Kotlin 211, Rust 112 (101 messages, 11 HUD toast sites). By kind: DROP 1, E 162, F 45, N 77, P 7, PAGE 5, U 26.
 <!-- /GENERATED:COUNTS -->
 
 - (The counts above are current; the ones below are from before the work, at 78eeb111.) **323 call sites** showed a transient message: 209 in Kotlin, 102 Rust messages, 12 Rust HUD-toast sites (which show one of 119 fixed texts: 49 named, 49 GB palettes, 11 sun levels, 10 sensitivity levels). Plus the three other transient surfaces in section 2.4.
@@ -243,40 +243,42 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `roms/android/RomCleanUpPage.kt:80` | Clean Up ROMs: check failed | `RomUiText.cleanUpCheckFailed()` | 3.5 s |  | E | Couldn't check the server / Nothing was removed |
 | `roms/android/RomCleanUpPage.kt:120` | Removal threw | `RomUiText.cleanUpRemoveFailed()` | 3.5 s |  | E | Something went wrong / Some files may not have been removed |
 | `roms/android/RomCleanUpPage.kt:126` | Clean Up ROMs: removal finished, but its page is gone | `RomUiText.removalText(done)` | 3.5 s |  | PAGE | Result page (RomPages.cleanUpResult); this notice only when the window went away |
-| `roms/android/RomSettingsPage.kt:134` | Tap on a server folder slot has no shelf for | `RomUiText.noShelf()` | 3.5 s |  | E | slot has no shelf for this folder |
-| `roms/android/RomSettingsPage.kt:202` | Ignore rule saved but matches nothing | `RomUiText.ruleSavedNoMatch()` | 3.5 s |  | N | Rule saved / It matches no file yet |
-| `roms/android/RomSettingsPage.kt:244` | Removed On This Device: Forget | `RomUiText.forgot(e.path.substringAfterLast('/'))` | 3.5 s |  | N | Forgot $file / It can download again |
-| `roms/android/RomUi.kt:110` | ROM Sync core message: a conflict copy could not be moved aside | "Couldn't move <file> aside; it was left alone." (RomSyncCore.kt:368) | 3.5 s |  | E | Couldn't move $file aside / It was left alone |
-| `roms/android/RomUi.kt:208` | ROM Sync page: OPEN TAILSCALE, app not found | Couldn't open Tailscale | 3.5 s |  | E | keep |
-| `roms/android/RomUi.kt:210` | ROM Sync page: OPEN TAILSCALE failed | Couldn't open Tailscale | 3.5 s |  | E | keep |
-| `roms/android/RomUi.kt:342` | Server Library missing from the build | `RomUiText.serverLibraryMissing()` | 3.5 s |  | E | Server Library is not in this build |
-| `roms/android/RomUi.kt:345` | Server Library failed to open | `RomUiText.serverLibraryOpenFailed()` | 3.5 s |  | E | Couldn't open the Server Library |
-| `roms/android/RomUi.kt:393` | Check Now: server not reached | Server can't be reached / (cause) | 3.5 s |  | E | keep |
-| `roms/android/RomUi.kt:396` | Check Now: the smallest download does not fit | Not enough space / $needed needed, $free free | 3.5 s |  | E | keep |
-| `roms/android/RomUi.kt:398` | Check Now: no ROM folder and no Auto-sync system | No ROM folder yet / Library > ROM Folder | 3.5 s |  | E | keep |
-| `roms/android/RomUi.kt:399` | Check Now: nothing to transfer | Nothing to transfer | 3.5 s |  | N | keep |
-| `roms/android/RomUi.kt:410` | ROM Sync: folder picker not available | No ROM folder yet / Library > ROM Folder | 3.5 s |  | E | keep |
-| `roms/android/ServerLibraryActivity.kt:327` | Server Library: Cancel on the running file | `RomUiText.cancelledFile()` | 3.5 s |  | N | File cancelled / Its part is kept 7 days and resumes |
-| `roms/android/ServerLibraryActivity.kt:334` | Server Library: Cancel on a waiting file | `RomUiText.removedFromQueue(waiting.path.substringAfterLast('/'))` | 3.5 s |  | N | $file removed from the queue |
-| `roms/android/ServerLibraryActivity.kt:336` | Cancel with nothing running | `RomUiText.nothingTransferring()` | 3.5 s |  | F | Nothing is transferring |
-| `roms/android/ServerLibraryActivity.kt:343` | Clear queue | `RomUiText.queueCleared()` | 3.5 s |  | F | Transfer queue cleared |
-| `roms/android/ServerLibraryActivity.kt:785` | Ignore: already ignored | `RomUiText.alreadyIgnored()` | 3.5 s |  | F | Already ignored on this device |
-| `roms/android/ServerLibraryActivity.kt:798` | Ignore applied | `RomUiText.ignoredCount(games)` | 3.5 s |  | N | $n games ignored on this device |
-| `roms/android/ServerLibraryActivity.kt:807` | Fetch Missing: nothing missing | `RomUiText.nothingMissing(sys.uppercase(Locale.ROOT))` | 3.5 s |  | F | Nothing is missing for $SYS |
-| `roms/android/ServerLibraryActivity.kt:814` | Get: planning | `RomUiText.planning()` | 3.5 s |  | P | Planning, until the plan is ready |
-| `roms/android/ServerLibraryActivity.kt:821` | Server Library: fetch, the system's ROM folder can't be read | Can't read the ROM folder for $SYSTEM / Library > ROM Folder | 3.5 s |  | E | keep |
-| `roms/android/ServerLibraryActivity.kt:826` | Get: no ROM folder for a system | `RomUiText.noRomFolder(noFolder.uppercase(Locale.ROOT))` | 3.5 s |  | E | No ROM folder for $SYS / Library > ROM Folder |
-| `roms/android/ServerLibraryActivity.kt:839` | Get: nothing to do | `RomUiText.getNothing(plan.notes.firstOrNull())` | 3.5 s |  | N | plan note, else "Already on this device" |
-| `roms/android/ServerLibraryActivity.kt:848` | Get: planning failed | `RomUiText.planFailed()` | 3.5 s |  | E | Couldn't plan that / Nothing was changed |
-| `roms/android/ServerLibraryActivity.kt:863` | Sync folder: planning | `RomUiText.planning()` | 3.5 s |  | P | Planning, until the plan is ready |
-| `roms/android/ServerLibraryActivity.kt:867` | Server Library: Sync This System, ROM folder can't be read | Can't read the ROM folder for $SYSTEM / Library > ROM Folder | 3.5 s |  | E | keep |
-| `roms/android/ServerLibraryActivity.kt:871` | Sync folder: no ROM folder | `RomUiText.noRomFolder(sys.uppercase(Locale.ROOT))` | 3.5 s |  | E | No ROM folder for $SYS / Library > ROM Folder |
-| `roms/android/ServerLibraryActivity.kt:882` | Sync folder: in step | `RomUiText.matchesServer(sys.uppercase(Locale.ROOT))` | 3.5 s |  | F | $SYS matches the server |
-| `roms/android/ServerLibraryActivity.kt:888` | Sync folder: planning failed | `RomUiText.planFailed()` | 3.5 s |  | E | Couldn't plan that / Nothing was changed |
-| `roms/android/ServerLibraryActivity.kt:943` | Run plan: conflict copies could not be renamed | `RomUiText.renameFailed(failedFrom.size)` | 3.5 s |  | E | $n files could not be renamed / They were left alone |
-| `roms/android/ServerLibraryActivity.kt:975` | Run plan: nothing to do | `RomUiText.nothingToTransfer()` | 3.5 s |  | F | Nothing to transfer |
-| `roms/android/ServerLibraryActivity.kt:977` | Run plan: queued | `RomUiText.filesQueued(items.size)` | 3.5 s |  | N | $n files added to the queue |
-| `roms/android/ServerLibraryActivity.kt:988` | Run plan: start failed | `RomUiText.startFailed()` | 3.5 s |  | E | Couldn't start the transfers |
+| `roms/android/RomSettingsPage.kt:135` | Tap on a server folder slot has no shelf for | `RomUiText.noShelf()` | 3.5 s |  | E | slot has no shelf for this folder |
+| `roms/android/RomSettingsPage.kt:203` | Ignore rule saved but matches nothing | `RomUiText.ruleSavedNoMatch()` | 3.5 s |  | N | Rule saved / It matches no file yet |
+| `roms/android/RomSettingsPage.kt:245` | Removed On This Device: Forget | `RomUiText.forgot(e.path.substringAfterLast('/'))` | 3.5 s |  | N | Forgot $file / It can download again |
+| `roms/android/RomUi.kt:207` | ROM Sync page: OPEN TAILSCALE, app not found | Couldn't open Tailscale | 3.5 s |  | E | keep |
+| `roms/android/RomUi.kt:209` | ROM Sync page: OPEN TAILSCALE failed | Couldn't open Tailscale | 3.5 s |  | E | keep |
+| `roms/android/RomUi.kt:266` | Set Up From Server: ROMs here that differ from the server were left alone | $n games differ on the server / See Needs You in ROM Sync > Sync Settings | 3.5 s |  | N | keep |
+| `roms/android/RomUi.kt:346` | Server Library missing from the build | `RomUiText.serverLibraryMissing()` | 3.5 s |  | E | Server Library is not in this build |
+| `roms/android/RomUi.kt:349` | Server Library failed to open | `RomUiText.serverLibraryOpenFailed()` | 3.5 s |  | E | Couldn't open the Server Library |
+| `roms/android/RomUi.kt:397` | Check Now: server not reached | Server can't be reached / (cause) | 3.5 s |  | E | keep |
+| `roms/android/RomUi.kt:400` | Check Now: the smallest download does not fit | Not enough space / $needed needed, $free free | 3.5 s |  | E | keep |
+| `roms/android/RomUi.kt:402` | Check Now: games differ here and on the server | $n games differ on the server / See Needs You in ROM Sync > Sync Settings | 3.5 s |  | N | keep |
+| `roms/android/RomUi.kt:403` | Check Now: no ROM folder and no Auto-sync system | No ROM folder yet / Library > ROM Folder | 3.5 s |  | E | keep |
+| `roms/android/RomUi.kt:404` | Check Now: nothing to transfer | Nothing to transfer | 3.5 s |  | N | keep |
+| `roms/android/RomUi.kt:415` | ROM Sync: folder picker not available | No ROM folder yet / Library > ROM Folder | 3.5 s |  | E | keep |
+| `roms/android/ServerLibraryActivity.kt:332` | Server Library: Cancel on the running file | `RomUiText.cancelledFile()` | 3.5 s |  | N | File cancelled / Its part is kept 7 days and resumes |
+| `roms/android/ServerLibraryActivity.kt:339` | Server Library: Cancel on a waiting file | `RomUiText.removedFromQueue(waiting.path.substringAfterLast('/'))` | 3.5 s |  | N | $file removed from the queue |
+| `roms/android/ServerLibraryActivity.kt:341` | Cancel with nothing running | `RomUiText.nothingTransferring()` | 3.5 s |  | F | Nothing is transferring |
+| `roms/android/ServerLibraryActivity.kt:348` | Clear queue | `RomUiText.queueCleared()` | 3.5 s |  | F | Transfer queue cleared |
+| `roms/android/ServerLibraryActivity.kt:802` | Ignore: already ignored | `RomUiText.alreadyIgnored()` | 3.5 s |  | F | Already ignored on this device |
+| `roms/android/ServerLibraryActivity.kt:815` | Ignore applied | `RomUiText.ignoredCount(games)` | 3.5 s |  | N | $n games ignored on this device |
+| `roms/android/ServerLibraryActivity.kt:824` | Fetch Missing: nothing missing | `RomUiText.nothingMissing(sys.uppercase(Locale.ROOT))` | 3.5 s |  | F | Nothing is missing for $SYS |
+| `roms/android/ServerLibraryActivity.kt:832` | Get: planning | `RomUiText.planning()` | 3.5 s |  | P | Planning, until the plan is ready |
+| `roms/android/ServerLibraryActivity.kt:839` | Server Library: fetch, the system's ROM folder can't be read | Can't read the ROM folder for $SYSTEM / Library > ROM Folder | 3.5 s |  | E | keep |
+| `roms/android/ServerLibraryActivity.kt:844` | Get: no ROM folder for a system | `RomUiText.noRomFolder(noFolder.uppercase(Locale.ROOT))` | 3.5 s |  | E | No ROM folder for $SYS / Library > ROM Folder |
+| `roms/android/ServerLibraryActivity.kt:858` | Get: nothing to do | `if (!listOk && plan.classes.any { it.cls == RomClass.DEFERRED }) RomUiText.automaticNothing(false) else RomUiText.getNothing(plan.notes.firstOrNull())` | 3.5 s |  | N | plan note, else "Already on this device"; with an old list: Server list is out of date / Only safe downloads were planned |
+| `roms/android/ServerLibraryActivity.kt:868` | Get: planning failed | `RomUiText.planFailed()` | 3.5 s |  | E | Couldn't plan that / Nothing was changed |
+| `roms/android/ServerLibraryActivity.kt:886` | Sync This System: the server list is old and can't be read again | Sync needs a new server list / The server can't be read now. Get still works | 3.5 s |  | E | keep |
+| `roms/android/ServerLibraryActivity.kt:891` | Sync folder: planning | `RomUiText.planning()` | 3.5 s |  | P | Planning, until the plan is ready |
+| `roms/android/ServerLibraryActivity.kt:895` | Server Library: Sync This System, ROM folder can't be read | Can't read the ROM folder for $SYSTEM / Library > ROM Folder | 3.5 s |  | E | keep |
+| `roms/android/ServerLibraryActivity.kt:899` | Sync folder: no ROM folder | `RomUiText.noRomFolder(sys.uppercase(Locale.ROOT))` | 3.5 s |  | E | No ROM folder for $SYS / Library > ROM Folder |
+| `roms/android/ServerLibraryActivity.kt:910` | Sync folder: in step | `RomUiText.matchesServer(sys.uppercase(Locale.ROOT))` | 3.5 s |  | F | $SYS matches the server |
+| `roms/android/ServerLibraryActivity.kt:916` | Sync folder: planning failed | `RomUiText.planFailed()` | 3.5 s |  | E | Couldn't plan that / Nothing was changed |
+| `roms/android/ServerLibraryActivity.kt:973` | Run plan: conflict copies could not be renamed | `RomUiText.renameFailed(failedFrom.size)` | 3.5 s |  | E | $n files could not be renamed / They were left alone |
+| `roms/android/ServerLibraryActivity.kt:997` | Run plan: nothing to do | `RomUiText.nothingToTransfer()` | 3.5 s |  | F | Nothing to transfer |
+| `roms/android/ServerLibraryActivity.kt:999` | Run plan: queued | `RomUiText.filesQueued(items.size)` | 3.5 s |  | N | $n files added to the queue |
+| `roms/android/ServerLibraryActivity.kt:1010` | Run plan: start failed | `RomUiText.startFailed()` | 3.5 s |  | E | Couldn't start the transfers |
 | `saves/android/SaveUi.kt:407` | Any save job threw (export, import, clean up, backups) | `SaveUiText.notice(NoticeKind.PROBLEM, "Something went wrong", "No save was deleted. See the Debug Log")` | 3.5 s | 38 ch, 1 / 1 lines | E | Something went wrong / No save was deleted. See the Debug Log |
 | `saves/android/SaveUi.kt:488` | Export: file picker failed | `NoticeKind.PROBLEM, "Couldn't open the file picker"` | 3.5 s | 29 ch, 1 / 1 lines | E | Couldn't open the file picker |
 | `saves/android/SaveUi.kt:504` | Export: zip write failed | `NoticeKind.PROBLEM, "Couldn't write the zip", e.message ?: "error"` | 3.5 s | 22 ch, 1 / 1 lines | E | Couldn't write the zip / (reason, one line) |
