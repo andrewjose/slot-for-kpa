@@ -532,11 +532,19 @@ internal object RetroArchStorage {
     /**
      * Brings the folder's save and auto-state in for a launch, or leaves slot.'s own. Returns what the game's save files
      * are taken from; empty without a save folder.
+     *
+     * [keeping] runs just before a save that was kept over the folder's ([FolderCopies.KEPT]) is sent there: after that
+     * nothing here says that it was not made from the folder's, and the launch can still end or be cancelled.
      */
-    fun importBeforeLaunch(context: Context, target: Target,
-                           folderChoice: FolderSaveChoice? = null): List<fyi.slot.konkr.saves.StartedFile> {
+    fun importBeforeLaunch(context: Context, target: Target, folderChoice: FolderSaveChoice? = null,
+                           keeping: (List<fyi.slot.konkr.saves.StartedFile>) -> Unit = {}): List<fyi.slot.konkr.saves.StartedFile> {
         val started = SystemClock.elapsedRealtime()
-        val seenBefore = saveFiles(target).associate { it.name to lastSyncedAnywhere(context.filesDir, target.core, it.name) }
+        // Not for a file that was kept over the folder's at an earlier launch: the print then names the folder's, and
+        // slot.'s own was not made from that one (R1).
+        val seenBefore = saveFiles(target).associate {
+            it.name to if (FolderCopies.kept(syncPrint(context.filesDir, target.core, it.name))) null
+                else lastSyncedAnywhere(context.filesDir, target.core, it.name)
+        }
         val files = context.filesDir
         val coreLower = coreLower(target.core)
         val guardRoot = File(files, "Saves")
@@ -833,6 +841,9 @@ internal object RetroArchStorage {
                 keepSlotSave = true
                 Log.i(TAG, "Folder unchanged since slot.'s last sync; its newer save goes back to it: " +
                     "${target.core}/${target.stem}")
+                if (FolderCopies.kept(syncPrint(files, target.core, saveName))) {
+                    keeping(listOf(fyi.slot.konkr.saves.StartedFile("srm", null, folderSave, ownPrivate)))
+                }
                 try {
                     writeSaf(context, target.savesTree!!, target.core, saveName, ownPrivate!!,
                         isState = false, backupAs = besideIt(saveName), own = ownMark)
@@ -955,7 +966,9 @@ internal object RetroArchStorage {
                         Log.i(TAG, "slot.'s $name kept; the folder's kept as .folder-<date>")
                     }
                 }
-                rememberSynced(files, root.toString(), target.core, name, folder, FolderCopies.mark(extra.file))
+                // As for the .srm: one that was kept over the folder's is still to be copied, and was not made from it.
+                rememberSynced(files, root.toString(), target.core, name, folder,
+                    if (extra.file.readBytes().contentEquals(folder)) FolderCopies.mark(extra.file) else FolderCopies.KEPT)
             }
         }
         // Every question about them was answered.

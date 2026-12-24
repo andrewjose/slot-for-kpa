@@ -131,12 +131,14 @@ class CloudSyncReviewTest {
         /** The mirror is the synced save, as it is after every eject and download. */
         fun mirrorIsBase(g: LibraryGame = game) = index.update(g.primaryKey) { it.copy(mirrorSha = it.cloudBaseSha) }
 
-        fun seen(g: LibraryGame = game): String? = print(g).takeIf { it.isFile }?.readLines()?.get(1)
+        /** As importBeforeLaunch tells it: nothing for a file that was kept over the folder's. */
+        fun seen(g: LibraryGame = game): String? = print(g).takeIf { it.isFile && !FolderCopies.kept(it) }?.readLines()?.get(1)
 
         fun uncopied(g: LibraryGame) = FolderCopies.ownNewer(own(g), print(g), "tree") && localText(g) != own(g).readText()
 
         /** The launch goes on from slot.'s own save, whatever the folder has. */
-        fun startsFromOwn(g: LibraryGame = game) = sync.noteStartedFrom(g, listOf(StartedFile("srm", seen(g), localText(g)?.toByteArray(), own(g).readBytes())))
+        fun startsFromOwn(g: LibraryGame = game, sharedWith: String? = null, mirror: String? = null) = sync.noteStartedFrom(g,
+            listOf(StartedFile("srm", seen(g), localText(g)?.toByteArray(), own(g).readBytes())), sharedWith) { mirror?.toByteArray() }
 
         /** slot was killed and starts again: only what is on disk (and the server) is left. */
         fun restart() {
@@ -325,6 +327,34 @@ class CloudSyncReviewTest {
             assertEquals(what, ConflictReason.FRESH_START, r.conflicts.single().reason)
             assertEquals(what, "S2", dev.remoteText())
             assertEquals(what, mine, dev.localText())
+        }
+    }
+
+    /**
+     * The same where nothing is copied back before the cloud is looked at (Share Core Saves for a GBA game, a folder that
+     * could not be read for a moment): the import sends slot.'s own back to the folder and tells what the game starts from.
+     */
+    @Test fun r1AnInterruptedResumeIsToldByTheNextImportToo() {
+        for (shared in listOf(null, "gpSP")) for (played in listOf(false, true)) {
+            val dev = Device()
+            dev.play("S0"); dev.copied()
+            dev.done(dev.syncAll(confirmed = true))
+            dev.now += 60_000
+            dev.remote("S2")
+            assertEquals(LaunchCheck.Pulled(listOf(dev.game.primaryKey)), dev.sync.launchCheck(dev.game, waitForCloud = true))
+            dev.mirrorIsBase()
+            dev.resumed()
+            if (played) dev.play("S0b")
+            dev.restart()
+            val what = "shared=$shared played=$played"
+            assertTrue(what, dev.startsFromOwn(sharedWith = shared, mirror = "S2"))
+            dev.copied()
+            dev.restart()
+            dev.play("S0c"); dev.copied(); dev.sync.noteUnsent(dev.game)
+            val r = dev.done(dev.sync.syncGame(dev.game))
+            assertEquals(what, emptyList<SaveKey>(), r.pushed)
+            assertEquals(what, ConflictReason.FRESH_START, r.conflicts.single().reason)
+            assertEquals(what, "S2" to "S0c", dev.remoteText() to dev.localText())
         }
     }
 
