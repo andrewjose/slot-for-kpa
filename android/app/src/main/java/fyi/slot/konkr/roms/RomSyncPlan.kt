@@ -285,7 +285,7 @@ internal object RomSyncPlan {
     /** A big file with a new date on the PC, and nothing else to tell a new copy from a patched one. */
     const val REDATED_REASON = "has a new date on the PC and may have changed; Get downloads it again"
     /** The same, and the file here has another date than at the last sync too. */
-    const val REDATED_BOTH_REASON = "has a new date here and on the PC, so the two may differ"
+    const val REDATED_BOTH_REASON = "has a new date here and on the PC, so the two may differ; Get keeps both"
 
     /**
      * True when a server path may be used as a local path: relative, `/`-separated, no empty, `.` or `..` segment, no

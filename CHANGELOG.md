@@ -27,7 +27,7 @@ Details: `docs/save-names.md`.
 ### Cloud Saves
 
 - **Fixed: Neo Geo and Neo Geo Pocket saves come down from the cloud.** They were uploaded, but another device (or a fresh one) never got them, and Save Backups could not put them back.
-- **Fixed: after a crash or an empty battery in the middle of a game,** a newer save from another device could be replaced without a question. slot. now brings the save of the interrupted game to your save folder first and asks which of the two to keep. The same when you choose "Resume where you left off" over a downloaded save. When no other device played on, nothing is asked and the save goes up.
+- **Fixed: after a crash or an empty battery in the middle of a game,** a newer save from another device could be replaced without a question. slot. now brings the save of the interrupted game to your save folder first and asks which of the two to keep. The same when you choose "Resume where you left off" over a downloaded save, also when that start was interrupted. When no other device played on, nothing is asked and the save goes up.
 - **Back in a game you left loaded** while you played it on elsewhere: the game pauses and slot. asks. **Eject and Use That One** gets the other device's save and resume point (this one's go to backups); **Keep Playing Here** changes nothing, and slot. asks after you eject. This works in Manual too, without save states, and when the network comes back a little later.
 - The clock file (`.rtc`) goes with its save and is never asked about by itself.
 - Nestopia: the saves of Disk System games (`.sav`) are now copied to the save folder, backed up, exported and synced.

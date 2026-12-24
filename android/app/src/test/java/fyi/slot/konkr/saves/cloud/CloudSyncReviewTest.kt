@@ -117,10 +117,16 @@ class CloudSyncReviewTest {
         }
 
         /** The launch after a crash: RetroArchStorage.copyOwnBack, then CloudUi.saveCopiedBack. */
-        fun copiedBack(g: LibraryGame = game) {
-            copied(g)
-            sync.noteUnsent(g)
+        fun copiedBack(g: LibraryGame = game, written: Boolean = true) {
+            val kept = if (!FolderCopies.kept(print(g))) emptyList()
+                else listOf(StartedFile("srm", null, localText(g)!!.toByteArray(), own(g).readBytes()))
+            sync.noteCopyBack(g, kept)
+            if (written) copied(g)
         }
+
+        /** The import of a launch that was answered "Resume where you left off", and nothing after it. */
+        fun resumed(g: LibraryGame = game) =
+            print(g).writeText(FolderCopies.print("tree", sha256Hex(localText(g)!!.toByteArray()), FolderCopies.KEPT))
 
         /** The mirror is the synced save, as it is after every eject and download. */
         fun mirrorIsBase(g: LibraryGame = game) = index.update(g.primaryKey) { it.copy(mirrorSha = it.cloudBaseSha) }
@@ -285,6 +291,70 @@ class CloudSyncReviewTest {
         assertEquals(ResolveResult.Done, dev.sync.resolve(c, Resolution.KeepCloud))
         assertEquals("S2", dev.localText())
         assertFalse(dev.sync.isFresh(dev.game))
+    }
+
+    /**
+     * The same, but slot. ended (or the launch was stopped) before the sync heard what the game starts from. The next launch
+     * copies slot.'s own back over the downloaded save: that is no change of it.
+     */
+    @Test fun r1ResumeInALaunchThatWasInterruptedIsNeverUploadedOverTheCloudUnasked() {
+        for (played in listOf(false, true)) for (launched in listOf(false, true)) for (ended in listOf(false, true)) {
+            val dev = Device()
+            dev.play("S0"); dev.copied()
+            dev.done(dev.syncAll(confirmed = true))
+            dev.now += 60_000
+            dev.remote("S2")
+            assertEquals(LaunchCheck.Pulled(listOf(dev.game.primaryKey)), dev.sync.launchCheck(dev.game, waitForCloud = true))
+            dev.mirrorIsBase()
+            dev.resumed()
+            if (played) dev.play("S0b") // and the battery died
+            dev.restart()
+            assertEquals("not looked at before the next launch", emptyList<SaveKey>(), dev.done(dev.syncAll()).pushed)
+            if (ended) { dev.copiedBack(written = false); dev.restart() } // ended again, before the first byte was written
+            dev.copiedBack()
+            dev.restart()
+            if (launched) {
+                dev.sync.launchCheck(dev.game, waitForCloud = true)
+                assertEquals("S2", dev.remoteText())
+                dev.play("S0c"); dev.copied(); dev.sync.noteUnsent(dev.game)
+            }
+            val mine = dev.localText()
+            val r = dev.done(if (launched) dev.sync.syncGame(dev.game) else dev.syncAll())
+            val what = "played=$played launched=$launched ended=$ended"
+            assertEquals(what, emptyList<SaveKey>(), r.pushed)
+            assertEquals(what, ConflictReason.FRESH_START, r.conflicts.single().reason)
+            assertEquals(what, "S2", dev.remoteText())
+            assertEquals(what, mine, dev.localText())
+        }
+    }
+
+    /** Kept over a file that another program put into the folder: the cloud has what slot.'s own was made from. */
+    @Test fun r1ResumeOverAFileFromOutsideStillGoesUpUnasked() {
+        val dev = Device()
+        dev.play("S0"); dev.copied()
+        dev.done(dev.syncAll(confirmed = true))
+        dev.mirrorIsBase()
+        dev.play("S1"); dev.local("other")
+        dev.resumed()
+        dev.copiedBack()
+        assertFalse(dev.sync.isFresh(dev.game))
+        assertEquals(listOf(dev.game.primaryKey), dev.done(dev.syncAll()).pushed)
+        assertEquals("S1", dev.remoteText())
+    }
+
+    /** The copy failed after the marks were set: nothing is sent and nothing is pulled over it; the next try is as the first. */
+    @Test fun r2ACopyBackThatFailsLeavesTheMarks() {
+        val dev = crashed()
+        dev.copiedBack(written = false)
+        dev.restart()
+        assertTrue(dev.sync.isUnsent(dev.game))
+        val r = dev.done(dev.syncAll())
+        assertEquals(emptyList<SaveKey>(), r.pushed + r.pulled)
+        assertTrue(dev.sync.isUnsent(dev.game))
+        assertEquals("S0" to "S2", dev.localText() to dev.remoteText())
+        dev.copiedBack()
+        assertEquals(ConflictReason.CHANGED_BOTH, dev.done(dev.syncAll()).conflicts.single().reason)
+        assertEquals("S1!" to "S2", dev.localText() to dev.remoteText())
     }
 
     @Test fun a1TheUsualLaunchesAreNotMarked() {
