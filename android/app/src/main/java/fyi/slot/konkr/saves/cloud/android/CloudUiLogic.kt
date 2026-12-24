@@ -62,11 +62,12 @@ internal object LaunchLook {
     /**
      * True when this launch goes on with no question and no request: the save may be under the other core's name
      * ([sharedGba]), the game is [paused], or its save is [uncopied] to the save folder. Such a launch can still start
-     * from an old save of another folder, which its eject makes slot.'s latest one: [note] is called first.
+     * from an old save of another folder, which its eject makes slot.'s latest one: [note] is called first. Not when it is
+     * [sharedGba]: that is noted after the import ([CloudSync.noteStartedFrom]).
      */
     fun noteOnly(sharedGba: Boolean, paused: Boolean, uncopied: Boolean, note: () -> Unit): Boolean {
         if (!sharedGba && !paused && !uncopied) return false
-        note()
+        if (!sharedGba) note()
         return true
     }
 }

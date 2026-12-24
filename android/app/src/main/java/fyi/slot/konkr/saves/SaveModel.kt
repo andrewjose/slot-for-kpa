@@ -100,6 +100,12 @@ internal object SaveKinds {
     /** All extensions a game of [core] can have: srm, rtc, then the extras. */
     fun extsFor(core: String): List<String> = listOf("srm", "rtc") + extraSaveExts(core)
 
+    /** Equal, or only longer by erased memory: cores keep a cartridge's save in different sizes. */
+    fun sameSave(a: ByteArray, b: ByteArray): Boolean {
+        val (small, large) = if (a.size <= b.size) a to b else b to a
+        return large.indices.all { if (it < small.size) large[it] == small[it] else large[it] == 0xFF.toByte() }
+    }
+
     /** Splits [fileName] when (and only when) it is a save file name. */
     fun parseName(fileName: String): SaveName? {
         val dot = fileName.lastIndexOf('.')

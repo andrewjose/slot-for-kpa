@@ -509,7 +509,7 @@ class CloudUiLogicTest {
             var noted = 0
             val skips = LaunchLook.noteOnly(shared, paused, uncopied) { noted++ }
             assertEquals(shared || paused || uncopied, skips)
-            assertEquals(if (skips) 1 else 0, noted)
+            assertEquals(if (skips && !shared) 1 else 0, noted)
         }
     }
 

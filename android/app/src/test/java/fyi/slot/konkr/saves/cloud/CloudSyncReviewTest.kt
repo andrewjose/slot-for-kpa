@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves.cloud
 
+import fyi.slot.konkr.FolderCopies
 import fyi.slot.konkr.saves.BackupReason
 import fyi.slot.konkr.saves.BackupSource
 import fyi.slot.konkr.saves.Candidate
@@ -13,6 +14,7 @@ import fyi.slot.konkr.saves.SaveKinds
 import fyi.slot.konkr.saves.SaveLocation
 import fyi.slot.konkr.saves.SaveLocationKind
 import fyi.slot.konkr.saves.SaveRestore
+import fyi.slot.konkr.saves.StartedFile
 import fyi.slot.konkr.saves.cloud.android.CloudMissingSave
 import fyi.slot.konkr.saves.cloud.android.MissingAnswer
 import fyi.slot.konkr.saves.sha256Hex
@@ -89,7 +91,8 @@ class CloudSyncReviewTest {
             dav, index, locator, backups, restore, replacedFallback,
             deviceName = { name }, isPlaying = { playing }, clock = clock,
             marks = CloudMarks(marksFile), nanoClock = { nano }, manualMode = { manual },
-            isPaused = { core, stem -> "$core/$stem" in pausedSet },
+            // As CloudUi has it: paused by hand, or slot.'s own save never reached the folder.
+            isPaused = { core, stem -> "$core/$stem" in pausedSet || games.any { it.core == core && it.saveStem == stem && uncopied(it) } },
             initialClockSkewMs = initialSkew,
             onClockCheck = { clockChecks.add(it) },
             launchBudgetMs = { budgetMs },
@@ -99,6 +102,26 @@ class CloudSyncReviewTest {
             localIo = io,
             stateSides = { _, askServer -> sidesAsked.add(askServer); sides ?: throw IllegalStateException("state index") },
         )
+
+        private val prints = tmp.newFolder()
+        private fun own(g: LibraryGame) = File(locator.map.getValue(g.uri).privateDir, "${g.saveStem}.srm")
+        private fun print(g: LibraryGame) = File(prints, "${g.core} ${g.saveStem}.srm.seen")
+
+        /** slot.'s own copy of the save: what the core wrote. */
+        fun play(text: String, g: LibraryGame = game) = own(g).writeText(text)
+
+        /** The copy to the save folder at an eject, or the import at a launch that uses the folder's: both are the same now. */
+        fun copied(g: LibraryGame = game) {
+            local(own(g).readText(), g = g)
+            print(g).writeText(FolderCopies.print("tree", sha256Hex(own(g).readBytes()), FolderCopies.mark(own(g))))
+        }
+
+        fun seen(g: LibraryGame = game): String? = print(g).takeIf { it.isFile }?.readLines()?.get(1)
+
+        fun uncopied(g: LibraryGame) = FolderCopies.ownNewer(own(g), print(g), "tree") && localText(g) != own(g).readText()
+
+        /** The launch goes on from slot.'s own save, whatever the folder has. */
+        fun startsFromOwn(g: LibraryGame = game) = sync.noteStartedFrom(g, listOf(StartedFile("srm", seen(g), localText(g)?.toByteArray(), own(g).readBytes())))
 
         /** slot was killed and starts again: only what is on disk (and the server) is left. */
         fun restart() {
@@ -161,6 +184,120 @@ class CloudSyncReviewTest {
 
     private fun priv(dev: Device, text: String, g: LibraryGame = dev.game, ext: String = "srm") =
         File(dev.locator.map.getValue(g.uri).privateDir, "${g.saveStem}.$ext").writeText(text)
+
+    // --- A1: slot. ended in the middle of a game ------------------------------------------------------------
+
+    /** Both devices have S0. This one plays on, its battery dies: S1 is slot.'s own copy only. Another one uploads S2. */
+    private fun crashed(): Device {
+        val dev = Device()
+        dev.play("S0")
+        dev.copied()
+        dev.done(dev.syncAll(confirmed = true))
+        dev.play("S1!")
+        dev.now += 60_000
+        dev.remote("S2")
+        return dev
+    }
+
+    @Test fun a1NothingIsPulledOverASaveThatNeverReachedTheFolder() {
+        val dev = crashed()
+        assertEquals(emptyList<SaveKey>(), dev.done(dev.syncAll()).pulled)
+        assertEquals("S0", dev.localText())
+        assertEquals(LaunchCheck.Proceed, dev.sync.launchCheck(dev.game, waitForCloud = true))
+        assertEquals("S0", dev.localText())
+    }
+
+    @Test fun a1TheNextLaunchTellsOfBothAndNeitherIsReplaced() {
+        val dev = crashed()
+        dev.syncAll()
+        dev.copied() // RetroArchStorage.copyOwnBack, before the cloud is looked at
+        val asks = dev.sync.launchCheck(dev.game, waitForCloud = true) as LaunchCheck.Asks
+        assertEquals(dev.game.primaryKey, asks.conflicts.single().key)
+        assertFalse(dev.startsFromOwn())
+        dev.play("S1b"); dev.copied()
+        val r = dev.done(dev.sync.syncGame(dev.game))
+        assertEquals(1, r.conflicts.size)
+        assertEquals("S2", dev.remoteText())
+        assertEquals("S1b", dev.localText())
+    }
+
+    @Test fun a1WithNothingNewInTheCloudItGoesUpUnasked() {
+        val dev = Device()
+        dev.play("S0"); dev.copied()
+        dev.done(dev.syncAll(confirmed = true))
+        dev.play("S1!")
+        dev.copied()
+        assertEquals(LaunchCheck.Proceed, dev.sync.launchCheck(dev.game, waitForCloud = true))
+        assertFalse(dev.startsFromOwn())
+        dev.play("S1b"); dev.copied()
+        assertEquals(listOf(dev.game.primaryKey), dev.done(dev.sync.syncGame(dev.game)).pushed)
+    }
+
+    /** The folder has the cloud's save already (a state that never reached its folder, an older slot.): RESUME goes on from slot.'s. */
+    @Test fun a1ResumeWhereYouLeftOffIsNeverUploadedOverTheCloudUnasked() {
+        val dev = Device()
+        dev.play("S0"); dev.copied()
+        dev.done(dev.syncAll(confirmed = true))
+        dev.now += 60_000
+        dev.remote("S2")
+        assertEquals(LaunchCheck.Pulled(listOf(dev.game.primaryKey)), dev.sync.launchCheck(dev.game, waitForCloud = true))
+        assertTrue(dev.startsFromOwn()) // still S0
+        dev.restart()
+        dev.play("S0b"); dev.copied()
+        val c = dev.done(dev.sync.syncGame(dev.game)).conflicts.single()
+        assertEquals(ConflictReason.FRESH_START, c.reason)
+        assertEquals("S2", dev.remoteText())
+        assertEquals(ResolveResult.Done, dev.sync.resolve(c, Resolution.KeepCloud))
+        assertEquals("S2", dev.localText())
+        assertFalse(dev.sync.isFresh(dev.game))
+    }
+
+    @Test fun a1TheUsualLaunchesAreNotMarked() {
+        val dev = Device()
+        dev.play("S0"); dev.copied()
+        dev.done(dev.syncAll(confirmed = true))
+        assertFalse(dev.startsFromOwn())
+        // Played offline twice, nothing sent yet.
+        dev.play("S1"); dev.copied()
+        assertFalse(dev.startsFromOwn())
+        dev.play("S2"); dev.copied()
+        assertFalse(dev.startsFromOwn())
+        // A download that the launch took.
+        dev.done(dev.sync.syncGame(dev.game))
+        dev.now += 60_000
+        dev.remote("S3"); dev.syncAll()
+        dev.play("S3")
+        assertFalse(dev.startsFromOwn())
+    }
+
+    // --- known issue 1: Share Core Saves takes the other core's save -----------------------------------------
+
+    private fun shared(started: String, seen: String?, moved: Boolean, unsentOther: Boolean = false, latestOther: String = "S1"): Boolean {
+        val dev = Device()
+        val other = dev.game.copy(core = "gpSP")
+        dev.play("S1"); dev.copied()
+        dev.done(dev.syncAll(confirmed = true))
+        fun sha(s: String) = sha256Hex(s.toByteArray())
+        for (g in listOf(dev.game, other)) dev.index.update(g.primaryKey) { it.copy(mirrorSha = sha("S1")) }
+        dev.index.update(other.primaryKey) { it.copy(mirrorSha = sha(latestOther), cloudBaseSha = sha("S1")) }
+        if (unsentOther) dev.sync.noteUnsent(other)
+        if (moved) dev.index.update(dev.game.primaryKey) { it.copy(cloudRoot = "another folder") }
+        val mirror = mapOf(dev.game.primaryKey to "S1", other.primaryKey to latestOther)
+        val marked = dev.sync.noteStartedFrom(
+            dev.game, listOf(StartedFile("srm", seen, "S1".toByteArray(), started.toByteArray(Charsets.ISO_8859_1))), "gpSP",
+        ) { mirror[it]?.toByteArray() }
+        assertEquals(marked, dev.sync.isFresh(dev.game))
+        return marked
+    }
+
+    @Test fun sharedCoreSavesAreComparedByWhatTheGameReallyStartsFrom() {
+        val s1 = sha256Hex("S1".toByteArray())
+        assertFalse(shared("S1", s1, moved = true))
+        assertFalse("gpSP's size", shared("S1\u00ff\u00ff\u00ff", s1, moved = true))
+        assertTrue("an old one from the folder the saves moved to", shared("S0", s1, moved = true))
+        assertFalse("the other core's, played offline", shared("S2", s1, moved = true, unsentOther = true, latestOther = "S2"))
+        assertFalse("not moved: changed outside slot., the player's own", shared("S9", s1, moved = false))
+    }
 
     // --- B1: games whose save is not an .srm ------------------------------------------------------------------
 

@@ -20,6 +20,7 @@ import fyi.slot.konkr.saves.LibraryIndex
 import fyi.slot.konkr.saves.SaveEvents
 import fyi.slot.konkr.saves.SaveKinds
 import fyi.slot.konkr.saves.SaveNameCleanup
+import fyi.slot.konkr.saves.StartedFile
 import fyi.slot.konkr.saves.android.AndroidSaves
 import fyi.slot.konkr.saves.android.SaveBackupsCloud
 import fyi.slot.konkr.saves.android.SaveUi
@@ -255,8 +256,26 @@ internal class CloudUi(
             unchecked = { game, why, failure -> askUnchecked(game, why, failure) },
             causeText = { failure -> failure?.let { causeOf(it) }?.let { Reach.sentence(it) }.orEmpty() },
             changed = { auto.recount() },
+            uncopied = ::isUncopied,
         )
     }
+
+    /** The game that is loaded or being launched, a GBA game with Share GBA Saves too. */
+    @Volatile private var playing: StateId? = null
+
+    /**
+     * ST10: the newest save of this game is not in the save folder: its copy failed at the eject or the sleep, or (A1) slot.
+     * ended in the middle of the game. Any thread but the UI's. Of the game that is loaded only the first counts: what it
+     * writes while it runs is not due in the folder yet.
+     */
+    private fun isUncopied(core: String, stem: String): Boolean = prefs.isUncopied(core, stem) ||
+        (playing != StateId(core, stem) && try {
+            // Nothing is queued for the game loader behind a launch: until then the game is left alone.
+            saves.ownNewer(core, stem) { look -> if (!localIo.onOwnerThread() && isPlaying()) true else localIo.call(look) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Cloud saves: slot.'s own copy of $core/$stem could not be compared", e)
+            false
+        })
 
     /** `_replaced/` for games whose saves only live in slot. (no save folder). */
     private val replacedFallback: FileSaveStore by lazy { FileSaveStore(cloudDir) }
@@ -428,7 +447,7 @@ internal class CloudUi(
             onProbe = { prefs.preconditions = it },
             manualMode = { !prefs.automatic },
             // ST10: a game whose newest save is not in the save folder is left alone like a paused one.
-            isPaused = { core, stem -> prefs.isPaused(core, stem) || prefs.isUncopied(core, stem) },
+            isPaused = { core, stem -> prefs.isPaused(core, stem) || isUncopied(core, stem) },
             // G4: the last known skew survives an app restart, so the launch check before this
             // session's first sync still refuses newest-wins; every clock check updates it.
             initialClockSkewMs = prefs.clockSkewMs,
@@ -443,7 +462,7 @@ internal class CloudUi(
             sync,
             enabled = { prefs.autoConfigured },
             runAsync = { task -> pushAfterEject(sync, task) },
-            paused = { g -> prefs.isPaused(g.core, g.saveStem) || prefs.isUncopied(g.core, g.saveStem) },
+            paused = { g -> prefs.isPaused(g.core, g.saveStem) || isUncopied(g.core, g.saveStem) },
             resolve = { g -> localIo.call { saves.refreshed(g) } },
             manual = { prefs.configured && !prefs.automatic },
             onPushEnded = { _, outcome -> pushed.set(outcome) },
@@ -1483,6 +1502,10 @@ internal class CloudUi(
             toast(CloudNotices.firstSyncFirst())
             return false
         }
+        if (isUncopied(game.core, game.saveStem)) { // also when a pause is overridden: the older file would be sent
+            toast(CloudNotices.problem("Not synced: play and eject once more", "Its newest save isn't in your save folder yet"))
+            return false
+        }
         return runCapped {
             val outcome = listing {
                 CloudStatusHub.machine.tracked({ null }, whole = false) { states.byHand { e.sync.syncGame(game, ignorePause = override) } }
@@ -2007,6 +2030,7 @@ internal class CloudUi(
     /** The loaded game is gone, however it ended. An eject's own hook may come before or after this. */
     fun onGameEnded() {
         loaded = null
+        playing = null
         asleep = null
         auto.onGameEnded()
     }
@@ -2020,6 +2044,7 @@ internal class CloudUi(
         launchFlags.set(null)
         launchNotes = LaunchNotes()
         loaded = null
+        playing = null
         auto.onGameEnded()
         if (lookAfterStop) {
             lookAfterStop = false
@@ -2134,7 +2159,7 @@ internal class CloudUi(
                     automatic = prefs.automatic,
                     library = games,
                     unsentSaves = games.filterValues { e.sync.isUnsent(it) }.keys,
-                    uncopied = games.keys.filterTo(HashSet()) { prefs.isUncopied(it.core, it.stem) },
+                    uncopied = games.keys.filterTo(HashSet()) { isUncopied(it.core, it.stem) },
                     saveQuestions = e.sync.pendingConflicts().mapTo(HashSet()) { StateId(it.key.core, it.key.stem) },
                     stateQuestions = states.asking(),
                     heldSaves = held,
@@ -2429,6 +2454,7 @@ internal class CloudUi(
         try {
             localIo.markCurrentThread()
             loaded = null
+            playing = null
             asleep = null
             val game = saves.gameForExit(rawUri, coreKey)
             if (game != null) {
@@ -2580,6 +2606,7 @@ internal class CloudUi(
         shareGbaSaves: Boolean,
     ): LaunchGo {
         loaded = null
+        playing = null
         val flags = launchFlags.getAndSet(null)
         // 5d: one budget for every check of this launch, the cloud-first offer's included.
         var meter = pendingMeter ?: LaunchMeter()
@@ -2600,8 +2627,10 @@ internal class CloudUi(
             }
             val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return LaunchGo.START
             if (!shared) loaded = game
+            val uncopied = isUncopied(game.core, game.saveStem)
+            playing = StateId(game.core, game.saveStem)
             // G5, ST10: no cloud at all for a paused game, nor for one whose save did not reach the save folder.
-            if (LaunchLook.noteOnly(shared, prefs.isPaused(game.core, game.saveStem), prefs.isUncopied(game.core, game.saveStem)) {
+            if (LaunchLook.noteOnly(shared, prefs.isPaused(game.core, game.saveStem), uncopied) {
                     e.sync.noteOtherFolder(game)
                 }) return LaunchGo.START
             val mine = flags?.takeIf { it.core == game.core && it.stem == game.saveStem }
@@ -2623,6 +2652,30 @@ internal class CloudUi(
             Log.w(TAG, "Cloud check before launch skipped", error)
         }
         return LaunchGo.START
+    }
+
+    /** Before [beforeLaunch]: slot.'s newer save had not reached the save folder and does now ([RetroArchStorage.copyOwnBack]). */
+    fun saveCopiedBack(coreFolder: String, saveStem: String) {
+        prefs.setUncopied(coreFolder, saveStem, false)
+    }
+
+    /**
+     * After the launch put the save folder and slot.'s own copy together, on the game loader: what the game really starts
+     * from ([CloudSync.noteStartedFrom]). In every mode. Never throws.
+     */
+    fun afterImport(rawUri: String, romName: String, romExt: String, coreFolder: String, saveStem: String, shareGbaSaves: Boolean,
+                    files: List<StartedFile>) {
+        try {
+            if (!prefs.configured || files.isEmpty()) return
+            localIo.markCurrentThread()
+            val e = engine() ?: return
+            val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return
+            val sharedWith = if (!LaunchRestore.skipForSharedGba(romExt, shareGbaSaves)) null
+                else (SaveNameCleanup.familyFolders(coreFolder) - coreFolder).firstOrNull { it == "mGBA" || it == "gpSP" }
+            e.sync.noteStartedFrom(game, files, sharedWith) { saves.mirror.read(it) }
+        } catch (error: Exception) {
+            Log.w(TAG, "Cloud launch note skipped", error)
+        }
     }
 
     /** One look at the save of [game]: RETRY, START or BACK. */
@@ -2912,7 +2965,7 @@ internal class CloudUi(
     private fun cloudFirstAtLaunch(game: LibraryGame): MissingAnswer {
         val no = MissingAnswer.WITHOUT
         try {
-            if (!prefs.configured || prefs.isPaused(game.core, game.saveStem) || prefs.isUncopied(game.core, game.saveStem)) return no
+            if (!prefs.configured || prefs.isPaused(game.core, game.saveStem) || isUncopied(game.core, game.saveStem)) return no
             localIo.markCurrentThread()
             val e = engine() ?: return no
             if (!saves.index.synced(game) || !Reach.hasNetwork(networks())) return no

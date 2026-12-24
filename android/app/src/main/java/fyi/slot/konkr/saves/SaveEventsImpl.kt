@@ -53,14 +53,8 @@ internal class MirrorEvents(
         val saved = File(mine, name).takeIf { it.isFile && it.length() in 1..SaveKinds.MAX_SAVE.toLong() }?.readBytes() ?: return
         for (dir in mine.parentFile?.listFiles { f: File -> f.isDirectory && f.name != mine.name }.orEmpty()) {
             val copy = File(dir, name).takeIf { it.isFile && it.length() in 1..SaveKinds.MAX_SAVE.toLong() }?.readBytes() ?: continue
-            if (sameSave(saved, copy)) mirror.update(game.copy(core = dir.name), mapOf(SaveKinds.PRIMARY_EXT to copy))
+            if (SaveKinds.sameSave(saved, copy)) mirror.update(game.copy(core = dir.name), mapOf(SaveKinds.PRIMARY_EXT to copy))
         }
-    }
-
-    /** Equal, or only longer by erased memory: cores keep a cartridge's save in different sizes. */
-    private fun sameSave(a: ByteArray, b: ByteArray): Boolean {
-        val (small, large) = if (a.size <= b.size) a to b else b to a
-        return large.indices.all { if (it < small.size) large[it] == small[it] else large[it] == 0xFF.toByte() }
     }
 
     override fun restoreDone(game: LibraryGame, keys: List<SaveKey>) =

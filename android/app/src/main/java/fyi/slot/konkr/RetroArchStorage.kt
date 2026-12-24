@@ -467,9 +467,49 @@ internal object RetroArchStorage {
             folderState() != null
     }
 
+    /** The save files of a game: the .srm and what its core writes beside it, not the clock. */
+    private fun saveFiles(target: Target): List<File> = listOf(target.saveLocal) + target.extraLocals
+
+    /** [FolderCopies.ownNewer] for one save file of slot.'s own; the folder [tree] itself is not looked at. */
+    internal fun ownNewer(files: File, tree: String, core: String, name: String): Boolean =
+        FolderCopies.ownNewer(File(files, "Saves/$core/$name"), syncPrint(files, core, name), tree)
+
+    /**
+     * Before the cloud is looked at for a launch: a save of slot.'s own that never reached the save folder (a crash or an
+     * empty battery in the middle of a game, a copy that failed) goes there now, with its clock. [importBeforeLaunch]
+     * would do the same a moment later; but the cloud sync takes the folder's for this device's save, and could not see
+     * that both sides have something new. Only while the folder still has what slot. last saw there. True: all of it did.
+     */
+    fun copyOwnBack(context: Context, target: Target): Boolean {
+        val root = target.savesTree ?: return false
+        val files = context.filesDir
+        val tree = root.toString()
+        if ((target.isGba && target.shareGbaSaves) || takenOver(files, target.core, target.stem).isFile ||
+            adoptMarker(files, target.privateId, target.core).isFile) return false
+        val newer = saveFiles(target).filter { ownNewer(files, tree, target.core, it.name) }
+        if (newer.isEmpty()) return false
+        fun unchanged(file: File, limit: Int): Boolean {
+            val there = readNamed(context, root, target.core, file.name, limit) ?: return false
+            return digestOf(there) == lastSynced(files, tree, target.core, file.name)
+        }
+        if (!newer.all { unchanged(it, MAX_SAVE) }) return false
+        val clock = target.rtcLocal.takeIf { it.length() in 1L..4096L && ownNewer(files, tree, target.core, it.name) && unchanged(it, 4096) }
+        for (file in newer + listOfNotNull(clock)) {
+            val own = FolderCopies.mark(file)
+            writeSaf(context, root, target.core, file.name, file.readBytes(), isState = false, own = own)
+            Log.i(TAG, "slot.'s newer save had not reached the folder; copied now: ${target.core}/${file.name}")
+        }
+        return true
+    }
+
+    /**
+     * Brings the folder's save and auto-state in for a launch, or leaves slot.'s own. Returns what the game's save files
+     * are taken from; empty without a save folder.
+     */
     fun importBeforeLaunch(context: Context, target: Target,
-                           folderChoice: FolderSaveChoice? = null) {
+                           folderChoice: FolderSaveChoice? = null): List<fyi.slot.konkr.saves.StartedFile> {
         val started = SystemClock.elapsedRealtime()
+        val seenBefore = saveFiles(target).associate { it.name to lastSyncedAnywhere(context.filesDir, target.core, it.name) }
         val files = context.filesDir
         val coreLower = coreLower(target.core)
         val guardRoot = File(files, "Saves")
@@ -690,6 +730,11 @@ internal object RetroArchStorage {
         }.orEmpty()
         val extrasAsk = extras.any { it.use == FolderCopies.StateUse.ASK }
         if (extrasAsk && folderChoice == null) throw FolderSaveChanged()
+        fun startsFrom(): List<fyi.slot.konkr.saves.StartedFile> = if (saveTree == null) emptyList() else saveFiles(target).map { file ->
+            fyi.slot.konkr.saves.StartedFile(file.name.substringAfterLast('.').lowercase(Locale.ROOT), seenBefore[file.name],
+                if (file == target.saveLocal) folderSave else extras.firstOrNull { it.file == file }?.folder,
+                file.takeIf { it.isFile }?.readBytes()?.takeIf { it.isNotEmpty() })
+        }
         val action = adoptAction(found, adopt)
         // A restored or downloaded save is used without asking, but not over
         // progress that is nowhere but here.
@@ -904,7 +949,7 @@ internal object RetroArchStorage {
             }
             dropCloudMarker()
             Log.i(TAG, "slot.'s own auto-state is newer than the folder's: resuming it, ${target.core}/${target.stem}")
-            return
+            return startsFrom()
         }
         // When Share Saves chooses cartridge SRAM over an older same-core
         // Save State, preserve the original imported RetroArch state byte for
@@ -929,7 +974,7 @@ internal object RetroArchStorage {
             }
             Log.i(TAG, "Deferred stale RetroArch state import; SRAM / existing states preserved")
             dropCloudMarker()
-            return
+            return startsFrom()
         }
         if (stateProtected) {
             // RetroArch played this game after slot.'s protected state: its
@@ -972,6 +1017,7 @@ internal object RetroArchStorage {
         Log.i(TAG, "RetroArch SAF import breakdown: saves=${savesAt - started}ms, " +
             "state read=${readAt - savesAt}ms, state decode/stage=${doneAt - readAt}ms, " +
             "total=${doneAt - started}ms")
+        return startsFrom()
     }
 
     /**

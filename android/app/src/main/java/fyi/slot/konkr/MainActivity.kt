@@ -2312,6 +2312,13 @@ open class MainActivity : Activity() {
                     stopLaunch("Save choice cancelled")
                     return@execute
                 }
+                // A save that never left slot. (a crash, an empty battery) goes to the save folder first, so
+                // that the cloud check sees it.
+                try {
+                    if (RetroArchStorage.copyOwnBack(this, shared)) cloudUi.saveCopiedBack(core, shared.stem)
+                } catch (error: Exception) {
+                    Log.w(TAG, "slot.'s newer save not copied to the folder yet", error)
+                }
                 // Cloud Saves (3.0.17 G): a newer or missing save from the
                 // cloud, within the LAUNCH CHECK BUDGET. Only BACK stops a launch.
                 if (launchCheck("Cloud check before launch") {
@@ -2335,12 +2342,13 @@ open class MainActivity : Activity() {
                 // A save put in the folder outside slot. while slot. would
                 // resume its own state: the player chooses (upstream #116).
                 var folderChoice: RetroArchStorage.FolderSaveChoice? = null
+                var startedFrom = emptyList<fyi.slot.konkr.saves.StartedFile>()
                 val folderFailed = try {
                     var importing = true
                     var conflictResolved = false
                     while (importing) {
                         try {
-                            RetroArchStorage.importBeforeLaunch(this@MainActivity, shared, folderChoice)
+                            startedFrom = RetroArchStorage.importBeforeLaunch(this@MainActivity, shared, folderChoice)
                             importing = false
                         } catch (error: RetroArchStorage.FolderSaveChanged) {
                             folderChoice = launchStep { askFolderSave() }
@@ -2398,6 +2406,7 @@ open class MainActivity : Activity() {
                         }
                     }
                 }
+                if (!folderFailed) cloudUi.afterImport(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves, startedFrom)
                 step = "core"
                 // Share Saves never silently chooses an old same-core state
                 // over freshly imported cross-core SRAM. A direct same-core

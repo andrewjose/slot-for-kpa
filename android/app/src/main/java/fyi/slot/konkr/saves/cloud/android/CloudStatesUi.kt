@@ -589,6 +589,8 @@ internal class CloudStatesUi(
     private val causeText: (DavFailure?) -> String,
     /** The states have changed what is owed. */
     private val changed: () -> Unit,
+    /** ST10, A1: the newest save of the game (core, save stem) is not in the save folder. */
+    private val uncopied: (String, String) -> Boolean,
 ) {
     private val saves: AndroidSaves get() = saveUi.saves
 
@@ -640,7 +642,7 @@ internal class CloudStatesUi(
             manualMode = manualMode,
             savesFirstSync = { sync.isFirstSync() },
             log = { Log.i(TAG, it) },
-            isPaused = { core, stem -> prefs.isPaused(core, stem) || prefs.isUncopied(core, stem) },
+            isPaused = { core, stem -> prefs.isPaused(core, stem) || uncopied(core, stem) },
             clockSkewed = { sync.clockSkewed() },
             clockSkewMs = { sync.clockSkewMs },
             manualLocal = localManual,

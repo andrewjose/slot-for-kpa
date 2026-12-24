@@ -23,6 +23,7 @@ import fyi.slot.konkr.saves.CompositeSaveEvents
 import fyi.slot.konkr.saves.ExitSnapshotEvents
 import fyi.slot.konkr.saves.FileCleanupJournal
 import fyi.slot.konkr.saves.FileSaveStore
+import fyi.slot.konkr.saves.LaunchRestore
 import fyi.slot.konkr.saves.LaunchRestoreEvents
 import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.LibraryIndex
@@ -469,6 +470,33 @@ internal class AndroidSaves(
         prefs().edit().putBoolean(KEY_EXIT_SNAPSHOT, on).apply()
     }
 
+    /**
+     * A1: slot.'s own save of the game [core], [stem] is newer than the save folder's: it was played on and that never
+     * reached the folder (a crash or an empty battery in the middle of a game). Almost always answered from slot.'s own
+     * files; the folder is read, through [io], only when they say so.
+     */
+    fun ownNewer(core: String, stem: String, io: (() -> Boolean) -> Boolean): Boolean {
+        val root = File(filesDir, "Saves/$core")
+        val names = SaveKinds.mainExts(core).map { "$stem.$it" }.filter { File(root, it).isFile }
+        if (names.isEmpty()) return false
+        val game = library(anyAge = true).copiesOf(core, stem).firstOrNull()?.copy(core = core, saveStem = stem) ?: return false
+        // Share GBA Saves leaves a core's own copy behind on purpose; its launches sort that out.
+        if (LaunchRestore.skipForSharedGba(game.romExt, prefs().getBoolean(KEY_SHARE_GBA, false))) return false
+        val newer = names.filter { name ->
+            RetroArchStorage.lastTree(filesDir, core, name)?.let { RetroArchStorage.ownNewer(filesDir, it, core, name) } == true
+        }
+        if (newer.isEmpty()) return false
+        return io {
+            val tree = locator.saveRootOf(game)
+            tree != null && newer.any { name ->
+                RetroArchStorage.ownNewer(filesDir, tree, core, name) &&
+                    locator.store(tree).read("$core/$name", SaveKinds.MAX_SAVE)?.let { there ->
+                        there.isNotEmpty() && !there.contentEquals(File(root, name).readBytes())
+                    } == true
+            }
+        }
+    }
+
     // --- the library --------------------------------------------------------------------------
 
     private var cachedLibrary: LibraryIndex? = null
@@ -892,6 +920,9 @@ internal class AndroidSaves(
 
         /** MainActivity's ROM_CACHE_NAME (private there, repeated here). */
         const val ROM_CACHE_NAME = "rom-library-cache-v1.json"
+
+        /** MainActivity's SHARE_GBA_SAVES (private there, repeated here). */
+        const val KEY_SHARE_GBA = "share_gba_saves"
 
         const val KEY_EXIT_SNAPSHOT = "save_backup_on_exit"
         /** The biggest .rtc a launch or an eject takes. */

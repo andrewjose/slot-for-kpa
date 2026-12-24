@@ -21,6 +21,7 @@ import fyi.slot.konkr.saves.SaveLocator
 import fyi.slot.konkr.saves.SaveRestore
 import fyi.slot.konkr.saves.SaveSource
 import fyi.slot.konkr.saves.SaveStore
+import fyi.slot.konkr.saves.StartedFile
 import fyi.slot.konkr.saves.sha256Hex
 import org.json.JSONObject
 import java.io.File
@@ -947,10 +948,10 @@ internal class CloudSync(
     }
 
     /**
-     * M1, for a launch that is not looked at any further (Share Core Saves, a paused game, a failed copy to the save
-     * folder): only an older save in another folder than the synced one counts. What is made of it is slot.'s latest
-     * from the eject on, so the mark is all that says where it came from. Not [noteLaunchStart]: with Share Core Saves
-     * the game's save can be under the other core's name, and "no save here" would then be marked at every launch.
+     * M1, for a launch that is not looked at any further (a paused game, a failed copy to the save folder): only an
+     * older save in another folder than the synced one counts. What is made of it is slot.'s latest from the eject on,
+     * so the mark is all that says where it came from. Not for a game under Share Core Saves: which core's save it
+     * starts from is only known after the launch put them together ([noteStartedFrom]).
      * Reads this device only and asks nothing. Returns true when the mark was set. Never throws.
      */
     fun noteOtherFolder(game: LibraryGame): Boolean = try {
@@ -968,6 +969,58 @@ internal class CloudSync(
     } catch (e: Exception) {
         log("cloud: launch note failed: ${e.javaClass.simpleName}")
         false
+    }
+
+    /**
+     * A1: what the game really starts from, after the launch put the save folder and slot.'s own copy together ([files]).
+     * The folder can have the synced save (a download put it there) while the game goes on from slot.'s own one, which was
+     * not made from it: "Resume where you left off", or a save that was kept. What it saves would look like a change of the
+     * synced save, so the game gets the FRESH_START mark and its upload asks. Not when slot.'s own was made from the synced
+     * save: that is what it last saw in the folder.
+     *
+     * With Share Core Saves for a GBA game ([sharedWith]: the other core's folder name) the launch may take the other core's
+     * save, in another size. It counts as slot.'s latest when it is what one of the two cores last had here ([mirror]) and
+     * that was synced, or is still to be sent; else a save from another folder than the synced one's is an old one (M1).
+     * Reads the index and [files] only. Returns true when the mark was set. Never throws.
+     */
+    fun noteStartedFrom(game: LibraryGame, files: List<StartedFile>, sharedWith: String? = null, mirror: (SaveKey) -> ByteArray? = { null }): Boolean = try {
+        val other = files.any { f ->
+            val key = game.key(f.ext)
+            val base = index.get(key)?.cloudBaseSha
+            val started = f.started
+            if (f.ext == CLOCK_EXT || base == null || started == null || sha256Hex(started) == base) return@any false
+            val synced = f.folder?.takeIf { sha256Hex(it) == base }
+            if (synced != null && SaveKinds.sameSave(synced, started)) return@any false
+            if (sharedWith != null) {
+                val cores = listOf(game, game.copy(core = sharedWith))
+                if (cores.any { latestHere(it, it.key(f.ext), started, mirror) }) return@any false
+                if (cores.any { movedFolder(it, it.key(f.ext)) }) return@any true
+            }
+            synced != null && f.seen != base
+        }
+        val mark = other && !retired && CloudLayout.syncable(game.primaryKey)
+        if (mark) {
+            markFresh(game)
+            log("cloud: ${game.title} goes on from another save than the synced one; its next upload asks")
+        }
+        mark
+    } catch (e: Exception) {
+        log("cloud: launch note failed: ${e.javaClass.simpleName}")
+        false
+    }
+
+    /** [bytes] is what the core of [key] last had here, and that is no old one: it was synced, never was, or is to be sent. */
+    private fun latestHere(game: LibraryGame, key: SaveKey, bytes: ByteArray, mirror: (SaveKey) -> ByteArray?): Boolean {
+        val entry = index.get(key) ?: return false
+        val last = mirror(key) ?: return false
+        return SaveKinds.sameSave(last, bytes) &&
+            (entry.cloudBaseSha == null || entry.cloudBaseSha == sha256Hex(last) || isUnsent(game))
+    }
+
+    /** M1: the saves of [game] are in another folder now than [key] was at the last sync. */
+    private fun movedFolder(game: LibraryGame, key: SaveKey): Boolean = localIo.call {
+        val location = locator.location(game) ?: return@call false
+        index.get(key)?.takeIf { it.cloudBaseSha != null }?.let { otherFolder(location, it) } ?: false
     }
 
     /** 3.0.20 (E): an exit push of [game] was queued ([CloudEvents]); the state push waits for [exitPushFinished]. */

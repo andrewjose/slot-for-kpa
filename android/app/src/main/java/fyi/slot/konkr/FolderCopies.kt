@@ -46,6 +46,20 @@ internal object FolderCopies {
         }
     }
 
+    /**
+     * Whether slot.'s own save file [own] has something that never reached the folder [tree]: it was written after slot.
+     * last saw the folder's ([print]) and is not what was there. So it is after a copy that failed, and after a crash or
+     * an empty battery in the middle of a game (the core writes it every half minute, the folder's only at the eject).
+     * A look at slot.'s own files alone; the folder may still have the same by now.
+     */
+    fun ownNewer(own: File, print: File, tree: String): Boolean = try {
+        own.length() in 1..MAX_SAVE && writtenSince(own, print) && print.length() <= MAX_PRINT &&
+            print.readLines().let { it.size >= 2 && it[0] == tree && it[1].trim() != fyi.slot.konkr.saves.sha256Hex(own.readBytes()) }
+    } catch (_: java.io.IOException) {
+        false
+    }
+
+    private const val MAX_SAVE = 2L * 1024 * 1024
     private const val GENERATION = ".gen-"
     private const val MAX_PRINT = 65_536L
 
