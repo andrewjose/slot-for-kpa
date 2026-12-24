@@ -2318,7 +2318,9 @@ open class MainActivity : Activity() {
                 // A save that never left slot. (a crash, an empty battery) goes to the save folder first, so
                 // that the cloud check sees it.
                 try {
-                    if (RetroArchStorage.copyOwnBack(this, shared)) cloudUi.saveCopiedBack(rawUri, name, ext, core, shared.stem)
+                    if (RetroArchStorage.copyOwnBack(this, shared) { kept -> cloudUi.copyingBack(rawUri, name, ext, core, shared.stem, kept) }) {
+                        cloudUi.saveCopiedBack(core, shared.stem)
+                    }
                 } catch (error: Exception) {
                     Log.w(TAG, "slot.'s newer save not copied to the folder yet", error)
                 }

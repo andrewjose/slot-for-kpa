@@ -2754,20 +2754,25 @@ internal class CloudUi(
     }
 
     /**
-     * Before [beforeLaunch], on the game loader: slot.'s newer save had not reached the save folder and does now
-     * ([RetroArchStorage.copyOwnBack]). It is this device's latest and is owed to the server, in every Sync Mode; without
-     * that mark it would look like an old copy that was put into the folder (H1). Never throws.
+     * Before [beforeLaunch], on the game loader: slot.'s newer save goes to the save folder now ([RetroArchStorage.copyOwnBack]).
+     * It is this device's latest and is owed to the server, in every Sync Mode; without that mark it would look like an old
+     * copy that was put into the folder (H1). [kept]: files that were chosen over the folder's and not made from them. When
+     * the folder's is the synced one, their upload must ask, also when the launch that asked never got to [afterImport].
+     * Never throws.
      */
-    fun saveCopiedBack(rawUri: String, romName: String, romExt: String, coreFolder: String, saveStem: String) {
-        prefs.setUncopied(coreFolder, saveStem, false)
+    fun copyingBack(rawUri: String, romName: String, romExt: String, coreFolder: String, saveStem: String, kept: List<StartedFile>) {
         try {
             localIo.markCurrentThread()
             val e = engine(anyMode = true) ?: return
-            e.sync.noteUnsent(saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return)
+            val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return
+            e.sync.noteCopyBack(game, kept)
         } catch (error: Exception) {
-            Log.w(TAG, "The save that was copied back is not marked as unsent", error)
+            Log.w(TAG, "The save that is copied back is not marked as unsent", error)
         }
     }
+
+    /** After [copyingBack]: all of the save is in the folder. */
+    fun saveCopiedBack(coreFolder: String, saveStem: String) = prefs.setUncopied(coreFolder, saveStem, false)
 
     /**
      * After the launch put the save folder and slot.'s own copy together, on the game loader: what the game really starts
@@ -2776,9 +2781,9 @@ internal class CloudUi(
     fun afterImport(rawUri: String, romName: String, romExt: String, coreFolder: String, saveStem: String, shareGbaSaves: Boolean,
                     files: List<StartedFile>) {
         try {
-            if (!prefs.configured || files.isEmpty()) return
+            if (files.isEmpty()) return
             localIo.markCurrentThread()
-            val e = engine() ?: return
+            val e = engine(anyMode = true) ?: return // with Sync Mode Off too: it can be turned on later
             val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return
             val sharedWith = if (!LaunchRestore.skipForSharedGba(romExt, shareGbaSaves)) null
                 else (SaveNameCleanup.familyFolders(coreFolder) - coreFolder).firstOrNull { it == "mGBA" || it == "gpSP" }

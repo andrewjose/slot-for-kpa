@@ -484,27 +484,49 @@ internal object RetroArchStorage {
      * Before the cloud is looked at for a launch: a save of slot.'s own that never reached the save folder (a crash or an
      * empty battery in the middle of a game, a copy that failed) goes there now, with its clock. [importBeforeLaunch]
      * would do the same a moment later; but the cloud sync takes the folder's for this device's save, and could not see
-     * that both sides have something new. Only while the folder still has what slot. last saw there. True: all of it did.
+     * that both sides have something new. Only while the folder still has what slot. last saw there.
+     *
+     * [before] runs once, just before the first file is written, so that what it notes is there even when slot. ends or a
+     * copy fails half way. It gets the files the player chose to keep over the folder's ("Resume where you left off", Clean
+     * Up; [FolderCopies.KEPT]) with the folder's content that is about to go: slot.'s were not made from that.
+     *
+     * True: every save file is in the folder now. A copy that fails throws nothing: it is tried again at the next launch or
+     * eject. The clock alone does not count.
      */
-    fun copyOwnBack(context: Context, target: Target): Boolean {
+    fun copyOwnBack(context: Context, target: Target, before: (List<fyi.slot.konkr.saves.StartedFile>) -> Unit = {}): Boolean {
         val root = target.savesTree ?: return false
         val files = context.filesDir
         val tree = root.toString()
         if ((target.isGba && target.shareGbaSaves) || adoptMarker(files, target.privateId, target.core).isFile) return false
         val newer = saveFiles(target).filter { ownNewer(files, tree, target.core, it.name) }
         if (newer.isEmpty()) return false
-        fun unchanged(file: File, limit: Int): Boolean {
-            val there = readNamed(context, root, target.core, file.name, limit) ?: return false
-            return digestOf(there) == lastSynced(files, tree, target.core, file.name)
+        /** What the folder has, when that is still what slot. last saw there. */
+        fun unchanged(file: File, limit: Int): ByteArray? = readNamed(context, root, target.core, file.name, limit)
+            ?.takeIf { digestOf(it) == lastSynced(files, tree, target.core, file.name) }
+        val there = newer.map { unchanged(it, MAX_SAVE) ?: return false }
+        val clock = target.rtcLocal.takeIf {
+            try {
+                it.length() in 1L..4096L && ownNewer(files, tree, target.core, it.name) && unchanged(it, 4096) != null
+            } catch (error: Exception) {
+                Log.w(TAG, "The clock in the folder can't be read: ${target.core}/${it.name}", error)
+                false
+            }
         }
-        if (!newer.all { unchanged(it, MAX_SAVE) }) return false
-        val clock = target.rtcLocal.takeIf { it.length() in 1L..4096L && ownNewer(files, tree, target.core, it.name) && unchanged(it, 4096) }
+        before(newer.zip(there).filter { (file, _) -> FolderCopies.kept(syncPrint(files, target.core, file.name)) }.map { (file, folder) ->
+            fyi.slot.konkr.saves.StartedFile(file.name.substringAfterLast('.').lowercase(Locale.ROOT), null, folder, file.readBytes())
+        })
+        var all = true
         for (file in newer + listOfNotNull(clock)) {
-            val own = FolderCopies.mark(file)
-            writeSaf(context, root, target.core, file.name, file.readBytes(), isState = false, own = own)
-            Log.i(TAG, "slot.'s newer save had not reached the folder; copied now: ${target.core}/${file.name}")
+            try {
+                val own = FolderCopies.mark(file)
+                writeSaf(context, root, target.core, file.name, file.readBytes(), isState = false, own = own)
+                Log.i(TAG, "slot.'s newer save had not reached the folder; copied now: ${target.core}/${file.name}")
+            } catch (error: Exception) {
+                Log.w(TAG, "slot.'s newer ${target.core}/${file.name} not copied to the folder yet", error)
+                if (file != clock) all = false
+            }
         }
-        return true
+        return all
     }
 
     /**

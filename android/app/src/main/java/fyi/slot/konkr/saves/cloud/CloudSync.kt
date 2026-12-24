@@ -1009,6 +1009,15 @@ internal class CloudSync(
         false
     }
 
+    /**
+     * slot.'s own save of [game] is about to replace the save folder's, which it never reached ([RetroArchStorage.copyOwnBack]):
+     * it is to be sent. [kept]: the files of it that were not made from the folder's; over the synced save they ask.
+     */
+    fun noteCopyBack(game: LibraryGame, kept: List<StartedFile>) {
+        noteStartedFrom(game, kept)
+        noteUnsent(game)
+    }
+
     /** [bytes] is what the core of [key] last had here, and that is no old one: it was synced, never was, or is to be sent. */
     private fun latestHere(game: LibraryGame, key: SaveKey, bytes: ByteArray, mirror: (SaveKey) -> ByteArray?): Boolean {
         val entry = index.get(key) ?: return false
