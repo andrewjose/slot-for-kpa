@@ -270,6 +270,94 @@ class CloudSyncReviewTest {
         assertFalse(dev.startsFromOwn())
     }
 
+    // --- known issue 2: an answer about one file says nothing about the others -------------------------------
+
+    @Test fun anAnswerAboutOneFileLeavesTheOthersMarked() {
+        val dev = Device()
+        val g = dev.addGame("Fight.neo", "Geolith")
+        for (ext in listOf("nv", "mcr")) dev.local("$ext 1", g = g, ext = ext)
+        dev.done(dev.syncAll(confirmed = true))
+        for (ext in listOf("nv", "mcr")) dev.folder.remove(dev.localPath(g, ext))
+        assertTrue(dev.sync.noteLaunchStart(g, restoredLocalCopy = false, declinedCloud = true))
+        for (ext in listOf("nv", "mcr")) dev.local("$ext new", g = g, ext = ext)
+        val asked = dev.done(dev.sync.syncGame(g)).conflicts
+        assertEquals(listOf("nv", "mcr"), asked.map { it.key.ext })
+        dev.restart() // the open questions are gone from memory
+        assertEquals(ResolveResult.Done, dev.sync.resolve(asked[0], Resolution.KeepDevice))
+        assertTrue(dev.sync.isFresh(g))
+        val left = dev.done(dev.sync.syncGame(g))
+        assertEquals(emptyList<SaveKey>(), left.pushed)
+        assertEquals("mcr 1", dev.remoteText(g, "mcr"))
+        assertEquals(ResolveResult.Done, dev.sync.resolve(left.conflicts.single(), Resolution.KeepDevice))
+        assertFalse(dev.sync.isFresh(g))
+        assertFalse(dev.sync.isUnsent(g))
+    }
+
+    // --- C1: the clock goes with its save --------------------------------------------------------------------
+
+    /** Save 0 and clock 0 on both sides; then the changes of the other device and of this one ("" = none). */
+    private fun clocks(cloudSave: String = "", cloudClock: String = "", save: String = "", clock: String = ""): Device {
+        val dev = Device()
+        dev.local("SAVE-0"); dev.local("clock 0", ext = "rtc")
+        dev.done(dev.syncAll(confirmed = true))
+        dev.now += 60_000
+        if (cloudSave != "") dev.remote(cloudSave)
+        if (cloudClock != "") dev.remote(cloudClock, ext = "rtc")
+        if (save != "") dev.local(save)
+        if (clock != "") dev.local(clock, ext = "rtc")
+        dev.sync.noteUnsent(dev.game)
+        return dev
+    }
+
+    private fun Device.sides() = listOf(localText(), localText(ext = "rtc"), remoteText(), remoteText(ext = "rtc"))
+
+    /** One sync asks nothing and leaves [save] and [clock] on both sides, with nothing owed. */
+    private fun settles(dev: Device, save: String, clock: String) {
+        val r = dev.done(dev.sync.syncGame(dev.game))
+        assertEquals(emptyList<CloudConflict>(), r.conflicts)
+        assertEquals(emptyList<String>(), r.errors)
+        assertEquals(listOf(save, clock, save, clock), dev.sides())
+        assertFalse(dev.sync.isUnsent(dev.game))
+        assertNull(dev.sync.stateHold(dev.game, waitMs = 0))
+        dev.dav.assertSafe()
+    }
+
+    @Test fun c1TheClockGoesWithASaveThatChangedOnOneSide() {
+        settles(clocks(cloudClock = "clock B", save = "SAVE-A", clock = "clock A"), "SAVE-A", "clock A")
+        settles(clocks(cloudSave = "SAVE-B", cloudClock = "clock B", clock = "clock A"), "SAVE-B", "clock B")
+        settles(clocks(cloudClock = "clock B", save = "SAVE-A"), "SAVE-A", "clock 0")
+        settles(clocks(cloudSave = "SAVE-B", clock = "clock A"), "SAVE-B", "clock 0")
+    }
+
+    @Test fun c1ClocksThatOnlyRanAreNotAskedAbout() {
+        val both = clocks(cloudClock = "clock B", clock = "clock A")
+        settles(both, "SAVE-0", "clock A")
+        assertEquals(listOf("clock B"), both.versions())
+        settles(clocks(cloudClock = "clock B"), "SAVE-0", "clock B")
+        settles(clocks(clock = "clock A"), "SAVE-0", "clock A")
+    }
+
+    @Test fun c1OneQuestionAndTheClockFollowsTheAnswer() {
+        for (cloud in listOf(true, false)) {
+            val dev = clocks("SAVE-B", "clock B", "SAVE-A", "clock A")
+            val c = dev.done(dev.sync.syncGame(dev.game)).conflicts.single()
+            assertEquals(dev.game.primaryKey, c.key)
+            assertEquals(listOf("SAVE-A", "clock A", "SAVE-B", "clock B"), dev.sides())
+            assertEquals(ResolveResult.Done, dev.sync.resolve(c, if (cloud) Resolution.KeepCloud else Resolution.KeepDevice))
+            settles(dev, if (cloud) "SAVE-B" else "SAVE-A", if (cloud) "clock B" else "clock A")
+            if (!cloud) assertEquals(setOf("SAVE-B", "clock B"), dev.versions().toSet())
+        }
+    }
+
+    @Test fun c1AClockWithoutASaveStaysWhereItIs() {
+        val dev = Device()
+        dev.remote("clock B", ext = "rtc")
+        val r = dev.done(dev.syncAll(confirmed = true))
+        assertTrue(r.errors.isEmpty() && r.conflicts.isEmpty() && r.pulled.isEmpty())
+        dev.remote("SAVE-B")
+        settles(dev, "SAVE-B", "clock B")
+    }
+
     // --- known issue 1: Share Core Saves takes the other core's save -----------------------------------------
 
     private fun shared(started: String, seen: String?, moved: Boolean, unsentOther: Boolean = false, latestOther: String = "S1"): Boolean {

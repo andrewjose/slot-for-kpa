@@ -3083,7 +3083,7 @@ class CloudSyncTest {
             "no save here" to { it.folder.remove(it.localPath()) },
             "another device's state" to { it.local(real(3), t0 + 10_000); it.sides = cloudAhead },
             "blank" to { it.local("S".repeat(256), t0 + 10_000) },
-            "half" to { it.local(real(3), t0 + 10_000); it.remote("clock", ext = "rtc") },
+            "a clock to get" to { it.remote("clock", ext = "rtc") },
         )
         for ((name, change) in cases) {
             val dev = Device()
@@ -3434,7 +3434,7 @@ class CloudSyncTest {
     }
 
     @Test fun m1TheExtraFilesOfTheNextFolderAskToo() {
-        for ((core, file, ext) in listOf(Triple("mGBA", "Clock.gba", "rtc"), Triple("Geolith", "Fight.neo", "nv"),
+        for ((core, file, ext) in listOf(Triple("Geolith", "Fight.neo", "nv"),
             Triple("Geolith", "Fight.neo", "mcr"), Triple("Beetle NeoPop", "Pocket.ngp", "flash"), Triple("RACE", "Pocket.ngp", "ngf"))) {
             val dev = Device(kind = SaveLocationKind.WITH_ROMS)
             val g = dev.addGame(file, core)
@@ -3446,7 +3446,6 @@ class CloudSyncTest {
             val report = dev.done(dev.syncAll())
             assertTrue(ext, report.pushed.isEmpty())
             assertEquals(ext, ConflictReason.OLD_COPY, report.conflicts.single().reason)
-            if (ext == "rtc") continue // the running game writes the clock anew
             // Started from it all the same: what comes of it asks as well.
             dev.sync.noteLaunchStart(g, restoredLocalCopy = false, declinedCloud = false)
             here.put(dev.localPath(g, ext), "old $ext, played".toByteArray(), t0 + 50_000)
@@ -3551,7 +3550,7 @@ class CloudSyncTest {
             if (looked) dev.sync.noteLaunchStart(dev.game, false, false) else dev.sync.noteOtherFolder(dev.game)
             dev.eject(here, real(5))
             dev.eject(here, "clock 5", "rtc")
-            assertEquals(2, dev.done(dev.sync.syncGame(dev.game)).conflicts.size)
+            assertEquals(listOf("srm"), dev.done(dev.sync.syncGame(dev.game)).conflicts.map { it.key.ext })
             val answer = if (both) Resolution.KeepBoth(Side.CLOUD) else Resolution.KeepCloud
             assertEquals(ResolveResult.Done, dev.sync.resolve(dev.question("srm"), answer))
             assertEquals(real(2), String(here.bytes(dev.localPath())!!))
@@ -3580,36 +3579,9 @@ class CloudSyncTest {
         dev.dav.fail = { _, p -> if (p.endsWith("Game.rtc")) DavFailure.ServerError(500) else null }
         assertTrue(dev.sync.resolve(dev.question("srm"), Resolution.KeepCloud) is ResolveResult.Failed)
         assertEquals(real(1), String(here.bytes(dev.localPath())!!))
-        assertEquals(2, dev.sync.pendingConflicts().size)
+        assertEquals(1, dev.sync.pendingConflicts().size)
         dev.dav.fail = { _, _ -> null }
         assertEquals(ResolveResult.Done, dev.sync.resolve(dev.question("srm"), Resolution.KeepCloud))
-    }
-
-    @Test fun m1TheClockCanBeAnsweredFirst() {
-        for (played in listOf(false, true)) for (cloud in listOf(true, false)) {
-            val (dev, here) = withClocks()
-            if (played) {
-                dev.sync.noteLaunchStart(dev.game, false, false)
-                dev.eject(here, real(5))
-                dev.eject(here, "clock 5", "rtc")
-            }
-            val mine = String(here.bytes(dev.localPath())!!)
-            dev.done(dev.syncAll())
-            val markers = dev.markers.size
-            assertEquals(ResolveResult.Done, dev.sync.resolve(dev.question("rtc"), Resolution.KeepCloud))
-            assertEquals("clock 2", String(here.bytes(dev.localPath(ext = "rtc"))!!))
-            // The save is as it was, and still a question, also after a restart.
-            assertEquals(mine, String(here.bytes(dev.localPath())!!))
-            if (!played) assertEquals(markers, dev.markers.size)
-            dev.question("srm")
-            dev.restart()
-            assertTrue(dev.done(dev.syncAll()).pushed.isEmpty())
-            assertEquals(ResolveResult.Done, dev.sync.resolve(dev.question("srm"), if (cloud) Resolution.KeepCloud else Resolution.KeepDevice))
-            assertEquals(if (cloud) real(2) else mine, dev.remoteText())
-            assertEquals("clock 2", dev.remoteText(ext = "rtc"))
-            assertTrue(dev.done(dev.syncAll()).conflicts.isEmpty())
-            dev.dav.assertSafe()
-        }
     }
 
     @Test fun h1ALaunchFromTheOldCopyIsMarkedSoItsUploadAsks() {

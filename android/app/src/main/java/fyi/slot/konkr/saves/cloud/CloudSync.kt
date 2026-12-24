@@ -1431,8 +1431,8 @@ internal class CloudSync(
                         recordBase(key, sha256Hex(f.bytes), f.etag ?: copy.etag, localIo.call { locator.location(game) }?.root)
                         // U8: this device now holds the cloud copy: no question or unchecked mark is left for it.
                         forget(key)
-                        if (pendingConflicts().none { it.key.core == game.core && it.key.stem == game.saveStem }) {
-                            synchronized(retireLock) { if (!retired) marks.clearStale(game.core, game.saveStem) }
+                        if (questionsOf(game).isEmpty()) {
+                            if (isWholeSave(key) || saveSynced(game)) synchronized(retireLock) { if (!retired) marks.clearStale(game.core, game.saveStem) }
                             clearUnsentIfSynced(game, exits)
                         }
                     }
@@ -1467,11 +1467,10 @@ internal class CloudSync(
                 Resolution.KeepDevice -> Side.DEVICE
                 is Resolution.KeepBoth -> resolution.winner
             }
-            // The cloud's main save brings its clock: the one here was written by the session that is given up, and with
-            // the .srm answered nothing would hold its upload back.
-            val withClock = conflict.key.ext == SaveKinds.PRIMARY_EXT && winner == Side.CLOUD
+            // C1: the save's clock goes the same way ([clockFollows]).
+            val withClock = conflict.key.ext == SaveKinds.PRIMARY_EXT
             val only = if (whole) null else setOfNotNull(conflict.key.ext, CLOCK_EXT.takeIf { withClock })
-            val plan = planGame(game, run, { statLookup(dav, it) }, only = only, guardStates = false)
+            val plan = planGame(game, run, { statLookup(dav, it) }, only = only, guardStates = false, answered = winner.takeIf { withClock })
                 ?: return ResolveResult.Failed(run.report.errors.firstOrNull() ?: "no save location")
             if ((whole || withClock) && run.report.problems > 0) {
                 // One of its files could not be looked at: the answer would be applied to a part of the save only.
@@ -1499,11 +1498,9 @@ internal class CloudSync(
                 return ResolveResult.Failed("the cloud has no copy of this save; choose KEEP THIS DEVICE or LATER")
             }
             // The game's other files that changed on one side go with the answer, or the save would be half of each
-            // (one with a question of its own keeps it, but for the clock, see above). Uploads: the asked file last, so
-            // that a failure before it leaves the question open.
-            val others = plan.keys.filter {
-                it !== k && (it.action in MOVING || (withClock && it.key.ext == CLOCK_EXT && it.action == FileAction.ASK))
-            }
+            // (one with a question of its own keeps it). Uploads: the asked file last, so that a failure before it leaves
+            // the question open.
+            val others = plan.keys.filter { it !== k && it.action in MOVING }
             val taken = listOf(k) + others.filter { it.remote != null && it.remote.size != 0L }
             val result = if (winner == Side.CLOUD) {
                 resolveToCloud(plan, taken, keepBoth, run)
@@ -1514,10 +1511,13 @@ internal class CloudSync(
             if (result == ResolveResult.Done) {
                 forget(conflict.key)
                 if (winner == Side.CLOUD) for (t in taken) forget(t.key)
-                val left = pendingConflicts().any { it.key.core == game.core && it.key.stem == game.saveStem }
-                if (!left) {
-                    marks.clearStale(game.core, game.saveStem)
-                    marks.clearFresh(game.core, game.saveStem) // 3.0.20 (A): the player chose
+                if (questionsOf(game).isEmpty()) {
+                    // 3.0.20 (A): the player chose, about the save. An answer about another file says nothing about it, and
+                    // the save's own question can be gone from memory (slot. was started again): then the marks still ask.
+                    if (isWholeSave(conflict.key) || saveSynced(game)) {
+                        marks.clearStale(game.core, game.saveStem)
+                        marks.clearFresh(game.core, game.saveStem)
+                    }
                     clearUnsentIfSynced(game, exits) // so that the state may follow at once
                 }
             }
@@ -2304,7 +2304,8 @@ internal class CloudSync(
 
     /**
      * Reads both sides of every file of [game] (or only the extensions in [only]) and decides. [guardStates]: with
-     * the question of ST4; not for a forecast (the first-sync plan) and not once it was answered.
+     * the question of ST4; not for a forecast (the first-sync plan) and not once it was answered. [answered]: the player
+     * chose this side for the .srm.
      */
     private fun planGame(
         game: LibraryGame,
@@ -2312,6 +2313,7 @@ internal class CloudSync(
         remoteOf: (SaveKey) -> RemoteLookup,
         only: Set<String>? = null,
         guardStates: Boolean = true,
+        answered: Side? = null,
     ): GamePlan? {
         if (launchWaits(run)) {
             run.error("${game.title}: a game is running")
@@ -2500,8 +2502,44 @@ internal class CloudSync(
             plans.add(KeyPlan(key, local, remote, remoteFile, remoteSha, if (skipRecord) FileAction.NOTHING else action, reason, notes))
         }
         if (run.games == 0) index.flushRoots() // a run of many games does it once, at its end
-        val plan = GamePlan(game, location, plans)
+        val plan = GamePlan(game, location, if (only == null || CLOCK_EXT in only) clockFollows(plans, answered) else plans)
         return if (guardStates) guardStates(plan, run) else plan
+    }
+
+    /**
+     * C1: the clock (.rtc) goes the way of its save. Every session writes it anew, so it differs without any progress, and
+     * a question about it alone would tell the player nothing. It is uploaded with an uploaded .srm, downloaded with a
+     * downloaded one, and waits for the answer when that has a question. With the same save on both sides, a clock that
+     * changed on both is this device's (the cloud's goes to `_versions`); one from a folder the saves moved to is the
+     * cloud's. Without a save on either side it is left alone.
+     */
+    private fun clockFollows(plans: List<KeyPlan>, answered: Side?): List<KeyPlan> {
+        val clock = plans.firstOrNull { it.key.ext == CLOCK_EXT } ?: return plans
+        val save = plans.firstOrNull { it.key.ext == SaveKinds.PRIMARY_EXT }
+        val here = clock.local != null
+        val there = clock.remote != null && clock.remote.size != 0L
+        // Nothing to move: not there, or the same on both sides.
+        val up = when {
+            !here -> FileAction.NOTHING
+            clock.action == FileAction.RECORD_BASE || (there && clock.action == FileAction.NOTHING) -> clock.action
+            else -> if (there) FileAction.PUSH else FileAction.PUSH_NEW
+        }
+        val down = when {
+            !there -> FileAction.NOTHING
+            clock.action == FileAction.RECORD_BASE || (here && clock.action == FileAction.NOTHING) -> clock.action
+            else -> if (here) FileAction.PULL else FileAction.PULL_NEW
+        }
+        val action = when {
+            save == null || (save.local == null && (save.remote == null || save.remote.size == 0L)) -> FileAction.NOTHING
+            answered != null -> if (answered == Side.CLOUD) down else up
+            save.action == FileAction.ASK -> FileAction.NOTHING
+            save.action in PUSHING -> up
+            save.action in PULLING -> down
+            clock.action != FileAction.ASK -> clock.action
+            clock.reason == ConflictReason.OLD_COPY -> down
+            else -> up
+        }
+        return if (action == clock.action) plans else plans.map { if (it === clock) it.with(action) else it }
     }
 
     /**
@@ -2669,7 +2707,9 @@ internal class CloudSync(
         if (raced.isNotEmpty()) {
             if (attempt == 0) {
                 // The cloud copy changed between the look and the upload: look again, once.
-                val again = planGame(game, run, { statLookup(run.dav, it) }, only = raced.map { it.ext }.toSet())
+                val again = planGame(game, run, { statLookup(run.dav, it) }, only = raced.flatMap {
+                    if (it.ext == CLOCK_EXT) listOf(it.ext, SaveKinds.PRIMARY_EXT) else listOf(it.ext)
+                }.toSet())
                 if (again != null) execute(again, run, attempt = 1)
             } else {
                 for (key in raced) {
