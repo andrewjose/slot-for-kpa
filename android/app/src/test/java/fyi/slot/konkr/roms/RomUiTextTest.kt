@@ -130,8 +130,8 @@ class RomUiTextTest {
         check(RomUiText.automaticNothing(true), NoticeKind.NOTICE, "Nothing to transfer")
         check(RomUiText.automaticNothing(false), NoticeKind.NOTICE,
             "Server list is out of date", "Only safe downloads were planned")
-        check(RomUiText.needsYou(1), NoticeKind.NOTICE, "1 game differs on the server", "See Needs You in ROM Sync > Sync Settings")
-        check(RomUiText.needsYou(3), NoticeKind.NOTICE, "3 games differ on the server", "See Needs You in ROM Sync > Sync Settings")
+        check(RomUiText.needsYou(1), NoticeKind.NOTICE, "1 game may differ on the server", "See Needs You in ROM Sync > Sync Settings")
+        check(RomUiText.needsYou(3), NoticeKind.NOTICE, "3 games may differ on the server", "See Needs You in ROM Sync > Sync Settings")
         check(RomUiText.listTooOld(), NoticeKind.PROBLEM, "Sync needs a new server list", "The server can't be read now. Get still works")
         check(RomUiText.cancelledFile(), NoticeKind.NOTICE, "File cancelled", "Its part is kept 7 days and resumes")
         check(RomUiText.removedFromQueue("a.chd"), NoticeKind.NOTICE, "a.chd removed from the queue")

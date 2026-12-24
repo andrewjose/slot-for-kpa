@@ -282,6 +282,10 @@ internal object RomSyncPlan {
     private val SHEET_KINDS = setOf("m3u", "cue", "gdi", "ccd", "mds")
     const val CHANGED_REASON = "changed on this device since the last sync"
     const val DIFFERENT_REASON = "different here and on the server"
+    /** A big file with a new date on the PC, and nothing else to tell a new copy from a patched one. */
+    const val REDATED_REASON = "has a new date on the PC and may have changed; Get downloads it again"
+    /** The same, and the file here has another date than at the last sync too. */
+    const val REDATED_BOTH_REASON = "has a new date here and on the PC, so the two may differ"
 
     /**
      * True when a server path may be used as a local path: relative, `/`-separated, no empty, `.` or `..` segment, no
@@ -379,7 +383,8 @@ internal object RomSyncPlan {
 
     /**
      * `get` of whole units by id (an explicit request): works in every mode, fetches MISSING, INCOMPLETE and
-     * UPDATED_ON_SERVER files, resolves conflicts, never pushes, and clears removed-here for what it fetches.
+     * UPDATED_ON_SERVER files (also one that only has a new date there), resolves conflicts, never pushes, and clears
+     * removed-here for what it fetches.
      */
     fun planGet(inp: RomPlanInput, unitIds: Set<String>): RomPlan = Planner(inp, unitIds).run()
 
@@ -456,6 +461,8 @@ internal object RomSyncPlan {
         val clears = ArrayList<String>()
         val notes = ArrayList<String>()
         val classByKey = HashMap<String, RomClass>()
+        /** Files whose hashes are equal and whose server ETag is another one ([sampled]). */
+        val redated = HashSet<String>()
         val skips = ArrayList<RomAction>()
         val renames = ArrayList<RomAction>()
         val downloads = ArrayList<RomAction>()
@@ -582,6 +589,8 @@ internal object RomSyncPlan {
             val conflicts = ArrayList<Pair<RomServerFile, RomLocalFile>>()
             val pushCandidates = ArrayList<RomLocalFile>()
             val updates = ArrayList<RomAction>()
+            /** UPDATED_ON_SERVER by the date alone: fetched only by a Get of the game. */
+            val unsure = ArrayList<Pair<RomServerFile, RomLocalFile>>()
             val keys = LinkedHashSet<String>()
             keys.addAll(S.keys); keys.addAll(L.keys)
             for (key in keys.sortedWith(RomNames.CP_ORDER)) {
@@ -644,7 +653,8 @@ internal object RomSyncPlan {
                     record(shown, cls)
                     when (cls) {
                         RomClass.UPDATED_ON_SERVER ->
-                            if (allowUpdate) updates.add(RomAction(RomOp.UPDATE, s.path, s.unit, s.size, "server copy changed"))
+                            if (!explicit && romKey(shown) in redated) unsure.add(s to l)
+                            else if (allowUpdate) updates.add(RomAction(RomOp.UPDATE, s.path, s.unit, s.size, "server copy changed"))
                         RomClass.CHANGED_HERE, RomClass.CONFLICT -> conflicts.add(s to l)
                         else -> {}
                     }
@@ -684,8 +694,13 @@ internal object RomSyncPlan {
             if (allowDown) downloads.addAll(updates) else downloads.addAll(wholeUpdates(updates, keys))
             // Only a plan the person confirms may rename; every other one leaves the whole game alone.
             val copies = ArrayList<RomLocalFile>()
-            val held = if (inp.confirmConflicts && allowDown) resolveConflicts(sys, conflicts, S, L, allowPush, copies)
-                else leaveToPerson(sys, conflicts)
+            val held = if (inp.confirmConflicts && allowDown) {
+                val before = downloads.size
+                val stuck = resolveConflicts(sys, conflicts, S, L, allowPush, copies)
+                // a game that is kept twice gets all its files from the server anyway
+                val coming = downloads.drop(before).mapTo(HashSet()) { romKey(it.path) }
+                stuck + (leaveToPerson(sys, unsure.filter { romKey(it.first.path) !in coming && romKey(it.first.path) !in stuck }) - coming)
+            } else leaveToPerson(sys, conflicts + unsure)
             if (held.isNotEmpty()) downloads.removeAll { romKey(it.path) in held }
             planPushes(sys, pushCandidates.filter { romKey(it.path) !in held }, copies, allowPush)
         }
@@ -700,8 +715,13 @@ internal object RomSyncPlan {
                 held.add(romKey(l.path))
                 for (u in listOfNotNull(here, there)) u.files.mapTo(held) { romKey(it) }
                 val sheet = here?.takeIf { it.kind != "single" && it.kind != "discs" }
-                skips.add(RomAction(RomOp.NEEDS_YOU, sheet?.primary ?: s.path, s.unit, 0,
-                    if (classByKey[romKey(s.path)] == RomClass.CHANGED_HERE) CHANGED_REASON else DIFFERENT_REASON))
+                val cls = classByKey[romKey(s.path)]
+                skips.add(RomAction(RomOp.NEEDS_YOU, sheet?.primary ?: s.path, s.unit, 0, when {
+                    cls == RomClass.CHANGED_HERE -> CHANGED_REASON
+                    romKey(s.path) !in redated -> DIFFERENT_REASON
+                    cls == RomClass.CONFLICT -> REDATED_BOTH_REASON
+                    else -> REDATED_REASON
+                }))
             }
             return held
         }
@@ -710,13 +730,16 @@ internal object RomSyncPlan {
 
         /**
          * The class of a file whose hash [lh] equals the server's. A sampled hash reads a few blocks of a big file, so a
-         * same-size patch on the server can leave it equal; the server's ETag (which carries the file's time) tells.
+         * same-size patch on the server can leave it equal; the server's ETag (which carries the file's time) tells that
+         * something was done to the file. That can be a mere copy to another drive as well, so nothing is fetched for it
+         * unasked ([redated]): a moved library would come down again as a whole.
          * An entry with no ETag yet, or one synced after this listing was fetched, says nothing.
          */
         private fun sampled(s: RomServerFile, l: RomLocalFile, lh: String): RomClass {
             val e = inp.state.get(l.path) ?: return RomClass.SAME
             if (!isSampled(lh) || !lh.equals(e.base, ignoreCase = true)) return RomClass.SAME
             if (e.etag == null || s.etag == null || e.etag == s.etag || isoAfter(e.synced, inp.listingFetched)) return RomClass.SAME
+            redated.add(romKey(s.path))
             val untouched = e.size == l.size && e.mtime > 0L && e.mtime == l.mtime
             return if (untouched) RomClass.UPDATED_ON_SERVER else RomClass.CONFLICT
         }

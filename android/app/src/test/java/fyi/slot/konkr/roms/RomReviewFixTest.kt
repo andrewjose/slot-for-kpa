@@ -206,18 +206,80 @@ class RomReviewFixTest {
         assertEquals(RomClass.DEFERRED, p.classOf("gba/A.gba"))
     }
 
-    // ----------------------------------------------------------------------- R4: a big ROM patched in place on the PC
+    // ------------------------------------------------- R4, N2: a big ROM with a new date on the PC (patched, or only copied)
+
+    private fun isoInput(etag: String?, local: RomLocalFile, e: RomIndexEntry, fetched: String? = null, hash: String = "samp1:h",
+                         run: RomRun = RomRun.AUTO, mode: RomMode = RomMode.AUTO, confirm: Boolean = false) =
+        input("psp", listOf(sf("psp/G.iso", big, hash, etag, "u")), listOf(local), state(e), run = run, mode = mode,
+            hashes = mapOf("psp/G.iso" to "samp1:h"), fetched = fetched, confirm = confirm,
+            units = listOf(RomUnit("u", "psp", "single", "G", "psp/G.iso", listOf("psp/G.iso"), emptyList())))
 
     private fun iso(etag: String?, local: RomLocalFile, e: RomIndexEntry, fetched: String? = null) =
-        RomSyncPlan.plan(input("psp", listOf(sf("psp/G.iso", big, "samp1:h", etag)), listOf(local), state(e),
-            hashes = mapOf("psp/G.iso" to "samp1:h"), fetched = fetched))
+        RomSyncPlan.plan(isoInput(etag, local, e, fetched))
+
+    @Test fun aBigRomThatOnlyHasANewDateOnThePcIsNeverFetchedUnasked() {
+        val e = entry("psp/G.iso", big, "samp1:h", etag = "\"samp1-h-1-1\"")
+        val here = lf("psp/G.iso", big)
+        val tag = "\"samp1-h-1-2\""
+        for (run in listOf(RomRun.AUTO, RomRun.SYNC)) for (mode in listOf(RomMode.AUTO, RomMode.ON_DEMAND)) for (confirm in listOf(false, true)) {
+            val p = RomSyncPlan.plan(isoInput(tag, here, e, run = run, mode = mode, confirm = confirm))
+            assertEquals("$run $mode $confirm", listOf(RomOp.NEEDS_YOU to "psp/G.iso"), p.ops())
+            assertEquals(listOf(RomNeedsYou("psp/G.iso", RomSyncPlan.REDATED_REASON)), p.needsYou)
+            assertEquals("the Server Library offers the update", RomClass.UPDATED_ON_SERVER, p.classOf("psp/G.iso"))
+            assertTrue("the old ETag stays, or the next check would forget it", p.newEtags.isEmpty() && p.newBases.isEmpty())
+        }
+        // Get, in the Server Library or asked for on the PC: the file is fetched in place, nothing is renamed
+        for (confirm in listOf(false, true)) {
+            assertEquals(listOf(RomOp.UPDATE to "psp/G.iso"), RomSyncPlan.planGet(isoInput(tag, here, e, confirm = confirm), setOf("u")).ops())
+        }
+        // fetched: the new ETag is stored, nothing is left to say
+        assertTrue(iso(tag, here, e.copy(etag = tag)).ops().isEmpty())
+    }
+
+    @Test fun aBigRomWithOtherContentOnThePcStillComesByItself() {
+        val e = entry("psp/G.iso", big, "samp1:h", etag = "\"samp1-h-1-1\"")
+        for (mode in listOf(RomMode.AUTO, RomMode.ON_DEMAND)) {
+            val p = RomSyncPlan.plan(isoInput("\"samp1-n-1-2\"", lf("psp/G.iso", big), e, hash = "samp1:n", mode = mode))
+            assertEquals(listOf(RomOp.UPDATE to "psp/G.iso"), p.ops())
+        }
+    }
+
+    /** One track has a new date only: the game waits as a whole, and is listed once. */
+    @Test fun aGameOfSeveralFilesWithANewDateWaitsAsAWhole() {
+        val names = listOf("psx/G/G.cue", "psx/G/G (Track 1).bin", "psx/G/G (Track 2).bin")
+        val unit = RomUnit("u", "psx", "cue", "G", names[0], names, emptyList())
+        val server = listOf(sf(names[0], 50, "sha256:c", "\"c\"", "u"), sf(names[1], big, "samp1:1", "\"b1\"", "u"), sf(names[2], big, "samp1:2", "\"b2\"", "u"))
+        val local = listOf(lf(names[0], 50), lf(names[1], big), lf(names[2], big))
+        val st = state(entry(names[0], 50, "sha256:c", etag = "\"c\""), entry(names[1], big, "samp1:1", etag = "\"a1\""), entry(names[2], big, "samp1:2", etag = "\"a2\""))
+        fun inp(srv: List<RomServerFile>, run: RomRun = RomRun.AUTO, confirm: Boolean = false, hashes: Map<String, String> = emptyMap()) =
+            input("psx", srv, local, st, run = run, confirm = confirm, units = listOf(unit), hashes = hashes,
+                sheets = mapOf(names[0] to "FILE \"G (Track 1).bin\" BINARY\nFILE \"G (Track 2).bin\" BINARY\n"))
+        for (confirm in listOf(false, true)) {
+            val p = RomSyncPlan.plan(inp(server, confirm = confirm))
+            assertEquals(listOf(RomNeedsYou(names[0], RomSyncPlan.REDATED_REASON)), p.needsYou)
+            assertEquals(1, p.ops().size)
+            // the sheet changed as well: no half of it comes down
+            val mixed = RomSyncPlan.plan(inp(listOf(sf(names[0], 51, "sha256:d", "\"d\"", "u")) + server.drop(1), confirm = confirm))
+            assertEquals(listOf(RomOp.NEEDS_YOU), mixed.ops().map { it.first })
+        }
+        val get = RomSyncPlan.planGet(inp(server, confirm = true), setOf("u"))
+        assertEquals(setOf(RomOp.UPDATE to names[1], RomOp.UPDATE to names[2]), get.ops().toSet())
+        // the sheet was changed here: a confirmed Sync keeps both, and every file of the server's game comes
+        val st2 = inp(server, RomRun.SYNC, confirm = true)
+        val changed = RomSyncPlan.plan(input("psx", listOf(sf(names[0], 51, "sha256:d", "\"d\"", "u")) + server.drop(1),
+            listOf(lf(names[0], 52, 9L)) + local.drop(1), st, run = RomRun.SYNC, confirm = true, units = listOf(unit),
+            hashes = mapOf(names[0] to "sha256:mine"), sheets = st2.localSheets))
+        assertEquals(1, changed.count(RomOp.CONFLICT))
+        assertEquals(names.toSet(), changed.actions.filter { it.op == RomOp.GET }.map { it.path }.toSet())
+        assertTrue(changed.needsYou.isEmpty())
+    }
 
     @Test fun aPatchTheSampledHashMissesIsSeenByTheEtag() {
         val e = entry("psp/G.iso", big, "samp1:h", etag = "\"t1\"")
-        assertEquals(listOf(RomOp.UPDATE to "psp/G.iso"), iso("\"t2\"", lf("psp/G.iso", big), e).ops())
+        assertEquals(listOf(RomNeedsYou("psp/G.iso", RomSyncPlan.REDATED_REASON)), iso("\"t2\"", lf("psp/G.iso", big), e).needsYou)
         assertEquals(RomClass.SAME, iso("\"t1\"", lf("psp/G.iso", big), e).classOf("psp/G.iso"))
         // patched here as well: the person decides
-        assertEquals(listOf(RomOp.NEEDS_YOU to "psp/G.iso"), iso("\"t2\"", lf("psp/G.iso", big, 9L), e).ops())
+        assertEquals(listOf(RomNeedsYou("psp/G.iso", RomSyncPlan.REDATED_BOTH_REASON)), iso("\"t2\"", lf("psp/G.iso", big, 9L), e).needsYou)
         // a list from before the last sync of the file says nothing
         val late = e.copy(synced = "2026-12-23T12:00:00Z")
         assertEquals(RomClass.SAME, iso("\"t0\"", lf("psp/G.iso", big), late, "2026-12-23T11:59:00Z").classOf("psp/G.iso"))
@@ -233,7 +295,7 @@ class RomReviewFixTest {
         assertTrue(RomSyncPlan.applyMatches(st, old, { null }))
         assertEquals("\"t1\"", st.get("psp/G.iso")!!.etag)
         assertFalse(RomSyncPlan.applyMatches(st, old, { null }))
-        assertEquals(listOf(RomOp.UPDATE to "psp/G.iso"), iso("\"t2\"", lf("psp/G.iso", big), st.get("psp/G.iso")!!).ops())
+        assertEquals(listOf(RomOp.NEEDS_YOU to "psp/G.iso"), iso("\"t2\"", lf("psp/G.iso", big), st.get("psp/G.iso")!!).ops())
     }
 
     @Test fun theEtagIsStoredWithTheEntryAndGoesWithTheBase() {

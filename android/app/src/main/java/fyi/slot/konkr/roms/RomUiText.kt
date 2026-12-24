@@ -186,10 +186,11 @@ internal object RomUiText {
     /** The page behind Needs You. */
     fun needsYouBody(empty: Boolean): String =
         if (empty) "Nothing is waiting for you."
-        else "These games differ on this device and on the server, so ROM Sync left both copies alone.\n\n" +
-            "To keep both: Server Library, pick the game, Get. The server's copy takes the name and its save; this device's " +
-            "copy gets a new name and starts without a save.\n\n" +
-            "To use this device's copy everywhere: put it in the PC's ROM folder."
+        else "ROM Sync left these games alone, here and on the server. Each one says why.\n\n" +
+            "New date on the PC: a big game that was copied or patched there; slot. can't tell which. If you patched it: " +
+            "Server Library, pick the game, Get. It is downloaded again and keeps its name and save. If not, leave it.\n\n" +
+            "Different here and on the server: Get keeps both. The server's copy takes the name and its save; this device's " +
+            "copy gets a new name and starts without a save. To use this device's copy everywhere, put it in the PC's ROM folder."
 
     fun transfersNote(count: Int): String =
         if (count == 0) "No transfers." else "$count transfer(s). Tap one for its actions."
@@ -272,9 +273,9 @@ internal object RomUiText {
     fun noSpace(needed: Long, free: Long): String =
         wire("E", "Not enough space", RomSyncPlan.fmt(needed) + " needed, " + RomSyncPlan.fmt(free.coerceAtLeast(0L)) + " free")
 
-    /** A check or the setup left games alone; Needs You lists them. */
+    /** A check or the setup left games alone (different, or a new date on the PC); Needs You lists them. */
     fun needsYou(games: Int): String =
-        wire("N", "$games ${if (games == 1) "game differs" else "games differ"} on the server", "See Needs You in ROM Sync > Sync Settings")
+        wire("N", "$games ${if (games == 1) "game may differ" else "games may differ"} on the server", "See Needs You in ROM Sync > Sync Settings")
 
     /** Server Library: Sync needs a list the server gave just now. */
     fun listTooOld(): String = wire("E", "Sync needs a new server list", "The server can't be read now. Get still works")

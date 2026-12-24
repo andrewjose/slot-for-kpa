@@ -981,6 +981,12 @@ class ServerLibraryActivity : Activity() {
                 val items = ServerLibraryModel.queueItems(actions, idx) { device.targetFor(it) ?: "" }.filter { it.target.isNotEmpty() }
                 val queue = RomRuntime.queue(applicationContext)
                 for (item in items) queue.add(item)
+                // the person chose to fetch these; a pass lists a game again when its download did not work
+                val updated = actions.filter { it.op == RomOp.UPDATE }.mapTo(HashSet()) { romKey(it.path) }
+                if (updated.isNotEmpty()) {
+                    val games = idx.units.filter { u -> u.files.any { romKey(it) in updated } }.flatMap { it.files }
+                    RomRuntime.core(applicationContext).prefs.decided(games)
+                }
                 if (bookkeeping) {
                     // Only the plan's own findings go into the current state files, under the store's lock (test4, 7a).
                     if (plan.newlyRemoved.isNotEmpty()) store.editRemoved { removed ->
