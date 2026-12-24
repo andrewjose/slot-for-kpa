@@ -2353,7 +2353,9 @@ open class MainActivity : Activity() {
                     var conflictResolved = false
                     while (importing) {
                         try {
-                            startedFrom = RetroArchStorage.importBeforeLaunch(this@MainActivity, shared, folderChoice)
+                            startedFrom = RetroArchStorage.importBeforeLaunch(this@MainActivity, shared, folderChoice) { kept ->
+                                cloudUi.afterImport(rawUri, name, ext, core, shared.stem, shared.shareGbaSaves, kept)
+                            }
                             importing = false
                         } catch (error: RetroArchStorage.FolderSaveChanged) {
                             folderChoice = launchStep { askFolderSave() }

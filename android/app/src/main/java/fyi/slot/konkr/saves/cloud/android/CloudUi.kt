@@ -2776,7 +2776,8 @@ internal class CloudUi(
 
     /**
      * After the launch put the save folder and slot.'s own copy together, on the game loader: what the game really starts
-     * from ([CloudSync.noteStartedFrom]). In every mode. Never throws.
+     * from ([CloudSync.noteStartedFrom]). Also during the import, just before it sends a kept save to the folder. In every
+     * mode. Never throws.
      */
     fun afterImport(rawUri: String, romName: String, romExt: String, coreFolder: String, saveStem: String, shareGbaSaves: Boolean,
                     files: List<StartedFile>) {
