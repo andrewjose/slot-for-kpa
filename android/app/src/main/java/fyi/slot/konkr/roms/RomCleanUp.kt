@@ -62,7 +62,8 @@ internal class RomRemoveReport(
  * content hash as its index base); a game patched or otherwise changed here is listed as kept and is never deleted,
  * and [remove] checks every file of a game again before deleting any of them (all or nothing, test5 round 2).
  * Turnkey F1: a game with a file whose name is in another server folder of the same shelf is not offered at all (the
- * folder was renamed, or the game moved); the file on this device is then likely that folder's copy.
+ * folder was renamed, or the game moved); the file on this device is then likely that folder's copy. The same for a
+ * game with a file that an ignore rule skips.
  */
 internal object RomCleanUp {
     const val STALE_MS: Long = 24L * 60 * 60 * 1000
@@ -150,14 +151,13 @@ internal object RomCleanUp {
         }
         val onServer = HashSet<String>()
         for (f in data.files) onServer.add(romKey(f.path))
-        val missing = candidates.filter {
-            !onServer.contains(romKey(it.path)) && !isIgnored(it.path) &&
-                // synced (pushed or fetched) after this listing was made: the listing is older than the file
-                !RomSyncPlan.isoAfter(it.synced, use.fetched)
-        }
+        val missing = candidates.filter { !onServer.contains(romKey(it.path)) }
+        fun waits(e: RomIndexEntry) = isIgnored(e.path) ||
+            // synced (pushed or fetched) after this listing was made: the listing is older than the file
+            RomSyncPlan.isoAfter(e.synced, use.fetched)
         val twins = RomSystems.Twins(data.files, RomSystems.realNested(data.files.map { it.path })) { it.path }
-        // whole games only: one file with a twin keeps every file of its game
-        val (moved, grouped) = group(missing, sheets).partition { g -> g.files.any { twins.find(it.path).isNotEmpty() } }
+        // whole games only: one file with a twin, or one that an ignore rule skips, keeps every file of its game
+        val (moved, grouped) = group(missing, sheets).partition { g -> g.files.any { waits(it) || twins.find(it.path).isNotEmpty() } }
         val movedKeys = moved.flatMapTo(HashSet()) { g -> g.files.map { romKey(it.path) } }
         val gone = missing.filter { romKey(it.path) !in movedKeys }
         val unreadable = if (rootReadable == null) emptyList()

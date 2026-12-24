@@ -47,6 +47,17 @@ class RomCleanUpTest {
         assertTrue(ign.items.isEmpty())
     }
 
+    /** A rule of this device's list on the PC can skip one disc or one track of a game. */
+    @Test fun aGameWithAFileThatARuleSkipsIsNotOfferedInPart() {
+        val idx = index(entry("psx/Two (USA) (Disc 1).chd"), entry("psx/Two (USA) (Disc 2).chd"), entry("psx/Gone (USA).chd"))
+        fun load(ignored: (String) -> Boolean) = RomCleanUp.load(idx, null, now, fixed(listing(listOf("snes/x.sfc"))), ignored) as RomCleanUpResult.Ready
+        assertEquals(setOf("psx/Two (USA) (Disc 1).chd", "psx/Two (USA) (Disc 2).chd"),
+            load { false }.items.single { it.files.size > 1 }.files.map { it.path }.toSet())
+        val rest = load { it.contains("Disc 2") }
+        assertEquals(listOf("psx/Gone (USA).chd"), rest.items.flatMap { it.files }.map { it.path })
+        assertTrue(rest.kept.isEmpty())
+    }
+
     @Test fun onlyAListingOfTheLastFiveMinutesIsUsedAsItIs() {
         val at = java.time.Instant.parse("2026-12-19T12:00:00Z").toEpochMilli()
         assertTrue(RomCleanUp.isRecent("2026-12-19T11:56:00Z", at))
