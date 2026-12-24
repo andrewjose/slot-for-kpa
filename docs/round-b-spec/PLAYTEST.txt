@@ -154,6 +154,13 @@ PART 3B: SAVE SYNC REVIEW (A and B both on this build, Automatic, one server)
 [ ] 18d. The same crash with nothing played on B.
          Expect: no question, above all not "may be older". The game starts where
          the last in-game save was, and goes up after the eject.
+[ ] 18d1. RESUME, THEN INTERRUPTED. A and B in sync. Play on B, eject. On A end
+         slot. hard in the game, as in 18c, start the game again and choose to
+         go on with A's own save ("Resume where you left off", or START WITH
+         THIS DEVICE'S). End slot. hard once more while the game is starting.
+         Start it again, play, eject.
+         Expect: a question before anything is uploaded. B's save is still in
+         the cloud until you answer.
 [ ] 18d2. A game from step 1b (two All Systems folders), after the update and
          BEFORE you start it: Library > Saves > Cloud Saves.
          Expect: it does not wait there with "The newest save isn't in your save

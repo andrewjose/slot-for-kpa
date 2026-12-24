@@ -31,3 +31,11 @@ Before a wipe of the devices (not code): run Clean Up Save Names on each, **star
 | N6 | Needs You has no "leave it like this" | **known limit** (`../rom-sync.md` D11) |
 | N7 | The extra save files were compared by time, not by the exact mark | fixed (`OwnNewerTest`) |
 | N8 | A sync in the moment before the export lifts the "goes on from another save" mark | **known limit** (`../cloud-saves.md` 12.4) |
+
+## Check of the second review's fixes (7a1f4333..ff2e766a)
+
+| Finding | What it was | Status |
+|---|---|---|
+| R1 | Since N3: "Resume where you left off", then a launch that ended before the sync heard of it. The next launch copied slot.'s save over the downloaded one and it was uploaded over the newer cloud save unasked. The same after Clean Up's set-aside | fixed: `RetroArchStorage.copyOwnBack` reports such files before it writes, `CloudSync.noteCopyBack` sets FRESH_START. `afterImport` notes it with Sync Mode Off too (`CloudSyncReviewTest.r1...`) |
+| R2 | A copy that failed half way left no unsent mark; a failing clock counted as a failed save | fixed: marks first, each file by itself (`CloudSyncReviewTest.r2...`; `/home/claude/rbt-saf/a1.kt`) |
+| R5 | The Needs You reason for a file with new dates on both sides did not say what Get does | fixed: "Get keeps both" |
