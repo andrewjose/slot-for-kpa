@@ -344,6 +344,18 @@ internal object RetroArchStorage {
         takenOver(files, core, stem).delete()
     }
 
+    /**
+     * Clean Up gave a coded save the name [stem]. What it copied to the save folder and to slot.'s own storage can differ (an
+     * eject that did not reach the folder, a folder that only has the other save): with no print left, the next launch would
+     * take the folder's. So it asks, as after a takeover, when the two are not the same.
+     */
+    internal fun nameTaken(files: File, core: String, stem: String) {
+        forgetSynced(files, core, stem)
+        if ((listOf("srm") + extraSaveNames(core)).any { File(files, "Saves/$core/$stem.$it").isFile }) {
+            stage(takenOver(files, core, stem), "ask".toByteArray())
+        }
+    }
+
     /** slot. wrote an auto-state of its own for the game [id]. */
     internal fun hasOwnAutoState(files: File, id: String, core: String): Boolean =
         File(files, "Saves").list().orEmpty().any { it.startsWith("$id.${coreLower(core)}.") && it.endsWith(".retroarch-export.state.auto") }
@@ -1499,7 +1511,11 @@ internal object RetroArchStorage {
                 if (old != null && !validGbaRam(old)) {
                     error("$core SRAM has an unrecognized size; mirroring cancelled")
                 }
-                if (old != null && !sameGbaRam(old, current) &&
+                // Seen at the launch, when the player went on with slot.'s own instead: that one is to replace it.
+                val name = target.stem + ".srm"
+                val passedOver = old != null && FolderCopies.kept(syncPrint(context.filesDir, core, name)) &&
+                    lastSynced(context.filesDir, external.toString(), core, name) == digestOf(old)
+                if (old != null && !passedOver && !sameGbaRam(old, current) &&
                     !sameGbaRam(baseline, old) && !sameGbaRam(atLaunch, old)) {
                     error("$core SRAM changed outside Slot; mirroring cancelled")
                 }

@@ -2291,6 +2291,7 @@ open class MainActivity : Activity() {
                     home = game?.let { saveUi.saves.locator.homeAtLaunch(it) }
                     if (home == null) tellRomFolderReadOnly(uri)
                     if (home != null && saveSetting == SaveFolders.WITH_ROMS && game != null) {
+                        saveUi.saves.bringDownloaded(game)
                         val kept = saveUi.saves.keepOtherSaves(game)
                         if (kept != null) runOnUiThread { toast(ShellNotices.otherSaveKept(kept)) }
                     }

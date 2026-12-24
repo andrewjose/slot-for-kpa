@@ -47,6 +47,7 @@ import fyi.slot.konkr.saves.SaveStore
 import fyi.slot.konkr.saves.SaveStorePaths
 import fyi.slot.konkr.saves.StateData
 import fyi.slot.konkr.saves.StateProvider
+import fyi.slot.konkr.saves.DownloadedSave
 import fyi.slot.konkr.saves.TakenOver
 import fyi.slot.konkr.saves.sha256Hex
 import org.json.JSONArray
@@ -741,8 +742,10 @@ internal class AndroidSaves(
                 override fun settle(game: LibraryGame, fix: SaveNameCleanup.Fix, codedWins: Boolean) {
                     if (!codedWins) return
                     val home = if (apart(game, fix)) plainHome(game, fix) else null
+                    val folder = home == null && locator.saveRootOf(game) != null
                     for (core in SaveNameCleanup.familyFolders(game.core)) {
-                        RetroArchStorage.forgetSynced(filesDir, core, fix.plain)
+                        if (folder) RetroArchStorage.nameTaken(filesDir, core, fix.plain)
+                        else RetroArchStorage.forgetSynced(filesDir, core, fix.plain)
                         // The coded save was copied to slot.'s own storage, not to the folder the name saves in. What is
                         // there is kept aside, and the next launch puts slot.'s in its place.
                         if (home != null) setAside(home, core, fix.plain, fix.hashed)
@@ -766,6 +769,23 @@ internal class AndroidSaves(
             if (state && !RetroArchStorage.hasOwnAutoState(filesDir, PrivateId.of(core, coded), core)) {
                 RetroArchStorage.markStateStale(filesDir, PrivateId.of(core, coded), core)
             }
+        }
+    }
+
+    /** Before the import of a launch, with saves in the ROM folders: see [DownloadedSave]. */
+    fun bringDownloaded(game: LibraryGame) {
+        try {
+            val file = RetroArchStorage.adoptMarker(filesDir, PrivateId.of(game.core, game.saveStem), game.core)
+            val marker = file.takeIf { it.isFile && it.length() <= 256 }?.readBytes() ?: return
+            fun at(root: String): (String) -> ByteArray? = { ext -> locator.store(root).read("${game.core}/${game.key(ext).fileName}", SaveKinds.MAX_SAVE) }
+            val home = locator.home(game) ?: return
+            val sources = locator.otherRoots(game).map(::at) + { ext: String -> mirror.read(game.key(ext)) }
+            if (DownloadedSave.bring(SaveKinds.extsFor(game.core), RetroArchStorage.adoptMarkerExtras(marker),
+                    { RetroArchStorage.adoptMarkerMatches(marker, it) }, at(home), sources) { ext, bytes ->
+                    locator.store(home).write("${game.core}/${game.key(ext).fileName}", bytes, createOnly = true)
+                }) Log.i(TAG, "The save that was put here for ${game.title} came along to its folder")
+        } catch (e: Exception) {
+            Log.w(TAG, "The save put here for ${game.title} was not looked for", e)
         }
     }
 
