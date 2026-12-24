@@ -10,62 +10,62 @@ M:1284|Emulator page: Open Store Page, no app opens it|E|Couldn't open the store
 M:1376|After a save: copies to the save folders failed or were deferred|N|"Game saved / The other core's copy is made later" ; failure: E "Game saved in slot / Some copies to your save folder failed"|"Game saved. The copy for the other core will be made later." / "Game saved, but some copies to your save folders failed."
 M:1700|Start-up: last RA sign-out did not finish|U|keep
 M:2299|Launch, saves with the ROMs: a different save in another copy's folder was kept (3.3.0)|N|Kept another save / The one in $folder is in Save Backups|Kept another save / The one in $folder is in Save Backups
-M:4829|After the update: a game that was in two All Systems folders had two saves (3.3.0)|N|Kept another save (or: Kept $n other saves) / The latest one goes on; see Save Backups|Kept another save (or: Kept $n other saves) / The latest one goes on; see Save Backups
-M:2393|Launch: save folder unreadable|E|Save folder can't be read / This game uses slot's own save for now
-M:3160|RA sign out while a game runs|U|keep
-M:3198|RA sign out, unlocks pending|U|keep
-M:3224|RA sign out failed|U|keep
-M:3243|RA signed out|U|keep
-M:3246|RA sign out unfinished|U|keep
-M:3321|RA signed in|U|keep
-M:3367|Library > Share Core Saves while a game is in|E|Eject the game first
-M:3373|Share Core Saves could not be written|E|Couldn't save this setting
-M:3377|Share Core Saves changed|N|"Share Core Saves: On / Cores that run the same game share its save" ; "Share Core Saves: Off / Each core keeps its own save"
-M:3385|Refresh Library with no ROM folder|E|No ROM folder yet / Library > ROM Folder
-M:3393|Refresh Library, folder permission lost|E|"$which" folder access expired / Choose it again in Library
-M:3418|ROM folder lookup failed while saves are With ROMs|E|ROM folder is read-only / Saves stay in slot until you choose it again
-M:3512|REMOVE A FOLDER answered|N|"$folder removed / Its saves and states stay" ; failure E "Couldn't save this setting"
-M:3540|System ROM folder: Use All Systems|N|$system uses the All Systems folder
-M:3578|Save folder row in the debug "Emulation Lab" build only (release builds return no message)|E|keep: a developer-only text|"Emulation Lab: external saves/states disabled to protect Slot data." (android/app/src/debug/java/fyi/slot/konkr/SlotBuildBehavior.kt:53)
-M:3590|Save / State folder: With ROMs chosen|N|"Saves go with the ROMs" (or States) / Each system's folder, by core
-M:3640|Console save folder: Use All Systems|N|$console uses the All Systems folder
-M:3651|same as 3438, from the picker|E|keep|"Emulation Lab: external saves/states disabled to protect Slot data."
-M:3663|Folder picker could not open|E|Couldn't open the folder picker
-M:3678|BIOS folder picker could not open|E|Couldn't open the folder picker
-M:3697|BIOS folder imported|N|BIOS ready / Used from the next game you start
-M:3715|BIOS import failed|E|Couldn't import BIOS files / Check the folder and try again
-M:3752|File picker could not open|E|Couldn't open the file picker
-M:3771|Interface > Save Log done|N|Log saved / $folder/logs
-M:3772|Save Log with no log|E|No Debug Log yet / Turn it on in Settings > Interface
-M:3806|Screenshot hotkey|F|"Screenshot saved" ; failure E "Couldn't save the screenshot"
-M:3824|Delete Wallpaper failed|E|Couldn't remove the wallpaper
-M:3872|Wallpaper / theme imported|F|Wallpaper updated
-M:3875|Wallpaper import failed|E|"Couldn't import this file" ; a "Wallpaper must ..." reason goes on line 2
-M:3898|Allow Updates page: Android's setting did not open|E|as the page: Allow updates from slot. in Android settings
-M:3964|Roll back: settings backup failed|E|Couldn't back up settings / Nothing was changed
-M:3974|Roll back: download failed|E|Couldn't download $version / Nothing was changed
-M:4011|Reset: backup done|N|"Backed up $made saves" ; "No saves needed a backup"
-M:4086|Redo All Labels failed|E|Couldn't redo the labels
-M:4091|Redo All Labels started|N|Redoing $n labels / Keeping your $kept picks
-M:4105|SELECT menu R1 (rescrape one label): five texts via say()|N|"Label kept: you picked it" ; "This label can't be rescraped" ; "No internet / The label can't be rescraped now" ; P "Rescraping label" ; "Couldn't rescrape this label"|"You picked this label yourself, so it was kept." / "This game's label can't be rescraped." / "No internet: the label can't be rescraped now." / "Rescraping label…" / "Couldn't rescrape this label."
-M:4124|Rescrape finished|N|"Label updated" ; "No label found / The old box art was removed" ; "No new label found / The label was not changed"
-M:4213|Cart Studio: picture picker failed|E|Couldn't open your pictures
-M:4271|Cart label picker with nothing selected|E|Select a game first
-M:4282|Remove custom label failed|E|Couldn't remove this label
-M:4288|Custom label removed|F|Label removed
-M:4336|Custom label imported|F|Label updated
-M:4339|Custom label import failed|E|"Couldn't import this label" ; a "Labels must ..." reason goes on line 2
-M:4407|System ROM folder picked|N|$system games come from this folder
-M:4422|Extra ROM folder already present|E|That folder is already in the library
-M:4425|Extra ROM folder added|N|$folder added / Its games join the shelves
-M:4436|Save / state folder picked, copy starts|P|Copying $what to the folder, until the result page or notice
-M:4444|Picked folder not usable|E|Couldn't use this folder / Choose it again
-M:4499|Copy to the new save folder finished (up to four sentences)|PAGE|Result page "SAVES COPIED": rows Copied n, Folder's old copies kept n (.before-transfer), Kept beside n (.slot), Failed n; OK. When nothing needed copying: N "Saves were already in the folder"
-M:4653|Library scan hit the ROM limit|E|ROM folder too big / $count games ready, the rest were skipped
-M:4655|Library scan done|F|$count games ready
-M:4721|Scan hit the limit (second path)|E|ROM folder too big / Some games were skipped
-M:4744|Refresh Library, nothing changed|F|Library is up to date
-M:4819|After a library scan, once per version: saves with a code in the name (3.3.0)|E|$n old save name(s) / Library > Saves > Clean Up Save Names|$n old save name(s) / Library > Saves > Clean Up Save Names
+M:4831|After the update: a game that was in two All Systems folders had two saves (3.3.0)|N|Kept another save (or: Kept $n other saves) / The latest one goes on; see Save Backups|Kept another save (or: Kept $n other saves) / The latest one goes on; see Save Backups
+M:2395|Launch: save folder unreadable|E|Save folder can't be read / This game uses slot's own save for now
+M:3162|RA sign out while a game runs|U|keep
+M:3200|RA sign out, unlocks pending|U|keep
+M:3226|RA sign out failed|U|keep
+M:3245|RA signed out|U|keep
+M:3248|RA sign out unfinished|U|keep
+M:3323|RA signed in|U|keep
+M:3369|Library > Share Core Saves while a game is in|E|Eject the game first
+M:3375|Share Core Saves could not be written|E|Couldn't save this setting
+M:3379|Share Core Saves changed|N|"Share Core Saves: On / Cores that run the same game share its save" ; "Share Core Saves: Off / Each core keeps its own save"
+M:3387|Refresh Library with no ROM folder|E|No ROM folder yet / Library > ROM Folder
+M:3395|Refresh Library, folder permission lost|E|"$which" folder access expired / Choose it again in Library
+M:3420|ROM folder lookup failed while saves are With ROMs|E|ROM folder is read-only / Saves stay in slot until you choose it again
+M:3514|REMOVE A FOLDER answered|N|"$folder removed / Its saves and states stay" ; failure E "Couldn't save this setting"
+M:3542|System ROM folder: Use All Systems|N|$system uses the All Systems folder
+M:3580|Save folder row in the debug "Emulation Lab" build only (release builds return no message)|E|keep: a developer-only text|"Emulation Lab: external saves/states disabled to protect Slot data." (android/app/src/debug/java/fyi/slot/konkr/SlotBuildBehavior.kt:53)
+M:3592|Save / State folder: With ROMs chosen|N|"Saves go with the ROMs" (or States) / Each system's folder, by core
+M:3642|Console save folder: Use All Systems|N|$console uses the All Systems folder
+M:3653|same as 3438, from the picker|E|keep|"Emulation Lab: external saves/states disabled to protect Slot data."
+M:3665|Folder picker could not open|E|Couldn't open the folder picker
+M:3680|BIOS folder picker could not open|E|Couldn't open the folder picker
+M:3699|BIOS folder imported|N|BIOS ready / Used from the next game you start
+M:3717|BIOS import failed|E|Couldn't import BIOS files / Check the folder and try again
+M:3754|File picker could not open|E|Couldn't open the file picker
+M:3773|Interface > Save Log done|N|Log saved / $folder/logs
+M:3774|Save Log with no log|E|No Debug Log yet / Turn it on in Settings > Interface
+M:3808|Screenshot hotkey|F|"Screenshot saved" ; failure E "Couldn't save the screenshot"
+M:3826|Delete Wallpaper failed|E|Couldn't remove the wallpaper
+M:3874|Wallpaper / theme imported|F|Wallpaper updated
+M:3877|Wallpaper import failed|E|"Couldn't import this file" ; a "Wallpaper must ..." reason goes on line 2
+M:3900|Allow Updates page: Android's setting did not open|E|as the page: Allow updates from slot. in Android settings
+M:3966|Roll back: settings backup failed|E|Couldn't back up settings / Nothing was changed
+M:3976|Roll back: download failed|E|Couldn't download $version / Nothing was changed
+M:4013|Reset: backup done|N|"Backed up $made saves" ; "No saves needed a backup"
+M:4088|Redo All Labels failed|E|Couldn't redo the labels
+M:4093|Redo All Labels started|N|Redoing $n labels / Keeping your $kept picks
+M:4107|SELECT menu R1 (rescrape one label): five texts via say()|N|"Label kept: you picked it" ; "This label can't be rescraped" ; "No internet / The label can't be rescraped now" ; P "Rescraping label" ; "Couldn't rescrape this label"|"You picked this label yourself, so it was kept." / "This game's label can't be rescraped." / "No internet: the label can't be rescraped now." / "Rescraping label…" / "Couldn't rescrape this label."
+M:4126|Rescrape finished|N|"Label updated" ; "No label found / The old box art was removed" ; "No new label found / The label was not changed"
+M:4215|Cart Studio: picture picker failed|E|Couldn't open your pictures
+M:4273|Cart label picker with nothing selected|E|Select a game first
+M:4284|Remove custom label failed|E|Couldn't remove this label
+M:4290|Custom label removed|F|Label removed
+M:4338|Custom label imported|F|Label updated
+M:4341|Custom label import failed|E|"Couldn't import this label" ; a "Labels must ..." reason goes on line 2
+M:4409|System ROM folder picked|N|$system games come from this folder
+M:4424|Extra ROM folder already present|E|That folder is already in the library
+M:4427|Extra ROM folder added|N|$folder added / Its games join the shelves
+M:4438|Save / state folder picked, copy starts|P|Copying $what to the folder, until the result page or notice
+M:4446|Picked folder not usable|E|Couldn't use this folder / Choose it again
+M:4501|Copy to the new save folder finished (up to four sentences)|PAGE|Result page "SAVES COPIED": rows Copied n, Folder's old copies kept n (.before-transfer), Kept beside n (.slot), Failed n; OK. When nothing needed copying: N "Saves were already in the folder"
+M:4655|Library scan hit the ROM limit|E|ROM folder too big / $count games ready, the rest were skipped
+M:4657|Library scan done|F|$count games ready
+M:4723|Scan hit the limit (second path)|E|ROM folder too big / Some games were skipped
+M:4746|Refresh Library, nothing changed|F|Library is up to date
+M:4821|After a library scan, once per version: saves with a code in the name (3.3.0)|E|$n old save name(s) / Library > Saves > Clean Up Save Names|$n old save name(s) / Library > Saves > Clean Up Save Names
 RC:80|Clean Up ROMs: check failed|E|Couldn't check the server / Nothing was removed
 RC:120|Removal threw|E|Something went wrong / Some files may not have been removed
 RC:126|Clean Up ROMs: removal finished, but its page is gone|PAGE|Result page (RomPages.cleanUpResult); this notice only when the window went away
@@ -196,16 +196,16 @@ CU:2391|First good run after the server was away|N|keep|Saves are up to date; or
 CU:2444|Downloaded games got their saves|N|keep|Cloud save(s) restored / $game or $n games
 CU:2445|Downloaded games got a save state and no save|N|keep|Save state(s) restored / $game or $n games
 CU:2724|Launch check: the old account's records could not be cleared|N|keep|Cloud check skipped: (cause)
-CU:2833|Launch: missing save restored from the cloud|N|Cloud save restored / $game
-CU:2869|Launch check: server not reached, no named cause|N|keep|Cloud check skipped: (cause)
-CU:2921|Launch: newer cloud save used|N|Using the cloud save / It changed on another device
-CU:2954|Launch: cloud save needs a choice|N|Cloud save not used: needs your choice / Library > Saves > Cloud Saves|"The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)."
-CU:2973|Launch: Tailscale was asked and is up, checking again|P|keep|Connecting Tailscale
-CU:3004|Launch check failed with an error|N|keep|Cloud check skipped: (cause)
-CU:3017|Launch check: server silent, no named cause|N|keep|Cloud check skipped: (cause)
-CU:3102|Launch: synced save restored|N|Cloud save restored / $game
-CU:3140|Launch: cloud save used after the ask|N|Using the cloud save / $game
-CU:3143|Launch: cloud save download failed (two sentences joined)|E|Couldn't get the cloud save / Your save is compared when you exit
+CU:2834|Launch: missing save restored from the cloud|N|Cloud save restored / $game
+CU:2870|Launch check: server not reached, no named cause|N|keep|Cloud check skipped: (cause)
+CU:2922|Launch: newer cloud save used|N|Using the cloud save / It changed on another device
+CU:2955|Launch: cloud save needs a choice|N|Cloud save not used: needs your choice / Library > Saves > Cloud Saves|"The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)."
+CU:2974|Launch: Tailscale was asked and is up, checking again|P|keep|Connecting Tailscale
+CU:3005|Launch check failed with an error|N|keep|Cloud check skipped: (cause)
+CU:3018|Launch check: server silent, no named cause|N|keep|Cloud check skipped: (cause)
+CU:3103|Launch: synced save restored|N|Cloud save restored / $game
+CU:3141|Launch: cloud save used after the ask|N|Using the cloud save / $game
+CU:3144|Launch: cloud save download failed (two sentences joined)|E|Couldn't get the cloud save / Your save is compared when you exit
 CU:1512|Sync This Game: the newest save never reached the save folder (3.3.0)|E|keep|Not synced: play and eject once more / Its newest save isn't in your save folder yet
 CU:2101|Eject and Use That One: the other device's save could not be put in place (3.3.0)|E|keep|Couldn't use the other one yet / Library > Saves > Cloud Saves
 CU:2106|Eject and Use That One: done, or its state could not be put in place (3.3.0)|N|keep|Other device's save is here / Start $game again ; failure: E "Couldn't use the other one yet / Library > Saves > Cloud Saves"
