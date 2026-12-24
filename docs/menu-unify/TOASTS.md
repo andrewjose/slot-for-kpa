@@ -368,17 +368,17 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `saves/cloud/android/CloudUi.kt:2269` | First good run after the server was away | Saves are up to date; or $n need(s) your choice | 3.5 s |  | N | keep |
 | `saves/cloud/android/CloudUi.kt:2322` | Downloaded games got their saves | Cloud save(s) restored / $game or $n games | 3.5 s |  | N | keep |
 | `saves/cloud/android/CloudUi.kt:2323` | Downloaded games got a save state and no save | Save state(s) restored / $game or $n games | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:2596` | Launch check: the old account's records could not be cleared | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:2661` | Launch: missing save restored from the cloud | `CloudNotices.restored(game.title)` | 3.5 s |  | N | Cloud save restored / $game |
-| `saves/cloud/android/CloudUi.kt:2697` | Launch check: server not reached, no named cause | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:2749` | Launch: newer cloud save used | `CloudNotices.news("Using the cloud save", "It changed on another device")` | 3.5 s | 28 ch, 1 / 1 lines | N | Using the cloud save / It changed on another device |
-| `saves/cloud/android/CloudUi.kt:2782` | Launch: cloud save needs a choice | "The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)." | 3.5 s |  | N | Cloud save not used: needs your choice / Library > Saves > Cloud Saves |
-| `saves/cloud/android/CloudUi.kt:2801` | Launch: Tailscale was asked and is up, checking again | Connecting Tailscale | 3.5 s | 20 ch, 1 / 1 lines | P | keep |
-| `saves/cloud/android/CloudUi.kt:2832` | Launch check failed with an error | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:2845` | Launch check: server silent, no named cause | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:2930` | Launch: synced save restored | `CloudNotices.restored(game.title)` | 3.5 s |  | N | Cloud save restored / $game |
-| `saves/cloud/android/CloudUi.kt:2968` | Launch: cloud save used after the ask | `CloudNotices.using(game.title)` | 3.5 s |  | N | Using the cloud save / $game |
-| `saves/cloud/android/CloudUi.kt:2971` | Launch: cloud save download failed (two sentences joined) | `CloudNotices.problem("Couldn't get the cloud save", CloudNotices.COMPARED_AT_EXIT)` | 3.5 s | 27 ch, 1 / 1 lines | E | Couldn't get the cloud save / Your save is compared when you exit |
+| `saves/cloud/android/CloudUi.kt:2597` | Launch check: the old account's records could not be cleared | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:2664` | Launch: missing save restored from the cloud | `CloudNotices.restored(game.title)` | 3.5 s |  | N | Cloud save restored / $game |
+| `saves/cloud/android/CloudUi.kt:2700` | Launch check: server not reached, no named cause | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:2752` | Launch: newer cloud save used | `CloudNotices.news("Using the cloud save", "It changed on another device")` | 3.5 s | 28 ch, 1 / 1 lines | N | Using the cloud save / It changed on another device |
+| `saves/cloud/android/CloudUi.kt:2785` | Launch: cloud save needs a choice | "The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)." | 3.5 s |  | N | Cloud save not used: needs your choice / Library > Saves > Cloud Saves |
+| `saves/cloud/android/CloudUi.kt:2804` | Launch: Tailscale was asked and is up, checking again | Connecting Tailscale | 3.5 s | 20 ch, 1 / 1 lines | P | keep |
+| `saves/cloud/android/CloudUi.kt:2835` | Launch check failed with an error | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:2848` | Launch check: server silent, no named cause | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:2933` | Launch: synced save restored | `CloudNotices.restored(game.title)` | 3.5 s |  | N | Cloud save restored / $game |
+| `saves/cloud/android/CloudUi.kt:2971` | Launch: cloud save used after the ask | `CloudNotices.using(game.title)` | 3.5 s |  | N | Using the cloud save / $game |
+| `saves/cloud/android/CloudUi.kt:2974` | Launch: cloud save download failed (two sentences joined) | `CloudNotices.problem("Couldn't get the cloud save", CloudNotices.COMPARED_AT_EXIT)` | 3.5 s | 27 ch, 1 / 1 lines | E | Couldn't get the cloud save / Your save is compared when you exit |
 <!-- /GENERATED:KOTLIN -->
 
 Not in the table: the six `toast(text)` helpers themselves (`SaveUi.kt:228`, `CloudUi.kt:331`, `CloudStatesUi.kt:546`, `RomUi.kt:132`, `RomCleanUpPage.kt:53`, `ServerLibraryActivity.kt:148`), which become calls into `SlotNotice`.

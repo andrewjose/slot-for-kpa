@@ -309,6 +309,15 @@ internal object CloudPages {
 
     fun conflictId(c: CloudConflict) = "cloud-conflict:" + c.key.path
 
+    /**
+     * [list] without the questions after [index] that are closed by now ([open]: the ones still waiting): an answer about
+     * a save can count for its clock too.
+     */
+    fun stillOpen(list: List<CloudConflict>, index: Int, open: List<CloudConflict>): List<CloudConflict> {
+        val ids = open.mapTo(HashSet()) { conflictId(it) }
+        return list.filterIndexed { i, c -> i <= index || conflictId(c) in ids }
+    }
+
     /** H6: the question of [c] as long as the cloud's copy stays the same. */
     fun twoSavesId(c: CloudConflict) = c.key.path + "|" + (c.remoteSha ?: c.remoteEtag.orEmpty())
 

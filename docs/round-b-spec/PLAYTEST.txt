@@ -76,6 +76,8 @@ PART 1: YOUR EXISTING SAVES
         silent upload: the cloud and the other device keep the newest save
         until you answer. Take the cloud's: you are where you were.
         The other way round too: add a new FIRST folder with an old save in it.
+        Once more with a GBA game and Share Core Saves on: here the question
+        comes after the eject, in Choose Saves. The start itself asks nothing.
 
 [ ] 6. Same name, different content (two revisions) in two folders.
        Expect: two carts, the folder name on each label, also over box art.

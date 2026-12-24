@@ -90,4 +90,35 @@ internal class SaveRestore(
         }
         return RestoreResult.Done(written, warning)
     }
+
+    /**
+     * Writes only [files] (by extension, never the .srm) beside the game's save, which stays as it is and is not adopted
+     * by the next launch: for a save that has an open question. The caller has backed up the current files.
+     */
+    fun restoreExtras(game: LibraryGame, files: Map<String, ByteArray>): RestoreResult {
+        val location = try {
+            locator.location(game)
+        } catch (e: Exception) {
+            null
+        } ?: return RestoreResult.Failed("no save location for ${game.title}")
+        val allowed = SaveKinds.extsFor(game.core) - SaveKinds.PRIMARY_EXT
+        if (files.isEmpty() || files.any { (ext, bytes) -> ext !in allowed || bytes.isEmpty() || bytes.size > SaveKinds.MAX_SAVE }) {
+            return RestoreResult.Failed("not a save file of ${game.title}")
+        }
+        val written = ArrayList<SaveKey>()
+        for ((ext, bytes) in files) {
+            val key = game.key(ext)
+            val error = SaveWrites.replace(location, key, bytes)
+            if (error != null) {
+                return RestoreResult.Failed("could not write ${key.fileName}: $error", partial = written.isNotEmpty())
+            }
+            written.add(key)
+        }
+        try {
+            events.restoreDone(game, written)
+        } catch (e: Exception) {
+            // as above
+        }
+        return RestoreResult.Done(written)
+    }
 }

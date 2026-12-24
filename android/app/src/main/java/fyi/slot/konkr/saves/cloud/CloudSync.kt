@@ -946,6 +946,30 @@ internal class CloudSync(
         false
     }
 
+    /**
+     * M1, for a launch that is not looked at any further (Share Core Saves, a paused game, a failed copy to the save
+     * folder): only an older save in another folder than the synced one counts. What is made of it is slot.'s latest
+     * from the eject on, so the mark is all that says where it came from. Not [noteLaunchStart]: with Share Core Saves
+     * the game's save can be under the other core's name, and "no save here" would then be marked at every launch.
+     * Reads this device only and asks nothing. Returns true when the mark was set. Never throws.
+     */
+    fun noteOtherFolder(game: LibraryGame): Boolean = try {
+        if (retired || !CloudLayout.syncable(game.primaryKey)) {
+            false
+        } else {
+            forgetOldExtras(game, onlyOtherFolder = true)
+            startsFromOldCopy(game, game.primaryKey, onlyOtherFolder = true).also {
+                if (it) {
+                    markFresh(game)
+                    log("cloud: ${game.title} started from a save of another folder than the synced one; its next upload asks")
+                }
+            }
+        }
+    } catch (e: Exception) {
+        log("cloud: launch note failed: ${e.javaClass.simpleName}")
+        false
+    }
+
     /** 3.0.20 (E): an exit push of [game] was queued ([CloudEvents]); the state push waits for [exitPushFinished]. */
     fun exitPushQueued(game: LibraryGame) {
         exitQueued.merge(gameId(game), 1, Int::plus)
@@ -1382,9 +1406,18 @@ internal class CloudSync(
             // ST4: this answer is for the whole save and its state, so every file of the game is looked at, and who
             // was played on is not asked again (the same copies as in the question are, below).
             val whole = conflict.reason == ConflictReason.STATE_AHEAD
-            val plan = planGame(game, run, { statLookup(dav, it) }, only = if (whole) null else setOf(conflict.key.ext), guardStates = false)
+            val winner = when (resolution) {
+                Resolution.KeepCloud -> Side.CLOUD
+                Resolution.KeepDevice -> Side.DEVICE
+                is Resolution.KeepBoth -> resolution.winner
+            }
+            // The cloud's main save brings its clock: the one here was written by the session that is given up, and with
+            // the .srm answered nothing would hold its upload back.
+            val withClock = conflict.key.ext == SaveKinds.PRIMARY_EXT && winner == Side.CLOUD
+            val only = if (whole) null else setOfNotNull(conflict.key.ext, CLOCK_EXT.takeIf { withClock })
+            val plan = planGame(game, run, { statLookup(dav, it) }, only = only, guardStates = false)
                 ?: return ResolveResult.Failed(run.report.errors.firstOrNull() ?: "no save location")
-            if (whole && run.report.problems > 0) {
+            if ((whole || withClock) && run.report.problems > 0) {
                 // One of its files could not be looked at: the answer would be applied to a part of the save only.
                 return ResolveResult.Failed(run.report.errors.firstOrNull() ?: stoppedText() ?: "the save could not be read")
             }
@@ -1405,27 +1438,26 @@ internal class CloudSync(
                 forgetStale(conflict)
                 return ResolveResult.Stale
             }
-            val winner = when (resolution) {
-                Resolution.KeepCloud -> Side.CLOUD
-                Resolution.KeepDevice -> Side.DEVICE
-                is Resolution.KeepBoth -> resolution.winner
-            }
             val keepBoth = resolution is Resolution.KeepBoth && !conflict.remoteMissing
             if (conflict.remoteMissing && winner == Side.CLOUD) {
                 return ResolveResult.Failed("the cloud has no copy of this save; choose KEEP THIS DEVICE or LATER")
             }
             // The game's other files that changed on one side go with the answer, or the save would be half of each
-            // (one with a question of its own keeps it). Uploads: the asked file last, so that a failure before it
-            // leaves the question open.
-            val others = if (whole) plan.keys.filter { it !== k && it.action in MOVING } else emptyList()
+            // (one with a question of its own keeps it, but for the clock, see above). Uploads: the asked file last, so
+            // that a failure before it leaves the question open.
+            val others = plan.keys.filter {
+                it !== k && (it.action in MOVING || (withClock && it.key.ext == CLOCK_EXT && it.action == FileAction.ASK))
+            }
+            val taken = listOf(k) + others.filter { it.remote != null && it.remote.size != 0L }
             val result = if (winner == Side.CLOUD) {
-                resolveToCloud(plan, listOf(k) + others.filter { it.remote != null && it.remote.size != 0L }, keepBoth, run)
+                resolveToCloud(plan, taken, keepBoth, run)
             } else {
                 (others.filter { it.local != null } + k).firstNotDone { resolveToDevice(plan, it, it.local!!, keepBoth, run) }
             }
             if (result == ResolveResult.Stale) forgetStale(conflict)
             if (result == ResolveResult.Done) {
                 forget(conflict.key)
+                if (winner == Side.CLOUD) for (t in taken) forget(t.key)
                 val left = pendingConflicts().any { it.key.core == game.core && it.key.stem == game.saveStem }
                 if (!left) {
                     marks.clearStale(game.core, game.saveStem)
@@ -1471,7 +1503,7 @@ internal class CloudSync(
                 }
             }
         }
-        pull(plan, files, run)
+        pull(plan, files, run, chosen = true)
         return if (ks.all { it.key in run.report.pulled }) ResolveResult.Done
         else ResolveResult.Failed(run.report.errors.lastOrNull() ?: "download failed")
     }
@@ -1681,20 +1713,22 @@ internal class CloudSync(
     /** H1: the launch would play [oldCopy]: what it saves must not replace the cloud's by itself. */
     private fun startsFromOldCopy(game: LibraryGame): Boolean = startsFromOldCopy(game, game.primaryKey)
 
-    private fun startsFromOldCopy(game: LibraryGame, key: SaveKey): Boolean = localIo.call {
+    private fun startsFromOldCopy(game: LibraryGame, key: SaveKey, onlyOtherFolder: Boolean = false): Boolean = localIo.call {
         val location = locator.location(game) ?: return@call false
+        if (onlyOtherFolder && index.get(key)?.let { otherFolder(location, it) } != true) return@call false
         val read = readLocal(location, key, Run(dav, forLaunch = true))
         read is LocalRead.Present && oldCopy(location, key, read.copy)
     }
 
     /**
-     * M1: the same for the core's extra save files (not the .rtc, which every session writes anew). The fresh mark is
+     * M1: the same for the core's extra save files (not the .rtc, which every session writes anew and
+     * which goes with the answer about the .srm, see [resolve]). The fresh mark is
      * the main save's and goes with it, so such a file loses its base: when it differs from the cloud's, it is asked about.
      */
-    private fun forgetOldExtras(game: LibraryGame) {
+    private fun forgetOldExtras(game: LibraryGame, onlyOtherFolder: Boolean = false) {
         for (ext in StatePairing.exts(game.core) - SaveKinds.PRIMARY_EXT) {
             val key = game.key(ext)
-            if (index.get(key)?.cloudBaseSha == null || !startsFromOldCopy(game, key)) continue
+            if (index.get(key)?.cloudBaseSha == null || !startsFromOldCopy(game, key, onlyOtherFolder)) continue
             synchronized(retireLock) {
                 if (!retired) index.update(key) { it.copy(cloudBaseSha = null, cloudEtag = null, cloudSyncedAt = 0L, cloudRoot = null) }
             }
@@ -2694,8 +2728,10 @@ internal class CloudSync(
      * "restore" backup is then identical and skipped), the files, the adopt marker, restoreDone.
      * The primary (srm) always goes in the set; when it was not downloaded, this device's own
      * srm is written back unchanged (SaveRestore needs one). Without any srm nothing is written.
+     * [chosen]: the player asked for these files. An srm here that is not the synced one is then left as it is, with
+     * its own question, and only the files asked for are written.
      */
-    private fun pull(plan: GamePlan, pulls: Map<String, Pulled>, run: Run) {
+    private fun pull(plan: GamePlan, pulls: Map<String, Pulled>, run: Run, chosen: Boolean = false) {
         val game = plan.game
         val location = plan.location
         val primary = SaveKinds.PRIMARY_EXT
@@ -2721,6 +2757,7 @@ internal class CloudSync(
                 }
                 // H1: written to the folder, slot.'s older copy would pass for this device's save from then on.
                 if (oldCopy(location, game.key(primary), current.copy)) {
+                    if (chosen) return@call restore.restoreExtras(game, pulls.mapValues { it.value.bytes })
                     return@call RestoreResult.Failed("${game.key(primary).fileName} here is not the synced one")
                 }
                 files[primary] = current.copy.bytes
@@ -3160,6 +3197,9 @@ internal class CloudSync(
         private val PUSHING = setOf(FileAction.PUSH, FileAction.PUSH_NEW, FileAction.LOCAL_WINS)
 
         private val MOVING = PULLING + PUSHING
+
+        /** The real-time clock beside a save. */
+        private const val CLOCK_EXT = "rtc"
 
         /**
          * 3.0.20: when several reasons apply, the question names the first of this list and adds

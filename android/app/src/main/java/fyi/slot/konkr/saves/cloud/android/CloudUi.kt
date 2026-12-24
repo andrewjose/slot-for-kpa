@@ -1969,13 +1969,13 @@ internal class CloudUi(
                 auto.recount()
                 Log.i(TAG, scrub("Cloud saves: ${c.game.title} ${c.key.ext} -> $resolution: $r"))
                 toast(CloudNotices.redacted(CloudUiText.resolved(r, c.game.title, resolution), ::scrub))
-                r
+                CloudPages.stillOpen(list, index, e.sync.pendingConflicts())
             }
-        }) { r ->
+        }) { left ->
             applying.remove(id)
-            val next = if (r == null) null else conflictPage(flow, list, index + 1)
+            val next = if (left == null) null else conflictPage(flow, left, index + 1)
             // After the save questions come the eject-state questions.
-            if (r != null && next == null) stateQuestions(flow, wait) else flow.step(wait, next)
+            if (left != null && next == null) stateQuestions(flow, wait) else flow.step(wait, next)
             reloadMain()
         }
     }
@@ -2589,17 +2589,20 @@ internal class CloudUi(
             if (!prefs.configured) return LaunchGo.START
             localIo.markCurrentThread()
             // Same limit as SaveUi: with Share GBA Saves the save may live under the other core.
-            if (LaunchRestore.skipForSharedGba(romExt, shareGbaSaves)) return LaunchGo.START
+            val shared = LaunchRestore.skipForSharedGba(romExt, shareGbaSaves)
             val e = engine()
             if (e == null) {
+                if (shared) return LaunchGo.START
                 // The old account's records could not be cleared: nothing syncs, and that is not to be silent.
                 if (reset.pending) toast(CloudUiText.notCheckedToast(NotCheckedWhy.ERROR, prefs.launchBudgetMs))
                 return LaunchGo.START
             }
             val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return LaunchGo.START
-            loaded = game
-            // G5, ST10: no cloud at all for this game.
-            if (prefs.isPaused(game.core, game.saveStem) || prefs.isUncopied(game.core, game.saveStem)) return LaunchGo.START
+            if (!shared) loaded = game
+            // G5, ST10: no cloud at all for a paused game, nor for one whose save did not reach the save folder.
+            if (LaunchLook.noteOnly(shared, prefs.isPaused(game.core, game.saveStem), prefs.isUncopied(game.core, game.saveStem)) {
+                    e.sync.noteOtherFolder(game)
+                }) return LaunchGo.START
             val mine = flags?.takeIf { it.core == game.core && it.stem == game.saveStem }
             while (true) {
                 when (checkSave(e, game, mine, meter)) {

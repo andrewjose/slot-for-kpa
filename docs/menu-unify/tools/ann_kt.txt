@@ -194,14 +194,14 @@ CU:2268|First sync of an Automatic setup went through|N|keep|Cloud Saves is set 
 CU:2269|First good run after the server was away|N|keep|Saves are up to date; or $n need(s) your choice
 CU:2322|Downloaded games got their saves|N|keep|Cloud save(s) restored / $game or $n games
 CU:2323|Downloaded games got a save state and no save|N|keep|Save state(s) restored / $game or $n games
-CU:2596|Launch check: the old account's records could not be cleared|N|keep|Cloud check skipped: (cause)
-CU:2661|Launch: missing save restored from the cloud|N|Cloud save restored / $game
-CU:2697|Launch check: server not reached, no named cause|N|keep|Cloud check skipped: (cause)
-CU:2749|Launch: newer cloud save used|N|Using the cloud save / It changed on another device
-CU:2782|Launch: cloud save needs a choice|N|Cloud save not used: needs your choice / Library > Saves > Cloud Saves|"The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)."
-CU:2801|Launch: Tailscale was asked and is up, checking again|P|keep|Connecting Tailscale
-CU:2832|Launch check failed with an error|N|keep|Cloud check skipped: (cause)
-CU:2845|Launch check: server silent, no named cause|N|keep|Cloud check skipped: (cause)
-CU:2930|Launch: synced save restored|N|Cloud save restored / $game
-CU:2968|Launch: cloud save used after the ask|N|Using the cloud save / $game
-CU:2971|Launch: cloud save download failed (two sentences joined)|E|Couldn't get the cloud save / Your save is compared when you exit
+CU:2597|Launch check: the old account's records could not be cleared|N|keep|Cloud check skipped: (cause)
+CU:2664|Launch: missing save restored from the cloud|N|Cloud save restored / $game
+CU:2700|Launch check: server not reached, no named cause|N|keep|Cloud check skipped: (cause)
+CU:2752|Launch: newer cloud save used|N|Using the cloud save / It changed on another device
+CU:2785|Launch: cloud save needs a choice|N|Cloud save not used: needs your choice / Library > Saves > Cloud Saves|"The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)."
+CU:2804|Launch: Tailscale was asked and is up, checking again|P|keep|Connecting Tailscale
+CU:2835|Launch check failed with an error|N|keep|Cloud check skipped: (cause)
+CU:2848|Launch check: server silent, no named cause|N|keep|Cloud check skipped: (cause)
+CU:2933|Launch: synced save restored|N|Cloud save restored / $game
+CU:2971|Launch: cloud save used after the ask|N|Using the cloud save / $game
+CU:2974|Launch: cloud save download failed (two sentences joined)|E|Couldn't get the cloud save / Your save is compared when you exit

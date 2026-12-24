@@ -3457,6 +3457,161 @@ class CloudSyncTest {
         }
     }
 
+    /** What an eject leaves: the save in slot.'s own storage, in the folder [here] and in the mirror, not sent yet. */
+    private fun Device.eject(here: MemorySaveStore, text: String, ext: String = "srm") {
+        private(text, ext = ext)
+        here.put(localPath(ext = ext), text.toByteArray(), t0 + 50_000)
+        index.update(game.key(ext)) { it.copy(mirrorSha = sha256Hex(text.toByteArray())) }
+        sync.noteUnsent(game)
+    }
+
+    /** Share Core Saves, a paused game or a failed copy: the launch is not looked at, only noted. */
+    @Test fun m1ALaunchThatIsNotLookedAtFromTheNextFoldersOlderSaveAsksAtItsEject() {
+        for (unsent in listOf(false, true)) for (paused in listOf(false, true)) {
+            val dev = withSave2(played = true)
+            val here = dev.moveHome()
+            here.put(dev.localPath(), real(1).toByteArray(), t0 - 50_000)
+            if (unsent) dev.sync.noteUnsent(dev.game)
+            if (paused) dev.pausedSet.add("mGBA/Game")
+            dev.dav.clearLog()
+            assertTrue(dev.sync.noteOtherFolder(dev.game))
+            assertTrue(dev.dav.methods().isEmpty() && dev.sync.pendingConflicts().isEmpty())
+            dev.pausedSet.clear()
+            dev.eject(here, real(5))
+            dev.restart()
+            repeat(2) {
+                val report = dev.done(dev.sync.syncGame(dev.game))
+                assertTrue(report.pushed.isEmpty())
+                assertEquals(ConflictReason.FRESH_START, report.conflicts.single().reason)
+            }
+            assertEquals(real(2), dev.remoteText())
+            assertEquals(ResolveResult.Done, dev.sync.resolve(dev.sync.pendingConflicts().single(), Resolution.KeepDevice))
+            assertEquals(real(5), dev.remoteText())
+            // Answered: this folder is the synced one, and the next launch and eject ask nothing.
+            assertFalse(dev.sync.noteOtherFolder(dev.game))
+            dev.eject(here, real(6))
+            assertEquals(1, dev.done(dev.sync.syncGame(dev.game)).pushed.size)
+        }
+    }
+
+    @Test fun m1ALaunchThatIsNotLookedAtIsNotNotedWithoutAnOlderSaveOfAnotherFolder() {
+        val same = withSave2(played = true) // the same folder, changed by another emulator
+        same.local(real(4), t0 + 20_000)
+        assertFalse(same.sync.noteOtherFolder(same.game))
+        val gone = withSave2(played = true) // no save under this core's name: the other core can have it
+        gone.moveHome()
+        assertFalse(gone.sync.noteOtherFolder(gone.game))
+        val synced = withSave2(played = true)
+        synced.moveHome().put(synced.localPath(), real(2).toByteArray(), t0)
+        assertFalse(synced.sync.noteOtherFolder(synced.game))
+        val played = withSave2(played = true) // played there already and not sent yet
+        played.eject(played.moveHome(), real(3))
+        assertFalse(played.sync.noteOtherFolder(played.game))
+        val never = Device(kind = SaveLocationKind.WITH_ROMS)
+        never.moveHome().put(never.localPath(), real(1).toByteArray(), t0)
+        assertFalse(never.sync.noteOtherFolder(never.game))
+        for (d in listOf(same, gone, synced, played, never)) assertFalse(d.sync.isFresh(d.game))
+    }
+
+    @Test fun m1APausedGamesExtraFileOfTheNextFolderAsksAfterItsEject() {
+        val dev = Device(kind = SaveLocationKind.WITH_ROMS)
+        val g = dev.addGame("Fight.neo", "Geolith")
+        dev.local("new nv", t0, g, "nv")
+        dev.done(dev.syncAll(confirmed = true))
+        val here = MemorySaveStore(t0)
+        dev.locator.map[g.uri] = SaveLocation(here, "Geolith", tmp.newFolder(), SaveLocationKind.WITH_ROMS)
+        here.put(dev.localPath(g, "nv"), "old nv".toByteArray(), t0 - 50_000)
+        dev.sync.noteOtherFolder(g)
+        here.put(dev.localPath(g, "nv"), "old nv, played".toByteArray(), t0 + 50_000)
+        dev.index.update(g.key("nv")) { it.copy(mirrorSha = sha256Hex("old nv, played".toByteArray())) }
+        dev.sync.noteUnsent(g)
+        assertTrue(dev.done(dev.sync.syncGame(g)).pushed.isEmpty())
+        assertEquals("new nv", dev.remoteText(g, "nv"))
+    }
+
+    /** Save 2 and clock 2 are synced; the next folder has save 1 and clock 1. */
+    private fun withClocks(): Pair<Device, MemorySaveStore> {
+        val dev = Device(kind = SaveLocationKind.WITH_ROMS)
+        dev.local("clock 2", t0, ext = "rtc")
+        dev.establish(real(2))
+        dev.private(real(2))
+        dev.private("clock 2", ext = "rtc")
+        dev.mirror(real(2))
+        val here = dev.moveHome()
+        here.put(dev.localPath(), real(1).toByteArray(), t0 - 50_000)
+        here.put(dev.localPath(ext = "rtc"), "clock 1".toByteArray(), t0 - 50_000)
+        return dev to here
+    }
+
+    private fun Device.question(ext: String) = sync.pendingConflicts().single { it.key.ext == ext }
+
+    @Test fun m1TheCloudsSaveBringsItsClock() {
+        for (looked in listOf(true, false)) for (both in listOf(false, true)) {
+            val (dev, here) = withClocks()
+            if (looked) dev.sync.noteLaunchStart(dev.game, false, false) else dev.sync.noteOtherFolder(dev.game)
+            dev.eject(here, real(5))
+            dev.eject(here, "clock 5", "rtc")
+            assertEquals(2, dev.done(dev.sync.syncGame(dev.game)).conflicts.size)
+            val answer = if (both) Resolution.KeepBoth(Side.CLOUD) else Resolution.KeepCloud
+            assertEquals(ResolveResult.Done, dev.sync.resolve(dev.question("srm"), answer))
+            assertEquals(real(2), String(here.bytes(dev.localPath())!!))
+            assertEquals("clock 2", String(here.bytes(dev.localPath(ext = "rtc"))!!))
+            assertTrue(dev.sync.pendingConflicts().isEmpty())
+            assertFalse(dev.sync.isFresh(dev.game) || dev.sync.isUnsent(dev.game))
+            assertTrue(dev.done(dev.syncAll()).pushed.isEmpty())
+            assertEquals("clock 2", dev.remoteText(ext = "rtc"))
+            assertEquals(both, "clock 5" in dev.versions())
+            // Nothing is lost: the clock of the session is in Save Backups with its save.
+            assertTrue(dev.backups.list(dev.game).any { b -> dev.backups.read(b.id)!!["rtc"]?.let { String(it) } == "clock 5" })
+            dev.dav.assertSafe()
+        }
+    }
+
+    @Test fun m1TheClockComesAlongAlsoWhenOnlyTheSaveWasAskedAboutBeforeTheStart() {
+        val (dev, here) = withClocks()
+        val c = (dev.sync.launchCheck(dev.game, waitForCloud = true) as LaunchCheck.Asks).conflicts.single()
+        assertEquals(ResolveResult.Done, dev.sync.resolve(c, Resolution.KeepCloud))
+        assertEquals("clock 2", String(here.bytes(dev.localPath(ext = "rtc"))!!))
+    }
+
+    @Test fun m1AClockThatCantBeLookedAtLeavesTheQuestionOpen() {
+        val (dev, here) = withClocks()
+        dev.done(dev.syncAll())
+        dev.dav.fail = { _, p -> if (p.endsWith("Game.rtc")) DavFailure.ServerError(500) else null }
+        assertTrue(dev.sync.resolve(dev.question("srm"), Resolution.KeepCloud) is ResolveResult.Failed)
+        assertEquals(real(1), String(here.bytes(dev.localPath())!!))
+        assertEquals(2, dev.sync.pendingConflicts().size)
+        dev.dav.fail = { _, _ -> null }
+        assertEquals(ResolveResult.Done, dev.sync.resolve(dev.question("srm"), Resolution.KeepCloud))
+    }
+
+    @Test fun m1TheClockCanBeAnsweredFirst() {
+        for (played in listOf(false, true)) for (cloud in listOf(true, false)) {
+            val (dev, here) = withClocks()
+            if (played) {
+                dev.sync.noteLaunchStart(dev.game, false, false)
+                dev.eject(here, real(5))
+                dev.eject(here, "clock 5", "rtc")
+            }
+            val mine = String(here.bytes(dev.localPath())!!)
+            dev.done(dev.syncAll())
+            val markers = dev.markers.size
+            assertEquals(ResolveResult.Done, dev.sync.resolve(dev.question("rtc"), Resolution.KeepCloud))
+            assertEquals("clock 2", String(here.bytes(dev.localPath(ext = "rtc"))!!))
+            // The save is as it was, and still a question, also after a restart.
+            assertEquals(mine, String(here.bytes(dev.localPath())!!))
+            if (!played) assertEquals(markers, dev.markers.size)
+            dev.question("srm")
+            dev.restart()
+            assertTrue(dev.done(dev.syncAll()).pushed.isEmpty())
+            assertEquals(ResolveResult.Done, dev.sync.resolve(dev.question("srm"), if (cloud) Resolution.KeepCloud else Resolution.KeepDevice))
+            assertEquals(if (cloud) real(2) else mine, dev.remoteText())
+            assertEquals("clock 2", dev.remoteText(ext = "rtc"))
+            assertTrue(dev.done(dev.syncAll()).conflicts.isEmpty())
+            dev.dav.assertSafe()
+        }
+    }
+
     @Test fun h1ALaunchFromTheOldCopyIsMarkedSoItsUploadAsks() {
         val dev = pulledButNotPlayed()
         dev.folder.remove(dev.localPath())

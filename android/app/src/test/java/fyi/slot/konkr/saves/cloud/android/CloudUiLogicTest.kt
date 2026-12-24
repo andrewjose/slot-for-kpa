@@ -15,6 +15,7 @@ import fyi.slot.konkr.saves.sha256Hex
 import fyi.slot.konkr.saves.cloud.CancelToken
 import fyi.slot.konkr.saves.cloud.CloudMarks
 import fyi.slot.konkr.saves.cloud.CloudConflict
+import fyi.slot.konkr.saves.cloud.CloudPages
 import fyi.slot.konkr.saves.cloud.CloudPrefs
 import fyi.slot.konkr.saves.cloud.KeyValueStore
 import fyi.slot.konkr.saves.cloud.ConflictReason
@@ -501,5 +502,23 @@ class CloudUiLogicTest {
         val next = AccountReset(CloudPrefs(store))
         assertTrue(next.pending)
         assertTrue(next.finish {})
+    }
+
+    @Test fun aLaunchThatIsNotLookedAtIsNotedFirst() {
+        for (shared in listOf(false, true)) for (paused in listOf(false, true)) for (uncopied in listOf(false, true)) {
+            var noted = 0
+            val skips = LaunchLook.noteOnly(shared, paused, uncopied) { noted++ }
+            assertEquals(shared || paused || uncopied, skips)
+            assertEquals(if (skips) 1 else 0, noted)
+        }
+    }
+
+    @Test fun aQuestionThatWasClosedWithAnotherIsNotShownAgain() {
+        val g = testGame("Game.gb", "Gambatte")
+        fun q(ext: String) = CloudConflict(g, g.key(ext), "a", 1, 0, "e", "b", 1, 0, ConflictReason.FRESH_START)
+        val list = listOf(q("srm"), q("rtc"), q("nv"))
+        assertEquals(listOf(list[0], list[2]), CloudPages.stillOpen(list, 0, listOf(list[2])))
+        assertEquals(list, CloudPages.stillOpen(list, 0, list.drop(1))) // LATER keeps them
+        assertEquals(list.take(2), CloudPages.stillOpen(list, 1, emptyList())) // the index still fits
     }
 }

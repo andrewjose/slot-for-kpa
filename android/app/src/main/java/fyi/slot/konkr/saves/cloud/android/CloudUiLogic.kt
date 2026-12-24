@@ -57,6 +57,20 @@ import java.util.concurrent.FutureTask
 /** What a launch hook found: go on, or back to the shelf (the player chose BACK, B or nothing). */
 internal enum class LaunchGo { START, BACK }
 
+/** M1: the launches that the cloud is not asked about. */
+internal object LaunchLook {
+    /**
+     * True when this launch goes on with no question and no request: the save may be under the other core's name
+     * ([sharedGba]), the game is [paused], or its save is [uncopied] to the save folder. Such a launch can still start
+     * from an old save of another folder, which its eject makes slot.'s latest one: [note] is called first.
+     */
+    fun noteOnly(sharedGba: Boolean, paused: Boolean, uncopied: Boolean, note: () -> Unit): Boolean {
+        if (!sharedGba && !paused && !uncopied) return false
+        note()
+        return true
+    }
+}
+
 /**
  * The clearing of an old account's records. The account can be changed again while that is still going on, so an
  * account is only free of the old records once a clearing that began after it was stored went through: else the new
