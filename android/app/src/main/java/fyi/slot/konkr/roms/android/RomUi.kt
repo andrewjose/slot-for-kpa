@@ -107,7 +107,6 @@ internal class RomUi(
             RomStatusHub.enabled = { core.configured() }
             val me = WeakReference(this)
             RomSyncHooks.batchFinished = { touched -> me.get()?.onBatchFinished(touched) }
-            core.onMessage = { text -> me.get()?.toast(text) }
             ServerLibraryHooks.onOpened = { _ -> try { core.refreshRequests() } catch (e: Exception) { Log.w(TAG, "request check failed: " + e.javaClass.simpleName) } }
             RomSyncJobs.schedule(ctx)
             kick(RomAutoPolicy.Trigger.START)
@@ -258,8 +257,13 @@ internal class RomUi(
         for ((dir, mode) in SetupFlow.modes(choice, offer)) prefs.setMode(dir, mode)
         val ids = if (choice == SetupChoice.EVERYTHING) offer.everything.unitIds else offer.withSaves.unitIds
         if (ids.isNotEmpty()) {
-            core.enqueue(core.plan(RomRun.SYNC, null, ids, read.cache, true), null)
+            val p = core.plan(RomRun.SYNC, null, ids, read.cache, true)
+            core.enqueue(p, null)
             core.startTransfers(false)
+            // A ROM here that differs from the server's is never renamed by the setup.
+            val left = p.plan.needsYou
+            prefs.addNeedsYou(left)
+            if (left.isNotEmpty()) toast(RomUiText.needsYou(left.size))
         }
         return null
     }
@@ -395,6 +399,7 @@ internal class RomUi(
             RomCheckShows.UNREADABLE_PAGE -> page(RomPages.folderUnavailable(r.unreadable, ::openFolderPicker))
             RomCheckShows.NO_SPACE -> toast(RomUiText.noSpace(r.neededBytes, r.freeBytes))
             RomCheckShows.ASK_FIRST_PUSH -> ui { askFirstPush(r.askFirstPush, 0) }
+            RomCheckShows.NEEDS_YOU -> toast(RomUiText.needsYou(r.needsYou))
             RomCheckShows.NO_FOLDER_NOTICE -> toast(RomUiText.noFolderYet())
             RomCheckShows.NOTHING -> toast(RomUiText.automaticNothing(true))
             RomCheckShows.QUIET -> {}

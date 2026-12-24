@@ -232,6 +232,8 @@ internal data class RomIndexEntry(
     /** `downloaded`, `uploaded` or `matched`. */
     val origin: String,
     val synced: String?,
+    /** The server copy's ETag at the last sync here; null for an entry of 3.2.0 or older (recorded at the next pass). */
+    val etag: String? = null,
 )
 
 /**
@@ -253,7 +255,7 @@ internal class RomSyncIndex(var server: String = "", val entries: LinkedHashMap<
 
     /** Clears every base. */
     fun clearBases() {
-        for ((k, e) in entries.entries.toList()) if (e.base != null) entries[k] = e.copy(base = null)
+        for ((k, e) in entries.entries.toList()) if (e.base != null) entries[k] = e.copy(base = null, etag = null)
     }
 
     /**
@@ -279,6 +281,7 @@ internal class RomSyncIndex(var server: String = "", val entries: LinkedHashMap<
             m["base"] = e.base
             m["origin"] = e.origin
             m["synced"] = e.synced
+            if (e.etag != null) m["etag"] = e.etag
             es[k] = m
         }
         return linkedMapOf("version" to 1L, "server" to server, "entries" to es)
@@ -301,6 +304,7 @@ internal class RomSyncIndex(var server: String = "", val entries: LinkedHashMap<
                     base = RomJson.strOrNull(e["base"]),
                     origin = RomJson.str(e["origin"], "origin"),
                     synced = RomJson.strOrNull(e["synced"]),
+                    etag = RomJson.strOrNull(e["etag"]),
                 ))
             }
             return idx

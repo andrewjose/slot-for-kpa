@@ -149,7 +149,7 @@ internal class ServerLibraryDevice(private val ctx: Context) {
         return cur to parent
     }
 
-    /** True when something already sits at [relPath] under [tree], matched in any case (like RomLocal.move's check). */
+    /** True when something already sits at [relPath] under [tree], matched in any case. */
     private fun existsAnyCase(tree: Uri, relPath: String): Boolean {
         var cur = DocumentsContract.getTreeDocumentId(tree)
         for (seg in relPath.split('/').filter { it.isNotEmpty() }) {

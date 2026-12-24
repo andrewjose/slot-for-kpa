@@ -15,6 +15,7 @@ class MenuPathsTest {
         "Library > Saves", "Library > Saves > Cloud Saves", "Library > Saves > Save Folder",
         "Library > Saves > Clean Up Save Names",
         "Library > ROM Sync > Sync Settings", "Library > ROM Sync > Sync Settings > Ignore Rules",
+        "Library > ROM Sync > Sync Settings > Needs You",
         "Settings > Interface", "Settings > Interface > Save Log",
         "Save Backups > Backups",
         "Cloud Saves > Sync Now",

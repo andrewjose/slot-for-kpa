@@ -80,6 +80,21 @@ class RomSyncPagesTest {
         assertTrue(c.faults().toString(), c.faults().isEmpty())
     }
 
+    @Test fun gamesThatDifferAreARowAndAPage() {
+        val list = listOf(RomNeedsYou("gba/A.gba", RomSyncPlan.CHANGED_REASON))
+        val act = object : RomHomeActions by actions {
+            override fun openNeedsYou(nav: PageNav) { done.add("needs you") }
+        }
+        val home = RomPages.home(homeState().also { it.needsYou = list }, act).content()
+        assertEquals("1", home.row("Needs You").value)
+        home.row("Needs You").press(nav)
+        val c = RomPages.needsYou(list, { done.add("library") }, { done.add("leave") }).content()
+        c.row("needs:gba/A.gba").press(nav)
+        assertEquals(listOf("needs you", "library"), done)
+        assertTrue(home.faults().toString() + c.faults(), home.faults().isEmpty() && c.faults().isEmpty())
+        assertTrue(RomPages.needsYou(emptyList(), {}, {}).content().faults().isEmpty())
+    }
+
     @Test fun nowIsTheFirstRowAndFollowsTheWork() {
         var now = "Checking ROMs"
         val act = object : RomHomeActions by actions {

@@ -27,7 +27,7 @@ class ServerLibraryModelTest {
     ) = RomPlanInput(
         run = RomRun.SYNC, systems = systems, index = index, local = local, state = state, removedHere = removed,
         pushAnswered = setOf("psx", "nes"), ignore = IgnoreRules.layered("*.sav\n", ""), device = "odin3",
-        freeBytes = free, localHash = { hashes[it.path] },
+        freeBytes = free, localHash = { hashes[it.path] }, confirmConflicts = true,
     )
 
     /** A library with one unit in every marker state. */

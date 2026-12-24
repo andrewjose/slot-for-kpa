@@ -174,6 +174,8 @@ internal class RomPassResult(
     val freeBytes: Long = -1L,
     /** True when some ROM folder is chosen. */
     val anyFolder: Boolean = true,
+    /** Games left alone because they differ here and on the server. */
+    val needsYou: Int = 0,
 ) {
     /** What [RomAutoPolicy] is told: a pass that only had an old listing did not get through. */
     fun policyResult(): RomAutoPolicy.Result = when {
@@ -185,7 +187,7 @@ internal class RomPassResult(
 
 /** What Check Now shows: the first case that applies. */
 internal enum class RomCheckShows {
-    UNREACHABLE, NO_FOLDER_PAGE, UNREADABLE_PAGE, NO_SPACE, ASK_FIRST_PUSH, NO_FOLDER_NOTICE, NOTHING, QUIET;
+    UNREACHABLE, NO_FOLDER_PAGE, UNREADABLE_PAGE, NO_SPACE, ASK_FIRST_PUSH, NEEDS_YOU, NO_FOLDER_NOTICE, NOTHING, QUIET;
 
     companion object {
         fun of(r: RomPassResult): RomCheckShows = when {
@@ -195,6 +197,7 @@ internal enum class RomCheckShows {
             !r.listingOk -> UNREACHABLE
             r.queued == 0 && r.blocked != null -> NO_SPACE
             r.askFirstPush.isNotEmpty() -> ASK_FIRST_PUSH
+            r.needsYou > 0 -> NEEDS_YOU
             r.queued == 0 && !r.anyFolder -> NO_FOLDER_NOTICE
             r.queued == 0 -> NOTHING
             else -> QUIET

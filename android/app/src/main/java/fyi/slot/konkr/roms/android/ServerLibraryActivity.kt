@@ -30,8 +30,8 @@ import fyi.slot.konkr.roms.GetDecision
 import fyi.slot.konkr.roms.IgnoreRules
 import fyi.slot.konkr.roms.LibRow
 import fyi.slot.konkr.roms.LibSystem
+import fyi.slot.konkr.roms.RomClass
 import fyi.slot.konkr.roms.RomIndexData
-import fyi.slot.konkr.roms.RomIndexEntry
 import fyi.slot.konkr.roms.RomLiveText
 import fyi.slot.konkr.roms.RomLocalFile
 import fyi.slot.konkr.roms.RomGathered
@@ -109,6 +109,11 @@ class ServerLibraryActivity : Activity() {
     private var freeBytes = -1L
     private var headerNote: String? = null
     private var checking = false
+    /** The last refresh got a list, and when that list was fetched: Sync plans with a new one only. */
+    private var listRefreshed = false
+    @Volatile private var listFetched: String? = null
+    /** What the last refresh had to say; it stays while the same list is shown (loader thread). */
+    private var listNote: String? = null
     private var generation = 0
 
     // cursor
@@ -502,7 +507,7 @@ class ServerLibraryActivity : Activity() {
     }
 
     /** Shows the cache at once, refreshes the listing when [refresh], then marks what is on the device. */
-    private fun loadAll(refresh: Boolean) {
+    private fun loadAll(refresh: Boolean, then: (() -> Unit)? = null) {
         checking = true
         ui.post { if (alive()) refreshAll() }
         loader.execute {
@@ -515,8 +520,9 @@ class ServerLibraryActivity : Activity() {
                 }
                 serverKey = prefs.url
                 var cache: RomServerIndexCache? = store.loadServerIndex().value
-                var note: String? = null
-                cache?.let { c -> val d = c.data(); ui.post { if (alive()) setIndex(d, null) } }
+                var note: String? = if (!refresh && cache?.fetched == listFetched) listNote else null
+                val shownNote = note
+                cache?.let { c -> val d = c.data(); ui.post { if (alive()) setIndex(d, shownNote) } }
                 if (refresh) {
                     val api = RomRuntime.api(applicationContext)
                     val r = api?.index(DavIndexQuery(includeIgnored = true, units = true), cache?.etag)
@@ -548,19 +554,27 @@ class ServerLibraryActivity : Activity() {
                         note = cache?.let { ServerLibraryModel.OFFLINE_PREFIX + displayTime(it.fetched) }
                             ?: "The server can't be reached and nothing is cached yet."
                     }
+                    listNote = note
                 }
                 val finalCache = cache
                 if (finalCache == null) {
-                    ui.post { if (alive()) { checking = false; headerNote = note; refreshAll() } }
+                    ui.post { if (alive()) { checking = false; headerNote = note; refreshAll(); then?.invoke() } }
                     return@execute
                 }
                 val data = finalCache.data()
                 device.setListing(data, refresh && note == null)
-                ui.post { if (alive()) { setIndex(data, note); refreshAll() } }
+                ui.post {
+                    if (!alive()) return@post
+                    if (refresh) listRefreshed = note == null
+                    listFetched = finalCache.fetched
+                    setIndex(data, note)
+                    refreshAll()
+                }
                 // what is on the device
                 val sysAll = data.units.map { it.system.lowercase(Locale.ROOT) }.distinct()
                 val readable = sysAll.filter { !device.unreadable(it) }
-                val plan = RomSyncPlan.plan(makeInput(RomRun.SYNC, readable, data, device.gather(readable), -1L, readable.toSet(), emptyMap(), false))
+                // only the rows' markers come from this plan: it is never run
+                val plan = RomSyncPlan.plan(makeInput(RomRun.SYNC, readable, data, device.gather(readable), -1L, readable.toSet(), emptyMap(), false, true))
                 val newRows = ServerLibraryModel.rows(data, plan)
                 val free = computeFree(newRows)
                 val onDevice = try { device.deviceSystems() } catch (e: Exception) { emptyList() }
@@ -572,10 +586,11 @@ class ServerLibraryActivity : Activity() {
                     freeBytes = free
                     headerNote = note
                     refreshSystemsAndFilter()
+                    then?.invoke()
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Server Library load failed: " + e.javaClass.simpleName, e)
-                ui.post { if (alive()) { checking = false; headerNote = "Something went wrong loading the library."; refreshAll() } }
+                ui.post { if (alive()) { checking = false; headerNote = "Something went wrong loading the library."; refreshAll(); then?.invoke() } }
             }
         }
     }
@@ -606,7 +621,7 @@ class ServerLibraryActivity : Activity() {
 
     private fun makeInput(
         run: RomRun, sysList: List<String>, idx: RomIndexData, got: RomGathered, free: Long,
-        answered: Set<String>, modes: Map<String, RomMode>, withSheets: Boolean,
+        answered: Set<String>, modes: Map<String, RomMode>, withSheets: Boolean, listingOk: Boolean,
     ): RomPlanInput {
         val local = got.local
         val sheets = HashMap<String, String>()
@@ -619,13 +634,15 @@ class ServerLibraryActivity : Activity() {
         val state = store.loadIndex(serverKey).value
         val core = RomRuntime.core(applicationContext)
         return RomPlanInput(
-            run = run, systems = sysList, index = idx, listingOk = true, local = local, localSheets = sheets,
+            run = run, systems = sysList, index = idx, listingOk = listingOk, local = local, localSheets = sheets,
             rootStatus = got.rootStatus, siblings = got.siblings, deviceDirs = device.deviceDirs(),
             state = state, removedHere = store.loadRemoved().value, localOnly = store.loadLocalOnly().value,
             pushAnswered = answered, ignore = IgnoreRules.deviceLayered(idx.serverRules, deviceRules(), core.pcRulesText()), modes = modes,
             device = RomRuntime.cloudPrefs(applicationContext).deviceName, freeBytes = free, localHash = { core.planHash(it, state) },
             // the listing [idx] came from: a file synced after it is never "gone from the server" (FIX-KOTLIN C)
-            listingFetched = try { store.loadServerIndex().value?.fetched } catch (e: Exception) { null },
+            listingFetched = listFetched ?: try { store.loadServerIndex().value?.fetched } catch (e: Exception) { null },
+            // every plan of this screen that renames shows it and asks first (Get's CONFIRM, Sync)
+            confirmConflicts = true,
         )
     }
 
@@ -811,6 +828,7 @@ class ServerLibraryActivity : Activity() {
     private fun prepareGet(ids: Set<String>, batch: Boolean, title: String) {
         val idx = index ?: return
         val all = rows
+        val listOk = listRefreshed
         toast(RomUiText.planning())
         loader.execute {
             try {
@@ -829,14 +847,16 @@ class ServerLibraryActivity : Activity() {
                 val got = device.gather(sysIn)
                 val local = got.local
                 val free = sel.map { device.freeBytesFor(it.unit.primary) }.filter { it >= 0 }.minOrNull() ?: -1L
-                val plan = RomSyncPlan.planGet(makeInput(RomRun.SYNC, sysIn, idx, got, free, answeredSystems(), emptyMap(), true), ids)
+                val plan = RomSyncPlan.planGet(makeInput(RomRun.SYNC, sysIn, idx, got, free, answeredSystems(), emptyMap(), true, listOk), ids)
                 var decision = ServerLibraryModel.decideGet(plan, ids.size)
                 if (batch && decision == GetDecision.START) decision = GetDecision.CONFIRM
                 val chosen = decision
                 ui.post {
                     if (!alive()) return@post
                     when (chosen) {
-                        GetDecision.NOTHING -> toast(RomUiText.getNothing(plan.notes.firstOrNull()))
+                        // an old list can't say whether a game that differs changed here or there
+                        GetDecision.NOTHING -> toast(if (!listOk && plan.classes.any { it.cls == RomClass.DEFERRED }) RomUiText.automaticNothing(false)
+                            else RomUiText.getNothing(plan.notes.firstOrNull()))
                         GetDecision.START -> meteredGate { runPlan(plan, idx, local, false) }
                         GetDecision.CONFIRM -> confirm(title, ServerLibraryModel.summary(plan), "Get", true,
                             plan.actions.any { it.op == RomOp.UPDATE || it.op == RomOp.CONFLICT }) { meteredGate { runPlan(plan, idx, local, false) } }
@@ -855,7 +875,15 @@ class ServerLibraryActivity : Activity() {
     private fun onSync() {
         val sys = selectedSystem ?: return
         if (modeOf(sys) == RomMode.OFF) return
-        prepareSync(sys.lowercase(Locale.ROOT))
+        syncWithNewList(sys.lowercase(Locale.ROOT))
+    }
+
+    /** Sync may rename and upload, so it never plans with an old list: that one is read again first, or Sync stops. */
+    private fun syncWithNewList(sys: String) {
+        fun newEnough() = ServerLibraryModel.listForSync(listRefreshed, listFetched, System.currentTimeMillis())
+        if (newEnough()) { prepareSync(sys); return }
+        if (checking) return
+        loadAll(true) { if (newEnough()) prepareSync(sys) else toast(RomUiText.listTooOld()) }
     }
 
     private fun prepareSync(sys: String) {
@@ -874,7 +902,7 @@ class ServerLibraryActivity : Activity() {
                 val got = device.gather(listOf(sys))
                 val local = got.local
                 val free = device.freeBytesFor("$sys/x")
-                val plan = RomSyncPlan.plan(makeInput(RomRun.SYNC, listOf(sys), idx, got, free, answeredSystems(), mapOf(sys to modeOf(sys)), true))
+                val plan = RomSyncPlan.plan(makeInput(RomRun.SYNC, listOf(sys), idx, got, free, answeredSystems(), mapOf(sys to modeOf(sys)), true, true))
                 val ask = plan.askFirstPush.firstOrNull()
                 ui.post {
                     if (!alive()) return@post
@@ -909,7 +937,7 @@ class ServerLibraryActivity : Activity() {
                 }
                 if (a != RomSyncPlan.FirstPushAnswer.NOT_NOW) setAnswered(answered)
                 else RomRuntime.core(applicationContext).prefs.snoozePush(ask, System.currentTimeMillis())
-                ui.post { if (alive()) { if (pushNow || a == RomSyncPlan.FirstPushAnswer.KEEP_LOCAL) prepareSync(sys) } }
+                ui.post { if (alive()) { if (pushNow || a == RomSyncPlan.FirstPushAnswer.KEEP_LOCAL) syncWithNewList(sys) } }
             }
         }
         d.addButton("Not now") { answer(RomSyncPlan.FirstPushAnswer.NOT_NOW) }
@@ -939,6 +967,8 @@ class ServerLibraryActivity : Activity() {
                 // (download failed or still queued) would read the game as removed on this device.
                 if (moved.isNotEmpty()) {
                     try { store.editIndex(serverKey) { RomSyncPlan.forgetMoved(it, moved) } } catch (e: Exception) { Log.w(TAG, "index not updated after a conflict rename") }
+                    if (plan.keepLocal.isNotEmpty()) store.editLocalOnly { RomSyncPlan.keepMoved(it, plan, moved) }
+                    RomRuntime.core(applicationContext).prefs.decided(moved.map { it.first })
                 }
                 if (failedFrom.isNotEmpty()) toast(RomUiText.renameFailed(failedFrom.size))
                 val actions = plan.actions.filter { a ->
@@ -957,19 +987,11 @@ class ServerLibraryActivity : Activity() {
                         for (e in plan.newlyRemoved) removed.record(e)
                         true
                     }
-                    if (plan.newBases.isNotEmpty()) {
+                    if (plan.newBases.isNotEmpty() || plan.newEtags.isNotEmpty()) {
                         val byKey = HashMap<String, RomLocalFile>()
                         for (f in local) byKey[romKey(f.path)] = f
                         val stamp = RomTime.iso(System.currentTimeMillis())
-                        store.editIndex(serverKey) { st ->
-                            var changed = false
-                            for (b in plan.newBases) {
-                                val f = byKey[romKey(b.path)] ?: continue
-                                st.put(RomIndexEntry(b.path, f.ref, f.size, f.mtime, b.hash, b.hash, "matched", stamp))
-                                changed = true
-                            }
-                            changed
-                        }
+                        store.editIndex(serverKey) { st -> RomSyncPlan.applyMatches(st, plan, { byKey[romKey(it)] }, stamp) }
                     }
                 }
                 if (items.isEmpty()) { toast(RomUiText.nothingToTransfer()); return@execute }

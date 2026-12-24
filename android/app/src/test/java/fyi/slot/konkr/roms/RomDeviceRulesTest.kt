@@ -140,6 +140,8 @@ class RomDeviceRulesTest {
         assertEquals(RomCheckShows.NO_FOLDER_NOTICE, shows(RomPassResult(0, true, true, anyFolder = false)))
         assertEquals(RomCheckShows.NOTHING, shows(RomPassResult(0, true, true)))
         assertEquals(RomCheckShows.QUIET, shows(RomPassResult(2, true, true)))
+        assertEquals(RomCheckShows.NEEDS_YOU, shows(RomPassResult(2, true, true, needsYou = 1)))
+        assertEquals(RomCheckShows.ASK_FIRST_PUSH, shows(RomPassResult(0, true, true, ask, needsYou = 1)))
     }
 
     @Test fun workState() {

@@ -21,10 +21,10 @@ import fyi.slot.konkr.roms.RomFirstPush
 import fyi.slot.konkr.roms.RomHash
 import fyi.slot.konkr.roms.RomHostResult
 import fyi.slot.konkr.roms.RomIndexData
-import fyi.slot.konkr.roms.RomIndexEntry
 import fyi.slot.konkr.roms.RomJson
 import fyi.slot.konkr.roms.RomLocalFile
 import fyi.slot.konkr.roms.RomMode
+import fyi.slot.konkr.roms.RomNeedsYou
 import fyi.slot.konkr.roms.RomOp
 import fyi.slot.konkr.roms.RomPartSweep
 import fyi.slot.konkr.roms.RomPlan
@@ -70,6 +70,7 @@ internal class RomPageData(
     val pending: List<fyi.slot.konkr.roms.RomReqEntry>,
     val serverLine: String,
     val folderNotes: List<String> = emptyList(),
+    val needsYou: List<RomNeedsYou> = emptyList(),
 )
 
 /** A plan with what it was built from: where each system lives and which local file each path is. */
@@ -138,9 +139,6 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
     private var processorObj: RomRequestProcessor? = null
     @Volatile private var lastSweepMs = 0L
 
-    /** Shown by the UI when a conflict copy could not be moved aside (null in the background: logged only). */
-    @Volatile var onMessage: ((String) -> Unit)? = null
-
     /** The Cloud Saves account, read fresh each time (the page may have just changed it). */
     val cloudPrefs: CloudPrefs get() = RomRuntime.cloudPrefs(ctx)
 
@@ -151,11 +149,6 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
     fun configured(): Boolean {
         val p = cloudPrefs
         return p.configured && p.url.isNotBlank() && p.user.isNotBlank()
-    }
-
-    private fun message(text: String) {
-        val m = onMessage
-        if (m != null) try { m(text) } catch (e: Exception) { Log.w(TAG, "message not shown") } else Log.w(TAG, text)
     }
 
     private fun nowIso(): String = RomTime.iso(System.currentTimeMillis())
@@ -352,15 +345,9 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
         try {
             val localByKey = HashMap<String, RomLocalFile>()
             for (f in input.local) localByKey[romKey(f.path)] = f
-            if (plan.newBases.isNotEmpty() || plan.hashNotes.isNotEmpty()) {
+            if (plan.newBases.isNotEmpty() || plan.newEtags.isNotEmpty() || plan.hashNotes.isNotEmpty()) {
                 store.editIndex(cloudPrefs.url) { idx ->
-                    var changed = false
-                    for (b in plan.newBases) {
-                        val l = localByKey[romKey(b.path)] ?: continue
-                        val cur = idx.get(b.path)
-                        idx.put(RomIndexEntry(b.path, l.ref, l.size, l.mtime, b.hash, b.hash, cur?.origin ?: "matched", cur?.synced))
-                        changed = true
-                    }
+                    var changed = RomSyncPlan.applyMatches(idx, plan, { localByKey[romKey(it)] })
                     for (n in plan.hashNotes) {
                         val cur = idx.get(n.path) ?: continue
                         if (cur.base == null) continue
@@ -403,9 +390,9 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
     // ------------------------------------------------------------------------------------------ enqueue
 
     /**
-     * Turns a plan into queue items (40-app.md 6.3). Conflict renames happen first; a rename that fails leaves that
-     * file alone and nothing is queued for it (never download over a copy that could not be moved). Returns the
-     * number of items queued.
+     * Turns a plan into queue items (40-app.md 6.3). Nothing here renames a file: a plan made here is not confirmed by
+     * the person, so a game that differs is NEEDS_YOU ([RomPlanInput.confirmConflicts]) and only the Server Library's
+     * dialogs keep both. Returns the number of items queued.
      */
     fun enqueue(p: RomPlanned, requestId: String?, filter: (RomAction) -> Boolean = { true }): Int = synchronized(lock) {
         val plan = p.plan
@@ -414,55 +401,20 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
         p.server?.files?.forEach { serverFiles[romKey(it.path)] = it }
         val localByKey = HashMap<String, RomLocalFile>()
         for (f in p.input.local) localByKey[romKey(f.path)] = f
-        val blockedGets = HashSet<String>()
-        val blockedPushes = HashSet<String>()
-        val movedTo = HashMap<String, String>()
-        // Only the conflicts this request selects are renamed (test5): a `missing` request never renames a game.
-        val conflicts = RomSyncPlan.conflictsToApply(plan.actions, filter)
-        for (a in plan.actions) {
-            if (a.op != RomOp.CONFLICT) continue
-            if (a !in conflicts) {
-                // Not this request's: none of its files are fetched or pushed now (they would meet the un-moved copy).
-                for ((from, to) in a.moves) { blockedGets.add(romKey(from)); blockedPushes.add(romKey(to)) }
-                continue
-            }
-            for ((from, to) in a.moves) {
-                val f = localByKey[romKey(from)] ?: continue
-                val folder = p.folders[from.substringBefore('/').lowercase(Locale.ROOT)]
-                if (folder == null || !RomSyncPlan.safePath(to)) {
-                    blockedGets.add(romKey(from)); blockedPushes.add(romKey(to))
-                    continue
-                }
-                val toTarget = folder.target(to.substringAfter('/'))
-                if (RomLocal.move(ctx, f.ref, toTarget)) {
-                    movedTo[romKey(to)] = toTarget
-                    try {
-                        p.input.state.remove(from)
-                        store.editIndex(cloudPrefs.url) { RomSyncPlan.forgetMoved(it, listOf(from to to)) }
-                    } catch (e: Exception) {
-                        // the index is rebuilt by the next pass
-                    }
-                } else {
-                    blockedGets.add(romKey(from)); blockedPushes.add(romKey(to))
-                    message(RomUiText.asideFailed(from.substringAfterLast('/')))
-                }
-            }
-        }
         var n = 0
         val added = nowIso()
         for (a in plan.actions) {
             if (!filter(a)) continue
             val folder = p.folders[a.path.substringBefore('/').lowercase(Locale.ROOT)]
             if (a.op == RomOp.GET || a.op == RomOp.UPDATE) {
-                if (romKey(a.path) in blockedGets || folder == null || !RomSyncPlan.safePath(a.path)) continue
+                if (folder == null || !RomSyncPlan.safePath(a.path)) continue
                 if (!folder.keeps(a.path.substringAfter('/'))) continue
                 val s = serverFiles[romKey(a.path)]
                 queue.add(RomQueueItem("", if (a.op == RomOp.GET) "get" else "update", a.path, a.unit, a.size,
                     s?.etag, s?.hash, folder.target(a.path.substringAfter('/')), requestId = requestId, added = added))
                 n++
             } else if (a.op == RomOp.PUSH) {
-                if (romKey(a.path) in blockedPushes) continue
-                val target = movedTo[romKey(a.path)] ?: localByKey[romKey(a.path)]?.ref ?: continue
+                val target = localByKey[romKey(a.path)]?.ref ?: continue
                 queue.add(RomQueueItem("", "push", a.path, null, a.size, null, null, target, requestId = requestId, added = added))
                 n++
             }
@@ -499,6 +451,8 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             val n = enqueue(p, null)
             // only a fresh list is a check (V11): after an old one the next trigger tries again
             if (listed.fresh) prefs.lastCheckMs = System.currentTimeMillis()
+            // an old or incomplete list says nothing about differences: what was found before stays listed
+            if (listed.fresh && p.server?.complete == true) prefs.needsYou = p.plan.needsYou
             sweepParts(p.folders.values)
             if (start) startTransfers(manual)
             result(n, p, listed)
@@ -531,6 +485,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             neededBytes = if (first == null) 0L else first.size + RomSyncPlan.SPACE_MARGIN,
             freeBytes = if (p.plan.freeBytes < 0) -1L else p.plan.freeBytes - p.plan.neededBytes,
             anyFolder = RomRuntime.romRoots(ctx).isNotEmpty(),
+            needsYou = p.plan.needsYou.size,
         )
     }
 
@@ -602,7 +557,13 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
                 return RomHostResult(0, 0, "the ROM folder can't be read on this device")
             }
             val acts = p.plan.actions.filter { it.op == RomOp.GET || it.op == RomOp.UPDATE }
+            val left = p.plan.needsYou
+            if (acts.isEmpty() && left.isNotEmpty()) {
+                if (!dryRun) prefs.addNeedsYou(left)
+                return RomHostResult(0, 0, DIFFERS)
+            }
             if (dryRun) return RomHostResult(acts.size, acts.sumOf { it.size })
+            prefs.addNeedsYou(left)
             val n = enqueue(p, requestId) { it.op == RomOp.GET || it.op == RomOp.UPDATE }
             return RomHostResult(n, acts.sumOf { it.size })
         } catch (e: Exception) {
@@ -630,6 +591,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             }
             val acts = p.plan.actions.filter(keep)
             if (dryRun) return RomHostResult(acts.size, acts.sumOf { it.size })
+            prefs.addNeedsYou(p.plan.needsYou)
             val n = enqueue(p, requestId, keep)
             return RomHostResult(n, acts.sumOf { it.size })
         } catch (e: Exception) {
@@ -656,6 +618,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
         val serverKeys = HashSet<String>()
         data?.files?.forEach { serverKeys.add(romKey(it.path)) }
         val rows = ArrayList<RomSystemRow>()
+        val ignore = ignoreSet().session()
         for (d in dirs) {
             val known = RomSystems.platformOf(d) != null
             val units = data?.units?.count { it.system.equals(d, true) } ?: 0
@@ -666,7 +629,8 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
                 try {
                     val local = RomLocal.scan(ctx, f)
                     here = RomUnits.group(local.map { it.path }, emptyMap()).size
-                    val fresh = local.filter { romKey(it.path) !in serverKeys && state.get(it.path)?.base == null && !localOnly.has(it.path) }
+                    val fresh = local.filter { romKey(it.path) !in serverKeys && state.get(it.path)?.base == null && !localOnly.has(it.path) &&
+                        !ignore.check(it.path, false).ignored }
                     newHere = RomUnits.group(fresh.map { it.path }, emptyMap()).size
                 } catch (e: Exception) {
                     Log.w(TAG, "scan failed for $d")
@@ -680,10 +644,11 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             else if (cache == null) "No server list yet. Tap Check Now."
             else "Server list from " + cache.fetched.substringBefore('T') + (if (data != null && !data.complete) " (server is still checking its files; new-here counts wait)" else "")
         return RomPageData(rows, removed.paths.size, localOnly.paths.size, processor()?.pendingConfirmations() ?: emptyList(), line,
-            device?.notes.orEmpty())
+            device?.notes.orEmpty(), prefs.needsYou)
     }
 
     private companion object {
         const val TAG = "RomSyncCore"
+        const val DIFFERS = "different on this device; nothing was changed. Decide there: Library > ROM Sync > Sync Settings > Needs You"
     }
 }

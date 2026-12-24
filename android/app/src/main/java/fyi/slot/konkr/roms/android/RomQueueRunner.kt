@@ -173,6 +173,7 @@ internal class RomQueueRunner(
             waitReason = { RomRuntime.waitReason(ctx) },
             stopRequested = stopRequested,
             baseOf = { path -> try { store.loadIndex(serverKey).value.get(path)?.base } catch (ex: Exception) { null } },
+            syncedMtimeOf = { path -> try { store.loadIndex(serverKey).value.get(path)?.mtime } catch (ex: Exception) { null } },
             cancelRequested = { id -> RomCancelFlags.consume(id) },
         )
         engineRef = e

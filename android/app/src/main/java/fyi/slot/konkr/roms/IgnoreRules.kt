@@ -108,12 +108,13 @@ object IgnoreRules {
     ).joinToString("\n") + "\n"
 
     /**
-     * Device-side default rules (test4): save files, save states and slot's own backup copies never sync as ROMs.
+     * Device-side default rules (test4): save files, save states, cheats and patches (slot's and those of other
+     * emulators) and slot's own backup copies never sync as ROMs. No rule may match a ROM extension of a shelf.
      * Only the app uses them ([deviceLayered]); the server, the CLI and the shared vectors do not. A server or device
      * `!` rule can still bring a file back.
      */
     val DEVICE_DEFAULTS: String = listOf(
-        "# slot ROM Sync device defaults (saves and states are not ROMs)",
+        "# slot ROM Sync device defaults (saves, states, cheats and patches are not ROMs)",
         // every save extension the save sync knows (SaveKinds.SAVE_EXTS): saves sit beside the ROMs in <system>/<Core>/
         "*.srm",
         "*.rtc",
@@ -132,6 +133,18 @@ object IgnoreRules {
         "_replaced/",
         "_backups/",
         "_versions/",
+        // other emulators that keep their files beside the ROMs: saves and memory cards
+        "*.sav", "*.sa[0-9]", "*.sra", "*.eep", "*.eeprom", "*.fla", "*.mpk", "*.nvram", "*.brm", "*.dsv",
+        "*.mcd", "*.mc", "*.mc[0-9]", "*.mcs", "*.gme", "*.vmp", "*.psv", "*.ps2", "*.bkr", "*.bcr", "*.smpc",
+        "vmu_save_*.bin",
+        "SAVEDATA/",
+        // their save states
+        "*.ss[0-9]", "*.ss[0-9][0-9]", "*.st[0-9]", "*.sgm", "*.frz", "*.00[0-9]", "*.zs[0-9]", "*.pj", "*.pj[0-9]",
+        "*.p2s", "*.ppst",
+        "PPSSPP_STATE/",
+        // cheats and patches
+        "*.cht", "*.pnach",
+        "*.ips", "*.bps", "*.ups", "*.ppf", "*.aps", "*.xdelta", "*.xdelta3", "*.vcdiff",
     ).joinToString("\n") + "\n"
 
     /** Top-level folders of slot-roms/ that are never content and cannot be overridden. */

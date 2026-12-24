@@ -84,7 +84,7 @@ internal class RomSettingsPage(
                 romUi.ui {
                     if (!alive() || !host.isCurrent(reading)) return@ui
                     state = RomHomeState(data.rows, data.pending, data.serverLine, data.removedCount, data.localOnlyCount,
-                        data.folderNotes)
+                        data.folderNotes, data.needsYou)
                     val page = RomPages.home(state, this)
                     home = page
                     host.replace(page)
@@ -104,6 +104,7 @@ internal class RomSettingsPage(
                     state.removedCount = data.removedCount
                     state.localOnlyCount = data.localOnlyCount
                     state.folderNotes = data.folderNotes
+                    state.needsYou = data.needsYou
                     refreshHome()
                 }
             }
@@ -253,6 +254,9 @@ internal class RomSettingsPage(
                 state.localOnlyCount = lo.paths.size
             }, { leave(this) }))
         }
+
+        override fun openNeedsYou(nav: PageNav) =
+            nav.open(RomPages.needsYou(romUi.prefs.needsYou, { romUi.showServerLibrary() }, { leave(this) }))
 
         // -------------------------------------------------------------------------------------- transfers
 

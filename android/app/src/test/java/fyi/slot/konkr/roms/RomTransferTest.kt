@@ -29,6 +29,7 @@ class RomTransferTest {
     private fun queue() = RomQueue(File(tmp.root, "queue.json")) { 1_766_000_000_000L }
 
     private var baseOf: ((String) -> String?)? = null
+    private var syncedMtimeOf: ((String) -> Long?)? = null
 
     private fun engine(q: RomQueue, files: RomFiles = FileRomFiles()) = RomTransferEngine(
         dav, files, q, listener,
@@ -36,6 +37,7 @@ class RomTransferTest {
         waitReason = { waitNow },
         chunkBytes = chunk,
         baseOf = baseOf,
+        syncedMtimeOf = syncedMtimeOf,
     )
 
     private fun serve(path: String, bytes: ByteArray) = dav.setFile("slot-roms/$path", bytes)
@@ -455,6 +457,30 @@ class RomTransferTest {
         assertEquals(RomQState.FAILED, q.get(id2)!!.state)
         assertArrayEquals(edited, target("V.sfc").readBytes())
         assertTrue(listener.replan.contains("snes/V.sfc"))
+    }
+
+    @Test fun anUpdateLeavesABigFileThatWasTouchedSinceTheSync() {
+        // a sampled hash can't show a patch in place, so the recorded mtime must still hold (review of 3.3.0)
+        val fresh = romBytes(2500, seed = 2)
+        val old = target("Big.iso")
+        old.parentFile.mkdirs()
+        java.io.RandomAccessFile(old, "rw").use { it.setLength(65L * 1024 * 1024) }
+        old.setLastModified(1_766_000_000_000L)
+        val base = FileRomFiles().sinkFor(old.path).openRead("Big.iso")!!.use { RomHash.contentHash(it) }
+        assertTrue(base.startsWith("samp1:"))
+        serve("psp/Big.iso", fresh)
+        baseOf = { base }
+        val q = queue()
+        syncedMtimeOf = { 1_765_000_000_000L }
+        val touched = add(q, "psp/Big.iso", fresh, op = "update")
+        engine(q).run()
+        assertEquals(RomQState.FAILED, q.get(touched)!!.state)
+        assertEquals(65L * 1024 * 1024, old.length())
+        assertEquals(listOf("psp/Big.iso"), listener.replan)
+        syncedMtimeOf = { old.lastModified() }
+        q.retry(touched)
+        engine(q).run()
+        assertArrayEquals(fresh, old.readBytes())
     }
 
     // ---------------------------------------------------------------- FIX-KOTLIN F: resume without a hash
