@@ -472,9 +472,13 @@ internal object RetroArchStorage {
     /** The save files of a game: the .srm and what its core writes beside it, not the clock. */
     private fun saveFiles(target: Target): List<File> = listOf(target.saveLocal) + target.extraLocals
 
-    /** [FolderCopies.ownNewer] for one save file of slot.'s own; the folder [tree] itself is not looked at. */
+    /**
+     * [FolderCopies.ownNewer] for one save file of slot.'s own; the folder [tree] itself is not looked at. Never for a
+     * save that took its name from before 3.3.0 ([takenOver]): it was not played on, and the next launch looks at both.
+     */
     internal fun ownNewer(files: File, tree: String, core: String, name: String): Boolean =
-        FolderCopies.ownNewer(File(files, "Saves/$core/$name"), syncPrint(files, core, name), tree)
+        !takenOver(files, core, name.substringBeforeLast('.')).isFile &&
+            FolderCopies.ownNewer(File(files, "Saves/$core/$name"), syncPrint(files, core, name), tree)
 
     /**
      * Before the cloud is looked at for a launch: a save of slot.'s own that never reached the save folder (a crash or an
@@ -486,8 +490,7 @@ internal object RetroArchStorage {
         val root = target.savesTree ?: return false
         val files = context.filesDir
         val tree = root.toString()
-        if ((target.isGba && target.shareGbaSaves) || takenOver(files, target.core, target.stem).isFile ||
-            adoptMarker(files, target.privateId, target.core).isFile) return false
+        if ((target.isGba && target.shareGbaSaves) || adoptMarker(files, target.privateId, target.core).isFile) return false
         val newer = saveFiles(target).filter { ownNewer(files, tree, target.core, it.name) }
         if (newer.isEmpty()) return false
         fun unchanged(file: File, limit: Int): Boolean {
@@ -930,7 +933,7 @@ internal object RetroArchStorage {
                         Log.i(TAG, "slot.'s $name kept; the folder's kept as .folder-<date>")
                     }
                 }
-                rememberSynced(files, root.toString(), target.core, name, folder)
+                rememberSynced(files, root.toString(), target.core, name, folder, FolderCopies.mark(extra.file))
             }
         }
         // Every question about them was answered.
@@ -1098,11 +1101,12 @@ internal object RetroArchStorage {
         if (target.savesTree != null) {
             for (file in target.extraLocals.filter { it.isFile }) {
                 try {
+                    val own = FolderCopies.mark(file)
                     val data = file.readBytes()
                     check(data.size <= MAX_EXTRA_SAVE) { "the save is too big to copy" }
                     if (data.isNotEmpty()) {
                         writeSaf(context, target.savesTree, target.core, file.name, data,
-                            isState = false)
+                            isState = false, own = own)
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "${file.name} export failed for ${target.core}/${target.stem}", e)
@@ -2045,7 +2049,7 @@ internal object RetroArchStorage {
     class TransferItem(val core: String, val file: File, val state: Boolean) {
         val name: String get() = file.name
         /** Taken before the file is read. A state's own file is the native side's export, not this one: the time counts. */
-        internal fun mark(): String? = if (name.endsWith(".srm") || name.endsWith(".rtc")) FolderCopies.mark(file) else null
+        internal fun mark(): String? = if (name.endsWith(".srm") || name.endsWith(".rtc") || isExtraSave(name)) FolderCopies.mark(file) else null
     }
 
     /** What a transfer would do: files the folder lacks, has the same, or

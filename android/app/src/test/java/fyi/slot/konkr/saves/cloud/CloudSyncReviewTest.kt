@@ -116,6 +116,15 @@ class CloudSyncReviewTest {
             print(g).writeText(FolderCopies.print("tree", sha256Hex(own(g).readBytes()), FolderCopies.mark(own(g))))
         }
 
+        /** The launch after a crash: RetroArchStorage.copyOwnBack, then CloudUi.saveCopiedBack. */
+        fun copiedBack(g: LibraryGame = game) {
+            copied(g)
+            sync.noteUnsent(g)
+        }
+
+        /** The mirror is the synced save, as it is after every eject and download. */
+        fun mirrorIsBase(g: LibraryGame = game) = index.update(g.primaryKey) { it.copy(mirrorSha = it.cloudBaseSha) }
+
         fun seen(g: LibraryGame = game): String? = print(g).takeIf { it.isFile }?.readLines()?.get(1)
 
         fun uncopied(g: LibraryGame) = FolderCopies.ownNewer(own(g), print(g), "tree") && localText(g) != own(g).readText()
@@ -193,6 +202,7 @@ class CloudSyncReviewTest {
         dev.play("S0")
         dev.copied()
         dev.done(dev.syncAll(confirmed = true))
+        dev.mirrorIsBase()
         dev.play("S1!")
         dev.now += 60_000
         dev.remote("S2")
@@ -210,9 +220,10 @@ class CloudSyncReviewTest {
     @Test fun a1TheNextLaunchTellsOfBothAndNeitherIsReplaced() {
         val dev = crashed()
         dev.syncAll()
-        dev.copied() // RetroArchStorage.copyOwnBack, before the cloud is looked at
+        dev.copiedBack() // before the cloud is looked at
         val asks = dev.sync.launchCheck(dev.game, waitForCloud = true) as LaunchCheck.Asks
         assertEquals(dev.game.primaryKey, asks.conflicts.single().key)
+        assertEquals("not \"may be older\"", ConflictReason.CHANGED_BOTH, asks.conflicts.single().reason)
         assertFalse(dev.startsFromOwn())
         dev.play("S1b"); dev.copied()
         val r = dev.done(dev.sync.syncGame(dev.game))
@@ -225,12 +236,36 @@ class CloudSyncReviewTest {
         val dev = Device()
         dev.play("S0"); dev.copied()
         dev.done(dev.syncAll(confirmed = true))
+        dev.mirrorIsBase()
         dev.play("S1!")
-        dev.copied()
+        dev.copiedBack()
         assertEquals(LaunchCheck.Proceed, dev.sync.launchCheck(dev.game, waitForCloud = true))
+        assertTrue(dev.sync.pendingConflicts().isEmpty())
         assertFalse(dev.startsFromOwn())
         dev.play("S1b"); dev.copied()
         assertEquals(listOf(dev.game.primaryKey), dev.done(dev.sync.syncGame(dev.game)).pushed)
+        assertEquals("S1b", dev.remoteText())
+    }
+
+    /** The launch copied the save back and was then cancelled: the next sync sends it, or asks when the cloud has a new one. */
+    @Test fun a1ALaunchThatWasCancelledLeavesNoWrongQuestion() {
+        val alone = Device()
+        alone.play("S0"); alone.copied()
+        alone.done(alone.syncAll(confirmed = true))
+        alone.mirrorIsBase()
+        alone.play("S1!")
+        alone.copiedBack()
+        alone.restart()
+        val r = alone.done(alone.syncAll())
+        assertEquals(listOf(alone.game.primaryKey), r.pushed)
+        assertEquals(emptyList<CloudConflict>(), r.conflicts)
+        assertEquals("S1!", alone.remoteText())
+
+        val both = crashed()
+        both.copiedBack()
+        assertEquals(ConflictReason.CHANGED_BOTH, both.done(both.syncAll()).conflicts.single().reason)
+        assertEquals("S2", both.remoteText())
+        assertEquals("S1!", both.localText())
     }
 
     /** The folder has the cloud's save already (a state that never reached its folder, an older slot.): RESUME goes on from slot.'s. */

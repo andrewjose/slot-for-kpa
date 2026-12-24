@@ -170,6 +170,8 @@ internal class CloudUi(
     private val uiHandler: Handler,
     private val isPlaying: () -> Boolean,
     private val saveUi: SaveUi,
+    /** A game is loaded and its launch is over ([isPlaying] is true from the start of the launch on). Any thread. */
+    private val gameRuns: () -> Boolean,
     /** Pauses the loaded game into its menu (true), or lets it go on when that is what paused it (false). Any thread. */
     private val pauseGame: (Boolean) -> Unit = {},
     /** Save and eject the loaded game. Any thread. */
@@ -2036,7 +2038,8 @@ internal class CloudUi(
      */
     private fun lookAtLoaded() {
         val game = playing ?: return
-        if (!isPlaying() || !prefs.configured || prefs.isPaused(game.core, game.saveStem) || prefs.isUncopied(game.core, game.saveStem)) return
+        // Not during a launch: that one looks at the cloud itself, and may be about to download the very save.
+        if (!gameRuns() || !prefs.configured || prefs.isPaused(game.core, game.saveStem) || prefs.isUncopied(game.core, game.saveStem)) return
         if (!resumeLook.begin()) return
         Thread({
             var reached = false
@@ -2053,7 +2056,7 @@ internal class CloudUi(
     /** True: the server answered (or there is nothing to ask it). */
     private fun lookedAtLoaded(game: LibraryGame): Boolean {
         val e = engine() ?: return true
-        fun still() = isPlaying() && playing === game && auto.inFront
+        fun still() = gameRuns() && playing === game && auto.inFront
         val (save, state) = CloudRuns.control.run(RESUME_LOOK_MS) {
             val save = e.sync.movedOn(game)
             save to (if (save is DavOk) states.movedOn(game) else null)
@@ -2071,7 +2074,7 @@ internal class CloudUi(
             CloudPages.movedOn(game.title, state?.device ?: moved?.device, if (ms > 0L) timeText(ms) else "") { give(it) }
         }
         when (answer) {
-            CloudPages.ResumeAnswer.EJECT -> if (isPlaying() && playing === game) {
+            CloudPages.ResumeAnswer.EJECT -> if (gameRuns() && playing === game) {
                 take = Take(game, SystemClock.elapsedRealtime() + TAKE_MS)
                 ejectGame()
             }
@@ -2750,9 +2753,20 @@ internal class CloudUi(
         return LaunchGo.START
     }
 
-    /** Before [beforeLaunch]: slot.'s newer save had not reached the save folder and does now ([RetroArchStorage.copyOwnBack]). */
-    fun saveCopiedBack(coreFolder: String, saveStem: String) {
+    /**
+     * Before [beforeLaunch], on the game loader: slot.'s newer save had not reached the save folder and does now
+     * ([RetroArchStorage.copyOwnBack]). It is this device's latest and is owed to the server, in every Sync Mode; without
+     * that mark it would look like an old copy that was put into the folder (H1). Never throws.
+     */
+    fun saveCopiedBack(rawUri: String, romName: String, romExt: String, coreFolder: String, saveStem: String) {
         prefs.setUncopied(coreFolder, saveStem, false)
+        try {
+            localIo.markCurrentThread()
+            val e = engine(anyMode = true) ?: return
+            e.sync.noteUnsent(saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return)
+        } catch (error: Exception) {
+            Log.w(TAG, "The save that was copied back is not marked as unsent", error)
+        }
     }
 
     /**

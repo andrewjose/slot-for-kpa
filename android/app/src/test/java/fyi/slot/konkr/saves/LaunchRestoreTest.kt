@@ -148,4 +148,13 @@ class LaunchRestoreTest {
         // A clock that went backwards (reboot-free elapsedRealtime never does) is not busy.
         assertFalse(LaunchWindow.busy(false, 5_000L, 1_000L))
     }
+
+    /** "Played on another device" is looked for only in a game that runs, never while a launch waits for its own cloud check. */
+    @Test fun aLaunchIsOverOnlyWhenItsGameRuns() {
+        assertTrue(LaunchWindow.busy(false, 1_000L, 2_000L)) // busy says yes from the start of the launch on
+        assertFalse(LaunchWindow.over(playing = false, checking = false))
+        assertFalse(LaunchWindow.over(playing = false, checking = true))
+        assertFalse(LaunchWindow.over(playing = true, checking = true))
+        assertTrue(LaunchWindow.over(playing = true, checking = false))
+    }
 }

@@ -60,4 +60,7 @@ internal object LaunchWindow {
         playing || (preparingAt > 0L && now >= preparingAt &&
             (now - preparingAt <= windowMs ||
                 (frameSince > 0L && frameSince - preparingAt <= windowMs && now - frameSince >= LONG_FRAME_MS)))
+
+    /** The launch is over and its game runs: not while a check before a launch, or its question, is open ([checking]). */
+    fun over(playing: Boolean, checking: Boolean): Boolean = playing && !checking
 }
