@@ -23,7 +23,19 @@ Details: `docs/save-names.md`.
 - Clean Up Save Names: "Keep the Plain Copy" keeps the plain save also when only the save folder has it, and slot. asks at the next start when the save folder and slot. have different saves. A game whose sync was paused stays paused.
 - Saves with the ROMs: a save that was downloaded comes along when you move the game's ROM to another folder before you start it.
 - Saves with the ROMs and Cloud Saves: when a game's saves come from another folder than at the last sync (its first ROM folder is gone, or a new one comes first) and an older save is there, slot. asks instead of uploading it over the newer one, also with Share Core Saves and for a game whose sync was paused.
-- Cloud Saves: when you take the cloud's save, its clock (`.rtc`) comes with it. When both are asked about, either can be answered first.
+
+### Cloud Saves
+
+- **Fixed: Neo Geo and Neo Geo Pocket saves come down from the cloud.** They were uploaded, but another device (or a fresh one) never got them, and Save Backups could not put them back.
+- **Fixed: after a crash or an empty battery in the middle of a game,** a newer save from another device could be replaced without a question. slot. now brings the save of the interrupted game to your save folder first and asks which of the two to keep. The same when you choose "Resume where you left off" over a downloaded save.
+- **Back in a game you left loaded** while you played it on elsewhere: the game pauses and slot. asks. **Eject and Use That One** gets the other device's save and resume point (this one's go to backups); **Keep Playing Here** changes nothing, and slot. asks after you eject. This works in Manual too, without save states, and when the network comes back a little later.
+- The clock file (`.rtc`) goes with its save and is never asked about by itself.
+- Nestopia: the saves of Disk System games (`.sav`) are now copied to the save folder, backed up, exported and synced.
+- An answer about one save file no longer lets another file of the same game go up unasked.
+- A cloud save is put in place completely or not at all when a download fails, also at the start of a game.
+- Without a save folder: a new clock from the cloud no longer sets your resume point aside.
+
+Details: `docs/cloud-saves.md`, section 12.
 
 ### Save states
 

@@ -3,69 +3,69 @@ A:517|Apps: A on an app that will not start|E|Couldn't open this app
 A:536|Apps: Set Home when slot is already Home|F|slot is already the Home app
 A:546|Apps: Set Home, no chooser on this Android|E|No Home app chooser on this device / Set it in Android Settings > Apps
 L:245|Thor lower screen: Gun or Mouse tab on a game without one (plain Android toast, not SlotToast)|F|This game has no light gun (or: no mouse)
-M:830|Multiplayer: Share code|N|Code copied / Paste it in a message to your friend
-M:1068|Main menu: RetroAchievements row threw|E|Couldn't open RetroAchievements
-M:1092|Main menu: Apps row threw|E|Couldn't open Apps
-M:1281|Emulator page: Open Store Page, no app opens it|E|Couldn't open the store page
-M:1373|After a save: copies to the save folders failed or were deferred|N|"Game saved / The other core's copy is made later" ; failure: E "Game saved in slot / Some copies to your save folder failed"|"Game saved. The copy for the other core will be made later." / "Game saved, but some copies to your save folders failed."
-M:1697|Start-up: last RA sign-out did not finish|U|keep
-M:2296|Launch, saves with the ROMs: a different save in another copy's folder was kept (3.3.0)|N|Kept another save / The one in $folder is in Save Backups|Kept another save / The one in $folder is in Save Backups
-M:4815|After the update: a game that was in two All Systems folders had two saves (3.3.0)|N|Kept another save (or: Kept $n other saves) / The latest one goes on; see Save Backups|Kept another save (or: Kept $n other saves) / The latest one goes on; see Save Backups
-M:2380|Launch: save folder unreadable|E|Save folder can't be read / This game uses slot's own save for now
-M:3146|RA sign out while a game runs|U|keep
-M:3184|RA sign out, unlocks pending|U|keep
-M:3210|RA sign out failed|U|keep
-M:3229|RA signed out|U|keep
-M:3232|RA sign out unfinished|U|keep
-M:3307|RA signed in|U|keep
-M:3353|Library > Share Core Saves while a game is in|E|Eject the game first
-M:3359|Share Core Saves could not be written|E|Couldn't save this setting
-M:3363|Share Core Saves changed|N|"Share Core Saves: On / Cores that run the same game share its save" ; "Share Core Saves: Off / Each core keeps its own save"
-M:3371|Refresh Library with no ROM folder|E|No ROM folder yet / Library > ROM Folder
-M:3379|Refresh Library, folder permission lost|E|"$which" folder access expired / Choose it again in Library
-M:3404|ROM folder lookup failed while saves are With ROMs|E|ROM folder is read-only / Saves stay in slot until you choose it again
-M:3498|REMOVE A FOLDER answered|N|"$folder removed / Its saves and states stay" ; failure E "Couldn't save this setting"
-M:3526|System ROM folder: Use All Systems|N|$system uses the All Systems folder
-M:3564|Save folder row in the debug "Emulation Lab" build only (release builds return no message)|E|keep: a developer-only text|"Emulation Lab: external saves/states disabled to protect Slot data." (android/app/src/debug/java/fyi/slot/konkr/SlotBuildBehavior.kt:53)
-M:3576|Save / State folder: With ROMs chosen|N|"Saves go with the ROMs" (or States) / Each system's folder, by core
-M:3626|Console save folder: Use All Systems|N|$console uses the All Systems folder
-M:3637|same as 3438, from the picker|E|keep|"Emulation Lab: external saves/states disabled to protect Slot data."
-M:3649|Folder picker could not open|E|Couldn't open the folder picker
-M:3664|BIOS folder picker could not open|E|Couldn't open the folder picker
-M:3683|BIOS folder imported|N|BIOS ready / Used from the next game you start
-M:3701|BIOS import failed|E|Couldn't import BIOS files / Check the folder and try again
-M:3738|File picker could not open|E|Couldn't open the file picker
-M:3757|Interface > Save Log done|N|Log saved / $folder/logs
-M:3758|Save Log with no log|E|No Debug Log yet / Turn it on in Settings > Interface
-M:3792|Screenshot hotkey|F|"Screenshot saved" ; failure E "Couldn't save the screenshot"
-M:3810|Delete Wallpaper failed|E|Couldn't remove the wallpaper
-M:3858|Wallpaper / theme imported|F|Wallpaper updated
-M:3861|Wallpaper import failed|E|"Couldn't import this file" ; a "Wallpaper must ..." reason goes on line 2
-M:3884|Allow Updates page: Android's setting did not open|E|as the page: Allow updates from slot. in Android settings
-M:3950|Roll back: settings backup failed|E|Couldn't back up settings / Nothing was changed
-M:3960|Roll back: download failed|E|Couldn't download $version / Nothing was changed
-M:3997|Reset: backup done|N|"Backed up $made saves" ; "No saves needed a backup"
-M:4072|Redo All Labels failed|E|Couldn't redo the labels
-M:4077|Redo All Labels started|N|Redoing $n labels / Keeping your $kept picks
-M:4091|SELECT menu R1 (rescrape one label): five texts via say()|N|"Label kept: you picked it" ; "This label can't be rescraped" ; "No internet / The label can't be rescraped now" ; P "Rescraping label" ; "Couldn't rescrape this label"|"You picked this label yourself, so it was kept." / "This game's label can't be rescraped." / "No internet: the label can't be rescraped now." / "Rescraping label…" / "Couldn't rescrape this label."
-M:4110|Rescrape finished|N|"Label updated" ; "No label found / The old box art was removed" ; "No new label found / The label was not changed"
-M:4199|Cart Studio: picture picker failed|E|Couldn't open your pictures
-M:4257|Cart label picker with nothing selected|E|Select a game first
-M:4268|Remove custom label failed|E|Couldn't remove this label
-M:4274|Custom label removed|F|Label removed
-M:4322|Custom label imported|F|Label updated
-M:4325|Custom label import failed|E|"Couldn't import this label" ; a "Labels must ..." reason goes on line 2
-M:4393|System ROM folder picked|N|$system games come from this folder
-M:4408|Extra ROM folder already present|E|That folder is already in the library
-M:4411|Extra ROM folder added|N|$folder added / Its games join the shelves
-M:4422|Save / state folder picked, copy starts|P|Copying $what to the folder, until the result page or notice
-M:4430|Picked folder not usable|E|Couldn't use this folder / Choose it again
-M:4485|Copy to the new save folder finished (up to four sentences)|PAGE|Result page "SAVES COPIED": rows Copied n, Folder's old copies kept n (.before-transfer), Kept beside n (.slot), Failed n; OK. When nothing needed copying: N "Saves were already in the folder"
-M:4639|Library scan hit the ROM limit|E|ROM folder too big / $count games ready, the rest were skipped
-M:4641|Library scan done|F|$count games ready
-M:4707|Scan hit the limit (second path)|E|ROM folder too big / Some games were skipped
-M:4730|Refresh Library, nothing changed|F|Library is up to date
-M:4805|After a library scan, once per version: saves with a code in the name (3.3.0)|E|$n old save name(s) / Library > Saves > Clean Up Save Names|$n old save name(s) / Library > Saves > Clean Up Save Names
+M:832|Multiplayer: Share code|N|Code copied / Paste it in a message to your friend
+M:1070|Main menu: RetroAchievements row threw|E|Couldn't open RetroAchievements
+M:1094|Main menu: Apps row threw|E|Couldn't open Apps
+M:1283|Emulator page: Open Store Page, no app opens it|E|Couldn't open the store page
+M:1375|After a save: copies to the save folders failed or were deferred|N|"Game saved / The other core's copy is made later" ; failure: E "Game saved in slot / Some copies to your save folder failed"|"Game saved. The copy for the other core will be made later." / "Game saved, but some copies to your save folders failed."
+M:1699|Start-up: last RA sign-out did not finish|U|keep
+M:2298|Launch, saves with the ROMs: a different save in another copy's folder was kept (3.3.0)|N|Kept another save / The one in $folder is in Save Backups|Kept another save / The one in $folder is in Save Backups
+M:4826|After the update: a game that was in two All Systems folders had two saves (3.3.0)|N|Kept another save (or: Kept $n other saves) / The latest one goes on; see Save Backups|Kept another save (or: Kept $n other saves) / The latest one goes on; see Save Backups
+M:2390|Launch: save folder unreadable|E|Save folder can't be read / This game uses slot's own save for now
+M:3157|RA sign out while a game runs|U|keep
+M:3195|RA sign out, unlocks pending|U|keep
+M:3221|RA sign out failed|U|keep
+M:3240|RA signed out|U|keep
+M:3243|RA sign out unfinished|U|keep
+M:3318|RA signed in|U|keep
+M:3364|Library > Share Core Saves while a game is in|E|Eject the game first
+M:3370|Share Core Saves could not be written|E|Couldn't save this setting
+M:3374|Share Core Saves changed|N|"Share Core Saves: On / Cores that run the same game share its save" ; "Share Core Saves: Off / Each core keeps its own save"
+M:3382|Refresh Library with no ROM folder|E|No ROM folder yet / Library > ROM Folder
+M:3390|Refresh Library, folder permission lost|E|"$which" folder access expired / Choose it again in Library
+M:3415|ROM folder lookup failed while saves are With ROMs|E|ROM folder is read-only / Saves stay in slot until you choose it again
+M:3509|REMOVE A FOLDER answered|N|"$folder removed / Its saves and states stay" ; failure E "Couldn't save this setting"
+M:3537|System ROM folder: Use All Systems|N|$system uses the All Systems folder
+M:3575|Save folder row in the debug "Emulation Lab" build only (release builds return no message)|E|keep: a developer-only text|"Emulation Lab: external saves/states disabled to protect Slot data." (android/app/src/debug/java/fyi/slot/konkr/SlotBuildBehavior.kt:53)
+M:3587|Save / State folder: With ROMs chosen|N|"Saves go with the ROMs" (or States) / Each system's folder, by core
+M:3637|Console save folder: Use All Systems|N|$console uses the All Systems folder
+M:3648|same as 3438, from the picker|E|keep|"Emulation Lab: external saves/states disabled to protect Slot data."
+M:3660|Folder picker could not open|E|Couldn't open the folder picker
+M:3675|BIOS folder picker could not open|E|Couldn't open the folder picker
+M:3694|BIOS folder imported|N|BIOS ready / Used from the next game you start
+M:3712|BIOS import failed|E|Couldn't import BIOS files / Check the folder and try again
+M:3749|File picker could not open|E|Couldn't open the file picker
+M:3768|Interface > Save Log done|N|Log saved / $folder/logs
+M:3769|Save Log with no log|E|No Debug Log yet / Turn it on in Settings > Interface
+M:3803|Screenshot hotkey|F|"Screenshot saved" ; failure E "Couldn't save the screenshot"
+M:3821|Delete Wallpaper failed|E|Couldn't remove the wallpaper
+M:3869|Wallpaper / theme imported|F|Wallpaper updated
+M:3872|Wallpaper import failed|E|"Couldn't import this file" ; a "Wallpaper must ..." reason goes on line 2
+M:3895|Allow Updates page: Android's setting did not open|E|as the page: Allow updates from slot. in Android settings
+M:3961|Roll back: settings backup failed|E|Couldn't back up settings / Nothing was changed
+M:3971|Roll back: download failed|E|Couldn't download $version / Nothing was changed
+M:4008|Reset: backup done|N|"Backed up $made saves" ; "No saves needed a backup"
+M:4083|Redo All Labels failed|E|Couldn't redo the labels
+M:4088|Redo All Labels started|N|Redoing $n labels / Keeping your $kept picks
+M:4102|SELECT menu R1 (rescrape one label): five texts via say()|N|"Label kept: you picked it" ; "This label can't be rescraped" ; "No internet / The label can't be rescraped now" ; P "Rescraping label" ; "Couldn't rescrape this label"|"You picked this label yourself, so it was kept." / "This game's label can't be rescraped." / "No internet: the label can't be rescraped now." / "Rescraping label…" / "Couldn't rescrape this label."
+M:4121|Rescrape finished|N|"Label updated" ; "No label found / The old box art was removed" ; "No new label found / The label was not changed"
+M:4210|Cart Studio: picture picker failed|E|Couldn't open your pictures
+M:4268|Cart label picker with nothing selected|E|Select a game first
+M:4279|Remove custom label failed|E|Couldn't remove this label
+M:4285|Custom label removed|F|Label removed
+M:4333|Custom label imported|F|Label updated
+M:4336|Custom label import failed|E|"Couldn't import this label" ; a "Labels must ..." reason goes on line 2
+M:4404|System ROM folder picked|N|$system games come from this folder
+M:4419|Extra ROM folder already present|E|That folder is already in the library
+M:4422|Extra ROM folder added|N|$folder added / Its games join the shelves
+M:4433|Save / state folder picked, copy starts|P|Copying $what to the folder, until the result page or notice
+M:4441|Picked folder not usable|E|Couldn't use this folder / Choose it again
+M:4496|Copy to the new save folder finished (up to four sentences)|PAGE|Result page "SAVES COPIED": rows Copied n, Folder's old copies kept n (.before-transfer), Kept beside n (.slot), Failed n; OK. When nothing needed copying: N "Saves were already in the folder"
+M:4650|Library scan hit the ROM limit|E|ROM folder too big / $count games ready, the rest were skipped
+M:4652|Library scan done|F|$count games ready
+M:4718|Scan hit the limit (second path)|E|ROM folder too big / Some games were skipped
+M:4741|Refresh Library, nothing changed|F|Library is up to date
+M:4816|After a library scan, once per version: saves with a code in the name (3.3.0)|E|$n old save name(s) / Library > Saves > Clean Up Save Names|$n old save name(s) / Library > Saves > Clean Up Save Names
 RC:80|Clean Up ROMs: check failed|E|Couldn't check the server / Nothing was removed
 RC:120|Removal threw|E|Something went wrong / Some files may not have been removed
 RC:126|Clean Up ROMs: removal finished, but its page is gone|PAGE|Result page (RomPages.cleanUpResult); this notice only when the window went away
@@ -118,90 +118,92 @@ SU:780|Import finished, but its page is gone|PAGE|Result page IMPORT DONE; this 
 SU:849|Save Backups on a game slot keeps no saves for|E|No saves kept for this game
 SU:954|Back Up Now|N|"Backup saved" ; while playing: "Backup saved / From the last in-game save" ; "No save to back up yet" ; E "Couldn't back up / (reason)"
 SU:967|Restore while playing|E|Eject the game first / Then Select, Y on the shelf
-SU:993|Restore while playing (second check)|E|same as 739
-SU:998|Backup has no main save file|E|This backup has no save file
-SU:1004|Restore finished|N|"Backup restored / The game uses it from the next start" ; E "Couldn't restore / (reason)"
-SU:1014|Rename backup failed|E|Couldn't rename that backup
-SU:1022|Delete backup failed|E|Couldn't delete that backup
-SU:1091|Launch: missing save restored from slot's mirror|N|Save restored for $game
-SU:1095|Launch: mirror restore failed|E|Couldn't restore a save / (reason)
-SU:1169|Saves Next To My Games while playing|E|Eject the game first
-SU:1225|Folder picker failed|E|Couldn't open the folder picker
-SU:1234|Saves Next To My Games: a game runs, or the folder can't be made or opened|E|Eject the game first ; Couldn't create the "$name" folder ; Couldn't open the "$name" folder|`title`
-SU:1298|Apply while playing|E|Eject the game first
-SU:1310|Saves folder set up and copied (report.summary(), several counts)|PAGE|Result page with one row per count; OK|SiblingSavesFolder report.summary()
-SU:1350|Picked folder not usable|E|Couldn't use that folder / Choose it again
-CS:776|Sync Now: no time left for the states|N|States not synced: time cap reached / Press Sync Now to continue
-CS:900|A state upload found new questions|E|keep|$n games need your choice / Library > Saves > Cloud Saves
-CS:911|Back from sleep: another device made a newer moment|E|keep|$device played on since / Eject to choose
-CS:1004|Playing without a launch wait: a newer state turned up|E|keep|$device played on since / Eject to choose
-CS:1014|Launch: the state in the cloud is for the other core|E|keep|Save state is for $core / This device uses $core
-CS:1038|Launch: cloud state accepted, download starts|P|Downloading the save state, until it is here or failed
-CS:1046|Launch: a newer moment was taken|N|keep|Resuming from $device / $time
-CS:1053|Launch: cloud state download failed|E|Couldn't get the cloud state / Starting as usual
-CS:1092|After launch: the cloud state did not load (28 words)|N|Cloud state didn't load / Started from the save. Eject to undo
-CS:1132|Options: Undo with nothing to undo|F|No cloud state to undo
-CS:1140|Undo while playing|E|Eject the game first
-CS:1150|Previous state put back|N|Previous state is back / $game
-CS:1153|Put back failed|E|Couldn't put the state back / (reason)
-CS:1341|Restore Autosave while playing|E|Eject the game first
-CS:1372|Autosave restored|N|Autosave restored / $game, $time
-CS:1376|Autosave restore failed|E|Couldn't restore the autosave / (reason)
-CU:319|Save Backups: Cloud Sync row, save name cannot be stored|E|Can't pause this game
-CU:844|OPEN TAILSCALE, app missing|E|keep|The Tailscale app isn't on this device
-CU:1156|Sync Now while playing|E|Eject the game first
-CU:1157|Sync Now with mode OFF|E|Sync mode is Off / Change it in Options
-CU:1158|Sync Now without a server|E|Set the server and login first
-CU:1197|Cancel pressed while an answer to a save question is being applied|E|Your choice is still being applied / Cancel again when it has finished
-CU:1201|Cancel Sync|N|"Cancelling the sync" ("Cancelling" on a pull page) ; F "No sync is running"
-CU:1230|Sync stopped before it listed the server|N|"Sync cancelled" or "Sync timed out after $t" / Nothing was changed|"Timed out after <t>: press SYNC NOW to continue." / "Cancelled: press SYNC NOW to continue."
-CU:1255|First sync plan ready while a game runs|E|Do the first sync first / Cloud Saves > Sync Now
-CU:1258|Sync refused: playing|E|Eject the game first
-CU:1259|Sync refused: one is running|F|A sync is already running
-CU:1266|Sync could not reach the server|E|keep|Couldn't sync / (cause), or the reach notice
-CU:1326|Background sync finished: a replaced save, then what needs the player|E|"Cloud save replaced this device's / $game. Undo in Save Backups" (kept until seen), and beside it: "$n saves need your choice" or "Sync timed out" ; N "Cloud saves: $up up, $down down / Details: Library > Saves > Cloud Saves, Y"
-CU:1335|Sync the player started finished, and its report page is not shown|N|a replaced save as above, then "Cloud saves: $up up, $down down / (rest)" ; E when something failed or needs a choice
-CU:1369|Restore Previous while playing|E|Eject the game first
-CU:1379|Restore Previous: nothing to restore|N|No earlier save to put back / $game
-CU:1408|Restore Previous done / failed|N|"Previous save restored / $game" ; E "Couldn't restore the previous save / (reason)"
-CU:1478|Sync This Game: no usable server|E|Cloud sync is off or not set up
-CU:1482|Sync This Game before the first sync|E|Do the first sync first / Cloud Saves > Sync Now
-CU:1507|Sync This Game refused: playing|E|Eject the game first
-CU:1508|refused: running|F|A sync is already running
-CU:1509|refused: first sync pending|E|Do the first sync first / Cloud Saves > Sync Now
-CU:1510|failed|E|Couldn't sync / (cause, one line)
-CU:1511|refused: first sync pending (other path)|E|as 950
-CU:1553|Cloud Copies unreadable|E|Couldn't read the cloud copies / (cause, one line)
-CU:1614|Pull while playing, or while another one runs|E|Eject the game first ; A sync is already running|`why`
-CU:1638|Pull copy needs a second OK, but the player has left the page|E|Not pulled: it needs your OK / $game
-CU:1643|Copy pulled|N|Cloud copy is on this device / Undo: Save Backups > Backups
-CU:1647|Pull failed|E|Couldn't pull it / (reason)
-CU:1657|Cloud Copies: a state card chosen while a game runs|E|keep|Eject the game first
-CU:1665|Cloud Copies: the ten slots could not be read|E|keep|Couldn't pull it / (reason)
-CU:1690|A state was put into a slot, or could not be|N|keep|State is in slot $n / $game; or Couldn't pull it
-CU:1830|Answer a state question while playing|E|Eject the game first
-CU:1832|Answer while Clean Up Save Names runs|E|Clean Up Save Names is running / Answer again when it has finished
-CU:1908|CHOOSE A SAVE STATE (slot): the answer failed and the page was left|E|keep|Couldn't apply the choice / $game: (reason)
-CU:1912|CHOOSE A SAVE STATE (slot): either side changed meanwhile|E|keep|$game changed meanwhile / The next sync looks again
-CU:1916|CHOOSE A SAVE STATE (slot): answered|N|keep|Kept the cloud's save state (or this device's, or both) / $game
-CU:1939|State question answered|N|"Kept the cloud's save state" or "Kept this device's save state" / $game ; E "$game changed meanwhile / The next sync looks again" ; E "Couldn't apply the choice / (reason)"
-CU:1957|Answer with cloud sync off|E|Cloud sync is off or not set up
-CU:1971|Save question answered|N|"Kept the cloud save", "Kept this device's save" or "Kept both, using ..." / $game ; E "$game changed meanwhile / The next sync asks again" ; E "Couldn't apply the choice / (reason)"
-CU:2062|A request got no answer, once per cause|E|keep|no network / Tailscale / server silent (turnkey-notices.md)
-CU:2088|TRY AGAIN: waiting for Tailscale|P|keep|Connecting Tailscale
-CU:2253|A background sync found new state questions|E|keep|$n games need your choice / Library > Saves > Cloud Saves
-CU:2268|First sync of an Automatic setup went through|N|keep|Cloud Saves is set up / $down down, $up up
-CU:2269|First good run after the server was away|N|keep|Saves are up to date; or $n need(s) your choice
-CU:2322|Downloaded games got their saves|N|keep|Cloud save(s) restored / $game or $n games
-CU:2323|Downloaded games got a save state and no save|N|keep|Save state(s) restored / $game or $n games
-CU:2597|Launch check: the old account's records could not be cleared|N|keep|Cloud check skipped: (cause)
-CU:2664|Launch: missing save restored from the cloud|N|Cloud save restored / $game
-CU:2700|Launch check: server not reached, no named cause|N|keep|Cloud check skipped: (cause)
-CU:2752|Launch: newer cloud save used|N|Using the cloud save / It changed on another device
-CU:2785|Launch: cloud save needs a choice|N|Cloud save not used: needs your choice / Library > Saves > Cloud Saves|"The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)."
-CU:2804|Launch: Tailscale was asked and is up, checking again|P|keep|Connecting Tailscale
-CU:2835|Launch check failed with an error|N|keep|Cloud check skipped: (cause)
-CU:2848|Launch check: server silent, no named cause|N|keep|Cloud check skipped: (cause)
-CU:2933|Launch: synced save restored|N|Cloud save restored / $game
-CU:2971|Launch: cloud save used after the ask|N|Using the cloud save / $game
-CU:2974|Launch: cloud save download failed (two sentences joined)|E|Couldn't get the cloud save / Your save is compared when you exit
+SU:980|Restore while playing (second check)|E|same as 739
+SU:985|Backup has no main save file|E|This backup has no save file
+SU:991|Restore finished|N|"Backup restored / The game uses it from the next start" ; E "Couldn't restore / (reason)"
+SU:1001|Rename backup failed|E|Couldn't rename that backup
+SU:1009|Delete backup failed|E|Couldn't delete that backup
+SU:1078|Launch: missing save restored from slot's mirror|N|Save restored for $game
+SU:1082|Launch: mirror restore failed|E|Couldn't restore a save / (reason)
+SU:1156|Saves Next To My Games while playing|E|Eject the game first
+SU:1212|Folder picker failed|E|Couldn't open the folder picker
+SU:1221|Saves Next To My Games: a game runs, or the folder can't be made or opened|E|Eject the game first ; Couldn't create the "$name" folder ; Couldn't open the "$name" folder|`title`
+SU:1285|Apply while playing|E|Eject the game first
+SU:1297|Saves folder set up and copied (report.summary(), several counts)|PAGE|Result page with one row per count; OK|SiblingSavesFolder report.summary()
+SU:1337|Picked folder not usable|E|Couldn't use that folder / Choose it again
+CS:779|Sync Now: no time left for the states|N|States not synced: time cap reached / Press Sync Now to continue
+CS:903|A state upload found new questions|E|keep|$n games need your choice / Library > Saves > Cloud Saves
+CS:1020|Playing without a launch wait: a newer state turned up|E|keep|$device played on since / Eject to choose
+CS:1030|Launch: the state in the cloud is for the other core|E|keep|Save state is for $core / This device uses $core
+CS:1054|Launch: cloud state accepted, download starts|P|Downloading the save state, until it is here or failed
+CS:1062|Launch: a newer moment was taken|N|keep|Resuming from $device / $time
+CS:1069|Launch: cloud state download failed|E|Couldn't get the cloud state / Starting as usual
+CS:1108|After launch: the cloud state did not load (28 words)|N|Cloud state didn't load / Started from the save. Eject to undo
+CS:1148|Options: Undo with nothing to undo|F|No cloud state to undo
+CS:1156|Undo while playing|E|Eject the game first
+CS:1166|Previous state put back|N|Previous state is back / $game
+CS:1169|Put back failed|E|Couldn't put the state back / (reason)
+CS:1357|Restore Autosave while playing|E|Eject the game first
+CS:1388|Autosave restored|N|Autosave restored / $game, $time
+CS:1392|Autosave restore failed|E|Couldn't restore the autosave / (reason)
+CU:343|Save Backups: Cloud Sync row, save name cannot be stored|E|Can't pause this game
+CU:868|OPEN TAILSCALE, app missing|E|keep|The Tailscale app isn't on this device
+CU:1180|Sync Now while playing|E|Eject the game first
+CU:1181|Sync Now with mode OFF|E|Sync mode is Off / Change it in Options
+CU:1182|Sync Now without a server|E|Set the server and login first
+CU:1221|Cancel pressed while an answer to a save question is being applied|E|Your choice is still being applied / Cancel again when it has finished
+CU:1225|Cancel Sync|N|"Cancelling the sync" ("Cancelling" on a pull page) ; F "No sync is running"
+CU:1254|Sync stopped before it listed the server|N|"Sync cancelled" or "Sync timed out after $t" / Nothing was changed|"Timed out after <t>: press SYNC NOW to continue." / "Cancelled: press SYNC NOW to continue."
+CU:1279|First sync plan ready while a game runs|E|Do the first sync first / Cloud Saves > Sync Now
+CU:1282|Sync refused: playing|E|Eject the game first
+CU:1283|Sync refused: one is running|F|A sync is already running
+CU:1290|Sync could not reach the server|E|keep|Couldn't sync / (cause), or the reach notice
+CU:1350|Background sync finished: a replaced save, then what needs the player|E|"Cloud save replaced this device's / $game. Undo in Save Backups" (kept until seen), and beside it: "$n saves need your choice" or "Sync timed out" ; N "Cloud saves: $up up, $down down / Details: Library > Saves > Cloud Saves, Y"
+CU:1359|Sync the player started finished, and its report page is not shown|N|a replaced save as above, then "Cloud saves: $up up, $down down / (rest)" ; E when something failed or needs a choice
+CU:1393|Restore Previous while playing|E|Eject the game first
+CU:1403|Restore Previous: nothing to restore|N|No earlier save to put back / $game
+CU:1432|Restore Previous done / failed|N|"Previous save restored / $game" ; E "Couldn't restore the previous save / (reason)"
+CU:1502|Sync This Game: no usable server|E|Cloud sync is off or not set up
+CU:1506|Sync This Game before the first sync|E|Do the first sync first / Cloud Saves > Sync Now
+CU:1535|Sync This Game refused: playing|E|Eject the game first
+CU:1536|refused: running|F|A sync is already running
+CU:1537|refused: first sync pending|E|Do the first sync first / Cloud Saves > Sync Now
+CU:1538|failed|E|Couldn't sync / (cause, one line)
+CU:1539|refused: first sync pending (other path)|E|as 950
+CU:1581|Cloud Copies unreadable|E|Couldn't read the cloud copies / (cause, one line)
+CU:1642|Pull while playing, or while another one runs|E|Eject the game first ; A sync is already running|`why`
+CU:1666|Pull copy needs a second OK, but the player has left the page|E|Not pulled: it needs your OK / $game
+CU:1671|Copy pulled|N|Cloud copy is on this device / Undo: Save Backups > Backups
+CU:1675|Pull failed|E|Couldn't pull it / (reason)
+CU:1685|Cloud Copies: a state card chosen while a game runs|E|keep|Eject the game first
+CU:1693|Cloud Copies: the ten slots could not be read|E|keep|Couldn't pull it / (reason)
+CU:1718|A state was put into a slot, or could not be|N|keep|State is in slot $n / $game; or Couldn't pull it
+CU:1858|Answer a state question while playing|E|Eject the game first
+CU:1860|Answer while Clean Up Save Names runs|E|Clean Up Save Names is running / Answer again when it has finished
+CU:1936|CHOOSE A SAVE STATE (slot): the answer failed and the page was left|E|keep|Couldn't apply the choice / $game: (reason)
+CU:1940|CHOOSE A SAVE STATE (slot): either side changed meanwhile|E|keep|$game changed meanwhile / The next sync looks again
+CU:1944|CHOOSE A SAVE STATE (slot): answered|N|keep|Kept the cloud's save state (or this device's, or both) / $game
+CU:1967|State question answered|N|"Kept the cloud's save state" or "Kept this device's save state" / $game ; E "$game changed meanwhile / The next sync looks again" ; E "Couldn't apply the choice / (reason)"
+CU:1985|Answer with cloud sync off|E|Cloud sync is off or not set up
+CU:1999|Save question answered|N|"Kept the cloud save", "Kept this device's save" or "Kept both, using ..." / $game ; E "$game changed meanwhile / The next sync asks again" ; E "Couldn't apply the choice / (reason)"
+CU:2181|A request got no answer, once per cause|E|keep|no network / Tailscale / server silent (turnkey-notices.md)
+CU:2207|TRY AGAIN: waiting for Tailscale|P|keep|Connecting Tailscale
+CU:2372|A background sync found new state questions|E|keep|$n games need your choice / Library > Saves > Cloud Saves
+CU:2387|First sync of an Automatic setup went through|N|keep|Cloud Saves is set up / $down down, $up up
+CU:2388|First good run after the server was away|N|keep|Saves are up to date; or $n need(s) your choice
+CU:2441|Downloaded games got their saves|N|keep|Cloud save(s) restored / $game or $n games
+CU:2442|Downloaded games got a save state and no save|N|keep|Save state(s) restored / $game or $n games
+CU:2721|Launch check: the old account's records could not be cleared|N|keep|Cloud check skipped: (cause)
+CU:2814|Launch: missing save restored from the cloud|N|Cloud save restored / $game
+CU:2850|Launch check: server not reached, no named cause|N|keep|Cloud check skipped: (cause)
+CU:2902|Launch: newer cloud save used|N|Using the cloud save / It changed on another device
+CU:2935|Launch: cloud save needs a choice|N|Cloud save not used: needs your choice / Library > Saves > Cloud Saves|"The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)."
+CU:2954|Launch: Tailscale was asked and is up, checking again|P|keep|Connecting Tailscale
+CU:2985|Launch check failed with an error|N|keep|Cloud check skipped: (cause)
+CU:2998|Launch check: server silent, no named cause|N|keep|Cloud check skipped: (cause)
+CU:3083|Launch: synced save restored|N|Cloud save restored / $game
+CU:3121|Launch: cloud save used after the ask|N|Using the cloud save / $game
+CU:3124|Launch: cloud save download failed (two sentences joined)|E|Couldn't get the cloud save / Your save is compared when you exit
+CU:1510|Sync This Game: the newest save never reached the save folder (3.3.0)|E|keep|Not synced: play and eject once more / Its newest save isn't in your save folder yet
+CU:2098|Eject and Use That One: the other device's save could not be put in place (3.3.0)|E|keep|Couldn't use the other one yet / Library > Saves > Cloud Saves
+CU:2103|Eject and Use That One: done, or its state could not be put in place (3.3.0)|N|keep|Other device's save is here / Start $game again ; failure: E "Couldn't use the other one yet / Library > Saves > Cloud Saves"

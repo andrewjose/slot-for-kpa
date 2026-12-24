@@ -130,6 +130,59 @@ PART 3: TWO DEVICES AND THE CLOUD
         it down.
 
 
+PART 3B: SAVE SYNC REVIEW (A and B both on this build, Automatic, one server)
+
+[ ] 18a. NEO GEO and NEO GEO POCKET saves come down. Play one of each on A, save
+         in the game (memory card on Neo Geo), eject, let it sync. Then on B:
+         Sync Now, start the game.
+         Expect: A's save is there. Play and save on B, eject; start it on A
+         (Wait for Cloud Check on): "Using the cloud save", and it is
+         B's. Save Backups on A has the old one; Restore puts it back, and the
+         game starts from it, not from the old resume point.
+[ ] 18b. The same on a device that never had the game: get it from the Server
+         Library. Expect: the save comes with it.
+[ ] 18c. CRASH. A and B in sync. On A play, save in the game, wait a minute,
+         then end slot. hard while the game runs (adb shell am force-stop, or
+         hold the power button). On B play on from the old save and eject.
+         On A open slot., let it sync, look at Library > Saves > Cloud Saves.
+         Expect: nothing is downloaded over A's; the game waits there with "The
+         newest save isn't in your save folder yet". Start it on A.
+         Expect: "Two Versions of This Save" BEFORE it starts. START WITH THIS
+         DEVICE'S: A's save from before the crash. Eject: Choose a Save. B's
+         save must still be in the cloud until you answer.
+[ ] 18d. The same crash with nothing played on B.
+         Expect: no question. The game starts where the last in-game save was,
+         and goes up after the eject.
+[ ] 18e. LEFT LOADED. On A start a game, put A to sleep in the game. Play the
+         game on B, save, eject, let it sync. Wake A.
+         Expect: within a few seconds the game pauses on "Played on Another
+         Device", with B's name and the time.
+         EJECT AND USE THAT ONE: A ejects, "Other device's save is here". Start
+         the game: you are where B was. A's old save is in Save Backups.
+[ ] 18f. Again, KEEP PLAYING HERE. Expect: the game goes on by itself. Eject.
+         Expect: a question, nothing replaced before you answer.
+         Sleep and wake once more before the eject: not asked again.
+[ ] 18g. Again with A's Wi-Fi off when you wake it; turn it on after a minute.
+         Expect: the page comes then.
+[ ] 18h. Again with Sync Save States off, once in Manual (B still sends its
+         save), and once with a GBA game and Share GBA Saves on. Expect: the
+         page each time. In Manual, Eject and Use That One works too.
+[ ] 18i. Again, press B on the page. Expect: the game stays in its menu.
+[ ] 18j. CLOCK. A game with a clock (Pokemon Gold, Silver, Crystal, Ruby): open
+         and eject it on both devices offline, save in the game on one only.
+         Go online. Expect: no question; both have that save.
+[ ] 18k. SHARE GBA SAVES with saves "with the ROMs": step 5a with the old save
+         only in the other core's folder (gpSP when you play with mGBA).
+         Expect: a question after the eject, not a silent upload.
+[ ] 18l. NESTOPIA, a Disk System game: choose Nestopia for it, save in the game,
+         eject. Expect: Nestopia/<game>.sav in the save folder and on the
+         server; B gets it. NES cartridges on Nestopia: as before, and their
+         save states are still taken.
+[ ] 18m. A device without a save folder (saves in slot.'s own storage), a game
+         with a clock: open and eject it on B, start it on A.
+         Expect: A still resumes where you left off.
+
+
 PART 4: SD CARD FOLDER
 
 [ ] 19. Saves and states folder on the SD card. Play, eject, check the files.

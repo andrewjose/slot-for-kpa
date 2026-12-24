@@ -18,7 +18,7 @@ Strings copied from the code. `<Game>`, `<Device>`, `<n>` and similar stand for 
 | `Saves are up to date` | | first good run after the server was away, nothing owed |
 | `<n> need(s) your choice` | `Library > Saves > Cloud Saves` | same, something waits |
 | `Resuming from <Device>` | `<time>` | a newer moment was taken at launch |
-| `<Device> played on since` | `Eject to choose` | newer moment appeared while playing |
+| `<Device> played on since` | `Eject to choose` | newer moment found while playing, Wait for Cloud Check off (back from sleep: a page since 3.3.0) |
 | `Save state is for <core>` | `This device uses <core>` | state exists only for the other core |
 | `Downloading the save state` | | launch is fetching a state |
 | `Can't read the ROM folder for <SYSTEM>` | `Library > ROM Folder` | Server Library |
@@ -120,6 +120,9 @@ Copied from the code. Not seen on a device.
 | `<n> old save name(s)` | `Library > Saves > Clean Up Save Names` | once per app version, after a scan |
 | `Shader settings reset` | | Shader Settings, Reset to Preset |
 | `Set up from your server` | `<n> game(s), <n> save(s)` | guided setup finished |
+| `Other device's save is here` | `Start <Game> again` | after Eject and Use That One |
+| `Couldn't use the other one yet` | `Library > Saves > Cloud Saves` | the same, but it could not be put in place; both are kept |
+| `Not synced: play and eject once more` | `Its newest save isn't in your save folder yet` | Sync This Game after a crash |
 
 The full list of message sites is generated into [menu-unify/TOASTS.md](menu-unify/TOASTS.md)
 (`python3 -I docs/menu-unify/tools/toast_inventory.py .`; `--check` fails on a site without an entry). Notices posted

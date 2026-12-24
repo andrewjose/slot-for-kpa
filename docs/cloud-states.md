@@ -174,6 +174,7 @@ The state's `save=` value, the index's `P` pairs, the marker and every compariso
 
 - Cores with only `.srm`: `sha256(<stem>.srm)`, byte for byte the earlier value (sidecars, `P` records and markers written before still match); no or empty `.srm`: `none`.
 - Cores with extras: `sha256` of the UTF-8 text `slot-save-set 1\n` followed by one `<ext>=<sha256 of the file | none>\n` line for `srm` and each extra, sorted by extension (`flash,srm`; `mcr,nv,srm`; `ngf,srm`). All absent or empty: `none`. (Such a core's hash is therefore never the bare `.srm` sha.)
+- Nestopia (3.3.0): with a Disk System `.sav` as above (`sav`, `srm`); without one the bare `.srm` value, so the states of its cartridges still match.
 - `.rtc` never counts (wall-clock data rewritten on every run; it would stop any state from pairing on another device).
 - Unreadable (a stat or read that fails, a file over 2 MiB): `StatePairing.saveSha` returns null (engine: no pull, no push, no offer, no learned pair), and the launch uses `UNREADABLE` (verdict UNPAIRED: the state is set aside, the game boots from its save).
 - Where: `StatePairing` in `CloudStates.kt` (pure, tested), `AndroidLocalStates.saveSha` / `stateMatchesSave` (`CloudStatesUi.kt`, from the save location), `RetroArchStorage.importBeforeLaunch` `cloudState()` (from the save in use and the extras the launch will use).

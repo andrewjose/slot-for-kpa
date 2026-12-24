@@ -29,6 +29,9 @@ Docs: ../save-names.md, ../guided-setup.md, ../cloud-states.md (section 8), ../s
 - 12-23: M1 of the independent review: an older save in the folder a game's saves moved to is asked about, never uploaded over the newer one (NAMES.md, "When the home folder changes"; `m1...` tests in CloudSyncTest). Minor 2: in Manual the look for saves of downloaded games comes again after BUSY. Minor 1 is a known limit in NAMES.md.
 - 12-23: review of the M1 fix: launches that are not looked at (Share Core Saves, paused, uncopied) note an older save of another folder too; the cloud's `.srm` brings its `.rtc`; the `.rtc` can be answered first. JVM tests 1657, local harness 3104 checks. Open: the older save under the other GBA core's name (NAMES.md, Known limits).
 
+- 12-23: review of the save sync (REVIEW-sync.md): B1, A1, A2, S1, C1, D1, E1 and both known issues fixed, each with tests (`CloudSyncReviewTest`); S2 is a known limit. ../cloud-saves.md section 12, PLAYTEST.txt part 3B. JVM tests 1688, local harness 3190 checks. The ROM Sync fixes are on fix/rom-review and are merged after this; `*.sav` is ignored by ROM Sync only with that branch.
+
 ## KNOWN ISSUES (for the review)
+- S2: the question pages know the device of the cloud's save only from its resume state (needs a description file beside each save on the server).
 - A local tag v3.3.0 already exists from upstream (7cfc205a); origin has none. Mind it when tagging a release.
 - Open from the final review: F5 (a takeover that can't be written always says "free some space"), F7 (same file name on GB and GBA before either was started), pairs without file dates are compared at every scan, Clean Up with a just downloaded coded save in another ROM folder.
