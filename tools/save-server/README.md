@@ -124,6 +124,7 @@ It only reads `data/`, and only ever deletes whole `data-YYYYMMDD-HHMMSS` folder
   runs at next login if the PC was off, one instance at a time) and creates the desktop shortcut `slot Save Server - Snapshot now`. Run it again to replace the task.
   Check: `Start-ScheduledTask -TaskName 'slot Save Server - Snapshot'` or Task Scheduler > Task Scheduler Library. Remove: `Unregister-ScheduledTask -TaskName 'slot Save Server - Snapshot'`.
 - Safe while the server runs: uploads replace files atomically, so a snapshot sees each save either before or after an upload, never half of one; in-flight `.upload-*` files are skipped.
+- `.upload-<16 hex>` files older than a day (left when the server was killed during an upload) are removed at the next server start, under the data folder and the ROM folder. No other file is touched.
 - Moving to Unraid: use the same script with Python there, or a cron job around `rsync -a --link-dest`; the `data/` layout is the same.
 
 #### Restoring from a snapshot

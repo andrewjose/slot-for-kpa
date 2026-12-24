@@ -517,6 +517,35 @@ class QuotaAndDate(Base):
         _, data = self.req("PROPFIND", "/slot-saves/GBA/", headers={"Depth": "0"})
         self.assertNotIn(b"quota-", data)
 
+    def test_start_removes_only_old_temp_files_of_its_own(self):
+        root = os.path.join(self.tmp.name, "again")
+        roms = os.path.join(self.tmp.name, "roms-elsewhere")
+        old = time.time() - save_server.TMP_MAX_AGE - 60
+        own = ".upload-0123456789abcdef"
+
+        def mk(*parts, when=old):
+            p = os.path.join(*parts)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as fh:
+                fh.write(b"x")
+            os.utime(p, (when, when))
+            return p
+
+        gone = [mk(root, "slot-saves", "GBA", own), mk(root, "slot-roms", "gba", own), mk(roms, "psx", own)]
+        kept = [mk(root, "slot-saves", "GBA", ".upload-fedcba9876543210", when=time.time()),   # may still be written
+                mk(root, "slot-saves", "GBA", ".upload-notes"), mk(root, "slot-saves", "GBA", own + ".srm"),
+                mk(root, "slot-saves", "GBA", "Game.srm"), mk(roms, "psx", "Game.chd")]
+        srv = save_server.SaveServer(("127.0.0.1", 0), root, {}, 1 << 20, roms_root=roms, hash_workers=0)
+        try:
+            srv.quiet = True
+            end = time.time() + 5
+            while time.time() < end and any(os.path.exists(p) for p in gone):
+                time.sleep(0.02)
+            self.assertEqual([p for p in gone if os.path.exists(p)], [])
+            self.assertEqual([p for p in kept if not os.path.exists(p)], [])
+        finally:
+            srv.server_close()
+
     def test_quota_used_ignores_temp_files_and_is_cached(self):
         self.mk("/slot-saves/")
         self.put("/slot-saves/a.srm", b"1234")

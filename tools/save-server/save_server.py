@@ -21,6 +21,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import sys
 import threading
 import time
@@ -35,6 +36,8 @@ if HERE not in sys.path:  # python -I / embedded launchers do not put the script
 import romsync_common  # noqa: E402  (hash part: docs/rom-sync-spec/10-server.md section 4)
 
 TMP_PREFIX = ".upload-"
+TMP_RE = re.compile(r"^\.upload-[0-9a-f]{16}$")  # exactly the names this server gives its own temp files
+TMP_MAX_AGE = 86400  # a temp file untouched this long was left by a killed server: removed at the next start
 ALLOW = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, COPY"
 REALM = "slot-saves"
 STALE_UPLOAD_SECONDS = 45  # an upload session of a path idle this long is replaced by a new upload id of that path
@@ -231,6 +234,7 @@ class SaveServer(ThreadingHTTPServer):
         self.roms_missing = False
         self.roms_wait_seconds = roms_wait_seconds
         self._hash_workers_n = hash_workers
+        self._spawn(lambda: self.sweep_temps(self.root))
         if self.roms_on:
             # the default <root>/slot-roms may be made later; an explicit folder must be there and be the library
             if not roms_root or (os.path.isdir(self.roms_root) and self._roms_confirm()):
@@ -244,6 +248,8 @@ class SaveServer(ThreadingHTTPServer):
         hash_workers = self._hash_workers_n
         self._parts_load()
         self.sweep_parts()
+        if not _within(self.roms_root, self.root):  # else the walk of the data root has it
+            self._spawn(lambda: self.sweep_temps(self.roms_root))
         self._spawn(self._parts_sweeper)
         self._hash_load()
         if hash_workers > 0:
@@ -693,6 +699,29 @@ class SaveServer(ThreadingHTTPServer):
                         removed += 1
                 except OSError:
                     pass
+        return removed
+
+    def sweep_temps(self, top, now=None):
+        """At start: remove this server's own `.upload-<16 hex>` temp files under `top` that a kill or a power cut left
+        and nothing wrote to for TMP_MAX_AGE. Regular files only, links not followed. Returns the number removed."""
+        now = time.time() if now is None else now
+        removed = 0
+        for dirpath, _dirs, files in os.walk(top):
+            if self._hash_stop.is_set():
+                break
+            for n in files:
+                if not TMP_RE.match(n):
+                    continue
+                fs = os.path.join(dirpath, n)
+                try:
+                    st = os.lstat(fs)
+                    if stat.S_ISREG(st.st_mode) and now - st.st_mtime > TMP_MAX_AGE:
+                        os.unlink(fs)
+                        removed += 1
+                except OSError:
+                    pass
+        if removed and not self.quiet:
+            sys.stderr.write("removed %d upload temp file(s) left by an earlier stop\n" % removed)
         return removed
 
     def _parts_sweeper(self):
