@@ -312,7 +312,11 @@ internal class SaveNameCleanup(
         if (signature(fresh) != signature(item)) return ChoiceResult.Failed(game, "its files changed since you looked; open Clean Up again")
         val fix = fresh.fix
         val plainSrm = "${fix.plain}.${SaveKinds.PRIMARY_EXT}"
-        val codeSrmComesIn = fresh.copies.any { it.to.equals(plainSrm, ignoreCase = true) }
+        // When the plain side goes on, a file it has in one folder (the save folder) is not brought in from the coded side
+        // in another (slot.'s own storage): the two would be taken for one save at the next launch.
+        val plainHas = fresh.clashes.filter { !it.place.checkOnly }.mapTo(HashSet()) { it.plain.lowercase() }
+        val notLacking = if (choice == Choice.USE_HASHED) emptyList() else fresh.copies.filter { it.to.lowercase() in plainHas }
+        val codeSrmComesIn = (fresh.copies - notLacking.toSet()).any { it.to.equals(plainSrm, ignoreCase = true) }
         // The plain side goes on, but its save is in another copy's folder, or is only a state in slot.: a coded file
         // under the plain name would be taken for that save's (NAMES-SPEC R2, sequence 8).
         val nothingComesIn = choice != Choice.USE_HASHED && (homes.apart(game, fix) || (fix.taken && codeSrmComesIn))
@@ -353,7 +357,8 @@ internal class SaveNameCleanup(
                     "code-name save cannot be copied next to it; choose USE THE CODE-NAME COPY, or move that file out of the folder by hand")
             }
         }
-        val held = if (nothingComesIn) fresh.copies else if (choice == Choice.USE_HASHED || srmComesIn) emptyList() else fresh.copies.filter { pairedWithSave(it.to, fix.plain) }
+        val held = if (nothingComesIn) fresh.copies else if (choice == Choice.USE_HASHED || srmComesIn) notLacking
+            else fresh.copies.filter { it in notLacking || pairedWithSave(it.to, fix.plain) }
         val toCopy = Item(fresh.game, fix, fresh.copies - held.toSet(), fresh.blocked, fresh.plainKeys, fresh.clashes, fresh.unreadable, fresh.reasons)
         val kept = ArrayList<String>()
         val alternates = ArrayList<String>()

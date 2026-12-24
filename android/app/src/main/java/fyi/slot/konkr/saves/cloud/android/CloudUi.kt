@@ -364,6 +364,8 @@ internal class CloudUi(
                         marks.markUnsent(core, plain)
                         marks.clearUnsent(core, game.saveStem)
                     }
+                    // G5: a game that was paused stays so.
+                    if (prefs.isPaused(core, game.saveStem)) prefs.setPaused(core, plain, true)
                     // ST10 goes with the game: the renamed file is still the older one.
                     if (prefs.isUncopied(core, game.saveStem)) {
                         prefs.setUncopied(core, plain, true)

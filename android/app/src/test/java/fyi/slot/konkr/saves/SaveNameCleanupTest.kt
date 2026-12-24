@@ -910,6 +910,32 @@ class SaveNameCleanupTest {
         }
     }
 
+    /** A save folder and slot.'s own storage: the coded save is in both, the plain one only in the folder. */
+    @Test fun thePlainSideKeepsItsSaveAlsoWhereOnlyTheCodedOneHasAFile() {
+        for ((choice, coded) in listOf(SaveNameCleanup.Choice.KEEP_PLAIN to false, SaveNameCleanup.Choice.KEEP_BOTH to false,
+            SaveNameCleanup.Choice.USE_HASHED to true)) {
+            applied.clear(); settled.clear()
+            val (folder, own, state) = listOf("folder", "own", "state").map { FileSaveStore(tmp.newFolder("$it-$choice")) }
+            put(folder, "mGBA/Game.srm", "PLAIN")
+            put(folder, "mGBA/$hashed.srm", "CODED")
+            put(own, "mGBA/$hashed.srm", "CODED")
+            put(own, "mGBA/$hashed.rtc", "CODED CLOCK")
+            put(state, "mGBA/$hashed.state.auto", "CODED STATE")
+            put(state, "mGBA/$hashed.state1", "CODED ONE")
+            val c = SaveNameCleanup({ listOf(SaveNameCleanup.Place(folder, "mGBA", false), SaveNameCleanup.Place(own, "mGBA", false, label = "own"),
+                SaveNameCleanup.Place(state, "mGBA", true)) }, { fixJson() },
+                { json -> applied.add(json); SaveNameCleanup.parseFixes(json).joinToString(",", "[", "]") { "\"${it.uri}\"" } })
+            val r = c.choose(c.preview(listOf(game)).needsChoice.single(), choice)
+            assertTrue("$choice $r", r is SaveNameCleanup.ChoiceResult.Renamed)
+            assertEquals("$choice", coded, codedWon())
+            assertEquals(if (coded) "CODED" else "PLAIN", text(folder, "mGBA/Game.srm"))
+            assertEquals("$choice", if (coded) "CODED" else null, text(own, "mGBA/Game.srm"))
+            assertEquals("its clock and state go with it", if (coded) "CODED CLOCK" else null, text(own, "mGBA/Game.rtc"))
+            assertEquals(if (coded) "CODED STATE" else null, text(state, "mGBA/Game.state.auto"))
+            assertEquals("what the plain name lacks comes along", "CODED ONE", text(state, "mGBA/Game.state1"))
+        }
+    }
+
     @Test fun aReadyGameTakesItsPrivateFilesAlong() {
         put(saves, "mGBA/$hashed.srm", "CODED")
         val c = twoCopies(apart = false)
