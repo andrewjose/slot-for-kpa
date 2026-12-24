@@ -26,6 +26,7 @@ Docs: ../save-names.md, ../guided-setup.md, ../cloud-states.md (section 8), ../s
 - 12-23: DOC: toast inventory annotations fixed (ae3fd023), docs, CHANGELOG, PLAYTEST.txt. Docs commits carry [skip ci].
 - 12-23: a "Game (folder)" save of 3.2.0 is taken over by itself at the first scan or launch (save_names/takeover.rs, saves/TakenOver.kt; NAMES.md "Takeover"). keepOtherSaves keeps the .rtc with the save.
 - 12-23: final review (REVIEW-final.md) and its fixes: the cloud waits for the first name pass (F1), uncompared copies wait (F2), PLAYTEST.txt completed (F3), F4, F6, the scan loop of F8, F9's sentence. Then Clean Up Save Names and ROM removal traced end to end, six more fixes (C1-C4, R1, R2, same file). Local harness: /home/claude/rbt-saf/go.sh (3104 checks, with cleaned.kt). Toast keys follow the code again.
+- 12-23: M1 of the independent review: an older save in the folder a game's saves moved to is asked about, never uploaded over the newer one (NAMES.md, "When the home folder changes"; `m1...` tests in CloudSyncTest). Minor 2: in Manual the look for saves of downloaded games comes again after BUSY. Minor 1 is a known limit in NAMES.md.
 
 ## KNOWN ISSUES (for the review)
 - A local tag v3.3.0 already exists from upstream (7cfc205a); origin has none. Mind it when tagging a release.

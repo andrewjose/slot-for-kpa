@@ -137,4 +137,37 @@ class SaveIndexTest {
         assertEquals("aa", again.get(k1)?.mirrorSha)
         assertEquals(0, idx.clearCloudBases())
     }
+
+    @Test fun theFolderOfTheBaseIsKeptWhereAnOlderVersionDoesNotSeeIt() {
+        val f = file()
+        SaveIndex.open(f).update(k1) { it.copy(cloudBaseSha = "aa", cloudSyncedAt = 5, cloudRoot = "disk|SD:ROMs/gba") }
+        assertEquals("disk|SD:ROMs/gba", SaveIndex.open(f).get(k1)!!.cloudRoot)
+        // 3.2.0 reads the lines with 8 fields and skips those with a #.
+        val lines = f.readLines().filter { !it.startsWith("#") }
+        assertEquals(8, lines.single().split('\t').size)
+    }
+
+    @Test fun aBaseWithoutAFolderGetsTheOneThatWasLastSeenOnce() {
+        val f = file()
+        f.parentFile!!.mkdirs()
+        f.writeText(SaveIndex.HEADER + "\nmGBA\tGame\tsrm\taa\t1\tbb\t\t2\nGeolith\tFight [1a2b3c4d]\tnv\taa\t1\tbb\t\t2\nmGBA\tNever\tsrm\taa\t1\t\t\t0\n")
+        SaveIndex.open(f) { if (it == k1) "one" else null }
+        val again = SaveIndex.open(f) { "two" } // what is seen later says nothing about that base
+        assertEquals("one", again.get(k1)!!.cloudRoot)
+        assertEquals(SaveIndex.UNKNOWN_ROOT, again.get(k2)!!.cloudRoot)
+        assertNull(again.get(SaveKey("mGBA", "Never", "srm"))!!.cloudRoot)
+    }
+
+    @Test fun theFolderIsOnlyNotedForTheBaseThatWasCompared() {
+        val f = file()
+        val idx = SaveIndex.open(f)
+        idx.update(k1) { it.copy(cloudBaseSha = "aa", cloudRoot = "one") }
+        idx.noteRoot(k1, "bb", "two")
+        assertEquals("one", idx.get(k1)!!.cloudRoot)
+        idx.noteRoot(k1, "aa", "two")
+        idx.flushRoots()
+        assertEquals("two", SaveIndex.open(f).get(k1)!!.cloudRoot)
+        idx.clearCloudBases()
+        assertNull(idx.get(k1)!!.cloudRoot)
+    }
 }

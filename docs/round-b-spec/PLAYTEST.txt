@@ -69,6 +69,13 @@ PART 1: YOUR EXISTING SAVES
 [ ] 5. The same file in two ROM folders.
        Expect: one cart, with its favorite star, label and core. Remove the
        first folder: the other copy shows, same save and resume point.
+[ ] 5a. The same with Cloud Saves on Automatic, saves "with the ROMs" and an
+        OLDER save of the game in the second folder. Play in the first, eject,
+        let it sync, then remove the first folder. Sync Now, or start the game.
+        Expect: a question (Choose Saves, or a page before the start), never a
+        silent upload: the cloud and the other device keep the newest save
+        until you answer. Take the cloud's: you are where you were.
+        The other way round too: add a new FIRST folder with an old save in it.
 
 [ ] 6. Same name, different content (two revisions) in two folders.
        Expect: two carts, the folder name on each label, also over box art.

@@ -74,6 +74,12 @@ Coded names are not switched silently, because that would show another copy's pr
 
 **A save that was put there for the next launch follows the game** (`saves/DownloadedSave.kt`): with the ROMs, when the name's home is another folder by the time it is started.
 
+**When the home folder changes, an older save there is a question for the cloud too** (independent review, M1). The home is computed, so removing or adding a ROM folder can switch it to one with an old save. That file differs from the cloud base while the cloud does not, which looks like "changed here": it went up over the newer save. `SaveIndexEntry.cloudRoot` now says which folder held the base (`SaveLocation.root`: authority and document id). `CloudSync.oldCopy` takes a differing file in another folder for an old copy (OLD_COPY: asked at the sync and before the launch), unless the game is unsent and slot.'s mirror is that very file. All save files count, each by itself. A launch from an old `.nv`, `.mcr`, `.flash` or `.ngf` also drops that file's base, for the fresh-start mark goes with the `.srm`; the `.rtc` is left out there, a session writes it anew.
+- *Stored* as a `#root` line after the entry in `SaveIndex/index.tsv`: 3.2.0 skips a line with 9 fields and would lose every base; a `#` line it only drops.
+- *Bases of 3.2.0* get their folder once, when the index is first opened: the one where a launch or an eject last saw the file (`FolderSync/<core>/<file>.seen`), before a launch can note another. Without one it is `?`: with the ROMs a differing file then asks, in a chosen folder it goes up as before. A sync that finds file, base and cloud the same notes the folder.
+- *Cost:* the save of a game that was only ever downloaded, never started, and then changed by another emulator between the last sync of 3.2.0 and the first full one of 3.3.0, asks once.
+- *States* have no such hole: an eject state goes up only when it is the one noted at its eject or download, with the save that is here, and Polaroid slots forget their bases when the folder changes (`StateIndex.slotsAt`).
+
 ### Deviations from the spec
 1. **`<id>.moved` note.** Written when an id got its files and at every first launch. Without it the losing copy's old private files would be brought in later, once the id has none (a guard is used up by one launch), and an old resume state could write an old save back. It also makes the rekey safe while a game runs, so there is **one call site** (on the scanner, both paths), not two.
 2. **Two systems with the same name and private files each**, neither launched yet: `rekey` leaves both; each launch brings its own.
@@ -97,6 +103,8 @@ Coded names are not switched silently, because that would show another copy's pr
 - A taken over game that also has a cloud save usually asks once at the next sync, also when the cloud's is only the older one of this device. With a save folder it may not ask in that last case ("Notes for Kotlin").
 - `Game.gb` and `Game.gba` (or `Game.nes` and `Game.fds`), neither started on this device yet: a save that a sync got for one of them is loaded by whichever is started first, and goes up as that one's after the eject. The older one stays in Save Backups and on the server.
 - Copies on a storage provider without file dates are compared again at every scan.
+- A "Game (folder)" game whose copies were not compared yet, with saves only inside slot.: a sync can put the cloud's save under the plain name before the comparison. The takeover then finds a save there; the replaced one is copied first, as always.
+- The next folder has exactly the synced save, and the newest one, played offline, was never sent: the sync sees nothing to do there. The newer save is still in slot.'s own storage and in the old folder, and the next launch asks.
 - Clean Up with a coded and a plain save in two ROM folders: when the coded one was just downloaded and not started since, the choice goes on with slot.'s own copy of it; the downloaded one goes to Save Backups with the notice.
 - Going back to 3.2.0 and then to 3.3.0 again: resume states made in between stay under the old id.
 - A `.ccd`, `.mds` or lone `.m3u` image is never taken for identical: both show.

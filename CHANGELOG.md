@@ -22,6 +22,7 @@ Details: `docs/save-names.md`.
 - Neo Geo Pocket: the resume point and Polaroids of both cores (NeoPop and RACE) come along.
 - Clean Up Save Names: "Keep the Plain Copy" keeps the plain save also when only the save folder has it, and slot. asks at the next start when the save folder and slot. have different saves. A game whose sync was paused stays paused.
 - Saves with the ROMs: a save that was downloaded comes along when you move the game's ROM to another folder before you start it.
+- Saves with the ROMs and Cloud Saves: when a game's saves come from another folder than at the last sync (its first ROM folder is gone, or a new one comes first) and an older save is there, slot. asks instead of uploading it over the newer one.
 
 ### Save states
 

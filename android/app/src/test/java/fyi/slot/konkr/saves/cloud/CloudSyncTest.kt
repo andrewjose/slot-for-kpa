@@ -3339,6 +3339,124 @@ class CloudSyncTest {
         assertEquals(1, other.done(other.syncAll()).pushed.size)
     }
 
+    /** [game] saves in another folder now: that of its ROM's other copy, or of a ROM folder that comes first. */
+    private fun Device.moveHome(kind: SaveLocationKind = SaveLocationKind.WITH_ROMS): MemorySaveStore {
+        val was = locator.map.getValue(game.uri)
+        return MemorySaveStore(t0).also { locator.map[game.uri] = SaveLocation(it, was.coreDir, was.privateDir, kind) }
+    }
+
+    /** Save 2 is on both sides; [played]: it was made here, else it came from the other device. */
+    private fun withSave2(played: Boolean): Device = if (!played) pulledButNotPlayed() else Device(kind = SaveLocationKind.WITH_ROMS).also {
+        it.establish(real(2))
+        it.private(real(2))
+        it.mirror(real(2))
+    }
+
+    @Test fun m1AnOlderSaveInTheNextFolderNeverGoesUpByItself() {
+        for (played in listOf(true, false)) for (full in listOf(true, false)) for (unsent in listOf(true, false)) {
+            val dev = withSave2(played)
+            dev.moveHome().put(dev.localPath(), real(1).toByteArray(), t0 - 50_000)
+            if (unsent) dev.sync.noteUnsent(dev.game)
+            dev.restart()
+            val report = dev.done(if (full) dev.syncAll() else dev.sync.syncGame(dev.game))
+            assertTrue("$played $full $unsent", report.pushed.isEmpty())
+            assertEquals(ConflictReason.OLD_COPY, report.conflicts.single().reason)
+            assertEquals(real(2), dev.remoteText())
+            assertTrue(dev.done(dev.syncAll()).pushed.isEmpty()) // nor at the next one
+            // The cloud's is taken: from then on this folder is the synced one.
+            assertEquals(ResolveResult.Done, dev.sync.resolve(dev.sync.pendingConflicts().single(), Resolution.KeepCloud))
+            val here = dev.locator.map.getValue(dev.game.uri).store as MemorySaveStore
+            assertEquals(real(2), String(here.bytes(dev.localPath())!!))
+            here.put(dev.localPath(), real(4).toByteArray(), t0 + 60_000)
+            assertEquals(1, dev.done(dev.syncAll()).pushed.size)
+            dev.dav.assertSafe()
+        }
+    }
+
+    @Test fun m1TheOlderSaveOfTheNextFolderCanBeChosen() {
+        val dev = withSave2(played = true)
+        dev.moveHome().put(dev.localPath(), real(1).toByteArray(), t0 - 50_000)
+        val c = dev.done(dev.syncAll()).conflicts.single()
+        assertEquals(ResolveResult.Done, dev.sync.resolve(c, Resolution.KeepDevice))
+        assertEquals(real(1), dev.remoteText())
+        assertTrue(real(2) in dev.versions())
+        assertTrue(dev.done(dev.syncAll()).conflicts.isEmpty())
+    }
+
+    @Test fun m1ALaunchFromTheNextFoldersOlderSaveAsksAndSoDoesItsEject() {
+        val dev = withSave2(played = true)
+        val here = dev.moveHome()
+        here.put(dev.localPath(), real(1).toByteArray(), t0 - 50_000)
+        assertTrue(dev.sync.launchCheck(dev.game, waitForCloud = true) is LaunchCheck.Asks)
+        assertTrue(dev.sync.noteLaunchStart(dev.game, restoredLocalCopy = false, declinedCloud = false))
+        dev.private(real(5))
+        here.put(dev.localPath(), real(5).toByteArray(), t0 + 50_000)
+        dev.mirror(real(5))
+        dev.sync.noteUnsent(dev.game)
+        assertTrue(dev.done(dev.sync.syncGame(dev.game)).pushed.isEmpty())
+        assertEquals(real(2), dev.remoteText())
+    }
+
+    @Test fun m1WhatWasPlayedInTheNewFolderGoesUp() {
+        val dev = withSave2(played = true)
+        val here = dev.moveHome()
+        dev.private(real(3))
+        here.put(dev.localPath(), real(3).toByteArray(), t0 + 20_000)
+        dev.mirror(real(3))
+        dev.sync.noteUnsent(dev.game)
+        assertEquals(1, dev.done(dev.syncAll()).pushed.size)
+        assertEquals(real(3), dev.remoteText())
+    }
+
+    @Test fun m1TheSameSaveInTheNewFolderIsNoQuestionAndMakesItTheSyncedOne() {
+        val dev = withSave2(played = true)
+        val here = dev.moveHome()
+        here.put(dev.localPath(), real(2).toByteArray(), t0)
+        val report = dev.done(dev.syncAll())
+        assertTrue(report.conflicts.isEmpty() && report.pushed.isEmpty() && report.recorded.isEmpty())
+        dev.restart()
+        here.put(dev.localPath(), real(4).toByteArray(), t0 + 20_000) // another emulator
+        assertEquals(1, dev.done(dev.syncAll()).pushed.size)
+    }
+
+    @Test fun m1ABaseFrom320WithNoKnownFolderAsksOnlyWhenTheHomeCanHaveMoved() {
+        for ((kind, asks) in listOf(SaveLocationKind.WITH_ROMS to true, SaveLocationKind.FOLDER to false)) {
+            val dev = Device(kind = kind)
+            dev.establish(real(2))
+            dev.indexFile.writeText(dev.indexFile.readLines().filter { !it.startsWith("#root") }.joinToString("\n", postfix = "\n"))
+            dev.index = SaveIndex.open(dev.indexFile) { null } // slot. never saw the game in a folder
+            dev.restart()
+            dev.local(real(1), t0 + 20_000)
+            val report = dev.done(dev.syncAll())
+            assertEquals("$kind", asks, report.conflicts.isNotEmpty())
+            assertEquals("$kind", if (asks) real(2) else real(1), dev.remoteText())
+        }
+    }
+
+    @Test fun m1TheExtraFilesOfTheNextFolderAskToo() {
+        for ((core, file, ext) in listOf(Triple("mGBA", "Clock.gba", "rtc"), Triple("Geolith", "Fight.neo", "nv"),
+            Triple("Geolith", "Fight.neo", "mcr"), Triple("Beetle NeoPop", "Pocket.ngp", "flash"), Triple("RACE", "Pocket.ngp", "ngf"))) {
+            val dev = Device(kind = SaveLocationKind.WITH_ROMS)
+            val g = dev.addGame(file, core)
+            dev.local("new $ext", t0, g, ext)
+            dev.done(dev.syncAll(confirmed = true))
+            val here = MemorySaveStore(t0)
+            dev.locator.map[g.uri] = SaveLocation(here, core, tmp.newFolder(), SaveLocationKind.WITH_ROMS)
+            here.put(dev.localPath(g, ext), "old $ext".toByteArray(), t0 - 50_000)
+            val report = dev.done(dev.syncAll())
+            assertTrue(ext, report.pushed.isEmpty())
+            assertEquals(ext, ConflictReason.OLD_COPY, report.conflicts.single().reason)
+            if (ext == "rtc") continue // the running game writes the clock anew
+            // Started from it all the same: what comes of it asks as well.
+            dev.sync.noteLaunchStart(g, restoredLocalCopy = false, declinedCloud = false)
+            here.put(dev.localPath(g, ext), "old $ext, played".toByteArray(), t0 + 50_000)
+            dev.index.update(g.key(ext)) { it.copy(mirrorSha = sha256Hex("old $ext, played".toByteArray())) }
+            dev.sync.noteUnsent(g)
+            repeat(2) { assertTrue(ext, dev.done(dev.sync.syncGame(g)).pushed.isEmpty()) }
+            assertEquals("new $ext", dev.remoteText(g, ext))
+        }
+    }
+
     @Test fun h1ALaunchFromTheOldCopyIsMarkedSoItsUploadAsks() {
         val dev = pulledButNotPlayed()
         dev.folder.remove(dev.localPath())

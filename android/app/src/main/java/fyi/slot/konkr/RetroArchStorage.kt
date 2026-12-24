@@ -386,6 +386,13 @@ internal object RetroArchStorage {
         null
     }
 
+    /** The folder (tree URI) where slot. last saw this file, or null. */
+    internal fun lastTree(files: File, core: String, name: String): String? = try {
+        syncPrint(files, core, name).takeIf { it.isFile }?.readLines()?.takeIf { it.size >= 2 }?.first()?.ifEmpty { null }
+    } catch (_: Exception) {
+        null
+    }
+
     /** [lastSynced], whichever folder that was in. */
     private fun lastSyncedAnywhere(files: File, core: String, name: String): String? = try {
         syncPrint(files, core, name).takeIf { it.isFile }?.readLines()?.getOrNull(1)?.trim()

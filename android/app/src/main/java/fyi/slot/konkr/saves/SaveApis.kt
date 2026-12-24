@@ -24,6 +24,9 @@ internal enum class SaveLocationKind {
     PRIVATE_ONLY,
 }
 
+/** [SaveLocation.root] of a game whose saves are in slot.'s own storage. */
+internal const val PRIVATE_ROOT = "private"
+
 /**
  * Where one game's saves are NOW.
  *
@@ -33,12 +36,14 @@ internal enum class SaveLocationKind {
  *   name ("mGBA"), or "" for loose saves sitting directly in the store.
  * @property privateDir the app-private folder with the game's working copy
  *   (`filesDir/Saves/<Core>`); the core reads and writes `<stem>.<ext>` there.
+ * @property root which real folder [store] is, for telling whether the saves of a game moved; "" when unknown.
  */
 internal class SaveLocation(
     val store: SaveStore,
     val coreDir: String,
     val privateDir: File,
     val kind: SaveLocationKind,
+    val root: String = if (kind == SaveLocationKind.PRIVATE_ONLY) PRIVATE_ROOT else store.identity,
 ) {
     /** The path of file [name] inside [store]. */
     fun path(name: String): String = SaveStorePaths.join(coreDir, name)

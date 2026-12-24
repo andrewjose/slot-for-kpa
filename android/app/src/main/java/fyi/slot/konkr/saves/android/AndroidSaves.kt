@@ -337,7 +337,7 @@ internal class AndroidSaveLocator(
         } else {
             SaveLocation(
                 store(root), game.core, privateDir,
-                if (withRoms) SaveLocationKind.WITH_ROMS else SaveLocationKind.FOLDER,
+                if (withRoms) SaveLocationKind.WITH_ROMS else SaveLocationKind.FOLDER, folderOf(root),
             )
         }
     }
@@ -398,7 +398,10 @@ internal class AndroidSaves(
     // game loader (SaveUi's work, the launch and exit hooks), so building this on the UI thread
     // costs nothing.
 
-    val index: SaveIndex by lazy { SaveIndex.open(File(File(filesDir, "SaveIndex").apply { mkdirs() }, "index.tsv")) }
+    val index: SaveIndex by lazy { SaveIndex.open(File(File(filesDir, "SaveIndex").apply { mkdirs() }, "index.tsv")) { key ->
+        // What 3.2.0 synced was in the folder where a launch or an eject last saw the file.
+        RetroArchStorage.lastTree(filesDir, key.core, key.fileName)?.let { locator.folderOf(it) }
+    } }
 
     val mirror: SaveMirror by lazy { SaveMirror(FileSaveStore(File(filesDir, "SaveMirror").apply { mkdirs() }), index) }
 
@@ -775,6 +778,7 @@ internal class AndroidSaves(
     /** Before the import of a launch, with saves in the ROM folders: see [DownloadedSave]. */
     fun bringDownloaded(game: LibraryGame) {
         try {
+            index // opened before the import notes this folder as the last one seen ([SaveIndex.open])
             val file = RetroArchStorage.adoptMarker(filesDir, PrivateId.of(game.core, game.saveStem), game.core)
             val marker = file.takeIf { it.isFile && it.length() <= 256 }?.readBytes() ?: return
             fun at(root: String): (String) -> ByteArray? = { ext -> locator.store(root).read("${game.core}/${game.key(ext).fileName}", SaveKinds.MAX_SAVE) }

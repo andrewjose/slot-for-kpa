@@ -552,4 +552,20 @@ class CloudAutoTest {
         now += TailscaleLimit.GAP_MS
         assertFalse(limit.take()) // the same session
     }
+
+    @Test fun inManualTheLookForDownloadedSavesComesAgainAfterBusy() {
+        env.automatic = false
+        env.downloads = true
+        auto.onForeground()
+        env.finish(Result.BUSY) // the save names were not settled yet
+        assertTrue(env.retry)
+        pass(5_000)
+        assertEquals(1, env.runs.size)
+        env.finish(Result.UNREACHABLE) // as before: the next occasion
+        pass(600_000)
+        assertEquals(0, env.runs.size)
+        env.downloads = false
+        auto.onForeground()
+        assertEquals(0, env.runs.size)
+    }
 }

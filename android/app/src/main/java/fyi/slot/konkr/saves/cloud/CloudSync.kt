@@ -266,7 +266,8 @@ internal enum class ConflictReason {
 
     /**
      * H1: what this device would upload is slot.'s own copy, and the save folder's (the one last synced) is gone or
-     * was replaced by it: it may be older than the cloud's.
+     * was replaced by it: it may be older than the cloud's. Or the game saves in another folder than at the last
+     * sync (its first ROM folder is gone, or is a new one), and that one had a save already.
      */
     OLD_COPY,
 }
@@ -927,6 +928,7 @@ internal class CloudSync(
     fun noteLaunchStart(game: LibraryGame, restoredLocalCopy: Boolean, declinedCloud: Boolean): Boolean = try {
         val key = game.primaryKey
         val baseSha = index.get(key)?.cloudBaseSha
+        if (!retired && CloudLayout.syncable(key) && !paused(game)) forgetOldExtras(game)
         if (retired || !CloudLayout.syncable(key) || paused(game) || baseSha == null) {
             false
         } else {
@@ -1232,11 +1234,11 @@ internal class CloudSync(
             }
             when (k.action) {
                 FileAction.RECORD_BASE -> {
-                    recordBase(k.key, k.local!!.sha, k.remote?.etag)
+                    recordBase(k.key, k.local!!.sha, k.remote?.etag, plan.location.root)
                     run.report.recorded.add(k.key)
                 }
                 FileAction.PUSH, FileAction.PUSH_NEW -> {
-                    if (upload(plan.game, k, run)) { // changed on the server just now
+                    if (upload(plan.game, k, run, plan.location.root)) { // changed on the server just now
                         leaveForEject(plan.game, run)
                         return
                     }
@@ -1346,7 +1348,7 @@ internal class CloudSync(
                 is RestoreResult.Done -> {
                     if (copy.current) {
                         holdFirstSyncOpen()
-                        recordBase(key, sha256Hex(f.bytes), f.etag ?: copy.etag)
+                        recordBase(key, sha256Hex(f.bytes), f.etag ?: copy.etag, localIo.call { locator.location(game) }?.root)
                         // U8: this device now holds the cloud copy: no question or unchecked mark is left for it.
                         forget(key)
                         if (pendingConflicts().none { it.key.core == game.core && it.key.stem == game.saveStem }) {
@@ -1485,7 +1487,7 @@ internal class CloudSync(
                 return ResolveResult.Failed("could not keep the cloud copy in _versions")
             }
         }
-        return when (val r = push(k.key, local, k.remote, run.dav, versionsDone = keepBoth && replaces)) {
+        return when (val r = push(k.key, local, k.remote, run.dav, versionsDone = keepBoth && replaces, root = plan.location.root)) {
             PushResult.Ok -> {
                 run.report.pushed.add(k.key)
                 pushNotice(plan.game, k, local)?.let { run.report.notices.add(it) }
@@ -1677,10 +1679,27 @@ internal class CloudSync(
     }
 
     /** H1: the launch would play [oldCopy]: what it saves must not replace the cloud's by itself. */
-    private fun startsFromOldCopy(game: LibraryGame): Boolean = localIo.call {
+    private fun startsFromOldCopy(game: LibraryGame): Boolean = startsFromOldCopy(game, game.primaryKey)
+
+    private fun startsFromOldCopy(game: LibraryGame, key: SaveKey): Boolean = localIo.call {
         val location = locator.location(game) ?: return@call false
-        val read = readLocal(location, game.primaryKey, Run(dav, forLaunch = true))
-        read is LocalRead.Present && oldCopy(location, game.primaryKey, read.copy)
+        val read = readLocal(location, key, Run(dav, forLaunch = true))
+        read is LocalRead.Present && oldCopy(location, key, read.copy)
+    }
+
+    /**
+     * M1: the same for the core's extra save files (not the .rtc, which every session writes anew). The fresh mark is
+     * the main save's and goes with it, so such a file loses its base: when it differs from the cloud's, it is asked about.
+     */
+    private fun forgetOldExtras(game: LibraryGame) {
+        for (ext in StatePairing.exts(game.core) - SaveKinds.PRIMARY_EXT) {
+            val key = game.key(ext)
+            if (index.get(key)?.cloudBaseSha == null || !startsFromOldCopy(game, key)) continue
+            synchronized(retireLock) {
+                if (!retired) index.update(key) { it.copy(cloudBaseSha = null, cloudEtag = null, cloudSyncedAt = 0L, cloudRoot = null) }
+            }
+            log("cloud: ${game.title} started from another .$ext than the synced one; its next upload asks")
+        }
     }
 
     private fun localPrimarySha(game: LibraryGame): String? = localPrimaryBytes(game)?.let { sha256Hex(it) }
@@ -2101,13 +2120,19 @@ internal class CloudSync(
      * that was copied into a newly chosen folder, can be from before the last download, and must not go up by itself.
      * Not when slot. knows that it was played here and is its latest: the unsent mark, and the mirror (which follows
      * every download, eject and restore).
+     *
+     * M1: nor is a file "changed here" when it is in another folder than the synced one was ([otherFolder]): with saves
+     * "with the ROMs" the first folder with the game counts, and another one can have an older save from before.
      */
     private fun oldCopy(location: SaveLocation, key: SaveKey, local: LocalCopy): Boolean {
         val entry = index.get(key) ?: return false
         val base = entry.cloudBaseSha ?: return false
-        if (local.sha == base || location.kind == SaveLocationKind.PRIVATE_ONLY) return false
+        if (local.sha == base) return false
         val unsent = marks.isUnsent(key.core, key.stem)
-        if (local.fallback) return !(unsent && entry.mirrorSha == local.sha)
+        val latest = unsent && entry.mirrorSha == local.sha
+        if (otherFolder(location, entry)) return !latest
+        if (location.kind == SaveLocationKind.PRIVATE_ONLY) return false
+        if (local.fallback) return !latest
         if (unsent || entry.mirrorSha != base) return false
         val own = File(location.privateDir, key.fileName)
         return try {
@@ -2115,6 +2140,16 @@ internal class CloudSync(
         } catch (e: IOException) {
             true // not known: ask
         }
+    }
+
+    /**
+     * Whether [location] is another folder than the one that held the base of [entry]. Of a base of 3.2.0 the folder can
+     * be unknown: only "with the ROMs" the update itself can have moved it.
+     */
+    private fun otherFolder(location: SaveLocation, entry: SaveIndexEntry): Boolean = when (val was = entry.cloudRoot) {
+        null -> false
+        SaveIndex.UNKNOWN_ROOT -> location.kind == SaveLocationKind.WITH_ROMS
+        else -> location.root.isNotEmpty() && was != location.root
     }
 
     /**
@@ -2243,6 +2278,8 @@ internal class CloudSync(
             )
             val skipRecord = action == FileAction.RECORD_BASE && base != null &&
                 base.cloudBaseSha == local?.sha && base.cloudEtag != null && base.cloudEtag == remote?.etag
+            // In sync in this folder: a change to the file here is one made here from now on.
+            if (skipRecord && local?.fallback == false) index.noteRoot(key, local.sha, location.root)
             if (skipRecord && fresh && key.ext == SaveKinds.PRIMARY_EXT) {
                 // Already in sync (this device holds exactly the synced save): nothing to hold back.
                 synchronized(retireLock) { if (!retired) marks.clearFresh(game.core, game.saveStem) }
@@ -2323,6 +2360,7 @@ internal class CloudSync(
             }
             plans.add(KeyPlan(key, local, remote, remoteFile, remoteSha, if (skipRecord) FileAction.NOTHING else action, reason, notes))
         }
+        if (run.games == 0) index.flushRoots() // a run of many games does it once, at its end
         val plan = GamePlan(game, location, plans)
         return if (guardStates) guardStates(plan, run) else plan
     }
@@ -2425,12 +2463,12 @@ internal class CloudSync(
             when (k.action) {
                 FileAction.NOTHING -> {}
                 FileAction.RECORD_BASE -> {
-                    recordBase(k.key, k.local!!.sha, k.remote?.etag)
+                    recordBase(k.key, k.local!!.sha, k.remote?.etag, plan.location.root)
                     run.report.recorded.add(k.key)
                 }
                 FileAction.PUSH_NEW, FileAction.PUSH, FileAction.LOCAL_WINS -> {
                     if (run.forLaunch) continue // uploads wait for the game's exit
-                    if (upload(game, k, run)) raced.add(k.key)
+                    if (upload(game, k, run, plan.location.root)) raced.add(k.key)
                 }
                 FileAction.PULL_NEW, FileAction.PULL, FileAction.REMOTE_WINS -> {
                     val file = download(k, run) ?: continue
@@ -2497,7 +2535,7 @@ internal class CloudSync(
     }
 
     /** Uploads one file and reports it. True when the server's copy changed since the plan: nothing was written. */
-    private fun upload(game: LibraryGame, k: KeyPlan, run: Run): Boolean {
+    private fun upload(game: LibraryGame, k: KeyPlan, run: Run, root: String): Boolean {
         if (k.action == FileAction.PUSH_NEW && k.remote == null) {
             // The listing may be minutes old: look once more right before creating.
             when (val again = statLookup(run.dav, k.key)) {
@@ -2513,7 +2551,7 @@ internal class CloudSync(
                 }
             }
         }
-        when (val r = push(k.key, k.local!!, k.remote, run.dav, versionsDone = false)) {
+        when (val r = push(k.key, k.local!!, k.remote, run.dav, versionsDone = false, root = root)) {
             PushResult.Ok -> {
                 run.report.pushed.add(k.key)
                 run.report.touched.add(game)
@@ -2601,12 +2639,13 @@ internal class CloudSync(
         run.report.problems++
     }
 
-    private fun recordBase(key: SaveKey, sha: String, etag: String?) {
+    /** [root]: the folder that has this content here; null when that can't be told. */
+    private fun recordBase(key: SaveKey, sha: String, etag: String?, root: String?) {
         val now = clock()
         // Under the retire lock: once retire() has returned no base is written for the old server.
         synchronized(retireLock) {
             if (retired) return
-            index.update(key) { it.copy(cloudBaseSha = sha, cloudEtag = etag, cloudSyncedAt = now) }
+            index.update(key) { it.copy(cloudBaseSha = sha, cloudEtag = etag, cloudSyncedAt = now, cloudRoot = root?.ifEmpty { null }) }
             // A (FRESH_START): both sides now hold the same main save: nothing left to hold back.
             if (key.ext == SaveKinds.PRIMARY_EXT) marks.clearFresh(key.core, key.stem)
         }
@@ -2682,7 +2721,7 @@ internal class CloudSync(
                 }
                 // H1: written to the folder, slot.'s older copy would pass for this device's save from then on.
                 if (oldCopy(location, game.key(primary), current.copy)) {
-                    return@call RestoreResult.Failed("${game.key(primary).fileName} is missing from the save folder")
+                    return@call RestoreResult.Failed("${game.key(primary).fileName} here is not the synced one")
                 }
                 files[primary] = current.copy.bytes
             }
@@ -2705,7 +2744,7 @@ internal class CloudSync(
                 for ((ext, p) in pulls) {
                     val key = game.key(ext)
                     if (key !in result.keys) continue
-                    recordBase(key, sha256Hex(p.bytes), p.etag)
+                    recordBase(key, sha256Hex(p.bytes), p.etag, location.root)
                     noteKnown(key, present = true)
                     run.report.pulled.add(key)
                     run.report.touched.add(game)
@@ -2754,7 +2793,7 @@ internal class CloudSync(
      * [versionsDone]) and then replaced only If-Match its etag; a new file is created only if it
      * still does not exist. 412 -> [PushResult.Raced]; the caller re-plans.
      */
-    private fun push(key: SaveKey, local: LocalCopy, remote: DavEntry?, client: WebDavApi, versionsDone: Boolean): PushResult {
+    private fun push(key: SaveKey, local: LocalCopy, remote: DavEntry?, client: WebDavApi, versionsDone: Boolean, root: String): PushResult {
         if (retired) return PushResult.Failed("the server account changed; not uploaded")
         val path = CloudLayout.file(key)
         val condition: PutCondition = if (remote == null) {
@@ -2788,7 +2827,7 @@ internal class CloudSync(
                 // G3: the base is recorded only once the server's copy is known to be this one.
                 when (val v = verify(path, local, etag, client)) {
                     is Verified.Ok -> {
-                        recordBase(key, local.sha, v.etag)
+                        recordBase(key, local.sha, v.etag, root)
                         noteKnown(key, present = true)
                         PushResult.Ok
                     }
@@ -2922,7 +2961,13 @@ internal class CloudSync(
      * Every library game against one listing per core folder. [changedOnly] ([syncChanged]): no listing of the
      * root (a missing core folder lists as empty), and a game nothing points at is not looked at.
      */
-    private fun runAll(library: LibraryIndex, run: Run, changedOnly: Boolean = false): SyncOutcome {
+    private fun runAll(library: LibraryIndex, run: Run, changedOnly: Boolean = false): SyncOutcome = try {
+        lookAtAll(library, run, changedOnly)
+    } finally {
+        index.flushRoots()
+    }
+
+    private fun lookAtAll(library: LibraryIndex, run: Run, changedOnly: Boolean): SyncOutcome {
         val remoteCores: Set<String>? = if (changedOnly) {
             null // not asked
         } else when (val r = run.dav.propfind(CloudLayout.ROOT, 1)) {

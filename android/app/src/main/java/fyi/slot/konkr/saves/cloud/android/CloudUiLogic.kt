@@ -607,7 +607,7 @@ internal object CloudUiText {
             ConflictReason.STATE_AHEAD ->
                 "differ. ${reasonText(c)} Your choice counts for the save state too."
             ConflictReason.OLD_COPY ->
-                "differ. The synced save is missing from your save folder and this is slot.'s own copy, which may be older."
+                "differ. The synced save is missing from this game's save folder, and this device's copy may be older."
         }
         // MANUAL_MODE's wording already asks for the choice.
         val question = if (c.reason == ConflictReason.MANUAL_MODE) "" else " Which one should be kept?"
@@ -627,7 +627,7 @@ internal object CloudUiText {
         ConflictReason.SIZE_CHANGED -> "The save changed size."
         ConflictReason.CONCURRENT -> "Another device changed the cloud copy while you played here."
         ConflictReason.STATE_AHEAD -> "One device played on from a save state since the last sync."
-        ConflictReason.OLD_COPY -> "The synced save is missing here; slot.'s own copy may be older."
+        ConflictReason.OLD_COPY -> "The synced save is missing here; this device's copy may be older."
     }
 
     /** ST4: [reasonText] of the question's own reason, which for STATE_AHEAD says who played on. */
@@ -1142,10 +1142,11 @@ internal class CloudMissingSave(
                 var recorded = false
                 if (recordBase) {
                     val now = clock()
+                    val root = locator.location(game)?.root?.ifEmpty { null }
                     for (key in r.keys) {
                         val f = fetched[key.ext] ?: continue
                         val sha = sha256Hex(f.bytes)
-                        index.update(key) { it.copy(cloudBaseSha = sha, cloudEtag = f.etag, cloudSyncedAt = now) }
+                        index.update(key) { it.copy(cloudBaseSha = sha, cloudEtag = f.etag, cloudSyncedAt = now, cloudRoot = root) }
                         recorded = true
                     }
                 }

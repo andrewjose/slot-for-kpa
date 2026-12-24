@@ -467,7 +467,7 @@ internal object CloudPages {
      */
     fun twoSaves(game: String, oldCopy: Boolean, answer: (LaunchAnswer) -> Unit) =
         SlotPage.question("cloud-launch-two-saves", "TWO VERSIONS OF THIS SAVE") {
-            body((if (oldCopy) "The synced save of $game is missing on this device. Starting now plays slot.'s own copy, which may be older. "
+            body((if (oldCopy) "The synced save of $game is missing on this device. Starting now plays this device's copy, which may be older. "
                 else "The save of $game on this device and the one in the cloud are different. Starting now plays this device's. ") +
                 "Both are kept until you choose. To choose first, go back: Library > Saves > Cloud Saves.")
             action("BACK") { answer(LaunchAnswer.BACK) }

@@ -398,6 +398,8 @@ internal class CloudAuto(
         lastEndMs = clock()
         env.starting(false)
         if (env.automatic) apply(policy.ended(r, full, progressed))
+        // MANUAL has no other occasion: the look for the saves of downloaded games came before the names were settled, say.
+        else if (r == Result.BUSY && front && env.wanted()) apply(AutoSyncPolicy.Next.In(AutoSyncPolicy.BUSY_MS))
         // Pressed in front, ended after slot was left: leaving sends what is unsent all the same ([onBackground]).
         if (r == Result.CANCELLED && front) halt()
         settled = r == Result.OK && !scheduled()
