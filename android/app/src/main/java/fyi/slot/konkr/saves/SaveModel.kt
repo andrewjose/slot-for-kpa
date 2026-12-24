@@ -6,7 +6,7 @@ import java.security.MessageDigest
  * One save file of one game, identified without a location: the core's save
  * folder name ("mGBA", "Geolith"; "" for a loose save beside a ROM), the save
  * stem ("Game" or "Game [1a2b3c4d]") and the lower-case extension without a
- * dot ("srm", "rtc", "nv", "mcr", "flash", "ngf").
+ * dot ("srm", "rtc", "nv", "mcr", "flash", "ngf", "sav").
  *
  * Equality is exact (case-sensitive): the same key always names the same
  * mirror/backup/index entry.
@@ -71,8 +71,8 @@ internal object SaveKinds {
     /** The SRAM extension; the file a game's candidate sha256 is taken from. */
     const val PRIMARY_EXT: String = "srm"
 
-    /** Every extension that is a save file for some core. */
-    val SAVE_EXTS: Set<String> = linkedSetOf("srm", "rtc", "nv", "mcr", "flash", "ngf")
+    /** Every extension that is a save file for some core ("sav" for Nestopia's Disk System games only). */
+    val SAVE_EXTS: Set<String> = linkedSetOf("srm", "rtc", "nv", "mcr", "flash", "ngf", "sav")
 
     /** Directory names (any case) that hold slot.'s or the user's own copies
      *  and are never scanned for saves. */
@@ -88,12 +88,13 @@ internal object SaveKinds {
         "Geolith" -> listOf("nv", "mcr")
         "Beetle NeoPop" -> listOf("flash")
         "RACE" -> listOf("ngf")
+        "Nestopia" -> listOf("sav") // a Disk System game's disk writes (NES carts have the .srm)
         else -> emptyList()
     }
 
     /**
      * The files that ARE a game's save, the first one it has being its main one: the SRAM, then the core's extras. The
-     * Neo Geo and Neo Geo Pocket cores write their extras only and no .srm. The clock (.rtc) is never one.
+     * Neo Geo and Neo Geo Pocket cores, and Nestopia for a Disk System game, write their extras only and no .srm. The clock (.rtc) is never one.
      */
     fun mainExts(core: String): List<String> = listOf(PRIMARY_EXT) + extraSaveExts(core)
 

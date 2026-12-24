@@ -93,7 +93,8 @@ internal class LibraryIndex(val copies: List<LibraryGame>) {
     fun matchLoose(fileName: String): LooseMatch? {
         val name = SaveKinds.parseName(fileName) ?: return null
         val lower = name.stem.lowercase()
-        val hits = bySaveStem[lower].orEmpty().ifEmpty { byRomStem[lower].orEmpty() }
+        fun uses(game: LibraryGame) = name.ext in SaveKinds.extsFor(game.core) // other emulators' .sav files are none of slot.'s
+        val hits = bySaveStem[lower].orEmpty().filter(::uses).ifEmpty { byRomStem[lower].orEmpty().filter(::uses) }
         if (hits.isEmpty()) return null
         return LooseMatch(name.stem, name.ext, games(hits))
     }

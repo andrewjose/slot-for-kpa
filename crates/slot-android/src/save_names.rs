@@ -1069,7 +1069,7 @@ mod tests {
 
     #[test]
     fn the_extra_save_files_of_every_core_come_along() {
-        for (core, exts) in [("Geolith", vec!["nv", "mcr"]), ("Beetle NeoPop", vec!["flash"]), ("RACE", vec!["ngf"])] {
+        for (core, exts) in [("Geolith", vec!["nv", "mcr"]), ("Beetle NeoPop", vec!["flash"]), ("RACE", vec!["ngf"]), ("Nestopia", vec!["sav"])] {
             let dir = dir();
             let root = dir.path();
             let family = family(core);

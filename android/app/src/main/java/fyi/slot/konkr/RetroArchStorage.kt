@@ -41,7 +41,8 @@ internal object RetroArchStorage {
         val rtcLocal: File,
         /** Files a core keeps beside the SRAM: Geolith's MVS NVRAM and
          *  memory card (Game.nv, Game.mcr), the Neo Geo Pocket cores' flash
-         *  (Beetle NeoPop Game.flash, RACE Game.ngf). */
+         *  (Beetle NeoPop Game.flash, RACE Game.ngf), Nestopia's Disk
+         *  System writes (Game.sav). */
         val extraLocals: List<File>,
         val stateDefaultLocal: File,
         val manualExportPrefix: File,
@@ -60,6 +61,7 @@ internal object RetroArchStorage {
         "Geolith" -> listOf("nv", "mcr")
         "Beetle NeoPop" -> listOf("flash")
         "RACE" -> listOf("ngf")
+        "Nestopia" -> listOf("sav")
         else -> emptyList()
     }
 
@@ -301,7 +303,7 @@ internal object RetroArchStorage {
         else "$name.folder-${folderStamp()}"
 
     private fun isExtraSave(name: String) =
-        name.endsWith(".nv") || name.endsWith(".mcr") || name.endsWith(".flash") || name.endsWith(".ngf")
+        name.endsWith(".nv") || name.endsWith(".mcr") || name.endsWith(".flash") || name.endsWith(".ngf") || name.endsWith(".sav")
 
     private fun folderStamp(): String = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT)
         .format(java.util.Date())
@@ -2059,7 +2061,7 @@ internal object RetroArchStorage {
         if (states) Regex(".+\\.state(\\.auto|[1-9])?(\\.png)?").matches(name)
         else name.endsWith(".srm") || name.endsWith(".rtc") ||
             name.endsWith(".nv") || name.endsWith(".mcr") ||
-            name.endsWith(".flash") || name.endsWith(".ngf")
+            name.endsWith(".flash") || name.endsWith(".ngf") || name.endsWith(".sav")
 
     /** `accept(core folder, file name)` leaves a file out of the transfer
      *  (a folder of one system's own takes only that system's files). */

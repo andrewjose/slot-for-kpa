@@ -234,6 +234,8 @@ internal data class StateMeta(
  *    `"slot-save-set 1\n" + "<ext>=<sha256 of that file, or none>\n"` for each of `srm` and the
  *    core's extras sorted by extension (`flash`,`srm` / `mcr`,`nv`,`srm` / `ngf`,`srm`). None
  *    of the files present (or all empty): [StateMeta.NO_SAVE].
+ *  - Nestopia writes the one (.srm, a cartridge) or the other (.sav, a disk): without a .sav it is as for a core with
+ *    only `.srm`, so what was written before slot. knew the .sav still matches.
  *  - `.rtc` is never part of it: it is the real-time clock, rewritten with wall-clock data on
  *    every run, not progress; with it no state would ever pair on another device.
  *  - A file that exists but cannot be read makes the whole hash unknown (null / [UNREADABLE]):
@@ -258,7 +260,7 @@ internal object StatePairing {
     /** The same from the sha256 of each file (missing key or null: no such file, or an empty one). */
     fun combineShas(core: String, shas: Map<String, String?>): String {
         val exts = exts(core)
-        if (exts.size == 1) return shas[SaveKinds.PRIMARY_EXT] ?: StateMeta.NO_SAVE
+        if (exts.size == 1 || (core == "Nestopia" && shas["sav"] == null)) return shas[SaveKinds.PRIMARY_EXT] ?: StateMeta.NO_SAVE
         val parts = exts.map { ext -> ext to shas[ext] }
         if (parts.all { it.second == null }) return StateMeta.NO_SAVE
         val text = buildString {
@@ -3405,7 +3407,8 @@ internal class CloudStates(
             val quick = dav.withTimeouts(DavTimeouts(2_000, 2_000, 4_000L))
             val meta = (quick.get(StateLayout.meta(game.core, game.saveStem), StateLimits.MAX_META_BYTES) as? DavOk)
                 ?.value?.bytes?.let { StateMeta.parse(it) } ?: return CopyInfo(null, null)
-            val paired = remoteSaveSha != null && StatePairing.exts(game.core).size == 1 && meta.save == remoteSaveSha
+            val paired = remoteSaveSha != null &&
+                StatePairing.combineShas(game.core, mapOf(SaveKinds.PRIMARY_EXT to remoteSaveSha)) == remoteSaveSha && meta.save == remoteSaveSha
             if (!paired) return CopyInfo(null, null)
             val png = (quick.get(StateLayout.picture(game.core, game.saveStem, meta.sha256), StateLayout.MAX_PICTURE_BYTES) as? DavOk)
                 ?.value?.bytes?.takeIf { it.isNotEmpty() }

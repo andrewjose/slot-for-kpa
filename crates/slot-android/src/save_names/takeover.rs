@@ -22,7 +22,7 @@ use slot_store::{atomic_write, format_stamp, Core, Platform, RING_MAX};
 use super::{by_rule, coded, decide, old_answer, private_id, same_family, with_folder, write, render, Tables, FILE};
 use crate::moved_files::{join_links, rom_id, Index};
 
-const EXTS: [&str; 6] = ["srm", "rtc", "nv", "mcr", "flash", "ngf"];
+const EXTS: [&str; 7] = ["srm", "rtc", "nv", "mcr", "flash", "ngf", "sav"];
 /// The library as 3.2.0 left it; the first scan replaces it. A title in it says what the game was last called.
 const LIBRARY: &str = "rom-library-cache-v1.json";
 
