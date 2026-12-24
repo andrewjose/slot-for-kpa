@@ -27,7 +27,7 @@ Details: `docs/save-names.md`.
 ### Cloud Saves
 
 - **Fixed: Neo Geo and Neo Geo Pocket saves come down from the cloud.** They were uploaded, but another device (or a fresh one) never got them, and Save Backups could not put them back.
-- **Fixed: after a crash or an empty battery in the middle of a game,** a newer save from another device could be replaced without a question. slot. now brings the save of the interrupted game to your save folder first and asks which of the two to keep. The same when you choose "Resume where you left off" over a downloaded save.
+- **Fixed: after a crash or an empty battery in the middle of a game,** a newer save from another device could be replaced without a question. slot. now brings the save of the interrupted game to your save folder first and asks which of the two to keep. The same when you choose "Resume where you left off" over a downloaded save. When no other device played on, nothing is asked and the save goes up.
 - **Back in a game you left loaded** while you played it on elsewhere: the game pauses and slot. asks. **Eject and Use That One** gets the other device's save and resume point (this one's go to backups); **Keep Playing Here** changes nothing, and slot. asks after you eject. This works in Manual too, without save states, and when the network comes back a little later.
 - The clock file (`.rtc`) goes with its save and is never asked about by itself.
 - Nestopia: the saves of Disk System games (`.sav`) are now copied to the save folder, backed up, exported and synced.
@@ -63,7 +63,7 @@ Details: `docs/saves-export-backups.md`, section 5.
 - A game you did not touch still follows the PC by itself.
 - When you keep both, this device's copy is uploaded only after you allowed uploads for that system. In a system where you chose "Keep on this device only" it stays on the device.
 - **Files of other emulators are not synced as ROMs:** saves and memory cards (`.sav`, `.eep`, `.sra`, `.mcd`, ...), states (`.ss1`, `.st0`, ...), cheats, patches (`.ips`, `.bps`, `.xdelta`, ...), `SAVEDATA/` and `PPSSPP_STATE/`. Copies already on the PC stay there. A `!` rule brings a kind back.
-- **A big ROM patched on the PC without changing its size is found** (over 64 MB). This works from the first check after the update on, for changes made after it.
+- **A big ROM that got a new date on the PC is listed under Needs You** (over 64 MB, same size, no difference found). slot. can't tell a patched file from one that was only copied to another drive, so it downloads nothing by itself: moving your library does not make every device fetch it again. If you patched the game, use Get in the Server Library; it keeps its name and its save. When slot. does see other content and you did not touch the game here, it still updates by itself. This works for changes made after the first check with this version.
 - **Sync This System** reads the server's list again when it is older than five minutes, and stops when it can't. Get still works with an old list.
 - Server: temp files left by a killed upload are removed at the next start.
 

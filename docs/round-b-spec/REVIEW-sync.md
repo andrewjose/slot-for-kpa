@@ -17,4 +17,17 @@ Explanation at three levels: `../cloud-saves.md`, section 12. Steps to try: `PLA
 
 Found on the way and fixed: a restored or downloaded `.nv`, `.mcr`, `.flash` or `.ngf` could be undone by slot.'s older resume point; a sync that got only one of a game's files installed that one alone.
 
-Before a wipe of the devices (not code): run Clean Up Save Names on each, Sync Now until nothing is owed, no question is open, and no coded names are left on the server. Do not put an older copy of the server's data folder back under the same address.
+Before a wipe of the devices (not code): run Clean Up Save Names on each, **start and eject once every game that was in two All Systems folders ("Game (folder)" in 3.2.0)** (until then its latest save can be in slot.'s own storage only, and since N1 Cloud Saves does not list it as waiting), Sync Now until nothing is owed, no question is open, and no coded names are left on the server. Do not put an older copy of the server's data folder back under the same address.
+
+## Second review (a04f935a..7a1f4333)
+
+| Finding | What it was | Status |
+|---|---|---|
+| N1 | A taken-over save counted as "not in the save folder yet" until its first launch | fixed (`RetroArchStorage.ownNewer`; `OwnNewerTest`) |
+| N2 | New file dates on the PC made every device download every ROM over 64 MiB again | fixed: listed under Needs You, only Get fetches (`RomReviewFixTest`; `../rom-sync.md` D11) |
+| N3 | After a crash the next launch called this device's newer save "may be older" | fixed: the save that is copied back is marked unsent (`CloudSyncReviewTest.a1...`, now with the mirror at the base as on a device) |
+| N4 | "Played on another device" could come up over a game that was still starting | fixed (`LaunchWindow.over`) |
+| N5 | Opaque ETags: own sleep upload taken for another device's | **known limit** (`../cloud-saves.md` 12.4) |
+| N6 | Needs You has no "leave it like this" | **known limit** (`../rom-sync.md` D11) |
+| N7 | The extra save files were compared by time, not by the exact mark | fixed (`OwnNewerTest`) |
+| N8 | A sync in the moment before the export lifts the "goes on from another save" mark | **known limit** (`../cloud-saves.md` 12.4) |

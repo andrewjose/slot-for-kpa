@@ -147,12 +147,19 @@ PART 3B: SAVE SYNC REVIEW (A and B both on this build, Automatic, one server)
          On A open slot., let it sync, look at Library > Saves > Cloud Saves.
          Expect: nothing is downloaded over A's; the game waits there with "The
          newest save isn't in your save folder yet". Start it on A.
-         Expect: "Two Versions of This Save" BEFORE it starts. START WITH THIS
+         Expect: "Two Versions of This Save" BEFORE it starts, and it says that
+         both changed, NOT that this device's copy "may be older". START WITH THIS
          DEVICE'S: A's save from before the crash. Eject: Choose a Save. B's
          save must still be in the cloud until you answer.
 [ ] 18d. The same crash with nothing played on B.
-         Expect: no question. The game starts where the last in-game save was,
-         and goes up after the eject.
+         Expect: no question, above all not "may be older". The game starts where
+         the last in-game save was, and goes up after the eject.
+[ ] 18d2. A game from step 1b (two All Systems folders), after the update and
+         BEFORE you start it: Library > Saves > Cloud Saves.
+         Expect: it does not wait there with "The newest save isn't in your save
+         folder yet", and Sync Now ends with nothing owed.
+         CAREFUL: its newest save may still be only inside slot. Before you wipe
+         a device, start and eject every such game once, then Sync Now.
 [ ] 18e. LEFT LOADED. On A start a game, put A to sleep in the game. Play the
          game on B, save, eject, let it sync. Wake A.
          Expect: within a few seconds the game pauses on "Played on Another
@@ -168,6 +175,9 @@ PART 3B: SAVE SYNC REVIEW (A and B both on this build, Automatic, one server)
          save), and once with a GBA game and Share GBA Saves on. Expect: the
          page each time. In Manual, Eject and Use That One works too.
 [ ] 18i. Again, press B on the page. Expect: the game stays in its menu.
+[ ] 18i2. Start a game while the server is slow or Tailscale is off, leave slot.
+         during the check and come back. Expect: only the launch's own pages,
+         never "Played on Another Device" over a game that is still starting.
 [ ] 18j. CLOCK. A game with a clock (Pokemon Gold, Silver, Crystal, Ruby): open
          and eject it on both devices offline, save in the game on one only.
          Go online. Expect: no question; both have that save.
@@ -220,7 +230,7 @@ PART 4C: A ROM THAT DIFFERS ON THE HANDHELD AND ON THE PC
 
 [ ] 21i. Use a hack that is synced, its system on Auto-sync. On the handheld put
          another build of it over the file, same name. Check Now.
-         Expect: "1 game differs on the server". The file keeps its name and
+         Expect: "1 game may differ on the server". The file keeps its name and
          plays with its save. Library > ROM Sync > Sync Settings > Needs You (1)
          lists it. No "(from <device>)" file anywhere.
 [ ] 21j. Tap it (Server Library opens), pick the game, Get.
@@ -229,8 +239,20 @@ PART 4C: A ROM THAT DIFFERS ON THE HANDHELD AND ON THE PC
 [ ] 21k. Replace a hack in the PC's ROM folder instead, Check Now.
          Expect: the handheld gets it by itself, same save.
 [ ] 21l. A PSP or PS2 .iso over 64 MB: Check Now once, then patch it on the PC
-         (same size), wait two minutes, Check Now. Expect: it downloads again,
-         once. A second Check Now downloads nothing.
+         (same size), wait two minutes, Check Now.
+         Expect: "1 game may differ on the server", NOTHING downloads (also with
+         Auto-sync). Needs You: "has a new date on the PC and may have changed;
+         Get downloads it again". Server Library, that game, Get: it downloads
+         once and keeps its name and save, and is gone from Needs You. A second
+         Check Now says and downloads nothing.
+         If the patch hit one of the places slot. compares, it downloads by
+         itself, as in 21k. That is right too.
+[ ] 21l2. The same .iso, but only give it a new date (copy it to another folder
+         and back, or in PowerShell: (gi "Game.iso").LastWriteTime = Get-Date).
+         Expect: the same row in Needs You and no download.
+         Before you move the PC's library to another drive or to Unraid, keep the
+         file dates (robocopy /COPY:DAT /DCOPY:T, or rsync -a). Otherwise every
+         big game gets such a row.
 [ ] 21m. Put a file Test.sav beside your GBA ROMs, Check Now.
          Expect: it is not uploaded and not counted as "new here".
 [ ] 21n. Server Library in airplane mode, Sync This System.
