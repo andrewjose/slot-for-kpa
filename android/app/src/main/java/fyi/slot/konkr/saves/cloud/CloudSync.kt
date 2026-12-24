@@ -1729,6 +1729,78 @@ internal class CloudSync(
         }
     }
 
+    /**
+     * S1: another device changed the save of a game that is loaded here. [id] names what the cloud has now, [device] made
+     * it (null: not known), [savedMs] is when it arrived on the server (0: not known).
+     */
+    data class MovedOn(val id: String, val device: String?, val savedMs: Long)
+
+    /**
+     * S1: slot came back with [game] still loaded: whether its save in the cloud is another one than this device last
+     * synced or saw at the launch; null: no. One request, and one more for the name of the device when it is. In every
+     * mode; it needs no lock, writes nothing and asks nothing. A clock does not count.
+     */
+    fun movedOn(game: LibraryGame): DavResult<MovedOn?> {
+        if (retired || isFirstSync() || !CloudLayout.syncable(game.primaryKey) || !index.synced(game)) return DavOk(null)
+        if (paused(game)) return DavOk(null)
+        if (marks.isFresh(game.core, game.saveStem)) return DavOk(null) // started without the synced save: the eject asks
+        val client = dav.withTimeouts(DavTimeouts(5_000, 5_000, 8_000L))
+        val there = when (val r = lookAtSave(client, game)) {
+            is DavOk -> r.value
+            is DavFailure -> return r
+        }
+        val moved = there.filter { (key, entry) ->
+            val base = index.get(key)
+            entry.size in 1..SaveKinds.MAX_SAVE.toLong() && (base == null || !remoteMatchesBase(entry, base)) &&
+                !(entry.etag != null && seenAtLaunch[key]?.let { CloudLayout.sameEtag(it, entry.etag) } == true) &&
+                CloudLayout.shaFromEtag(entry.etag).let { it == null || it != localSha(game, key) }
+        }
+        if (moved.isEmpty()) return DavOk(null)
+        // Who replaced the last one: its copy in _versions has the name of the device that made the new one.
+        val device = (client.propfind(CloudLayout.versionsDir(game.primaryKey), 1) as? DavOk)?.value
+            ?.let { list -> moved.keys.flatMap { CloudCopies.versions(it, list) }.maxByOrNull { it.savedMs }?.device }
+            ?.takeIf { it != device() }
+        return DavOk(MovedOn(moved.entries.joinToString(" ") { (k, e) -> "${k.path}=${e.etag ?: e.mtime}" }, device, moved.values.maxOf { it.mtime }))
+    }
+
+    /**
+     * S1: the player chose the cloud's save of [game] over the one here, right after its eject: what the cloud has of it now
+     * replaces this device's, which goes to Save Backups. In every mode. Nothing is written on the server.
+     */
+    fun takeCloud(game: LibraryGame): ResolveResult {
+        if (retired) return ResolveResult.Failed("the server account changed")
+        if (isPlaying()) return ResolveResult.Failed("a game is running")
+        if (paused(game)) return ResolveResult.Failed("the save of this session isn't in the save folder")
+        if (!tryLock(EXIT_LOCK_WAIT_MS)) return ResolveResult.Failed("a sync is running")
+        try {
+            val exits = exits(game)
+            val run = Run(dav, forLaunch = false)
+            val plan = planGame(game, run, { statLookup(dav, it) }, guardStates = false, answered = Side.CLOUD)
+            if (plan == null || run.report.problems > 0) {
+                return ResolveResult.Failed(run.report.errors.firstOrNull() ?: stoppedText() ?: "the save could not be read")
+            }
+            val taken = plan.keys.filter { it.remote != null && it.remote.size != 0L && it.action != FileAction.NOTHING && it.action != FileAction.RECORD_BASE }
+            if (taken.isNotEmpty()) resolveToCloud(plan, taken, keepBoth = false, run).let { if (it != ResolveResult.Done) return it }
+            for (k in plan.keys) {
+                if (k.action == FileAction.RECORD_BASE) recordBase(k.key, k.local!!.sha, k.remote?.etag, plan.location.root)
+                if (k in taken || k.action == FileAction.RECORD_BASE || k.action == FileAction.NOTHING) forget(k.key)
+            }
+            if (questionsOf(game).isEmpty()) {
+                if (saveSynced(game)) {
+                    marks.clearStale(game.core, game.saveStem)
+                    marks.clearFresh(game.core, game.saveStem)
+                }
+                clearUnsentIfSynced(game, exits)
+            }
+            log("cloud: ${game.title}: the cloud's save was taken after the eject")
+            return ResolveResult.Done
+        } catch (e: Exception) {
+            return ResolveResult.Failed(e.javaClass.simpleName)
+        } finally {
+            lock.unlock()
+        }
+    }
+
     private fun whyOf(failure: DavFailure): NotCheckedWhy = when (failure) {
         is DavFailure.Network, is DavFailure.Tls -> NotCheckedWhy.UNREACHABLE
         else -> NotCheckedWhy.ERROR

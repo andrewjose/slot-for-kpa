@@ -504,6 +504,27 @@ class CloudUiLogicTest {
         assertTrue(next.finish {})
     }
 
+    @Test fun aLookAtALoadedGameThatReachedNobodyComesAgainWithTheNetwork() {
+        var now = 1_000L
+        val look = ResumeLook { now }
+        assertNull(look.again())
+        assertTrue(look.begin())
+        assertFalse("one at a time", look.begin())
+        assertNull(look.again())
+        look.ended(reached = false)
+        assertEquals(ResumeLook.AGAIN_MS, look.again())
+        now += 60_000
+        assertEquals(0L, look.again())
+        assertTrue(look.begin())
+        look.ended(reached = true)
+        assertNull(look.again())
+        look.keep("a")
+        assertTrue(look.isKept("a"))
+        assertFalse(look.isKept("b"))
+        look.begin(); look.ended(reached = false); look.over()
+        assertNull("the game is gone", look.again())
+    }
+
     @Test fun aLaunchThatIsNotLookedAtIsNotedFirst() {
         for (shared in listOf(false, true)) for (paused in listOf(false, true)) for (uncopied in listOf(false, true)) {
             var noted = 0

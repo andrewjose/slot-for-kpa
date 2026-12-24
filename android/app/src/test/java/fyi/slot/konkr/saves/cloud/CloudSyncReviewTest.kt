@@ -415,6 +415,84 @@ class CloudSyncReviewTest {
         assertEquals("Disk", index.matchLoose("Disk.sav")!!.games.single().saveStem)
     }
 
+    // --- S1: a game that stayed loaded while another device played on ----------------------------------------
+
+    private fun Device.movedOn(g: LibraryGame = game) = (sync.movedOn(g) as DavOk).value
+
+    @Test fun s1ANewerSaveInTheCloudIsSeenWithoutAStateAndInEveryMode() {
+        for ((core, file, ext) in extrasOnly + Triple("mGBA", "Zelda.gba", "srm")) for (byHand in listOf(false, true)) {
+            val (dev, g) = synced(core, file, ext)
+            dev.manual = byHand
+            if (!byHand) dev.sync.launchCheck(g, waitForCloud = true)
+            dev.playing = true
+            assertNull(dev.movedOn(g))
+            dev.remote("SAVE-2", g = g, ext = ext)
+            dev.dav.seed("slot-saves/_versions/$core/${g.saveStem}/20270115-080100-Odin.$ext", "SAVE-1".toByteArray(), dev.now)
+            dev.dav.clearLog()
+            val moved = dev.movedOn(g)!!
+            assertEquals("Odin", moved.device)
+            assertEquals(dev.now, moved.savedMs)
+            assertTrue("${dev.dav.methods()}", dev.dav.methods().none { it == "PUT" || it == "COPY" || it == "GET" })
+            assertEquals("the same answer names the same save", moved.id, dev.movedOn(g)!!.id)
+            // KEEP PLAYING HERE: the eject asks as before, and nothing is replaced.
+            dev.local("SAVE-3", g = g, ext = ext)
+            dev.playing = false
+            assertEquals(1, dev.done(dev.sync.syncGame(g)).conflicts.size)
+            assertEquals("SAVE-2", dev.remoteText(g, ext))
+            // EJECT AND USE THAT ONE.
+            assertEquals(ResolveResult.Done, dev.sync.takeCloud(g))
+            assertEquals("SAVE-2", dev.localText(g, ext))
+            assertTrue(dev.backups.list(g).any { String(dev.backups.read(it.id)!!.getValue(ext)) == "SAVE-3" })
+            assertTrue(dev.sync.pendingConflicts().isEmpty())
+            assertNull(dev.sync.stateHold(g, waitMs = 0))
+            assertNull(dev.movedOn(g))
+        }
+    }
+
+    @Test fun s1WhatTheLaunchAlreadySaidIsNotSaidAgain() {
+        val dev = Device()
+        dev.establish("SAVE-1")
+        dev.now += 60_000
+        dev.local("SAVE-A"); dev.remote("SAVE-B")
+        assertTrue(dev.sync.launchCheck(dev.game, waitForCloud = true) is LaunchCheck.Asks) // started with this device's
+        dev.playing = true
+        assertNull(dev.movedOn())
+        dev.remote("SAVE-C") // and played on once more
+        assertNotNull(dev.movedOn())
+    }
+
+    @Test fun s1WithoutAnAnswerFromTheServerNothingIsClaimed() {
+        val dev = Device()
+        dev.establish("SAVE-1")
+        dev.playing = true
+        dev.remote("SAVE-2")
+        dev.dav.networkDown = true
+        assertTrue(dev.sync.movedOn(dev.game) is DavFailure)
+        dev.dav.networkDown = false
+        assertNotNull(dev.movedOn())
+        dev.pausedSet.add("mGBA/Game")
+        assertNull(dev.movedOn())
+        // A clock alone is no progress.
+        val d2 = Device()
+        d2.local("clock 0", ext = "rtc")
+        d2.establish("SAVE-1")
+        d2.remote("clock B", ext = "rtc")
+        assertNull(d2.movedOn())
+    }
+
+    @Test fun s1AFailedDownloadAfterTheEjectLosesNothing() {
+        val dev = Device()
+        dev.establish("SAVE-1")
+        dev.now += 60_000
+        dev.remote("SAVE-2"); dev.local("SAVE-3")
+        dev.dav.fail = { method, _ -> if (method == "GET") DavFailure.Network("cut") else null }
+        assertTrue(dev.sync.takeCloud(dev.game) is ResolveResult.Failed)
+        assertEquals("SAVE-3", dev.localText())
+        assertEquals("SAVE-2", dev.remoteText())
+        dev.dav.fail = { _, _ -> null }
+        assertEquals(1, dev.done(dev.sync.syncGame(dev.game)).conflicts.size) // asked as after any eject
+    }
+
     // --- D1: a new clock is no new save ----------------------------------------------------------------------
 
     @Test fun d1ADownloadOfTheClockAloneDoesNotTouchTheSave() {

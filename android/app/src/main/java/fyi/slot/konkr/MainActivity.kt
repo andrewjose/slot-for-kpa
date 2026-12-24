@@ -388,7 +388,9 @@ open class MainActivity : Activity() {
     private val cloudUi by lazy {
         CloudUi(this, gameLoader, uiHandler,
             { launchBusy() },
-            saveUi)
+            saveUi,
+            pauseGame = { pause -> nativeAudioFocus(if (pause) 1 else 2) },
+            ejectGame = { nativeExitGame() })
     }
 
     /** ROM Sync (WP-12): the settings page, the Server Library entry, Clean Up ROMs, the hooks and the status icon. */

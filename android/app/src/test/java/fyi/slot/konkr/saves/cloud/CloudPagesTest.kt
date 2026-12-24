@@ -348,6 +348,21 @@ class CloudPagesTest {
             "BACK" to CloudPages.LaunchAnswer.BACK, "OPEN TAILSCALE" to CloudPages.LaunchAnswer.TAILSCALE)
     }
 
+    @Test fun thePageOfAGameThatWasPlayedOnElsewhere() {
+        fun page(device: String?, time: String) = CloudPages.movedOn("Zelda", device, time) { done.add("$it") }
+        val p = page("Odin", "2026-12-23 10:10")
+        assertEquals("PLAYED ON ANOTHER DEVICE", p.title)
+        assertEquals("Odin played Zelda on since you left it here (2026-12-23 10:10). The game that is loaded is the older one. " +
+            "If you eject, start it again to go on from the other one; this device's save goes to Save Backups. " +
+            "If you keep playing, nothing is replaced, and slot. asks which one to keep after you eject.", p.content().body)
+        assertTrue(page(null, "").content().body!!.startsWith("Another device played Zelda on since you left it here. The game"))
+        for ((label, answer) in listOf("EJECT AND USE THAT ONE" to "EJECT", "KEEP PLAYING HERE" to "KEEP")) {
+            done.clear()
+            press(p, label)
+            assertEquals(listOf(answer), done)
+        }
+    }
+
     @Test fun theLaunchPagesOfASaveState() {
         fun missing(why: StateLaunch.Missing, device: String? = "Odin", made: Long = 5L, cause: String = "") =
             CloudPages.stateNotHere(StateLaunch.NotHere(game, why, device, made, "k"), cause, t, say)

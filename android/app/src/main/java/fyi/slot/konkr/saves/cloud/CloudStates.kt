@@ -1913,11 +1913,11 @@ internal class CloudStates(
 
     /**
      * ST9: slot came back with [game] still loaded: the state another device made since, or null. One stat (and the
-     * sidecar when it shows another state); nothing is downloaded. The eject asks.
+     * sidecar when it shows another state); nothing is downloaded. In MANUAL too (S1). The player is asked, or the eject asks.
      */
     fun movedOn(game: LibraryGame): StateMeta? {
         try {
-            if (gate(automatic = true) != null || !StateLayout.syncable(game) || paused(game)) return null
+            if (gate(automatic = false) != null || !StateLayout.syncable(game) || paused(game)) return null
             val client = dav.withTimeouts(StateLimits.ANNOUNCE)
             val base = index.base(game.core, game.saveStem)
             val entry = client.stat(StateLayout.file(game.core, game.saveStem)).valueOrNull() ?: return null
@@ -3248,6 +3248,21 @@ internal class CloudStates(
             return StateResolve.Failed(e.javaClass.simpleName)
         } finally {
             lock.unlock()
+        }
+    }
+
+    /**
+     * S1: the player chose the cloud's moment of [game] over this device's, right after the eject; [CloudSync.takeCloud] has
+     * put its save here. The usual run, and its question about the eject state answered with the cloud's.
+     */
+    fun takeCloud(game: LibraryGame): kotlin.Pair<StateReport, StateResolve> {
+        val r = syncAll(LibraryIndex(listOf(game)), automatic = false)
+        r.notRun?.let { return r to StateResolve.Failed(it) }
+        val q = questions().firstOrNull { it.core == game.core && it.stem == game.saveStem }
+        return r to when {
+            q != null -> resolveQuestion(game, q, keepCloud = true)
+            r.errors.isNotEmpty() -> StateResolve.Failed(r.errors.first())
+            else -> StateResolve.Done
         }
     }
 

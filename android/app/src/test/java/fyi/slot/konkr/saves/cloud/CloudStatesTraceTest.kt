@@ -564,6 +564,55 @@ class CloudStatesTraceTest {
         assertEquals(ConflictReason.STATE_AHEAD, a.sync.pendingConflicts().single().reason)
     }
 
+    /** S1: A comes back with the game loaded, B played on (and saved in the game, or only made a state): EJECT AND USE THAT ONE. */
+    @Test fun s1EjectAndUseThatOneTakesTheOthersSaveAndState() = rows {
+        for (bSaves in listOf(true, false)) for (aSaves in listOf(true, false)) for (sent in listOf(true, false)) for (byHand in listOf(true, false)) {
+            val what = "B saves $bSaves, A saves $aSaves, A's sleep sent $sent, manual $byHand"
+            val g = testGame("Zelda $bSaves $aSaves $sent $byHand.gba", "mGBA")
+            val a = Device("A", listOf(g))
+            val b = Device("B", listOf(g))
+            a.eject("S0", "T0", g); tick()
+            b.comeBack(); b.playing = true; tick()
+            a.manual = byHand
+            a.playing = true
+            // A goes to sleep in the game; B plays on.
+            a.write(if (aSaves) "S1" else null, "T1", g)
+            a.engine.noteEject(g, stateWritten = true, asleep = true)
+            a.sync.noteUnsent(g)
+            if (sent && !byHand) { a.sync.pushSnapshot(g); a.engine.pushSnapshot(g); tick(); b.playing = false; b.comeBack(); b.playing = true }
+            tick()
+            b.eject(if (bSaves) "S2" else null, "T2", g)
+            if (b.sync.pendingConflicts().isNotEmpty()) throw AssertionError("$what: ${b.sync.pendingConflicts()}")
+            assertEquals(what, "T2", dav.text("slot-saves/_states/mGBA/${g.saveStem}.state.auto"))
+            tick()
+            // A is back: both looks need no lock and write nothing.
+            val before = dav.requests.size
+            val moved = (a.sync.movedOn(g) as DavOk).value
+            assertEquals(what, bSaves, moved != null)
+            assertEquals(what, "B", a.engine.movedOn(g)!!.device)
+            assertTrue(dav.requests.drop(before).none { it.startsWith("PUT") || it.startsWith("COPY") })
+            // The eject by itself replaces nothing of B's.
+            val cloudSave = dav.text("slot-saves/mGBA/${g.saveStem}.srm")
+            a.eject(null, "T1b", g)
+            assertEquals(what, cloudSave, dav.text("slot-saves/mGBA/${g.saveStem}.srm"))
+            assertEquals(what, "T2", dav.text("slot-saves/_states/mGBA/${g.saveStem}.state.auto"))
+            // Then the other one is put in place.
+            assertEquals(what, ResolveResult.Done, a.sync.takeCloud(g))
+            val (r, answer) = a.engine.takeCloud(g)
+            assertEquals("$what $r ${r.errors} ${r.skipped}", CloudStates.StateResolve.Done, answer)
+            assertEquals(what, cloudSave, a.save(g))
+            assertEquals(what, "T2", a.state(g))
+            assertTrue(what, "T1b" in a.backups)
+            assertTrue(what, a.sync.pendingConflicts().isEmpty() && a.engine.questions().isEmpty())
+            assertFalse(what, a.sync.isUnsent(g))
+            // And nothing of A's goes over it later.
+            a.sync.syncAll(LibraryIndex(listOf(g)))
+            a.engine.syncAll(LibraryIndex(listOf(g)), automatic = false)
+            assertEquals(what, cloudSave, dav.text("slot-saves/mGBA/${g.saveStem}.srm"))
+            assertEquals(what, "T2", dav.text("slot-saves/_states/mGBA/${g.saveStem}.state.auto"))
+        }
+    }
+
     @Test fun e1ASnapshotLeavesNoKeptCopyAndAnythingElseDoes() = rows {
         val (a, _) = pair()
         fun kept() = dav.paths("slot-saves/_states/").filter { ".a-" in it && it.endsWith(".state") }.map { dav.text(it) }.toSet()

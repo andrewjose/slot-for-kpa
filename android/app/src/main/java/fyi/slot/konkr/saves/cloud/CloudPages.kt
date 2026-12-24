@@ -483,6 +483,22 @@ internal object CloudPages {
             action("START WITH THIS DEVICE'S") { answer(LaunchAnswer.START) }
         }
 
+    enum class ResumeAnswer { EJECT, KEEP }
+
+    /**
+     * S1: slot came back with [game] loaded, and another device played it on since. [time]: when, "" when that is not
+     * known. The game is paused under it. Nothing is replaced before the player has chosen, here or after the eject.
+     */
+    fun movedOn(game: String, device: String?, time: String, answer: (ResumeAnswer) -> Unit) =
+        SlotPage.question("cloud-resume-moved-on", "PLAYED ON ANOTHER DEVICE") {
+            body("${device?.ifBlank { null } ?: "Another device"} played $game on since you left it here" +
+                (if (time.isEmpty()) "" else " ($time)") + ". The game that is loaded is the older one. " +
+                "If you eject, start it again to go on from the other one; this device's save goes to Save Backups. " +
+                "If you keep playing, nothing is replaced, and slot. asks which one to keep after you eject.")
+            action("EJECT AND USE THAT ONE") { answer(ResumeAnswer.EJECT) }
+            action("KEEP PLAYING HERE") { answer(ResumeAnswer.KEEP) }
+        }
+
     /** The sentence of [notChecked] when only the lock was held. */
     const val BUSY_SENTENCE = "slot is still syncing another game."
 

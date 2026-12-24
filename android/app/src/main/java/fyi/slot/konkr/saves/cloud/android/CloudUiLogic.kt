@@ -58,6 +58,56 @@ import java.util.concurrent.FutureTask
 /** What a launch hook found: go on, or back to the shelf (the player chose BACK, B or nothing). */
 internal enum class LaunchGo { START, BACK }
 
+/**
+ * S1: when a game that stayed loaded while slot was away is looked at. One look at a time, with its page; one that did not
+ * reach the server is owed, and comes again when a network does. What the player kept playing on is not asked about again
+ * until the cloud has something else. Thread-safe.
+ */
+internal class ResumeLook(private val clock: () -> Long) {
+    private var busy = false
+    private var owed = false
+    private var endedAt = 0L
+    private val kept = HashSet<String>()
+
+    /** A look may start now ([ended] follows). */
+    @Synchronized
+    fun begin(): Boolean {
+        if (busy) return false
+        busy = true
+        return true
+    }
+
+    /** [reached]: the server answered. */
+    @Synchronized
+    fun ended(reached: Boolean) {
+        busy = false
+        owed = !reached
+        endedAt = clock()
+    }
+
+    /** A network appeared or changed, which Android says every few seconds: how long to wait for another look, null: none is owed. */
+    @Synchronized
+    fun again(): Long? = if (!owed || busy) null else (endedAt + AGAIN_MS - clock()).coerceIn(0L, AGAIN_MS)
+
+    @Synchronized
+    fun keep(id: String) {
+        kept.add(id)
+    }
+
+    @Synchronized
+    fun isKept(id: String): Boolean = id in kept
+
+    /** The game is gone: nothing is owed any more. */
+    @Synchronized
+    fun over() {
+        owed = false
+    }
+
+    companion object {
+        const val AGAIN_MS = 5_000L
+    }
+}
+
 /** M1: the launches that the cloud is not asked about. */
 internal object LaunchLook {
     /**
@@ -254,7 +304,13 @@ internal object CloudNotices {
     fun resuming(device: String, time: String): String =
         news(fit(device.ifBlank { "another device" }, prefix = "Resuming from "), time)
 
-    /** ST9 and ST5: another device made a newer moment while this one plays. */
+    /** S1: after EJECT AND USE THAT ONE. */
+    fun tookTheirs(title: String): String = news("Other device's save is here", fit(title, prefix = "Start ", suffix = " again"))
+
+    /** S1: it could not be put in place; both are kept. */
+    fun theirsWaits(): String = problem("Couldn't use the other one yet", "Library > Saves > Cloud Saves")
+
+    /** ST5: another device made a newer moment while this one plays. */
     fun playedOn(device: String): String =
         problem(fit(device.ifBlank { "Another device" }, suffix = " played on since"), "Eject to choose")
 

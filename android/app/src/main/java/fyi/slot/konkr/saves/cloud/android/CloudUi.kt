@@ -170,6 +170,10 @@ internal class CloudUi(
     private val uiHandler: Handler,
     private val isPlaying: () -> Boolean,
     private val saveUi: SaveUi,
+    /** Pauses the loaded game into its menu (true), or lets it go on when that is what paused it (false). Any thread. */
+    private val pauseGame: (Boolean) -> Unit = {},
+    /** Save and eject the loaded game. Any thread. */
+    private val ejectGame: () -> Unit = {},
 ) {
     private val saves: AndroidSaves get() = saveUi.saves
 
@@ -261,7 +265,7 @@ internal class CloudUi(
     }
 
     /** The game that is loaded or being launched, a GBA game with Share GBA Saves too. */
-    @Volatile private var playing: StateId? = null
+    @Volatile private var playing: LibraryGame? = null
 
     /**
      * ST10: the newest save of this game is not in the save folder: its copy failed at the eject or the sleep, or (A1) slot.
@@ -269,7 +273,7 @@ internal class CloudUi(
      * writes while it runs is not due in the folder yet.
      */
     private fun isUncopied(core: String, stem: String): Boolean = prefs.isUncopied(core, stem) ||
-        (playing != StateId(core, stem) && try {
+        (playing?.let { it.core == core && it.saveStem == stem } != true && try {
             // Nothing is queued for the game loader behind a launch: until then the game is left alone.
             saves.ownNewer(core, stem) { look -> if (!localIo.onOwnerThread() && isPlaying()) true else localIo.call(look) }
         } catch (e: Exception) {
@@ -2014,21 +2018,110 @@ internal class CloudUi(
         if (reset.pending) finishReset() // it failed before
         onLoader("library", { libraryNow() }) { auto.recount() }
         auto.onForeground()
-        val game = loaded
-        if (game != null && isPlaying()) states.sayMovedOn(game)
+        lookAtLoaded()
+    }
+
+    // --- S1: a game that stayed loaded while slot was away ------------------------------------------------------
+
+    private val resumeLook = ResumeLook(SystemClock::elapsedRealtime)
+
+    /** EJECT AND USE THAT ONE: the game whose cloud save is to be taken when its eject comes, and until when that counts. */
+    private class Take(val game: LibraryGame, val untilMs: Long)
+    @Volatile private var take: Take? = null
+
+    /**
+     * The loaded game may have been played on elsewhere: asks the server about its save and its state, and the player when
+     * one of them is another now. The game is paused under the page. A thread of its own: the question may stand for
+     * minutes, and nothing else is to wait for it.
+     */
+    private fun lookAtLoaded() {
+        val game = playing ?: return
+        if (!isPlaying() || !prefs.configured || prefs.isPaused(game.core, game.saveStem) || prefs.isUncopied(game.core, game.saveStem)) return
+        if (!resumeLook.begin()) return
+        Thread({
+            var reached = false
+            try {
+                reached = lookedAtLoaded(game)
+            } catch (e: Exception) {
+                Log.w(TAG, "Cloud saves: the loaded game could not be compared", e)
+            } finally {
+                resumeLook.ended(reached)
+            }
+        }, "slot-cloud-resume").apply { isDaemon = true }.start()
+    }
+
+    /** True: the server answered (or there is nothing to ask it). */
+    private fun lookedAtLoaded(game: LibraryGame): Boolean {
+        val e = engine() ?: return true
+        fun still() = isPlaying() && playing === game && auto.inFront
+        val (save, state) = CloudRuns.control.run(RESUME_LOOK_MS) {
+            val save = e.sync.movedOn(game)
+            save to (if (save is DavOk) states.movedOn(game) else null)
+        }
+        if (save !is DavOk) return false
+        val moved = save.value
+        if (moved == null && state == null) return true
+        val id = "${game.core}/${game.saveStem} ${moved?.id} ${state?.sha256}"
+        if (resumeLook.isKept(id) || !still()) return true
+        Log.i(TAG, "Cloud saves: ${game.title} was played on elsewhere (save: ${moved != null}, state: ${state != null})")
+        pauseGame(true)
+        val ms = state?.madeMs?.takeIf { it > 0L } ?: moved?.savedMs ?: 0L
+        // B, and no answer: the game stays in its menu, and is asked about at the next return.
+        val answer = SlotAsk.blocking<CloudPages.ResumeAnswer?>(activity, none = null, timeoutMs = RESUME_ASK_MS) { give ->
+            CloudPages.movedOn(game.title, state?.device ?: moved?.device, if (ms > 0L) timeText(ms) else "") { give(it) }
+        }
+        when (answer) {
+            CloudPages.ResumeAnswer.EJECT -> if (isPlaying() && playing === game) {
+                take = Take(game, SystemClock.elapsedRealtime() + TAKE_MS)
+                ejectGame()
+            }
+            CloudPages.ResumeAnswer.KEEP -> {
+                resumeLook.keep(id)
+                pauseGame(false)
+            }
+            null -> {}
+        }
+        return true
+    }
+
+    /**
+     * After the eject that EJECT AND USE THAT ONE asked for, behind the uploads of that eject (which replace nothing
+     * another device made): the cloud's save and state are put in place. What was here goes to Save Backups and to the
+     * autosave backups. What fails is asked about as after any eject.
+     */
+    private fun takeTheirs(game: LibraryGame) {
+        network("the other device's save") {
+            val e = engine() ?: return@network
+            val r = runCapped { e.sync.takeCloud(game) }
+            Log.i(TAG, scrub("Cloud saves: ${game.title}: the other device's save: $r"))
+            if (r != ResolveResult.Done) {
+                toast(CloudNotices.theirsWaits())
+                auto.changed()
+                return@network
+            }
+            states.takeTheirs(game) { ok ->
+                toast(if (ok) CloudNotices.tookTheirs(game.title) else CloudNotices.theirsWaits())
+                auto.changed()
+            }
+        }
     }
 
     /** onPause, on the main thread, after the suspend export was queued. [leaving]: the export of an eject or a sleep still runs. */
     fun onBackground(leaving: () -> Boolean = { false }) = auto.onBackground(leaving)
 
     /** A network, or a VPN, is there or has changed. */
-    fun onNetwork() = auto.onNetwork()
+    fun onNetwork() {
+        auto.onNetwork()
+        val wait = resumeLook.again() ?: return
+        uiHandler.postDelayed({ if (auto.inFront && resumeLook.again() != null) lookAtLoaded() }, wait)
+    }
 
     /** A network is gone. */
     fun onNetworkLost() = auto.onNetworkLost()
 
     /** The loaded game is gone, however it ended. An eject's own hook may come before or after this. */
     fun onGameEnded() {
+        resumeLook.over()
         loaded = null
         playing = null
         asleep = null
@@ -2463,6 +2556,9 @@ internal class CloudUi(
                 if (prefs.configured) states.noteEject(game, stateWritten && saveCopied)
                 states.checkResume(game)
                 if (prefs.configured) ejected(game, stateWritten, saveCopied)
+                val chosen = take?.takeIf { it.game.core == game.core && it.game.saveStem == game.saveStem && SystemClock.elapsedRealtime() <= it.untilMs }
+                take = null
+                if (chosen != null && prefs.configured) takeTheirs(game)
             }
         } catch (error: Exception) {
             Log.w(TAG, "Cloud push after exit skipped", error)
@@ -2628,7 +2724,7 @@ internal class CloudUi(
             val game = saves.gameForLaunch(rawUri, romName, romExt, coreFolder, saveStem) ?: return LaunchGo.START
             if (!shared) loaded = game
             val uncopied = isUncopied(game.core, game.saveStem)
-            playing = StateId(game.core, game.saveStem)
+            playing = game
             // G5, ST10: no cloud at all for a paused game, nor for one whose save did not reach the save folder.
             if (LaunchLook.noteOnly(shared, prefs.isPaused(game.core, game.saveStem), uncopied) {
                     e.sync.noteOtherFolder(game)
@@ -3050,6 +3146,11 @@ internal class CloudUi(
         private const val MODE_SETTLES_MS = 2_000L
         /** P7: what [noteDeviceName] found, in the private preferences. */
         private const val KEY_NAME_SEEN = "setupNameSeen"
+
+        /** S1: how long the look at a loaded game may take, its page may stand, and its eject may need. */
+        private const val RESUME_LOOK_MS = 20_000L
+        private const val RESUME_ASK_MS = 30L * 60_000
+        private const val TAKE_MS = 60_000L
 
         /** T3: how long Tailscale gets to connect. */
         private const val TUNNEL_S = 8

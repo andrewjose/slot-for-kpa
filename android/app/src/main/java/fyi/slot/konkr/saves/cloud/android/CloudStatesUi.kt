@@ -47,6 +47,7 @@ import fyi.slot.konkr.saves.cloud.StateBackupRule
 import fyi.slot.konkr.saves.cloud.StateId
 import fyi.slot.konkr.saves.cloud.StateIndex
 import fyi.slot.konkr.saves.cloud.StateLaunch
+import fyi.slot.konkr.saves.cloud.StateMeta
 import fyi.slot.konkr.saves.cloud.StateLayout
 import fyi.slot.konkr.saves.cloud.StateLimits
 import fyi.slot.konkr.saves.cloud.StateMarker
@@ -905,12 +906,25 @@ internal class CloudStatesUi(
         return r
     }
 
-    /** ST9: slot came back with [game] still loaded: says so when another device made a newer moment meanwhile. */
-    fun sayMovedOn(game: LibraryGame) {
-        if (!enabled || manualMode() || sharedGba(game)) return
-        background("look at a sleeping game", MOVED_ON_MS) {
-            val moved = engine()?.movedOn(game)
-            if (moved != null && isPlaying()) toast(CloudNotices.playedOn(moved.device))
+    /** ST9, S1: slot came back with [game] still loaded: the newer moment another device made meanwhile, or null. */
+    fun movedOn(game: LibraryGame): StateMeta? = if (!enabled || sharedGba(game)) null else engine()?.movedOn(game)
+
+    /**
+     * S1: the player chose the other device's moment of [game] over this one's, right after its eject and after
+     * `CloudSync.takeCloud`. This device's goes to the autosave backups. In every mode. [done]: whether no question is left.
+     */
+    fun takeTheirs(game: LibraryGame, done: (Boolean) -> Unit) {
+        if (!statePrefs.syncStates || sharedGba(game)) return done(true)
+        var ok = false
+        report("take the other device's state", whole = false, done = { done(ok) }) {
+            byHand {
+                val e = engine(anyMode = true) ?: return@byHand null
+                val now = current(game) ?: return@byHand null
+                val (r, answer) = e.takeCloud(now)
+                ok = answer == CloudStates.StateResolve.Done
+                if (!ok) Log.w(TAG, scrub("Cloud state of ${now.title} not taken: $answer"))
+                r
+            }
         }
     }
 
@@ -1411,7 +1425,6 @@ internal class CloudStatesUi(
         private const val DOWNLOADING = "cloud-state-download"
 
         /** Two small requests. */
-        private const val MOVED_ON_MS = 20_000L
         private const val TAG = "SlotCloud"
     }
 }
