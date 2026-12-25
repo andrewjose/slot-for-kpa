@@ -76,5 +76,6 @@ On a cart in the shelf, SELECT opens the board / core picker. Its keys (names ar
 | X | file name band on/off for this cart | Names: On / Off |
 | Y | this game's Save Backups (not on launcher shelves) | Backups |
 | R1 | rescrape this game's label (new in 3.0.21; not Redo All Labels) | Rescrape |
+| L1 | delete this game from this device, after a question (3.3.0; every shelf) | Delete |
 
-The second row of hints (X, Y, R1) is new; X and Y worked before but nothing said so. R1 was unused in this screen. Details and layout: `docs/select-screen-prompts.md`.
+L1 only asks here: on the shelf itself L1 / R1 still change the system. The second row of hints (X, Y, R1) is new; X and Y worked before but nothing said so. R1 was unused in this screen. Details and layout: `docs/select-screen-prompts.md`.

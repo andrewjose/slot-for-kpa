@@ -217,6 +217,18 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePollRescrape(
     }
 }
 
+/// The game the SELECT menu's L1 asked to delete (JSON {"uri","platform"},
+/// see DELETE_ROM_REQUEST), once.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePollDeleteRom(
+    env: JNIEnv<'_>, _this: JObject<'_>,
+) -> jstring {
+    let next = DELETE_ROM_REQUEST.lock().unwrap_or_else(|e| e.into_inner()).take();
+    match next.and_then(|v| env.new_string(v).ok()) {
+        Some(v) => v.into_raw(), None => std::ptr::null_mut(),
+    }
+}
+
 /// The page behind UI action 64 (runtime.rs show_shell_page), oldest first.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativePollShellPage(

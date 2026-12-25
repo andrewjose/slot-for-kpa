@@ -162,6 +162,11 @@ const ROM_SYNC_ACTION: i32 = 61;
 const SERVER_LIBRARY_ACTION: i32 = 62;
 const CLEAN_UP_ROMS_ACTION: i32 = 63;
 pub(crate) static RESCRAPE_REQUEST: Mutex<Option<String>> = Mutex::new(None);
+/// The SELECT menu's L1: ask to delete the selected game from this device.
+/// The game is in DELETE_ROM_REQUEST as JSON {"uri","platform"}, taken by
+/// nativePollDeleteRom. Android asks, checks and deletes; Rust deletes nothing.
+const DELETE_ROM_ACTION: i32 = 66;
+pub(crate) static DELETE_ROM_REQUEST: Mutex<Option<String>> = Mutex::new(None);
 /// A page for Android to show (SPEC K3d): a game or core that did not start,
 /// settings that had to be repaired. Fields joined by \u{1f}, taken by
 /// nativePollShellPage.
@@ -213,13 +218,16 @@ fn save_menu_payload(uri: &str, platform: Platform, core: &str, playing: bool) -
 }
 
 /// The SELECT menu's second hint row: X (the file name band, with its state),
-/// Y (this game's Save Backups) and R1 (rescrape this game's label).
-pub(crate) fn picker_extra_hints(name_band_on: bool) -> [slot_ui::UndoFace; 3] {
+/// Y (this game's Save Backups), R1 (rescrape this game's label) and L1
+/// (delete the game). Y must stay at index 1: a launcher shelf hides it by
+/// its index.
+pub(crate) fn picker_extra_hints(name_band_on: bool) -> [slot_ui::UndoFace; 4] {
     [
         // Short, so the row fits the board's width at full size.
         hint_face("X", if name_band_on { "Names: On" } else { "Names: Off" }),
         hint_face("Y", "Backups"),
         hint_face("R1", "Rescrape"),
+        hint_face("L1", "Delete"),
     ]
 }
 
@@ -1863,8 +1871,8 @@ struct Engine {
     chip_shadow: slot_gfx::TexId,
     core_legend_faces: [(slot_gfx::TexId, u32); 3],
     /// The picker's second hint row: X File names (On/Off), Y Backups,
-    /// R1 Rescrape label (3.0.21).
-    core_legend_extra: [(slot_gfx::TexId, u32); 3],
+    /// R1 Rescrape label (3.0.21), L1 Delete.
+    core_legend_extra: [(slot_gfx::TexId, u32); 4],
     /// Faces drawn before their cart's label changed: kept on screen until
     /// the worker's new face replaces them in place (key = shelf, index).
     stale_faces: HashSet<(usize, usize)>,
@@ -5244,6 +5252,13 @@ impl Engine {
                                         // R1: rescrape THIS game's label (Android's
                                         // label worker; a label he picked stays).
                                         103 => self.request_label_rescrape(),
+                                        // L1: delete THIS game, on every shelf (Android
+                                        // asks first). The menu closes, as for Y.
+                                        102 => if !picker.closing() && self.request_rom_delete() {
+                                            if let Some(picker) = self.picker.as_mut() {
+                                                picker.press(Press::Back, now);
+                                            }
+                                        },
                                         97 | 109 => { picker.press(Press::Back, now); }
                                         _ => {}
                                     }
@@ -8607,7 +8622,7 @@ impl Engine {
             });
         }
         // Second row: X File names, Y Backups (not on a launcher shelf: no
-        // slot-managed saves), R1 Rescrape label.
+        // slot-managed saves), R1 Rescrape label, L1 Delete.
         let launcher = shelf.carts.get(shelf.index).is_some_and(|c| c.platform.external());
         let shown: Vec<(slot_gfx::TexId, u32)> = self.core_legend_extra.iter().enumerate()
             .filter(|(i, _)| !(launcher && *i == 1))

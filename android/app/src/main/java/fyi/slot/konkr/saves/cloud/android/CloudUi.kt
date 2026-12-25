@@ -285,6 +285,21 @@ internal class CloudUi(
             false
         })
 
+    /**
+     * Whether the game of the ROM at [uri] has a save or an eject state that is not in the cloud yet. False for a game
+     * that is paused or that Cloud Saves does not know. Not on the UI thread; asks no server, never throws.
+     */
+    fun hasUnsentSave(uri: String): Boolean = try {
+        val game = if (prefs.configured) library?.byUri(uri) else null
+        if (game == null || prefs.isPaused(game.core, game.saveStem)) false
+        else (engine()?.sync?.isUnsent(game) ?: marks.isUnsent(game.core, game.saveStem)) ||
+            isUncopied(game.core, game.saveStem) ||
+            StateId(game.core, game.saveStem) in states.owed().unsent
+    } catch (e: Exception) {
+        Log.w(TAG, "Cloud saves: could not tell whether a save is unsent", e)
+        false
+    }
+
     /** `_replaced/` for games whose saves only live in slot. (no save folder). */
     private val replacedFallback: FileSaveStore by lazy { FileSaveStore(cloudDir) }
 

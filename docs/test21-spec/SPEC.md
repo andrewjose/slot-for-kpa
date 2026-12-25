@@ -35,21 +35,21 @@ WP 0 lands first (minutes), then A to E in parallel on branches `wp/t21-a` ... `
 - L1/R1 on the shelf itself (no overlay) still change the system.
 
 ### 2.2 Which files (`RomDelete.kt`, pure)
-Seeds: the cart's URI, its `discs` (library index, `DiscGroups.discsOf`), and the same for its hidden identical copies (`copy_of` == this cart). Without the copies the next scan would put one of them on the shelf in its place.
+Seeds: the URI and the `discs` (library index) of each copy that was chosen. A copy is the cart, or a hidden identical one (`copy_of` == this cart), with its whole set (discs, sheets, tracks) in its own folder. Every other game in the index, and every copy that was not chosen, is protected with all its discs. When the shelf's own copy goes and another stays, the next scan puts that one on the shelf (`RomCopies` hands over its settings and favourite).
 
-For each seed, list its own folder (not recursive; a playlist's discs in a hidden folder are seeds themselves), read the sheets there (`m3u cue gdi ccd mds`, <= 256 KiB) and take every `RomUnits.group` unit that holds a seed.
+For each seed, list its own folder (not recursive; a playlist's discs in a hidden folder are seeds themselves), read the sheets there (`m3u cue gdi ccd mds`, <= 256 KiB) and take every `RomUnits.group` unit that holds a seed. Of a `discs` unit (names that look alike) only the seeds are taken. A `cue gdi ccd mds` with the seed sheet's own name is the same game's.
 
 Guards; any "refuse" deletes nothing and says why:
 - Never a folder. Check the MIME type: `DocumentsContract.deleteDocument` on a folder is recursive.
-- Keep a file that a sheet of another game in that folder also names (two cues sharing one bin).
+- Keep a file that a sheet of another game in that folder also names (two cues sharing one bin), and any file of another cart or of a copy that was not chosen.
 - Never a file matched by `IgnoreRules.DEVICE_DEFAULTS` (saves, states, cards, patches), even if a sheet names it.
-- A sheet that can't be read, or a folder that can't be listed: refuse.
+- A sheet that can't be read, or a folder that can't be listed: refuse. The same for a sheet that is not UTF-8 and names a file that is not found, when it could be one of the files to delete.
 - The ROM folder has no write grant and no All files access: refuse with "slot. may only read this ROM folder. Choose it again in Library > ROM Folder."
 - A game runs or a launch is pending: refuse. Check it again right before deleting.
 - A transfer of one of the files is RUNNING: refuse ("It is being transferred. Cancel that first."). A running upload may be the only other copy.
 
 ### 2.3 Is there another copy (pure `ServerCopy`)
-Off the UI thread, behind a busy page that B cancels. If ROM Sync is configured, use `core.fetchListing()`; if that fails, use the stored listing and mark it old. Map each file to its server path by scanning with `RomSyncCore.deviceFolders` + `RomLocal.scan`. A copy counts under another folder name of the same shelf too (`RomSystems.Twins`). Compare size, then `RomHash.contentHash` when the server gives a hash.
+Off the UI thread, behind a busy page that B cancels. If ROM Sync is configured, use `core.fetchListing()`; if that fails, use the stored listing and mark it old. Map each file to its server path by scanning with `RomSyncCore.deviceFolders` + `RomLocal.scan`. A copy counts under another folder name of the same shelf too (`RomSystems.Twins`). Compare size, then `RomHash.contentHash`; without a server hash, or with a sampled (`samp1`) one for a file whose date changed since its last sync, the answer is "could not be checked".
 
 | Result | Line in the dialog |
 |---|---|
@@ -63,15 +63,19 @@ Off the UI thread, behind a busy page that B cancels. If ROM Sync is configured,
 An index entry with a base is not proof: the PC may have removed the file since. Only a listing is.
 
 ### 2.4 Dialog and deletion
-`SlotPage.question("rom-delete", "DELETE FROM THIS DEVICE?")`. Body: title, number of files and size, the folders when there is more than one copy, the line above, then "Saves and save states are kept." If `cloudUi.hasUnsentSave(uri)`: "Its newest save is not in the cloud yet. It stays on this device." Rows: `CANCEL` first, then `danger("DELETE")`, or `danger("DELETE ANYWAY")` for every bold line. B is Cancel.
+**More than one copy** (Andrew, 2026-12-24): first `SlotPage.question("rom-delete-pick", "DELETE WHICH COPIES?")`, a tick list like the Server Library's. Rows: `CANCEL` (first, default; B too), `SELECT ALL` / `SELECT NONE`, one card per copy (`[ ]` folder, then file name, number of files and size; "On the shelf now" on the cart's), `DELETE (n)` as a danger row. Nothing is ticked at the start, and `DELETE (0)` is off; the note says why. A copy that may not be deleted is off with its reason. Row keys never change, so ticking does not move the cursor. Then the question below, for the ticked set; its Cancel goes back to the list. With one copy the list is skipped.
+
+When a copy that was not ticked is really there (its files found, its own file with the size and date of the last scan), the question says "Another copy stays on this device: <folder>." instead of the server line, plus "It takes this one's place on the shelf." when the shelf's own goes; the button is `DELETE`. When every copy is ticked it says "All N copies on this device are deleted." with the server line; the button is `DELETE ALL COPIES` when the server has it, else `DELETE ANYWAY`.
+
+`SlotPage.question("rom-delete", "DELETE FROM THIS DEVICE?")`. Body: title, number of files and size, the chosen folders when there is more than one copy, the line above, then "Saves and save states are kept." If `cloudUi.hasUnsentSave(uri)`: "Its newest save is not in the cloud yet. It stays on this device." Rows: `CANCEL` first, then `danger("DELETE")`, or `danger("DELETE ANYWAY")` for every bold line. B is Cancel.
 
 WP 0, in `CloudUi`: `fun hasUnsentSave(uri: String): Boolean`. True when Cloud Saves is configured, the game is in `library`, is not paused, and its save is unsent or uncopied or its state is in `states.owed().unsent`. Never throws, no request.
 
 On DELETE, on `romUi.runNet`, behind a page that can't be left (`host.busy = true`):
 1. Work out the file set again. If the files, a size or a date differ from what was confirmed, stop: "The files changed. Nothing was deleted."
-2. Drop waiting queue items of these paths (`RomRuntime.cancelItem`).
-3. **Before** deleting, `store.editRemoved` records every mapped server path plus its twins on the server, `how = "app"`. Twins matter: with `nes/X` and `famicom/X` on the server, Auto-sync would otherwise fetch the other one. Do this for systems that are Off too. A path not on the server is recorded as well, so a later upload from another device does not bring it back.
-4. Delete with `RomLocal.delete`: tracks, then discs, then sheets, the cart's own file **last**. After a failure the cart is still there and can be tried again.
+2. Drop waiting queue items of these paths (`RomRuntime.cancelItem`), and failed ones, which could be tried again by themselves.
+3. **Before** deleting, `store.editRemoved` records every mapped server path plus its twins on the server, `how = "app"`. Twins matter: with `nes/X` and `famicom/X` on the server, Auto-sync would otherwise fetch the other one. Do this for systems that are Off too. A path not on the server is recorded as well, so a later upload from another device does not bring it back. Only for the chosen files; a path that a staying file has too is not recorded and keeps its index entry. A twin's record is harmless while a local file is there.
+4. Delete with `RomLocal.delete`: tracks, then discs, then sheets, the copy's own file **last**; hidden copies before the shelf's own. A copy stops at its first failure (the others go on), so its cart is still there and can be tried again.
 5. For files that are gone, remove the index entry (`store.editIndex`) and the Needs You entry (`prefs.decided`). For files that failed, forget the record from step 3, but only one that this run added.
 6. Quiet rescan, then a notice: "Deleted. Saves are kept." or "N of M files could not be deleted."
 
@@ -85,8 +89,8 @@ Known limits: a library over the scan bounds keeps old carts, so the cart may st
 Wrong file set (guards in 2.2), a recursive folder delete (MIME check), a false "the server has it" (listing only, content compared), a file replaced while the dialog is open (step 1), a double press (Cancel first, `host.busy`).
 
 ### 2.6 Tests
-- `RomDeleteTest`: single file; cue + 2 bins; gdi; ccd/img/sub; m3u with hidden discs; 4 discs without m3u; a bin shared by two cues is kept; a save named in a sheet is kept; a hidden copy is included and a different version with the same name is not; unreadable sheet refuses; order puts the cart last; all six `ServerCopy` results, incomplete listing and twin included; record before delete; a failed file's record is taken back and an older record is not; `RomSyncPlan` afterwards gives REMOVED_HERE and no action in Auto-sync, for the twin too; an explicit Get still works.
-- Pages: Cancel is the first row, every variant passes `faults()`.
+- `RomDeleteTest`: single file; cue + 2 bins; gdi; ccd/img/sub; m3u with hidden discs; 4 discs without m3u; a bin shared by two cues is kept; a save named in a sheet is kept; a hidden copy is offered and a different version with the same name is not; only chosen copies go, each with its whole set; a staying copy must be there and unchanged; the record of a delete with a staying copy; unreadable sheet refuses; order puts the cart last; all six `ServerCopy` results, incomplete listing and twin included; record before delete; a failed file's record is taken back and an older record is not; `RomSyncPlan` afterwards gives REMOVED_HERE and no action in Auto-sync, for the twin too; an explicit Get still works.
+- Pages: Cancel is the first row, every variant passes `faults()`; ticking keeps the cursor, DELETE needs a tick, a staying copy replaces the only-copy warnings.
 - Rust: L1 sets the payload and action 66 and closes the menu, on a SNES and a PSP cart; L1 without the overlay still changes the shelf; four hints do not overlap and stay on the canvas for 480, 720 and 853.
 
 ## 3. Item 2: Server Library on a square screen (WP B)
@@ -199,7 +203,7 @@ PLAYTEST.txt, new part:
 
 ## 9. Decisions
 Assumed unless Andrew says otherwise:
-1. Identical copies of a game in other ROM folders are deleted with it (listed in the dialog); otherwise the game would stay on the shelf.
+1. **Decided by Andrew (2026-12-24):** identical copies in other ROM folders are never deleted by themselves. He ticks which ones go (2.4). If one stays, it takes the deleted cart's place on the shelf.
 2. The compact layout applies below a 1.1 aspect ratio, so a 1240x1080 screen keeps the two panes.
 
 Needed from Andrew: update and restart the save server on the PC before `report` can work.
