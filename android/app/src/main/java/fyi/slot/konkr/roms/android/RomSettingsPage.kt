@@ -164,6 +164,10 @@ internal class RomSettingsPage(
             RomSyncJobs.schedule(activity.applicationContext)
         }
 
+        override fun remoteReport(): Boolean = romUi.prefs.remoteReport
+
+        override fun setRemoteReport(on: Boolean) { romUi.prefs.remoteReport = on }
+
         // -------------------------------------------------------------------------------------- ignore rules
 
         override fun openIgnore(nav: PageNav) {

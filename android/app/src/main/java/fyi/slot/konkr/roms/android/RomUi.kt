@@ -108,7 +108,10 @@ internal class RomUi(
             val me = WeakReference(this)
             RomSyncHooks.batchFinished = { touched -> me.get()?.onBatchFinished(touched) }
             ServerLibraryHooks.onOpened = { _ -> try { core.refreshRequests() } catch (e: Exception) { Log.w(TAG, "request check failed: " + e.javaClass.simpleName) } }
+            core.reportSent = { me.get()?.onReportSent() }
             RomSyncJobs.schedule(ctx)
+            front = true
+            armReports(REPORT_MS)
             kick(RomAutoPolicy.Trigger.START)
         } catch (e: Exception) {
             Log.w(TAG, "ROM Sync start failed: " + e.javaClass.simpleName)
@@ -121,12 +124,51 @@ internal class RomUi(
     private val timer = Runnable { kick(RomAutoPolicy.Trigger.TIMER) }
 
     /** slot came to the front. All triggers return at once; any thread. */
-    fun onForeground() = kick(RomAutoPolicy.Trigger.RESUME)
+    fun onForeground() {
+        front = true
+        armReports(REPORT_MS)
+        kick(RomAutoPolicy.Trigger.RESUME)
+    }
 
     /** onPause: no retry timer while slot is not in front. */
-    fun onBackground() = ui {
-        policy.background()
-        uiHandler.removeCallbacks(timer)
+    fun onBackground() {
+        front = false
+        ui {
+            policy.background()
+            uiHandler.removeCallbacks(timer)
+            uiHandler.removeCallbacks(reportTimer)
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------ debug requests
+
+    /** slot is in front: from [start] or [onForeground] to [onBackground]. */
+    @Volatile private var front = false
+    private val reportTimer = Runnable { lookForRequests() }
+
+    private fun armReports(ms: Long) = ui {
+        uiHandler.removeCallbacks(reportTimer)
+        if (front && alive()) uiHandler.postDelayed(reportTimer, ms)
+    }
+
+    /**
+     * Answer Debug Requests: while slot is in front and no game runs, one conditional read of the request queue a
+     * minute, so that the PC does not wait for the next start. Off, or Cloud Saves Off: no request at all.
+     */
+    private fun lookForRequests() {
+        if (!prefs.remoteReport || !configured()) { armReports(REPORT_MS); return }
+        runNet {
+            var ok = false
+            try {
+                ok = !front || isPlaying() || !hasNetwork() || refreshRequests()
+            } finally {
+                armReports(if (ok) REPORT_MS else REPORT_RETRY_MS)
+            }
+        }
+    }
+
+    private fun onReportSent() {
+        if (front) toast(RomUiText.reportSent())
     }
 
     /** A network (or the VPN) came back. */
@@ -448,7 +490,7 @@ internal class RomUi(
     fun processor(): RomRequestProcessor? = core.processor()
 
     /** Reads this device's request queue and starts what is new (40-app.md 7). */
-    fun refreshRequests() = core.refreshRequests()
+    fun refreshRequests(): Boolean = core.refreshRequests()
 
     /** Shows the first request that waits for Do It or Dismiss, when slot is in front and no game runs. */
     fun askPendingRequest() {
@@ -467,6 +509,9 @@ internal class RomUi(
 
     private companion object {
         const val TAG = "RomUi"
+        /** Debug requests: between two reads, and after one that failed. */
+        const val REPORT_MS = 60_000L
+        const val REPORT_RETRY_MS = 5L * 60 * 1000
         const val RECHECK_MS = 10L * 60 * 1000
         const val SETUP_OFF = "Cloud Saves is Off. Turn it on in Cloud Saves."
         const val SETUP_NO_LIST = "The server's list can't be read."
