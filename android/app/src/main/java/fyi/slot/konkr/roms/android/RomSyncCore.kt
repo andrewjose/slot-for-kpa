@@ -82,6 +82,8 @@ internal class RomPlanned(
     val folders: Map<String, RomSystemFolder>,
     val server: RomIndexData?,
     val device: RomDeviceFolders,
+    /** When the local scan behind [input] began. */
+    val started: String = "",
 )
 
 /** `getStringSet` / `putStringSet` of a SharedPreferences file (the Server Library reads `push_answered` as a set). */
@@ -287,6 +289,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
      * explicit get of those units (works in every mode).
      */
     fun plan(run: RomRun, systems: List<String>?, unitIds: Set<String>?, cache: RomServerIndexCache?, listingOk: Boolean): RomPlanned = synchronized(lock) {
+        val started = nowIso()
         val data = try { cache?.data() } catch (e: Exception) { null }
         val device = deviceFolders(data, listingOk)
         val folders = device.folders
@@ -340,7 +343,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
         RomRuntime.hashes(ctx).save()
         applyPlanState(plan, input)
         updateStats(asked, input, plan, data)
-        RomPlanned(plan, input, folders, data, device)
+        RomPlanned(plan, input, folders, data, device, started)
     }
 
     /**
@@ -418,7 +421,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
                 if (!folder.keeps(a.path.substringAfter('/'))) continue
                 val s = serverFiles[romKey(a.path)]
                 queue.add(RomQueueItem("", if (a.op == RomOp.GET) "get" else "update", a.path, a.unit, a.size,
-                    s?.etag, s?.hash, folder.target(a.path.substringAfter('/')), requestId = requestId, added = added))
+                    s?.etag, s?.hash, folder.target(a.path.substringAfter('/')), requestId = requestId, added = added), p.started)
                 n++
             } else if (a.op == RomOp.PUSH) {
                 val target = localByKey[romKey(a.path)]?.ref ?: continue
@@ -456,6 +459,13 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             if (listed.fresh) queue.requeueNetworkFailures()
             val p = plan(RomRun.AUTO, null, null, cache, listed.fresh)
             val n = enqueue(p, null)
+            if (listed.fresh && p.server?.complete == true) {
+                val settled = p.plan.classes.filter { it.cls == RomClass.SAME || it.cls == RomClass.SAME_UNVERIFIED }.map { it.path } +
+                    p.plan.needsYou.map { it.path }
+                if (queue.dropSettled(settled) > 0 && queue.snapshot().none { it.state == RomQState.FAILED && it.error != "Cancelled" }) {
+                    RomRuntime.live.update { it.copy(failedSinceOpened = false) }
+                }
+            }
             // only a fresh list is a check (V11): after an old one the next trigger tries again
             if (listed.fresh) prefs.lastCheckMs = System.currentTimeMillis()
             // an old or incomplete list says nothing about differences: what was found before stays listed

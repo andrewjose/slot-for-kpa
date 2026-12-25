@@ -189,15 +189,17 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
 
     /**
      * Adds [item]; a duplicate (same path, case-insensitive, same op) that is still queued, running or paused is
-     * merged (the existing item stays, its id is returned). A finished or failed duplicate is replaced.
+     * merged (the existing item stays, its id is returned). A finished or failed duplicate is replaced, except one
+     * that finished since [planStarted] (the plan behind [item] did not see it yet).
      */
-    fun add(item: RomQueueItem): String = synchronized(lock) {
+    fun add(item: RomQueueItem, planStarted: String = ""): String = synchronized(lock) {
         val key = romKey(item.path)
         val idx = items.indexOfFirst { romKey(it.path) == key && it.op == item.op }
         var retried = item.autoRetries
         if (idx >= 0) {
             val ex = items[idx]
             if (ex.state == RomQState.QUEUED || ex.state == RomQState.RUNNING || ex.state == RomQState.PAUSED) return ex.id
+            if (ex.state == RomQState.DONE && planStarted.isNotEmpty() && (ex.at ?: "") >= planStarted) return ex.id
             // a plan that queues a failed file again must not start its retry count over
             if (ex.state == RomQState.FAILED) retried = maxOf(retried, ex.autoRetries)
             items.removeAt(idx)
@@ -282,6 +284,18 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
                         g.path.substringAfterLast('/') + " did not finish")
             }
         }
+    }
+
+    /**
+     * A new plan says these paths need no transfer (the same on both sides, or listed under Needs You): their failed
+     * items are over. Returns how many were dropped.
+     */
+    fun dropSettled(paths: Collection<String>): Int = synchronized(lock) {
+        val keys = paths.mapTo(HashSet()) { romKey(it) }
+        val before = items.size
+        items.removeAll { it.state == RomQState.FAILED && romKey(it.path) in keys }
+        if (items.size != before) persistLocked()
+        before - items.size
     }
 
     /** Cancel all: drops everything that is not finished. Part files stay (the sink keeps them 7 days). */

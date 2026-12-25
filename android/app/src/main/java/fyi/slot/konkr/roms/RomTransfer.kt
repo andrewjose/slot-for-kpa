@@ -350,6 +350,8 @@ internal class RomTransferEngine(
         val finalName = t.name
         val part = RomTargets.partName(finalName)
         sink.repair(finalName)
+        // The plan can be older than the file: one that is there already is not downloaded again.
+        if (item.op == "get" && sink.exists(finalName)) return alreadyThere(item, sink, finalName)
         var restarts = 0
         while (true) {
             var have = sink.size(part)
@@ -411,9 +413,7 @@ internal class RomTransferEngine(
             // Re-check the local side just before the file becomes visible (the plan may be minutes old).
             val exists = sink.exists(finalName)
             if (exists) {
-                if (item.op != "update") {
-                    return Step.Replan(finalName + " appeared on this device since the plan, so it was not replaced; checking again")
-                }
+                if (item.op != "update") return alreadyThere(item, sink, finalName)
                 val baseLookup = baseOf
                 if (baseLookup != null) {
                     val base = baseLookup(item.path)
@@ -435,6 +435,18 @@ internal class RomTransferEngine(
             listener.onProgress(item, got, got)
             return Step.Done
         }
+    }
+
+    /** A download finds its file here: the server's own content is done, another one is left for the next plan. */
+    private fun alreadyThere(item: RomQueueItem, sink: LocalSink, finalName: String): Step {
+        val want = item.hash
+        val here = if (want == null) null else sink.openRead(finalName)?.use { RomHash.contentHash(it) }
+        if (want != null && here != null && here.equals(want, ignoreCase = true)) {
+            dropPart(sink, finalName)
+            queue.update(item.id) { it.copy(offset = item.size) }
+            return Step.Done
+        }
+        return Step.Replan(finalName + " appeared on this device since the plan, so it was not replaced; checking again")
     }
 
     /** The ETag recorded beside the part of [finalName], or null (no record, unreadable). */

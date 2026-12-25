@@ -258,6 +258,28 @@ class RomTransferTest {
         assertArrayEquals(data, dav.files["slot-roms/gba/Mine.gba"]!!.bytes)
     }
 
+    @Test fun aDownloadWhoseFileIsThereAlreadyIsDoneWhenItIsTheSameAndReplannedWhenNot() {
+        val data = romBytes(2000)
+        serve("gba/Same.gba", data)
+        serve("gba/Other.gba", data)
+        target("Same.gba").apply { parentFile.mkdirs(); writeBytes(data) }
+        target("Other.gba").writeBytes(romBytes(30))
+        val q = queue()
+        val same = add(q, "gba/Same.gba", data)
+        val other = add(q, "gba/Other.gba", data)
+        engine(q).run()
+        assertEquals(RomQState.DONE, q.get(same)!!.state)
+        assertEquals(RomQState.FAILED, q.get(other)!!.state)
+        assertEquals(30L, target("Other.gba").length())
+        assertEquals(listOf("gba/Other.gba"), listener.replan)
+        assertEquals(1, q.dropSettled(listOf("gba/other.gba", "gba/Same.gba")))
+        assertNull(q.get(other))
+        // Finished after the plan's scan began: that plan does not queue it again.
+        val at = q.get(same)!!.at!!
+        assertEquals(same, q.add(RomQueueItem("", "get", "gba/Same.gba", null, 2000, null, null, target("Same.gba").path), at))
+        assertEquals(RomQState.DONE, q.get(same)!!.state)
+    }
+
     @Test fun uploadThatMeetsA412AsksForAReplanAndOffsetMismatchIsRecovered() {
         val data = romBytes(4000)
         val src = target("X.gba")
