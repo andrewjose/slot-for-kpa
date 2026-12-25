@@ -34,7 +34,7 @@ internal interface RomDeleteSource {
     /** The folder the file at [uri] lies in, or null when that can't be told. */
     fun folderOf(uri: String): String?
 
-    /** Everything in [folder] itself (sub-folders as entries), or null when it can't be listed. */
+    /** Everything in [folder] itself (sub-folders as entries, whose address is a [folder] too), or null when it can't be listed. */
     fun list(folder: String): List<RomDoc>?
 
     /** All of a sheet's bytes, or null when it can't be read. */
@@ -63,6 +63,7 @@ internal object RomDelete {
     const val IS_FOLDER = "This is a folder, not a game file. Nothing was deleted."
     const val NOT_A_ROM = "This file looks like a save, not a game. Nothing was deleted."
     const val TRANSFERRING = "It is being transferred. Cancel that first."
+    const val COPY_GONE = "The copy that was to stay is not complete any more. Nothing was deleted."
     const val CHANGED = "The files changed. Nothing was deleted."
 
     /** Sheets whose text names other files; a `.ccd` or `.mds` names them by its own name. */
@@ -118,7 +119,7 @@ internal object RomDelete {
     private fun ext(name: String): String = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     private fun stem(name: String): String = romKey(name.substringBeforeLast('.', name))
 
-    /** A folder with what its sheets say. Names stand as `f/<name>`: [RomUnits] wants a folder in front. */
+    /** A folder with what its sheets say. [units] are without the playlists ([pick] has their rule). Names stand as `f/<name>`: [RomUnits] wants a folder in front. */
     private class Folder(val byKey: Map<String, RomDoc>, val units: List<RomUnit>, val members: Map<String, List<String>>, val odd: Map<String, String>)
 
     private class Refuse(val why: String) : Exception(why)
@@ -157,7 +158,7 @@ internal object RomDelete {
             // A name in an unknown encoding that matches no file here: it may be any of them.
             if (!utf8 && named.any { it !in byKey }) odd[romKey(path)] = f.name
         }
-        return Folder(byKey, RomUnits.group(files.map { "f/" + it.name }, texts), members, odd)
+        return Folder(byKey, RomUnits.group(files.filter { ext(it.name) != "m3u" }.map { "f/" + it.name }, texts), members, odd)
     }
 
     /**
@@ -227,12 +228,19 @@ internal object RomDelete {
                 take.addAll(if (u.kind == "discs") keys.filter { it in seeds } else keys)
             } else if (u.kind in DISC_SHEETS && stem(romKey(u.primary)) in stems) take.addAll(keys)
         }
+        take.addAll(seeds)
         fun placeOf(key: String) = place(folder.byKey.getValue(key).uri)
         take.removeAll { key -> placeOf(key).let { it != mine && it in others } || saves.check(key.substringAfter('/'), false).ignored }
+        // A playlist brings no file along: it may name other games. One that names nothing but this game's files goes too.
+        val lists = folder.members.filterKeys { ext(it) == "m3u" && it !in seeds && placeOf(it) !in others }
+        fun ours(list: String) = lists.getValue(list).let { named -> named.isNotEmpty() && named.all { it in take } }
+        take.addAll(lists.keys.filter { ours(it) })
         // What a sheet that stays names, stays: until nothing more is held back.
         while (true) {
             val held = folder.members.filterKeys { it !in take }.values.flatten().toHashSet()
-            if (!take.removeAll { it in held && placeOf(it) != mine }) break
+            val back = take.filter { (it in held && placeOf(it) != mine) || (it in lists && !ours(it)) }
+            if (back.isEmpty()) break
+            take.removeAll(back.toSet())
         }
         val alone = take.all { placeOf(it) == mine }
         folder.odd.entries.firstOrNull { it.key in take || !alone }?.let { throw Refuse(unreadableSheet(it.value)) }
@@ -247,14 +255,43 @@ internal object RomDelete {
 
     /**
      * Whether a copy that was not chosen is really there and still what the library compared: its own file has the
-     * size and date of the last scan, and all its files are found.
+     * size and date of the last scan, and every disc and every file that its sheets name is found, not empty, and not
+     * one of the files that go ([going], by place).
      */
-    fun stays(cart: RomDeleteCart, library: List<RomDeleteCart>, source: RomDeleteSource): Boolean {
+    fun stays(cart: RomDeleteCart, library: List<RomDeleteCart>, source: RomDeleteSource, going: Set<String> = emptySet()): Boolean {
         val own = (work(listOf(cart), library, source) as? RomDeleteWork.Ready)?.files?.map { it.doc } ?: return false
         val file = own.firstOrNull { place(it.uri) == place(cart.uri) } ?: return false
         if (file.size <= 0L || file.size != cart.size || (cart.modified > 0L && file.mtime != cart.modified)) return false
+        if (own.any { it.size == 0L || place(it.uri) in going }) return false
         val here = own.mapTo(HashSet()) { place(it.uri) }
-        return cart.discs.all { place(it) in here }
+        return cart.discs.all { place(it) in here } && own.all { complete(it, source, going) }
+    }
+
+    /** Every file that [sheet] names is there. True for a file that is no sheet. */
+    private fun complete(sheet: RomDoc, source: RomDeleteSource, going: Set<String>): Boolean {
+        val e = ext(sheet.name)
+        if (e !in TEXT_SHEETS && e !in DISC_SHEETS) return true
+        val text = if (e in TEXT_SHEETS) source.read(sheet)?.let { text(it) }?.first ?: return false else ""
+        if (text.contains("../") || text.contains("..\\")) return false // outside its folder: can't be told
+        val named = RomUnits.sheetMembers("f/" + sheet.name, text)
+        if (named.isEmpty()) return false
+        val at = source.folderOf(sheet.uri) ?: return false
+        return named.all { path ->
+            var entries: List<RomDoc> = source.list(at) ?: return false
+            val steps = path.split('/').drop(1)
+            for (dir in steps.dropLast(1)) {
+                val next = entries.firstOrNull { it.dir && it.name.equals(dir, ignoreCase = true) } ?: return false
+                entries = source.list(next.uri) ?: return false
+            }
+            entries.any { !it.dir && it.name.equals(steps.last(), ignoreCase = true) && it.size != 0L && place(it.uri) !in going }
+        }
+    }
+
+    /** [stays], asked again right before the delete: null, or why not. [uri] null: no copy was said to stay. */
+    fun stayedAway(uri: String?, library: List<RomDeleteCart>, source: RomDeleteSource, going: Set<String>): String? {
+        if (uri == null) return null
+        val cart = library.firstOrNull { it.uri == uri }
+        return if (cart != null && stays(cart, library, source, going)) null else COPY_GONE
     }
 
     /** Deletes in order; a copy stops at its first failure, the other copies go on. Returns the files that are gone. */

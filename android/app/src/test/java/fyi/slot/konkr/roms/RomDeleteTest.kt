@@ -35,7 +35,7 @@ class RomDeleteTest {
         override fun folderOf(uri: String): String? =
             uri.substringAfter("/document/").split("%2F").dropLast(1).drop(1).joinToString("/")
         fun doc(p: String) = RomDoc(uri(p), p.substringAfterLast('/'), sizes[p] ?: files.getValue(p).length.toLong(), 7L)
-        override fun list(folder: String): List<RomDoc>? =
+        override fun list(folder: String): List<RomDoc>? = if (folder.startsWith("content:")) list(pathOf(folder)!!) else
             if (folder in unlisted) null else files.keys.filter { it.substringBeforeLast('/') == folder }.map { doc(it) } +
                 folders.filter { it.substringBeforeLast('/') == folder }.map { RomDoc(uri(it), it.substringAfterLast('/'), 0L, 0L, dir = true) }
         override fun read(file: RomDoc): ByteArray? {
@@ -118,6 +118,18 @@ class RomDeleteTest {
         assertEquals(listOf("psx/a.bin", "psx/a.cue"), files(d, cart("psx/A.cue")))
     }
 
+    @Test fun aPlaylistOfSeveralGamesBringsNoneAlong() {
+        val d = Disk("dc/All.m3u" to "A.cue\nB.cue", "dc/A.cue" to "FILE \"A.bin\" BINARY", "dc/A.bin" to "a",
+            "dc/B.cue" to "FILE \"B.bin\" BINARY", "dc/B.bin" to "b")
+        // B is not in the library's index
+        assertEquals(listOf("dc/a.bin", "dc/a.cue"), files(d, cart("dc/A.cue")))
+        // nor does the cart's own playlist, when it names a game the library did not see in it
+        assertEquals(listOf("dc/a.bin", "dc/a.cue", "dc/all.m3u"), files(d, cart("dc/All.m3u", listOf("dc/A.cue"))))
+        // one that names nothing else goes with the game
+        d.files["dc/All.m3u"] = "A.cue"
+        assertEquals(listOf("dc/a.bin", "dc/all.m3u", "dc/a.cue"), files(d, cart("dc/A.cue")))
+    }
+
     @Test fun aSaveNamedInASheetStays() {
         val d = Disk("psx/G.cue" to "FILE \"G.bin\" BINARY\nFILE \"G.srm\" BINARY\nFILE \"G.state1\" BINARY\nFILE \"card.mcd\" BINARY",
             "psx/G.bin" to "1", "psx/G.srm" to "save", "psx/G.state1" to "state", "psx/card.mcd" to "card")
@@ -192,6 +204,35 @@ class RomDeleteTest {
         assertFalse(RomDelete.stays(hidden, library, d))
         d.files.remove("famicom/G.nes")
         assertFalse(RomDelete.stays(hidden, library, d))
+    }
+
+    @Test fun aCopyWithAMissingTrackDoesNotStay() {
+        val cue = "FILE \"G.bin\" BINARY"
+        val d = Disk("a/G.cue" to cue, "a/G.bin" to "1", "b/G.cue" to cue, "b/G.bin" to "1")
+        val a = cart("a/G.cue", size = cue.length.toLong())
+        val b = cart("b/G.cue", copyOf = "a/G.cue", size = cue.length.toLong())
+        val lib = listOf(a, b)
+        val going = setOf("primary:roms/a/g.cue", "primary:roms/a/g.bin")
+        assertTrue(RomDelete.stays(b, lib, d, going))
+        assertEquals(null, RomDelete.stayedAway(b.uri, lib, d, going))
+        assertEquals(null, RomDelete.stayedAway(null, lib, d, going))
+        d.sizes["b/G.bin"] = 0L
+        assertFalse(RomDelete.stays(b, lib, d, going))
+        d.files.remove("b/G.bin") // gone between the question and DELETE
+        assertFalse(RomDelete.stays(b, lib, d, going))
+        assertEquals(RomDelete.COPY_GONE, RomDelete.stayedAway(b.uri, lib, d, going))
+        assertEquals(RomDelete.COPY_GONE, RomDelete.stayedAway(b.uri, listOf(a), d, going))
+    }
+
+    @Test fun aStayingCopysSheetsAreFollowedIntoFolders() {
+        val list = ".d/G1.cue\n.d/G2.chd"
+        val d = Disk("b/G.m3u" to list, "b/.d/G1.cue" to "FILE \"t/1.bin\" BINARY", "b/.d/t/1.bin" to "1", "b/.d/G2.chd" to "2")
+        d.folders.addAll(listOf("b/.d", "b/.d/t"))
+        val b = cart("b/G.m3u", listOf("b/.d/G1.cue", "b/.d/G2.chd"), size = list.length.toLong())
+        assertTrue(RomDelete.stays(b, listOf(b), d))
+        assertFalse(RomDelete.stays(b, listOf(b), d, setOf("primary:roms/b/.d/t/1.bin")))
+        d.files.remove("b/.d/t/1.bin")
+        assertFalse(RomDelete.stays(b, listOf(b), d))
     }
 
     @Test fun aFailureKeepsTheCartAndLeavesTheOtherCopiesAlone() {

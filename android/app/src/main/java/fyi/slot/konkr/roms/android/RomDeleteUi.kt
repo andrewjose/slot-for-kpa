@@ -69,6 +69,8 @@ internal class RomDeleteUi(
         /** Server paths that a file which stays on this device has. */
         val staying: Set<String>,
         val data: RomIndexData?,
+        /** The copy that the question said stays, or null. */
+        val stays: String?,
     )
 
     /** The game at [uri], a cart of the shelf [platform]. UI thread. */
@@ -137,7 +139,8 @@ internal class RomDeleteUi(
         }
         val all = RomDelete.copies(library, chosen[0].uri)
         val picked = chosen.mapTo(HashSet()) { it.uri }
-        val stays = all.firstOrNull { it.uri !in picked && RomDelete.stays(it, library, source) }
+        val going = files.mapTo(HashSet()) { it.place }
+        val stays = all.firstOrNull { it.uri !in picked && RomDelete.stays(it, library, source, going) }
         if (stopped()) throw Stopped()
 
         val url = core.cloudPrefs.url
@@ -145,7 +148,7 @@ internal class RomDeleteUi(
         val cache = fresh ?: try { core.store.loadServerIndex().value } catch (e: Exception) { null }
         val data = try { cache?.data() } catch (e: Exception) { null }
         if (stopped()) throw Stopped()
-        val checked = map(files, platform, data)
+        val checked = map(files, platform, data, stays?.uri)
         val state = core.store.loadIndex(url).value
         val server = ServerCopy.of(url.isNotBlank(), data, fresh != null, checked.mapped,
             hash = { hash(it.local, stopped) },
@@ -181,7 +184,7 @@ internal class RomDeleteUi(
     // ------------------------------------------------------------------------------------------ server paths
 
     /** Finds the server path of each file by scanning the folders of its shelf as ROM Sync does. */
-    private fun map(files: List<RomDeleteFile>, platform: String, data: RomIndexData?): Checked {
+    private fun map(files: List<RomDeleteFile>, platform: String, data: RomIndexData?, stays: String?): Checked {
         val shelves = LinkedHashSet<String>()
         RomSystems.platformOf(platform)?.let { shelves.add(it) }
         for (f in files) for (seg in f.place.substringAfter(':').split('/').dropLast(1)) {
@@ -194,7 +197,7 @@ internal class RomDeleteUi(
         for (l in got.siblings + got.local) byPlace[RomDelete.placeOfRef(l.ref, storage)] = l
         val going = files.mapTo(HashSet()) { it.place }
         val staying = byPlace.filterKeys { it !in going }.values.mapTo(HashSet()) { romKey(it.path) }
-        return Checked(files, files.map { RomDeleteMapped(it, byPlace[it.place]) }, staying, data)
+        return Checked(files, files.map { RomDeleteMapped(it, byPlace[it.place]) }, staying, data, stays)
     }
 
     private fun hash(file: RomLocalFile?, stopped: () -> Boolean): String? {
@@ -279,7 +282,8 @@ internal class RomDeleteUi(
         // A failed one goes too: it may be tried again by itself, and would fetch the game back.
         for (i in open) if (i.state == RomQState.FAILED) queue.remove(i.id) else RomRuntime.cancelItem(ctx, i.id)
         if (transferring(checked)) return RomDelete.TRANSFERRING // one started meanwhile
-        return if (isPlaying()) RomDeletePages.PLAYING else null
+        if (isPlaying()) return RomDeletePages.PLAYING
+        return RomDelete.stayedAway(checked.stays, library, source, checked.files.mapTo(HashSet()) { it.place })
     }
 
     /** Records, then deletes. Returns how many files are left. */

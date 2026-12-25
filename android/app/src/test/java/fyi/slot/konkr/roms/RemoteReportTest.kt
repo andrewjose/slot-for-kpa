@@ -64,6 +64,18 @@ class RemoteReportTest {
     private fun send(f: RemoteFacts = facts(), logs: List<Pair<String, ByteArray>> = emptyList(), id: String = "r-9", s: RemoteScrub = scrub) =
         RemoteReport.send(dav, f, id, logs, s)
 
+    @Test fun theServersShortNameIsMaskedInARequestsText() {
+        val s = RemoteScrub(emptyList(), "marla", "mypc.example")
+        val f = facts().let { RemoteFacts(it.device, it.nowMs, it.utcOffsetMin, it.appVersion, it.model, it.androidApi, it.stored, it.cloud, it.roms,
+            listOf(RomRequestStatus("r-1", "done", "asked by MYPC: done"), RomRequestStatus("r-2", "done", "mypcs stays"))) }
+        assertEquals(RomReportResult.Kind.SENT, send(f, listOf(log("from MyPc, ok\n")), s = s).kind)
+        assertFalse(text("status.json"), Regex("\\bmypc\\b", RegexOption.IGNORE_CASE).containsMatchIn(text("status.json")))
+        assertTrue(text("status.json").contains("mypcs stays"))
+        assertFalse(text("slot-log.txt").contains("mypc", ignoreCase = true))
+        // an address has no name in front
+        assertEquals("192 files", RemoteScrub(emptyList(), "", "192.168.1.5").line("192 files"))
+    }
+
     // --- upload ---------------------------------------------------------------------------------------------
 
     @Test fun theStatusGoesLastAndNamesTheRequestAndTheLogs() {

@@ -23,8 +23,11 @@ import java.util.Locale
  * Tailscale name, IP addresses, login headers and folder URIs. A failure throws: then nothing of that text is sent.
  */
 internal open class RemoteScrub(private val secrets: List<String>, user: String, host: String = "") {
-    /** The host too, as a word: `logSecrets()` leaves out one of three letters or less. */
-    private val words: List<Regex> = listOf(user, host).filter { it.isNotBlank() }
+    /**
+     * The host too, as a word: `logSecrets()` leaves out one of three letters or less. And its first label, which is
+     * the computer's own name ("mypc" of "mypc.example"): the PC may use it in a request's text.
+     */
+    private val words: List<Regex> = listOf(user, host, shortName(host)).filter { it.isNotBlank() }
         .flatMap { listOf(it.trim(), URLEncoder.encode(it.trim(), "UTF-8")) }.distinct()
         .sortedByDescending { it.length }
         .map { Regex("(?<![\\p{L}\\p{N}])" + Regex.escape(it) + "(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE) }
@@ -62,6 +65,11 @@ internal open class RemoteScrub(private val secrets: List<String>, user: String,
     }
 
     private companion object {
+        /** Empty for an IP address: a bare "192" names nobody. */
+        fun shortName(host: String): String = host.trim().let { h ->
+            if (h.contains(':') || h.all { it.isDigit() || it == '.' }) "" else h.substringBefore('.')
+        }
+
         /** The app keeps 512 KiB a file. */
         const val MAX_LOG = 1024 * 1024
         val TAILNET = Regex("[\\p{L}\\p{N}_.-]{1,253}\\.ts\\.net(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
