@@ -5,6 +5,7 @@ import fyi.slot.konkr.saves.cloud.StateNeedKind
 import fyi.slot.konkr.saves.cloud.ProblemText
 import fyi.slot.konkr.saves.cloud.ProblemSource
 import fyi.slot.konkr.saves.cloud.ProblemLedger
+import fyi.slot.konkr.saves.cloud.ProblemRules
 import fyi.slot.konkr.saves.cloud.Problem
 import fyi.slot.konkr.roms.RomSyncPrefs
 import fyi.slot.konkr.roms.RomQueue
