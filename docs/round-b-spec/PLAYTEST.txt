@@ -5,10 +5,45 @@ A and B are two devices. Use games you can afford to lose for parts 1 to 3.
 If a step goes wrong, write down its number and what the screen said.
 
 
+NEW IN TEST21
+
+Use games you can afford to lose. Update and restart save_server.py on the PC
+before T7 (the old server does not know the debug report).
+
+[ ] T1. Delete (SELECT on a game, then L1) a single-file game, a cue/bin game
+        and a multi-disc game that are on the server.
+        Expect: a question starting on Cancel; all discs go, saves stay. Check
+        Now does not bring them back; they are under Sync Settings > Removed on
+        This Device. Get brings one back, with its save.
+[ ] T2. Delete a game that is not on the server.
+        Expect: the warning and DELETE ANYWAY. Cancel leaves everything.
+[ ] T3. Put the same file in two ROM folders, let slot scan, SELECT, L1.
+        Expect: DELETE WHICH COPIES?, nothing ticked, DELETE (0) off. Ticking
+        does not move the cursor. Tick one: the question says the other copy
+        stays, and it takes the place on the shelf. Cancel goes back to the
+        list. Then tick all: it says all copies are deleted.
+[ ] T4. RG Rotate: Server Library. Change the system (L1/R1), tick, START, Get,
+        search, cancel a download from the menu.
+        Expect: one list, nothing cut off. Then the KONKR or the Odin: the
+        Server Library looks as before.
+[ ] T5. Rotate: Sync Now.
+        Expect: HELP is readable beside CANCEL SYNC.
+[ ] T6. A Sync Report with LEFT ALONE (for example a save over 2 MB).
+        Expect: the names and why.
+[ ] T7. With Answer Debug Requests off: on the PC
+        python slot_roms.py report <device>
+        Expect: it says the device answered without a report. Turn it on (Sync
+        Settings, below Only While Charging), slot open on the shelf, ask
+        again. Expect: the files arrive within about a minute, slot says "Debug
+        report sent to your server", and no password or server name is in them.
+[ ] T8. A zipped game whose Save Backups showed nothing or the wrong system.
+        Expect: its own saves.
+
+
 BEFORE YOU INSTALL
 
 [ ] On the PC, run snapshot.bat (backup of all cloud saves). No server update
-    is needed.
+    is needed (only T7, the debug report, needs the new save server).
 [ ] On each device: Library > Saves > Export Saves, with INCLUDE STATES on.
 [ ] On A, still on 3.2.0, note for two or three games where you are. Eject them
     so they have a resume state. Take a few Polaroids.
