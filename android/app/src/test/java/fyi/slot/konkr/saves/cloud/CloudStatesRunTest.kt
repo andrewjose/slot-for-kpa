@@ -243,6 +243,35 @@ class CloudStatesRunTest {
         assertTrue(b.states.owed().announced.isEmpty())
     }
 
+    @Test fun anAnnouncementIsCreatedOnceAndThenReplacedUnderItsEtag() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        val path = "$dir/Zelda.state.auto.next"
+        a.write(g, "T1")
+        a.states.noteEject(g, true)
+        assertTrue(a.states.announce(g)) // no core folder yet: it is made
+        a.write(g, "T2", at = 7)
+        a.states.noteEject(g, true)
+        dav.requests.clear()
+        assertTrue(a.states.announce(g))
+        assertEquals(listOf("STAT", "PUT"), dav.requests.map { it.substringBefore(' ') })
+        assertEquals(sha("T2"), StateMeta.parse(dav.files[path]!!.bytes)!!.sha256)
+        // Another device writes in between, once: looked at again. Every time: given up after the second try.
+        var others = 1
+        dav.beforePut = { if (it == path && others-- > 0) dav.seed(path, "theirs".toByteArray()) }
+        a.write(g, "T3", at = 9)
+        a.states.noteEject(g, true)
+        assertTrue(a.states.announce(g))
+        var n = 0
+        dav.beforePut = { if (it == path) dav.seed(path, "theirs ${n++}".toByteArray()) }
+        a.write(g, "T4", at = 11)
+        a.states.noteEject(g, true)
+        dav.requests.clear()
+        assertFalse(a.states.announce(g))
+        assertEquals(2, dav.requests.count { it.startsWith("PUT") })
+    }
+
     @Test fun anAnnouncementIsForgottenAfterFourteenDaysOfTheServersTime() {
         val dav = StateFakeDav(now = 1_000_000L)
         val g = game("Zelda")

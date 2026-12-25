@@ -2656,6 +2656,24 @@ class CloudSyncTest {
         assertNull(dev.localText())
     }
 
+    @Test fun g1AGameThatCanNotBeSyncedIsSettled() {
+        val dev = Device()
+        val odd = testGame("odd..name.gba", "mGBA")
+        assertEquals(listOf(odd), dev.pullMissing(odd).settled)
+    }
+
+    @Test fun g1AGameThatStaysOpenSaysWhy() {
+        val dev = Device()
+        dev.remote("B")
+        val id = StateId("mGBA", "Game")
+        dev.pausedSet.add("mGBA/Game")
+        assertFalse(dev.pullMissing().open.getValue(id).soon)
+        dev.pausedSet.clear()
+        assertFalse(dev.sync.pullMissing(listOf(dev.game), shareGbaSaves = true).open.getValue(id).soon)
+        dev.dav.fail = { method, _ -> if (method == "GET") DavFailure.Network("cut") else null }
+        assertTrue(dev.pullMissing().open.getValue(id).soon)
+    }
+
     @Test fun g1ANetworkFailureKeepsTheGame() {
         val dev = Device()
         dev.remote("B")

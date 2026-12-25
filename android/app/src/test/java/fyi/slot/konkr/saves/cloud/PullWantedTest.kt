@@ -75,6 +75,25 @@ class PullWantedTest {
         assertEquals(listOf("here.gba"), w.entries().map { it.fileName })
     }
 
+    @Test fun anEntrySlotCanNotFinishIsNotCountedAndGivenUpAfterSevenDays() {
+        val w = wanted(null)
+        w.add("GBA", "parked.gba")
+        w.add("GBA", "soon.gba")
+        w.add("GBA", "unknown.gba")
+        val games = listOf("parked", "soon", "unknown").map { testGame("$it.gba", "mGBA") }
+        val report = PullMissingReport()
+        report.open[StateId("mGBA", "parked")] = WantedOpen("parked", "its sync is paused", soon = false)
+        report.open[StateId("mGBA", "soon")] = WantedOpen("soon", "a game is running", soon = true)
+        now += PullWanted.KEEP_MS - 1
+        var matches = w.match(games)
+        assertTrue(w.settle(matches, report).isEmpty())
+        assertEquals(2, w.openSoon(matches, w.entries().toSet(), report)) // "unknown" counts
+        now += 1
+        matches = w.match(games)
+        assertEquals(listOf("parked.gba"), w.settle(matches, report).map { it.fileName })
+        assertEquals(listOf("soon.gba", "unknown.gba"), w.entries().map { it.fileName }.sorted())
+    }
+
     @Test fun settleDropsOnlyEntriesWhoseGamesAreAllSettled() {
         val w = wanted(null)
         w.add("GBA", "a.gba")

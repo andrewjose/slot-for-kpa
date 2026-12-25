@@ -76,6 +76,7 @@ import fyi.slot.konkr.saves.cloud.SlotQuestionList
 import fyi.slot.konkr.saves.cloud.SlotTarget
 import fyi.slot.konkr.saves.cloud.StateCopy
 import fyi.slot.konkr.saves.cloud.StateId
+import fyi.slot.konkr.saves.cloud.WantedOpen
 import fyi.slot.konkr.saves.cloud.StateIndex
 import fyi.slot.konkr.saves.cloud.StateLayout
 import fyi.slot.konkr.saves.cloud.StateReport
@@ -224,6 +225,9 @@ internal class CloudUi(
     @Volatile private var held: Set<StateId> = emptySet()
     /** G1: downloaded games on the shelf whose save is still to be looked for. */
     @Volatile private var wantedOpen = 0
+
+    /** The downloaded games still open after the last look, for the debug report. */
+    @Volatile private var wantedList: List<Pair<StateId, WantedOpen>> = emptyList()
     /** The game that is loaded or being launched. */
     @Volatile private var loaded: LibraryGame? = null
     /** ST9: [loaded], when what it wrote at the last sleep has not been sent. */
@@ -2249,6 +2253,7 @@ internal class CloudUi(
             notSent = now.notSent,
             late = now.late.size,
             waiting = now.waiting.map { item -> CloudPages.waitText(item).let { CloudReportWait(it.kind, item.game.title, it.why) } },
+            wanted = wantedList.map { it.second },
         )
     }
 
@@ -2453,6 +2458,7 @@ internal class CloudUi(
         if (pullWanted.entries().isEmpty()) {
             CloudStatusHub.machine.wantedLooked(failed = false)
             wantedOpen = 0
+            wantedList = emptyList()
             return ok
         }
         val discs = discNames()
@@ -2461,25 +2467,40 @@ internal class CloudUi(
         if (games.isEmpty()) {
             CloudStatusHub.machine.wantedLooked(failed = false)
             wantedOpen = 0
+            wantedList = emptyList()
             return ok
         }
         val report = e.sync.pullMissing(games, states.sharesGbaSaves())
         if (report.blocked == PullMissingReport.Blocked.ACCOUNT_CHANGED) return ok // the new server is asked about all of them
         // A game goes off the list once its state was looked for as well.
         val stateReport = if (report.unreachable == null) states.pullFor(report.settled.toList()) else null
-        if (stateReport != null) report.settled.retainAll(stateReport.settled)
-        pullWanted.settle(matches, report)
-        val left = pullWanted.entries().toSet()
-        val waiting = report.held.mapTo(HashSet()) { it.primaryKey }
-        wantedOpen = matches.count { m ->
-            m.entry in left && m.games.none { it.primaryKey in waiting || prefs.isPaused(it.core, it.saveStem) || states.sharedGba(it) }
+        if (stateReport != null) {
+            report.settled.retainAll(stateReport.settled)
+            report.open.putAll(stateReport.open)
         }
+        for (game in games) {
+            val why = when {
+                prefs.isPaused(game.core, game.saveStem) -> "its sync is paused"
+                states.sharedGba(game) -> "Share GBA Saves is on"
+                else -> continue
+            }
+            report.open[StateId(game.core, game.saveStem)] = WantedOpen(game.title, why, soon = false)
+        }
+        val given = pullWanted.settle(matches, report)
+        val left = pullWanted.entries().toSet()
+        wantedOpen = pullWanted.openSoon(matches, left, report)
+        val stillOpen = matches.filter { it.entry in left }.flatMap { it.games }
+            .mapTo(HashSet()) { StateId(it.core, it.saveStem) }
+        wantedList = report.open.filterKeys { it in stillOpen }.map { (id, o) -> id to o }
         val titles = report.restored.map { it.title }
         savesRestored += report.restored.size
         val stateTitles = stateReport?.pulled.orEmpty().distinct()
         if (titles.isNotEmpty()) toast(CloudNotices.savesRestored(titles), always = true)
         else if (stateTitles.isNotEmpty()) toast(CloudNotices.statesRestored(stateTitles), always = true)
-        Log.i(TAG, "Cloud saves: downloaded games: ${titles.size} saves restored, $wantedOpen to look for again")
+        Log.i(TAG, "Cloud saves: downloaded games: ${titles.size} saves restored, $wantedOpen to look for again, " +
+            "${left.size - wantedOpen} waiting")
+        for ((id, o) in wantedList.take(5)) Log.i(TAG, "Cloud saves: downloaded game still open: ${o.title} (${id.core}): ${o.why}")
+        for (entry in given) Log.i(TAG, "Cloud saves: downloaded game no longer looked for: ${entry.platform}/${entry.fileName}")
         report.unreachable?.let { failure ->
             if (CancelScope.stopped() == null) {
                 CloudStatusHub.machine.checkFailed(failure)

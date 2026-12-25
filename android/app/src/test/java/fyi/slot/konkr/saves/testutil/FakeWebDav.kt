@@ -210,7 +210,11 @@ internal class FakeWebDav private constructor(
         if (parent(p) !in state.dirs) return DavFailure.Conflict("no parent for $p")
         val old = state.files[p]
         when (condition) {
-            PutCondition.Unconditional -> if (isSave(p)) state.violations.add("unconditional PUT of a save: $p")
+            PutCondition.Unconditional -> if (isSave(p)) {
+                // Like tools/save-server: no write without a condition under slot-saves/ outside _devices/.
+                state.violations.add("unconditional PUT of a save: $p")
+                return DavFailure.Unexpected(428, "HTTP 428 Precondition Required")
+            }
             PutCondition.CreateOnly -> if (old != null && state.honourPreconditions) return DavFailure.PreconditionFailed(p)
             is PutCondition.IfMatch ->
                 if (state.honourPreconditions && (old == null || old.etag != condition.etag)) return DavFailure.PreconditionFailed(p)

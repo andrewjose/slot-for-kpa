@@ -231,7 +231,7 @@ class CloudOwedTest {
         val run = board.begin(SyncWork.Listing)
         dav.put(path, ByteArray(1), PutCondition.CreateOnly)
         try { dav.get(path) } catch (e: IllegalStateException) { }
-        dav.put(StateLayout.next("mGBA", "Zelda"), ByteArray(1), PutCondition.Unconditional)
+        dav.put(StateLayout.next("mGBA", "Zelda"), ByteArray(1), PutCondition.CreateOnly)
         assertEquals(listOf(SyncWork.Upload("Zelda", SyncItem.SAVE), SyncWork.Download("Zelda", SyncItem.SAVE), SyncWork.Listing), seen)
         run.end()
         assertNull(board.current())
