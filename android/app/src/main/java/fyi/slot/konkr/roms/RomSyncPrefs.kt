@@ -25,6 +25,7 @@ internal class RomSyncPrefs(private val store: KeyValueStore, private val sets: 
         /** The same names as `RomRuntime.K_WIFI_ONLY` / `K_CHARGING_ONLY` (the transfer side reads them directly). */
         const val K_WIFI_ONLY = "wifi_only"
         const val K_CHARGING_ONLY = "charging_only"
+        const val K_REMOTE_REPORT = "remote_report"
         const val K_DEVICE_RULES = "device_rules"
         const val K_LAST_CHECK = "last_check_ms"
         const val K_PUSH_ANSWERED = "push_answered"
@@ -59,6 +60,14 @@ internal class RomSyncPrefs(private val store: KeyValueStore, private val sets: 
     var chargingOnly: Boolean
         get() = store.getBoolean(K_CHARGING_ONLY, false)
         set(v) = store.putBoolean(K_CHARGING_ONLY, v)
+
+    /**
+     * Answer Debug Requests: the PC may ask for this device's status and Debug Log. OFF until the player turns it on,
+     * on each device by itself (this file is not in Settings Backup).
+     */
+    var remoteReport: Boolean
+        get() = store.getBoolean(K_REMOTE_REPORT, false)
+        set(v) = store.putBoolean(K_REMOTE_REPORT, v)
 
     /** The device ignore rules, one per line (20-ignore.md). */
     var deviceRules: String

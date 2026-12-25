@@ -230,24 +230,57 @@ internal class CloudStatusMachine(
         return r
     }
 
-    /** What to draw now; the first that applies. */
-    fun indicator(enabled: Boolean): CloudIndicator = synchronized(lock) {
-        val either = { l: Last -> saves == l || states == l }
-        when {
-            !enabled -> CloudIndicator.HIDDEN
-            running > 0 || (holdUntil != 0L && clock() < holdUntil) -> CloudIndicator.SYNCING
-            blocked -> CloudIndicator.ERROR
-            // M7: slot can't settle these by itself, and a server that is away or failing must not hide them.
-            pending > 0 -> CloudIndicator.ATTENTION
-            !online || either(Last.UNREACHABLE) -> CloudIndicator.UNREACHABLE
-            starting -> CloudIndicator.SYNCING
-            either(Last.ERROR) || wantedFailed -> CloudIndicator.ERROR
-            byItself > 0 -> CloudIndicator.SYNCING
-            notSent || unfinished || savesLeft || statesLeft -> CloudIndicator.NOT_SENT
-            either(Last.DONE) -> CloudIndicator.DONE
-            else -> CloudIndicator.HIDDEN
-        }
+    /** The rules of [indicator], each with the line [why] gives for it. */
+    private enum class Rule(val icon: CloudIndicator, val text: String) {
+        OFF(CloudIndicator.HIDDEN, "Cloud Saves is Off, or no server and login are set"),
+        RUNNING(CloudIndicator.SYNCING, "a sync is running"),
+        JUST_ENDED(CloudIndicator.SYNCING, "a sync ended a moment ago"),
+        BLOCKED(CloudIndicator.ERROR, "the old account's records could not be cleared"),
+        WAITING(CloudIndicator.ATTENTION, "something waits for the player"),
+        NO_NETWORK(CloudIndicator.UNREACHABLE, "this device has no network"),
+        NO_ANSWER(CloudIndicator.UNREACHABLE, "the last try got no answer from the server"),
+        STARTING(CloudIndicator.SYNCING, "the first run since the start has not ended"),
+        SAVES_FAILED(CloudIndicator.ERROR, "the last sync of the saves failed"),
+        STATES_FAILED(CloudIndicator.ERROR, "the last sync of the save states failed"),
+        WANTED_FAILED(CloudIndicator.ERROR, "saves of downloaded games could not be fetched"),
+        OWED(CloudIndicator.SYNCING, "slot. still has something to sync by itself"),
+        CHANGED(CloudIndicator.NOT_SENT, "something changed here and waits for Sync Now"),
+        UNFINISHED(CloudIndicator.NOT_SENT, "the last run stopped before it was through"),
+        LEFT_OVER(CloudIndicator.NOT_SENT, "a whole run failed and none has worked since"),
+        ALL_DONE(CloudIndicator.DONE, "nothing is owed and the last run went through"),
+        NOTHING_YET(CloudIndicator.HIDDEN, "nothing has run yet"),
     }
+
+    /** With [lock] held: the first rule that applies. [indicator] and [why] both go by it, so they cannot disagree. */
+    private fun rule(enabled: Boolean): Rule = when {
+        !enabled -> Rule.OFF
+        running > 0 -> Rule.RUNNING
+        holdUntil != 0L && clock() < holdUntil -> Rule.JUST_ENDED
+        blocked -> Rule.BLOCKED
+        // M7: slot can't settle these by itself, and a server that is away or failing must not hide them.
+        pending > 0 -> Rule.WAITING
+        !online -> Rule.NO_NETWORK
+        saves == Last.UNREACHABLE || states == Last.UNREACHABLE -> Rule.NO_ANSWER
+        starting -> Rule.STARTING
+        saves == Last.ERROR -> Rule.SAVES_FAILED
+        states == Last.ERROR -> Rule.STATES_FAILED
+        wantedFailed -> Rule.WANTED_FAILED
+        byItself > 0 -> Rule.OWED
+        notSent -> Rule.CHANGED
+        unfinished -> Rule.UNFINISHED
+        savesLeft || statesLeft -> Rule.LEFT_OVER
+        saves == Last.DONE || states == Last.DONE -> Rule.ALL_DONE
+        else -> Rule.NOTHING_YET
+    }
+
+    /** What to draw now; the first that applies. */
+    fun indicator(enabled: Boolean): CloudIndicator = synchronized(lock) { rule(enabled).icon }
+
+    /** The rule that decided [indicator], in one line for the debug report. */
+    fun why(enabled: Boolean): String = synchronized(lock) { rule(enabled).text }
+
+    /** Both from one look, for the debug report. */
+    fun explain(enabled: Boolean): Pair<CloudIndicator, String> = synchronized(lock) { rule(enabled).let { it.icon to it.text } }
 
     /** M7: UNREACHABLE or ERROR while [indicator] shows something more urgent; null when the server is fine. */
     fun trouble(): CloudIndicator? = synchronized(lock) {
@@ -288,6 +321,24 @@ internal class CloudStatusMachine(
     }
 }
 
+/** One entry of WAITING FOR YOU as the debug report gives it. */
+internal class CloudReportWait(val kind: String, val game: String, val why: String)
+
+/** What only the running app knows about Cloud Saves, for the debug report (docs/debug-log.md). No address, no account. */
+internal class CloudReport(
+    val icon: CloudIndicator,
+    val why: String,
+    /** [CloudStatusMachine.trouble]. */
+    val trouble: CloudIndicator?,
+    /** The NOW row's line of the cloud work that runs, or null. */
+    val running: String?,
+    val byItself: Int,
+    val unsent: Int,
+    val notSent: Boolean,
+    val late: Int,
+    val waiting: List<CloudReportWait>,
+)
+
 /** The one machine the app uses, and how the status bar learns whether cloud sync is on. */
 internal object CloudStatusHub {
     val machine = CloudStatusMachine()
@@ -295,9 +346,22 @@ internal object CloudStatusHub {
     /** Set by CloudUi: sync mode is MANUAL or AUTOMATIC and a server and login are set. */
     @Volatile var enabled: () -> Boolean = { false }
 
+    /** Set by CloudUi, which it holds weakly: null in a cold process, or when that screen is gone. */
+    @Volatile var report: () -> CloudReport? = { null }
+
     /** Whatever moves for the cloud right now counts, also what is no run: a launch check, a copy that is fetched by hand. */
     fun indicator(): CloudIndicator {
-        val on = try { enabled() } catch (e: Exception) { false }
-        return if (on && SyncActivity.current(SyncSource.CLOUD) != null) CloudIndicator.SYNCING else machine.indicator(on)
+        val on = on()
+        return if (moving(on)) CloudIndicator.SYNCING else machine.indicator(on)
     }
+
+    /** [indicator] and the rule behind it. */
+    fun explain(): Pair<CloudIndicator, String> {
+        val on = on()
+        return if (moving(on)) CloudIndicator.SYNCING to "cloud work is running" else machine.explain(on)
+    }
+
+    private fun on(): Boolean = try { enabled() } catch (e: Exception) { false }
+
+    private fun moving(on: Boolean): Boolean = on && SyncActivity.current(SyncSource.CLOUD) != null
 }

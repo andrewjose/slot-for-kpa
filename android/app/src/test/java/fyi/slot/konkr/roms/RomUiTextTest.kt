@@ -154,6 +154,7 @@ class RomUiTextTest {
         check(RomUiText.nothingToTransfer(), NoticeKind.FLASH, "Nothing to transfer")
         check(RomUiText.filesQueued(4), NoticeKind.NOTICE, "4 files added to the queue")
         check(RomUiText.filesQueued(1), NoticeKind.NOTICE, "1 file added to the queue")
+        check(RomUiText.reportSent(), NoticeKind.NOTICE, "Debug report sent to your server")
         check(RomUiText.startFailed(), NoticeKind.PROBLEM, "Couldn't start the transfers")
     }
 }

@@ -5,7 +5,9 @@ import fyi.slot.konkr.ui.PageCursor
 import fyi.slot.konkr.ui.PageNav
 import fyi.slot.konkr.ui.RowKind
 import fyi.slot.konkr.ui.SlotPage
+import fyi.slot.konkr.saves.cloud.MemoryKeyValueStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,7 +71,7 @@ class RomSyncPagesTest {
         assertEquals("ROM SYNC", c.title)
         assertEquals("Server list from 2026-12-21", c.note)
         assertEquals(listOf("Idle. Not checked yet.", "Request: get 2 games", "PSX", "GBA", "GAMECUBE", "PAUSE", "CHECK NOW",
-            "Ignore Rules", "Wi-Fi Only", "Only While Charging", "Removed on This Device", "Kept on This Device Only",
+            "Ignore Rules", "Wi-Fi Only", "Only While Charging", "Answer Debug Requests", "Removed on This Device", "Kept on This Device Only",
             "Transfers"), c.labels())
         assertEquals(RowKind.CHOICE, c.row("system:psx").kind)
         assertEquals("On demand", c.row("system:psx").value)
@@ -78,6 +80,24 @@ class RomSyncPagesTest {
         assertEquals("2", c.row("Removed on This Device").value)
         assertEquals("On", c.row("Wi-Fi Only").value)
         assertTrue(c.faults().toString(), c.faults().isEmpty())
+    }
+
+    @Test fun debugRequestsAreAskedForWithASwitchThatStartsOff() {
+        val prefs = RomSyncPrefs(MemoryKeyValueStore())
+        assertFalse(prefs.remoteReport)
+        val act = object : RomHomeActions by actions {
+            override fun remoteReport() = prefs.remoteReport
+            override fun setRemoteReport(on: Boolean) { prefs.remoteReport = on }
+        }
+        val page = RomPages.home(homeState(), act)
+        val row = page.content().row("Answer Debug Requests")
+        assertEquals(RowKind.TOGGLE, row.kind)
+        assertEquals("Off", row.value)
+        assertEquals("Your PC can ask for status and the Debug Log. They go to your own server only.", page.content().noteFor(row))
+        row.press(nav)
+        assertTrue(prefs.remoteReport)
+        assertEquals("On", page.content().row("Answer Debug Requests").value)
+        assertTrue(page.content().faults().toString(), page.content().faults().isEmpty())
     }
 
     @Test fun gamesThatDifferAreARowAndAPage() {
