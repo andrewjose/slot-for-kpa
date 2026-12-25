@@ -167,6 +167,27 @@ internal object Systems {
         else -> null
     }
 
+    /** The shelf code of the name a Save Backups request carries (platform.rs `name()`), or null. */
+    fun shelfCode(name: String): String? = when (name) {
+        "Game Boy Advance" -> GBA
+        "Game Boy" -> GB
+        "Game Boy Color" -> GBC
+        "Super Nintendo" -> SNES
+        "Mega Drive" -> MD
+        "PlayStation" -> PSX
+        "TurboGrafx-CD" -> TGCD
+        "Nintendo 64" -> N64
+        "PlayStation 2" -> PS2
+        "Neo Geo" -> NEOGEO
+        "Famicom Disk System" -> FDS
+        "Neo Geo Pocket" -> NGP
+        "WonderSwan" -> WS
+        "Sega Saturn" -> SATURN
+        "Sega Dreamcast" -> DREAMCAST
+        NES, PSP -> name
+        else -> null
+    }
+
     /** The cartridge extension a ZIP on [platform]'s shelf holds, for an index that did not note it. */
     fun zippedExtension(platform: String): String = when (platform) {
         GBA -> "gba"

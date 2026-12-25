@@ -586,14 +586,16 @@ internal class AndroidSaves(
     fun gameFromMenu(request: SaveMenuRequest): LibraryGame? {
         val known = library().byUri(request.uri)
         val filename = known?.filename ?: request.file
-        val ext = known?.romExt ?: filename.substringAfterLast('.', "").lowercase()
-            .let { if (it == "zip") Systems.zippedExtension(request.platform) else it }
+        val shelf = known?.platform ?: Systems.shelfCode(request.platform)
+        var ext = known?.romExt ?: filename.substringAfterLast('.', "").lowercase()
+        // An unknown shelf: no guess at what the ZIP holds, or another game's save could be shown.
+        if (known == null && ext == "zip") ext = Systems.zippedExtension(shelf ?: return null)
         val core = try {
             Systems.coreFolder(request.core, ext)
         } catch (e: IllegalArgumentException) {
             return null
         }
-        return makeGame(request.uri, filename, ext, known?.platform ?: request.platform, core)
+        return makeGame(request.uri, filename, ext, shelf ?: request.platform, core)
     }
 
     /**
