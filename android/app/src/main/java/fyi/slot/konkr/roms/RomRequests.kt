@@ -20,6 +20,8 @@ internal data class RomRequest(
     val from: String,
     val at: String,
     val note: String,
+    /** `report`: send the Debug Log too. */
+    val logs: Boolean = true,
 ) {
     companion object {
         fun fromJson(v: Any?): RomRequest {
@@ -37,6 +39,7 @@ internal data class RomRequest(
                 from = RomJson.strOrNull(o["from"]) ?: "",
                 at = RomJson.strOrNull(o["at"]) ?: "",
                 note = RomJson.strOrNull(o["note"]) ?: "",
+                logs = args["logs"] != false,
             )
         }
     }
@@ -145,6 +148,20 @@ internal fun RomRequestTracker.skipped(items: List<RomQueueItem>) {
 /** What the app's planner did for a request (implemented by the Android glue / RomUi; a fake in tests). */
 internal class RomHostResult(val items: Int, val bytes: Long, val error: String? = null)
 
+/** How a `report` request ended. [error]: a few words without any address, for RETRY and FAILED. */
+internal class RomReportResult private constructor(val kind: Kind, val error: String) {
+    enum class Kind { SENT, OFF, RETRY, FAILED }
+
+    companion object {
+        val SENT = RomReportResult(Kind.SENT, "")
+        /** Answer Debug Requests is off: nothing was sent. */
+        val OFF = RomReportResult(Kind.OFF, "")
+        /** Trying again later may work. */
+        fun retry(error: String) = RomReportResult(Kind.RETRY, error)
+        fun failed(error: String) = RomReportResult(Kind.FAILED, error)
+    }
+}
+
 internal interface RomRequestHost {
     /** The server's units (from the cached index) for matching. */
     fun units(): List<RomUnit>
@@ -154,10 +171,14 @@ internal interface RomRequestHost {
 
     /** `missing` or `sync` for [system] (null = every non-off system); [dryRun]: only count. An off system is an [RomHostResult.error]. */
     fun bulk(op: String, system: String?, requestId: String, dryRun: Boolean): RomHostResult
+
+    /** Sends this device's status, and its Debug Log with [logs], to the server; only when the player allowed it. */
+    fun report(requestId: String, logs: Boolean): RomReportResult = RomReportResult.OFF
 }
 
-/** One pass over the request queue: what changed. */
-internal class RomRefreshReport(val seen: Int, val started: Int, val error: String?, val unauthorized: Boolean = false)
+/** One pass over the request queue: what changed. [reportWaits]: a debug report could not be sent yet. */
+internal class RomRefreshReport(val seen: Int, val started: Int, val error: String?, val unauthorized: Boolean = false,
+                                val reportWaits: Boolean = false)
 
 /**
  * Reads this device's request queue, acts on new requests (40-app.md 7, D9) and removes finished ones with the
@@ -171,12 +192,19 @@ internal class RomRequestProcessor(
     private val host: RomRequestHost,
     private val gate: () -> RomWait? = { null },
 ) {
+    private companion object {
+        const val REPORT = "report"
+    }
+
     private val dev = RomSyncPlan.sanitizeDevice(device)
     val path: String get() = "slot-roms/_requests/$dev.json"
 
     private var etag: String? = null
     private var raw: Map<String, Any?>? = null
     private var requests: List<RomRequest> = emptyList()
+
+    /** The last read found no queue file. */
+    private var absent = false
 
     /** The requests on the server as of the last read. */
     fun current(): List<RomRequest> = requests
@@ -195,13 +223,14 @@ internal class RomRequestProcessor(
                         raw = o
                         requests = list
                         etag = v.etag
+                        absent = false
                         null
                     } catch (e: Exception) {
                         DavFailure.Protocol(200, "unreadable request file")
                     }
                 }
             }
-            is DavFailure.NotFound -> { raw = null; requests = emptyList(); etag = null; null }
+            is DavFailure.NotFound -> { raw = null; requests = emptyList(); etag = null; absent = true; null }
             is DavFailure -> r
         }
     }
@@ -210,13 +239,44 @@ internal class RomRequestProcessor(
     fun refresh(): RomRefreshReport {
         val f = load(true)
         if (f != null) return RomRefreshReport(0, 0, f.javaClass.simpleName + (if (f.status > 0) " (" + f.status + ")" else ""), f is DavFailure.Unauthorized)
+        val reportWaits = answerReports()
         var started = 0
         for (req in requests) {
-            val e = tracker.get(req.id)
-            if (e != null && !(e.state == RomReqState.WAITING && !e.needsConfirm)) continue
+            if (req.op == REPORT || !isOpen(req)) continue
             if (handle(req, confirmed = false)) started++
         }
-        return RomRefreshReport(requests.size, started, null)
+        return RomRefreshReport(requests.size, started, null, reportWaits = reportWaits)
+    }
+
+    /** Not handled yet, or waiting for something other than the player. */
+    private fun isOpen(req: RomRequest): Boolean {
+        val e = tracker.get(req.id) ?: return true
+        return e.state == RomReqState.WAITING && !e.needsConfirm
+    }
+
+    /**
+     * Debug reports: the newest open one is answered (the server appends, so it is the last), whatever Wi-Fi Only and
+     * Only While Charging say (about 1 MB at most). True: it could not be sent yet and waits for the next read.
+     */
+    private fun answerReports(): Boolean {
+        val open = requests.filter { it.op == REPORT && isOpen(it) }
+        val newest = open.lastOrNull() ?: return false
+        val older = open.dropLast(1)
+        val r = host.report(newest.id, newest.logs)
+        when (r.kind) {
+            RomReportResult.Kind.SENT -> {
+                older.forEach { set(it, RomReqState.DONE, "answered by a newer request") }
+                set(newest, RomReqState.DONE, "debug report sent")
+            }
+            RomReportResult.Kind.OFF -> open.forEach { set(it, RomReqState.FAILED, "debug requests are off on this device") }
+            RomReportResult.Kind.FAILED -> open.forEach { set(it, RomReqState.FAILED, "debug report: " + r.error) }
+            RomReportResult.Kind.RETRY -> {
+                // The older ones stay open: the newest answers for them once it is through.
+                set(newest, RomReqState.WAITING, "debug report: " + r.error + ", trying again")
+                return true
+            }
+        }
+        return false
     }
 
     private fun set(req: RomRequest, state: RomReqState, summary: String, needsConfirm: Boolean = false, expected: Int = 0) {
@@ -351,6 +411,7 @@ internal class RomRequestProcessor(
      * entries (10-server.md 8). A stale ETag (412) re-reads and retries up to three times. Returns how many were removed.
      */
     fun clearFinished(): Int {
+        if (absent) return 0 // there was no file a moment ago: no second request
         for (attempt in 0 until 3) {
             if (attempt > 0 || raw == null) { if (load(false) != null) return 0 }
             val base = raw ?: return 0
