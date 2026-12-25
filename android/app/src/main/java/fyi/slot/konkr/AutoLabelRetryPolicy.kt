@@ -21,7 +21,7 @@ internal class AutoLabelRetryPolicy {
         const val MIN_REARM_GAP_MS = 300_000L
     }
 
-    private data class Failure(val attempts: Int, val dueAt: Long)
+    private data class Failure(val attempts: Int, val dueAt: Long, val outages: Int = 0)
     private val complete = HashSet<String>()
     private val deferred = HashMap<String, Failure>()
     /** Carts that ran out of transient attempts (not confirmed missing). */
@@ -85,6 +85,24 @@ internal class AutoLabelRetryPolicy {
         val delay = BACKOFF_MS[(attempts - 1).coerceIn(0, BACKOFF_MS.lastIndex)]
         deferred[key] = Failure(attempts, nowMs + delay)
         return true
+    }
+
+    /**
+     * The server or the network failed, not the cart: it waits longer each time (1, 5, 15, then
+     * every 30 minutes, at least the server's Retry-After) and never runs out of tries.
+     */
+    fun outage(key: String, nowMs: Long, retryAfterMs: Long = 0L) {
+        if (!pending(key)) return
+        val old = deferred[key]
+        val outages = (old?.outages ?: 0) + 1
+        deferred[key] = Failure(old?.attempts ?: 0, nowMs + LabelNet.delayMs(outages, retryAfterMs), outages)
+    }
+
+    /** The network came back: what waited for the server or the network is due now. */
+    fun networkBack(nowMs: Long) {
+        for (entry in deferred.entries) {
+            if (entry.value.outages > 0) entry.setValue(entry.value.copy(dueAt = nowMs, outages = 0))
+        }
     }
 
     fun failedAttempts(key: String): Int = deferred[key]?.attempts ?: 0

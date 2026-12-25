@@ -134,6 +134,7 @@ internal class CartStudioArtProxy(private val context: Context) {
         if (cache.isFile && System.currentTimeMillis() - cache.lastModified() < FRESH_MS) {
             previous()?.let { return response(200, type, it) }
         }
+        val mark = LabelNet.peek()
         try {
             val bytes = if (isIndex) {
                 download(path, "application/json", limit)
@@ -175,7 +176,7 @@ internal class CartStudioArtProxy(private val context: Context) {
             Log.w(TAG, "Original art server request failed: $path", error)
             // A stale but previously verified original file is safer than
             // silently substituting unrelated box art or a fabricated label.
-            previous()?.let { return response(200, type, it) }
+            previous()?.let { LabelNet.restore(mark); return response(200, type, it) }
             return response(503, "text/plain",
                 ("Official art server unavailable (" + error.javaClass.simpleName +
                     "). Check connection or retry later.").toByteArray())
@@ -192,14 +193,14 @@ internal class CartStudioArtProxy(private val context: Context) {
             setRequestProperty("Accept", accept)
         }
         try {
-            val status = connection.responseCode
+            val status = LabelNet.noting { LabelNet.status(connection) }
             if (status == 404) return null
             check(status == 200) { "Artwork CDN returned HTTP $status for $path" }
             val out = ByteArrayOutputStream()
             connection.inputStream.use { input ->
                 val buffer = ByteArray(32 * 1024)
                 while (true) {
-                    val count = input.read(buffer)
+                    val count = LabelNet.noting { input.read(buffer) }
                     if (count < 0) break
                     if (count == 0) continue
                     require(out.size() + count <= limit) { "Artwork response too large" }

@@ -127,10 +127,16 @@ python3 "$here/add_bios.py" "${cloud_args[@]}" "${koko_args[@]}" "$work/ci.apk" 
 if [ -n "${PERSONAL_FROM:-}" ]; then
   python3 "$here/carry_personal.py" "$PERSONAL_FROM" "$work/unaligned.apk"
 fi
+# The pocket No-Intro lists, so bundled labels need no download (those carried over are kept).
+# DATS_DIR=<folder with the lists> takes them from disk instead of libretro-database.
+if [ "${PERSONAL_BARE:-}" != 1 ]; then
+  python3 "$here/add_dats.py" "$work/unaligned.apk" ${DATS_DIR:+--from "$DATS_DIR"}
+fi
 # A personal build without them shipped three times (3.3.0 test20-22): refuse it. PERSONAL_BARE=1 allows it.
 if [ "${PERSONAL_BARE:-}" != 1 ]; then
   names="$(unzip -Z -1 "$work/unaligned.apk")"
-  for need in assets/personal/wallpaper.png assets/personal/labels/version.txt; do
+  for need in assets/personal/wallpaper.png assets/personal/labels/version.txt \
+      assets/personal/dats/{WS,WSC,NGP,NGPC}.dat; do
     grep -Fxq "$need" <<<"$names" || { echo "personal APK lacks $need: set PERSONAL_FROM=<earlier personal apk>" >&2; exit 1; }
   done
 fi

@@ -52,6 +52,13 @@ internal object DiscLabels {
 
     internal fun rearmExhausted(nowMs: Long): Int = retry.rearmExhausted(nowMs)
 
+    internal fun networkBack(nowMs: Long) = retry.networkBack(nowMs)
+
+    @Volatile private var waitMs = 0L
+
+    /** How long until a disc is due again, after [fill] said more are waiting. */
+    fun nextDelayMs(): Long = waitMs
+
     /** A per-game rescrape: this disc is asked again (label worker only). Its
      *  miss record goes; its cached cover (Cart Studio's Real Label) stays
      *  until a new one is saved over it, so a failed rescrape loses nothing. */
@@ -258,14 +265,14 @@ internal object DiscLabels {
             setRequestProperty("User-Agent", "slot-for-android")
         }
         try {
-            val code = connection.responseCode
+            val code = LabelNet.noting { LabelNet.status(connection) }
             if (code != 200) return code to null
             val out = ByteArrayOutputStream()
             connection.inputStream.use { input ->
                 val buf = ByteArray(32 * 1024)
                 while (true) {
                     if (!shouldContinue()) return -1 to null
-                    val n = input.read(buf)
+                    val n = LabelNet.noting { input.read(buf) }
                     if (n < 0) break
                     if (out.size() + n > MAX_IMAGE) return -1 to null
                     out.write(buf, 0, n)
@@ -384,6 +391,7 @@ internal object DiscLabels {
             if (!shouldContinue() || done >= MAX_PER_PASS) break
             done++
             var outcome = "NOT_FOUND"
+            LabelNet.take()
             try {
                 val fileName = disc.firstName.ifBlank { disc.title }
                 var name: String? = null
@@ -470,6 +478,9 @@ internal object DiscLabels {
                 outcome = "NETWORK_ERROR"
                 Log.w(TAG, "Disc label deferred for ${disc.title.take(80)}", error)
             } finally {
+                val trouble = LabelNet.take()
+                // A failed server is not a disc without a cover.
+                if (trouble != null && outcome == "NOT_FOUND") outcome = "NETWORK_ERROR"
                 when (outcome) {
                     "SAVED", "EXISTS" -> retry.finished(disc.uri)
                     "NOT_FOUND" -> {
@@ -477,7 +488,9 @@ internal object DiscLabels {
                         state.put(disc.uri, JSONObject().put("size", disc.size).put("modified", disc.modified))
                         dirty = true
                     }
-                    "NETWORK_ERROR" -> retry.transient(disc.uri, android.os.SystemClock.elapsedRealtime())
+                    "NETWORK_ERROR" -> android.os.SystemClock.elapsedRealtime().let { at ->
+                        if (trouble != null) retry.outage(disc.uri, at, trouble) else retry.transient(disc.uri, at)
+                    }
                 }
                 Log.i(TAG, "DISC_ART_RESULT $outcome [${disc.platform}] ${disc.title.take(90)}")
             }
@@ -488,6 +501,7 @@ internal object DiscLabels {
         } catch (error: Exception) {
             Log.w(TAG, "Could not remember disc label misses", error)
         }
+        waitMs = retry.nextDelayMs(missing.map { it.uri }, android.os.SystemClock.elapsedRealtime())
         return missing.any { retry.pending(it.uri) } && shouldContinue()
     }
 }

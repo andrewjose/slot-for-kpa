@@ -55,6 +55,17 @@ internal object HomeCartLabels {
 
     internal fun rearmExhausted(nowMs: Long): Int = retry.rearmExhausted(nowMs)
 
+    internal fun networkBack(nowMs: Long) = retry.networkBack(nowMs)
+
+    @Volatile private var waitMs = 0L
+
+    /** How long until a cart is due again, after [fill] said more are waiting. */
+    fun nextDelayMs(): Long = waitMs
+
+    /** Whether this build holds its own pocket labels (a personal build). */
+    fun hasBundledLabels(context: Context): Boolean =
+        openAsset(context)(PersonalLabels.VERSION_ASSET)?.use { true } == true
+
     /** A per-game rescrape: this cart is asked again (label worker only). The
      *  miss record and the Studio "real label" mark for it go; its CRC-named
      *  real-label copy stays (it is overwritten by the new scrape). */
@@ -453,14 +464,14 @@ internal object HomeCartLabels {
             setRequestProperty("User-Agent", "slot. for Android")
         }
         try {
-            val code = connection.responseCode
+            val code = LabelNet.noting { LabelNet.status(connection) }
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val out = ByteArrayOutputStream()
             var whole = stream == null
             stream?.use { input ->
                 val buffer = ByteArray(16 * 1024)
                 while (shouldContinue()) {
-                    val n = input.read(buffer)
+                    val n = LabelNet.noting { input.read(buffer) }
                     if (n < 0) { whole = true; break }
                     if (out.size() + n > limit) throw IllegalStateException("response too large")
                     out.write(buffer, 0, n)
@@ -662,7 +673,8 @@ internal object HomeCartLabels {
 
     /** Returns true while carts are left for a later pass. */
     /** A cart's checksums and its label from our own set, worked out ahead. */
-    private class Prefetched(val whole: String, val bare: String?, val own: Pair<Media, ByteArray>?)
+    private class Prefetched(val whole: String, val bare: String?, val own: Pair<Media, ByteArray>?,
+                             val trouble: Long?)
 
     /** Three low-priority threads: our own set has no quota, and the carousel
      *  keeps the device's attention. */
@@ -684,9 +696,10 @@ internal object HomeCartLabels {
                     val (whole, bare) = RomSource.useRom(stream, rom.filename.ifBlank { rom.title }) { input, _ ->
                         checksums(input)
                     }
+                    LabelNet.take()
                     val own = try { ownLabel(context, rom, listOfNotNull(whole, bare).distinct()) }
                         catch (error: Exception) { Log.w(TAG, "Own art set lookup failed", error); null }
-                    Prefetched(whole, bare, own)
+                    Prefetched(whole, bare, own, LabelNet.take())
                 } catch (error: Exception) {
                     null // The pass itself tries again and reports it.
                 }
@@ -726,7 +739,9 @@ internal object HomeCartLabels {
         try {
             if (android.os.SystemClock.elapsedRealtime() < closedUntil) return
             val (all, missing) = missingOf(context, state(context), realDone(context))
-            if (missing.isEmpty()) return
+            // Nothing is counted while every missing cart waits for its next try.
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (missing.none { retry.ready(it.uri, now) }) return
             AutoCartLabelDiagnostics.start(all.size - missing.size, all.size, savedTotal,
                 AutoCartLabelDiagnostics.HOME)
         } catch (error: Exception) {
@@ -856,16 +871,21 @@ internal object HomeCartLabels {
             (b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte()))
 
     fun fill(context: Context, shouldContinue: () -> Boolean, onSaved: (String) -> Unit,
-             only: String? = null): Boolean {
+             only: String? = null, pocketOnly: Boolean = false): Boolean {
+        // `pocketOnly`: no validated network, only the pocket carts a personal build labels from its own files.
         // Without ScreenScraper's keys (a fork's build) our own set and the
         // guesses still label the carts; only ScreenScraper is skipped.
-        val creds = credentials()
+        val creds = if (pocketOnly) null else credentials()
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now < closedUntil || !shouldContinue()) return false
+        if ((!pocketOnly && now < closedUntil) || !shouldContinue()) return false
         val state = state(context)
         val real = realDone(context)
         val queued = pocketQueue(context, state, real)
-        val (all, missing) = missingOf(context, state, real, only)
+        var (all, missing) = missingOf(context, state, real, only)
+        if (pocketOnly) {
+            all = all.filter { PersonalLabels.folder(it.platform) != null }
+            missing = missing.filter { PersonalLabels.folder(it.platform) != null }
+        }
         if (missing.isEmpty()) {
             if (queued) try {
                 saveState(context, state)
@@ -875,7 +895,8 @@ internal object HomeCartLabels {
         }
         // The shelf's "LABELS n/total" counter, for the home carts' own pass.
         var checked = all.size - missing.size
-        AutoCartLabelDiagnostics.start(checked, all.size, savedTotal, AutoCartLabelDiagnostics.HOME)
+        if (missing.any { retry.ready(it.uri, now) })
+            AutoCartLabelDiagnostics.start(checked, all.size, savedTotal, AutoCartLabelDiagnostics.HOME)
         var saved = 0
         // Only ScreenScraper's lookups are bounded and paced: our own set has
         // no quota, so the carts it holds all come in one pass.
@@ -896,8 +917,10 @@ internal object HomeCartLabels {
             var asked = false
             var outcome = "NOT_FOUND"
             var dumps: List<String> = emptyList()
+            LabelNet.take()
             try {
                 val early = pre[rom.uri]
+                early?.trouble?.let(LabelNet::failed)
                 val (whole, bare) = early?.let { it.whole to it.bare } ?: run {
                     val stream = context.contentResolver.openInputStream(Uri.parse(rom.uri))
                         ?: throw IllegalStateException("ROM unreadable")
@@ -1012,6 +1035,9 @@ internal object HomeCartLabels {
                 outcome = "NETWORK_ERROR"
                 Log.w(TAG, "Label deferred for ${rom.title.take(80)}", error)
             } finally {
+                val trouble = LabelNet.take()
+                // A failed server is not a cart without a label: nothing is remembered or taken away.
+                if (trouble != null && outcome == "NOT_FOUND") outcome = "NETWORK_ERROR"
                 when (outcome) {
                     "SAVED", "EXISTS" -> retry.finished(rom.uri)
                     "NOT_FOUND" -> {
@@ -1043,7 +1069,8 @@ internal object HomeCartLabels {
                         dirty = true
                     }
                     "NETWORK_ERROR" -> {
-                        retry.transient(rom.uri, android.os.SystemClock.elapsedRealtime())
+                        val at = android.os.SystemClock.elapsedRealtime()
+                        if (trouble != null) retry.outage(rom.uri, at, trouble) else retry.transient(rom.uri, at)
                         // A ROM that can't be read keeps whatever label it has.
                         if (dumps.isEmpty() && PersonalLabels.folder(rom.platform) != null &&
                             CartLabelPaths.file(context.filesDir, rom.uri).exists()) logKept(rom, "unreadable")
@@ -1062,7 +1089,8 @@ internal object HomeCartLabels {
         } catch (error: Exception) {
             Log.w(TAG, "Could not remember label misses", error)
         }
+        waitMs = retry.nextDelayMs(missing.map { it.uri }, android.os.SystemClock.elapsedRealtime())
         val left = missing.any { retry.pending(it.uri) }
-        return left && shouldContinue() && android.os.SystemClock.elapsedRealtime() >= closedUntil
+        return left && shouldContinue() && (pocketOnly || android.os.SystemClock.elapsedRealtime() >= closedUntil)
     }
 }

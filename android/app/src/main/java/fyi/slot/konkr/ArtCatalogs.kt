@@ -98,11 +98,21 @@ internal object ArtCatalogs {
     )
 
     private val parsed = HashMap<String, List<ArtGuess.Known>>()
-    private val failedAt = HashMap<String, Long>()
+    private val failures = HashMap<String, Int>()
+    private val askAgainAt = HashMap<String, Long>()
+    /** Catalogs whose last failure was the server's or the network's. */
+    private val outages = HashSet<String>()
+
+    /** The network came back: a failed catalog is asked for again. */
+    @Synchronized
+    fun networkBack() {
+        askAgainAt.clear()
+        failures.clear()
+    }
 
     private fun dir(context: Context) = File(context.cacheDir, "slot-art-catalogs").apply { mkdirs() }
 
-    private fun download(url: String, accept: String, shouldContinue: () -> Boolean): ByteArray? {
+    private fun download(url: String, accept: String, shouldContinue: () -> Boolean): ByteArray? = LabelNet.noting {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 9_000
             readTimeout = 15_000
@@ -111,22 +121,23 @@ internal object ArtCatalogs {
             setRequestProperty("User-Agent", "slot-for-android")
         }
         try {
-            if (connection.responseCode != 200) {
-                Log.w(TAG, "HTTP ${connection.responseCode} for ${url.takeLast(90)}")
-                return null
+            val code = LabelNet.status(connection)
+            if (code != 200) {
+                Log.w(TAG, "HTTP $code for ${url.takeLast(90)}")
+                return@noting null
             }
             val out = ByteArrayOutputStream()
             connection.inputStream.use { input ->
                 val buf = ByteArray(32 * 1024)
                 while (true) {
-                    if (!shouldContinue()) return null
-                    val n = input.read(buf)
+                    if (!shouldContinue()) return@noting null
+                    val n = LabelNet.noting { input.read(buf) }
                     if (n < 0) break
-                    if (out.size() + n > MAX_BYTES) return null
+                    if (out.size() + n > MAX_BYTES) return@noting null
                     out.write(buf, 0, n)
                 }
             }
-            return out.toByteArray()
+            out.toByteArray()
         } finally {
             connection.disconnect()
         }
@@ -150,33 +161,69 @@ internal object ArtCatalogs {
         val file = File(dir(context), name)
         val fresh = file.isFile && file.length() in 1..MAX_BYTES.toLong() &&
             System.currentTimeMillis() - file.lastModified() < FRESH_MS
+        val mark = LabelNet.peek()
         if (!fresh && shouldContinue()) {
-            val last = failedAt[name] ?: 0L
-            // An outage is asked again after ten minutes, not every cart.
-            if (android.os.SystemClock.elapsedRealtime() - last > 600_000L || last == 0L) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val wait = (askAgainAt[name] ?: 0L) - now
+            // An outage is asked again later, not for every cart: the wait grows as the carts' does.
+            if (wait <= 0L) {
+                LabelNet.restore(null)
                 val bytes = try { get() } catch (error: Exception) {
                     Log.w(TAG, "Catalog $name unavailable", error); null
                 }
+                val trouble = LabelNet.peek()
+                LabelNet.restore(mark)
                 if (bytes != null) {
                     save(file, bytes)
+                    askAgainAt.remove(name)
+                    failures.remove(name)
+                    outages.remove(name)
                     return bytes
                 }
-                failedAt[name] = android.os.SystemClock.elapsedRealtime()
+                // Stopped for a game: nothing failed.
+                if (shouldContinue()) {
+                    val count = (failures[name] ?: 0) + 1
+                    failures[name] = count
+                    askAgainAt[name] = android.os.SystemClock.elapsedRealtime() + LabelNet.delayMs(count, trouble ?: 0L)
+                    if (trouble != null) {
+                        outages.add(name)
+                        LabelNet.failed(trouble)
+                    } else outages.remove(name)
+                }
+            } else if (name in outages) {
+                LabelNet.failed(wait)
             }
         }
-        return if (file.isFile && file.length() in 1..MAX_BYTES.toLong())
-            runCatching { file.readBytes() }.getOrNull() else null
+        if (file.isFile && file.length() in 1..MAX_BYTES.toLong()) {
+            // The stored copy answers.
+            runCatching { file.readBytes() }.getOrNull()?.let { LabelNet.restore(mark); return it }
+        }
+        return null
     }
+
+    /** The DATs a personal build holds (tools/fork-dev/personal-apk/add_dats.py): no download needed. */
+    const val BUNDLED_DATS = "personal/dats"
+
+    /** A bundled DAT by catalog key (WS, WSC, NGP, NGPC); null when there is none or it is not one. */
+    internal fun bundledDat(open: (String) -> java.io.InputStream?, key: String): ByteArray? {
+        val bytes = try {
+            open("$BUNDLED_DATS/$key.dat")?.use { it.readBytes() }
+        } catch (_: java.io.IOException) { null } ?: return null
+        return bytes.takeIf { it.size <= MAX_BYTES && isDat(it) }
+    }
+
+    private fun isDat(bytes: ByteArray) =
+        String(bytes, 0, minOf(12, bytes.size), Charsets.UTF_8) == "clrmamepro ("
 
     /** A system's official names from its DAT; null when it can't be had yet. */
     @Synchronized
     fun dat(context: Context, platform: String, shouldContinue: () -> Boolean): List<ArtGuess.Known>? {
         parsed["dat:$platform"]?.let { return it }
         val path = dats[platform] ?: return null
-        val bytes = fetched(context, "$platform.dat", shouldContinue) {
-            download(DB + path.replace(" ", "%20"), "text/plain", shouldContinue)
-                ?.takeIf { String(it, 0, minOf(12, it.size), Charsets.UTF_8) == "clrmamepro (" }
-        } ?: return null
+        val bytes = bundledDat({ context.assets.open(it) }, platform)
+            ?: fetched(context, "$platform.dat", shouldContinue) {
+                download(DB + path.replace(" ", "%20"), "text/plain", shouldContinue)?.takeIf(::isDat)
+            } ?: return null
         val known = ArtGuess.parseDat(String(bytes, Charsets.UTF_8)).map { it.copy(tag = datTag(platform)) }
         if (known.isEmpty()) return null
         parsed["dat:$platform"] = known

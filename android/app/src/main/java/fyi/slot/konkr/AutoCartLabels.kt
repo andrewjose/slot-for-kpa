@@ -54,6 +54,16 @@ internal object AutoCartLabels {
         return retry.rearmExhausted(now) + HomeCartLabels.rearmExhausted(now) +
             DiscLabels.rearmExhausted(now)
     }
+
+    /** The network came back: what a failed server or network held up is tried now. Label worker only. */
+    fun networkBack() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        retry.networkBack(now)
+        HomeCartLabels.networkBack(now)
+        DiscLabels.networkBack(now)
+        ArtCatalogs.networkBack()
+        LaunchBoxArt.networkBack()
+    }
     private const val INDEX_KEY = "@official-art-index"
     private var savedTotal = 0
     @Volatile private var batchDelayMs = NEXT_BATCH_MS
@@ -69,7 +79,6 @@ internal object AutoCartLabels {
         val now = android.os.SystemClock.elapsedRealtime()
         batchDelayMs = maxOf(NEXT_BATCH_MS,
             retry.nextDelayMs(remaining.map { it.uri }, now))
-            .coerceAtMost(180_000L)
         Log.i(TAG, "Pending automatic labels: ${remaining.size}; next pass in ${batchDelayMs}ms")
         return true
     }
@@ -131,7 +140,10 @@ internal object AutoCartLabels {
                 try {
                     val crc = CartStudioCatalog.cached(context, rom)
                         ?: CartStudioCatalog.identify(context, rom)
-                    true to SlotArtSet.scanPng(context, rom.platform, crc.hex)
+                    LabelNet.take()
+                    val png = SlotArtSet.scanPng(context, rom.platform, crc.hex)
+                    LabelNet.take()?.let { preTrouble[rom.uri] = it }
+                    true to png
                 } catch (error: Exception) {
                     false to null
                 }
@@ -144,6 +156,9 @@ internal object AutoCartLabels {
         }
         return out
     }
+
+    /** What a prefetch's own thread met, per cart, until the cart's turn. */
+    private val preTrouble = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     /** Set by guessScan when the official names couldn't be had (retry). */
     private var guessUnavailable = false
@@ -267,28 +282,36 @@ internal object AutoCartLabels {
             return false
         }
         var checked = games.count { !retry.pending(it.uri) }
-        AutoCartLabelDiagnostics.start(checked, checked + pending.size, savedTotal)
-
         val now = android.os.SystemClock.elapsedRealtime()
         val due = pending.filter { retry.ready(it.uri, now) }
+        // Waiting for the next try shows nothing.
         if (due.isEmpty()) return reschedule(pending, shouldContinue)
+        AutoCartLabelDiagnostics.start(checked, checked + pending.size, savedTotal)
 
         // Our own art set (art.slot-android.app) answers first. slot.'s older
         // set is a fallback: its index is fetched the first time a cart isn't
         // in ours, so an outage there never holds back the labels we have.
         var indexTried = false
+        // What kept the index away, noted again for every cart that needed it.
+        var indexTrouble: Long? = null
         var cachedIndex: JSONObject? = null
         fun officialIndex(): JSONObject? {
-            if (indexTried) return cachedIndex
+            if (indexTried) return cachedIndex.also { indexTrouble?.let(LabelNet::failed) }
             indexTried = true
-            if (!retry.ready(INDEX_KEY, android.os.SystemClock.elapsedRealtime())) return null
+            val asked = android.os.SystemClock.elapsedRealtime()
+            if (!retry.ready(INDEX_KEY, asked)) {
+                indexTrouble = retry.waitMs(INDEX_KEY, asked).also(LabelNet::failed)
+                return null
+            }
             val loaded = loadOfficialIndex(context, shouldContinue)
             cachedIndex = loaded
             if (loaded != null) {
                 retry.reset(INDEX_KEY)
                 Log.i(TAG, "Official art index ready: CRC entries=${loaded.length()}")
             } else if (shouldContinue()) {
-                retry.transient(INDEX_KEY, android.os.SystemClock.elapsedRealtime())
+                indexTrouble = LabelNet.peek()
+                val at = android.os.SystemClock.elapsedRealtime()
+                indexTrouble?.let { retry.outage(INDEX_KEY, at, it) } ?: retry.transient(INDEX_KEY, at)
             }
             return loaded
         }
@@ -321,6 +344,8 @@ internal object AutoCartLabels {
             var outcome = "NOT_FOUND"
             // Found by the game's name, not this cart's own checksum.
             var nameMatched = false
+            LabelNet.take()
+            preTrouble.remove(rom.uri)?.let(LabelNet::failed)
             try {
                 val crc = CartStudioCatalog.cached(context, rom)
                     ?: CartStudioCatalog.identify(context, rom)
@@ -471,6 +496,9 @@ internal object AutoCartLabels {
                 Log.w(TAG, "Auto-art deferred for ${rom.title.take(80)}", error)
             } finally {
                 val wasPending = retry.pending(rom.uri)
+                val trouble = LabelNet.take()
+                // A failed server is not a cart without a label.
+                if (trouble != null && (outcome == "NOT_FOUND" || outcome == "INVALID_ARTWORK")) outcome = "NETWORK_ERROR"
                 // A real stored label always wins, including when the user
                 // navigated away just after a successful atomic write.
                 if (target.exists()) retry.finished(rom.uri)
@@ -478,7 +506,10 @@ internal object AutoCartLabels {
                     when (outcome) {
                         "NOT_FOUND", "INVALID_ARTWORK", "EXISTS" ->
                             retry.finished(rom.uri)
-                        "DAT_UNAVAILABLE", "NETWORK_ERROR", "ERROR" -> {
+                        "DAT_UNAVAILABLE", "NETWORK_ERROR", "ERROR" -> if (trouble != null) {
+                            retry.outage(rom.uri, android.os.SystemClock.elapsedRealtime(), trouble)
+                            Log.i(TAG, "ART_RETRY ${rom.title.take(72)}: server or network, tried again later")
+                        } else {
                             val scheduled = retry.transient(
                                 rom.uri, android.os.SystemClock.elapsedRealtime())
                             Log.i(TAG, "ART_RETRY ${rom.title.take(72)}: " +

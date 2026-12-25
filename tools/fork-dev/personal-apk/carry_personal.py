@@ -1,10 +1,10 @@
-"""Copy the wallpaper and pocket labels of an earlier personal APK into the APK being built (in place,
+"""Copy the wallpaper, pocket labels and No-Intro lists of an earlier personal APK into the APK being built (in place,
 before zip-align and signing). PERSONAL APK ONLY. Usage: python3 carry_personal.py <earlier.apk> <building.apk>
 """
 import sys
 import zipfile
 
-WANTED = ("assets/personal/wallpaper.png", "assets/personal/labels/")
+WANTED = ("assets/personal/wallpaper.png", "assets/personal/labels/", "assets/personal/dats/")
 
 
 def carry(src, dst):
@@ -21,4 +21,4 @@ def carry(src, dst):
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         sys.exit(__doc__)
-    print("carried %d wallpaper/label files from the earlier personal APK" % carry(sys.argv[1], sys.argv[2]))
+    print("carried %d wallpaper/label/list files from the earlier personal APK" % carry(sys.argv[1], sys.argv[2]))
