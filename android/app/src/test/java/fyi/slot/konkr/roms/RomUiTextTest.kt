@@ -38,19 +38,19 @@ class RomUiTextTest {
     }
 
     @Test fun modeCycleOrderAndDefaults() {
-        assertEquals(RomMode.ON_DEMAND, RomUiText.nextMode(RomMode.AUTO))
-        assertEquals(RomMode.OFF, RomUiText.nextMode(RomMode.ON_DEMAND))
-        assertEquals(RomMode.AUTO, RomUiText.nextMode(RomMode.OFF))
-        assertEquals(RomMode.ON_DEMAND, RomUiText.defaultMode("PSX"))
+        assertEquals(RomMode.ON_DEMAND, RomUiText.nextMode(RomMode.OFF))
+        assertEquals(RomMode.AUTO, RomUiText.nextMode(RomMode.ON_DEMAND))
+        assertEquals(RomMode.OFF, RomUiText.nextMode(RomMode.AUTO))
+        // Every system starts Off.
+        assertEquals(RomMode.OFF, RomUiText.defaultMode("PSX"))
         assertEquals(RomMode.OFF, RomUiText.defaultMode("gamecube"))
-        // A system row steps in the order a tap on the old card cycled.
-        assertEquals(RomUiText.MODES.map { RomUiText.nextMode(it) }, RomUiText.MODES.drop(1) + RomUiText.MODES.take(1))
         for (m in RomMode.values()) assertEquals(m, RomUiText.parseMode(RomUiText.modeWire(m)))
         val prefs = RomSyncPrefs(MemoryKeyValueStore())
-        assertEquals(RomMode.ON_DEMAND, prefs.mode("PSX"))
-        assertEquals(RomMode.OFF, prefs.cycle("psx")) // on demand -> off
+        assertEquals(RomMode.OFF, prefs.mode("PSX"))
+        assertEquals(RomMode.ON_DEMAND, prefs.cycle("psx"))
         assertEquals(RomMode.AUTO, prefs.cycle("PSX"))
         assertEquals(RomMode.AUTO, prefs.mode("psx"))
+        assertEquals(RomMode.OFF, prefs.cycle("psx"))
     }
 
     @Test fun prefKeysMatchTheServerLibrary() {

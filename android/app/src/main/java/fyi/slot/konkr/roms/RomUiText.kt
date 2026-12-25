@@ -43,16 +43,15 @@ internal object RomUiText {
         else -> null
     }
 
-    /** Tapping a card: Auto-sync -> On demand -> Off -> Auto-sync. */
+    /** Tapping a card: Off -> On demand -> Auto-sync -> Off. */
     fun nextMode(m: RomMode): RomMode = when (m) {
-        RomMode.AUTO -> RomMode.ON_DEMAND
-        RomMode.ON_DEMAND -> RomMode.OFF
-        RomMode.OFF -> RomMode.AUTO
+        RomMode.OFF -> RomMode.ON_DEMAND
+        RomMode.ON_DEMAND -> RomMode.AUTO
+        RomMode.AUTO -> RomMode.OFF
     }
 
-    /** D3 / P4: on demand for a folder slot has a shelf for, off for an unknown server folder. */
-    fun defaultMode(dir: String): RomMode =
-        if (RomSystems.platformOf(dir) != null) RomMode.ON_DEMAND else RomMode.OFF
+    /** 3.3.0: every system starts Off until the player sets it. */
+    fun defaultMode(@Suppress("UNUSED_PARAMETER") dir: String): RomMode = RomMode.OFF
 
     fun mib(bytes: Long): String = (bytes.coerceAtLeast(0L) / 1_048_576L).toString()
 

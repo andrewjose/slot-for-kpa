@@ -167,6 +167,21 @@ internal object Systems {
         else -> null
     }
 
+    /** The cartridge extension a ZIP on [platform]'s shelf holds, for an index that did not note it. */
+    fun zippedExtension(platform: String): String = when (platform) {
+        GBA -> "gba"
+        GBC -> "gbc"
+        NES -> "nes"
+        SNES -> "sfc"
+        MD -> "md"
+        N64 -> "z64"
+        NEOGEO -> "neo"
+        FDS -> "fds"
+        NGP -> "ngp"
+        WS -> "ws"
+        else -> "gb"
+    }
+
     /** The system a game's saves are filed under (save_names.rs): by the cart's own extension, else its shelf. */
     fun saveSystem(ext: String, platform: String): String = platformFor(ext) ?: platform
 

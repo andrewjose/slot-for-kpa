@@ -260,13 +260,15 @@ internal object RomLibrary {
                 }
             } else null
             if (zipped && !reuse && zipHeader == null) continue
+            val knownZipExt = if (zipped) old?.optString("rom_ext")?.takeIf { it.isNotEmpty() } else null
+            // An index up to 3.3.0-test19 did not note what a GB, GBA, Neo Geo or FDS ZIP holds: look once. A ZIP
+            // that can't be read keeps its cart, and is looked at again at the next scan.
+            val lookedExt = if (zipped && reuse && knownZipExt == null) try {
+                resolver.openInputStream(fileUri)?.use { input -> RomSource.inspect(input, name).extension }
+            } catch (_: Exception) { null } else null
             val embeddedExtension = zipHeader?.extension
-                ?: if (zipped) old?.optString("rom_ext")?.takeIf { it.isNotEmpty() }
-                    ?: when (old?.optString("platform")) {
-                    "GBA" -> "gba"
-                    "GBC" -> "gbc"
-                    else -> "gb"
-                } else extension
+                ?: if (zipped) knownZipExt ?: lookedExt
+                    ?: Systems.zippedExtension(old?.optString("platform").orEmpty()) else extension
             val gba = embeddedExtension == "gba"
             val home = Systems.isHome(embeddedExtension)
             // An N64 cart is no HOME_PLATFORMS shelf, but its mould needs a region too.
@@ -405,12 +407,14 @@ internal object RomLibrary {
                 // cart that keeps its save on one.
                 game.put("home_battery", homeHeader.battery)
                 // N64: the Japanese box (3.0.21 reads the cart's country byte).
-                // rom_ext keeps a reused zipped N64's platform and extension.
-                if (n64) game.put("rom_ext", embeddedExtension)
-                    .put("home_region", homeHeader.region)
+                if (n64) game.put("home_region", homeHeader.region)
                 // A .neo's header NAME: the shelf's title when no table has the set.
                 if (platform == Systems.NEOGEO) game.put("home_title", homeHeader.title)
             }
+            // rom_ext keeps a reused zipped N64's platform and extension, and is what files a zipped cart's saves.
+            // Never a guess: only what the ZIP was seen to hold.
+            if (!home && (n64 || (zipped && (zipHeader != null || knownZipExt != null || lookedExt != null))))
+                game.put("rom_ext", embeddedExtension)
             if ((home || n64) && regionRead)
                 game.put("home_region_v", Systems.HOME_REGION_VERSION)
             sets.discs[id]?.let { discs ->
