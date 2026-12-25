@@ -15,6 +15,9 @@ One save per file name, the same Polaroid slots on every device, and Set Up From
 
 ### Saves
 
+- **No silent sync failures (test23).** Cloud Saves has a Didn't Sync list with the reason for each item that could not sync and will not sort itself out, and slot says so once. A state left alone on purpose gets its own notice.
+- **Fixed (test23):** a name containing ".." now syncs; a rejected "newer state is coming" announcement to the server; an entry stuck on "look for save again"; Restore Autosave and Gambatte Polaroids from another device; labels for WonderSwan and Neo Geo Pocket retry by themselves, and "Saving labels" no longer stays on screen.
+
 - **Fixed: Save Backups could look in the wrong system for some zipped games.**
 
 ### Fixed
