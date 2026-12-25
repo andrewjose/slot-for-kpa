@@ -22,7 +22,8 @@ internal data class SaveKey(val core: String, val stem: String, val ext: String)
     fun withExt(other: String): SaveKey = SaveKey(core, stem, other)
 
     /** True when every part is safe to turn into a file or zip entry name:
-     *  no separators, no NUL, no "..", a non-blank stem and extension. */
+     *  no separators, no NUL, no part that is "." or ".." (two dots inside a longer name are
+     *  an ordinary name: "... de... (English v1.1)"), a non-blank stem and extension. */
     val isSafe: Boolean
         get() = isSafePart(stem, allowEmpty = false) && isSafePart(ext, allowEmpty = false) &&
             isSafePart(core, allowEmpty = true)
@@ -35,7 +36,6 @@ internal data class SaveKey(val core: String, val stem: String, val ext: String)
         private fun isSafePart(part: String, allowEmpty: Boolean): Boolean {
             if (part.isEmpty()) return allowEmpty
             if (part.isBlank() || part == "." || part == "..") return false
-            if (part.contains("..")) return false
             return part.none { it == '/' || it == '\\' || it == '\u0000' || it == '\n' ||
                 it == '\r' || it == '\t' }
         }

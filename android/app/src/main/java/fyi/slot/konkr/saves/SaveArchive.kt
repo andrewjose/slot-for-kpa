@@ -170,7 +170,7 @@ internal object ArchiveNames {
         if (name.isEmpty()) return "empty name"
         if (name.any { it == '\\' || it == ':' || it == '\u0000' || it.code < 32 }) return "forbidden character in name"
         if (name.startsWith("/")) return "absolute path"
-        if (name.contains("..")) return "path traversal"
+        if (name.split('/').any { it == ".." }) return "path traversal" // two dots inside a name are fine
         if (name.split('/').any { it.isEmpty() || it == "." }) return "empty or dot path segment"
         return null
     }
