@@ -193,7 +193,7 @@ jobs:
           CODE="$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<<"$BADGING")"
           [[ "$NAME" == "$VERSION_NAME" && "$CODE" == "$VERSION_CODE" ]] || { echo "Unexpected version $NAME ($CODE)" >&2; exit 1; }
           if unzip -Z -1 "$APK" | grep -qE '^assets/(bios|personal|shaders/koko)/|koko-aio'; then echo "BIOS, personal or koko files in the APK: refusing to publish" >&2; exit 1; fi
-          TAG="testdraft-romsync20-r${GITHUB_RUN_NUMBER}"
+          TAG="testdraft-romsync21-r${GITHUB_RUN_NUMBER}"
           FILE="slot-aj-${NAME}-arm64.apk"
           LEGACY="slot-for-android-${NAME}-arm64.apk"
           cp "$APK" "$FILE"
