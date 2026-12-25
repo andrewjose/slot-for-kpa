@@ -19,6 +19,7 @@ import socket
 import ssl
 import sys
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from urllib.parse import quote, urlsplit, unquote
 
@@ -53,6 +54,8 @@ BACKOFF = (30, 120, 600)          # network retry waits in seconds (30 section 1
 REQ_DEVICE_RE = __import__("re").compile(r"^[A-Za-z0-9._-](?:[A-Za-z0-9._ -]{0,38}[A-Za-z0-9._-])?$")
 HOOKS = {}                        # test hooks: after_bytes=(n, exc), before_push=fn(path)
 SHEET_EXTS = ("m3u", "cue", "gdi", "ccd", "mds")
+REPORT_POLL = 5                   # seconds between looks for a device's answer; tests shorten it
+REPORT_LOGS = ("slot-log.txt", "slot-log.1.txt")   # the only names ever fetched and written
 
 
 class CliError(Exception):
@@ -1886,6 +1889,9 @@ def post_request(eng, device, op, rargs, yes):
                       {"Content-Type": "application/json", "Content-Length": str(len(body))}, body=body)
     if r.status in (404, 405, 501):
         raise CliError(6, "the server has no request queue (needs the newer save_server.py)")
+    if r.status == 400 and op == "report":
+        raise CliError(6, "the server does not know the report request: update save_server.py "
+                          "(copy the new one over the running one and restart it)")
     if r.status == 507:
         raise CliError(6, "the queue for %s is full (200 requests)" % device)
     if r.status not in (200, 201):
@@ -1950,6 +1956,193 @@ def cmd_requests(args, cfg, out):
                                                      " yes" if r.get("yes") else "", r.get("from"), r.get("at")))
     for r in outcomes:
         out.say("  outcome %s: %s %s" % (r.get("id"), r.get("state"), r.get("summary", "")))
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------
+# report: a device's status and Debug Log (the device writes slot-saves/_logs/<device>/)
+def report_device(name):
+    """The device's folder and queue name, as the app derives it (RomSyncPlan.sanitizeDevice)."""
+    dev = "".join(c for c in name if c.isascii() and (c.isalnum() or c in " ._-")).strip()[:24]
+    if not REQ_DEVICE_RE.match(dev) or not dev.strip("."):
+        raise CliError(2, "bad device name %r (letters, digits, spaces, . _ -)" % name)
+    return dev
+
+
+def printable(v):
+    """Text from the device, safe for a terminal: control and format characters are escaped."""
+    return "".join(c.encode("unicode_escape").decode("ascii") if unicodedata.category(c)[0] == "C"
+                   or c in "\u2028\u2029" else c for c in str(v))
+
+
+def _dict(v):
+    return v if isinstance(v, dict) else {}
+
+
+def _list(v):
+    return v if isinstance(v, list) else []
+
+
+def read_report(eng, device):
+    """(status document, its bytes), or None when there is no readable status.json."""
+    r = eng.http.call("GET", "/slot-saves/_logs/%s/status.json" % device)
+    if r.status == 404:
+        return None
+    if r.status != 200:
+        raise NetError("cannot read the report: " + err_text(r))
+    try:
+        doc = json.loads(r.body.decode("utf-8"))
+    except ValueError:
+        return None
+    return (doc, r.body) if isinstance(doc, dict) else None
+
+
+def still_queued(eng, device, rid):
+    """False only when the queue was read and no longer holds the request."""
+    r = eng.http.call("GET", "/slot-roms/_requests/%s.json" % device)
+    if r.status == 404:
+        return False
+    if r.status != 200:
+        return True
+    try:
+        reqs = json.loads(r.body.decode("utf-8"))["requests"]
+        return any(_dict(x).get("id") == rid for x in reqs)
+    except (ValueError, KeyError, TypeError):
+        return True
+
+
+def wait_report(eng, device, rid, wait):
+    """The answer to request `rid`, or None after `wait` seconds."""
+    deadline = time.monotonic() + wait
+    failed = None
+    while True:
+        if "report_poll" in HOOKS:
+            HOOKS["report_poll"]()
+        try:
+            got = read_report(eng, device)
+            if got and got[0].get("request_id") == rid:
+                return got
+            if not still_queued(eng, device, rid):
+                got = read_report(eng, device)   # written just before the entry was cleared
+                if got and got[0].get("request_id") == rid:
+                    return got
+                msg = ("The device answered without a report: Answer Debug Requests is off there, "
+                       "or its slot. is older than test21.")
+                try:
+                    said = [x.get("summary") for x in _list(_dict(device_summary(eng, device)).get("requests"))
+                            if _dict(x).get("id") == rid and x.get("summary")]
+                except NetError:
+                    said = []
+                if said:
+                    msg += " (The device says: %s)" % printable(said[-1])
+                raise CliError(1, msg)
+            failed = None
+        except NetError as e:
+            failed = e                           # a short outage does not end the wait
+        left = deadline - time.monotonic()
+        if left <= 0:
+            if failed:
+                raise failed
+            return None
+        time.sleep(min(REPORT_POLL, left))
+
+
+def save_report(eng, device, doc, raw, out_dir, logs):
+    """Write status.json and the logs it lists into a new <out_dir>/<device>-<time>/."""
+    files = [("status.json", raw)]
+    listed = [_dict(x).get("name") for x in _list(doc.get("logs"))]
+    for name in REPORT_LOGS:
+        if logs and name in listed:
+            r = eng.http.call("GET", "/slot-saves/_logs/%s/%s" % (device, name))
+            if r.status == 200:
+                files.append((name, r.body))
+            else:
+                eng.out.err("warning: %s could not be fetched: %s" % (name, err_text(r)))
+    stem = os.path.join(os.path.abspath(os.path.expanduser(out_dir or ".")),
+                        "%s-%s" % (device, time.strftime("%Y%m%d-%H%M%S")))
+    folder, n = stem, 1
+    try:
+        os.makedirs(os.path.dirname(stem), exist_ok=True)
+        while True:
+            try:
+                os.mkdir(folder)
+                break
+            except FileExistsError:
+                n += 1
+                folder = "%s-%d" % (stem, n)
+        for name, data in files:
+            with open(os.path.join(folder, name), "xb") as fh:
+                fh.write(data)
+    except OSError as e:
+        raise CliError(1, "cannot save the report under %s: %s" % (out_dir or ".", e.strerror or e))
+    return folder, [name for name, _ in files]
+
+
+def report_lines(device, doc):
+    """A short summary of status.json (version 1); unknown or missing fields are left out."""
+    cloud, roms = _dict(doc.get("cloud")), _dict(doc.get("roms"))
+    lines = ["Report from %s (%s, app %s), written %s" % (
+        device, doc.get("model", "?"), doc.get("app_version", "?"), doc.get("generated", "?"))]
+    if cloud.get("known") is False:
+        lines.append("Cloud Saves: slot. was not open, only stored values are given")
+    lines.append("Cloud Saves: icon %s: %s" % (cloud.get("icon", "?"), cloud.get("why", "?")))
+    if cloud.get("trouble"):
+        lines.append("  trouble: %s" % cloud["trouble"])
+    waiting = _list(cloud.get("waiting"))
+    lines.append("Waiting: %d" % len(waiting) if waiting else "Waiting: nothing listed")
+    for w in waiting[:10]:
+        w = _dict(w)
+        lines.append("  %s %s: %s" % (w.get("kind", "?"), w.get("game", "?"), w.get("why", "?")))
+    if len(waiting) > 10:
+        lines.append("  ... and %d more" % (len(waiting) - 10))
+    queue = _dict(roms.get("queue"))
+    state = "ROM Sync: %s" % roms.get("state", "?")
+    for key in ("reason", "wait"):
+        if roms.get(key):
+            state += ", %s" % roms[key]
+    lines.append(state)
+    lines.append("Queue: %s open, %s failed; %d need you" % (
+        queue.get("open", "?"), queue.get("failed", "?"), len(_list(roms.get("needs_you")))))
+    modes = _dict(roms.get("modes"))
+    lines.append("Modes: %s" % (", ".join("%s=%s" % (k, modes[k]) for k in sorted(modes)) or "none listed"))
+    return [printable(x) for x in lines]
+
+
+def cmd_report(args, cfg, out):
+    device = report_device(args.device)
+    if args.wait < 0:
+        raise CliError(2, "--wait must be 0 or more seconds")
+    logs = not args.no_logs
+    eng = new_engine(args, cfg, out, need_dest=False)
+    if args.dry_run:
+        out.say("would %s %s" % ("fetch the last report of" if args.last else "post a report request to", device))
+        return 0
+    rid = None
+    if args.last:
+        got = read_report(eng, device)
+        if not got:
+            raise CliError(4, "there is no report from %s yet" % device)
+    else:
+        rid = post_request(eng, device, "report", {"logs": logs}, False)
+        out.say("Posted report request %s to %s." % (rid, device))
+        if args.wait == 0:
+            out.say("Fetch the answer later with --last.")
+            if args.json:
+                out.doc({"device": device, "id": rid})
+            return 0
+        out.say("Waiting up to %s for the answer..." % fmt_dur(args.wait))
+        got = wait_report(eng, device, rid, args.wait)
+        if not got:
+            raise CliError(1, "Not answered yet. slot. answers while it is open on the shelf. "
+                              "Run again with --last.")
+    doc, raw = got
+    folder, files = save_report(eng, device, doc, raw, args.out, logs)
+    for line in report_lines(device, doc):
+        out.say(line)
+    out.say("Saved %s to %s" % (", ".join(files), folder), force=True)
+    if args.json:
+        out.doc({"device": device, "id": rid or doc.get("request_id"), "dir": folder, "files": files,
+                 "status": doc})
     return 0
 
 
@@ -2084,6 +2277,12 @@ def build_parser():
     q.add_argument("--yes", action="store_true")
     for x in rs.choices.values():
         add_globals(x, False)
+    p = sp("report", help="ask a device for its status and Debug Log")
+    p.add_argument("device")
+    p.add_argument("--no-logs", action="store_true", help="status only")
+    p.add_argument("--wait", type=int, default=600, metavar="SECONDS", help="how long to wait (default 600; 0 only asks)")
+    p.add_argument("--out", metavar="DIR", help="save into DIR/<device>-<time>/ (default: this folder)")
+    p.add_argument("--last", action="store_true", help="fetch the last answer without asking again")
     p = sp("requests", help="pending requests and outcomes for a device")
     p.add_argument("device")
     p = sp("ignore", help="ignore rule tools")
@@ -2099,7 +2298,8 @@ def build_parser():
 
 
 COMMANDS = {"list": cmd_list, "status": cmd_status, "get": cmd_get, "missing": cmd_missing, "sync": cmd_sync,
-            "request": cmd_request, "requests": cmd_requests, "ignore": cmd_ignore}
+            "request": cmd_request, "requests": cmd_requests, "ignore": cmd_ignore,
+            "report": cmd_report}
 
 
 def main(argv=None, env=None):

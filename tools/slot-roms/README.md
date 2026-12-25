@@ -37,6 +37,7 @@ Global flags (before or after the command): `--dry-run`, `--json`, `--to DIR`, `
 | `missing [SYSTEM] [--yes] [--include-removed]` | list what `--to` lacks, ask `Fetch 14 games (7.9 GiB)? [y/N]`. No terminal and no `--yes`: lists only |
 | `sync SYSTEM [--push] [--yes]` | download missing, apply updates, keep both on conflict; uploads new local files only with `--push` |
 | `request DEVICE get QUERY` / `missing [SYSTEM]` / `sync SYSTEM` `[--yes]` | post to `_requests/DEVICE.json`; `get` is matched here first, so the handheld receives one exact path |
+| `report DEVICE [--no-logs] [--wait 600] [--out DIR] [--last]` | ask a handheld for its status and Debug Log, wait, save them to `DIR/<device>-<time>/` (default: current folder), print a summary |
 | `requests DEVICE` | pending requests and the outcomes in the handheld's status file |
 | `ignore test PATH [--dir]` / `ignore show` | which rule decides a path (built-in, server `.slotignore`, device) / the three layers |
 
@@ -53,6 +54,15 @@ Local files: `<dest>/<system>/<path>` (same layout as the server). `<dest>/.slot
 
 Safety: no DELETE or MOVE code at all; refuses a `--to` that is (or lies inside) the server's own ROM folder (configured
 `roms_root`, or a folder holding `.slot-server`); a download needs file size + 256 MiB free (exit 7).
+
+## Debug report
+`slot-roms report odin3` posts a `report` request and looks for the answer every 5 s. The device answers only if
+**Answer Debug Requests** is on there (ROM Sync > Sync Settings, off by default) and only while slot. is open (on the shelf,
+not during a game). Saved: `status.json`, `slot-log.txt`, `slot-log.1.txt` (no logs with `--no-logs`). `--wait 0` only asks;
+`--last` fetches the last answer without asking. Exit 1: not answered in time, or answered without a report (switched off,
+or a slot. older than test21); 4: `--last` and no report yet; 6: the server is too old for `report` (copy the new
+`save_server.py` over the running one and restart it, see `../save-server/README.md`). Passwords and server names are masked
+by the device; game file names are not, so look before you pass the files on.
 
 ## For agents
 - Always run with `--json` (one JSON document on stdout; messages go to stderr).

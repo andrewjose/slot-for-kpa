@@ -1077,6 +1077,23 @@ class Index(RomsBase):
         self.assertEqual(r.status, 207)
 
 
+class ReportLogs(RomsBase):
+    """test21: the device writes its answer under slot-saves/_logs/<device>/, an ordinary save-side folder."""
+    server_kw = {"strict": True}
+
+    def test_logs_folder_needs_a_precondition_and_is_replaced_in_place(self):
+        for d in ("/slot-saves", "/slot-saves/_logs", "/slot-saves/_logs/odin3"):
+            self.assertEqual(self.req("MKCOL", d)[0].status, 201, d)
+        p = "/slot-saves/_logs/odin3/status.json"
+        self.assertEqual(self.req("PUT", p, b"{}")[0].status, 428)
+        self.assertEqual(self.req("PUT", p, b"1", {"If-None-Match": "*"})[0].status, 201)
+        self.assertEqual(self.req("PUT", p, b"2", {"If-None-Match": "*"})[0].status, 412)
+        etag = self.req("GET", p)[0].getheader("ETag")
+        self.assertEqual(self.req("PUT", p, b"2", {"If-Match": etag})[0].status, 204)
+        self.assertEqual(self.req("GET", p)[1], b"2")
+        self.assertEqual(os.listdir(os.path.join(self.data, "slot-saves", "_logs", "odin3")), ["status.json"])
+
+
 class Requests(RomsBase):
     """WP-6: the per-device request queue (10.8) and _devices (10.9)."""
     P = "/slot-roms/_requests/odin3.json"
@@ -1148,6 +1165,25 @@ class Requests(RomsBase):
             self.assertEqual(self.post(bad)[0].status, 400, str(bad))
         self.assertEqual(self.post(None, raw=b"{nope")[0].status, 400)
         self.assertFalse(os.path.exists(os.path.join(self.roms, "_requests")))  # nothing created
+
+    def test_report_is_accepted_and_logs_defaults_to_true(self):
+        for args in ({}, {"logs": True}, {"logs": False}, {"logs": False, "other": 1}):
+            self.assertEqual(self.post({"op": "report", "args": args})[0].status, 201, str(args))
+        self.assertEqual(self.post({"op": "report"})[0].status, 201)
+        self.assertEqual([x["args"] for x in self.queue()["requests"]],
+                         [{"logs": True}, {"logs": True}, {"logs": False}, {"logs": False}, {"logs": True}])
+        self.assertEqual({x["op"] for x in self.queue()["requests"]}, {"report"})
+
+    def test_report_with_bad_logs_is_400(self):
+        for bad in ("yes", 1, 0, None, [], {}):
+            r, body = self.post({"op": "report", "args": {"logs": bad}})
+            self.assertEqual(r.status, 400, repr(bad))
+            self.assertIn(b"args.logs", body)
+        self.assertFalse(os.path.exists(os.path.join(self.roms, "_requests")))
+
+    def test_missing_args_are_unchanged(self):
+        self.assertEqual(self.post({"op": "missing", "args": {"logs": True}})[0].status, 201)
+        self.assertEqual(self.queue()["requests"][0]["args"], {"system": None})
 
     def test_post_only_on_request_files(self):
         for p in ("/slot-roms/psx/a.json", "/slot-roms/_requests", "/slot-roms/_requests/bad%3Bname.json",
