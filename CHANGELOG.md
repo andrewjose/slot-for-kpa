@@ -10,6 +10,7 @@ One save per file name, the same Polaroid slots on every device, and Set Up From
 
 ### Shelf
 
+- **Debug Log: Fast Forward sound summary (test22).** When a Fast Forward ends, one line says whether the sound switch was on, how it was played and how much audio reached the speaker, to track down a silent Fast Forward.
 - **Delete a game from this device:** SELECT on a game, then L1. It asks first, starting on Cancel, and warns when no other copy is known. When identical copies of the game are in several folders, a tick list asks which copies to delete; nothing is ticked at the start. All discs go; saves and states stay. Your server keeps its copy, and ROM Sync does not download the game again until you use Get.
 
 ### Saves

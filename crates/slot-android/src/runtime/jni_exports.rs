@@ -1153,6 +1153,15 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeFastAudioSupported
     Java_fyi_slot_konkr_MainActivity_nativeFastAudioMode(env, this, mode);
 }
 
+/// For the audio writer's Fast Forward summary: 0x100 when Fast Forward Sound
+/// is on, plus the mode in the low byte.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeFfAudioState(
+    _env: *mut c_void, _this: *mut c_void) -> jint {
+    let on = if FF_AUDIO_ENABLED.load(Ordering::Acquire) { 0x100 } else { 0 };
+    on | (FAST_AUDIO_MODE.load(Ordering::Acquire) & 0xff)
+}
+
 /// 0 muted, 1 Android's stretch, 2 raised pitch, 3 slot's stretch. True when
 /// slot's stretch has overrun and the caller should fall back to mode 2.
 #[unsafe(no_mangle)]
