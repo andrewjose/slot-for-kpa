@@ -2658,7 +2658,7 @@ class CloudSyncTest {
 
     @Test fun g1AGameThatCanNotBeSyncedIsSettled() {
         val dev = Device()
-        val odd = testGame("odd..name.gba", "mGBA")
+        val odd = testGame("...gba", "mGBA") // the stem is "..", which no key may be
         assertEquals(listOf(odd), dev.pullMissing(odd).settled)
     }
 

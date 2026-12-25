@@ -615,7 +615,7 @@ class CloudPagesTest {
     @Test fun statesLeftAloneAreNamedInHelpFiveAtMost() {
         assertEquals("", CloudPages.statesLeftHelp(emptyList()))
         val left = (1..7).map {
-            StateLeft(LibraryGame("content://roms/$it.gba", "$it.gba", "gba", "GBA", "mGBA", "Game $it"), StateLeftKind.OTHER_SAVE, "x")
+            StateLeft(LibraryGame("content://roms/$it.gba", "Game $it.gba", "gba", "GBA", "mGBA", "Game $it"), StateLeftKind.OTHER_SAVE, "x")
         }
         val help = CloudPages.statesLeftHelp(left)
         assertTrue(help.contains("Game 1: the save state belongs to another save"))
