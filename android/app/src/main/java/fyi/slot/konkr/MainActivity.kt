@@ -80,6 +80,7 @@ import fyi.slot.konkr.saves.android.SaveBackupsCloud
 import fyi.slot.konkr.saves.android.SaveUi
 import fyi.slot.konkr.roms.RomTransferGate
 import fyi.slot.konkr.saves.android.LibraryCache
+import fyi.slot.konkr.roms.android.RomDeleteUi
 import fyi.slot.konkr.roms.android.RomUi
 import fyi.slot.konkr.saves.cloud.CloudRuns
 import fyi.slot.konkr.saves.cloud.android.CloudUi
@@ -244,6 +245,8 @@ open class MainActivity : Activity() {
     external fun nativeLabelChanged(uri: String)
     /** The SELECT menu's R1: the game whose label to rescrape, as JSON {"uri","platform"}, once. */
     external fun nativePollRescrape(): String?
+    /** The SELECT menu's L1: the game to delete from this device, as JSON {"uri","platform"}, once. */
+    external fun nativePollDeleteRom(): String?
     external fun nativeStudioArt(uri: String, real: ByteArray?, logo: ByteArray?, kind: Int, name: String)
     external fun nativePollCartSfx(): Int
     external fun nativePollRumbleStrength(): Int
@@ -403,6 +406,14 @@ open class MainActivity : Activity() {
             { scanLibrary(romRoots(), quiet = true) },
             { cloudUi.showPage() },
             chooseRomFolder = { openRomFolderPicker() })
+    }
+    /** The SELECT menu's L1: deletes a game's files from this device, after asking. */
+    private val romDeleteUi by lazy {
+        RomDeleteUi(this, romUi,
+            index = { lastIndex() },
+            isPlaying = { launchBusy() },
+            hasUnsentSave = { cloudUi.hasUnsentSave(it) },
+            rescan = { scanLibrary(romRoots(), quiet = true) })
     }
     /** Guided setup from the server: its pages, over Cloud Saves' account and ROM Sync's queue. */
     private val setupUi by lazy {
@@ -1121,6 +1132,10 @@ open class MainActivity : Activity() {
                 // SELECT menu R1: rescrape this game's label (3.0.21).
                 60 -> try { startLabelRescrape() } catch (error: Exception) {
                     Log.e(TAG, "Cannot rescrape the label", error)
+                }
+                // SELECT menu L1: delete this game from this device.
+                66 -> try { startRomDelete() } catch (error: Exception) {
+                    Log.e(TAG, "Cannot open the delete question", error)
                 }
                 // Saves (3.0.17): Library > Export Saves / Import Saves, and a
                 // game's Save Backups (shelf Select menu Y, or the pause menu).
@@ -4119,6 +4134,16 @@ open class MainActivity : Activity() {
                 } else say(ShellNotices.labelRescrapeFailed())
             }
         }
+    }
+
+    /** The SELECT menu's L1. Nothing is deleted before the player says so on its own page. */
+    private fun startRomDelete() {
+        val payload = nativePollDeleteRom() ?: return
+        val (uri, platform) = try {
+            val json = JSONObject(payload)
+            json.optString("uri") to json.optString("platform")
+        } catch (_: Exception) { return }
+        if (uri.isNotEmpty()) romDeleteUi.show(uri, platform)
     }
 
     private fun toastRescrapeResult(saved: Boolean, removed: Boolean) {
