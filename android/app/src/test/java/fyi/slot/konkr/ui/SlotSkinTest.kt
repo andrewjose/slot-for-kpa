@@ -64,4 +64,35 @@ class SlotSkinTest {
         assertEquals(20 to true, SlotSkin.repeat(20, 20, 1))
         assertEquals(20 to false, SlotSkin.repeat(20, 19, 1))
     }
+
+    private fun fit(room: Float, vararg widths: Float) = SlotSkin.legendFit(widths.toList(), room)
+
+    @Test
+    fun aLegendThatFitsKeepsItsGapAndSize() {
+        assertEquals(36f to 1f, fit(464f, 100f, 100f, 100f))
+        assertEquals(36f to 1f, fit(408f, 100f, 100f, 100f, 0f))
+    }
+
+    @Test
+    fun aTightLegendClosesUpFirst() {
+        assertEquals(20f to 1f, fit(460f, 100f, 100f, 100f, 100f))
+        assertEquals(12f to 1f, fit(436f, 100f, 100f, 100f, 100f))
+    }
+
+    @Test
+    fun aVeryTightLegendShrinksAndStaysInTheRoom() {
+        val widths = listOf(150f, 150f, 150f, 150f)
+        val (gap, scale) = SlotSkin.legendFit(widths, 464f)
+        assertEquals(12f, gap, 0f)
+        assertTrue(scale < 1f)
+        assertTrue(widths.sum() * scale + 3 * gap <= 464.001f)
+        assertEquals(0f, SlotSkin.legendFit(widths, 10f).second, 0f)
+    }
+
+    @Test
+    fun aLegendOfOneOrNone() {
+        assertEquals(36f to 1f, fit(464f, 100f))
+        assertEquals(36f to .5f, fit(200f, 400f))
+        assertEquals(36f to 1f, fit(464f))
+    }
 }

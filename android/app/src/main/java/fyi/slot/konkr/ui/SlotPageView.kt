@@ -11,6 +11,7 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -69,6 +70,10 @@ internal class SlotPageView(context: Context, private val onTap: (Int, Int) -> U
         gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
     }
     private var legendShown: List<LegendEntry> = emptyList()
+
+    /** A legend entry and its size before any fitting, in screen pixels; [image]: its raster, when it is one. */
+    private class LegendHint(val view: View, val image: ImageView?, val width: Int, val height: Int)
+    private var hints: List<LegendHint> = emptyList()
 
     init {
         setBackgroundColor(SlotUi.menuBackground)
@@ -227,13 +232,53 @@ internal class SlotPageView(context: Context, private val onTap: (Int, Int) -> U
         if (entries == legendShown) return
         legendShown = entries
         legend.removeAllViews()
-        entries.forEachIndexed { i, entry ->
+        val unbounded = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        hints = entries.map { entry ->
             val view = if (entry.key == LegendEntry.ARROWS) arrows(entry.word)
                 else SlotUi.nativeHint(context, entry.key, entry.word.uppercase(Locale.ROOT))
-            legend.addView(view, LinearLayout.LayoutParams(-2, -2).apply {
-                if (i > 0) leftMargin = px(SlotSkin.LEGEND_GAP)
-            })
+            legend.addView(view, LinearLayout.LayoutParams(-2, -2))
+            view.measure(unbounded, unbounded)
+            val image = (view as? ViewGroup)?.takeIf { it.childCount == 1 }?.getChildAt(0) as? ImageView
+            LegendHint(view, image, view.measuredWidth, view.measuredHeight)
         }
+        fitLegend()
+    }
+
+    /** Sizes and spaces the legend for the page's width (before the first layout, the screen's). */
+    private fun fitLegend() {
+        val scale = SlotUi.canvasScale(context)
+        val wide = if (width > 0) width else resources.displayMetrics.widthPixels
+        val (gap, size) = SlotSkin.legendFit(hints.map { it.width / scale }, wide / scale - 2 * SlotSkin.LEGEND_SIDE)
+        hints.forEachIndexed { i, hint ->
+            // Rounded down, so the row is never wider than the room.
+            val w = (hint.width * size).toInt()
+            val h = (hint.height * size).toInt()
+            val params = hint.view.layoutParams as LinearLayout.LayoutParams
+            params.leftMargin = if (i > 0) (gap * scale).toInt() else 0
+            val image = hint.image
+            if (image != null) {
+                image.layoutParams = image.layoutParams.apply { this.width = w; this.height = h }
+                params.width = w
+                params.height = h
+            } else {
+                // Text can't be laid out narrower without losing its end: it keeps its size, is drawn smaller, and
+                // the space it no longer covers is taken back.
+                params.width = hint.width
+                params.height = hint.height
+                params.rightMargin = w - hint.width
+                hint.view.pivotX = 0f
+                hint.view.pivotY = 0f
+                hint.view.scaleX = size
+                hint.view.scaleY = size
+            }
+            hint.view.layoutParams = params
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        // Posted: a layout asked for during this one would be lost.
+        post { fitLegend() }
     }
 
     private fun arrows(word: String): View {
