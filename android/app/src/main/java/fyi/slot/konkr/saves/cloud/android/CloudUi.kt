@@ -2584,7 +2584,7 @@ internal class CloudUi(
         val stateReport = if (report.unreachable == null) states.pullFor(report.settled.toList()) else null
         if (stateReport != null) {
             report.settled.retainAll(stateReport.settled)
-            report.open.putAll(stateReport.open)
+            report.open.putAll(stateReport.openWhy)
         }
         for (game in games) {
             val why = when {

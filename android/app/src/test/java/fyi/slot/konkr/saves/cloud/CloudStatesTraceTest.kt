@@ -957,7 +957,7 @@ class CloudStatesTraceTest {
         a.ejectOnly("S1", "T1")
         a.sync.syncGame(game)
         b.sync.pullMissing(listOf(game))
-        val open = b.engine.pullFor(listOf(game)).open.values.single()
+        val open = b.engine.pullFor(listOf(game)).openWhy.values.single()
         assertFalse(open.why, open.soon)
     }
 

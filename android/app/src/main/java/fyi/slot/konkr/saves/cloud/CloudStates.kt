@@ -1154,7 +1154,7 @@ internal class StateReport {
     val settled = LinkedHashSet<LibraryGame>()
 
     /** Why games of [CloudStates.pullFor] that are not in [settled] are still open. */
-    val open = LinkedHashMap<StateId, WantedOpen>()
+    val openWhy = LinkedHashMap<StateId, WantedOpen>()
 
     /** The [errors] that another try may get past (network, 5xx, changed meanwhile). */
     val retrying = HashSet<String>()
@@ -2038,10 +2038,10 @@ internal class CloudStates(
                     val here = try {
                         io(Look.PULL_FOR) { local.stat(game) } != null
                     } catch (e: LaunchWaits) {
-                        report.open[id(game)] = WantedOpen(game.title, "a game is running", soon = true)
+                        report.openWhy[id(game)] = WantedOpen(game.title, "a game is running", soon = true)
                         continue
                     } catch (e: Exception) {
-                        report.open[id(game)] = WantedOpen(game.title, "its state folder can't be read", soon = false)
+                        report.openWhy[id(game)] = WantedOpen(game.title, "its state folder can't be read", soon = false)
                         report.fail("${game.title}: its state folder can't be read (${e.javaClass.simpleName})")
                         continue
                     }
@@ -2050,10 +2050,10 @@ internal class CloudStates(
                     val skippedBefore = report.skipped.size
                     val manuals = manual == null || !ManualLayout.syncable(game) || syncManual(game, listing, report, canPush = false)
                     if (eject && manuals) report.settled.add(game)
-                    else if (!manuals && id(game) !in report.open) {
+                    else if (!manuals && id(game) !in report.openWhy) {
                         val soon = report.gameStarted || report.stopped != null || isPlaying() || report.errors.size > errorsBefore
                         val why = report.skipped.drop(skippedBefore).lastOrNull() ?: "its Polaroids are not finished"
-                        report.open[id(game)] = WantedOpen(game.title, why, soon)
+                        report.openWhy[id(game)] = WantedOpen(game.title, why, soon)
                     }
                 }
             }
@@ -2645,7 +2645,7 @@ internal class CloudStates(
         report.needs.addAll(seen.needs)
         val again = ended == Ended.AGAIN
         if (again && look == Look.PULL_FOR) {
-            report.open[id(game)] = WantedOpen(game.title, seen.why ?: "not finished", seen.soon)
+            report.openWhy[id(game)] = WantedOpen(game.title, seen.why ?: "not finished", seen.soon)
         }
         memory {
             if (again) looked.remove(id(game)) else looked[id(game)] = seen.etag.orEmpty()
