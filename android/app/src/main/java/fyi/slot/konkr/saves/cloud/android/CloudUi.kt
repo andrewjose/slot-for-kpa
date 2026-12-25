@@ -41,6 +41,8 @@ import fyi.slot.konkr.saves.cloud.CloudPages
 import fyi.slot.konkr.saves.cloud.CloudPrefs
 import fyi.slot.konkr.saves.cloud.CloudPreset
 import fyi.slot.konkr.saves.cloud.CloudProbe
+import fyi.slot.konkr.saves.cloud.CloudReport
+import fyi.slot.konkr.saves.cloud.CloudReportWait
 import fyi.slot.konkr.saves.cloud.CloudRuns
 import fyi.slot.konkr.saves.cloud.CloudStates
 import fyi.slot.konkr.saves.cloud.CloudStatusHub
@@ -283,6 +285,21 @@ internal class CloudUi(
             false
         })
 
+    /**
+     * Whether the game of the ROM at [uri] has a save or an eject state that is not in the cloud yet. False for a game
+     * that is paused or that Cloud Saves does not know. Not on the UI thread; asks no server, never throws.
+     */
+    fun hasUnsentSave(uri: String): Boolean = try {
+        val game = if (prefs.configured) library?.byUri(uri) else null
+        if (game == null || prefs.isPaused(game.core, game.saveStem)) false
+        else (engine()?.sync?.isUnsent(game) ?: marks.isUnsent(game.core, game.saveStem)) ||
+            isUncopied(game.core, game.saveStem) ||
+            StateId(game.core, game.saveStem) in states.owed().unsent
+    } catch (e: Exception) {
+        Log.w(TAG, "Cloud saves: could not tell whether a save is unsent", e)
+        false
+    }
+
     /** `_replaced/` for games whose saves only live in slot. (no save folder). */
     private val replacedFallback: FileSaveStore by lazy { FileSaveStore(cloudDir) }
 
@@ -295,6 +312,8 @@ internal class CloudUi(
         live = WeakReference(this)
         // The status bar's cloud icon shows only while sync is MANUAL or AUTOMATIC with a server set.
         CloudStatusHub.enabled = { prefs.configured }
+        val me = WeakReference(this)
+        CloudStatusHub.report = { me.get()?.debugReport() }
         hookSaveBackups()
         applyPersonalPreset()
         SyncKeepAlive.init(activity)
@@ -2214,6 +2233,23 @@ internal class CloudUi(
         } finally {
             ui { SlotNotice.clear(CONNECTING) }
         }
+    }
+
+    /** For the debug report the PC asked for: from memory, no request. Any thread. */
+    private fun debugReport(): CloudReport {
+        val now = owed
+        val (icon, why) = CloudStatusHub.explain()
+        return CloudReport(
+            icon = icon,
+            why = why,
+            trouble = CloudStatusHub.machine.trouble(),
+            running = SyncActivity.current(SyncSource.CLOUD)?.let { SyncText.line(it) },
+            byItself = now.byItself,
+            unsent = now.unsent,
+            notSent = now.notSent,
+            late = now.late.size,
+            waiting = now.waiting.map { item -> CloudPages.waitText(item).let { CloudReportWait(it.kind, item.game.title, it.why) } },
+        )
     }
 
     /** What [CloudAuto] needs done. */

@@ -8,12 +8,22 @@ One save per file name, the same Polaroid slots on every device, and Set Up From
 
 **Before you update:** take a server backup, and update every device. If a game is in two All Systems folders, read the "Fixed" line under Save names first.
 
+### Shelf
+
+- **Delete a game from this device:** SELECT on a game, then L1. It asks first, starting on Cancel, and warns when no other copy is known. When identical copies of the game are in several folders, a tick list asks which copies to delete; nothing is ticked at the start. All discs go; saves and states stay. Your server keeps its copy, and ROM Sync does not download the game again until you use Get.
+
+### Saves
+
+- **Fixed: Save Backups could look in the wrong system for some zipped games.**
+
 ### Fixed
 
 - **Zipped Game Boy, Game Boy Color, Game Boy Advance, Neo Geo and Disk System games now sync their saves and states.** They were left out: nothing went up at eject or Sync Now, and Save Backups said "No saves kept for this game". Open slot. and run SYNC NOW after updating.
 
 ### ROM Sync
 
+- **The Server Library fits small square screens:** one list, L1/R1 change the system, START opens the actions. Larger screens are unchanged.
+- **Debug requests (off by default):** your PC can ask a device for its status and Debug Log. Needs the new save server.
 - **Every system now starts Off.** Systems you set keep their setting. A system you never set is Off after the update: its games here are not updated and new ones are not offered for upload until you turn it on. Tap order: Off, On demand, Auto-sync.
 
 ### Save names and copies
@@ -43,7 +53,10 @@ Details: `docs/save-names.md`.
 - A cloud save is put in place completely or not at all when a download fails, also at the start of a game.
 - Without a save folder: a new clock from the cloud no longer sets your resume point aside.
 
-Details: `docs/cloud-saves.md`, section 12.
+- The Sync Report names what was left alone, and why.
+- Fixed: Help was cut off at the bottom of small screens during a sync.
+
+Details: `docs/cloud-saves.md`, sections 12 and 13.
 
 ### Save states
 

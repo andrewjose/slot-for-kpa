@@ -763,6 +763,149 @@ class T15Round2(Base):
         self.assertEqual(self.read(self.local("snes/Big.sfc")), new)
 
 
+class T40Report(Base):
+    """test21: `report` posts a request, waits for status.json, saves it with the logs. The device is simulated
+    against the real server's files."""
+
+    def setUp(self):
+        Base.setUp(self)
+        slot_roms.REPORT_POLL = 0.02
+        self.addCleanup(setattr, slot_roms, "REPORT_POLL", 5)
+        self.out = os.path.join(self.tmp, "reports")
+
+    def queue(self, device="odin3"):
+        p = os.path.join(self.roms, "_requests", device + ".json")
+        if not os.path.exists(p):
+            return []
+        with open(p, "r", encoding="utf-8") as fh:
+            return json.load(fh)["requests"]
+
+    def put_log(self, name, data, device="odin3"):
+        d = os.path.join(self.root, "slot-saves", "_logs", device)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, name), "wb") as fh:
+            fh.write(data)
+
+    def status(self, rid, logs=("slot-log.txt", "slot-log.1.txt"), **extra):
+        doc = {"version": 1, "request_id": rid, "device": "odin3", "model": "Test Model", "app_version": "3.3.0-test21",
+               "generated": "2026-12-24T10:00:00Z",
+               "cloud": {"known": True, "icon": "waiting", "why": "one save is not sent",
+                         "waiting": [{"kind": "save", "game": "Zelda", "why": "no network"}]},
+               "roms": {"state": "idle", "queue": {"open": 2, "failed": 1}, "needs_you": [{"path": "a", "reason": "b"}],
+                        "modes": {"gba": "auto", "snes": "off"}},
+               "logs": [{"name": n, "bytes": 1} for n in logs]}
+        doc.update(extra)
+        return json.dumps(doc).encode("utf-8")
+
+    def answer(self, device="odin3", **kw):
+        """A device that answers the queued request: logs first, status last, then the entry is cleared."""
+        def hook():
+            q = self.queue(device)
+            if q:
+                for n in kw.get("logs", ("slot-log.txt", "slot-log.1.txt")):
+                    self.put_log(n, ("log " + n).encode(), device)
+                self.put_log("status.json", self.status(q[-1]["id"], **kw), device)
+                os.remove(os.path.join(self.roms, "_requests", device + ".json"))
+        slot_roms.HOOKS["report_poll"] = hook
+
+    def saved(self):
+        dirs = os.listdir(self.out)
+        self.assertEqual(len(dirs), 1, dirs)
+        return os.path.join(self.out, dirs[0]), sorted(os.listdir(os.path.join(self.out, dirs[0])))
+
+    def test_post_only(self):
+        code, doc, _ = self.jrun("report", "odin3", "--wait", "0")
+        self.assertEqual(code, 0)
+        q = self.queue()
+        self.assertEqual([(x["id"], x["op"], x["args"], x["from"]) for x in q],
+                         [(doc["id"], "report", {"logs": True}, "pc")])
+        self.assertEqual(self.run_cli("report", "odin3", "--wait", "0", "--no-logs")[0], 0)
+        self.assertEqual(self.queue()[-1]["args"], {"logs": False})
+
+    def test_wait_saves_status_and_logs_and_prints_a_summary(self):
+        self.answer()
+        code, out, err = self.run_cli("report", "odin3", "--out", self.out)
+        self.assertEqual(code, 0, err)
+        folder, names = self.saved()
+        self.assertTrue(os.path.basename(folder).startswith("odin3-"))
+        self.assertEqual(names, ["slot-log.1.txt", "slot-log.txt", "status.json"])
+        self.assertEqual(self.read(os.path.join(folder, "slot-log.txt")), b"log slot-log.txt")
+        for text in ("app 3.3.0-test21", "icon waiting: one save is not sent", "save Zelda: no network",
+                     "2 open, 1 failed; 1 need you", "gba=auto, snes=off", folder):
+            self.assertIn(text, out)
+
+    def test_no_logs_and_stale_logs_are_not_fetched(self):
+        self.put_log("slot-log.1.txt", b"old")
+        self.answer(logs=("slot-log.txt",))
+        self.assertEqual(self.run_cli("report", "odin3", "--out", self.out)[0], 0)
+        self.assertEqual(self.saved()[1], ["slot-log.txt", "status.json"])
+        shutil.rmtree(self.out)
+        self.answer()
+        self.assertEqual(self.run_cli("report", "odin3", "--no-logs", "--out", self.out)[0], 0)
+        self.assertEqual(self.saved()[1], ["status.json"])
+
+    def test_names_from_the_answer_are_never_used_and_control_characters_are_escaped(self):
+        self.put_log("status.json", self.status("r-x", logs=("../../evil", "slot-log.txt"), model="M\x1b[2J\u202e",
+                                                cloud={"icon": "ok\nfake", "waiting": "nonsense"}))
+        self.put_log("slot-log.txt", b"x")
+        code, out, err = self.run_cli("report", "odin3", "--last", "--out", self.out)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.saved()[1], ["slot-log.txt", "status.json"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "evil")))
+        self.assertNotIn("\x1b", out)
+        self.assertNotIn("\u202e", out)
+        self.assertIn("\\x1b", out)
+        self.assertIn("ok\\nfake", out)
+
+    def test_last_posts_nothing_and_without_a_report_is_not_found(self):
+        code, _, err = self.run_cli("report", "odin3", "--last", "--out", self.out)
+        self.assertEqual(code, 4)
+        self.assertIn("no report", err)
+        self.put_log("status.json", self.status("r-old", logs=()))
+        self.assertEqual(self.run_cli("report", "odin3", "--last", "--out", self.out)[0], 0)
+        self.assertEqual(self.queue(), [])
+
+    def test_a_report_to_an_older_request_is_not_taken_and_times_out(self):
+        self.put_log("status.json", self.status("r-old"))
+        code, _, err = self.run_cli("report", "odin3", "--wait", "1", "--out", self.out)
+        self.assertEqual(code, 1)
+        self.assertIn("Not answered yet. slot. answers while it is open on the shelf. Run again with --last.", err)
+        self.assertFalse(os.path.exists(self.out))
+        self.assertEqual(len(self.queue()), 1)
+
+    def test_entry_cleared_without_a_report_means_off_or_old(self):
+        def off():
+            if self.queue():
+                os.remove(os.path.join(self.roms, "_requests", "odin3.json"))
+        slot_roms.HOOKS["report_poll"] = off
+        code, _, err = self.run_cli("report", "odin3", "--out", self.out)
+        self.assertEqual(code, 1)
+        self.assertIn("answered without a report: Answer Debug Requests is off there, or its slot. is older than test21",
+                      err)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_old_server_says_update_save_server(self):
+        ops = save_server.REQUEST_OPS
+        save_server.REQUEST_OPS = ("get", "missing", "sync")
+        self.addCleanup(setattr, save_server, "REQUEST_OPS", ops)
+        code, _, err = self.run_cli("report", "odin3")
+        self.assertEqual(code, 6)
+        self.assertIn("update save_server.py", err)
+
+    def test_device_name_is_sanitized_like_the_app(self):
+        long = "My Handheld (bedroom) number two"
+        self.assertEqual(slot_roms.report_device(long), "My Handheld bedroom numb")
+        self.assertEqual(slot_roms.report_device("Odin3 Portal"), "Odin3 Portal")
+        for bad in ("", "..", "///"):
+            self.assertEqual(self.run_cli("report", bad)[0], 2, bad)
+        self.answer(device="Odin3 Portal")
+        self.assertEqual(self.run_cli("report", "Odin3 Portal", "--out", self.out)[0], 0)
+
+    def test_dry_run_posts_nothing(self):
+        self.assertEqual(self.run_cli("--dry-run", "report", "odin3")[0], 0)
+        self.assertEqual(self.queue(), [])
+
+
 class T14Syntax(unittest.TestCase):
     def test_14_py_compile_every_script(self):
         tmp = tempfile.mkdtemp()

@@ -701,15 +701,60 @@ internal object CloudPages {
                 (if (more > 0) " and $more more" else "") +
                 ". Each one's previous save is in its Save Backups; RESTORE PREVIOUS puts it back.")
         }
-        fun some(lines: List<String>) {
-            parts.addAll(lines.take(REPORT_LINES))
-            if (lines.size > REPORT_LINES) parts.add("... and ${lines.size - REPORT_LINES} more.")
+        fun some(lines: List<String>, max: Int = REPORT_LINES) {
+            parts.addAll(lines.take(max))
+            if (lines.size > max) parts.add("... and ${lines.size - max} more.")
         }
         some(report.notices)
         some((report.errors + states?.errors.orEmpty()).map { "Failed: $it" })
+        // One line for each of the LEFT ALONE row's count: equal lines are not merged.
+        val left = report.skipped + states?.skipped.orEmpty()
+        if (left.isNotEmpty()) {
+            parts.add("Left alone, nothing was changed:")
+            some(left.map { leftAlone(it) }, LEFT_ALONE_LINES)
+        }
         if (clock.isNotEmpty()) parts.add(clock)
         return parts.joinToString("\n")
     }
 
     private const val REPORT_LINES = 5
+    private const val LEFT_ALONE_LINES = 10
+
+    /**
+     * One `skipped` line of CloudSync, CloudStates or CloudStateSlotSync ("who: why") in the report's words. A path
+     * becomes its file name. A reason that isn't in [LEFT_ALONE_WHY] is shown as it is.
+     */
+    fun leftAlone(line: String): String {
+        // The first ": " that starts a reason: they begin in lower case or with a count, so a colon inside a game's
+        // title ("Castlevania: Aria of Sorrow") is passed over.
+        val at = (REASON_START.find(line)?.range?.first ?: line.indexOf(": "))
+        if (at < 0) return line
+        val who = line.substring(0, at)
+        val why = line.substring(at + 2)
+        // A title may hold a slash ("Fate/stay night"); only a save's path also ends in an extension.
+        val name = if (SAVE_PATH.matches(who)) who.substringAfterLast('/') else who
+        return "$name: " + (LEFT_ALONE_WHY.firstOrNull { it.first.containsMatchIn(why) }?.second ?: why)
+    }
+
+    private val REASON_START = Regex(""": (?=\p{Ll}|\d+ (cloud )?manual save state)""")
+    private val SAVE_PATH = Regex(""".*/[^/]*\.[A-Za-z0-9]{1,5}""")
+
+    /** What the source line contains, and what is shown. The first match counts: specific rows stand first. */
+    private val LEFT_ALONE_WHY: List<Pair<Regex, String>> = listOf(
+        "larger than 2 MiB on this device" to "too big to sync (over 2 MB) here",
+        "larger than 2 MiB on the server" to "too big to sync (over 2 MB) on the server",
+        "is a folder on the server" to "the server has a folder with this name",
+        "changed on the server during the sync" to "another device changed it just now; the next sync takes it",
+        "not the one this game started from; left for the eject" to "you are playing it; slot. asks when you eject",
+        "kept for the launch question" to "slot. asks when you start the game",
+        "the server account changed" to "the server account changed, so the sync stopped",
+        "manual save state \\S+ over \\d+ MiB" to "a Polaroid is too big to sync",
+        "state over \\d+ MiB" to "its save state is too big to sync",
+        "made with another version of this ROM|taken with another ROM" to "a cloud state is from another version of this ROM",
+        "the cloud state goes with another save|neither state goes with" to "the save state belongs to another save",
+        "changed during the (sync|download)|the save changed" to "it changed during the sync; the next one takes it",
+        "no free slot" to "no free Polaroid slot here; see Cloud Copies",
+        "the server already holds \\d+ MiB" to "this game's space on the server is full",
+        "device's clock is off" to "this device's clock is off",
+    ).map { Regex(it.first) to it.second }
 }

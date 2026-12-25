@@ -135,6 +135,8 @@ internal object RomUiText {
     const val NO_SHELF_VALUE = "No shelf"
     const val HOME_HELP = "Systems follow the Cloud Saves server. Left and right change how a system syncs: " +
         "Auto-sync, On demand or Off. Automatic passes skip a system that is Off."
+    const val REMOTE_REPORT = "Answer Debug Requests"
+    const val REMOTE_REPORT_NOTE = "Your PC can ask for status and the Debug Log. They go to your own server only."
     const val READING = "Reading ROM folders"
 
     const val IGNORE_HELP = "Device rules add to the server's list (one rule per line, # for comments, ! to bring a file back)."
@@ -323,6 +325,9 @@ internal object RomUiText {
 
     /** Server Library: Get planned nothing; the plan's first note, or the default line. */
     fun getNothing(planNote: String?): String = wire("N", planNote ?: "Already on this device")
+
+    /** The PC asked for this device's status and Debug Log and they were sent (RomUi). */
+    fun reportSent(): String = wire("N", "Debug report sent to your server")
 
     /** The topic of [planning]. */
     const val PLANNING_TOPIC = "rom-plan"

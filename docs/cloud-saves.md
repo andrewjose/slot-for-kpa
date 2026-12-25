@@ -129,6 +129,7 @@ Tests (`android/app/src/test/java/fyi/slot/konkr/saves/cloud/`): `CloudSyncTest`
 slot-saves/<Core>/<stem>.<ext>                                       current save
 slot-saves/_versions/<Core>/<stem>/<yyyyMMdd-HHmmss>-<device>.<ext>  every replaced cloud copy (UTC stamp)
 slot-saves/_devices/<device>.json                                    informational, last sync per device
+slot-saves/_logs/<device>/{status.json,slot-log.txt,slot-log.1.txt}  debug report a PC asked for (3.3.0, docs/debug-log.md)
 ```
 `<Core>` is the RetroArch-style save folder name (`mGBA`, `Gambatte`, `Geolith`...), the same names as the local `saves/<Core>/` layout. A version name that already exists is retried at `+1 s` (up to 10 tries). Local counterpart when a device copy loses: `<save root>/_replaced/<Core>/<stem>.<yyyyMMdd-HHmmss>.<ext>` (app files fallback for a game with no save folder). Note this supersedes the older sketch `_versions/<Core>/<file>.<timestamp>.<device>` and root `_slot.json` in `docs/saves-decisions.md`: the shipped layout is the one above.
 
@@ -616,3 +617,11 @@ The findings (B1, A1, S1 ...) are those of the independent review of a04f935a; s
 - **N5:** on a server whose ETags are not content hashes (rclone, other WebDAV; not `save_server.py`), a wake within the seconds in which this device's own sleep upload arrives can show "Played on Another Device" for its own save. Keep Playing Here is right then.
 - **N8:** the "goes on from another save" mark is lifted by a sync that still finds the synced save in the folder. That could only happen in the moment between the end of a game and the copy of its save to the folder (about 0.1 s); the sync after a game waits longer than that.
 - The look at a loaded game needs that the game was synced before. A first save that two devices made apart is asked about at the eject.
+
+## 13. Sync Report and debug reports (3.3.0)
+
+**Plain.** When a sync leaves something alone, the **Sync Report** now names it and says why, for example "Zelda.srm: another device changed it just now; the next sync takes it". Up to 10 are listed, then "... and N more.". Separately, if you turn on **ROM Sync > Sync Settings > Answer Debug Requests**, your PC can ask the handheld for its status and Debug Log; they are saved on your own server in `slot-saves/_logs/<device>/`.
+
+**Engineer.** The engines already recorded one `who: why` line for each skipped item (they are log lines too, so they are not reworded). The report translates them at display time: a save's path becomes its file name, and the reason is looked up in a table; a reason that is not in the table is shown as it is, never dropped. The `_logs/` folder starts with `_`, so save sync, setup and Cloud Activity ignore it. Each answer replaces the last one, since the client cannot delete.
+
+**Deep.** `CloudPages.reportText` adds "Left alone, nothing was changed:" after the failed lines, from `report.skipped + states.skipped`, one line each, at most 10 (`LEFT_ALONE_LINES`). `CloudPages.leftAlone` splits at the first ": " that starts a reason (lower case, or a manual save state count), so a colon in a title is passed over; table `LEFT_ALONE_WHY`, first match counts. Tests: `CloudPagesTest`. The debug report is not part of Cloud Saves' sync; it uses the ROM Sync request queue (`docs/debug-log.md`), and nothing is read or sent with Cloud Saves Off.

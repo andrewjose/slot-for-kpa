@@ -7,6 +7,8 @@ Next: a personal test APK on the owner's go (the final review and its fixes are 
 The larger same-named-ROM design is parked at e782059f (A1/A2 code on wp/rb-a1, wp/rb-a2).
 Docs: ../save-names.md, ../guided-setup.md, ../cloud-states.md (section 8), ../saves-export-backups.md (section 5), ../ff-audio-stretch.md, ../koko-mode-s.md (section 4), ../turnkey-notices.md (3.3.0), ../../CHANGELOG.md (v3.3.0, not released), PLAYTEST.txt.
 
+test21 (2026-12-24, spec ../test21-spec/SPEC.md): WP A (delete a ROM), B (compact Server Library), C (report names, footer), D (debug report, app), E (debug report, PC) are merged into int/round-b; F (integration docs, toast keys) is done. Not compiled by CI or run on a device as far as these notes know. Next: review of F, then a test build on the owner's go; the owner tests PLAYTEST.txt, NEW IN TEST21. The save server on the PC must be updated and restarted for the debug report. No release without the owner's go.
+
 ## HOW TO RESUME
 - Rust: cargo +stable test -p slot-android --lib --offline (also --features runtime-tests, RUSTFLAGS="-L <egl stub dir>")
 - Kotlin: runs in CI Checks (workflow checks.yml, dispatch on the branch).

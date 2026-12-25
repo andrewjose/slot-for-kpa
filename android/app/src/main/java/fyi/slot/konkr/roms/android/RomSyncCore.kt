@@ -16,6 +16,7 @@ import fyi.slot.konkr.roms.RomFailCause
 import fyi.slot.konkr.roms.RomPassResult
 import fyi.slot.konkr.roms.RomSystems
 import fyi.slot.konkr.roms.RomTransferEngine
+import fyi.slot.konkr.roms.RomTransferGate
 import fyi.slot.konkr.roms.RomClass
 import fyi.slot.konkr.roms.RomFirstPush
 import fyi.slot.konkr.roms.RomHash
@@ -30,6 +31,7 @@ import fyi.slot.konkr.roms.RomPartSweep
 import fyi.slot.konkr.roms.RomPlan
 import fyi.slot.konkr.roms.RomPlanInput
 import fyi.slot.konkr.roms.RomQueueItem
+import fyi.slot.konkr.roms.RomReportResult
 import fyi.slot.konkr.roms.RomRequestHost
 import fyi.slot.konkr.roms.RomRequestProcessor
 import fyi.slot.konkr.roms.RomRootStatus
@@ -137,6 +139,11 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
         private set
 
     private var processorObj: RomRequestProcessor? = null
+    /** The account and the device name [processorObj] was made for. */
+    private var processorFor: List<String> = emptyList()
+
+    /** A debug report went out: RomUi says so when slot is in front. Any thread. */
+    @Volatile var reportSent: (() -> Unit)? = null
     @Volatile private var lastSweepMs = 0L
 
     /** The Cloud Saves account, read fresh each time (the page may have just changed it). */
@@ -529,25 +536,61 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
 
     // ------------------------------------------------------------------------------------------ requests (RomRequestHost)
 
-    /** One processor for the process's lifetime (it remembers the request file's ETag). */
+    /**
+     * One processor (it remembers the request file's ETag) for as long as the account and the device name stay the
+     * same: a request read from one server must not send a debug report to another.
+     */
     @Synchronized fun processor(): RomRequestProcessor? {
-        processorObj?.let { return it }
+        val c = cloudPrefs
+        val now = listOf(c.url, c.user, c.password, c.deviceName)
+        processorObj?.let { if (processorFor == now) return it }
         val api = RomRuntime.api(ctx) ?: return null
-        val p = RomRequestProcessor(api, cloudPrefs.deviceName, RomRuntime.tracker(ctx), this) { RomRuntime.waitReason(ctx) }
+        val p = RomRequestProcessor(api, c.deviceName, RomRuntime.tracker(ctx), this) { RomRuntime.waitReason(ctx) }
         processorObj = p
+        processorFor = now
         return p
     }
 
-    /** Reads this device's request queue and starts what is new (40-app.md 7). [start]: start the service for it. */
-    fun refreshRequests(start: Boolean = true) {
-        if (!configured()) return // Cloud Saves Off: no request check either (test4, 7g)
-        val p = processor() ?: return
+    /**
+     * Reads this device's request queue and starts what is new (40-app.md 7). [start]: start the service for it.
+     * False: the queue could not be read, or a debug report could not be sent yet.
+     */
+    fun refreshRequests(start: Boolean = true): Boolean {
+        if (!configured()) return true // Cloud Saves Off: no request check either (test4, 7g)
+        val p = processor() ?: return true
         val report = p.refresh()
         if (report.started > 0 && start) startTransfers(false)
         p.clearFinished()
+        return report.error == null && !report.reportWaits
     }
 
-    private fun cachedData(): RomIndexData? = try { store.loadServerIndex().value?.data() } catch (e: Exception) { null }
+    /** Off, or while a game runs, nothing is collected and nothing is sent. */
+    override fun report(requestId: String, logs: Boolean): RomReportResult {
+        if (!prefs.remoteReport || !configured()) return RomReportResult.OFF
+        if (RomTransferGate.playing) return RomReportResult.retry("a game is running")
+        val r = try {
+            RemoteReportSender(ctx, this).send(requestId, logs)
+        } catch (e: Exception) {
+            Log.w(TAG, "debug report failed: " + e.javaClass.simpleName)
+            return RomReportResult.failed("it could not be made on this device")
+        }
+        Log.i(TAG, "debug report: " + r.kind.name.lowercase(Locale.ROOT) + (if (r.error.isEmpty()) "" else ", " + r.error))
+        if (r.kind == RomReportResult.Kind.SENT) {
+            try { reportSent?.invoke() } catch (e: Exception) { Log.w(TAG, "debug report sent, not said: " + e.javaClass.simpleName) }
+        }
+        return r
+    }
+
+    /** The least free space of the ROM folders, or -1. */
+    fun freeBytes(data: RomIndexData?): Long = try {
+        deviceFolders(data, false).folders.values
+            .map { f -> try { RomRuntime.files(ctx).sinkFor(f.target("x")).freeBytes() } catch (e: Exception) { -1L } }
+            .filter { it >= 0L }.minOrNull() ?: -1L
+    } catch (e: Exception) {
+        -1L
+    }
+
+    fun cachedData(): RomIndexData? = try { store.loadServerIndex().value?.data() } catch (e: Exception) { null }
 
     override fun units(): List<RomUnit> = cachedData()?.units ?: emptyList()
 

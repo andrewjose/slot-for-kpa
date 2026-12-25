@@ -375,4 +375,12 @@ class SystemsTest {
         "4  ".toByteArray().copyInto(rom, 0x1f0)
         assertEquals("U", Systems.homeHeader("md", rom, "ps.md").region)
     }
+
+    @Test fun saveMenuShelfNamesMapToShelfCodes() {
+        assertEquals(Systems.GBA, Systems.shelfCode("Game Boy Advance"))
+        assertEquals(Systems.NEOGEO, Systems.shelfCode("Neo Geo"))
+        assertEquals("neo", Systems.zippedExtension(Systems.shelfCode("Neo Geo")!!))
+        assertEquals(Systems.NES, Systems.shelfCode("NES"))
+        assertEquals(null, Systems.shelfCode("Something Else"))
+    }
 }

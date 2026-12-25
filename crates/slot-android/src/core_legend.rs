@@ -25,10 +25,21 @@ pub fn row(widths: &[u32], left: f32, right: f32) -> Vec<(f32, f32)> {
     }).collect()
 }
 
-/// The second row, within the board's native span (X=174..546 centred).
+/// Half the second row's span: four hints would shrink too much inside the
+/// board's 372 px, so it may reach past the board, 10 px off the canvas edge.
+fn extra_half(out_w: f32) -> f32 {
+    266f32.min(out_w / 2.0 - 10.0)
+}
+
+/// The second row on a canvas `out_w` wide, centred.
+fn extra_row_on(widths: &[u32], out_w: f32) -> Vec<(f32, f32)> {
+    let half = extra_half(out_w);
+    row(widths, out_w / 2.0 - half, out_w / 2.0 + half)
+}
+
+/// The second row on this canvas.
 pub fn extra_row(widths: &[u32]) -> Vec<(f32, f32)> {
-    let dx = (slot_gfx::out_w() as f32 - slot_gfx::BASE_W as f32) / 2.0;
-    row(widths, 174.0 + dx, 546.0 + dx)
+    extra_row_on(widths, slot_gfx::out_w() as f32)
 }
 
 pub fn positions(widths: [u32; 3]) -> [(f32, f32); 3] {
@@ -86,6 +97,23 @@ mod tests {
             }
         }
         assert!(row(&[], 0.0, 100.0).is_empty());
+    }
+
+    #[test]
+    fn four_extra_hints_do_not_overlap_and_stay_on_the_canvas() {
+        for out_w in [480.0f32, 720.0, 853.0] {
+            for widths in [vec![140u32, 100, 130, 100], vec![140, 130, 100], vec![220, 200, 230, 210]] {
+                let p = extra_row_on(&widths, out_w);
+                assert_eq!(p.len(), widths.len());
+                for i in 0..p.len() {
+                    let end = p[i].0 + widths[i] as f32 * p[i].1;
+                    assert!(p[i].0 >= 9.99 && end <= out_w - 9.99, "{widths:?} on {out_w}: {p:?}");
+                    if i + 1 < p.len() { assert!(end + 11.9 <= p[i + 1].0, "{widths:?} on {out_w}: {p:?}"); }
+                }
+            }
+        }
+        assert_eq!(2.0 * extra_half(720.0), 532.0);
+        assert_eq!(2.0 * extra_half(480.0), 460.0);
     }
 
     #[test]

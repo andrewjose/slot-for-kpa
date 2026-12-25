@@ -479,4 +479,54 @@ class CloudStatusTest {
         m.begin(); m.finish(done(), 0); part(states()); now += 2_000
         assertEquals(CloudIndicator.DONE, ind())
     }
+
+    // --- why (the debug report) ----------------------------------------------------------------------------
+
+    @Test fun whyNamesTheRuleBehindEveryIcon() {
+        fun check(icon: CloudIndicator, words: String, enabled: Boolean = on) {
+            assertEquals(icon, ind(enabled))
+            assertEquals(words, m.why(enabled))
+            assertEquals(icon to words, m.explain(enabled))
+        }
+        check(CloudIndicator.HIDDEN, "Cloud Saves is Off, or no server and login are set", enabled = false)
+        check(CloudIndicator.HIDDEN, "nothing has run yet")
+        m.setStarting(true)
+        check(CloudIndicator.SYNCING, "the first run since the start has not ended")
+        m.setStarting(false)
+        m.begin()
+        check(CloudIndicator.SYNCING, "a sync is running")
+        m.finish(done(), 0)
+        check(CloudIndicator.SYNCING, "a sync ended a moment ago")
+        now += 2_000
+        check(CloudIndicator.DONE, "nothing is owed and the last run went through")
+        m.setOwed(Owed(byItself = 2, unsent = 2))
+        check(CloudIndicator.SYNCING, "slot. still has something to sync by itself")
+        m.setOwed(Owed(notSent = true))
+        check(CloudIndicator.NOT_SENT, "something changed here and waits for Sync Now")
+        m.setOwed(Owed())
+        m.statesSkipped()
+        check(CloudIndicator.NOT_SENT, "the last run stopped before it was through")
+        m.wantedLooked(failed = true)
+        check(CloudIndicator.ERROR, "saves of downloaded games could not be fetched")
+        m.wantedLooked(failed = false)
+        part(states(errors = 1)); now += 2_000
+        check(CloudIndicator.ERROR, "the last sync of the save states failed")
+        m.checkFailed(DavFailure.Forbidden())
+        check(CloudIndicator.ERROR, "the last sync of the saves failed")
+        m.checkFailed(DavFailure.Network("down"))
+        check(CloudIndicator.UNREACHABLE, "the last try got no answer from the server")
+        m.setOnline(false)
+        check(CloudIndicator.UNREACHABLE, "this device has no network")
+        m.setPending(1)
+        check(CloudIndicator.ATTENTION, "something waits for the player")
+        m.setBlocked(true)
+        check(CloudIndicator.ERROR, "the old account's records could not be cleared")
+    }
+
+    @Test fun whyAfterAFailedWholeRunThatOnlyOneGameMadeGood() {
+        m.begin(); m.finish(down(), 0); now += 2_000
+        m.reached()
+        assertEquals(CloudIndicator.NOT_SENT, ind())
+        assertEquals("a whole run failed and none has worked since", m.why(on))
+    }
 }

@@ -74,6 +74,7 @@ internal object RomPages {
         nav("Ignore Rules") { act.openIgnore(this) }
         toggle("Wi-Fi Only", { act.wifiOnly() }) { act.setWifiOnly(it) }
         toggle("Only While Charging", { act.chargingOnly() }) { act.setChargingOnly(it) }
+        toggle(RomUiText.REMOTE_REPORT, { act.remoteReport() }, note = RomUiText.REMOTE_REPORT_NOTE) { act.setRemoteReport(it) }
         nav("Removed on This Device", count = state.removedCount) { act.openRemoved(this) }
         nav("Kept on This Device Only", count = state.localOnlyCount) { act.openLocalOnly(this) }
         nav("Transfers") { act.openTransfers(this) }
@@ -316,6 +317,9 @@ internal interface RomHomeActions {
     fun setWifiOnly(on: Boolean)
     fun chargingOnly(): Boolean
     fun setChargingOnly(on: Boolean)
+    /** Answer Debug Requests. */
+    fun remoteReport(): Boolean = false
+    fun setRemoteReport(on: Boolean) {}
     fun openIgnore(nav: PageNav)
     fun openRemoved(nav: PageNav)
     fun openLocalOnly(nav: PageNav)

@@ -982,7 +982,7 @@ impl Engine {
         let on = shelf.carts.get(shelf.index)
             .and_then(|c| c.label.as_deref())
             .is_some_and(slot_ui::borrowed_label);
-        let [x, _, _] = picker_extra_hints(on);
+        let [x, ..] = picker_extra_hints(on);
         let slot = &mut self.core_legend_extra[0];
         self.gpu.update_face(slot.0, &x);
         slot.1 = x.w;
@@ -998,6 +998,18 @@ impl Engine {
         *RESCRAPE_REQUEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(
             serde_json::json!({"uri": uri, "platform": cart.platform.dir_name()}).to_string());
         UI_ACTION.lock().unwrap_or_else(|e| e.into_inner()).push_back(RESCRAPE_LABEL_ACTION);
+    }
+
+    /// L1 in the SELECT menu: Android asks whether to delete this game's files
+    /// (`RomDeleteUi`). False when there is no cart to ask about.
+    pub(super) fn request_rom_delete(&mut self) -> bool {
+        let shelf = &self.shelves[self.active];
+        let Some(cart) = shelf.carts.get(shelf.index) else { return false };
+        let uri = cart.rom.to_string_lossy().into_owned();
+        *DELETE_ROM_REQUEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(
+            serde_json::json!({"uri": uri, "platform": cart.platform.dir_name()}).to_string());
+        UI_ACTION.lock().unwrap_or_else(|e| e.into_inner()).push_back(DELETE_ROM_ACTION);
+        true
     }
 
     /// Redraws a cart that Cart Studio changed, in place: no library reload.

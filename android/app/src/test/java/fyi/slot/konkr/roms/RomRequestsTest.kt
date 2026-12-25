@@ -21,6 +21,14 @@ class RomRequestsTest {
         val bulks = ArrayList<List<Any?>>()
         var items = 2
         var error: String? = null
+        /** What a report ends with; null: this host has none, like one with Answer Debug Requests off. */
+        var report: RomReportResult? = null
+        val reports = ArrayList<Pair<String, Boolean>>()
+        override fun report(requestId: String, logs: Boolean): RomReportResult {
+            val r = report ?: return super.report(requestId, logs)
+            reports.add(requestId to logs)
+            return r
+        }
         override fun units(): List<RomUnit> = units
         override fun getUnits(unitIds: Set<String>, requestId: String, dryRun: Boolean): RomHostResult {
             gets.add(Triple(unitIds, requestId, dryRun))
@@ -207,5 +215,98 @@ class RomRequestsTest {
         assertEquals(RomReqState.FAILED, tracker.get("r-1")!!.state)
         assertTrue(tracker.get("r-1")!!.summary.contains("no longer on the server"))
         assertNotNull(tracker.statusRows().firstOrNull { it.id == "r-1" && it.state == "failed" })
+    }
+
+    // --- debug reports --------------------------------------------------------------------------------------
+
+    @Test fun aReportIsRefusedWhileDebugRequestsAreOff() {
+        serverFile(req("r-1", "report", "{\"logs\":true}"), req("r-2", "report", "{}"))
+        val host = Host(units)
+        val tracker = RomRequestTracker()
+        val r = proc(host, tracker = tracker).refresh()
+        assertEquals(0, r.started)
+        assertFalse(r.reportWaits)
+        assertTrue(host.reports.isEmpty())
+        for (id in listOf("r-1", "r-2")) {
+            assertEquals(RomReqState.FAILED, tracker.get(id)!!.state)
+            assertEquals("debug requests are off on this device", tracker.get(id)!!.summary)
+        }
+        assertTrue(dav.puts.isEmpty())
+    }
+
+    @Test fun aReportIsSentOnceWhateverWifiAndChargingSay() {
+        serverFile(req("r-1", "report", "{\"logs\":false}"), req("r-2", "get", "{\"query\":\"metal slug 3\"}"))
+        val host = Host(units).also { it.report = RomReportResult.SENT }
+        val tracker = RomRequestTracker()
+        val p = proc(host, { RomWait.WIFI }, tracker)
+        assertEquals(0, p.refresh().started)
+        p.refresh()
+        assertEquals(listOf("r-1" to false), host.reports)
+        assertEquals(RomReqState.DONE, tracker.get("r-1")!!.state)
+        assertEquals(RomReqState.WAITING, tracker.get("r-2")!!.state)
+        val before = dav.etagOf(qpath)!!
+        assertEquals(1, p.clearFinished())
+        assertEquals(PutCondition.IfMatch(before), dav.puts.last().condition)
+        assertFalse(String(dav.files[qpath]!!.bytes, Charsets.UTF_8).contains("r-1"))
+    }
+
+    @Test fun logsAreAskedForWhenTheRequestDoesNotSay() {
+        serverFile(req("r-1", "report", "{}"))
+        val host = Host(units).also { it.report = RomReportResult.SENT }
+        proc(host).refresh()
+        assertEquals(listOf("r-1" to true), host.reports)
+    }
+
+    @Test fun aReportThatCouldNotBeSentWaitsAndGoesTheNextTime() {
+        serverFile(req("r-1", "report", "{}"))
+        val host = Host(units).also { it.report = RomReportResult.retry("the server isn't answering") }
+        val tracker = RomRequestTracker()
+        val p = proc(host, tracker = tracker)
+        assertTrue(p.refresh().reportWaits)
+        assertEquals(RomReqState.WAITING, tracker.get("r-1")!!.state)
+        assertTrue(p.pendingConfirmations().isEmpty())
+        assertEquals(0, p.clearFinished())
+        host.report = RomReportResult.SENT
+        assertFalse(p.refresh().reportWaits) // the file itself has not changed (304)
+        assertEquals(RomReqState.DONE, tracker.get("r-1")!!.state)
+        assertEquals(2, host.reports.size)
+    }
+
+    @Test fun aRefusedReportFailsAndIsNotTriedAgain() {
+        serverFile(req("r-1", "report", "{}"))
+        val host = Host(units).also { it.report = RomReportResult.failed("the server refused it (403)") }
+        val tracker = RomRequestTracker()
+        val p = proc(host, tracker = tracker)
+        p.refresh()
+        p.refresh()
+        assertEquals(1, host.reports.size)
+        assertEquals(RomReqState.FAILED, tracker.get("r-1")!!.state)
+        assertEquals("debug report: the server refused it (403)", tracker.get("r-1")!!.summary)
+    }
+
+    @Test fun theNewestOfSeveralReportsAnswersForAll() {
+        serverFile(req("r-1", "report", "{}"), req("r-2", "report", "{}"))
+        val host = Host(units).also { it.report = RomReportResult.retry("down") }
+        val tracker = RomRequestTracker()
+        val p = proc(host, tracker = tracker)
+        p.refresh()
+        assertEquals(null, tracker.get("r-1"))
+        host.report = RomReportResult.SENT
+        p.refresh()
+        assertEquals(listOf("r-2" to true, "r-2" to true), host.reports)
+        assertEquals("answered by a newer request", tracker.get("r-1")!!.summary)
+        assertEquals(RomReqState.DONE, tracker.get("r-1")!!.state)
+        assertEquals("debug report sent", tracker.get("r-2")!!.summary)
+        assertEquals(2, p.clearFinished())
+    }
+
+    @Test fun withNoQueueFileOneReadIsEnough() {
+        val p = proc(Host(units))
+        p.refresh()
+        p.clearFinished()
+        assertEquals(listOf("getIfChanged $qpath"), dav.calls)
+        serverFile(req("r-1", "report", "{}"))
+        p.refresh()
+        assertEquals(1, p.clearFinished())
     }
 }

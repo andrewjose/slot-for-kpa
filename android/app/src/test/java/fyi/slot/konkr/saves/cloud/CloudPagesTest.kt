@@ -551,7 +551,8 @@ class CloudPagesTest {
         assertEquals(listOf("SAVES" to "1 up, 0 down", "SAVE STATES" to "1 up, 0 down", "TO CHOOSE" to "2", "FAILED" to "1", "LEFT ALONE" to "1"),
             CloudPages.reportRows(r, states, 2))
         assertEquals("Downloaded over the save on this device: Zelda and 1 more. Each one's previous save is in its Save Backups; " +
-            "RESTORE PREVIOUS puts it back.\nZelda: something\nFailed: Game.srm: server error 500\nclock",
+            "RESTORE PREVIOUS puts it back.\nZelda: something\nFailed: Game.srm: server error 500\n" +
+            "Left alone, nothing was changed:\nx: why\nclock",
             CloudPages.reportText(r, states, listOf(game, game), 1, "clock"))
         assertEquals("", CloudPages.reportText(SyncReport(), null, emptyList(), 0, ""))
         val cut = SyncReport().apply { stopped = CancelToken.Reason.CANCELLED; left = 3 }
@@ -563,6 +564,62 @@ class CloudPagesTest {
         press(p, "RESTORE PREVIOUS"); assertEquals(listOf("restore Zelda"), done)
         press(p, "OK"); assertEquals(listOf("next"), done)
         done.clear(); session.key(PageInput.B); assertEquals(listOf("next"), done) // B goes on to the choices too
+    }
+
+    @Test fun everyReasonForLeavingSomethingAlone() {
+        val big = "too big to sync (over 2 MB)"
+        val rom = "a cloud state is from another version of this ROM"
+        val other = "the save state belongs to another save"
+        val again = "it changed during the sync; the next one takes it"
+        for ((source, shown) in listOf(
+            "larger than 2 MiB on this device" to "$big here",
+            "larger than 2 MiB on the server" to "$big on the server",
+            "is a folder on the server" to "the server has a folder with this name",
+            "changed on the server during the sync; left for the next sync" to "another device changed it just now; the next sync takes it",
+            "the cloud's save is not the one this game started from; left for the eject" to "you are playing it; slot. asks when you eject",
+            "kept for the launch question (this device was played on from a save state)" to "slot. asks when you start the game",
+            "kept for the launch question (slot.'s own copy differs from the cloud's)" to "slot. asks when you start the game",
+            "the server account changed; sync stopped" to "the server account changed, so the sync stopped",
+            "state over 32 MiB" to "its save state is too big to sync",
+            "manual save state .state2 over 32 MiB" to "a Polaroid is too big to sync",
+            "the cloud state was made with another version of this ROM (asked at the launch)" to rom,
+            "2 cloud manual save state(s) not taken: taken with another ROM or an older slot. version (no ROM recorded)" to rom,
+            "the cloud state goes with another save" to other,
+            "neither state goes with this device's save" to other,
+            "the state changed during the sync" to again,
+            "the cloud state changed during the download" to again,
+            "a cloud manual save state changed during the download" to again,
+            "the save changed; the cloud state was not used" to again,
+            "state not uploaded: the save changed during this sync (the next one decides again)" to again,
+            "1 cloud manual save state(s) of an older slot. version: no free slot (Cloud Copies has them)" to
+                "no free Polaroid slot here; see Cloud Copies",
+            "3 manual save state(s) not uploaded: the server already holds 256 MiB for this game (limit 256 MiB); remove old ones" to
+                "this game's space on the server is full",
+            "2 cloud manual save state(s) not taken: this device's clock is off" to "this device's clock is off",
+            "something nobody has a row for: at all" to "something nobody has a row for: at all",
+        )) assertEquals(source, "Zelda: $shown", CloudPages.leftAlone("Zelda: $source"))
+    }
+
+    @Test fun leftAloneNamesTheFileOrTheWholeTitle() {
+        assertEquals("Zelda.srm: the server has a folder with this name", CloudPages.leftAlone("GBA/Zelda.srm: is a folder on the server"))
+        assertEquals("Castlevania: Aria of Sorrow: the save state belongs to another save",
+            CloudPages.leftAlone("Castlevania: Aria of Sorrow: the cloud state goes with another save"))
+        assertEquals("Fate/stay night: why", CloudPages.leftAlone("Fate/stay night: why"))
+        assertEquals("no colon", CloudPages.leftAlone("no colon"))
+    }
+
+    @Test fun theReportNamesWhatWasLeftAlone() {
+        fun text(saves: Int, states: Int): String {
+            val r = SyncReport().apply { repeat(saves) { skipped.add("GBA/a.srm: why") } }
+            val s = StateReport().apply { repeat(states) { skipped.add("b: why") } }
+            return CloudPages.reportText(r, s, emptyList(), 0, "")
+        }
+        val head = "Left alone, nothing was changed:"
+        assertEquals("", text(0, 0))
+        assertEquals("$head\na.srm: why", text(1, 0))
+        assertEquals("$head\nb: why", text(0, 1))
+        // Equal lines stay apart, so the number matches the LEFT ALONE row.
+        assertEquals((listOf(head) + List(7) { "a.srm: why" } + List(3) { "b: why" } + "... and 2 more.").joinToString("\n"), text(7, 5))
     }
 
     @Test fun cloudCopies() {

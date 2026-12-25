@@ -14,6 +14,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.BaseAdapter
@@ -27,6 +28,8 @@ import fyi.slot.konkr.SlotModalDialog
 import fyi.slot.konkr.SlotTransitions
 import fyi.slot.konkr.SlotUi
 import fyi.slot.konkr.roms.GetDecision
+import fyi.slot.konkr.roms.LibMenuActions
+import fyi.slot.konkr.roms.LibMenuState
 import fyi.slot.konkr.roms.IgnoreRules
 import fyi.slot.konkr.roms.LibRow
 import fyi.slot.konkr.roms.LibSystem
@@ -47,7 +50,9 @@ import fyi.slot.konkr.roms.RomSyncPlan
 import fyi.slot.konkr.roms.RomSyncStore
 import fyi.slot.konkr.roms.RomTime
 import fyi.slot.konkr.roms.RomUiText
+import fyi.slot.konkr.roms.ServerLibraryLayout
 import fyi.slot.konkr.roms.ServerLibraryModel
+import fyi.slot.konkr.roms.ServerLibraryPages
 import fyi.slot.konkr.roms.romKey
 import fyi.slot.konkr.saves.cloud.DavFailure
 import fyi.slot.konkr.saves.cloud.DavFetched
@@ -60,10 +65,13 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import fyi.slot.konkr.ui.SlotNotice
 import fyi.slot.konkr.ui.SlotNoticeBanner
+import fyi.slot.konkr.ui.PageNav
+import fyi.slot.konkr.ui.SlotPageHost
 
 /**
  * Library > ROM Sync > Server Library (action 62, 40-app.md 4): systems on the left, the units of the picked system on
- * the right, live search, multi-select, Get / Fetch Missing / Sync This System, and a progress strip. All decisions are in
+ * the right, live search, multi-select, Get / Fetch Missing / Sync This System, and a progress strip. A square panel
+ * gets one list and a START menu instead ([ServerLibraryLayout], [buildCompactViews]). All decisions are in
  * [ServerLibraryModel]; this class draws, reads the controller (manual D-pad selection like AppsActivity, because list
  * focus swallows the KONKR pad) and wires the planner, the queue and the transfer service together.
  *
@@ -136,6 +144,13 @@ class ServerLibraryActivity : Activity() {
     private lateinit var rowAdapter: BaseAdapter
     private val buttons = ArrayList<Btn>()
 
+    // compact (square) screens only; decided once in onCreate
+    private var compact = false
+    private lateinit var systemBar: TextView
+    private var host: SlotPageHost? = null
+    /** The system and query the shown rows were filtered with. */
+    private var shownFor: Pair<String?, String>? = null
+
     // transfer strip
     private var lastDone = 0L
     private var lastDoneAt = 0L
@@ -196,7 +211,8 @@ class ServerLibraryActivity : Activity() {
                 View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION)
         device = ServerLibraryDevice(applicationContext)
         store = RomSyncStore(RomRuntime.stateDir(applicationContext))
-        buildViews()
+        compact = isCompactPanel()
+        if (compact) buildCompactViews() else buildViews()
         SlotNoticeBanner.attach(this)
         loadAll(true)
     }
@@ -242,27 +258,7 @@ class ServerLibraryActivity : Activity() {
         header.addView(headerStatus, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(10) })
         root.addView(header)
 
-        search = EditText(this).apply {
-            hint = "Search (Y)"
-            setHintTextColor(SlotUi.muted)
-            setTextColor(SlotUi.ink)
-            typeface = SlotUi.font(this@ServerLibraryActivity)
-            textSize = 13f
-            isSingleLine = true
-            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            background = plate(SlotUi.surface)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: Editable?) {
-                    query = s?.toString() ?: ""
-                    rowCursor = 0
-                    applyFilter()
-                }
-            })
-            setOnEditorActionListener { _, _, _ -> leaveSearch(); true }
-        }
+        search = newSearch()
         root.addView(search, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(4) })
 
         val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -298,6 +294,90 @@ class ServerLibraryActivity : Activity() {
         root.requestFocus()
     }
 
+    private fun isCompactPanel(): Boolean {
+        val bounds = runCatching { getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds }.getOrNull()
+        val metrics = resources.displayMetrics
+        return ServerLibraryLayout.compact(bounds?.width() ?: metrics.widthPixels, bounds?.height() ?: metrics.heightPixels)
+    }
+
+    /** One list at full width; the buttons of [buildViews] are rows of the START menu here. */
+    private fun buildCompactViews() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(SlotUi.menuBackground)
+            setPadding(SlotUi.menuPixel(this@ServerLibraryActivity, 16), SlotUi.menuPixel(this@ServerLibraryActivity, 16),
+                SlotUi.menuPixel(this@ServerLibraryActivity, 16), dp(4))
+            isFocusableInTouchMode = true
+        }
+        setContentView(root)
+
+        root.addView(SlotUi.label(this, "SERVER LIBRARY", 16f))
+        headerStatus = text("", 11f, SlotUi.muted).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        root.addView(headerStatus, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
+
+        systemBar = text("", 14f).apply {
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            background = plate(SlotUi.surface)
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            setOnClickListener { openSystems() }
+        }
+        root.addView(systemBar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(4) })
+
+        search = newSearch()
+        search.visibility = View.GONE
+        root.addView(search, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+
+        rowAdapter = RowAdapter()
+        rowList = newList(rowAdapter) { pos -> rowCursor = pos; toggleRow(pos) }
+        root.addView(rowList, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        footerText = text("", 12f).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setOnClickListener { openMenu() }
+        }
+        root.addView(footerText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+
+        stripText = text("", 11f, SlotUi.accent).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            visibility = View.GONE
+        }
+        root.addView(stripText, LinearLayout.LayoutParams(-1, -2))
+
+        val legend = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        for ((k, a) in listOf("A" to "SELECT", "START" to "MENU", "B" to "BACK")) {
+            legend.addView(SlotUi.hint(this, SlotKeys.cap(k), a), LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(10); rightMargin = dp(10) })
+        }
+        root.addView(legend, LinearLayout.LayoutParams(-1, dp(30)))
+        refreshAll()
+        root.requestFocus()
+    }
+
+    private fun newSearch(): EditText = EditText(this).apply {
+        hint = "Search (Y)"
+        setHintTextColor(SlotUi.muted)
+        setTextColor(SlotUi.ink)
+        typeface = SlotUi.font(this@ServerLibraryActivity)
+        textSize = 13f
+        isSingleLine = true
+        imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        background = plate(SlotUi.surface)
+        setPadding(dp(8), dp(4), dp(8), dp(4))
+        addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                query = s?.toString() ?: ""
+                rowCursor = 0
+                applyFilter()
+            }
+        })
+        setOnEditorActionListener { _, _, _ -> leaveSearch(); true }
+    }
+
     private fun newList(adapter: BaseAdapter, onTap: (Int) -> Unit): ListView = ListView(this).apply {
         this.adapter = adapter
         divider = null
@@ -322,32 +402,38 @@ class ServerLibraryActivity : Activity() {
     }
 
     private fun addStripButtons() {
-        button({ if (RomRuntime.userPaused) "Resume" else "Pause" }, { true }, { stripActive() }, stripRow) {
-            RomTransferService.send(applicationContext, if (RomRuntime.userPaused) RomTransferService.ACTION_RESUME else RomTransferService.ACTION_PAUSE)
-            refreshButtons()
-        }
-        button({ "Cancel" }, { true }, { stripActive() }, stripRow) {
-            val ctx = applicationContext
-            if (RomRuntime.cancelCurrent(ctx)) {
-                toast(RomUiText.cancelledFile())
+        button({ if (RomRuntime.userPaused) "Resume" else "Pause" }, { true }, { stripActive() }, stripRow) { togglePause() }
+        button({ "Cancel" }, { true }, { stripActive() }, stripRow) { cancelFile() }
+        button({ "Cancel All" }, { true }, { stripActive() }, stripRow) { cancelEverything() }
+    }
+
+    private fun togglePause() {
+        RomTransferService.send(applicationContext, if (RomRuntime.userPaused) RomTransferService.ACTION_RESUME else RomTransferService.ACTION_PAUSE)
+        refreshButtons()
+    }
+
+    private fun cancelFile() {
+        val ctx = applicationContext
+        if (RomRuntime.cancelCurrent(ctx)) {
+            toast(RomUiText.cancelledFile())
+        } else {
+            // Nothing is transferring right now (no engine): drop the file the strip names from the queue instead.
+            val path = RomRuntime.live.get().path
+            val q = RomRuntime.queue(ctx)
+            val waiting = q.snapshot().firstOrNull { it.path == path && it.state != fyi.slot.konkr.roms.RomQState.DONE && it.state != fyi.slot.konkr.roms.RomQState.FAILED }
+            if (waiting != null && RomRuntime.cancelItem(ctx, waiting.id)) {
+                toast(RomUiText.removedFromQueue(waiting.path.substringAfterLast('/')))
             } else {
-                // Nothing is transferring right now (no engine): drop the file the strip names from the queue instead.
-                val path = RomRuntime.live.get().path
-                val q = RomRuntime.queue(ctx)
-                val waiting = q.snapshot().firstOrNull { it.path == path && it.state != fyi.slot.konkr.roms.RomQState.DONE && it.state != fyi.slot.konkr.roms.RomQState.FAILED }
-                if (waiting != null && RomRuntime.cancelItem(ctx, waiting.id)) {
-                    toast(RomUiText.removedFromQueue(waiting.path.substringAfterLast('/')))
-                } else {
-                    toast(RomUiText.nothingTransferring())
-                }
+                toast(RomUiText.nothingTransferring())
             }
-            refreshButtons()
         }
-        button({ "Cancel All" }, { true }, { stripActive() }, stripRow) {
-            RomRuntime.cancelAll(applicationContext)
-            toast(RomUiText.queueCleared())
-            refreshButtons()
-        }
+        refreshButtons()
+    }
+
+    private fun cancelEverything() {
+        RomRuntime.cancelAll(applicationContext)
+        toast(RomUiText.queueCleared())
+        refreshButtons()
     }
 
     private fun buttonStates() = ServerLibraryModel.buttons(selected.size, selectedSystem, selectedSystem?.let { modeOf(it) })
@@ -357,11 +443,13 @@ class ServerLibraryActivity : Activity() {
         button({ "Ignore" }, { buttonStates().ignore }, { true }, buttonRow) { onIgnore() }
         button({ "Fetch Missing" }, { buttonStates().fetchMissing }, { true }, buttonRow) { onFetchMissing() }
         button({ "Sync This System" }, { buttonStates().sync }, { true }, buttonRow) { onSync() }
-        button({ "Show Hidden: " + (if (showHidden) "ON" else "OFF") }, { true }, { true }, buttonRow) {
-            showHidden = !showHidden
-            refreshSystemsAndFilter()
-        }
+        button({ "Show Hidden: " + (if (showHidden) "ON" else "OFF") }, { true }, { true }, buttonRow) { toggleHidden() }
         button({ "Refresh" }, { !checking }, { true }, buttonRow) { loadAll(true) }
+    }
+
+    private fun toggleHidden() {
+        showHidden = !showHidden
+        refreshSystemsAndFilter()
     }
 
     private fun stripActive(): Boolean {
@@ -408,8 +496,16 @@ class ServerLibraryActivity : Activity() {
                 val title = text("", 13f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
                 val marker = text("", 11f).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL; maxLines = 1 }
                 v.addView(check, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
-                v.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-                v.addView(marker, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+                if (compact) {
+                    marker.gravity = Gravity.START
+                    val column = LinearLayout(this@ServerLibraryActivity).apply { orientation = LinearLayout.VERTICAL }
+                    column.addView(title, LinearLayout.LayoutParams(-1, -2))
+                    column.addView(marker, LinearLayout.LayoutParams(-1, -2))
+                    v.addView(column, LinearLayout.LayoutParams(0, -2, 1f))
+                } else {
+                    v.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+                    v.addView(marker, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+                }
                 tag = RowTag(check, title, marker)
                 v.tag = tag
             }
@@ -417,6 +513,7 @@ class ServerLibraryActivity : Activity() {
             tag.check.text = if (r.id in selected) "[x]" else "[ ]"
             tag.title.text = r.line() + (r.detail?.let { "\n$it" } ?: "")
             tag.marker.text = r.marker.label ?: ""
+            if (compact) tag.marker.visibility = if (r.marker.label == null) View.GONE else View.VISIBLE
             tag.marker.setTextColor(when (r.marker) {
                 RomMarker.CONFLICT -> SlotUi.error
                 RomMarker.UPDATE, RomMarker.PARTIAL, RomMarker.INCOMPLETE -> SlotUi.accent
@@ -433,7 +530,7 @@ class ServerLibraryActivity : Activity() {
     // --- state -> screen ----------------------------------------------------------------------------------------------
 
     private fun refreshAll() {
-        systemAdapter.notifyDataSetChanged()
+        if (compact) refreshSystemBar() else systemAdapter.notifyDataSetChanged()
         rowAdapter.notifyDataSetChanged()
         refreshFooter()
         refreshButtons()
@@ -449,11 +546,22 @@ class ServerLibraryActivity : Activity() {
 
     private fun refreshFooter() {
         val t = ServerLibraryModel.totals(rows, selected)
+        if (compact) {
+            footerText.text = ServerLibraryLayout.footer(t, freeBytes)
+            host?.update()
+            return
+        }
         footerText.text = ServerLibraryModel.footer(t, freeBytes)
         noteText.text = buttonStates().note ?: ""
     }
 
     private fun refreshButtons() {
+        if (compact) {
+            // the transfer line and an open menu; the list is left alone
+            stripText.visibility = if (stripActive()) View.VISIBLE else View.GONE
+            host?.update()
+            return
+        }
         val nav = navButtons()
         if (buttonCursor >= nav.size) buttonCursor = (nav.size - 1).coerceAtLeast(0)
         for (b in buttons) {
@@ -490,10 +598,14 @@ class ServerLibraryActivity : Activity() {
             val result = ServerLibraryModel.filter(vis, sys, q, names)
             ui.post {
                 if (!alive() || gen != generation) return@post
+                val keep = if (compact && shownFor == (sys to q)) shown.getOrNull(rowCursor)?.id else null
+                shownFor = sys to q
                 shown = result
+                if (keep != null) result.indexOfFirst { it.id == keep }.let { if (it >= 0) rowCursor = it }
                 rowCursor = rowCursor.coerceIn(0, (shown.size - 1).coerceAtLeast(0))
                 rowAdapter.notifyDataSetChanged()
                 refreshFooter()
+                if (compact) refreshSystemBar()
             }
         }
     }
@@ -676,6 +788,13 @@ class ServerLibraryActivity : Activity() {
     }
 
     private fun openSearch() {
+        if (compact) {
+            search.visibility = View.VISIBLE
+            search.post { focusSearch() } // it takes the focus once it is laid out
+        } else focusSearch()
+    }
+
+    private fun focusSearch() {
         search.requestFocus()
         (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT)
     }
@@ -686,7 +805,81 @@ class ServerLibraryActivity : Activity() {
         window.decorView.requestFocus()
         pane = PANE_UNITS
         rowAdapter.notifyDataSetChanged()
+        if (compact && query.isEmpty()) search.visibility = View.GONE
     }
+
+    // --- compact screens ----------------------------------------------------------------------------------------------
+
+    private fun refreshSystemBar() {
+        val name = selectedSystem
+        val count = if (name == null) systems.sumOf { it.count }
+            else systems.firstOrNull { it.name.equals(name, ignoreCase = true) }?.count ?: 0
+        systemBar.text = ServerLibraryLayout.systemBar(name, count)
+    }
+
+    private fun pageHost(): SlotPageHost = host ?: SlotPageHost(this).also { host = it }
+
+    private fun systemsPage() = ServerLibraryPages.systems({ systems }, { selectedSystem }) { chooseSystem(it) }
+
+    private fun openSystems() = pageHost().open(systemsPage())
+
+    private fun menuState() = LibMenuState(
+        selected = selected.size,
+        system = selectedSystem,
+        mode = selectedSystem?.let { modeOf(it) },
+        shown = shown.size,
+        allShownSelected = shown.isNotEmpty() && shown.all { it.id in selected },
+        showHidden = showHidden,
+        checking = checking,
+        transfers = stripActive(),
+        paused = RomRuntime.userPaused,
+    )
+
+    private fun openMenu() {
+        pageHost().open(ServerLibraryPages.menu({ menuState() }, object : LibMenuActions {
+            override fun get() = onGet()
+            override fun ignore() = onIgnore()
+            override fun fetchMissing() = onFetchMissing()
+            override fun sync() = onSync()
+            override fun chooseSystem(nav: PageNav) = nav.open(systemsPage())
+            override fun selectAll() = selectAllShown()
+            override fun search() = openSearch()
+            override fun toggleHidden() = this@ServerLibraryActivity.toggleHidden()
+            override fun refresh() = loadAll(true)
+            override fun togglePause() = this@ServerLibraryActivity.togglePause()
+            override fun cancelFile() = this@ServerLibraryActivity.cancelFile()
+            override fun cancelAll() = this@ServerLibraryActivity.cancelEverything()
+        }))
+    }
+
+    /** The keys that differ on a compact screen; false leaves [key] to the shared handling. */
+    private fun compactKey(key: Int, event: KeyEvent): Boolean {
+        val down = event.action == KeyEvent.ACTION_DOWN
+        val first = down && event.repeatCount == 0
+        when (key) {
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> if (down) {
+                val next = rowCursor + if (key == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
+                if (next in shown.indices) {
+                    rowCursor = next
+                    rowAdapter.notifyDataSetChanged()
+                    rowList.smoothScrollToPosition(rowCursor)
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_BUTTON_L1 -> if (first) stepSystem(-1)
+            KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_BUTTON_R1 -> if (first) stepSystem(1)
+            KeyEvent.KEYCODE_BUTTON_START -> if (first) openMenu()
+            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK -> if (first) {
+                if (query.isEmpty()) finish() else {
+                    search.setText("")
+                    leaveSearch()
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun stepSystem(delta: Int) = chooseSystem(ServerLibraryLayout.step(systems.map { it.name }, selectedSystem, delta))
 
     private fun move(key: Int) {
         when (pane) {
@@ -734,6 +927,7 @@ class ServerLibraryActivity : Activity() {
         val mapped = SlotKeys.menuCode(event)
         if (mapped == SlotKeys.NONE) return true
         val down = event.action == KeyEvent.ACTION_DOWN
+        if (compact && compactKey(mapped, event)) return true
         when (mapped) {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (down) move(mapped)
@@ -762,7 +956,7 @@ class ServerLibraryActivity : Activity() {
     // --- Get / Fetch Missing / Sync -----------------------------------------------------------------------------------
 
     private fun confirm(title: String, message: String, positive: String, canDo: Boolean, cancelFirst: Boolean, onYes: () -> Unit) {
-        val d = SlotModalDialog(this, title, message, messageLines = 14, scrollButtons = true)
+        val d = SlotModalDialog(this, title, message, messageLines = if (compact) 60 else 14, scrollButtons = true)
         fun yes() {
             val b = d.addButton(positive) { d.dismiss(); onYes() }
             if (!canDo) { b.isEnabled = false; b.isFocusable = false; b.alpha = 0.4f }
@@ -925,7 +1119,7 @@ class ServerLibraryActivity : Activity() {
         val msg = "${ask.files.size} file(s), ${RomSyncPlan.fmt(ask.bytes)}, on this device are not on the server:\n" +
             ask.files.take(8).joinToString("\n") { it.substringAfterLast('/') } +
             (if (ask.files.size > 8) "\n... and ${ask.files.size - 8} more" else "")
-        val d = SlotModalDialog(this, "UPLOAD " + sys.uppercase(Locale.ROOT) + "?", msg, messageLines = 12, scrollButtons = true)
+        val d = SlotModalDialog(this, "UPLOAD " + sys.uppercase(Locale.ROOT) + "?", msg, messageLines = if (compact) 60 else 12, scrollButtons = true)
         fun answer(a: RomSyncPlan.FirstPushAnswer) {
             d.dismiss()
             loader.execute {
