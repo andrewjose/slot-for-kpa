@@ -110,6 +110,19 @@ internal object CloudLayout {
         return norm(a) == norm(b)
     }
 
+    /**
+     * Why a game is left out of sync, or null when it is not. A game without a core keeps no save and is not
+     * spoken of. Keep in step with [syncable] and [StateLayout.syncable].
+     */
+    fun whyLeftOut(core: String, stem: String): String? = when {
+        core.isEmpty() -> null
+        core.startsWith("_") -> "its core folder starts with _, which is slot.'s own on the server"
+        !SaveKey(core, stem, SaveKinds.PRIMARY_EXT).isSafe -> "its file name can't be synced: rename it"
+        !WebDavClient.safeSegment(StateLayout.fileName(stem) + StateLayout.META_SUFFIX) ->
+            "its name is too long for a save state: rename it"
+        else -> null
+    }
+
     /** Keys that are synced: a real core folder (not "", not "_..."), safe parts. */
     fun syncable(key: SaveKey): Boolean =
         key.isSafe && key.core.isNotEmpty() && !key.core.startsWith("_")

@@ -198,6 +198,7 @@ internal object CloudNotices {
     fun stateLeft(kind: StateLeftKind): String = when (kind) {
         StateLeftKind.OTHER_SAVE -> news("Cloud save state not used", "It belongs to another save")
         StateLeftKind.NOT_KNOWN -> news("This save state isn't synced yet", "The next eject sends a new one")
+        StateLeftKind.NO_DESCRIPTION -> news("Cloud save state not used", "It has no description")
     }
 
     fun flash(title: String): String = wire(NoticeKind.FLASH, title, "")

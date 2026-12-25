@@ -206,6 +206,9 @@ internal class CloudUi(
     private val cloudDir: File get() = File(activity.filesDir, "SaveCloud").apply { mkdirs() }
 
     /** What did not sync and will not by itself (Cloud Saves > Didn't Sync). */
+    /** Games already named in the log as left out. */
+    private val leftOutLogged = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     private val problems by lazy { ProblemLedger(File(cloudDir, "problems.tsv")) }
 
     private val marks: CloudMarks by lazy { CloudMarks(File(cloudDir, "marks.tsv")) }
@@ -2276,7 +2279,8 @@ internal class CloudUi(
             unsent = now.unsent,
             notSent = now.notSent,
             late = now.late.size,
-            waiting = now.waiting.map { item -> CloudPages.waitText(item).let { CloudReportWait(it.kind, item.game.title, it.why) } },
+            waiting = now.waiting.map { item -> CloudPages.waitText(item).let { CloudReportWait(it.kind, item.game.title, it.why) } } +
+                problems.visible().map { CloudReportWait("Didn't sync", it.item, it.why) },
             wanted = wantedList.map { it.second },
         )
     }
@@ -2342,7 +2346,9 @@ internal class CloudUi(
             val t = CloudPages.waitText(it)
             val later = it is WaitItem.Need && it.need.kind == StateNeedKind.HELD
             Problem(ProblemSource.WAIT, it.game.title, "${t.kind}: ${t.why}", later)
-        } + wantedList.map { (_, o) -> Problem(ProblemSource.WAIT, o.title, "Save state: ${o.why}", true) }
+        } + wantedList.filter { it.second.why != "its sync is paused" }.map { (_, o) ->
+            Problem(ProblemSource.WAIT, o.title, "Save: ${o.why}", o.soon)
+        }
         problems.update(ProblemSource.WAIT, wait, now) { true }
         val clock = prefs.clockWarning
         val clockListed = waiting.any { it is WaitItem.Need && it.need.kind == StateNeedKind.CLOCK_OFF }
@@ -2350,8 +2356,12 @@ internal class CloudUi(
             if (clock.isEmpty() || clockListed) emptyList() else listOf(Problem(ProblemSource.CLOCK, "Clock", clock)), now) { true }
         library?.let { index ->
             problems.update(ProblemSource.NAME, index.games.filter {
-                it.core.isNotEmpty() && !it.core.startsWith("_") && !SaveKey(it.core, it.saveStem, "srm").isSafe
-            }.map { Problem(ProblemSource.NAME, it.title, "its file name can't be synced: rename it") }, now) { true }
+                CloudLayout.whyLeftOut(it.core, it.saveStem) != null
+            }.map {
+                val why = CloudLayout.whyLeftOut(it.core, it.saveStem).orEmpty()
+                if (leftOutLogged.add("${it.core}/${it.saveStem}")) Log.w(TAG, "Cloud saves: ${it.title} (${it.core}) is left out of sync: $why")
+                Problem(ProblemSource.NAME, it.title, why)
+            }, now) { true }
         }
         val raw = activity.getSharedPreferences(RomRuntime.PREFS_FILE, Context.MODE_PRIVATE)
         val roms = RomRuntime.queue(activity).snapshot().filter { it.state == RomQState.FAILED }.map {

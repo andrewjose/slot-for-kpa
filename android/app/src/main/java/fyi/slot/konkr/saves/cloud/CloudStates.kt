@@ -379,7 +379,7 @@ internal enum class StateAction {
 }
 
 /** Why a save state is left as it is, as said once at a launch. [code] is its line in the index (LEAVE IT's set). */
-internal enum class StateLeftKind(val code: String) { OTHER_SAVE("said-pair"), NOT_KNOWN("said-unknown") }
+internal enum class StateLeftKind(val code: String) { OTHER_SAVE("said-pair"), NOT_KNOWN("said-unknown"), NO_DESCRIPTION("said-nodesc") }
 
 /** A game whose save state was left alone, and the content of the state that was. */
 internal data class StateLeft(val game: LibraryGame, val kind: StateLeftKind, val sha: String)
@@ -1437,6 +1437,8 @@ internal class CloudStates(
     private val leftNow = HashMap<StateId, StateLeft>()
 
     private fun <T> memory(block: () -> T): T = synchronized(memory) { block() }
+
+    private val NO_DESCRIPTION_MS = 10L * 60 * 1000
 
     private fun noteLeft(game: LibraryGame, left: Pair<StateLeftKind, String>?) = memory<Unit> {
         if (left == null) leftNow.remove(id(game)) else leftNow[id(game)] = StateLeft(game, left.first, left.second)
@@ -2650,7 +2652,7 @@ internal class CloudStates(
             if (!again || seen.needs.isNotEmpty()) ejectNeeds[id(game)] = seen.needs
         }
         // A run that could not finish its look says nothing new about the state.
-        if (look == Look.RUN && !again) {
+        if (look == Look.RUN && (!again || seen.left?.first == StateLeftKind.NO_DESCRIPTION)) {
             noteLeft(game, seen.left)
             report.seenGames.add(game.title)
         }
@@ -2716,6 +2718,12 @@ internal class CloudStates(
         }
         seen.newer = action == StateAction.PULL || action == StateAction.ASK || (action == StateAction.SKIP_SMALLER && meta?.sha256 != base)
         seen.left = StateDecide.leftKind(action, save, localSide, remoteSide)
+        // Without a description for long enough it is not "being written" any more: the player is told.
+        val written = remote?.entry?.mtime ?: 0L
+        if (action == StateAction.SKIP_REMOTE_UNKNOWN && written > 0 &&
+            clock() + (clockSkewMs() ?: 0L) - written > NO_DESCRIPTION_MS) {
+            seen.left = StateLeftKind.NO_DESCRIPTION to remote?.entry?.etag.orEmpty()
+        }
         when (look) {
             Look.PREFETCH -> if (action != StateAction.PULL) return Ended.AGAIN
             Look.SNAPSHOT -> {

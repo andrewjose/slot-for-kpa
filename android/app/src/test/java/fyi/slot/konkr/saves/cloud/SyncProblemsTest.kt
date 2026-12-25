@@ -44,6 +44,13 @@ class SyncProblemsTest {
         assertEquals(1, a.take())
     }
 
+    @Test fun whyAGameIsLeftOut() {
+        assertNull(CloudLayout.whyLeftOut("FCEUmm", "Time Twist - Rekishi no Katasumi de... (English v1.1)"))
+        assertNull(CloudLayout.whyLeftOut("", "An app"))
+        assertTrue(CloudLayout.whyLeftOut("mGBA", "a/b")!!.contains("file name"))
+        assertTrue(CloudLayout.whyLeftOut("mGBA", "x".repeat(300))!!.contains("too long"))
+    }
+
     @Test fun reportLines() {
         val p = ProblemText.parse(ProblemSource.SAVE, "mGBA/Game.srm: Forbidden(403, no)", false)!!
         assertEquals("mGBA/Game.srm", p.item)

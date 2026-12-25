@@ -762,6 +762,7 @@ internal object CloudPages {
                 it.game.title + ": " + when (it.kind) {
                     StateLeftKind.OTHER_SAVE -> "the cloud state goes with another save"
                     StateLeftKind.NOT_KNOWN -> "it is not known which save this device's state goes with"
+                    StateLeftKind.NO_DESCRIPTION -> "the cloud state is being written or has no description"
                 },
             )
         }
