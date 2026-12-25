@@ -138,3 +138,13 @@ Said once per state, at the launch, when the launch had nothing else to say abou
 | `This save state isn't synced yet` | `The next eject sends a new one` | it is not known which save this device's state goes with |
 
 The Cloud Saves page shows `STATES LEFT ALONE: <n>, see Help`; Help names up to five games with the reason.
+
+## Didn't Sync (test23)
+
+**For players.** If something could not be synced and will not sort itself out, slot says so once ("1 item didn't sync - See Cloud Saves") and lists it, with the reason, under Cloud Saves > Didn't Sync. Being offline, or a server hiccup, stays quiet unless it is still failing a day later.
+
+**Engineer level.** `SyncProblems.kt` keeps a ledger (`files/SaveCloud/problems.tsv`) of (source, item, reason). It only records what the runs already report; no sync decision changed. Sources: save run errors and skips, save state run errors and skips, the waiting list (without the save/state questions, which have their own notices), downloaded games still waiting for a state, the clock, file names that can't be synced, the cloud server itself, and ROM Sync's failed transfers and Needs You list.
+
+**Technical.** An entry is told once (`take()`). A "retrying" one (`DavFailure.transient`, 412, "changed during ...") shows only when it was seen again 24 h or more after it first was. An entry is closed only by evidence: save entries by that item being transferred or a clean full run, state entries by the game's state being looked at to the end without the line, standing sources by the next snapshot. Closed entries are kept 30 days so a permanent one that returns (also after a restart) is not told again; it is still listed.
+
+Not covered: a ROM Sync check that fails before it queues anything; ROM Sync items when cloud saves are not set up (the list lives on the Cloud Saves page); failures in the launch-time prefetch and check (they have their own notices, and the next full run records what is left); a failure while slot is not running is listed the next time it runs.

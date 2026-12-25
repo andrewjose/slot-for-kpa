@@ -244,6 +244,10 @@ internal object CloudNotices {
 
     fun ejectFirst(): String = problem(EJECT_FIRST_TITLE)
 
+    /** One notice for everything newly listed under Didn't Sync. */
+    fun didNotSync(n: Int): String =
+        problem(if (n == 1) "1 item didn't sync" else "$n items didn't sync", "See Cloud Saves")
+
     /** A failed request in one line: never the failure's detail (the page's status line and the log keep it). */
     fun cause(failure: DavFailure): String = when (failure) {
         is DavFailure.Unauthorized -> "Server refused the user or password"

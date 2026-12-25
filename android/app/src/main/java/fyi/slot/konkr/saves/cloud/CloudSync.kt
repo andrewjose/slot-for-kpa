@@ -355,6 +355,9 @@ internal class SyncReport {
     /** Failures (network, server, local write). The sync went on with the other files. */
     val errors = ArrayList<String>()
 
+    /** The [errors] that another try may get past (network, 5xx, changed meanwhile). */
+    val retrying = HashSet<String>()
+
     /** Files left alone on purpose (over 2 MiB, changed twice during the sync, no ETag). */
     val skipped = ArrayList<String>()
 
@@ -2237,6 +2240,7 @@ internal class CloudSync(
             // is not marked in sync and no base is written) but not listed.
             if (CancelScope.stopped() == null) {
                 report.errors.add(message)
+                if (failure != null && (failure.transient || failure is DavFailure.PreconditionFailed)) report.retrying.add(message)
                 if (report.failure == null) report.failure = failure
             }
             report.problems++

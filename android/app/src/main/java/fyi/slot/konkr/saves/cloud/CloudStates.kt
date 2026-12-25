@@ -1156,10 +1156,17 @@ internal class StateReport {
     /** Why games of [CloudStates.pullFor] that are not in [settled] are still open. */
     val open = LinkedHashMap<StateId, WantedOpen>()
 
+    /** The [errors] that another try may get past (network, 5xx, changed meanwhile). */
+    val retrying = HashSet<String>()
+
+    /** Games whose state this run looked at to the end: what it says nothing about them is over. */
+    val seenGames = HashSet<String>()
+
     /** A failure: listed as an error, or only counted when the run was stopped (a cut-off request is not news). */
     fun fail(message: String, cause: DavFailure? = null) {
         if (CancelScope.stopped() == null) {
             errors.add(message)
+            if (cause != null && (cause.transient || cause is DavFailure.PreconditionFailed)) retrying.add(message)
             if (failure == null) failure = cause
         } else {
             problems++
@@ -2643,7 +2650,10 @@ internal class CloudStates(
             if (!again || seen.needs.isNotEmpty()) ejectNeeds[id(game)] = seen.needs
         }
         // A run that could not finish its look says nothing new about the state.
-        if (look == Look.RUN && !again) noteLeft(game, seen.left)
+        if (look == Look.RUN && !again) {
+            noteLeft(game, seen.left)
+            report.seenGames.add(game.title)
+        }
         val etag = seen.remote?.entry?.etag
         if (seen.newer && etag != null) index.setNewer(core, stem, StateIndex.Newer(etag, seen.remote?.meta), lazy = true)
         else if (!again || (look == Look.PREFETCH && seen.remote?.meta != null)) index.setNewer(core, stem, null, lazy = true)

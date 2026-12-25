@@ -50,6 +50,8 @@ internal object CloudPages {
         val unreachable: ReachCause? = null,
         /** Save states left as they are; Help names them. */
         val statesLeft: Int = 0,
+        /** What did not sync and will not by itself ([ProblemLedger.visible]). */
+        val problems: Int = 0,
     )
 
     interface MainActions {
@@ -60,6 +62,7 @@ internal object CloudPages {
         fun options()
         fun choose()
         fun waiting()
+        fun problems() {}
         /** T3: another try now. */
         fun retry()
         fun openTailscale()
@@ -101,6 +104,18 @@ internal object CloudPages {
         nav("OPTIONS") { act.options() }
         if (v.choices > 0) nav("CHOOSE SAVES", count = v.choices, enabled = !v.applying) { act.choose() }
         if (v.waiting > 0) nav("WAITING FOR YOU", count = v.waiting, enabled = !v.applying) { act.waiting() }
+        if (v.problems > 0) nav("DIDN'T SYNC", count = v.problems) { act.problems() }
+    }
+
+    fun problems(items: () -> List<Problem>, open: (Problem) -> Unit) = SlotPage.menu("cloud-problems", "DIDN'T SYNC") {
+        val list = items()
+        if (list.isEmpty()) note("Nothing is left unsynced.")
+        for (p in list) nav(CloudNotices.fit(p.item, line = PageContent.LABEL_CHARS), key = p.key, note = p.why) { open(p) }
+    }
+
+    fun problem(p: Problem, text: (String) -> String) = SlotPage.question("cloud-problem", "DIDN'T SYNC") {
+        body(text("${p.item}: ${p.why}"))
+        action("BACK") { back() }
     }
 
     // --- WAITING FOR YOU (T6) ------------------------------------------------------------------------

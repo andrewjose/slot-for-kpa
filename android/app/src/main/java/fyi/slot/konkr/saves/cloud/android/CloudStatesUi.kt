@@ -593,6 +593,8 @@ internal class CloudStatesUi(
     private val changed: () -> Unit,
     /** ST10, A1: the newest save of the game (core, save stem) is not in the save folder. */
     private val uncopied: (String, String) -> Boolean,
+    /** Every run that looked, for what did not sync. */
+    private val ran: (StateReport) -> Unit = {},
 ) {
     private val saves: AndroidSaves get() = saveUi.saves
 
@@ -757,6 +759,7 @@ internal class CloudStatesUi(
             } finally {
                 token.end()
                 machine.abort()
+                report?.let(ran)
                 done(report)
             }
         }
