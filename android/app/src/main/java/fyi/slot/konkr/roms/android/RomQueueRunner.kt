@@ -141,6 +141,7 @@ internal class RomQueueRunner(
 
             override fun onItemFailed(item: RomQueueItem, error: String) {
                 finished++
+                Log.w(TAG, "transfer failed: ${item.op} ${item.path}: $error")
                 // A cancel is Andrew's own choice, not a failure: no cross on the status bar for it.
                 if (error != "Cancelled") RomRuntime.live.update { it.copy(failedSinceOpened = true) }
                 processor.onQueue(queue.snapshot())

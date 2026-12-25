@@ -378,10 +378,28 @@ internal enum class StateAction {
     SKIP_SMALLER,
 }
 
+/** Why a save state is left as it is, as said once at a launch. [code] is its line in the index (LEAVE IT's set). */
+internal enum class StateLeftKind(val code: String) { OTHER_SAVE("said-pair"), NOT_KNOWN("said-unknown"), NO_DESCRIPTION("said-nodesc") }
+
+/** A game whose save state was left alone, and the content of the state that was. */
+internal data class StateLeft(val game: LibraryGame, val kind: StateLeftKind, val sha: String)
+
 /** One side's state for [StateDecide]. [madeMs] 0 = unknown. [pairedSave] null = unknown. */
 internal data class StateSide(val sha: String, val size: Long, val madeMs: Long, val pairedSave: String?)
 
 internal object StateDecide {
+    /**
+     * What there is to tell the player about an [action] that leaves a state alone, and which state: null when there is
+     * nothing (also for "may be older than its save", which the next eject puts right without anyone's help).
+     */
+    fun leftKind(action: StateAction, save: String?, local: StateSide?, remote: StateSide?): Pair<StateLeftKind, String>? = when {
+        action == StateAction.SKIP_PAIRING && save != null && remote != null -> StateLeftKind.OTHER_SAVE to remote.sha
+        (action == StateAction.SKIP_UNPAIRED_LOCAL || action == StateAction.UNDECIDED) && local != null && local.pairedSave == null ->
+            StateLeftKind.NOT_KNOWN to local.sha
+        action == StateAction.UNDECIDED && remote != null -> StateLeftKind.OTHER_SAVE to remote.sha
+        else -> null
+    }
+
     /**
      * The decision for one game's resume state. Evaluated top to bottom:
      *
@@ -1135,10 +1153,20 @@ internal class StateReport {
     /** ST6: the games of [CloudStates.pullFor] that need no further try. */
     val settled = LinkedHashSet<LibraryGame>()
 
+    /** Why games of [CloudStates.pullFor] that are not in [settled] are still open. */
+    val openWhy = LinkedHashMap<StateId, WantedOpen>()
+
+    /** The [errors] that another try may get past (network, 5xx, changed meanwhile). */
+    val retrying = HashSet<String>()
+
+    /** Games whose state this run looked at to the end: what it says nothing about them is over. */
+    val seenGames = HashSet<String>()
+
     /** A failure: listed as an error, or only counted when the run was stopped (a cut-off request is not news). */
     fun fail(message: String, cause: DavFailure? = null) {
         if (CancelScope.stopped() == null) {
             errors.add(message)
+            if (cause != null && (cause.transient || cause is DavFailure.PreconditionFailed)) retrying.add(message)
             if (failure == null) failure = cause
         } else {
             problems++
@@ -1405,7 +1433,29 @@ internal class CloudStates(
     /** Round B: the open slot questions of each game, as its last look left them. Every look at a game with one asks again. */
     private val slotAsks = HashMap<StateId, List<SlotQuestion>>()
 
+    /** The games whose state was left alone at their last look, for the launch notice and the Cloud Saves page. */
+    private val leftNow = HashMap<StateId, StateLeft>()
+
     private fun <T> memory(block: () -> T): T = synchronized(memory) { block() }
+
+    private val NO_DESCRIPTION_MS = 10L * 60 * 1000
+
+    private fun noteLeft(game: LibraryGame, left: Pair<StateLeftKind, String>?) = memory<Unit> {
+        if (left == null) leftNow.remove(id(game)) else leftNow[id(game)] = StateLeft(game, left.first, left.second)
+    }
+
+    /** The notice still owed for [game], or null: nothing left alone, paused, or said already. */
+    fun leftToSay(game: LibraryGame): StateLeft? {
+        if (retired || !enabled() || paused(game)) return null
+        val left = memory { leftNow[id(game)] } ?: return null
+        return left.takeUnless { index.isLeft(game.core, game.saveStem, it.kind.code, it.sha) }
+    }
+
+    /** [left] has been shown: the same state is not spoken of again, also after a restart. */
+    fun said(left: StateLeft) = index.leave(left.game.core, left.game.saveStem, left.kind.code, left.sha)
+
+    /** Every state left alone at its last look, by title. */
+    fun leftAlone(): List<StateLeft> = if (retired) emptyList() else memory { leftNow.values.toList() }.sortedBy { it.game.title }
 
     private fun id(game: LibraryGame) = StateId(game.core, game.saveStem)
 
@@ -1434,6 +1484,7 @@ internal class CloudStates(
             ejectNeeds.clear()
             manualNeeds.clear()
             slotAsks.clear()
+            leftNow.clear()
         }
     }
 
@@ -1442,7 +1493,7 @@ internal class CloudStates(
         index.forget(core, stem)
         memory {
             val id = StateId(core, stem)
-            for (m in listOf(looked, lastRemote, announcements, ejectNeeds, manualNeeds, slotAsks)) m.remove(id)
+            for (m in listOf(looked, lastRemote, announcements, ejectNeeds, manualNeeds, slotAsks, leftNow)) m.remove(id)
         }
         manual?.forget(core, stem)
     }
@@ -1594,7 +1645,8 @@ internal class CloudStates(
     /**
      * ST7. Tells the other devices which state of [game] this one is about to send, so that a launch there does not
      * take silence for "nothing new". Network thread, right after [noteEject] and before the save's upload; takes no
-     * lock. Best effort: false when nothing was announced. The file is advisory, so it is written without a condition.
+     * lock. Best effort: false when nothing was announced. The server takes no unconditional write outside
+     * `_devices/`, so the file is created, or replaced under the ETag just read ([putAnnouncement]).
      */
     fun announce(game: LibraryGame): Boolean {
         val core = game.core
@@ -1610,11 +1662,7 @@ internal class CloudStates(
             val path = StateLayout.next(core, stem)
             val bytes = (meta.format() + DeviceTag.line(deviceTag())).toByteArray(Charsets.UTF_8)
             index.announcing(core, stem, pair.stateSha)
-            var r = client.put(path, bytes, PutCondition.Unconditional)
-            if (r is DavFailure.Conflict) {
-                client.mkdirs(StateLayout.coreDir(core))
-                r = client.put(path, bytes, PutCondition.Unconditional)
-            }
+            val r = putAnnouncement(client, core, path, bytes)
             if (r !is DavOk) {
                 log("cloud states: ${game.title} not announced: $r")
                 return false
@@ -1624,6 +1672,31 @@ internal class CloudStates(
         } catch (e: Exception) {
             log("cloud states: ${game.title} not announced: ${e.javaClass.simpleName}")
             return false
+        }
+    }
+
+    /**
+     * The announcement's write: create it, or replace the one there (the last eject wins) under its ETag. A write
+     * that lost a race is tried once more. Never without a condition, and the file is never deleted first.
+     */
+    private fun putAnnouncement(client: WebDavApi, core: String, path: String, bytes: ByteArray): DavResult<DavPutResult> {
+        var tries = 0
+        while (true) {
+            val condition = when (val s = client.stat(path)) {
+                is DavOk -> {
+                    val etag = s.value.etag
+                    if (s.value.isDir || etag == null) return DavFailure.Refused("the announcement there has no ETag")
+                    PutCondition.IfMatch(etag)
+                }
+                is DavFailure.NotFound -> PutCondition.CreateOnly
+                is DavFailure -> return s
+            }
+            var r = client.put(path, bytes, condition)
+            if (r is DavFailure.Conflict) {
+                client.mkdirs(StateLayout.coreDir(core))
+                r = client.put(path, bytes, PutCondition.CreateOnly)
+            }
+            if (r !is DavFailure.PreconditionFailed || ++tries >= 2) return r
         }
     }
 
@@ -1964,12 +2037,24 @@ internal class CloudStates(
                     // With a state here the usual runs decide.
                     val here = try {
                         io(Look.PULL_FOR) { local.stat(game) } != null
+                    } catch (e: LaunchWaits) {
+                        report.openWhy[id(game)] = WantedOpen(game.title, "a game is running", soon = true)
+                        continue
                     } catch (e: Exception) {
+                        report.openWhy[id(game)] = WantedOpen(game.title, "its state folder can't be read", soon = false)
+                        report.fail("${game.title}: its state folder can't be read (${e.javaClass.simpleName})")
                         continue
                     }
                     val eject = here || syncOne(game, report, Look.PULL_FOR)
+                    val errorsBefore = report.errors.size
+                    val skippedBefore = report.skipped.size
                     val manuals = manual == null || !ManualLayout.syncable(game) || syncManual(game, listing, report, canPush = false)
                     if (eject && manuals) report.settled.add(game)
+                    else if (!manuals && id(game) !in report.openWhy) {
+                        val soon = report.gameStarted || report.stopped != null || isPlaying() || report.errors.size > errorsBefore
+                        val why = report.skipped.drop(skippedBefore).lastOrNull() ?: "its Polaroids are not finished"
+                        report.openWhy[id(game)] = WantedOpen(game.title, why, soon)
+                    }
                 }
             }
         } finally {
@@ -2055,8 +2140,12 @@ internal class CloudStates(
             found.meta == null -> beingSent(game, found, here)
             else -> {
                 adoptPending(game, found.meta, client())
-                judge(game, found.meta, here, found.entry.etag)
+                judge(game, found.meta, here, found.entry.etag, record = true)
             }
+        }
+        if (found == null) {
+            val base = index.base(game.core, game.saveStem)?.sha
+            noteLeft(game, StateDecide.leftKind(StateDecide.decide(here.side, false, null, base, here.save, skewed()), here.save, here.side, null))
         }
         announcedFor(id(game))?.let { a ->
             if (a.meta.sha256 != here.side?.sha && index.without(game.core, game.saveStem) != a.meta.sha256) {
@@ -2099,18 +2188,22 @@ internal class CloudStates(
     }
 
     /** The server's state is known: is it newer than this device's, and may it be taken? */
-    private fun judge(game: LibraryGame, meta: StateMeta, here: Here, etag: String?): StateLaunch {
+    private fun judge(game: LibraryGame, meta: StateMeta, here: Here, etag: String?, record: Boolean = false): StateLaunch {
         adoptPending(game, meta)
         val core = game.core
         val stem = game.saveStem
         val base = index.base(core, stem)?.sha
-        if (meta.sha256 == index.declined(core, stem)) return StateLaunch.UpToDate()
+        if (meta.sha256 == index.declined(core, stem)) return StateLaunch.UpToDate().also { if (record) noteLeft(game, null) }
         // Started without it before: its page does not come again. It is still taken once it can be.
         fun left(kind: StateNeedKind, sha: String?) = sha != null && index.isLeft(core, stem, kind.code, sha)
         val pageDone = meta.sha256 == index.without(core, stem)
         val offer = StateOffer(game, meta, waiting(game)?.first == meta, here.side?.sha)
         val otherRom = meta.otherRom(knownRom(game))
-        return when (StateDecide.decide(here.side, true, StateSide(meta.sha256, meta.size, meta.madeMs, meta.save), base, here.save, skewed())) {
+        val remoteSide = StateSide(meta.sha256, meta.size, meta.madeMs, meta.save)
+        val action = StateDecide.decide(here.side, true, remoteSide, base, here.save, skewed())
+        // Only what the server answered now is kept: a look without it changes nothing.
+        if (record) noteLeft(game, StateDecide.leftKind(action, here.save, here.side, remoteSide))
+        return when (action) {
             StateAction.PULL -> when {
                 otherRom -> if (pageDone || left(StateNeedKind.OTHER_ROM, meta.sha256)) StateLaunch.UpToDate() else StateLaunch.OtherRom(offer)
                 else -> StateLaunch.Newer(offer)
@@ -2191,6 +2284,7 @@ internal class CloudStates(
             if (!install(game, src, meta, report, launching = true, seen = Seen(offer.localSha))) {
                 return StateTake.Failed(report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "not put in place")
             }
+            noteLeft(game, null)
             return StateTake.Taken
         } finally {
             index.flush()
@@ -2517,12 +2611,17 @@ internal class CloudStates(
 
     /** What one look found out, for the bookkeeping after it. */
     private class Notes {
+        var left: Pair<StateLeftKind, String>? = null
         val needs = ArrayList<StateNeed>()
         var etag: String? = null
         var remote: Remote.Found? = null
 
         /** The server's state is newer than this device's and was not taken. */
         var newer = false
+
+        /** [Look.PULL_FOR] that is to be tried again: why, and whether slot can finish it by itself now. */
+        var why: String? = null
+        var soon = true
     }
 
     /** False when the game must be looked at again. */
@@ -2545,9 +2644,17 @@ internal class CloudStates(
         if (retired) return false
         report.needs.addAll(seen.needs)
         val again = ended == Ended.AGAIN
+        if (again && look == Look.PULL_FOR) {
+            report.openWhy[id(game)] = WantedOpen(game.title, seen.why ?: "not finished", seen.soon)
+        }
         memory {
             if (again) looked.remove(id(game)) else looked[id(game)] = seen.etag.orEmpty()
             if (!again || seen.needs.isNotEmpty()) ejectNeeds[id(game)] = seen.needs
+        }
+        // A run that could not finish its look says nothing new about the state.
+        if (look == Look.RUN && (!again || seen.left?.first == StateLeftKind.NO_DESCRIPTION)) {
+            noteLeft(game, seen.left)
+            report.seenGames.add(game.title)
         }
         val etag = seen.remote?.entry?.etag
         if (seen.newer && etag != null) index.setNewer(core, stem, StateIndex.Newer(etag, seen.remote?.meta), lazy = true)
@@ -2610,6 +2717,13 @@ internal class CloudStates(
             }
         }
         seen.newer = action == StateAction.PULL || action == StateAction.ASK || (action == StateAction.SKIP_SMALLER && meta?.sha256 != base)
+        seen.left = StateDecide.leftKind(action, save, localSide, remoteSide)
+        // Without a description for long enough it is not "being written" any more: the player is told.
+        val written = remote?.entry?.mtime ?: 0L
+        if (action == StateAction.SKIP_REMOTE_UNKNOWN && written > 0 &&
+            clock() + (clockSkewMs() ?: 0L) - written > NO_DESCRIPTION_MS) {
+            seen.left = StateLeftKind.NO_DESCRIPTION to remote?.entry?.etag.orEmpty()
+        }
         when (look) {
             Look.PREFETCH -> if (action != StateAction.PULL) return Ended.AGAIN
             Look.SNAPSHOT -> {
@@ -2622,8 +2736,15 @@ internal class CloudStates(
             }
             Look.PULL_FOR -> if (action != StateAction.PULL) {
                 // Not here yet, or its sidecar is not: worth another try. Anything else is not for this device.
-                val more = save == null || action == StateAction.SKIP_REMOTE_UNKNOWN || announcedFor(id(game)) != null
-                return if (more) Ended.AGAIN else Ended.DONE
+                seen.why = when {
+                    announcedFor(id(game)) != null -> "another device has not sent its state yet"
+                    remote == null -> return Ended.DONE // the server has none
+                    action == StateAction.SKIP_REMOTE_UNKNOWN -> "the cloud state has no description yet"
+                    save == null -> "its save here can't be compared (too big or unreadable)"
+                    else -> return Ended.DONE
+                }
+                seen.soon = false
+                return Ended.AGAIN
             }
             Look.RUN -> {}
         }
@@ -2698,7 +2819,10 @@ internal class CloudStates(
                 return Ended.DONE
             }
             StateAction.SKIP_PAIRING -> {
-                report.skipped.add("${game.title}: the cloud state goes with another save")
+                report.skipped.add(
+                    if (save == null) "${game.title}: its save here can't be compared (too big or unreadable)"
+                    else "${game.title}: the cloud state goes with another save",
+                )
                 return if (save == null) Ended.AGAIN else Ended.DONE
             }
             StateAction.SKIP_UNPAIRED_LOCAL -> {

@@ -7,6 +7,9 @@
 # Actions. The CI build (no BIOS) is downloaded, the BIOS added locally,
 # then the APK is zip-aligned and signed (APK Signature Scheme v2) here.
 #
+# Wallpaper (assets/personal/wallpaper.png) and pocket labels (assets/personal/labels/) are NOT
+# in the CI APK either: set PERSONAL_FROM=<an earlier personal APK> to carry them over.
+#
 # Needs: python3, pip packages `cryptography`, `repro-apk` (zipalign),
 # `apksigtool` (verify only), a JDK (keytool), and `gh` for the download.
 #
@@ -120,6 +123,23 @@ EOF
 
 # 3. BIOS in, align (4 bytes, .so pages 16 KiB), sign v2, verify.
 python3 "$here/add_bios.py" "${cloud_args[@]}" "${koko_args[@]}" "$work/ci.apk" "$work/unaligned.apk" "$bios"/*
+# Wallpaper and pocket labels carried over from an earlier personal APK (PERSONAL_FROM).
+if [ -n "${PERSONAL_FROM:-}" ]; then
+  python3 "$here/carry_personal.py" "$PERSONAL_FROM" "$work/unaligned.apk"
+fi
+# The pocket No-Intro lists, so bundled labels need no download (those carried over are kept).
+# DATS_DIR=<folder with the lists> takes them from disk instead of libretro-database.
+if [ "${PERSONAL_BARE:-}" != 1 ]; then
+  python3 "$here/add_dats.py" "$work/unaligned.apk" ${DATS_DIR:+--from "$DATS_DIR"}
+fi
+# A personal build without them shipped three times (3.3.0 test20-22): refuse it. PERSONAL_BARE=1 allows it.
+if [ "${PERSONAL_BARE:-}" != 1 ]; then
+  names="$(unzip -Z -1 "$work/unaligned.apk")"
+  for need in assets/personal/wallpaper.png assets/personal/labels/version.txt \
+      assets/personal/dats/{WS,WSC,NGP,NGPC}.dat; do
+    grep -Fxq "$need" <<<"$names" || { echo "personal APK lacks $need: set PERSONAL_FROM=<earlier personal apk>" >&2; exit 1; }
+  done
+fi
 repro-apk zipalign -P 16 4 "$work/unaligned.apk" "$work/aligned.apk"
 python3 "$here/v2sign.py" "$work/key.pem" "$work/cert.der" "$work/aligned.apk" "$out"
 apksigtool verify "$out" | tail -1

@@ -43,7 +43,14 @@ internal object LaunchBoxArt {
     internal data class Box(val name: String, val bytes: ByteArray, val japanese: Boolean)
 
     private val parsed = HashMap<String, List<Entry>>()
-    private var failedAt = HashMap<String, Long>()
+    private val failures = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val askAgainAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** The network came back: a failed list is asked for again. */
+    fun networkBack() {
+        askAgainAt.clear()
+        failures.clear()
+    }
     private val mediaRechecked = HashSet<String>()
 
     /** Whether a parsed list carries any cart or disc art (column 4). */
@@ -92,8 +99,9 @@ internal object LaunchBoxArt {
             setRequestProperty("User-Agent", "slot-for-android")
         }
         try {
-            if (connection.responseCode != 200) {
-                Log.w(TAG, "HTTP ${connection.responseCode} for ${url.takeLast(80)}")
+            val code = LabelNet.status(connection)
+            if (code != 200) {
+                Log.w(TAG, "HTTP $code for ${url.takeLast(80)}")
                 return null
             }
             val out = ByteArrayOutputStream()
@@ -101,7 +109,7 @@ internal object LaunchBoxArt {
                 val buf = ByteArray(32 * 1024)
                 while (true) {
                     if (!shouldContinue()) return null
-                    val n = input.read(buf)
+                    val n = LabelNet.noting { input.read(buf) }
                     if (n < 0) break
                     if (out.size() + n > max) return null
                     out.write(buf, 0, n)
@@ -126,12 +134,16 @@ internal object LaunchBoxArt {
         val legacy = fresh && CartArt.wantsMedia(platform) && name !in mediaRechecked &&
             !hasMedia(parse(file.readText(Charsets.UTF_8)))
         if (legacy) mediaRechecked.add(name)
+        val mark = LabelNet.peek()
         if ((!fresh || legacy) && shouldContinue()) {
-            val last = failedAt[name] ?: 0L
-            if (last == 0L || android.os.SystemClock.elapsedRealtime() - last > 600_000L) {
-                val bytes = try { get(INDEX + name, MAX_INDEX, shouldContinue) } catch (error: Exception) {
+            val wait = (askAgainAt[name] ?: 0L) - android.os.SystemClock.elapsedRealtime()
+            if (wait <= 0L) {
+                LabelNet.restore(null)
+                val bytes = try { LabelNet.noting { get(INDEX + name, MAX_INDEX, shouldContinue) } } catch (error: Exception) {
                     Log.w(TAG, "Art index $name unavailable", error); null
                 }
+                val trouble = LabelNet.peek()
+                LabelNet.restore(mark)
                 if (bytes != null && bytes.isNotEmpty()) {
                     // Whole or not at all: a cut-off copy must never pass for a week's list.
                     try {
@@ -139,11 +151,20 @@ internal object LaunchBoxArt {
                         part.writeBytes(bytes)
                         if (!part.renameTo(file)) { file.writeBytes(bytes); part.delete() }
                     } catch (_: Exception) {}
-                } else {
-                    failedAt[name] = android.os.SystemClock.elapsedRealtime()
+                    askAgainAt.remove(name)
+                    failures.remove(name)
+                } else if (shouldContinue()) {
+                    val count = (failures[name] ?: 0) + 1
+                    failures[name] = count
+                    askAgainAt[name] = android.os.SystemClock.elapsedRealtime() + LabelNet.delayMs(count, trouble ?: 0L)
+                    trouble?.let(LabelNet::failed)
                 }
+            } else {
+                LabelNet.failed(wait)
             }
         }
+        // A stored copy answers.
+        if (file.isFile && file.length() in 1..MAX_INDEX.toLong()) LabelNet.restore(mark)
         // Out of reach (offline, GitHub down): a retry later, never a miss.
         if (!file.isFile || file.length() !in 1..MAX_INDEX.toLong()) {
             throw java.io.IOException("LaunchBox list $name unavailable")

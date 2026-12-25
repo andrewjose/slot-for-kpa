@@ -48,6 +48,10 @@ internal object CloudPages {
         val waiting: Int = 0,
         /** Why the server can't be reached, while it can't. */
         val unreachable: ReachCause? = null,
+        /** Save states left as they are; Help names them. */
+        val statesLeft: Int = 0,
+        /** What did not sync and will not by itself ([ProblemLedger.visible]). */
+        val problems: Int = 0,
     )
 
     interface MainActions {
@@ -58,6 +62,7 @@ internal object CloudPages {
         fun options()
         fun choose()
         fun waiting()
+        fun problems() {}
         /** T3: another try now. */
         fun retry()
         fun openTailscale()
@@ -76,6 +81,7 @@ internal object CloudPages {
         info("LAST SYNC", v.lastSync)
         if (v.warnings.size == 1) info("WARNING", v.warnings[0])
         else if (v.warnings.size > 1) info("WARNINGS", "${v.warnings.size}, see Help")
+        if (v.statesLeft > 0) info("STATES LEFT ALONE", "${v.statesLeft}, see Help")
         // The row stays, so the cursor does too, and does nothing meanwhile. Cancel is on X, as on the progress pages:
         // a second A on SYNC NOW must not stop the sync the first one started.
         if (v.unreachable != null && !v.applying && !v.syncing) {
@@ -98,6 +104,18 @@ internal object CloudPages {
         nav("OPTIONS") { act.options() }
         if (v.choices > 0) nav("CHOOSE SAVES", count = v.choices, enabled = !v.applying) { act.choose() }
         if (v.waiting > 0) nav("WAITING FOR YOU", count = v.waiting, enabled = !v.applying) { act.waiting() }
+        if (v.problems > 0) nav("DIDN'T SYNC", count = v.problems) { act.problems() }
+    }
+
+    fun problems(items: () -> List<Problem>, open: (Problem) -> Unit) = SlotPage.menu("cloud-problems", "DIDN'T SYNC") {
+        val list = items()
+        if (list.isEmpty()) note("Nothing is left unsynced.")
+        for (p in list) nav(CloudNotices.fit(p.item, line = PageContent.LABEL_CHARS), key = p.key, note = p.why) { open(p) }
+    }
+
+    fun problem(p: Problem, text: (String) -> String) = SlotPage.question("cloud-problem", "DIDN'T SYNC") {
+        body(text("${p.item}: ${p.why}"))
+        action("BACK") { back() }
     }
 
     // --- WAITING FOR YOU (T6) ------------------------------------------------------------------------
@@ -736,6 +754,24 @@ internal object CloudPages {
         return "$name: " + (LEFT_ALONE_WHY.firstOrNull { it.first.containsMatchIn(why) }?.second ?: why)
     }
 
+    /** The Cloud Saves page's lines for the states left alone, at most five, in the report's words. */
+    fun statesLeftHelp(left: List<StateLeft>): String {
+        if (left.isEmpty()) return ""
+        val lines = left.take(STATES_LEFT_LINES).map {
+            leftAlone(
+                it.game.title + ": " + when (it.kind) {
+                    StateLeftKind.OTHER_SAVE -> "the cloud state goes with another save"
+                    StateLeftKind.NOT_KNOWN -> "it is not known which save this device's state goes with"
+                    StateLeftKind.NO_DESCRIPTION -> "the cloud state is being written or has no description"
+                },
+            )
+        }
+        val more = if (left.size > STATES_LEFT_LINES) "\n... and ${left.size - STATES_LEFT_LINES} more." else ""
+        return "Save states left alone, nothing was changed:\n" + lines.joinToString("\n") + more
+    }
+
+    private const val STATES_LEFT_LINES = 5
+
     private val REASON_START = Regex(""": (?=\p{Ll}|\d+ (cloud )?manual save state)""")
     private val SAVE_PATH = Regex(""".*/[^/]*\.[A-Za-z0-9]{1,5}""")
 
@@ -753,6 +789,11 @@ internal object CloudPages {
         "made with another version of this ROM|taken with another ROM" to "a cloud state is from another version of this ROM",
         "the cloud state goes with another save|neither state goes with" to "the save state belongs to another save",
         "changed during the (sync|download)|the save changed" to "it changed during the sync; the next one takes it",
+        "not known which save" to "this device's state isn't sent; the next eject sends a new one",
+        "may be older than its save" to "this device's state is older than its save",
+        "needs your choice first" to "choose its save first (Choose Saves)",
+        "being written or has no description" to "another device hasn't finished sending its state",
+        "can't be compared" to "its save here is too big or can't be read",
         "no free slot" to "no free Polaroid slot here; see Cloud Copies",
         "the server already holds \\d+ MiB" to "this game's space on the server is full",
         "device's clock is off" to "this device's clock is off",

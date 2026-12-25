@@ -110,6 +110,19 @@ internal object CloudLayout {
         return norm(a) == norm(b)
     }
 
+    /**
+     * Why a game is left out of sync, or null when it is not. A game without a core keeps no save and is not
+     * spoken of. Keep in step with [syncable] and [StateLayout.syncable].
+     */
+    fun whyLeftOut(core: String, stem: String): String? = when {
+        core.isEmpty() -> null
+        core.startsWith("_") -> "its core folder starts with _, which is slot.'s own on the server"
+        !SaveKey(core, stem, SaveKinds.PRIMARY_EXT).isSafe -> "its file name can't be synced: rename it"
+        !WebDavClient.safeSegment(StateLayout.fileName(stem) + StateLayout.META_SUFFIX) ->
+            "its name is too long for a save state: rename it"
+        else -> null
+    }
+
     /** Keys that are synced: a real core folder (not "", not "_..."), safe parts. */
     fun syncable(key: SaveKey): Boolean =
         key.isSafe && key.core.isNotEmpty() && !key.core.startsWith("_")
@@ -354,6 +367,9 @@ internal class SyncReport {
 
     /** Failures (network, server, local write). The sync went on with the other files. */
     val errors = ArrayList<String>()
+
+    /** The [errors] that another try may get past (network, 5xx, changed meanwhile). */
+    val retrying = HashSet<String>()
 
     /** Files left alone on purpose (over 2 MiB, changed twice during the sync, no ETag). */
     val skipped = ArrayList<String>()
@@ -1989,8 +2005,13 @@ internal class CloudSync(
         if (isPlaying()) return out.also { it.blocked = PullMissingReport.Blocked.PLAYING }
         if (!lock.tryLock()) return out.also { it.blocked = PullMissingReport.Blocked.BUSY }
         try {
-            val byCore = games.filter { CloudLayout.syncable(it.primaryKey) }.distinctBy { it.core to it.saveStem }
-                .groupBy { it.core }
+            // A game that can't be synced is done with: the normal sync never touches it either.
+            val (syncable, never) = games.partition { CloudLayout.syncable(it.primaryKey) }
+            for (game in never) {
+                log("cloud: ${game.title}: can't be synced (core '${game.core}')")
+                out.settled.add(game)
+            }
+            val byCore = syncable.distinctBy { it.core to it.saveStem }.groupBy { it.core }
             if (byCore.isEmpty()) return out
             checkClock(dav)
             var listed = false
@@ -2017,6 +2038,7 @@ internal class CloudSync(
                         pullOneMissing(game, listing, shareGbaSaves, out)
                     } catch (e: Exception) {
                         out.errors.add("${game.title}: ${e.javaClass.simpleName}")
+                        out.open[StateId(game.core, game.saveStem)] = WantedOpen(game.title, e.javaClass.simpleName, soon = true)
                     }
                 }
             }
@@ -2042,19 +2064,23 @@ internal class CloudSync(
         shareGbaSaves: Boolean,
         out: PullMissingReport,
     ) {
-        if (paused(game)) return
+        // Every way out either settles the game or says why it stays open.
+        fun open(why: String, soon: Boolean) {
+            out.open[StateId(game.core, game.saveStem)] = WantedOpen(game.title, why, soon)
+        }
+        if (paused(game)) return open("its sync is paused", soon = false)
         val run = Run(dav, forLaunch = false)
-        if (launchWaits(run)) return
+        if (launchWaits(run)) return open("a game is running", soon = true)
         val location = localIo.call {
             try {
                 locator.location(game)
             } catch (e: Exception) {
                 null
             }
-        } ?: return
+        } ?: return open("its save folder can't be opened", soon = false)
         var unreadable = false
         for (key in game.allKeys()) {
-            if (launchWaits(run)) return
+            if (launchWaits(run)) return open("a game is running", soon = true)
             when (localIo.call { readLocal(location, key, run) }) {
                 LocalRead.Absent -> {}
                 is LocalRead.Present, LocalRead.TooBig -> {
@@ -2066,11 +2092,12 @@ internal class CloudSync(
         }
         if (unreadable) {
             out.errors.add("${game.title}: the save folder can't be read")
-            return
+            return open("the save folder can't be read", soon = true)
         }
         // With Share GBA Saves the save may live under the other core: nothing is written for it here.
-        if (LaunchRestore.skipForSharedGba(game.romExt, shareGbaSaves)) return
-        val there = mainKeys(game).mapNotNull { listing[it.fileName] }.filter { it.size != 0L }
+        if (LaunchRestore.skipForSharedGba(game.romExt, shareGbaSaves)) return open("Share GBA Saves is on", soon = false)
+        // A folder named like a save is no save.
+        val there = mainKeys(game).mapNotNull { listing[it.fileName] }.filter { !it.isDir && it.size != 0L }
         if (there.isEmpty()) {
             out.settled.add(game) // the server has none
             return
@@ -2082,13 +2109,13 @@ internal class CloudSync(
         val exits = exits(game)
         val plan = planGame(game, run, { key ->
             listing[key.fileName]?.let { RemoteLookup.Found(it) } ?: RemoteLookup.Absent
-        }) ?: return
+        }) ?: return open(run.report.errors.lastOrNull() ?: "stopped before it was looked at", soon = true)
         // A file that appeared since the look above: leave the game for the next run. With none, every key is either
         // a new download or nothing at all.
-        if (plan.keys.any { it.local != null }) return
+        if (plan.keys.any { it.local != null }) return open("a save appeared during the look", soon = true)
         if (plan.held) {
             out.held.add(game) // ST4: played on from a save state here; the launch asks
-            return
+            return open("its save waits for your choice at the launch", soon = false)
         }
         if (run.report.problems == 0 && plan.keys.any { it.key.ext != CLOCK_EXT && it.action == FileAction.PULL_NEW }) {
             holdFirstSyncOpen() // before any base is recorded
@@ -2101,6 +2128,9 @@ internal class CloudSync(
             out.settled.add(game)
         }
         if (run.report.held.isNotEmpty()) out.held.add(game)
+        if (game !in out.settled) {
+            open(run.report.errors.lastOrNull() ?: run.report.skipped.lastOrNull() ?: "not finished", run.report.errors.isNotEmpty())
+        }
     }
 
     // -- Internals ---------------------------------------------------------------------------
@@ -2223,6 +2253,7 @@ internal class CloudSync(
             // is not marked in sync and no base is written) but not listed.
             if (CancelScope.stopped() == null) {
                 report.errors.add(message)
+                if (failure != null && (failure.transient || failure is DavFailure.PreconditionFailed)) report.retrying.add(message)
                 if (report.failure == null) report.failure = failure
             }
             report.problems++

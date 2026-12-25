@@ -813,6 +813,17 @@ class T40Report(Base):
         self.assertEqual(len(dirs), 1, dirs)
         return os.path.join(self.out, dirs[0]), sorted(os.listdir(os.path.join(self.out, dirs[0])))
 
+    def test_a_wrongly_spelled_device_is_refused_with_its_right_name(self):
+        os.makedirs(os.path.join(self.roms, "_devices", "RG Rotate"))
+        code, _, err = self.run_cli("report", "RG_Rotate", "--wait", "0")
+        self.assertEqual(code, 2)
+        self.assertIn("RG Rotate", err)
+        self.assertEqual(self.queue("RG_Rotate"), [])
+        code, out, _ = self.run_cli("report", "Nobody", "--wait", "0")
+        self.assertEqual(code, 0)
+        self.assertIn("Warning", out)
+        self.assertEqual(self.run_cli("report", "RG Rotate", "--wait", "0")[0], 0)
+
     def test_post_only(self):
         code, doc, _ = self.jrun("report", "odin3", "--wait", "0")
         self.assertEqual(code, 0)

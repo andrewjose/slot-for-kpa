@@ -1,0 +1,150 @@
+package fyi.slot.konkr.saves.cloud
+
+import fyi.slot.konkr.saves.LibraryGame
+import fyi.slot.konkr.saves.LibraryIndex
+import fyi.slot.konkr.saves.NoSaveEvents
+import fyi.slot.konkr.saves.SaveBackups
+import fyi.slot.konkr.saves.SaveIndex
+import fyi.slot.konkr.saves.SaveLocation
+import fyi.slot.konkr.saves.SaveLocationKind
+import fyi.slot.konkr.saves.SaveRestore
+import fyi.slot.konkr.saves.sha256Hex
+import fyi.slot.konkr.saves.testutil.FakeLocator
+import fyi.slot.konkr.saves.testutil.MemorySaveStore
+import fyi.slot.konkr.saves.testutil.testGame
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+/**
+ * The client's uploads against the real tools/save-server/save_server.py on localhost: its path rules,
+ * its preconditions (it refuses unconditional saves) and URL encoding. Skipped where python3 or the
+ * script is not there.
+ */
+class RealServerTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private var process: Process? = null
+
+    @After fun stop() {
+        process?.destroy()
+        process?.waitFor(5, TimeUnit.SECONDS)
+    }
+
+    private fun script(): File? = generateSequence(File("").absoluteFile) { it.parentFile }
+        .map { File(it, "tools/save-server/save_server.py") }
+        .firstOrNull { it.isFile }
+
+    /** Skips where a tool is missing; in CI that is a failure, so the test can't go quietly unrun. */
+    private fun need(what: String, there: Boolean) {
+        if (System.getenv("CI").isNullOrEmpty()) assumeTrue(what, there) else assertTrue(what, there)
+    }
+
+    /** Starts the server on a free port and returns its URL. */
+    private fun serve(root: File): String {
+        val script = script()
+        need("save_server.py not found", script != null)
+        val started = runCatching {
+            ProcessBuilder(
+                "python3", "-u", script!!.path, root.path,
+                "--port", "0", "--user", "test", "--password", "secret", "--no-roms",
+            ).redirectErrorStream(true).apply { environment()["LC_ALL"] = "C.UTF-8" }.start()
+        }.getOrNull()
+        need("python3 not available", started != null)
+        process = started
+        val lines = LinkedBlockingQueue<String>()
+        // Read to the end, so a full pipe never stops the server.
+        thread(isDaemon = true) { started!!.inputStream.bufferedReader().forEachLine { lines.put(it) } }
+        val address = Regex("""on (http://127\.0\.0\.1:\d+/)""")
+        repeat(20) {
+            val line = lines.poll(1, TimeUnit.SECONDS) ?: return@repeat
+            address.find(line)?.let { return it.groupValues[1] }
+        }
+        throw AssertionError("the save server did not start")
+    }
+
+    private inner class Device(url: String, private val name: String, game: LibraryGame) {
+        private val dav = WebDavClient(url, "test", "secret")
+        val folder = MemorySaveStore(System.currentTimeMillis())
+        private val locator = FakeLocator().apply {
+            map[game.uri] = SaveLocation(folder, game.core, tmp.newFolder(), SaveLocationKind.FOLDER)
+        }
+        private val backups = SaveBackups(MemorySaveStore(System.currentTimeMillis()), locator, System::currentTimeMillis)
+        val local = FakeLocal(tmp.newFolder())
+        private val library = LibraryIndex(listOf(game))
+        private val sync = CloudSync(
+            dav, SaveIndex.open(File(tmp.newFolder(), "index.tsv")), locator, backups,
+            SaveRestore(backups, locator, NoSaveEvents) { _, _, _ -> }, MemorySaveStore(System.currentTimeMillis()),
+            deviceName = { name }, isPlaying = { false },
+        )
+        private val states = CloudStates(
+            dav, StateIndex(File(tmp.newFolder(), "states.tsv"), "acct"), local, LocalIo.DIRECT, tmp.newFolder(),
+            { name }, "v", isPlaying = { false }, enabled = { true }, clockSkewMs = { 0L },
+        )
+
+        fun syncSaves(): SyncReport {
+            val outcome = sync.syncAll(library, confirmedFirstSync = true)
+            assertTrue("expected Done, got $outcome", outcome is SyncOutcome.Done)
+            return (outcome as SyncOutcome.Done).report.also { assertEquals(null, it.failure) }
+        }
+
+        fun eject(game: LibraryGame, state: String): StateReport {
+            local.states["${game.core}/${game.saveStem}"] = state.toByteArray()
+            local.mtimes["${game.core}/${game.saveStem}"] = System.currentTimeMillis()
+            states.noteEject(game, true)
+            assertTrue("announced", states.announce(game))
+            return states.pushAfterExit(game, true)
+        }
+
+        fun syncStates(): StateReport = states.syncChanged(library, emptySet())
+    }
+
+    @Test fun savesAndStatesGoUpAndComeDownThroughTheRealServer() {
+        val root = tmp.newFolder("server")
+        val url = serve(root)
+        // ".." inside a name, spaces, brackets and non-ASCII: all of them must pass both ends.
+        val stem = "Time Twist - Rekishi no Katasumi de... (English v1.1) [é & #1]"
+        val game = testGame("$stem.gba", "mGBA")
+        val path = "${game.core}/${game.saveStem}.srm"
+        val a = Device(url, "Device A", game)
+        val b = Device(url, "Device B", game)
+        fun onServer(rel: String) = File(root, rel).takeIf { it.isFile }?.readText()
+
+        a.folder.put(path, "SAVE-1".toByteArray(), System.currentTimeMillis())
+        a.local.saves["${game.core}/$stem"] = "SAVE-1".toByteArray()
+        a.syncSaves()
+        assertEquals("SAVE-1", onServer("slot-saves/$path"))
+
+        val sent = a.eject(game, "STATE-1")
+        assertEquals(emptyList<String>(), sent.errors)
+        assertEquals(listOf(stem), sent.pushed)
+        val note = StateLayout.next(game.core, stem)
+        assertTrue(onServer(note)!!.contains(sha256Hex("STATE-1".toByteArray()))) // created
+
+        b.syncSaves()
+        assertEquals("SAVE-1", String(b.folder.bytes(path)!!))
+        b.local.saves["${game.core}/$stem"] = "SAVE-1".toByteArray()
+        val got = b.syncStates()
+        assertEquals(emptyList<String>(), got.errors)
+        assertEquals("STATE-1", String(b.local.states["${game.core}/$stem"]!!))
+
+        // Replacing what is there is conditional: the server answers 428 to anything else.
+        b.folder.put(path, "SAVE-2".toByteArray(), System.currentTimeMillis() + 2_000)
+        b.syncSaves()
+        assertEquals("SAVE-2", onServer("slot-saves/$path"))
+        b.local.saves["${game.core}/$stem"] = "SAVE-2".toByteArray()
+        assertEquals(emptyList<String>(), b.eject(game, "STATE-2").errors)
+        assertTrue(onServer(note)!!.contains(sha256Hex("STATE-2".toByteArray()))) // replaced under its ETag
+        assertEquals("STATE-2", onServer(StateLayout.file(game.core, stem)))
+        a.syncSaves()
+        assertEquals("SAVE-2", String(a.folder.bytes(path)!!))
+    }
+}

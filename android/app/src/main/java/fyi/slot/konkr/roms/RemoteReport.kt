@@ -149,6 +149,7 @@ internal object RemoteReport {
         "not_sent" to c?.notSent,
         "late" to c?.late,
         "waiting" to c?.waiting.orEmpty().take(MAX_WAITING).map { obj("kind" to it.kind, "game" to it.game, "why" to it.why) },
+        "wanted" to c?.wanted.orEmpty().take(MAX_WAITING).map { obj("game" to it.title, "why" to it.why, "soon" to it.soon) },
         "last_status" to s.lastStatus,
         "last_launch_check" to s.lastLaunchCheck,
         "notes" to s.notes,

@@ -35,6 +35,7 @@ internal object OfficialDatSource {
                 .getOrNull()?.takeIf { it.startsWith("clrmamepro (") }
         else null
 
+        val mark = LabelNet.peek()
         var dat = if (cache.isFile &&
             System.currentTimeMillis() - cache.lastModified() < FRESH_MS) cached() else null
 
@@ -50,12 +51,13 @@ internal object OfficialDatSource {
                     setRequestProperty("Accept", "text/plain")
                 }
                 try {
-                    check(connection.responseCode == 200) { "No-Intro DAT HTTP ${connection.responseCode}" }
+                    val code = LabelNet.noting { LabelNet.status(connection) }
+                    check(code == 200) { "No-Intro DAT HTTP $code" }
                     val out = ByteArrayOutputStream()
                     connection.inputStream.use { input ->
                         val buf = ByteArray(16 * 1024)
                         while (shouldContinue()) {
-                            val n = input.read(buf)
+                            val n = LabelNet.noting { input.read(buf) }
                             if (n < 0) break
                             require(out.size() + n <= MAX_BYTES) { "No-Intro DAT exceeds size cap" }
                             out.write(buf, 0, n)
@@ -83,7 +85,7 @@ internal object OfficialDatSource {
             }
         }
         // A verified stale local database is still usable offline.
-        val text = dat ?: cached() ?: return null
+        val text = dat ?: cached()?.also { LabelNet.restore(mark) } ?: return null
         return runCatching { OfficialArtMatcher.Catalog.parse(text, platform) }
             .onFailure { Log.w(TAG, "Invalid No-Intro database $platform", it) }
             .getOrNull()

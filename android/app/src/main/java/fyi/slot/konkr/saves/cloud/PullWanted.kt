@@ -81,13 +81,38 @@ internal class PullWanted(private val file: File?, private val clock: () -> Long
 
     /**
      * After a [CloudSync.pullMissing] of the games in [matches]: every entry whose games are all
-     * in [PullMissingReport.settled] goes.
+     * in [PullMissingReport.settled] goes. So does one that is [KEEP_MS] old and whose other games are all in
+     * [PullMissingReport.open] as something slot can't finish by itself: the usual syncs and the launch look at those
+     * games under the same rules. Returns the entries given up on in that second way.
      */
-    fun settle(matches: List<Match>, report: PullMissingReport) {
+    fun settle(matches: List<Match>, report: PullMissingReport): List<Entry> {
+        val now = clock()
+        val done = ArrayList<Entry>()
+        val given = ArrayList<Entry>()
+        for (m in matches) {
+            val rest = unsettled(m, report)
+            if (rest.isEmpty()) done.add(m.entry)
+            else if (now - m.entry.addedMs >= KEEP_MS && rest.all { report.open[StateId(it.core, it.saveStem)]?.soon == false }) {
+                given.add(m.entry)
+            }
+        }
+        remove(done + given)
+        return given
+    }
+
+    /**
+     * How many of [matches] that are still [left] slot can finish by itself: what the cloud icon counts. A game with
+     * no reason recorded (the run was cut off or could not start) counts.
+     */
+    fun openSoon(matches: List<Match>, left: Set<Entry>, report: PullMissingReport): Int = matches.count { m ->
+        m.entry in left && unsettled(m, report).any { report.open[StateId(it.core, it.saveStem)]?.soon != false }
+    }
+
+    private fun unsettled(match: Match, report: PullMissingReport): List<LibraryGame> {
         val settled = report.settled.mapTo(HashSet()) { it.uri }
         // pullMissing looks at one game per (core, save stem): its twins are settled with it.
         val settledSaves = report.settled.mapTo(HashSet()) { it.core to it.saveStem }
-        remove(matches.filter { m -> m.games.all { it.uri in settled || (it.core to it.saveStem) in settledSaves } }.map { it.entry })
+        return match.games.filterNot { it.uri in settled || (it.core to it.saveStem) in settledSaves }
     }
 
     private fun shelf(platform: String): String {
@@ -138,6 +163,9 @@ internal class PullWanted(private val file: File?, private val clock: () -> Long
     }
 }
 
+/** Why a downloaded game is still open. [soon]: slot can finish it by itself now, so it counts for the icon. */
+internal data class WantedOpen(val title: String, val why: String, val soon: Boolean)
+
 /** What [CloudSync.pullMissing] did. A game not in [settled] is to be tried again. */
 internal class PullMissingReport {
     enum class Blocked { PLAYING, BUSY, ACCOUNT_CHANGED }
@@ -156,6 +184,9 @@ internal class PullMissingReport {
 
     /** Not pulled because slot.'s private mirror differs: the launch asks. */
     val held = ArrayList<LibraryGame>()
+
+    /** Why games that are not in [settled] are still open. */
+    val open = LinkedHashMap<StateId, WantedOpen>()
 
     val errors = ArrayList<String>()
 }

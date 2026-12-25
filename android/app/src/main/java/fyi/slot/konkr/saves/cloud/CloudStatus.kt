@@ -337,6 +337,8 @@ internal class CloudReport(
     val notSent: Boolean,
     val late: Int,
     val waiting: List<CloudReportWait>,
+    /** Downloaded games whose cloud save or state is still open. */
+    val wanted: List<WantedOpen> = emptyList(),
 )
 
 /** The one machine the app uses, and how the status bar learns whether cloud sync is on. */

@@ -235,7 +235,18 @@ fn active_state_generation(root: &Path, id: &str, which: Core) -> Result<Option<
 /// <stamp>.png, become Polaroids. One that is already a Polaroid (a copy slot.
 /// sent to RetroArch before the two were linked) takes the new stamp rather
 /// than showing twice. A file that cannot be read stays for the next launch.
-fn adopt_retroarch_manual_states(ring: &StateRing, staged: &Path) {
+/// A Gambatte state saved without the Sachen items (every exported or synced
+/// one), in the layout the bundled core takes; anything else as it is.
+fn current_layout(which: Core, state: Vec<u8>) -> Vec<u8> {
+    if which == Core::Gambatte && crate::gambatte_state::lacks_sachen(&state) {
+        if let Some(current) = crate::gambatte_state::add_sachen(&state) {
+            return current;
+        }
+    }
+    state
+}
+
+fn adopt_retroarch_manual_states(ring: &StateRing, staged: &Path, which: Core) {
     let Ok(dir) = std::fs::read_dir(staged) else { return };
     let mut stamps: Vec<String> = dir.filter_map(|e| e.ok())
         .filter_map(|e| e.file_name().to_str()?.strip_suffix(".rastate").map(str::to_owned))
@@ -248,6 +259,8 @@ fn adopt_retroarch_manual_states(ring: &StateRing, staged: &Path) {
             .and_then(|bytes| retroarch_state::decode(&bytes))
             .and_then(|state| {
                 if state.is_empty() { return Err("empty state".into()); }
+                // Before the twin comparison: the private original has the items.
+                let state = current_layout(which, state);
                 let mut thumb = std::fs::read(&thumb_path).unwrap_or_default();
                 for twin in ring.list().map_err(|e| e.to_string())? {
                     if std::fs::read(&twin.state).is_ok_and(|b| b == state) {
@@ -935,7 +948,7 @@ impl GameSession {
             platform, which, id);
         if linked_boot.is_none() {
             adopt_retroarch_manual_states(&ring,
-                &root.join("ManualImports").join(format!("{id}.{}", which.as_str())));
+                &root.join("ManualImports").join(format!("{id}.{}", which.as_str())), which);
         }
         // mGBA's libretro core looks for gba_bios.bin / gb_bios.bin /
         // gbc_bios.bin in RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY.
@@ -2951,6 +2964,8 @@ impl GameSession {
         if self.runahead_rollback_failed { return Err("Run-Ahead state unsafe; restart from disk".into()); }
         if self.in_multiplayer() { return Err("Load State unavailable during Multiplayer".into()); }
         let (bytes, _) = self.ring.read(stamp).map_err(|e|e.to_string())?;
+        // Polaroids adopted before this was done are still in the old layout.
+        let bytes = current_layout(self.core_kind, bytes);
         let prior = self.core.serialize().map_err(|e|e.to_string())?;
         // Ensure a queued newer-generation battery write cannot race with
         // this explicit time-travel restore (the game state may move back).
@@ -3263,7 +3278,7 @@ mod a13r3_generation_rejoin_tests {
             retroarch_state::encode(b"retroarch-made").unwrap()).unwrap();
         fs::write(staged.join("2026-10-31_09-00-00.png"), b"ra-png").unwrap();
         fs::write(staged.join("2026-10-31_09-30-00.rastate"), b"#RZIPv2#unreadable").unwrap();
-        adopt_retroarch_manual_states(&ring, &staged);
+        adopt_retroarch_manual_states(&ring, &staged, Core::Mgba);
         let stamps: Vec<_> = ring.list().unwrap().into_iter().map(|e| e.stamp).collect();
         assert_eq!(stamps, ["2026-10-31_09-00-00", "2026-10-30_10-00-03"]);
         assert_eq!(ring.read("2026-10-31_09-00-00").unwrap(),
@@ -3272,6 +3287,27 @@ mod a13r3_generation_rejoin_tests {
             (b"slot-made".to_vec(), b"slot-png".to_vec()));
         assert!(staged.join("2026-10-31_09-30-00.rastate").is_file(), "kept for a later try");
         assert!(!staged.join("2026-10-31_09-00-00.rastate").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_stripped_gambatte_export_is_adopted_in_todays_layout_without_a_twin() {
+        let root = fixture();
+        let ring = StateRing::new(&root, Platform::Gbc, Core::Gambatte, "game");
+        // Version and empty snapshot header, then one item "zz".
+        let old = [&[0u8, 1, 0, 0, 0][..], b"zz\0", &[0, 0, 1, 7]].concat();
+        let current = crate::gambatte_state::add_sachen(&old).unwrap();
+        ring.push(&current, b"png", "2026-10-30_10-00-00").unwrap();
+        let staged = root.join("ManualImports/game.gambatte");
+        fs::create_dir_all(&staged).unwrap();
+        fs::write(staged.join("2026-10-30_10-00-03.rastate"),
+            retroarch_state::encode(&crate::gambatte_state::strip_sachen(&current).unwrap()).unwrap()).unwrap();
+        adopt_retroarch_manual_states(&ring, &staged, Core::Gambatte);
+        let entries = ring.list().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(ring.read(&entries[0].stamp).unwrap().0, current);
+        assert_eq!(current_layout(Core::Gambatte, old.clone()), current);
+        assert_eq!(current_layout(Core::Mgba, old.clone()), old);
         fs::remove_dir_all(root).unwrap();
     }
 

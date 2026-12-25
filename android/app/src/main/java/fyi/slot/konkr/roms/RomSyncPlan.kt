@@ -357,7 +357,8 @@ internal object RomSyncPlan {
     /** `[A-Za-z0-9 ._-]`, at most 24 characters. */
     fun sanitizeDevice(name: String): String {
         val s = name.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == ' ' || it == '.' || it == '_' || it == '-' }.trim()
-        return (if (s.isEmpty()) "device" else s).take(24)
+        // Trimmed again after the cut: the server refuses a name that ends in a space.
+        return (if (s.isEmpty()) "device" else s).take(24).trim()
     }
 
     /** The unit roll-up of 30-operations.md 2.3 over [units] given each file's class. */

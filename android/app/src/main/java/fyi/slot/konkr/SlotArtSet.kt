@@ -79,6 +79,7 @@ internal object SlotArtSet {
         if (cache.isFile && now - cache.lastModified() < INDEX_FRESH_MS) {
             cached()?.let { loaded[platform] = Loaded(cache.lastModified(), it); return it }
         }
+        val mark = LabelNet.peek()
         return try {
             val bytes = get("$platform.json", MAX_INDEX) ?: return cached()
             val json = JSONObject(String(bytes, Charsets.UTF_8))
@@ -88,7 +89,7 @@ internal object SlotArtSet {
         } catch (error: Exception) {
             Log.w(TAG, "Art set index unavailable: $platform", error)
             // A stale index still names files that exist: they never change.
-            cached()?.also { loaded[platform] = Loaded(now, it) }
+            cached()?.also { loaded[platform] = Loaded(now, it); LabelNet.restore(mark) }
         }
     }
 
@@ -156,14 +157,14 @@ internal object SlotArtSet {
             setRequestProperty("User-Agent", "slot. for Android")
         }
         try {
-            val status = connection.responseCode
+            val status = LabelNet.noting { LabelNet.status(connection) }
             if (status == 404) return null
             check(status == 200) { "Art set returned HTTP $status for $path" }
             val out = ByteArrayOutputStream()
             connection.inputStream.use { input ->
                 val buffer = ByteArray(32 * 1024)
                 while (true) {
-                    val n = input.read(buffer)
+                    val n = LabelNet.noting { input.read(buffer) }
                     if (n < 0) break
                     require(out.size() + n <= limit) { "Art set response too large" }
                     out.write(buffer, 0, n)

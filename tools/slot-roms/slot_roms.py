@@ -1882,6 +1882,27 @@ def cmd_sync(args, cfg, out):
     return finish_run(eng, args, acts, model, push_ok)
 
 
+def check_device(eng, device, out):
+    """A request for a name no device uses is never read. One that differs only in spaces, _ or case from a
+    device that has reported is refused with its right name; any other unknown name is warned about."""
+    try:
+        listed = eng.propfind("/slot-roms/_devices/", "1") or []
+    except CliError:
+        return
+    known = sorted(seg for seg, is_dir, _h in listed if is_dir and seg and seg != "_devices")
+    if device in known or not known:
+        return
+
+    def plain(n):
+        return n.replace("_", " ").strip().lower()
+
+    near = [n for n in known if plain(n) == plain(device)]
+    if near:
+        raise CliError(2, "no device is called %r: it is %r" % (device, near[0]))
+    out.say("Warning: no device called %r has reported yet (known: %s). The request waits until one does."
+            % (device, ", ".join(known)))
+
+
 def post_request(eng, device, op, rargs, yes):
     body = json.dumps({"op": op, "args": rargs, "yes": bool(yes), "dry_run": False,
                        "from": eng.cfg["device_name"], "note": ""}).encode("utf-8")
@@ -1918,6 +1939,8 @@ def cmd_request(args, cfg, out):
         else:
             posts = [("missing", {"system": resolve_system(idx, args.system) if args.system else None})]
     ids = []
+    if not args.dry_run:
+        check_device(eng, args.device, out)
     for op, rargs in posts:
         if args.dry_run:
             out.say("would post to %s: %s %s%s" % (args.device, op, json.dumps(rargs), " (yes)" if args.yes else ""))
@@ -1963,7 +1986,7 @@ def cmd_requests(args, cfg, out):
 # report: a device's status and Debug Log (the device writes slot-saves/_logs/<device>/)
 def report_device(name):
     """The device's folder and queue name, as the app derives it (RomSyncPlan.sanitizeDevice)."""
-    dev = "".join(c for c in name if c.isascii() and (c.isalnum() or c in " ._-")).strip()[:24]
+    dev = "".join(c for c in name if c.isascii() and (c.isalnum() or c in " ._-")).strip()[:24].strip()
     if not REQ_DEVICE_RE.match(dev) or not dev.strip("."):
         raise CliError(2, "bad device name %r (letters, digits, spaces, . _ -)" % name)
     return dev
@@ -2123,6 +2146,7 @@ def cmd_report(args, cfg, out):
         if not got:
             raise CliError(4, "there is no report from %s yet" % device)
     else:
+        check_device(eng, device, out)
         rid = post_request(eng, device, "report", {"logs": logs}, False)
         out.say("Posted report request %s to %s." % (rid, device))
         if args.wait == 0:

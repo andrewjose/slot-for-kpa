@@ -105,6 +105,8 @@ open class MainActivity : Activity() {
     }
 
     companion object {
+        /** A next pass this close still counts as running. */
+        private const val LABELS_SOON_MS = 5_000L
         init { System.loadLibrary("slot_android") }
         private const val TAG = "SlotKonkr"
         /** [followSaveNames] again when a cloud run was under way. */
@@ -324,6 +326,10 @@ open class MainActivity : Activity() {
     }
     private val autoLabelsRunning = AtomicBoolean(false)
     private val autoLabelsRestartRequested = AtomicBoolean(false)
+    /** The network was away since the last pass: what failed on it is tried again at once. */
+    private val autoLabelsNetworkLost = AtomicBoolean(false)
+    /** One next pass at a time, however many things start one in between. */
+    private val autoLabelsAgain = Runnable { startAutoCartLabels() }
     /** Labels saved before this run of passes, for its "N LABELS ADDED". */
     @Volatile private var autoLabelsChainBase = -1
     /** Last pulse's game state: leaving a game resumes the label passes. */
@@ -914,6 +920,7 @@ open class MainActivity : Activity() {
         }
         override fun onLost(network: Network) {
             if (!isDestroyed) {
+                autoLabelsNetworkLost.set(true)
                 refreshRaConnectivityOnScreen()
                 syncNetworkLost()
             }
@@ -3005,6 +3012,19 @@ open class MainActivity : Activity() {
     private fun autoLabelsMayRun(): Boolean =
         resumed && !isDestroyed && !nativeIsPlaying()
 
+    /**
+     * Without a validated network a personal build still labels its pocket carts, from the
+     * scans and lists it holds (label worker only).
+     */
+    private fun labelPocketCartsOffline() {
+        if (!HomeCartLabels.hasBundledLabels(applicationContext)) return
+        for (pass in 1..20) {
+            val more = HomeCartLabels.fill(applicationContext, { autoLabelsMayRun() },
+                { uri -> autoLabelUpdates.add(uri) }, pocketOnly = true)
+            if (!more || HomeCartLabels.nextDelayMs() > 0L) break
+        }
+    }
+
     private fun startAutoCartLabels() {
         if (!autoLabelsMayRun()) return
         if (!autoLabelsRunning.compareAndSet(false, true)) {
@@ -3016,6 +3036,8 @@ open class MainActivity : Activity() {
         try {
             autoLabelsWorker.execute {
                 var anotherBatch = false
+                // How long until the earliest cart of any pass is due.
+                var waitMs = Long.MAX_VALUE
                 if (autoLabelsChainBase < 0) {
                     autoLabelsChainBase = AutoCartLabelDiagnostics.snapshot().saved
                 }
@@ -3026,8 +3048,11 @@ open class MainActivity : Activity() {
                     val caps = manager?.getNetworkCapabilities(manager.activeNetwork)
                     if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) != true) {
                         Log.i("SlotAutoLabels", "Deferred: Android default Internet network is not validated")
+                        autoLabelsNetworkLost.set(true)
+                        labelPocketCartsOffline()
                         return@execute
                     }
+                    if (autoLabelsNetworkLost.getAndSet(false)) AutoCartLabels.networkBack()
                     // Exactly the production 1.2.0 callback: enqueue a
                     // successful saved label for an idle carousel repaint.
                     // Status/UI snapshots are completely separate.
@@ -3044,17 +3069,21 @@ open class MainActivity : Activity() {
                             uiHandler.post { toastRescrapeResult(saved, removed) }
                         })
                     HomeCartLabels.announce(applicationContext)
-                    anotherBatch = AutoCartLabels.fill(applicationContext,
-                        shouldContinue = keepGoing,
-                        onSaved = { uri -> autoLabelUpdates.add(uri) })
+                    if (AutoCartLabels.fill(applicationContext,
+                            shouldContinue = keepGoing,
+                            onSaved = { uri -> autoLabelUpdates.add(uri) }))
+                        waitMs = minOf(waitMs, AutoCartLabels.nextBatchDelayMs())
                     // NES, Super Nintendo and Mega Drive labels from ScreenScraper.
-                    anotherBatch = HomeCartLabels.fill(applicationContext,
-                        shouldContinue = keepGoing,
-                        onSaved = { uri -> autoLabelUpdates.add(uri) }) || anotherBatch
+                    if (HomeCartLabels.fill(applicationContext,
+                            shouldContinue = keepGoing,
+                            onSaved = { uri -> autoLabelUpdates.add(uri) }))
+                        waitMs = minOf(waitMs, HomeCartLabels.nextDelayMs())
                     // PlayStation and TurboGrafx-CD covers (libretro-thumbnails).
-                    anotherBatch = DiscLabels.fill(applicationContext,
-                        shouldContinue = keepGoing,
-                        onSaved = { uri -> autoLabelUpdates.add(uri) }) || anotherBatch
+                    if (DiscLabels.fill(applicationContext,
+                            shouldContinue = keepGoing,
+                            onSaved = { uri -> autoLabelUpdates.add(uri) }))
+                        waitMs = minOf(waitMs, DiscLabels.nextDelayMs())
+                    anotherBatch = waitMs != Long.MAX_VALUE
                     // The labels just saved go into the label cache's index.
                     if (keepGoing()) adoptMovedLabels()
                 } catch (error: Exception) {
@@ -3068,6 +3097,18 @@ open class MainActivity : Activity() {
                     val recheck = autoLabelsRestartRequested.getAndSet(false)
                     val report = AutoCartLabelDiagnostics.snapshot()
                     val added = (report.saved - autoLabelsChainBase.coerceAtLeast(0)).coerceAtLeast(0)
+                    // Only waiting for a next try: nothing runs, so no indicator stays up.
+                    if (anotherBatch && !recheck && waitMs > LABELS_SOON_MS) {
+                        Log.i("SlotAutoLabels", "Labels waiting: next try in ${waitMs / 1000}s")
+                        autoLabelsChainBase = -1
+                        uiHandler.post {
+                            if (::autoLabelIndicator.isInitialized) {
+                                if (added > 0 && resumed && !isDestroyed && !nativeIsPlaying())
+                                    autoLabelIndicator.finished(added)
+                                else autoLabelIndicator.hide()
+                            }
+                        }
+                    }
                     if (!anotherBatch && !recheck) autoLabelsChainBase = -1
                     if (!anotherBatch && !recheck && report.total > 0) {
                         Log.i("SlotAutoLabels",
@@ -3097,9 +3138,10 @@ open class MainActivity : Activity() {
                         // retry is due. Fresh unchecked ROMs follow one
                         // second after the previous batch.
                         // A queued "Rescrape label" doesn't wait for a retry backoff.
-                        uiHandler.postDelayed({ startAutoCartLabels() },
-                            if (LabelRescrape.pending()) 1_000L
-                            else AutoCartLabels.nextBatchDelayMs())
+                        uiHandler.removeCallbacks(autoLabelsAgain)
+                        uiHandler.postDelayed(autoLabelsAgain,
+                            if (recheck || LabelRescrape.pending() || !anotherBatch) 1_000L
+                            else maxOf(1_000L, waitMs))
                     }
                 }
             }

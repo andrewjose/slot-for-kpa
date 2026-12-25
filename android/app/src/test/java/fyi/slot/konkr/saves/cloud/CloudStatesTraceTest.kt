@@ -60,8 +60,8 @@ class CloudStatesTraceTest {
                 throw AssertionError("$style: ${e.message}\n${dav.requests.takeLast(30).joinToString("\n")}", e)
             }
             assertTrue(dav.requests.none { it.startsWith("DELETE") || it.startsWith("MOVE") })
-            // Only the announcement is written without a condition; _states has no _versions copies.
-            assertEquals(emptyList<String>(), dav.violations.filter { "_states/" !in it || ("unconditional" in it && !it.endsWith(".next")) })
+            // Nothing is written without a condition; _states has no _versions copies.
+            assertEquals(emptyList<String>(), dav.violations.filter { "_states/" !in it || "unconditional" in it })
         }
     }
 
@@ -948,6 +948,17 @@ class CloudStatesTraceTest {
         a.engine.pushAfterExit(game, true)
         assertEquals(setOf(game), b.engine.pullFor(listOf(game)).settled.toSet())
         assertEquals("T1", b.state())
+    }
+
+    @Test fun e13ADownloadedGameWithNoStateIsSettledAndOneThatIsStillComingSaysWhy() = rows {
+        val b = Device("B")
+        assertEquals(setOf(game), b.engine.pullFor(listOf(game)).settled.toSet())
+        val a = Device("A")
+        a.ejectOnly("S1", "T1")
+        a.sync.syncGame(game)
+        b.sync.pullMissing(listOf(game))
+        val open = b.engine.pullFor(listOf(game)).openWhy.values.single()
+        assertFalse(open.why, open.soon)
     }
 
     @Test fun e14StartWithoutNeverReplacesTheCloudsMoment() = rows {

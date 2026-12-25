@@ -284,6 +284,9 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
         AtomicText.write(metaFile(core, stem, n), meta, File(dir(core), ".$stem.$n.meta.part"))
     }
 
+    /** The copy a [restore] in progress works from (under [LOCK]). */
+    private var restoring: File? = null
+
     /**
      * Puts backup [entry] back as the autosave: the current one is kept first ([backUpCurrent],
      * whose failure aborts, like every state replace), then [write] gets a private copy of it.
@@ -292,6 +295,7 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
     fun restore(entry: Entry, backUpCurrent: () -> Result, write: (File) -> Unit) = synchronized(LOCK) {
         if (!entry.file.isFile || entry.file.length() != entry.size) throw IOException("the backup is gone or damaged")
         val copy = File(entry.file.parentFile, ".restore.${System.nanoTime()}.part")
+        restoring = copy // the sweep that follows backUpCurrent must leave it
         try {
             entry.file.copyTo(copy, overwrite = true)
             if (CloudStates.sha256Of(copy) != entry.sha) throw IOException("the backup does not match its checksum")
@@ -301,6 +305,7 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
             }
             write(copy)
         } finally {
+            restoring = null
             copy.delete()
         }
     }
@@ -322,7 +327,7 @@ internal class AutosaveBackups(private val root: File, private val clock: () -> 
                     val stems = coreDir.listFiles().orEmpty().mapNotNull { f ->
                         Regex("^(.+)\\.[1-9]\\.(meta|png|${StateLayout.EXT.replace(".", "\\.")})$").matchEntire(f.name)?.groupValues?.get(1)
                     }.toSet()
-                    coreDir.listFiles().orEmpty().filter { it.name.startsWith(".") && it.name.endsWith(".part") }.forEach { it.delete() }
+                    coreDir.listFiles().orEmpty().filter { it.name.startsWith(".") && it.name.endsWith(".part") && it != restoring }.forEach { it.delete() }
                     for (stem in stems) {
                         reclaim(coreDir.name, stem)
                         val list = own(coreDir.name, stem)

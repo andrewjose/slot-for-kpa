@@ -42,3 +42,11 @@ If the internet was down for a long time, games that had used up their tries now
 - A rescrape sets the old label aside in `filesDir/label-rescrape/` while it scrapes. If the app is killed in that window, `LabelRescrape.recoverAll` puts the label back the next time the label worker starts (never over a newer label).
 - A successful rescrape drops that cart's "Names: On/Off" (file name band) choice, because the new label's passes decide it again.
 - The passes are deterministic: a rescrape usually fetches the same source and may report "Label updated." with the same picture. It helps after a source update or a wrong first guess.
+
+## Bundled pocket lists, offline labels and retries (test23)
+
+**For players.** The personal APK carries the four WonderSwan and Neo Geo Pocket name lists, so those labels need no download. When a label server is busy or the connection drops, slot tries again by itself (after 1, 5 and 15 minutes, then every 30), and again when the network returns. It no longer sits on "Saving labels" while it is only waiting.
+
+**Engineer level.** `tools/fork-dev/personal-apk/add_dats.py` puts the No-Intro DATs in `assets/personal/dats/` (never committed, public APK unchanged); `ArtCatalogs` reads them before the network. A server or network failure (408, 425, 429, 5xx, timeouts, offline) is an outage, not a miss: it is retried with backoff and `Retry-After` is honoured. A 404 or no match stays a miss. The three label passes share the earliest next attempt.
+
+**Technical.** `LabelNet.kt` notes the failure per thread; `AutoLabelRetryPolicy.outage` never exhausts; each catalog has its own growing cooldown; `AutoCartLabels.networkBack()` clears them. Offline, only the pocket pass runs (`HomeCartLabels.fill(pocketOnly = true)`). Limits: a build with ScreenScraper credentials asks it for a pocket cart without a CRC match before the bundled title guess; the other label passes still need a validated network.

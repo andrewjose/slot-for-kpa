@@ -10,6 +10,7 @@ import fyi.slot.konkr.saves.cloud.DavPutResult
 import fyi.slot.konkr.saves.cloud.DavResult
 import fyi.slot.konkr.saves.cloud.MemoryKeyValueStore
 import fyi.slot.konkr.saves.cloud.PutCondition
+import fyi.slot.konkr.saves.cloud.WantedOpen
 import fyi.slot.konkr.saves.cloud.WebDavApi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,7 +46,8 @@ class RemoteReportTest {
 
     private fun facts(
         cloud: CloudReport? = CloudReport(CloudIndicator.SYNCING, "a sync is running", CloudIndicator.UNREACHABLE, "Checking for newer saves",
-            2, 1, false, 0, listOf(CloudReportWait("Save", "Some Game", "Two versions"))),
+            2, 1, false, 0, listOf(CloudReportWait("Save", "Some Game", "Two versions")),
+            listOf(WantedOpen("Other Game", "its sync is paused", false))),
         lastStatus: String = "Synced 17:22",
         queue: List<RomQueueItem> = emptyList(),
         needs: List<RomNeedsYou> = emptyList(),

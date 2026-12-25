@@ -85,6 +85,18 @@ class AutosaveBackupsTest {
         assertNull(written)
     }
 
+    @Test fun restoreSurvivesTheSweepThatFollowsANewBackupOfTheCurrentOne() {
+        val b = backups()
+        state = "OLD".toByteArray(); keep(b)
+        state = "CURRENT".toByteArray(); mtime = 50L; now = 2_000L
+        var written: String? = null
+        b.restore(b.list("mGBA", "Zelda").single(), { keep(b, why = "before-restore").also { b.enforceLimits() } }) { f ->
+            written = f.readText()
+        }
+        assertEquals("OLD", written)
+        assertTrue(File(tmp.root, "bk/mGBA").listFiles()!!.none { it.name.endsWith(".part") })
+    }
+
     @Test fun aDamagedBackupIsNotListed() {
         val b = backups()
         state = "GOOD".toByteArray(); keep(b)
