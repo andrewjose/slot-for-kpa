@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves.cloud
 
+import fyi.slot.konkr.saves.LibraryGame
 import fyi.slot.konkr.saves.cloud.android.CloudUiText
 import fyi.slot.konkr.saves.cloud.android.MissingAnswer
 import fyi.slot.konkr.saves.testutil.testGame
@@ -598,6 +599,28 @@ class CloudPagesTest {
             "2 cloud manual save state(s) not taken: this device's clock is off" to "this device's clock is off",
             "something nobody has a row for: at all" to "something nobody has a row for: at all",
         )) assertEquals(source, "Zelda: $shown", CloudPages.leftAlone("Zelda: $source"))
+    }
+
+    @Test fun theReasonsForAStateLeftAloneAreInPlainWords() {
+        for ((source, shown) in listOf(
+            "it is not known which save this device's state goes with; the next eject sends a new one" to
+                "this device's state isn't sent; the next eject sends a new one",
+            "this device's state may be older than its save" to "this device's state is older than its save",
+            "state not uploaded: its save needs your choice first" to "choose its save first (Choose Saves)",
+            "the cloud state is being written or has no description" to "another device hasn't finished sending its state",
+            "its save here can't be compared (too big or unreadable)" to "its save here is too big or can't be read",
+        )) assertEquals(source, "Zelda: $shown", CloudPages.leftAlone("Zelda: $source"))
+    }
+
+    @Test fun statesLeftAloneAreNamedInHelpFiveAtMost() {
+        assertEquals("", CloudPages.statesLeftHelp(emptyList()))
+        val left = (1..7).map {
+            StateLeft(LibraryGame("content://roms/$it.gba", "$it.gba", "gba", "GBA", "mGBA", "Game $it"), StateLeftKind.OTHER_SAVE, "x")
+        }
+        val help = CloudPages.statesLeftHelp(left)
+        assertTrue(help.contains("Game 1: the save state belongs to another save"))
+        assertFalse(help.contains("Game 6:"))
+        assertTrue(help.endsWith("... and 2 more."))
     }
 
     @Test fun leftAloneNamesTheFileOrTheWholeTitle() {

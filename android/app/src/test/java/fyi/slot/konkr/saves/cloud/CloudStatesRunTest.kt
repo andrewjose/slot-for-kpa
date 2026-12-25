@@ -583,4 +583,77 @@ class CloudStatesRunTest {
         k.setAnnounced(core, "Zelda", "zz")
         assertFalse(f.readText().contains("zz"))
     }
+
+    // -- a state that is left alone is said once ---------------------------------------------------
+
+    @Test fun aStateOfAnotherSaveIsSaidOnceAlsoAfterARestartAndAgainForANewState() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        val b = Device(dav, "B")
+        a.eject(g, "T1")
+        b.local.saves["$core/Zelda"] = "OTHER".toByteArray()
+        b.full(g)
+        val first = b.states.leftToSay(g)!!
+        assertEquals(StateLeftKind.OTHER_SAVE, first.kind)
+        assertEquals(sha("T1"), first.sha)
+        b.states.said(first)
+        assertNull(b.states.leftToSay(g))
+        assertEquals(listOf(g), b.states.leftAlone().map { it.game })
+        b.restart()
+        b.full(g)
+        assertNull(b.states.leftToSay(g))
+        b.local.saves["$core/Zelda"] = "OTHER2".toByteArray()
+        b.full(g)
+        assertNull(b.states.leftToSay(g))
+        a.eject(g, "T2")
+        b.full(g)
+        assertEquals(sha("T2"), b.states.leftToSay(g)!!.sha)
+    }
+
+    @Test fun theLaunchNotesWhatItLeftAloneAndWritesNothing() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        val c = Device(dav, "C")
+        a.eject(g, "T1")
+        c.local.saves["$core/Zelda"] = "OTHER".toByteArray()
+        dav.requests.clear()
+        c.check(g)
+        assertEquals(StateLeftKind.OTHER_SAVE, c.states.leftToSay(g)!!.kind)
+        assertTrue(dav.requests.none { it.startsWith("PUT") || it.startsWith("COPY") })
+        // Its save is the state's again: offered, and nothing is left alone.
+        c.local.saves["$core/Zelda"] = "SAVE".toByteArray()
+        val found = c.check(g)
+        assertTrue(found is StateLaunch.Newer)
+        assertNull(c.states.leftToSay(g))
+        assertEquals(StateTake.Taken, c.states.takeNewer((found as StateLaunch.Newer).offer))
+        assertNull(c.states.leftToSay(g))
+    }
+
+    @Test fun aStateOfAnUnknownSaveIsNotedUntilAnEjectPairsIt() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        val a = Device(dav, "A")
+        a.write(g, "T1")
+        a.check(g)
+        val left = a.states.leftToSay(g)!!
+        assertEquals(StateLeftKind.NOT_KNOWN, left.kind)
+        assertEquals(sha("T1"), left.sha)
+        a.full(g)
+        assertEquals(StateLeftKind.NOT_KNOWN, a.states.leftToSay(g)!!.kind)
+        a.eject(g, "T2")
+        assertNull(a.states.leftToSay(g))
+        assertTrue(a.states.leftAlone().isEmpty())
+    }
+
+    @Test fun onlyWhatThePlayerCanActOnIsSaid() {
+        val mine = StateSide("L", 100, 1, "S")
+        val theirs = StateSide("R", 100, 1, "T")
+        assertNull(StateDecide.leftKind(StateAction.SKIP_UNPAIRED_LOCAL, "S2", mine, theirs))
+        assertNull(StateDecide.leftKind(StateAction.PUSH, "S", mine, theirs))
+        assertNull(StateDecide.leftKind(StateAction.SKIP_PAIRING, null, null, theirs))
+        assertEquals(StateLeftKind.OTHER_SAVE to "R", StateDecide.leftKind(StateAction.UNDECIDED, "S2", mine, theirs))
+        assertEquals(StateLeftKind.NOT_KNOWN to "L", StateDecide.leftKind(StateAction.UNDECIDED, "S2", StateSide("L", 100, 1, null), theirs))
+    }
 }

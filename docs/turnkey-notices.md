@@ -128,3 +128,13 @@ The full list of message sites is generated into [menu-unify/TOASTS.md](menu-uni
 (`python3 -I docs/menu-unify/tools/toast_inventory.py .`; `--check` fails on a site without an entry). Notices posted
 with `SlotNotice.post` (such as the setup's) are not in it.
 
+## test23: a save state that is left alone
+
+Said once per state, at the launch, when the launch had nothing else to say about states. A new cloud state is said again.
+
+| Title | Second line | When |
+|---|---|---|
+| `Cloud save state not used` | `It belongs to another save` | the cloud's state was made with another save than this device's |
+| `This save state isn't synced yet` | `The next eject sends a new one` | it is not known which save this device's state goes with |
+
+The Cloud Saves page shows `STATES LEFT ALONE: <n>, see Help`; Help names up to five games with the reason.

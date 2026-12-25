@@ -378,10 +378,28 @@ internal enum class StateAction {
     SKIP_SMALLER,
 }
 
+/** Why a save state is left as it is, as said once at a launch. [code] is its line in the index (LEAVE IT's set). */
+internal enum class StateLeftKind(val code: String) { OTHER_SAVE("said-pair"), NOT_KNOWN("said-unknown") }
+
+/** A game whose save state was left alone, and the content of the state that was. */
+internal data class StateLeft(val game: LibraryGame, val kind: StateLeftKind, val sha: String)
+
 /** One side's state for [StateDecide]. [madeMs] 0 = unknown. [pairedSave] null = unknown. */
 internal data class StateSide(val sha: String, val size: Long, val madeMs: Long, val pairedSave: String?)
 
 internal object StateDecide {
+    /**
+     * What there is to tell the player about an [action] that leaves a state alone, and which state: null when there is
+     * nothing (also for "may be older than its save", which the next eject puts right without anyone's help).
+     */
+    fun leftKind(action: StateAction, save: String?, local: StateSide?, remote: StateSide?): Pair<StateLeftKind, String>? = when {
+        action == StateAction.SKIP_PAIRING && save != null && remote != null -> StateLeftKind.OTHER_SAVE to remote.sha
+        (action == StateAction.SKIP_UNPAIRED_LOCAL || action == StateAction.UNDECIDED) && local != null && local.pairedSave == null ->
+            StateLeftKind.NOT_KNOWN to local.sha
+        action == StateAction.UNDECIDED && remote != null -> StateLeftKind.OTHER_SAVE to remote.sha
+        else -> null
+    }
+
     /**
      * The decision for one game's resume state. Evaluated top to bottom:
      *
@@ -1408,7 +1426,27 @@ internal class CloudStates(
     /** Round B: the open slot questions of each game, as its last look left them. Every look at a game with one asks again. */
     private val slotAsks = HashMap<StateId, List<SlotQuestion>>()
 
+    /** The games whose state was left alone at their last look, for the launch notice and the Cloud Saves page. */
+    private val leftNow = HashMap<StateId, StateLeft>()
+
     private fun <T> memory(block: () -> T): T = synchronized(memory) { block() }
+
+    private fun noteLeft(game: LibraryGame, left: Pair<StateLeftKind, String>?) = memory<Unit> {
+        if (left == null) leftNow.remove(id(game)) else leftNow[id(game)] = StateLeft(game, left.first, left.second)
+    }
+
+    /** The notice still owed for [game], or null: nothing left alone, paused, or said already. */
+    fun leftToSay(game: LibraryGame): StateLeft? {
+        if (retired || !enabled() || paused(game)) return null
+        val left = memory { leftNow[id(game)] } ?: return null
+        return left.takeUnless { index.isLeft(game.core, game.saveStem, it.kind.code, it.sha) }
+    }
+
+    /** [left] has been shown: the same state is not spoken of again, also after a restart. */
+    fun said(left: StateLeft) = index.leave(left.game.core, left.game.saveStem, left.kind.code, left.sha)
+
+    /** Every state left alone at its last look, by title. */
+    fun leftAlone(): List<StateLeft> = if (retired) emptyList() else memory { leftNow.values.toList() }.sortedBy { it.game.title }
 
     private fun id(game: LibraryGame) = StateId(game.core, game.saveStem)
 
@@ -1437,6 +1475,7 @@ internal class CloudStates(
             ejectNeeds.clear()
             manualNeeds.clear()
             slotAsks.clear()
+            leftNow.clear()
         }
     }
 
@@ -1445,7 +1484,7 @@ internal class CloudStates(
         index.forget(core, stem)
         memory {
             val id = StateId(core, stem)
-            for (m in listOf(looked, lastRemote, announcements, ejectNeeds, manualNeeds, slotAsks)) m.remove(id)
+            for (m in listOf(looked, lastRemote, announcements, ejectNeeds, manualNeeds, slotAsks, leftNow)) m.remove(id)
         }
         manual?.forget(core, stem)
     }
@@ -2092,8 +2131,12 @@ internal class CloudStates(
             found.meta == null -> beingSent(game, found, here)
             else -> {
                 adoptPending(game, found.meta, client())
-                judge(game, found.meta, here, found.entry.etag)
+                judge(game, found.meta, here, found.entry.etag, record = true)
             }
+        }
+        if (found == null) {
+            val base = index.base(game.core, game.saveStem)?.sha
+            noteLeft(game, StateDecide.leftKind(StateDecide.decide(here.side, false, null, base, here.save, skewed()), here.save, here.side, null))
         }
         announcedFor(id(game))?.let { a ->
             if (a.meta.sha256 != here.side?.sha && index.without(game.core, game.saveStem) != a.meta.sha256) {
@@ -2136,18 +2179,22 @@ internal class CloudStates(
     }
 
     /** The server's state is known: is it newer than this device's, and may it be taken? */
-    private fun judge(game: LibraryGame, meta: StateMeta, here: Here, etag: String?): StateLaunch {
+    private fun judge(game: LibraryGame, meta: StateMeta, here: Here, etag: String?, record: Boolean = false): StateLaunch {
         adoptPending(game, meta)
         val core = game.core
         val stem = game.saveStem
         val base = index.base(core, stem)?.sha
-        if (meta.sha256 == index.declined(core, stem)) return StateLaunch.UpToDate()
+        if (meta.sha256 == index.declined(core, stem)) return StateLaunch.UpToDate().also { if (record) noteLeft(game, null) }
         // Started without it before: its page does not come again. It is still taken once it can be.
         fun left(kind: StateNeedKind, sha: String?) = sha != null && index.isLeft(core, stem, kind.code, sha)
         val pageDone = meta.sha256 == index.without(core, stem)
         val offer = StateOffer(game, meta, waiting(game)?.first == meta, here.side?.sha)
         val otherRom = meta.otherRom(knownRom(game))
-        return when (StateDecide.decide(here.side, true, StateSide(meta.sha256, meta.size, meta.madeMs, meta.save), base, here.save, skewed())) {
+        val remoteSide = StateSide(meta.sha256, meta.size, meta.madeMs, meta.save)
+        val action = StateDecide.decide(here.side, true, remoteSide, base, here.save, skewed())
+        // Only what the server answered now is kept: a look without it changes nothing.
+        if (record) noteLeft(game, StateDecide.leftKind(action, here.save, here.side, remoteSide))
+        return when (action) {
             StateAction.PULL -> when {
                 otherRom -> if (pageDone || left(StateNeedKind.OTHER_ROM, meta.sha256)) StateLaunch.UpToDate() else StateLaunch.OtherRom(offer)
                 else -> StateLaunch.Newer(offer)
@@ -2228,6 +2275,7 @@ internal class CloudStates(
             if (!install(game, src, meta, report, launching = true, seen = Seen(offer.localSha))) {
                 return StateTake.Failed(report.errors.firstOrNull() ?: report.skipped.firstOrNull() ?: "not put in place")
             }
+            noteLeft(game, null)
             return StateTake.Taken
         } finally {
             index.flush()
@@ -2554,6 +2602,7 @@ internal class CloudStates(
 
     /** What one look found out, for the bookkeeping after it. */
     private class Notes {
+        var left: Pair<StateLeftKind, String>? = null
         val needs = ArrayList<StateNeed>()
         var etag: String? = null
         var remote: Remote.Found? = null
@@ -2593,6 +2642,8 @@ internal class CloudStates(
             if (again) looked.remove(id(game)) else looked[id(game)] = seen.etag.orEmpty()
             if (!again || seen.needs.isNotEmpty()) ejectNeeds[id(game)] = seen.needs
         }
+        // A run that could not finish its look says nothing new about the state.
+        if (look == Look.RUN && !again) noteLeft(game, seen.left)
         val etag = seen.remote?.entry?.etag
         if (seen.newer && etag != null) index.setNewer(core, stem, StateIndex.Newer(etag, seen.remote?.meta), lazy = true)
         else if (!again || (look == Look.PREFETCH && seen.remote?.meta != null)) index.setNewer(core, stem, null, lazy = true)
@@ -2654,6 +2705,7 @@ internal class CloudStates(
             }
         }
         seen.newer = action == StateAction.PULL || action == StateAction.ASK || (action == StateAction.SKIP_SMALLER && meta?.sha256 != base)
+        seen.left = StateDecide.leftKind(action, save, localSide, remoteSide)
         when (look) {
             Look.PREFETCH -> if (action != StateAction.PULL) return Ended.AGAIN
             Look.SNAPSHOT -> {

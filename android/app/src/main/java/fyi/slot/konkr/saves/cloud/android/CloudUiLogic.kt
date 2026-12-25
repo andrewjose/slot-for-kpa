@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves.cloud.android
 
+import fyi.slot.konkr.saves.cloud.StateLeftKind
 import fyi.slot.konkr.saves.Candidate
 import fyi.slot.konkr.saves.LaunchDecision
 import fyi.slot.konkr.saves.LaunchRestoreEvents
@@ -192,6 +193,12 @@ internal object CloudNotices {
         listOf(code, "", clean(title), clean(hint)).joinToString(Notice.SEPARATOR.toString())
 
     private fun clean(text: String) = text.replace(Notice.SEPARATOR, ' ')
+
+    /** A save state that is left as it is, said once at the launch. */
+    fun stateLeft(kind: StateLeftKind): String = when (kind) {
+        StateLeftKind.OTHER_SAVE -> news("Cloud save state not used", "It belongs to another save")
+        StateLeftKind.NOT_KNOWN -> news("This save state isn't synced yet", "The next eject sends a new one")
+    }
 
     fun flash(title: String): String = wire(NoticeKind.FLASH, title, "")
 

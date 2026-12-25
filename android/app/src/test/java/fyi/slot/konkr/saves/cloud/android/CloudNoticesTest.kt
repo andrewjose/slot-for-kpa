@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves.cloud.android
 
+import fyi.slot.konkr.saves.cloud.StateLeftKind
 import fyi.slot.konkr.saves.BackupId
 import fyi.slot.konkr.saves.BackupInfo
 import fyi.slot.konkr.saves.BackupReason
@@ -173,5 +174,13 @@ class CloudNoticesTest {
         assertEquals(NoticeKind.PROBLEM, n.kind)
         assertEquals("1 failed, 1 to choose", n.hint)
         assertEquals("No save states moved", n.title)
+    }
+
+    @Test fun aStateLeftAloneFitsOnItsTwoLines() {
+        for (kind in StateLeftKind.values()) {
+            val fields = CloudNotices.stateLeft(kind).split(Notice.SEPARATOR)
+            assertTrue(fields[2], fields[2].isNotEmpty() && fields[2].length <= CloudNotices.LINE)
+            assertTrue(fields[3], fields[3].isNotEmpty() && fields[3].length <= CloudNotices.LINE)
+        }
     }
 }

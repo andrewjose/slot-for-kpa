@@ -836,6 +836,7 @@ internal class CloudUi(
         val status = redact(prefs.lastStatus)
         val choices = m.conflicts.size + m.stateQuestions
         val ignored = prefs.preconditions == PreconditionProbe.IGNORED
+        val statesLeft = if (url.isEmpty()) emptyList() else states.leftAlone()
         return CloudPages.MainView(
             loading = !m.loaded,
             note = CloudUiText.pageNote(url, prefs.user, prefs.mode, m.first, choices),
@@ -853,7 +854,8 @@ internal class CloudUi(
                     (if (paused > 0) " $paused game${if (paused == 1) "" else "s"} paused (Save Backups)." else "") +
                     CloudUiText.hashedNamesNote(m.hashedNames) +
                     owed.late.joinToString("") { " " + CloudUiText.lateState(it.meta.device, it.id.stem) },
-            ),
+            ) + CloudPages.statesLeftHelp(statesLeft).let { if (it.isEmpty()) "" else "\n$it" },
+            statesLeft = statesLeft.size,
             syncing = m.syncing || CloudRuns.control.running,
             choices = choices,
             applying = applying.isNotEmpty(),

@@ -47,6 +47,7 @@ import fyi.slot.konkr.saves.cloud.StateBackupRule
 import fyi.slot.konkr.saves.cloud.StateId
 import fyi.slot.konkr.saves.cloud.StateIndex
 import fyi.slot.konkr.saves.cloud.StateLaunch
+import fyi.slot.konkr.saves.cloud.StateLeft
 import fyi.slot.konkr.saves.cloud.StateMeta
 import fyi.slot.konkr.saves.cloud.StateLayout
 import fyi.slot.konkr.saves.cloud.StateLimits
@@ -998,6 +999,7 @@ internal class CloudStatesUi(
         if (e == null) return LaunchGo.START
         var network = notes.network
         var leftMs = (prefs.launchBudgetMs - (android.os.SystemClock.elapsedRealtime() - cloudCheckStartedMs)).coerceAtLeast(0L)
+        var shown = false
         while (true) {
             val token = SyncActivity.begin(SyncWork.Listing)
             val found = try {
@@ -1005,6 +1007,7 @@ internal class CloudStatesUi(
             } finally {
                 token.end()
             }
+            if (found !is StateLaunch.UpToDate || found.otherCore != null) shown = true
             when (settle(e, game, found)) {
                 CloudPages.LaunchAnswer.RETRY -> {
                     network = true // the player asks for another try, whatever was found before
@@ -1013,6 +1016,11 @@ internal class CloudStatesUi(
                 CloudPages.LaunchAnswer.BACK -> return LaunchGo.BACK
                 else -> break
             }
+        }
+        // A state that is left alone is said once, and only where this launch has said nothing else about states.
+        if (!shown && alive()) e.leftToSay(game)?.let {
+            toast(CloudNotices.stateLeft(it.kind))
+            e.said(it)
         }
         // It didn't wait: a newer one is looked for while the game plays, and asked about at the eject.
         if (!prefs.waitBeforeLaunch && !manualMode()) background("look for a newer state") {
@@ -1281,6 +1289,8 @@ internal class CloudStatesUi(
     fun owed(): StateOwed = engine()?.owed() ?: StateOwed(emptySet(), emptySet(), emptySet(), emptyList())
 
     fun needs(): List<StateNeed> = engine()?.needs().orEmpty()
+
+    fun leftAlone(): List<StateLeft> = engine()?.leftAlone().orEmpty()
 
     /** LEAVE IT. */
     fun leave(need: StateNeed) {

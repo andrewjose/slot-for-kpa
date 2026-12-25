@@ -150,7 +150,7 @@ Paths below are under `android/app/src/main/java/fyi/slot/konkr/` unless written
 
 **Server.** New file only:
 ```
-slot-saves/_states/<Core>/<stem>.state.auto.next   StateMeta text with etag=-  (announcement, unconditional PUT)
+slot-saves/_states/<Core>/<stem>.state.auto.next   StateMeta text with etag=-  (announcement; test23: conditional PUT, If-Match or If-None-Match: *, the server answers 428 to anything else)
 ```
 The announcement ends with `install=<24 hex>` (`DeviceTag`): a SHA-256 of `ANDROID_ID` and the package name, cut to 24 digits. `ANDROID_ID` needs no permission, is per device, Android user and signing key, and stays the same when slot is installed again; only the hash leaves the device, to the player's own server. A build signed with another key, or a device after a factory reset, has another tag and is treated as another device, as before. Two devices that report the same `ANDROID_ID` (cloned firmware) would take each other's announcements for their own: the launch then does not wait for the announced state, and takes or asks about it once it is on the server. An announcement with this device's own tag is never "another device's". Without a tag (an older build) it counts as another's, as before. A withdrawn announcement holds `slot-state-next none`, which parses as none. Old builds and `prune_versions.py` ignore the name. Sidecar `slot-state-meta 1` gains an optional `disc=<n>` (from 0); `rom=` is now written for eject states too, from the identity cache only.
 
