@@ -202,3 +202,28 @@ class LibraryGamesDiscSetTest {
         assertNull(titles["content://a/2"])
     }
 }
+
+/** A zipped cart is filed by what it holds, never by ".zip" (up to test19 a GB, GBA, Neo Geo or FDS ZIP was dropped). */
+class LibraryGamesZipTest {
+    private fun parse(json: String) = LibraryCache.parse(
+        JSONArray(json),
+        coreFolder = { _, ext -> Systems.coreFolder("", ext) },
+        saveStem = { _, _, _, stem -> stem },
+    )
+
+    @Test fun anIndexThatDidNotNoteTheCartStillKeepsItsSaves() {
+        val shelves = listOf("GB" to "gb", "GBC" to "gbc", "GBA" to "gba", "NEOGEO" to "neo", "FDS" to "fds",
+            "NES" to "nes", "SNES" to "sfc", "MD" to "md", "NGP" to "ngp", "WS" to "ws")
+        for ((platform, ext) in shelves) {
+            val game = parse("""[{"uri":"content://a/1","filename":"Kirby.zip","platform":"$platform"}]""").single()
+            assertEquals(platform, ext, game.romExt)
+            assertEquals(platform, "Kirby", game.saveStem)
+            assertEquals(platform, Systems.coreFolder("", ext), game.core)
+        }
+    }
+
+    @Test fun whatTheScanSawInsideTheZipWins() {
+        val game = parse("""[{"uri":"content://a/1","filename":"Kirby.zip","rom_ext":"gb","platform":"GBC"}]""").single()
+        assertEquals("gb", game.romExt)
+    }
+}

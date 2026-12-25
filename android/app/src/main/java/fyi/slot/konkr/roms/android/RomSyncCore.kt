@@ -452,7 +452,9 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             // only a fresh list is a check (V11): after an old one the next trigger tries again
             if (listed.fresh) prefs.lastCheckMs = System.currentTimeMillis()
             // an old or incomplete list says nothing about differences: what was found before stays listed
-            if (listed.fresh && p.server?.complete == true) prefs.needsYou = p.plan.needsYou
+            if (listed.fresh && p.server?.complete == true) prefs.needsYou = p.plan.needsYou + prefs.needsYou.filter {
+                prefs.mode(it.path.substringBefore('/')) == RomMode.OFF
+            }
             sweepParts(p.folders.values)
             if (start) startTransfers(manual)
             result(n, p, listed)
@@ -486,6 +488,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             freeBytes = if (p.plan.freeBytes < 0) -1L else p.plan.freeBytes - p.plan.neededBytes,
             anyFolder = RomRuntime.romRoots(ctx).isNotEmpty(),
             needsYou = p.plan.needsYou.size,
+            allOff = serverDirs.isNotEmpty() && serverDirs.all { prefs.mode(it) == RomMode.OFF },
         )
     }
 
@@ -588,6 +591,11 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
                 { a -> a.op == RomOp.GET && p.plan.classOf(a.path) == RomClass.MISSING }
             } else {
                 { a -> a.op == RomOp.GET || a.op == RomOp.UPDATE || a.op == RomOp.PUSH }
+            }
+            val dirs = p.server?.files.orEmpty().map { it.path.substringBefore('/') }.distinct()
+                .filter { RomSystems.platformOf(it) != null }
+            if (system == null && dirs.isNotEmpty() && dirs.all { prefs.mode(it) == RomMode.OFF }) {
+                return RomHostResult(0, 0, "ROM Sync is off for every system on this device")
             }
             val acts = p.plan.actions.filter(keep)
             if (dryRun) return RomHostResult(acts.size, acts.sumOf { it.size })

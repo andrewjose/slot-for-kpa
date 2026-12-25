@@ -142,8 +142,10 @@ internal object LibraryCache {
             // B3: a PS2 or Saturn CHD has a PlayStation extension: the shelf decides, not the name.
             val platform = obj.optString("platform")
             if (platform.isNotEmpty() && Systems.coreFoldersFor(platform).isEmpty()) continue
+            // A ZIP's own extension says nothing about the cart: never file saves by it.
             val ext = obj.optString("rom_ext").lowercase()
                 .ifEmpty { filename.substringAfterLast('.', "").lowercase() }
+                .let { if (it == "zip") Systems.zippedExtension(platform) else it }
             val core = try {
                 coreFolder(uri, ext)
             } catch (e: Exception) {
@@ -585,6 +587,7 @@ internal class AndroidSaves(
         val known = library().byUri(request.uri)
         val filename = known?.filename ?: request.file
         val ext = known?.romExt ?: filename.substringAfterLast('.', "").lowercase()
+            .let { if (it == "zip") Systems.zippedExtension(request.platform) else it }
         val core = try {
             Systems.coreFolder(request.core, ext)
         } catch (e: IllegalArgumentException) {

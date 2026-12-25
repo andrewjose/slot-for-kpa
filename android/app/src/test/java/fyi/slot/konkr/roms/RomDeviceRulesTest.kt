@@ -95,7 +95,7 @@ class RomDeviceRulesTest {
 
     @Test fun modeFallsBackToSlotsOwnName() {
         val p = RomSyncPrefs(MemoryKeyValueStore())
-        assertEquals(RomMode.ON_DEMAND, p.mode("genesis"))
+        assertEquals(RomMode.OFF, p.mode("genesis"))
         p.setMode("md", RomMode.AUTO)
         assertEquals(RomMode.AUTO, p.mode("Genesis"))
         p.setMode("genesis", RomMode.OFF)

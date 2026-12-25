@@ -8,6 +8,14 @@ One save per file name, the same Polaroid slots on every device, and Set Up From
 
 **Before you update:** take a server backup, and update every device. If a game is in two All Systems folders, read the "Fixed" line under Save names first.
 
+### Fixed
+
+- **Zipped Game Boy, Game Boy Color, Game Boy Advance, Neo Geo and Disk System games now sync their saves and states.** They were left out: nothing went up at eject or Sync Now, and Save Backups said "No saves kept for this game". Open slot. and run SYNC NOW after updating.
+
+### ROM Sync
+
+- **Every system now starts Off.** Systems you set keep their setting. A system you never set is Off after the update: its games here are not updated and new ones are not offered for upload until you turn it on. Tap order: Off, On demand, Auto-sync.
+
 ### Save names and copies
 
 - **A game's save and states go by its ROM's file name wherever the file is.** The same game in two folders, moved, or on another device is one save. No more new "Name [1a2b3c4d]" names. A hack needs a file name of its own, or it shares the original's save.

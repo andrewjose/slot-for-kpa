@@ -401,7 +401,7 @@ internal class RomUi(
             RomCheckShows.ASK_FIRST_PUSH -> ui { askFirstPush(r.askFirstPush, 0) }
             RomCheckShows.NEEDS_YOU -> toast(RomUiText.needsYou(r.needsYou))
             RomCheckShows.NO_FOLDER_NOTICE -> toast(RomUiText.noFolderYet())
-            RomCheckShows.NOTHING -> toast(RomUiText.automaticNothing(true))
+            RomCheckShows.NOTHING -> toast(if (r.allOff) RomUiText.allOff() else RomUiText.automaticNothing(true))
             RomCheckShows.QUIET -> {}
         }
     }
