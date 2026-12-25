@@ -1,5 +1,6 @@
 package fyi.slot.konkr.saves.cloud
 
+import fyi.slot.konkr.saves.LibraryGame
 import java.io.File
 
 /*
@@ -24,7 +25,9 @@ internal object ProblemText {
 
     /** Not a problem at all: it is only about the moment the run happened in. */
     private val QUIET = listOf("a game is running", "a game started", "the server account changed",
-        "left for the eject", "state question waits")
+        "left for the eject", "state question waits",
+        // A state left alone on purpose: States Left Alone and the launch say it (the last one mends at the next eject).
+        "the cloud state goes with another save", "not known which save", "neither state goes with", "may be older than its save")
 
     /** It is looked at again by itself. */
     private val RETRYING = listOf("changed during", "left for the next sync", "the save changed", "changed meanwhile",
@@ -57,6 +60,38 @@ internal object ProblemText {
             why = line
         }
         return Problem(source, item, friendly(why), retrying || RETRYING.any { why.contains(it) })
+    }
+}
+
+/** Which of what the app knows belongs in the list. Kept apart from the screen code so it can be tested. */
+internal object ProblemRules {
+    /** Said elsewhere, or chosen by the player: no failure. */
+    private val CHOSEN = setOf("its sync is paused", "Share GBA Saves is on", "its save waits for your choice at the launch")
+
+    /** The other device, or its upload, is not finished: it normally arrives by itself. */
+    private val ON_ITS_WAY = setOf("another device has not sent its state yet", "the cloud state has no description yet")
+
+    /** A downloaded game still waiting for its save or state. [soon]: slot looks again by itself shortly. */
+    fun wanted(title: String, why: String, soon: Boolean): Problem? =
+        if (why in CHOSEN) null else Problem(ProblemSource.WAIT, title, "Save: $why", soon || why in ON_ITS_WAY)
+
+    /** A failed ROM Sync item. One the player cancelled is not reported. */
+    fun romFailed(path: String, error: String?, retriesItself: Boolean): Problem? =
+        if (error == "Cancelled") null
+        else Problem(ProblemSource.ROM, path, "ROM transfer failed: ${error ?: "no reason given"}", retriesItself)
+
+    /**
+     * True for a save or state entry whose game is no longer in the library, or is paused: no run looks at it again,
+     * so nothing else would close it. An empty library says nothing (it was not read).
+     */
+    fun gone(games: List<LibraryGame>, paused: (LibraryGame) -> Boolean): (Problem) -> Boolean {
+        if (games.isEmpty()) return { false }
+        val live = games.filterNot(paused)
+        // An entry is named after the game, its save file ("core/stem.ext") or, for a failed listing, the core.
+        val names = live.mapTo(HashSet()) { it.title }
+        games.forEach { names.add(it.core) }
+        val saves = live.mapTo(HashSet()) { "${it.core}/${it.saveStem}" }
+        return { p -> p.item != "Sync" && p.item !in names && p.item.substringBeforeLast('.') !in saves }
     }
 }
 
@@ -97,6 +132,25 @@ internal class ProblemLedger(private val file: File) {
             e.last = now
         }
         entries.values.removeAll { !it.open && now - it.last > KEEP_CLOSED_MS }
+        save()
+    }
+
+    /** Closes the entries of [sources] that [gone] names ([ProblemRules.gone]). */
+    @Synchronized
+    fun close(sources: Set<ProblemSource>, now: Long, gone: (Problem) -> Boolean) {
+        var changed = false
+        for (e in entries.values) if (e.open && e.p.source in sources && gone(e.p)) {
+            e.open = false
+            e.last = now
+            changed = true
+        }
+        if (changed) save()
+    }
+
+    /** Another server or account: none of this is about it. */
+    @Synchronized
+    fun clear() {
+        entries.clear()
         save()
     }
 

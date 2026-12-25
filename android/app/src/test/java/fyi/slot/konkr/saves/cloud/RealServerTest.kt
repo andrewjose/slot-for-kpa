@@ -8,6 +8,7 @@ import fyi.slot.konkr.saves.SaveIndex
 import fyi.slot.konkr.saves.SaveLocation
 import fyi.slot.konkr.saves.SaveLocationKind
 import fyi.slot.konkr.saves.SaveRestore
+import fyi.slot.konkr.saves.sha256Hex
 import fyi.slot.konkr.saves.testutil.FakeLocator
 import fyi.slot.konkr.saves.testutil.MemorySaveStore
 import fyi.slot.konkr.saves.testutil.testGame
@@ -42,17 +43,22 @@ class RealServerTest {
         .map { File(it, "tools/save-server/save_server.py") }
         .firstOrNull { it.isFile }
 
+    /** Skips where a tool is missing; in CI that is a failure, so the test can't go quietly unrun. */
+    private fun need(what: String, there: Boolean) {
+        if (System.getenv("CI").isNullOrEmpty()) assumeTrue(what, there) else assertTrue(what, there)
+    }
+
     /** Starts the server on a free port and returns its URL. */
     private fun serve(root: File): String {
         val script = script()
-        assumeTrue("save_server.py not found", script != null)
+        need("save_server.py not found", script != null)
         val started = runCatching {
             ProcessBuilder(
                 "python3", "-u", script!!.path, root.path,
                 "--port", "0", "--user", "test", "--password", "secret", "--no-roms",
-            ).redirectErrorStream(true).start()
+            ).redirectErrorStream(true).apply { environment()["LC_ALL"] = "C.UTF-8" }.start()
         }.getOrNull()
-        assumeTrue("python3 not available", started != null)
+        need("python3 not available", started != null)
         process = started
         val lines = LinkedBlockingQueue<String>()
         // Read to the end, so a full pipe never stops the server.
@@ -94,6 +100,7 @@ class RealServerTest {
             local.states["${game.core}/${game.saveStem}"] = state.toByteArray()
             local.mtimes["${game.core}/${game.saveStem}"] = System.currentTimeMillis()
             states.noteEject(game, true)
+            assertTrue("announced", states.announce(game))
             return states.pushAfterExit(game, true)
         }
 
@@ -119,6 +126,8 @@ class RealServerTest {
         val sent = a.eject(game, "STATE-1")
         assertEquals(emptyList<String>(), sent.errors)
         assertEquals(listOf(stem), sent.pushed)
+        val note = StateLayout.next(game.core, stem)
+        assertTrue(onServer(note)!!.contains(sha256Hex("STATE-1".toByteArray()))) // created
 
         b.syncSaves()
         assertEquals("SAVE-1", String(b.folder.bytes(path)!!))
@@ -133,6 +142,8 @@ class RealServerTest {
         assertEquals("SAVE-2", onServer("slot-saves/$path"))
         b.local.saves["${game.core}/$stem"] = "SAVE-2".toByteArray()
         assertEquals(emptyList<String>(), b.eject(game, "STATE-2").errors)
+        assertTrue(onServer(note)!!.contains(sha256Hex("STATE-2".toByteArray()))) // replaced under its ETag
+        assertEquals("STATE-2", onServer(StateLayout.file(game.core, stem)))
         a.syncSaves()
         assertEquals("SAVE-2", String(a.folder.bytes(path)!!))
     }

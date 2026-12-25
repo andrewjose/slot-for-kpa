@@ -1067,6 +1067,7 @@ internal class CloudUi(
                     val done = reset.finish {
                         marks.clearAll() // stale marks and offers described the old server too
                         known.clearAll()
+                        problems.clear() // the old server's failures
                         val cleared = saves.index.clearCloudBases()
                         if (!saves.index.flush()) throw java.io.IOException("the save index can't be written")
                         Log.i(TAG, "Cloud saves: account changed, $cleared sync records reset")
@@ -2346,15 +2347,15 @@ internal class CloudUi(
             val t = CloudPages.waitText(it)
             val later = it is WaitItem.Need && it.need.kind == StateNeedKind.HELD
             Problem(ProblemSource.WAIT, it.game.title, "${t.kind}: ${t.why}", later)
-        } + wantedList.filter { it.second.why != "its sync is paused" }.map { (_, o) ->
-            Problem(ProblemSource.WAIT, o.title, "Save: ${o.why}", o.soon)
-        }
+        } + wantedList.mapNotNull { (_, o) -> ProblemRules.wanted(o.title, o.why, o.soon) }
         problems.update(ProblemSource.WAIT, wait, now) { true }
         val clock = prefs.clockWarning
         val clockListed = waiting.any { it is WaitItem.Need && it.need.kind == StateNeedKind.CLOCK_OFF }
         problems.update(ProblemSource.CLOCK,
             if (clock.isEmpty() || clockListed) emptyList() else listOf(Problem(ProblemSource.CLOCK, "Clock", clock)), now) { true }
         library?.let { index ->
+            problems.close(setOf(ProblemSource.SAVE, ProblemSource.STATE), now,
+                ProblemRules.gone(index.games) { prefs.isPaused(it.core, it.saveStem) })
             problems.update(ProblemSource.NAME, index.games.filter {
                 CloudLayout.whyLeftOut(it.core, it.saveStem) != null
             }.map {
@@ -2364,9 +2365,9 @@ internal class CloudUi(
             }, now) { true }
         }
         val raw = activity.getSharedPreferences(RomRuntime.PREFS_FILE, Context.MODE_PRIVATE)
-        val roms = RomRuntime.queue(activity).snapshot().filter { it.state == RomQState.FAILED }.map {
+        val roms = RomRuntime.queue(activity).snapshot().filter { it.state == RomQState.FAILED }.mapNotNull {
             val again = it.error?.startsWith(RomQueue.NETWORK_ERROR) == true && it.autoRetries < RomQueue.MAX_AUTO_RETRIES
-            Problem(ProblemSource.ROM, it.path, "ROM transfer failed: ${it.error ?: "no reason given"}", again)
+            ProblemRules.romFailed(it.path, it.error, again)
         } + RomSyncPrefs(SharedPrefsStore(raw)).needsYou.map { Problem(ProblemSource.ROM, it.path, it.reason) }
         problems.update(ProblemSource.ROM, roms, now) { true }
     }
