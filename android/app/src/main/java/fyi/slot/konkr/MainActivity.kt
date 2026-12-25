@@ -223,6 +223,7 @@ open class MainActivity : Activity() {
     external fun nativeAudioSpeedPermille(): Int
     // 0 muted, 1 Android stretch, 2 raised pitch, 3 slot's stretch. True: mode 3 overran.
     external fun nativeFastAudioMode(mode: Int): Boolean
+    external fun nativeFfAudioState(): Int
     external fun nativeReadAudioInto(samples: ShortArray): Int
     external fun nativePollMessage(): String?
     external fun nativePollRaNotice(): String?
@@ -2605,6 +2606,7 @@ open class MainActivity : Activity() {
             // Slot's own stretch stands in for Android's until it cannot keep up.
             var slotStretchOverran = false
             var slotStretching = false
+            val ffBurst = FfAudioBurst()
             var observedUnderruns = 0
             var audioProbeAt = 0L
             var emptyAudioReads = 0
@@ -2640,6 +2642,8 @@ open class MainActivity : Activity() {
                         continue
                     }
                     val lowLatency = nativeAudioSpeedPermille() <= 1000
+                    // Fast Forward just ended: say what became of its sound, before the track is replaced.
+                    if (lowLatency) ffBurst.finish()?.let { Log.i(TAG, it) }
                     if (player == null || rate != wanted || lowLatency != playerLowLatency) {
                         player?.release()
                         val minBytes = AudioTrack.getMinBufferSize(
@@ -2763,6 +2767,7 @@ open class MainActivity : Activity() {
                         throw IllegalStateException("Invalid native PCM read count: $sampleCount")
                     }
                     EmulationDiagnostics.audio(samples, sampleCount)
+                    if (speed > 1000) ffBurst.read(speed, nativeFfAudioState(), samples, sampleCount)
                     if (sampleCount == 0) {
                         emptyAudioReads++
                         // Event-driven wakeup instead of sleeping blindly for 8ms:
@@ -2839,6 +2844,7 @@ open class MainActivity : Activity() {
                     // Sampling after each successful PCM submission is
                     // diagnostic only. No changed writes, latency or clock.
                     val outputHead = track.playbackHeadPosition.toLong() and 0xffffffffL
+                    if (speed > 1000) ffBurst.wrote(written, outputHead)
                     val outputDepth = (submittedFramesSinceTrackCreate - outputHead)
                         .coerceIn(0L, audioBufferBytes.toLong() / 4L)
                     minimumOutputFrames = minOf(minimumOutputFrames, outputDepth)

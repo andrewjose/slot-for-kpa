@@ -5,6 +5,14 @@ A and B are two devices. Use games you can afford to lose for parts 1 to 3.
 If a step goes wrong, write down its number and what the screen said.
 
 
+NEW IN TEST22
+
+[ ] F1. Leave the Debug Log on (the default). Play a NES game, Fast Forward for a few seconds,
+        let go. If the sound was missing, do NOT touch the Fast Forward Sound
+        switch yet: Save Log (or send a debug report) first, note the time and
+        whether it was right after starting the game or after waking the device.
+
+
 NEW IN TEST21
 
 Use games you can afford to lose. Update and restart save_server.py on the PC
