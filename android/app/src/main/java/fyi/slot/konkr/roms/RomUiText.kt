@@ -94,7 +94,7 @@ internal object RomUiText {
     }
 
     /** A system row's values, in the order left / right and A step through them ([nextMode]). */
-    val MODES = listOf(RomMode.AUTO, RomMode.ON_DEMAND, RomMode.OFF)
+    val MODES = listOf(RomMode.OFF, RomMode.ON_DEMAND, RomMode.AUTO)
 
     /** The note of a system row: `212 on server · 180 here · 3 new here` (the last part only when there are new files). */
     fun systemNote(r: RomSystemRow): String {
@@ -292,6 +292,9 @@ internal object RomUiText {
     fun automaticNothing(listingOk: Boolean): String =
         if (listingOk) wire("N", "Nothing to transfer")
         else wire("N", "Server list is out of date", "Only safe downloads were planned")
+
+    /** Check Now with no system turned on. */
+    fun allOff(): String = wire("N", "Every system is Off", "Turn one on in Sync Settings")
 
     /** Server Library: Cancel on the running file (ServerLibraryActivity). */
     fun cancelledFile(): String = wire("N", "File cancelled", "Its part is kept 7 days and resumes")

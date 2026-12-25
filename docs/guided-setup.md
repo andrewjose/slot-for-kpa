@@ -38,7 +38,8 @@ queue. It adds no sync or save rules.
 - **Stored:** only "declined", "finished" and your answer to step 4. The password goes into Cloud Saves' private
   preferences and nowhere else; a stored one is never put back into the form.
 - **Trade-off:** *Everything* sets every system to Auto-sync, and that stays after the setup. *Games I have saves
-  for* leaves systems On demand, so new games wait until you ask.
+  for* leaves every system as it was (Off on a fresh install), so nothing else is fetched, updated or uploaded until
+  you turn a system on.
 
 ## Deep technical
 

@@ -44,6 +44,8 @@ class RomUiTextTest {
         // Every system starts Off.
         assertEquals(RomMode.OFF, RomUiText.defaultMode("PSX"))
         assertEquals(RomMode.OFF, RomUiText.defaultMode("gamecube"))
+        // A system row steps in the order a tap cycles.
+        assertEquals(RomUiText.MODES.map { RomUiText.nextMode(it) }, RomUiText.MODES.drop(1) + RomUiText.MODES.take(1))
         for (m in RomMode.values()) assertEquals(m, RomUiText.parseMode(RomUiText.modeWire(m)))
         val prefs = RomSyncPrefs(MemoryKeyValueStore())
         assertEquals(RomMode.OFF, prefs.mode("PSX"))

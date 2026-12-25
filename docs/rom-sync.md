@@ -71,7 +71,7 @@ To keep, for example, PS2 off the KPA without touching it: in your ROM folder on
 ## Why these choices (trade-offs)
 - *Create-only PUT, no MOVE/DELETE:* it makes the server safe by construction and removes the need for version history of ROMs, at the cost of "edit a ROM on the PC" being a replace on the PC side (devices then see an update).
 - *`samp1` instead of a full hash for big files:* the first scan of a large library takes minutes instead of hours. Cost: the known blind spot above.
-- *Pull by default (On demand):* a handheld never fills its SD card unprompted.
+- *Nothing by default (Off; On demand once turned on):* a handheld never fills its SD card unprompted.
 - *Server groups units:* one place defines what a "game" is; the device only needs the rule for its own local files.
 
 ## Reading order for the code

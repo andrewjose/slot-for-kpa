@@ -587,6 +587,7 @@ internal class AndroidSaves(
         val known = library().byUri(request.uri)
         val filename = known?.filename ?: request.file
         val ext = known?.romExt ?: filename.substringAfterLast('.', "").lowercase()
+            .let { if (it == "zip") Systems.zippedExtension(request.platform) else it }
         val core = try {
             Systems.coreFolder(request.core, ext)
         } catch (e: IllegalArgumentException) {

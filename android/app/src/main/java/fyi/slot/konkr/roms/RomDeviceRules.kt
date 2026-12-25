@@ -176,6 +176,8 @@ internal class RomPassResult(
     val anyFolder: Boolean = true,
     /** Games left alone because they differ here and on the server. */
     val needsYou: Int = 0,
+    /** Every system the server has is Off. */
+    val allOff: Boolean = false,
 ) {
     /** What [RomAutoPolicy] is told: a pass that only had an old listing did not get through. */
     fun policyResult(): RomAutoPolicy.Result = when {
