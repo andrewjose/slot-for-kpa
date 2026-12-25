@@ -64,7 +64,7 @@ DEVICE_RE = re.compile(r"^[A-Za-z0-9._-](?:[A-Za-z0-9._ -]{0,38}[A-Za-z0-9._-])?
 REQUESTS_MAX = 200            # queued requests per device (else 507)
 REQUEST_BODY_MAX = 16 * 1024  # one POST body
 REQUESTS_FILE_MAX = 1 << 20   # a device's PUT that clears entries
-REQUEST_OPS = ("get", "missing", "sync")
+REQUEST_OPS = ("get", "missing", "sync", "report")
 PAGE_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'"
 # resumable PUT (10.6)
 UPLOAD_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
@@ -1613,7 +1613,7 @@ def _clean_request(obj, default_from):
         raise HttpError(400, "the body must be one JSON object")
     op = obj.get("op")
     if op not in REQUEST_OPS:
-        raise HttpError(400, "unknown op (use get, missing or sync)")
+        raise HttpError(400, "unknown op (use get, missing, sync or report)")
     args = obj.get("args", {})
     if not isinstance(args, dict):
         raise HttpError(400, "args must be an object")
@@ -1629,6 +1629,10 @@ def _clean_request(obj, default_from):
         if not isinstance(sysname, str) or not sysname.strip() or len(sysname) > 200:
             raise HttpError(400, "sync needs args.system")
         clean = {"system": sysname}
+    elif op == "report":  # status and, unless args.logs is false, the Debug Log
+        if not isinstance(args.get("logs", True), bool):
+            raise HttpError(400, "args.logs must be true or false")
+        clean = {"logs": args.get("logs", True)}
     else:
         sysname = args.get("system")
         if sysname is not None and (not isinstance(sysname, str) or len(sysname) > 200):

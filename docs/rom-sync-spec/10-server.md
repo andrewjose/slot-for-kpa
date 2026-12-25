@@ -132,10 +132,12 @@ File format (UTF-8 JSON):
     "yes": false, "dry_run": false, "from": "pc-cli", "at": "2026-12-18T17:01:02Z", "note": ""}
  ]}
 ```
-- `op` is `get`, `missing` or `sync`. `args`: `get` -> `{"query": str, "all": bool}`; `missing` -> `{"system": str|null}`; `sync` -> `{"system": str}`. `yes` = run without asking on the device (D9). `dry_run` = only report the plan in the device status.
+- `op` is `get`, `missing`, `sync` or `report`. `args`: `get` -> `{"query": str, "all": bool}`; `missing` -> `{"system": str|null}`; `sync` -> `{"system": str}`; `report` -> `{"logs": bool}` (default true; a non-boolean is 400). `yes` = run without asking on the device (D9). `dry_run` = only report the plan in the device status.
 - **Append** (callers): `POST /slot-roms/_requests/<device>.json` with one request object (no `id`, `at`; the server sets them, `from` defaults to the auth user). The server appends under `LOCK`, creating the file if needed, and answers **201** with `{"id": "…"}` and the file's new ETag. Limits: 200 queued requests per device (else 507), body at most 16 KiB, unknown `op` -> 400.
 - **Clear** (the device): `PUT` of the whole file with `If-Match: <etag>`. The server accepts it only if the new `requests` list is the old list with some entries removed, in the same order and unchanged (else **409** "the queue may only lose entries"). 412 on a stale ETag: the device re-reads and retries.
 - `POST` is accepted only on these paths; every other POST stays 405.
+- **`report`** (status and Debug Log, for debugging from the PC). The device answers only if Sync Settings > Answer Debug Requests is on. It writes, under `slot-saves/_logs/<device>/` (the device name as used for `_devices/`): `slot-log.txt`, `slot-log.1.txt` (both only when `logs` is true, the second only if it exists), then **`status.json` last**, whose `request_id` tells the caller that the answer is complete. The names are fixed and each answer replaces them. These are ordinary files under `slot-saves/`: the server needs no extra code, and the usual precondition rule applies (`If-Match`, or `If-None-Match: *` to create). Passwords and server names are masked by the device; game file names are not. Anyone with a login on the server can read them.
+- A server without this op answers 400: copy the new `save_server.py` over the live one and restart it.
 
 ## 9. Device status: `slot-roms/_devices/<device>/roms-status.json`
 Written by the device with an unconditional PUT (MKCOL the folder first) at every state change and at most every 10 s while transferring. Schema in `40-app.md` section 9. The server only stores it; the HTML page and the CLI read it.
