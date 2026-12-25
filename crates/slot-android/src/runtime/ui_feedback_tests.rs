@@ -1864,6 +1864,56 @@ fn r1_on_the_select_menu_asks_android_to_rescrape_the_selected_games_label() {
 }
 
 #[test]
+fn l1_on_the_select_menu_asks_android_to_delete_the_selected_game() {
+    let _actions = lock_ui_actions();
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    // Launcher shelves (PSP) have files to delete as well.
+    for (platform, uri, shelf) in [
+        (Platform::Snes, "content://roms/doc/Game.sfc", "SNES"),
+        (Platform::Psp, "content://roms/doc/Game.iso", "PSP"),
+    ] {
+        open_picker_on(&mut engine, picker_test_cart(platform, uri, None));
+        DELETE_ROM_REQUEST.lock().unwrap().take();
+        UI_ACTION.lock().unwrap().clear();
+        engine.handle(Input::Key(102, true));
+        engine.handle(Input::Key(102, false));
+        let payload = DELETE_ROM_REQUEST.lock().unwrap().take().expect("payload set");
+        let json: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(json["uri"], uri);
+        assert_eq!(json["platform"], shelf);
+        assert_eq!(UI_ACTION.lock().unwrap().iter().filter(|a| **a == DELETE_ROM_ACTION).count(), 1);
+        // The menu goes away, and a second press while it does asks nothing.
+        assert!(engine.picker.as_ref().unwrap().closing());
+        DELETE_ROM_REQUEST.lock().unwrap().take();
+        UI_ACTION.lock().unwrap().clear();
+        engine.handle(Input::Key(102, true));
+        engine.handle(Input::Key(102, false));
+        assert!(DELETE_ROM_REQUEST.lock().unwrap().is_none());
+        assert!(UI_ACTION.lock().unwrap().is_empty());
+        // Rust deletes nothing: the cart is still there.
+        assert_eq!(engine.shelves[0].carts.len(), 1);
+    }
+}
+
+#[test]
+fn l1_on_the_shelf_still_changes_the_system() {
+    let _actions = lock_ui_actions();
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.active = 1;
+    engine.shelves[0].carts = vec![picker_test_cart(Platform::Gba, "content://roms/doc/A.gba", None)];
+    engine.shelves[1].carts = vec![picker_test_cart(Platform::Gbc, "content://roms/doc/B.gbc", None)];
+    DELETE_ROM_REQUEST.lock().unwrap().take();
+    UI_ACTION.lock().unwrap().clear();
+    engine.handle(Input::Key(102, true));
+    engine.handle(Input::Key(102, false));
+    assert_eq!(engine.active, 0);
+    assert!(DELETE_ROM_REQUEST.lock().unwrap().is_none());
+    assert!(!UI_ACTION.lock().unwrap().contains(&DELETE_ROM_ACTION));
+}
+
+#[test]
 fn the_x_hint_shows_whether_the_file_name_band_is_on() {
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
