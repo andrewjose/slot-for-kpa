@@ -148,3 +148,24 @@ The Cloud Saves page shows `STATES LEFT ALONE: <n>, see Help`; Help names up to 
 **Technical.** An entry is told once (`take()`). A "retrying" one (`DavFailure.transient`, 412, "changed during ...") shows only when it was seen again 24 h or more after it first was. An entry is closed only by evidence: save entries by that item being transferred or a clean full run, state entries by the game's state being looked at to the end without the line, standing sources by the next snapshot. Closed entries are kept 30 days so a permanent one that returns (also after a restart) is not told again; it is still listed.
 
 Not covered: a ROM Sync check that fails before it queues anything; ROM Sync items when cloud saves are not set up (the list lives on the Cloud Saves page); failures in the launch-time prefetch and check (they have their own notices, and the next full run records what is left); a failure while slot is not running is listed the next time it runs.
+
+## Sync review fixes (test23)
+
+**For players**
+- Manual save states (Polaroids) synced from another device now load in Game Boy games.
+- Restore Autosave no longer loses the file it is restoring from.
+- ROM Sync no longer leaves a red icon for a file that turned up on the device after the check.
+- A game that slot cannot sync now says why in Cloud Saves, and so does a save state it has to leave alone.
+
+**For engineers**
+- Gambatte appends optional cartridge ("Sachen") fields to its save states. A state exported without them did not load; they are now added both when a state is adopted and when it is loaded, so files already synced work unchanged.
+- The backup pruner treats `*.part` files as leftovers; the one a restore is reading from is now excluded.
+- A download whose target already exists is now "done" if the content hash matches, otherwise it goes back to planning. Failed queue rows that a newer check shows as settled are dropped.
+- "Why is this game not synced" is one function, used by the log, the Didn't Sync list and the debug report.
+- `RealServerTest` runs the client's uploads against `tools/save-server/save_server.py` on localhost (skipped without python3).
+
+**Deep technical**
+- `game.rs`: `current_layout(which, state)` = `add_sachen` for Gambatte, applied in `adopt_retroarch_manual_states` and `load_manual`.
+- `AutosaveBackups.restoring` guards the sweep. `RomTransfer.alreadyThere()` returns Done or Replan; `RomQueue.add(item, planStarted)`, `RomQueue.dropSettled(paths)`.
+- `CloudLayout.whyLeftOut(core, stem)`; `StateLeftKind.NO_DESCRIPTION` (`said-nodesc`) after 10 minutes, measured on the server's clock.
+- `tools/slot-roms/slot_roms.py` `check_device()` refuses a near-miss spelling of a known device name and warns on an unknown one. The copy installed on the PC has to be updated separately.
