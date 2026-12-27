@@ -93,3 +93,43 @@ decide later steps, the Debug Log now records how long each part takes (counts a
 - **Known limits:** memos are lost when the app process ends; whether the earlier one-second retry loop is gone is not
   proven by any log.
 - **Tests:** `LabelPassGateTest`, `LabelTimingTest`, `ArtCatalogsDatTest`, `DiscLabelsStateTest`, `HomeCartLabelsTest`.
+
+## Interrupted, offline and busy downloads (3.3.0-test25)
+
+Not tried on a device.
+
+**For players.** Leaving slot while a label downloads no longer marks that game as having no label. Waking the device
+before the network is ready no longer pushes the next try minutes away. A busy label server is asked again within
+seconds. A PlayStation-style game whose cover site is failing gets the box from the second source instead.
+
+A game already marked "no label" by the old interrupted-download fault is still marked. Rescrape label (or Redo All
+Labels) asks again.
+
+**Engineer level.** Four faults seen in device logs:
+- *Cancellation read as absence.* A cut-off download returned "nothing", which the code after it recorded as a permanent
+  miss. Each item now carries a latching cancellation flag, checked before anything is recorded.
+- *Connectivity counted as server failure.* DNS and routing errors are now their own class: a short, capped wait that
+  leaves the server's backoff alone, ended early by foreground or a network callback.
+- *Backoff too slow for "busy".* 429 and 5xx now wait 10 s, 30 s, then 1, 5, 15 and 30 minutes (longer if
+  `Retry-After` says so). Timeouts keep the old ladder.
+- *Fallback only on 404.* The second source was asked only when the first said "I don't have it", not when it failed.
+
+**Technical.**
+- `StopLatch` wraps `shouldContinue` per item (and per rescrape request): once false, it stays false.
+  `LabelOutcome.settle(outcome, trouble, stopped)` turns `NOT_FOUND` / `INVALID_ARTWORK` into `INTERRUPTED` (or
+  `NETWORK_ERROR` when a server or network failure was noted), and a retryable outcome without such a failure into
+  `INTERRUPTED`, so no retry is spent.
+- `LabelNet.Trouble(retryAfterMs, offline, busy)`. Offline: `UnknownHostException`, `NoRouteToHostException`,
+  `ENETUNREACH`, `ENETDOWN`, "Software caused connection abort". Offline waits 10, 30, then 60 s
+  (`AutoLabelRetryPolicy.outage`; the list cooldowns in `ArtCatalogs` / `LaunchBoxArt` wait 10 s).
+  `offlineBack()` runs on a pass started by `FOREGROUND`, `NETWORK_SEEN` or `NETWORK_BACK`.
+- `LabelPassGate.ended(..., offline)`: after a pass that met no network one `NETWORK_SEEN` may start a pass before the
+  due time (once per offline streak, so callback bursts can't loop).
+- Timers (`next_ms=-1` with work left): a pass deferred for an unvalidated network now rechecks after 60 s; a closed
+  ScreenScraper window (refused request, one hour) now reports waiting carts with a timer for its end. `next_ms=-1`
+  after leaving the screen is expected: `onResume` starts the next pass.
+- `DiscLabels`: a libretro failure (box list or cover) asks `LaunchBoxArt.box`. A box saved that way is final, like any
+  saved label (Rescrape label asks libretro first again). If LaunchBox has none, the disc stays retryable, never
+  `NOT_FOUND`. The other engines were left as they are: ScreenScraper's only alternative is a guess by name (another
+  game's label), and the cartridge passes already try their second source when the first fails.
+- **Tests:** `LabelOutcomeTest`, `LabelPassGateTest`, `LabelNetTest`.

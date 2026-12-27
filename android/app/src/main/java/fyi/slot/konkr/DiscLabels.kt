@@ -79,6 +79,8 @@ internal object DiscLabels {
 
     internal fun networkBack(nowMs: Long) = retry.networkBack(nowMs)
 
+    internal fun offlineBack(nowMs: Long) = retry.offlineBack(nowMs)
+
     @Volatile private var waitMs = 0L
 
     /** How long until a disc is due again, after [fill] said more are waiting. */
@@ -424,6 +426,8 @@ internal object DiscLabels {
         for (disc in due) {
             if (!shouldContinue() || done >= MAX_PER_PASS) break
             done++
+            @Suppress("NAME_SHADOWING")
+            val shouldContinue = StopLatch(shouldContinue)
             var outcome = "NOT_FOUND"
             LabelNet.take()
             try {
@@ -474,33 +478,38 @@ internal object DiscLabels {
                     if (!shouldContinue()) { outcome = "INTERRUPTED"; break }
                 }
                 if (png == null) {
+                    // libretro-thumbnails, else LaunchBox's box (Andrew, 2026-11-29): also
+                    // when libretro failed. A LaunchBox box saved then is kept.
                     val boxes = ArtCatalogs.boxArts(context, disc.platform, shouldContinue)
-                    if (boxes == null) {
-                        outcome = "NETWORK_ERROR"
-                        continue
-                    }
-                    name = chosen(disc) {
-                        val pick = choose(context, disc, boxes, shouldContinue)
-                        // Without the Redump list the pick is by file name only: asked again.
-                        val byCode = disc.platform == Systems.PSX || disc.platform == Systems.PS2
-                        pick to (shouldContinue() && (!byCode ||
-                            ArtCatalogs.dat(context, disc.platform, shouldContinue) != null))
-                    }
-                    png = name?.let { LabelTiming.time(LabelTiming.Kind.SOURCE) { cover(disc.platform, it, shouldContinue) } }
-                    japanese = name?.contains("(Japan", ignoreCase = true) == true
-                    if (png == null) {
-                        // libretro has no box close enough: LaunchBox's
-                        // (Andrew, 2026-11-29).
-                        if (!shouldContinue()) { outcome = "INTERRUPTED"; break }
+                    class Cover(val png: ByteArray, val name: String, val japanese: Boolean)
+                    val found = LabelOutcome.withFallback(shouldContinue, {
+                        checkNotNull(boxes) { "Box art list unavailable" }
+                        val pickedName = chosen(disc) {
+                            val pick = choose(context, disc, boxes, shouldContinue)
+                            // Without the Redump list the pick is by file name only: asked again.
+                            val byCode = disc.platform == Systems.PSX || disc.platform == Systems.PS2
+                            pick to (shouldContinue() && (!byCode ||
+                                ArtCatalogs.dat(context, disc.platform, shouldContinue) != null))
+                        }
+                        pickedName?.let { picked ->
+                            LabelTiming.time(LabelTiming.Kind.SOURCE) {
+                                cover(disc.platform, picked, shouldContinue)
+                            }?.let { Cover(it, picked, picked.contains("(Japan", ignoreCase = true)) }
+                        }
+                    }, {
                         LabelTiming.time(LabelTiming.Kind.SOURCE) {
                             LaunchBoxArt.box(context, disc.platform, fileName, shouldContinue)
                         }?.let { box ->
-                            if (isImage(box.bytes)) {
-                                png = shrink(box.bytes)
-                                name = box.name
-                                japanese = box.japanese
-                            }
+                            if (!isImage(box.bytes)) null
+                            else shrink(box.bytes)?.let { Cover(it, box.name, box.japanese) }
                         }
+                    }, { error -> Log.w(TAG, "libretro cover unavailable for ${fileName.take(60)}", error) })
+                    png = found.value?.png
+                    name = found.value?.name
+                    japanese = found.value?.japanese == true
+                    if (found.value == null && found.primaryFailed) {
+                        outcome = "NETWORK_ERROR"
+                        continue
                     }
                 }
                 val label = png ?: continue
@@ -525,8 +534,8 @@ internal object DiscLabels {
                 Log.w(TAG, "Disc label deferred for ${disc.title.take(80)}", error)
             } finally {
                 val trouble = LabelNet.take()
-                // A failed server is not a disc without a cover.
-                if (trouble != null && outcome == "NOT_FOUND") outcome = "NETWORK_ERROR"
+                // Cut short or a failed server: never a disc without a cover.
+                outcome = LabelOutcome.settle(outcome, trouble, shouldContinue.stopped)
                 when (outcome) {
                     "SAVED", "EXISTS" -> retry.finished(disc.uri)
                     "NOT_FOUND" -> {

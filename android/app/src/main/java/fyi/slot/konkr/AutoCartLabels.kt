@@ -64,7 +64,19 @@ internal object AutoCartLabels {
         ArtCatalogs.networkBack()
         LaunchBoxArt.networkBack()
     }
+
+    /** What found no network is tried now. Label worker only. */
+    fun offlineBack() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        retry.offlineBack(now)
+        HomeCartLabels.offlineBack(now)
+        DiscLabels.offlineBack(now)
+        ArtCatalogs.offlineBack()
+        LaunchBoxArt.offlineBack()
+    }
     private const val INDEX_KEY = "@official-art-index"
+    /** What last kept the older set's index away: a later pass waiting on it notes the same kind. */
+    private var lastIndexTrouble: LabelNet.Trouble? = null
     private var savedTotal = 0
     @Volatile private var batchDelayMs = NEXT_BATCH_MS
 
@@ -164,7 +176,7 @@ internal object AutoCartLabels {
     }
 
     /** What a prefetch's own thread met, per cart, until the cart's turn. */
-    private val preTrouble = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val preTrouble = java.util.concurrent.ConcurrentHashMap<String, LabelNet.Trouble>()
 
     /** Set by guessScan when the official names couldn't be had (retry). */
     private var guessUnavailable = false
@@ -299,14 +311,16 @@ internal object AutoCartLabels {
         // in ours, so an outage there never holds back the labels we have.
         var indexTried = false
         // What kept the index away, noted again for every cart that needed it.
-        var indexTrouble: Long? = null
+        var indexTrouble: LabelNet.Trouble? = null
         var cachedIndex: JSONObject? = null
-        fun officialIndex(): JSONObject? {
+        fun officialIndex(shouldContinue: () -> Boolean): JSONObject? {
             if (indexTried) return cachedIndex.also { indexTrouble?.let(LabelNet::failed) }
             indexTried = true
             val asked = android.os.SystemClock.elapsedRealtime()
             if (!retry.ready(INDEX_KEY, asked)) {
-                indexTrouble = retry.waitMs(INDEX_KEY, asked).also(LabelNet::failed)
+                val met = (lastIndexTrouble ?: LabelNet.Trouble()).copy(retryAfterMs = retry.waitMs(INDEX_KEY, asked))
+                indexTrouble = met
+                LabelNet.failed(met)
                 return null
             }
             val loaded = LabelTiming.time(LabelTiming.Kind.SOURCE) {
@@ -318,8 +332,11 @@ internal object AutoCartLabels {
                 Log.i(TAG, "Official art index ready: CRC entries=${loaded.length()}")
             } else if (shouldContinue()) {
                 indexTrouble = LabelNet.peek()
+                lastIndexTrouble = indexTrouble
                 val at = android.os.SystemClock.elapsedRealtime()
                 indexTrouble?.let { retry.outage(INDEX_KEY, at, it) } ?: retry.transient(INDEX_KEY, at)
+            } else {
+                indexTried = false // Cut short: the next pass asks again.
             }
             return loaded
         }
@@ -352,6 +369,8 @@ internal object AutoCartLabels {
                 pre.putAll(prefetch(context, due.subList(i, prefetchedUntil), shouldContinue))
                 if (!shouldContinue()) break
             }
+            @Suppress("NAME_SHADOWING")
+            val shouldContinue = StopLatch(shouldContinue)
             var outcome = "NOT_FOUND"
             // Found by the game's name, not this cart's own checksum.
             var nameMatched = false
@@ -373,7 +392,7 @@ internal object AutoCartLabels {
                 }
                 if (bytes == null) {
                     attempted++
-                    val index = officialIndex()
+                    val index = officialIndex(shouldContinue)
                     if (index == null) {
                         // slot.'s set is out of reach: our own set may still
                         // know the game this cart most likely is.
@@ -388,7 +407,7 @@ internal object AutoCartLabels {
                     }
                 }
                 if (bytes == null) {
-                    val index = officialIndex() ?: continue
+                    val index = officialIndex(shouldContinue) ?: continue
                     val direct = OfficialArtResolver.artPath(index, rom.platform, crc.hex)
                     // Kotlin getOrPut() re-invokes the initializer when it returns
                     // null. Preserve null failures within THIS pass explicitly,
@@ -398,6 +417,7 @@ internal object AutoCartLabels {
                             context, rom.platform, shouldContinue)
                     }
                     if (!shouldContinue()) {
+                        dats.remove(rom.platform) // A cut-short load is no answer.
                         outcome = "INTERRUPTED"
                         break
                     }
@@ -424,7 +444,7 @@ internal object AutoCartLabels {
                     }
                 }
                 if (bytes == null) {
-                    val index = officialIndex() ?: continue
+                    val index = officialIndex(shouldContinue) ?: continue
                     val path = OfficialArtResolver.artPath(index, rom.platform,
                         OfficialArtResolver.match(rom, crc, index, dats[rom.platform]) ?: continue) ?: continue
                     val response = LabelTiming.time(LabelTiming.Kind.SOURCE) { art.intercept(path) }
@@ -511,12 +531,12 @@ internal object AutoCartLabels {
             } finally {
                 val wasPending = retry.pending(rom.uri)
                 val trouble = LabelNet.take()
-                // A failed server is not a cart without a label.
-                if (trouble != null && (outcome == "NOT_FOUND" || outcome == "INVALID_ARTWORK")) outcome = "NETWORK_ERROR"
+                // Cut short or a failed server: never a cart without a label.
+                outcome = LabelOutcome.settle(outcome, trouble, shouldContinue.stopped)
                 // A real stored label always wins, including when the user
                 // navigated away just after a successful atomic write.
                 if (target.exists()) retry.finished(rom.uri)
-                else if (shouldContinue()) {
+                else {
                     when (outcome) {
                         "NOT_FOUND", "INVALID_ARTWORK", "EXISTS" ->
                             retry.finished(rom.uri)
@@ -592,6 +612,8 @@ internal object AutoCartLabels {
             val request = LabelRescrape.poll() ?: return
             val (uri, platform) = request.uri to request.platform
             val pass = LabelRescrape.passFor(platform) ?: continue
+            @Suppress("NAME_SHADOWING")
+            val shouldContinue = StopLatch(shouldContinue)
             try {
                 if (!LabelRescrape.stash(context.filesDir, uri, request.force)) {
                     Log.w(TAG, "Rescrape: label could not be set aside [$platform]")

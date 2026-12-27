@@ -46,10 +46,17 @@ internal object LaunchBoxArt {
     private val failures = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val askAgainAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    private val troubles = java.util.concurrent.ConcurrentHashMap<String, LabelNet.Trouble>()
+
     /** The network came back: a failed list is asked for again. */
     fun networkBack() {
         askAgainAt.clear()
         failures.clear()
+    }
+
+    /** A list that found no network is asked for again. */
+    fun offlineBack() {
+        for ((name, trouble) in troubles) if (trouble.offline) askAgainAt.remove(name)
     }
     private val mediaRechecked = HashSet<String>()
 
@@ -99,7 +106,7 @@ internal object LaunchBoxArt {
             setRequestProperty("User-Agent", "slot-for-android")
         }
         try {
-            val code = LabelNet.status(connection)
+            val code = LabelNet.noting { LabelNet.status(connection) }
             if (code != 200) {
                 Log.w(TAG, "HTTP $code for ${url.takeLast(80)}")
                 return null
@@ -154,13 +161,19 @@ internal object LaunchBoxArt {
                     askAgainAt.remove(name)
                     failures.remove(name)
                 } else if (shouldContinue()) {
-                    val count = (failures[name] ?: 0) + 1
-                    failures[name] = count
-                    askAgainAt[name] = android.os.SystemClock.elapsedRealtime() + LabelNet.delayMs(count, trouble ?: 0L)
-                    trouble?.let(LabelNet::failed)
+                    val delay = if (trouble?.offline == true) LabelNet.offlineDelayMs(1) else {
+                        val count = (failures[name] ?: 0) + 1
+                        failures[name] = count
+                        LabelNet.delayMs(count, trouble?.retryAfterMs ?: 0L, trouble?.busy == true)
+                    }
+                    askAgainAt[name] = android.os.SystemClock.elapsedRealtime() + delay
+                    if (trouble != null) {
+                        troubles[name] = trouble
+                        LabelNet.failed(trouble)
+                    } else troubles.remove(name)
                 }
             } else {
-                LabelNet.failed(wait)
+                LabelNet.failed((troubles[name] ?: LabelNet.Trouble()).copy(retryAfterMs = wait))
             }
         }
         // A stored copy answers.

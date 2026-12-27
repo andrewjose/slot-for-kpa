@@ -67,6 +67,8 @@ internal object HomeCartLabels {
 
     internal fun networkBack(nowMs: Long) = retry.networkBack(nowMs)
 
+    internal fun offlineBack(nowMs: Long) = retry.offlineBack(nowMs)
+
     @Volatile private var waitMs = 0L
 
     /** How long until a cart is due again, after [fill] said more are waiting. */
@@ -685,7 +687,7 @@ internal object HomeCartLabels {
     /** Returns true while carts are left for a later pass. */
     /** A cart's checksums and its label from our own set, worked out ahead. */
     private class Prefetched(val whole: String, val bare: String?, val own: Pair<Media, ByteArray>?,
-                             val trouble: Long?)
+                             val trouble: LabelNet.Trouble?)
 
     /** Three low-priority threads: our own set has no quota, and the carousel
      *  keeps the device's attention. */
@@ -895,7 +897,12 @@ internal object HomeCartLabels {
         // guesses still label the carts; only ScreenScraper is skipped.
         val creds = if (pocketOnly) null else credentials()
         val now = android.os.SystemClock.elapsedRealtime()
-        if ((!pocketOnly && now < closedUntil) || !shouldContinue()) return false
+        if (!shouldContinue()) return false
+        if (!pocketOnly && now < closedUntil) {
+            // ScreenScraper refused slot.: the carts still waiting get a timer for when it may open.
+            waitMs = closedUntil - now
+            return missingOf(context, state(context), realDone(context), only).second.isNotEmpty()
+        }
         val state = state(context)
         val real = realDone(context)
         val queued = pocketQueue(context, state, real)
@@ -938,6 +945,8 @@ internal object HomeCartLabels {
                 if (!shouldContinue()) break
             }
             var asked = false
+            @Suppress("NAME_SHADOWING")
+            val shouldContinue = StopLatch(shouldContinue)
             var outcome = "NOT_FOUND"
             var dumps: List<String> = emptyList()
             LabelNet.take()
@@ -1064,8 +1073,8 @@ internal object HomeCartLabels {
                 Log.w(TAG, "Label deferred for ${rom.title.take(80)}", error)
             } finally {
                 val trouble = LabelNet.take()
-                // A failed server is not a cart without a label: nothing is remembered or taken away.
-                if (trouble != null && outcome == "NOT_FOUND") outcome = "NETWORK_ERROR"
+                // Cut short or a failed server: nothing is remembered or taken away.
+                outcome = LabelOutcome.settle(outcome, trouble, shouldContinue.stopped)
                 when (outcome) {
                     "SAVED", "EXISTS" -> retry.finished(rom.uri)
                     "NOT_FOUND" -> {
@@ -1126,6 +1135,8 @@ internal object HomeCartLabels {
         }
         waitMs = retry.nextDelayMs(missing.map { it.uri }, android.os.SystemClock.elapsedRealtime())
         val left = missing.any { retry.pending(it.uri) }
-        return left && shouldContinue() && (pocketOnly || android.os.SystemClock.elapsedRealtime() >= closedUntil)
+        val closedMs = closedUntil - android.os.SystemClock.elapsedRealtime()
+        if (!pocketOnly && closedMs > 0L) waitMs = closedMs
+        return left && shouldContinue()
     }
 }
