@@ -462,12 +462,17 @@ internal class ManualStateSync(
         canPush: Boolean = true,
         needs: MutableList<StateNeed> = ArrayList(),
         outcome: SlotOutcome = SlotOutcome(),
+        /** Gives the save hash in place of [saveSha], asked only when a state is uploaded. It sets
+         *  [StateReport.gameStarted] when a launch is in the way: nothing is uploaded then. */
+        saveLater: (() -> String?)? = null,
         stopped: () -> Boolean = { false },
     ): Boolean {
         if (!ManualLayout.syncable(game)) return true
         val before = report.errors.size + report.problems
         val waiting = report.waiting.size
-        val run = Run(game, report, canPull, saveSha, canPush, needs, outcome, stopped)
+        val later = saveLater?.let { lazy(it) }
+        val save: () -> String? = if (later != null) ({ later.value }) else ({ saveSha })
+        val run = Run(game, report, canPull, save, canPush, needs, outcome, stopped)
         val complete = try {
             run.sync(listing)
         } catch (e: Exception) {
@@ -494,7 +499,7 @@ internal class ManualStateSync(
 
     /** One look at one game, in the order [SlotSync] asks for. */
     private inner class Run(
-        val game: LibraryGame, val report: StateReport, val canPull: Boolean, val saveSha: String?, val canPush: Boolean,
+        val game: LibraryGame, val report: StateReport, val canPull: Boolean, val save: () -> String?, val canPush: Boolean,
         val needs: MutableList<StateNeed>, val outcome: SlotOutcome, val stopped: () -> Boolean,
     ) {
         private val core = game.core
@@ -562,7 +567,7 @@ internal class ManualStateSync(
                     complete = false
                     break
                 }
-                if (push(game, item, locals, report, saveSha, rom, skewed, serverNow, damaged) == null) complete = false
+                if (push(game, item, locals, report, save, rom, skewed, serverNow, damaged) == null) complete = false
             }
             if (plan.unreadable != null) {
                 report.skipped.add("${game.title}: the list of its save state slots on the server is damaged (${plan.unreadable}): only uploads until it is repaired")
@@ -1002,15 +1007,19 @@ internal class ManualStateSync(
     }
 
     /**
-     * True when the state is on the server afterwards. Null: the slot holds something else than was thought; it counts as
-     * unreadable for this run, and the next one looks at it again. [damaged] gets a state that slot. cannot load.
+     * True when the state is on the server afterwards. Null: a launch is in the way of reading the save (nothing is sent),
+     * or the slot holds something else than was thought; that one counts as unreadable for this run, and the next one looks
+     * at it again. [damaged] gets a state that slot. cannot load.
      */
     private fun push(
         game: LibraryGame, item: ManualItem, locals: MutableMap<Int, Local>, report: StateReport,
-        saveSha: String?, rom: String?, skewed: Boolean, serverNow: Long?, damaged: MutableSet<String>,
+        save: () -> String?, rom: String?, skewed: Boolean, serverNow: Long?, damaged: MutableSet<String>,
     ): Boolean? {
         val core = game.core
         val stem = game.saveStem
+        // Asked before anything is sent: a sidecar must never say "no save" because a launch was in the way.
+        val saveSha = save()
+        if (report.gameStarted) return null
         val mineLocal = locals.values.firstOrNull { it.sha == item.sha } ?: return false
         val tmp = tempFile("mup")
         val thumb = tempFile("mthumb")

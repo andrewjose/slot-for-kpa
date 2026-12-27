@@ -407,6 +407,17 @@ internal object StateDecide {
     }
 
     /**
+     * The action when [decide] gives it whatever the save is, else null: nothing on either side, or the same content on
+     * both. The save then need not be read.
+     */
+    fun withoutSave(local: StateSide?, remotePresent: Boolean, remote: StateSide?): StateAction? = when {
+        local == null && !remotePresent -> StateAction.NOTHING
+        local != null && remote != null && local.size <= StateLimits.MAX_STATE_BYTES &&
+            remote.size <= StateLimits.MAX_STATE_BYTES && local.sha == remote.sha -> StateAction.RECORD_BASE
+        else -> null
+    }
+
+    /**
      * The decision for one game's resume state. Evaluated top to bottom:
      *
      * | local | remote | condition                              | action               |
@@ -2642,17 +2653,25 @@ internal class CloudStates(
     ): Boolean {
         val m = manual ?: return true
         if (retired) return false
-        val marks = index.marksSet(game.core, game.saveStem)
-        val save = try {
-            io(Look.RUN) { timed(PassTimer.Kind.SAVE) { local.saveSha(game) } }
-        } catch (e: LaunchWaits) {
+        if (isPlaying()) {
             report.gameStarted = true
             return false
-        } catch (e: Exception) {
-            null
+        }
+        val marks = index.marksSet(game.core, game.saveStem)
+        // Read only for an upload: it goes into the state's sidecar.
+        val saveLater: () -> String? = {
+            try {
+                io(Look.RUN) { timed(PassTimer.Kind.SAVE) { local.saveSha(game) } }
+            } catch (e: LaunchWaits) {
+                report.gameStarted = true
+                null
+            } catch (e: Exception) {
+                null
+            }
         }
         val needs = ArrayList<StateNeed>()
-        val done = m.sync(game, listing, report, canPull = !isPlaying(), saveSha = save, canPush = canPush, needs = needs, outcome = outcome) { retired }
+        val done = m.sync(game, listing, report, canPull = !isPlaying(), saveSha = null, canPush = canPush, needs = needs, outcome = outcome,
+            saveLater = saveLater) { retired }
         if (isPlaying()) report.gameStarted = true
         if (done || needs.isNotEmpty() || outcome.asks != null) memory { if (!retired) manualNeeds[id(game)] = needs }
         outcome.asks?.let { asks ->
@@ -2757,13 +2776,15 @@ internal class CloudStates(
         val stem = game.saveStem
         fun need(kind: StateNeedKind, sha: String, detail: String) = seen.needs.add(StateNeed(game, kind, sha, detail))
 
-        val (save, stat, sha) = io(look) {
+        val (stat, sha) = io(look) {
             val stat = timed(PassTimer.Kind.STAT) { local.stat(game) }
             var sha = stat?.let { localSha(game, it, report) }
             // Owed, but not the state its eject noted: the remembered hash may be wrong (same size, same time), so it is read.
             if (sha != null && index.isUnsent(core, stem) && index.pair(core, stem)?.stateSha != sha) sha = localSha(game, stat!!, report, forceRead = true)
-            Triple(timed(PassTimer.Kind.SAVE) { local.saveSha(game) }, stat, sha)
+            stat to sha
         }
+        // Read only when something depends on it ([StateDecide.withoutSave]): it reads every save file of the game.
+        val save: String? by lazy { io(look) { timed(PassTimer.Kind.SAVE) { local.saveSha(game) } } }
         if (stat != null && sha == null) { // unreadable or too big: reported
             if (stat.size <= StateLimits.MAX_STATE_BYTES) return Ended.AGAIN
             need(StateNeedKind.TOO_BIG, "${stat.size}-${stat.mtime}", "this device's save state is over ${StateLimits.MAX_STATE_BYTES shr 20} MiB")
@@ -2775,7 +2796,8 @@ internal class CloudStates(
             if (meta != null) adoptPending(game, meta, dav)
             val there = meta?.let { StateSide(it.sha256, it.size, it.madeMs, it.save) }
             val base = index.base(core, stem)?.sha
-            var action = StateDecide.decide(localSide, from != null, there, base, save, skewed())
+            var action = StateDecide.withoutSave(localSide, from != null, there)
+                ?: StateDecide.decide(localSide, from != null, there, base, save, skewed())
             val declined = meta != null && meta.sha256 == index.declined(core, stem)
             if (action == StateAction.PULL && declined) action = StateAction.NOTHING
             // M1: the player already turned this cloud state down (launch offer or KEEP THIS DEVICE): that answer
@@ -2822,7 +2844,9 @@ internal class CloudStates(
         }
         val action = if (abandonedSha != null) StateAction.PUSH else judged.action
         seen.newer = action == StateAction.PULL || action == StateAction.ASK || (action == StateAction.SKIP_SMALLER && meta?.sha256 != base)
-        seen.left = StateDecide.leftKind(action, save, localSide, remoteSide)
+        // NOTHING and RECORD_BASE leave nothing to tell, and must not read the save to find that out.
+        seen.left = if (action == StateAction.NOTHING || action == StateAction.RECORD_BASE) null
+        else StateDecide.leftKind(action, save, localSide, remoteSide)
         // Without a description for long enough it is not "being written" any more: the player is told.
         val written = remote?.entry?.mtime ?: 0L
         if (action == StateAction.SKIP_REMOTE_UNKNOWN && written > 0 &&

@@ -159,9 +159,16 @@ class CloudManualStatesTest {
     private val library = LibraryIndex(listOf(game))
     private val core = "mGBA"
 
-    private class Rig(val dav: StateFakeDav, val manual: FakeManual, val states: CloudStates, val index: StateIndex)
+    private class Rig(val dav: StateFakeDav, val manual: FakeManual, val states: CloudStates, val index: StateIndex, val local: FakeLocal)
 
     private var playing = false
+
+    /** A launch that begins to wait exactly when an upload asks for the save. */
+    private var launchAtSaveRead = false
+
+    private fun askedByAnUpload(): Boolean = Thread.currentThread().stackTrace.let { s ->
+        s.any { it.methodName == "io" } && s.any { it.methodName == "push" && it.className.endsWith("ManualStateSync") }
+    }
     private var manualMode = false
     private var now = 50_000L
     private var skewMs: Long? = null
@@ -173,14 +180,50 @@ class CloudManualStatesTest {
         val manual = FakeManual()
         val index = StateIndex(File(dir, "states.tsv"), "acct")
         val states = CloudStates(dav, index, local, LocalIo.DIRECT, File(dir, "work"), { device }, "3.0.19",
-            isPlaying = { playing }, enabled = { true }, manualMode = { manualMode }, savesFirstSync = { false },
+            isPlaying = { playing || (launchAtSaveRead && askedByAnUpload()) }, enabled = { true }, manualMode = { manualMode }, savesFirstSync = { false },
             clock = { now }, isPaused = { _, _ -> false }, clockSkewed = { skewed }, clockSkewMs = { skewMs }, manualLocal = manual)
-        return Rig(dav, manual, states, index)
+        return Rig(dav, manual, states, index, local)
     }
 
     private fun bytes(tag: String) = ("state-$tag-").repeat(40).toByteArray()
     private fun obj(sha: String) = ManualLayout.path(core, "Zelda", sha)
     private fun item(tag: String, made: Long) = bytes(tag).let { ManualItem(sha256Hex(it), it.size.toLong(), made) }
+
+    // -- the save is read only for an upload (test25) -------------------------------------------------
+
+    @Test
+    fun aGameWithoutSlotStatesNeverHasItsSaveRead() {
+        val r = rig()
+        r.states.syncAll(library, automatic = true)
+        assertEquals(0, r.local.saveShaCalls)
+    }
+
+    @Test
+    fun theSidecarOfAnUploadCarriesTheSave() {
+        val r = rig()
+        r.local.saves["$core/Zelda"] = "SAVE".toByteArray()
+        r.manual.put(".state", bytes("one"), 1_000)
+        r.states.syncAll(library, automatic = true)
+        val meta = StateMeta.parse(r.dav.files[obj(sha256Hex(bytes("one"))) + StateLayout.META_SUFFIX]!!.bytes)!!
+        assertEquals(StatePairing.saveSha(core) { if (it == "srm") "SAVE".toByteArray() else null }, meta.save)
+        assertEquals(1, r.local.saveShaCalls)
+    }
+
+    @Test
+    fun aLaunchWaitingWhenTheSaveIsAskedForSendsNothing() {
+        val r = rig()
+        r.local.saves["$core/Zelda"] = "SAVE".toByteArray()
+        r.manual.put(".state", bytes("one"), 1_000)
+        launchAtSaveRead = true
+        val report = r.states.syncAll(library, automatic = true)
+        assertTrue(report.gameStarted)
+        assertTrue(r.dav.requests.none { it.startsWith("PUT") })
+        assertEquals(0, r.local.saveShaCalls)
+        launchAtSaveRead = false
+        r.states.syncAll(library, automatic = true)
+        val meta = StateMeta.parse(r.dav.files[obj(sha256Hex(bytes("one"))) + StateLayout.META_SUFFIX]!!.bytes)!!
+        assertEquals(StatePairing.saveSha(core) { if (it == "srm") "SAVE".toByteArray() else null }, meta.save)
+    }
 
     // -- review of work package 11 ------------------------------------------------------------------
 

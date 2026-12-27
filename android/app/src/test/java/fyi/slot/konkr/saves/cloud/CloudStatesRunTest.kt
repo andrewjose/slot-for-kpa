@@ -100,6 +100,53 @@ class CloudStatesRunTest {
         assertFalse(cut, cut.endsWith(" left=0"))
     }
 
+    // -- the save is read only when it matters (test25) --------------------------------------------
+
+    @Test fun gamesWithNoStateAnywhereNeverHaveTheirSaveRead() {
+        val dav = StateFakeDav()
+        val a = Device(dav, "A", withManual = true)
+        val games = (1..10).map { game("G$it") }.toTypedArray()
+        for (g in games) a.local.saves["$core/${g.saveStem}"] = "SAVE".toByteArray()
+        assertEquals(AutoSyncPolicy.Result.OK, a.full(*games).result())
+        assertEquals(0, a.local.saveShaCalls)
+    }
+
+    @Test fun theSameStateOnBothSidesNeverHasItsSaveRead() {
+        val dav = StateFakeDav()
+        val a = Device(dav, "A", withManual = true)
+        val g = game("Zelda")
+        a.eject(g, "T1")
+        a.local.saveShaCalls = 0
+        a.full(g)
+        assertEquals(0, a.local.saveShaCalls)
+    }
+
+    @Test fun anUploadReadsTheSaveAndReadsItAgainBeforeSending() {
+        val dav = StateFakeDav()
+        val a = Device(dav, "A")
+        val g = game("Zelda")
+        a.write(g, "T1")
+        a.states.noteEject(g, true)
+        a.local.saveShaCalls = 0
+        assertEquals(listOf("Zelda"), a.full(g).pushed)
+        assertEquals(2, a.local.saveShaCalls)
+    }
+
+    @Test fun aCloudStateAloneHasTheSaveReadOnce() {
+        val dav = StateFakeDav()
+        val g = game("Zelda")
+        Device(dav, "A").eject(g, "T1")
+        for ((save, taken) in listOf("SAVE" to true, "OTHER" to false)) {
+            val b = Device(dav, "B")
+            b.local.saves["$core/Zelda"] = save.toByteArray()
+            val r = b.full(g)
+            assertEquals(if (taken) listOf("Zelda") else emptyList<String>(), r.pulled)
+            assertEquals(if (taken) 0 else 1, r.skipped.size)
+            // A download checks the save once more just before it is put in place.
+            assertEquals(if (taken) 2 else 1, b.local.saveShaCalls)
+        }
+    }
+
     // -- ST3 -------------------------------------------------------------------------------------
 
     @Test fun aLightRunOfUnchangedGamesIsOneRequestPerCoreAndReadsNothingHere() {
