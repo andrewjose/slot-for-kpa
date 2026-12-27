@@ -139,6 +139,15 @@ if [ "${PERSONAL_BARE:-}" != 1 ]; then
       assets/personal/dats/{WS,WSC,NGP,NGPC}.dat; do
     grep -Fxq "$need" <<<"$names" || { echo "personal APK lacks $need: set PERSONAL_FROM=<earlier personal apk>" >&2; exit 1; }
   done
+  # Standing rule (2026-12-26): a personal APK is COMPLETE. Also required: the sync preset, the koko
+  # shaders, and every BIOS in the BIOS folder.
+  for need in assets/personal/cloud.json assets/shaders/koko/manifest.json; do
+    grep -Fxq "$need" <<<"$names" || { echo "personal APK lacks $need (incomplete; PERSONAL_BARE=1 to override)" >&2; exit 1; }
+  done
+  for f in "$bios"/*; do
+    n="assets/bios/$(basename "$f" | tr '[:upper:]' '[:lower:]')"
+    grep -Fxq "$n" <<<"$names" || { echo "personal APK lacks $n" >&2; exit 1; }
+  done
 fi
 repro-apk zipalign -P 16 4 "$work/unaligned.apk" "$work/aligned.apk"
 python3 "$here/v2sign.py" "$work/key.pem" "$work/cert.der" "$work/aligned.apk" "$out"
