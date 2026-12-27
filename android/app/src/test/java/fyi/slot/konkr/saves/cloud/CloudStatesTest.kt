@@ -1363,6 +1363,14 @@ class CloudStatesTest {
         r.states.syncAll(library, automatic = true)
         assertLeftAlone("own upload", r)
         assertEquals(shaX, r.index.pending("mGBA", "Zelda")!!.sha)
+        // The same on a server that names no content: it is not called another device's.
+        val o = abandoned(etags = false)
+        o.states.noteEject(game, true)
+        o.index.setPending("mGBA", "Zelda", StateIndex.Pending(shaX, 7, 1, sha256Hex("SAVE".toByteArray()), ""))
+        o.dav.failMetaPut = true
+        val said = o.states.syncAll(library, automatic = true)
+        assertLeftAlone("own upload, no sha", o)
+        assertEquals(listOf("Zelda: the cloud state is being written or has no description"), said.skipped)
         // An upload of this device that never arrived says nothing about the file that is there.
         val s = abandoned()
         s.states.noteEject(game, true)
