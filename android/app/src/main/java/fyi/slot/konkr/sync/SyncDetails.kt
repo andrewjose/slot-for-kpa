@@ -1,5 +1,6 @@
 package fyi.slot.konkr.sync
 
+import fyi.slot.konkr.roms.RemoteScrub
 import fyi.slot.konkr.roms.RomLive
 import fyi.slot.konkr.roms.RomLiveText
 import fyi.slot.konkr.roms.RomQState
@@ -7,6 +8,7 @@ import fyi.slot.konkr.roms.RomQueue
 import fyi.slot.konkr.roms.RomQueueItem
 import fyi.slot.konkr.roms.RomRunState
 import fyi.slot.konkr.roms.RomWait
+import fyi.slot.konkr.saves.cloud.Reach
 import fyi.slot.konkr.saves.cloud.Redact
 import fyi.slot.konkr.ui.SlotPage
 import java.text.SimpleDateFormat
@@ -62,6 +64,8 @@ internal data class SyncDetails(
     val log: List<LogLine> = emptyList(),
     /** What no line may show: the server, the user, the password. */
     val secrets: List<String> = emptyList(),
+    /** The user and the server's name as whole words, however short ("nas"), and its first part ([SyncDetailsText.names]). */
+    val names: RemoteScrub? = null,
 )
 
 internal object SyncDetailsText {
@@ -74,11 +78,17 @@ internal object SyncDetailsText {
     private val ADDRESS = Regex("(?i)\\b(https?|webdavs?|davs?)://\\S*")
 
     /** A text from the log or from an error, fit to be shown: one line, no secret, no address. */
-    fun clean(text: String, secrets: Collection<String>): String {
+    fun clean(text: String, secrets: Collection<String>, names: RemoteScrub? = null): String {
         val one = ADDRESS.replace(text.replace('\n', ' ').replace('\r', ' '), Redact.MASK)
         // A name of one or two letters would blank out half of the line.
-        return Redact.logLine(one, secrets.filter { it.length > 2 })
+        val out = Redact.logLine(one, secrets.filter { it.length > 2 })
+        return names?.line(out) ?: out
     }
+
+    /** What [SyncDetails.names] is made of. java.net.URI knows no host with an underscore, so that one is cut out by hand. */
+    fun names(url: String, user: String): RemoteScrub = RemoteScrub(emptyList(), user, Reach.hostOf(url).ifEmpty {
+        url.trim().substringAfter("://").substringBefore('/').substringAfterLast('@').substringBefore(':')
+    })
 
     fun now(d: SyncDetails): List<String> {
         val out = ArrayList<String>()
@@ -100,7 +110,7 @@ internal object SyncDetailsText {
             })
             // Only the states that no switch explains: a kept "waiting for Wi-Fi" may be over by now.
             live.state == RomRunState.ERROR || (open && (live.state == RomRunState.OFFLINE || live.state == RomRunState.WAITING_SERVER)) ->
-                out.add(clean(RomLiveText.notification(live.copy(path = null)), d.secrets))
+                out.add(clean(RomLiveText.notification(live.copy(path = null)), d.secrets, d.names))
             d.checkingRoms -> out.add("Checking ROMs")
             open -> out.add("ROM transfers: waiting")
         }
@@ -117,12 +127,12 @@ internal object SyncDetailsText {
             // the file that moves is under NOW
             .filter { it.state != RomQState.DONE && !(it.state == RomQState.RUNNING && it.path == moving) }
             .sortedBy { if (it.state == RomQState.FAILED) 1 else 0 }
-            .map { (if (it.isPush) "Upload" else "Download") + " \u00b7 " + name(it.path) + " \u00b7 " + cut(state(it, d.secrets)) }
+            .map { (if (it.isPush) "Upload" else "Download") + " \u00b7 " + name(it.path) + " \u00b7 " + cut(state(it, d)) }
         return saves + roms
     }
 
-    private fun state(i: RomQueueItem, secrets: List<String>): String {
-        val error = i.error?.let { clean(it, secrets) }
+    private fun state(i: RomQueueItem, d: SyncDetails): String {
+        val error = i.error?.let { clean(it, d.secrets, d.names) }
         return when (i.state) {
             RomQState.QUEUED -> if (i.error == RomQueue.SHEET_WAIT_TEXT) "waiting for its data files" else "waiting"
             RomQState.RUNNING -> "in progress"
@@ -133,7 +143,7 @@ internal object SyncDetailsText {
     }
 
     fun recent(d: SyncDetails, time: (Long) -> String = ::clock): List<String> =
-        d.log.map { time(it.ms) + " " + cut(clean(it.text, d.secrets)) }
+        d.log.map { time(it.ms) + " " + cut(clean(it.text, d.secrets, d.names)) }
 
     fun body(d: SyncDetails, time: (Long) -> String = ::clock): String {
         val queued = queued(d)

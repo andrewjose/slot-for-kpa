@@ -14,6 +14,7 @@ import fyi.slot.konkr.sync.SavesPart
 import fyi.slot.konkr.sync.SyncActivity
 import fyi.slot.konkr.sync.SyncDetails
 import fyi.slot.konkr.sync.SyncDetailsPage
+import fyi.slot.konkr.sync.SyncDetailsText
 import fyi.slot.konkr.sync.SyncNowPages
 import fyi.slot.konkr.sync.SyncNowParts
 import fyi.slot.konkr.sync.SyncNowRefusal
@@ -147,6 +148,7 @@ internal class SyncNowUi(
             uploads = cloudUi.pendingUploads(),
             log = Log.recent.newestFirst(),
             secrets = prefs.logSecrets() + prefs.url + prefs.user,
+            names = SyncDetailsText.names(prefs.url, prefs.user),
         )
     }
 

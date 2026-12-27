@@ -92,4 +92,17 @@ class SyncDetailsTest {
         assertTrue(c.flowing)
         assertTrue(c.faults().toString(), c.faults().isEmpty())
     }
+
+    @Test fun aShortServerOrUserNameIsHiddenToo() {
+        fun shown(url: String, user: String, text: String) = SyncDetailsText.recent(SyncDetails(
+            log = listOf(LogLine(0L, text)), names = SyncDetailsText.names(url, user))) { "" }.single()
+        val nas = shown("http://nas:5005/dav", "ed", "ed: failed to connect to nas/192.0.2.7 (port 5005), needed nasal")
+        assertFalse(nas, Regex("\\b(nas|ed)\\b").containsMatchIn(nas))
+        assertFalse(nas, nas.contains("192.0.2.7"))
+        assertTrue(nas, nas.contains("nasal"))
+        // java.net.URI has no host for this one
+        assertFalse(shown("http://my_box:5005/", "", "Unable to resolve host \"my_box\"").contains("my_box"))
+        // the computer's own name, without its domain
+        assertFalse(shown("https://mypc.example/dav", "", "mypc is asleep").contains("mypc"))
+    }
 }

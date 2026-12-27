@@ -706,8 +706,8 @@ scroll it. NOW is the cloud line of `SyncActivity`, then `RomRuntime.live` (file
 counted by `countOwed`; opening the page asks for a recount; manual save states are not listed), then `RomQueue` items
 that are not `DONE`, failed ones last; 20 lines, then `and N more`. RECENT is `SlotLog.recent` (`LogRing`, 15 lines):
 INFO and above of the tags in `LogRing.TAGS`, so it works with the Debug Log off and starts empty with each app
-process. `SyncDetailsText.clean` removes URLs, IP addresses, the password, the server's name and the user (names of one
-or two letters are not replaced). New log lines per finished transfer: `cloud: uploaded|downloaded <file>` (saves),
+process. `SyncDetailsText.clean` removes URLs, IP addresses, the password, the server's name and the user; short
+names ("nas") and the first part of the server's name are replaced as whole words (`RemoteScrub`). New log lines per finished transfer: `cloud: uploaded|downloaded <file>` (saves),
 `... the save state of <game>`, `... a manual save state of <game>`, and `RomQueueRunner`'s `uploaded|downloaded <file>`.
 
 | Step | Call | Notes |
