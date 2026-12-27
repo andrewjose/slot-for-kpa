@@ -21,7 +21,7 @@ internal class AutoLabelRetryPolicy {
         const val MIN_REARM_GAP_MS = 300_000L
     }
 
-    private data class Failure(val attempts: Int, val dueAt: Long, val outages: Int = 0)
+    private data class Failure(val attempts: Int, val dueAt: Long, val outages: Int = 0, val offlines: Int = 0)
     private val complete = HashSet<String>()
     private val deferred = HashMap<String, Failure>()
     /** Carts that ran out of transient attempts (not confirmed missing). */
@@ -88,20 +88,35 @@ internal class AutoLabelRetryPolicy {
     }
 
     /**
-     * The server or the network failed, not the cart: it waits longer each time (1, 5, 15, then
-     * every 30 minutes, at least the server's Retry-After) and never runs out of tries.
+     * The server or the network failed, not the cart: it never runs out of tries. A server
+     * failure waits longer each time ([LabelNet.delayMs]); no network waits briefly and leaves
+     * the server's count alone.
      */
-    fun outage(key: String, nowMs: Long, retryAfterMs: Long = 0L) {
+    fun outage(key: String, nowMs: Long, trouble: LabelNet.Trouble = LabelNet.Trouble()) {
         if (!pending(key)) return
         val old = deferred[key]
-        val outages = (old?.outages ?: 0) + 1
-        deferred[key] = Failure(old?.attempts ?: 0, nowMs + LabelNet.delayMs(outages, retryAfterMs), outages)
+        val attempts = old?.attempts ?: 0
+        val outages = old?.outages ?: 0
+        deferred[key] = if (trouble.offline) {
+            val offlines = (old?.offlines ?: 0) + 1
+            Failure(attempts, nowMs + LabelNet.offlineDelayMs(offlines), outages, offlines)
+        } else {
+            Failure(attempts, nowMs + LabelNet.delayMs(outages + 1, trouble.retryAfterMs, trouble.busy), outages + 1)
+        }
     }
 
     /** The network came back: what waited for the server or the network is due now. */
     fun networkBack(nowMs: Long) {
         for (entry in deferred.entries) {
-            if (entry.value.outages > 0) entry.setValue(entry.value.copy(dueAt = nowMs, outages = 0))
+            if (entry.value.outages > 0 || entry.value.offlines > 0)
+                entry.setValue(entry.value.copy(dueAt = nowMs, outages = 0, offlines = 0))
+        }
+    }
+
+    /** slot. is in front again, or the network was seen: what found no network is due now. */
+    fun offlineBack(nowMs: Long) {
+        for (entry in deferred.entries) {
+            if (entry.value.offlines > 0) entry.setValue(entry.value.copy(dueAt = nowMs, offlines = 0))
         }
     }
 

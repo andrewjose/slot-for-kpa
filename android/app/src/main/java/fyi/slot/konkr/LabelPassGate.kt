@@ -11,6 +11,9 @@ internal class LabelPassGate {
     private var running = false
     private var lost = false
     private var noNetwork = false
+    /** The last pass met no network; one callback may start a pass for that, once per streak. */
+    private var offline = false
+    private var offlineSeen = false
     private var dueAtMs: Long? = null
     /** The last NETWORK_SEEN or FOREGROUND start. */
     private var spacedAtMs: Long? = null
@@ -30,9 +33,10 @@ internal class LabelPassGate {
         if (reason == Reason.NETWORK_SEEN) {
             // A running pass may yet end without a network: asked again after it.
             if (running) { remember(reason); return false }
-            if (!noNetwork && dueAtMs?.let { nowMs >= it } != true) return false
+            if (!noNetwork && !(offline && !offlineSeen) && dueAtMs?.let { nowMs >= it } != true) return false
         }
         if (gapLeftMs(nowMs) > 0L) { remember(reason); return false }
+        if (reason == Reason.NETWORK_SEEN && offline) offlineSeen = true
         spacedAtMs = nowMs
         return true
     }
@@ -63,8 +67,10 @@ internal class LabelPassGate {
     }
 
     @Synchronized
-    fun ended(nowMs: Long, nextDueMs: Long?, noNetwork: Boolean = false) {
+    fun ended(nowMs: Long, nextDueMs: Long?, noNetwork: Boolean = false, offline: Boolean = false) {
         running = false
+        this.offline = offline
+        if (!offline) offlineSeen = false
         this.noNetwork = noNetwork
         dueAtMs = nextDueMs?.coerceAtLeast(nowMs)
     }

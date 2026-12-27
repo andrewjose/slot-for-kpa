@@ -78,4 +78,21 @@ class LabelPassGateTest {
         assertEquals(Reason.NETWORK_BACK, gate.networkReason())
         assertEquals(Reason.NETWORK_SEEN, gate.networkReason())
     }
+
+    @Test fun aPassThatFoundNoNetworkLetsOneCallbackStartAnother() {
+        val gate = LabelPassGate()
+        gate.began()
+        gate.ended(0, 10_000, offline = true)
+        assertTrue(gate.shouldStart(Reason.NETWORK_SEEN, 4_000))
+        gate.began()
+        gate.ended(5_000, 35_000, offline = true)
+        // Once per streak: callbacks in bursts don't become a loop.
+        assertFalse(gate.shouldStart(Reason.NETWORK_SEEN, 9_000))
+        assertNull(gate.takeRefused())
+        gate.began()
+        gate.ended(36_000, null)
+        gate.began()
+        gate.ended(40_000, 100_000, offline = true)
+        assertTrue(gate.shouldStart(Reason.NETWORK_SEEN, 44_000))
+    }
 }

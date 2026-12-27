@@ -38,7 +38,7 @@ class LabelNetTest {
         assertNull(LabelNet.take())
         LabelNet.failed(5L)
         LabelNet.failed()
-        assertEquals(5L, LabelNet.take())
+        assertEquals(5L, LabelNet.take()?.retryAfterMs)
         assertNull(LabelNet.take())
     }
 
