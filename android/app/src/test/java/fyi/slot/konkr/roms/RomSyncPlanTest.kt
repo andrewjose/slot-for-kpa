@@ -173,6 +173,8 @@ class RomSyncPlanTest {
             setOf("snes/z (from odin3).sfc", "snes/z (from odin3 2).sfc")))
         assertEquals("Odin 3.x", RomSyncPlan.sanitizeDevice("Odin 3.x/<>"))
         assertEquals(24, RomSyncPlan.sanitizeDevice("a".repeat(40)).length)
+        // test23 review 6: a 24th character that is a space is trimmed again after the cut
+        assertEquals("a".repeat(23), RomSyncPlan.sanitizeDevice("a".repeat(23) + " b"))
         // the (Disc N) tag stays put, so the renamed disc still groups
         val renamed = RomSyncPlan.conflictName("psx/Game (Disc 1).chd", "odin3", emptySet())
         assertEquals("psx/Game (Disc 1) (from odin3).chd", renamed)

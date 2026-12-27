@@ -67,6 +67,8 @@ internal data class RomReqEntry(
     val needsConfirm: Boolean = false,
     val expected: Int = 0,
     val cleared: Boolean = false,
+    /** How many of its queue items were cancelled on the device; the request then ends as failed. */
+    val cancelled: Int = 0,
 )
 
 /**
@@ -87,7 +89,8 @@ internal class RomRequestTracker(private val file: File? = null) {
                     val en = RomReqEntry(
                         RomJson.str(e["id"], "id"), RomReqState.fromWire(RomJson.strOrNull(e["state"])),
                         RomJson.strOrNull(e["summary"]) ?: "", e["needs_confirm"] == true,
-                        (e["expected"] as? Number)?.toInt() ?: 0, e["cleared"] == true)
+                        (e["expected"] as? Number)?.toInt() ?: 0, e["cleared"] == true,
+                        (e["cancelled"] as? Number)?.toInt() ?: 0)
                     entries[en.id] = en
                 }
             } catch (ex: Exception) {
@@ -100,6 +103,14 @@ internal class RomRequestTracker(private val file: File? = null) {
     fun get(id: String): RomReqEntry? = synchronized(lock) { entries[id] }
 
     fun all(): List<RomReqEntry> = synchronized(lock) { ArrayList(entries.values) }
+
+    /** Adds [n] cancelled files to request [id] in one step, so two cancels cannot lose a count. */
+    fun addCancelled(id: String, n: Int) {
+        synchronized(lock) {
+            val e = entries[id] ?: return
+            if (!e.state.terminal) put(e.copy(cancelled = e.cancelled + n))
+        }
+    }
 
     fun put(e: RomReqEntry) {
         synchronized(lock) {
@@ -118,7 +129,8 @@ internal class RomRequestTracker(private val file: File? = null) {
         val arr = ArrayList<Any?>()
         for (e in entries.values) {
             arr.add(linkedMapOf<String, Any?>("id" to e.id, "state" to e.state.wire, "summary" to e.summary,
-                "needs_confirm" to e.needsConfirm, "expected" to e.expected.toLong(), "cleared" to e.cleared))
+                "needs_confirm" to e.needsConfirm, "expected" to e.expected.toLong(), "cleared" to e.cleared,
+                "cancelled" to e.cancelled.toLong()))
         }
         try {
             RomAtomicFile.write(f, RomJson.write(linkedMapOf<String, Any?>("version" to 1L, "entries" to arr)) + "\n")
@@ -143,6 +155,11 @@ internal fun RomRequestTracker.skipped(items: List<RomQueueItem>) {
         put(if (left > 0) e.copy(expected = left)
             else e.copy(state = RomReqState.DONE, summary = e.summary.substringBefore(": ") + ": skipped by an ignore rule", expected = 0))
     }
+}
+
+/** Queue items the player cancelled before they ran: each request counts them ([RomRequestProcessor.onQueue]). */
+internal fun RomRequestTracker.cancelled(items: List<RomQueueItem>) {
+    for ((id, n) in items.groupingBy { it.requestId }.eachCount()) addCancelled(id ?: continue, n)
 }
 
 /** What the app's planner did for a request (implemented by the Android glue / RomUi; a fake in tests). */
@@ -174,11 +191,14 @@ internal interface RomRequestHost {
 
     /** Sends this device's status, and its Debug Log with [logs], to the server; only when the player allowed it. */
     fun report(requestId: String, logs: Boolean): RomReportResult = RomReportResult.OFF
+
+    /** The transfer queue as it is now; null: this host cannot tell, so no request is judged by it. */
+    fun queueItems(): List<RomQueueItem>? = null
 }
 
 /** One pass over the request queue: what changed. [reportWaits]: a debug report could not be sent yet. */
 internal class RomRefreshReport(val seen: Int, val started: Int, val error: String?, val unauthorized: Boolean = false,
-                                val reportWaits: Boolean = false)
+                                val reportWaits: Boolean = false, val reportSent: Boolean = false)
 
 /**
  * Reads this device's request queue, acts on new requests (40-app.md 7, D9) and removes finished ones with the
@@ -205,6 +225,8 @@ internal class RomRequestProcessor(
 
     /** The last read found no queue file. */
     private var absent = false
+
+    private var sentReports = 0
 
     /** The requests on the server as of the last read. */
     fun current(): List<RomRequest> = requests
@@ -239,13 +261,32 @@ internal class RomRequestProcessor(
     fun refresh(): RomRefreshReport {
         val f = load(true)
         if (f != null) return RomRefreshReport(0, 0, f.javaClass.simpleName + (if (f.status > 0) " (" + f.status + ")" else ""), f is DavFailure.Unauthorized)
+        // Taken before anything is handled: a request started by this refresh is never judged as an orphan by it.
+        val openBefore = tracker.all().filter { it.state == RomReqState.QUEUED || it.state == RomReqState.RUNNING }.map { it.id }.toSet()
+        val reportsBefore = sentReports
         val reportWaits = answerReports()
         var started = 0
         for (req in requests) {
             if (req.op == REPORT || !isOpen(req)) continue
             if (handle(req, confirmed = false)) started++
         }
-        return RomRefreshReport(requests.size, started, null, reportWaits = reportWaits)
+        closeGone(openBefore)
+        return RomRefreshReport(requests.size, started, null, reportWaits = reportWaits, reportSent = sentReports > reportsBefore)
+    }
+
+    /**
+     * A cancelled request ends here even when no transfer runs to move it along, and so does one whose items left the
+     * queue some other way: it would stay "queued" on the PC for ever.
+     */
+    private fun closeGone(openBefore: Set<String>) {
+        val items = host.queueItems() ?: return
+        onQueue(items)
+        val present = items.mapNotNullTo(HashSet()) { it.requestId }
+        for (id in openBefore) {
+            val e = tracker.get(id) ?: continue
+            if (e.state.terminal || e.needsConfirm || e.expected <= 0 || id in present) continue
+            tracker.put(e.copy(state = RomReqState.FAILED, summary = e.summary.substringBefore(": ") + ": its transfers are no longer queued on this device"))
+        }
     }
 
     /** Not handled yet, or waiting for something other than the player. */
@@ -265,6 +306,7 @@ internal class RomRequestProcessor(
         val r = host.report(newest.id, newest.logs)
         when (r.kind) {
             RomReportResult.Kind.SENT -> {
+                sentReports++
                 older.forEach { set(it, RomReqState.DONE, "answered by a newer request") }
                 set(newest, RomReqState.DONE, "debug report sent")
             }
@@ -385,9 +427,15 @@ internal class RomRequestProcessor(
         for (e in tracker.all()) {
             if (e.state != RomReqState.QUEUED && e.state != RomReqState.RUNNING) continue
             val mine = items.filter { it.requestId == e.id }
+            val open = mine.any { it.state == RomQState.QUEUED || it.state == RomQState.RUNNING || it.state == RomQState.PAUSED }
+            if (e.cancelled > 0 && !open) {
+                val done = mine.count { it.state == RomQState.DONE }
+                val some = if (done > 0) ", " + done + " of " + e.expected + " files done" else ""
+                tracker.put(e.copy(state = RomReqState.FAILED, summary = e.summary.substringBefore(": ") + ": cancelled on the device" + some))
+                continue
+            }
             if (mine.isEmpty()) continue
             val failed = mine.firstOrNull { it.state == RomQState.FAILED }
-            val open = mine.any { it.state == RomQState.QUEUED || it.state == RomQState.RUNNING || it.state == RomQState.PAUSED }
             val label = e.summary.substringBefore(": ")
             when {
                 open && mine.any { it.state == RomQState.RUNNING } -> if (e.state != RomReqState.RUNNING) tracker.put(e.copy(state = RomReqState.RUNNING))

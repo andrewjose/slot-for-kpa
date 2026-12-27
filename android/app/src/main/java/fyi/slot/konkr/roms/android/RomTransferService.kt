@@ -7,6 +7,7 @@ import android.net.wifi.WifiManager
 import android.os.IBinder
 import android.os.PowerManager
 import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.roms.RomRunPause
 import fyi.slot.konkr.roms.RomRunResult
 import fyi.slot.konkr.roms.RomRunState
 import fyi.slot.konkr.roms.RomTransferEngine
@@ -140,6 +141,7 @@ class RomTransferService : Service() {
         try {
             while (!stopRequested) {
                 val seen = lastStartId
+                val before = RomRunPause.mark(RomRuntime.queue(ctx).snapshot())
                 val result = runner.run()
                 if (stopRequested) break
                 if (result == null) {
@@ -150,7 +152,13 @@ class RomTransferService : Service() {
                 }
                 RomRuntime.manualRun = false
                 // runnable, not pending: a held sheet or update stays queued without anything to run
-                if (result == RomRunResult.IDLE && RomRuntime.queue(ctx).hasRunnable()) continue
+                if (result == RomRunResult.IDLE && RomRuntime.queue(ctx).hasRunnable()) {
+                    // A run that moved nothing would only repeat itself at once: wait a moment first.
+                    val pause = RomRunPause.afterRun(before, RomRunPause.mark(RomRuntime.queue(ctx).snapshot()))
+                    if (pause > 0) sleepQuietly(pause)
+                    if (stopRequested) break
+                    continue
+                }
                 releaseLocks()
                 if (stopSelfResult(seen)) { stopped = true; break }
                 // a START arrived while this run ended: run again

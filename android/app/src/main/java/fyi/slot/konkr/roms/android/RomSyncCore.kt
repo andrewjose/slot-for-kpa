@@ -32,6 +32,7 @@ import fyi.slot.konkr.roms.RomPlan
 import fyi.slot.konkr.roms.RomPlanInput
 import fyi.slot.konkr.roms.RomQueueItem
 import fyi.slot.konkr.roms.RomReportResult
+import fyi.slot.konkr.roms.RomRefreshReport
 import fyi.slot.konkr.roms.RomRequestHost
 import fyi.slot.konkr.roms.RomRequestProcessor
 import fyi.slot.konkr.roms.RomRootStatus
@@ -420,13 +421,11 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
                 if (folder == null || !RomSyncPlan.safePath(a.path)) continue
                 if (!folder.keeps(a.path.substringAfter('/'))) continue
                 val s = serverFiles[romKey(a.path)]
-                queue.add(RomQueueItem("", if (a.op == RomOp.GET) "get" else "update", a.path, a.unit, a.size,
-                    s?.etag, s?.hash, folder.target(a.path.substringAfter('/')), requestId = requestId, added = added), p.started)
-                n++
+                if (queue.addFor(RomQueueItem("", if (a.op == RomOp.GET) "get" else "update", a.path, a.unit, a.size,
+                        s?.etag, s?.hash, folder.target(a.path.substringAfter('/')), added = added), requestId, p.started)) n++
             } else if (a.op == RomOp.PUSH) {
                 val target = localByKey[romKey(a.path)]?.ref ?: continue
-                queue.add(RomQueueItem("", "push", a.path, null, a.size, null, null, target, requestId = requestId, added = added))
-                n++
+                if (queue.addFor(RomQueueItem("", "push", a.path, null, a.size, null, null, target, added = added), requestId)) n++
             }
         }
         n
@@ -566,13 +565,22 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
      * False: the queue could not be read, or a debug report could not be sent yet.
      */
     fun refreshRequests(start: Boolean = true): Boolean {
-        if (!configured()) return true // Cloud Saves Off: no request check either (test4, 7g)
-        val p = processor() ?: return true
+        val report = refreshRequestsReport(start)
+        return report.error == null && !report.reportWaits
+    }
+
+    /** [refreshRequests] with what it found (Sync Now words its line from it). */
+    fun refreshRequestsReport(start: Boolean): RomRefreshReport {
+        val nothing = RomRefreshReport(0, 0, null)
+        if (!configured()) return nothing // Cloud Saves Off: no request check either (test4, 7g)
+        val p = processor() ?: return nothing
         val report = p.refresh()
         if (report.started > 0 && start) startTransfers(false)
         p.clearFinished()
-        return report.error == null && !report.reportWaits
+        return report
     }
+
+    override fun queueItems(): List<RomQueueItem> = RomRuntime.queue(ctx).snapshot()
 
     /** Off, or while a game runs, nothing is collected and nothing is sent. */
     override fun report(requestId: String, logs: Boolean): RomReportResult {
