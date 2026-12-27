@@ -133,6 +133,7 @@ internal class RomQueueRunner(
             }
 
             override fun onItemDone(item: RomQueueItem) {
+                Log.i(TAG, (if (item.isPush) "uploaded " else "downloaded ") + item.path.substringAfterLast('/'))
                 finished++
                 touched.add(item.path.substringBefore('/'))
                 wantSave(item)

@@ -106,8 +106,11 @@ open class MainActivity : Activity() {
     }
 
     companion object {
+        /** MENU > Keep Screen On, for slot.'s other windows. */
+        @Volatile internal var keepScreenOn = false
         /** A next pass this close still counts as running. */
         private const val LABELS_SOON_MS = 5_000L
+        private const val LABELS_UNVALIDATED_RECHECK_MS = 60_000L
         init { System.loadLibrary("slot_android") }
         private const val TAG = "SlotKonkr"
         /** [followSaveNames] again when a cloud run was under way. */
@@ -329,6 +332,8 @@ open class MainActivity : Activity() {
     private val autoLabelsRestartRequested = AtomicBoolean(false)
     /** The network was away since the last pass: what failed on it is tried again at once. */
     private val autoLabelsNetworkLost = AtomicBoolean(false)
+    /** Back in front or a network seen: what found no network is tried at once. */
+    private val autoLabelsRetryOffline = AtomicBoolean(false)
     /** One next pass at a time, however many things start one in between. */
     private val autoLabelsAgain = Runnable { startAutoCartLabels(LabelPassGate.Reason.TIMER) }
     /** No pass without a reason: the network's callbacks come in bursts. */
@@ -1476,6 +1481,8 @@ open class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Only the device going to sleep sends this, not slot. leaving the screen.
+        registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
         // Interface > Orientation, before anything is drawn: the RG Rotate
         // and the like open straight in portrait instead of turning.
         applyOrientation(SlotOrientation.saved(filesDir))
@@ -3049,6 +3056,8 @@ open class MainActivity : Activity() {
             scheduleRefusedLabels()
             return
         }
+        if (reason == LabelPassGate.Reason.FOREGROUND || reason == LabelPassGate.Reason.NETWORK_SEEN ||
+            reason == LabelPassGate.Reason.NETWORK_BACK) autoLabelsRetryOffline.set(true)
         if (!autoLabelsRunning.compareAndSet(false, true)) {
             // A short Studio visit may return before the previous worker exits.
             autoLabelsRestartRequested.set(true)
@@ -3059,6 +3068,7 @@ open class MainActivity : Activity() {
             autoLabelsWorker.execute {
                 var anotherBatch = false
                 var noNetwork = false
+                val offlineBefore = LabelNet.offlineCount()
                 autoLabelGate.began()
                 val passStarted = LabelTiming.clock()
                 var adoptMs = 0L
@@ -3081,10 +3091,14 @@ open class MainActivity : Activity() {
                         Log.i("SlotAutoLabels", "Deferred: Android default Internet network is not validated")
                         autoLabelsNetworkLost.set(true)
                         noNetwork = true
+                        // The network's callback is the usual wake-up; this is for a missed one.
+                        anotherBatch = true
+                        waitMs = LABELS_UNVALIDATED_RECHECK_MS
                         labelPocketCartsOffline()
                         return@execute
                     }
                     if (autoLabelsNetworkLost.getAndSet(false)) AutoCartLabels.networkBack()
+                    if (autoLabelsRetryOffline.getAndSet(false)) AutoCartLabels.offlineBack()
                     // Exactly the production 1.2.0 callback: enqueue a
                     // successful saved label for an idle carousel repaint.
                     // Status/UI snapshots are completely separate.
@@ -3126,7 +3140,8 @@ open class MainActivity : Activity() {
                     Log.e("SlotAutoLabels", "Automatic artwork unavailable", error)
                 } finally {
                     val ended = android.os.SystemClock.elapsedRealtime()
-                    autoLabelGate.ended(ended, if (anotherBatch) ended + waitMs else null, noNetwork)
+                    autoLabelGate.ended(ended, if (anotherBatch) ended + waitMs else null, noNetwork,
+                        offline = LabelNet.offlineCount() != offlineBefore)
                     Log.i(LabelTiming.TAG, LabelTiming.pass(reason.name, LabelTiming.clock() - passStarted,
                         adoptMs, if (anotherBatch) waitMs else -1L))
                     scheduleRefusedLabels()
@@ -3168,7 +3183,8 @@ open class MainActivity : Activity() {
                             if (::autoLabelIndicator.isInitialized) autoLabelIndicator.hide()
                         }
                     }
-                    if ((anotherBatch || recheck) && autoLabelsMayRun()) {
+                    // A rescrape cut short mid-pass is queued again and needs its own start.
+                    if ((anotherBatch || recheck || LabelRescrape.pending()) && autoLabelsMayRun()) {
                         // A pause between bounded batches prevents continuous
                         // ROM reads and leaves the carousel's render thread free.
                         // Wait until the earliest bounded network/DAT
@@ -3177,7 +3193,8 @@ open class MainActivity : Activity() {
                         // A queued "Rescrape label" doesn't wait for a retry backoff.
                         uiHandler.removeCallbacks(autoLabelsAgain)
                         uiHandler.postDelayed(autoLabelsAgain,
-                            if (recheck || LabelRescrape.pending() || !anotherBatch) 1_000L
+                            // Without a network a queued rescrape waits too (no 1 s loop).
+                            if (recheck || !anotherBatch || (LabelRescrape.pending() && !noNetwork)) 1_000L
                             else maxOf(1_000L, waitMs))
                     }
                 }
@@ -4997,6 +5014,7 @@ open class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        try { unregisterReceiver(screenOffReceiver) } catch (_: Exception) {}
         RomTransferGate.playing = false
         RomTransferGate.gameLoaded = false
         lowerScreen.hide()
@@ -5104,6 +5122,15 @@ open class MainActivity : Activity() {
     // it awake). Any button or touch wakes it, and is not passed on. Off
     // leaves everything to Android as before.
     external fun nativeScreenTimeoutMinutes(): Int
+    // MENU > Keep Screen On: until the device next sleeps.
+    external fun nativeKeepScreenOn(): Boolean
+    external fun nativeClearKeepScreenOn()
+    private val screenOffReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            nativeClearKeepScreenOn()
+            keepScreenOn = false
+        }
+    }
     private var lastInputAt = SystemClock.elapsedRealtime()
     private var screenAsleep = false
     private var screenHeldAwake = false
@@ -5140,6 +5167,13 @@ open class MainActivity : Activity() {
      *  audio-focus loss gives). */
     private fun checkScreenTimeout() {
         val minutes = nativeScreenTimeoutMinutes()
+        keepScreenOn = nativeKeepScreenOn()
+        if (keepScreenOn) {
+            if (screenAsleep) wakeScreen()
+            holdScreenAwake(true)
+            lastInputAt = SystemClock.elapsedRealtime()
+            return
+        }
         if (minutes <= 0) {
             if (screenAsleep) wakeScreen()
             holdScreenAwake(false)

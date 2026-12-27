@@ -51,4 +51,23 @@ class StateDecideTest {
     @Test fun theUsualRuleStillLeavesItAlone() {
         assertEquals(StateAction.SKIP_REMOTE_UNKNOWN, StateDecide.decide(mine, true, null, "B", "SAVE"))
     }
+
+    /** test25: [StateDecide.withoutSave] may only ever say what [StateDecide.decide] says, whatever the save is. */
+    @Test
+    fun theActionWithoutTheSaveIsAlwaysTheDecision() {
+        val big = StateLimits.MAX_STATE_BYTES + 1
+        fun side(sha: String, size: Long = 10, save: String? = "a") = StateSide(sha, size, 0, save)
+        val locals = listOf(null, side("l"), side("l", save = null), side("l", size = big))
+        // (present on the server, its description)
+        val remotes = listOf(false to null, true to null, true to side("l"), true to side("l", save = "b"), true to side("r"), true to side("l", size = big), true to side("r", size = big))
+        var known = 0
+        for (local in locals) for ((present, remote) in remotes) {
+            val quick = StateDecide.withoutSave(local, present, remote) ?: continue
+            known++
+            for (base in listOf(null, "l", "r")) for (save in listOf(null, "a", "b")) for (skewed in listOf(false, true)) {
+                assertEquals("$local $remote $base $save", StateDecide.decide(local, present, remote, base, save, skewed), quick)
+            }
+        }
+        assertTrue(known > 0)
+    }
 }

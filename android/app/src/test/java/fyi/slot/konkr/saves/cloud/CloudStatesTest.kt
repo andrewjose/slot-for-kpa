@@ -149,6 +149,8 @@ internal class FakeLocal(private val dir: File) : LocalStates {
     var failInstall = false
     var failBackup = false
     var copies = 0
+    var saveShaCalls = 0
+    var statCalls = 0
 
     private fun k(g: LibraryGame) = "${g.core}/${g.saveStem}"
 
@@ -157,7 +159,10 @@ internal class FakeLocal(private val dir: File) : LocalStates {
 
     override fun picture(game: LibraryGame): ByteArray? = pictures[k(game)]
 
-    override fun stat(game: LibraryGame): LocalStateStat? =
+    override fun stat(game: LibraryGame): LocalStateStat? = run { statCalls++; statNow(game) }
+
+    /** [stat] without counting it. */
+    fun statNow(game: LibraryGame): LocalStateStat? =
         states[k(game)]?.let { LocalStateStat(it.size.toLong(), mtimes[k(game)] ?: 0L) }
 
     override fun copyTo(game: LibraryGame, dest: File): Boolean {
@@ -174,7 +179,7 @@ internal class FakeLocal(private val dir: File) : LocalStates {
     val unreadable = HashSet<String>()
 
     // The glue's rule (AndroidLocalStates.saveSha): StatePairing over every save file of the core.
-    override fun saveSha(game: LibraryGame): String? = StatePairing.saveSha(game.core) { ext ->
+    override fun saveSha(game: LibraryGame): String? = StatePairing.saveSha(game.core.also { saveShaCalls++ }) { ext ->
         val id = "${k(game)}.$ext"
         if (id in unreadable) throw IOException("unreadable")
         if (ext == "srm") saves[k(game)] else extraFiles[id]

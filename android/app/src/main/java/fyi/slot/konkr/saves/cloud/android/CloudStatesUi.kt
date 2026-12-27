@@ -61,6 +61,7 @@ import fyi.slot.konkr.saves.cloud.StateReplace
 import fyi.slot.konkr.saves.cloud.StateReport
 import fyi.slot.konkr.saves.cloud.StateSides
 import fyi.slot.konkr.saves.cloud.StateTake
+import fyi.slot.konkr.saves.cloud.SyncTiming
 import fyi.slot.konkr.saves.cloud.WebDavApi
 import java.io.File
 import java.io.FileInputStream
@@ -114,6 +115,9 @@ internal class AndroidLocalStates(
     private fun privateFile(game: LibraryGame) = File(files, "States/${game.core}/${stateName(game)}")
 
     private fun id(game: LibraryGame) = "${PrivateId.of(game.core, game.saveStem)}.${RetroArchStorage.coreLower(game.core)}"
+
+    /** A replacement of this game's state that was cut off and is not ended yet. */
+    fun replaceOpen(game: LibraryGame): Boolean = replacing.isOpen(id(game))
 
     fun cloudMarker(game: LibraryGame) = File(files, "Saves/${id(game)}.cloud-state.once")
 
@@ -657,6 +661,8 @@ internal class CloudStatesUi(
             otherCores = { g -> (Systems.coreFoldersFor(g.platform) - g.core).toList() },
             deviceTag = { deviceTag },
             saveSynced = { g -> sync.saveSynced(g) },
+            timing = { Log.i(SyncTiming.TAG, it) },
+            survey = { games -> AndroidStatesSurvey(local, localManual).take(games) },
         )
         engine = dav to states
         return states

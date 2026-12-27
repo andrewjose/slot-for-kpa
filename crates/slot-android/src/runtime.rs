@@ -810,7 +810,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 192] = [
+const MENU_TEXT: [&str; 194] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -1003,10 +1003,21 @@ const MENU_TEXT: [&str; 192] = [
     "Sync Settings",                      // 189, Library > ROM Sync
     "Set Up From Server",                 // 190, Library
     "Sync Now",                           // 191, MENU
+    "Keep Screen On",                     // 192, MENU
+    "Let Screen Sleep",                   // 193, MENU (while kept on)
 ];
 /// The shelf MENU's rows (MENU_TEXT): Library, Sync Now, Cart Studio,
-/// RetroAchievements, Apps, Settings, About.
-const MAIN_MENU_ROWS: [usize; 7] = [1, 191, 2, 3, 48, 25, 31];
+/// RetroAchievements, Apps, Keep Screen On, Settings, About.
+const MAIN_MENU_ROWS: [usize; 8] = [1, 191, 2, 3, 48, KEEP_SCREEN_TEXT, 25, 31];
+const KEEP_SCREEN_TEXT: usize = 192;
+const LET_SLEEP_TEXT: usize = 193;
+const KEEP_SCREEN_ROW: usize = 5;
+const SETTINGS_ROW: usize = 6;
+const ABOUT_ROW: usize = 7;
+/// MENU > Keep Screen On: this session only, never saved. Android holds the
+/// screen on while set and clears it when the device goes to sleep.
+pub(crate) static KEEP_SCREEN_ON: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 const EJECT_FAILED_TEXT: usize = 178;
 const EJECT_FAILED_ROWS: [usize; 3] = [179, 180, 181];
 /// MENU_TEXT's Neo Geo Pocket / WonderSwan option rows.
@@ -4982,7 +4993,13 @@ impl Engine {
                                             self.external_pending = true;
                                             ShelfOverlay::Menu { row }
                                         },
-                                        5 => ShelfOverlay::Settings { row: 0 },
+                                        KEEP_SCREEN_ROW => {
+                                            let on = !KEEP_SCREEN_ON.fetch_xor(true, Ordering::AcqRel);
+                                            notify(Notice::flash(if on { "Screen stays on until you sleep it" }
+                                                else { "Screen can sleep again" }));
+                                            ShelfOverlay::None
+                                        },
+                                        SETTINGS_ROW => ShelfOverlay::Settings { row: 0 },
                                         _ => {
                                             self.prepare_about();
                                             ShelfOverlay::About { row: 0 }
@@ -5099,7 +5116,7 @@ impl Engine {
                                     }
                                     _ => return,
                                 },
-                                97 => self.overlay = ShelfOverlay::Menu { row: 5 },
+                                97 => self.overlay = ShelfOverlay::Menu { row: SETTINGS_ROW },
                                 108 => self.overlay = ShelfOverlay::None,
                                 _ => {}
                             },
@@ -5200,7 +5217,7 @@ impl Engine {
                                 },
                                 21 | 22 if row == 1 =>
                                     UI_ACTION.lock().unwrap_or_else(|e| e.into_inner()).push_back(22),
-                                97 => self.overlay = ShelfOverlay::Menu { row: 6 },
+                                97 => self.overlay = ShelfOverlay::Menu { row: ABOUT_ROW },
                                 108 => self.overlay = ShelfOverlay::None,
                                 _ => {}
                             },
@@ -8319,10 +8336,13 @@ impl Engine {
         match self.overlay {
             ShelfOverlay::None => {}
             ShelfOverlay::Menu { row } => {
-                self.draw_original_style_menu(0, &MAIN_MENU_ROWS, row, out);
+                let mut rows = MAIN_MENU_ROWS;
+                if KEEP_SCREEN_ON.load(Ordering::Acquire) { rows[KEEP_SCREEN_ROW] = LET_SLEEP_TEXT; }
+                self.draw_original_style_menu(0, &rows, row, out);
                 let offset = crate::controls::scroll_offset(row, MAIN_MENU_ROWS.len());
-                // About is the last of seven rows: on screen only once the list has scrolled.
-                if self.update_status == 1 && offset == 1 {
+                // About is the last row: on screen only once the list has scrolled to the end.
+                if self.update_status == 1
+                    && offset == MAIN_MENU_ROWS.len() - crate::controls::VISIBLE_ROWS {
                     // Scale to the available right-hand width, then center the
                     // resulting shorter glyph vertically within About's row.
                     let about = MAIN_MENU_ROWS.len() - 1;

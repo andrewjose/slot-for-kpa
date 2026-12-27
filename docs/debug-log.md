@@ -73,3 +73,39 @@ Levels: Rust `Debug/Info/Warn/Error`; Android priorities map `<=3 DEBUG, 4 INFO,
 - The pause mirror copies up to about 1 MiB through SAF each time slot. leaves the foreground (on a background executor).
 - A process killed between flushes loses at most the last 2 s of lines (errors are flushed at once).
 - Not verified on a device: file manager visibility of `Android/data`, the SAF mirror, the share sheet.
+
+## 4. Sync timing lines (slot AJ 3.3.0-test25)
+
+**Plain.** After a sync by itself (at start, on wake, on a new network) the log says how long it took. The lines hold
+numbers only: no game, file, server or user name.
+
+**Engineer.** Three lines, tag `SlotSyncTiming`, not shown on Sync Now > DETAILS. `SYNC_RUN` is the whole run,
+`SAVES_PASS` the save files, `STATES_PASS` the save states. A `kind=n/ms` pair is "n times, ms milliseconds in all".
+The per-kind times do not add up to the total: the rest is waiting (for the game loader, for locks) and other work.
+
+```
+STATES_PASS full=1 games=87 ms=1840 list_ms=910 eject_ms=420 manual_ms=380 list=15/880 survey=1/310 stat=3/41 save=2/65 slots=4/190 hash=0/0 rom=4/22 dav=9/610 quick_eject=84 quick_manual=83 done=1 left=0
+SAVES_PASS full=1 games=87 cores=9 ms=4300 list=10/700 read=61/3300 dav=2/140 done=1 left=0
+SYNC_RUN full=1 ms=9100 library_ms=120 before_ms=90 saves_ms=4300 saves_tries=2 wait_ms=3010 states_ms=1840
+```
+
+(An example of the format, not a measurement.)
+
+| Field | Meaning |
+|---|---|
+| `full` | 1: every game was due; 0: a light run |
+| `done`, `left` | `done=0`: the pass ended early (a game was started, a stop, the server gone); `left`: games not looked at |
+| `list_ms`, `eject_ms`, `manual_ms` | the three phases of a state pass |
+| `list` | server folder listings |
+| `survey` | looks at the local state folders (one per look, however many folders) |
+| `stat`, `save`, `slots` | state files, save files and slot folders asked for one by one |
+| `hash`, `rom` | state files read to hash them; ROM identities |
+| `dav` | other server requests |
+| `read` | save files read from the device |
+| `quick_eject`, `quick_manual` | games settled from the folder look without reading them |
+| `library_ms`, `before_ms` | reading the library; the other work before the saves |
+| `saves_tries`, `wait_ms` | 2 and the wait when Tailscale was asked to connect |
+
+**Deep.** `saves/cloud/SyncTiming.kt` (pure; its formatters take only numbers and booleans, so no text can reach a
+line). `CloudStates.run` writes `STATES_PASS`, `CloudSync.runAll` `SAVES_PASS`, `CloudUi.oneRun` `SYNC_RUN` (nothing for
+a run that ends before the saves start). In a state pass `dav` counts the requests of the eject and manual loops only.

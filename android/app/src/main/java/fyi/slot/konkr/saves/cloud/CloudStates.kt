@@ -13,6 +13,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 
 /*
@@ -70,6 +71,11 @@ internal object StateLimits {
 
     /** A folder's listing answers for a game with nothing to do for at most this long; then its own file is asked for. */
     const val LISTING_FRESH_MS: Long = 60_000L
+
+    /** How long a look at the state folders is used, how often a pass takes one, and for how few games none is taken. */
+    const val SURVEY_FRESH_MS: Long = 30_000L
+    const val SURVEY_TAKES: Int = 4
+    const val SURVEY_MIN_GAMES: Int = 8
 
     /** ST7: an announcement older than this (server time) is ignored. */
     const val ANNOUNCED_MS: Long = 14L * 24 * 60 * 60 * 1000
@@ -403,6 +409,17 @@ internal object StateDecide {
         (action == StateAction.SKIP_UNPAIRED_LOCAL || action == StateAction.UNDECIDED) && local != null && local.pairedSave == null ->
             StateLeftKind.NOT_KNOWN to local.sha
         action == StateAction.UNDECIDED && remote != null -> StateLeftKind.OTHER_SAVE to remote.sha
+        else -> null
+    }
+
+    /**
+     * The action when [decide] gives it whatever the save is, else null: nothing on either side, or the same content on
+     * both. The save then need not be read.
+     */
+    fun withoutSave(local: StateSide?, remotePresent: Boolean, remote: StateSide?): StateAction? = when {
+        local == null && !remotePresent -> StateAction.NOTHING
+        local != null && remote != null && local.size <= StateLimits.MAX_STATE_BYTES &&
+            remote.size <= StateLimits.MAX_STATE_BYTES && local.sha == remote.sha -> StateAction.RECORD_BASE
         else -> null
     }
 
@@ -1387,7 +1404,7 @@ internal sealed class StateTake {
  * @param workDir private folder for temporary files and downloaded-but-not-installed states.
  */
 internal class CloudStates(
-    private val dav: WebDavApi,
+    private val server: WebDavApi,
     private val index: StateIndex,
     private val local: LocalStates,
     private val localIo: LocalIo,
@@ -1426,11 +1443,36 @@ internal class CloudStates(
     private val saveSynced: (LibraryGame) -> Boolean = { false },
     /** Milliseconds that only go forward and stand still while the device sleeps: how long a game was open. */
     private val awake: () -> Long = { System.nanoTime() / 1_000_000L },
+    /** The timing line of each pass ([SyncTiming]), for the Debug Log. */
+    private val timing: (String) -> Unit = {},
+    /**
+     * One look at the state folders for a pass, on the game loader; null: none. It only ever proves that a game has
+     * nothing to do ([idleLocal]).
+     */
+    private val survey: (List<LibraryGame>) -> StatesSurvey? = { null },
 ) {
     private val lock = ReentrantLock()
 
+    /** The pass that runs now, for its timing line; null between passes. */
+    @Volatile private var passNow: Pass? = null
+    private val passTimer: PassTimer? get() = passNow?.timer
+
+    /** Counts everything that may change a state file here: a survey from before is not used any more. */
+    private val localEpoch = AtomicLong()
+
+    private class TakenLook(val states: StatesSurvey, val takenNanos: Long, val epoch: Long)
+
+    /** Set on the pass's own thread for its eject and manual loops: its requests are counted. */
+    private val passDav = ThreadLocal<WebDavApi?>()
+    private val dav: WebDavApi get() = passDav.get() ?: server
+
+    private fun <T> timed(kind: PassTimer.Kind, block: () -> T): T {
+        val t = passTimer ?: return block()
+        return t.time(kind, block)
+    }
+
     private val manual: ManualStateSync? = manualLocal?.let {
-        ManualStateSync(dav, index, it, localIo, workDir, deviceName, appVersion, clock, isPlaying, log, clockSkewed, clockSkewMs)
+        ManualStateSync(server, index, it, localIo, workDir, deviceName, appVersion, clock, isPlaying, log, clockSkewed, clockSkewMs) { localEpoch.incrementAndGet() }
     }
 
     // -- process memory (guarded by [memory]) ---------------------------------------------------
@@ -1493,6 +1535,7 @@ internal class CloudStates(
      * before the engine of the new account is made.
      */
     fun retire() {
+        localEpoch.incrementAndGet()
         synchronized(retireLock) {
             retired = true
             index.retire()
@@ -1512,6 +1555,7 @@ internal class CloudStates(
 
     /** See [StateIndex.forget]. */
     fun forget(core: String, stem: String) {
+        localEpoch.incrementAndGet()
         index.forget(core, stem)
         memory {
             val id = StateId(core, stem)
@@ -1580,6 +1624,7 @@ internal class CloudStates(
      * owed without one: it is not sent, and the next eject writes one that is.
      */
     fun noteEject(game: LibraryGame, stateWritten: Boolean, asleep: Boolean = false) {
+        localEpoch.incrementAndGet()
         if (retired || !StateLayout.syncable(game)) return
         if (!enabled()) return if (stateWritten) noteWithSave(game, asleep) else Unit
         var pair: StateIndex.Pair? = null
@@ -1617,6 +1662,7 @@ internal class CloudStates(
      * the one last looked at. Never throws.
      */
     fun noteLaunch(game: LibraryGame) {
+        localEpoch.incrementAndGet()
         try {
             if (retired || !StateLayout.syncable(game)) return
             if (enabled()) {
@@ -1744,7 +1790,19 @@ internal class CloudStates(
         if (isPlaying()) return report.also { it.notRun = "a game is running"; it.gameStarted = true }
         if (!lock.tryLock()) return report.also { it.notRun = "a state sync is already running"; it.busy = true }
         try {
-            runLocked(library, report, ignorePause, light, touched)
+            val pass = Pass(PassTimer())
+            passNow = pass
+            manual?.timer = pass.timer
+            try {
+                runLocked(library, report, ignorePause, light, touched, pass)
+                pass.phase(0)
+                timing(SyncTiming.states(!light, pass.games, pass.timer.since(pass.began), pass.ms[1], pass.ms[2], pass.ms[3],
+                    pass.quickEject, pass.quickManual, !pass.early && !report.gameStarted && report.stopped == null, report.left, pass.timer))
+            } finally {
+                passDav.remove()
+                passNow = null
+                manual?.timer = null
+            }
         } finally {
             index.flush()
             lock.unlock()
@@ -1760,9 +1818,29 @@ internal class CloudStates(
     /** The listing of a core folder, and when it was asked for ([nanoClock]). */
     private class Listed(val listing: ManualStateSync.Listing, val takenNanos: Long)
 
-    private fun runLocked(library: LibraryIndex, report: StateReport, ignorePause: Boolean, light: Boolean, touched: Set<StateId>) {
+    /** What one pass measures. Phases: 1 the listings, 2 the eject states, 3 the manual states. */
+    private class Pass(val timer: PassTimer) {
+        val began = timer.mark()
+        val ms = LongArray(4)
+        private var now = 0
+        private var from = began
+        var games = 0
+        var quickEject = 0
+        var quickManual = 0
+
+        /** It ended before every game had its turn. */
+        var early = false
+
+        fun phase(next: Int) {
+            if (now > 0) ms[now] = timer.since(from)
+            now = next
+            from = timer.mark()
+        }
+    }
+
+    private fun runLocked(library: LibraryIndex, report: StateReport, ignorePause: Boolean, light: Boolean, touched: Set<StateId>, pass: Pass) {
         /** True (and noted) when the run must end before the next game. */
-        fun ends(left: Int): Boolean {
+        fun stops(left: Int): Boolean {
             if (retired) {
                 report.left = left
                 return true
@@ -1779,6 +1857,7 @@ internal class CloudStates(
             }
             return false
         }
+        fun ends(left: Int): Boolean = stops(left).also { if (it) pass.early = true }
 
         val games = ArrayList<LibraryGame>()
         for (game in library.games) {
@@ -1789,6 +1868,8 @@ internal class CloudStates(
                 games.add(game)
             }
         }
+        pass.games = games.size
+        pass.phase(1)
         // 1. One listing per core folder, for eject states, announcements and manual states.
         val work = ArrayList<Work>()
         for ((core, mine) in games.groupBy { it.core }) {
@@ -1799,6 +1880,7 @@ internal class CloudStates(
                     report.fail("$core: the save states could not be listed ($l)", l)
                     if (l is DavFailure.Network) { // nobody there: every game would wait for its own time limit
                         report.left = games.size
+                        pass.early = true
                         return
                     }
                     null
@@ -1824,32 +1906,58 @@ internal class CloudStates(
                 listing(core)
             }
         }
+        // One look at the state folders, taken when first needed, and again when something here changed since.
+        var taken: TakenLook? = null
+        var takes = 0
+        fun look(): StatesSurvey? {
+            if (isPlaying()) return null
+            val have = taken
+            if (have != null && have.epoch == localEpoch.get() &&
+                nanoClock() - have.takenNanos in 0L..StateLimits.SURVEY_FRESH_MS * 1_000_000L
+            ) return have.states
+            if (takes >= StateLimits.SURVEY_TAKES || work.size < StateLimits.SURVEY_MIN_GAMES) return null
+            takes++
+            // Before the listing: a change while it is made leaves it stale.
+            val epoch = localEpoch.get()
+            val asked = nanoClock()
+            val states = try {
+                localIo.call { if (isPlaying()) null else pass.timer.time(PassTimer.Kind.SURVEY) { survey(games) } }
+            } catch (e: Exception) {
+                null
+            }
+            taken = states?.let { TakenLook(it, asked, epoch) }
+            return states
+        }
         // 2. The eject states, the newest on the server first: most likely the game that was just played elsewhere.
+        pass.phase(2)
+        passDav.set(TimedDav(server, pass.timer))
         work.sortByDescending { it.serverMs }
         val ejects = work.filter { it.eject }
         var unanswered = 0
         for ((i, w) in ejects.withIndex()) {
             if (ends(ejects.size - i)) return
             val errors = report.errors.size
-            syncOne(w.game, report, Look.RUN, w.listed)
+            syncOne(w.game, report, Look.RUN, w.listed, ::look)
             unanswered = if (report.errors.size > errors && report.failure is DavFailure.Network) unanswered + 1 else 0
             if (unanswered >= MAX_UNANSWERED) {
                 report.left = ejects.size - i - 1
+                pass.early = true
                 return
             }
         }
         // 3. The manual states.
+        pass.phase(3)
         val manuals = work.filter { it.manual }
         for ((i, w) in manuals.withIndex()) {
             if (ends(manuals.size - i)) return
-            syncManual(w.game, w.listed!!.listing, report)
+            syncManual(w.game, w.listed!!.listing, report, look = ::look)
         }
     }
 
     /** The files of a core folder; an empty one when the server has no such folder. */
     private fun listing(core: String): DavResult<Listed> {
         val asked = nanoClock()
-        val entries = when (val r = dav.propfind(StateLayout.coreDir(core), 1)) {
+        val entries = when (val r = timed(PassTimer.Kind.LIST) { dav.propfind(StateLayout.coreDir(core), 1) }) {
             is DavOk -> r.value.filter { !it.isDir }
             is DavFailure.NotFound -> emptyList()
             is DavFailure -> return r
@@ -1945,6 +2053,7 @@ internal class CloudStates(
      * another device's save.
      */
     fun pushAfterExit(game: LibraryGame, stateWritten: Boolean, automatic: Boolean = true): StateReport {
+        localEpoch.incrementAndGet()
         val report = StateReport()
         gate(automatic)?.let { report.notRun = it; return report }
         if (!stateWritten && manual == null) return report.also { it.notRun = "no state written at this eject" }
@@ -1994,6 +2103,7 @@ internal class CloudStates(
      * anything but a change made here alone is left for the eject.
      */
     fun pushSnapshot(game: LibraryGame): StateReport {
+        localEpoch.incrementAndGet()
         val report = StateReport()
         gate(automatic = true)?.let { report.notRun = it; return report }
         if (!StateLayout.syncable(game)) return report.also { it.notRun = "not syncable" }
@@ -2038,6 +2148,7 @@ internal class CloudStates(
      * [StateReport.settled] needs no further try.
      */
     fun pullFor(games: Collection<LibraryGame>): StateReport {
+        localEpoch.incrementAndGet()
         val report = StateReport()
         if (retired || !enabled()) return report.also { it.notRun = if (retired) "the server account changed" else "save state sync is off" }
         if (isPlaying()) return report.also { it.notRun = "a game is running"; it.gameStarted = true }
@@ -2290,6 +2401,7 @@ internal class CloudStates(
      * kept as a backup. On the game loader. For [StateLaunch.Newer] without a question, else after the player chose it.
      */
     fun takeNewer(offer: StateOffer, budgetMs: Long = StateLimits.LAUNCH_DOWNLOAD_MS): StateTake {
+        localEpoch.incrementAndGet()
         val game = offer.game
         val meta = offer.meta
         fun notHere(failure: DavFailure?): StateTake {
@@ -2473,6 +2585,7 @@ internal class CloudStates(
 
     /** The player took the offer: download (unless already here) and put the state in place. */
     fun acceptOffer(offer: StateOffer): Boolean {
+        localEpoch.incrementAndGet()
         val game = offer.game
         if (!tryLock(StateLimits.EXIT_LOCK_WAIT_MS)) return false
         try {
@@ -2499,6 +2612,7 @@ internal class CloudStates(
      * nothing is known about, which is not sent either.
      */
     fun noteRestored(game: LibraryGame, sha: String) {
+        localEpoch.incrementAndGet()
         if (index.pair(game.core, game.saveStem)?.stateSha != sha) {
             index.setPair(game.core, game.saveStem, StateIndex.Pair(sha, UNDONE, clock()))
         }
@@ -2513,6 +2627,7 @@ internal class CloudStates(
      * the content again before it sends or replaces a state). Another state that is there by now keeps its own note.
      */
     fun noteUndone(game: LibraryGame, sha: String) {
+        localEpoch.incrementAndGet()
         index.base(game.core, game.saveStem)?.let { index.setDeclined(game.core, game.saveStem, it.sha) }
         val here = try {
             localIo.call { local.stat(game)?.let { localSha(game, it, StateReport(), forceRead = true) } }
@@ -2585,20 +2700,32 @@ internal class CloudStates(
     /** False when the game's manual states must be looked at again. */
     private fun syncManual(
         game: LibraryGame, listing: ManualStateSync.Listing, report: StateReport, canPush: Boolean = true, outcome: SlotOutcome = SlotOutcome(),
+        /** A pass's look at the folders ([idleSlots]). */
+        look: (() -> StatesSurvey?)? = null,
     ): Boolean {
         val m = manual ?: return true
         if (retired) return false
-        val marks = index.marksSet(game.core, game.saveStem)
-        val save = try {
-            io(Look.RUN) { local.saveSha(game) }
-        } catch (e: LaunchWaits) {
+        if (isPlaying()) {
             report.gameStarted = true
             return false
-        } catch (e: Exception) {
-            null
+        }
+        val marks = index.marksSet(game.core, game.saveStem)
+        // Read only for an upload: it goes into the state's sidecar.
+        val saveLater: () -> String? = {
+            try {
+                io(Look.RUN) { timed(PassTimer.Kind.SAVE) { local.saveSha(game) } }
+            } catch (e: LaunchWaits) {
+                report.gameStarted = true
+                null
+            } catch (e: Exception) {
+                null
+            }
         }
         val needs = ArrayList<StateNeed>()
-        val done = m.sync(game, listing, report, canPull = !isPlaying(), saveSha = save, canPush = canPush, needs = needs, outcome = outcome) { retired }
+        val emptyHere = idleSlots(game, listing, canPush, outcome, look)
+        if (emptyHere != null) passNow?.let { it.quickManual++ }
+        val done = m.sync(game, listing, report, canPull = !isPlaying(), saveSha = null, canPush = canPush, needs = needs, outcome = outcome,
+            saveLater = saveLater, here = emptyHere) { retired }
         if (isPlaying()) report.gameStarted = true
         if (done || needs.isNotEmpty() || outcome.asks != null) memory { if (!retired) manualNeeds[id(game)] = needs }
         outcome.asks?.let { asks ->
@@ -2620,6 +2747,28 @@ internal class CloudStates(
         report.needs.addAll(needs)
         if (done && canPush) index.clearManualUnsent(game.core, game.saveStem, marks)
         return done
+    }
+
+    /**
+     * This device's slot files, when the survey proves there are none and nothing else is to be done for the game; else
+     * null, and the folder is read. No slot bases: a deletion is never noted from a survey. The same folder as before:
+     * nothing is forgotten from a survey either.
+     */
+    private fun idleSlots(
+        game: LibraryGame, listing: ManualStateSync.Listing, canPush: Boolean, outcome: SlotOutcome, look: (() -> StatesSurvey?)?,
+    ): SlotsHere? {
+        if (look == null || isPlaying()) return null
+        val place = try {
+            look()?.noSlotsAt(game)
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        val idle = !isPlaying() && canPush && outcome.answers.isEmpty() &&
+            !index.isManualUnsent(game.core, game.saveStem) &&
+            listing.manualOf(game.saveStem).isEmpty() &&
+            index.slotBases(game.core, game.saveStem).isEmpty() &&
+            index.slotsSeen(game.core, game.saveStem)?.place == place
+        return if (idle) SlotsHere(place, emptyList()) else null
     }
 
     /** How a look at one eject state ended. */
@@ -2653,7 +2802,11 @@ internal class CloudStates(
     }
 
     /** False when the game must be looked at again. [listed]: may answer for a game with nothing to do ([settledByListing]). */
-    private fun syncOne(game: LibraryGame, report: StateReport, look: Look, listed: Listed? = null): Boolean {
+    private fun syncOne(
+        game: LibraryGame, report: StateReport, look: Look, listed: Listed? = null,
+        /** A pass's look at the folders ([idleLocal]). */
+        survey: (() -> StatesSurvey?)? = null,
+    ): Boolean {
         if (!StateLayout.syncable(game)) return true
         if (retired) return false
         val core = game.core
@@ -2661,7 +2814,7 @@ internal class CloudStates(
         val marks = index.marksSet(core, stem)
         val seen = Notes()
         val ended = try {
-            lookAt(game, report, look, seen, listed)
+            lookAt(game, report, look, seen, listed, survey)
         } catch (e: LaunchWaits) {
             report.gameStarted = true
             Ended.AGAIN
@@ -2698,18 +2851,61 @@ internal class CloudStates(
     /** What was decided about a game, and about which state on the server. */
     private class Judged(val action: StateAction, val remote: Remote.Found?, val remoteSide: StateSide?, val base: String?)
 
-    private fun lookAt(game: LibraryGame, report: StateReport, look: Look, seen: Notes, listed: Listed?): Ended {
+    /** What [idleLocal] proved: the local side, and the server's from the listing it was proven against. */
+    private class Idle(val stat: LocalStateStat?, val sha: String?, val remote: Remote)
+
+    /**
+     * The local side (stat and sha), when the survey and the listing prove that there is nothing to do; else null and the
+     * file is read. Only two cases: no state on either side, and the same state on both sides, recorded already.
+     */
+    private fun idleLocal(
+        game: LibraryGame, look: Look, listed: Listed?, survey: (() -> StatesSurvey?)?,
+    ): Idle? {
+        if (look != Look.RUN || listed == null || survey == null) return null
+        if (isPlaying()) throw LaunchWaits()
+        val core = game.core
+        val stem = game.saveStem
+        if (index.isUnsent(core, stem) || index.pending(core, stem) != null) return null
+        val seen = try {
+            survey()?.eject(game)
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        val remote = remoteFromListing(game, listed) ?: return null
+        return when (seen) {
+            // Nulls in [Idle] are "no state here"; returning null is "not proven, read it".
+            Surveyed.Absent -> if (remote === Remote.Absent) Idle(null, null, remote) else null
+            is Surveyed.File -> {
+                val found = remote as? Remote.Found ?: return null
+                val meta = found.meta ?: return null
+                val hash = index.hash(core, stem) ?: return null
+                val base = index.base(core, stem) ?: return null
+                val same = seen.stat.mtime > 0L && seen.stat.size <= StateLimits.MAX_STATE_BYTES &&
+                    hash.size == seen.stat.size && hash.mtime == seen.stat.mtime &&
+                    hash.sha == meta.sha256 && meta.size == seen.stat.size &&
+                    base.sha == hash.sha && base.etag != null && base.etag == found.entry.etag
+                if (same) Idle(seen.stat, hash.sha, remote) else null
+            }
+        }
+    }
+
+    private fun lookAt(
+        game: LibraryGame, report: StateReport, look: Look, seen: Notes, listed: Listed?, survey: (() -> StatesSurvey?)?,
+    ): Ended {
         val core = game.core
         val stem = game.saveStem
         fun need(kind: StateNeedKind, sha: String, detail: String) = seen.needs.add(StateNeed(game, kind, sha, detail))
 
-        val (save, stat, sha) = io(look) {
-            val stat = local.stat(game)
+        val idle = idleLocal(game, look, listed, survey)
+        val (stat, sha) = idle?.let { kotlin.Pair(it.stat, it.sha) } ?: io(look) {
+            val stat = timed(PassTimer.Kind.STAT) { local.stat(game) }
             var sha = stat?.let { localSha(game, it, report) }
             // Owed, but not the state its eject noted: the remembered hash may be wrong (same size, same time), so it is read.
             if (sha != null && index.isUnsent(core, stem) && index.pair(core, stem)?.stateSha != sha) sha = localSha(game, stat!!, report, forceRead = true)
-            Triple(local.saveSha(game), stat, sha)
+            kotlin.Pair(stat, sha)
         }
+        // Read only when something depends on it ([StateDecide.withoutSave]): it reads every save file of the game.
+        val save: String? by lazy { io(look) { timed(PassTimer.Kind.SAVE) { local.saveSha(game) } } }
         if (stat != null && sha == null) { // unreadable or too big: reported
             if (stat.size <= StateLimits.MAX_STATE_BYTES) return Ended.AGAIN
             need(StateNeedKind.TOO_BIG, "${stat.size}-${stat.mtime}", "this device's save state is over ${StateLimits.MAX_STATE_BYTES shr 20} MiB")
@@ -2721,7 +2917,8 @@ internal class CloudStates(
             if (meta != null) adoptPending(game, meta, dav)
             val there = meta?.let { StateSide(it.sha256, it.size, it.madeMs, it.save) }
             val base = index.base(core, stem)?.sha
-            var action = StateDecide.decide(localSide, from != null, there, base, save, skewed())
+            var action = StateDecide.withoutSave(localSide, from != null, there)
+                ?: StateDecide.decide(localSide, from != null, there, base, save, skewed())
             val declined = meta != null && meta.sha256 == index.declined(core, stem)
             if (action == StateAction.PULL && declined) action = StateAction.NOTHING
             // M1: the player already turned this cloud state down (launch offer or KEEP THIS DEVICE): that answer
@@ -2739,8 +2936,18 @@ internal class CloudStates(
             return Judged(action, from, there, base)
         }
         // The folder's listing is enough for a game with nothing to do; whatever is acted on is asked for again.
-        val quick = listed?.let { remoteFromListing(game, it) }
+        // An idle answer keeps the server side it was proven with: asked again, the listing could be too old by now, and a
+        // survey's local side must never be judged against a fresh server one.
+        val quick = if (idle != null) idle.remote else listed?.let { remoteFromListing(game, it) }
         val soon = quick?.let { judge(it as? Remote.Found) }?.takeIf { settledByListing(game, it.action, it.remote, sha) }
+        if (idle != null) {
+            // A survey only ever ends in "nothing to do". Should it come to anything else after all, nothing of it is
+            // used: the game is looked at again, file by file.
+            if (soon == null || (soon.action != StateAction.NOTHING && soon.action != StateAction.RECORD_BASE)) {
+                return lookAt(game, report, look, seen, listed, null)
+            }
+            passNow?.let { it.quickEject++ }
+        }
         val judged = soon ?: run {
             val first = when (val r = remote(game, dav)) {
                 is Remote.Failed -> {
@@ -2768,7 +2975,9 @@ internal class CloudStates(
         }
         val action = if (abandonedSha != null) StateAction.PUSH else judged.action
         seen.newer = action == StateAction.PULL || action == StateAction.ASK || (action == StateAction.SKIP_SMALLER && meta?.sha256 != base)
-        seen.left = StateDecide.leftKind(action, save, localSide, remoteSide)
+        // NOTHING and RECORD_BASE leave nothing to tell, and must not read the save to find that out.
+        seen.left = if (action == StateAction.NOTHING || action == StateAction.RECORD_BASE) null
+        else StateDecide.leftKind(action, save, localSide, remoteSide)
         // Without a description for long enough it is not "being written" any more: the player is told.
         val written = remote?.entry?.mtime ?: 0L
         if (action == StateAction.SKIP_REMOTE_UNKNOWN && written > 0 &&
@@ -2838,7 +3047,7 @@ internal class CloudStates(
                 }
                 // S2: the hold may have waited for the save's exit push, which can change the save (a pull):
                 // the decision above was made with the old one, so it is not acted on.
-                if (io(look) { local.saveSha(game) } != save) {
+                if (io(look) { timed(PassTimer.Kind.SAVE) { local.saveSha(game) } } != save) {
                     report.skipped.add("${game.title}: state not uploaded: the save changed during this sync (the next one decides again)")
                     log("cloud states: ${game.title}: save changed while the state waited; not uploaded")
                     index.markUnsent(core, stem)
@@ -3101,8 +3310,7 @@ internal class CloudStates(
         if (!forceRead && cached != null && stat.mtime > 0 && cached.size == stat.size && cached.mtime == stat.mtime) return cached.sha
         val tmp = tempFile("hash")
         try {
-            if (!local.copyTo(game, tmp)) return null
-            val sha = sha256Of(tmp)
+            val sha = timed(PassTimer.Kind.HASH) { if (local.copyTo(game, tmp)) sha256Of(tmp) else null } ?: return null
             index.setHash(game.core, game.saveStem, StateIndex.Hash(stat.size, stat.mtime, sha))
             return sha
         } catch (e: IOException) {
@@ -3332,6 +3540,7 @@ internal class CloudStates(
             index.setSnapshot(core, stem, if (look == Look.SNAPSHOT) sha else null)
             memory { lastRemote[id(game)] = sha }
             report.pushed.add(game.title)
+            log("cloud: uploaded the save state of ${game.title}")
             if (look == Look.SNAPSHOT || !isPlaying()) putPicture(game, sha)
             return true
         } catch (e: IOException) {
@@ -3453,6 +3662,7 @@ internal class CloudStates(
      * differs from the question closes it (Stale).
      */
     fun resolveQuestion(game: LibraryGame, q: StateIndex.Question, keepCloud: Boolean): StateResolve {
+        localEpoch.incrementAndGet()
         if (retired) return StateResolve.Failed("the server account changed")
         if (isPlaying()) return StateResolve.Failed("a game is running")
         // M3/N2: never past the save's own question (or a fresh start / an exit push still running): checked before
@@ -3541,6 +3751,7 @@ internal class CloudStates(
      * put its save here. The usual run, and its question about the eject state answered with the cloud's.
      */
     fun takeCloud(game: LibraryGame): kotlin.Pair<StateReport, StateResolve> {
+        localEpoch.incrementAndGet()
         val r = syncAll(LibraryIndex(listOf(game)), automatic = false)
         r.notRun?.let { return r to StateResolve.Failed(it) }
         val q = questions().firstOrNull { it.core == game.core && it.stem == game.saveStem }
@@ -3562,6 +3773,7 @@ internal class CloudStates(
      * by now; nothing was done and the next sync looks again.
      */
     fun answerSlot(q: SlotQuestion, choice: SlotChoice): StateResolve {
+        localEpoch.incrementAndGet()
         if (choice == SlotChoice.LATER) return StateResolve.Done
         val game = q.game
         fun blocked(): String? = when {
@@ -3675,6 +3887,7 @@ internal class CloudStates(
 
     /** 3.0.20 CLOUD COPIES: [copy] into a manual slot (see [ManualStateSync.pullByHand]; [slot] 0..9, null = slot picks); the slot, or why not. */
     fun pullStateCopy(game: LibraryGame, copy: StateCopy, allowUnknownRom: Boolean = false, slot: Int? = null): Pair<String?, String?> {
+        localEpoch.incrementAndGet()
         val m = manual ?: return null to "manual save states are not set up on this device"
         val meta = copy.meta ?: return null to "it has no description on the server (still being uploaded?)"
         if (isPlaying()) return null to "a game is running"
@@ -3764,6 +3977,7 @@ internal class CloudStates(
      * [seen]: one written since (a short session during the download) is never replaced.
      */
     private fun install(game: LibraryGame, file: File, meta: StateMeta, report: StateReport, launching: Boolean, seen: Seen): Boolean {
+        localEpoch.incrementAndGet()
         val core = game.core
         val stem = game.saveStem
         try {
@@ -3814,6 +4028,7 @@ internal class CloudStates(
             }
             clearWaiting(game)
             report.pulled.add(game.title)
+            log("cloud: downloaded the save state of ${game.title}")
             return true
         } catch (e: Exception) {
             report.fail("${game.title}: the cloud state was not put in place (${e.javaClass.simpleName})")

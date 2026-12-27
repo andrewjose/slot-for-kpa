@@ -20,7 +20,7 @@ Your games normally sit in folders on your PC and on each handheld, and you copy
 - **Ignore from the Server Library.** Tick games and press **Ignore**: they stop syncing on this handheld (they show as HIDDEN; Show Hidden lists them). Save files, save states, cheats and patches, of slot and of other emulators, are never synced as ROMs (a `!` rule brings a kind back).
 - **Systems only on the handheld** (for example PS2 when the PC has no PS2 folder yet) appear in the Server Library with 0 games, so **Sync This System** can send them up.
 - Each system is a row on the ROM Sync page: left and right change its mode, and the same keys change it back. When the server is busy finishing an earlier upload of a file, the icon shows a pause, not a red cross, and it tries again.
-- **Library > ROM Sync > Clean Up ROMs.** Lists games on the handheld that the PC no longer has, so you can choose what to remove. Nothing is removed unless you tick it.
+- **Library > ROM Sync > Clean Up ROMs.** Lists games on the handheld that the PC no longer has, so you can choose what to remove. Nothing is removed unless you tick it (one by one, or with Select all) and confirm.
 - **A small icon in the status bar** while something downloads or uploads.
 - **On the PC:** a web page at `/roms/` on your server (search, direct download links, and what each handheld is doing), and a command line tool, `slot-roms`, that can list and fetch games to the PC and can ask a handheld to download a game.
 - **Saves follow the file name.** A ROM that lands in another folder than on your other device has the same save name there (3.3.0).

@@ -1,5 +1,10 @@
 # RESUME: Neo Geo (Geolith libretro core only) in the slot AJ fork
 
+## TEST25: A FASTER SYNC AFTER WAKE (branch `int/round-b`, 2026-12-27): built locally, not pushed, not device-tested
+- Spec: `docs/test25-spec/SPEC.md`. Done: WP1 (timing lines), WP2 (no save read for idle games), WP3 (one look per states folder), WP7 (docs). Not done: WP4, WP5, WP6 and the save pass (spec section 9); they wait for a device log.
+- Next: review (spec 5.5 row by row, the epoch list, the Android glue by reading), CI Checks, test build, then the device check in spec section 12.
+- Read the log: `docs/debug-log.md`, section 4. No Android SDK here: the Android glue is compiled by CI only.
+
 ## TURNKEY SYNC (3.1.0-test13, updated 2026-12-22): built, not device-tested
 - STATE: spec `docs/onboarding/SPEC.md` (section 9 = progress, "As built" notes in section 8). WP1 to WP11 code is merged on `int/onboard`; docs (WP9) on `onboard/wp9`. Follow-up code work is on `onboard/final`. Spec section 9 records no green Checks round and no WP8 review.
 - DOCS: `docs/turnkey-sync.md` (three levels), `docs/turnkey-notices.md` (strings).

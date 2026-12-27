@@ -67,6 +67,7 @@ class CloudSyncTest {
         val firstSyncStored = ArrayList<Boolean>()
         val known = CloudKnown(null)
         val clockChecks = ArrayList<Long?>()
+        val timingLines = ArrayList<String>()
         /** Local work asked for while a game runs or launches (it would queue behind the launch). */
         var ioWhilePlaying = 0
         /** What the state engine would answer (null: it throws), and each question it got (askServer). */
@@ -93,6 +94,7 @@ class CloudSyncTest {
             known = known,
             localIo = io,
             stateSides = { _, askServer -> sidesAsked.add(askServer); sides ?: throw IllegalStateException("state index") },
+            timing = { timingLines.add(it) },
         )
 
         /** slot was killed and starts again: only what is on disk (and the server) is left. */
@@ -152,6 +154,29 @@ class CloudSyncTest {
             sidesAsked.clear()
             return report
         }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The timing line (test25)
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    fun aFullRunWritesOneTimingLineAndCountsTheSaveFilesItRead() {
+        val dev = Device()
+        dev.local("A")
+        for (name in listOf("Two", "Three")) {
+            val g = dev.addGame("$name.gba", "mGBA")
+            dev.local(name, g = g)
+        }
+        dev.addGame("Empty.gba", "mGBA")
+        dev.done(dev.syncAll(confirmed = true))
+        dev.timingLines.clear()
+        dev.done(dev.syncAll())
+        val line = dev.timingLines.single()
+        assertTrue(line, line.startsWith("SAVES_PASS full=1 games=4 cores=1 "))
+        assertTrue(line, " read=3/" in line)
+        assertTrue(line, " list=2/" in line)
+        assertTrue(line, line.endsWith(" done=1 left=0"))
     }
 
     // ---------------------------------------------------------------------------------------

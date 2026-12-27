@@ -22,6 +22,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
+import fyi.slot.konkr.MainActivity
 import fyi.slot.konkr.SlotKeys
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.SlotModalDialog
@@ -219,6 +220,8 @@ class ServerLibraryActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        val keepOn = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (MainActivity.keepScreenOn) window.addFlags(keepOn) else window.clearFlags(keepOn)
         ui.removeCallbacks(poll)
         ui.post(poll)
     }

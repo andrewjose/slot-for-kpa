@@ -101,13 +101,19 @@ internal object ArtCatalogs {
     private val failures = HashMap<String, Int>()
     private val askAgainAt = HashMap<String, Long>()
     /** Catalogs whose last failure was the server's or the network's. */
-    private val outages = HashSet<String>()
+    private val outages = HashMap<String, LabelNet.Trouble>()
 
     /** The network came back: a failed catalog is asked for again. */
     @Synchronized
     fun networkBack() {
         askAgainAt.clear()
         failures.clear()
+    }
+
+    /** A catalog that found no network is asked for again. */
+    @Synchronized
+    fun offlineBack() {
+        for ((name, trouble) in outages) if (trouble.offline) askAgainAt.remove(name)
     }
 
     private fun dir(context: Context) = File(context.cacheDir, "slot-art-catalogs").apply { mkdirs() }
@@ -121,7 +127,7 @@ internal object ArtCatalogs {
             return request(url, accept, shouldContinue) { code = it }.also { size = it?.size ?: 0 }
         } finally {
             Log.i(LabelTiming.TAG, LabelTiming.catalog(key, code, LabelTiming.clock() - start, size,
-                LabelNet.peek() ?: 0L))
+                LabelNet.peek()?.retryAfterMs ?: 0L))
         }
     }
 
@@ -200,16 +206,19 @@ internal object ArtCatalogs {
                 }
                 // Stopped for a game: nothing failed.
                 if (shouldContinue()) {
-                    val count = (failures[name] ?: 0) + 1
-                    failures[name] = count
-                    askAgainAt[name] = elapsedMs() + LabelNet.delayMs(count, trouble ?: 0L)
+                    val delay = if (trouble?.offline == true) LabelNet.offlineDelayMs(1) else {
+                        val count = (failures[name] ?: 0) + 1
+                        failures[name] = count
+                        LabelNet.delayMs(count, trouble?.retryAfterMs ?: 0L, trouble?.busy == true)
+                    }
+                    askAgainAt[name] = elapsedMs() + delay
                     if (trouble != null) {
-                        outages.add(name)
+                        outages[name] = trouble
                         LabelNet.failed(trouble)
                     } else outages.remove(name)
                 }
-            } else if (name in outages) {
-                LabelNet.failed(wait)
+            } else {
+                outages[name]?.let { LabelNet.failed(it.copy(retryAfterMs = wait)) }
             }
         }
         if (file.isFile && file.length() in 1..MAX_BYTES.toLong()) {

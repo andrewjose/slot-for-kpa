@@ -2,6 +2,8 @@ package fyi.slot.konkr.saves.cloud.android
 
 import fyi.slot.konkr.sync.SavesPart
 import fyi.slot.konkr.sync.SavesTally
+import fyi.slot.konkr.sync.PendingUpload
+import fyi.slot.konkr.sync.SyncItem
 import fyi.slot.konkr.sync.android.SyncNowUi
 import fyi.slot.konkr.saves.SaveKey
 import fyi.slot.konkr.saves.cloud.StateNeedKind
@@ -96,6 +98,7 @@ import fyi.slot.konkr.saves.cloud.StateReport
 import fyi.slot.konkr.saves.cloud.StorageCheck
 import fyi.slot.konkr.saves.cloud.SyncMode
 import fyi.slot.konkr.saves.cloud.SyncOutcome
+import fyi.slot.konkr.saves.cloud.SyncTiming
 import fyi.slot.konkr.saves.cloud.SyncReport
 import fyi.slot.konkr.saves.cloud.SyncTimeouts
 import fyi.slot.konkr.saves.cloud.TrackedDav
@@ -230,6 +233,7 @@ internal class CloudUi(
     // What the background work knows, for the icon and the pages. Written on the worker threads.
     /** What is owed ([countOwed]). */
     @Volatile private var owed = Owed()
+    @Volatile private var pending: List<PendingUpload> = emptyList()
     /** The library as last read; null before the first look. */
     @Volatile private var library: LibraryIndex? = null
     /** The device has a network. */
@@ -506,6 +510,7 @@ internal class CloudUi(
             onFirstSync = { prefs.firstSyncDone = it },
             known = known,
             stateSides = { game, askServer -> states.sides(game, askServer) },
+            timing = { Log.i(SyncTiming.TAG, it) },
         )
         val events = CloudEvents(
             sync,
@@ -1273,6 +1278,9 @@ internal class CloudUi(
     fun recount() = auto.recount()
 
     fun didntSyncCount(): Int = if (prefs.url.isEmpty()) 0 else problems.visible().size
+
+    /** Saves and states of this device that are still to be sent, as last counted ([countOwed]). */
+    fun pendingUploads(): List<PendingUpload> = pending
 
     /** The Didn't Sync list in a window of its own. */
     fun showProblems() = ui {
@@ -2474,16 +2482,20 @@ internal class CloudUi(
     private fun countOwed(retry: Boolean, settled: Boolean) {
         try {
             val e = if (prefs.configured) engine() else null
+            var unsent: List<PendingUpload> = emptyList()
             val next = if (e == null) Owed() else {
                 val owedStates = states.owed()
                 val all = library?.games?.mapTo(HashSet()) { StateId(it.core, it.saveStem) }
                 val left = marks.leftIds()
                 fun gone(ids: Set<StateId>) = CloudOwed.gone(ids, all, left) { prefs.isPaused(it.core, it.stem) } // H5
                 val games = library?.games.orEmpty().filter { !prefs.isPaused(it.core, it.saveStem) }.associateBy { StateId(it.core, it.saveStem) }
+                val unsentSaves = games.filterValues { e.sync.isUnsent(it) }
+                unsent = unsentSaves.values.map { PendingUpload(it.title, SyncItem.SAVE) } +
+                    owedStates.unsent.mapNotNull { games[it] }.map { PendingUpload(it.title, SyncItem.STATE) }
                 CloudOwed.of(OwedFacts(
                     automatic = prefs.automatic,
                     library = games,
-                    unsentSaves = games.filterValues { e.sync.isUnsent(it) }.keys,
+                    unsentSaves = unsentSaves.keys,
                     uncopied = games.keys.filterTo(HashSet()) { isUncopied(it.core, it.stem) },
                     saveQuestions = e.sync.pendingConflicts().mapTo(HashSet()) { StateId(it.key.core, it.key.stem) },
                     stateQuestions = states.asking(),
@@ -2500,6 +2512,7 @@ internal class CloudUi(
                 ))
             }
             owed = next
+            pending = unsent
             CloudStatusHub.machine.setOwed(next)
             if (e != null && library != null) {
                 noteStanding(next.waiting)
@@ -2553,9 +2566,29 @@ internal class CloudUi(
             over(untilNext, false)
             return true
         }
+        // For SYNC_RUN in the Debug Log ([SyncTiming]): written only when the saves started.
+        val began = System.nanoTime()
+        fun since(mark: Long) = (System.nanoTime() - mark) / 1_000_000L
+        var libraryMs = 0L
+        var beforeMs = 0L
+        var savesMs = 0L
+        var savesTries = 0
+        var waitMs = 0L
+        var statesMs = 0L
+        fun closeRun(result: AutoSyncPolicy.Result, moved: Boolean, whole: Boolean) {
+            if (savesTries > 0) {
+                Log.i(SyncTiming.TAG, SyncTiming.run(whole, since(began), libraryMs, beforeMs, savesMs, savesTries, waitMs, statesMs))
+            }
+            over(result, moved)
+        }
         listing {
+            var mark = System.nanoTime()
             noteDeviceName(e.dav)
+            beforeMs = since(mark)
+            mark = System.nanoTime()
             val library = libraryNow()
+            libraryMs = since(mark)
+            mark = System.nanoTime()
             val wanted = getWanted(e, library)
             if (!prefs.automatic) { // MANUAL, or switched while this waited: only that list goes on by itself
                 over(wanted, false)
@@ -2563,9 +2596,18 @@ internal class CloudUi(
             }
             val first = e.sync.isFirstSync()
             if (first || full) checkStorageOnce(e.dav)
-            fun saves(): SyncOutcome = CloudStatusHub.machine.tracked({ null }) {
-                // T2: the first sync by itself moves only what is missing on one side; what differs becomes a question.
-                if (first || full) e.sync.syncAll(library, confirmedFirstSync = first) else e.sync.syncChanged(library)
+            beforeMs += since(mark)
+            fun saves(): SyncOutcome {
+                val from = System.nanoTime()
+                savesTries++
+                try {
+                    return CloudStatusHub.machine.tracked({ null }) {
+                        // T2: the first sync by itself moves only what is missing on one side; what differs becomes a question.
+                        if (first || full) e.sync.syncAll(library, confirmedFirstSync = first) else e.sync.syncChanged(library)
+                    }
+                } finally {
+                    savesMs += since(from)
+                }
             }
             var outcome = saves()
             val silent = (outcome as? SyncOutcome.Unreachable)?.failure
@@ -2576,7 +2618,12 @@ internal class CloudUi(
                     val wasUp = networks().any { it.vpn }
                     val asked = askTailscale(cause)
                     sayReach(cause, asked)
-                    if (asked && tunnelUp(wasUp)) outcome = saves()
+                    if (asked) {
+                        val from = System.nanoTime()
+                        val up = tunnelUp(wasUp)
+                        waitMs = since(from)
+                        if (up) outcome = saves()
+                    }
                 }
             }
             val stopped = CancelScope.stopped()
@@ -2585,7 +2632,7 @@ internal class CloudUi(
             if (report == null) {
                 val failure = (outcome as? SyncOutcome.Unreachable)?.failure
                 if (failure != null && stopped == null) noServer(failure)
-                over(result, false)
+                closeRun(result, false, first || full)
                 return true
             }
             val lost = report.failure
@@ -2598,17 +2645,19 @@ internal class CloudUi(
                 // M9: the saves went through and no time was left for the states: the run goes on, it is not done.
                 val skipped = states.enabled && result != AutoSyncPolicy.Result.BUSY && report.stopped == null
                 if (skipped) CloudStatusHub.machine.statesSkipped()
-                over(if (skipped) AutoResults.worse(result, AutoResults.stopped(stopped ?: CancelToken.Reason.TIMED_OUT)) else result, moved)
+                closeRun(if (skipped) AutoResults.worse(result, AutoResults.stopped(stopped ?: CancelToken.Reason.TIMED_OUT)) else result, moved, first || full)
                 return true
             }
+            val statesFrom = System.nanoTime()
             states.follow(library, full || first, report.touched.toSet()) { r ->
+                statesMs = since(statesFrom)
                 stateAway(r)
                 val both = AutoResults.worse(result, AutoResults.of(r, online))
                 try {
                     if (r != null && !first) CloudNotices.newStateQuestions(r)?.let { toast(it, always = true) }
                     if (both == AutoSyncPolicy.Result.OK) wentThrough(report, first)
                 } finally {
-                    over(both, moved || r?.progressed == true)
+                    closeRun(both, moved || r?.progressed == true, first || full)
                 }
             }
         }
