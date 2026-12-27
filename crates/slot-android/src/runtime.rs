@@ -1012,6 +1012,8 @@ const MAIN_MENU_ROWS: [usize; 8] = [1, 191, 2, 3, 48, KEEP_SCREEN_TEXT, 25, 31];
 const KEEP_SCREEN_TEXT: usize = 192;
 const LET_SLEEP_TEXT: usize = 193;
 const KEEP_SCREEN_ROW: usize = 5;
+const SETTINGS_ROW: usize = 6;
+const ABOUT_ROW: usize = 7;
 /// MENU > Keep Screen On: this session only, never saved. Android holds the
 /// screen on while set and clears it when the device goes to sleep.
 pub(crate) static KEEP_SCREEN_ON: std::sync::atomic::AtomicBool =
@@ -4997,7 +4999,7 @@ impl Engine {
                                                 else { "Screen can sleep again" }));
                                             ShelfOverlay::None
                                         },
-                                        6 => ShelfOverlay::Settings { row: 0 },
+                                        SETTINGS_ROW => ShelfOverlay::Settings { row: 0 },
                                         _ => {
                                             self.prepare_about();
                                             ShelfOverlay::About { row: 0 }
@@ -5114,7 +5116,7 @@ impl Engine {
                                     }
                                     _ => return,
                                 },
-                                97 => self.overlay = ShelfOverlay::Menu { row: 5 },
+                                97 => self.overlay = ShelfOverlay::Menu { row: SETTINGS_ROW },
                                 108 => self.overlay = ShelfOverlay::None,
                                 _ => {}
                             },
@@ -5215,7 +5217,7 @@ impl Engine {
                                 },
                                 21 | 22 if row == 1 =>
                                     UI_ACTION.lock().unwrap_or_else(|e| e.into_inner()).push_back(22),
-                                97 => self.overlay = ShelfOverlay::Menu { row: 6 },
+                                97 => self.overlay = ShelfOverlay::Menu { row: ABOUT_ROW },
                                 108 => self.overlay = ShelfOverlay::None,
                                 _ => {}
                             },
