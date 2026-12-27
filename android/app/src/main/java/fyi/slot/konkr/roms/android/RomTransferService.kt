@@ -27,8 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * ends is never lost). The run itself is [RomQueueRunner] (shared with the job's fallback). If Android kills it, the
  * queue file and the part files stay; the next app start or job resumes.
  *
- * Actions (intent action strings below): START (with [EXTRA_MANUAL]), PAUSE, RESUME, CANCEL (current file),
- * CANCEL_ALL.
+ * Actions (intent action strings below): START, PAUSE, RESUME, CANCEL (current file), CANCEL_ALL.
  */
 class RomTransferService : Service() {
     companion object {
@@ -38,11 +37,9 @@ class RomTransferService : Service() {
         const val ACTION_RESUME = "fyi.slot.konkr.roms.RESUME"
         const val ACTION_CANCEL = "fyi.slot.konkr.roms.CANCEL"
         const val ACTION_CANCEL_ALL = "fyi.slot.konkr.roms.CANCEL_ALL"
-        const val EXTRA_MANUAL = "manual"
-
-        /** Starts (or nudges) the service; [manual] means Andrew asked for these transfers just now. */
-        fun start(ctx: Context, manual: Boolean) {
-            ctx.startForegroundService(Intent(ctx, RomTransferService::class.java).setAction(ACTION_START).putExtra(EXTRA_MANUAL, manual))
+        /** Starts (or nudges) the service. What Andrew asked for himself is marked in [RomRuntime.own]. */
+        fun start(ctx: Context) {
+            ctx.startForegroundService(Intent(ctx, RomTransferService::class.java).setAction(ACTION_START))
         }
 
         /**
@@ -94,9 +91,6 @@ class RomTransferService : Service() {
             // From the notification's Cancel button (the UI calls RomRuntime directly).
             ACTION_CANCEL -> RomRuntime.cancelCurrent(this)
             ACTION_CANCEL_ALL -> RomRuntime.cancelAll(this)
-            else -> {
-                if (intent?.getBooleanExtra(EXTRA_MANUAL, false) == true) RomRuntime.manualRun = true
-            }
         }
         if (token != null) {
             stopRequested = false
@@ -150,7 +144,6 @@ class RomTransferService : Service() {
                     sleepQuietly(1_000L)
                     continue
                 }
-                RomRuntime.manualRun = false
                 // runnable, not pending: a held sheet or update stays queued without anything to run
                 if (result == RomRunResult.IDLE && RomRuntime.queue(ctx).hasRunnable()) {
                     // A run that moved nothing would only repeat itself at once: wait a moment first.
@@ -167,7 +160,6 @@ class RomTransferService : Service() {
             Log.w(TAG, "transfer thread stopped: " + t.javaClass.simpleName)
         } finally {
             engine = null
-            RomRuntime.manualRun = false
             releaseLocks()
             // Before the notification is left: one that stays for the keep-alive must not show this entry.
             token.end()

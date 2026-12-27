@@ -204,7 +204,7 @@ internal class RomUi(
             val (open, _) = queue.counts()
             if (!playing) {
                 core.resumeSpacePaused()
-                if (queue.hasRunnable() && RomRuntime.waitReason(ctx) == null) startTransfers(false)
+                if (queue.hasRunnable() && RomRuntime.waitReason(ctx) == null) startTransfers()
                 if (network) {
                     try { refreshRequests() } catch (e: Exception) { Log.w(TAG, "request check failed: " + e.javaClass.simpleName) }
                 }
@@ -305,7 +305,7 @@ internal class RomUi(
         if (ids.isNotEmpty()) {
             val p = core.plan(RomRun.SYNC, null, ids, read.cache, true)
             core.enqueue(p, null)
-            core.startTransfers(false)
+            core.startTransfers()
             // A ROM here that differs from the server's is never renamed by the setup.
             val left = p.plan.needsYou
             prefs.addNeedsYou(left)
@@ -414,10 +414,10 @@ internal class RomUi(
     fun plan(run: RomRun, systems: List<String>?, unitIds: Set<String>?, cache: RomServerIndexCache?, listingOk: Boolean): RomPlanned =
         core.plan(run, systems, unitIds, cache, listingOk)
 
-    fun enqueue(p: RomPlanned, requestId: String?, filter: (RomAction) -> Boolean = { true }): Int = core.enqueue(p, requestId, filter)
+    fun enqueue(p: RomPlanned, requestId: String?, filter: (RomAction) -> Boolean = { true }): Int = core.enqueue(p, requestId, filter = filter)
 
     /** Starts the transfer service for what was queued. */
-    fun startTransfers(manual: Boolean) = core.startTransfers(manual)
+    fun startTransfers() = core.startTransfers()
 
     // ------------------------------------------------------------------------------------------ passes
 
@@ -498,7 +498,7 @@ internal class RomUi(
                     roms = RomPart.NOT_READ
                     val r = core.pass(manual = false, start = false)
                     follow(policy.ended(r.policyResult()), false)
-                    if (!cancelled()) startTransfers(false)
+                    if (!cancelled()) startTransfers()
                     roms = romPart(r)
                 }
             } finally {
@@ -509,7 +509,10 @@ internal class RomUi(
 
     private fun romPart(r: RomPassResult): RomPart {
         val open = RomRuntime.queue(ctx).snapshot().filter { it.state != RomQState.DONE && it.state != RomQState.FAILED }
-        val wait = RomRuntime.waitReason(ctx)
+        // Wi-Fi Only and the charger don't hold back what the player asked for on the ROM Sync page
+        val wait = RomRuntime.waitReason(ctx)?.takeUnless { w ->
+            (w == RomWait.WIFI || w == RomWait.CHARGING) && open.isNotEmpty() && open.all(RomRuntime.own::covers)
+        }
         return RomPart(
             listRead = r.listingOk,
             allOff = r.allOff,
@@ -521,6 +524,7 @@ internal class RomUi(
             needYou = r.needsYou,
             questions = r.askFirstPush.size,
             paused = RomRuntime.userPaused,
+            failed = RomRuntime.queue(ctx).snapshot().count { it.state == RomQState.FAILED && it.error != "Cancelled" },
         )
     }
 
@@ -551,7 +555,7 @@ internal class RomUi(
         val p = processor() ?: return
         val e = p.pendingConfirmations().firstOrNull() ?: return
         SlotPageHost(activity).open(RomPages.request(e.summary,
-            doIt = { runNet { p.confirm(e.id); startTransfers(false) } },
+            doIt = { runNet { p.confirm(e.id); startTransfers() } },
             dismiss = { runNet { p.dismiss(e.id) } }))
     }
 

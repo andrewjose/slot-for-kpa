@@ -641,8 +641,12 @@ message from your PC (a debug report, a request for a game) is added when there 
   or undone.
 - **B** leaves the page and the sync goes on; a short message gives the result when it ends.
 - **SYNC AGAIN** runs it once more. **DIDN'T SYNC** appears when something needs your attention.
+- **Up to date** is said only when everything was looked at and nothing is left over. If save states are on and could
+  not be looked at, or something went to Didn't Sync, the line says so. A download or upload of a game that failed
+  gives `ROMs: N failed, see Transfers` until you retry or clear it.
 - It respects **Wi-Fi Only**, **Only While Charging** and **Pause** for games, and turns no system on. ROM Sync's own
-  **SYNC NOW** row (formerly "Check Now") is different: it still downloads on mobile data and off the charger.
+  **SYNC NOW** row (formerly "Check Now") is different: what it queues still downloads on mobile data and off the
+  charger. Files queued by anything else wait, also while that download is going.
 - If it can't start, the line says why: a game is loaded, Cloud Saves is not set up or is Off, the address is not
   accepted, or there is no network. If the server can't be reached, nothing is synced, games included.
 
@@ -663,6 +667,11 @@ results into one sentence.
 - **"Manual" is not the same as "override".** The ROM part counts as an automatic run, so the data and power limits
   apply. ROM Sync's own row counts as a manual run, which skips Wi-Fi Only and Only While Charging (not Pause). The
   spec proposed making both rows obey the limits; the code keeps the old behaviour of ROM Sync's row.
+- **The override belongs to the files, not to the run.** The transfer queue is shared, so "skip the data limits" is
+  noted per file (a set in memory, keyed by operation and path), like a per-request flag rather than a global switch.
+  Before this a global switch let a download that was already going carry other files over mobile data.
+- **A summary must not default to success.** A part that did not run has no result, and no result is never read as
+  "nothing to do". The end of the run is in a `finally`, so an error cannot leave the page "Running".
 - **Cancel is cooperative.** It sets a flag that the next step checks, and stops the cloud save run through its usual
   cancel. A library listing already being read finishes, but starts no download.
 
@@ -684,7 +693,7 @@ mark is drawn only when About is scrolled on screen (`scroll_offset == 1`). `Mai
 |---|---|---|
 | Refusals, first match | `SyncNowRefusal.of` | playing, no url or user, mode Off, `CloudUiText.urlProblem`, no network |
 | Saves and states | `CloudUi.syncForAll` | `startSync` with an `Asker` whose page is never shown; `Asker.result` carries the `SavesPart`; `handRuns > 0` gives `AlreadySyncing` |
-| ROMs | `RomUi.syncNowPart` on `slot-rom-ui` | `refreshRequestsReport(start = false)`, `pass(manual = false, start = false)`, `follow(policy.ended(..))`, `startTransfers(false)` |
+| ROMs | `RomUi.syncNowPart` on `slot-rom-ui` | `refreshRequestsReport(start = false)`, `pass(manual = false, start = false)`, `follow(policy.ended(..))`, `startTransfers()` |
 | Didn't Sync count | `CloudUi.recount()`, `didntSyncCount()`, `showProblems()` | |
 
 `SavesPart.Unreachable` or a cancel gives `RomPart.NOT_CHECKED`. `cancelForAll()` returns false while a save-question
@@ -695,13 +704,24 @@ Now run.
 |---|---|
 | Unreachable | replaces the whole line: `No network connection.` / `Tailscale isn't connected.` / `The server isn't answering.` / `The server can't be reached.`, each followed by `Nothing was synced.` |
 | Saves | `First sync: answer its plan first`, `Saves were already syncing`, `Saves stopped: a game started`, `Saves cancelled, N left`, `Saves timed out, N left`, `Saves up to date`, `Saves: N synced, K need your choice, P didn't sync`, `Saves didn't sync` |
-| ROMs | `ROMs not checked`, `ROM list not read`, `ROM Sync is Off`, `ROMs: N paused / wait for Wi-Fi / wait for the charger / queued`, `choose a ROM folder`, `a folder can't be read`, `not enough space`, `N need you`, `N questions in ROM Sync`, `ROM Sync is paused`, `ROMs up to date` |
+| ROMs | `ROMs not checked`, `ROM list not read`, `ROM Sync is Off`, `ROMs: N failed, see Transfers`, `ROMs: N paused / wait for Wi-Fi / wait for the charger / queued`, `choose a ROM folder`, `a folder can't be read`, `not enough space`, `N need you`, `N questions in ROM Sync`, `ROM Sync is paused`, `ROMs up to date` |
 | PC requests | `PC requests not read`, `Debug report sent`, `Debug report waits`, `N PC requests started` |
 
-**Tests:** `sync/SyncNowTextTest`, `SyncNowPagesTest`, `SyncNowRunTest`, `ui/MenuPathsTest`, Rust
+**Saves part** (`sync/SavesTally.kt`): game started, then stop reason, then (states on) no report = `Failed`, `busy` =
+`AlreadySyncing`, `notRun` = `Failed`; games left without a stop or error = `Failed`. `P` counts both reports'
+`errors`, the states' `problems`, and the `skipped` lines `ProblemText.parse` lists at once (not quiet, not retrying).
+Retrying lines are not counted. `SyncOutcome.NotStarted` (retired engine) is `Failed`. `ROMs: N failed` counts queue
+items in `FAILED` whose error is not `Cancelled`.
+
+**Wi-Fi and charger override** (`roms/RomQueue.kt`, `RomOwnRun` in `RomRuntime.own`): marked by `pass(manual = true)`
+in `enqueue`, by Retry and Resume (every queued file of that game) and by the Server Library's Get.
+`RomRuntime.waitReason` always uses `manual = false`; `RomTransferEngine` gets `own` and, while the reason is `WIFI` or
+`CHARGING`, picks and continues only those files, then returns `WAITING`. Pause and a running game hold them too.
+`RomQueueRunner` drops the marks when its run ends.
+
+**Tests:** `sync/SavesTallyTest`, `roms/RomTransferTest`, `sync/SyncNowTextTest`, `SyncNowPagesTest`, `SyncNowRunTest`, `ui/MenuPathsTest`, Rust
 `runtime/ui_feedback_tests.rs`. `SyncNowUi`, `CloudUi.syncForAll` and `RomUi.syncNowPart` are Android glue with no
 JVM test.
 
-**Known limits.** From reading the code, not from a device: `RomRuntime.manualRun` stays true while a queue run started
-by ROM Sync's own SYNC NOW is going, so files a MENU Sync Now queues in that window can be moved by that run despite
-Wi-Fi Only. The PC's requests are acted on as they are every minute.
+**Known limits.** From reading the code, not from a device: the marks are in memory, so after slot is killed the
+remaining files keep to Wi-Fi Only (as before). The PC's requests are acted on as they are every minute.

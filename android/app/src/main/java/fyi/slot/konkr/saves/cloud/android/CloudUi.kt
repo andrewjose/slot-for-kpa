@@ -1,6 +1,7 @@
 package fyi.slot.konkr.saves.cloud.android
 
 import fyi.slot.konkr.sync.SavesPart
+import fyi.slot.konkr.sync.SavesTally
 import fyi.slot.konkr.sync.android.SyncNowUi
 import fyi.slot.konkr.saves.SaveKey
 import fyi.slot.konkr.saves.cloud.StateNeedKind
@@ -1255,8 +1256,11 @@ internal class CloudUi(
         val away = CloudPages.progress(CloudUiText.TITLE, "SYNCING CLOUD SAVES")
         var asker: Asker? = null
         val a = Asker(Flow(), away) {
-            reloadMain()
-            over(asker?.result ?: SavesPart.Failed)
+            try {
+                reloadMain()
+            } finally {
+                over(asker?.result ?: SavesPart.Failed) // or Sync Now would say it runs for ever
+            }
         }
         asker = a
         startSync(a, confirmed = false)
@@ -1371,10 +1375,15 @@ internal class CloudUi(
                 CloudUiText.statesFollow(outcome.report.stopped ?: CancelScope.stopped(), CancelScope.current()?.remainingMs())) {
                 // One report for saves and save states, once the states are done.
                 states.afterSavesSync(library) { statesReport ->
-                    finished(e.sync, outcome.report, asker, statesReport = statesReport, full = true)
-                    ranByHand(outcome.report, statesReport)
-                    asker.result = savesPart(e.sync, outcome.report, statesReport)
-                    asker.end()
+                    // a throw must not leave the run "Running" for the rest of the session
+                    try {
+                        val ran = statesReport?.takeIf { it.notRun == null }
+                        asker.result = savesPart(e.sync, outcome.report, statesReport)
+                        finished(e.sync, outcome.report, asker, statesReport = ran, full = true)
+                        ranByHand(outcome.report, statesReport)
+                    } finally {
+                        asker.end()
+                    }
                 }
                 return true
             } else {
@@ -1398,7 +1407,8 @@ internal class CloudUi(
                 asker.result = SavesPart.AlreadySyncing
                 toast(CloudNotices.alreadyRunning())
             }
-            SyncOutcome.NotStarted -> asker.result = SavesPart.FirstSync
+            // the engine is retired: the server or account was just changed
+            SyncOutcome.NotStarted -> asker.result = SavesPart.Failed
             is SyncOutcome.Unreachable -> {
                 Log.i(TAG, "Cloud saves: couldn't sync: " + scrub(CloudUiText.describe(outcome.failure)))
                 noteServer(outcome.failure)
@@ -1413,24 +1423,9 @@ internal class CloudUi(
         return false
     }
 
-    /** The counts of a finished run of saves and states, for Sync Now's line. */
-    private fun savesPart(sync: CloudSync, report: SyncReport, statesReport: StateReport?): SavesPart {
-        val left = report.left + (statesReport?.left ?: 0)
-        val stopped = report.stopped ?: statesReport?.stopped
-        return when {
-            report.gameStarted || statesReport?.gameStarted == true -> SavesPart.GameStarted
-            stopped == CancelToken.Reason.CANCELLED -> SavesPart.Cancelled(left)
-            stopped != null -> SavesPart.TimedOut(left)
-            statesReport?.busy == true -> SavesPart.AlreadySyncing
-            else -> SavesPart.Done(
-                synced = report.pushed.size + report.pulled.size + (statesReport?.let {
-                    it.pushed.size + it.pulled.size + it.manualPushed.size + it.manualPulled.size
-                } ?: 0),
-                choose = sync.pendingConflicts().size + states.questionCount(),
-                failed = report.errors.size + (statesReport?.let { it.errors.size + it.problems } ?: 0),
-            )
-        }
-    }
+    /** How a finished run of saves and states went, for Sync Now's line. */
+    private fun savesPart(sync: CloudSync, report: SyncReport, statesReport: StateReport?): SavesPart =
+        SavesTally.of(report, states.enabled, statesReport, choose = sync.pendingConflicts().size + states.questionCount())
 
     /** M9: the saves went through, but the save states got no turn: said like states that timed out. Null: nothing to say. */
     private fun statesLeftOut(report: SyncReport): StateReport? {

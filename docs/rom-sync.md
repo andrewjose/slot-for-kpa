@@ -45,7 +45,7 @@ Turn on **Sync Settings > Answer Debug Requests** (below Only While Charging; of
 The handheld answers while slot. is open on the shelf, and the answer goes to your own server, in `slot-saves/_logs/<device>/`. Passwords and server names are masked; **names of games and files are not**. The save server on the PC must be the new one. More: [debug-log.md](debug-log.md).
 
 ## Sync Now, cancelled requests (3.3.0-test24)
-- The **Check Now** row is now called **SYNC NOW** and does what it did: it runs even on mobile data or off the charger. **MENU > Sync Now** also checks games, but keeps to Wi-Fi Only, Only While Charging and Pause ([cloud-saves.md](cloud-saves.md), section 14).
+- The **Check Now** row is now called **SYNC NOW** and does what it did: what it queues runs even on mobile data or off the charger (only those files; see [cloud-saves.md](cloud-saves.md), section 14.3). **MENU > Sync Now** also checks games, but keeps to Wi-Fi Only, Only While Charging and Pause ([cloud-saves.md](cloud-saves.md), section 14).
 - With nothing waiting, the page says **ROM Sync is paused**, **Waiting for Wi-Fi** or **Waiting for the charger** instead of "Everything is up to date" (the last two once it has not checked for ten minutes).
 - If your PC asked for a game and you **Cancel** it on the handheld, the PC now sees it as failed, "cancelled on the device", not as waiting.
 
@@ -230,7 +230,7 @@ Commands `list`, `status`, `get`, `missing`, `sync`, `request`, `requests`, `ign
 
 Not tried on a device.
 
-- **Wording.** `CHECK NOW` / `CHECKING...` are `SYNC NOW` / `SYNCING...` (`RomPages.kt`), with the matching status and notice texts ("Last sync", "Not synced yet"). The row still calls `manualPass()` with `manual = true`, so `RomWaitPolicy` skips Wi-Fi Only and Only While Charging for that run; Pause still holds. The row is inert while a MENU Sync Now runs (`SyncNowUi.running`).
+- **Wording.** `CHECK NOW` / `CHECKING...` are `SYNC NOW` / `SYNCING...` (`RomPages.kt`), with the matching status and notice texts ("Last sync", "Not synced yet"). The row still calls `manualPass()` with `manual = true`, which marks the files of its plan in `RomOwnRun`; Wi-Fi Only and Only While Charging do not apply to those files (and to no others); Pause still holds. The row is inert while a MENU Sync Now runs (`SyncNowUi.running`).
 - **Status line.** `RomNow.line(.., wait, checkedRecently)`; with an empty queue, in order: `ROM Sync is paused` (user pause), `Waiting for Wi-Fi` / `Waiting for the charger` (only when the last fresh list is older than `RECENT_MS`, 10 min), then the earlier cases.
 - **Cancelled requests.** `RomReqEntry.cancelled` (key `cancelled` in `requests.json`, absent = 0). `RomRuntime.cancelItem` / `cancelAll` add to it (`RomRequestTracker.cancelled`); `RomQueue.clearUnfinished` now returns the removed items. `onQueue`: `cancelled > 0` and no open item ends FAILED `<label>: cancelled on the device`, plus `, N of M files done` when some finished.
 - **Orphans.** `RomRequestProcessor.closeGone`, at the end of `refresh()`: a request that was queued or running **before** this refresh, expects files, is not waiting for Do It and has no item in the queue (`RomRequestHost.queueItems()`) ends FAILED `<label>: its transfers are no longer queued on this device`. It runs only when the request file could be read. The finished entry then leaves the server file through the usual conditional PUT. No server change.

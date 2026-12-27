@@ -62,6 +62,9 @@ class SyncNowTextTest {
         assertEquals("ROMs not checked", SyncNowText.roms(all.copy(notChecked = true, listRead = false)))
         assertEquals("ROM list not read", SyncNowText.roms(all.copy(listRead = false)))
         assertEquals("ROM Sync is Off", SyncNowText.roms(all))
+        // failed transfers are said before anything that could read as fine, also while others wait
+        for (p in listOf(RomPart(failed = 2), RomPart(failed = 2, paused = true), RomPart(failed = 2, open = 3, wait = RomWait.WIFI)))
+            assertEquals("ROMs: 2 failed, see Transfers", SyncNowText.roms(p))
         val on = all.copy(allOff = false)
         assertEquals("ROMs: 2 paused", SyncNowText.roms(on.copy(wait = RomWait.PAUSED)))
         assertEquals("ROMs: 2 wait for Wi-Fi", SyncNowText.roms(on.copy(wait = RomWait.WIFI)))
@@ -91,7 +94,7 @@ class SyncNowTextTest {
         val saves = listOf(SavesPart.FirstSync, SavesPart.AlreadySyncing, SavesPart.GameStarted, SavesPart.Cancelled(9999),
             SavesPart.TimedOut(9999), SavesPart.Done(9999, 9999, 9999), SavesPart.Failed)
         val roms = listOf(RomPart.NOT_CHECKED, RomPart.NOT_READ, RomPart(open = 9999, wait = RomWait.CHARGING),
-            RomPart(unreadable = true), RomPart(chooseFolder = true), RomPart(questions = 9999), RomPart(paused = true))
+            RomPart(unreadable = true), RomPart(chooseFolder = true), RomPart(failed = 9999), RomPart(questions = 9999), RomPart(paused = true))
         val requests = listOf(none, RequestPart(notRead = true), RequestPart(started = 9999), RequestPart(reportWaits = true))
         for (s in saves) for (r in roms) for (q in requests) {
             val text = line(s, r, q)

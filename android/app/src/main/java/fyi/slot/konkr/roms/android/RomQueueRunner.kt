@@ -45,6 +45,7 @@ internal class RomQueueRunner(
 
     fun run(): RomRunResult? {
         if (!RomRuntime.queueGate.compareAndSet(false, true)) return null
+        var drained = false
         try {
             val cancelGen = RomCancelFlags.allGeneration()
             var result = runOnce()
@@ -59,8 +60,10 @@ internal class RomQueueRunner(
                 }
                 if (RomRuntime.queue(ctx).pending() > 0 && !stopRequested()) result = runOnce()
             }
+            drained = result.first == RomRunResult.IDLE || result.first == RomRunResult.WAITING
             return result.first
         } finally {
+            RomRuntime.own.runEnded(RomRuntime.queue(ctx).snapshot(), drained)
             activity.end()
             onEngine(null)
             RomRuntime.activeEngine = null
@@ -172,6 +175,7 @@ internal class RomQueueRunner(
             api, files, queue, listener,
             sleep = { ms -> sleepInterruptibly(ms) },
             waitReason = { RomRuntime.waitReason(ctx) },
+            own = RomRuntime.own::covers,
             stopRequested = stopRequested,
             baseOf = { path -> try { store.loadIndex(serverKey).value.get(path)?.base } catch (ex: Exception) { null } },
             syncedMtimeOf = { path -> try { store.loadIndex(serverKey).value.get(path)?.mtime } catch (ex: Exception) { null } },

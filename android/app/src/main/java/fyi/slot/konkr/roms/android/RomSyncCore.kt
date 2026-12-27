@@ -403,9 +403,9 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
     /**
      * Turns a plan into queue items (40-app.md 6.3). Nothing here renames a file: a plan made here is not confirmed by
      * the person, so a game that differs is NEEDS_YOU ([RomPlanInput.confirmConflicts]) and only the Server Library's
-     * dialogs keep both. Returns the number of items queued.
+     * dialogs keep both. Returns the number of items queued. [own]: the player asked for these ([RomRuntime.own]).
      */
-    fun enqueue(p: RomPlanned, requestId: String?, filter: (RomAction) -> Boolean = { true }): Int = synchronized(lock) {
+    fun enqueue(p: RomPlanned, requestId: String?, own: Boolean = false, filter: (RomAction) -> Boolean = { true }): Int = synchronized(lock) {
         val plan = p.plan
         val queue = RomRuntime.queue(ctx)
         val serverFiles = HashMap<String, RomServerFile>()
@@ -421,10 +421,12 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
                 if (folder == null || !RomSyncPlan.safePath(a.path)) continue
                 if (!folder.keeps(a.path.substringAfter('/'))) continue
                 val s = serverFiles[romKey(a.path)]
+                if (own) RomRuntime.own.add(if (a.op == RomOp.GET) "get" else "update", a.path)
                 if (queue.addFor(RomQueueItem("", if (a.op == RomOp.GET) "get" else "update", a.path, a.unit, a.size,
                         s?.etag, s?.hash, folder.target(a.path.substringAfter('/')), added = added), requestId, p.started)) n++
             } else if (a.op == RomOp.PUSH) {
                 val target = localByKey[romKey(a.path)]?.ref ?: continue
+                if (own) RomRuntime.own.add("push", a.path)
                 if (queue.addFor(RomQueueItem("", "push", a.path, null, a.size, null, null, target, added = added), requestId)) n++
             }
         }
@@ -432,9 +434,9 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
     }
 
     /** Starts the transfer service for what was queued (from an Activity or the service itself; see [RomSyncJobService] for jobs). */
-    fun startTransfers(manual: Boolean) {
+    fun startTransfers() {
         try {
-            if (RomRuntime.queue(ctx).pending() > 0) RomTransferService.start(ctx, manual)
+            if (RomRuntime.queue(ctx).pending() > 0) RomTransferService.start(ctx)
         } catch (e: Exception) {
             Log.w(TAG, "cannot start the transfer service: " + e.javaClass.simpleName)
         }
@@ -457,7 +459,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             dropIgnoredFromQueue()
             if (listed.fresh) queue.requeueNetworkFailures()
             val p = plan(RomRun.AUTO, null, null, cache, listed.fresh)
-            val n = enqueue(p, null)
+            val n = enqueue(p, null, own = manual)
             if (listed.fresh && p.server?.complete == true) {
                 val settled = p.plan.classes.filter { it.cls == RomClass.SAME || it.cls == RomClass.SAME_UNVERIFIED }.map { it.path } +
                     p.plan.needsYou.map { it.path }
@@ -472,7 +474,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
                 prefs.mode(it.path.substringBefore('/')) == RomMode.OFF
             }
             sweepParts(p.folders.values)
-            if (start) startTransfers(manual)
+            if (start) startTransfers()
             result(n, p, listed)
         }
     }
@@ -575,7 +577,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
         if (!configured()) return nothing // Cloud Saves Off: no request check either (test4, 7g)
         val p = processor() ?: return nothing
         val report = p.refresh()
-        if (report.started > 0 && start) startTransfers(false)
+        if (report.started > 0 && start) startTransfers()
         p.clearFinished()
         return report
     }
@@ -661,7 +663,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             val acts = p.plan.actions.filter(keep)
             if (dryRun) return RomHostResult(acts.size, acts.sumOf { it.size })
             prefs.addNeedsYou(p.plan.needsYou)
-            val n = enqueue(p, requestId, keep)
+            val n = enqueue(p, requestId, filter = keep)
             return RomHostResult(n, acts.sumOf { it.size })
         } catch (e: Exception) {
             Log.w(TAG, "request bulk failed: " + e.javaClass.simpleName)

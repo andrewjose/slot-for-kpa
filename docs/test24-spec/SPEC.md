@@ -52,7 +52,7 @@ A closes the menu and opens the page SYNC NOW, which starts the run at once. The
 4. ROMs: new `RomUi.syncNowPart(cancelled: () -> Boolean, then: (RomPart, RequestPart) -> Unit)` on `slot-rom-ui`: `core.refreshRequestsReport(start = false)`, then `core.pass(manual = false, start = false)`, then `follow(policy.ended(...))`, then `core.startTransfers(manual = false)` unless cancelled. It opens no page and asks nothing: first-push questions are counted, not asked.
 5. New one-line `CloudUi.recount()` around the existing `auto.recount()`, so Didn't Sync is current, then the final line.
 
-**Settings are honoured.** The ROM part uses `manual = false`: Wi-Fi Only, Only While Charging and Pause hold transfers back; the list is still read and the queue filled. The same now applies to the ROM Sync page's own row (`manualPass` passes `manual = false`). Resume and Retry of one transfer (`RomSettingsPage.kt:281-282`) and the Server Library's Get keep `manual = true`: they are a choice about one game.
+**Settings are honoured.** The ROM part uses `manual = false`: Wi-Fi Only, Only While Charging and Pause hold transfers back; the list is still read and the queue filled. The same now applies to the ROM Sync page's own row (`manualPass` passes `manual = false`). **Amended (test24):** ROM Sync's own SYNC NOW row keeps its override, for the files it queued and no others. Resume and Retry of one transfer (`RomSettingsPage.kt:281-282`) and the Server Library's Get keep `manual = true`: they are a choice about one game.
 A PC request (`get` from the PC) is still acted on, as it is today every minute.
 
 **Per-feature rows.**

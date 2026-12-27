@@ -39,6 +39,8 @@ internal data class RomPart(
     val needYou: Int = 0,
     val questions: Int = 0,
     val paused: Boolean = false,
+    /** Transfers that failed and are still listed under Transfers (a cancelled one is not a failure). */
+    val failed: Int = 0,
 ) {
     companion object {
         val NOT_CHECKED = RomPart(notChecked = true)
@@ -138,6 +140,8 @@ internal object SyncNowText {
         p.notChecked -> "ROMs not checked"
         !p.listRead -> "ROM list not read"
         p.allOff -> "ROM Sync is Off"
+        // before everything that could read as fine: the Transfers page also shows what still waits
+        p.failed > 0 -> "ROMs: ${p.failed} failed, see Transfers"
         p.open > 0 -> when (p.wait) {
             RomWait.PAUSED -> "ROMs: ${p.open} paused"
             RomWait.WIFI -> "ROMs: ${p.open} wait for Wi-Fi"

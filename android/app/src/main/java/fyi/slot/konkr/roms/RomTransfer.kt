@@ -50,7 +50,8 @@ internal interface RomTransferListener {
  * network: everything comes in through the constructor so plain JUnit drives it.
  *
  * - [waitReason] is asked at the start of each file and between 1 MiB of a download: PAUSED and PLAYING block (polling
- *   with [sleep]) and the download resumes from the part file; WIFI and CHARGING make [run] return WAITING.
+ *   with [sleep]) and the download resumes from the part file; WIFI and CHARGING let only the [own] files run, and
+ *   [run] returns WAITING when none of them is left.
  * - Network failures back off [BACKOFF_MS] then fail the file for this run; 401 stops the run; 404 on a download drops
  *   the item; 413 and 507 fail it with the server's reason; 412 on a push asks for a re-plan.
  * - A download resumes from the part file's real size (`Range` + `If-Range`); a 200 answer restarts it. A part is
@@ -73,6 +74,8 @@ internal class RomTransferEngine(
     private val listener: RomTransferListener = object : RomTransferListener {},
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
     private val waitReason: () -> RomWait? = { null },
+    /** The player's own files ([RomOwnRun]): they run while Wi-Fi Only or Only While Charging holds the others back. */
+    private val own: (RomQueueItem) -> Boolean = { false },
     private val stopRequested: () -> Boolean = { false },
     private val chunkBytes: Int = DAV_ROM_CHUNK,
     /**
@@ -163,7 +166,9 @@ internal class RomTransferEngine(
         var streak = yieldStreak[item.id] ?: 0
         if (streak > 0 && moved >= yieldBig) { yieldStreak.remove(item.id); streak = 0 }
         if (streak >= MAX_YIELDS) return false
-        if (!queue.smallerWaiting(item.copy(size = total), yieldSmall)) return false
+        val w = waitReason()
+        val runs: (RomQueueItem) -> Boolean = if (w != null && ownPasses(w)) own else { _ -> true }
+        if (!queue.smallerWaiting(item.copy(size = total), yieldSmall, runs)) return false
         yieldStreak[item.id] = streak + 1
         return true
     }
@@ -186,20 +191,27 @@ internal class RomTransferEngine(
     /** Runs until the queue has nothing runnable. See [RomRunResult]. */
     fun run(): RomRunResult {
         queue.recover()
+        var ranOwn = false
         while (true) {
             if (stopRequested()) return RomRunResult.STOPPED
             val w = waitReason()
-            if (w != null) {
+            val ownOnly = w != null && ownPasses(w)
+            if (w != null && !ownOnly) {
                 listener.onState(RomRunState.of(w), null)
-                if (w == RomWait.WIFI || w == RomWait.CHARGING) return RomRunResult.WAITING
                 sleep(POLL_MS)
                 continue
             }
-            val item = queue.next()
+            val item = if (ownOnly) queue.next(own) else queue.next()
             if (item == null) {
+                // others still wait; after the player's own files alone, an empty queue is just done
+                if (w != null && (!ranOwn || queue.hasRunnable())) {
+                    listener.onState(RomRunState.of(w), null)
+                    return RomRunResult.WAITING
+                }
                 listener.onState(RomRunState.IDLE, null)
                 return RomRunResult.IDLE
             }
+            if (ownOnly) ranOwn = true
             listener.onState(RomRunState.RUNNING, null)
             currentId = item.id
             cancelCurrent = false
@@ -337,9 +349,11 @@ internal class RomTransferEngine(
         if (stopRequested()) return Step.Interrupted(null)
         if (cur != null && queue.get(cur)?.let { RomTransferGate.holds(it) } == true) return Step.Interrupted(null)
         val w = waitReason()
-        if (w != null) return Step.Interrupted(w)
+        if (w != null && !(ownPasses(w) && cur != null && queue.get(cur)?.let(own) == true)) return Step.Interrupted(w)
         return null
     }
+
+    private fun ownPasses(w: RomWait): Boolean = w == RomWait.WIFI || w == RomWait.CHARGING
 
     private class Stop : IOException("interrupted")
 

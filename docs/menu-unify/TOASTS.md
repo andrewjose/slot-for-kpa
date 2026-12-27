@@ -13,7 +13,7 @@ The two big tables (sections 6 and 7) are generated: `python3 -I docs/menu-unify
 ## 1. Summary
 
 <!-- GENERATED:COUNTS -->
-Call sites found: Kotlin 212, Rust 112 (101 messages, 11 HUD toast sites). By kind: DROP 1, E 162, F 45, N 78, P 7, PAGE 5, U 26.
+Call sites found: Kotlin 215, Rust 112 (101 messages, 11 HUD toast sites). By kind: DROP 1, E 163, F 45, N 80, P 7, PAGE 5, U 26.
 <!-- /GENERATED:COUNTS -->
 
 - (The counts above are current; the ones below are from before the work, at 78eeb111.) **323 call sites** showed a transient message: 209 in Kotlin, 102 Rust messages, 12 Rust HUD-toast sites (which show one of 119 fixed texts: 49 named, 49 GB palettes, 11 sun levels, 10 sensitivity levels). Plus the three other transient surfaces in section 2.4.
@@ -177,69 +177,69 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `AppsActivity.kt:536` | Apps: Set Home when slot is already Home | `ShellNotices.alreadyHome()` | 3.5 s |  | F | slot is already the Home app |
 | `AppsActivity.kt:546` | Apps: Set Home, no chooser on this Android | `ShellNotices.noHomeChooser()` | 3.5 s |  | E | No Home app chooser on this device / Set it in Android Settings > Apps |
 | `LowerScreenPanel.kt:245` | Thor lower screen: Gun or Mouse tab on a game without one (plain Android toast, not SlotToast) | `if (index == MODE_GUN) ShellNotices.noLightGun() else ShellNotices.noMouse()` | 3.5 s |  | F | This game has no light gun (or: no mouse) |
-| `MainActivity.kt:844` | Multiplayer: Share code | `ShellNotices.codeCopied()` | 3.5 s |  | N | Code copied / Paste it in a message to your friend |
-| `MainActivity.kt:1082` | Main menu: RetroAchievements row threw | `ShellNotices.raNotOpened()` | 3.5 s |  | E | Couldn't open RetroAchievements |
-| `MainActivity.kt:1106` | Main menu: Apps row threw | `ShellNotices.appsNotOpened()` | 3.5 s |  | E | Couldn't open Apps |
-| `MainActivity.kt:1299` | Emulator page: Open Store Page, no app opens it | `ShellNotices.storeNotOpened()` | 3.5 s |  | E | Couldn't open the store page |
-| `MainActivity.kt:1391` | After a save: copies to the save folders failed or were deferred | "Game saved. The copy for the other core will be made later." / "Game saved, but some copies to your save folders failed." | 3.5 s |  | N | "Game saved / The other core's copy is made later" ; failure: E "Game saved in slot / Some copies to your save folder failed" |
-| `MainActivity.kt:1715` | Start-up: last RA sign-out did not finish | `"Last RA sign-out unfinished. Unlocks safe."` | 3.5 s | 42 ch, 1 / 1 lines | U | keep |
-| `MainActivity.kt:2314` | Launch, saves with the ROMs: a different save in another copy's folder was kept (3.3.0) | Kept another save / The one in $folder is in Save Backups | 3.5 s |  | N | Kept another save / The one in $folder is in Save Backups |
-| `MainActivity.kt:2410` | Launch: save folder unreadable | `ShellNotices.saveFolderUnreadable()` | 3.5 s |  | E | Save folder can't be read / This game uses slot's own save for now |
-| `MainActivity.kt:3177` | RA sign out while a game runs | `"Eject your game before signing out."` | 3.5 s | 35 ch, 1 / 1 lines | U | keep |
-| `MainActivity.kt:3215` | RA sign out, unlocks pending | `"Unlocks still saving. Sign-out cancelled."` | 3.5 s | 41 ch, 1 / 1 lines | U | keep |
-| `MainActivity.kt:3241` | RA sign out failed | `"Couldn't sign out. Restart slot. and try again."` | 3.5 s | 47 ch, 1 / 2 lines | U | keep |
-| `MainActivity.kt:3260` | RA signed out | `"Signed out of RA. Unlocks kept."` | 3.5 s | 31 ch, 1 / 1 lines | U | keep |
-| `MainActivity.kt:3300` | RA sign out unfinished | `"Sign-out unfinished. Unlocks kept."` | 3.5 s | 34 ch, 1 / 1 lines | U | keep |
-| `MainActivity.kt:3338` | RA signed in | `"Signed in as " + done.username + ". Preparing achievements…"` | 3.5 s | 25 ch, 1 / 1 lines | U | keep |
-| `MainActivity.kt:3384` | Library > Share Core Saves while a game is in | `ShellNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
-| `MainActivity.kt:3390` | Share Core Saves could not be written | `ShellNotices.settingNotSaved()` | 3.5 s |  | E | Couldn't save this setting |
-| `MainActivity.kt:3394` | Share Core Saves changed | `ShellNotices.shareCoreSaves(enabled)` | 3.5 s |  | N | "Share Core Saves: On / Cores that run the same game share its save" ; "Share Core Saves: Off / Each core keeps its own save" |
-| `MainActivity.kt:3402` | Refresh Library with no ROM folder | `"${it.title}\n${it.hint}"` | 2 s | 23 ch, 1 / 1 lines | E | No ROM folder yet / Library > ROM Folder |
-| `MainActivity.kt:3410` | Refresh Library, folder permission lost | `"${it.title}\n${it.hint}"` | 2 s | 23 ch, 1 / 1 lines | E | "$which" folder access expired / Choose it again in Library |
-| `MainActivity.kt:3435` | ROM folder lookup failed while saves are With ROMs | `ShellNotices.romFolderReadOnly()` | 3.5 s |  | E | ROM folder is read-only / Saves stay in slot until you choose it again |
-| `MainActivity.kt:3529` | REMOVE A FOLDER answered | `if (saved) ShellNotices.folderRemoved(romFolderName(folder) ?: "That folder") else ShellNotices.settingNotSaved()` | 3.5 s | 11 ch, 1 / 1 lines | N | "$folder removed / Its saves and states stay" ; failure E "Couldn't save this setting" |
-| `MainActivity.kt:3557` | System ROM folder: Use All Systems | `if (saved) ShellNotices.usesAllSystems(system.label) else ShellNotices.settingNotSaved()` | 3.5 s |  | N | $system uses the All Systems folder |
-| `MainActivity.kt:3595` | Save folder row in the debug "Emulation Lab" build only (release builds return no message) | "Emulation Lab: external saves/states disabled to protect Slot data." (android/app/src/debug/java/fyi/slot/konkr/SlotBuildBehavior.kt:53) | 3.5 s |  | E | keep: a developer-only text |
-| `MainActivity.kt:3607` | Save / State folder: With ROMs chosen | `if (saved) ShellNotices.savesWithRoms(states) else ShellNotices.settingNotSaved()` | 3.5 s |  | N | "Saves go with the ROMs" (or States) / Each system's folder, by core |
-| `MainActivity.kt:3657` | Console save folder: Use All Systems | `if (saved) ShellNotices.usesAllSystems(console.label) else ShellNotices.settingNotSaved()` | 3.5 s |  | N | $console uses the All Systems folder |
-| `MainActivity.kt:3668` | same as 3438, from the picker | "Emulation Lab: external saves/states disabled to protect Slot data." | 3.5 s |  | E | keep |
-| `MainActivity.kt:3680` | Folder picker could not open | `ShellNotices.noFolderPicker()` | 3.5 s |  | E | Couldn't open the folder picker |
-| `MainActivity.kt:3695` | BIOS folder picker could not open | `ShellNotices.noFolderPicker()` | 3.5 s |  | E | Couldn't open the folder picker |
-| `MainActivity.kt:3714` | BIOS folder imported | `ShellNotices.biosReady()` | 3.5 s |  | N | BIOS ready / Used from the next game you start |
-| `MainActivity.kt:3732` | BIOS import failed | `ShellNotices.biosFailed()` | 3.5 s |  | E | Couldn't import BIOS files / Check the folder and try again |
-| `MainActivity.kt:3769` | File picker could not open | `ShellNotices.noFilePicker()` | 3.5 s |  | E | Couldn't open the file picker |
-| `MainActivity.kt:3788` | Interface > Save Log done | `ShellNotices.logSaved(romFolderName(folder!!) ?: "your save folder")` | 3.5 s | 16 ch, 1 / 1 lines | N | Log saved / $folder/logs |
-| `MainActivity.kt:3789` | Save Log with no log | `ShellNotices.noDebugLog()` | 3.5 s |  | E | No Debug Log yet / Turn it on in Settings > Interface |
-| `MainActivity.kt:3823` | Screenshot hotkey | `ShellNotices.screenshot(saved)` | 3.5 s |  | F | "Screenshot saved" ; failure E "Couldn't save the screenshot" |
-| `MainActivity.kt:3841` | Delete Wallpaper failed | `ShellNotices.wallpaperNotRemoved()` | 3.5 s |  | E | Couldn't remove the wallpaper |
-| `MainActivity.kt:3926` | Wallpaper / theme imported | `ShellNotices.wallpaperUpdated()` | 3.5 s |  | F | Wallpaper updated |
-| `MainActivity.kt:3892` | Wallpaper import failed | `ShellNotices.fileNotImported( error.message?.takeIf { it.startsWith("Wallpaper must") })` | 3.5 s | 14 ch, 1 / 1 lines | E | "Couldn't import this file" ; a "Wallpaper must ..." reason goes on line 2 |
-| `MainActivity.kt:3915` | Allow Updates page: Android's setting did not open | `ShellText.ALLOW_UPDATES` | 3.5 s |  | E | as the page: Allow updates from slot. in Android settings |
-| `MainActivity.kt:3981` | Roll back: settings backup failed | `ShellNotices.settingsBackupFailed()` | 3.5 s |  | E | Couldn't back up settings / Nothing was changed |
-| `MainActivity.kt:3991` | Roll back: download failed | `ShellNotices.downloadFailed(entry.versionName)` | 3.5 s |  | E | Couldn't download $version / Nothing was changed |
-| `MainActivity.kt:4028` | Reset: backup done | `ShellNotices.resetBackups(made)` | 3.5 s |  | N | "Backed up $made saves" ; "No saves needed a backup" |
-| `MainActivity.kt:4103` | Redo All Labels failed | `ShellNotices.labelsNotRedone()` | 3.5 s |  | E | Couldn't redo the labels |
-| `MainActivity.kt:4108` | Redo All Labels started | `ShellNotices.redoingLabels(result.removed, result.kept)` | 3.5 s |  | N | Redoing $n labels / Keeping your $kept picks |
-| `MainActivity.kt:4122` | SELECT menu R1 (rescrape one label): five texts via say() | "You picked this label yourself, so it was kept." / "This game's label can't be rescraped." / "No internet: the label can't be rescraped now." / "Rescraping label…" / "Couldn't rescrape this label." | 3.5 s |  | N | "Label kept: you picked it" ; "This label can't be rescraped" ; "No internet / The label can't be rescraped now" ; P "Rescraping label" ; "Couldn't rescrape this label" |
-| `MainActivity.kt:4188` | Rescrape finished | `ShellNotices.labelRescraped(saved, removed)` | 3.5 s |  | N | "Label updated" ; "No label found / The old box art was removed" ; "No new label found / The label was not changed" |
-| `MainActivity.kt:4240` | Cart Studio: picture picker failed | `ShellNotices.noPictures()` | 3.5 s |  | E | Couldn't open your pictures |
-| `MainActivity.kt:4298` | Cart label picker with nothing selected | `ShellNotices.selectGameFirst()` | 3.5 s |  | E | Select a game first |
-| `MainActivity.kt:4309` | Remove custom label failed | `ShellNotices.labelNotRemoved()` | 3.5 s |  | E | Couldn't remove this label |
-| `MainActivity.kt:4315` | Custom label removed | `ShellNotices.labelRemoved()` | 3.5 s |  | F | Label removed |
-| `MainActivity.kt:4400` | Custom label imported | `ShellNotices.labelUpdated()` | 3.5 s |  | F | Label updated |
-| `MainActivity.kt:4366` | Custom label import failed | `ShellNotices.labelNotImported( error.message?.takeIf { it.startsWith("Labels must") })` | 3.5 s | 11 ch, 1 / 1 lines | E | "Couldn't import this label" ; a "Labels must ..." reason goes on line 2 |
-| `MainActivity.kt:4434` | System ROM folder picked | `ShellNotices.folderGivesSystem(romSystem.label)` | 3.5 s |  | N | $system games come from this folder |
-| `MainActivity.kt:4449` | Extra ROM folder already present | `ShellNotices.folderAlreadyInLibrary()` | 3.5 s |  | E | That folder is already in the library |
-| `MainActivity.kt:4452` | Extra ROM folder added | `ShellNotices.folderAdded(romFolderName(folder) ?: "The folder")` | 3.5 s | 10 ch, 1 / 1 lines | N | $folder added / Its games join the shelves |
-| `MainActivity.kt:4463` | Save / state folder picked, copy starts | `Notice(NoticeKind.PROGRESS, "Copying $what to the folder", topic = FOLDER_COPY)` | 3.5 s | 27 ch, 1 / 1 lines | P | Copying $what to the folder, until the result page or notice |
-| `MainActivity.kt:4471` | Picked folder not usable | `ShellNotices.noFolderAccess()` | 3.5 s |  | E | Couldn't use this folder / Choose it again |
-| `MainActivity.kt:4526` | Copy to the new save folder finished (up to four sentences) | `text` | 3.5 s |  | PAGE | Result page "SAVES COPIED": rows Copied n, Folder's old copies kept n (.before-transfer), Kept beside n (.slot), Failed n; OK. When nothing needed copying: N "Saves were already in the folder" |
-| `MainActivity.kt:4680` | Library scan hit the ROM limit | `ShellNotices.libraryTooBig(count)` | 3.5 s |  | E | ROM folder too big / $count games ready, the rest were skipped |
-| `MainActivity.kt:4682` | Library scan done | `ShellNotices.gamesReady(count)` | 3.5 s |  | F | $count games ready |
-| `MainActivity.kt:4748` | Scan hit the limit (second path) | `ShellNotices.someGamesSkipped()` | 3.5 s |  | E | ROM folder too big / Some games were skipped |
-| `MainActivity.kt:4771` | Refresh Library, nothing changed | `ShellNotices.libraryUpToDate()` | 3.5 s |  | F | Library is up to date |
-| `MainActivity.kt:4846` | After a library scan, once per version: saves with a code in the name (3.3.0) | $n old save name(s) / Library > Saves > Clean Up Save Names | 3.5 s |  | E | $n old save name(s) / Library > Saves > Clean Up Save Names |
-| `MainActivity.kt:4856` | After the update: a game that was in two All Systems folders had two saves (3.3.0) | Kept another save (or: Kept $n other saves) / The latest one goes on; see Save Backups | 3.5 s |  | N | Kept another save (or: Kept $n other saves) / The latest one goes on; see Save Backups |
+| `MainActivity.kt:857` | Multiplayer: Share code | `ShellNotices.codeCopied()` | 3.5 s |  | N | Code copied / Paste it in a message to your friend |
+| `MainActivity.kt:1097` | Main menu: RetroAchievements row threw | `ShellNotices.raNotOpened()` | 3.5 s |  | E | Couldn't open RetroAchievements |
+| `MainActivity.kt:1121` | Main menu: Apps row threw | `ShellNotices.appsNotOpened()` | 3.5 s |  | E | Couldn't open Apps |
+| `MainActivity.kt:1318` | Emulator page: Open Store Page, no app opens it | `ShellNotices.storeNotOpened()` | 3.5 s |  | E | Couldn't open the store page |
+| `MainActivity.kt:1410` | After a save: copies to the save folders failed or were deferred | "Game saved. The copy for the other core will be made later." / "Game saved, but some copies to your save folders failed." | 3.5 s |  | N | "Game saved / The other core's copy is made later" ; failure: E "Game saved in slot / Some copies to your save folder failed" |
+| `MainActivity.kt:1734` | Start-up: last RA sign-out did not finish | `"Last RA sign-out unfinished. Unlocks safe."` | 3.5 s | 42 ch, 1 / 1 lines | U | keep |
+| `MainActivity.kt:2333` | Launch, saves with the ROMs: a different save in another copy's folder was kept (3.3.0) | Kept another save / The one in $folder is in Save Backups | 3.5 s |  | N | Kept another save / The one in $folder is in Save Backups |
+| `MainActivity.kt:2429` | Launch: save folder unreadable | `ShellNotices.saveFolderUnreadable()` | 3.5 s |  | E | Save folder can't be read / This game uses slot's own save for now |
+| `MainActivity.kt:3262` | RA sign out while a game runs | `"Eject your game before signing out."` | 3.5 s | 35 ch, 1 / 1 lines | U | keep |
+| `MainActivity.kt:3300` | RA sign out, unlocks pending | `"Unlocks still saving. Sign-out cancelled."` | 3.5 s | 41 ch, 1 / 1 lines | U | keep |
+| `MainActivity.kt:3326` | RA sign out failed | `"Couldn't sign out. Restart slot. and try again."` | 3.5 s | 47 ch, 1 / 2 lines | U | keep |
+| `MainActivity.kt:3345` | RA signed out | `"Signed out of RA. Unlocks kept."` | 3.5 s | 31 ch, 1 / 1 lines | U | keep |
+| `MainActivity.kt:3348` | RA sign out unfinished | `"Sign-out unfinished. Unlocks kept."` | 3.5 s | 34 ch, 1 / 1 lines | U | keep |
+| `MainActivity.kt:3423` | RA signed in | `"Signed in as " + done.username + ". Preparing achievements…"` | 3.5 s | 25 ch, 1 / 1 lines | U | keep |
+| `MainActivity.kt:3469` | Library > Share Core Saves while a game is in | `ShellNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `MainActivity.kt:3475` | Share Core Saves could not be written | `ShellNotices.settingNotSaved()` | 3.5 s |  | E | Couldn't save this setting |
+| `MainActivity.kt:3479` | Share Core Saves changed | `ShellNotices.shareCoreSaves(enabled)` | 3.5 s |  | N | "Share Core Saves: On / Cores that run the same game share its save" ; "Share Core Saves: Off / Each core keeps its own save" |
+| `MainActivity.kt:3487` | Refresh Library with no ROM folder | `"${it.title}\n${it.hint}"` | 2 s | 23 ch, 1 / 1 lines | E | No ROM folder yet / Library > ROM Folder |
+| `MainActivity.kt:3495` | Refresh Library, folder permission lost | `"${it.title}\n${it.hint}"` | 2 s | 23 ch, 1 / 1 lines | E | "$which" folder access expired / Choose it again in Library |
+| `MainActivity.kt:3520` | ROM folder lookup failed while saves are With ROMs | `ShellNotices.romFolderReadOnly()` | 3.5 s |  | E | ROM folder is read-only / Saves stay in slot until you choose it again |
+| `MainActivity.kt:3614` | REMOVE A FOLDER answered | `if (saved) ShellNotices.folderRemoved(romFolderName(folder) ?: "That folder") else ShellNotices.settingNotSaved()` | 3.5 s | 11 ch, 1 / 1 lines | N | "$folder removed / Its saves and states stay" ; failure E "Couldn't save this setting" |
+| `MainActivity.kt:3642` | System ROM folder: Use All Systems | `if (saved) ShellNotices.usesAllSystems(system.label) else ShellNotices.settingNotSaved()` | 3.5 s |  | N | $system uses the All Systems folder |
+| `MainActivity.kt:3680` | Save folder row in the debug "Emulation Lab" build only (release builds return no message) | "Emulation Lab: external saves/states disabled to protect Slot data." (android/app/src/debug/java/fyi/slot/konkr/SlotBuildBehavior.kt:53) | 3.5 s |  | E | keep: a developer-only text |
+| `MainActivity.kt:3692` | Save / State folder: With ROMs chosen | `if (saved) ShellNotices.savesWithRoms(states) else ShellNotices.settingNotSaved()` | 3.5 s |  | N | "Saves go with the ROMs" (or States) / Each system's folder, by core |
+| `MainActivity.kt:3742` | Console save folder: Use All Systems | `if (saved) ShellNotices.usesAllSystems(console.label) else ShellNotices.settingNotSaved()` | 3.5 s |  | N | $console uses the All Systems folder |
+| `MainActivity.kt:3753` | same as 3438, from the picker | "Emulation Lab: external saves/states disabled to protect Slot data." | 3.5 s |  | E | keep |
+| `MainActivity.kt:3765` | Folder picker could not open | `ShellNotices.noFolderPicker()` | 3.5 s |  | E | Couldn't open the folder picker |
+| `MainActivity.kt:3780` | BIOS folder picker could not open | `ShellNotices.noFolderPicker()` | 3.5 s |  | E | Couldn't open the folder picker |
+| `MainActivity.kt:3799` | BIOS folder imported | `ShellNotices.biosReady()` | 3.5 s |  | N | BIOS ready / Used from the next game you start |
+| `MainActivity.kt:3817` | BIOS import failed | `ShellNotices.biosFailed()` | 3.5 s |  | E | Couldn't import BIOS files / Check the folder and try again |
+| `MainActivity.kt:3854` | File picker could not open | `ShellNotices.noFilePicker()` | 3.5 s |  | E | Couldn't open the file picker |
+| `MainActivity.kt:3873` | Interface > Save Log done | `ShellNotices.logSaved(romFolderName(folder!!) ?: "your save folder")` | 3.5 s | 16 ch, 1 / 1 lines | N | Log saved / $folder/logs |
+| `MainActivity.kt:3874` | Save Log with no log | `ShellNotices.noDebugLog()` | 3.5 s |  | E | No Debug Log yet / Turn it on in Settings > Interface |
+| `MainActivity.kt:3908` | Screenshot hotkey | `ShellNotices.screenshot(saved)` | 3.5 s |  | F | "Screenshot saved" ; failure E "Couldn't save the screenshot" |
+| `MainActivity.kt:3926` | Delete Wallpaper failed | `ShellNotices.wallpaperNotRemoved()` | 3.5 s |  | E | Couldn't remove the wallpaper |
+| `MainActivity.kt:3974` | Wallpaper / theme imported | `ShellNotices.wallpaperUpdated()` | 3.5 s |  | F | Wallpaper updated |
+| `MainActivity.kt:3977` | Wallpaper import failed | `ShellNotices.fileNotImported( error.message?.takeIf { it.startsWith("Wallpaper must") })` | 3.5 s | 14 ch, 1 / 1 lines | E | "Couldn't import this file" ; a "Wallpaper must ..." reason goes on line 2 |
+| `MainActivity.kt:4000` | Allow Updates page: Android's setting did not open | `ShellText.ALLOW_UPDATES` | 3.5 s |  | E | as the page: Allow updates from slot. in Android settings |
+| `MainActivity.kt:4066` | Roll back: settings backup failed | `ShellNotices.settingsBackupFailed()` | 3.5 s |  | E | Couldn't back up settings / Nothing was changed |
+| `MainActivity.kt:4076` | Roll back: download failed | `ShellNotices.downloadFailed(entry.versionName)` | 3.5 s |  | E | Couldn't download $version / Nothing was changed |
+| `MainActivity.kt:4113` | Reset: backup done | `ShellNotices.resetBackups(made)` | 3.5 s |  | N | "Backed up $made saves" ; "No saves needed a backup" |
+| `MainActivity.kt:4188` | Redo All Labels failed | `ShellNotices.labelsNotRedone()` | 3.5 s |  | E | Couldn't redo the labels |
+| `MainActivity.kt:4193` | Redo All Labels started | `ShellNotices.redoingLabels(result.removed, result.kept)` | 3.5 s |  | N | Redoing $n labels / Keeping your $kept picks |
+| `MainActivity.kt:4207` | SELECT menu R1 (rescrape one label): five texts via say() | "You picked this label yourself, so it was kept." / "This game's label can't be rescraped." / "No internet: the label can't be rescraped now." / "Rescraping label…" / "Couldn't rescrape this label." | 3.5 s |  | N | "Label kept: you picked it" ; "This label can't be rescraped" ; "No internet / The label can't be rescraped now" ; P "Rescraping label" ; "Couldn't rescrape this label" |
+| `MainActivity.kt:4236` | Rescrape finished | `ShellNotices.labelRescraped(saved, removed)` | 3.5 s |  | N | "Label updated" ; "No label found / The old box art was removed" ; "No new label found / The label was not changed" |
+| `MainActivity.kt:4325` | Cart Studio: picture picker failed | `ShellNotices.noPictures()` | 3.5 s |  | E | Couldn't open your pictures |
+| `MainActivity.kt:4383` | Cart label picker with nothing selected | `ShellNotices.selectGameFirst()` | 3.5 s |  | E | Select a game first |
+| `MainActivity.kt:4394` | Remove custom label failed | `ShellNotices.labelNotRemoved()` | 3.5 s |  | E | Couldn't remove this label |
+| `MainActivity.kt:4400` | Custom label removed | `ShellNotices.labelRemoved()` | 3.5 s |  | F | Label removed |
+| `MainActivity.kt:4448` | Custom label imported | `ShellNotices.labelUpdated()` | 3.5 s |  | F | Label updated |
+| `MainActivity.kt:4451` | Custom label import failed | `ShellNotices.labelNotImported( error.message?.takeIf { it.startsWith("Labels must") })` | 3.5 s | 11 ch, 1 / 1 lines | E | "Couldn't import this label" ; a "Labels must ..." reason goes on line 2 |
+| `MainActivity.kt:4519` | System ROM folder picked | `ShellNotices.folderGivesSystem(romSystem.label)` | 3.5 s |  | N | $system games come from this folder |
+| `MainActivity.kt:4534` | Extra ROM folder already present | `ShellNotices.folderAlreadyInLibrary()` | 3.5 s |  | E | That folder is already in the library |
+| `MainActivity.kt:4537` | Extra ROM folder added | `ShellNotices.folderAdded(romFolderName(folder) ?: "The folder")` | 3.5 s | 10 ch, 1 / 1 lines | N | $folder added / Its games join the shelves |
+| `MainActivity.kt:4548` | Save / state folder picked, copy starts | `Notice(NoticeKind.PROGRESS, "Copying $what to the folder", topic = FOLDER_COPY)` | 3.5 s | 27 ch, 1 / 1 lines | P | Copying $what to the folder, until the result page or notice |
+| `MainActivity.kt:4556` | Picked folder not usable | `ShellNotices.noFolderAccess()` | 3.5 s |  | E | Couldn't use this folder / Choose it again |
+| `MainActivity.kt:4611` | Copy to the new save folder finished (up to four sentences) | `text` | 3.5 s |  | PAGE | Result page "SAVES COPIED": rows Copied n, Folder's old copies kept n (.before-transfer), Kept beside n (.slot), Failed n; OK. When nothing needed copying: N "Saves were already in the folder" |
+| `MainActivity.kt:4765` | Library scan hit the ROM limit | `ShellNotices.libraryTooBig(count)` | 3.5 s |  | E | ROM folder too big / $count games ready, the rest were skipped |
+| `MainActivity.kt:4767` | Library scan done | `ShellNotices.gamesReady(count)` | 3.5 s |  | F | $count games ready |
+| `MainActivity.kt:4833` | Scan hit the limit (second path) | `ShellNotices.someGamesSkipped()` | 3.5 s |  | E | ROM folder too big / Some games were skipped |
+| `MainActivity.kt:4856` | Refresh Library, nothing changed | `ShellNotices.libraryUpToDate()` | 3.5 s |  | F | Library is up to date |
+| `MainActivity.kt:4931` | After a library scan, once per version: saves with a code in the name (3.3.0) | $n old save name(s) / Library > Saves > Clean Up Save Names | 3.5 s |  | E | $n old save name(s) / Library > Saves > Clean Up Save Names |
+| `MainActivity.kt:4941` | After the update: a game that was in two All Systems folders had two saves (3.3.0) | Kept another save (or: Kept $n other saves) / The latest one goes on; see Save Backups | 3.5 s |  | N | Kept another save (or: Kept $n other saves) / The latest one goes on; see Save Backups |
 | `roms/android/RomCleanUpPage.kt:80` | Clean Up ROMs: check failed | `RomUiText.cleanUpCheckFailed()` | 3.5 s |  | E | Couldn't check the server / Nothing was removed |
 | `roms/android/RomCleanUpPage.kt:120` | Removal threw | `RomUiText.cleanUpRemoveFailed()` | 3.5 s |  | E | Something went wrong / Some files may not have been removed |
 | `roms/android/RomCleanUpPage.kt:126` | Clean Up ROMs: removal finished, but its page is gone | `RomUiText.removalText(done)` | 3.5 s |  | PAGE | Result page (RomPages.cleanUpResult); this notice only when the window went away |
@@ -253,12 +253,11 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `roms/android/RomUi.kt:392` | Server Library missing from the build | `RomUiText.serverLibraryMissing()` | 3.5 s |  | E | Server Library is not in this build |
 | `roms/android/RomUi.kt:395` | Server Library failed to open | `RomUiText.serverLibraryOpenFailed()` | 3.5 s |  | E | Couldn't open the Server Library |
 | `roms/android/RomUi.kt:443` | Sync Now (ROM Sync): server not reached | Server can't be reached / (cause) | 3.5 s |  | E | keep |
+| `roms/android/RomUi.kt:446` | Sync Now (ROM Sync): nothing to transfer | Nothing to transfer | 3.5 s |  | N | keep |
 | `roms/android/RomUi.kt:448` | Sync Now (ROM Sync): the smallest download does not fit | Not enough space / $needed needed, $free free | 3.5 s |  | E | keep |
 | `roms/android/RomUi.kt:449` | Sync Now (ROM Sync): games differ, or have a new date on the PC | $n games may differ on the server / See Needs You in ROM Sync > Sync Settings | 3.5 s |  | N | keep |
 | `roms/android/RomUi.kt:450` | Sync Now (ROM Sync): no ROM folder and no Auto-sync system | No ROM folder yet / Library > ROM Folder | 3.5 s |  | E | keep |
-| `roms/android/RomUi.kt:446` | Sync Now (ROM Sync): nothing to transfer | Nothing to transfer | 3.5 s |  | N | keep |
 | `roms/android/RomUi.kt:461` | ROM Sync: folder picker not available | No ROM folder yet / Library > ROM Folder | 3.5 s |  | E | keep |
-| `sync/android/SyncNowUi.kt:72` | Sync Now ended and its page is not in front | Sync Now / (the page's line) | 3.5 s |  | N | keep |
 | `roms/android/ServerLibraryActivity.kt:418` | Server Library: Cancel on the running file | `RomUiText.cancelledFile()` | 3.5 s |  | N | File cancelled / Its part is kept 7 days and resumes |
 | `roms/android/ServerLibraryActivity.kt:425` | Server Library: Cancel on a waiting file | `RomUiText.removedFromQueue(waiting.path.substringAfterLast('/'))` | 3.5 s |  | N | $file removed from the queue |
 | `roms/android/ServerLibraryActivity.kt:427` | Cancel with nothing running | `RomUiText.nothingTransferring()` | 3.5 s |  | F | Nothing is transferring |
@@ -278,9 +277,9 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `roms/android/ServerLibraryActivity.kt:1104` | Sync folder: in step | `RomUiText.matchesServer(sys.uppercase(Locale.ROOT))` | 3.5 s |  | F | $SYS matches the server |
 | `roms/android/ServerLibraryActivity.kt:1110` | Sync folder: planning failed | `RomUiText.planFailed()` | 3.5 s |  | E | Couldn't plan that / Nothing was changed |
 | `roms/android/ServerLibraryActivity.kt:1167` | Run plan: conflict copies could not be renamed | `RomUiText.renameFailed(failedFrom.size)` | 3.5 s |  | E | $n files could not be renamed / They were left alone |
-| `roms/android/ServerLibraryActivity.kt:1197` | Run plan: nothing to do | `RomUiText.nothingToTransfer()` | 3.5 s |  | F | Nothing to transfer |
-| `roms/android/ServerLibraryActivity.kt:1199` | Run plan: queued | `RomUiText.filesQueued(items.size)` | 3.5 s |  | N | $n files added to the queue |
-| `roms/android/ServerLibraryActivity.kt:1210` | Run plan: start failed | `RomUiText.startFailed()` | 3.5 s |  | E | Couldn't start the transfers |
+| `roms/android/ServerLibraryActivity.kt:1200` | Run plan: nothing to do | `RomUiText.nothingToTransfer()` | 3.5 s |  | F | Nothing to transfer |
+| `roms/android/ServerLibraryActivity.kt:1202` | Run plan: queued | `RomUiText.filesQueued(items.size)` | 3.5 s |  | N | $n files added to the queue |
+| `roms/android/ServerLibraryActivity.kt:1213` | Run plan: start failed | `RomUiText.startFailed()` | 3.5 s |  | E | Couldn't start the transfers |
 | `saves/android/SaveUi.kt:407` | Any save job threw (export, import, clean up, backups) | `SaveUiText.notice(NoticeKind.PROBLEM, "Something went wrong", "No save was deleted. See the Debug Log")` | 3.5 s | 38 ch, 1 / 1 lines | E | Something went wrong / No save was deleted. See the Debug Log |
 | `saves/android/SaveUi.kt:488` | Export: file picker failed | `NoticeKind.PROBLEM, "Couldn't open the file picker"` | 3.5 s | 29 ch, 1 / 1 lines | E | Couldn't open the file picker |
 | `saves/android/SaveUi.kt:504` | Export: zip write failed | `NoticeKind.PROBLEM, "Couldn't write the zip", e.message ?: "error"` | 3.5 s | 22 ch, 1 / 1 lines | E | Couldn't write the zip / (reason, one line) |
@@ -309,82 +308,85 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `saves/android/SaveUi.kt:1285` | Apply while playing | `SaveUiText.EJECT_FIRST` | 3.5 s |  | E | Eject the game first |
 | `saves/android/SaveUi.kt:1297` | Saves folder set up and copied (report.summary(), several counts) | SiblingSavesFolder report.summary() | 3.5 s |  | PAGE | Result page with one row per count; OK |
 | `saves/android/SaveUi.kt:1337` | Picked folder not usable | `NoticeKind.PROBLEM, "Couldn't use that folder", "Choose it again"` | 3.5 s | 24 ch, 1 / 1 lines | E | Couldn't use that folder / Choose it again |
-| `saves/cloud/android/CloudStatesUi.kt:779` | Sync Now: no time left for the states | `CloudNotices.problem("States not synced: time cap reached", "Press Sync Now to continue")` | 3.5 s | 35 ch, 1 / 1 lines | N | States not synced: time cap reached / Press Sync Now to continue |
-| `saves/cloud/android/CloudStatesUi.kt:903` | A state upload found new questions | $n games need your choice / Library > Saves > Cloud Saves | 3.5 s |  | E | keep |
-| `saves/cloud/android/CloudStatesUi.kt:1020` | Playing without a launch wait: a newer state turned up | $device played on since / Eject to choose | 3.5 s |  | E | keep |
-| `saves/cloud/android/CloudStatesUi.kt:1030` | Launch: the state in the cloud is for the other core | Save state is for $core / This device uses $core | 3.5 s |  | E | keep |
-| `saves/cloud/android/CloudStatesUi.kt:1054` | Launch: cloud state accepted, download starts | `CloudNotices.progress("Downloading the save state", DOWNLOADING)` | 3.5 s | 26 ch, 1 / 1 lines | P | Downloading the save state, until it is here or failed |
-| `saves/cloud/android/CloudStatesUi.kt:1062` | Launch: a newer moment was taken | Resuming from $device / $time | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudStatesUi.kt:1069` | Launch: cloud state download failed | `CloudNotices.problem("Couldn't get the cloud state", "Starting as usual")` | 3.5 s | 28 ch, 1 / 1 lines | E | Couldn't get the cloud state / Starting as usual |
-| `saves/cloud/android/CloudStatesUi.kt:1108` | After launch: the cloud state did not load (28 words) | `CloudNotices.problem("Cloud state didn't load", "Started from the save. Eject to undo")` | 3.5 s | 36 ch, 1 / 1 lines | N | Cloud state didn't load / Started from the save. Eject to undo |
-| `saves/cloud/android/CloudStatesUi.kt:1148` | Options: Undo with nothing to undo | `CloudNotices.flash("No cloud state to undo")` | 3.5 s | 22 ch, 1 / 1 lines | F | No cloud state to undo |
-| `saves/cloud/android/CloudStatesUi.kt:1156` | Undo while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
-| `saves/cloud/android/CloudStatesUi.kt:1166` | Previous state put back | `CloudNotices.news("Previous state is back", CloudNotices.fit(game.title))` | 3.5 s | 22 ch, 1 / 1 lines | N | Previous state is back / $game |
-| `saves/cloud/android/CloudStatesUi.kt:1169` | Put back failed | `CloudNotices.problem("Couldn't put the state back", failureText(e))` | 3.5 s | 27 ch, 1 / 1 lines | E | Couldn't put the state back / (reason) |
-| `saves/cloud/android/CloudStatesUi.kt:1357` | Restore Autosave while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
-| `saves/cloud/android/CloudStatesUi.kt:1388` | Autosave restored | `CloudNotices.news( "Autosave restored", CloudNotices.fit(game.title, suffix = ", ${autosaveTime(e.madeMs)}"))` | 3.5 s | 27 ch, 1 / 1 lines | N | Autosave restored / $game, $time |
-| `saves/cloud/android/CloudStatesUi.kt:1392` | Autosave restore failed | `CloudNotices.problem("Couldn't restore the autosave", failureText(x))` | 3.5 s | 29 ch, 1 / 1 lines | E | Couldn't restore the autosave / (reason) |
-| `saves/cloud/android/CloudUi.kt:364` | Save Backups: Cloud Sync row, save name cannot be stored | `CloudNotices.problem("Can't pause this game", "Its save name can't be stored")` | 3.5 s | 29 ch, 1 / 1 lines | E | Can't pause this game |
-| `saves/cloud/android/CloudUi.kt:889` | OPEN TAILSCALE, app missing | The Tailscale app isn't on this device | 3.5 s | 38 ch, 1 / 1 lines | E | keep |
-| `saves/cloud/android/CloudUi.kt:1201` | Sync Now while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
-| `saves/cloud/android/CloudUi.kt:1202` | Sync Now with mode OFF | `CloudNotices.problem("Sync mode is Off", "Change it in Options")` | 3.5 s | 20 ch, 1 / 1 lines | E | Sync mode is Off / Change it in Options |
-| `saves/cloud/android/CloudUi.kt:1203` | Sync Now without a server | `CloudNotices.problem("Set the server and login first")` | 3.5 s | 30 ch, 1 / 1 lines | E | Set the server and login first |
-| `saves/cloud/android/CloudUi.kt:1242` | Cancel pressed while an answer to a save question is being applied | `CloudNotices.cancelLater()` | 3.5 s |  | E | Your choice is still being applied / Cancel again when it has finished |
-| `saves/cloud/android/CloudUi.kt:1246` | Cancel Sync | `if (n > 0 \|\| waiting) CloudNotices.news(what) else CloudNotices.flash("No sync is running")` | 3.5 s | 18 ch, 1 / 1 lines | N | "Cancelling the sync" ("Cancelling" on a pull page) ; F "No sync is running" |
-| `saves/cloud/android/CloudUi.kt:1275` | Sync stopped before it listed the server | "Timed out after <t>: press SYNC NOW to continue." / "Cancelled: press SYNC NOW to continue." | 3.5 s |  | N | "Sync cancelled" or "Sync timed out after $t" / Nothing was changed |
-| `saves/cloud/android/CloudUi.kt:1300` | First sync plan ready while a game runs | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
-| `saves/cloud/android/CloudUi.kt:1361` | Sync refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
-| `saves/cloud/android/CloudUi.kt:1304` | Sync refused: one is running | `CloudNotices.alreadyRunning()` | 3.5 s |  | F | A sync is already running |
-| `saves/cloud/android/CloudUi.kt:1311` | Sync could not reach the server | Couldn't sync / (cause), or the reach notice | 3.5 s |  | E | keep |
-| `saves/cloud/android/CloudUi.kt:1371` | Background sync finished: a replaced save, then what needs the player | `CloudNotices.redacted(n, ::scrub), always = true` | 3.5 s |  | E | "Cloud save replaced this device's / $game. Undo in Save Backups" (kept until seen), and beside it: "$n saves need your choice" or "Sync timed out" ; N "Cloud saves: $up up, $down down / Details: Library > Saves > Cloud Saves, Y" |
-| `saves/cloud/android/CloudUi.kt:1380` | Sync the player started finished, and its report page is not shown | `CloudNotices.redacted(n, ::scrub), always = true` | 3.5 s |  | N | a replaced save as above, then "Cloud saves: $up up, $down down / (rest)" ; E when something failed or needs a choice |
-| `saves/cloud/android/CloudUi.kt:1414` | Restore Previous while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
-| `saves/cloud/android/CloudUi.kt:1424` | Restore Previous: nothing to restore | `CloudNotices.redacted(CloudUiText.restorePreviousResult(PreviousSave.Result.NoPrevious, game.title), ::scrub)` | 3.5 s |  | N | No earlier save to put back / $game |
-| `saves/cloud/android/CloudUi.kt:1453` | Restore Previous done / failed | `CloudNotices.redacted(CloudUiText.restorePreviousResult(result, game.title), ::scrub)` | 3.5 s |  | N | "Previous save restored / $game" ; E "Couldn't restore the previous save / (reason)" |
-| `saves/cloud/android/CloudUi.kt:1523` | Sync This Game: no usable server | `CloudNotices.problem("Cloud sync is off or not set up")` | 3.5 s | 31 ch, 1 / 1 lines | E | Cloud sync is off or not set up |
-| `saves/cloud/android/CloudUi.kt:1527` | Sync This Game before the first sync | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
-| `saves/cloud/android/CloudUi.kt:1531` | Sync This Game: the newest save never reached the save folder (3.3.0) | Not synced: play and eject once more / Its newest save isn't in your save folder yet | 3.5 s | 45 ch, 1 / 2 lines | E | keep |
-| `saves/cloud/android/CloudUi.kt:1644` | Sync This Game refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
-| `saves/cloud/android/CloudUi.kt:1557` | refused: running | `CloudNotices.alreadyRunning()` | 3.5 s |  | F | A sync is already running |
-| `saves/cloud/android/CloudUi.kt:1558` | refused: first sync pending | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
-| `saves/cloud/android/CloudUi.kt:1559` | failed | `CloudNotices.syncFailed(outcome.failure)` | 3.5 s |  | E | Couldn't sync / (cause, one line) |
-| `saves/cloud/android/CloudUi.kt:1648` | refused: first sync pending (other path) | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | as 950 |
-| `saves/cloud/android/CloudUi.kt:1602` | Cloud Copies unreadable | `if (found is Listed.Unreadable) CloudNotices.copiesUnreadable(found.failure) else CloudNotices.problem("Couldn't read the cloud copies")` | 3.5 s | 30 ch, 1 / 1 lines | E | Couldn't read the cloud copies / (cause, one line) |
-| `saves/cloud/android/CloudUi.kt:1663` | Pull while playing, or while another one runs | `why` | 3.5 s |  | E | Eject the game first ; A sync is already running |
-| `saves/cloud/android/CloudUi.kt:1687` | Pull copy needs a second OK, but the player has left the page | `CloudNotices.problem("Not pulled: it needs your OK", CloudNotices.fit(game.title))` | 3.5 s | 28 ch, 1 / 1 lines | E | Not pulled: it needs your OK / $game |
-| `saves/cloud/android/CloudUi.kt:1692` | Copy pulled | `CloudNotices.news("Cloud copy is on this device", "Undo: Save Backups > Backups")` | 3.5 s | 28 ch, 1 / 1 lines | N | Cloud copy is on this device / Undo: Save Backups > Backups |
-| `saves/cloud/android/CloudUi.kt:1784` | Pull failed | `CloudNotices.redacted(CloudNotices.pullFailed(why), ::scrub)` | 3.5 s |  | E | Couldn't pull it / (reason) |
-| `saves/cloud/android/CloudUi.kt:1706` | Cloud Copies: a state card chosen while a game runs | Eject the game first | 3.5 s |  | E | keep |
-| `saves/cloud/android/CloudUi.kt:1714` | Cloud Copies: the ten slots could not be read | Couldn't pull it / (reason) | 3.5 s |  | E | keep |
-| `saves/cloud/android/CloudUi.kt:1827` | A state was put into a slot, or could not be | State is in slot $n / $game; or Couldn't pull it | 3.5 s | 28 ch, 1 / 1 lines | N | keep |
-| `saves/cloud/android/CloudUi.kt:1879` | Answer a state question while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
-| `saves/cloud/android/CloudUi.kt:1881` | Answer while Clean Up Save Names runs | `CloudNotices.cleanUpRunning()` | 3.5 s |  | E | Clean Up Save Names is running / Answer again when it has finished |
-| `saves/cloud/android/CloudUi.kt:1957` | CHOOSE A SAVE STATE (slot): the answer failed and the page was left | Couldn't apply the choice / $game: (reason) | 3.5 s |  | E | keep |
-| `saves/cloud/android/CloudUi.kt:1961` | CHOOSE A SAVE STATE (slot): either side changed meanwhile | $game changed meanwhile / The next sync looks again | 3.5 s |  | E | keep |
-| `saves/cloud/android/CloudUi.kt:1965` | CHOOSE A SAVE STATE (slot): answered | Kept the cloud's save state (or this device's, or both) / $game | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:1988` | State question answered | `CloudNotices.redacted(CloudUiText.stateResolved(r, game.title, keepCloud), ::scrub)` | 3.5 s |  | N | "Kept the cloud's save state" or "Kept this device's save state" / $game ; E "$game changed meanwhile / The next sync looks again" ; E "Couldn't apply the choice / (reason)" |
-| `saves/cloud/android/CloudUi.kt:2006` | Answer with cloud sync off | `CloudNotices.problem("Cloud sync is off or not set up")` | 3.5 s | 31 ch, 1 / 1 lines | E | Cloud sync is off or not set up |
-| `saves/cloud/android/CloudUi.kt:2020` | Save question answered | `CloudNotices.redacted(CloudUiText.resolved(r, c.game.title, resolution), ::scrub)` | 3.5 s |  | N | "Kept the cloud save", "Kept this device's save" or "Kept both, using ..." / $game ; E "$game changed meanwhile / The next sync asks again" ; E "Couldn't apply the choice / (reason)" |
-| `saves/cloud/android/CloudUi.kt:2120` | Eject and Use That One: the other device's save could not be put in place (3.3.0) | Couldn't use the other one yet / Library > Saves > Cloud Saves | 3.5 s |  | E | keep |
-| `saves/cloud/android/CloudUi.kt:2125` | Eject and Use That One: done, or its state could not be put in place (3.3.0) | Other device's save is here / Start $game again ; failure: E "Couldn't use the other one yet / Library > Saves > Cloud Saves" | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:2203` | A request got no answer, once per cause | no network / Tailscale / server silent (turnkey-notices.md) | 3.5 s |  | E | keep |
-| `saves/cloud/android/CloudUi.kt:2229` | TRY AGAIN: waiting for Tailscale | Connecting Tailscale | 3.5 s | 20 ch, 1 / 1 lines | P | keep |
-| `saves/cloud/android/CloudUi.kt:2411` | A background sync found new state questions | $n games need your choice / Library > Saves > Cloud Saves | 3.5 s |  | E | keep |
-| `saves/cloud/android/CloudUi.kt:2426` | First sync of an Automatic setup went through | Cloud Saves is set up / $down down, $up up | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:2427` | First good run after the server was away | Saves are up to date; or $n need(s) your choice | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:2480` | Downloaded games got their saves | Cloud save(s) restored / $game or $n games | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:2481` | Downloaded games got a save state and no save | Save state(s) restored / $game or $n games | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:2760` | Launch check: the old account's records could not be cleared | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:2870` | Launch: missing save restored from the cloud | `CloudNotices.restored(game.title)` | 3.5 s |  | N | Cloud save restored / $game |
-| `saves/cloud/android/CloudUi.kt:2906` | Launch check: server not reached, no named cause | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:2958` | Launch: newer cloud save used | `CloudNotices.news("Using the cloud save", "It changed on another device")` | 3.5 s | 28 ch, 1 / 1 lines | N | Using the cloud save / It changed on another device |
-| `saves/cloud/android/CloudUi.kt:2991` | Launch: cloud save needs a choice | "The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)." | 3.5 s |  | N | Cloud save not used: needs your choice / Library > Saves > Cloud Saves |
-| `saves/cloud/android/CloudUi.kt:3010` | Launch: Tailscale was asked and is up, checking again | Connecting Tailscale | 3.5 s | 20 ch, 1 / 1 lines | P | keep |
-| `saves/cloud/android/CloudUi.kt:3041` | Launch check failed with an error | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:3054` | Launch check: server silent, no named cause | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
-| `saves/cloud/android/CloudUi.kt:3139` | Launch: synced save restored | `CloudNotices.restored(game.title)` | 3.5 s |  | N | Cloud save restored / $game |
-| `saves/cloud/android/CloudUi.kt:3177` | Launch: cloud save used after the ask | `CloudNotices.using(game.title)` | 3.5 s |  | N | Using the cloud save / $game |
-| `saves/cloud/android/CloudUi.kt:3180` | Launch: cloud save download failed (two sentences joined) | `CloudNotices.problem("Couldn't get the cloud save", CloudNotices.COMPARED_AT_EXIT)` | 3.5 s | 27 ch, 1 / 1 lines | E | Couldn't get the cloud save / Your save is compared when you exit |
+| `saves/cloud/android/CloudStatesUi.kt:792` | Sync Now: no time left for the states | `CloudNotices.problem("States not synced: time cap reached", "Press Sync Now to continue")` | 3.5 s | 35 ch, 1 / 1 lines | N | States not synced: time cap reached / Press Sync Now to continue |
+| `saves/cloud/android/CloudStatesUi.kt:919` | A state upload found new questions | $n games need your choice / Library > Saves > Cloud Saves | 3.5 s |  | E | keep |
+| `saves/cloud/android/CloudStatesUi.kt:1037` | Launch: a save state is left as it is, said once | Cloud save state not used (or: This save state isn't synced yet) / (why) | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudStatesUi.kt:1043` | Playing without a launch wait: a newer state turned up | $device played on since / Eject to choose | 3.5 s |  | E | keep |
+| `saves/cloud/android/CloudStatesUi.kt:1053` | Launch: the state in the cloud is for the other core | Save state is for $core / This device uses $core | 3.5 s |  | E | keep |
+| `saves/cloud/android/CloudStatesUi.kt:1077` | Launch: cloud state accepted, download starts | `CloudNotices.progress("Downloading the save state", DOWNLOADING)` | 3.5 s | 26 ch, 1 / 1 lines | P | Downloading the save state, until it is here or failed |
+| `saves/cloud/android/CloudStatesUi.kt:1085` | Launch: a newer moment was taken | Resuming from $device / $time | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudStatesUi.kt:1092` | Launch: cloud state download failed | `CloudNotices.problem("Couldn't get the cloud state", "Starting as usual")` | 3.5 s | 28 ch, 1 / 1 lines | E | Couldn't get the cloud state / Starting as usual |
+| `saves/cloud/android/CloudStatesUi.kt:1131` | After launch: the cloud state did not load (28 words) | `CloudNotices.problem("Cloud state didn't load", "Started from the save. Eject to undo")` | 3.5 s | 36 ch, 1 / 1 lines | N | Cloud state didn't load / Started from the save. Eject to undo |
+| `saves/cloud/android/CloudStatesUi.kt:1171` | Options: Undo with nothing to undo | `CloudNotices.flash("No cloud state to undo")` | 3.5 s | 22 ch, 1 / 1 lines | F | No cloud state to undo |
+| `saves/cloud/android/CloudStatesUi.kt:1179` | Undo while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudStatesUi.kt:1189` | Previous state put back | `CloudNotices.news("Previous state is back", CloudNotices.fit(game.title))` | 3.5 s | 22 ch, 1 / 1 lines | N | Previous state is back / $game |
+| `saves/cloud/android/CloudStatesUi.kt:1192` | Put back failed | `CloudNotices.problem("Couldn't put the state back", failureText(e))` | 3.5 s | 27 ch, 1 / 1 lines | E | Couldn't put the state back / (reason) |
+| `saves/cloud/android/CloudStatesUi.kt:1382` | Restore Autosave while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudStatesUi.kt:1413` | Autosave restored | `CloudNotices.news( "Autosave restored", CloudNotices.fit(game.title, suffix = ", ${autosaveTime(e.madeMs)}"))` | 3.5 s | 27 ch, 1 / 1 lines | N | Autosave restored / $game, $time |
+| `saves/cloud/android/CloudStatesUi.kt:1417` | Autosave restore failed | `CloudNotices.problem("Couldn't restore the autosave", failureText(x))` | 3.5 s | 29 ch, 1 / 1 lines | E | Couldn't restore the autosave / (reason) |
+| `saves/cloud/android/CloudUi.kt:388` | Save Backups: Cloud Sync row, save name cannot be stored | `CloudNotices.problem("Can't pause this game", "Its save name can't be stored")` | 3.5 s | 29 ch, 1 / 1 lines | E | Can't pause this game |
+| `saves/cloud/android/CloudUi.kt:923` | OPEN TAILSCALE, app missing | The Tailscale app isn't on this device | 3.5 s | 38 ch, 1 / 1 lines | E | keep |
+| `saves/cloud/android/CloudUi.kt:1288` | Sync Now while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:1289` | Sync Now with mode OFF | `CloudNotices.problem("Sync mode is Off", "Change it in Options")` | 3.5 s | 20 ch, 1 / 1 lines | E | Sync mode is Off / Change it in Options |
+| `saves/cloud/android/CloudUi.kt:1290` | Sync Now without a server | `CloudNotices.problem("Set the server and login first")` | 3.5 s | 30 ch, 1 / 1 lines | E | Set the server and login first |
+| `saves/cloud/android/CloudUi.kt:1331` | Cancel pressed while an answer to a save question is being applied | `CloudNotices.cancelLater()` | 3.5 s |  | E | Your choice is still being applied / Cancel again when it has finished |
+| `saves/cloud/android/CloudUi.kt:1335` | Cancel Sync | `if (n > 0 \|\| waiting) CloudNotices.news(what) else CloudNotices.flash("No sync is running")` | 3.5 s | 18 ch, 1 / 1 lines | N | "Cancelling the sync" ("Cancelling" on a pull page) ; F "No sync is running" |
+| `saves/cloud/android/CloudUi.kt:1365` | Sync stopped before it listed the server | "Timed out after <t>: press SYNC NOW to continue." / "Cancelled: press SYNC NOW to continue." | 3.5 s |  | N | "Sync cancelled" or "Sync timed out after $t" / Nothing was changed |
+| `saves/cloud/android/CloudUi.kt:1399` | First sync plan ready while a game runs | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
+| `saves/cloud/android/CloudUi.kt:1404` | Sync refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:1408` | Sync refused: one is running | `CloudNotices.alreadyRunning()` | 3.5 s |  | F | A sync is already running |
+| `saves/cloud/android/CloudUi.kt:1419` | Sync could not reach the server | Couldn't sync / (cause), or the reach notice | 3.5 s |  | E | keep |
+| `saves/cloud/android/CloudUi.kt:1487` | Background sync finished: a replaced save, then what needs the player | `CloudNotices.redacted(n, ::scrub), always = true` | 3.5 s |  | E | "Cloud save replaced this device's / $game. Undo in Save Backups" (kept until seen), and beside it: "$n saves need your choice" or "Sync timed out" ; N "Cloud saves: $up up, $down down / Details: Library > Saves > Cloud Saves, Y" |
+| `saves/cloud/android/CloudUi.kt:1496` | Sync the player started finished, and its report page is not shown | `CloudNotices.redacted(n, ::scrub), always = true` | 3.5 s |  | N | a replaced save as above, then "Cloud saves: $up up, $down down / (rest)" ; E when something failed or needs a choice |
+| `saves/cloud/android/CloudUi.kt:1530` | Restore Previous while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:1540` | Restore Previous: nothing to restore | `CloudNotices.redacted(CloudUiText.restorePreviousResult(PreviousSave.Result.NoPrevious, game.title), ::scrub)` | 3.5 s |  | N | No earlier save to put back / $game |
+| `saves/cloud/android/CloudUi.kt:1569` | Restore Previous done / failed | `CloudNotices.redacted(CloudUiText.restorePreviousResult(result, game.title), ::scrub)` | 3.5 s |  | N | "Previous save restored / $game" ; E "Couldn't restore the previous save / (reason)" |
+| `saves/cloud/android/CloudUi.kt:1639` | Sync This Game: no usable server | `CloudNotices.problem("Cloud sync is off or not set up")` | 3.5 s | 31 ch, 1 / 1 lines | E | Cloud sync is off or not set up |
+| `saves/cloud/android/CloudUi.kt:1643` | Sync This Game before the first sync | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
+| `saves/cloud/android/CloudUi.kt:1647` | Sync This Game: the newest save never reached the save folder (3.3.0) | Not synced: play and eject once more / Its newest save isn't in your save folder yet | 3.5 s | 45 ch, 1 / 2 lines | E | keep |
+| `saves/cloud/android/CloudUi.kt:1672` | Sync This Game refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:1673` | refused: running | `CloudNotices.alreadyRunning()` | 3.5 s |  | F | A sync is already running |
+| `saves/cloud/android/CloudUi.kt:1674` | refused: first sync pending | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
+| `saves/cloud/android/CloudUi.kt:1675` | failed | `CloudNotices.syncFailed(outcome.failure)` | 3.5 s |  | E | Couldn't sync / (cause, one line) |
+| `saves/cloud/android/CloudUi.kt:1676` | refused: first sync pending (other path) | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | as 950 |
+| `saves/cloud/android/CloudUi.kt:1718` | Cloud Copies unreadable | `if (found is Listed.Unreadable) CloudNotices.copiesUnreadable(found.failure) else CloudNotices.problem("Couldn't read the cloud copies")` | 3.5 s | 30 ch, 1 / 1 lines | E | Couldn't read the cloud copies / (cause, one line) |
+| `saves/cloud/android/CloudUi.kt:1779` | Pull while playing, or while another one runs | `why` | 3.5 s |  | E | Eject the game first ; A sync is already running |
+| `saves/cloud/android/CloudUi.kt:1803` | Pull copy needs a second OK, but the player has left the page | `CloudNotices.problem("Not pulled: it needs your OK", CloudNotices.fit(game.title))` | 3.5 s | 28 ch, 1 / 1 lines | E | Not pulled: it needs your OK / $game |
+| `saves/cloud/android/CloudUi.kt:1808` | Copy pulled | `CloudNotices.news("Cloud copy is on this device", "Undo: Save Backups > Backups")` | 3.5 s | 28 ch, 1 / 1 lines | N | Cloud copy is on this device / Undo: Save Backups > Backups |
+| `saves/cloud/android/CloudUi.kt:1812` | Pull failed | `CloudNotices.redacted(CloudNotices.pullFailed(why), ::scrub)` | 3.5 s |  | E | Couldn't pull it / (reason) |
+| `saves/cloud/android/CloudUi.kt:1822` | Cloud Copies: a state card chosen while a game runs | Eject the game first | 3.5 s |  | E | keep |
+| `saves/cloud/android/CloudUi.kt:1830` | Cloud Copies: the ten slots could not be read | Couldn't pull it / (reason) | 3.5 s |  | E | keep |
+| `saves/cloud/android/CloudUi.kt:1855` | A state was put into a slot, or could not be | State is in slot $n / $game; or Couldn't pull it | 3.5 s | 28 ch, 1 / 1 lines | N | keep |
+| `saves/cloud/android/CloudUi.kt:1995` | Answer a state question while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:1997` | Answer while Clean Up Save Names runs | `CloudNotices.cleanUpRunning()` | 3.5 s |  | E | Clean Up Save Names is running / Answer again when it has finished |
+| `saves/cloud/android/CloudUi.kt:2073` | CHOOSE A SAVE STATE (slot): the answer failed and the page was left | Couldn't apply the choice / $game: (reason) | 3.5 s |  | E | keep |
+| `saves/cloud/android/CloudUi.kt:2077` | CHOOSE A SAVE STATE (slot): either side changed meanwhile | $game changed meanwhile / The next sync looks again | 3.5 s |  | E | keep |
+| `saves/cloud/android/CloudUi.kt:2081` | CHOOSE A SAVE STATE (slot): answered | Kept the cloud's save state (or this device's, or both) / $game | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:2104` | State question answered | `CloudNotices.redacted(CloudUiText.stateResolved(r, game.title, keepCloud), ::scrub)` | 3.5 s |  | N | "Kept the cloud's save state" or "Kept this device's save state" / $game ; E "$game changed meanwhile / The next sync looks again" ; E "Couldn't apply the choice / (reason)" |
+| `saves/cloud/android/CloudUi.kt:2122` | Answer with cloud sync off | `CloudNotices.problem("Cloud sync is off or not set up")` | 3.5 s | 31 ch, 1 / 1 lines | E | Cloud sync is off or not set up |
+| `saves/cloud/android/CloudUi.kt:2136` | Save question answered | `CloudNotices.redacted(CloudUiText.resolved(r, c.game.title, resolution), ::scrub)` | 3.5 s |  | N | "Kept the cloud save", "Kept this device's save" or "Kept both, using ..." / $game ; E "$game changed meanwhile / The next sync asks again" ; E "Couldn't apply the choice / (reason)" |
+| `saves/cloud/android/CloudUi.kt:2236` | Eject and Use That One: the other device's save could not be put in place (3.3.0) | Couldn't use the other one yet / Library > Saves > Cloud Saves | 3.5 s |  | E | keep |
+| `saves/cloud/android/CloudUi.kt:2241` | Eject and Use That One: done, or its state could not be put in place (3.3.0) | Other device's save is here / Start $game again ; failure: E "Couldn't use the other one yet / Library > Saves > Cloud Saves" | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:2319` | A request got no answer, once per cause | no network / Tailscale / server silent (turnkey-notices.md) | 3.5 s |  | E | keep |
+| `saves/cloud/android/CloudUi.kt:2345` | TRY AGAIN: waiting for Tailscale | Connecting Tailscale | 3.5 s | 20 ch, 1 / 1 lines | P | keep |
+| `saves/cloud/android/CloudUi.kt:2461` | Something was newly listed under Didn't Sync | N items didn't sync / See Cloud Saves | 3.5 s |  | E | keep |
+| `saves/cloud/android/CloudUi.kt:2608` | A background sync found new state questions | $n games need your choice / Library > Saves > Cloud Saves | 3.5 s |  | E | keep |
+| `saves/cloud/android/CloudUi.kt:2623` | First sync of an Automatic setup went through | Cloud Saves is set up / $down down, $up up | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:2624` | First good run after the server was away | Saves are up to date; or $n need(s) your choice | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:2691` | Downloaded games got their saves | Cloud save(s) restored / $game or $n games | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:2692` | Downloaded games got a save state and no save | Save state(s) restored / $game or $n games | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:2974` | Launch check: the old account's records could not be cleared | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:3084` | Launch: missing save restored from the cloud | `CloudNotices.restored(game.title)` | 3.5 s |  | N | Cloud save restored / $game |
+| `saves/cloud/android/CloudUi.kt:3120` | Launch check: server not reached, no named cause | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:3172` | Launch: newer cloud save used | `CloudNotices.news("Using the cloud save", "It changed on another device")` | 3.5 s | 28 ch, 1 / 1 lines | N | Using the cloud save / It changed on another device |
+| `saves/cloud/android/CloudUi.kt:3205` | Launch: cloud save needs a choice | "The cloud save for <game> was not used: it needs your choice (Settings > Library > Cloud Saves > CHOOSE SAVES)." | 3.5 s |  | N | Cloud save not used: needs your choice / Library > Saves > Cloud Saves |
+| `saves/cloud/android/CloudUi.kt:3224` | Launch: Tailscale was asked and is up, checking again | Connecting Tailscale | 3.5 s | 20 ch, 1 / 1 lines | P | keep |
+| `saves/cloud/android/CloudUi.kt:3255` | Launch check failed with an error | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:3268` | Launch check: server silent, no named cause | Cloud check skipped: (cause) | 3.5 s |  | N | keep |
+| `saves/cloud/android/CloudUi.kt:3353` | Launch: synced save restored | `CloudNotices.restored(game.title)` | 3.5 s |  | N | Cloud save restored / $game |
+| `saves/cloud/android/CloudUi.kt:3391` | Launch: cloud save used after the ask | `CloudNotices.using(game.title)` | 3.5 s |  | N | Using the cloud save / $game |
+| `saves/cloud/android/CloudUi.kt:3394` | Launch: cloud save download failed (two sentences joined) | `CloudNotices.problem("Couldn't get the cloud save", CloudNotices.COMPARED_AT_EXIT)` | 3.5 s | 27 ch, 1 / 1 lines | E | Couldn't get the cloud save / Your save is compared when you exit |
+| `sync/android/SyncNowUi.kt:72` | Sync Now ended and its page is not in front | Sync Now / (the page's line) | 3.5 s |  | N | keep |
 <!-- /GENERATED:KOTLIN -->
 
 Not in the table: the six `toast(text)` helpers themselves (`SaveUi.kt:228`, `CloudUi.kt:331`, `CloudStatesUi.kt:546`, `RomUi.kt:132`, `RomCleanUpPage.kt:53`, `ServerLibraryActivity.kt:148`), which become calls into `SlotNotice`.
@@ -407,11 +409,11 @@ Rust messages are shown by Android for 3.5 s when the text has one of the ten ke
 | `runtime.rs:3089` | State saved but the copy to the state folder failed | `text::state_not_copied(), &err` | 3.5 s |  | E | State saved in slot / Not copied to your state folder |
 | `runtime.rs:3103` | Run-Ahead hotkey: HUD toast | `match after { 1 => Toast::RunAhead1, 2 => Toast::RunAhead2, _ => Toast::RunAheadOff, }` | HUD, 1.5 s | 1 line, 240 px | F | keep |
 | `runtime.rs:3131` | GB palette hotkey: HUD toast (palette name) | `Toast::Palette(palette)` | HUD, 1.5 s | 1 line, 240 px | F | keep |
-| `runtime.rs:3299` | Multiplayer: WAN chosen before the relay is ready | `Notice::problem("WAN link isn't ready yet. L1 for LAN.")` | 2 s | 37 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:3293` | Multiplayer: WAN in a build without a relay | `Notice::problem("WAN Multiplayer isn't set up in this build.")` | 2 s | 43 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:3293` | Multiplayer: WAN chosen before the relay is ready | `Notice::problem("WAN link isn't ready yet. L1 for LAN.")` | 2 s | 37 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:3299` | Multiplayer: WAN in a build without a relay | `Notice::problem("WAN Multiplayer isn't set up in this build.")` | 2 s | 43 ch, 1 / 1 lines | U | keep |
 | `runtime.rs:3364` | Multiplayer menu after a link ended | `Notice::problem("Eject and reinsert the cartridge to link again.")` | 2 s | 47 ch, 1 / 2 lines | U | keep |
-| `runtime.rs:3374` | Multiplayer: no cartridge identity | `Notice::problem("Multiplayer needs a valid cartridge.")` | 3.5 s | 36 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:3368` | Multiplayer: SNES on bsnes | `Notice::problem("Multiplayer needs the Snes9x core.")` | 3.5 s | 34 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:3368` | Multiplayer: no cartridge identity | `Notice::problem("Multiplayer needs a valid cartridge.")` | 3.5 s | 36 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:3374` | Multiplayer: SNES on bsnes | `Notice::problem("Multiplayer needs the Snes9x core.")` | 3.5 s | 34 ch, 1 / 1 lines | U | keep |
 | `runtime.rs:3384` | Multiplayer: gpSP, wireless game | `Notice::problem("No Multiplayer with gpSP. Try mGBA.")` | 2 s | 35 ch, 1 / 1 lines | U | keep |
 | `runtime.rs:3392` | Multiplayer: gpSP, unsupported protocol | `Notice::problem("gpSP can't link this game yet. Try mGBA.")` | 3.5 s | 40 ch, 1 / 1 lines | U | keep |
 | `runtime.rs:3399` | Multiplayer: gpSP, unsupported mode | `Notice::problem("gpSP can't link this game. Try mGBA on both.")` | 3.5 s | 44 ch, 1 / 2 lines | U | keep |
@@ -443,10 +445,10 @@ Rust messages are shown by Android for 3.5 s when the text has one of the ten ke
 | `runtime.rs:6734` | Systems > Screen Size not saved | `text::screen_size(), &err` | 3.5 s |  | E | Couldn't save the screen size |
 | `runtime.rs:6746` | Default Core: core file missing | `text::core_missing(core.text())` | 2 s |  | E | $core isn't installed |
 | `runtime.rs:6751` | Default Core not saved | `text::default_core(), &err` | 3.5 s |  | E | Couldn't save the default core |
-| `runtime.rs:6845` | FDS: disk side / disk change started | `Notice::flash(action.message().trim_end_matches('.')).topic("disc")` | 2 s | 4 ch, 1 / 1 lines | P | "Changing disk side" / "Changing disk" (no dots; replaced when the swap ends) |
-| `runtime.rs:6848` | FDS change failed | `text::change_disk()` | 2 s |  | E | Couldn't change the disk |
-| `runtime.rs:6834` | PS1 disc changed | `Notice::flash(format!("Disc {disc} of {of}")).topic("disc")` | 2 s | 19 ch, 1 / 1 lines | F | Disc $n of $m |
-| `runtime.rs:6837` | PS1 disc change failed | `text::change_disc()` | 2 s |  | E | Couldn't change the disc |
+| `runtime.rs:6834` | FDS: disk side / disk change started | `Notice::flash(action.message().trim_end_matches('.')).topic("disc")` | 2 s | 4 ch, 1 / 1 lines | P | "Changing disk side" / "Changing disk" (no dots; replaced when the swap ends) |
+| `runtime.rs:6837` | FDS change failed | `text::change_disk()` | 2 s |  | E | Couldn't change the disk |
+| `runtime.rs:6845` | PS1 disc changed | `Notice::flash(format!("Disc {disc} of {of}")).topic("disc")` | 2 s | 19 ch, 1 / 1 lines | F | Disc $n of $m |
+| `runtime.rs:6848` | PS1 disc change failed | `text::change_disc()` | 2 s |  | E | Couldn't change the disc |
 | `runtime.rs:6963` | Pause > Screen: Color Correction on a correcting shader | `text::color_in_shader()` | 2 s |  | N | as 2972 |
 | `runtime.rs:6971` | Pause menu row not allowed while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep ("Not available during Multiplayer.") |
 | `runtime.rs:6992` | Per-game setting not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
@@ -460,8 +462,8 @@ Rust messages are shown by Android for 3.5 s when the text has one of the ten ke
 | `runtime.rs:7117` | Frame pacing not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
 | `runtime.rs:7140` | Sensitivity hotkey: HUD toast | `Toast::Motion(profile.motion())` | HUD, 1.5 s | 1 line, 240 px | F | keep |
 | `runtime.rs:7146` | Sensitivity not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
-| `runtime.rs:7167` | Sun not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
-| `runtime.rs:7156` | Reset to global while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep |
+| `runtime.rs:7156` | Sun not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
+| `runtime.rs:7167` | Reset to global while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep |
 | `runtime.rs:7174` | Reset to global failed | `text::reset_game_settings(), &error` | 3.5 s |  | E | Couldn't reset this game's settings |
 | `runtime.rs:7209` | Reset to Fresh Install failed | `text::reset_settings(), &error` | 3.5 s |  | E | Couldn't reset the settings |
 | `runtime.rs:7217` | Any settings change not saved | `text::settings(), &error` | 3.5 s |  | E | Couldn't save settings / Storage may be full |

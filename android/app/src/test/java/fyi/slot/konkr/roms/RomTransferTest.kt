@@ -38,7 +38,10 @@ class RomTransferTest {
         chunkBytes = chunk,
         baseOf = baseOf,
         syncedMtimeOf = syncedMtimeOf,
+        own = own,
     )
+
+    private var own: (RomQueueItem) -> Boolean = { false }
 
     private fun serve(path: String, bytes: ByteArray) = dav.setFile("slot-roms/$path", bytes)
 
@@ -547,5 +550,73 @@ class RomTransferTest {
         assertEquals(1, dav.rangeCalls.size)
         assertEquals(romHash(new), q.get(id)!!.hash)
         assertArrayEquals(new, target("C.chd").readBytes())
+    }
+
+    // --- the player's own files (RomOwnRun) ---------------------------------------------------------
+
+    private fun content(n: Int) = ByteArray(3000) { (it + n).toByte() }
+
+    private fun queued(q: RomQueue, name: String, n: Int): String {
+        serve("psx/$name", content(n))
+        return add(q, "psx/$name", content(n))
+    }
+
+    @Test fun onlyThePlayersOwnFilesPassWifiOnly() {
+        val q = queue()
+        val mine = queued(q, "Mine.chd", 1)
+        val other = queued(q, "Other.chd", 2) // queued by Sync Now while that run goes on
+        val run = RomOwnRun()
+        run.add("get", "psx/Mine.chd")
+        own = run::covers
+        for (wait in listOf(RomWait.WIFI, RomWait.CHARGING)) {
+            waitNow = wait
+            assertEquals(RomRunResult.WAITING, engine(q).run())
+            assertEquals(RomQState.DONE, q.get(mine)!!.state)
+            assertEquals(RomQState.QUEUED, q.get(other)!!.state)
+            assertFalse(target("Other.chd").exists())
+        }
+    }
+
+    @Test fun anOwnRunThatLeavesNothingBehindIsDone() {
+        val q = queue()
+        queued(q, "Mine.chd", 1)
+        own = { true }
+        waitNow = RomWait.WIFI
+        assertEquals(RomRunResult.IDLE, engine(q).run())
+        assertEquals(RomRunResult.WAITING, engine(q).run()) // nothing of the player's: as before
+    }
+
+    @Test fun pauseAndAGameHoldTheOwnFilesToo() {
+        val q = queue()
+        val mine = queued(q, "Mine.chd", 1)
+        own = { true }
+        for (wait in listOf(RomWait.PAUSED, RomWait.PLAYING)) {
+            waitNow = wait
+            var polls = 0
+            val e = RomTransferEngine(dav, FileRomFiles(), q, listener, sleep = { polls++ }, waitReason = { waitNow },
+                stopRequested = { polls > 2 }, own = own)
+            assertEquals(RomRunResult.STOPPED, e.run())
+            assertEquals(RomQState.QUEUED, q.get(mine)!!.state)
+        }
+    }
+
+    @Test fun theMarksFollowTheFileAndEndWithTheRun() {
+        val q = queue()
+        val bin = queued(q, "Game (Track 1).bin", 1)
+        val cue = queued(q, "Game.cue", 2)
+        val other = queued(q, "Other.chd", 3)
+        val run = RomOwnRun()
+        run.addGame(q.snapshot(), q.get(bin)!!)
+        assertTrue(run.covers(q.get(cue)!!))
+        assertFalse(run.covers(q.get(other)!!))
+        run.add("get", "PSX/other.CHD") // queued as the run ended
+        q.setState(bin, RomQState.DONE)
+        q.setState(cue, RomQState.FAILED, "x")
+        run.runEnded(q.snapshot(), drained = true)
+        assertFalse(run.covers(q.get(bin)!!))
+        assertFalse(run.covers(q.get(cue)!!))
+        assertTrue(run.covers(q.get(other)!!))
+        run.runEnded(q.snapshot(), drained = false)
+        assertFalse(run.covers(q.get(other)!!))
     }
 }

@@ -9,11 +9,11 @@ R:3079|Save-state hotkey: HUD toast|F|keep ("State Saved")
 R:3089|State saved but the copy to the state folder failed|E|State saved in slot / Not copied to your state folder
 R:3103|Run-Ahead hotkey: HUD toast|F|keep
 R:3131|GB palette hotkey: HUD toast (palette name)|F|keep
-R:3299|Multiplayer: WAN chosen before the relay is ready|U|keep
-R:3293|Multiplayer: WAN in a build without a relay|U|keep
+R:3293|Multiplayer: WAN chosen before the relay is ready|U|keep
+R:3299|Multiplayer: WAN in a build without a relay|U|keep
 R:3364|Multiplayer menu after a link ended|U|keep
-R:3374|Multiplayer: no cartridge identity|U|keep
-R:3368|Multiplayer: SNES on bsnes|U|keep
+R:3368|Multiplayer: no cartridge identity|U|keep
+R:3374|Multiplayer: SNES on bsnes|U|keep
 R:3384|Multiplayer: gpSP, wireless game|U|keep
 R:3392|Multiplayer: gpSP, unsupported protocol|U|keep
 R:3399|Multiplayer: gpSP, unsupported mode|U|keep
@@ -45,10 +45,10 @@ R:6365|Screen size hides the bezel|N|"No bezel in Stretch" ; "The slot bezel nee
 R:6734|Systems > Screen Size not saved|E|Couldn't save the screen size
 R:6746|Default Core: core file missing|E|$core isn't installed
 R:6751|Default Core not saved|E|Couldn't save the default core
-R:6845|FDS: disk side / disk change started|P|"Changing disk side" / "Changing disk" (no dots; replaced when the swap ends)
-R:6848|FDS change failed|E|Couldn't change the disk
-R:6834|PS1 disc changed|F|Disc $n of $m
-R:6837|PS1 disc change failed|E|Couldn't change the disc
+R:6834|FDS: disk side / disk change started|P|"Changing disk side" / "Changing disk" (no dots; replaced when the swap ends)
+R:6837|FDS change failed|E|Couldn't change the disk
+R:6845|PS1 disc changed|F|Disc $n of $m
+R:6848|PS1 disc change failed|E|Couldn't change the disc
 R:6963|Pause > Screen: Color Correction on a correcting shader|N|as 2972
 R:6971|Pause menu row not allowed while linked|U|keep ("Not available during Multiplayer.")
 R:6992|Per-game setting not saved|E|Couldn't save this game's settings
@@ -62,8 +62,8 @@ R:7098|Sun hotkey: HUD toast|F|keep
 R:7117|Frame pacing not saved|E|Couldn't save this game's settings
 R:7140|Sensitivity hotkey: HUD toast|F|keep
 R:7146|Sensitivity not saved|E|Couldn't save this game's settings
-R:7167|Sun not saved|E|Couldn't save this game's settings
-R:7156|Reset to global while linked|U|keep
+R:7156|Sun not saved|E|Couldn't save this game's settings
+R:7167|Reset to global while linked|U|keep
 R:7174|Reset to global failed|E|Couldn't reset this game's settings
 R:7209|Reset to Fresh Install failed|E|Couldn't reset the settings
 R:7217|Any settings change not saved|E|Couldn't save settings / Storage may be full

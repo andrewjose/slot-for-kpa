@@ -282,8 +282,18 @@ internal class RomSettingsPage(
                 open(RomPages.transfer(qi, object : RomTransferActions {
                     private fun done(nav: PageNav) { read(); nav.back() }
                     override fun pause(nav: PageNav) { queue.pauseItem(qi.id); done(nav) }
-                    override fun resume(nav: PageNav) { queue.resumeItem(qi.id); romUi.startTransfers(true); done(nav) }
-                    override fun retry(nav: PageNav) { queue.retry(qi.id); romUi.startTransfers(true); done(nav) }
+                    override fun resume(nav: PageNav) {
+                        queue.resumeItem(qi.id)
+                        RomRuntime.own.addGame(queue.snapshot(), qi) // a choice about this game
+                        romUi.startTransfers()
+                        done(nav)
+                    }
+                    override fun retry(nav: PageNav) {
+                        queue.retry(qi.id)
+                        RomRuntime.own.addGame(queue.snapshot(), qi) // a choice about this game
+                        romUi.startTransfers()
+                        done(nav)
+                    }
                     override fun cancel(nav: PageNav) { RomRuntime.cancelItem(c, qi.id); done(nav) }
                 }))
             }, clearFinished = { queue.clearFinished(); read() }, cancelAll = { RomRuntime.cancelAll(c); read() }))
