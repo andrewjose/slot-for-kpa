@@ -643,7 +643,8 @@ message from your PC (a debug report, a request for a game) is added when there 
 - **SYNC AGAIN** runs it once more. **DIDN'T SYNC** appears when something needs your attention.
 - **Up to date** is said only when everything was looked at and nothing is left over. If save states are on and could
   not be looked at, or something went to Didn't Sync, the line says so. A download or upload of a game that failed
-  gives `ROMs: N failed, see Transfers` until you retry or clear it.
+  gives `ROMs: N failed, see Transfers` until you retry or clear it. If nothing moved but something will be tried again
+  by itself (a file that changed while it was being looked at, say), it says `Saves: N left for later`.
 - It respects **Wi-Fi Only**, **Only While Charging** and **Pause** for games, and turns no system on. ROM Sync's own
   **SYNC NOW** row (formerly "Check Now") is different: what it queues still downloads on mobile data and off the
   charger. Files queued by anything else wait, also while that download is going.
@@ -703,14 +704,15 @@ Now run.
 | Part | Line, first match |
 |---|---|
 | Unreachable | replaces the whole line: `No network connection.` / `Tailscale isn't connected.` / `The server isn't answering.` / `The server can't be reached.`, each followed by `Nothing was synced.` |
-| Saves | `First sync: answer its plan first`, `Saves were already syncing`, `Saves stopped: a game started`, `Saves cancelled, N left`, `Saves timed out, N left`, `Saves up to date`, `Saves: N synced, K need your choice, P didn't sync`, `Saves didn't sync` |
+| Saves | `First sync: answer its plan first`, `Saves were already syncing`, `Saves stopped: a game started`, `Saves cancelled, N left`, `Saves timed out, N left`, `Saves: N left for later`, `Saves up to date`, `Saves: N synced, K need your choice, P didn't sync`, `Saves didn't sync` |
 | ROMs | `ROMs not checked`, `ROM list not read`, `ROM Sync is Off`, `ROMs: N failed, see Transfers`, `ROMs: N paused / wait for Wi-Fi / wait for the charger / queued`, `choose a ROM folder`, `a folder can't be read`, `not enough space`, `N need you`, `N questions in ROM Sync`, `ROM Sync is paused`, `ROMs up to date` |
 | PC requests | `PC requests not read`, `Debug report sent`, `Debug report waits`, `N PC requests started` |
 
 **Saves part** (`sync/SavesTally.kt`): game started, then stop reason, then (states on) no report = `Failed`, `busy` =
 `AlreadySyncing`, `notRun` = `Failed`; games left without a stop or error = `Failed`. `P` counts both reports'
 `errors`, the states' `problems`, and the `skipped` lines `ProblemText.parse` lists at once (not quiet, not retrying).
-Retrying lines are not counted. `SyncOutcome.NotStarted` (retired engine) is `Failed`. `ROMs: N failed` counts queue
+Retrying lines are `later`: not a failure, shown as `Saves: N left for later` only when
+`synced`, `choose` and `failed` are all 0 (otherwise not mentioned). `SyncOutcome.NotStarted` (retired engine) is `Failed`. `ROMs: N failed` counts queue
 items in `FAILED` whose error is not `Cancelled`.
 
 **Wi-Fi and charger override** (`roms/RomQueue.kt`, `RomOwnRun` in `RomRuntime.own`): marked by `pass(manual = true)`

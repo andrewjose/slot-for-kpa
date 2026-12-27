@@ -40,11 +40,19 @@ class SavesTallyTest {
         assertNotEquals("Saves up to date", words(tally(report)))
     }
 
-    @Test fun whatIsQuietOrLookedAtAgainIsNotCounted() {
-        val report = states {
-            skipped.add("Metroid: state question waits: a game is running")
-            skipped.add("Zelda: the cloud state changed during the sync")
-        }
+    @Test fun whatIsQuietIsNotCounted() {
+        val report = states { skipped.add("Metroid: state question waits: a game is running") }
         assertEquals(SavesPart.Done(0, 0, 0), tally(report))
+    }
+
+    @Test fun whatIsLookedAtAgainIsLeftForLaterNotUpToDate() {
+        val report = states {
+            skipped.add("Zelda: the cloud state changed during the sync")
+            skipped.add("Kirby: the cloud state has no description yet; left for the next sync")
+        }
+        val saves = SyncReport().apply { skipped.add("gba/Wario.srm: changed during the sync") }
+        val part = tally(report, saves)
+        assertEquals(SavesPart.Done(0, 0, 0, later = 3), part)
+        assertEquals("Saves: 3 left for later", words(part))
     }
 }

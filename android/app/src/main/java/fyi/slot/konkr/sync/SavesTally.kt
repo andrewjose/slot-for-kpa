@@ -29,10 +29,16 @@ internal object SavesTally {
         if (left > 0 && failed == 0) return SavesPart.Failed
         val synced = saves.pushed.size + saves.pulled.size +
             (states?.let { it.pushed.size + it.pulled.size + it.manualPushed.size + it.manualPulled.size } ?: 0)
-        return SavesPart.Done(synced, choose, failed)
+        val later = retrying(ProblemSource.SAVE, saves.skipped) +
+            (states?.let { retrying(ProblemSource.STATE, it.skipped) } ?: 0)
+        return SavesPart.Done(synced, choose, failed, later)
     }
 
     /** The left-alone lines that Didn't Sync lists at once (not the ones that are looked at again by themselves). */
     private fun listed(source: ProblemSource, lines: List<String>): Int =
         lines.count { ProblemText.parse(source, it, false)?.retrying == false }
+
+    /** The ones that are looked at again by themselves: not a failure yet, but not "up to date" either. */
+    private fun retrying(source: ProblemSource, lines: List<String>): Int =
+        lines.count { ProblemText.parse(source, it, false)?.retrying == true }
 }

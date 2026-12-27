@@ -18,7 +18,8 @@ internal sealed class SavesPart {
     object GameStarted : SavesPart()
     data class Cancelled(val left: Int) : SavesPart()
     data class TimedOut(val left: Int) : SavesPart()
-    data class Done(val synced: Int, val choose: Int, val failed: Int) : SavesPart()
+    /** [later]: left alone this time and looked at again by itself. */
+    data class Done(val synced: Int, val choose: Int, val failed: Int, val later: Int = 0) : SavesPart()
     /** The server could not be reached: nothing was synced, and ROMs are not tried (same server). */
     data class Unreachable(val cause: ReachCause?) : SavesPart()
     /** The run ended without saying how (it could not start, or it threw). */
@@ -125,7 +126,9 @@ internal object SyncNowText {
         SavesPart.GameStarted -> "Saves stopped: a game started"
         is SavesPart.Cancelled -> "Saves cancelled" + left(p.left)
         is SavesPart.TimedOut -> "Saves timed out" + left(p.left)
-        is SavesPart.Done -> if (p.synced == 0 && p.choose == 0 && p.failed == 0) "Saves up to date" else
+        is SavesPart.Done -> if (p.synced == 0 && p.choose == 0 && p.failed == 0) {
+            if (p.later > 0) "Saves: ${p.later} left for later" else "Saves up to date"
+        } else
             "Saves: ${p.synced} synced" +
                 (if (p.choose > 0) ", ${p.choose} need your choice" else "") +
                 (if (p.failed > 0) ", ${p.failed} didn't sync" else "")

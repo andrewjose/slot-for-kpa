@@ -48,6 +48,8 @@ class SyncNowTextTest {
             SavesPart.Cancelled(0) to "Saves cancelled",
             SavesPart.TimedOut(2) to "Saves timed out, 2 left",
             SavesPart.Done(0, 0, 0) to "Saves up to date",
+            SavesPart.Done(0, 0, 0, later = 2) to "Saves: 2 left for later",
+            SavesPart.Done(4, 0, 0, later = 2) to "Saves: 4 synced",
             SavesPart.Done(4, 0, 0) to "Saves: 4 synced",
             SavesPart.Done(4, 1, 0) to "Saves: 4 synced, 1 need your choice",
             SavesPart.Done(0, 0, 2) to "Saves: 0 synced, 2 didn't sync",
@@ -81,6 +83,12 @@ class SyncNowTextTest {
         assertEquals("ROMs up to date", SyncNowText.roms(RomPart()))
     }
 
+    @Test fun leftForLaterIsSaidOnlyInsteadOfUpToDate() {
+        assertEquals("Saves: 1 left for later. ROMs up to date.", line(SavesPart.Done(0, 0, 0, later = 1)))
+        assertEquals("Saves: 0 synced, 1 didn't sync", SyncNowText.saves(SavesPart.Done(0, 0, 1, later = 2)))
+        assertEquals("Saves: 0 synced, 1 need your choice", SyncNowText.saves(SavesPart.Done(0, 1, 0, later = 2)))
+    }
+
     @Test fun theRequestPhrases() {
         assertEquals("Saves up to date. ROMs up to date.", line())
         assertEquals("Saves up to date. ROMs up to date. Debug report sent.", line(requests = RequestPart(reportSent = true)))
@@ -92,7 +100,7 @@ class SyncNowTextTest {
 
     @Test fun theLongestLinesFitAndTheRequestsAreDroppedFirst() {
         val saves = listOf(SavesPart.FirstSync, SavesPart.AlreadySyncing, SavesPart.GameStarted, SavesPart.Cancelled(9999),
-            SavesPart.TimedOut(9999), SavesPart.Done(9999, 9999, 9999), SavesPart.Failed)
+            SavesPart.TimedOut(9999), SavesPart.Done(9999, 9999, 9999), SavesPart.Done(0, 0, 0, later = 9999), SavesPart.Failed)
         val roms = listOf(RomPart.NOT_CHECKED, RomPart.NOT_READ, RomPart(open = 9999, wait = RomWait.CHARGING),
             RomPart(unreadable = true), RomPart(chooseFolder = true), RomPart(failed = 9999), RomPart(questions = 9999), RomPart(paused = true))
         val requests = listOf(none, RequestPart(notRead = true), RequestPart(started = 9999), RequestPart(reportWaits = true))
