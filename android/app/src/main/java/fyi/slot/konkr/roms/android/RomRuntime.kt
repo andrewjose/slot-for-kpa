@@ -15,6 +15,7 @@ import fyi.slot.konkr.saves.cloud.ReachNetwork
 import fyi.slot.konkr.roms.RomLiveState
 import fyi.slot.konkr.roms.RomQueue
 import fyi.slot.konkr.roms.RomRequestTracker
+import fyi.slot.konkr.roms.cancelled
 import fyi.slot.konkr.roms.RomWait
 import fyi.slot.konkr.roms.RomWaitPolicy
 import fyi.slot.konkr.roms.RomTransferGate
@@ -132,7 +133,7 @@ internal object RomRuntime {
             fyi.slot.konkr.roms.RomCancelFlags.consume(id)
             return false
         }
-        q.remove(id)
+        if (q.remove(id)) tracker(ctx).cancelled(listOf(cur))
         return true
     }
 
@@ -140,7 +141,9 @@ internal object RomRuntime {
     fun cancelAll(ctx: Context): Int {
         fyi.slot.konkr.roms.RomCancelFlags.cancelAll()
         cancelCurrent(ctx)
-        return queue(ctx).clearUnfinished()
+        val gone = queue(ctx).clearUnfinished()
+        tracker(ctx).cancelled(gone)
+        return gone.size
     }
 
     /** True for a run Andrew started himself (Wi-Fi-only and charging-only do not apply to it). */

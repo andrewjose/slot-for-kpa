@@ -129,6 +129,13 @@ internal object AutoCartLabels {
         }, "slot-gb-labels").apply { isDaemon = true }
     }
 
+    private fun fingerprint(context: Context, rom: CartStudioCatalog.Rom) =
+        CartStudioCatalog.cached(context, rom)
+            ?: LabelTiming.time(LabelTiming.Kind.HASH) { CartStudioCatalog.identify(context, rom) }
+
+    private fun ownScan(context: Context, platform: String, hex: String) =
+        LabelTiming.time(LabelTiming.Kind.OWN) { SlotArtSet.scanPng(context, platform, hex) }
+
     /** The carts' label scans from our own set, as PNG: a cart is left out
      *  when it couldn't be asked (the pass asks again), null when the set
      *  doesn't hold one. */
@@ -138,10 +145,9 @@ internal object AutoCartLabels {
             rom.uri to workers.submit<Pair<Boolean, ByteArray?>> {
                 if (!shouldContinue()) return@submit false to null
                 try {
-                    val crc = CartStudioCatalog.cached(context, rom)
-                        ?: CartStudioCatalog.identify(context, rom)
+                    val crc = fingerprint(context, rom)
                     LabelNet.take()
-                    val png = SlotArtSet.scanPng(context, rom.platform, crc.hex)
+                    val png = ownScan(context, rom.platform, crc.hex)
                     LabelNet.take()?.let { preTrouble[rom.uri] = it }
                     true to png
                 } catch (error: Exception) {
@@ -303,7 +309,9 @@ internal object AutoCartLabels {
                 indexTrouble = retry.waitMs(INDEX_KEY, asked).also(LabelNet::failed)
                 return null
             }
-            val loaded = loadOfficialIndex(context, shouldContinue)
+            val loaded = LabelTiming.time(LabelTiming.Kind.SOURCE) {
+                loadOfficialIndex(context, shouldContinue)
+            }
             cachedIndex = loaded
             if (loaded != null) {
                 retry.reset(INDEX_KEY)
@@ -323,6 +331,9 @@ internal object AutoCartLabels {
         var fetched = 0
         var notFound = 0
         var errors = 0
+        var retried = 0
+        val started = LabelTiming.clock()
+        LabelTiming.reset()
         // Only the carts our own set doesn't hold are bounded per pass: it has
         // no quota, so every label it holds comes in one pass.
         val pre = HashMap<String, ByteArray?>()
@@ -347,8 +358,7 @@ internal object AutoCartLabels {
             LabelNet.take()
             preTrouble.remove(rom.uri)?.let(LabelNet::failed)
             try {
-                val crc = CartStudioCatalog.cached(context, rom)
-                    ?: CartStudioCatalog.identify(context, rom)
+                val crc = fingerprint(context, rom)
                 if (!shouldContinue()) {
                     outcome = "INTERRUPTED"
                     break
@@ -356,7 +366,7 @@ internal object AutoCartLabels {
                 // slot. for Android's own art set first (art.slot-android.app),
                 // then slot.'s, matched as before.
                 var bytes: ByteArray? = if (pre.containsKey(rom.uri)) pre[rom.uri] else try {
-                    SlotArtSet.scanPng(context, rom.platform, crc.hex)
+                    ownScan(context, rom.platform, crc.hex)
                 } catch (error: Exception) {
                     Log.w(TAG, "Own art set lookup failed; trying slot.'s", error)
                     null
@@ -367,7 +377,9 @@ internal object AutoCartLabels {
                     if (index == null) {
                         // slot.'s set is out of reach: our own set may still
                         // know the game this cart most likely is.
-                        bytes = guessScan(context, rom, crc, null, art, shouldContinue)
+                        bytes = LabelTiming.time(LabelTiming.Kind.GUESS) {
+                            guessScan(context, rom, crc, null, art, shouldContinue)
+                        }
                         if (bytes == null) {
                             outcome = if (shouldContinue()) "NETWORK_ERROR" else "INTERRUPTED"
                             continue
@@ -400,7 +412,9 @@ internal object AutoCartLabels {
                         // No checksum or exact name knows it (a hack, a
                         // translation, a renamed dump): the game it most
                         // likely is, by its header and name.
-                        bytes = guessScan(context, rom, crc, index, art, shouldContinue)
+                        bytes = LabelTiming.time(LabelTiming.Kind.GUESS) {
+                            guessScan(context, rom, crc, index, art, shouldContinue)
+                        }
                         if (bytes == null) {
                             if (!shouldContinue()) { outcome = "INTERRUPTED"; break }
                             if (guessUnavailable || (direct == null && dat == null)) outcome = "DAT_UNAVAILABLE"
@@ -413,7 +427,7 @@ internal object AutoCartLabels {
                     val index = officialIndex() ?: continue
                     val path = OfficialArtResolver.artPath(index, rom.platform,
                         OfficialArtResolver.match(rom, crc, index, dats[rom.platform]) ?: continue) ?: continue
-                    val response = art.intercept(path)
+                    val response = LabelTiming.time(LabelTiming.Kind.SOURCE) { art.intercept(path) }
                     if (response.statusCode != 200) {
                         outcome = when (response.statusCode) {
                             404 -> "NOT_FOUND"
@@ -423,7 +437,7 @@ internal object AutoCartLabels {
                         continue
                     }
                     outcome = "NETWORK_ERROR" // Partial reads are retryable.
-                    bytes = response.data.use { input ->
+                    bytes = LabelTiming.time(LabelTiming.Kind.SOURCE) { response.data.use { input ->
                         val out = ByteArrayOutputStream()
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
@@ -434,7 +448,7 @@ internal object AutoCartLabels {
                             out.write(buffer, 0, n)
                         }
                         out.toByteArray()
-                    }
+                    } }
                     if (!shouldContinue()) {
                         outcome = "INTERRUPTED"
                         break
@@ -523,12 +537,15 @@ internal object AutoCartLabels {
                 if (wasPending && !retry.pending(rom.uri)) checked++
                 AutoCartLabelDiagnostics.result(checked, savedTotal, outcome)
                 if (outcome == "NOT_FOUND") notFound++
+                if (outcome == "DAT_UNAVAILABLE" || outcome == "NETWORK_ERROR" || outcome == "ERROR") retried++
                 Log.i(TAG, "ART_RESULT $outcome [${rom.platform}] ${rom.title.take(96)}")
             }
         }
         try { CartStudioCatalog.flush(context) }
         catch (error: Exception) { Log.w(TAG, "Could not persist cartridge checksums", error) }
 
+        Log.i(LabelTiming.TAG, LabelTiming.step("cart", due.size, saved, notFound, retried,
+            LabelTiming.clock() - started))
         Log.i(TAG, "Art pass: attempted=$attempted, saved=$saved, fetched=$fetched, " +
             "no_official_match=$notFound, retryable_errors=$errors")
         return reschedule(pending, shouldContinue)

@@ -67,4 +67,34 @@ class DiscLabelsStateTest {
             assertFalse(DiscLabels.dropStaleScans(dir, state, all))
         } finally { dir.deleteRecursively() }
     }
+
+    @Test fun aDiscIsIdentifiedOncePerRunUntilItsFileChanges() {
+        val first = DiscLabels.Disc("content://memo", "PSX", "t", "f", 10L, 20L)
+        var reads = 0
+        val read = { reads++; "SLUS-00001" }
+        var picks = 0
+        val pick = { picks++; "Game (USA)" to true }
+        for (i in 1..3) {
+            assertEquals("SLUS-00001", DiscLabels.serialOf(first, read))
+            assertEquals("Game (USA)", DiscLabels.chosen(first, pick))
+        }
+        assertEquals(1, reads)
+        assertEquals(1, picks)
+        DiscLabels.serialOf(first.copy(size = 11L), read)
+        DiscLabels.chosen(first.copy(modified = 21L), pick)
+        assertEquals(2, reads)
+        assertEquals(2, picks)
+        DiscLabels.forgetTries()
+        DiscLabels.serialOf(first, read)
+        assertEquals(3, reads)
+    }
+
+    @Test fun aPickMadeWithoutTheListIsAskedAgain() {
+        val disc = DiscLabels.Disc("content://unsettled", "PSX", "t", "f", 1L, 1L)
+        var picks = 0
+        repeat(2) { DiscLabels.chosen(disc) { picks++; "By name" to false } }
+        assertEquals(2, picks)
+        repeat(2) { assertNull(DiscLabels.chosen(disc) { picks++; null to true }) }
+        assertEquals(3, picks)
+    }
 }

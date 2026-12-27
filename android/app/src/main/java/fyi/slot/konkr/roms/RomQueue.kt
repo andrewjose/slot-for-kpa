@@ -210,6 +210,21 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
         id
     }
 
+    /**
+     * [add] for a plan made for a request ([requestId], null: none). An open item nobody asked for takes the request's
+     * id. True when the item now counts for this plan: with a request, only when it carries that request's id, so a
+     * request never waits for a file that another one queued or that is already done.
+     */
+    fun addFor(item: RomQueueItem, requestId: String?, planStarted: String = ""): Boolean = synchronized(lock) {
+        val id = add(item.copy(requestId = requestId), planStarted)
+        if (requestId == null) return true
+        var cur = get(id) ?: return false
+        if (cur.requestId == null && cur.state != RomQState.DONE && cur.state != RomQState.FAILED) {
+            cur = update(id) { it.copy(requestId = requestId) } ?: return false
+        }
+        cur.requestId == requestId
+    }
+
     /** Applies [change] to the item and saves. Returns the new item, or null when it is gone. */
     fun update(id: String, change: (RomQueueItem) -> RomQueueItem): RomQueueItem? = synchronized(lock) {
         val idx = items.indexOfFirst { it.id == id }
@@ -298,12 +313,12 @@ internal class RomQueue(private val file: File? = null, private val now: () -> L
         before - items.size
     }
 
-    /** Cancel all: drops everything that is not finished. Part files stay (the sink keeps them 7 days). */
-    fun clearUnfinished(): Int = synchronized(lock) {
-        val n = items.count { it.state != RomQState.DONE && it.state != RomQState.FAILED }
+    /** Cancel all: drops everything that is not finished and returns it. Part files stay (the sink keeps them 7 days). */
+    fun clearUnfinished(): List<RomQueueItem> = synchronized(lock) {
+        val gone = items.filter { it.state != RomQState.DONE && it.state != RomQState.FAILED }
         items.removeAll { it.state != RomQState.DONE && it.state != RomQState.FAILED }
         persistLocked()
-        n
+        gone
     }
 
     /**

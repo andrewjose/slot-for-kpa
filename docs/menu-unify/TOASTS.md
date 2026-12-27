@@ -189,7 +189,7 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `MainActivity.kt:3215` | RA sign out, unlocks pending | `"Unlocks still saving. Sign-out cancelled."` | 3.5 s | 41 ch, 1 / 1 lines | U | keep |
 | `MainActivity.kt:3241` | RA sign out failed | `"Couldn't sign out. Restart slot. and try again."` | 3.5 s | 47 ch, 1 / 2 lines | U | keep |
 | `MainActivity.kt:3260` | RA signed out | `"Signed out of RA. Unlocks kept."` | 3.5 s | 31 ch, 1 / 1 lines | U | keep |
-| `MainActivity.kt:3263` | RA sign out unfinished | `"Sign-out unfinished. Unlocks kept."` | 3.5 s | 34 ch, 1 / 1 lines | U | keep |
+| `MainActivity.kt:3300` | RA sign out unfinished | `"Sign-out unfinished. Unlocks kept."` | 3.5 s | 34 ch, 1 / 1 lines | U | keep |
 | `MainActivity.kt:3338` | RA signed in | `"Signed in as " + done.username + ". Preparing achievements…"` | 3.5 s | 25 ch, 1 / 1 lines | U | keep |
 | `MainActivity.kt:3384` | Library > Share Core Saves while a game is in | `ShellNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
 | `MainActivity.kt:3390` | Share Core Saves could not be written | `ShellNotices.settingNotSaved()` | 3.5 s |  | E | Couldn't save this setting |
@@ -212,7 +212,7 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `MainActivity.kt:3789` | Save Log with no log | `ShellNotices.noDebugLog()` | 3.5 s |  | E | No Debug Log yet / Turn it on in Settings > Interface |
 | `MainActivity.kt:3823` | Screenshot hotkey | `ShellNotices.screenshot(saved)` | 3.5 s |  | F | "Screenshot saved" ; failure E "Couldn't save the screenshot" |
 | `MainActivity.kt:3841` | Delete Wallpaper failed | `ShellNotices.wallpaperNotRemoved()` | 3.5 s |  | E | Couldn't remove the wallpaper |
-| `MainActivity.kt:3889` | Wallpaper / theme imported | `ShellNotices.wallpaperUpdated()` | 3.5 s |  | F | Wallpaper updated |
+| `MainActivity.kt:3926` | Wallpaper / theme imported | `ShellNotices.wallpaperUpdated()` | 3.5 s |  | F | Wallpaper updated |
 | `MainActivity.kt:3892` | Wallpaper import failed | `ShellNotices.fileNotImported( error.message?.takeIf { it.startsWith("Wallpaper must") })` | 3.5 s | 14 ch, 1 / 1 lines | E | "Couldn't import this file" ; a "Wallpaper must ..." reason goes on line 2 |
 | `MainActivity.kt:3915` | Allow Updates page: Android's setting did not open | `ShellText.ALLOW_UPDATES` | 3.5 s |  | E | as the page: Allow updates from slot. in Android settings |
 | `MainActivity.kt:3981` | Roll back: settings backup failed | `ShellNotices.settingsBackupFailed()` | 3.5 s |  | E | Couldn't back up settings / Nothing was changed |
@@ -221,12 +221,12 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `MainActivity.kt:4103` | Redo All Labels failed | `ShellNotices.labelsNotRedone()` | 3.5 s |  | E | Couldn't redo the labels |
 | `MainActivity.kt:4108` | Redo All Labels started | `ShellNotices.redoingLabels(result.removed, result.kept)` | 3.5 s |  | N | Redoing $n labels / Keeping your $kept picks |
 | `MainActivity.kt:4122` | SELECT menu R1 (rescrape one label): five texts via say() | "You picked this label yourself, so it was kept." / "This game's label can't be rescraped." / "No internet: the label can't be rescraped now." / "Rescraping label…" / "Couldn't rescrape this label." | 3.5 s |  | N | "Label kept: you picked it" ; "This label can't be rescraped" ; "No internet / The label can't be rescraped now" ; P "Rescraping label" ; "Couldn't rescrape this label" |
-| `MainActivity.kt:4151` | Rescrape finished | `ShellNotices.labelRescraped(saved, removed)` | 3.5 s |  | N | "Label updated" ; "No label found / The old box art was removed" ; "No new label found / The label was not changed" |
+| `MainActivity.kt:4188` | Rescrape finished | `ShellNotices.labelRescraped(saved, removed)` | 3.5 s |  | N | "Label updated" ; "No label found / The old box art was removed" ; "No new label found / The label was not changed" |
 | `MainActivity.kt:4240` | Cart Studio: picture picker failed | `ShellNotices.noPictures()` | 3.5 s |  | E | Couldn't open your pictures |
 | `MainActivity.kt:4298` | Cart label picker with nothing selected | `ShellNotices.selectGameFirst()` | 3.5 s |  | E | Select a game first |
 | `MainActivity.kt:4309` | Remove custom label failed | `ShellNotices.labelNotRemoved()` | 3.5 s |  | E | Couldn't remove this label |
 | `MainActivity.kt:4315` | Custom label removed | `ShellNotices.labelRemoved()` | 3.5 s |  | F | Label removed |
-| `MainActivity.kt:4363` | Custom label imported | `ShellNotices.labelUpdated()` | 3.5 s |  | F | Label updated |
+| `MainActivity.kt:4400` | Custom label imported | `ShellNotices.labelUpdated()` | 3.5 s |  | F | Label updated |
 | `MainActivity.kt:4366` | Custom label import failed | `ShellNotices.labelNotImported( error.message?.takeIf { it.startsWith("Labels must") })` | 3.5 s | 11 ch, 1 / 1 lines | E | "Couldn't import this label" ; a "Labels must ..." reason goes on line 2 |
 | `MainActivity.kt:4434` | System ROM folder picked | `ShellNotices.folderGivesSystem(romSystem.label)` | 3.5 s |  | N | $system games come from this folder |
 | `MainActivity.kt:4449` | Extra ROM folder already present | `ShellNotices.folderAlreadyInLibrary()` | 3.5 s |  | E | That folder is already in the library |
@@ -243,21 +243,22 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `roms/android/RomCleanUpPage.kt:80` | Clean Up ROMs: check failed | `RomUiText.cleanUpCheckFailed()` | 3.5 s |  | E | Couldn't check the server / Nothing was removed |
 | `roms/android/RomCleanUpPage.kt:120` | Removal threw | `RomUiText.cleanUpRemoveFailed()` | 3.5 s |  | E | Something went wrong / Some files may not have been removed |
 | `roms/android/RomCleanUpPage.kt:126` | Clean Up ROMs: removal finished, but its page is gone | `RomUiText.removalText(done)` | 3.5 s |  | PAGE | Result page (RomPages.cleanUpResult); this notice only when the window went away |
-| `roms/android/RomSettingsPage.kt:135` | Tap on a server folder slot has no shelf for | `RomUiText.noShelf()` | 3.5 s |  | E | slot has no shelf for this folder |
-| `roms/android/RomSettingsPage.kt:207` | Ignore rule saved but matches nothing | `RomUiText.ruleSavedNoMatch()` | 3.5 s |  | N | Rule saved / It matches no file yet |
-| `roms/android/RomSettingsPage.kt:249` | Removed On This Device: Forget | `RomUiText.forgot(e.path.substringAfterLast('/'))` | 3.5 s |  | N | Forgot $file / It can download again |
-| `roms/android/RomUi.kt:171` | Debug report sent after a PC request | Debug report sent to your server | 3.5 s |  | N | keep |
-| `roms/android/RomUi.kt:249` | ROM Sync page: OPEN TAILSCALE, app not found | Couldn't open Tailscale | 3.5 s |  | E | keep |
-| `roms/android/RomUi.kt:251` | ROM Sync page: OPEN TAILSCALE failed | Couldn't open Tailscale | 3.5 s |  | E | keep |
-| `roms/android/RomUi.kt:308` | Set Up From Server: ROMs here that differ, or have a new date on the PC, were left alone | $n games may differ on the server / See Needs You in ROM Sync > Sync Settings | 3.5 s |  | N | keep |
-| `roms/android/RomUi.kt:388` | Server Library missing from the build | `RomUiText.serverLibraryMissing()` | 3.5 s |  | E | Server Library is not in this build |
-| `roms/android/RomUi.kt:391` | Server Library failed to open | `RomUiText.serverLibraryOpenFailed()` | 3.5 s |  | E | Couldn't open the Server Library |
-| `roms/android/RomUi.kt:439` | Check Now: server not reached | Server can't be reached / (cause) | 3.5 s |  | E | keep |
-| `roms/android/RomUi.kt:442` | Check Now: the smallest download does not fit | Not enough space / $needed needed, $free free | 3.5 s |  | E | keep |
-| `roms/android/RomUi.kt:444` | Check Now: games differ, or have a new date on the PC | $n games may differ on the server / See Needs You in ROM Sync > Sync Settings | 3.5 s |  | N | keep |
-| `roms/android/RomUi.kt:445` | Check Now: no ROM folder and no Auto-sync system | No ROM folder yet / Library > ROM Folder | 3.5 s |  | E | keep |
-| `roms/android/RomUi.kt:446` | Check Now: nothing to transfer | Nothing to transfer | 3.5 s |  | N | keep |
-| `roms/android/RomUi.kt:457` | ROM Sync: folder picker not available | No ROM folder yet / Library > ROM Folder | 3.5 s |  | E | keep |
+| `roms/android/RomSettingsPage.kt:139` | Tap on a server folder slot has no shelf for | `RomUiText.noShelf()` | 3.5 s |  | E | slot has no shelf for this folder |
+| `roms/android/RomSettingsPage.kt:211` | Ignore rule saved but matches nothing | `RomUiText.ruleSavedNoMatch()` | 3.5 s |  | N | Rule saved / It matches no file yet |
+| `roms/android/RomSettingsPage.kt:253` | Removed On This Device: Forget | `RomUiText.forgot(e.path.substringAfterLast('/'))` | 3.5 s |  | N | Forgot $file / It can download again |
+| `roms/android/RomUi.kt:175` | Debug report sent after a PC request | Debug report sent to your server | 3.5 s |  | N | keep |
+| `roms/android/RomUi.kt:253` | ROM Sync page: OPEN TAILSCALE, app not found | Couldn't open Tailscale | 3.5 s |  | E | keep |
+| `roms/android/RomUi.kt:255` | ROM Sync page: OPEN TAILSCALE failed | Couldn't open Tailscale | 3.5 s |  | E | keep |
+| `roms/android/RomUi.kt:312` | Set Up From Server: ROMs here that differ, or have a new date on the PC, were left alone | $n games may differ on the server / See Needs You in ROM Sync > Sync Settings | 3.5 s |  | N | keep |
+| `roms/android/RomUi.kt:392` | Server Library missing from the build | `RomUiText.serverLibraryMissing()` | 3.5 s |  | E | Server Library is not in this build |
+| `roms/android/RomUi.kt:395` | Server Library failed to open | `RomUiText.serverLibraryOpenFailed()` | 3.5 s |  | E | Couldn't open the Server Library |
+| `roms/android/RomUi.kt:443` | Sync Now (ROM Sync): server not reached | Server can't be reached / (cause) | 3.5 s |  | E | keep |
+| `roms/android/RomUi.kt:448` | Sync Now (ROM Sync): the smallest download does not fit | Not enough space / $needed needed, $free free | 3.5 s |  | E | keep |
+| `roms/android/RomUi.kt:449` | Sync Now (ROM Sync): games differ, or have a new date on the PC | $n games may differ on the server / See Needs You in ROM Sync > Sync Settings | 3.5 s |  | N | keep |
+| `roms/android/RomUi.kt:450` | Sync Now (ROM Sync): no ROM folder and no Auto-sync system | No ROM folder yet / Library > ROM Folder | 3.5 s |  | E | keep |
+| `roms/android/RomUi.kt:446` | Sync Now (ROM Sync): nothing to transfer | Nothing to transfer | 3.5 s |  | N | keep |
+| `roms/android/RomUi.kt:461` | ROM Sync: folder picker not available | No ROM folder yet / Library > ROM Folder | 3.5 s |  | E | keep |
+| `sync/android/SyncNowUi.kt:72` | Sync Now ended and its page is not in front | Sync Now / (the page's line) | 3.5 s |  | N | keep |
 | `roms/android/ServerLibraryActivity.kt:418` | Server Library: Cancel on the running file | `RomUiText.cancelledFile()` | 3.5 s |  | N | File cancelled / Its part is kept 7 days and resumes |
 | `roms/android/ServerLibraryActivity.kt:425` | Server Library: Cancel on a waiting file | `RomUiText.removedFromQueue(waiting.path.substringAfterLast('/'))` | 3.5 s |  | N | $file removed from the queue |
 | `roms/android/ServerLibraryActivity.kt:427` | Cancel with nothing running | `RomUiText.nothingTransferring()` | 3.5 s |  | F | Nothing is transferring |
@@ -332,7 +333,7 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `saves/cloud/android/CloudUi.kt:1246` | Cancel Sync | `if (n > 0 \|\| waiting) CloudNotices.news(what) else CloudNotices.flash("No sync is running")` | 3.5 s | 18 ch, 1 / 1 lines | N | "Cancelling the sync" ("Cancelling" on a pull page) ; F "No sync is running" |
 | `saves/cloud/android/CloudUi.kt:1275` | Sync stopped before it listed the server | "Timed out after <t>: press SYNC NOW to continue." / "Cancelled: press SYNC NOW to continue." | 3.5 s |  | N | "Sync cancelled" or "Sync timed out after $t" / Nothing was changed |
 | `saves/cloud/android/CloudUi.kt:1300` | First sync plan ready while a game runs | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
-| `saves/cloud/android/CloudUi.kt:1303` | Sync refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:1361` | Sync refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
 | `saves/cloud/android/CloudUi.kt:1304` | Sync refused: one is running | `CloudNotices.alreadyRunning()` | 3.5 s |  | F | A sync is already running |
 | `saves/cloud/android/CloudUi.kt:1311` | Sync could not reach the server | Couldn't sync / (cause), or the reach notice | 3.5 s |  | E | keep |
 | `saves/cloud/android/CloudUi.kt:1371` | Background sync finished: a replaced save, then what needs the player | `CloudNotices.redacted(n, ::scrub), always = true` | 3.5 s |  | E | "Cloud save replaced this device's / $game. Undo in Save Backups" (kept until seen), and beside it: "$n saves need your choice" or "Sync timed out" ; N "Cloud saves: $up up, $down down / Details: Library > Saves > Cloud Saves, Y" |
@@ -343,19 +344,19 @@ Columns: **Shown** = time on screen today. **Size** = characters of the longest 
 | `saves/cloud/android/CloudUi.kt:1523` | Sync This Game: no usable server | `CloudNotices.problem("Cloud sync is off or not set up")` | 3.5 s | 31 ch, 1 / 1 lines | E | Cloud sync is off or not set up |
 | `saves/cloud/android/CloudUi.kt:1527` | Sync This Game before the first sync | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
 | `saves/cloud/android/CloudUi.kt:1531` | Sync This Game: the newest save never reached the save folder (3.3.0) | Not synced: play and eject once more / Its newest save isn't in your save folder yet | 3.5 s | 45 ch, 1 / 2 lines | E | keep |
-| `saves/cloud/android/CloudUi.kt:1556` | Sync This Game refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
+| `saves/cloud/android/CloudUi.kt:1644` | Sync This Game refused: playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
 | `saves/cloud/android/CloudUi.kt:1557` | refused: running | `CloudNotices.alreadyRunning()` | 3.5 s |  | F | A sync is already running |
 | `saves/cloud/android/CloudUi.kt:1558` | refused: first sync pending | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | Do the first sync first / Cloud Saves > Sync Now |
 | `saves/cloud/android/CloudUi.kt:1559` | failed | `CloudNotices.syncFailed(outcome.failure)` | 3.5 s |  | E | Couldn't sync / (cause, one line) |
-| `saves/cloud/android/CloudUi.kt:1560` | refused: first sync pending (other path) | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | as 950 |
+| `saves/cloud/android/CloudUi.kt:1648` | refused: first sync pending (other path) | `CloudNotices.firstSyncFirst()` | 3.5 s |  | E | as 950 |
 | `saves/cloud/android/CloudUi.kt:1602` | Cloud Copies unreadable | `if (found is Listed.Unreadable) CloudNotices.copiesUnreadable(found.failure) else CloudNotices.problem("Couldn't read the cloud copies")` | 3.5 s | 30 ch, 1 / 1 lines | E | Couldn't read the cloud copies / (cause, one line) |
 | `saves/cloud/android/CloudUi.kt:1663` | Pull while playing, or while another one runs | `why` | 3.5 s |  | E | Eject the game first ; A sync is already running |
 | `saves/cloud/android/CloudUi.kt:1687` | Pull copy needs a second OK, but the player has left the page | `CloudNotices.problem("Not pulled: it needs your OK", CloudNotices.fit(game.title))` | 3.5 s | 28 ch, 1 / 1 lines | E | Not pulled: it needs your OK / $game |
 | `saves/cloud/android/CloudUi.kt:1692` | Copy pulled | `CloudNotices.news("Cloud copy is on this device", "Undo: Save Backups > Backups")` | 3.5 s | 28 ch, 1 / 1 lines | N | Cloud copy is on this device / Undo: Save Backups > Backups |
-| `saves/cloud/android/CloudUi.kt:1696` | Pull failed | `CloudNotices.redacted(CloudNotices.pullFailed(why), ::scrub)` | 3.5 s |  | E | Couldn't pull it / (reason) |
+| `saves/cloud/android/CloudUi.kt:1784` | Pull failed | `CloudNotices.redacted(CloudNotices.pullFailed(why), ::scrub)` | 3.5 s |  | E | Couldn't pull it / (reason) |
 | `saves/cloud/android/CloudUi.kt:1706` | Cloud Copies: a state card chosen while a game runs | Eject the game first | 3.5 s |  | E | keep |
 | `saves/cloud/android/CloudUi.kt:1714` | Cloud Copies: the ten slots could not be read | Couldn't pull it / (reason) | 3.5 s |  | E | keep |
-| `saves/cloud/android/CloudUi.kt:1739` | A state was put into a slot, or could not be | State is in slot $n / $game; or Couldn't pull it | 3.5 s | 28 ch, 1 / 1 lines | N | keep |
+| `saves/cloud/android/CloudUi.kt:1827` | A state was put into a slot, or could not be | State is in slot $n / $game; or Couldn't pull it | 3.5 s | 28 ch, 1 / 1 lines | N | keep |
 | `saves/cloud/android/CloudUi.kt:1879` | Answer a state question while playing | `CloudNotices.ejectFirst()` | 3.5 s |  | E | Eject the game first |
 | `saves/cloud/android/CloudUi.kt:1881` | Answer while Clean Up Save Names runs | `CloudNotices.cleanUpRunning()` | 3.5 s |  | E | Clean Up Save Names is running / Answer again when it has finished |
 | `saves/cloud/android/CloudUi.kt:1957` | CHOOSE A SAVE STATE (slot): the answer failed and the page was left | Couldn't apply the choice / $game: (reason) | 3.5 s |  | E | keep |
@@ -395,82 +396,82 @@ Rust messages are shown by Android for 3.5 s when the text has one of the ten ke
 <!-- GENERATED:RUST -->
 | Where | When | Current text (verbatim; `$x` and `${..}` are filled in at run time) | Shown | Size | Kind | Proposed |
 |---|---|---|---|---|---|---|
-| `runtime.rs:2828` | Slot button during a link that must relaunch | `Notice::note("Press A to eject, then reinsert to play solo.")` | 2 s | 45 ch, 1 / 2 lines | U | keep |
-| `runtime.rs:3032` | Shader hotkey lands on Custom (koko) | `Notice::flash(format!("Custom: {}", cut(&title, notify::LINE - 8))).topic("shader")` | 2 s | 10 ch, 1 / 1 lines | F | Custom: $title |
-| `runtime.rs:3036` | Shader hotkey: HUD toast "Shader: <name>" (37 fixed faces) | `toast` | HUD, 1.5 s | 1 line, 240 px | F | keep; six shrink today (section 3) |
-| `runtime.rs:3043` | Colour-correction hotkey with a shader that already corrects | `text::color_in_shader()` | 2 s |  | N | Color correction is part of this shader |
-| `runtime.rs:3057` | Colour-correction hotkey: HUD toast | `if self.game_settings().colour_for(platform) { Toast::ColourOn } else { Toast::ColourOff }` | HUD, 1.5 s | 1 line, 240 px | F | keep ("Color Correction On" / "Off") |
-| `runtime.rs:3064` | Load-state hotkey: HUD toast | `Toast::StateLoaded` | HUD, 1.5 s | 1 line, 240 px | F | keep ("State Loaded") |
-| `runtime.rs:3065` | Load-state hotkey failed | `text::load_state(), &err` | 3.5 s |  | E | Couldn't load this save state |
-| `runtime.rs:3073` | Save-state hotkey: HUD toast | `Toast::StateSaved` | HUD, 1.5 s | 1 line, 240 px | F | keep ("State Saved") |
-| `runtime.rs:3083` | State saved but the copy to the state folder failed | `text::state_not_copied(), &err` | 3.5 s |  | E | State saved in slot / Not copied to your state folder |
-| `runtime.rs:3097` | Run-Ahead hotkey: HUD toast | `match after { 1 => Toast::RunAhead1, 2 => Toast::RunAhead2, _ => Toast::RunAheadOff, }` | HUD, 1.5 s | 1 line, 240 px | F | keep |
-| `runtime.rs:3125` | GB palette hotkey: HUD toast (palette name) | `Toast::Palette(palette)` | HUD, 1.5 s | 1 line, 240 px | F | keep |
-| `runtime.rs:3287` | Multiplayer: WAN chosen before the relay is ready | `Notice::problem("WAN link isn't ready yet. L1 for LAN.")` | 2 s | 37 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:2834` | Slot button during a link that must relaunch | `Notice::note("Press A to eject, then reinsert to play solo.")` | 2 s | 45 ch, 1 / 2 lines | U | keep |
+| `runtime.rs:3038` | Shader hotkey lands on Custom (koko) | `Notice::flash(format!("Custom: {}", cut(&title, notify::LINE - 8))).topic("shader")` | 2 s | 10 ch, 1 / 1 lines | F | Custom: $title |
+| `runtime.rs:3042` | Shader hotkey: HUD toast "Shader: <name>" (37 fixed faces) | `toast` | HUD, 1.5 s | 1 line, 240 px | F | keep; six shrink today (section 3) |
+| `runtime.rs:3049` | Colour-correction hotkey with a shader that already corrects | `text::color_in_shader()` | 2 s |  | N | Color correction is part of this shader |
+| `runtime.rs:3063` | Colour-correction hotkey: HUD toast | `if self.game_settings().colour_for(platform) { Toast::ColourOn } else { Toast::ColourOff }` | HUD, 1.5 s | 1 line, 240 px | F | keep ("Color Correction On" / "Off") |
+| `runtime.rs:3070` | Load-state hotkey: HUD toast | `Toast::StateLoaded` | HUD, 1.5 s | 1 line, 240 px | F | keep ("State Loaded") |
+| `runtime.rs:3071` | Load-state hotkey failed | `text::load_state(), &err` | 3.5 s |  | E | Couldn't load this save state |
+| `runtime.rs:3079` | Save-state hotkey: HUD toast | `Toast::StateSaved` | HUD, 1.5 s | 1 line, 240 px | F | keep ("State Saved") |
+| `runtime.rs:3089` | State saved but the copy to the state folder failed | `text::state_not_copied(), &err` | 3.5 s |  | E | State saved in slot / Not copied to your state folder |
+| `runtime.rs:3103` | Run-Ahead hotkey: HUD toast | `match after { 1 => Toast::RunAhead1, 2 => Toast::RunAhead2, _ => Toast::RunAheadOff, }` | HUD, 1.5 s | 1 line, 240 px | F | keep |
+| `runtime.rs:3131` | GB palette hotkey: HUD toast (palette name) | `Toast::Palette(palette)` | HUD, 1.5 s | 1 line, 240 px | F | keep |
+| `runtime.rs:3299` | Multiplayer: WAN chosen before the relay is ready | `Notice::problem("WAN link isn't ready yet. L1 for LAN.")` | 2 s | 37 ch, 1 / 1 lines | U | keep |
 | `runtime.rs:3293` | Multiplayer: WAN in a build without a relay | `Notice::problem("WAN Multiplayer isn't set up in this build.")` | 2 s | 43 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:3358` | Multiplayer menu after a link ended | `Notice::problem("Eject and reinsert the cartridge to link again.")` | 2 s | 47 ch, 1 / 2 lines | U | keep |
-| `runtime.rs:3362` | Multiplayer: no cartridge identity | `Notice::problem("Multiplayer needs a valid cartridge.")` | 3.5 s | 36 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:3364` | Multiplayer menu after a link ended | `Notice::problem("Eject and reinsert the cartridge to link again.")` | 2 s | 47 ch, 1 / 2 lines | U | keep |
+| `runtime.rs:3374` | Multiplayer: no cartridge identity | `Notice::problem("Multiplayer needs a valid cartridge.")` | 3.5 s | 36 ch, 1 / 1 lines | U | keep |
 | `runtime.rs:3368` | Multiplayer: SNES on bsnes | `Notice::problem("Multiplayer needs the Snes9x core.")` | 3.5 s | 34 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:3378` | Multiplayer: gpSP, wireless game | `Notice::problem("No Multiplayer with gpSP. Try mGBA.")` | 2 s | 35 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:3386` | Multiplayer: gpSP, unsupported protocol | `Notice::problem("gpSP can't link this game yet. Try mGBA.")` | 3.5 s | 40 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:3393` | Multiplayer: gpSP, unsupported mode | `Notice::problem("gpSP can't link this game. Try mGBA on both.")` | 3.5 s | 44 ch, 1 / 2 lines | U | keep |
-| `runtime.rs:3485` | Multiplayer: link serial error with no game | (error string from ensure_gpsp_link_serial) | 2 s |  | U | keep |
-| `runtime.rs:3538` | Multiplayer failed: the reason string, also shown on the Multiplayer page | (reason passed to fail_multiplayer; SlotToast shortens a "Multiplayer:" text over 90 characters to "Multiplayer failed. Check both consoles.") | 2 s | 11 ch, 1 / 1 lines | DROP | The Multiplayer page already shows the failure; drop the second copy as a toast |
-| `runtime.rs:3901` | Link recovery failed | `Notice::problem(message), &reason` | 3.5 s |  | U | keep |
-| `runtime.rs:3921` | Link dropped in game: HUD toast | `link_fault_toast(fault)` | HUD, 1.5 s | 1 line, 240 px | U | keep ("The other player left" / "BIOS doesn't match") |
-| `runtime.rs:4173` | Eject while Run-Ahead rollback is unsafe | `text::unsafe_eject_again()` | 2 s |  | E | Paused to protect your save / Eject again to quit without saving |
-| `runtime.rs:4185` | Save and Eject: the state had no in-game save yet | `Notice::note("In-game save kept").hint("This state has none yet")` | 2 s | 23 ch, 1 / 1 lines | N | In-game save kept / This state has none yet |
-| `runtime.rs:4309` | The player said no to a launch question, or the chosen save could not be copied | `game_stopped_notice(&message), &message` | 3.5 s |  | F | "Launch cancelled" ; E "Couldn't copy the chosen save / Both saves are unchanged" ; a failed step is a page (COULDN'T OPEN THIS GAME) |
-| `runtime.rs:4560` | Save States ring: load failed | `text::load_state(), &err` | 3.5 s |  | E | Couldn't load this save state |
-| `runtime.rs:4576` | Save States ring: Undo refused | "Run-Ahead state unsafe; restart from disk" / "Undo unavailable during Multiplayer" / "Nothing to undo" / "Undo expired (30 seconds)" (game.rs:2987-2992) | 2 s |  | N | "Nothing to undo" ; "Undo expired (30 seconds)" ; "No undo during Multiplayer" ; E "Run-Ahead state unsafe / Restart the game" |
-| `runtime.rs:4653` | Game menu during a link that must relaunch | `Notice::problem("Eject the cartridge to play solo.")` | 2 s | 33 ch, 1 / 1 lines | U | keep |
-| `runtime.rs:5214` | Core picker: core file missing | `text::core_missing(core.text())` | 2 s |  | E | $core isn't installed |
-| `runtime.rs:5227` | Core picker: choice not saved | `text::core_choice(), &err` | 3.5 s |  | E | Couldn't save the core choice |
-| `runtime.rs:5746` | Game start with cheats on | `Notice::flash(if cheats_on == 1 { "1 cheat on".into() } else { format!("{cheats_on} cheats on") })` | 2 s | 21 ch, 1 / 1 lines | F | "1 cheat on" / "$n cheats on" (keep) |
-| `runtime.rs:5766` | A on a game with no ROM folder | `text::no_rom_folder()` | 2 s |  | E | No ROM folder yet / Library > ROM Folder |
-| `runtime.rs:5873` | Screen-size hotkey: not saved | `text::screen_size(), &err` | 3.5 s |  | E | Couldn't save the screen size |
-| `runtime.rs:5978` | Custom shader chosen, none installed (once per session) | `text::no_custom_shaders()` | 2 s |  | E | No Custom shaders in this build |
-| `runtime.rs:5995` | Cycle Custom preset, none installed | `text::no_custom_shaders()` | 2 s |  | E | same as 5875 |
-| `runtime.rs:6009` | Cycle Custom preset | `Notice::flash(format!("Custom: {title}{tail}")).topic("shader")` | 2 s | 21 ch, 1 / 1 lines | F | Custom: $title ($i/$n) |
-| `runtime.rs:6016` | Set default Custom preset, none installed | `text::no_custom_shaders()` | 2 s |  | E | same as 5875 |
-| `runtime.rs:6023` | Y on the Custom row: default preset set | `Notice::note("Default Custom preset").hint(cut(&title, notify::LINE)) .topic("shader")` | 2 s | 21 ch, 1 / 1 lines | N | Default Custom preset / $title |
-| `runtime.rs:6047` | Custom preset failed to load | `text::preset_failed(title)` | 2 s |  | E | Couldn't load $title / Showing the plain picture |
-| `runtime.rs:6188` | LCD Effect / shader page reset | `Notice::flash(if pages == &LcdPage::LCD[..] { "LCD Effect reset" } else { "Shader settings reset" })` | 2 s | 21 ch, 1 / 1 lines | F | "LCD Effect reset" ; "Shader settings reset" |
-| `runtime.rs:6248` | LCD Effect forces Integer: HUD toast | `toast` | HUD, 1.5 s | 1 line, 240 px | F | keep ("Screen: Integer (LCD)") |
-| `runtime.rs:6329` | Screen-size hotkey: HUD toast | `self.video_mode_toast()` | HUD, 1.5 s | 1 line, 240 px | F | keep; two shrink today (section 3) |
-| `runtime.rs:6354` | Screen size hides the bezel | `Notice::note(message).topic("screen-size")` | 2 s | 11 ch, 1 / 1 lines | N | "No bezel in Stretch" ; "The slot bezel needs Integer" |
-| `runtime.rs:6723` | Systems > Screen Size not saved | `text::screen_size(), &err` | 3.5 s |  | E | Couldn't save the screen size |
-| `runtime.rs:6735` | Default Core: core file missing | `text::core_missing(core.text())` | 2 s |  | E | $core isn't installed |
-| `runtime.rs:6740` | Default Core not saved | `text::default_core(), &err` | 3.5 s |  | E | Couldn't save the default core |
-| `runtime.rs:6823` | FDS: disk side / disk change started | `Notice::flash(action.message().trim_end_matches('.')).topic("disc")` | 2 s | 4 ch, 1 / 1 lines | P | "Changing disk side" / "Changing disk" (no dots; replaced when the swap ends) |
-| `runtime.rs:6826` | FDS change failed | `text::change_disk()` | 2 s |  | E | Couldn't change the disk |
+| `runtime.rs:3384` | Multiplayer: gpSP, wireless game | `Notice::problem("No Multiplayer with gpSP. Try mGBA.")` | 2 s | 35 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:3392` | Multiplayer: gpSP, unsupported protocol | `Notice::problem("gpSP can't link this game yet. Try mGBA.")` | 3.5 s | 40 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:3399` | Multiplayer: gpSP, unsupported mode | `Notice::problem("gpSP can't link this game. Try mGBA on both.")` | 3.5 s | 44 ch, 1 / 2 lines | U | keep |
+| `runtime.rs:3491` | Multiplayer: link serial error with no game | (error string from ensure_gpsp_link_serial) | 2 s |  | U | keep |
+| `runtime.rs:3544` | Multiplayer failed: the reason string, also shown on the Multiplayer page | (reason passed to fail_multiplayer; SlotToast shortens a "Multiplayer:" text over 90 characters to "Multiplayer failed. Check both consoles.") | 2 s | 11 ch, 1 / 1 lines | DROP | The Multiplayer page already shows the failure; drop the second copy as a toast |
+| `runtime.rs:3907` | Link recovery failed | `Notice::problem(message), &reason` | 3.5 s |  | U | keep |
+| `runtime.rs:3927` | Link dropped in game: HUD toast | `link_fault_toast(fault)` | HUD, 1.5 s | 1 line, 240 px | U | keep ("The other player left" / "BIOS doesn't match") |
+| `runtime.rs:4179` | Eject while Run-Ahead rollback is unsafe | `text::unsafe_eject_again()` | 2 s |  | E | Paused to protect your save / Eject again to quit without saving |
+| `runtime.rs:4191` | Save and Eject: the state had no in-game save yet | `Notice::note("In-game save kept").hint("This state has none yet")` | 2 s | 23 ch, 1 / 1 lines | N | In-game save kept / This state has none yet |
+| `runtime.rs:4315` | The player said no to a launch question, or the chosen save could not be copied | `game_stopped_notice(&message), &message` | 3.5 s |  | F | "Launch cancelled" ; E "Couldn't copy the chosen save / Both saves are unchanged" ; a failed step is a page (COULDN'T OPEN THIS GAME) |
+| `runtime.rs:4566` | Save States ring: load failed | `text::load_state(), &err` | 3.5 s |  | E | Couldn't load this save state |
+| `runtime.rs:4582` | Save States ring: Undo refused | "Run-Ahead state unsafe; restart from disk" / "Undo unavailable during Multiplayer" / "Nothing to undo" / "Undo expired (30 seconds)" (game.rs:2987-2992) | 2 s |  | N | "Nothing to undo" ; "Undo expired (30 seconds)" ; "No undo during Multiplayer" ; E "Run-Ahead state unsafe / Restart the game" |
+| `runtime.rs:4659` | Game menu during a link that must relaunch | `Notice::problem("Eject the cartridge to play solo.")` | 2 s | 33 ch, 1 / 1 lines | U | keep |
+| `runtime.rs:5225` | Core picker: core file missing | `text::core_missing(core.text())` | 2 s |  | E | $core isn't installed |
+| `runtime.rs:5238` | Core picker: choice not saved | `text::core_choice(), &err` | 3.5 s |  | E | Couldn't save the core choice |
+| `runtime.rs:5757` | Game start with cheats on | `Notice::flash(if cheats_on == 1 { "1 cheat on".into() } else { format!("{cheats_on} cheats on") })` | 2 s | 21 ch, 1 / 1 lines | F | "1 cheat on" / "$n cheats on" (keep) |
+| `runtime.rs:5777` | A on a game with no ROM folder | `text::no_rom_folder()` | 2 s |  | E | No ROM folder yet / Library > ROM Folder |
+| `runtime.rs:5884` | Screen-size hotkey: not saved | `text::screen_size(), &err` | 3.5 s |  | E | Couldn't save the screen size |
+| `runtime.rs:5989` | Custom shader chosen, none installed (once per session) | `text::no_custom_shaders()` | 2 s |  | E | No Custom shaders in this build |
+| `runtime.rs:6006` | Cycle Custom preset, none installed | `text::no_custom_shaders()` | 2 s |  | E | same as 5875 |
+| `runtime.rs:6020` | Cycle Custom preset | `Notice::flash(format!("Custom: {title}{tail}")).topic("shader")` | 2 s | 21 ch, 1 / 1 lines | F | Custom: $title ($i/$n) |
+| `runtime.rs:6027` | Set default Custom preset, none installed | `text::no_custom_shaders()` | 2 s |  | E | same as 5875 |
+| `runtime.rs:6034` | Y on the Custom row: default preset set | `Notice::note("Default Custom preset").hint(cut(&title, notify::LINE)) .topic("shader")` | 2 s | 21 ch, 1 / 1 lines | N | Default Custom preset / $title |
+| `runtime.rs:6058` | Custom preset failed to load | `text::preset_failed(title)` | 2 s |  | E | Couldn't load $title / Showing the plain picture |
+| `runtime.rs:6199` | LCD Effect / shader page reset | `Notice::flash(if pages == &LcdPage::LCD[..] { "LCD Effect reset" } else { "Shader settings reset" })` | 2 s | 21 ch, 1 / 1 lines | F | "LCD Effect reset" ; "Shader settings reset" |
+| `runtime.rs:6259` | LCD Effect forces Integer: HUD toast | `toast` | HUD, 1.5 s | 1 line, 240 px | F | keep ("Screen: Integer (LCD)") |
+| `runtime.rs:6340` | Screen-size hotkey: HUD toast | `self.video_mode_toast()` | HUD, 1.5 s | 1 line, 240 px | F | keep; two shrink today (section 3) |
+| `runtime.rs:6365` | Screen size hides the bezel | `Notice::note(message).topic("screen-size")` | 2 s | 11 ch, 1 / 1 lines | N | "No bezel in Stretch" ; "The slot bezel needs Integer" |
+| `runtime.rs:6734` | Systems > Screen Size not saved | `text::screen_size(), &err` | 3.5 s |  | E | Couldn't save the screen size |
+| `runtime.rs:6746` | Default Core: core file missing | `text::core_missing(core.text())` | 2 s |  | E | $core isn't installed |
+| `runtime.rs:6751` | Default Core not saved | `text::default_core(), &err` | 3.5 s |  | E | Couldn't save the default core |
+| `runtime.rs:6845` | FDS: disk side / disk change started | `Notice::flash(action.message().trim_end_matches('.')).topic("disc")` | 2 s | 4 ch, 1 / 1 lines | P | "Changing disk side" / "Changing disk" (no dots; replaced when the swap ends) |
+| `runtime.rs:6848` | FDS change failed | `text::change_disk()` | 2 s |  | E | Couldn't change the disk |
 | `runtime.rs:6834` | PS1 disc changed | `Notice::flash(format!("Disc {disc} of {of}")).topic("disc")` | 2 s | 19 ch, 1 / 1 lines | F | Disc $n of $m |
 | `runtime.rs:6837` | PS1 disc change failed | `text::change_disc()` | 2 s |  | E | Couldn't change the disc |
-| `runtime.rs:6952` | Pause > Screen: Color Correction on a correcting shader | `text::color_in_shader()` | 2 s |  | N | as 2972 |
-| `runtime.rs:6960` | Pause menu row not allowed while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep ("Not available during Multiplayer.") |
-| `runtime.rs:6981` | Per-game setting not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
-| `runtime.rs:7018` | Pause > Emulation while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep |
-| `runtime.rs:7023` | Run-Ahead blocked (SMA4) | `Notice::note("Run-Ahead is off for this game").hint("It protects the save")` | 2 s | 30 ch, 1 / 1 lines | N | Run-Ahead is off for this game / It protects the save |
-| `runtime.rs:7028` | Run-Ahead blocked (mGBA flash) | `Notice::note("Run-Ahead is off with mGBA here").hint("It protects the save")` | 2 s | 31 ch, 1 / 1 lines | N | Run-Ahead is off with mGBA here / It protects the save |
-| `runtime.rs:7033` | Run-Ahead unsupported | `Notice::note("No Run-Ahead for this game")` | 2 s | 26 ch, 1 / 1 lines | N | No Run-Ahead for this game |
-| `runtime.rs:7046` | Per-game emulation not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
-| `runtime.rs:7065` | Sun hotkey while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep |
-| `runtime.rs:7087` | Sun hotkey: HUD toast | `match profile.sun(light_sensor(), self.sun_top()) { crate::emulation::SUN_SENSOR => Toast::SunSensor, crate::emulation::SUN_AUTO => Toast::SunAuto, sun => Toast::Sun(sun), }` | HUD, 1.5 s | 1 line, 240 px | F | keep |
-| `runtime.rs:7106` | Frame pacing not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
-| `runtime.rs:7129` | Sensitivity hotkey: HUD toast | `Toast::Motion(profile.motion())` | HUD, 1.5 s | 1 line, 240 px | F | keep |
-| `runtime.rs:7135` | Sensitivity not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
-| `runtime.rs:7145` | Sun not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
+| `runtime.rs:6963` | Pause > Screen: Color Correction on a correcting shader | `text::color_in_shader()` | 2 s |  | N | as 2972 |
+| `runtime.rs:6971` | Pause menu row not allowed while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep ("Not available during Multiplayer.") |
+| `runtime.rs:6992` | Per-game setting not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
+| `runtime.rs:7029` | Pause > Emulation while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep |
+| `runtime.rs:7034` | Run-Ahead blocked (SMA4) | `Notice::note("Run-Ahead is off for this game").hint("It protects the save")` | 2 s | 30 ch, 1 / 1 lines | N | Run-Ahead is off for this game / It protects the save |
+| `runtime.rs:7039` | Run-Ahead blocked (mGBA flash) | `Notice::note("Run-Ahead is off with mGBA here").hint("It protects the save")` | 2 s | 31 ch, 1 / 1 lines | N | Run-Ahead is off with mGBA here / It protects the save |
+| `runtime.rs:7044` | Run-Ahead unsupported | `Notice::note("No Run-Ahead for this game")` | 2 s | 26 ch, 1 / 1 lines | N | No Run-Ahead for this game |
+| `runtime.rs:7057` | Per-game emulation not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
+| `runtime.rs:7076` | Sun hotkey while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep |
+| `runtime.rs:7098` | Sun hotkey: HUD toast | `match profile.sun(light_sensor(), self.sun_top()) { crate::emulation::SUN_SENSOR => Toast::SunSensor, crate::emulation::SUN_AUTO => Toast::SunAuto, sun => Toast::Sun(sun), }` | HUD, 1.5 s | 1 line, 240 px | F | keep |
+| `runtime.rs:7117` | Frame pacing not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
+| `runtime.rs:7140` | Sensitivity hotkey: HUD toast | `Toast::Motion(profile.motion())` | HUD, 1.5 s | 1 line, 240 px | F | keep |
+| `runtime.rs:7146` | Sensitivity not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
+| `runtime.rs:7167` | Sun not saved | `text::game_settings(), &error` | 3.5 s |  | E | Couldn't save this game's settings |
 | `runtime.rs:7156` | Reset to global while linked | `text::not_during_multiplayer()` | 2 s |  | U | keep |
-| `runtime.rs:7163` | Reset to global failed | `text::reset_game_settings(), &error` | 3.5 s |  | E | Couldn't reset this game's settings |
-| `runtime.rs:7198` | Reset to Fresh Install failed | `text::reset_settings(), &error` | 3.5 s |  | E | Couldn't reset the settings |
-| `runtime.rs:7206` | Any settings change not saved | `text::settings(), &error` | 3.5 s |  | E | Couldn't save settings / Storage may be full |
-| `runtime.rs:7281` | Favorite star not saved | `text::favorite(), &error` | 3.5 s |  | E | Couldn't save this favorite |
-| `runtime.rs:7437` | Interface > Clear Log | `Notice::flash("Debug Log cleared")` | 2 s | 17 ch, 1 / 1 lines | F | Debug Log cleared |
-| `runtime.rs:7666` | Settings: Color Correction on a correcting shader | `text::color_in_shader()` | 2 s |  | N | as 2972 |
-| `runtime.rs:8659` | Save States ring: delete failed | `text::delete_state(), &err` | 3.5 s |  | E | Couldn't delete this save state |
-| `runtime.rs:8698` | Save States with none | `text::no_save_states( &self.controls.hotkeys.label(crate::controls::Action::SaveState))` | 2 s |  | N | No save states yet / SELECT + R1 saves one (name the keys from the Hotkeys page: they can be remapped on int/round-a) |
-| `runtime.rs:9188` | Thor lower screen: pointer device taken / released | `Notice::flash(match &change.device { Some(name) => format!("Port {port}: {}", cut(name, notify::LINE - 8)), None => format!("Port {port}: pad"), }).topic("pointer")` | 2 s | 16 ch, 1 / 1 lines | F | "Port $n: $device" ; "Port $n: pad" |
-| `runtime.rs:9483` | Back from sleep with an unsafe Run-Ahead state | `text::unsafe_eject_twice()` | 2 s |  | E | Paused to protect your save / Eject twice to quit without saving |
+| `runtime.rs:7174` | Reset to global failed | `text::reset_game_settings(), &error` | 3.5 s |  | E | Couldn't reset this game's settings |
+| `runtime.rs:7209` | Reset to Fresh Install failed | `text::reset_settings(), &error` | 3.5 s |  | E | Couldn't reset the settings |
+| `runtime.rs:7217` | Any settings change not saved | `text::settings(), &error` | 3.5 s |  | E | Couldn't save settings / Storage may be full |
+| `runtime.rs:7292` | Favorite star not saved | `text::favorite(), &error` | 3.5 s |  | E | Couldn't save this favorite |
+| `runtime.rs:7448` | Interface > Clear Log | `Notice::flash("Debug Log cleared")` | 2 s | 17 ch, 1 / 1 lines | F | Debug Log cleared |
+| `runtime.rs:7677` | Settings: Color Correction on a correcting shader | `text::color_in_shader()` | 2 s |  | N | as 2972 |
+| `runtime.rs:8674` | Save States ring: delete failed | `text::delete_state(), &err` | 3.5 s |  | E | Couldn't delete this save state |
+| `runtime.rs:8713` | Save States with none | `text::no_save_states( &self.controls.hotkeys.label(crate::controls::Action::SaveState))` | 2 s |  | N | No save states yet / SELECT + R1 saves one (name the keys from the Hotkeys page: they can be remapped on int/round-a) |
+| `runtime.rs:9203` | Thor lower screen: pointer device taken / released | `Notice::flash(match &change.device { Some(name) => format!("Port {port}: {}", cut(name, notify::LINE - 8)), None => format!("Port {port}: pad"), }).topic("pointer")` | 2 s | 16 ch, 1 / 1 lines | F | "Port $n: $device" ; "Port $n: pad" |
+| `runtime.rs:9498` | Back from sleep with an unsafe Run-Ahead state | `text::unsafe_eject_twice()` | 2 s |  | E | Paused to protect your save / Eject twice to quit without saving |
 | `runtime/cart_library.rs:150` | Cart Library with no games | `Notice::problem("No games yet")` | 2 s | 12 ch, 1 / 1 lines | E | No games yet |
 | `runtime/cart_library.rs:235` | Cart Library drafts saved | `Notice::flash(if saved == 1 { "1 cartridge saved".into() } else { format!("{saved} cartridges saved") })` | 2 s | 24 ch, 1 / 1 lines | F | $n cartridges saved |
 | `runtime/cart_studio.rs:902` | Cart Studio saved | `Notice::flash("Cartridge saved")` | 2 s | 15 ch, 1 / 1 lines | F | Cartridge saved |

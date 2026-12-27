@@ -166,6 +166,8 @@ pub(crate) static RESCRAPE_REQUEST: Mutex<Option<String>> = Mutex::new(None);
 /// The game is in DELETE_ROM_REQUEST as JSON {"uri","platform"}, taken by
 /// nativePollDeleteRom. Android asks, checks and deletes; Rust deletes nothing.
 const DELETE_ROM_ACTION: i32 = 66;
+/// MENU > Sync Now (MainActivity opens the SYNC NOW page and starts the run).
+const SYNC_NOW_ACTION: i32 = 67;
 pub(crate) static DELETE_ROM_REQUEST: Mutex<Option<String>> = Mutex::new(None);
 /// A page for Android to show (SPEC K3d): a game or core that did not start,
 /// settings that had to be repaired. Fields joined by \u{1f}, taken by
@@ -808,7 +810,7 @@ enum LcdFrom {
     Pause { row: usize },
 }
 
-const MENU_TEXT: [&str; 191] = [
+const MENU_TEXT: [&str; 192] = [
     "MENU",                             // 0
     "Library",                          // 1
     "Cart Studio",                      // 2
@@ -1000,7 +1002,11 @@ const MENU_TEXT: [&str; 191] = [
     "Save State Folder",                  // 188, Library > Saves
     "Sync Settings",                      // 189, Library > ROM Sync
     "Set Up From Server",                 // 190, Library
+    "Sync Now",                           // 191, MENU
 ];
+/// The shelf MENU's rows (MENU_TEXT): Library, Sync Now, Cart Studio,
+/// RetroAchievements, Apps, Settings, About.
+const MAIN_MENU_ROWS: [usize; 7] = [1, 191, 2, 3, 48, 25, 31];
 const EJECT_FAILED_TEXT: usize = 178;
 const EJECT_FAILED_ROWS: [usize; 3] = [179, 180, 181];
 /// MENU_TEXT's Neo Geo Pocket / WonderSwan option rows.
@@ -4947,16 +4953,21 @@ impl Engine {
                         match self.overlay {
                             ShelfOverlay::Menu { row } => match code {
                                 19 | 20 => {
-                                    self.overlay = ShelfOverlay::Menu { row: move_menu_row(row, code, 6) };
+                                    self.overlay = ShelfOverlay::Menu { row: move_menu_row(row, code, MAIN_MENU_ROWS.len()) };
                                 }
                                 // Debounce taps while Apps, Studio or RA is opening.
                                 96 if !self.external_pending => {
                                     self.overlay = match row {
                                         0 => ShelfOverlay::Library { row: 0 },
+                                        1 => {
+                                            UI_ACTION.lock().unwrap_or_else(|e| e.into_inner())
+                                                .push_back(SYNC_NOW_ACTION);
+                                            ShelfOverlay::None
+                                        },
                                         // Cart Studio's library page.
-                                        1 => if self.open_cart_library() { ShelfOverlay::CartLibrary }
+                                        2 => if self.open_cart_library() { ShelfOverlay::CartLibrary }
                                             else { ShelfOverlay::Menu { row } },
-                                        2 => {
+                                        3 => {
                                             // Keep Menu rendered behind the RA dialog until
                                             // Android has actually shown it, just like Apps.
                                             // Closing the native overlay immediately flashes
@@ -4966,12 +4977,12 @@ impl Engine {
                                             self.external_pending = true;
                                             ShelfOverlay::Menu { row }
                                         },
-                                        3 => {
+                                        4 => {
                                             UI_ACTION.lock().unwrap_or_else(|e| e.into_inner()).push_back(15);
                                             self.external_pending = true;
                                             ShelfOverlay::Menu { row }
                                         },
-                                        4 => ShelfOverlay::Settings { row: 0 },
+                                        5 => ShelfOverlay::Settings { row: 0 },
                                         _ => {
                                             self.prepare_about();
                                             ShelfOverlay::About { row: 0 }
@@ -5088,7 +5099,7 @@ impl Engine {
                                     }
                                     _ => return,
                                 },
-                                97 => self.overlay = ShelfOverlay::Menu { row: 4 },
+                                97 => self.overlay = ShelfOverlay::Menu { row: 5 },
                                 108 => self.overlay = ShelfOverlay::None,
                                 _ => {}
                             },
@@ -5189,7 +5200,7 @@ impl Engine {
                                 },
                                 21 | 22 if row == 1 =>
                                     UI_ACTION.lock().unwrap_or_else(|e| e.into_inner()).push_back(22),
-                                97 => self.overlay = ShelfOverlay::Menu { row: 5 },
+                                97 => self.overlay = ShelfOverlay::Menu { row: 6 },
                                 108 => self.overlay = ShelfOverlay::None,
                                 _ => {}
                             },
@@ -6266,7 +6277,7 @@ impl Engine {
     /// own: a stale one puts the bar between rows.
     fn menu_cursor(&self) -> (u8, usize, usize) {
         match self.overlay {
-            ShelfOverlay::Menu { row } => (1u8, row, 6usize),
+            ShelfOverlay::Menu { row } => (1u8, row, MAIN_MENU_ROWS.len()),
             ShelfOverlay::Library { row } => (2u8, row, LIBRARY_ROWS.len()),
             ShelfOverlay::LibrarySaves { row } => (44u8, row, SAVES_ROWS.len()),
             ShelfOverlay::LibraryRomSync { row } => (45u8, row, ROM_SYNC_ROWS.len()),
@@ -8308,12 +8319,16 @@ impl Engine {
         match self.overlay {
             ShelfOverlay::None => {}
             ShelfOverlay::Menu { row } => {
-                self.draw_original_style_menu(0, &[1, 2, 3, 48, 25, 31], row, out);
-                if self.update_status == 1 {
+                self.draw_original_style_menu(0, &MAIN_MENU_ROWS, row, out);
+                let offset = crate::controls::scroll_offset(row, MAIN_MENU_ROWS.len());
+                // About is the last of seven rows: on screen only once the list has scrolled.
+                if self.update_status == 1 && offset == 1 {
                     // Scale to the available right-hand width, then center the
                     // resulting shorter glyph vertically within About's row.
+                    let about = MAIN_MENU_ROWS.len() - 1;
                     self.draw_update_status_centered(106, 523.0,
-                        settings_row_top(6) + 5.5 * QUICK_PITCH,
+                        settings_row_top(crate::controls::VISIBLE_ROWS)
+                            + (about - offset) as f32 * QUICK_PITCH + 0.5 * QUICK_PITCH,
                         175.0, 0.70, out);
                 }
             }

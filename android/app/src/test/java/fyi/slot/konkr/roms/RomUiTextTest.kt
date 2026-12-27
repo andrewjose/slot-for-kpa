@@ -21,12 +21,12 @@ class RomUiTextTest {
         assertEquals("Paused while you play", RomUiText.statusLine(RomLive(RomRunState.PLAYING), null, now))
         assertEquals("Paused", RomUiText.statusLine(RomLive(RomRunState.PAUSED), null, now))
         assertEquals("Sign-in failed", RomUiText.statusLine(RomLive(RomRunState.ERROR, "Sign-in failed"), null, now))
-        assertEquals("Idle. Not checked yet.", RomUiText.statusLine(RomLive(), null, now))
-        assertEquals("Idle. Last check 5 min ago.", RomUiText.statusLine(RomLive(), now - 5 * 60_000L, now))
-        assertEquals("Idle. Last check just now.", RomUiText.statusLine(RomLive(), now - 20_000L, now))
-        assertEquals("Idle. Last check 3 h ago.", RomUiText.statusLine(RomLive(), now - 3 * 3_600_000L, now))
-        assertEquals("Idle. Last check 1 day ago.", RomUiText.statusLine(RomLive(), now - 30 * 3_600_000L, now))
-        assertEquals("Idle. Last check 4 days ago.", RomUiText.statusLine(RomLive(), now - 4 * 86_400_000L, now))
+        assertEquals("Idle. Not synced yet.", RomUiText.statusLine(RomLive(), null, now))
+        assertEquals("Idle. Last sync 5 min ago.", RomUiText.statusLine(RomLive(), now - 5 * 60_000L, now))
+        assertEquals("Idle. Last sync just now.", RomUiText.statusLine(RomLive(), now - 20_000L, now))
+        assertEquals("Idle. Last sync 3 h ago.", RomUiText.statusLine(RomLive(), now - 3 * 3_600_000L, now))
+        assertEquals("Idle. Last sync 1 day ago.", RomUiText.statusLine(RomLive(), now - 30 * 3_600_000L, now))
+        assertEquals("Idle. Last sync 4 days ago.", RomUiText.statusLine(RomLive(), now - 4 * 86_400_000L, now))
     }
 
     @Test fun systemNoteText() {

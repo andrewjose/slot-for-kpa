@@ -1,5 +1,7 @@
 package fyi.slot.konkr.saves.cloud.android
 
+import fyi.slot.konkr.sync.SavesPart
+import fyi.slot.konkr.sync.android.SyncNowUi
 import fyi.slot.konkr.saves.SaveKey
 import fyi.slot.konkr.saves.cloud.StateNeedKind
 import fyi.slot.konkr.saves.cloud.ProblemText
@@ -764,7 +766,11 @@ internal class CloudUi(
         var now = ""
         val page: SlotPage = CloudPages.main({ mainView(this) }, object : CloudPages.MainActions {
             override fun sync() = syncNow(this@Main)
-            override fun cancel() = cancelSync(waiting = this@Main.syncing)
+            override fun cancel() {
+                // a Sync Now that is at its ROMs has no cloud run to stop
+                if (!CloudRuns.control.running && SyncNowUi.running) SyncNowUi.cancelRunning()
+                else cancelSync(waiting = this@Main.syncing)
+            }
             override fun test() = testConnection(flow, this@Main)
             override fun account() = accountPage(this@Main)
             override fun options() = optionsPage(flow)
@@ -836,7 +842,7 @@ internal class CloudUi(
     private fun watchRuns(m: Main) {
         uiHandler.postDelayed({
             if (main === m && alive()) {
-                val running = CloudRuns.control.running
+                val running = CloudRuns.control.running || SyncNowUi.running
                 val now = nowLine()
                 if ((running != m.running || now != m.now) && m.flow.host.isCurrent(m.page)) {
                     val over = m.running && !running
@@ -876,7 +882,7 @@ internal class CloudUi(
                     owed.late.joinToString("") { " " + CloudUiText.lateState(it.meta.device, it.id.stem) },
             ) + CloudPages.statesLeftHelp(statesLeft).let { if (it.isEmpty()) "" else "\n$it" },
             statesLeft = statesLeft.size,
-            syncing = m.syncing || CloudRuns.control.running,
+            syncing = m.syncing || CloudRuns.control.running || SyncNowUi.running,
             choices = choices,
             applying = applying.isNotEmpty(),
             now = if (url.isEmpty()) "" else nowLine(),
@@ -1196,8 +1202,17 @@ internal class CloudUi(
     private inner class Asker(private val flow: Flow, private val page: SlotPage, private val over: () -> Unit) {
         private val ended = AtomicBoolean(false)
 
+        /** How the run went, for Sync Now; null until it has said. */
+        @Volatile var result: SavesPart? = null
+
+        /** Counted in [handRuns]. */
+        var counted = false
+
         fun end() {
-            if (ended.compareAndSet(false, true)) ui { over() }
+            if (ended.compareAndSet(false, true)) {
+                if (counted) handRuns.decrementAndGet()
+                ui { over() }
+            }
         }
 
         /** The player is still looking at the page that waits. */
@@ -1224,8 +1239,48 @@ internal class CloudUi(
         }
     }
 
+    /** Syncs the player started that are not over. */
+    private val handRuns = java.util.concurrent.atomic.AtomicInteger()
+
+    /**
+     * The saves and states of a Sync Now run; [over] runs on the UI thread with how it went. The first-sync plan and
+     * the Sync Report open in a window of their own, as for a run the player walked away from. UI thread.
+     */
+    fun syncForAll(over: (SavesPart) -> Unit) {
+        if (handRuns.get() > 0) {
+            over(SavesPart.AlreadySyncing)
+            return
+        }
+        // A page that is never shown: nobody waits on it.
+        val away = CloudPages.progress(CloudUiText.TITLE, "SYNCING CLOUD SAVES")
+        var asker: Asker? = null
+        val a = Asker(Flow(), away) {
+            reloadMain()
+            over(asker?.result ?: SavesPart.Failed)
+        }
+        asker = a
+        startSync(a, confirmed = false)
+    }
+
+    /** X on the SYNC NOW page while the saves sync. False: not now. */
+    fun cancelForAll(): Boolean = cancelSync()
+
+    /** Counts again what is owed and what did not sync. */
+    fun recount() = auto.recount()
+
+    fun didntSyncCount(): Int = if (prefs.url.isEmpty()) 0 else problems.visible().size
+
+    /** The Didn't Sync list in a window of its own. */
+    fun showProblems() = ui {
+        if (alive()) {
+            val flow = Flow()
+            flow.host.open(CloudPages.problems({ problems.visible() }) { p -> flow.host.open(CloudPages.problem(p, ::scrub)) })
+        }
+    }
+
     private fun syncNow(m: Main) {
         when {
+            SyncNowUi.running -> {}
             isPlaying() -> toast(CloudNotices.ejectFirst())
             !prefs.enabled -> toast(CloudNotices.problem("Sync mode is Off", "Change it in Options"))
             prefs.url.isEmpty() || prefs.user.isEmpty() -> toast(CloudNotices.problem("Set the server and login first"))
@@ -1243,6 +1298,8 @@ internal class CloudUi(
     }
 
     private fun startSync(asker: Asker, confirmed: Boolean) {
+        asker.counted = true
+        handRuns.incrementAndGet()
         val started = network("sync") {
             var statesOwnTheRest = false
             try {
@@ -1265,13 +1322,14 @@ internal class CloudUi(
      * CANCEL SYNC: stops every cloud run in progress, in-flight requests included, and what still [waiting] in the
      * queue. Not while an answer to a save question is one of them. UI thread.
      */
-    private fun cancelSync(waiting: Boolean = true, what: String = "Cancelling the sync") {
+    private fun cancelSync(waiting: Boolean = true, what: String = "Cancelling the sync"): Boolean {
         if (applying.isNotEmpty()) {
             toast(CloudNotices.cancelLater())
-            return
+            return false
         }
         val n = CloudRuns.control.cancelAll()
         toast(if (n > 0 || waiting) CloudNotices.news(what) else CloudNotices.flash("No sync is running"))
+        return true
     }
 
     /** "Checking for newer saves" on the NOW row and the notification, under whatever [block] sends and gets. */
@@ -1302,6 +1360,7 @@ internal class CloudUi(
             prefs.lastStatus = text
             toast(CloudNotices.syncStopped(stoppedBy, prefs.syncTimeoutMs))
             if (stoppedBy == CancelToken.Reason.CANCELLED) auto.cancel()
+            asker.result = if (stoppedBy == CancelToken.Reason.TIMED_OUT) SavesPart.TimedOut(0) else SavesPart.Cancelled(0)
             return false
         }
         CloudUiText.statusAfter(outcome, now())?.let { prefs.lastStatus = it }
@@ -1314,6 +1373,7 @@ internal class CloudUi(
                 states.afterSavesSync(library) { statesReport ->
                     finished(e.sync, outcome.report, asker, statesReport = statesReport, full = true)
                     ranByHand(outcome.report, statesReport)
+                    asker.result = savesPart(e.sync, outcome.report, statesReport)
                     asker.end()
                 }
                 return true
@@ -1321,27 +1381,55 @@ internal class CloudUi(
                 val skipped = statesLeftOut(outcome.report)
                 finished(e.sync, outcome.report, asker, statesReport = skipped, full = true)
                 ranByHand(outcome.report, skipped)
+                asker.result = savesPart(e.sync, outcome.report, skipped)
             }
             is SyncOutcome.NeedsFirstSyncConfirmation -> {
+                asker.result = SavesPart.FirstSync
                 val plan = outcome.plan.message() + states.firstSyncPlanText(library)
                 ui {
                     if (asker.canShow()) asker.show { f -> firstSyncPage(f, plan) } else toast(CloudNotices.firstSyncFirst())
                 }
             }
-            SyncOutcome.GameRunning -> toast(CloudNotices.ejectFirst())
-            SyncOutcome.AlreadyRunning -> toast(CloudNotices.alreadyRunning())
-            SyncOutcome.NotStarted -> {}
+            SyncOutcome.GameRunning -> {
+                asker.result = SavesPart.GameStarted
+                toast(CloudNotices.ejectFirst())
+            }
+            SyncOutcome.AlreadyRunning -> {
+                asker.result = SavesPart.AlreadySyncing
+                toast(CloudNotices.alreadyRunning())
+            }
+            SyncOutcome.NotStarted -> asker.result = SavesPart.FirstSync
             is SyncOutcome.Unreachable -> {
                 Log.i(TAG, "Cloud saves: couldn't sync: " + scrub(CloudUiText.describe(outcome.failure)))
                 noteServer(outcome.failure)
                 val cause = causeOf(outcome.failure)
                 lastCause = cause
+                asker.result = SavesPart.Unreachable(cause)
                 // The page has the rows for it: TRY AGAIN and OPEN TAILSCALE.
                 toast(if (cause == null) CloudNotices.syncFailed(outcome.failure) else CloudNotices.reach(cause, starting = false))
                 auto.recount()
             }
         }
         return false
+    }
+
+    /** The counts of a finished run of saves and states, for Sync Now's line. */
+    private fun savesPart(sync: CloudSync, report: SyncReport, statesReport: StateReport?): SavesPart {
+        val left = report.left + (statesReport?.left ?: 0)
+        val stopped = report.stopped ?: statesReport?.stopped
+        return when {
+            report.gameStarted || statesReport?.gameStarted == true -> SavesPart.GameStarted
+            stopped == CancelToken.Reason.CANCELLED -> SavesPart.Cancelled(left)
+            stopped != null -> SavesPart.TimedOut(left)
+            statesReport?.busy == true -> SavesPart.AlreadySyncing
+            else -> SavesPart.Done(
+                synced = report.pushed.size + report.pulled.size + (statesReport?.let {
+                    it.pushed.size + it.pulled.size + it.manualPushed.size + it.manualPulled.size
+                } ?: 0),
+                choose = sync.pendingConflicts().size + states.questionCount(),
+                failed = report.errors.size + (statesReport?.let { it.errors.size + it.problems } ?: 0),
+            )
+        }
     }
 
     /** M9: the saves went through, but the save states got no turn: said like states that timed out. Null: nothing to say. */

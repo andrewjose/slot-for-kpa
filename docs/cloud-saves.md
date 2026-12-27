@@ -20,6 +20,7 @@ Status: **not verified on device.** The Kotlin is never compiled where it was wr
 - When you **eject a game**, slot. uploads that game's save in the background.
 - When slot. **starts, comes back or gets a network** (AUTOMATIC), it fetches newer saves. When you **start a game**, it also takes a quick look (up to 10 seconds by default; OPTIONS > LAUNCH CHECK WAIT sets 2, 5, 10 or 20 s). If the server cannot be reached and something is at stake, a page asks; otherwise the game starts with a notice.
 - **Sync Now** (Library > Saves > Cloud Saves) does the same for every game in your library.
+- **Sync Now on the MENU** (second row) does the same and then checks ROMs, and ends with one line about both. It starts no ROM download that Wi-Fi Only, Only While Charging or Pause would hold back, and turns no system on. **X** cancels: parts that have not started are skipped, transfers that were already running go on, and nothing is deleted or rolled back.
 - It **never deletes** anything, on either side. If a save is missing on one side it is copied across, not removed on the other.
 - It does not fetch anything into a game that is running. It does send when the handheld sleeps in a game.
 

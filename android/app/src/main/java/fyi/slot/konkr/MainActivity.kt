@@ -59,6 +59,7 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.view.Choreographer
 import android.os.Bundle
+import fyi.slot.konkr.sync.android.SyncNowUi
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.ui.SlotNotice
 import fyi.slot.konkr.ui.SlotNoticeBanner
@@ -329,7 +330,10 @@ open class MainActivity : Activity() {
     /** The network was away since the last pass: what failed on it is tried again at once. */
     private val autoLabelsNetworkLost = AtomicBoolean(false)
     /** One next pass at a time, however many things start one in between. */
-    private val autoLabelsAgain = Runnable { startAutoCartLabels() }
+    private val autoLabelsAgain = Runnable { startAutoCartLabels(LabelPassGate.Reason.TIMER) }
+    /** No pass without a reason: the network's callbacks come in bursts. */
+    private val autoLabelGate = LabelPassGate()
+    private val autoLabelsRefused = Runnable { autoLabelGate.takeRefused()?.let { startAutoCartLabels(it) } }
     /** Labels saved before this run of passes, for its "N LABELS ADDED". */
     @Volatile private var autoLabelsChainBase = -1
     /** Last pulse's game state: leaving a game resumes the label passes. */
@@ -414,6 +418,8 @@ open class MainActivity : Activity() {
             { cloudUi.showPage() },
             chooseRomFolder = { openRomFolderPicker() })
     }
+    /** MENU > Sync Now: saves, save states and ROMs in one run. */
+    private val syncNow by lazy { SyncNowUi(this, cloudUi, romUi, uiHandler) { nativeIsPlaying() } }
     /** The SELECT menu's L1: deletes a game's files from this device, after asking. */
     private val romDeleteUi by lazy {
         RomDeleteUi(this, romUi,
@@ -903,7 +909,7 @@ open class MainActivity : Activity() {
             if (!isDestroyed) {
                 nativeRaNetworkAvailable()
                 startRaSmartCache()
-                startAutoCartLabels()
+                startAutoCartLabels(autoLabelGate.networkReason())
                 refreshRaConnectivityOnScreen()
                 syncNetworkBack()
             }
@@ -912,7 +918,7 @@ open class MainActivity : Activity() {
             if (!isDestroyed) {
                 if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
                     startRaSmartCache()
-                    startAutoCartLabels()
+                    startAutoCartLabels(autoLabelGate.networkReason())
                 }
                 refreshRaConnectivityOnScreen()
                 syncNetworkChanged()
@@ -921,6 +927,7 @@ open class MainActivity : Activity() {
         override fun onLost(network: Network) {
             if (!isDestroyed) {
                 autoLabelsNetworkLost.set(true)
+                autoLabelGate.networkLost()
                 refreshRaConnectivityOnScreen()
                 syncNetworkLost()
             }
@@ -1000,7 +1007,7 @@ open class MainActivity : Activity() {
             if (autoLabelsWasPlaying && !labelsPlaying) {
                 // Back on the carousel after a game: carry on where the
                 // label passes stopped (Siham 2026-11-04).
-                startAutoCartLabels()
+                startAutoCartLabels(LabelPassGate.Reason.GAME_ENDED)
                 // The game is over, however it ended: what waited for it runs.
                 RomTransferGate.gameLoaded = false
                 cloudUi.onGameEnded()
@@ -1170,6 +1177,10 @@ open class MainActivity : Activity() {
                 // Library > Set Up From Server (round B, G).
                 65 -> try { setupUi.open() } catch (error: Exception) {
                     Log.e(TAG, "Cannot open the setup", error)
+                }
+                // MENU > Sync Now.
+                67 -> try { syncNow.open() } catch (error: Exception) {
+                    Log.e(TAG, "Cannot open Sync Now", error)
                 }
                 // Library > Cloud Saves (3.0.17 G).
                 57 -> try { cloudUi.showPage() } catch (error: Exception) {
@@ -3025,8 +3036,19 @@ open class MainActivity : Activity() {
         }
     }
 
-    private fun startAutoCartLabels() {
+    /** A start the gate refused is asked again once its gap is over. */
+    private fun scheduleRefusedLabels() {
+        val wait = autoLabelGate.refusedWaitMs(android.os.SystemClock.elapsedRealtime()) ?: return
+        uiHandler.removeCallbacks(autoLabelsRefused)
+        uiHandler.postDelayed(autoLabelsRefused, wait)
+    }
+
+    private fun startAutoCartLabels(reason: LabelPassGate.Reason) {
         if (!autoLabelsMayRun()) return
+        if (!autoLabelGate.shouldStart(reason, android.os.SystemClock.elapsedRealtime())) {
+            scheduleRefusedLabels()
+            return
+        }
         if (!autoLabelsRunning.compareAndSet(false, true)) {
             // A short Studio visit may return before the previous worker exits.
             autoLabelsRestartRequested.set(true)
@@ -3036,6 +3058,15 @@ open class MainActivity : Activity() {
         try {
             autoLabelsWorker.execute {
                 var anotherBatch = false
+                var noNetwork = false
+                autoLabelGate.began()
+                val passStarted = LabelTiming.clock()
+                var adoptMs = 0L
+                fun adopt() {
+                    val start = LabelTiming.clock()
+                    adoptMovedLabels()
+                    adoptMs += LabelTiming.clock() - start
+                }
                 // How long until the earliest cart of any pass is due.
                 var waitMs = Long.MAX_VALUE
                 if (autoLabelsChainBase < 0) {
@@ -3043,12 +3074,13 @@ open class MainActivity : Activity() {
                 }
                 try {
                     // Moved ROMs get their labels back first: it needs no network.
-                    adoptMovedLabels()
+                    adopt()
                     val manager = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager
                     val caps = manager?.getNetworkCapabilities(manager.activeNetwork)
                     if (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) != true) {
                         Log.i("SlotAutoLabels", "Deferred: Android default Internet network is not validated")
                         autoLabelsNetworkLost.set(true)
+                        noNetwork = true
                         labelPocketCartsOffline()
                         return@execute
                     }
@@ -3085,7 +3117,7 @@ open class MainActivity : Activity() {
                         waitMs = minOf(waitMs, DiscLabels.nextDelayMs())
                     anotherBatch = waitMs != Long.MAX_VALUE
                     // The labels just saved go into the label cache's index.
-                    if (keepGoing()) adoptMovedLabels()
+                    if (keepGoing()) adopt()
                 } catch (error: Exception) {
                     Log.w("SlotAutoLabels", "Automatic artwork deferred", error)
                 } catch (error: LinkageError) {
@@ -3093,6 +3125,11 @@ open class MainActivity : Activity() {
                     // must cost the labels, never the app.
                     Log.e("SlotAutoLabels", "Automatic artwork unavailable", error)
                 } finally {
+                    val ended = android.os.SystemClock.elapsedRealtime()
+                    autoLabelGate.ended(ended, if (anotherBatch) ended + waitMs else null, noNetwork)
+                    Log.i(LabelTiming.TAG, LabelTiming.pass(reason.name, LabelTiming.clock() - passStarted,
+                        adoptMs, if (anotherBatch) waitMs else -1L))
+                    scheduleRefusedLabels()
                     autoLabelsRunning.set(false)
                     val recheck = autoLabelsRestartRequested.getAndSet(false)
                     val report = AutoCartLabelDiagnostics.snapshot()
@@ -4154,7 +4191,7 @@ open class MainActivity : Activity() {
                 // Redrawn on the render workers (hundreds of carts at once).
                 result.uris.forEach(::nativeLabelChanged)
                 toast(ShellNotices.redoingLabels(result.removed, result.kept))
-                startAutoCartLabels()
+                startAutoCartLabels(LabelPassGate.Reason.REDO)
             }
         }
     }
@@ -4178,7 +4215,7 @@ open class MainActivity : Activity() {
                     say(ShellNotices.labelNeedsInternet())
                 } else if (AutoCartLabels.rescrapeOne(applicationContext, uri, platform, false)) {
                     say(Notice.guess("Rescraping label\u2026").copy(topic = "label-rescrape"))
-                    startAutoCartLabels()
+                    startAutoCartLabels(LabelPassGate.Reason.RESCRAPE)
                 } else say(ShellNotices.labelRescrapeFailed())
             }
         }
@@ -4716,7 +4753,7 @@ open class MainActivity : Activity() {
             try {
                 storeCachedLibrary(next.key, next.json)
                 startRaSmartCache()
-                startAutoCartLabels()
+                startAutoCartLabels(LabelPassGate.Reason.LIBRARY)
             } catch (error: Exception) {
                 Log.w(TAG, "ROM cache write failed; displayed shelf is intact", error)
             }
@@ -5170,7 +5207,7 @@ open class MainActivity : Activity() {
             nativeRaAccountConfigured()
             startRaSmartCache()
         }
-        startAutoCartLabels()
+        startAutoCartLabels(LabelPassGate.Reason.FOREGROUND)
         slotUpdater.onForeground()
         lastStatusPoll = -15000L
         cartSounds.resume()
