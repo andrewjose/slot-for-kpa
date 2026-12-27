@@ -626,3 +626,82 @@ The findings (B1, A1, S1 ...) are those of the independent review of a04f935a; s
 **Engineer.** The engines already recorded one `who: why` line for each skipped item (they are log lines too, so they are not reworded). The report translates them at display time: a save's path becomes its file name, and the reason is looked up in a table; a reason that is not in the table is shown as it is, never dropped. The `_logs/` folder starts with `_`, so save sync, setup and Cloud Activity ignore it. Each answer replaces the last one, since the client cannot delete.
 
 **Deep.** `CloudPages.reportText` adds "Left alone, nothing was changed:" after the failed lines, from `report.skipped + states.skipped`, one line each, at most 10 (`LEFT_ALONE_LINES`). `CloudPages.leftAlone` splits at the first ": " that starts a reason (lower case, or a manual save state count), so a colon in a title is passed over; table `LEFT_ALONE_WHY`, first match counts. Tests: `CloudPagesTest`. The debug report is not part of Cloud Saves' sync; it uses the ROM Sync request queue (`docs/debug-log.md`), and nothing is read or sent with Cloud Saves Off.
+
+## 14. Sync Now on the MENU (3.3.0-test24)
+
+Not tried on a device.
+
+### 14.1 Plain language
+
+**MENU > Sync Now** is the second row. It opens a page and starts at once: your saves and save states first, then your
+games (ROM Sync). One line under the title says how it went, for example `Saves up to date. ROMs up to date.` A
+message from your PC (a debug report, a request for a game) is added when there is room.
+
+- **X** cancels. What has not started is skipped. Downloads that were already running before go on. Nothing is deleted
+  or undone.
+- **B** leaves the page and the sync goes on; a short message gives the result when it ends.
+- **SYNC AGAIN** runs it once more. **DIDN'T SYNC** appears when something needs your attention.
+- It respects **Wi-Fi Only**, **Only While Charging** and **Pause** for games, and turns no system on. ROM Sync's own
+  **SYNC NOW** row (formerly "Check Now") is different: it still downloads on mobile data and off the charger.
+- If it can't start, the line says why: a game is loaded, Cloud Saves is not set up or is Off, the address is not
+  accepted, or there is no network. If the server can't be reached, nothing is synced, games included.
+
+The menu now has seven rows, so **About** is reached by scrolling.
+
+### 14.2 Engineer level
+
+Before this there were two separate buttons, one for save files and one for the game library. Sync Now is a
+**coordinator** over the two existing jobs: it runs them one after the other, never side by side, and turns their
+results into one sentence.
+
+- **Order.** Saves and states, then ROMs. Both use the same server, so an unreachable server in the first part skips
+  the second.
+- **One run at a time**, like a mutex around the whole job. While it runs, the SYNC NOW rows of Cloud Saves and ROM
+  Sync do nothing and show that a sync is running.
+- **Nothing blocks on a question.** If the saves part needs your approval (the first-sync plan) or has a report to
+  show, that opens in its own window over the page. The ROM part never asks: open questions are counted in the line.
+- **"Manual" is not the same as "override".** The ROM part counts as an automatic run, so the data and power limits
+  apply. ROM Sync's own row counts as a manual run, which skips Wi-Fi Only and Only While Charging (not Pause). The
+  spec proposed making both rows obey the limits; the code keeps the old behaviour of ROM Sync's row.
+- **Cancel is cooperative.** It sets a flag that the next step checks, and stops the cloud save run through its usual
+  cancel. A library listing already being read finishes, but starts no download.
+
+The line is at most 96 characters on two lines. When the three parts do not fit, the PC-request part is dropped.
+
+### 14.3 Deep technical
+
+**Native menu** (`crates/slot-android/src/runtime.rs`): `MENU_TEXT` has 192 entries (`191` = "Sync Now"),
+`MAIN_MENU_ROWS = [1, 191, 2, 3, 48, 25, 31]`, `SYNC_NOW_ACTION = 67`. Row 1 pushes the action and closes the menu.
+Back targets moved: Settings to row 5, About to row 6, Cart Studio to row 2 (`runtime/cart_library.rs`). The update
+mark is drawn only when About is scrolled on screen (`scroll_offset == 1`). `MainActivity` routes 67 to
+`SyncNowUi.open()`.
+
+**Pure part** (`sync/SyncNow.kt`): `SavesPart`, `RomPart`, `RequestPart`, `SyncNowRefusal`, `SyncNowState`,
+`SyncNowText` (`MAX = 96`), `SyncNowRun` (the coordinator, over the `SyncNowParts` port), `SyncNowPages` (page id
+`sync-now`, at most four rows). **Android side** (`sync/android/SyncNowUi.kt`): re-renders once a second while running.
+
+| Step | Call | Notes |
+|---|---|---|
+| Refusals, first match | `SyncNowRefusal.of` | playing, no url or user, mode Off, `CloudUiText.urlProblem`, no network |
+| Saves and states | `CloudUi.syncForAll` | `startSync` with an `Asker` whose page is never shown; `Asker.result` carries the `SavesPart`; `handRuns > 0` gives `AlreadySyncing` |
+| ROMs | `RomUi.syncNowPart` on `slot-rom-ui` | `refreshRequestsReport(start = false)`, `pass(manual = false, start = false)`, `follow(policy.ended(..))`, `startTransfers(false)` |
+| Didn't Sync count | `CloudUi.recount()`, `didntSyncCount()`, `showProblems()` | |
+
+`SavesPart.Unreachable` or a cancel gives `RomPart.NOT_CHECKED`. `cancelForAll()` returns false while a save-question
+answer is being applied; the run is then not cancelled. X on the Cloud Saves page during the ROM part cancels the Sync
+Now run.
+
+| Part | Line, first match |
+|---|---|
+| Unreachable | replaces the whole line: `No network connection.` / `Tailscale isn't connected.` / `The server isn't answering.` / `The server can't be reached.`, each followed by `Nothing was synced.` |
+| Saves | `First sync: answer its plan first`, `Saves were already syncing`, `Saves stopped: a game started`, `Saves cancelled, N left`, `Saves timed out, N left`, `Saves up to date`, `Saves: N synced, K need your choice, P didn't sync`, `Saves didn't sync` |
+| ROMs | `ROMs not checked`, `ROM list not read`, `ROM Sync is Off`, `ROMs: N paused / wait for Wi-Fi / wait for the charger / queued`, `choose a ROM folder`, `a folder can't be read`, `not enough space`, `N need you`, `N questions in ROM Sync`, `ROM Sync is paused`, `ROMs up to date` |
+| PC requests | `PC requests not read`, `Debug report sent`, `Debug report waits`, `N PC requests started` |
+
+**Tests:** `sync/SyncNowTextTest`, `SyncNowPagesTest`, `SyncNowRunTest`, `ui/MenuPathsTest`, Rust
+`runtime/ui_feedback_tests.rs`. `SyncNowUi`, `CloudUi.syncForAll` and `RomUi.syncNowPart` are Android glue with no
+JVM test.
+
+**Known limits.** From reading the code, not from a device: `RomRuntime.manualRun` stays true while a queue run started
+by ROM Sync's own SYNC NOW is going, so files a MENU Sync Now queues in that window can be moved by that run despite
+Wi-Fi Only. The PC's requests are acted on as they are every minute.
