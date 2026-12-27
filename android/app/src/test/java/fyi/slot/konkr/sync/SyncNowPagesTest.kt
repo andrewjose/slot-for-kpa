@@ -26,13 +26,14 @@ class SyncNowPagesTest {
         override fun sync() { done.add("sync") }
         override fun cancel() { done.add("cancel") }
         override fun problems() { done.add("problems") }
+        override fun details(nav: PageNav) { done.add("details") }
     })
 
     @Test fun whenItIsOver() {
         val c = page.content()
         assertEquals("SYNC NOW", c.title)
         assertEquals(view.line, c.note)
-        assertEquals(listOf("SYNC AGAIN", "CLOSE"), c.rows.map { it.label })
+        assertEquals(listOf("SYNC AGAIN", "DETAILS", "CLOSE"), c.rows.map { it.label })
         assertEquals("sync", c.start)
         assertTrue(c.extras.isEmpty())
         assertTrue(c.faults().toString(), c.faults().isEmpty())
@@ -43,7 +44,7 @@ class SyncNowPagesTest {
     @Test fun whileItRuns() {
         view = SyncNowPages.View("Starting...", running = true, didntSync = 2)
         val c = page.content()
-        assertEquals(listOf("SYNCING", "SYNC AGAIN", "DIDN'T SYNC", "CLOSE"), c.rows.map { it.label })
+        assertEquals(listOf("SYNC AGAIN", "DIDN'T SYNC", "DETAILS", "CLOSE"), c.rows.map { it.label })
         assertEquals("sync", c.start)
         val again = c.rows.first { it.key == "sync" }
         assertEquals("Running", again.value)
@@ -53,6 +54,13 @@ class SyncNowPagesTest {
         c.extras.single().press(nav)
         assertEquals(listOf("cancel"), done)
         assertTrue(c.faults().toString(), c.faults().isEmpty())
+    }
+
+    @Test fun detailsIsThereWhileItRunsAndAfter() {
+        page.content().rows.first { it.label == "DETAILS" }.press(nav)
+        view = view.copy(running = true)
+        page.content().rows.first { it.label == "DETAILS" }.press(nav)
+        assertEquals(listOf("details", "details"), done)
     }
 
     @Test fun didntSyncClosesThePageAndOpensTheList() {

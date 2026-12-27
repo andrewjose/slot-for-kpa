@@ -1603,6 +1603,7 @@ internal class CloudSync(
         return when (val r = push(k.key, local, k.remote, run.dav, versionsDone = keepBoth && replaces, root = plan.location.root)) {
             PushResult.Ok -> {
                 run.report.pushed.add(k.key)
+                log("cloud: uploaded ${k.key.fileName}")
                 pushNotice(plan.game, k, local)?.let { run.report.notices.add(it) }
                 ResolveResult.Done
             }
@@ -2852,6 +2853,7 @@ internal class CloudSync(
         when (val r = push(k.key, k.local!!, k.remote, run.dav, versionsDone = false, root = root)) {
             PushResult.Ok -> {
                 run.report.pushed.add(k.key)
+                log("cloud: uploaded ${k.key.fileName}")
                 run.report.touched.add(game)
                 if (k.action == FileAction.LOCAL_WINS) {
                     run.report.notices.add(
@@ -3050,6 +3052,7 @@ internal class CloudSync(
                     recordBase(key, sha256Hex(p.bytes), p.etag, location.root)
                     noteKnown(key, present = true)
                     run.report.pulled.add(key)
+                    log("cloud: downloaded ${key.fileName}")
                     run.report.touched.add(game)
                 }
                 // A: the synced main save is on this device now: nothing left to hold back.

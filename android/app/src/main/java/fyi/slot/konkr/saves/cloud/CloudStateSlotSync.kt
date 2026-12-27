@@ -768,6 +768,7 @@ internal class ManualStateSync(
                 index.addKnownManual(core, stem, p.sha, clock())
                 index.setSlotBases(core, stem, index.slotBases(core, stem) + (p.slot to p.sha))
                 report.manualPulled.add(game.title)
+                log("cloud: downloaded a manual save state of ${game.title}")
             } catch (e: Exception) {
                 report.fail("${game.title}: manual save state not put in place (${e.javaClass.simpleName})")
                 not("not put in place (${e.javaClass.simpleName})")
@@ -1092,6 +1093,7 @@ internal class ManualStateSync(
             if (metaPut is DavOk && (rom ?: RomIdentity.NONE) == RomIdentity.NONE) index.addNoRom(core, stem, sha)
             index.addKnownManual(core, stem, sha, clock())
             report.manualPushed.add(game.title)
+            log("cloud: uploaded a manual save state of ${game.title}")
             return true
         } catch (e: IOException) {
             report.fail("${game.title}: manual save state: ${e.javaClass.simpleName}")

@@ -12,13 +12,18 @@ import fyi.slot.konkr.sync.RequestPart
 import fyi.slot.konkr.sync.RomPart
 import fyi.slot.konkr.sync.SavesPart
 import fyi.slot.konkr.sync.SyncActivity
+import fyi.slot.konkr.sync.SyncDetails
+import fyi.slot.konkr.sync.SyncDetailsPage
 import fyi.slot.konkr.sync.SyncNowPages
 import fyi.slot.konkr.sync.SyncNowParts
 import fyi.slot.konkr.sync.SyncNowRefusal
 import fyi.slot.konkr.sync.SyncNowRun
 import fyi.slot.konkr.sync.SyncNowState
 import fyi.slot.konkr.sync.SyncNowText
+import fyi.slot.konkr.sync.SyncSource
 import fyi.slot.konkr.sync.SyncText
+import fyi.slot.konkr.SlotLog as Log
+import fyi.slot.konkr.ui.PageNav
 import fyi.slot.konkr.ui.SlotNotice
 import fyi.slot.konkr.ui.SlotPage
 import fyi.slot.konkr.ui.SlotPageHost
@@ -73,14 +78,19 @@ internal class SyncNowUi(
         }
     })
 
+    /** DETAILS, while it is open. */
+    private var details: SlotPage? = null
+
     private val ticker = object : Runnable {
         override fun run() {
             val h = host ?: return
             if (!alive() || !h.isShowing) return
+            val below = details
+            val reading = below != null && h.isCurrent(below)
             val shown = page
-            if (shown != null && h.isCurrent(shown)) h.update()
+            if (reading || (shown != null && h.isCurrent(shown))) h.update()
             // once more after the run, so that the count of DIDN'T SYNC catches up
-            if (this@SyncNowUi.run.running) uiHandler.postDelayed(this, 1_000L)
+            if (reading || this@SyncNowUi.run.running) uiHandler.postDelayed(this, 1_000L)
         }
     }
 
@@ -91,6 +101,13 @@ internal class SyncNowUi(
             host?.update()
         }
         override fun problems() = cloudUi.showProblems()
+        override fun details(nav: PageNav) {
+            cloudUi.recount() // the list of what is still to be sent, counted off the UI thread
+            val p = SyncDetailsPage.page(::facts)
+            details = p
+            nav.open(p)
+            tick()
+        }
     }
 
     /** UI action 67: the page, with a run started at once (the one that is going on already, when there is one). */
@@ -107,8 +124,30 @@ internal class SyncNowUi(
     private fun start() {
         run.start()
         host?.update()
+        tick()
+    }
+
+    private fun tick() {
         uiHandler.removeCallbacks(ticker)
         uiHandler.postDelayed(ticker, 1_000L)
+    }
+
+    /** For DETAILS, from memory only: it is read every second on the UI thread. */
+    private fun facts(): SyncDetails {
+        val context = activity.applicationContext
+        val prefs = cloudUi.prefs
+        return SyncDetails(
+            cloudWork = SyncActivity.current(SyncSource.CLOUD)?.let { SyncText.line(it) },
+            checkingRoms = RomRuntime.checking.get() > 0,
+            live = RomRuntime.live.get(),
+            wait = RomRuntime.waitReason(context),
+            playing = isPlaying(),
+            running = run.running,
+            queue = RomRuntime.queue(context).snapshot(),
+            uploads = cloudUi.pendingUploads(),
+            log = Log.recent.newestFirst(),
+            secrets = prefs.logSecrets() + prefs.url + prefs.user,
+        )
     }
 
     private fun view(): SyncNowPages.View = SyncNowPages.View(

@@ -81,6 +81,7 @@ Android's toasts can't be replaced, timed by length or kept until seen. slot has
 | `K/ui/SlotPrompt.kt`, `K/SlotModalDialog.kt` | the text entry; the window class, which also draws the Server Library's confirmations |
 | `K/ui/SlotNotice.kt`, `SlotNoticeBanner.kt` | the notice model and queue; the plate at the top of the front window |
 | `K/sync/SyncNow.kt`, `K/sync/android/SyncNowUi.kt` | MENU > Sync Now: the line, the page and the run (pure), and its Android side |
+| `K/sync/SyncDetails.kt` | Sync Now > DETAILS: now, queued and recent log lines; a page of text with no rows |
 | `K/ui/MenuNative.kt`, `R/menu_native.rs` | `palette()` and `textFace(text, kind, scale)` over JNI |
 | `K/roms/RomPages.kt`, `K/saves/SavePages.kt`, `K/saves/cloud/CloudPages.kt`, `K/ui/ShellPages.kt` | the pages, with a test file each |
 

@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.DocumentsContract
 import androidx.core.content.FileProvider
 import fyi.slot.konkr.saves.cloud.Redact
+import fyi.slot.konkr.sync.LogRing
 import java.io.File
 
 /**
@@ -37,6 +38,17 @@ internal object SlotLog {
     /** The subfolder of the chosen save folder the copies go to. */
     const val FOLDER = "logs"
 
+    /** The last lines of cloud and ROM sync, redacted, for Sync Now > DETAILS: no file is read for them. */
+    val recent = LogRing()
+
+    private fun remember(priority: Int, tag: String?, message: String?, error: Throwable?) {
+        if (priority < android.util.Log.INFO || tag !in LogRing.TAGS) return
+        try {
+            val text = listOfNotNull(message, error?.let { Redact.throwable(it, secrets) }).joinToString(": ")
+            recent.add(tag, System.currentTimeMillis(), scrub(text))
+        } catch (_: Throwable) {}
+    }
+
     /** Set once MainActivity has loaded the native library. */
     @Volatile private var native = false
 
@@ -63,6 +75,7 @@ internal object SlotLog {
     }
 
     private fun toFile(priority: Int, tag: String?, message: String?, error: Throwable?) {
+        remember(priority, tag, message, error)
         if (!native) return
         try {
             val text = buildString {

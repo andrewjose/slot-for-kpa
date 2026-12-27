@@ -641,6 +641,9 @@ message from your PC (a debug report, a request for a game) is added when there 
   or undone.
 - **B** leaves the page and the sync goes on; a short message gives the result when it ends.
 - **SYNC AGAIN** runs it once more. **DIDN'T SYNC** appears when something needs your attention.
+- **DETAILS** (test25), while it runs and after, shows what slot is doing now (or why nothing moves), what is still
+  queued, and the last sync lines of the log. It updates about once a second and changes nothing. Up and down scroll,
+  **B** goes back. The server, your user name and your password are never shown there.
 - **Up to date** is said only when everything was looked at and nothing is left over. If save states are on and could
   not be looked at, or something went to Didn't Sync, the line says so. A download or upload of a game that failed
   gives `ROMs: N failed, see Transfers` until you retry or clear it. If nothing moved but something will be tried again
@@ -676,6 +679,11 @@ results into one sentence.
 - **Cancel is cooperative.** It sets a flag that the next step checks, and stops the cloud save run through its usual
   cancel. A library listing already being read finishes, but starts no download.
 
+**DETAILS** (test25) is a window onto the two jobs, like a status endpoint: it reads what is already in memory (the
+current task, the transfer queue, the list of unsent saves and a short ring buffer of log lines) and never reads a
+file. The log lines are redacted before they enter the buffer and again when shown, because a failure message from the
+network layer can contain the server's name.
+
 The line is at most 96 characters on two lines. When the three parts do not fit, the PC-request part is dropped.
 
 ### 14.3 Deep technical
@@ -688,7 +696,19 @@ mark is drawn only when About is scrolled on screen (`scroll_offset == 1`). `Mai
 
 **Pure part** (`sync/SyncNow.kt`): `SavesPart`, `RomPart`, `RequestPart`, `SyncNowRefusal`, `SyncNowState`,
 `SyncNowText` (`MAX = 96`), `SyncNowRun` (the coordinator, over the `SyncNowParts` port), `SyncNowPages` (page id
-`sync-now`, at most four rows). **Android side** (`sync/android/SyncNowUi.kt`): re-renders once a second while running.
+`sync-now`, at most four rows: SYNC AGAIN, DIDN'T SYNC, DETAILS, CLOSE; the SYNCING pulse row went in test25, the
+`Running` value says it). **Android side** (`sync/android/SyncNowUi.kt`): re-renders once a second while running, and
+while DETAILS is open.
+
+**DETAILS** (test25, `sync/SyncDetails.kt`, page id `sync-details`): a `body()` page without rows, so up and down
+scroll it. NOW is the cloud line of `SyncActivity`, then `RomRuntime.live` (file, percent, n of m) or the reason from
+`RomRuntime.waitReason`. QUEUED is `CloudUi.pendingUploads()` (unsent save marks and unsent eject states, as last
+counted by `countOwed`; opening the page asks for a recount; manual save states are not listed), then `RomQueue` items
+that are not `DONE`, failed ones last; 20 lines, then `and N more`. RECENT is `SlotLog.recent` (`LogRing`, 15 lines):
+INFO and above of the tags in `LogRing.TAGS`, so it works with the Debug Log off and starts empty with each app
+process. `SyncDetailsText.clean` removes URLs, IP addresses, the password, the server's name and the user (names of one
+or two letters are not replaced). New log lines per finished transfer: `cloud: uploaded|downloaded <file>` (saves),
+`... the save state of <game>`, `... a manual save state of <game>`, and `RomQueueRunner`'s `uploaded|downloaded <file>`.
 
 | Step | Call | Notes |
 |---|---|---|
@@ -721,7 +741,7 @@ in `enqueue`, by Retry and Resume (every queued file of that game) and by the Se
 `CHARGING`, picks and continues only those files, then returns `WAITING`. Pause and a running game hold them too.
 `RomQueueRunner` drops the marks when its run ends.
 
-**Tests:** `sync/SavesTallyTest`, `roms/RomTransferTest`, `sync/SyncNowTextTest`, `SyncNowPagesTest`, `SyncNowRunTest`, `ui/MenuPathsTest`, Rust
+**Tests:** `sync/SavesTallyTest`, `roms/RomTransferTest`, `sync/SyncNowTextTest`, `SyncNowPagesTest`, `SyncNowRunTest`, `SyncDetailsTest`, `ui/MenuPathsTest`, Rust
 `runtime/ui_feedback_tests.rs`. `SyncNowUi`, `CloudUi.syncForAll` and `RomUi.syncNowPart` are Android glue with no
 JVM test.
 

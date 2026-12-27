@@ -3332,6 +3332,7 @@ internal class CloudStates(
             index.setSnapshot(core, stem, if (look == Look.SNAPSHOT) sha else null)
             memory { lastRemote[id(game)] = sha }
             report.pushed.add(game.title)
+            log("cloud: uploaded the save state of ${game.title}")
             if (look == Look.SNAPSHOT || !isPlaying()) putPicture(game, sha)
             return true
         } catch (e: IOException) {
@@ -3814,6 +3815,7 @@ internal class CloudStates(
             }
             clearWaiting(game)
             report.pulled.add(game.title)
+            log("cloud: downloaded the save state of ${game.title}")
             return true
         } catch (e: Exception) {
             report.fail("${game.title}: the cloud state was not put in place (${e.javaClass.simpleName})")

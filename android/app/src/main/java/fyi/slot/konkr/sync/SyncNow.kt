@@ -4,6 +4,7 @@ import fyi.slot.konkr.roms.RomWait
 import fyi.slot.konkr.saves.cloud.ReachCause
 import fyi.slot.konkr.ui.PageContent
 import fyi.slot.konkr.ui.PageKey
+import fyi.slot.konkr.ui.PageNav
 import fyi.slot.konkr.ui.SlotPage
 
 /*
@@ -239,15 +240,16 @@ internal object SyncNowPages {
         fun sync()
         fun cancel()
         fun problems()
+        fun details(nav: PageNav)
     }
 
     fun page(view: () -> View, act: Actions) = SlotPage.question(ID, "SYNC NOW") {
         val v = view()
         // no row has a note of its own, so this one stays under the title
         note(v.line)
-        if (v.running) busy("SYNCING")
         action("SYNC AGAIN", value = if (v.running) "Running" else null, key = "sync") { if (!v.running) act.sync() }
         if (v.didntSync > 0) nav("DIDN'T SYNC", count = v.didntSync) { close(); act.problems() }
+        nav("DETAILS") { act.details(this) }
         action("CLOSE") { close() }
         start("sync")
         if (v.running) legend(PageKey.X, "Cancel Sync") { act.cancel() }
