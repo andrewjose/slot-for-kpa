@@ -98,6 +98,7 @@ import fyi.slot.konkr.saves.cloud.StateReport
 import fyi.slot.konkr.saves.cloud.StorageCheck
 import fyi.slot.konkr.saves.cloud.SyncMode
 import fyi.slot.konkr.saves.cloud.SyncOutcome
+import fyi.slot.konkr.saves.cloud.SyncTiming
 import fyi.slot.konkr.saves.cloud.SyncReport
 import fyi.slot.konkr.saves.cloud.SyncTimeouts
 import fyi.slot.konkr.saves.cloud.TrackedDav
@@ -509,6 +510,7 @@ internal class CloudUi(
             onFirstSync = { prefs.firstSyncDone = it },
             known = known,
             stateSides = { game, askServer -> states.sides(game, askServer) },
+            timing = { Log.i(SyncTiming.TAG, it) },
         )
         val events = CloudEvents(
             sync,
@@ -2564,9 +2566,29 @@ internal class CloudUi(
             over(untilNext, false)
             return true
         }
+        // For SYNC_RUN in the Debug Log ([SyncTiming]): written only when the saves started.
+        val began = System.nanoTime()
+        fun since(mark: Long) = (System.nanoTime() - mark) / 1_000_000L
+        var libraryMs = 0L
+        var beforeMs = 0L
+        var savesMs = 0L
+        var savesTries = 0
+        var waitMs = 0L
+        var statesMs = 0L
+        fun closeRun(result: AutoSyncPolicy.Result, moved: Boolean, whole: Boolean) {
+            if (savesTries > 0) {
+                Log.i(SyncTiming.TAG, SyncTiming.run(whole, since(began), libraryMs, beforeMs, savesMs, savesTries, waitMs, statesMs))
+            }
+            over(result, moved)
+        }
         listing {
+            var mark = System.nanoTime()
             noteDeviceName(e.dav)
+            beforeMs = since(mark)
+            mark = System.nanoTime()
             val library = libraryNow()
+            libraryMs = since(mark)
+            mark = System.nanoTime()
             val wanted = getWanted(e, library)
             if (!prefs.automatic) { // MANUAL, or switched while this waited: only that list goes on by itself
                 over(wanted, false)
@@ -2574,9 +2596,18 @@ internal class CloudUi(
             }
             val first = e.sync.isFirstSync()
             if (first || full) checkStorageOnce(e.dav)
-            fun saves(): SyncOutcome = CloudStatusHub.machine.tracked({ null }) {
-                // T2: the first sync by itself moves only what is missing on one side; what differs becomes a question.
-                if (first || full) e.sync.syncAll(library, confirmedFirstSync = first) else e.sync.syncChanged(library)
+            beforeMs += since(mark)
+            fun saves(): SyncOutcome {
+                val from = System.nanoTime()
+                savesTries++
+                try {
+                    return CloudStatusHub.machine.tracked({ null }) {
+                        // T2: the first sync by itself moves only what is missing on one side; what differs becomes a question.
+                        if (first || full) e.sync.syncAll(library, confirmedFirstSync = first) else e.sync.syncChanged(library)
+                    }
+                } finally {
+                    savesMs += since(from)
+                }
             }
             var outcome = saves()
             val silent = (outcome as? SyncOutcome.Unreachable)?.failure
@@ -2587,7 +2618,12 @@ internal class CloudUi(
                     val wasUp = networks().any { it.vpn }
                     val asked = askTailscale(cause)
                     sayReach(cause, asked)
-                    if (asked && tunnelUp(wasUp)) outcome = saves()
+                    if (asked) {
+                        val from = System.nanoTime()
+                        val up = tunnelUp(wasUp)
+                        waitMs = since(from)
+                        if (up) outcome = saves()
+                    }
                 }
             }
             val stopped = CancelScope.stopped()
@@ -2596,7 +2632,7 @@ internal class CloudUi(
             if (report == null) {
                 val failure = (outcome as? SyncOutcome.Unreachable)?.failure
                 if (failure != null && stopped == null) noServer(failure)
-                over(result, false)
+                closeRun(result, false, first || full)
                 return true
             }
             val lost = report.failure
@@ -2609,17 +2645,19 @@ internal class CloudUi(
                 // M9: the saves went through and no time was left for the states: the run goes on, it is not done.
                 val skipped = states.enabled && result != AutoSyncPolicy.Result.BUSY && report.stopped == null
                 if (skipped) CloudStatusHub.machine.statesSkipped()
-                over(if (skipped) AutoResults.worse(result, AutoResults.stopped(stopped ?: CancelToken.Reason.TIMED_OUT)) else result, moved)
+                closeRun(if (skipped) AutoResults.worse(result, AutoResults.stopped(stopped ?: CancelToken.Reason.TIMED_OUT)) else result, moved, first || full)
                 return true
             }
+            val statesFrom = System.nanoTime()
             states.follow(library, full || first, report.touched.toSet()) { r ->
+                statesMs = since(statesFrom)
                 stateAway(r)
                 val both = AutoResults.worse(result, AutoResults.of(r, online))
                 try {
                     if (r != null && !first) CloudNotices.newStateQuestions(r)?.let { toast(it, always = true) }
                     if (both == AutoSyncPolicy.Result.OK) wentThrough(report, first)
                 } finally {
-                    over(both, moved || r?.progressed == true)
+                    closeRun(both, moved || r?.progressed == true, first || full)
                 }
             }
         }

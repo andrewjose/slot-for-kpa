@@ -362,7 +362,7 @@ internal class SlotTableFile(val read: SlotTableRead, val etag: String?)
  * and the report; every call here happens under that lock.
  */
 internal class ManualStateSync(
-    private val dav: WebDavApi,
+    private val server: WebDavApi,
     private val index: StateIndex,
     private val local: LocalSlotStates,
     private val localIo: LocalIo,
@@ -377,6 +377,16 @@ internal class ManualStateSync(
     /** Server time minus device time (ms), null = unknown. */
     private val clockSkewMs: () -> Long? = { null },
 ) {
+    /** Set by [CloudStates] for the length of a pass, for its timing line. */
+    @Volatile var timer: PassTimer? = null
+
+    private val dav: WebDavApi get() = timer?.let { TimedDav(server, it) } ?: server
+
+    private fun <T> timed(kind: PassTimer.Kind, block: () -> T): T {
+        val t = timer ?: return block()
+        return t.time(kind, block)
+    }
+
     private val transfer: WebDavApi get() = dav.withTimeouts(StateLimits.TRANSFER)
 
     /** One manual slot file with its content hash (null: it could not be read, or is too large). */
@@ -527,7 +537,7 @@ internal class ManualStateSync(
             // (the same file name can be a hack, a translation or another region). Sidecars from before the
             // identity existed, and an unreadable ROM, never pull.
             // Hashing a ROM can take seconds: it runs here on the network thread (never on the game loader) and stops with the run.
-            rom = local.romIdentity(game)
+            rom = timed(PassTimer.Kind.ROM) { local.romIdentity(game) }
             var there = read(listing)
             completeSidecars(there)
             // Not listed: there was none when the run began. Should there be one by now, creating it fails and it is read then.
@@ -873,7 +883,7 @@ internal class ManualStateSync(
     private fun hashLocals(game: LibraryGame, report: StateReport, needs: MutableList<StateNeed>, out: MutableMap<Int, Local>): Boolean {
         if (isPlaying()) return false
         val here = try {
-            localIo.call { if (isPlaying()) null else local.slots(game) } ?: return false
+            localIo.call { if (isPlaying()) null else timed(PassTimer.Kind.SLOTS) { local.slots(game) } } ?: return false
         } catch (e: IOException) {
             report.fail("${game.title}: its manual save states could not be listed (${e.message ?: e.javaClass.simpleName})")
             return false
@@ -895,8 +905,10 @@ internal class ManualStateSync(
             } else {
                 val tmp = tempFile("mhash")
                 try {
-                    if (!localIo.call { local.copyTo(game, slot.suffix, tmp) }) throw IOException("gone")
-                    CloudStates.sha256Of(tmp).also {
+                    val read = timed(PassTimer.Kind.HASH) {
+                        if (localIo.call { local.copyTo(game, slot.suffix, tmp) }) CloudStates.sha256Of(tmp) else null
+                    } ?: throw IOException("gone")
+                    read.also {
                         index.setSlotHash(game.core, game.saveStem, slot.suffix, StateIndex.SlotHash(slot.size, slot.mtime, it))
                     }
                 } catch (e: IOException) {

@@ -33,6 +33,7 @@ class CloudStatesRunTest {
         var enabled = true
         var now = 50_000L
         var lateNanos = 0L
+        val lines = ArrayList<String>()
 
         /** Jobs for the game loader, and those asked for while a launch waits. */
         var jobs = 0
@@ -56,6 +57,7 @@ class CloudStatesRunTest {
             states = CloudStates(
                 dav, index, local, io, File(home, "work"), { name }, "v", isPlaying = { playing }, enabled = { enabled }, clock = { now },
                 nanoClock = { System.nanoTime() + lateNanos }, clockSkewMs = { skewMs }, manualLocal = if (withManual) manual else null, saveHold = { hold() },
+                timing = { lines.add(it) },
             )
         }
 
@@ -75,6 +77,27 @@ class CloudStatesRunTest {
         fun light(vararg g: LibraryGame, touched: Set<LibraryGame> = emptySet()) = states.syncChanged(LibraryIndex(g.toList()), touched)
         fun full(vararg g: LibraryGame) = states.syncAll(LibraryIndex(g.toList()), automatic = true)
         fun check(g: LibraryGame) = states.checkLaunch(g, true, 0L)
+    }
+
+    // -- the timing line (test25) ------------------------------------------------------------------
+
+    @Test fun oneTimingLinePerPassWithNothingButNumbersInIt() {
+        val dav = StateFakeDav()
+        val a = Device(dav, "A", withManual = true)
+        val games = listOf("Zelda", "Metroid", "Advance Wars").map { game(it) }.toTypedArray()
+        for (g in games) a.eject(g, "T-${g.saveStem}")
+        a.lines.clear()
+        a.full(*games)
+        val line = a.lines.single()
+        assertTrue(line, line.startsWith("STATES_PASS full=1 games=3 "))
+        assertTrue(line, line.endsWith(" done=1 left=0"))
+        assertTrue(line, Regex("STATES_PASS( [a-z_]+=[0-9]+(/[0-9]+)?)+").matches(line))
+        dav.afterList = { a.playing = true }
+        a.lines.clear()
+        a.full(*games)
+        val cut = a.lines.single()
+        assertTrue(cut, " done=0 " in cut)
+        assertFalse(cut, cut.endsWith(" left=0"))
     }
 
     // -- ST3 -------------------------------------------------------------------------------------

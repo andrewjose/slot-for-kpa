@@ -784,6 +784,8 @@ internal class CloudSync(
      * request is needed then. It must not take the state engine's lock. The default says neither.
      */
     private val stateSides: (game: LibraryGame, askServer: Boolean) -> StateSides = { _, _ -> StateSides.NEITHER },
+    /** The timing line of each full or light run ([SyncTiming]), for the Debug Log. */
+    private val timing: (String) -> Unit = {},
 ) {
     private val lock = ReentrantLock()
 
@@ -2227,8 +2229,15 @@ internal class CloudSync(
      * One sync run: its client, its report and a per-run cache of local folder listings. [snapshot]: a game is
      * loaded but asleep ([pushSnapshot]).
      */
-    private class Run(val dav: WebDavApi, val forLaunch: Boolean, val snapshot: Boolean = false) {
+    private class Run(client: WebDavApi, val forLaunch: Boolean, val snapshot: Boolean = false) {
         val report = SyncReport()
+
+        /** For the timing line; only [runAll] writes one. */
+        val timer = PassTimer()
+        val dav: WebDavApi = TimedDav(client, timer)
+        var cores = 0
+        var left = 0
+        var complete = false
 
         /** For the first-sync flag: core folders gone through to the end, and whether any was not. */
         var coresHandled = 0
@@ -2342,7 +2351,7 @@ internal class CloudSync(
             val entry = run.localEntries(location)[key.fileName]
             if (entry != null && !entry.isDir && entry.size > 0) {
                 if (entry.size > SaveKinds.MAX_SAVE) return LocalRead.TooBig
-                val bytes = location.store.read(location.path(key))
+                val bytes = run.timer.time(PassTimer.Kind.READ) { location.store.read(location.path(key)) }
                 if (bytes != null && bytes.isNotEmpty() && !cutOff(location, key, bytes)) {
                     return LocalRead.Present(LocalCopy(bytes, sha256Hex(bytes), entry.mtime))
                 }
@@ -3273,10 +3282,14 @@ internal class CloudSync(
      * Every library game against one listing per core folder. [changedOnly] ([syncChanged]): no listing of the
      * root (a missing core folder lists as empty), and a game nothing points at is not looked at.
      */
-    private fun runAll(library: LibraryIndex, run: Run, changedOnly: Boolean = false): SyncOutcome = try {
-        lookAtAll(library, run, changedOnly)
-    } finally {
-        index.flushRoots()
+    private fun runAll(library: LibraryIndex, run: Run, changedOnly: Boolean = false): SyncOutcome {
+        val began = run.timer.mark()
+        return try {
+            lookAtAll(library, run, changedOnly)
+        } finally {
+            index.flushRoots()
+            timing(SyncTiming.saves(!changedOnly, run.games, run.cores, run.timer.since(began), run.complete, run.left, run.timer))
+        }
     }
 
     private fun lookAtAll(library: LibraryIndex, run: Run, changedOnly: Boolean): SyncOutcome {
@@ -3292,6 +3305,7 @@ internal class CloudSync(
         val groups = syncableGames(library).groupBy { it.core }
         var remaining = groups.values.sumOf { it.size }
         run.games = remaining
+        run.cores = groups.size
         for ((core, games) in groups) {
             CancelScope.stopped()?.let { return stopRun(run, it, remaining) }
             val listing: Map<String, DavEntry> = if (remoteCores == null || core in remoteCores) {
@@ -3299,7 +3313,10 @@ internal class CloudSync(
                     is DavOk -> l.value
                     is DavFailure -> {
                         // With no root listing, the first request tells whether the server is there at all.
-                        if (changedOnly && !listed && serverGone(l)) return SyncOutcome.Unreachable(l)
+                        if (changedOnly && !listed && serverGone(l)) {
+                            run.left = remaining
+                            return SyncOutcome.Unreachable(l)
+                        }
                         run.error("$core: $l", l)
                         CancelScope.stopped()?.let { return stopRun(run, it, remaining) } // H4: cut off, not failed
                         run.coresFailed++
@@ -3321,6 +3338,7 @@ internal class CloudSync(
                 CancelScope.stopped()?.let { return stopRun(run, it, remaining) }
                 remaining--
                 if (isPlaying()) {
+                    run.left = remaining + 1
                     run.gameStarted = true
                     run.error("a game started; the sync stopped")
                     return SyncOutcome.Done(run.report)
@@ -3346,7 +3364,10 @@ internal class CloudSync(
                     execute(plan, run, attempt = 0)
                     afterGame(game, run, before, exits)
                 }
-                if (run.gameStarted) return SyncOutcome.Done(run.report) // this game is not done: nor is its core
+                if (run.gameStarted) { // this game is not done: nor is its core
+                    run.left = remaining + 1
+                    return SyncOutcome.Done(run.report)
+                }
                 // H4: the stop may have cut this game's own request, and it may be the last one.
                 if (run.report.problems > before) CancelScope.stopped()?.let { return stopRun(run, it, remaining + 1) }
             }
@@ -3354,6 +3375,7 @@ internal class CloudSync(
         }
         // H4: every game had its turn, but what follows (the states) has not: no run that went through.
         CancelScope.stopped()?.let { return stopRun(run, it, 0) }
+        run.complete = true
         return SyncOutcome.Done(run.report)
     }
 
@@ -3379,6 +3401,7 @@ internal class CloudSync(
     private fun stopRun(run: Run, reason: CancelToken.Reason, remaining: Int): SyncOutcome {
         run.report.stopped = reason
         run.report.left = remaining
+        run.left = remaining
         run.report.timeoutMs = CancelScope.current()?.timeoutMs ?: 0L
         return SyncOutcome.Done(run.report)
     }

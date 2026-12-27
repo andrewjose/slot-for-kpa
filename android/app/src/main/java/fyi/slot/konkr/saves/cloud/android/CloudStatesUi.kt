@@ -61,6 +61,7 @@ import fyi.slot.konkr.saves.cloud.StateReplace
 import fyi.slot.konkr.saves.cloud.StateReport
 import fyi.slot.konkr.saves.cloud.StateSides
 import fyi.slot.konkr.saves.cloud.StateTake
+import fyi.slot.konkr.saves.cloud.SyncTiming
 import fyi.slot.konkr.saves.cloud.WebDavApi
 import java.io.File
 import java.io.FileInputStream
@@ -657,6 +658,7 @@ internal class CloudStatesUi(
             otherCores = { g -> (Systems.coreFoldersFor(g.platform) - g.core).toList() },
             deviceTag = { deviceTag },
             saveSynced = { g -> sync.saveSynced(g) },
+            timing = { Log.i(SyncTiming.TAG, it) },
         )
         engine = dav to states
         return states
