@@ -467,3 +467,72 @@ be up to 60 s old, so a change made in that window is seen by the next run.
 
 **Tests:** `StateDecideTest`, `CloudStatesTest`, `CloudStatesRunTest`, `AutoSyncPolicyTest`, `SyncProblemsTest`,
 `RealServerTest` (against the real `save_server.py`).
+
+## 10. A faster state sync after wake (3.3.0-test25)
+
+Not tried on a device. No time was measured; the causes below are read from the code and from one log.
+
+### 10.1 Plain language
+
+After waking the device, slot. checked your games' save and state files one by one before it could say "up to date".
+On one library of 87 games the log showed about 20 to 30 seconds of that. slot. now looks at each state folder once,
+and only opens a game's files when there may be something to do. Nothing about what is sent or fetched has changed.
+The Debug Log now says how long each part of a sync took.
+
+A state file that you change **outside slot.** (a file manager, another app) while a sync runs may be noticed one sync
+later.
+
+### 10.2 Engineer level
+
+On Android, a folder the user picked is reached through the Storage Access Framework: every file lookup is a call into
+another process, much slower than a `stat`. A full state pass made about 14 to 17 such calls per game, and read each
+save file twice, to conclude "nothing to do".
+
+- **Do not read what cannot change the answer.** The save file only matters when something may be sent or fetched. With
+  no state on either side, or the same state on both, it is no longer read.
+- **One directory listing instead of many lookups.** A pass lists each `<states folder>/<Core>/` once. This is a cache,
+  and it may be stale, so it has one rule: **it may only ever answer "nothing to do"**. Any game that might need an
+  upload, a download, a question or a deletion note is read file by file, as before, and those decisions are made on
+  that fresh read. Uploads stay conditional.
+- **Invalidation.** A counter (an epoch) goes up whenever something here may change a state file: an eject, a restore, a
+  download put in place, a slot move. A listing made before the last change, or more than 30 s ago, is not used.
+- **The unplugged-card trap.** A removed SD card answers "no such file" for everything, which would look like "no
+  states". The root folder is checked before and after a listing; if either check fails there is no survey.
+- **Only where listings are trustworthy.** Only Android's own storage provider (internal storage and SD cards). Cloud
+  and third-party providers are read file by file as before.
+
+The trade-off: a change made behind slot.'s back between the listing and a game's turn is seen by the next pass. The
+same change made one second after the game's turn was already seen only by the next pass.
+
+### 10.3 Deep technical
+
+**Lazy save** (`saves/cloud/CloudStates.kt`). `StateDecide.withoutSave(local, remotePresent, remote)` returns `NOTHING`
+(no state on either side) or `RECORD_BASE` (same sha on both, both within `MAX_STATE_BYTES`), else null; `judge()` uses
+it before `decide`. `save` in `lookAt` is a `lazy` value; `leftKind` is not called for those two actions, so it is not
+forced. `ManualStateSync.sync` takes `saveLater`; `push` asks for it before the slot file is copied or anything is
+sent, and returns null (nothing uploaded) when a launch is in the way, so a sidecar never says `none` for that reason.
+
+**Survey.** `saves/FolderSurvey.kt` answers `Unknown`, `Absent` or `File(size, mtime)` for a name. A folder, size <= 0,
+two matching entries, or a name differing only by case are `Unknown`. `saves/cloud/StatesSurvey.kt` (`ListedStates`)
+gives no answer when a state replacement (`replaceOpen`) or a slot change (`changeOpen`) was cut off.
+`saves/cloud/android/AndroidStatesSurvey.kt` groups games by store (`SafSaveStore.listsWhole`), lists on the game
+loader, and reads `place`, `replaceOpen` and `changeOpen` there too, so the answers touch nothing later.
+
+**Engine.** `runLocked` takes a survey when first needed: at least `SURVEY_MIN_GAMES` (8) games of work, at most
+`SURVEY_TAKES` (4) per pass, fresh for `SURVEY_FRESH_MS` (30 000 ms) while `localEpoch` is unchanged. The epoch is read
+before the listing. It is bumped by `noteEject`, `noteLaunch`, `forget`, `pushAfterExit`, `pushSnapshot`, `pullFor`,
+`takeNewer`, `acceptOffer`, `noteRestored`, `noteUndone`, `resolveQuestion`, `takeCloud`, `answerSlot`,
+`pullStateCopy`, `retire`, `install`, and before every slot install, replace or move in `ManualStateSync`.
+
+| Settled from a survey | Conditions |
+|---|---|
+| Eject: no state on either side (`idleLocal`) | `Look.RUN`; not unsent, no pending upload; listing fresh; survey `Absent` and server `Absent` |
+| Eject: same state on both, recorded | as above; sidecar cached and describes the listed file; remembered hash matches the listed size and time (time > 0); `meta.sha256`, hash and base agree; base ETag = listed ETag |
+| Manual slots: none (`idleSlots`) | all ten `Absent`; uploads allowed; no answers to carry out; not unsent; no manual objects on the server; **no slot bases** (so `noteDeleted` records nothing); **same place** as last seen (so `slotsAt` forgets nothing) |
+
+`idleLocal` hands the server side it used to `lookAt`, which does not ask the listing again: were the listing to turn
+60 s old in between, a survey's local side would be judged against a fresh server one. (This closes a gap in the spec.)
+
+**Not changed, and open.** The save pass still reads every save file in a full run (`CloudSync.readLocal`). The
+`SAVES_PASS read=` figure of the next log says whether that is worth changing (spec section 9). The second full pass
+after an interrupted one stays as it is. Timing lines: [debug-log.md](debug-log.md), section 4.

@@ -747,3 +747,15 @@ JVM test.
 
 **Known limits.** From reading the code, not from a device: the marks are in memory, so after slot is killed the
 remaining files keep to Wi-Fi Only (as before). The PC's requests are acted on as they are every minute.
+
+## 15. Timing of a save sync (3.3.0-test25)
+
+**Plain.** The Debug Log now notes how long a save sync took and where the time went. Nothing about the sync changed.
+
+**Engineer.** Each full or light run writes one `SAVES_PASS` line: how many server folder listings, how many save files
+were read from the device, and how many other requests, each with its total time. A full run still reads every save
+file; that line is what will say whether skipping unchanged ones is worth its risk.
+
+**Deep.** `saves/cloud/SyncTiming.kt`: `PassTimer`, `SyncTiming.saves`, `TimedDav`. `CloudSync.Run` carries the timer and
+wraps its client; `readLocal` counts `READ` when it calls `location.store.read`; `runAll` writes the line in a
+`finally`. Launch checks, `syncGame` and `pushSnapshot` write none. Fields: [debug-log.md](debug-log.md), section 4.
