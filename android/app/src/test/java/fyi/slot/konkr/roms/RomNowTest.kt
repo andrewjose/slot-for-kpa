@@ -80,4 +80,20 @@ class RomNowTest {
             assert(s.length <= SyncText.MAX) { s }
         }
     }
+
+    @Test fun anEmptyQueueThatCouldNotBeCheckedIsNotUpToDate() {
+        fun now(paused: Boolean = false, wait: RomWait? = null, recent: Boolean = false) =
+            RomNow.line(null, RomLive(), RomWork(RomWorkState.NONE), paused, true, wait, recent)
+        assertEquals("ROM Sync is paused", now(paused = true, recent = true))
+        assertEquals("Waiting for Wi-Fi", now(wait = RomWait.WIFI))
+        assertEquals("Waiting for the charger", now(wait = RomWait.CHARGING))
+        // checked a moment ago on the same mobile data: what it says still holds
+        assertEquals(SyncText.UP_TO_DATE, now(wait = RomWait.WIFI, recent = true))
+    }
+
+    @Test fun recentIsUnderTenMinutes() {
+        assertEquals(false, RomNow.recent(null, 1_000_000L))
+        assertEquals(true, RomNow.recent(1_000_000L, 1_000_000L + 599_999L))
+        assertEquals(false, RomNow.recent(1_000_000L, 1_000_000L + 600_000L))
+    }
 }

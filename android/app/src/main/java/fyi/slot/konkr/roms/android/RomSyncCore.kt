@@ -710,7 +710,7 @@ internal class RomSyncCore(context: Context) : RomRequestHost {
             rows.add(RomSystemRow(d, prefs.mode(d), units, here, newHere, known))
         }
         val line = if (RomRuntime.romRoots(ctx).isEmpty()) RomUiText.NO_FOLDER_LINE
-            else if (cache == null) "No server list yet. Tap Check Now."
+            else if (cache == null) "No server list yet. Press Sync Now."
             else "Server list from " + cache.fetched.substringBefore('T') + (if (data != null && !data.complete) " (server is still checking its files; new-here counts wait)" else "")
         return RomPageData(rows, removed.paths.size, localOnly.paths.size, processor()?.pendingConfirmations() ?: emptyList(), line,
             device?.notes.orEmpty(), prefs.needsYou)

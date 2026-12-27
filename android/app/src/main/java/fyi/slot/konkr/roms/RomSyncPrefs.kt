@@ -169,7 +169,7 @@ internal class RomSyncPrefs(private val store: KeyValueStore, private val sets: 
             (nowMs + RomPushSnooze.MS).toString() + ":" + RomPushSnooze.fileSet(ask.files))
     }
 
-    /** The questions Check Now may raise: those not snoozed by "Not now". */
+    /** The questions Sync Now may raise: those not snoozed by "Not now". */
     fun dueAsks(asks: List<RomFirstPush>, nowMs: Long): List<RomFirstPush> =
         asks.filter { !RomPushSnooze.holds(pushSnooze(it.system), it.files, nowMs) }
 }

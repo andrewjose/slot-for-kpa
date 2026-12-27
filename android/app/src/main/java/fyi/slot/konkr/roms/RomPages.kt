@@ -70,7 +70,7 @@ internal object RomPages {
         }
         action(RomUiText.pauseLabel(act.userPaused()), key = "pause") { act.togglePause() }
         // The row stays while the check runs (the cursor stays on it); pressing it then does nothing.
-        action(if (act.checking()) "CHECKING..." else "CHECK NOW", key = "check") { act.checkNow() }
+        action(if (act.checking()) "SYNCING..." else "SYNC NOW", key = "check") { act.checkNow() }
         nav("Ignore Rules") { act.openIgnore(this) }
         toggle("Wi-Fi Only", { act.wifiOnly() }) { act.setWifiOnly(it) }
         toggle("Only While Charging", { act.chargingOnly() }) { act.setChargingOnly(it) }

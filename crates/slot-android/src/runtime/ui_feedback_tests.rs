@@ -1307,7 +1307,7 @@ fn library_a(engine: &mut Engine, overlay: ShelfOverlay) -> Vec<i32> {
 
 /// What waits for Android, without what other tests' engines may push.
 fn library_actions() -> Vec<i32> {
-    const LIBRARY: [i32; 15] = [1, 2, 4, 5, 6, 17, 50, 55, 56, 57, 59, 61, 62, 63, SET_UP_ACTION];
+    const LIBRARY: [i32; 16] = [1, 2, 4, 5, 6, 17, 50, 55, 56, 57, 59, 61, 62, 63, SET_UP_ACTION, SYNC_NOW_ACTION];
     UI_ACTION.lock().unwrap().iter().copied().filter(|a| LIBRARY.contains(a)).collect()
 }
 
@@ -2175,4 +2175,51 @@ fn shader_settings_need_custom_and_a_bundle_with_its_parameters() {
         assert!((0..engine.pause_screen_page_rows().len())
             .all(|r| engine.pause_screen_page_key(r) != Some(KOKO_PAGE_KEY)));
     });
+}
+
+#[test]
+fn the_menu_has_sync_now_second_and_scrolls_to_about() {
+    let _actions = lock_ui_actions();
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    assert_eq!(MAIN_MENU_ROWS.map(|i| MENU_TEXT[i]),
+        ["Library", "Sync Now", "Cart Studio", "RetroAchievements", "Apps", "Settings", "About"]);
+    engine.overlay = ShelfOverlay::Menu { row: 0 };
+    press(&mut engine, 19);
+    assert_eq!(engine.overlay, ShelfOverlay::Menu { row: 6 });
+    assert_eq!(engine.menu_cursor(), (1, 6, 7));
+    press(&mut engine, 20);
+    press(&mut engine, 20);
+    UI_ACTION.lock().unwrap().clear();
+    press(&mut engine, 96);
+    assert_eq!(library_actions(), [SYNC_NOW_ACTION]);
+    assert_eq!(engine.overlay, ShelfOverlay::None);
+}
+
+#[test]
+fn b_from_settings_and_about_returns_to_their_menu_rows() {
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    for (row, page) in [(5, ShelfOverlay::Settings { row: 0 }), (6, ShelfOverlay::About { row: 0 })] {
+        engine.overlay = ShelfOverlay::Menu { row };
+        press(&mut engine, 96);
+        assert_eq!(engine.overlay, page);
+        press(&mut engine, 97);
+        assert_eq!(engine.overlay, ShelfOverlay::Menu { row });
+    }
+}
+
+#[test]
+fn the_update_mark_is_drawn_only_while_about_is_on_screen() {
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    engine.update_status = 1;
+    let mark = engine.menu_textures[106].0;
+    for row in 0..MAIN_MENU_ROWS.len() {
+        engine.overlay = ShelfOverlay::Menu { row };
+        let mut out = Vec::new();
+        engine.draw_overlay(&mut out);
+        let drawn = out.iter().any(|d| matches!(d, Draw::Tex { tex, .. } if *tex == mark));
+        assert_eq!(drawn, row >= 3, "row {row}");
+    }
 }

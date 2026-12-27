@@ -69,21 +69,21 @@ M:4846|After a library scan, once per version: saves with a code in the name (3.
 RC:80|Clean Up ROMs: check failed|E|Couldn't check the server / Nothing was removed
 RC:120|Removal threw|E|Something went wrong / Some files may not have been removed
 RC:126|Clean Up ROMs: removal finished, but its page is gone|PAGE|Result page (RomPages.cleanUpResult); this notice only when the window went away
-RS:135|Tap on a server folder slot has no shelf for|E|slot has no shelf for this folder
-RS:207|Ignore rule saved but matches nothing|N|Rule saved / It matches no file yet
-RS:249|Removed On This Device: Forget|N|Forgot $file / It can download again
-RU:171|Debug report sent after a PC request|N|keep|Debug report sent to your server
-RU:249|ROM Sync page: OPEN TAILSCALE, app not found|E|keep|Couldn't open Tailscale
-RU:251|ROM Sync page: OPEN TAILSCALE failed|E|keep|Couldn't open Tailscale
-RU:308|Set Up From Server: ROMs here that differ, or have a new date on the PC, were left alone|N|keep|$n games may differ on the server / See Needs You in ROM Sync > Sync Settings
-RU:388|Server Library missing from the build|E|Server Library is not in this build
-RU:391|Server Library failed to open|E|Couldn't open the Server Library
-RU:439|Check Now: server not reached|E|keep|Server can't be reached / (cause)
-RU:442|Check Now: the smallest download does not fit|E|keep|Not enough space / $needed needed, $free free
-RU:444|Check Now: games differ, or have a new date on the PC|N|keep|$n games may differ on the server / See Needs You in ROM Sync > Sync Settings
-RU:445|Check Now: no ROM folder and no Auto-sync system|E|keep|No ROM folder yet / Library > ROM Folder
-RU:446|Check Now: nothing to transfer|N|keep|Nothing to transfer
-RU:457|ROM Sync: folder picker not available|E|keep|No ROM folder yet / Library > ROM Folder
+RS:139|Tap on a server folder slot has no shelf for|E|slot has no shelf for this folder
+RS:211|Ignore rule saved but matches nothing|N|Rule saved / It matches no file yet
+RS:253|Removed On This Device: Forget|N|Forgot $file / It can download again
+RU:175|Debug report sent after a PC request|N|keep|Debug report sent to your server
+RU:253|ROM Sync page: OPEN TAILSCALE, app not found|E|keep|Couldn't open Tailscale
+RU:255|ROM Sync page: OPEN TAILSCALE failed|E|keep|Couldn't open Tailscale
+RU:312|Set Up From Server: ROMs here that differ, or have a new date on the PC, were left alone|N|keep|$n games may differ on the server / See Needs You in ROM Sync > Sync Settings
+RU:392|Server Library missing from the build|E|Server Library is not in this build
+RU:395|Server Library failed to open|E|Couldn't open the Server Library
+RU:443|Sync Now (ROM Sync): server not reached|E|keep|Server can't be reached / (cause)
+RU:448|Sync Now (ROM Sync): the smallest download does not fit|E|keep|Not enough space / $needed needed, $free free
+RU:449|Sync Now (ROM Sync): games differ, or have a new date on the PC|N|keep|$n games may differ on the server / See Needs You in ROM Sync > Sync Settings
+RU:450|Sync Now (ROM Sync): no ROM folder and no Auto-sync system|E|keep|No ROM folder yet / Library > ROM Folder
+RU:446|Sync Now (ROM Sync): nothing to transfer|N|keep|Nothing to transfer
+RU:461|ROM Sync: folder picker not available|E|keep|No ROM folder yet / Library > ROM Folder
 SL:418|Server Library: Cancel on the running file|N|File cancelled / Its part is kept 7 days and resumes
 SL:425|Server Library: Cancel on a waiting file|N|$file removed from the queue
 SL:427|Cancel with nothing running|F|Nothing is transferring
@@ -210,3 +210,4 @@ CU:3180|Launch: cloud save download failed (two sentences joined)|E|Couldn't get
 CU:1531|Sync This Game: the newest save never reached the save folder (3.3.0)|E|keep|Not synced: play and eject once more / Its newest save isn't in your save folder yet
 CU:2120|Eject and Use That One: the other device's save could not be put in place (3.3.0)|E|keep|Couldn't use the other one yet / Library > Saves > Cloud Saves
 CU:2125|Eject and Use That One: done, or its state could not be put in place (3.3.0)|N|keep|Other device's save is here / Start $game again ; failure: E "Couldn't use the other one yet / Library > Saves > Cloud Saves"
+SN:72|Sync Now ended and its page is not in front|N|keep|Sync Now / (the page's line)

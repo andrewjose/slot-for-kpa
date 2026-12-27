@@ -110,7 +110,7 @@ class RomDeviceRulesTest {
         assertEquals(mapOf("md" to "genesis"), p.mainDirs())
         p.noteCheck(RomFailCause.TAILSCALE, 5_000L)
         assertEquals(5_000L, p.lastFailMs)
-        assertEquals("Last check failed 5 min ago: Tailscale isn't connected",
+        assertEquals("Last sync failed 5 min ago: Tailscale isn't connected",
             RomUiText.statusLine(RomLive(), 1L, 305_000L, p.lastFailMs, p.lastFailCause))
         p.noteCheck(null, 9_000L)
         assertNull(p.lastFailMs)

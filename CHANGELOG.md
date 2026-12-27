@@ -10,6 +10,7 @@ One save per file name, the same Polaroid slots on every device, and Set Up From
 
 ### Shelf
 
+- **Sync Now on the MENU (test24).** The second row syncs saves and states, then ROMs, on one page with one status line; X cancels what has not started. It keeps to Wi-Fi Only, Only While Charging and Pause and turns no system on. ROM Sync's "Check Now" row is renamed SYNC NOW and behaves as before. ROM Sync no longer says "Everything is up to date" when it is paused or could not check.
 - **Debug Log: Fast Forward sound summary (test22).** When a Fast Forward ends, one line says whether the sound switch was on, how it was played and how much audio reached the speaker, to track down a silent Fast Forward.
 - **Delete a game from this device:** SELECT on a game, then L1. It asks first, starting on Cancel, and warns when no other copy is known. When identical copies of the game are in several folders, a tick list asks which copies to delete; nothing is ticked at the start. All discs go; saves and states stay. Your server keeps its copy, and ROM Sync does not download the game again until you use Get.
 

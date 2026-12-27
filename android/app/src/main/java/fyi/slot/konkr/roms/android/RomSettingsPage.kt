@@ -3,6 +3,8 @@ package fyi.slot.konkr.roms.android
 import android.app.Activity
 import android.os.Handler
 import android.os.Looper
+import fyi.slot.konkr.sync.android.SyncNowUi
+import fyi.slot.konkr.roms.RomWait
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.roms.IgnoreRules
 import fyi.slot.konkr.roms.RomHomeActions
@@ -125,7 +127,9 @@ internal class RomSettingsPage(
             System.currentTimeMillis(), romUi.prefs.lastFailMs, romUi.prefs.lastFailCause)
         override fun now(): String = RomNow.line(
             SyncActivity.current(SyncSource.ROM)?.let { SyncText.line(it) }, RomRuntime.live.get(),
-            RomRuntime.work(activity.applicationContext), RomRuntime.userPaused, romUi.prefs.lastCheckMs != null)
+            RomRuntime.work(activity.applicationContext), RomRuntime.userPaused, romUi.prefs.lastCheckMs != null,
+            wait = RomRuntime.waitReason(activity.applicationContext)?.takeIf { it != RomWait.PLAYING },
+            checkedRecently = RomNow.recent(romUi.prefs.lastCheckMs, System.currentTimeMillis()))
         override fun checkFailure() = romUi.prefs.lastFailCause
         override fun openTailscale() = romUi.openTailscale()
         override fun refreshRequests() = romUi.runNet { romUi.refreshRequests() }
@@ -142,10 +146,10 @@ internal class RomSettingsPage(
             RomRuntime.userPaused = target
         }
 
-        override fun checking(): Boolean = checking
+        override fun checking(): Boolean = checking || SyncNowUi.running
 
         override fun checkNow() {
-            if (checking) return
+            if (checking()) return
             checking = true
             romUi.checkNow { checking = false; reload() }
         }

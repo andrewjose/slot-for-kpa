@@ -71,7 +71,7 @@ internal object CloudPages {
     fun main(view: () -> MainView, act: MainActions) = SlotPage.menu(MAIN, CloudUiText.TITLE) {
         val v = view()
         note(v.note)
-        help(v.details)
+        help(v.details + "\nSync Now in the menu also checks ROMs.")
         if (v.loading) {
             busy("READING YOUR SAVES")
             return@menu

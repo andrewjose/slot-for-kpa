@@ -20,7 +20,8 @@ KT_ALIAS = {"A": "AppsActivity.kt", "L": "LowerScreenPanel.kt", "M": "MainActivi
             "RC": "roms/android/RomCleanUpPage.kt", "RS": "roms/android/RomSettingsPage.kt",
             "RU": "roms/android/RomUi.kt", "SL": "roms/android/ServerLibraryActivity.kt",
             "SU": "saves/android/SaveUi.kt", "CS": "saves/cloud/android/CloudStatesUi.kt",
-            "CU": "saves/cloud/android/CloudUi.kt"}
+            "CU": "saves/cloud/android/CloudUi.kt",
+            "SN": "sync/android/SyncNowUi.kt"}
 RS_ALIAS = {"R": "runtime.rs", "CL": "runtime/cart_library.rs", "CSt": "runtime/cart_studio.rs",
             "CH": "runtime/cheats_ui.rs", "CO": "runtime/controls_ui.rs",
             "runtime/koko_page.rs": "runtime/koko_page.rs"}

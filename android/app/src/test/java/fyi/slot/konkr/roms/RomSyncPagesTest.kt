@@ -39,7 +39,7 @@ class RomSyncPagesTest {
     private var wifi = true
 
     private val actions = object : RomHomeActions {
-        override fun status() = "Idle. Not checked yet."
+        override fun status() = "Idle. Not synced yet."
         override fun refreshRequests() { done.add("refresh") }
         override fun answerRequest() { done.add("answer") }
         override fun mode(dir: String) = modes.getValue(dir)
@@ -70,7 +70,7 @@ class RomSyncPagesTest {
         val c = page.content()
         assertEquals("ROM SYNC", c.title)
         assertEquals("Server list from 2026-12-21", c.note)
-        assertEquals(listOf("Idle. Not checked yet.", "Request: get 2 games", "PSX", "GBA", "GAMECUBE", "PAUSE", "CHECK NOW",
+        assertEquals(listOf("Idle. Not synced yet.", "Request: get 2 games", "PSX", "GBA", "GAMECUBE", "PAUSE", "SYNC NOW",
             "Ignore Rules", "Wi-Fi Only", "Only While Charging", "Answer Debug Requests", "Removed on This Device", "Kept on This Device Only",
             "Transfers"), c.labels())
         assertEquals(RowKind.CHOICE, c.row("system:psx").kind)
@@ -149,7 +149,7 @@ class RomSyncPagesTest {
     @Test fun theCheckRowKeepsItsPlaceWhileChecking() {
         checking = true
         val c = RomPages.home(homeState(), actions).content()
-        assertEquals("CHECKING...", c.row("check").label)
+        assertEquals("SYNCING...", c.row("check").label)
         assertTrue(c.row("check").selectable)
     }
 

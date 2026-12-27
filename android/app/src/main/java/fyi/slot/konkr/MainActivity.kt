@@ -59,6 +59,7 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.view.Choreographer
 import android.os.Bundle
+import fyi.slot.konkr.sync.android.SyncNowUi
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.ui.SlotNotice
 import fyi.slot.konkr.ui.SlotNoticeBanner
@@ -414,6 +415,8 @@ open class MainActivity : Activity() {
             { cloudUi.showPage() },
             chooseRomFolder = { openRomFolderPicker() })
     }
+    /** MENU > Sync Now: saves, save states and ROMs in one run. */
+    private val syncNow by lazy { SyncNowUi(this, cloudUi, romUi, uiHandler) { nativeIsPlaying() } }
     /** The SELECT menu's L1: deletes a game's files from this device, after asking. */
     private val romDeleteUi by lazy {
         RomDeleteUi(this, romUi,
@@ -1170,6 +1173,10 @@ open class MainActivity : Activity() {
                 // Library > Set Up From Server (round B, G).
                 65 -> try { setupUi.open() } catch (error: Exception) {
                     Log.e(TAG, "Cannot open the setup", error)
+                }
+                // MENU > Sync Now.
+                67 -> try { syncNow.open() } catch (error: Exception) {
+                    Log.e(TAG, "Cannot open Sync Now", error)
                 }
                 // Library > Cloud Saves (3.0.17 G).
                 57 -> try { cloudUi.showPage() } catch (error: Exception) {

@@ -18,7 +18,7 @@ class MenuPathsTest {
         "Library > ROM Sync > Sync Settings > Needs You", "Library > ROM Sync > Server Library",
         "Settings > Interface", "Settings > Interface > Save Log",
         "Save Backups > Backups",
-        "Cloud Saves > Sync Now",
+        "Cloud Saves > Sync Now", "Cloud Saves > Options",
         "Android Settings > Apps",
     )
     private val path = Regex("(Android Settings|Library|Settings|Save Backups|Cloud Saves)( > [A-Z][A-Za-z]*( [A-Z][A-Za-z]*)*)+")

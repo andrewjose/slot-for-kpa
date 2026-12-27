@@ -198,7 +198,9 @@ internal interface RomRequestHost {
 
 /** One pass over the request queue: what changed. [reportWaits]: a debug report could not be sent yet. */
 internal class RomRefreshReport(val seen: Int, val started: Int, val error: String?, val unauthorized: Boolean = false,
-                                val reportWaits: Boolean = false, val reportSent: Boolean = false)
+                                val reportWaits: Boolean = false, val reportSent: Boolean = false,
+                                /** Of [started], those that only ask for Do It. */
+                                val asked: Int = 0)
 
 /**
  * Reads this device's request queue, acts on new requests (40-app.md 7, D9) and removes finished ones with the
@@ -266,12 +268,15 @@ internal class RomRequestProcessor(
         val reportsBefore = sentReports
         val reportWaits = answerReports()
         var started = 0
+        var asked = 0
         for (req in requests) {
             if (req.op == REPORT || !isOpen(req)) continue
-            if (handle(req, confirmed = false)) started++
+            if (!handle(req, confirmed = false)) continue
+            started++
+            if (tracker.get(req.id)?.needsConfirm == true) asked++
         }
         closeGone(openBefore)
-        return RomRefreshReport(requests.size, started, null, reportWaits = reportWaits, reportSent = sentReports > reportsBefore)
+        return RomRefreshReport(requests.size, started, null, reportWaits = reportWaits, reportSent = sentReports > reportsBefore, asked = asked)
     }
 
     /**

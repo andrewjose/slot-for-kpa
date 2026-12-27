@@ -6,6 +6,10 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import fyi.slot.konkr.sync.RequestPart
+import fyi.slot.konkr.sync.RomPart
+import fyi.slot.konkr.roms.RomQState
+import fyi.slot.konkr.roms.RomWait
 import fyi.slot.konkr.RomFolders
 import fyi.slot.konkr.SlotLog as Log
 import fyi.slot.konkr.SlotTransitions
@@ -177,7 +181,7 @@ internal class RomUi(
     /** A game was ejected: what waited for it runs now. */
     fun onGameEnded() = kick(RomAutoPolicy.Trigger.GAME_ENDED)
 
-    /** Set when the folder picker was opened from Check Now's page (elapsed ms). */
+    /** Set when the folder picker was opened from Sync Now's page (elapsed ms). */
     @Volatile private var recheckAsked: Long? = null
 
     /** The ROM folders changed. */
@@ -339,7 +343,7 @@ internal class RomUi(
         val queue = RomRuntime.queue(ctx)
         val items = queue.snapshot()
         val open = queue.counts().first
-        val line = if (open > 0) RomNow.line(null, RomRuntime.live.get(), RomRuntime.work(ctx), false, true) else ""
+        val line = if (open > 0) RomNow.line(null, RomRuntime.live.get(), RomRuntime.work(ctx), false, true, wait = null, checkedRecently = true) else ""
         return SetupTransfers(items = items, busy = RomRuntime.queueGate.get(), romNow = line)
     }
 
@@ -418,7 +422,7 @@ internal class RomUi(
     // ------------------------------------------------------------------------------------------ passes
 
     /**
-     * Check Now (and the pass after a first-push answer): Andrew's own run (Wi-Fi-only and charging-only do not apply
+     * Sync Now (and the pass after a first-push answer): Andrew's own run (Wi-Fi-only and charging-only do not apply
      * once), which says what is missing (F2) and asks the first-push question. Call it on "slot-rom-ui".
      */
     private fun manualPass(): Int {
@@ -459,7 +463,7 @@ internal class RomUi(
         choose()
     }
 
-    /** Check Now (ROM Sync page): a pass on the net thread, then a refresh of the request queue. */
+    /** Sync Now (ROM Sync page): a pass on the net thread, then a refresh of the request queue. */
     fun checkNow(then: () -> Unit) {
         runNet {
             try {
@@ -469,6 +473,55 @@ internal class RomUi(
                 ui { then() }
             }
         }
+    }
+
+    /**
+     * The ROM half of MENU > Sync Now: the request queue, one pass, then the transfers. Nothing is opened or asked,
+     * and Wi-Fi Only, Only While Charging and Pause apply, unlike ROM Sync's own SYNC NOW. [cancelled]: what has not
+     * started is skipped. [then] on the UI thread, always.
+     */
+    fun syncNowPart(cancelled: () -> Boolean, then: (RomPart, RequestPart) -> Unit) {
+        runNet {
+            var roms = RomPart.NOT_CHECKED
+            var requests = RequestPart.NONE
+            try {
+                if (!cancelled()) {
+                    requests = try {
+                        val r = core.refreshRequestsReport(start = false)
+                        RequestPart(r.error != null, r.reportSent, r.reportWaits, r.started - r.asked)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "request check failed: " + e.javaClass.simpleName)
+                        RequestPart(notRead = true)
+                    }
+                }
+                if (!cancelled()) {
+                    roms = RomPart.NOT_READ
+                    val r = core.pass(manual = false, start = false)
+                    follow(policy.ended(r.policyResult()), false)
+                    if (!cancelled()) startTransfers(false)
+                    roms = romPart(r)
+                }
+            } finally {
+                ui { then(roms, requests) }
+            }
+        }
+    }
+
+    private fun romPart(r: RomPassResult): RomPart {
+        val open = RomRuntime.queue(ctx).snapshot().filter { it.state != RomQState.DONE && it.state != RomQState.FAILED }
+        val wait = RomRuntime.waitReason(ctx)
+        return RomPart(
+            listRead = r.listingOk,
+            allOff = r.allOff,
+            open = open.size,
+            wait = if (wait == null && open.all { it.state == RomQState.PAUSED }) RomWait.PAUSED else wait,
+            chooseFolder = r.noFolder.isNotEmpty() || !r.anyFolder,
+            unreadable = r.unreadable.isNotEmpty(),
+            noSpace = r.blocked != null,
+            needYou = r.needsYou,
+            questions = r.askFirstPush.size,
+            paused = RomRuntime.userPaused,
+        )
     }
 
     /** The first-push question (30-operations.md 7.3), one system at a time; answering re-runs the pass. */
