@@ -266,6 +266,18 @@ pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeScreenTimeoutMinut
     _env: *mut c_void, _this: *mut c_void,
 ) -> jint { SCREEN_TIMEOUT.load(Ordering::Acquire) as jint }
 
+/// MENU > Keep Screen On, for this session.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeKeepScreenOn(
+    _env: *mut c_void, _this: *mut c_void,
+) -> jboolean { super::KEEP_SCREEN_ON.load(Ordering::Acquire) as jboolean }
+
+/// The device went to sleep: Keep Screen On is over.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_fyi_slot_konkr_MainActivity_nativeClearKeepScreenOn(
+    _env: *mut c_void, _this: *mut c_void,
+) { super::KEEP_SCREEN_ON.store(false, Ordering::Release) }
+
 /// The lower screen's mode for the game: 0 neither, 1 Trackball (a mouse),
 /// 2 Light Gun.
 #[unsafe(no_mangle)]

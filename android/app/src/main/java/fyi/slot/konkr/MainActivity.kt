@@ -106,6 +106,8 @@ open class MainActivity : Activity() {
     }
 
     companion object {
+        /** MENU > Keep Screen On, for slot.'s other windows. */
+        @Volatile internal var keepScreenOn = false
         /** A next pass this close still counts as running. */
         private const val LABELS_SOON_MS = 5_000L
         init { System.loadLibrary("slot_android") }
@@ -1476,6 +1478,8 @@ open class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Only the device going to sleep sends this, not slot. leaving the screen.
+        registerReceiver(screenOffReceiver, IntentFilter(Intent.ACTION_SCREEN_OFF))
         // Interface > Orientation, before anything is drawn: the RG Rotate
         // and the like open straight in portrait instead of turning.
         applyOrientation(SlotOrientation.saved(filesDir))
@@ -4997,6 +5001,7 @@ open class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        try { unregisterReceiver(screenOffReceiver) } catch (_: Exception) {}
         RomTransferGate.playing = false
         RomTransferGate.gameLoaded = false
         lowerScreen.hide()
@@ -5104,6 +5109,15 @@ open class MainActivity : Activity() {
     // it awake). Any button or touch wakes it, and is not passed on. Off
     // leaves everything to Android as before.
     external fun nativeScreenTimeoutMinutes(): Int
+    // MENU > Keep Screen On: until the device next sleeps.
+    external fun nativeKeepScreenOn(): Boolean
+    external fun nativeClearKeepScreenOn()
+    private val screenOffReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            nativeClearKeepScreenOn()
+            keepScreenOn = false
+        }
+    }
     private var lastInputAt = SystemClock.elapsedRealtime()
     private var screenAsleep = false
     private var screenHeldAwake = false
@@ -5140,6 +5154,13 @@ open class MainActivity : Activity() {
      *  audio-focus loss gives). */
     private fun checkScreenTimeout() {
         val minutes = nativeScreenTimeoutMinutes()
+        keepScreenOn = nativeKeepScreenOn()
+        if (keepScreenOn) {
+            if (screenAsleep) wakeScreen()
+            holdScreenAwake(true)
+            lastInputAt = SystemClock.elapsedRealtime()
+            return
+        }
         if (minutes <= 0) {
             if (screenAsleep) wakeScreen()
             holdScreenAwake(false)

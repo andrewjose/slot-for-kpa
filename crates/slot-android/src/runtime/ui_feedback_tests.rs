@@ -2183,11 +2183,11 @@ fn the_menu_has_sync_now_second_and_scrolls_to_about() {
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
     assert_eq!(MAIN_MENU_ROWS.map(|i| MENU_TEXT[i]),
-        ["Library", "Sync Now", "Cart Studio", "RetroAchievements", "Apps", "Settings", "About"]);
+        ["Library", "Sync Now", "Cart Studio", "RetroAchievements", "Apps", "Keep Screen On", "Settings", "About"]);
     engine.overlay = ShelfOverlay::Menu { row: 0 };
     press(&mut engine, 19);
-    assert_eq!(engine.overlay, ShelfOverlay::Menu { row: 6 });
-    assert_eq!(engine.menu_cursor(), (1, 6, 7));
+    assert_eq!(engine.overlay, ShelfOverlay::Menu { row: 7 });
+    assert_eq!(engine.menu_cursor(), (1, 7, 8));
     press(&mut engine, 20);
     press(&mut engine, 20);
     UI_ACTION.lock().unwrap().clear();
@@ -2197,10 +2197,24 @@ fn the_menu_has_sync_now_second_and_scrolls_to_about() {
 }
 
 #[test]
+fn keep_screen_on_toggles_from_the_menu_and_closes_it() {
+    let _actions = lock_ui_actions();
+    let _surface = slot_gfx::TestEgl::new();
+    let mut engine = Engine::new(0, None).unwrap();
+    KEEP_SCREEN_ON.store(false, Ordering::Release);
+    for expected in [true, false] {
+        engine.overlay = ShelfOverlay::Menu { row: KEEP_SCREEN_ROW };
+        press(&mut engine, 96);
+        assert_eq!(KEEP_SCREEN_ON.load(Ordering::Acquire), expected);
+        assert_eq!(engine.overlay, ShelfOverlay::None);
+    }
+}
+
+#[test]
 fn b_from_settings_and_about_returns_to_their_menu_rows() {
     let _surface = slot_gfx::TestEgl::new();
     let mut engine = Engine::new(0, None).unwrap();
-    for (row, page) in [(5, ShelfOverlay::Settings { row: 0 }), (6, ShelfOverlay::About { row: 0 })] {
+    for (row, page) in [(6, ShelfOverlay::Settings { row: 0 }), (7, ShelfOverlay::About { row: 0 })] {
         engine.overlay = ShelfOverlay::Menu { row };
         press(&mut engine, 96);
         assert_eq!(engine.overlay, page);
@@ -2220,6 +2234,6 @@ fn the_update_mark_is_drawn_only_while_about_is_on_screen() {
         let mut out = Vec::new();
         engine.draw_overlay(&mut out);
         let drawn = out.iter().any(|d| matches!(d, Draw::Tex { tex, .. } if *tex == mark));
-        assert_eq!(drawn, row >= 3, "row {row}");
+        assert_eq!(drawn, row >= 4, "row {row}");
     }
 }
