@@ -312,6 +312,7 @@ class CloudStatesRunTest {
         assertEquals(listOf("I1"), a.full(*idle.toTypedArray()).pushed)
 
         // With an eject in between, the old view is not used.
+        a.recount()
         var view: StatesSurvey? = a.look(idle)
         a.surveyor = { games ->
             view?.also {
@@ -321,6 +322,118 @@ class CloudStatesRunTest {
             } ?: a.look(games)
         }
         assertEquals(listOf("I2"), a.full(*idle.toTypedArray()).pushed)
+        assertEquals(2, a.surveys) // the eject alone made the first look stale
+
+        // The same size, another time: the look shows a file that is not the one that was hashed.
+        a.changeQuietly(idle[2], "T-IX")
+        a.surveyor = a::look
+        assertEquals(listOf("I3"), a.full(*idle.toTypedArray()).pushed)
+    }
+
+    @Test fun aGameWhoseStateIsOwedIsNeverSettledFromALook() {
+        val dav = StateFakeDav()
+        val a = idleDevice(dav)
+        val g = idle[0]
+        // Another state of the same size and time: only its eject says that it changed.
+        val at = a.local.mtimes.getValue("$core/I1")
+        a.write(g, "T-IX", at = at)
+        a.states.noteEject(g, true)
+        // The remembered hash is the old state's all the same (same size, same time).
+        a.index.setHash(core, "I1", StateIndex.Hash(4L, at, sha("T-I1")))
+        a.surveyor = a::look
+        a.recount()
+        assertEquals(listOf("I1"), a.full(*idle.toTypedArray()).pushed)
+        assertEquals("T-IX", dav.text("$dir/I1.state.auto"))
+        assertEquals(1, a.local.statCalls)
+    }
+
+    @Test fun aLookThatMissesARecordedStateIsNotBelieved() {
+        val dav = StateFakeDav()
+        val without = idleDevice(dav)
+        val before = outcome(without.full(*idle.toTypedArray()))
+        val a = idleDevice(StateFakeDav())
+        a.surveyor = { games ->
+            val real = a.look(games)
+            object : StatesSurvey by real {
+                override fun eject(game: LibraryGame) = if (game == idle[0]) Surveyed.Absent else real.eject(game)
+            }
+        }
+        assertEquals(before, outcome(a.full(*idle.toTypedArray())))
+        assertEquals(1, a.local.statCalls)
+        assertEquals(File(without.home, "index.tsv").readText(), File(a.home, "index.tsv").readText())
+    }
+
+    @Test fun aLookThatMissesAStateIsNotBelievedForACloudStateThatWasTurnedDown() {
+        val a = idleDevice(StateFakeDav())
+        a.index.setDeclined(core, "I1", sha("T-I1"))
+        a.surveyor = { games ->
+            val real = a.look(games)
+            object : StatesSurvey by real {
+                override fun eject(game: LibraryGame) = if (game == idle[0]) Surveyed.Absent else real.eject(game)
+            }
+        }
+        a.full(*idle.toTypedArray())
+        assertEquals(1, a.local.statCalls)
+    }
+
+    @Test fun aLookWithNoSlotsIsOnlyBelievedForAGameWithNothingToDo() {
+        val games = idle.take(8).toTypedArray()
+        fun device(dav: StateFakeDav): Device {
+            val b = Device(dav, "B", withManual = true)
+            b.full(*games) // nothing anywhere: the folder of each game is known from here on
+            b.surveyor = { b.look(it) }
+            b.recount()
+            return b
+        }
+        // Nothing to do: no folder is read.
+        val calm = device(StateFakeDav())
+        calm.full(*games)
+        assertEquals(0, calm.manual.slotsCalls)
+
+        // The server has states of these games: they are taken on a fresh look at the folder.
+        val dav = StateFakeDav()
+        val b = device(dav)
+        val a = Device(dav, "A", withManual = true)
+        a.manual.put(".state", bytes("1"), 1_000)
+        a.full(*games)
+        b.full(*games)
+        assertEquals(8, b.manual.slotsCalls)
+
+        // Another folder than last time: read.
+        val moved = device(StateFakeDav())
+        moved.manual.place = "another"
+        moved.full(*games)
+        assertEquals(8, moved.manual.slotsCalls)
+
+        // A game whose eject says its slots changed: read, whatever the look shows.
+        val owed = device(StateFakeDav())
+        val old = owed.look(games.toList())
+        owed.surveyor = { old }
+        owed.states.noteEject(games[0], false)
+        assertTrue(owed.index.isManualUnsent(core, games[0].saveStem))
+        owed.full(*games)
+        assertEquals(1, owed.manual.slotsCalls)
+    }
+
+    @Test fun aLookNeverNotesADeletionOfStatesTheServerLost() {
+        val dav = StateFakeDav()
+        val a = Device(dav, "A", withManual = true)
+        a.manual.put(".state", bytes("1"), 1_000)
+        val games = idle.take(8).toTypedArray()
+        a.full(*games)
+        assertTrue(games.all { a.index.slotBases(core, it.saveStem).isNotEmpty() })
+        dav.files.clear() // nothing of these games on the server any more
+        a.recount()
+        val place = a.manual.place
+        a.surveyor = { games2 ->
+            val real = a.look(games2)
+            object : StatesSurvey by real {
+                override fun noSlotsAt(game: LibraryGame) = place
+            }
+        }
+        a.full(*games)
+        assertEquals(8, a.manual.slotsCalls)
+        assertTrue(games.all { a.index.deletedManual(core, it.saveStem).isEmpty() })
     }
 
     @Test fun afterFourLooksThatWentStaleEveryFileIsRead() {

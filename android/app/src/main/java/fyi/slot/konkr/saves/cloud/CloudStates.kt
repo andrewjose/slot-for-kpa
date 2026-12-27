@@ -2880,7 +2880,8 @@ internal class CloudStates(
                 val meta = found.meta ?: return null
                 val hash = index.hash(core, stem) ?: return null
                 val base = index.base(core, stem) ?: return null
-                val same = seen.stat.mtime > 0L && hash.size == seen.stat.size && hash.mtime == seen.stat.mtime &&
+                val same = seen.stat.mtime > 0L && seen.stat.size <= StateLimits.MAX_STATE_BYTES &&
+                    hash.size == seen.stat.size && hash.mtime == seen.stat.mtime &&
                     hash.sha == meta.sha256 && meta.size == seen.stat.size &&
                     base.sha == hash.sha && base.etag != null && base.etag == found.entry.etag
                 if (same) Idle(seen.stat, hash.sha, remote) else null
@@ -2896,7 +2897,6 @@ internal class CloudStates(
         fun need(kind: StateNeedKind, sha: String, detail: String) = seen.needs.add(StateNeed(game, kind, sha, detail))
 
         val idle = idleLocal(game, look, listed, survey)
-        if (idle != null) passNow?.let { it.quickEject++ }
         val (stat, sha) = idle?.let { kotlin.Pair(it.stat, it.sha) } ?: io(look) {
             val stat = timed(PassTimer.Kind.STAT) { local.stat(game) }
             var sha = stat?.let { localSha(game, it, report) }
@@ -2940,6 +2940,14 @@ internal class CloudStates(
         // survey's local side must never be judged against a fresh server one.
         val quick = if (idle != null) idle.remote else listed?.let { remoteFromListing(game, it) }
         val soon = quick?.let { judge(it as? Remote.Found) }?.takeIf { settledByListing(game, it.action, it.remote, sha) }
+        if (idle != null) {
+            // A survey only ever ends in "nothing to do". Should it come to anything else after all, nothing of it is
+            // used: the game is looked at again, file by file.
+            if (soon == null || (soon.action != StateAction.NOTHING && soon.action != StateAction.RECORD_BASE)) {
+                return lookAt(game, report, look, seen, listed, null)
+            }
+            passNow?.let { it.quickEject++ }
+        }
         val judged = soon ?: run {
             val first = when (val r = remote(game, dav)) {
                 is Remote.Failed -> {

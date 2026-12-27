@@ -183,6 +183,7 @@ class RealServerTest {
         assertEquals(emptyList<String>(), r.errors)
         assertEquals(3, r.recorded.size)
         assertEquals(1, looks)
+        assertEquals(0, a.local.statCalls)
         assertEquals(listOf("LIST ${StateLayout.coreDir("mGBA")}"), a.dav.asked)
         assertEquals(before, disk())
         val log = said.toList()

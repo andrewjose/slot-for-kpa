@@ -532,6 +532,9 @@ before the listing. It is bumped by `noteEject`, `noteLaunch`, `forget`, `pushAf
 
 `idleLocal` hands the server side it used to `lookAt`, which does not ask the listing again: were the listing to turn
 60 s old in between, a survey's local side would be judged against a fresh server one. (This closes a gap in the spec.)
+`lookAt` also checks the outcome: an idle answer that does not end settled as `NOTHING` or `RECORD_BASE` is thrown
+away and the game is looked at again without the survey, file by file (a guard; no known input reaches it). A state
+over the size limit is never idle.
 
 **Not changed, and open.** The save pass still reads every save file in a full run (`CloudSync.readLocal`). The
 `SAVES_PASS read=` figure of the next log says whether that is worth changing (spec section 9). The second full pass
